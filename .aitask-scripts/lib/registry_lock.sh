@@ -336,9 +336,13 @@ _registry_lock_save_caller_exit_trap() {
     cur="${cur#trap -- }"; cur="${cur% EXIT}"
     eval "cur=$cur"                       # unquote bash's own rendering
     if declare -F ait_archive_rearm_exit_trap >/dev/null; then
+        # The sweep's chain is installed as _AIT_ARCHIVE_CHAIN_CMD
+        # (`_ait_archive_exit_chain "$@"`, t2332); a hand-written bare
+        # `_ait_archive_exit_chain` tail is peeled too.
         if _registry_lock_owned_tail "$cur" _ait_archive_cleanup; then
             cur="$_RL_HEAD"
-        elif _registry_lock_owned_tail "$cur" _ait_archive_exit_chain; then
+        elif _registry_lock_owned_tail "$cur" "${_AIT_ARCHIVE_CHAIN_CMD:-_ait_archive_exit_chain}" \
+             || _registry_lock_owned_tail "$cur" _ait_archive_exit_chain; then
             _registry_lock_join "$_RL_HEAD" "${_AIT_ARCHIVE_CALLER_EXIT_TRAP-}"
             cur="$_RL_JOINED"
         fi

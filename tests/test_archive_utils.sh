@@ -364,7 +364,7 @@ EOF
     assert_contains "J2a ($n source(s)): extraction made" "X_OK" "$J2_OUT"
     assert_file_exists "J2a ($n source(s)): the caller's EXIT handler ran" "$mark"
     assert_contains "J2a ($n source(s)): the trap is the chain, once" \
-        "TRAP:trap -- '_ait_archive_exit_chain' EXIT" "$J2_OUT"
+        "TRAP:trap -- '_ait_archive_exit_chain \"\$@\"' EXIT" "$J2_OUT"
     assert_contains "J2a ($n source(s)): the stored caller handler is intact" \
         "STORED:touch \"$mark\"" "$J2_OUT"
     assert_eq "J2a ($n source(s)): the extraction made before the re-source was swept" "" "$(j2_left "$probe")"

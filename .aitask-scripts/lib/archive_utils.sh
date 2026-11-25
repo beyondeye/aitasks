@@ -144,6 +144,13 @@ fi
 : "${_AIT_ARCHIVE_CALLER_EXIT_TRAP:=}"   # written ONLY by _ait_archive_wrap_exit_trap
 # (lib/registry_lock.sh READS it to peel this sweep's layer off a caller trap it
 # saves, so the sweep stays the outermost wrapper -- t2322.)
+# The sweep chain's trap text, the ONE value it is installed from (and the one
+# lib/registry_lock.sh peels by). `"$@"` stays literal here and expands at EXIT
+# time, in the exit context, so the caller's text -- eval'd inside
+# _ait_archive_exit_chain -- still sees the script's positional parameters
+# ($1, $#, "$@") (t2332; the twin of _REGISTRY_LOCK_CHAIN_CMD).
+# shellcheck disable=SC2016  # the "$@" is meant to stay unexpanded
+_AIT_ARCHIVE_CHAIN_CMD='_ait_archive_exit_chain "$@"'
 _AIT_ARCHIVE_TMPDIR=""
 # The shell that CREATED _AIT_ARCHIVE_TMPDIR (t2032). A `( )` child inherits
 # the variable but not the dir: its cleanup must leave a parent's live direct
@@ -208,7 +215,19 @@ _ait_archive_cleanup() {
 #   * `trap -p EXIT` shows the CURRENT trap text with our token replaced by the
 #     caller's handler. Not the caller's text alone: after a
 #     txn_chain_exit_trap prepend that would tell the ledger detector it ran
-#     first, and an `exit 42` would end as a silent 0.
+#     first, and an `exit 42` would end as a silent 0. The WHOLE installed
+#     command (_AIT_ARCHIVE_CHAIN_CMD) is replaced, so the caller does not see
+#     its text with a stray ` "$@"` after it; a hand-written bare
+#     `_ait_archive_exit_chain` is replaced by name;
+#   * positional parameters are the script's: the trap passes "$@" in
+#     (_AIT_ARCHIVE_CHAIN_CMD), so a handler reading $1 / "$@" works, also
+#     under `set -u` (t2332).
+# Recognition here and in _ait_archive_wrap_exit_trap is still by SUBSTRING,
+# deliberately: whole-command recognition needs real shell lexing (separators,
+# terminators, comments), and every spelling it misses makes the chain store
+# itself as its own caller and recurse. The substring rule fails the benign
+# way instead -- a caller trap that merely NAMES these functions in quoted data
+# is taken as already wrapped, so the sweep is skipped (t2362 owns that).
 # Re-arming EXIT inside the running handler does not re-run it, and
 # `(exit N) && :` sets `$?` without tripping errexit (a failing non-final
 # command of an && list is exempt). The caller's own `exit N` still decides.
@@ -219,7 +238,9 @@ _ait_archive_exit_chain() {
     __ait_cur="${__ait_cur#trap -- }"; __ait_cur="${__ait_cur% EXIT}"
     eval "__ait_now=$__ait_cur"             # unquote bash's own rendering
     case "$__ait_now" in
-        *_ait_archive_exit_chain*)
+        *"$_AIT_ARCHIVE_CHAIN_CMD"*)
+            __ait_now="${__ait_now%%"$_AIT_ARCHIVE_CHAIN_CMD"*}${_AIT_ARCHIVE_CALLER_EXIT_TRAP}${__ait_now#*"$_AIT_ARCHIVE_CHAIN_CMD"}" ;;
+        *_ait_archive_exit_chain*)        # a hand-written bare spelling
             __ait_now="${__ait_now%%_ait_archive_exit_chain*}${_AIT_ARCHIVE_CALLER_EXIT_TRAP}${__ait_now#*_ait_archive_exit_chain}" ;;
         *)  __ait_now="$_AIT_ARCHIVE_CALLER_EXIT_TRAP" ;;
     esac
@@ -249,7 +270,8 @@ _ait_archive_arm_exit_trap() {
 # _ait_archive_wrap_exit_trap -- wrap the EXIT trap armed NOW so the sweep runs
 # first: none -> the bare cleanup; someone else's -> store its text and install
 # the chain; already ours -> no-op (that also keeps a re-source from storing a
-# composition that contains our chain, which would then eval itself).
+# composition that contains our chain, which would then eval itself). "Ours"
+# is a SUBSTRING match on purpose -- see _ait_archive_exit_chain (t2332/t2362).
 _ait_archive_wrap_exit_trap() {
     local cur
     cur="$(trap -p EXIT)"
@@ -260,7 +282,9 @@ _ait_archive_wrap_exit_trap() {
     fi
     cur="${cur#trap -- }"; cur="${cur% EXIT}"
     eval "_AIT_ARCHIVE_CALLER_EXIT_TRAP=$cur"   # unquote bash's own rendering
-    trap _ait_archive_exit_chain EXIT
+    # Installed FROM the constant the chain rewrite and registry_lock's peel
+    # recognise, so the three cannot drift; its "$@" stays literal.
+    trap -- "$_AIT_ARCHIVE_CHAIN_CMD" EXIT
 }
 
 # ait_archive_rearm_exit_trap -- put the sweep back after a script REPLACED or

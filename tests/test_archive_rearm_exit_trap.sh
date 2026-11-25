@@ -20,6 +20,12 @@
 #         incl. the bash 3.2 path), but still cleans up its own (8c)
 #   9-10  lib/registry_lock.sh: acquire/release with the archive lib loaded,
 #         and the guard when it is not
+#   M     caller EXIT-trap shapes x registry_lock (t2322), M-lit, M-bs
+#   P     the script's positional parameters reach the caller's handler
+#         through the sweep chain, alone, under registry_lock and behind a
+#         txn prepend (t2332)
+#   R-term re-arm stays a no-op (no recursion, caller runs once) for the
+#         chain re-installed with a terminator / newline / prefix (t2332)
 #   R1-R2 real entry points -- `aitask_gate.sh append` and `aitask_note.sh`:
 #         a task that exists only inside an archive bundle is refused (its
 #         extraction is swept at exit) and leaves nothing behind; a loose
@@ -50,6 +56,8 @@ TOTAL=0
 LIB="$PROJECT_DIR/.aitask-scripts/lib"
 SHELL_UNDER_TEST="${SHELL_UNDER_TEST:-${BASH:-bash}}"
 WARN="ran behind another command"
+# The sweep chain's installed trap text (_AIT_ARCHIVE_CHAIN_CMD, t2332).
+CH='_ait_archive_exit_chain "$@"'
 
 FIX="$(mktemp -d "${TMPDIR:-/tmp}/test_archive_rearm_XXXXXX")"
 trap 'rm -rf "$FIX"' EXIT
@@ -110,7 +118,7 @@ assert_eq "1: the status survives the chain" "7" "$RC"
 assert_eq "1: the bundled extraction was swept" "0" "$LEFT"
 assert_eq "1: the script's handler ran once" "ran" "$(cat "$MARK")"
 assert_contains "1: the re-armed trap is the chain" \
-    "TRAP:trap -- '_ait_archive_exit_chain' EXIT" "$OUT"
+    "TRAP:trap -- '$CH' EXIT" "$OUT"
 
 run_case '
 trap '\''echo ran >> "$MARK"'\'' EXIT
@@ -177,7 +185,7 @@ ait_archive_rearm_exit_trap
 ait_archive_rearm_exit_trap
 echo "TRAP:$(trap -p EXIT)"'
 assert_eq "7: a second re-arm does not run the handler twice" "ran" "$(cat "$MARK")"
-assert_contains "7: still one chain" "TRAP:trap -- '_ait_archive_exit_chain' EXIT" "$OUT"
+assert_contains "7: still one chain" "TRAP:trap -- '$CH' EXIT" "$OUT"
 assert_eq "7: swept" "0" "$LEFT"
 
 # --- 8: a ( ) child that re-arms its own trap -----------------------------------
@@ -220,7 +228,7 @@ registry_lock_acquire '$AITASKS_LOCK_DIR/reg9' 2 || exit 98
 echo \"TRAP:\$(trap -p EXIT)\"
 exit 5"
 assert_contains "9: acquire re-arms through the chain" \
-    "TRAP:trap -- '_ait_archive_exit_chain' EXIT" "$OUT"
+    "TRAP:trap -- '$CH' EXIT" "$OUT"
 assert_eq "9: dying while held keeps the status" "5" "$RC"
 assert_dir_not_exists "9: dying while held still releases the lock" "$AITASKS_LOCK_DIR/reg9"
 assert_eq "9: dying while held still sweeps" "0" "$LEFT"
@@ -288,11 +296,11 @@ ait_archive_rearm_exit_trap"
 # row | libs | expected H | expected T | trap text after a release (flow a)
 for spec in \
     "none||0|0|_ait_archive_cleanup" \
-    "plain||1|0|_ait_archive_exit_chain" \
-    "chain||1|0|_ait_archive_exit_chain" \
-    "txn||1|1|_ait_archive_exit_chain" \
-    "tg||1|1|_ait_archive_exit_chain" \
-    "ledger||0|0|_ait_archive_exit_chain" \
+    "plain||1|0|$CH" \
+    "chain||1|0|$CH" \
+    "txn||1|1|$CH" \
+    "tg||1|1|$CH" \
+    "ledger||0|0|$CH" \
     "noarch|noarchive|1|0|h"; do
     IFS='|' read -r row libs want_h want_t want_trap <<<"$spec"
     setup_var="M_SETUP_$row"
@@ -323,8 +331,9 @@ done
 # trap whose quoted data merely names the sweep's functions must come back
 # verbatim and still reach its paths. (No sweep re-arm before the acquire:
 # archive_utils.sh's own idempotence check is a substring match and would
-# treat this text as already wrapped -- a separate, pre-existing defect, which
-# is also why LEFT is not asserted here.)
+# treat this text as already wrapped -- a known defect owned by t2362, which
+# is also why LEFT is not asserted here. t2332 kept the substring rule because
+# every whole-command spelling it misses recurses; see archive_utils.sh.)
 for flow in a b; do
     D="$FIX/mlit$flow"
     mkdir -p "$D/_ait_archive_cleanup" "$D/_ait_archive_exit_chain"
@@ -385,6 +394,97 @@ exit 0"
         fi
         assert_dir_not_exists "$tag: no lock left behind" "$AITASKS_LOCK_DIR/mbs$variant$flow"
     done
+done
+
+# --- P: positional parameters (t2332) -------------------------------------------
+# The caller's handler is eval'd inside _ait_archive_exit_chain. It must still
+# see the script's positional parameters, under `set -u` (run_case's child runs
+# with -u): the chain is installed as `_ait_archive_exit_chain "$@"`. The
+# handler also records the `trap -p` it sees, which must be its own text --
+# the chain replaces its WHOLE installed command, leaving no stray "$@".
+#   direct  the sweep wraps the caller (re-arm), exit
+#   lock-a / lock-b    raw caller trap, then acquire; release-then-exit / held
+#   wlock-a / wlock-b  the same with the sweep wrapping the caller BEFORE the
+#                      acquire, so registry_lock's peel of the chain command runs
+#   txn     sweep re-arm + a real txn_chain_exit_trap prepend
+echo "--- P: positional parameters reach the caller's handler ---"
+P_TRAP='echo "ARGS:$#:$1:$2" >> "$MARK"; trap -p EXIT >> "$MARK"'
+P_WANT="trap -- '$P_TRAP' EXIT"
+p_case() {  # <variant>
+    local v="$1" lock="\$AITASKS_LOCK_DIR/p_$1" setup="" acq=""
+    local rearm="ait_archive_rearm_exit_trap"
+    local lock_a="registry_lock_acquire \"$lock\" 2 || exit 98
+registry_lock_release \"$lock\""
+    local lock_b="registry_lock_acquire \"$lock\" 2 || exit 98"
+    case "$v" in
+        direct)  setup="$rearm" ;;
+        lock-a)  acq="$lock_a" ;;
+        lock-b)  acq="$lock_b" ;;
+        wlock-a) setup="$rearm"; acq="$lock_a" ;;
+        wlock-b) setup="$rearm"; acq="$lock_b" ;;
+        txn)     setup="$rearm
+. \"\$SCRIPT_DIR/lib/txn_snapshot.sh\"
+txn_chain_exit_trap t" ;;
+    esac
+    run_case "
+t() { echo T >> \"\$MARK\"; }
+set -- alpha 'b c'
+trap -- $(printf '%q' "$P_TRAP") EXIT
+$setup
+$acq
+exit 4"
+}
+for v in direct lock-a lock-b wlock-a wlock-b txn; do
+    p_case "$v"
+    tag="P[$v]"
+    assert_eq "$tag: exit 4 survives" "4" "$RC"
+    assert_not_contains "$tag: no unbound positional parameter" "unbound variable" "$OUT"
+    assert_eq "$tag: the handler ran once" "1" "$(grep -c '^ARGS:' "$MARK" || true)"
+    assert_eq "$tag: the handler saw the script's arguments" \
+        "ARGS:2:alpha:b c" "$(grep '^ARGS:' "$MARK" | head -n1)"
+    seen="$(grep '^trap -- ' "$MARK" | head -n1)"
+    if [[ "$v" == txn ]]; then
+        assert_eq "$tag: the txn prepend ran once" "1" "$(m_count T)"
+        assert_contains "$tag: trap -p keeps the prepend head" "trap -- '__txn_chain_rc=" "$seen"
+        assert_contains "$tag: trap -p ends in the caller's own text" "; $P_TRAP' EXIT" "$seen"
+    else
+        assert_eq "$tag: trap -p shows the caller's own text" "$P_WANT" "$seen"
+    fi
+    assert_not_contains "$tag: no stray \"\$@\" in trap -p" '"$@"' "$seen"
+    assert_eq "$tag: swept" "0" "$LEFT"
+    assert_dir_not_exists "$tag: no lock left behind" "$AITASKS_LOCK_DIR/p_$v"
+done
+
+# --- R-term: re-arm idempotence for re-installed chain spellings (t2332) -------
+# The chain re-installed (from the trap text actually armed, so the fixture is
+# the same against any version of the lib) with a trailing terminator, behind a
+# newline-separated command, or behind a prefix and a terminator. A second
+# re-arm must stay a no-op: the stored caller is untouched, nothing recurses,
+# and the caller's handler runs exactly once.
+echo "--- R-term: re-arm idempotence for re-installed chain spellings ---"
+R_SEMI='trap -- "$now;" EXIT'
+R_NL=$'trap -- "t\n$now" EXIT'
+R_PFX='trap -- "t; $now;" EXIT'
+for spec in semi:0:R_SEMI nl:1:R_NL pfx:1:R_PFX; do
+    IFS=: read -r v want_t var <<<"$spec"
+    run_case "
+h() { echo H >> \"\$MARK\"; }
+t() { echo T >> \"\$MARK\"; }
+trap 'h' EXIT
+ait_archive_rearm_exit_trap
+cur=\"\$(trap -p EXIT)\"; cur=\"\${cur#trap -- }\"; cur=\"\${cur% EXIT}\"
+eval \"now=\$cur\"
+${!var}
+ait_archive_rearm_exit_trap
+echo \"STORED:\$_AIT_ARCHIVE_CALLER_EXIT_TRAP\"
+exit 0"
+    tag="R-term[$v]"
+    assert_eq "$tag: exits 0 (no recursion crash)" "0" "$RC"
+    assert_not_contains "$tag: no runaway nesting" "maximum function nesting" "$OUT"
+    assert_eq "$tag: the stored caller is untouched" "h" "$(sed -n 's/^STORED://p' <<<"$OUT")"
+    assert_eq "$tag: the caller's handler ran once" "1" "$(m_count H)"
+    assert_eq "$tag: the separated command ran $want_t time(s)" "$want_t" "$(m_count T)"
+    assert_eq "$tag: swept" "0" "$LEFT"
 done
 
 # --- R: real entry points ------------------------------------------------------
