@@ -83,9 +83,10 @@ names none. Its record (:class:`Direction`) holds the agent-written fields
 (freshness, checked_at, drift). ``digest`` names the retained baseline snapshot
 the summary was written from; a hash alone could say that something changed,
 never what. A direction's ``rev`` covers its whole block and nothing else, so
-a freshness verdict also carries a membership stamp (:func:`direction_stamp`)
-that is re-checked under the writer lock. A write that changes membership
-resets the freshness of the blocks it touches.
+a freshness verdict also carries a stamp (:func:`direction_stamp`) over the
+store-side inputs the rev misses -- the members, and the item a ``next: c<N>``
+points at -- that is re-checked under the writer lock. A write that changes
+membership resets the freshness of the blocks it touches.
 
 RECOVERY ITEMS. ``recovery-apply`` is the one verb that creates a ``recover:``
 item or changes its recorded incarnation; ``add`` refuses the ref, ``update``
@@ -1333,20 +1334,33 @@ def unassigned_items(store) -> list:
 
 
 def direction_stamp(store, slug: str, members: "list | None" = None) -> str:
-    """16 hex over the direction's members and their item revs.
+    """16 hex over every STORE-SIDE input of a freshness verdict that the
+    direction's own rev does not cover.
 
-    A direction's rev covers its block only; which items are members, and
-    their state and ref, live in the items. An item's rev changes with every
-    change to the item or its context, so this stamp moves when a member is
-    added, removed, re-pointed or changed in any field. A freshness verdict
-    carries the stamp it was computed from and applies only while it holds.
-    `members` is the direction's member list when the caller already has it
-    (`direction_members(store)[slug]`), so a listing builds the map once.
+    A direction's rev covers its block only. Two inputs live in the items:
+
+    * which items are members, and their state and ref. An item's rev changes
+      with every change to the item or its context, so the stamp moves when a
+      member is added, removed, re-pointed or changed in any field;
+    * the item a `next: c<N>` points at. It need not be a member, and closing
+      it changes neither the block nor the member list, so it is hashed too
+      (`next:c<N>@<item rev>`). A `next` that is empty or a task ref adds
+      nothing: a task file is outside the store.
+
+    A freshness verdict carries the stamp it was computed from and applies
+    only while it holds. `members` is the direction's member list when the
+    caller already has it (`direction_members(store)[slug]`), so a listing
+    builds the map once.
     """
     if members is None:
         members = direction_members(store).get(slug, [])
-    text = "\n".join(f"c{n}@{store.items[n].rev}" for n in members)
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    lines = [f"c{n}@{store.items[n].rev}" for n in members]
+    record = store.directions.get(slug)
+    m = re.match(r"^c([1-9][0-9]*)\Z", record.next) if record is not None else None
+    if m:
+        item = store.items.get(int(m.group(1)))
+        lines.append(f"next:c{m.group(1)}@{item.rev if item is not None else '-'}")
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()[:16]
 
 
 # --- directions: baseline snapshots --------------------------------------------

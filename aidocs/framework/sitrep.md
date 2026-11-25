@@ -22,7 +22,7 @@ User-facing pages: `website/content/docs/workflows/sitrep.md`,
 | harvest | `.aitask-scripts/aitask_sitrep_harvest.sh` | `lib/sitrep_harvest.py` | finished agents' wrap-ups → triage, task and trail items + retained passages; the confidence check; receipts gate `drop` / `purge` |
 | review corpus | `aitask_sitrep_harvest.sh case` (= `ait sitrep case`) | `lib/sitrep_corpus.py` | uncertain output kept verbatim with diagnostics and one review item; list / show / read / review / replay / export |
 | crash detector | `aitask_sitrep_harvest.sh crashed` | `lib/sitrep_crash.py` | one `recover:t<N>` recovery item per task whose agent is gone (crashed / orphan / stale lock), with a retained evidence survey; written only through `recovery-apply` |
-| refresh | `.aitask-scripts/aitask_sitrep_refresh.sh` | `lib/sitrep_refresh.py` | deterministic re-check of task, push, trail and recovery items (Part 1 only) |
+| refresh | `.aitask-scripts/aitask_sitrep_refresh.sh` | `lib/sitrep_refresh.py`, `lib/sitrep_direction.py` | deterministic re-check of task, push, trail and recovery items, then the freshness of every direction (Part 1 only); `snapshot` and `recheck` for a direction proposal |
 | window + facts | `ait sitrep` → `.aitask-scripts/aitask_sitrep.sh` | `open`: `monitor/sitrep_open.py` → `monitor/monitor_core.py` `spawn_sitrep`; `root` / `triage`: `lib/sitrep_cli.py` (stdlib; lib/ never imports the monitor package) | opens the sitrep agent in its own window; read-only facts for the skill |
 | TUI | `ait sitrep tui` → `.aitask-scripts/aitask_sitrep_tui.sh` | `sitrep_tui/` (`sitrep_tui_app.py`, `_model`, `_widgets`, `_actions`, `_requests`, `_trails`); delivery in `monitor/agent_request_delivery.py` | the list's read views, the deterministic actions (harvest + refresh, dismiss, restore, pick, board / trails jumps, push command), the guarded requests into the agent |
 | agent | `/aitask-sitrep` | `.claude/skills/aitask-sitrep/SKILL.md.j2` | triage, situation text, trail reports, pick advice, answers from the sources, Q&A log; handles the requests the TUI types |
@@ -152,9 +152,15 @@ cover membership.
 `current`. The refresh writes the verdict with `direction-freshness --batch`,
 which sets `freshness`, `checked_at` and `drift` and nothing else.
 
-A verdict also depends on which items are members and on their state and ref,
-which the direction's rev does not cover. `direction_stamp` is 16 hex
-characters over the members' ids and item revs, and `directions` prints it.
+A verdict also depends on inputs in the store that the direction's rev does
+not cover. `direction_stamp` is 16 hex characters over all of them, and
+`directions` prints it:
+
+- the members' ids and item revs, so it moves when a member is added, removed
+  or changed in any field;
+- the rev of the item a `next: c<N>` points at. That item need not be a
+  member, and closing it changes neither the block nor the member list.
+
 Each batch line carries the stamp the verdict was computed from, and the writer
 applies the line only while both the rev and the stamp still hold. Task files
 and trail artifacts are outside the store and cannot be checked under its
@@ -183,7 +189,7 @@ direction: sitrep
 member: c1|open|t2175_2
 member: c6|open|push:main@1a2b3c4d5e6f
 task: t2175_2|Implementing
-trail: art:trail-sitrep-1|v3:current
+trail: art:trail-sitrep-1|3f9a1c0b77de:current
 next: t2175_2|valid
 ```
 
@@ -207,27 +213,117 @@ next: t2175_2|valid
   `KEPT:<slug>|baseline_<status>` to a `current` or `stale` line over one,
   and `check-sources` reports `SOURCE_INVALID`.
 
-Three reason codes are part of this contract: `inputs_changed` for a digest
-mismatch with no classified line difference, `baseline_unreadable` and
-`baseline_too_large`, the last two with an `unknown` verdict.
+### The freshness verdict
+
+The refresh computes the verdict (`lib/sitrep_direction.py`), never the agent.
+After its item write it reads the store again, so a direction sees the item
+states the same pass just wrote, and for every direction it builds the snapshot
+of the inputs as they are now.
+
+| Line | One line per | Value |
+|---|---|---|
+| `member` | pending member | `<state>\|<ref>` |
+| `task` | task ref a pending member names (`t<N>[_<M>]` or `<project>#<N>[_<M>]`, any item kind) | the status of an active task; `archived:<status>`; `folded:t<N>` when the file is gone and another task's `folded_tasks` lists it; `missing`; `unreadable` |
+| `trail` | handle in `trails` | `<12 hex>:current` or `<12 hex>:stale`: the content hash of the trail and its drift verdict; `unreadable` |
+| `next` | the `next` pointer | `valid` (a pending item, or an active task that is not Done or Folded), `closed`, `missing`, `unreadable` |
+
+- An input that cannot be read has the value `unreadable`. It is never left
+  out, so a summary can be saved while a trail or a cross-repo task is out of
+  reach.
+- A trail is fetched once. Its hash and its drift verdict both come from the
+  bytes of that one fetch (the drift helper gets them as a file). Resolving the
+  handle a second time could pair one version's hash with another's verdict.
+- `recover:` and `push:` refs get no task line.
+
+The evidence has three parts. Each is collected by itself, so none hides
+another:
+
+| Part | When | Reasons |
+|---|---|---|
+| never summarised | the record has no digest | `never_summarized` |
+| could not be read | the snapshot is above the size limit | `baseline_too_large` |
+| | the record's baseline is not `ok` | `baseline_unreadable` |
+| | a value is `unreadable` now | `trail_unreadable`, `task_unreadable` (one cause per key) |
+| | the check did not finish (an error, the deadline) | `check_incomplete` |
+| classified differences | the baseline is `ok` | the codes of the next table |
+
+| Verdict | Condition | Reasons written |
+|---|---|---|
+| `unknown` | something could not be read | everything that was established: `never_summarized`, the unreadable inputs and the classified differences |
+| `stale` | otherwise, no digest | `never_summarized` |
+| `current` | otherwise, the snapshot's digest equals the record's | none |
+| `stale` | otherwise | the classified differences, or `inputs_changed` when there is none |
+
+So a baseline saved over an unreadable trail never reads `current`: while the
+trail is unreadable the verdict is `unknown`, and once it can be read its line
+differs from the saved one.
+
+| Code | A baseline line and the line now |
+|---|---|
+| `member_added` | a member line that the baseline does not have |
+| `member_closed` | a baseline member that is still a member and is now done or dismissed |
+| `member_removed` | a baseline member that no longer names the direction |
+| `task_completed` | a task value that became `Done` |
+| `task_archived` | a task value that became `archived:…` |
+| `task_deleted` | a task value that became `missing` |
+| `trail_stale` | the trail's verdict became `stale`; the key is `<handle>=<the trail's first drift code>` when that fits, else the handle |
+| `trail_new_version` | the trail's hash changed |
+| `next_invalid` | the same `next` key, with a value that is no longer `valid` |
+| `inputs_changed` | the digests differ and no line difference has a code (a task going from Ready to Implementing, a member's state or ref, a changed trail or `next` key) |
+
+Reasons are written in the order of these tables.
+
+- **`checked_at` means "verdict last changed".** A verdict equal to the stored
+  one (freshness and reasons) sends no batch line, so the block keeps its rev
+  and its stamp. A run reports such a direction as `unchanged`.
+- A direction with no block cannot hold a verdict. The run reports it
+  (`no_record`, stale with `never_summarized`) and writes nothing.
+- Directions run in the check time the item pass leaves. The one the deadline
+  interrupts is written `unknown` with `check_incomplete`. The ones after it
+  are not reached, keep their stored verdict and are counted in a warning.
+  They take turns by the refresh's attempt ledger, oldest attempt first, so a
+  trail that never answers cannot starve the others.
+- The pass never fails the run. Its failure is one warning line and the item
+  results stand.
+- Every run that reads the store also prints the number of pending items in no
+  direction, with or without directions.
+
+The wire lines (`REFRESH_DIRECTION`, `REFRESH_DIRECTIONS`,
+`REFRESH_UNASSIGNED` and the direction warnings) are in the header of
+`aitask_sitrep_refresh.sh`.
 
 ### Saving a proposal
 
 The baseline must be the evidence the summary was written from.
 
 1. When a proposal is drafted, the snapshot of each proposed member set is
-   retained and each summary is written from its snapshot. A baseline is never
-   taken again at write time.
+   retained and each summary is written from its snapshot
+   (`aitask_sitrep_refresh.sh snapshot`). A baseline is never taken again at
+   write time.
 2. The user confirms once.
-3. Before the first write, every snapshot is computed again. A different digest
-   means the evidence moved during the confirmation: nothing is written and the
-   proposal is revised. This is the check that sees inputs outside the store,
-   such as a task that closed.
+3. Before the first write, every snapshot is computed again
+   (`aitask_sitrep_refresh.sh recheck`, which exits non-zero unless every
+   digest is the same and every retained baseline still loads as `ok`). A
+   different digest means the evidence moved during the confirmation: nothing
+   is written and the proposal is revised. This is the check that sees inputs
+   outside the store, such as a task that closed. A baseline that no longer
+   verifies fails it too, with `baseline_unreadable`, because `direction-set`
+   would refuse it after the assignments had been written.
 4. The writes run in this order: `direction-assign --batch`, then
    `direction-set` per direction, then `direction-rank`.
 5. Under the lock, `direction-set` compares the baseline's member, trail and
    next lines with the store. A difference answers
    `EVIDENCE_CHANGED:<slug>|<kind>|<key>` and writes nothing.
+
+Both verbs read one line per direction from stdin,
+`<direction>|<members>|<trails>|<next>` (and `|<digest>` for `recheck`), where
+each of the three inputs is `=` for "as stored", `-` for none, or a value. They
+run under the refresh's deadline, and a prefix of results is never a success:
+the final `SNAPSHOTS:` or `RECHECK:same` line needs a result for every
+requested direction from a worker that finished. A run that was cut short names
+the missing directions and ends `…_FAILED:incomplete|<done> of <requested>`
+with exit 1. A proposal the writer would refuse is refused here first (exit
+2): an unknown member, or a `next` item that does not exist.
 
 Leaving a direction out of a proposal drops the proposed edits to it, and
 nothing else:
@@ -483,7 +579,8 @@ opened. The size cap is 256 KiB. A refused pointer reads `Not followed: <why>`.
   runs once at startup and on `r`, one run at a time. Each step runs even when
   the one before it failed. The panel shows three verdict lines
   (`summarize_harvest_all`, `summarize_crashed`, `RefreshReport.verdict`); a
-  refresh that succeeded but left items `unverified` or not reached is
+  refresh that succeeded but left items `unverified` or not reached, a
+  direction `unknown` or not reached, or whose direction pass failed is
   `RefreshReport.partial`, and the startup toast is then a warning.
 - **The agent's state** comes from `find_sitrep_roles`, polled off the event
   loop. A failed query reads as "unknown", never as "not running".
@@ -1072,6 +1169,7 @@ against the rendered skill.
 | `tests/test_sitrep_corpus.sh`, `tests/test_sitrep_corpus.py`, `tests/test_sitrep_corpus_fixtures.py` | the confidence check (every reason, per-occurrence pairing, negatives), legacy receipts, case files and provenance, faults, the replay / export loop, committed fixtures |
 | `tests/test_sitrep_crash.py`, `tests/test_sitrep_crash.sh` | the crash detector: the decision table per row (incl. the "unknown is not crashed" and other-host negative controls), the episode key, evidence extraction (phase, plan freshness, shared-tree attribution, overlaps), idempotence, the read-vs-dismiss race, end to end with real lock refs and real dead and live PIDs |
 | `tests/test_sitrep_refresh.sh`, `tests/test_sitrep_refresh.py`, `tests/test_monitor_sitrep_refresh.py` | refresh and its monitor tick; Tests 15 (recovery items) and 16 (fairness under a stalled check, with a delete-the-ledger negative control) of the `.sh`; `CrashDetectJobTests` (the detector step of the tick) |
+| `tests/test_sitrep_direction.py`, Tests 17 to 22 of `tests/test_sitrep_refresh.sh` | direction freshness: the snapshot grammar, one case per reason, every combination of the verdict's evidence (incl. "unreadable is never current"), the one-fetch trail read under a handle repointed between reads, the unassigned count, the budget and the ledger rotation, the stamp race (incl. a `next` item that is not a member), and the proposal verbs with a recheck cut short |
 | `tests/test_sitrep_window.py` | lookup matcher, spawn decisions, the CLI (mocks) |
 | `tests/test_sitrep_window_live.sh` | the spawn against a private tmux server (cleanup hook stubbed) |
 | `tests/test_sitrep_window_hook_live.sh` | the window under the REAL companion cleanup hook: the agent exits → its pane goes, the TUI and companion stay; `ait sitrep` respawns the agent above the TUI |

@@ -134,6 +134,41 @@ The refresh never creates a store: a root without an established store is
 ``REFRESH_NONE:no_store`` and nothing is written (the writer's first-mutation
 init must never run from here). The wire contract of the entry point is in
 ``aitask_sitrep_refresh.sh``.
+
+DIRECTIONS (t2335_2). After the item write the parent runs a SECOND worker
+(``dworker --mode refresh``), under the same deadline and the same
+kill-the-group rule, and writes its verdicts with ``direction-freshness
+--batch``. It is a second worker, not a second half of the first, because a
+direction's verdict reads the item states this pass just wrote, and its batch
+line must carry a stamp (``sitrep_todo.direction_stamp``) taken from a store
+snapshot loaded AFTER that write -- item refresh bumps member revs.
+
+* What is computed, and the verdict rules: ``lib/sitrep_direction.py``.
+* A trail is fetched ONCE per handle; its hash and its drift verdict both come
+  from those bytes (``load_trail`` then ``drift_facts`` on a file).
+* A direction is written only when its verdict (freshness and reasons) differs
+  from the stored one, so its ``checked_at`` means "verdict last changed". The
+  line carries the rev and the stamp of its ``DSTART``; the writer answers
+  ``STALE:`` when either moved, which is reported and never retried.
+* The direction the deadline interrupts is written ``unknown`` with
+  ``check_incomplete`` (an unfinished check is never ``current``); the ones
+  after it are not reached and keep their stored verdict. Directions are
+  ordered by the attempt ledger's ``directions`` map, oldest attempt first, so
+  a stalled trail cannot starve the others.
+* The phase runs in the check time the item pass left and never fails the run:
+  ``direction_phase`` turns any failure into one warning line.
+* It also counts the pending items in no direction, on every run that reads
+  the store, with or without directions.
+
+``dworker --mode snapshot|recheck`` serves the two proposal verbs
+(``cmd_proposal``): the same reads for a PROPOSED member set, with the rule
+that a prefix of results is never a success (``proposal_complete``).
+
+DIRECTION WORKER LINE PROTOCOL: the docstring of :class:`DirectionStream`.
+
+TEST SEAMS (test-only): AITASK_SITREP_REFRESH_TRAIL_GATHER_SH is the drift
+helper; AITASK_SITREP_REFRESH_DIRECTION_PAUSE_FIFO pauses the run before the
+direction write (point ``refresh:before_direction_write``).
 """
 
 from __future__ import annotations
@@ -146,6 +181,7 @@ import math
 import os
 import re
 import selectors
+import shutil
 import signal
 import subprocess
 import sys
@@ -328,10 +364,8 @@ def attempts_path(root: str):
     return os.path.join(os.path.realpath(common), ATTEMPTS_REL)
 
 
-def read_attempts(path) -> dict:
-    """{item num: stamp}. Never raises: an absent, unreadable or malformed
-    ledger is {}, and a malformed entry is dropped on its own -- a scheduling
-    hint must never stop a refresh."""
+def _read_ledger(path, section: str) -> dict:
+    """One map of the ledger file, or {} (absent, unreadable, malformed)."""
     if not path:
         return {}
     try:
@@ -341,9 +375,15 @@ def read_attempts(path) -> dict:
         return {}
     if not isinstance(doc, dict) or doc.get("version") != 1:
         return {}
-    raw = doc.get("attempts")
-    if not isinstance(raw, dict):
-        return {}
+    raw = doc.get(section)
+    return raw if isinstance(raw, dict) else {}
+
+
+def read_attempts(path) -> dict:
+    """{item num: stamp}. Never raises: an absent, unreadable or malformed
+    ledger is {}, and a malformed entry is dropped on its own -- a scheduling
+    hint must never stop a refresh."""
+    raw = _read_ledger(path, "attempts")
     out = {}
     for k, v in raw.items():
         if not (isinstance(k, str) and _ATTEMPT_KEY_RE.match(k)
@@ -356,6 +396,25 @@ def read_attempts(path) -> dict:
     return out
 
 
+def read_direction_attempts(path) -> dict:
+    """{direction slug: stamp}: the ledger's second map (t2335_2), with the
+    same never-raises rule. A ledger written before it existed has none."""
+    raw = _read_ledger(path, "directions")
+    return {k: v for k, v in raw.items()
+            if isinstance(k, str) and st.DIRECTION_RE.match(k)
+            and isinstance(v, str) and _TS_RE.match(v)}
+
+
+def order_directions(slugs: list, attempts: dict) -> list:
+    """Oldest attempt first: `never`, then ascending stamp; ties by slug. A
+    direction's `checked_at` moves only with its verdict, so, as for recovery
+    items, its turn comes from the attempt ledger."""
+    def key(slug):
+        stamp = attempts.get(slug, "never")
+        return (stamp != "never", stamp, slug)
+    return sorted(slugs, key=key)
+
+
 def _days_before(ts: str, days: int) -> str:
     t = _dt.datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ") - _dt.timedelta(days=days)
     return t.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -363,8 +422,8 @@ def _days_before(ts: str, days: int) -> str:
 
 def merge_attempts(old: dict, reached, ts: str,
                    max_age_days: int = ATTEMPT_MAX_AGE_DAYS) -> dict:
-    """The ledger after a run at `ts` that reached `reached` (item nums,
-    finished OR interrupted). Entries older than `max_age_days` are pruned: a
+    """The ledger after a run at `ts` that reached `reached` (item nums, or
+    direction slugs for the directions map; finished OR interrupted). Entries older than `max_age_days` are pruned: a
     pruned entry reads `never` again, which can only move its target forward."""
     floor = _days_before(ts, max_age_days)
     out = {n: s for n, s in old.items() if s >= floor}
@@ -373,12 +432,15 @@ def merge_attempts(old: dict, reached, ts: str,
     return out
 
 
-def write_attempts(path: str, attempts: dict) -> None:
+def write_attempts(path: str, attempts: dict, directions=None) -> None:
     """Atomic replace through `atomic_write` (stage beside the target, then
-    rename). Raises OSError."""
+    rename). Raises OSError. Each caller passes the map it did not change as
+    it read it, so neither phase drops the other's stamps."""
     from atomic_write import atomic_write_text
     os.makedirs(os.path.dirname(path), exist_ok=True)
     doc = {"version": 1, "attempts": {str(n): attempts[n] for n in sorted(attempts)}}
+    if directions:
+        doc["directions"] = {s: directions[s] for s in sorted(directions)}
     atomic_write_text(path, json.dumps(doc, indent=1, sort_keys=True) + "\n")
 
 
@@ -767,20 +829,71 @@ def push_verdict(root: str, branch: str, sha: str) -> Verdict:
 
 # --- trail --------------------------------------------------------------------
 
-def run_drift(root: str, handle: str) -> str:
+def _drift_helper() -> str:
+    """The drift helper: AITASK_SITREP_REFRESH_TRAIL_GATHER_SH (test-only) or
+    the real `aitask_trail_gather.sh`."""
+    return os.environ.get("AITASK_SITREP_REFRESH_TRAIL_GATHER_SH", "") or TRAIL_GATHER_SH
+
+
+def _drift_output(root: str, trail: str) -> tuple:
+    """Run the drift helper on `trail` (an `art:` handle, which the helper
+    resolves itself, or a trail FILE): `(rc, lines)`. `rc` is None when the
+    call did not run to an exit (a timeout, an OSError); `lines` are ALL the
+    non-empty stdout lines, stripped. Both readers below decide from this
+    pair, so neither can lose what the other needs."""
     try:
-        p = subprocess.run([TRAIL_GATHER_SH, "drift", "--trail", handle],
+        p = subprocess.run([_drift_helper(), "drift", "--trail", trail],
                            capture_output=True, text=True, timeout=DRIFT_CAP, cwd=root)
     except (subprocess.TimeoutExpired, OSError):
+        return None, []
+    return p.returncode, [ln.strip() for ln in p.stdout.splitlines() if ln.strip()]
+
+
+def run_drift(root: str, handle: str) -> str:
+    """The drift text of a trail ITEM's outcome: `drift unavailable` (the call
+    failed, exited non-zero or printed nothing), `drift CURRENT`,
+    `drift STALE (<number of DRIFT: lines>)`, or `drift error` (the helper
+    answered something else, such as its `ERROR:` line)."""
+    rc, lines = _drift_output(root, handle)
+    if rc is None:
         return "drift unavailable"
-    lines = [ln.strip() for ln in p.stdout.splitlines() if ln.strip()]
-    if p.returncode != 0 or not lines:
+    if rc != 0 or not lines:
         return "drift unavailable"
     if lines[0] == "CURRENT":
         return "drift CURRENT"
     if lines[0] == "STALE":
         return f"drift STALE ({sum(1 for ln in lines[1:] if ln.startswith('DRIFT:'))})"
     return "drift error"
+
+
+def drift_facts(root: str, path: str) -> tuple:
+    """`(verdict, first DRIFT code)` of a trail FILE, for a direction's trail
+    line: `("current", "")`, `("stale", <code>)`, or `("", "")` when the helper
+    gave no verdict -- both of `run_drift`'s error texts, which a direction
+    reads as `unreadable`. The caller passes the bytes it hashed, as a file, so
+    hash and verdict describe one version of the trail."""
+    rc, lines = _drift_output(root, path)
+    if rc is None or rc != 0 or not lines:
+        return "", ""
+    if lines[0] == "CURRENT":
+        return "current", ""
+    if lines[0] == "STALE":
+        for ln in lines[1:]:
+            if ln.startswith("DRIFT:"):
+                code = ln[len("DRIFT:"):].split("|", 1)[0]
+                return "stale", code if st.DRIFT_CODE_RE.match(code) else ""
+        return "stale", ""
+    return "", ""
+
+
+def load_trail(handle: str):
+    """`trail_discovery.load_trail_blob` through the test seam
+    AITASK_SITREP_REFRESH_ARTIFACT_SH (one `artifact get`)."""
+    import trail_discovery
+    seam = os.environ.get("AITASK_SITREP_REFRESH_ARTIFACT_SH", "")
+    if seam:
+        trail_discovery.ARTIFACT_SCRIPT = Path(seam)
+    return trail_discovery.load_trail_blob(handle)
 
 
 def entry_label(project: str, tid: str, local: str) -> str:
@@ -954,11 +1067,7 @@ class Checker:
         handle = trails[0]
         if not _TRAIL_HANDLE_RE.match(handle):
             return Verdict("unknown", f"unsupported trail pointer {clean_text(handle)}")
-        import trail_discovery
-        seam = os.environ.get("AITASK_SITREP_REFRESH_ARTIFACT_SH", "")
-        if seam:
-            trail_discovery.ARTIFACT_SCRIPT = Path(seam)
-        loaded = trail_discovery.load_trail_blob(handle)
+        loaded = load_trail(handle)
         doc, error = loaded[0], loaded[1]
         if doc is None:
             return Verdict("unknown", fit_outcome([f"trail unreadable: {error or handle}"]))
@@ -1008,6 +1117,9 @@ def cmd_worker(args) -> int:
     except st.FormatError as e:
         _emit(f"FAILED:store_unusable:{clean_text(e)}")
         return 0
+    # The parent runs the direction phase after its item write; this count lets
+    # it say how many directions a run with no check time left did not reach.
+    _emit(f"DIRECTIONS:{len(st.known_directions(snapshot))}")
     targets = select_targets(snapshot)
     if not targets:
         _emit("NONE:no_targets")
@@ -1036,6 +1148,121 @@ def cmd_worker(args) -> int:
         except Exception as exc:  # noqa: BLE001 - one target never ends the run
             v = Verdict(failed, f"check error: {type(exc).__name__}")
         _emit(f"VERDICT:c{t.num}|{v.state}|{fit_outcome([v.outcome])}")
+    return 0
+
+
+# --- the direction worker (t2335_2) ---------------------------------------------
+
+def _unreadable_field(pairs) -> str:
+    return ",".join(f"{kind}:{key}" for kind, key in pairs)
+
+
+def _dworker_refresh(sd, store, store_dir: str, root: str, is_git: bool, reader) -> None:
+    members = st.direction_members(store)
+    slugs = st.known_directions(store)
+    _emit(f"UNASSIGNED:{len(st.unassigned_items(store))}")
+    if is_git and slugs:
+        ledger = attempts_path(root)
+        if ledger:
+            _emit(f"ATTEMPTS:{ledger}")
+            slugs = order_directions(slugs, read_direction_attempts(ledger))
+    _emit(f"DTARGETS:{len(slugs)}")
+    for slug in slugs:
+        record = store.directions.get(slug)
+        nums = members.get(slug, [])
+        # The stamp is taken BEFORE the reads, from the snapshot the verdict is
+        # computed from: the parent sends it back with the verdict, and the
+        # writer applies the line only while it still holds.
+        stamp = st.direction_stamp(store, slug, nums)
+        old_drift = sd.render_drift(record.drift) if record is not None else ""
+        _emit(f"DSTART:{slug}|{record.rev if record is not None and record.rev else '-'}|"
+              f"{stamp}|{record.freshness if record is not None else 'unknown'}|{old_drift}")
+        if record is None:
+            # Nothing can hold a verdict for a direction with no block.
+            _emit(f"DVERDICT:{slug}|no_record|"
+                  f"{sd.render_drift(sd.reasons([('never_summarized', '')]))}")
+            continue
+        try:
+            snap = sd.snapshot_for(store, slug, reader, members=nums)
+            fresh, drift = sd.verdict(sd.evidence(record, store_dir, slug, snap))
+        except Exception:  # noqa: BLE001 - one direction never ends the run
+            fresh, drift = sd.incomplete()
+        _emit(f"DVERDICT:{slug}|{fresh}|{sd.render_drift(drift)}")
+
+
+def _dworker_proposal(sd, store, store_dir: str, mode: str, spec: str, out_dir: str,
+                      reader) -> None:
+    try:
+        with open(spec, encoding="utf-8") as fh:
+            proposals = sd.parse_proposal(fh.read(), with_digest=(mode == "recheck"))
+        for p in proposals:
+            for n in p.members or []:
+                if n not in store.items:
+                    raise st.RequestError(f"direction {p.slug}: no item c{n}")
+            # The writer's rule for `direction-set --next c<N>`: it must name
+            # an existing item. A proposal it would refuse must not pass here.
+            m = re.match(r"^c([1-9][0-9]*)\Z", p.next or "")
+            if m and int(m.group(1)) not in store.items:
+                raise st.RequestError(f"direction {p.slug}: next {p.next} names no item")
+    except (OSError, st.RequestError) as e:
+        _emit(f"BADREQ:{clean_text(e)}")
+        return
+    _emit(f"DTARGETS:{len(proposals)}")
+    for i, p in enumerate(proposals):
+        _emit(f"DSTART:{p.slug}|-|-|-|")
+        try:
+            snap = sd.snapshot_for(store, p.slug, reader, p.members, p.trails, p.next)
+            if mode == "recheck":
+                # Never short-cut on an equal digest: the retained baseline
+                # must still load as `ok` (see sd.differences).
+                drift = sd.differences(store_dir, p.slug, p.digest, snap)
+                _emit(f"DCHECK:{p.slug}|{p.digest}|{snap.digest}|{sd.render_drift(drift)}")
+                continue
+            path = ""
+            if not snap.too_large:
+                path = os.path.join(out_dir, f"snapshot_{i}.txt")
+                with open(path, "w", encoding="utf-8", newline="") as fh:
+                    fh.write(snap.text)
+            _emit(f"DSNAP:{p.slug}|{snap.digest}|{snap.size}|{path}|{len(snap.members)}|"
+                  f"{_unreadable_field(snap.unreadable)}")
+        except Exception as exc:  # noqa: BLE001 - no result for this direction
+            _emit(f"DERROR:{p.slug}|{type(exc).__name__}")
+
+
+def cmd_dworker(args) -> int:
+    """The direction worker: `--mode refresh` computes the verdict of every
+    known direction of the store as it is NOW (the parent runs it after its
+    item write); `--mode snapshot|recheck` reads the proposal lines of `--spec`.
+    It writes nothing but trail bytes and snapshot text under `--out`."""
+    import sitrep_direction as sd
+    import sitrep_harvest
+    _watch_parent(args.parent if args.parent else os.getppid())
+    try:
+        root, is_git = sitrep_harvest.canonical_root(os.path.abspath(args.root))
+    except sitrep_harvest.HarvestFailure as e:
+        _emit(f"FAILED:root:{e}")
+        return 0
+    _emit(f"ROOT:{root}")
+    store_dir = os.path.join(root, STORE_NAME)
+    if not os.path.isdir(store_dir) or "ESTABLISHED=0" in st.store_state(store_dir):
+        _emit("NONE:no_store")
+        return 0
+    try:
+        store = st.load_todo_for_read(store_dir)
+    except st.FormatError as e:
+        _emit(f"FAILED:store_unusable:{clean_text(e)}")
+        return 0
+    os.chdir(root)  # the artifact CLI and trail libs are cwd-relative
+    # Every temp file of this worker and of the helpers it runs (the trail
+    # loader's `artifact get` target among them) goes under --out, which the
+    # parent removes: a deadline kill never runs a `finally` in here.
+    tempfile.tempdir = args.out
+    os.environ["TMPDIR"] = args.out
+    reader = sd.Reader(Checker(root), load_trail, drift_facts, args.out)
+    if args.mode == "refresh":
+        _dworker_refresh(sd, store, store_dir, root, is_git, reader)
+    else:
+        _dworker_proposal(sd, store, store_dir, args.mode, args.spec, args.out, reader)
     return 0
 
 
@@ -1070,6 +1297,7 @@ class Stream:
         self.none = ""
         self.failed = ""
         self.targets = 0
+        self.directions = 0      # known directions in the worker's snapshot
         self.attempts = ""       # the recovery attempt ledger's path, if any
         self.lines = []          # finished Line records
         self.open = None         # the START without a VERDICT yet
@@ -1087,6 +1315,8 @@ class Stream:
             self.failed = rest
         elif tag == "TARGETS" and self.root and re.match(r"^\d+\Z", rest):
             self.targets = int(rest)
+        elif tag == "DIRECTIONS" and self.root and re.match(r"^\d{1,9}\Z", rest):
+            self.directions = int(rest)
         elif tag == "START" and self.root:
             if self.open is not None:
                 raise ProtocolError(f"START while c{self.open.num} is open")
@@ -1126,6 +1356,166 @@ class Stream:
         return out
 
 
+@dataclasses.dataclass
+class DLine:
+    """One direction's record in the direction worker's stream."""
+    slug: str
+    rev: int = 0              # 0: no block, or a block that is not stamped yet
+    stamp: str = ""
+    old_fresh: str = ""
+    old_drift: str = ""
+    kind: str = ""            # verdict | snap | check | error
+    state: str = ""           # verdict: current | stale | unknown | no_record
+    drift: str = ""
+    interrupted: bool = False
+    digest: str = ""          # snap / check: the snapshot's digest now
+    saved: str = ""           # check: the digest the proposal was saved with
+    size: int = 0
+    file: str = ""            # snap: the snapshot text ("" when above the limit)
+    pending: int = 0
+    unreadable: tuple = ()    # snap: ((kind, key), ...)
+
+
+class DirectionStream:
+    """The parent's view of the direction worker's line stream (pure).
+
+        ROOT:<canonical root>
+        NONE:no_store | FAILED:<reason> | BADREQ:<message>
+        ATTEMPTS:<ledger path>                 (optional, before DTARGETS)
+        UNASSIGNED:<n>                         (refresh mode)
+        DTARGETS:<n>
+        DSTART:<slug>|<rev or ->|<stamp or ->|<old freshness or ->|<old drift>
+        DVERDICT:<slug>|<current|stale|unknown|no_record>|<drift>
+        DSNAP:<slug>|<digest>|<bytes>|<file or empty>|<pending>|<kind:key,...>
+        DCHECK:<slug>|<saved digest>|<digest now>|<drift>
+        DERROR:<slug>|<reason>
+
+    Each DSTART is closed by exactly one of the four result lines.
+    """
+
+    def __init__(self):
+        self.root = ""
+        self.none = ""
+        self.failed = ""
+        self.bad_request = ""
+        self.attempts = ""
+        self.unassigned = None
+        self.targets = None
+        self.lines = []
+        self.open = None
+
+    def _close(self, slug: str, raw: str) -> DLine:
+        if self.open is None or self.open.slug != slug:
+            raise ProtocolError(f"result without its DSTART: {raw!r}")
+        ln, self.open = self.open, None
+        self.lines.append(ln)
+        return ln
+
+    @staticmethod
+    def _drift(text: str, raw: str) -> str:
+        try:
+            st.parse_drift(text)
+        except st.RequestError:
+            raise ProtocolError(f"bad drift in {raw!r}") from None
+        return text
+
+    def feed(self, raw: str) -> None:
+        tag, _, rest = raw.partition(":")
+        digits = re.compile(r"^\d{1,9}\Z")
+        if tag == "ROOT" and not self.root:
+            self.root = rest
+        elif tag == "NONE" and self.root:
+            self.none = rest
+        elif tag == "FAILED":
+            self.failed = rest
+        elif tag == "BADREQ" and self.root:
+            self.bad_request = rest
+        elif (tag == "ATTEMPTS" and self.root and not self.attempts
+              and self.targets is None and os.path.isabs(rest)):
+            self.attempts = rest
+        elif tag == "UNASSIGNED" and self.root and digits.match(rest):
+            self.unassigned = int(rest)
+        elif tag == "DTARGETS" and self.root and digits.match(rest):
+            self.targets = int(rest)
+        elif tag == "DSTART" and self.root:
+            if self.open is not None:
+                raise ProtocolError(f"DSTART while {self.open.slug} is open")
+            parts = rest.split("|", 4)
+            if (len(parts) != 5 or not st.DIRECTION_RE.match(parts[0])
+                    or not re.match(r"^(-|[1-9][0-9]*)\Z", parts[1])
+                    or not (parts[2] == "-" or st.DIGEST_RE.match(parts[2]))
+                    or parts[3] not in st.FRESHNESS + ("-",)):
+                raise ProtocolError(f"bad DSTART {raw!r}")
+            self.open = DLine(parts[0], 0 if parts[1] == "-" else int(parts[1]),
+                              parts[2], parts[3], parts[4])
+        elif tag == "DVERDICT" and self.root:
+            parts = rest.split("|", 2)
+            if len(parts) != 3 or parts[1] not in st.FRESHNESS + ("no_record",):
+                raise ProtocolError(f"bad DVERDICT {raw!r}")
+            drift = self._drift(parts[2], raw)
+            if (parts[1] == "current") == bool(drift) and parts[1] in ("current", "stale"):
+                raise ProtocolError(f"DVERDICT drift does not fit its state: {raw!r}")
+            ln = self._close(parts[0], raw)
+            ln.kind, ln.state, ln.drift = "verdict", parts[1], drift
+        elif tag == "DSNAP" and self.root:
+            parts = rest.split("|", 5)
+            if (len(parts) != 6 or not st.DIGEST_RE.match(parts[1])
+                    or not digits.match(parts[2]) or not digits.match(parts[4])):
+                raise ProtocolError(f"bad DSNAP {raw!r}")
+            ln = self._close(parts[0], raw)
+            ln.kind, ln.digest, ln.size, ln.file = "snap", parts[1], int(parts[2]), parts[3]
+            ln.pending = int(parts[4])
+            ln.unreadable = tuple(tuple(tok.split(":", 1)) for tok in parts[5].split(",")
+                                  if ":" in tok)
+        elif tag == "DCHECK" and self.root:
+            parts = rest.split("|", 3)
+            if (len(parts) != 4 or not st.DIGEST_RE.match(parts[1])
+                    or not st.DIGEST_RE.match(parts[2])):
+                raise ProtocolError(f"bad DCHECK {raw!r}")
+            drift = self._drift(parts[3], raw)
+            ln = self._close(parts[0], raw)
+            ln.kind, ln.saved, ln.digest, ln.drift = "check", parts[1], parts[2], drift
+        elif tag == "DERROR" and self.root:
+            parts = rest.split("|", 1)
+            ln = self._close(parts[0], raw)
+            ln.kind, ln.drift = "error", parts[1] if len(parts) > 1 else ""
+        else:
+            raise ProtocolError(f"unexpected direction worker line {raw!r}")
+
+    def close(self, interrupted: bool) -> list:
+        """The verdict lines of a REFRESH run: the finished ones, plus the
+        direction the deadline interrupted -- `unknown` with `check_incomplete`,
+        carrying the rev and stamp of ITS DSTART. Never used for a proposal
+        run, where an unfinished direction is no result at all."""
+        import sitrep_direction as sd
+        out = [ln for ln in self.lines if ln.kind == "verdict"]
+        if self.open is not None:
+            if not interrupted:
+                raise ProtocolError(f"direction worker ended with {self.open.slug} open")
+            ln, self.open = self.open, None
+            fresh, drift = sd.incomplete()
+            ln.kind, ln.state, ln.drift = "verdict", fresh, sd.render_drift(drift)
+            ln.interrupted = True
+            out.append(ln)
+        return out
+
+
+def proposal_complete(requested: list, stream, interrupted: bool, rc) -> tuple:
+    """(complete, missing slugs) of a proposal run (`snapshot` / `recheck`).
+
+    The worker is deadline-bound, so a PREFIX of results must never read as
+    the whole answer. Complete means: the worker exited 0, the deadline did
+    not interrupt it, no DSTART is open, and it returned exactly one result
+    for every requested direction and for no other. The success line of both
+    verbs is reachable only through this check."""
+    got = [ln.slug for ln in stream.lines if ln.kind in ("snap", "check")]
+    missing = [s for s in requested if s not in got]
+    complete = (rc == 0 and not interrupted and stream.open is None
+                and not stream.failed and not stream.none
+                and sorted(got) == sorted(requested))
+    return complete, missing
+
+
 def _kill_group(proc) -> None:
     """SIGKILL the child's whole process group. Only ever called while the
     group leader is still UNREAPED (alive or a zombie): until it is reaped its
@@ -1151,10 +1541,13 @@ def _exited_unreaped(pid: int, timeout: float) -> bool:
         time.sleep(0.02)
 
 
-def supervise(cmd: list, deadline: Deadline, env=None):
-    """Run the worker in its own session; return (Stream, interrupted, rc, err).
-    At the check deadline the whole process group is killed."""
-    stream = Stream()
+def supervise(cmd: list, deadline: Deadline, env=None, stream=None):
+    """Run a worker in its own session; return (stream, interrupted, rc, err).
+    At the check deadline the whole process group is killed. `stream` is the
+    line parser (`Stream` for the item worker, `DirectionStream` for the
+    direction worker); both workers share this loop."""
+    if stream is None:
+        stream = Stream()
     errf = tempfile.TemporaryFile()
     try:
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -1206,8 +1599,8 @@ def supervise(cmd: list, deadline: Deadline, env=None):
     return stream, interrupted, rc, err
 
 
-def _pause(point: str) -> None:
-    fifo = os.environ.get("AITASK_SITREP_REFRESH_PAUSE_FIFO", "")
+def _pause(point: str, var: str = "AITASK_SITREP_REFRESH_PAUSE_FIFO") -> None:
+    fifo = os.environ.get(var, "")
     if not fifo:
         return
     with open(fifo + ".reached", "w", encoding="utf-8") as fh:
@@ -1216,8 +1609,10 @@ def _pause(point: str) -> None:
         fh.readline()
 
 
-def run_writer(root: str, batch: str, deadline: Deadline, restart: bool):
-    """`set-state --batch` from what is left of the budget; returns its lines.
+def run_writer(root: str, batch: str, deadline: Deadline, restart: bool,
+               verb=("set-state", "--batch")):
+    """One writer verb (`set-state --batch` unless `verb` says otherwise) with
+    `batch` on stdin, from what is left of the budget; returns its lines.
     `restart`: the pause seam held the run, so the write gets a fresh reserve."""
     left = deadline.reserve if restart else deadline.run_left()
     if left <= 0:
@@ -1225,7 +1620,7 @@ def run_writer(root: str, batch: str, deadline: Deadline, restart: bool):
     env = dict(os.environ, AITASK_SITREP_DIR=os.path.join(root, STORE_NAME),
                AITASK_SITREP_LOCK_TIMEOUT=str(int(max(1, min(10, left - 3)))))
     try:
-        proc = subprocess.Popen([WRITER, "set-state", "--batch"], stdin=subprocess.PIPE,
+        proc = subprocess.Popen([WRITER, *verb], stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 cwd=root, env=env, start_new_session=True)
     except OSError as e:
@@ -1258,7 +1653,355 @@ def _results(writer_lines: list) -> dict:
     return res
 
 
+# --- run directories ------------------------------------------------------------
+#
+# Every temp file of a run lives in a directory its PARENT creates and removes.
+# A parent killed from outside (a caller's hard timeout) runs no `finally`, so
+# a later run reclaims what it left. Ownership is proven by a LOCK, never by a
+# pid or an age: the owner holds an exclusive `flock` on `<dir>/.owner.lock`
+# for as long as it lives, and the kernel releases it when the process dies,
+# however it dies. A pid proves nothing across pid namespaces that share a
+# temp directory (`kill(pid, 0)` answers "no such process" for a live owner in
+# another namespace), and a timestamp cannot prove that an owner stopped.
+
+TMP_PREFIX = "ait_sitrep_tmp_"
+_TMP_NAME_RE = re.compile(r"^ait_sitrep_tmp_[A-Za-z0-9_]+\Z")
+OWNER_LOCK = ".owner.lock"
+_RUN_LOCKS: dict = {}       # run directory -> the fd holding its owner lock
+
+
+def make_run_dir(base=None) -> str:
+    """A fresh run directory, with this process holding its owner lock.
+
+    The lock file is created under another name, locked, and only then renamed
+    to OWNER_LOCK (the lock belongs to the open file, so it survives the
+    rename). A sweeper only ever looks at OWNER_LOCK, so the file it can see
+    is already locked: there is no moment at which a live directory looks
+    abandoned. If the lock cannot be taken the directory has no OWNER_LOCK,
+    which a sweeper reads as "unverified" and keeps."""
+    import fcntl
+    path = tempfile.mkdtemp(prefix=TMP_PREFIX, dir=base)
+    try:
+        staged = os.path.join(path, ".owner.new")
+        fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            os.rename(staged, os.path.join(path, OWNER_LOCK))
+        except OSError:
+            os.close(fd)
+            raise
+        _RUN_LOCKS[path] = fd
+    except OSError:
+        pass
+    return path
+
+
+def remove_run_dir(path: str) -> None:
+    """Remove this process's own run directory and release its lock."""
+    shutil.rmtree(path, ignore_errors=True)
+    fd = _RUN_LOCKS.pop(path, None)
+    if fd is not None:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def reclaim_run_dirs(base=None) -> list:
+    """Remove run directories that provably have no owner; returns their paths.
+
+    A directory is reclaimed only when ALL hold: its name is a run directory's,
+    it is a real directory (not a symlink) owned by this user, it holds a
+    regular OWNER_LOCK file, and THIS process could take the exclusive lock on
+    that file -- which is positive evidence that no process holds it. Anything
+    else is kept: a lock that is held (a live owner, in this pid namespace or
+    another), a directory with no lock file, a lock file that cannot be opened
+    or locked. Neither a pid nor an age is ever consulted. The tree is removed
+    while the lock is held, so two sweepers cannot both act on it.
+    Best-effort: one entry's error never stops the sweep, and nothing raises.
+
+    This DELETES. Only a command that may write calls it: a refresh run that
+    is not `--dry-run`, and `snapshot`. `--dry-run` and `recheck` promise to
+    change nothing and never sweep."""
+    import fcntl
+    import stat as _stat
+    removed = []
+    try:
+        base = base or tempfile.gettempdir()
+        names = os.listdir(base)
+    except OSError:
+        return removed
+    for name in names:
+        fd = None
+        try:
+            if not _TMP_NAME_RE.match(name):
+                continue
+            path = os.path.join(base, name)
+            if path in _RUN_LOCKS:
+                continue
+            info = os.lstat(path)
+            if not _stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+                continue
+            lock = os.path.join(path, OWNER_LOCK)
+            fd = os.open(lock, os.O_RDWR | os.O_NOFOLLOW)
+            if not _stat.S_ISREG(os.fstat(fd).st_mode):
+                continue
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)   # held -> OSError -> kept
+            shutil.rmtree(path, ignore_errors=True)
+            if not os.path.lexists(path):
+                removed.append(path)
+        except Exception:  # noqa: BLE001 - unverified: keep it, go on
+            continue
+        finally:
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+    return removed
+
+
+def _dworker_cmd(mode: str, root: str, out_dir: str, spec: str = "") -> list:
+    cmd = [sys.executable, os.path.abspath(__file__), "dworker", "--mode", mode,
+           "--root", root, "--parent", str(os.getpid()), "--out", out_dir]
+    return cmd + (["--spec", spec] if spec else [])
+
+
+def _freshness_results(writer_lines: list) -> dict:
+    """{slug: result word} from `direction-freshness --batch` output."""
+    res = {}
+    for ln in writer_lines:
+        tag, _, rest = ln.partition(":")
+        parts = rest.split("|")
+        if tag == "FRESHNESS":
+            res[parts[0]] = "applied"
+        elif tag == "STALE":
+            res[parts[0]] = "stale"
+        elif tag == "NOT_FOUND":
+            res[parts[0]] = "not_found"
+        elif tag == "KEPT":
+            res[parts[0]] = "kept:" + (parts[1] if len(parts) > 1 else "")
+    return res
+
+
+def direction_phase(root: str, hint: int, deadline: Deadline, ts: str,
+                    dry_run: bool) -> tuple:
+    """Phase 2 of a run: (output lines, whether any direction was checked).
+
+    Runs after the item write, so the direction worker's snapshot holds the
+    states this pass just wrote and its stamps cover the bumped item revs. It
+    never raises and never changes the run's exit status: any failure is one
+    `REFRESH_WARN:directions_failed|<reason>` line, and the item results
+    stand. `hint` is the item worker's count of known directions, used only
+    to say how many were not reached when no check time is left."""
+    out = []
+    not_reached = f"REFRESH_WARN:directions_not_reached|{hint} not reached"
+    if deadline.check_left() <= 0:
+        return (out + [not_reached] if hint > 0 else out), False
+    checked = False
+    try:
+        tmp = make_run_dir()
+        try:
+            ds, interrupted, rc, _err = supervise(_dworker_cmd("refresh", root, tmp),
+                                                  deadline, stream=DirectionStream())
+        finally:
+            remove_run_dir(tmp)
+        if ds.failed:
+            raise WorkerFailure(ds.failed)
+        if ds.none:
+            return out, False
+        if not ds.root:
+            raise WorkerFailure("deadline" if interrupted else f"worker:{rc}")
+        if not interrupted and rc != 0:
+            raise WorkerFailure(f"worker:{rc}")
+        lines = ds.close(interrupted)
+        if ds.unassigned is not None:
+            out.append(f"REFRESH_UNASSIGNED:{ds.unassigned}")
+        if ds.targets is None:      # cut before the directions were counted
+            return (out + [not_reached] if hint > 0 else out), False
+        if ds.targets == 0:
+            return out, False
+        checked = True
+        results, written = {}, []
+        for ln in lines:
+            if ln.state == "no_record":
+                results[ln.slug] = "no_record"
+            elif not ln.rev:
+                results[ln.slug] = "unversioned"
+            elif (ln.state, ln.drift) == (ln.old_fresh, ln.old_drift):
+                # `checked_at` means "verdict last changed": an equal verdict
+                # sends no line, so the block keeps its stamp and its rev.
+                results[ln.slug] = "unchanged"
+            else:
+                written.append(ln)
+        batch = "".join(f"{ln.slug}|{ln.rev}|{ln.stamp}|{ln.state}|{ts}|{ln.drift}\n"
+                        for ln in written)
+        log = os.environ.get("AITASK_SITREP_REFRESH_BATCH_LOG", "")
+        if log:
+            with open(log + ".directions", "w", encoding="utf-8") as fh:
+                fh.write(batch)
+        if dry_run:
+            results.update({ln.slug: "dry_run" for ln in written})
+        elif written:
+            var = "AITASK_SITREP_REFRESH_DIRECTION_PAUSE_FIFO"
+            paused = bool(os.environ.get(var))
+            _pause("refresh:before_direction_write", var)
+            results.update(_freshness_results(run_writer(
+                root, batch, deadline, paused, verb=("direction-freshness", "--batch"))))
+        if ds.attempts and not dry_run:
+            try:
+                write_attempts(ds.attempts, read_attempts(ds.attempts),
+                               merge_attempts(read_direction_attempts(ds.attempts),
+                                              [ln.slug for ln in lines], ts))
+            except OSError as e:
+                out.append(f"REFRESH_WARN:attempts_unwritable|{clean_text(e.strerror or e)}")
+        counts = dict(checked=len(lines), changed=0, unknown=0, refused=0)
+        rows = []
+        for ln in lines:
+            res = results.get(ln.slug, "not_found")
+            new = "stale" if ln.state == "no_record" else ln.state
+            rows.append(f"REFRESH_DIRECTION:{ln.slug}|{ln.old_fresh}->{new}|{res}|{ln.drift}")
+            if res in ("applied", "dry_run"):
+                counts["changed"] += 1
+            if res in ("applied", "dry_run", "unchanged") and new == "unknown":
+                counts["unknown"] += 1
+            if res == "stale" or res == "not_found" or res.startswith("kept:"):
+                counts["refused"] += 1
+        if counts["unknown"]:
+            out.append(f"REFRESH_WARN:direction_unknown|{counts['unknown']} unknown")
+        left = ds.targets - len(lines)
+        if left > 0:
+            out.append(f"REFRESH_WARN:directions_not_reached|{left} not reached")
+        out.extend(rows)
+        out.append("REFRESH_DIRECTIONS:" + "|".join(f"{k}={v}" for k, v in counts.items()))
+    except (WorkerFailure, ProtocolError, OSError) as e:
+        out.append(f"REFRESH_WARN:directions_failed|{clean_text(e)}")
+    return out, checked
+
+
+def cmd_proposal(args) -> int:
+    """`snapshot` / `recheck`: the two reads a proposal is saved with.
+
+    stdin holds one line per direction (`sitrep_direction.parse_proposal`).
+    `snapshot` builds each direction's snapshot and retains it through the
+    writer; `recheck` builds it again and compares it with the digest the
+    proposal was drafted from. Both run the direction worker under the run's
+    deadline and succeed only for a COMPLETE run (`proposal_complete`)."""
+    import sitrep_direction as sd
+    mode = args.op
+    tag = mode.upper()
+    try:
+        proposals = sd.parse_proposal(sys.stdin.read(), with_digest=(mode == "recheck"))
+    except st.RequestError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 2
+    requested = [p.slug for p in proposals]
+    saved = {p.slug: p.digest for p in proposals}
+    deadline = Deadline(args.budget)
+    if mode == "snapshot":      # `recheck` is read-only: it never sweeps
+        reclaim_run_dirs()
+    tmp = make_run_dir()
+    try:
+        spec = os.path.join(tmp, "spec.txt")
+        with open(spec, "w", encoding="utf-8") as fh:
+            fh.write("".join(
+                "|".join([p.slug,
+                          "=" if p.members is None else (",".join(f"c{n}" for n in p.members) or "-"),
+                          "=" if p.trails is None else (",".join(p.trails) or "-"),
+                          "=" if p.next is None else (p.next or "-")]
+                         + ([p.digest] if mode == "recheck" else [])) + "\n"
+                for p in proposals))
+        try:
+            ds, interrupted, rc, err = supervise(
+                _dworker_cmd(mode, args.root, tmp, spec), deadline, stream=DirectionStream())
+        except WorkerFailure as e:
+            print(f"{tag}_FAILED:{e}")
+            return 1
+        if ds.bad_request:
+            print(f"Error: {ds.bad_request}", file=sys.stderr)
+            return 2
+        if ds.failed or ds.none:
+            print(f"{tag}_FAILED:{ds.failed or ds.none}")
+            return 1
+        if not ds.root:
+            if err.strip():
+                sys.stderr.write(err)
+            print(f"{tag}_FAILED:deadline" if interrupted else f"{tag}_FAILED:worker:{rc}")
+            return 1
+        complete, missing = proposal_complete(requested, ds, interrupted, rc)
+        done = {}
+        for ln in ds.lines:
+            if ln.kind in ("snap", "check"):
+                done.setdefault(ln.slug, ln)
+        retained = refused = changed = 0
+        for slug in requested:
+            ln = done.get(slug)
+            if ln is None:
+                continue
+            if mode == "recheck":
+                # Same needs BOTH: an equal digest and no reason against the
+                # save (an equal digest over an unusable baseline has one).
+                if ln.digest == saved[slug] and not ln.drift:
+                    print(f"RECHECK_SAME:{slug}|{ln.digest}")
+                    continue
+                changed += 1
+                print(f"RECHECK_CHANGED:{slug}|{saved[slug]}|{ln.digest}")
+                for code, count, keys in st.parse_drift(ln.drift):
+                    print(f"RECHECK_REASON:{slug}|{code}|{count}|{'+'.join(keys)}")
+                continue
+            if not ln.file:
+                refused += 1
+                print(f"SNAPSHOT_TOO_LARGE:{slug}|{ln.size}|{st.MAX_BASELINE_BYTES}")
+                continue
+            rel = f"baselines/{ln.digest}.txt"
+            try:
+                if os.path.dirname(os.path.realpath(ln.file)) != os.path.realpath(tmp):
+                    raise WorkerFailure("snapshot_path")
+                with open(ln.file, encoding="utf-8", newline="") as fh:
+                    text = fh.read()
+                res = run_writer(ds.root, text, deadline, False, verb=("retain-baseline",))
+                if f"RETAINED_BASELINE:{rel}|{ln.digest}" not in res:
+                    raise WorkerFailure("retain_mismatch")
+            except (WorkerFailure, OSError) as e:
+                print(f"SNAPSHOT_FAILED:{clean_text(e)}")
+                return 1
+            retained += 1
+            print(f"SNAPSHOT:{slug}|{ln.digest}|{rel}|{ln.pending}|{len(ln.unreadable)}")
+            for kind, key in ln.unreadable:
+                print(f"SNAPSHOT_UNREADABLE:{slug}|{kind}|{key}")
+        if not complete:
+            for slug in missing:
+                print(f"{tag}_INCOMPLETE:{slug}")
+            print(f"{tag}_FAILED:incomplete|{len(requested) - len(missing)} of {len(requested)}")
+            return 1
+        if mode == "recheck":
+            if changed:
+                print(f"RECHECK:changed|{changed}")
+                return 1
+            print("RECHECK:same")
+            return 0
+        print(f"SNAPSHOTS:{retained}|{refused}")
+        return 0
+    finally:
+        remove_run_dir(tmp)
+
+
 def cmd_run(args) -> int:
+    # The item worker's temp files (the trail loader's among them) live in a
+    # directory this parent owns: the deadline kills the worker's group, and a
+    # killed process cleans nothing up. If THIS process is killed from outside
+    # its `finally` does not run either: the next WRITING run reclaims the
+    # directory (`--dry-run` changes nothing, so it does not sweep).
+    if not args.dry_run:
+        reclaim_run_dirs()
+    tmp = make_run_dir()
+    try:
+        return _run(args, tmp)
+    finally:
+        remove_run_dir(tmp)
+
+
+def _run(args, tmp: str) -> int:
     budget = args.budget
     deadline = Deadline(budget)
     try:
@@ -1269,7 +2012,8 @@ def cmd_run(args) -> int:
     cmd = [sys.executable, os.path.abspath(__file__), "worker", "--root", args.root,
            "--parent", str(os.getpid())]
     try:
-        stream, interrupted, rc, err = supervise(cmd, deadline)
+        stream, interrupted, rc, err = supervise(cmd, deadline,
+                                                 env=dict(os.environ, TMPDIR=tmp))
     except WorkerFailure as e:
         print(f"REFRESH_FAILED:{e}")
         return 1
@@ -1281,7 +2025,7 @@ def cmd_run(args) -> int:
             sys.stderr.write(err)
         print("REFRESH_FAILED:deadline" if interrupted else f"REFRESH_FAILED:worker:{rc}")
         return 1
-    if stream.none:
+    if stream.none and stream.none != "no_targets":
         print(f"REFRESH_NONE:{stream.none}")
         return 0
     if not interrupted and rc != 0:
@@ -1289,6 +2033,16 @@ def cmd_run(args) -> int:
             sys.stderr.write(err)
         print(f"REFRESH_FAILED:worker:{rc}")
         return 1
+    if stream.none:
+        # No item target. The direction phase still runs: it owns the
+        # unassigned count, and the store may hold directions to check.
+        d_lines, d_checked = direction_phase(stream.root, stream.directions, deadline,
+                                             ts, args.dry_run)
+        for ln in d_lines:
+            print(ln)
+        print("REFRESHED:checked=0|changed=0|stale=0|kept=0|unknown=0" if d_checked
+              else f"REFRESH_NONE:{stream.none}")
+        return 0
     try:
         lines = stream.close(interrupted, budget)
     except ProtocolError as e:
@@ -1324,7 +2078,8 @@ def cmd_run(args) -> int:
         reached = [ln.num for ln in lines if ln.kind == "recovery"]
         try:
             write_attempts(stream.attempts,
-                           merge_attempts(read_attempts(stream.attempts), reached, ts))
+                           merge_attempts(read_attempts(stream.attempts), reached, ts),
+                           read_direction_attempts(stream.attempts))
         except OSError as e:
             print(f"REFRESH_WARN:attempts_unwritable|{clean_text(e.strerror or e)}")
     unverified = sum(1 for ln in lines if ln.state == "unverified")
@@ -1345,6 +2100,11 @@ def cmd_run(args) -> int:
                 counts["unknown"] += 1
         elif res in ("stale", "kept"):
             counts[res] += 1
+    # Phase 2, after the item write: the directions (and the unassigned count)
+    # of the store as this pass left it. It cannot fail the run.
+    for ln in direction_phase(stream.root, stream.directions, deadline, ts,
+                              args.dry_run)[0]:
+        print(ln)
     print("REFRESHED:" + "|".join(f"{k}={v}" for k, v in counts.items()))
     return 0
 
@@ -1356,9 +2116,19 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--root", default=".")
     r.add_argument("--budget", type=float, default=None)
     r.add_argument("--dry-run", action="store_true")
+    for name in ("snapshot", "recheck"):
+        q = sub.add_parser(name)
+        q.add_argument("--root", default=".")
+        q.add_argument("--budget", type=float, default=None)
     w = sub.add_parser("worker")
     w.add_argument("--root", required=True)
     w.add_argument("--parent", type=int, default=0)
+    d = sub.add_parser("dworker")
+    d.add_argument("--mode", required=True, choices=("refresh", "snapshot", "recheck"))
+    d.add_argument("--root", required=True)
+    d.add_argument("--parent", type=int, default=0)
+    d.add_argument("--spec", default="")
+    d.add_argument("--out", required=True)
     return p
 
 
@@ -1370,6 +2140,8 @@ def main(argv=None) -> int:
         return 2 if e.code else 0
     if args.op == "worker":
         return cmd_worker(args)
+    if args.op == "dworker":
+        return cmd_dworker(args)
     if args.budget is None:
         raw = os.environ.get("AITASK_SITREP_REFRESH_BUDGET", "")
         try:
@@ -1382,6 +2154,8 @@ def main(argv=None) -> int:
         print(f"Error: the budget must be a number of seconds between 0 and {MAX_BUDGET:g} "
               f"(got {args.budget!r})", file=sys.stderr)
         return 2
+    if args.op in ("snapshot", "recheck"):
+        return cmd_proposal(args)
     return cmd_run(args)
 
 

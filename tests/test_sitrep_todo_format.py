@@ -778,6 +778,37 @@ class DirectionMembership(unittest.TestCase):
         other.items[4].rev = 99
         self.assertEqual(st.direction_stamp(other, "alpha"), base)
 
+    def test_the_stamp_covers_a_next_item_that_is_not_a_member(self):
+        """`next: c<N>` may name any item. Closing a NON-member one changes
+        neither the block's rev nor the member list, so the stamp must (t2335_2)."""
+        def with_next(nxt):
+            s = self.store()
+            s.directions["alpha"] = st.Direction(rev=7, title="A", next=nxt)
+            return s
+        plain = st.direction_stamp(self.store(), "alpha")
+        self.assertEqual(st.direction_stamp(with_next(""), "alpha"), plain,
+                         "an empty next adds nothing")
+        self.assertEqual(st.direction_stamp(with_next("t5"), "alpha"), plain,
+                         "a task-ref next adds nothing: the task is outside the store")
+        self.assertEqual(st.direction_stamp(with_next("core#5"), "alpha"), plain)
+        s = with_next("c5")                       # c5 is in no direction
+        self.assertNotIn(5, st.direction_members(s)["alpha"])
+        base = st.direction_stamp(s, "alpha")
+        self.assertNotEqual(base, plain)
+        closed = with_next("c5")
+        closed.items[5].rev = 99                  # what `set-state c5 done` does
+        self.assertEqual(st.direction_members(closed)["alpha"], [1, 3], "members unchanged")
+        self.assertNotEqual(st.direction_stamp(closed, "alpha"), base,
+                            "the next item changed")
+        self.assertNotEqual(st.direction_stamp(with_next("c6"), "alpha"), base,
+                            "next re-pointed to another item")
+        self.assertEqual(st.direction_stamp(with_next("c5"), "alpha", [1, 3]), base,
+                         "given members")
+        # Negative control: an item that is neither a member nor the next one.
+        other = with_next("c5")
+        other.items[6].rev = 99
+        self.assertEqual(st.direction_stamp(other, "alpha"), base)
+
 
 class Drift(unittest.TestCase):
     def test_more_causes_than_reasons_fit(self):

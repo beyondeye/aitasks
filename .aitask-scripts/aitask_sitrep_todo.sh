@@ -54,8 +54,10 @@
 # whose context names it, plus, for the reserved `crashed-agents`, every
 # `recover:` item whose context names none; membership is never stored in the
 # block. `rev` covers the block (record and situation text), not membership, so
-# a freshness line also carries the membership stamp `directions` prints. A
-# write that changes membership resets the freshness of the blocks it touches.
+# a freshness line also carries the stamp `directions` prints: 16 hex over the
+# members' ids and item revs and, when `next` is an item id, over that item's
+# rev too (it need not be a member). A write that changes membership resets the
+# freshness of the blocks it touches.
 #
 # CONCURRENCY. `lib/atomic_write.sh` gives readers a whole-old-or-whole-new view
 # but does not serialize a read-modify-write, so every mutation holds the
@@ -227,7 +229,8 @@
 #                                   freshness, checked_at and drift ->
 #                                   FRESHNESS:<slug>|<freshness>|<rev>
 #                                   | STALE:<slug>|<rev>|<stamp> (the rev or the
-#                                   membership stamp moved) | NOT_FOUND:<slug> (no
+#                                   stamp moved: a member, or the item `next`
+#                                   names, changed) | NOT_FOUND:<slug> (no
 #                                   block) | KEPT:<slug>|no_baseline (`current`
 #                                   with no digest) | KEPT:<slug>|baseline_<status>
 #                                   (`current` or `stale` over a baseline that does

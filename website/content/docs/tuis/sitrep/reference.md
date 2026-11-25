@@ -357,7 +357,14 @@ order:
    read.
 3. The re-check: `Refreshed: N checked, M changed`, with `, N not verified` and
    `, N not reached` when some items could not be decided or the time budget ran
-   out, `Nothing to refresh (<reason>)` or `Refresh failed: <reason>`.
+   out, `Nothing to refresh (<reason>)` or `Refresh failed: <reason>`. When the
+   list has directions, the line continues with
+   `; directions: N checked, M changed`, plus `, N unknown` when the inputs of
+   some direction could not be read and `, N not reached` when the time budget
+   ran out before them. Below the verdicts, one `direction <name>: …` line per
+   direction says whether its summary still matches what it was written from
+   (`current`, `stale` or `unknown`), before and after this run, and one line
+   gives the number of items in no direction.
 
 Each step runs even when the one before it failed. At startup the same three
 verdicts appear as one message, shown as a warning when a step failed or the

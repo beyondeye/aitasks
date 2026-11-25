@@ -1229,6 +1229,9 @@ class RefreshReport:
     counts: tuple = ()       # (("checked", "3"), ...) in the helper's order
     items: tuple = ()        # the REFRESH_ITEM: payloads, verbatim
     warns: tuple = ()
+    directions: tuple = ()   # the REFRESH_DIRECTION: payloads, verbatim
+    direction_counts: tuple = ()   # (("checked", "2"), ...) of REFRESH_DIRECTIONS:
+    unassigned: "int | None" = None   # REFRESH_UNASSIGNED:<n>, when the run printed it
 
     @property
     def ok(self) -> bool:
@@ -1248,15 +1251,40 @@ class RefreshReport:
     @property
     def partial(self) -> bool:
         """The run succeeded but did not decide everything it should have:
-        some items were not verified, or the budget ran out before some."""
+        some items were not verified, the budget ran out before some, a
+        direction's verdict is `unknown`, some directions were not reached, or
+        the direction pass failed."""
         return self.ok and bool(self._warn_count("unverified")
-                                or self._warn_count("budget_exhausted"))
+                                or self._warn_count("budget_exhausted")
+                                or self._warn_count("direction_unknown")
+                                or self._warn_count("directions_not_reached")
+                                or self._warn_count("directions_failed"))
+
+    def _directions_text(self) -> str:
+        """The direction part of the verdict, or "" when the run printed
+        nothing about directions. It is appended on EVERY ok final line: a run
+        with no item target can still have failed or skipped its directions."""
+        d = dict(self.direction_counts)
+        missed = self._warn_count("directions_not_reached")
+        failed = self._warn_count("directions_failed")
+        if not (d or missed or failed):
+            return ""
+        if failed and not d:
+            text = "; directions: not checked"
+        else:
+            text = (f"; directions: {d.get('checked', '0')} checked, "
+                    f"{d.get('changed', '0')} changed")
+            if d.get("unknown", "0") != "0":
+                text += f", {d['unknown']} unknown"
+        if missed:
+            text += f", {missed} not reached"
+        return text
 
     def verdict(self) -> str:
         if not self.ok:
             return f"Refresh failed: {self.reason or 'unknown'}"
         if self.final_kind == "REFRESH_NONE":
-            return f"Nothing to refresh ({self.reason or 'none'})"
+            return f"Nothing to refresh ({self.reason or 'none'})" + self._directions_text()
         c = dict(self.counts)
         text = (f"Refreshed: {c.get('checked', '0')} checked, "
                 f"{c.get('changed', '0')} changed")
@@ -1266,7 +1294,7 @@ class RefreshReport:
         not_reached = self._warn_count("budget_exhausted")
         if not_reached:
             text += f", {not_reached} not reached"
-        return text
+        return text + self._directions_text()
 
 
 def parse_refresh_output(rc: int, out: str) -> RefreshReport:
@@ -1275,7 +1303,8 @@ def parse_refresh_output(rc: int, out: str) -> RefreshReport:
     Only the LAST final line counts. A runner ``ERROR:`` line (a timeout or a
     missing script, from ``run_owned_group``), a missing final line or a
     non-zero exit is never ok; ``reason`` names which."""
-    items, warns = [], []
+    items, warns, directions = [], [], []
+    direction_counts, unassigned = (), None
     final_kind, reason, counts = "missing", "", ()
     runner_error = ""
     for raw in (out or "").splitlines():
@@ -1290,6 +1319,13 @@ def parse_refresh_output(rc: int, out: str) -> RefreshReport:
             items.append(rest)
         elif head == "REFRESH_WARN":
             warns.append(rest)
+        elif head == "REFRESH_DIRECTION":
+            directions.append(rest)
+        elif head == "REFRESH_DIRECTIONS":
+            direction_counts = tuple(tuple(p.partition("=")[::2]) for p in rest.split("|")
+                                     if p)
+        elif head == "REFRESH_UNASSIGNED":
+            unassigned = int(rest) if re.match(r"^[0-9]{1,9}\Z", rest) else None
         elif head in _REFRESH_FINALS:
             final_kind, reason, counts = head, rest, ()
             if head == "REFRESHED":
@@ -1300,7 +1336,8 @@ def parse_refresh_output(rc: int, out: str) -> RefreshReport:
         reason = runner_error or "no_result"
     elif rc != 0 and final_kind != "REFRESH_FAILED":
         reason = runner_error or f"exit {rc}"
-    return RefreshReport(final_kind, reason, rc, counts, tuple(items), tuple(warns))
+    return RefreshReport(final_kind, reason, rc, counts, tuple(items), tuple(warns),
+                         tuple(directions), direction_counts, unassigned)
 
 
 def task_ref_id(item: "st.Item | None") -> "str | None":

@@ -634,6 +634,82 @@ class CrashDetectorStepTests(_Case):
                                                "REFRESH_FAILED:lock_busy\n")
         self.assertFalse(failed.partial, "a failed run is a failure, not a partial one")
 
+    def test_direction_lines_in_the_refresh_report(self):
+        out = ("REFRESH_ITEM:c1|task|open->done|applied|status: Done\n"
+               "REFRESH_UNASSIGNED:4\n"
+               "REFRESH_DIRECTION:alpha|current->stale|applied|member_closed:1:c2\n"
+               "REFRESH_DIRECTION:beta|current->current|unchanged|\n"
+               "REFRESH_DIRECTIONS:checked=2|changed=1|unknown=0|refused=0\n"
+               "REFRESHED:checked=3|changed=1|stale=0|kept=0|unknown=0\n")
+        rep = model.parse_refresh_output(0, out)
+        self.assertTrue(rep.ok)
+        self.assertFalse(rep.partial, "a stale direction is a result, not a partial run")
+        self.assertEqual(rep.directions, ("alpha|current->stale|applied|member_closed:1:c2",
+                                          "beta|current->current|unchanged|"))
+        self.assertEqual(rep.unassigned, 4)
+        self.assertEqual(rep.verdict(),
+                         "Refreshed: 3 checked, 1 changed; directions: 2 checked, 1 changed")
+        self.assertEqual(actions.refresh_lines(rep)[-3:],
+                         ["direction alpha: current->stale|applied|member_closed:1:c2",
+                          "direction beta: current->current|unchanged|",
+                          "items in no direction: 4"])
+        # An output with no direction line reads exactly as before.
+        plain = model.parse_refresh_output(0, _REFRESH_OK)
+        self.assertEqual((plain.directions, plain.direction_counts, plain.unassigned),
+                         ((), (), None))
+        self.assertEqual(plain.verdict(), "Refreshed: 3 checked, 1 changed")
+        self.assertEqual(actions.refresh_lines(plain), ["refreshed c1: task|open->done|applied|status: Done"])
+        # Only the count line: a store with no direction.
+        only_count = model.parse_refresh_output(
+            0, "REFRESH_UNASSIGNED:2\nREFRESHED:checked=1|changed=0|stale=0|kept=0|unknown=0\n")
+        self.assertEqual(only_count.verdict(), "Refreshed: 1 checked, 0 changed")
+        self.assertFalse(only_count.partial)
+
+    def test_an_unknown_or_unreached_direction_makes_the_refresh_partial(self):
+        base = "REFRESHED:checked=1|changed=0|stale=0|kept=0|unknown=0\n"
+        unknown = model.parse_refresh_output(
+            0, "REFRESH_WARN:direction_unknown|1 unknown\n"
+               "REFRESH_DIRECTION:alpha|current->unknown|applied|trail_unreadable:1:art:trail-x\n"
+               "REFRESH_DIRECTIONS:checked=1|changed=1|unknown=1|refused=0\n" + base)
+        self.assertTrue(unknown.partial)
+        self.assertEqual(unknown.verdict(), "Refreshed: 1 checked, 0 changed; "
+                                            "directions: 1 checked, 1 changed, 1 unknown")
+        missed = model.parse_refresh_output(
+            0, "REFRESH_WARN:directions_not_reached|2 not reached\n" + base)
+        self.assertTrue(missed.partial)
+        self.assertEqual(missed.verdict(), "Refreshed: 1 checked, 0 changed; "
+                                           "directions: 0 checked, 0 changed, 2 not reached")
+        failed = model.parse_refresh_output(
+            0, "REFRESH_WARN:directions_failed|lock_busy\n" + base)
+        self.assertTrue(failed.partial)
+        self.assertEqual(failed.verdict(),
+                         "Refreshed: 1 checked, 0 changed; directions: not checked")
+        run_failed = model.parse_refresh_output(
+            1, "REFRESH_WARN:direction_unknown|1 unknown\nREFRESH_FAILED:lock_busy\n")
+        self.assertFalse(run_failed.partial)
+
+    def test_no_item_target_still_shows_what_happened_to_the_directions(self):
+        """With no item target the final line is REFRESH_NONE:no_targets. A
+        direction pass that failed or ran out of time must still be in the
+        verdict: startup shows the verdict only, without the detail lines."""
+        none = "REFRESH_UNASSIGNED:0\nREFRESH_NONE:no_targets\n"
+        plain = model.parse_refresh_output(0, none)
+        self.assertEqual((plain.verdict(), plain.partial),
+                         ("Nothing to refresh (no_targets)", False))
+        failed = model.parse_refresh_output(
+            0, "REFRESH_WARN:directions_failed|lock_busy\nREFRESH_NONE:no_targets\n")
+        self.assertTrue(failed.partial)
+        self.assertEqual(failed.verdict(),
+                         "Nothing to refresh (no_targets); directions: not checked")
+        missed = model.parse_refresh_output(
+            0, "REFRESH_WARN:directions_not_reached|3 not reached\nREFRESH_NONE:no_targets\n")
+        self.assertTrue(missed.partial)
+        self.assertEqual(missed.verdict(), "Nothing to refresh (no_targets); "
+                                           "directions: 0 checked, 0 changed, 3 not reached")
+        # Every partial report says why in its verdict.
+        for rep in (failed, missed):
+            self.assertIn("directions", rep.verdict())
+
     def test_crashed_summary(self):
         ok, verdict, lines = actions.summarize_crashed(0, _CRASH_OK)
         self.assertEqual((ok, verdict),

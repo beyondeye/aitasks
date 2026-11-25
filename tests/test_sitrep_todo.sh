@@ -1636,6 +1636,28 @@ seed_alpha; set_summary alpha "$ADIG" "Alpha."
 LINE="$(freshness_line alpha current)"
 run "$(ctx "Two, leaving.")" upsert-context c2
 fresh_case "$LINE" "a member moved out"
+# A `next` item that is NOT a member (t2335_2): closing it moves neither the
+# direction's rev nor its member list, so the stamp has to cover it.
+seed_alpha
+PLAIN_STAMP="$(dir_stamp alpha)"
+run - direction-set alpha --expect-rev "$(dir_rev alpha)" --next t11
+assert_eq "a task-ref next leaves the stamp alone" "$PLAIN_STAMP" "$(dir_stamp alpha)"
+run - direction-set alpha --expect-rev "$(dir_rev alpha)" --next c3
+assert_contains "(next points at c3, which is in no direction)" "DIRECTION:alpha|updated|" "$OUT"
+run - directions alpha
+assert_not_contains "(c3 is not a member)" "DIRECTION_MEMBER:alpha|c3|" "$OUT"
+assert_eq "(the stamp now covers the next item)" "1" "$([[ "$(dir_stamp alpha)" != "$PLAIN_STAMP" ]] && echo 1 || echo 0)"
+LINE="$(freshness_line alpha unknown "check_incomplete:1")"
+run "$LINE" direction-freshness --batch
+assert_eq "control: with no change in between the verdict applies" "FRESHNESS:alpha|unknown|$(dir_rev alpha)" "$OUT"
+LINE="$(freshness_line alpha unknown "task_unreadable:1:t10")"; SEEN_REV="$(dir_rev alpha)"
+run - directions alpha
+SEEN_MEMBERS="$(printf '%s\n' "$OUT" | grep -c '^DIRECTION_MEMBER:')"
+run - set-state c3 done --outcome "closed meanwhile"
+assert_eq "(closing the next item leaves the direction rev alone)" "$SEEN_REV" "$(dir_rev alpha)"
+run - directions alpha
+assert_eq "(... and the member list)" "$SEEN_MEMBERS" "$(printf '%s\n' "$OUT" | grep -c '^DIRECTION_MEMBER:')"
+fresh_case "$LINE" "the closure of a next item that is not a member"
 
 # =============================================================================
 echo "=== Test 18h: more causes than reasons fit; a legal long trail handle; an oversized group ==="

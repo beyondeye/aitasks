@@ -218,7 +218,10 @@ assert_eq "... with a one-line outcome" "archived (completed 2026-11-02)" "$(out
 done_line="$(line_of "$R1" "$C1")"
 task "$R1" 10 Ready          # even if a task file reappears, done is final
 AITASK_SITREP_NOW=2026-11-03T10:15:00Z refresh "$R1"
-assert_eq "no targets left" "REFRESH_NONE:no_targets" "$OUT"
+assert_eq "no targets left" "REFRESH_NONE:no_targets" "$(printf '%s\n' "$OUT" | tail -1)"
+assert_eq "... and nothing pending is unassigned (the count line is the only other line)" \
+    "REFRESH_UNASSIGNED:0
+REFRESH_NONE:no_targets" "$OUT"
 assert_eq "the done line is byte-identical (never re-checked)" "$done_line" "$(line_of "$R1" "$C1")"
 fi
 
@@ -960,6 +963,747 @@ led="$(cat "$(ledger_of "$R16")")"
 for x in "$A" "$B" "$C"; do
     assert_contains "... $x's attempt stamp advanced" "\"${x#c}\": \"2026-11-03T13:00:00Z\"" "$led"
 done
+fi
+
+# =============================================================================
+# Directions (t2335_2): Tests 17 to 22. Stores are built through the real
+# writer; trails come from a fake artifact CLI and a stub drift helper that
+# RESOLVES `art:` handles itself, as the real wrapper does -- so a refresh that
+# handed it the handle again would fetch a second time, and the tests that pin
+# "one fetch" can fail.
+# =============================================================================
+DTR="$TMP/dtrails"
+mkdir -p "$DTR"
+cat > "$TMP/dart.sh" <<EOF
+#!/usr/bin/env bash
+# fake artifact CLI: get <handle> --out <path>. Logs every get. Serves
+# $DTR/<handle>.json; with $DTR/<handle>.next present, the FIRST get after
+# $DTR/gets.<handle> was removed serves the .json and every later one the
+# .next (a handle repointed between two reads). $DTR/<handle>.stall: never
+# answers.
+[[ "\$1" == get ]] || exit 1
+h="\$2"
+echo "get \$h" >> "$DTR/get.log"
+if [[ -f "$DTR/\$h.stall" ]]; then exec sleep 600 # $MARK
+fi
+src="$DTR/\$h.json"
+if [[ -f "$DTR/\$h.next" ]]; then
+    n=\$(( \$(cat "$DTR/gets.\$h" 2>/dev/null || echo 0) + 1 ))
+    echo "\$n" > "$DTR/gets.\$h"
+    [[ \$n -gt 1 ]] && src="$DTR/\$h.next"
+fi
+[[ -f "\$src" ]] || exit 1
+cp "\$src" "\$4"
+EOF
+cat > "$TMP/dgather.sh" <<EOF
+#!/usr/bin/env bash
+# stub drift helper: drift --trail <path-or-art:handle>. Logs its argument.
+# STALE when the trail's bytes carry STALEMARK or its title names a flag file
+# $DTR/stale.<marker>; CURRENT otherwise.
+t="\$3"
+echo "\$t" >> "$DTR/drift.log"
+if [[ "\$t" == art:* ]]; then
+    tmp="\$(mktemp "$TMP/dgather.XXXXXX")"
+    "$TMP/dart.sh" get "\$t" --out "\$tmp" || { echo "ERROR:artifact_unresolved:\$t"; exit 0; }
+    t="\$tmp"
+fi
+[[ -f "\$t" ]] || { echo "ERROR:trail_unreadable:\$t"; exit 0; }
+stale=0
+grep -q STALEMARK "\$t" && stale=1
+for f in "$DTR"/stale.*; do
+    [[ -e "\$f" ]] && grep -q "VERSION_\${f##*.}" "\$t" && stale=1
+done
+if [[ \$stale == 1 ]]; then
+    echo STALE; echo "DRIFT:plan_changed|-|a plan changed"; echo "DRIFT:status_changed|t1|moved"
+else
+    echo CURRENT
+fi
+echo DIGEST:0
+EOF
+chmod +x "$TMP/dart.sh" "$TMP/dgather.sh"
+# trail_doc <handle> <version marker> [suffix]: a schema-valid trail whose
+# bytes carry VERSION_<marker> in its title.
+trail_doc() {
+    sed -e 's/"aitasks#/"fixproj#/g' -e "0,/\"title\": \"/s//\"title\": \"VERSION_$2 /" \
+        "$TRAIL_DOC" > "$DTR/$1.${3:-json}"
+}
+dir_env() {   # run the rest of the line with the trail seams set
+    AITASK_SITREP_REFRESH_ARTIFACT_SH="$TMP/dart.sh" \
+    AITASK_SITREP_REFRESH_TRAIL_GATHER_SH="$TMP/dgather.sh" "$@"
+}
+drefresh() {   # drefresh <root> [args...] -> OUT, RC (with the trail seams)
+    local root="$1"; shift
+    RC=0
+    OUT="$(dir_env "$RF" --root "$root" "$@" 2>"$TMP/err")" || RC=$?
+}
+dfield() { wr "$1" directions "$2" | sed -n "s/^DIRECTION:$2|//p" | cut -d'|' -f"$3"; }
+drev() { dfield "$1" "$2" 1; }
+dfresh() { dfield "$1" "$2" 4; }
+dchk() { dfield "$1" "$2" 5; }
+dblock() { sed -n "/^#### $2 | rev=/,/^\$/p" "$1/.aitask-sitrep/todo.md"; }
+ddrift() { dblock "$1" "$2" | sed -n 's/^- drift: \{0,1\}//p'; }
+dagent() { dblock "$1" "$2" | sed -e '1s/ | rev=.*//' -e '/^- freshness:/d' -e '/^- checked_at:/d' -e '/^- drift:/d'; }
+dline() { printf '%s\n' "$OUT" | grep "^REFRESH_DIRECTION:$1|"; }
+dres() { dline "$1" | cut -d'|' -f3; }
+todo_of() { cat "$1/.aitask-sitrep/todo.md"; }
+assign() {   # assign <root> <slug or -> <cid>...
+    local root="$1" slug="$2" c
+    shift 2
+    for c in "$@"; do printf '%s|%s|%s\n' "$c" "$(rev_of "$root" "$c")" "$slug"; done \
+        | wr "$root" direction-assign --batch >/dev/null
+}
+# snapshot_of <root> <proposal line> -> SNAP (the verb's output), DIG, SRC
+snapshot_of() {
+    SRC=0
+    SNAP="$(printf '%s\n' "$2" | dir_env "$RF" snapshot --root "$1" 2>"$TMP/err")" || SRC=$?
+    DIG="$(printf '%s\n' "$SNAP" | sed -n 's/^SNAPSHOT:[^|]*|\([0-9a-f]*\)|.*/\1/p' | head -1)"
+}
+# save_summary <root> <slug>: snapshot of the stored inputs, then direction-set
+# with the block's current rev (the skill's steps 1 and 4b).
+save_summary() {
+    local root="$1" slug="$2" rev
+    snapshot_of "$root" "$slug|=|=|="
+    rev="$(drev "$root" "$slug")"
+    [[ -z "$rev" || "$rev" == "-" ]] && rev=absent
+    SAVED="$(printf 'Summary of %s.' "$slug" | wr "$root" direction-set "$slug" \
+        --expect-rev "$rev" --summary-file - --digest "$DIG" 2>"$TMP/err")"
+}
+qitem() { add_item "$1" question "$2" "${@:3}"; }   # a question item: never an item target
+
+# =============================================================================
+if want 17; then
+echo "=== Test 17: the unassigned count; never summarised -> current; idempotence ==="
+# (a) a first-use store: pending items, no direction at all.
+R17="$(new_root r17)"
+task "$R17" 200 Ready
+task "$R17" 201 Ready
+U1="$(add_item "$R17" task "t200" --ref t200)"
+U2="$(add_item "$R17" task "t201" --ref t201)"
+U3="$(qitem "$R17" "a question")"
+drefresh "$R17"
+assert_contains "a store with no direction still reports the unassigned count" "REFRESH_UNASSIGNED:3" "$OUT"
+assert_not_contains "... and no direction line" "REFRESH_DIRECTION" "$OUT"
+assert_eq "... before the final line, whose format is unchanged" \
+    "REFRESH_UNASSIGNED:3
+REFRESHED:checked=2|changed=2|stale=0|kept=0|unknown=0" "$(printf '%s\n' "$OUT" | tail -2)"
+archive "$R17" 201 Done
+drefresh "$R17"
+assert_eq "(this run closes $U2)" "done" "$(st_of "$R17" "$U2")"
+assert_contains "an item closed by this very run is not counted" "REFRESH_UNASSIGNED:2" "$OUT"
+drefresh "$R17" --dry-run
+assert_contains "--dry-run counts the store as it is" "REFRESH_UNASSIGNED:2" "$OUT"
+wr "$R17" set-state "$U1" done --outcome "closed by hand" >/dev/null
+wr "$R17" set-state "$U3" dismissed --outcome "no" >/dev/null
+drefresh "$R17"
+assert_eq "nothing pending, no target: the count and the unchanged final line" \
+    "REFRESH_UNASSIGNED:0
+REFRESH_NONE:no_targets" "$OUT"
+# (b) a direction of non-target items: nothing but its own verdict is written.
+R17B="$(new_root r17b)"
+task "$R17B" 210 Ready
+Q1="$(qitem "$R17B" "first" --ref t210)"
+Q2="$(qitem "$R17B" "second")"
+Q3="$(qitem "$R17B" "outside")"
+assign "$R17B" quiet "$Q1" "$Q2"
+wr "$R17B" direction-set quiet --expect-rev absent --title "Quiet" --next t210 >/dev/null
+drefresh "$R17B"
+assert_eq "a direction with no summary is never_summarized" \
+    "REFRESH_DIRECTION:quiet|unknown->stale|applied|never_summarized:1" "$(dline quiet)"
+assert_eq "... stored as stale" "stale|never_summarized:1" "$(dfresh "$R17B" quiet)|$(ddrift "$R17B" quiet)"
+assert_contains "... next to the unassigned count" "REFRESH_UNASSIGNED:1" "$OUT"
+assert_eq "directions and no item target end REFRESHED with zero item counts" \
+    "REFRESHED:checked=0|changed=0|stale=0|kept=0|unknown=0" "$(printf '%s\n' "$OUT" | tail -1)"
+save_summary "$R17B" quiet
+assert_contains "snapshot + direction-set saves the summary" "DIRECTION:quiet|updated|" "$SAVED"
+assert_eq "the retained baseline is the snapshot of the stored inputs" \
+    "sitrep direction baseline v1
+direction: quiet
+member: $Q1|open|t210
+member: $Q2|open|
+task: t210|Ready
+next: t210|valid" "$(cat "$R17B/.aitask-sitrep/baselines/$DIG.txt")"
+assert_eq "(a save resets freshness)" "unknown" "$(dfresh "$R17B" quiet)"
+agent="$(dagent "$R17B" quiet)"
+AITASK_SITREP_NOW=2026-11-03T10:10:00Z drefresh "$R17B"
+assert_eq "the refresh reads it current" "REFRESH_DIRECTION:quiet|unknown->current|applied|" "$(dline quiet)"
+assert_contains "... with the direction counts" "REFRESH_DIRECTIONS:checked=1|changed=1|unknown=0|refused=0" "$OUT"
+assert_eq "... stamped with the run's time" "current|2026-11-03T10:10:00Z" "$(dfresh "$R17B" quiet)|$(dchk "$R17B" quiet)"
+assert_eq "the agent-written fields are byte-identical" "$agent" "$(dagent "$R17B" quiet)"
+before="$(todo_of "$R17B")"
+rev="$(drev "$R17B" quiet)"
+AITASK_SITREP_NOW=2026-11-03T10:20:00Z drefresh "$R17B"
+assert_eq "a second run reports it unchanged" "REFRESH_DIRECTION:quiet|current->current|unchanged|" "$(dline quiet)"
+assert_eq "... writes nothing (todo.md byte-identical)" "$before" "$(todo_of "$R17B")"
+assert_eq "... keeps the rev" "$rev" "$(drev "$R17B" quiet)"
+assert_eq "... and checked_at, which means 'verdict last changed'" "2026-11-03T10:10:00Z" "$(dchk "$R17B" quiet)"
+assert_contains "... counted as checked, not changed" "REFRESH_DIRECTIONS:checked=1|changed=0|unknown=0|refused=0" "$OUT"
+# (c) a direction with members and no block: reported, nothing written.
+assign "$R17B" loose "$Q3"
+before="$(todo_of "$R17B")"
+drefresh "$R17B"
+assert_eq "a direction with no block is reported, not written" \
+    "REFRESH_DIRECTION:loose|unknown->stale|no_record|never_summarized:1" "$(dline loose)"
+assert_eq "... todo.md byte-identical" "$before" "$(todo_of "$R17B")"
+drefresh "$R17B" --dry-run
+assert_eq "--dry-run reports and writes nothing" "$before" "$(todo_of "$R17B")"
+fi
+
+# =============================================================================
+if want 18; then
+echo "=== Test 18: each drift reason, end to end ==="
+R18="$(new_root r18 fixproj)"
+for i in 300 301 302 305; do task "$R18" "$i" Ready; done
+trail_doc art:trail-d1 A
+M1="$(add_item "$R18" task "t300" --ref t300)"
+M2="$(qitem "$R18" "about t301" --ref t301)"
+M3="$(qitem "$R18" "third")"
+M4="$(qitem "$R18" "fourth")"
+M5="$(qitem "$R18" "about t302" --ref t302)"
+X1="$(qitem "$R18" "joins later")"
+assign "$R18" alpha "$M1" "$M2" "$M3" "$M4" "$M5"
+wr "$R18" direction-set alpha --expect-rev absent --title "Alpha" --trails art:trail-d1 --next t305 >/dev/null
+resave() {   # a fresh baseline, then a refresh that must read current
+    save_summary "$R18" alpha
+    drefresh "$R18"
+    assert_eq "$1: (baseline re-taken, current again)" "current" "$(dfresh "$R18" alpha)"
+}
+reason() {   # reason <label> <expected drift>: after the caller's mutation
+    drefresh "$R18"
+    assert_eq "$1 -> stale" "stale" "$(dfresh "$R18" alpha)"
+    assert_eq "$1: the reason" "$2" "$(ddrift "$R18" alpha)"
+    assert_eq "$1: the wire line carries it" "$2" "$(dline alpha | cut -d'|' -f4)"
+}
+resave "setup"
+assert_contains "the snapshot holds the trail's hash and verdict" \
+    "trail: art:trail-d1|$(sha256sum < "$DTR/art:trail-d1.json" | cut -c1-12):current" \
+    "$(cat "$R18/.aitask-sitrep/baselines/$DIG.txt")"
+assert_contains "unassigned items are counted next to directions" "REFRESH_UNASSIGNED:1" "$OUT"
+assign "$R18" alpha "$X1"
+reason "member_added" "member_added:1:$X1"
+resave "member_added"
+wr "$R18" set-state "$M3" done --outcome "closed" >/dev/null
+reason "member_closed" "member_closed:1:$M3"
+resave "member_closed"
+assign "$R18" - "$M4"
+reason "member_removed" "member_removed:1:$M4"
+resave "member_removed"
+task "$R18" 300 Implementing
+reason "a status change with no code of its own" "inputs_changed:1"
+resave "inputs_changed"
+task "$R18" 301 Done
+reason "task_completed" "task_completed:1:t301"
+resave "task_completed"
+archive "$R18" 301 Done
+reason "task_archived" "task_archived:1:t301"
+resave "task_archived"
+rm -f "$R18/aitasks/t302_x.md"
+reason "task_deleted" "task_deleted:1:t302"
+resave "task_deleted"
+touch "$DTR/stale.A"
+reason "trail_stale (with the trail's first reason)" "trail_stale:1:art:trail-d1=plan_changed"
+resave "trail_stale"
+rm -f "$DTR/stale.A"
+trail_doc art:trail-d1 B
+reason "trail_new_version" "trail_new_version:1:art:trail-d1"
+resave "trail_new_version"
+task "$R18" 305 Done
+reason "next_invalid" "next_invalid:1:t305"
+resave "next_invalid"
+# Several causes at once: one reason per code, in vocabulary order.
+wr "$R18" set-state "$M2" done --outcome "closed" >/dev/null
+wr "$R18" set-state "$M5" dismissed --outcome "no" >/dev/null
+Y1="$(qitem "$R18" "one more")"
+assign "$R18" alpha "$Y1"
+reason "several causes" "member_added:1:$Y1, member_closed:2:$M2+$M5"
+fi
+
+# =============================================================================
+if want 19; then
+echo "=== Test 19: unknown, never current ==="
+R19="$(new_root r19 fixproj)"
+task "$R19" 310 Ready
+trail_doc art:trail-u1 A
+N1="$(qitem "$R19" "about t310" --ref t310)"
+N2="$(qitem "$R19" "second")"
+assign "$R19" alpha "$N1" "$N2"
+wr "$R19" direction-set alpha --expect-rev absent --title "Alpha" --trails art:trail-u1 >/dev/null
+# (a) NEGATIVE CONTROL: the summary is saved while the trail is unreadable, so
+# the baseline holds `unreadable` and the digests are EQUAL on the next run.
+mv "$DTR/art:trail-u1.json" "$DTR/art:trail-u1.away"
+save_summary "$R19" alpha
+assert_contains "a snapshot over an unreadable trail still saves" "DIRECTION:alpha|updated|" "$SAVED"
+assert_contains "... and names the unreadable input" "SNAPSHOT_UNREADABLE:alpha|trail|art:trail-u1" "$SNAP"
+assert_contains "... as a value in the baseline" "trail: art:trail-u1|unreadable" "$(cat "$R19/.aitask-sitrep/baselines/$DIG.txt")"
+drefresh "$R19"
+assert_eq "equal digests over an unreadable trail are unknown, never current" \
+    "REFRESH_DIRECTION:alpha|unknown->unknown|applied|trail_unreadable:1:art:trail-u1" "$(dline alpha)"
+assert_contains "... warned" "REFRESH_WARN:direction_unknown|1 unknown" "$OUT"
+assert_contains "... counted" "REFRESH_DIRECTIONS:checked=1|changed=1|unknown=1|refused=0" "$OUT"
+before="$(todo_of "$R19")"
+drefresh "$R19"
+assert_eq "an unchanged unknown writes nothing" "unchanged|$before" "$(dres alpha)|$(todo_of "$R19")"
+assert_contains "... and is still warned" "REFRESH_WARN:direction_unknown|1 unknown" "$OUT"
+mv "$DTR/art:trail-u1.away" "$DTR/art:trail-u1.json"
+drefresh "$R19"
+assert_eq "once readable, the line differs from 'unreadable': stale, never current" \
+    "stale|inputs_changed:1" "$(dfresh "$R19" alpha)|$(ddrift "$R19" alpha)"
+# (b) a damaged baseline; and its overlap with an unreadable task.
+save_summary "$R19" alpha
+drefresh "$R19"
+assert_eq "(a saved, current record)" "current" "$(dfresh "$R19" alpha)"
+BL="$R19/.aitask-sitrep/baselines/$DIG.txt"
+cp "$BL" "$TMP/bl.keep"
+printf 'sitrep direction baseline v1\ndirection: alpha\n' > "$BL"
+drefresh "$R19"
+assert_eq "a damaged baseline is unknown with baseline_unreadable" \
+    "unknown|baseline_unreadable:1" "$(dfresh "$R19" alpha)|$(ddrift "$R19" alpha)"
+N3="$(qitem "$R19" "elsewhere" --ref "nowhere#5")"
+assign "$R19" alpha "$N3"
+drefresh "$R19"
+assert_eq "a damaged baseline does not hide an unreadable task" \
+    "unknown|baseline_unreadable:1, task_unreadable:1:nowhere#5" "$(dfresh "$R19" alpha)|$(ddrift "$R19" alpha)"
+cp "$TMP/bl.keep" "$BL"
+drefresh "$R19"
+assert_eq "with the baseline back: still unknown, plus what the partial read established" \
+    "unknown|task_unreadable:1:nowhere#5, member_added:1:$N3" "$(dfresh "$R19" alpha)|$(ddrift "$R19" alpha)"
+# (c) the overlap of "no digest" and an unreadable trail.
+N4="$(qitem "$R19" "beta's")"
+assign "$R19" beta "$N4"
+wr "$R19" direction-set beta --expect-rev absent --title "Beta" --trails art:trail-gone >/dev/null
+drefresh "$R19"
+assert_eq "no digest and an unreadable trail: unknown with both reasons" \
+    "unknown|never_summarized:1, trail_unreadable:1:art:trail-gone" "$(dfresh "$R19" beta)|$(ddrift "$R19" beta)"
+# (d) a handle that changes between two reads. The baseline is saved over
+# version A while A is current. Then A goes stale, and the handle answers A to
+# the first `get` of a run and B (current) to every later one. A refresh that
+# resolved the handle twice would pair A's hash with B's "current" and match
+# the baseline.
+R19D="$(new_root r19d fixproj)"
+trail_doc art:trail-flip A
+D1="$(qitem "$R19D" "first")"
+assign "$R19D" flip "$D1"
+wr "$R19D" direction-set flip --expect-rev absent --title "Flip" --trails art:trail-flip >/dev/null
+save_summary "$R19D" flip
+drefresh "$R19D"
+assert_eq "(saved over version A, current)" "current" "$(dfresh "$R19D" flip)"
+HASH_A="$(sha256sum < "$DTR/art:trail-flip.json" | cut -c1-12)"
+assert_contains "(the baseline pairs A's hash with A's verdict)" "trail: art:trail-flip|$HASH_A:current" \
+    "$(cat "$R19D/.aitask-sitrep/baselines/$DIG.txt")"
+touch "$DTR/stale.A"                       # version A is stale from now on
+trail_doc art:trail-flip B next            # ... and the handle is repointed to B mid-run
+rm -f "$DTR/gets.art:trail-flip" "$DTR/get.log" "$DTR/drift.log"
+drefresh "$R19D"
+assert_eq "a handle repointed between reads: A's hash keeps A's verdict (stale, never current)" \
+    "stale|trail_stale:1:art:trail-flip=plan_changed" "$(dfresh "$R19D" flip)|$(ddrift "$R19D" flip)"
+assert_eq "... from exactly one fetch of the handle" "1" "$(grep -c '^get art:trail-flip$' "$DTR/get.log")"
+assert_not_contains "... and the drift helper was given the fetched bytes, never the handle" "art:" "$(cat "$DTR/drift.log")"
+assert_eq "... as one existing-at-the-time file path" "1" "$(grep -c '/trail_0.json$' "$DTR/drift.log")"
+rm -f "$DTR/stale.A" "$DTR/art:trail-flip.next"
+# (e) an oversized snapshot. 1100 members with a long cross-repo ref each: the
+# store text is built in the store's own model and installed whole.
+R19E="$(new_root r19e)"
+SEED="$(qitem "$R19E" "seed")"
+"$AIT_PYTHON" - "$PROJECT_DIR/.aitask-scripts/lib" "$R19E/.aitask-sitrep" <<'PYEOF'
+import sys
+sys.path.insert(0, sys.argv[1])
+import sitrep_todo as st
+store_dir = sys.argv[2]
+s = st.load_todo(store_dir)
+proj = "p" + "x" * 110
+for n in range(2, 1102):
+    s.items[n] = st.Item(n, n, "question", "open", "next", "never", f"{proj}#{n}",
+                         "agent", "", f"item {n}")
+    s.contexts[n] = st.ContextEntry("b", [("date", "2026-11-01")], direction="big")
+text = st.render_todo(s)
+st.parse_todo(text)
+open(store_dir + "/todo.md", "w", encoding="utf-8").write(text)
+open(store_dir + "/next_id", "w").write("2000\n")
+open(store_dir + "/next_rev", "w").write("5000\n")
+PYEOF
+assert_eq "(the generated store verifies)" "VERIFIED:todo" \
+    "$("$AIT_PYTHON" "$PROJECT_DIR/.aitask-scripts/lib/sitrep_todo.py" verify todo "$R19E/.aitask-sitrep/todo.md")"
+wr "$R19E" direction-set big --expect-rev absent --title "Big" >/dev/null
+drefresh "$R19E"
+assert_eq "an oversized snapshot is unknown" "unknown" "$(dfresh "$R19E" big)"
+assert_contains "... with baseline_too_large, beside the other reasons" "never_summarized:1, baseline_too_large:1, task_unreadable:1100" "$(ddrift "$R19E" big)"
+snapshot_of "$R19E" "big|=|=|="
+assert_contains "the snapshot verb refuses it whole" "SNAPSHOT_TOO_LARGE:big|" "$SNAP"
+assert_contains "... naming the limit" "|262144" "$(printf '%s\n' "$SNAP" | grep '^SNAPSHOT_TOO_LARGE')"
+assert_eq "... final line and exit status" "SNAPSHOTS:0|1|0" "$(printf '%s\n' "$SNAP" | tail -1)|$SRC"
+assert_eq "... retaining nothing" "0" "$(find "$R19E/.aitask-sitrep/baselines" -type f 2>/dev/null | wc -l | tr -d ' ')"
+fi
+
+# =============================================================================
+if want 20; then
+echo "=== Test 20: the budget ==="
+# (a) an item check that eats the budget: the direction is not reached and its
+# stored verdict stands.
+R20="$(new_root r20)"
+git init -q --bare -b main "$TMP/r20_origin.git"
+git -C "$R20" remote add origin "$TMP/r20_origin.git"
+git -C "$R20" push -q -u origin main
+git -C "$R20" branch b1
+git -C "$R20" push -q -u origin b1 2>/dev/null
+git -C "$R20" commit -q --allow-empty -m unpushed
+S20="$(git -C "$R20" rev-parse HEAD)"
+G1="$(qitem "$R20" "member")"
+assign "$R20" alpha "$G1"
+wr "$R20" direction-set alpha --expect-rev absent --title "Alpha" >/dev/null
+save_summary "$R20" alpha
+drefresh "$R20"
+assert_eq "(a saved, current record)" "current" "$(dfresh "$R20" alpha)"
+P20="$(add_item "$R20" action "Push b1" --ref "push:b1@$S20")"
+block="$(dblock "$R20" alpha)"
+shim git "case \" \$* \" in *' merge-base '*origin/b1*) sleep 600;; esac
+exec \"$REAL_GIT\" \"\$@\""
+RC=0
+OUT="$(PATH="$SHIMS:$PATH" dir_env timeout 23 "$RF" --root "$R20" --budget 6 2>"$TMP/err")" || RC=$?
+unshim git
+assert_eq "the run still succeeds" "0" "$RC"
+assert_contains "the direction is reported not reached" "REFRESH_WARN:directions_not_reached|1 not reached" "$OUT"
+assert_not_contains "... no verdict is printed for it" "REFRESH_DIRECTION:alpha" "$OUT"
+assert_eq "... and its stored 'current' is not rewritten" "$block" "$(dblock "$R20" alpha)"
+sleep 0.5
+assert_eq "no stalled git survives" "0" "$(survivors)"
+# (b) a stalled trail read: that direction is unknown, and the others get their
+# turn on the next run (the ledger's directions map).
+R20B="$(new_root r20b)"
+for d in aaa bbb ccc; do
+    c="$(qitem "$R20B" "member of $d")"
+    assign "$R20B" "$d" "$c"
+done
+wr "$R20B" direction-set aaa --expect-rev absent --title "A" --trails art:trail-slow >/dev/null
+wr "$R20B" direction-set bbb --expect-rev absent --title "B" >/dev/null
+wr "$R20B" direction-set ccc --expect-rev absent --title "C" >/dev/null
+touch "$DTR/art:trail-slow.stall"
+run20() {   # run20 <n>: one bounded run with aaa's trail read stalled
+    RC=0
+    OUT="$(AITASK_SITREP_NOW="2026-11-03T12:0$1:00Z" TMPDIR="$TMP/tmp20" dir_env timeout 23 "$RF" --root "$R20B" --budget 6 2>"$TMP/err")" || RC=$?
+}
+mkdir -p "$TMP/tmp20"
+run20 1
+assert_eq "run 1 succeeds" "0" "$RC"
+assert_eq "the killed fetch leaves no temp file behind (the parent owns the directory)" \
+    "" "$(ls -A "$TMP/tmp20")"
+assert_eq "the interrupted direction is written unknown" \
+    "REFRESH_DIRECTION:aaa|unknown->unknown|applied|check_incomplete:1" "$(dline aaa)"
+assert_eq "... in the store" "unknown|check_incomplete:1" "$(dfresh "$R20B" aaa)|$(ddrift "$R20B" aaa)"
+assert_contains "the two behind it are not reached" "REFRESH_WARN:directions_not_reached|2 not reached" "$OUT"
+assert_eq "... and keep their state" "unknown|never" "$(dfresh "$R20B" bbb)|$(dchk "$R20B" bbb)"
+assert_contains "the ledger stamps the direction that was reached" '"aaa": "2026-11-03T12:01:00Z"' "$(cat "$(ledger_of "$R20B")")"
+run20 2
+assert_eq "run 2: bbb gets its turn" "stale|never_summarized:1" "$(dfresh "$R20B" bbb)|$(ddrift "$R20B" bbb)"
+assert_eq "run 2: ccc gets its turn" "stale|never_summarized:1" "$(dfresh "$R20B" ccc)|$(ddrift "$R20B" ccc)"
+assert_eq "run 2: the stalled one is unchanged, not rewritten" "unchanged" "$(dres aaa)"
+# (c) the refresh PARENT is killed from outside while a fetch is stalled: its
+# `finally` never runs, so its run directory stays -- until the next run.
+mkdir -p "$TMP/tmp20k" "$TMP/tmp20x"
+rm -f "$DTR/get.log"
+TMPDIR="$TMP/tmp20k" dir_env "$RF" --root "$R20B" --budget 60 >"$TMP/bg.out" 2>"$TMP/bg.err" &
+kpid=$!
+BG_PIDS+=("$kpid")
+for _ in $(seq 1 200); do grep -q '^get art:trail-slow$' "$DTR/get.log" 2>/dev/null && break; sleep 0.05; done
+ppid_py="$(pgrep -f "sitrep_refresh.py run --root $R20B" | head -1)"
+kill -9 "$ppid_py" 2>/dev/null
+wait_done "$kpid"
+for _ in $(seq 1 100); do [[ "$(survivors)" == 0 ]] && break; sleep 0.05; done
+assert_eq "(the killed parent's worker and its stalled fetch are gone)" "0" "$(survivors)"
+[[ -n "$(ls -A "$TMP/tmp20k")" ]] && ok=yes || ok=no
+assert_eq "control: a parent killed from outside leaves its run directory" "yes" "$ok"
+rm -f "$DTR/art:trail-slow.stall"
+left="$(ls -A "$TMP/tmp20k")"
+# The read-only commands never sweep: --dry-run and recheck leave it alone.
+RC=0
+OUT="$(TMPDIR="$TMP/tmp20k" dir_env "$RF" --root "$R20B" --dry-run 2>"$TMP/err")" || RC=$?
+assert_eq "--dry-run does not reclaim it (and leaves nothing of its own)" "0|$left" "$RC|$(ls -A "$TMP/tmp20k")"
+printf 'bbb|=|=|=\n' | TMPDIR="$TMP/tmp20x" dir_env "$RF" snapshot --root "$R20B" >"$TMP/snap20.out" 2>/dev/null
+d20="$(sed -n 's/^SNAPSHOT:bbb|\([0-9a-f]*\)|.*/\1/p' "$TMP/snap20.out")"
+RC=0
+OUT="$(printf 'bbb|=|=|=|%s\n' "$d20" | TMPDIR="$TMP/tmp20k" dir_env "$RF" recheck --root "$R20B" 2>"$TMP/err")" || RC=$?
+assert_eq "recheck succeeds and does not reclaim it either" "RECHECK:same|0|$left" "$(printf '%s\n' "$OUT" | tail -1)|$RC|$(ls -A "$TMP/tmp20k")"
+# A directory whose owner is ALIVE (it holds the owner lock) is never
+# reclaimed, however old it is; nor is one whose ownership cannot be verified
+# (no lock file) -- including a name with an out-of-range number in it.
+"$AIT_PYTHON" -c 'import sys, time; sys.path.insert(0, sys.argv[1]); import sitrep_refresh as sr
+print(sr.make_run_dir(sys.argv[2]), flush=True); time.sleep(600)' \
+    "$PROJECT_DIR/.aitask-scripts/lib" "$TMP/tmp20k" > "$TMP/holder.out" 2>/dev/null &
+alive=$!
+BG_PIDS+=("$alive")
+for _ in $(seq 1 200); do [[ -s "$TMP/holder.out" ]] && break; sleep 0.05; done
+held="$(basename "$(head -1 "$TMP/holder.out")")"
+echo keep > "$TMP/tmp20k/$held/file"
+touch -d '2001-01-01' "$TMP/tmp20k/$held"
+mkdir "$TMP/tmp20k/ait_sitrep_tmp_9999999999_fixture"
+RC=0
+OUT="$(TMPDIR="$TMP/tmp20k" dir_env "$RF" --root "$R20B" 2>"$TMP/err")" || RC=$?
+assert_eq "a writing run succeeds and reclaims the dead owner's directory, and only that" \
+    "0|$(printf '%s\n' ait_sitrep_tmp_9999999999_fixture "$held" | sort)|keep" \
+    "$RC|$(ls -A "$TMP/tmp20k" | sort)|$(cat "$TMP/tmp20k/$held/file")"
+assert_contains "... and still prints its result" "REFRESH_DIRECTIONS:" "$OUT"
+kill -9 "$alive" 2>/dev/null
+wait "$alive" 2>/dev/null
+printf 'bbb|=|=|=\n' | TMPDIR="$TMP/tmp20k" dir_env "$RF" snapshot --root "$R20B" >/dev/null 2>&1
+assert_eq "once that owner is gone, snapshot (a writing verb) reclaims it; the unverified one stays" \
+    "ait_sitrep_tmp_9999999999_fixture" "$(ls -A "$TMP/tmp20k")"
+touch "$DTR/art:trail-slow.stall"
+# Negative control: without the ledger aaa is `never` every time and goes first.
+R20C="$(new_root r20c)"
+for d in aaa bbb; do
+    c="$(qitem "$R20C" "member of $d")"
+    assign "$R20C" "$d" "$c"
+done
+wr "$R20C" direction-set aaa --expect-rev absent --title "A" --trails art:trail-slow >/dev/null
+wr "$R20C" direction-set bbb --expect-rev absent --title "B" >/dev/null
+for n in 1 2; do
+    rm -f "$(ledger_of "$R20C")"
+    RC=0
+    OUT="$(AITASK_SITREP_NOW="2026-11-03T12:0$n:00Z" dir_env timeout 23 "$RF" --root "$R20C" --budget 6 2>"$TMP/err")" || RC=$?
+done
+assert_eq "negative control: bbb is starved without the ledger" "unknown|never" "$(dfresh "$R20C" bbb)|$(dchk "$R20C" bbb)"
+rm -f "$DTR/art:trail-slow.stall"
+sleep 0.5
+assert_eq "no stalled fetch survives" "0" "$(survivors)"
+fi
+
+# =============================================================================
+if want 21; then
+echo "=== Test 21: a store change between the snapshot and the direction write ==="
+# race_setup <name>: alpha has two question members and `next` pointing at a
+# question item that is NOT a member; its summary is saved, so the refresh has
+# a `current` line waiting at the pause.
+race_setup() {
+    RR="$(new_root "$1")"
+    K1="$(qitem "$RR" "first")"
+    K2="$(qitem "$RR" "second")"
+    KN="$(qitem "$RR" "the next step, not a member")"
+    KX="$(qitem "$RR" "joins during the race")"
+    assign "$RR" alpha "$K1" "$K2"
+    wr "$RR" direction-set alpha --expect-rev absent --title "Alpha" --next "$KN" >/dev/null
+    save_summary "$RR" alpha
+}
+# race <label> <mutation command...>: pause before the direction write, run the
+# mutation, release.
+race() {
+    local label="$1" pid after
+    shift
+    reset_fifo
+    AITASK_SITREP_REFRESH_DIRECTION_PAUSE_FIFO="$FIFO" dir_env "$RF" --root "$RR" >"$TMP/bg.out" 2>"$TMP/bg.err" &
+    pid=$!
+    BG_PIDS+=("$pid")
+    wait_reached refresh:before_direction_write || echo "  (pause point not reached: $(cat "$TMP/bg.err"))"
+    "$@" >/dev/null
+    after="$(todo_of "$RR")"
+    echo go >&7
+    wait_done "$pid"
+    OUT="$(cat "$TMP/bg.out")"
+    RACE_AFTER="$after"
+}
+race_setup r21a
+race "control" true
+assert_eq "control: with no change in between the verdict applies" \
+    "REFRESH_DIRECTION:alpha|unknown->current|applied|" "$(dline alpha)"
+assert_eq "... stored" "current" "$(dfresh "$RR" alpha)"
+stale_case() {   # stale_case <label>: after race
+    assert_eq "$1 -> the line is refused as stale" "REFRESH_DIRECTION:alpha|unknown->current|stale|" "$(dline alpha)"
+    assert_eq "$1: todo.md byte-identical to the state the mutation left" "$RACE_AFTER" "$(todo_of "$RR")"
+    assert_contains "$1: counted as refused" "REFRESH_DIRECTIONS:checked=1|changed=0|unknown=0|refused=1" "$OUT"
+    [[ "$(dfresh "$RR" alpha)" == current ]] && ok=no || ok=yes
+    assert_eq "$1: 'current' was never published" "yes" "$ok"
+}
+race_setup r21b
+race "set-state" wr "$RR" set-state "$K2" done --outcome "closed meanwhile"
+stale_case "a member's set-state"
+race_setup r21c
+race "moved in" assign "$RR" alpha "$KX"
+stale_case "an item moved in"
+race_setup r21d
+race "moved out" assign "$RR" - "$K2"
+stale_case "a member moved out"
+race_setup r21e
+seen_rev="$(drev "$RR" alpha)"
+seen_members="$(wr "$RR" directions alpha | grep -c '^DIRECTION_MEMBER:')"
+race "next closed" wr "$RR" set-state "$KN" done --outcome "closed meanwhile"
+assert_eq "(closing a non-member next item leaves the direction's rev alone)" "$seen_rev" "$(drev "$RR" alpha)"
+assert_eq "(... and its member list)" "$seen_members" "$(wr "$RR" directions alpha | grep -c '^DIRECTION_MEMBER:')"
+stale_case "the closure of a next item that is not a member"
+drefresh "$RR"
+assert_eq "the next run reads it stale with next_invalid" \
+    "stale|next_invalid:1:$KN" "$(dfresh "$RR" alpha)|$(ddrift "$RR" alpha)"
+exec 7>&- 2>/dev/null
+fi
+
+# =============================================================================
+if want 22; then
+echo "=== Test 22: the proposal verbs ==="
+R22="$(new_root r22 fixproj)"
+task "$R22" 400 Ready
+task "$R22" 401 Ready
+P1="$(qitem "$R22" "about t400" --ref t400)"
+P2="$(qitem "$R22" "about t401" --ref t401)"
+P3="$(qitem "$R22" "third")"
+PROPOSAL="alpha|$P1,$P2|-|t400"
+recheck() {   # recheck <root> <lines> [args...] -> OUT, RC
+    local root="$1" lines="$2"
+    shift 2
+    RC=0
+    OUT="$(printf '%s\n' "$lines" | dir_env "$RF" recheck --root "$root" "$@" 2>"$TMP/err")" || RC=$?
+}
+snapshot_of "$R22" "$PROPOSAL"
+assert_eq "snapshot of a PROPOSED member set (no direction exists yet)" \
+    "SNAPSHOT:alpha|$DIG|baselines/$DIG.txt|2|0
+SNAPSHOTS:1|0" "$SNAP"
+assert_eq "... exit 0" "0" "$SRC"
+assert_eq "... retained through the writer" \
+    "sitrep direction baseline v1
+direction: alpha
+member: $P1|open|t400
+member: $P2|open|t401
+task: t400|Ready
+task: t401|Ready
+next: t400|valid" "$(cat "$R22/.aitask-sitrep/baselines/$DIG.txt")"
+assert_eq "... the digest is the snapshot's name" "$(sha256sum < "$R22/.aitask-sitrep/baselines/$DIG.txt" | cut -c1-16)" "$DIG"
+PD="$DIG"
+recheck "$R22" "$PROPOSAL|$PD"
+assert_eq "recheck with nothing changed" "RECHECK_SAME:alpha|$PD
+RECHECK:same" "$OUT"
+assert_eq "... exit 0" "0" "$RC"
+# A task closes during the confirmation: the recheck reports it and the guarded
+# save is not run.
+task "$R22" 401 Done
+before="$(todo_of "$R22")"
+recheck "$R22" "$PROPOSAL|$PD"
+assert_contains "a task closed during the confirmation is reported" "RECHECK_CHANGED:alpha|$PD|" "$OUT"
+assert_contains "... with its reason" "RECHECK_REASON:alpha|task_completed|1|t401" "$OUT"
+assert_eq "... final line" "RECHECK:changed|1" "$(printf '%s\n' "$OUT" | tail -1)"
+assert_eq "... exit 1" "1" "$RC"
+# The skill's sequence: writes happen only after a recheck that exits 0.
+guarded_save() {   # guarded_save <root> <proposal with digest> <digest> [recheck args...]
+    local root="$1" lines="$2" dig="$3"
+    shift 3
+    SAVE_RAN=no
+    if printf '%s\n' "$lines" | dir_env "$RF" recheck --root "$root" "$@" >"$TMP/recheck.out" 2>"$TMP/err"; then
+        SAVE_RAN=yes
+        assign "$root" alpha "$P1" "$P2"
+        printf 'Alpha.' | wr "$root" direction-set alpha --expect-rev "$(r="$(drev "$root" alpha)"; [[ -z "$r" || "$r" == - ]] && echo absent || echo "$r")" \
+            --next t400 --summary-file - --digest "$dig" >"$TMP/save.out" 2>&1
+    fi
+}
+guarded_save "$R22" "$PROPOSAL|$PD" "$PD"
+assert_eq "the guarded save is not run" "no" "$SAVE_RAN"
+assert_eq "... nothing is saved (todo.md byte-identical)" "$before" "$(todo_of "$R22")"
+# Revised: a new snapshot, a recheck that passes, the writes.
+snapshot_of "$R22" "$PROPOSAL"
+[[ "$DIG" != "$PD" ]] && ok=yes || ok=no
+assert_eq "the revised snapshot has another digest" "yes" "$ok"
+guarded_save "$R22" "$PROPOSAL|$DIG" "$DIG"
+assert_eq "after a passing recheck the save runs" "yes" "$SAVE_RAN"
+assert_contains "... and the store accepts the baseline" "DIRECTION:alpha|" "$(cat "$TMP/save.out")"
+drefresh "$R22"
+assert_eq "the saved direction reads current" "current" "$(dfresh "$R22" alpha)"
+# A task that closes AFTER the save: stale on the next refresh, never current.
+task "$R22" 400 Done
+drefresh "$R22"
+assert_eq "a task closed after the save reads stale, never current" \
+    "stale|task_completed:1:t400, next_invalid:1:t400" "$(dfresh "$R22" alpha)|$(ddrift "$R22" alpha)"
+# A proposed member set that differs from the stored one.
+snapshot_of "$R22" "alpha|$P1,$P3|=|="
+assert_contains "a proposed set overrides the stored members" "member: $P3|open|" "$(cat "$R22/.aitask-sitrep/baselines/$DIG.txt")"
+assert_not_contains "... dropping the ones it leaves out" "member: $P2|" "$(cat "$R22/.aitask-sitrep/baselines/$DIG.txt")"
+# Bad requests: exit 2, nothing printed on stdout.
+for bad in "alpha|c999|-|-" "alpha|-|-|-
+alpha|-|-|-" "Alpha|-|-|-" "alpha|-|-" "alpha|-|trail-x|-" ""; do
+    snapshot_of "$R22" "$bad"
+    assert_eq "snapshot '$(printf '%s' "$bad" | tr '\n' '/')' -> exit 2" "2|" "$SRC|$SNAP"
+done
+recheck "$R22" "alpha|-|-|-"
+assert_eq "recheck without a digest -> exit 2" "2" "$RC"
+# A proposed `next` item that does not exist: the writer would refuse it in
+# direction-set, after the assignments. Both verbs refuse it first.
+before_bl="$(ls "$R22/.aitask-sitrep/baselines" | wc -l | tr -d ' ')"
+snapshot_of "$R22" "alpha|$P1|-|c999"
+assert_eq "snapshot with a next item that does not exist -> exit 2" "2|" "$SRC|$SNAP"
+assert_contains "... naming it" "next c999 names no item" "$(cat "$TMP/err")"
+assert_eq "... retaining nothing" "$before_bl" "$(ls "$R22/.aitask-sitrep/baselines" | wc -l | tr -d ' ')"
+recheck "$R22" "alpha|$P1|-|c999|$PD"
+assert_eq "recheck with a next item that does not exist -> exit 2" "2|" "$RC|$OUT"
+snapshot_of "$R22" "alpha|$P1|-|$P3"
+assert_eq "control: an existing next item is accepted" "0" "$SRC"
+# An equal digest does not authorize a save over a baseline that no longer
+# verifies: direction-set would refuse it AFTER the assignments.
+R22C="$(new_root r22c fixproj)"
+E1="$(qitem "$R22C" "first")"
+EPROP="alpha|$E1|-|-"
+snapshot_of "$R22C" "$EPROP"
+ED="$DIG"
+recheck "$R22C" "$EPROP|$ED"
+assert_eq "control: an intact baseline and equal digests pass" "RECHECK:same|0" "$(printf '%s\n' "$OUT" | tail -1)|$RC"
+printf 'sitrep direction baseline v1\ndirection: alpha\n' > "$R22C/.aitask-sitrep/baselines/$ED.txt"
+before="$(todo_of "$R22C")"
+recheck "$R22C" "$EPROP|$ED"
+assert_eq "a damaged baseline fails the recheck although the digests are equal" \
+    "RECHECK_CHANGED:alpha|$ED|$ED
+RECHECK_REASON:alpha|baseline_unreadable|1|
+RECHECK:changed|1" "$OUT"
+assert_eq "... exit 1" "1" "$RC"
+SAVE_RAN=no
+if printf '%s\n' "$EPROP|$ED" | dir_env "$RF" recheck --root "$R22C" >/dev/null 2>&1; then
+    SAVE_RAN=yes
+    assign "$R22C" alpha "$E1"
+fi
+assert_eq "... so nothing is assigned ahead of a summary the writer would refuse" "no|$before" "$SAVE_RAN|$(todo_of "$R22C")"
+RC=0
+OUT="$(printf 'alpha|=|=|=\n' | dir_env "$RF" snapshot --root "$R22" --dry-run 2>"$TMP/err")" || RC=$?
+assert_eq "--dry-run does not apply to a proposal verb" "2" "$RC"
+RC=0
+OUT="$(printf 'alpha|=|=|=\n' | dir_env "$RF" snapshot --root "$TMP/nostore_$$" 2>"$TMP/err")" || RC=$?
+assert_eq "no store -> SNAPSHOT_FAILED, exit 1" "1" "$RC"
+# A recheck cut short: the first direction matches, the second stalls on its
+# trail read. A prefix of matching results must never read as "same".
+R22B="$(new_root r22b fixproj)"
+trail_doc art:trail-cut A
+T1="$(qitem "$R22B" "first")"
+T2="$(qitem "$R22B" "second")"
+TWO="one|$T1|-|-
+two|$T2|art:trail-cut|-"
+SNAP2="$(printf '%s\n' "$TWO" | dir_env "$RF" snapshot --root "$R22B" 2>"$TMP/err")"
+D_ONE="$(printf '%s\n' "$SNAP2" | sed -n 's/^SNAPSHOT:one|\([0-9a-f]*\)|.*/\1/p')"
+D_TWO="$(printf '%s\n' "$SNAP2" | sed -n 's/^SNAPSHOT:two|\([0-9a-f]*\)|.*/\1/p')"
+assert_eq "(both snapshots retained)" "SNAPSHOTS:2|0" "$(printf '%s\n' "$SNAP2" | tail -1)"
+WITH_DIGESTS="one|$T1|-|-|$D_ONE
+two|$T2|art:trail-cut|-|$D_TWO"
+recheck "$R22B" "$WITH_DIGESTS"
+assert_eq "control: with no stall both match" "RECHECK_SAME:one|$D_ONE
+RECHECK_SAME:two|$D_TWO
+RECHECK:same" "$OUT"
+touch "$DTR/art:trail-cut.stall"
+before="$(todo_of "$R22B")"
+mkdir -p "$TMP/tmp22"
+RC=0
+OUT="$(printf '%s\n' "$WITH_DIGESTS" | TMPDIR="$TMP/tmp22" dir_env "$RF" recheck --root "$R22B" --budget 4 2>"$TMP/err")" || RC=$?
+assert_eq "... and the killed fetch leaves no temp file behind" "" "$(ls -A "$TMP/tmp22")"
+assert_eq "a recheck cut short: the result it has, the missing one, and a failure" \
+    "RECHECK_SAME:one|$D_ONE
+RECHECK_INCOMPLETE:two
+RECHECK_FAILED:incomplete|1 of 2" "$OUT"
+[[ "$RC" -ne 0 ]] && ok=yes || ok=no
+assert_eq "... exit status non-zero" "yes" "$ok"
+assert_not_contains "... never 'same'" "RECHECK:same" "$OUT"
+SAVE_RAN=no
+if printf '%s\n' "$WITH_DIGESTS" | dir_env "$RF" recheck --root "$R22B" --budget 4 >/dev/null 2>&1; then
+    SAVE_RAN=yes
+    assign "$R22B" one "$T1"
+    printf 'One.' | wr "$R22B" direction-set one --expect-rev absent --summary-file - --digest "$D_ONE" >/dev/null 2>&1
+fi
+assert_eq "... so the guarded save is not run" "no|$before" "$SAVE_RAN|$(todo_of "$R22B")"
+RC=0
+OUT="$(printf '%s\n' "$TWO" | dir_env "$RF" snapshot --root "$R22B" --budget 4 2>"$TMP/err")" || RC=$?
+assert_eq "a snapshot cut short fails the same way" \
+    "SNAPSHOT:one|$D_ONE|baselines/$D_ONE.txt|1|0
+SNAPSHOT_INCOMPLETE:two
+SNAPSHOT_FAILED:incomplete|1 of 2|1" "$OUT|$RC"
+rm -f "$DTR/art:trail-cut.stall"
+sleep 0.5
+assert_eq "no stalled fetch survives" "0" "$(survivors)"
 fi
 
 echo ""

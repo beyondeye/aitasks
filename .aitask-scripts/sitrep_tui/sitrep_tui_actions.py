@@ -231,6 +231,11 @@ def refresh_lines(report: "model.RefreshReport") -> list:
     for row in report.items:
         cid, _, rest = row.partition("|")
         lines.append(f"refreshed {cid}: {rest}")
+    for row in report.directions:
+        slug, _, rest = row.partition("|")
+        lines.append(f"direction {slug}: {rest}")
+    if report.unassigned is not None:
+        lines.append(f"items in no direction: {report.unassigned}")
     return lines
 
 

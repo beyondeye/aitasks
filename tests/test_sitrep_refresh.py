@@ -609,6 +609,72 @@ class TrailCheckSeams(TreeCase):
         self.assertEqual(c.check_trail(("trail-x",)).state, "unknown")
 
 
+class DriftHelper(unittest.TestCase):
+    """`run_drift`'s four texts, through a stub helper (t2335_2). Written and
+    run against the unchanged body first, then kept across the split into
+    `_drift_output` + two readers: the item outcome must not lose the DRIFT
+    count or the difference between a failed call and a helper-reported error."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="ait_drift_test_")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self._old = os.environ.get("AITASK_SITREP_REFRESH_TRAIL_GATHER_SH")
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        if self._old is None:
+            os.environ.pop("AITASK_SITREP_REFRESH_TRAIL_GATHER_SH", None)
+        else:
+            os.environ["AITASK_SITREP_REFRESH_TRAIL_GATHER_SH"] = self._old
+
+    def stub(self, body: str) -> None:
+        path = os.path.join(self.tmp, "gather.sh")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("#!/usr/bin/env bash\n" + body + "\n")
+        os.chmod(path, 0o755)
+        os.environ["AITASK_SITREP_REFRESH_TRAIL_GATHER_SH"] = path
+
+    CASES = [
+        ("echo CURRENT; echo DIGEST:abc", "drift CURRENT", ("current", "")),
+        ("echo STALE; echo 'DRIFT:plan_changed|-|a'; echo 'DRIFT:member_added|t1|b'; "
+         "echo 'DRIFT:other|-|c'; echo DIGEST:abc", "drift STALE (3)", ("stale", "plan_changed")),
+        ("echo STALE; echo DIGEST:abc", "drift STALE (0)", ("stale", "")),
+        ("echo CURRENT; exit 3", "drift unavailable", ("", "")),
+        ("exit 0", "drift unavailable", ("", "")),
+        ("echo; echo '   '", "drift unavailable", ("", "")),
+        ("echo 'ERROR:artifact_unresolved:art:trail-x'", "drift error", ("", "")),
+        ("echo 'ERROR:invalid_trail:2'; echo CURRENT", "drift error", ("", "")),
+    ]
+
+    def test_run_drift_texts(self):
+        for body, text, _facts in self.CASES:
+            self.stub(body)
+            self.assertEqual(sr.run_drift(self.tmp, "art:trail-x"), text, body)
+
+    def test_a_helper_that_cannot_be_run_is_unavailable(self):
+        os.environ["AITASK_SITREP_REFRESH_TRAIL_GATHER_SH"] = os.path.join(self.tmp, "absent.sh")
+        self.assertEqual(sr.run_drift(self.tmp, "art:trail-x"), "drift unavailable")
+        self.assertEqual(sr.drift_facts(self.tmp, "/some/file"), ("", ""))
+
+    def test_drift_facts_over_the_same_outputs(self):
+        for body, _text, facts in self.CASES:
+            self.stub(body)
+            self.assertEqual(sr.drift_facts(self.tmp, "/some/file"), facts, body)
+        self.stub("echo STALE; echo 'DRIFT:Not A Code|-|x'")
+        self.assertEqual(sr.drift_facts(self.tmp, "/some/file"), ("stale", ""))
+
+    def test_drift_output_keeps_every_line(self):
+        self.stub("echo STALE; echo; echo 'DRIFT:a|-|x'; echo '  DRIFT:b|-|y  '; echo DIGEST:1")
+        self.assertEqual(sr._drift_output(self.tmp, "art:trail-x"),
+                         (0, ["STALE", "DRIFT:a|-|x", "DRIFT:b|-|y", "DIGEST:1"]))
+
+    def test_the_helper_gets_the_trail_argument(self):
+        self.stub('printf "%s\\n" "$@" > "$0.args"; echo CURRENT')
+        sr.run_drift(self.tmp, "art:trail-x")
+        with open(os.path.join(self.tmp, "gather.sh.args"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read().split(), ["drift", "--trail", "art:trail-x"])
+
+
 # --- push ----------------------------------------------------------------------
 
 def _git(cwd, *args):
@@ -1093,6 +1159,296 @@ class RecoveryStream(unittest.TestCase):
         (ln,) = s.close(interrupted=True, budget=8)
         self.assertEqual((ln.state, ln.skipped, ln.interrupted), ("unverified", True, True))
         self.assertEqual(ln.outcome, "check did not finish within the 8s budget")
+
+
+# --- directions (t2335_2) ---------------------------------------------------------
+
+STAMP = "0123456789abcdef"
+DIG_A = "aaaaaaaaaaaaaaaa"
+DIG_B = "bbbbbbbbbbbbbbbb"
+
+
+def _dstream(*lines):
+    s = sr.DirectionStream()
+    for ln in ("ROOT:/r",) + lines:
+        s.feed(ln)
+    return s
+
+
+class ItemStreamDirections(unittest.TestCase):
+    def test_the_item_stream_takes_the_direction_count(self):
+        s = sr.Stream()
+        for ln in ("ROOT:/r", "DIRECTIONS:3", "TARGETS:0"):
+            s.feed(ln)
+        self.assertEqual(s.directions, 3)
+        s = sr.Stream()
+        for ln in ("ROOT:/r", "DIRECTIONS:2", "NONE:no_targets"):
+            s.feed(ln)
+        self.assertEqual((s.directions, s.none), (2, "no_targets"))
+        for bad in ("DIRECTIONS:x", "DIRECTIONS:-1", "DIRECTIONS:"):
+            s = sr.Stream()
+            s.feed("ROOT:/r")
+            with self.assertRaises(sr.ProtocolError, msg=bad):
+                s.feed(bad)
+
+
+class DirectionStreamTests(unittest.TestCase):
+    def test_a_refresh_run(self):
+        s = _dstream("ATTEMPTS:/abs/ledger.json", "UNASSIGNED:4", "DTARGETS:3",
+                     f"DSTART:alpha|12|{STAMP}|current|",
+                     "DVERDICT:alpha|stale|member_closed:2:c1+c2, next_invalid:1:t5",
+                     f"DSTART:beta|-|{STAMP}|unknown|",
+                     "DVERDICT:beta|no_record|never_summarized:1",
+                     f"DSTART:gamma|9|{STAMP}|stale|never_summarized:1",
+                     "DVERDICT:gamma|current|")
+        self.assertEqual((s.attempts, s.unassigned, s.targets), ("/abs/ledger.json", 4, 3))
+        lines = s.close(False)
+        self.assertEqual([(ln.slug, ln.rev, ln.stamp, ln.old_fresh, ln.old_drift, ln.state,
+                           ln.drift) for ln in lines],
+                         [("alpha", 12, STAMP, "current", "", "stale",
+                           "member_closed:2:c1+c2, next_invalid:1:t5"),
+                          ("beta", 0, STAMP, "unknown", "", "no_record", "never_summarized:1"),
+                          ("gamma", 9, STAMP, "stale", "never_summarized:1", "current", "")])
+
+    def test_the_interrupted_direction_is_unknown_with_its_own_stamp(self):
+        s = _dstream("UNASSIGNED:0", "DTARGETS:2", f"DSTART:alpha|12|{STAMP}|current|",
+                     "DVERDICT:alpha|current|", f"DSTART:beta|7|{DIG_A}|current|")
+        with self.assertRaises(sr.ProtocolError):
+            sr.DirectionStream.close(_dstream("DTARGETS:1", f"DSTART:beta|7|{DIG_A}|current|"),
+                                     False)
+        lines = s.close(True)
+        last = lines[-1]
+        self.assertEqual((last.slug, last.rev, last.stamp, last.state, last.drift,
+                          last.interrupted),
+                         ("beta", 7, DIG_A, "unknown", "check_incomplete:1", True))
+        self.assertIsNone(s.open)
+
+    def test_proposal_lines(self):
+        s = _dstream("DTARGETS:3", "DSTART:alpha|-|-|-|",
+                     f"DSNAP:alpha|{DIG_A}|120|/tmp/x/snapshot_0.txt|2|trail:art:trail-x,task:core#5",
+                     "DSTART:beta|-|-|-|", f"DSNAP:beta|{DIG_B}|999999||7|",
+                     "DSTART:gamma|-|-|-|", "DERROR:gamma|RuntimeError")
+        a, b, g = s.lines
+        self.assertEqual((a.kind, a.digest, a.size, a.file, a.pending, a.unreadable),
+                         ("snap", DIG_A, 120, "/tmp/x/snapshot_0.txt", 2,
+                          (("trail", "art:trail-x"), ("task", "core#5"))))
+        self.assertEqual((b.file, b.unreadable), ("", ()))
+        self.assertEqual(g.kind, "error")
+        c = _dstream("DTARGETS:1", "DSTART:alpha|-|-|-|",
+                     f"DCHECK:alpha|{DIG_A}|{DIG_B}|task_completed:1:t5")
+        self.assertEqual((c.lines[0].kind, c.lines[0].saved, c.lines[0].digest,
+                          c.lines[0].drift), ("check", DIG_A, DIG_B, "task_completed:1:t5"))
+
+    def test_order_and_shape_violations(self):
+        ok = f"DSTART:alpha|12|{STAMP}|current|"
+        for lines in [
+            (ok, ok),                                              # DSTART while open
+            ("DVERDICT:alpha|current|",),                          # no DSTART
+            (ok, "DVERDICT:beta|current|"),                        # another slug
+            (ok, "DVERDICT:alpha|fresh|"),                         # bad state
+            (ok, "DVERDICT:alpha|current|member_added:1:c1"),      # current with drift
+            (ok, "DVERDICT:alpha|stale|"),                         # stale without
+            (ok, "DVERDICT:alpha|stale|x:1,x:2"),                  # bad drift grammar
+            ("DSTART:Alpha|12|" + STAMP + "|current|",),           # bad slug
+            ("DSTART:alpha|0|" + STAMP + "|current|",),            # bad rev
+            ("DSTART:alpha|12|nostamp|current|",),                 # bad stamp
+            ("DSTART:alpha|12|" + STAMP + "|fresh|",),             # bad freshness
+            (ok, f"DSNAP:alpha|nodigest|1|f|1|"),
+            (ok, f"DCHECK:alpha|{DIG_A}|x|"),
+            ("UNASSIGNED:x",), ("DTARGETS:",), ("ATTEMPTS:relative/path",), ("WHAT:ever",),
+        ]:
+            s = sr.DirectionStream()
+            s.feed("ROOT:/r")
+            with self.assertRaises(sr.ProtocolError, msg=lines):
+                for ln in lines:
+                    s.feed(ln)
+        s = sr.DirectionStream()
+        with self.assertRaises(sr.ProtocolError):
+            s.feed("DTARGETS:1")                                   # before ROOT
+
+    def test_writer_results(self):
+        self.assertEqual(sr._freshness_results([
+            "FRESHNESS:alpha|stale|14", f"STALE:beta|9|{STAMP}", "NOT_FOUND:gamma",
+            "KEPT:delta|baseline_hash_mismatch", "KEPT:eps|no_baseline", "noise"]),
+            {"alpha": "applied", "beta": "stale", "gamma": "not_found",
+             "delta": "kept:baseline_hash_mismatch", "eps": "kept:no_baseline"})
+
+
+class ProposalCompleteness(unittest.TestCase):
+    """A prefix of results is never the whole answer (the recheck's guard)."""
+
+    def stream(self, *slugs, kind="check", open_slug=None):
+        lines = ["DTARGETS:9"]
+        for slug in slugs:
+            lines.append(f"DSTART:{slug}|-|-|-|")
+            lines.append(f"DCHECK:{slug}|{DIG_A}|{DIG_A}|" if kind == "check"
+                         else f"DSNAP:{slug}|{DIG_A}|10|/f|1|")
+        if open_slug:
+            lines.append(f"DSTART:{open_slug}|-|-|-|")
+        return _dstream(*lines)
+
+    def test_only_the_full_set_is_complete(self):
+        want = ["alpha", "beta"]
+        self.assertEqual(sr.proposal_complete(want, self.stream("alpha", "beta"), False, 0),
+                         (True, []))
+        self.assertEqual(sr.proposal_complete(want, self.stream("beta", "alpha", kind="snap"),
+                                              False, 0), (True, []))
+
+    def test_every_shortfall_is_incomplete(self):
+        want = ["alpha", "beta"]
+        cases = {
+            "a missing slug": (self.stream("alpha"), False, 0, ["beta"]),
+            "an open DSTART": (self.stream("alpha", open_slug="beta"), False, 0, ["beta"]),
+            "interrupted": (self.stream("alpha", "beta"), True, 0, []),
+            "interrupted mid-way": (self.stream("alpha", open_slug="beta"), True, -9, ["beta"]),
+            "a non-zero worker exit": (self.stream("alpha", "beta"), False, 1, []),
+            "a killed worker": (self.stream("alpha", "beta"), False, -9, []),
+            "an extra slug": (self.stream("alpha", "beta", "gamma"), False, 0, []),
+            "a repeated result": (self.stream("alpha", "alpha", "beta"), False, 0, []),
+            "nothing at all": (self.stream(), False, 0, ["alpha", "beta"]),
+        }
+        for label, (stream, interrupted, rc, missing) in cases.items():
+            self.assertEqual(sr.proposal_complete(want, stream, interrupted, rc),
+                             (False, missing), label)
+
+    def test_an_errored_direction_is_no_result(self):
+        s = _dstream("DTARGETS:2", "DSTART:alpha|-|-|-|", f"DCHECK:alpha|{DIG_A}|{DIG_A}|",
+                     "DSTART:beta|-|-|-|", "DERROR:beta|RuntimeError")
+        self.assertEqual(sr.proposal_complete(["alpha", "beta"], s, False, 0),
+                         (False, ["beta"]))
+
+
+class DirectionLedger(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="ait_dledger_")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.path = os.path.join(self.tmp, "aitask-sitrep", "refresh_attempts.json")
+
+    def test_both_maps_round_trip_and_neither_write_drops_the_other(self):
+        ts1, ts2 = "2026-11-03T10:00:00Z", "2026-11-03T11:00:00Z"
+        sr.write_attempts(self.path, {7: ts1})
+        self.assertEqual(sr.read_direction_attempts(self.path), {},
+                         "a ledger written before the map existed")
+        # The direction phase stamps its map and passes the items as read.
+        sr.write_attempts(self.path, sr.read_attempts(self.path),
+                          sr.merge_attempts(sr.read_direction_attempts(self.path),
+                                            ["alpha", "crashed-agents"], ts2))
+        self.assertEqual(sr.read_attempts(self.path), {7: ts1})
+        self.assertEqual(sr.read_direction_attempts(self.path),
+                         {"alpha": ts2, "crashed-agents": ts2})
+        # The item phase stamps its map and passes the directions as read.
+        sr.write_attempts(self.path, sr.merge_attempts(sr.read_attempts(self.path), [8], ts2),
+                          sr.read_direction_attempts(self.path))
+        self.assertEqual(sr.read_attempts(self.path), {7: ts1, 8: ts2})
+        self.assertEqual(sr.read_direction_attempts(self.path),
+                         {"alpha": ts2, "crashed-agents": ts2})
+
+    def test_old_entries_are_pruned_and_bad_ones_dropped(self):
+        got = sr.merge_attempts({"old": "2026-10-01T00:00:00Z", "kept": "2026-11-02T00:00:00Z"},
+                                ["new"], "2026-11-03T00:00:00Z")
+        self.assertEqual(got, {"kept": "2026-11-02T00:00:00Z", "new": "2026-11-03T00:00:00Z"})
+        os.makedirs(os.path.dirname(self.path))
+        with open(self.path, "w", encoding="utf-8") as fh:
+            fh.write('{"version": 1, "attempts": {}, "directions": '
+                     '{"alpha": "2026-11-03T00:00:00Z", "Not A Slug": "2026-11-03T00:00:00Z", '
+                     '"beta": "yesterday", "gamma": 5}}')
+        self.assertEqual(sr.read_direction_attempts(self.path), {"alpha": "2026-11-03T00:00:00Z"})
+        with open(self.path, "w", encoding="utf-8") as fh:
+            fh.write('{"version": 1, "attempts": {}, "directions": ["alpha"]}')
+        self.assertEqual(sr.read_direction_attempts(self.path), {})
+        self.assertEqual(sr.read_direction_attempts(os.path.join(self.tmp, "absent")), {})
+
+    def test_order_by_last_attempt(self):
+        attempts = {"alpha": "2026-11-03T00:00:00Z", "gamma": "2026-11-01T00:00:00Z"}
+        self.assertEqual(sr.order_directions(["alpha", "beta", "gamma", "delta"], attempts),
+                         ["beta", "delta", "gamma", "alpha"])
+        self.assertEqual(sr.order_directions(["b", "a"], {}), ["a", "b"])
+
+
+class RunDirectories(unittest.TestCase):
+    """Run directories abandoned by a parent that was killed from outside are
+    reclaimed by a later run -- on positive evidence only: the sweeper must be
+    able to take the owner lock itself. No pid, no age."""
+
+    HOLDER = ("import sys, time; sys.path.insert(0, sys.argv[1]); import sitrep_refresh as sr; "
+              "print(sr.make_run_dir(sys.argv[2]), flush=True); time.sleep(600)")
+
+    def setUp(self):
+        self.base = tempfile.mkdtemp(prefix="ait_rundir_test_")
+        self.addCleanup(shutil.rmtree, self.base, True)
+
+    def mk(self, name, lock=True, age=0.0):
+        path = os.path.join(self.base, name)
+        os.mkdir(path)
+        with open(os.path.join(path, "ait_trail_x.json"), "w") as fh:
+            fh.write("{}")
+        if lock:
+            open(os.path.join(path, sr.OWNER_LOCK), "w").close()
+        if age:
+            old = __import__("time").time() - age
+            os.utime(path, (old, old))
+        return path
+
+    def holder(self):
+        """Another PROCESS that owns a run directory in self.base."""
+        p = subprocess.Popen([sys.executable, "-c", self.HOLDER,
+                              str(PROJECT_DIR / ".aitask-scripts" / "lib"), self.base],
+                             stdout=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (p.kill(), p.wait(), p.stdout.close()))
+        return p, p.stdout.readline().strip()
+
+    def test_only_a_directory_whose_lock_can_be_taken_goes(self):
+        abandoned = self.mk(f"{sr.TMP_PREFIX}abc123")
+        old_abandoned = self.mk(f"{sr.TMP_PREFIX}olddead", age=10 * 365 * 86400.0)
+        proc, live = self.holder()
+        self.assertTrue(os.path.isfile(os.path.join(live, sr.OWNER_LOCK)))
+        own = sr.make_run_dir(self.base)
+        self.addCleanup(sr.remove_run_dir, own)
+        no_lock = self.mk(f"{sr.TMP_PREFIX}nolock", lock=False, age=10 * 365 * 86400.0)
+        huge_pid = self.mk(f"{sr.TMP_PREFIX}9999999999_fixture", lock=False)
+        other = self.mk("ait_trail_abc")
+        target = self.mk("somewhere_else")
+        link = os.path.join(self.base, f"{sr.TMP_PREFIX}link")
+        os.symlink(target, link)
+        lock_is_dir = self.mk(f"{sr.TMP_PREFIX}lockdir", lock=False)
+        os.mkdir(os.path.join(lock_is_dir, sr.OWNER_LOCK))
+        lock_is_link = self.mk(f"{sr.TMP_PREFIX}locklink", lock=False)
+        os.symlink(os.path.join(target, sr.OWNER_LOCK), os.path.join(lock_is_link, sr.OWNER_LOCK))
+        removed = sr.reclaim_run_dirs(self.base)
+        self.assertEqual(sorted(removed), sorted([abandoned, old_abandoned]))
+        for kept in (live, own, no_lock, huge_pid, other, target, lock_is_dir, lock_is_link):
+            self.assertTrue(os.path.isdir(kept), kept)
+        self.assertTrue(os.path.islink(link), "a symlink is never followed or removed")
+        self.assertTrue(os.path.exists(os.path.join(target, "ait_trail_x.json")))
+        # Age proves nothing: make the LIVE owner's directory ten years old.
+        old = __import__("time").time() - 10 * 365 * 86400.0
+        os.utime(live, (old, old))
+        self.assertEqual(sr.reclaim_run_dirs(self.base), [])
+        self.assertTrue(os.path.isdir(live))
+        # Once the owner is gone -- killed, no cleanup -- the kernel has
+        # released its lock, and the same directory is reclaimed.
+        proc.kill()
+        proc.wait()
+        self.assertEqual(sr.reclaim_run_dirs(self.base), [live])
+
+    def test_the_owner_lock_is_visible_only_once_it_is_held(self):
+        path = sr.make_run_dir(self.base)
+        self.assertRegex(os.path.basename(path), rf"^{sr.TMP_PREFIX}[A-Za-z0-9_]+$")
+        self.assertEqual(os.listdir(path), [sr.OWNER_LOCK])
+        # A second open file description cannot take the lock while we hold it.
+        import fcntl
+        fd = os.open(os.path.join(path, sr.OWNER_LOCK), os.O_RDWR)
+        try:
+            with self.assertRaises(OSError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+        sr.remove_run_dir(path)
+        self.assertFalse(os.path.exists(path))
+        self.assertNotIn(path, sr._RUN_LOCKS)
+
+    def test_an_unlistable_base_is_not_an_error(self):
+        self.assertEqual(sr.reclaim_run_dirs(os.path.join(self.base, "absent")), [])
 
 
 if __name__ == "__main__":
