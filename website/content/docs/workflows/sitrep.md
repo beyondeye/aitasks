@@ -42,6 +42,10 @@ The sitrep agent is advisory. It never picks a task, pushes, commits or edits co
 
 While `ait monitor` or a minimonitor is open, it also harvests, about every 10 minutes, every frozen agent's capture that no list holds, so those agents can be dropped. The full monitor's title bar shows `sitrep N now` while the list has open Pick now items.
 
+## Work directions
+
+A **work direction** groups sitrep items that serve the same line of work. During triage, the sitrep agent reads the wrap-ups, judges which items fit together, and proposes a grouping for you to confirm before it saves the items. Trail evidence helps the agent explain what is blocking the work and what should land next.
+
 ## Crashed agents
 
 When tmux or the machine crashes, the agents die but their tasks stay `Implementing` and keep their [task locks]({{< relref "/docs/concepts/locks" >}}). A crashed agent prints no wrap-up, so the harvest finds nothing to read. Sitrep finds those tasks from their locks instead and keeps one item per task, so you can see all the crashed work in one place and resume it from there.
