@@ -381,5 +381,250 @@ class MCPTests(unittest.TestCase):
                 anyio.run(scenario, mode)
 
 
+def other_questions():
+    approve = [{"id": "approve", "label": "Approve", "description": "Go ahead"},
+               {"id": "revise", "label": "Revise", "description": "Change it"}]
+    colors = [{"id": "blue", "label": "Blue", "description": "Blue sample"},
+              {"id": "green", "label": "Green", "description": "Green sample"}]
+    return [{"id": f"q{n}", "text": f"Question {n}", "kind": "choice", "allow_other": True,
+             "options": approve if n == 1 else colors} for n in (1, 2, 3)]
+
+
+class OtherMCPTests(unittest.TestCase):
+    """allow_other through the real STDIO server (t2329). The three live
+    cases (C1-C3) mirror the Codex probe in codex_questions_prototype.md."""
+
+    setUp = MCPTests.setUp
+    client = MCPTests.client
+
+    def scripted(self, replies, schemas):
+        """A form callback answering from `replies` in order; None times out."""
+        replies = list(replies)
+
+        async def callback(ctx, params):
+            schemas.append(params.requested_schema)
+            reply = replies.pop(0) if replies else None
+            if reply is None:
+                await anyio.sleep(10)
+            return types.ElicitResult(action="accept", content=reply)
+        return callback
+
+    async def ask(self, client, questions=None, opening="first"):
+        return data(await client.call_tool("aitask_question_ask", {
+            "workflow": "process-test", "checkpoint": "other", "opening": opening,
+            "questions": questions or other_questions()[:1], "artifacts": ["plan.md"]}))
+
+    async def resume(self, client, sid, **args):
+        return data(await client.call_tool("aitask_question_resume", {"session_id": sid, **args}))
+
+    def test_two_page_schema_and_plain_choice_unchanged(self):
+        async def scenario():
+            schemas = []
+            async with self.client(self.scripted([None], schemas)) as client:
+                await self.ask(client)
+            schema = schemas[0]
+            self.assertEqual(schema["required"], ["answer", "detail"])
+            self.assertEqual([o["const"] for o in schema["properties"]["answer"]["oneOf"]],
+                             ["approve", "revise", "other"])
+            detail = schema["properties"]["detail"]
+            self.assertEqual(detail["title"], "Notes or your own answer")
+            self.assertEqual(detail["description"],
+                             "If you picked a listed option, enter a note or type none to continue. "
+                             "If you picked Other, enter your own answer.")
+            self.assertEqual((detail["minLength"], detail["maxLength"]), (1, 20000))
+            plain = []
+            async with self.client(self.scripted([None], plain)) as client:
+                await self.ask(client, questions(), opening="plain")
+            self.assertEqual(plain[0]["required"], ["answer"])
+            self.assertEqual(set(plain[0]["properties"]), {"answer"})
+        anyio.run(scenario)
+
+    def test_live_cases_c1_c2_c3(self):
+        cases = [({"answer": "blue", "detail": "none"}, {"value": "blue"}, None),
+                 ({"answer": "green", "detail": "use the darker shade"},
+                  {"value": "green", "note": "use the darker shade"}, "note"),
+                 ({"answer": "other", "detail": "Teal, please"},
+                  {"value": "other", "other_text": "Teal, please"}, "other_text")]
+
+        async def scenario():
+            for n, (reply, want, key) in enumerate(cases):
+                async with self.client(self.scripted([reply], [])) as client:
+                    result = await self.ask(client, other_questions()[1:2], opening=f"c{n}")
+                answer = result["answers"]["q2"]
+                self.assertEqual(result["state"], "complete", reply)
+                self.assertEqual({k: answer[k] for k in want}, want)
+                self.assertEqual(answer["source"], "mcp_form")
+                if key:
+                    self.assertEqual(result["resolved"][key], want[key])
+                else:
+                    self.assertNotIn("note", answer)
+        anyio.run(scenario)
+
+    def test_malformed_two_page_replies_never_answer(self):
+        async def scenario():
+            for n, reply in enumerate([{"answer": "blue"}, {"answer": "blue", "detail": "none", "x": "y"},
+                                       {"answer": "blue", "detail": 7}, {"detail": "Teal"}]):
+                async with self.client(self.scripted([reply], [])) as client:
+                    result = await self.ask(client, opening=f"bad-{n}")
+                self.assertEqual((result["state"], result["answers"], result["receipt"]),
+                                 ("awaiting-chat-answer", {}, None), reply)
+                self.assertEqual(result["transport_outcome"], "invalid_form_response")
+        anyio.run(scenario)
+
+    def test_unmarked_clarification_stays_pending(self):
+        async def scenario():
+            async with self.client(self.scripted([None], [])) as client:
+                state = await self.ask(client)
+                result = await self.resume(client, state["session_id"], question_id="q1",
+                                           prompt_answer="What changed?")
+            self.assertEqual(result["outcome"], "invalid_prompt_answer")
+            self.assertEqual((result["answers"], result["receipt"]), ({}, None))
+            self.assertIn("as_other=true", result["reason"])
+        anyio.run(scenario)
+
+    def test_blank_other_recovery_keeps_other_intent(self):
+        from aitask_questions import approval
+        from aitask_questions.store import Store
+
+        async def scenario(variant):
+            schemas = []
+            replies = [{"answer": "other", "detail": "   "}, None]
+            if variant == "form":
+                replies.append({"detail": "Approve"})
+            async with self.client(self.scripted(replies, schemas)) as client:
+                first = await self.ask(client, opening=variant)
+                sid = first["session_id"]
+                self.assertEqual((first["state"], first["transport_outcome"], first["pending_part"]),
+                                 ("awaiting-chat-answer", "other_text_missing", "other_text"))
+                refused = await self.resume(client, sid, question_id="q1", prompt_answer="Approve")
+                self.assertEqual((refused["outcome"], refused["receipt"]), ("invalid_prompt_answer", None))
+                if variant == "form":
+                    await self.resume(client, sid)       # times out: the text-only form
+                    done = await self.resume(client, sid)
+                    self.assertEqual(set(schemas[1]["properties"]), {"detail"})
+                    self.assertEqual(schemas[1]["required"], ["detail"])
+                    self.assertEqual(schemas[1]["properties"]["detail"]["maxLength"], 20000)
+                else:
+                    done = await self.resume(client, sid, question_id="q1", prompt_answer="Approve",
+                                             as_other=True)
+            answer = done["answers"]["q1"]
+            self.assertEqual((done["state"], answer["value"], answer["other_text"]),
+                             ("complete", "other", "Approve"))
+            self.assertIsNotNone(done["receipt"])
+            store = Store(self.state_dir, self.project)
+            with store.edit(sid) as body:
+                self.assertFalse(approval._approving(body))
+        for variant in ("form", "chat"):
+            with self.subTest(variant=variant):
+                anyio.run(scenario, variant)
+
+    def test_back_out_on_the_third_question_keeps_earlier_answers(self):
+        async def scenario():
+            schemas = []
+            replies = [{"answer": "approve", "detail": "none"}, {"answer": "blue", "detail": "a note"},
+                       {"answer": "other", "detail": " "}, {"answer": "green", "detail": "none"}]
+            async with self.client(self.scripted(replies, schemas)) as client:
+                state = await self.ask(client, other_questions())
+                sid = state["session_id"]
+                state = await self.resume(client, sid)
+                state = await self.resume(client, sid)
+                self.assertEqual((state["pending_part"], set(state["answers"])), ("other_text", {"q1", "q2"}))
+                earlier = json.dumps({k: state["answers"][k] for k in ("q1", "q2")}, sort_keys=True)
+                none = await self.resume(client, sid, back_to_choices="q2")
+                self.assertEqual(none["outcome"], "invalid_request")
+                mixed = await self.resume(client, sid, back_to_choices="q3", question_id="q2",
+                                          prompt_answer="Blue")
+                self.assertEqual(mixed["outcome"], "invalid_request")
+                self.assertEqual(mixed["pending_part"], "other_text")
+                done = await self.resume(client, sid, back_to_choices="q3")
+            self.assertEqual(schemas[-1]["required"], ["answer", "detail"])
+            self.assertEqual((done["state"], done["session_id"], done["answers"]["q3"]["value"]),
+                             ("complete", sid, "green"))
+            self.assertEqual(json.dumps({k: done["answers"][k] for k in ("q1", "q2")}, sort_keys=True),
+                             earlier)
+            self.assertIsNotNone(done["receipt"])
+        anyio.run(scenario)
+
+    def test_stale_withdrawal_id_leaves_the_later_marker(self):
+        async def scenario():
+            schemas = []
+            replies = [{"answer": "other", "detail": ""}, {"detail": "Mine"},
+                       {"answer": "other", "detail": "  "}, None]
+            async with self.client(self.scripted(replies, schemas)) as client:
+                state = await self.ask(client, other_questions()[:2])
+                sid = state["session_id"]
+                state = await self.resume(client, sid)        # q1 text-only → recorded
+                self.assertEqual(state["answers"]["q1"]["other_text"], "Mine")
+                state = await self.resume(client, sid)        # q2: Other, blank → requested
+                self.assertEqual(state["pending_part"], "other_text")
+                stale = await self.resume(client, sid, back_to_choices="q1")
+                self.assertEqual(stale["outcome"], "invalid_request")
+                self.assertEqual(stale["pending_part"], "other_text")
+                self.assertEqual(stale["answers"]["q1"]["other_text"], "Mine")
+                await self.resume(client, sid)                # shows q2's text-only form
+            self.assertEqual(set(schemas[-1]["properties"]), {"detail"})
+        anyio.run(scenario)
+
+    def test_cancelled_occurrence_is_not_reopened(self):
+        async def scenario():
+            async with self.client(self.scripted([{"answer": "other", "detail": ""}], [])) as client:
+                sid = (await self.ask(client))["session_id"]
+                await client.call_tool("aitask_question_cancel", {"session_id": sid})
+                result = await self.resume(client, sid, back_to_choices="q1")
+            self.assertEqual((result["outcome"], result["state"], result["receipt"]),
+                             ("invalid_request", "cancelled", None))
+        anyio.run(scenario)
+
+    def test_one_resume_relays_the_prompt_and_the_form_answer(self):
+        async def scenario():
+            replies = [None, {"answer": "green", "detail": "use the darker shade"}]
+            async with self.client(self.scripted(replies, [])) as client:
+                sid = (await self.ask(client, other_questions()[1:3]))["session_id"]
+                result = await self.resume(client, sid, question_id="q2", prompt_answer="Blue")
+            self.assertEqual(result["state"], "complete")
+            self.assertEqual((result["resolved"]["question_id"], result["resolved"]["id"]), ("q2", "blue"))
+            form = result["form_resolved"]
+            self.assertEqual((form["question_id"], form["id"], form["note"]),
+                             ("q3", "green", "use the darker shade"))
+        anyio.run(scenario)
+
+    def test_over_limit_no_note_detail_is_refused_over_stdio(self):
+        async def scenario():
+            for n, detail in enumerate([" " * 20001, "none" + " " * 20000]):
+                async with self.client(self.scripted([{"answer": "blue", "detail": detail}], [])) as client:
+                    result = await self.ask(client, other_questions()[1:2], opening=f"long-{n}")
+                self.assertEqual((result["state"], result["answers"], result["receipt"]),
+                                 ("awaiting-chat-answer", {}, None))
+                self.assertEqual(result["transport_outcome"], "invalid_form_response")
+        anyio.run(scenario)
+
+    def test_back_to_choices_keeps_a_json_looking_question_id(self):
+        async def scenario():
+            schemas = []
+            question = {**other_questions()[1], "id": "null"}
+            replies = [{"answer": "other", "detail": " "}, {"answer": "blue", "detail": "none"}]
+            async with self.client(self.scripted(replies, schemas)) as client:
+                sid = (await self.ask(client, [question]))["session_id"]
+                done = await self.resume(client, sid, back_to_choices="null")
+            self.assertEqual(schemas[-1]["required"], ["answer", "detail"])
+            self.assertEqual((done["state"], done["answers"]["null"]["value"]), ("complete", "blue"))
+        anyio.run(scenario)
+
+    def test_multi_select_refuses_as_other_without_touching_the_selection(self):
+        async def scenario():
+            async with self.client(self.scripted([None], []), multi_mode="text") as client:
+                state = data(await client.call_tool("aitask_question_ask", {
+                    "workflow": "process-test", "checkpoint": "multi", "opening": "m",
+                    "questions": [multi_question()], "artifacts": ["plan.md"]}))
+                sid, page = state["session_id"], state["pending_page"]
+                result = await self.resume(client, sid, question_id="deps", page_id=page["page_id"],
+                                           prompt_answer=json.dumps({"selected": [], "action": "finish"}),
+                                           as_other=True)
+                self.assertEqual(result["outcome"], "invalid_prompt_answer")
+                self.assertEqual((result["answers"], result["receipt"], result["pending_page"]),
+                                 ({}, None, page))
+        anyio.run(scenario)
+
+
 if __name__ == "__main__":
     unittest.main()

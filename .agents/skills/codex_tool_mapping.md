@@ -50,9 +50,12 @@ own approval prompts and are never routed through this server.
   - single choice → `kind: "choice"`, `options: [{id, label, description}]`
     with short stable ids. Any number of options is fine.
   - free text → `kind: "text"`, no options.
-  - the source's implicit "Other" free-text path → add an option
-    `{id: "other", ...}` and, when it is chosen, ask the detail as a `text`
-    question under a new `opening`.
+  - the source's implicit "Other" free-text path → set `allow_other: true` on
+    the choice. Do not add an "other" option yourself (the server refuses an
+    option named "other" there): the server adds **Other** and a second
+    required page, "Notes or your own answer". For a listed option the user
+    types a note or `none` (no note); for Other, their own answer. See
+    "Other answers" below.
   - `multiSelect: true` → `kind: "multi"`; see "Multi-select" below.
 - `artifacts` — project-relative paths of the files the answer approves (the
   plan file for a plan approval; omit for questions that approve nothing).
@@ -101,9 +104,31 @@ question is still open:
    `aitask_question_resume` with only the `session_id` to show the form again.
 5. The resume call records the answer and shows the remaining questions as
    forms. When the result carries `resolved`, tell the user which option was
-   recorded (e.g. "Recorded: Start implementation"). Answered questions are
+   recorded (e.g. "Recorded: Start implementation"). If the next form was
+   answered in the same call, `form_resolved` carries that answer: report it
+   too. Answered questions are
    never asked again. Another timeout repeats steps 1–5; nothing already
    answered is lost.
+
+**Other answers** (choices with `allow_other: true`):
+
+- An accepted answer's `resolved` carries `other_text` when the user chose
+  Other, and `note` when they wrote a note on a listed option. Report it
+  ("Recorded: Other — <text>", or "Recorded: <label> — note: <note>"), and
+  take a note into account before acting on the answer. A note never blocks
+  an approval, so read it and raise any doubt with the user. An Other answer
+  is never an approval.
+- At the prompt, a reply that matches no option is **refused**, never taken as
+  Other. When the user's message gives their own answer, call
+  `aitask_question_resume` with `question_id`, their exact text as
+  `prompt_answer` and `as_other: true`. A question or clarification is not an
+  own answer: handle it and leave the question open.
+- `pending_part: "other_text"` (transport outcome `other_text_missing`) means
+  the user chose Other but typed nothing. Only an own answer is accepted now:
+  the next form asks just for it, and at the prompt only `as_other: true`
+  answers. If the user would rather pick a listed option, call
+  `aitask_question_resume` with `back_to_choices` set to that question's id.
+  That shows the choices again and keeps every earlier answer.
 
 `cancelled` means the user declined: treat it as the source skill's abort or
 "no" path only if the skill defines one for dismissal, otherwise stop and ask

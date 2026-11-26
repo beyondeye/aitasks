@@ -484,6 +484,65 @@ kept it, 0.168.0 ends it with the client). A question resumed in another
 session is re-stamped by the server that touches it. Listing calls never move
 a stamp. The reader writes nothing and never creates the state directory.
 
+## Other answers
+
+A `choice` question may set `allow_other: true` (it is refused on `text` and
+`multi`). The server then adds an option `{id: "other", label: "Other"}`, and
+it refuses a caller option whose id or label normalises to `other`. The stored
+question is the caller's own, so turning the flag on or off changes the spec
+digest. The occurrence then needs a new opening.
+
+**The form has two pages, both required.** Page 1 is the choice, with Other
+listed. Page 2 is the string property `detail` (1–20000 characters), titled
+"Notes or your own answer" and described as "If you picked a listed option,
+enter a note or type none to continue. If you picked Other, enter your own
+answer." It is required because Codex cannot submit a form whose optional text
+field is blank (`codex_questions_prototype.md`, "Other free text").
+
+- **Listed option.** A `detail` of `none` (any case, surrounding spaces ignored)
+  records no note. Any other text is stored verbatim as `note`.
+- **Other.** `detail` is stored verbatim as `other_text`, so a literal `none` is
+  the user's answer.
+
+The record keeps `value` (the option id, so `other` for Other). It adds
+`other_text` or `note`, and `detail_raw` (page 2 as typed). The resume result's
+`resolved` echoes `other_text` and `note`. When a resume both records a prompt
+answer and gets the next form answered, `resolved` is the prompt answer and
+`form_resolved` is the form's.
+
+**Approvals.** Other never approves: its id does not start with `approve`. A
+note never blocks an approval: an `approve…` answer with a note still
+approves, and the agent relays the note.
+
+**Prompt answers.** A reply matching no option is refused, exactly as on a
+plain choice. It is never taken as Other: a clarification the model forwards
+by mistake must not become an answer. The explicit route is
+`aitask_question_resume` with `as_other: true`, which records `prompt_answer`
+verbatim as `other_text` with `match: "as_other"`, without option matching. A
+bare "Other" reply is refused with a reason naming that route. The added Other
+takes part in the exact and normalized tiers only, never in fuzzy matching.
+
+**Other chosen with no text.** A client that, unlike Codex, sends a blank
+`detail` with Other gets no answer and no receipt. Instead:
+
+- The occurrence records an Other request for that question (transport outcome
+  `other_text_missing`, state `awaiting-chat-answer`, `pending_part:
+  "other_text"`).
+- The next form asks only for the answer (title "Your own answer"). At the
+  prompt only `as_other: true` answers, and a reply equal to a listed label is
+  refused, so the Other intent cannot turn into an approval.
+- `aitask_question_resume` with `back_to_choices: "<question id>"` withdraws the
+  request for exactly that question, while it is the pending one, and shows the
+  choices again. Earlier answers are kept.
+- The withdrawal refuses on a cancelled, invalidated or complete occurrence. It
+  retires a live text-only form attempt in the same transaction, so a late reply
+  to that form is a `stale_attempt`.
+- A form reply is always judged by the page its attempt showed.
+
+Every stored text (`other_text`, `note`, an `as_other` reply) is limited to
+20000 characters, and so is page 2 as typed, including a blank or `none` entry.
+A longer one is refused and leaves the question pending.
+
 ## Multi-select
 
 A `multi` question is presented one page per form. Each page submission is

@@ -263,6 +263,58 @@ relative command from the repository root, serves all seven tools.
 State for these runs is in `~/.local/state/aitasks/questions/questions.sqlite3`.
 Remove the table from `.codex/config.toml` afterwards if it should not stay.
 
+## Other free text — 2026-11-25, agent-driven
+
+This checks the two-page form behind `allow_other` (t2329) before any server
+code was written. Codex 0.172.0 (`gpt-6.2-sol`), driven through tmux key input
+on a private server (`tmux -L t2329probe`), runs a throwaway probe server
+registered only with `-c mcp_servers.probe.*` overrides. Its one tool elicits
+a required choice `answer` (Blue/Green/Other) plus a second string field, and
+logs the negotiated protocol, the client's elicitation capability and the raw
+reply. Every run negotiated `2025-06-18` with elicitation `{"form": {}, "url": {}}`.
+
+**Round 1 — second field optional (not in `required`): failed.** Codex shows
+"Field 1/2", then "Field 2/2" with `› Type your answer (optional)`. With the
+field left blank nothing submits the form. Enter, space then Enter, Tab and
+`^n` (which wraps to field 1) all left it open. With text typed, Enter
+submitted it.
+
+| Run | Reply |
+| --- | --- |
+| Blue, then `x` typed | `accept`, `{"answer": "blue", "other_text": "x"}` |
+| Other, then `Teal, please` | `accept`, `{"answer": "other", "other_text": "Teal, please"}` |
+
+**Round 2 — second field required: passed.** The field is titled "Notes or your
+own answer" and described as "If you picked a listed option, enter a note or
+type none to continue. If you picked Other, enter your own answer."
+(`minLength` 1). Codex shows "Field 2/2 (1 required unanswered)", the
+description, and `› Type your answer`.
+
+| Run | Reply |
+| --- | --- |
+| C1: Blue + `none` | `accept`, `{"answer": "blue", "detail": "none"}` |
+| C2: Green + `use the darker shade` | `accept`, `{"answer": "green", "detail": "use the darker shade"}` |
+| C3: Other + `Teal, please` | `accept`, `{"answer": "other", "detail": "Teal, please"}` |
+
+The server ships the round-2 shape (`codex_questions.md`, "Other answers"), and
+its process tests replay C1–C3.
+
+**End to end with the real server (same day).** The run used Codex 0.172.0 with
+this checkout's `aitask_questions_server.py`, passed through
+`-c mcp_servers.aitask_questions.command/args` (a private `--state-dir`;
+`-c …env=` still crashes Codex at start). It asked one occurrence of three
+`allow_other` choices (workflow `t2329-live`, opening `run-1`, session
+`6afdc28906f04dc0bf51517aae143a20`). Each form showed the three options,
+including "Other: None of the listed options: type your own answer.", and the
+page-2 hint. The answers were all given in the form, and the stored state reads
+`complete` with a receipt:
+
+| Question | Typed | Stored |
+| --- | --- | --- |
+| q1 | Approve, `none` | `value: approve`, no `note`, `detail_raw: none` |
+| q2 | Green, `use the darker shade` | `value: green`, `note: use the darker shade` |
+| q3 | Other, `Teal, please` | `value: other`, `other_text: Teal, please` |
+
 ## Go/no-go — 2026-11-12
 
 Two separate verdicts, as the plan requires.

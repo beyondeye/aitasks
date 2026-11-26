@@ -13,7 +13,9 @@ from mcp.server.mcpserver import Context
 from mcp.types import ToolAnnotations
 
 from . import owner
-from .store import QuestionError, Store
+from .errors import QuestionError
+from .store import (DETAIL_FIELD, OTHER_ID, TEXT_LIMIT, Store, choice_options,
+                    other_option)
 
 
 # Clients may truncate instructions: the whole unanswered-question rule must fit
@@ -33,13 +35,25 @@ action; proceed only on `claimed`, and on `duplicate` only after checking the ac
 is not already done. `stale_approval` or `conflict` means ask again with a new \
 opening. Approval gates and the reviewed commit are different: the gate scripts claim \
 those receipts (aitask_gate_record.sh approval=..., aitask_gate.sh commit-approved); \
-never run git commit for a reviewed change yourself. Never invent answers."""
+never run git commit for a reviewed change yourself. Never invent answers.
+A choice with allow_other also offers Other: record the user's own words with \
+aitask_question_resume as_other=true (exact text), never as a listed option, and relay \
+any note a listed answer carries."""
 
 SERVER_NAME = "aitask_questions"
 MAX_TIMEOUT = 900
 
 
-def form(question, page=None, multi_mode="native"):
+# Page 2 of an allow_other choice. Codex cannot submit a blank optional text
+# field, so this page is required and a listed option is confirmed with "none"
+# (wording verified live: aidocs/codeagents/codex_questions_prototype.md).
+DETAIL_TITLE = "Notes or your own answer"
+DETAIL_HINT = ("If you picked a listed option, enter a note or type none to continue. "
+               "If you picked Other, enter your own answer.")
+OTHER_TITLE = "Your own answer"
+
+
+def form(question, page=None, multi_mode="native", part=None):
     if question["kind"] == "multi":
         message = (f"{question['text']}\nPage {page['index'] + 1}/{page['page_count']}. "
                    f"Selected so far (exact IDs): {page['selected_so_far']}\n" +
@@ -59,14 +73,35 @@ def form(question, page=None, multi_mode="native"):
                 "action": {"type": "string", "title": "Page action",
                            "oneOf": [{"const": a, "title": a.capitalize()} for a in page["actions"]]}}
         return message, {"type": "object", "properties": properties, "required": list(properties)}
+    if part == "other_text":
+        detail = {"type": "string", "title": OTHER_TITLE, "description": question["text"],
+                  "minLength": 1, "maxLength": TEXT_LIMIT}
+        return (f"You chose Other for: {question['text']}\nType your answer.",
+                {"type": "object", "properties": {DETAIL_FIELD: detail}, "required": [DETAIL_FIELD]})
     prop = {"type": "string", "title": question["id"], "description": question["text"]}
     message = question["text"]
     if question["kind"] == "choice":
-        prop["oneOf"] = [{"const": o["id"], "title": o["label"]} for o in question["options"]]
-        message += "\n" + "\n".join(f"{o['label']}: {o['description']}" for o in question["options"])
+        options = choice_options(question)
+        prop["oneOf"] = [{"const": o["id"], "title": o["label"]} for o in options]
+        message += "\n" + "\n".join(f"{o['label']}: {o['description']}" for o in options)
     else:
         prop.update(minLength=1, maxLength=20000)
+    if other_option(question):
+        detail = {"type": "string", "title": DETAIL_TITLE, "description": DETAIL_HINT,
+                  "minLength": 1, "maxLength": TEXT_LIMIT}
+        return (message + "\n" + DETAIL_HINT,
+                {"type": "object", "properties": {"answer": prop, DETAIL_FIELD: detail},
+                 "required": ["answer", DETAIL_FIELD]})
     return message, {"type": "object", "properties": {"answer": prop}, "required": ["answer"]}
+
+
+def well_formed(content, schema):
+    """A form reply's shape: only schema properties, every required one, and
+    a string detail. Values are checked by the store (validate_answer,
+    selection.parse_submission); a native multi-select sends an array."""
+    return (isinstance(content, dict) and set(content) <= set(schema["properties"])
+            and set(schema["required"]) <= set(content)
+            and isinstance(content.get(DETAIL_FIELD, ""), str))
 
 
 def build_server(store, timeout, multi_mode="native"):
@@ -103,7 +138,8 @@ def build_server(store, timeout, multi_mode="native"):
         if question["kind"] == "multi" and multi_mode == "native" and info["protocol"] < "2025-11-25":
             store.transport_event(session_id, attempt_id, info)
             return {**store.fail(session_id, attempt_id, "unsupported_shape"), "transport": info}
-        message, schema = form(question, page, multi_mode)
+        part = started.get("pending_part")
+        message, schema = form(question, page, multi_mode, part)
         start = time.monotonic()
         store.transport_event(session_id, attempt_id, info)
         try:
@@ -114,12 +150,19 @@ def build_server(store, timeout, multi_mode="native"):
                 result = store.cancel(session_id, defer=True, attempt_id=attempt_id)
             elif response.action == "decline":
                 result = store.cancel(session_id, attempt_id=attempt_id)
-            elif not isinstance(response.content, dict) or set(response.content) != set(schema["properties"]):
+            elif not well_formed(response.content, schema):
                 result = store.fail(session_id, attempt_id, "invalid_form_response")
             else:
-                value = response.content if question["kind"] == "multi" and multi_mode == "native" else response.content["answer"]
+                content = response.content
+                if question["kind"] == "multi" and multi_mode == "native":
+                    value, text = content, None
+                elif part == "other_text":
+                    value, text = OTHER_ID, content[DETAIL_FIELD]
+                else:
+                    value, text = content["answer"], content.get(DETAIL_FIELD)
                 result = store.submit(session_id, question["id"], value,
-                                      "mcp_form", attempt_id, page["page_id"] if page else None)
+                                      "mcp_form", attempt_id, page["page_id"] if page else None,
+                                      text=text)
         except TimeoutError:
             result = store.fail(session_id, attempt_id, "timeout")
         except anyio.get_cancelled_exc_class():
@@ -146,6 +189,10 @@ def build_server(store, timeout, multi_mode="native"):
         """Open an attended question occurrence and show its first unanswered form.
 
         questions: [{id,text,kind:'choice'|'text'|'multi',options:[{id,label,description}]}].
+        A choice may set allow_other: true. The server then adds an Other
+        option (id "other"; no caller option may be named other) and a second
+        required page, "Notes or your own answer": for Other the user's own
+        answer (stored as other_text), for a listed option a note or "none".
         opening is a durable retry key for THIS occurrence, never question wording.
         Revisions/re-review require a new opening. artifacts are local relative
         paths to bind (including plans); deleted are relative paths the reviewed
@@ -185,7 +232,9 @@ def build_server(store, timeout, multi_mode="native"):
     async def aitask_question_resume(session_id: str, ctx: Context,
                                      question_id: str | None = None,
                                      prompt_answer: str = "",
-                                     page_id: str | None = None) -> dict:
+                                     page_id: str | None = None,
+                                     as_other: bool = False,
+                                     back_to_choices: str = "") -> dict:
         """Resume same occurrence; optionally reconcile an explicit USER prompt answer.
 
         Supply both question_id and exact prompt_answer only for a message clearly
@@ -207,16 +256,43 @@ def build_server(store, timeout, multi_mode="native"):
         answers stay stopped. Prior accepted questions are never repeated.
         For multi, also provide the pending_page.page_id and exact user JSON
         with selected IDs and action. Never infer empty selection from no input.
+        allow_other choices: as_other=true records prompt_answer verbatim as
+        the user's OWN answer (Other), with no option matching. Use it only
+        when the message gives their own answer, or answers pending_part
+        "other_text"; a question or clarification is not one. Unmarked text
+        matching no option is refused, never taken as Other. While
+        pending_part is "other_text" only as_other answers. back_to_choices
+        names the question (its id) whose Other the user wants to swap for a
+        listed option; it re-offers the choices, keeping earlier answers.
+        Echo "Recorded: Other — <text>", or the label and any note.
+        When the next form is answered in the same call, `form_resolved`
+        carries it: echo it (and its note) too.
         """
         # SDK 2.3.0 pre-parses JSON strings for union annotations. Keep this
         # plain str so exact user text (including duplicate JSON keys) reaches
         # our own validator unchanged. question_id signals answer presence.
+        # back_to_choices is a plain str for the same reason: a question id
+        # such as "null" must reach the store as that string ("" = absent).
         if question_id is None and prompt_answer != "":
             raise QuestionError("supply question_id and prompt_answer together")
+        if as_other and question_id is None:
+            raise QuestionError("as_other needs question_id and prompt_answer")
+        if back_to_choices != "":
+            if question_id is not None and question_id != back_to_choices:
+                return {**store.status(session_id), "outcome": "invalid_request",
+                        "reason": "back_to_choices and question_id name different questions",
+                        "next_action": "end_turn_and_clarify_pending_question"}
+            try:
+                store.back_to_choices(session_id, back_to_choices)
+            except QuestionError as exc:
+                return {**store.status(session_id), "outcome": "invalid_request",
+                        "reason": str(exc), "next_action": "end_turn_and_clarify_pending_question"}
         resolution = {}
         if question_id is not None:
             try:
-                result = store.submit(session_id, question_id, prompt_answer, "codex_prompt_model_forwarded", page_id=page_id)
+                result = store.submit(session_id, question_id, prompt_answer,
+                                      "codex_prompt_model_forwarded", page_id=page_id,
+                                      as_other=as_other)
             except QuestionError as exc:
                 return {**store.status(session_id), "outcome": "invalid_prompt_answer",
                         "reason": str(exc), "next_action": "end_turn_and_clarify_pending_question"}
@@ -224,7 +300,13 @@ def build_server(store, timeout, multi_mode="native"):
                 return result
             if result.get("resolved"):
                 resolution = {"resolved": result["resolved"]}
-        return {**(await present(session_id, ctx)), **resolution}
+        shown = await present(session_id, ctx)
+        if resolution and shown.get("resolved"):
+            # The next form was answered in the same call: keep the prompt
+            # answer's acknowledgement in `resolved` and the form's here, so
+            # neither (nor a note it carries) is lost to the merge.
+            resolution["form_resolved"] = shown["resolved"]
+        return {**shown, **resolution}
 
     @server.tool(annotations=writes)
     def aitask_question_cancel(session_id: str, defer: bool = False) -> dict:

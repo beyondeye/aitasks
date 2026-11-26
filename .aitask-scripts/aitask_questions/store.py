@@ -19,7 +19,7 @@ import time
 import unicodedata
 import uuid
 
-from .errors import QuestionError
+from .errors import OtherTextMissing, QuestionError
 from . import projection, selection
 
 
@@ -69,7 +69,8 @@ def validate_questions(questions):
     ids = set()
     for q in questions:
         if not isinstance(q, dict) or set(q) - {"id", "text", "kind", "options", "page_size",
-                                               "min_selected", "max_selected", "allow_early_finish"}:
+                                               "min_selected", "max_selected", "allow_early_finish",
+                                               "allow_other"}:
             raise QuestionError("invalid question fields")
         qid = token(q.get("id"), "question id")
         if qid in ids:
@@ -95,6 +96,14 @@ def validate_questions(questions):
             if oid in seen or not isinstance(o["description"], str) or len(o["description"]) > 2000:
                 raise QuestionError("duplicate option id or invalid description")
             seen.add(oid)
+        if "allow_other" in q:
+            if not isinstance(q["allow_other"], bool):
+                raise QuestionError("allow_other must be true or false")
+            if q["kind"] != "choice":
+                raise QuestionError("allow_other requires choice kind")
+            if q["allow_other"] and any(OTHER_ID in (_normalize(o["id"]), _normalize(o["label"]))
+                                        for o in options):
+                raise QuestionError('option id/label "other" is reserved when allow_other is set')
         if q["kind"] == "multi":
             selection.validate_shape(q)
 
@@ -111,6 +120,16 @@ HEDGE_WORDS = frozenset({"not", "no", "never", "without", "instead", "but", "or"
                          "wont"})
 _QUOTES = "\"'`“”‘’"
 REASON_LABELS = 20                # labels listed in a refusal reason
+
+# "Other" on a choice question (allow_other). The server adds the option; the
+# form's second page (DETAIL_FIELD) carries the user's own answer for Other or
+# an optional note for a listed option, where NO_NOTE means "no note".
+OTHER_ID = "other"
+OTHER_LABEL = "Other"
+OTHER_DESCRIPTION = "None of the listed options: type your own answer."
+DETAIL_FIELD = "detail"
+NO_NOTE = "none"
+TEXT_LIMIT = 20000                # characters in any stored user text
 
 
 def _normalize(text):
@@ -213,11 +232,12 @@ def _hedged(text):
     return False
 
 
-def _resolve(options, value):
+def _resolve(options, value, literal_only=()):
     """The matching rule itself, without raising: (option, provenance, problem,
     candidates). option is None when the reply picks nothing; problem is then
     "ambiguous choice" (candidates = the options it matched) or
-    "unknown choice".
+    "unknown choice". Options whose id is in literal_only (the server-added
+    Other) take part in the exact and normalized tiers only, never fuzzy.
 
     Tiers, each consulted only when the one before found nothing, and each
     refusing when more than one option matches:
@@ -252,7 +272,8 @@ def _resolve(options, value):
     if hit:
         return hit
     if not _hedged(reply):
-        scored = [(o, _align(reply.split(), _normalize(o["label"]).split())) for o in options]
+        scored = [(o, _align(reply.split(), _normalize(o["label"]).split())) for o in options
+                  if o["id"] not in literal_only]
         scored = [(o, edits) for o, edits in scored if edits is not None]
         if scored:
             edits = scored[0][1]
@@ -261,20 +282,26 @@ def _resolve(options, value):
     return None, None, "unknown choice", ()
 
 
-def _choice_names(options, chosen):
+def _choice_names(options, chosen, other=None):
     """How to name each chosen option in a reason, at most REASON_LABELS of
     them. A suggested reply is offered only when submitting it verbatim,
     under _resolve, records exactly this option: the label alone when it
     does; else the label plus `(reply "<id>")` when the literal id does; else
     a note that no typed reply can pick it, so the form must be shown again.
+    The server-added Other (`other`) is never picked by a plain reply: it is
+    named with the as_other route instead.
     """
+    literal = (other["id"],) if other else ()
+
     def picks(reply, option):
-        return _resolve(options, reply)[0] is option
+        return _resolve(options, reply, literal)[0] is option
 
     names = []
     for o in chosen[:REASON_LABELS]:
         name = json.dumps(o["label"], ensure_ascii=False)
-        if not picks(o["label"], o):
+        if other is not None and o["id"] == other["id"]:
+            name += " (resume with as_other=true and the user's own text)"
+        elif not picks(o["label"], o):
             if picks(o["id"], o):
                 name += f" (reply {json.dumps(o['id'], ensure_ascii=False)})"
             else:
@@ -285,46 +312,118 @@ def _choice_names(options, chosen):
     return names
 
 
-def _choices_reason(problem, options, candidates=()):
-    shown = ", ".join(_choice_names(options, options))
+def _choices_reason(problem, options, candidates=(), other=None):
+    shown = ", ".join(_choice_names(options, options, other))
     lead = problem
     if candidates:
-        named = _choice_names(options, list(candidates))
+        named = _choice_names(options, list(candidates), other)
         lead += f" (matches {', '.join(named[:-1])} and {named[-1]})"
     return f"{lead}; question remains pending; answer with one of: {shown}"
 
 
-def match_choice(options, value):
+def other_option(question):
+    """The server-added Other option of an allow_other choice, else None."""
+    if question.get("kind") == "choice" and question.get("allow_other"):
+        return {"id": OTHER_ID, "label": OTHER_LABEL, "description": OTHER_DESCRIPTION}
+    return None
+
+
+def choice_options(question):
+    """A choice's options as offered: the caller's, plus Other when allowed.
+    The stored question is never changed, so its spec digest stays the
+    caller's own."""
+    other = other_option(question)
+    return list(question["options"]) + ([other] if other else [])
+
+
+def _user_text(text, name):
+    """A user text that is stored (Other answer, note): non-blank, bounded."""
+    if not isinstance(text, str) or not text.strip():
+        raise QuestionError(f"missing {name}")
+    if len(text) > TEXT_LIMIT:
+        raise QuestionError(f"{name} longer than {TEXT_LIMIT} characters")
+    return text
+
+
+def match_choice(options, value, other=None):
     """The option a prompt answer names: (option, provenance) or QuestionError
     whose reason lists, for every choice, a reply that selects it (_resolve
     holds the rule). The stored answer is always the option id; provenance
-    says how it matched.
+    says how it matched. A reply naming the server-added Other (`other`) is
+    refused: Other needs the user's own text, given through as_other.
     """
-    option, provenance, problem, candidates = _resolve(options, value)
+    literal = (other["id"],) if other else ()
+    option, provenance, problem, candidates = _resolve(options, value, literal)
+    if option is not None and other is not None and option["id"] == other["id"]:
+        raise QuestionError(_choices_reason(
+            "Other needs the user's own answer: resume with as_other=true and their exact text",
+            options, other=other))
     if option is None:
-        raise QuestionError(_choices_reason(problem, options, candidates))
+        raise QuestionError(_choices_reason(problem, options, candidates, other))
     return option, provenance
 
 
-def validate_answer(question, value, source):
+def validate_answer(question, value, source, text=None, as_other=False, part="choice",
+                    other_requested=False):
     """(stored value, provenance) for an answer, or QuestionError.
 
     Form input carries stable ids and must name one exactly. A prompt answer
     is matched by match_choice; whatever matched, the option id is stored.
+
+    allow_other choices: the form's second page (`text`) is the user's own
+    answer for Other (stored verbatim as other_text, "none" included) or, for
+    a listed option, a note (NO_NOTE, any case, means none). Other with no
+    text raises OtherTextMissing. `part` is the form the attempt showed:
+    "other_text" is the text-only form for a requested Other. At the prompt,
+    only as_other records Other, with the exact text and no option matching;
+    while Other is requested (other_requested) nothing else is accepted.
     """
-    if not isinstance(value, str) or not 1 <= len(value.strip()) <= 20000:
+    other = other_option(question)
+    if (as_other or text is not None or part != "choice") and other is None:
+        raise QuestionError("as_other and Other text require an allow_other choice question")
+    if source == "mcp_form" and as_other:
+        raise QuestionError("as_other is a prompt-answer route")
+    if part == "other_text":
+        if source != "mcp_form" or value != OTHER_ID:
+            raise QuestionError("the requested Other form records only Other")
+        found = _user_text(text, "Other answer")
+        return OTHER_ID, {"label": OTHER_LABEL, "match": "exact", "other_text": found,
+                          "detail_raw": text}
+    if not isinstance(value, str) or not 1 <= len(value.strip()) <= TEXT_LIMIT:
         raise QuestionError("missing or invalid answer")
     if question["kind"] == "text":
         return value, {}
-    options = question["options"]
+    options = choice_options(question)
     if source == "mcp_form":
         option = next((o for o in options if value == o["id"]), None)
         if option is None:
-            raise QuestionError(_choices_reason("unknown choice", options))
-        found = (option, {"match": "exact"})
-    else:
-        found = match_choice(options, value)
-    option, provenance = found
+            raise QuestionError(_choices_reason("unknown choice", options, other=other))
+        provenance = {"label": option["label"], "match": "exact"}
+        if other is None:
+            return option["id"], provenance
+        if text is not None and not isinstance(text, str):
+            raise QuestionError("invalid detail")
+        # Bound the raw page-2 text before anything is normalized or stored:
+        # a blank or "none" (no note) is still text the record keeps.
+        if text is not None and len(text) > TEXT_LIMIT:
+            raise QuestionError(f"detail longer than {TEXT_LIMIT} characters")
+        if text is not None:
+            provenance["detail_raw"] = text
+        if option["id"] == other["id"]:
+            if text is None or not text.strip():
+                raise OtherTextMissing("Other was chosen without an answer; type your own answer")
+            provenance["other_text"] = _user_text(text, "Other answer")
+        elif text is not None and text.strip() and text.strip().casefold() != NO_NOTE:
+            provenance["note"] = _user_text(text, "note")
+        return option["id"], provenance
+    if as_other:
+        return OTHER_ID, {"label": OTHER_LABEL, "match": "as_other",
+                          "other_text": _user_text(value, "Other answer")}
+    if other_requested:
+        raise QuestionError(_choices_reason(
+            "the user chose Other: resume with as_other=true and their exact text, "
+            "or with back_to_choices to pick a listed option", options, other=other))
+    option, provenance = match_choice(options, value, other)
     return option["id"], {"label": option["label"], **provenance}
 
 
@@ -335,12 +434,12 @@ def resolved(question, record):
     before `label`/`match` were recorded still resolves; the only thing the
     validator accepted then was a literal id or label, hence "exact".
     """
-    option = next((o for o in question["options"] if o["id"] == record["value"]), None)
+    option = next((o for o in choice_options(question) if o["id"] == record["value"]), None)
     if option is None:
         return None
     found = {"question_id": question["id"], "id": option["id"], "label": option["label"],
              "match": record.get("match", "exact")}
-    found.update({k: record[k] for k in ("via", "edits") if k in record})
+    found.update({k: record[k] for k in ("via", "edits", "other_text", "note") if k in record})
     return found
 
 
@@ -797,9 +896,13 @@ class Store:
         page = None
         if pending and pending[0]["kind"] == "multi":
             page = selection.page_view(pending[0], body["id"], self._selection(body, pending[0]["id"]))
+        part = self._part(body, pending[0]) if pending else None
+        # Shown with the server-added Other, so a relay in prose lists it.
+        shown = [{**q, "options": choice_options(q)} if other_option(q) else q for q in pending]
         return {"session_id": body["id"], "occurrence_id": body["id"],
                 "checkpoint": body["checkpoint"], "run": body.get("run", ""), "state": state,
-                "answers": body["answers"], "pending": pending, "pending_page": page,
+                "answers": body["answers"], "pending": shown, "pending_page": page,
+                "pending_part": part,
                 "manifest": body["manifest"], "receipt": body["receipt"],
                 "attempt": body["attempt"], "last_event": body["events"][-1],
                 "consumption": body.get("consumption"),
@@ -809,6 +912,14 @@ class Store:
                                 "end_turn_and_request_explicit_prompt_answer"
                                 if state in {"awaiting-chat-answer", "deferred"} else
                                 "resume_next_question"), **extra}
+
+    @staticmethod
+    def _part(body, question):
+        """Which form a pending question needs: "other_text" while Other is
+        requested for it (the text-only form), else "choice" for a choice."""
+        if question["id"] in body.get("other_requested", {}):
+            return "other_text"
+        return "choice" if question["kind"] == "choice" else None
 
     def _selection(self, body, question_id):
         return body.setdefault("selections", {}).setdefault(question_id, {"page": 0, "selected": [], "submissions": {}})
@@ -873,7 +984,7 @@ class Store:
                 return self.view(body, outcome="busy", next_action="end_turn_waiting_for_existing_attempt")
             question = next(q for q in body["questions"] if q["id"] not in body["answers"])
             attempt = {"id": uuid.uuid4().hex, "question_id": question["id"],
-                       "deadline": time.time() + timeout}
+                       "deadline": time.time() + timeout, "part": self._part(body, question)}
             body["attempt"] = attempt
             body["state"] = "pending"
             self._event(body, "form_started", attempt=attempt["id"])
@@ -887,9 +998,12 @@ class Store:
                 self._event(body, reason)
             return self.view(body, transport_outcome=reason)
 
-    def submit(self, session_id, question_id, value, source, attempt_id=None, page_id=None):
+    def submit(self, session_id, question_id, value, source, attempt_id=None, page_id=None,
+               text=None, as_other=False):
         if source not in {"mcp_form", "codex_prompt_model_forwarded"}:
             raise QuestionError("invalid source")
+        if not isinstance(as_other, bool):
+            raise QuestionError("as_other must be true or false")
         with self.edit(session_id) as body:
             # Deferred is "not now", not "no": the question stays open, so an
             # explicit later answer is accepted. A late form response cannot be
@@ -899,21 +1013,46 @@ class Store:
             question = next((q for q in body["questions"] if q["id"] == question_id), None)
             if question is None:
                 raise QuestionError("unknown question id")
+            # Checked before the multi dispatch: a selection reply never
+            # carries the Other routes, and must not have them ignored.
+            if (as_other or text is not None) and other_option(question) is None:
+                raise QuestionError("as_other and Other text require an allow_other choice question")
             if question["kind"] == "multi":
                 return self._submit_selection(body, question, value, source, attempt_id, page_id)
-            answer, provenance = validate_answer(question, value, source)
+            live = body["attempt"] if body["attempt"] and body["attempt"]["id"] == attempt_id else None
+            # A form answer is judged by the form its attempt showed, never by
+            # the current marker; a chat answer by the marker.
+            part = ((live or {}).get("part") or "choice") if source == "mcp_form" else "choice"
+            requested = question_id in body.get("other_requested", {})
+            try:
+                answer, provenance = validate_answer(question, value, source, text, as_other,
+                                                     part, requested)
+            except OtherTextMissing:
+                if source != "mcp_form" or live is None or live["question_id"] != question_id:
+                    return self.view(body, outcome="stale_attempt")
+                body.setdefault("other_requested", {})[question_id] = {
+                    "at": time.time(), "attempt": live["id"]}
+                body["attempt"] = None
+                body["state"] = "awaiting-chat-answer"
+                self._event(body, "other_text_missing", question_id=question_id, attempt=live["id"])
+                return self.view(body, outcome="other_text_requested",
+                                 transport_outcome="other_text_missing")
             old = body["answers"].get(question_id)
             if old:
-                if old["value"] != answer:
+                if (old["value"], old.get("other_text")) != (answer, provenance.get("other_text")):
                     return self.view(body, outcome="conflict")
                 return self.view(body, outcome="duplicate", **self._resolution(question, old))
             pending_id = next(q["id"] for q in body["questions"] if q["id"] not in body["answers"])
             if pending_id != question_id:
                 raise QuestionError("answer must address the current pending question")
-            if source == "mcp_form" and (not body["attempt"] or body["attempt"]["id"] != attempt_id):
+            if source == "mcp_form" and live is None:
+                return self.view(body, outcome="stale_attempt")
+            if source == "mcp_form" and live.get("part", "choice") != (
+                    "other_text" if requested else "choice") and other_option(question):
                 return self.view(body, outcome="stale_attempt")
             record = {"value": answer, "raw": value, "source": source, **provenance}
             body["answers"][question_id] = record
+            body.get("other_requested", {}).pop(question_id, None)
             body["attempt"] = None
             body["state"] = "pending"
             self._event(body, "answer_accepted", question_id=question_id, source=source)
@@ -959,6 +1098,31 @@ class Store:
         else:
             state["page"] += 1
         return self.view(body, outcome="accepted")
+
+    def back_to_choices(self, session_id, question_id):
+        """Withdraw a requested Other for exactly `question_id`, the current
+        pending question, so its listed choices are offered again in this
+        occurrence (earlier answers are kept). Refuses, writing nothing, on a
+        closed occurrence or when that question has no Other request. A live
+        attempt (the text-only form) is retired in the same transaction, so a
+        late reply to it is a stale attempt and never an answer.
+        """
+        token(question_id, "question id")
+        with self.edit(session_id) as body:
+            if body["state"] not in {"pending", "awaiting-chat-answer", "deferred"}:
+                raise QuestionError(f"occurrence is {body['state']}; nothing to withdraw")
+            pending = next((q["id"] for q in body["questions"] if q["id"] not in body["answers"]), None)
+            if pending != question_id:
+                raise QuestionError("back_to_choices must name the current pending question")
+            if question_id not in body.get("other_requested", {}):
+                raise QuestionError("no Other answer is awaited for this question")
+            del body["other_requested"][question_id]
+            retired = body["attempt"]["id"] if body["attempt"] else None
+            if retired:
+                body["attempt"] = None
+                body["state"] = "awaiting-chat-answer"
+            self._event(body, "other_withdrawn", question_id=question_id, attempt=retired)
+            return self.view(body, outcome="other_withdrawn")
 
     def cancel(self, session_id, defer=False, attempt_id=None):
         with self.edit(session_id) as body:

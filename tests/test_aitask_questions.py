@@ -1117,5 +1117,300 @@ class ChoiceMatchTests(unittest.TestCase):
                 self.assertEqual(self.matched(options, value), (want, how))
 
 
+APPROVE = opts(("approve", "Approve"), ("revise", "Revise"))
+COLORS = opts(("blue", "Blue"), ("green", "Green"))
+
+
+def other_choice(qid="q", options=COLORS, text="Pick a colour"):
+    return {"id": qid, "text": text, "kind": "choice", "options": options, "allow_other": True}
+
+
+class OtherAnswerTests(unittest.TestCase):
+    """allow_other: the server-added Other, its two-page form and recovery (t2329)."""
+
+    PROMPT = "codex_prompt_model_forwarded"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / "plan.md").write_text("the plan")
+        self.store = Store(self.root / "state", self.root)
+
+    def open(self, questions, opening="o1", workflow="test-run", checkpoint="choice"):
+        return self.store.open(workflow, checkpoint, opening, questions, ["plan.md"])["session_id"]
+
+    def form(self, sid, qid, value, text):
+        attempt = self.store.begin(sid, 20)["attempt"]
+        return self.store.submit(sid, qid, value, "mcp_form", attempt["id"], text=text), attempt
+
+    def request_other(self, sid, qid="q"):
+        result, attempt = self.form(sid, qid, "other", "   ")
+        self.assertEqual(result["outcome"], "other_text_requested")
+        return attempt
+
+    def test_question_checks(self):
+        validate_questions([other_choice()])
+        validate_questions([{**other_choice(), "allow_other": False}])
+        bad = [{"id": "t", "text": "x", "kind": "text", "allow_other": True},
+               {"id": "m", "text": "x", "kind": "multi", "options": COLORS, "allow_other": True},
+               {**other_choice(), "allow_other": "yes"},
+               other_choice(options=COLORS + opts(("other", "Something else"))),
+               other_choice(options=COLORS + opts(("else", " OTHER. ")))]
+        for question in bad:
+            with self.subTest(question=question):
+                with self.assertRaises(QuestionError):
+                    validate_questions([question])
+        # Without allow_other a caller's own "other" option is still allowed.
+        validate_questions([{"id": "q", "text": "x", "kind": "choice",
+                             "options": COLORS + opts(("other", "Other"))}])
+
+    def test_toggling_allow_other_changes_the_spec_digest(self):
+        plain = {**other_choice(), "allow_other": False}
+        self.open([plain])
+        with self.assertRaisesRegex(QuestionError, "different question set"):
+            self.open([other_choice()])
+        fresh = self.store.status(self.open([other_choice()], opening="o2"))
+        self.assertEqual(fresh["state"], "pending")
+        self.assertEqual([o["id"] for o in fresh["pending"][0]["options"]], ["blue", "green", "other"])
+
+    def test_form_listed_option_with_none_or_a_note(self):
+        for detail in ["none", "None", " NONE "]:
+            sid = self.open([other_choice()], opening=f"none-{detail!r}")
+            result, _ = self.form(sid, "q", "blue", detail)
+            answer = result["answers"]["q"]
+            self.assertEqual((answer["value"], answer["detail_raw"]), ("blue", detail))
+            self.assertNotIn("note", answer)
+            self.assertNotIn("note", result["resolved"])
+        sid = self.open([other_choice()], opening="note")
+        result, _ = self.form(sid, "q", "green", "use the darker shade")
+        self.assertEqual(result["answers"]["q"]["note"], "use the darker shade")
+        self.assertEqual(result["resolved"]["note"], "use the darker shade")
+        self.assertEqual(result["state"], "complete")
+
+    def test_form_other_keeps_the_text_none_included(self):
+        for detail in ["Teal, please", "none"]:
+            sid = self.open([other_choice()], opening=f"o-{detail}")
+            result, _ = self.form(sid, "q", "other", detail)
+            answer = result["answers"]["q"]
+            self.assertEqual((answer["value"], answer["other_text"], answer["label"]),
+                             ("other", detail, "Other"))
+            self.assertEqual(result["resolved"]["other_text"], detail)
+            self.assertIsNotNone(result["receipt"])
+
+    def test_blank_other_requests_the_text_and_never_answers(self):
+        sid = self.open([other_choice()])
+        attempt = self.request_other(sid)
+        state = self.store.status(sid)
+        self.assertEqual((state["answers"], state["receipt"], state["state"], state["pending_part"]),
+                         ({}, None, "awaiting-chat-answer", "other_text"))
+        # A late reply to the same attempt is stale, not an answer.
+        late = self.store.submit(sid, "q", "blue", "mcp_form", attempt["id"], text="none")
+        self.assertEqual(late["outcome"], "stale_attempt")
+        # The next form is the text-only part, and it records Other.
+        nxt = self.store.begin(sid, 20)
+        self.assertEqual(nxt["attempt"]["part"], "other_text")
+        done = self.store.submit(sid, "q", "other", "mcp_form", nxt["attempt"]["id"], text="none")
+        self.assertEqual((done["answers"]["q"]["value"], done["answers"]["q"]["other_text"]),
+                         ("other", "none"))
+        self.assertIsNone(done["pending_part"])
+
+    def test_text_only_part_records_only_other(self):
+        sid = self.open([other_choice()])
+        self.request_other(sid)
+        attempt = self.store.begin(sid, 20)["attempt"]
+        with self.assertRaises(QuestionError):
+            self.store.submit(sid, "q", "blue", "mcp_form", attempt["id"], text="Approve")
+        self.assertEqual(self.store.status(sid)["answers"], {})
+
+    def test_chat_unmatched_text_is_never_taken_as_other(self):
+        for allow in (True, False):
+            sid = self.open([{**other_choice(), "allow_other": allow}], opening=f"o-{allow}")
+            for reply in ["What changed?", "teal", "others", "oth"]:
+                with self.subTest(allow=allow, reply=reply):
+                    with self.assertRaises(QuestionError):
+                        self.store.submit(sid, "q", reply, self.PROMPT)
+            state = self.store.status(sid)
+            self.assertEqual((state["answers"], state["receipt"]), ({}, None))
+
+    def test_chat_bare_other_is_refused_naming_as_other(self):
+        sid = self.open([other_choice()])
+        for reply in ["Other", "other", " OTHER. "]:
+            with self.assertRaisesRegex(QuestionError, "as_other=true") as caught:
+                self.store.submit(sid, "q", reply, self.PROMPT)
+            self.assertIn('"Other" (resume with as_other=true', str(caught.exception))
+        self.assertEqual(self.store.status(sid)["answers"], {})
+
+    def test_chat_as_other_records_the_exact_text(self):
+        sid = self.open([other_choice(options=APPROVE)])
+        done = self.store.submit(sid, "q", "Approve", self.PROMPT, as_other=True)
+        answer = done["answers"]["q"]
+        self.assertEqual((answer["value"], answer["other_text"], answer["match"]),
+                         ("other", "Approve", "as_other"))
+        self.assertEqual(done["resolved"]["other_text"], "Approve")
+        plain = self.open([{"id": "q", "text": "x", "kind": "choice", "options": APPROVE}], opening="p")
+        with self.assertRaises(QuestionError):
+            self.store.submit(plain, "q", "Teal", self.PROMPT, as_other=True)
+        with self.assertRaises(QuestionError):
+            self.store.submit(self.open([other_choice()], opening="blank"), "q", "  ", self.PROMPT,
+                              as_other=True)
+
+    def test_listed_options_still_match_in_every_tier(self):
+        sid = self.open([other_choice(options=PLAN)])
+        done = self.store.submit(sid, "q", "start impl", self.PROMPT)
+        self.assertEqual((done["answers"]["q"]["value"], done["answers"]["q"]["match"]),
+                         ("approve_start", "fuzzy"))
+        for reply, want in [("Revise plan", "exact"), ("ABORT TASK", "normalized")]:
+            sid = self.open([other_choice(options=PLAN)], opening=reply)
+            self.assertEqual(self.store.submit(sid, "q", reply, self.PROMPT)["answers"]["q"]["match"], want)
+        with self.assertRaisesRegex(QuestionError, "ambiguous"):
+            self.store.submit(self.open([other_choice(options=opts(("a", "Go"), ("b", "go")))],
+                                        opening="amb"), "q", "GO", self.PROMPT)
+
+    def test_while_other_is_requested_only_as_other_answers(self):
+        sid = self.open([other_choice(options=APPROVE)])
+        self.request_other(sid)
+        with self.assertRaisesRegex(QuestionError, "the user chose Other"):
+            self.store.submit(sid, "q", "Approve", self.PROMPT)
+        self.assertEqual(self.store.status(sid)["receipt"], None)
+        done = self.store.submit(sid, "q", "Approve", self.PROMPT, as_other=True)
+        self.assertEqual(done["answers"]["q"]["value"], "other")
+
+    def test_duplicate_and_conflict(self):
+        sid = self.open([other_choice()])
+        self.form(sid, "q", "other", "Teal")
+        self.assertEqual(self.store.submit(sid, "q", "Teal", self.PROMPT, as_other=True)["outcome"],
+                         "duplicate")
+        self.assertEqual(self.store.submit(sid, "q", "Navy", self.PROMPT, as_other=True)["outcome"],
+                         "conflict")
+        sid = self.open([other_choice()], opening="note")
+        self.form(sid, "q", "blue", "first note")
+        again = self.store.submit(sid, "q", "Blue", self.PROMPT)
+        self.assertEqual(again["outcome"], "duplicate")
+        self.assertEqual(self.store.status(sid)["answers"]["q"]["note"], "first note")
+
+    def test_other_never_approves_and_a_note_never_blocks(self):
+        from aitask_questions import approval
+        for value, text, want in [("other", "Approve", False), ("approve", "but check X", True),
+                                  ("approve", "none", True)]:
+            sid = self.open([other_choice(options=APPROVE)], opening=f"{value}-{text}")
+            result, _ = self.form(sid, "q", value, text)
+            self.assertEqual(result["state"], "complete")
+            with self.store.edit(sid) as body:
+                self.assertEqual(approval._approving(body), want, (value, text))
+
+    def test_back_out_retires_the_live_attempt(self):
+        sid = self.open([other_choice()])
+        self.request_other(sid)
+        live = self.store.begin(sid, 20)["attempt"]
+        self.assertEqual(live["part"], "other_text")
+        out = self.store.back_to_choices(sid, "q")
+        self.assertEqual((out["outcome"], out["pending_part"], out["state"]),
+                         ("other_withdrawn", "choice", "awaiting-chat-answer"))
+        late = self.store.submit(sid, "q", "other", "mcp_form", live["id"], text="Teal")
+        self.assertEqual(late["outcome"], "stale_attempt")
+        self.assertEqual(self.store.status(sid)["answers"], {})
+        again = self.store.begin(sid, 20)
+        self.assertEqual((again["outcome"], again["attempt"]["part"]), ("started", "choice"))
+        done = self.store.submit(sid, "q", "blue", "mcp_form", again["attempt"]["id"], text="none")
+        self.assertEqual(done["answers"]["q"]["value"], "blue")
+
+    def test_back_out_refusals_write_nothing(self):
+        sid = self.open([other_choice("q1"), other_choice("q2")])
+        with self.assertRaisesRegex(QuestionError, "no Other answer"):
+            self.store.back_to_choices(sid, "q1")
+        self.request_other(sid, "q1")
+        with self.assertRaisesRegex(QuestionError, "current pending"):
+            self.store.back_to_choices(sid, "q2")
+        self.assertEqual(self.store.status(sid)["pending_part"], "other_text")
+
+    def test_back_out_never_reopens_a_closed_occurrence(self):
+        for how in ("cancel", "retire"):
+            with self.subTest(how=how):
+                sid = self.open([other_choice()], opening=f"{how}-1", checkpoint=how)
+                self.request_other(sid)
+                if how == "cancel":
+                    self.store.cancel(sid)
+                else:
+                    self.open([other_choice()], opening=f"{how}-2", checkpoint=how)
+                before = self.store.status(sid)
+                self.assertIn(before["state"], {"cancelled", "invalidated"})
+                with self.assertRaises(QuestionError):
+                    self.store.back_to_choices(sid, "q")
+                after = self.store.status(sid)
+                self.assertEqual((after["state"], after["pending_part"]),
+                                 (before["state"], "other_text"))
+                self.assertNotEqual(self.store.begin(sid, 20).get("outcome"), "started")
+                self.assertEqual(self.store.submit(sid, "q", "x", self.PROMPT, as_other=True)["outcome"],
+                                 "not_accepted")
+                final = self.store.status(sid)
+                self.assertEqual((final["answers"], final["receipt"]), ({}, None))
+
+    def test_text_bound_on_every_path(self):
+        from aitask_questions.store import TEXT_LIMIT
+        long, ok = "x" * (TEXT_LIMIT + 1), "y" * TEXT_LIMIT
+
+        def other_form(sid, text):
+            return self.form(sid, "q", "other", text)[0]
+
+        def note_form(sid, text):
+            return self.form(sid, "q", "blue", text)[0]
+
+        def recovery(sid, text):
+            self.request_other(sid)
+            attempt = self.store.begin(sid, 20)["attempt"]
+            return self.store.submit(sid, "q", "other", "mcp_form", attempt["id"], text=text)
+
+        def chat(sid, text):
+            return self.store.submit(sid, "q", text, self.PROMPT, as_other=True)
+
+        for n, path in enumerate([other_form, note_form, recovery, chat]):
+            with self.subTest(path=path.__name__):
+                sid = self.open([other_choice()], opening=f"long-{n}")
+                with self.assertRaises(QuestionError):
+                    path(sid, long)
+                state = self.store.status(sid)
+                self.assertEqual((state["answers"], state["receipt"]), ({}, None))
+                if path is recovery:
+                    self.assertEqual(state["pending_part"], "other_text")
+                sid = self.open([other_choice()], opening=f"ok-{n}")
+                self.assertEqual(path(sid, ok)["state"], "complete")
+
+    def test_raw_detail_is_bounded_before_the_no_note_rule(self):
+        from aitask_questions.store import TEXT_LIMIT
+        for n, detail in enumerate([" " * (TEXT_LIMIT + 1), "none" + " " * TEXT_LIMIT,
+                                    " " * TEXT_LIMIT + "none"]):
+            with self.subTest(n=n):
+                sid = self.open([other_choice()], opening=f"raw-{n}")
+                with self.assertRaisesRegex(QuestionError, "detail longer than"):
+                    self.form(sid, "q", "blue", detail)
+                state = self.store.status(sid)
+                self.assertEqual((state["answers"], state["receipt"]), ({}, None))
+        sid = self.open([other_choice()], opening="raw-ok")
+        done, _ = self.form(sid, "q", "blue", "none" + " " * (TEXT_LIMIT - 4))
+        self.assertEqual(done["state"], "complete")
+        self.assertNotIn("note", done["answers"]["q"])
+
+    def test_other_routes_are_refused_before_the_multi_dispatch(self):
+        from test_aitask_questions_selection import multi_question
+        sid = self.open([multi_question()])
+
+        def selections():
+            with self.store.edit(sid) as body:
+                return json.loads(json.dumps(body.get("selections", {})))
+        before, stored = self.store.status(sid), selections()
+        page = before["pending_page"]
+        reply = json.dumps({"selected": [], "action": "finish"})
+        for kwargs in ({"as_other": True}, {"text": "note"}):
+            with self.assertRaises(QuestionError):
+                self.store.submit(sid, "deps", reply, self.PROMPT, page_id=page["page_id"], **kwargs)
+        after = self.store.status(sid)
+        self.assertEqual((after["answers"], after["receipt"], after["pending_page"], selections()),
+                         ({}, None, page, stored))
+        # The same reply without the Other routes is a valid selection.
+        done = self.store.submit(sid, "deps", reply, self.PROMPT, page_id=page["page_id"])
+        self.assertEqual(done["outcome"], "accepted")
+
+
 if __name__ == "__main__":
     unittest.main()
