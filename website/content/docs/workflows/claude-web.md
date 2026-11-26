@@ -2,162 +2,60 @@
 title: "Claude Code Web"
 linkTitle: "Claude Code Web"
 weight: 50
-description: "Running tasks on Claude Code Web with sandboxed branch access"
-depth: [advanced]
+description: "Implement a task in a Claude Code Web session, then merge and archive it from your own machine"
+depth: [intermediate]
 ---
 
-Claude Code Web is a browser-based Claude Code environment that operates with restricted git permissions — it can only push to its own implementation branch. It cannot access `aitask-locks`, `aitask-data`, or `main` branches directly. This guide covers the end-to-end workflow for running aitasks on Claude Code Web.
+Claude Code Web runs Claude Code in a browser sandbox that can push only to its own branch, the **web branch**. It cannot write to `main` or to the [branches that hold task data and locks]({{< relref "/docs/concepts/git-branching-model" >}}), so a web session cannot lock, update or archive a task. To run a task there, you lock it on your own machine, let the web session implement it on the web branch, and then merge the web branch and archive the task back on your machine.
 
-## Standard vs Claude Web Workflow
+## Run a task on Claude Code Web
 
-| Step | Standard (local) | Claude Code Web |
-|------|-----------------|-----------------|
-| 1. Lock task | Automatic (during `/aitask-pick`) | Manual pre-lock from local machine |
-| 2. Implement | `/aitask-pick` — full branch access | `/aitask-pickweb` — current branch only |
-| 3. Archive | Automatic (during `/aitask-pick`) | `/aitask-web-merge` — run locally after |
-
-**Standard workflow** handles everything in one session: lock → implement → commit → archive → push.
-
-**Claude Web workflow** splits into three stages across two environments:
+The work happens in three stages, on two machines:
 
 ```
-Local machine          Claude Code Web           Local machine
-─────────────          ───────────────           ─────────────
-1. ait lock 42         2. /aitask-pickweb 42     3. /aitask-web-merge
-   (lock task)            (implement + commit)      (merge + archive)
+Local machine          Claude Code Web                          Local machine
+─────────────          ───────────────                          ─────────────
+1. ait lock 42         2. /aitask-pickweb 42 --profile remote   3. /aitask-web-merge
+   (lock task)            (implement + commit)                     (merge + archive)
 ```
 
-## Step-by-Step Guide
+1. Lock the task on your machine, so that no other developer or agent picks it while the web session works on it. In `ait board`, open the task and press the **🔒 Lock** button (or `l`), then confirm the email it asks for ([locking from the board]({{< relref "/docs/tuis/board/how-to" >}}#how-to-lock-and-unlock-tasks)). From the terminal, run `ait lock 42`. The lock is optional: `/aitask-pickweb` reports any lock it finds, your own included, and carries on.
 
-### Step 1: Pre-Lock the Task (Local)
+2. Implement the task in a Claude Code Web session. Open a session on the repository and run:
 
-Before starting a Claude Web session, lock the task from your local machine to prevent another developer or agent from picking it concurrently.
+   ```
+   /aitask-pickweb 42 --profile remote
+   ```
 
-**Option A — Using the board TUI:**
-```bash
-ait board
-```
-Open the task details and click the Lock button (🔒). The board prompts for your email and acquires the lock.
+   For a child task, give its full ID, such as `42_2`. The `remote` profile is the one that works on Claude Code Web ([The execution profile](#the-execution-profile)). When the task has no plan yet, the skill plans it and waits for you to approve the plan, the only step that waits for you. When a plan already exists, the shipped `remote` profile uses it as it is and goes straight to implementation, without a prompt. The skill then implements the plan, commits the work, and commits the plan and a **completion marker** (a small file that tells `/aitask-web-merge` the web branch is ready) on the web branch. `/aitask-pickweb` commits but does not push. Before you leave the session, make sure the web branch is on the remote; if it is not, ask the session to push it.
 
-**Option B — Using the CLI:**
-```bash
-ait lock <task_id>
-```
+3. Merge and archive the task on your machine. In your local checkout, run:
 
-Pre-locking is recommended but not required. If you skip it, `/aitask-pickweb` will display an informational warning if the task is locked by someone else, but will proceed regardless.
+   ```
+   /aitask-web-merge
+   ```
 
-### Step 2: Implement on Claude Code Web
+   It fetches and lists every pushed web branch that carries a completion marker. With several, you pick one or have them processed one after another. For each web branch it merges the code into `main` without the web session's task files, copies the plan to the project's plans, and archives the task and its plan, together with the parent when this was its last child. If the task has a linked issue, it offers to update or close it. It then pushes `main` and the task data and deletes the web branch from the remote.
 
-Start a Claude Code Web session on a branch for the task, then run:
+## The execution profile
 
-```
-/aitask-pickweb <task_id>
-```
+`/aitask-pickweb` asks no questions while it works, so an [execution profile]({{< relref "/docs/concepts/execution-profiles" >}}) answers them. On Claude Code Web, pass `--profile remote`: it is the only profile that runs there as shipped, and the [`/aitask-pickweb` profile reference]({{< relref "/docs/skills/aitask-pickweb" >}}#execution-profiles) explains how the skill chooses a profile when you leave the flag out. The key that changes what it does in web mode is `plan_preference`: `use_current` (the shipped value) uses an existing plan as it is, `verify` checks it again, and `create_new` plans from scratch. A change to `remote.yaml` reaches Claude Code Web only after the `remote` skill variant (the copy of the skill rendered for that profile) is re-rendered and committed, as the same reference describes.
 
-For child tasks, use the parent_child format:
-```
-/aitask-pickweb 42_2
-```
+## If something goes wrong
 
-The skill handles everything autonomously with zero interactive prompts (except plan approval via `ExitPlanMode`):
-1. Loads the `remote` execution profile
-2. Resolves and reads the task file
-3. Performs a read-only lock check (informational only)
-4. Creates or verifies the implementation plan
-5. Implements the approved plan
-6. Auto-commits all changes
-7. Writes a completion marker to `.aitask-data-updated/`
+- `/aitask-web-merge` finds no branch: make sure the web branch was pushed, then run `git fetch --all` and check that it appears in `git branch -r` and contains the completion marker. The completion marker is the last thing `/aitask-pickweb` commits, so a session that stopped earlier leaves a web branch that is not ready.
+- The merge has conflicts: the skill asks whether you resolve them yourself and tell it to continue, or abort the merge and skip that branch, which stays on the remote so you can merge it yourself or in a later run.
+- Someone else holds the task's lock: `ait lock` refuses a lock that another person holds, and `/aitask-pickweb` only reports it, so agree with the holder on who works on the task before you start a web session. Step 1 keeps others away once you hold the lock; it cannot clear a lock someone else already has.
+- The web session stops at once with a profile error: run with `--profile remote`. Every other profile has to be rendered from its template before it can run, and a Claude Code Web session cannot render one.
+- The merge stops before archiving because the profile check failed: the completion marker names the profile file the session ran under, usually `remote.yaml`, and that file must exist in `aitasks/metadata/profiles/` on your machine with the same `name`. The aitasks install puts `remote.yaml` there; restore it if it was renamed or deleted, then choose **Retry**. **Abort this branch** leaves the web branch on the remote and the task unarchived.
+- The merge stops before archiving when the task's [gates]({{< relref "/docs/concepts/gates" >}}) are still pending: a reviewer passes each human gate, and you run the machine gates again. The skill never passes a human gate for you. The run that stopped may still push and delete the web branch.
 
-See [`/aitask-pickweb`](../../skills/aitask-pickweb/) for the full skill reference.
+After a stop before archiving, the merged code stays committed on your local `main` and the task stays unarchived. Fix the cause, then finish the task by hand, as the [web-merge reference]({{< relref "/docs/skills/aitask-web-merge" >}}#when-archival-stops) describes for each stop. The manual finish archives the task, pushes `main` and the task data, and deletes the web branch if it is still there. Running `/aitask-web-merge` again is not a dependable finish. It finds the task only while the web branch is still on the remote, and because that code is already merged, the run can stop at its merge step before it reaches the archive.
 
-### Step 3: Merge and Archive (Local)
+## See also
 
-After the Claude Web session completes and the branch is pushed, run locally:
-
-```
-/aitask-web-merge
-```
-
-This skill:
-1. Scans remote branches for completion markers (`.aitask-data-updated/completed_t*.json`)
-2. Merges the implementation branch to main (excluding `.aitask-data-updated/`)
-3. Copies the plan file to `aiplans/` on the aitask-data branch
-4. Archives the task (and parent if all children are complete)
-5. Pushes main and aitask-data
-6. Deletes the remote implementation branch
-
-If multiple completed branches exist, the skill offers to process them sequentially.
-
-See [`/aitask-web-merge`](../../skills/aitask-web-merge/) for the full skill reference.
-
-## The `.aitask-data-updated/` Directory
-
-Since Claude Web cannot write to the `aitask-data` branch, `/aitask-pickweb` stores task metadata in a `.aitask-data-updated/` directory on the implementation branch. This directory contains:
-
-| File | Purpose |
-|------|---------|
-| `plan_t<task_id>.md` | Implementation plan (normally stored in `aiplans/`) |
-| `completed_t<task_id>.json` | Completion marker — signals to `/aitask-web-merge` that the branch is ready |
-
-The completion marker JSON includes:
-```json
-{
-  "task_id": "42",
-  "task_file": "aitasks/t42_implement_auth.md",
-  "plan_file": ".aitask-data-updated/plan_t42.md",
-  "is_child": false,
-  "parent_id": null,
-  "issue_type": "feature",
-  "completed_at": "2026-02-24 15:30",
-  "branch": "claude-web/t42"
-}
-```
-
-During `/aitask-web-merge`, the plan file is copied to `aiplans/` and the entire `.aitask-data-updated/` directory is excluded from the merge to main via `git rm -rf`.
-
-## Execution Profile
-
-`/aitask-pickweb` requires an execution profile from `aitasks/metadata/profiles/`. It auto-selects a profile named `remote` if one exists, falling back to the first available profile alphabetically.
-
-The default `remote.yaml` profile works for both `/aitask-pickrem` and `/aitask-pickweb` — pickweb simply ignores fields it doesn't recognize (lock, archival, review settings). Only these fields are used by pickweb:
-
-| Key | Default | Description |
-|-----|---------|-------------|
-| `plan_preference` | `use_current` | How to handle existing plans: `use_current`, `verify`, or `create_new` |
-| `post_plan_action` | `start_implementation` | Action after plan approval |
-
-See [`/aitask-pickweb` Execution Profiles](../../skills/aitask-pickweb/) for details.
-
-## Troubleshooting
-
-### Branch not detected by `/aitask-web-merge`
-
-- Ensure the Claude Web session pushed the branch to the remote
-- Run `git fetch --all` and check if the branch appears in `git branch -r`
-- Verify the branch contains `.aitask-data-updated/completed_t*.json`
-
-### Merge conflicts during `/aitask-web-merge`
-
-The skill uses `git merge --no-ff --no-commit` and will prompt you to resolve conflicts interactively. You can also abort the merge and handle it manually.
-
-### Task already locked by someone else
-
-`/aitask-pickweb` performs a read-only lock check — it warns but always proceeds. If you want to prevent concurrent work, pre-lock the task from your local machine before starting the Web session.
-
-### "Web workflow requires an execution profile"
-
-Create a profile at `aitasks/metadata/profiles/remote.yaml`. The default `ait setup` creates one automatically. Minimal content:
-
-```yaml
-name: remote
-description: Fully autonomous workflow - no interactive prompts
-plan_preference: use_current
-post_plan_action: start_implementation
-```
-
-## See Also
-
-- [`/aitask-pickweb`](../../skills/aitask-pickweb/) — Web-side skill reference
-- [`/aitask-web-merge`](../../skills/aitask-web-merge/) — Local merge skill reference
-- [`/aitask-pickrem`](../../skills/aitask-pickrem/) — Remote skill with full branch access
-- [Parallel Development](../parallel-development/) — Concurrency safety and locking
+- [`/aitask-pickweb`]({{< relref "/docs/skills/aitask-pickweb" >}}): the web-side skill, its task files and its completion marker
+- [`/aitask-web-merge`]({{< relref "/docs/skills/aitask-web-merge" >}}): the local merge skill, including [when archival stops]({{< relref "/docs/skills/aitask-web-merge" >}}#when-archival-stops)
+- [`ait lock`]({{< relref "/docs/commands/lock" >}}#pre-locking-for-claude-code-web): locking a task before a web session
+- [`/aitask-pickrem`]({{< relref "/docs/skills/aitask-pickrem" >}}): the autonomous skill for environments with access to every branch
+- [Parallel Development]({{< relref "/docs/workflows/parallel-development" >}}): concurrency safety and locking

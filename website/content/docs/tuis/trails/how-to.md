@@ -31,7 +31,7 @@ The mark at the end of each tab is that trail's freshness (`✓` current, `⚠` 
 
 Each wave is a column headed `W1 · <title>`, with its entries in order; use the arrow keys to move between cards and waves. Each card carries the member's classification glyph, its confidence, its task status and any drift marker. Members that are not live tasks in this repository — archived, cross-repo or deleted — appear as read-only ghost cards.
 
-Work in other projects shows on the cards too: a member blocked by a task in another project carries a `↗` line and `🌐 blocked (cross-repo)`, and a cross-repo ghost shows its live status from its own project. See [Cross-repo dependencies in implementation trails]({{< relref "/docs/workflows/cross_project_dependencies" >}}#cross-repo-dependencies-in-implementation-trails) for every state these lines can show.
+Work in other projects shows on the cards too: a member blocked by a task in another project carries a `↗` line and `🌐 blocked (cross-repo)`, and a cross-repo ghost shows its live status from its own project. See [Cross-repo entries]({{< relref "/docs/tuis/trails/reference" >}}#cross-repo-entries) for every state these lines can show.
 
 The pane under the columns holds the trail's summary, its prose answer to "what should land next, and why". Press **v** to open it in a scrollable dialog when it is longer than the pane. The subtitle states the trail's authoring depth (`· lite` or `· deep`) when the trail records one.
 
@@ -79,7 +79,7 @@ When another project has its own trail for the other side of the work — its me
 3. Move to a trail with the arrow keys and press **Enter**. The TUI finds or starts that project's tmux session, opens the trail in its `ait trails`, and switches your terminal there.
 4. If a dialog appears first — the other project runs an older aitasks, or its session was started under a fallback name — read it, then choose **Switch** or **Stay here**.
 
-Outside the aitasks tmux server nothing switches; the notice gives the `ait projects exec … ./ait trails --trail …` command to run instead. For what makes two trails linked and every line the dialog can show, see [Jumping to a linked trail in another project]({{< relref "/docs/workflows/cross_project_dependencies" >}}#jumping-to-a-linked-trail-in-another-project).
+Outside the aitasks tmux server nothing switches; the notice gives the `ait projects exec … ./ait trails --trail …` command to run instead. For what makes two trails linked and every line the dialog can show, see [Linked trails and the jump]({{< relref "/docs/tuis/trails/reference" >}}#linked-trails-and-the-jump).
 
 ### How to Move a Wave onto the Board
 

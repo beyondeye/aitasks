@@ -34,9 +34,9 @@ Running multiple tasks side by side, front-loading planning work, and farming ou
 - [Sitrep](sitrep/) — Keep one persisted todo list per repository, so finished agent windows can be closed without losing what they said was left to do.
 - [Parallel Planning](parallel-planning/) — Front-load complex task design work while other implementations run in parallel.
 - [Implementation Trails](implementation-trails/) — Record which tasks should land next, in what waves, and why, as a durable artifact you can refresh and read on the board.
-- [Multi-Project](multi_project/) — Coordinate work across linked projects with the project registry and cross-repo task creation.
+- [Multi-Project](multi_project/) — Register linked projects by name, keep the project registry current, and create tasks, send notes and point at files in another project.
 - [Cross-Project Dependencies](cross_project_dependencies/) — Block, read, update, and plan tasks across linked projects with cross-repo dependencies and the `--project` flag.
-- [Claude Code Web](claude-web/) — Running tasks on Claude Code Web with sandboxed branch access.
+- [Claude Code Web](claude-web/) — Implement a task in a Claude Code Web session, then merge and archive it from your own machine.
 
 ## Review & Quality
 

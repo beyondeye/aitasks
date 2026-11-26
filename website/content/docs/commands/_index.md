@@ -51,7 +51,7 @@ description: "Complete CLI reference for all ait subcommands"
 
 | Command | Description |
 |---------|-------------|
-| [`ait projects`](../workflows/multi_project/#the-ait-projects-command) | Manage the linked-project registry (`list`, `add`, `remove`, `update`, `prune`, `doctor`, `resolve`, `exec`) — see [Multi-Project](../workflows/multi_project/) and [Cross-Project Dependencies](../workflows/cross_project_dependencies/) |
+| [`ait projects`]({{< relref "/docs/commands/projects" >}}) | Manage the linked-project registry (`list`, `add`, `remove`, `update`, `prune`, `doctor`, `group`, `resolve`, `exec`) — see [Multi-Project]({{< relref "/docs/workflows/multi_project" >}}) and [Cross-Project Dependencies]({{< relref "/docs/workflows/cross_project_dependencies" >}}) |
 
 ### Agent Orchestration
 

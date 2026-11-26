@@ -23,7 +23,7 @@ Every key below can be rebound — press **?** for the in-place editor, or open
 | `d` | Fetch the active trail again from storage and re-check its freshness | Trail selected |
 | `R` | Open the agent workflow that re-authors the active trail | Trail selected; not while a launch is already starting |
 | `v` | Open the trail's summary in a scrollable dialog | The trail has a summary |
-| `L` | Search the other projects for trails linked to the active one, and jump to one — see [Jumping to a linked trail]({{< relref "/docs/workflows/cross_project_dependencies" >}}#jumping-to-a-linked-trail-in-another-project) | The trail has loaded (hidden while it loads or after it failed to load) |
+| `L` | Search the other projects for trails linked to the active one, and jump to one — see [Linked trails and the jump](#linked-trails-and-the-jump) | The trail has loaded (hidden while it loads or after it failed to load) |
 | `T` | Open the `/aitask-trail` creation workflow for the focused task — the workflow confirms before it writes | Focused live local card (a ghost card, or no focus, gives a warning) |
 | `p` | Open the `/aitask-pick` launch dialog for the focused task — the same dialog as the board's `p`. If an agent window for that task is already running, switch to it instead | Focused live local card (hidden on a ghost card or with nothing focused) |
 | `Enter` | Open the focused member's detail screen | Focused card |
@@ -63,7 +63,7 @@ The selector has two panes. On the left, a search box above the list of trail ti
 
 ### In the jump confirmation
 
-Shown before the switch when the jump has something to tell you — the other project runs an older aitasks, or its session was started under a fallback name.
+Shown before the switch when the jump has something to tell you — the other project runs an older aitasks, or its session was started under a fallback name (see [The jump](#the-jump)).
 
 | Button | Action |
 |--------|--------|
@@ -81,7 +81,7 @@ Shown before the switch when the jump has something to tell you — the other pr
 | `[` / `]` / `1`–`9` | — | — | — (the tab is redrawn from memory) |
 | `R` | — | A new version is written by the agent after you confirm; the view reloads it when it lands | — |
 
-None of `r`, `d`, `s` and the tab keys writes anything to the task data or the trails. A scan keeps what it found in `.aitask-cache/` in the project and checks it against the content of the task files, archive bundles and stored trails every time, so a repeat scan re-reads only what changed and is quick. The cache belongs to this checkout and is safe to delete. `r` re-reads the task files for every tab, not only the active one: the other tabs show the new statuses when you switch to them. The statuses of [cross-repo dependencies]({{< relref "/docs/workflows/cross_project_dependencies" >}}#cross-repo-dependencies-in-implementation-trails) are checked together with the freshness check — when a trail opens and on `d`; `r` and the tab keys reuse the last results. For the costs of each key and the drift reasons a card can show, see [By-Trail]({{< relref "/docs/tuis/board/reference" >}}#by-trail) in the board reference — the view is the same.
+None of `r`, `d`, `s` and the tab keys writes anything to the task data or the trails. A scan keeps what it found in `.aitask-cache/` in the project and checks it against the content of the task files, archive bundles and stored trails every time, so a repeat scan re-reads only what changed and is quick. The cache belongs to this checkout and is safe to delete. `r` re-reads the task files for every tab, not only the active one: the other tabs show the new statuses when you switch to them. The statuses of [cross-repo entries](#cross-repo-entries) are checked together with the freshness check; [When the checks run](#when-the-checks-run) lists when. For the costs of each key and the drift reasons a card can show, see [By-Trail]({{< relref "/docs/tuis/board/reference" >}}#by-trail) in the board reference — the view is the same.
 
 ## Tabs
 
@@ -103,6 +103,125 @@ Closing the active tab shows the tab to its right, or to its left when it was th
 When a scan (`s`, or `Ctrl+R` in the selector) finds a newer stored version of a trail that is open in a tab, that tab is updated and its freshness is re-checked.
 
 `R` keeps watching for the new version after you switch to another tab, and reloads that trail's tab when the version lands. Only one `R` refresh is watched at a time: starting `R` for a second trail stops watching the first, so press `d` on the first trail once its refresh has finished. Closing a trail's tab stops the watch for that trail.
+
+## Cross-repo entries
+
+A trail can hold members that wait on tasks in another project and members that live in another project. Their cards show the other project's status, read live from that project. The same cards appear in the board's By-Trail view.
+
+### Blocked members
+
+A live local member whose task has `xdeprepo` and `xdeps` carries a `↗` line with one entry per linked task, and a `🌐 blocked (cross-repo)` line above it while it is blocked:
+
+```text
+🌐 blocked (cross-repo)
+↗ backend#42 [Implementing], backend#16_2 (not checked)
+```
+
+| Entry | Meaning |
+|-------|---------|
+| `backend#42` | Checked: the linked task is `Done` |
+| `backend#42 [Implementing]` | Checked: the linked task has another status, shown in brackets |
+| `backend#42 (UNREACHABLE)` | Checked: the project does not resolve, the task does not exist there, or the check got no answer within 10 seconds |
+| `backend#42 (checking…)` | A check for it is running |
+| `backend#42 (not checked)` | No check has covered it yet, such as an `xdeps` entry added on disk and picked up with `r` |
+
+`🌐 blocked (cross-repo)` appears only when a finished check finds a linked task that is not `Done`. An unreachable task counts as not done. An entry that is still being checked, or was never checked, never marks the member blocked.
+
+### Members from another project
+
+A trail member written as `backend#42` is a cross-repo member. It shows as a read-only ghost card, `👻 cross-repo member — read-only`, titled with the reference as the trail wrote it, and with a status line from its own project:
+
+| Line | Meaning |
+|------|---------|
+| `📋 <Status>` | The task's current status in `backend` |
+| `🌐 (UNREACHABLE)` | The project does not resolve, the task does not exist there, or the check got no answer within 10 seconds |
+| `🌐 (checking…)` | A check is running |
+| `🌐 (not checked)` | No check has covered it yet |
+
+The ghost is marked landed (`✔` and struck through) only when its own project reports it `Done`.
+
+### When the checks run
+
+Opening a trail in a tab starts them, as do `d` and a scan that brings a changed version of an open trail. In the board, entering the By-Trail view and a sync start them too. They run in the background, together with the trail's freshness check. `r` and switching tabs start no check and reuse the last results, so an entry added since then reads `(not checked)` until the next check. Leaving the board's By-Trail view while a check runs discards it, and its entries read `(not checked)`.
+
+## Linked trails and the jump
+
+`L` finds the trails in other projects that are linked to the active trail, and the jump opens one of them in its own project's `ait trails`. A trail stays owned by its own project: a trail from another project is never shown inside this one. The keys of the two dialogs are in [In the linked-trails dialog](#in-the-linked-trails-dialog) and [In the jump confirmation](#in-the-jump-confirmation).
+
+### What links two trails
+
+Trail B in project `backend` is linked to trail A in project `frontend` when any of these holds. The prefix names the rule in the dialog:
+
+| Prefix | Rule |
+|--------|------|
+| `fwd-xdeps` | A member of A has `xdeprepo: backend` and an `xdeps` entry that is a member of B |
+| `fwd-member` | A has a cross-repo member `backend#<id>` that is a member of B |
+| `rev-xdeps` | A member of B has `xdeprepo: frontend` and an `xdeps` entry that is a member of A |
+| `rev-member` | B has a cross-repo member `frontend#<id>` that is a member of A |
+
+`fwd-` rules come from the trail you started from (A), `rev-` rules from the other one (B). A member may name its project by any name that resolves to the same checkout, such as the project's `project.name`, its registry name or a tmux session name, and the trails still link. A task in a third project that both trails mention does not link them.
+
+The search covers every project in the [project registry]({{< relref "/docs/workflows/multi_project" >}}#the-project-registry), plus each project the trail's members name directly, through a cross-repo member or an `xdeprepo`. A registered project whose path is missing or not an aitasks project is reported in the dialog, never skipped, and so is a named project that does not resolve.
+
+### The search
+
+`L` needs a loaded trail. On a trail that is still loading or failed to load it shows `Trail not loaded — nothing to search from`. The search runs in the background and announces itself with `Searching for linked trails in other projects…`. Each project is searched in its own checkout, up to four at a time, with 30 seconds per project.
+
+When every project was searched and none holds a linked trail, the result is the notice `No linked trails in other projects`. Otherwise the **Linked trails** dialog lists each linked trail as `<project> · <handle> · <name>`, sorted by project and handle, with up to three lines saying why it is linked and a `(+N more)` line for the rest:
+
+```text
+backend · art:trail-wire-protocol · Wire protocol rollout
+  └ fwd-xdeps: frontend#7 xdeps backend#42
+  └ rev-member: frontend#12
+```
+
+An `xdeps` line reads `<member> xdeps <project>#<id>`; a member line names the cross-repo member.
+
+When a project could not be searched completely, the dialog says so above the problem lines: `Some projects could not be fully searched — the list may be incomplete:` when it found links, or `No linked trails found — the search was incomplete:` when it found none. Each problem is one line, once per project and kind:
+
+| Line | Meaning |
+|------|---------|
+| `<project>: could not search — stale path (…)` | The registered path is missing, is not an aitasks project, or was never recorded. Repoint it with `ait projects update` |
+| `<project>: could not search — not registered (…)` | A member names a project that does not resolve. Add it with `ait projects add` |
+| `<project>: could not search — export failed (…)` | Listing that project's trails failed |
+| `<project>: could not search — timed out (…)` | No answer within 30 seconds |
+| `<project>: searched in part (…)` | Some of that project's tasks, archives or trails could not be read. The links found there are still listed |
+| `project registry <path> could not be read (…)` | The registry file itself could not be read |
+| `this trail (<project>): member(s) could not be read (…)` | A member of the trail you started from could not be read |
+
+Pressing `L` while a search runs starts no second search: only the newest request is kept, and it runs when the current search finishes. A newer search, switching tabs, closing the tab, opening another trail or leaving the board's By-Trail view drops the result without a message. These notices end a search instead of the dialog:
+
+- `Trail <handle> changed during the linked-trail search — press L to search again`, when the trail you started from reloaded with different content;
+- `Linked-trail search finished while a dialog was open — press L again`;
+- `Linked-trail search failed: <error>`.
+
+### The jump
+
+Choosing a trail with `Enter`:
+
+1. checks that you are in a pane of the aitasks tmux server. Outside it (not in tmux, or in another tmux server) nothing starts or switches, and the notice gives the command to run instead, `Not in an aitasks tmux session — open the trail with: ait projects exec <project> -- ./ait trails --trail <handle>`;
+2. finds that project's tmux session: any running session that belongs to it, preferring the name in its `tmux.default_session` setting, else the first by name. When none runs, it starts one, named by `tmux.default_session`;
+3. shows the confirmation dialog, `Before switching to tmux session '<session>':`, when it has a notice for you (see below), with **Switch** and **Stay here**;
+4. checks that the session still belongs to that project, then opens the trail in that project's `ait trails`: a running `ait trails` in the session switches to it (the first in window order, when several run), otherwise a new `trails` window starts with `./ait trails --trail <handle>`;
+5. switches your terminal to that session.
+
+The confirmation dialog shows its notices before the switch, because a notice left in this session is out of sight once your terminal has moved. It lists:
+
+- ``<project> runs an older aitasks without trail jumps — run `ait upgrade` there; you will land in its session without <handle> opened``, when that project's `ait trails` cannot open a trail by handle. **Switch** then takes you to its session with no trail opened;
+- `<project>: tmux.default_session is unusable (…); started session '<session>'`, when the setting could not be used and the session was started under another name.
+
+A jump that stops leaves you in this session with one of these notices:
+
+| Notice | When |
+|--------|------|
+| `<project>: <path> is no longer an aitasks project — press L to search again` | The project's checkout moved or lost its aitasks setup since the search |
+| `Could not start a tmux session for <project>: <error>` | Starting the session failed |
+| `Started a tmux session for <project>, but could not find it — press L to try again` | The new session did not appear |
+| `The tmux session for <project> changed before the jump — press L to try again` | The session stopped or passed to another project while the dialog was open |
+| `Could not open <handle> in <project>: <error>` | Opening the trail in that session failed |
+| `Could not switch to tmux session '<session>' — ait projects exec …` | Your terminal could not switch; the notice gives the command to run instead |
+| `A jump is already in progress` | You chose a trail while another jump was still running |
+| `Jump to <handle> paused — a dialog was open. Press L to try again` | Another dialog was open when the confirmation was due. The fallback-name notice is shown again on the retry |
 
 ## Not available here
 

@@ -43,7 +43,7 @@ When the task that needs to know lives in a [linked project]({{< relref "/docs/w
 /aitask-note 42 --project mobile --text "t349 renames /v1/sessions; your API client still calls it"
 ```
 
-This is usually better than opening the linked project and editing the task yourself: the note is a structured addition to that task's `## Inbox`, committed by the linked project's own tooling, and it changes nothing about the task's description, status or ownership. The same rule applies as everywhere else: if what you want to send is work, [create a task there]({{< relref "/docs/workflows/multi_project" >}}#creating-a-task-in-a-sibling-project) instead.
+This is usually better than opening the linked project and editing the task yourself: the note is a structured addition to that task's `## Inbox`, committed by the linked project's own tooling, and it changes nothing about the task's description, status or ownership. The same rule applies as everywhere else: if what you want to send is work, [create a task there]({{< relref "/docs/workflows/multi_project" >}}#creating-a-task-in-a-linked-project) instead.
 
 Name both the project and the task: the recipient search covers your own project only. The note records its sender as `<your-project>#t<id>`, so the reader can never mistake it for their own task with the same number. If the project name is unknown, points at a stale checkout, or reaches more than one checkout, nothing is written and the reason is reported. Every reason is listed under [sending to a linked project]({{< relref "/docs/commands/note" >}}#sending-to-another-repository).
 

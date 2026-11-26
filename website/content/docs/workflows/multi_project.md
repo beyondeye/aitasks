@@ -2,136 +2,92 @@
 title: "Multi-Project Workflow"
 linkTitle: "Multi-Project"
 weight: 48
-description: "Coordinate work across linked projects with the project registry, ait projects, and cross-repo task creation"
-depth: [advanced]
+description: "Register linked projects by name, keep the project registry current, and create tasks, send notes and point at files in another project"
+depth: [intermediate]
 ---
 
-When you run more than one aitasks project — say a `frontend` app and the `backend` service it talks to — work in one often needs to reach into the other: file a coordination task there, point at one of its files, or run a command inside it. The multi-project layer replaces brittle `../some-repo/` disk paths with **logical project names** that resolve to wherever each project currently lives.
+When you work on more than one aitasks project, for example a `frontend` app and the `backend` service it calls, work in one often needs to reach into the other: file a task there, point at one of its files, or run a command inside it. You refer to the other project by its name, and each machine maps that name to wherever its own copy of the project is checked out. For why projects are named instead of given as paths, see [Cross-repo references]({{< relref "/docs/concepts/cross-repo-references" >}}).
 
-## Why logical project names
+## Register a linked project
 
-Hardcoding a sibling path like `../backend/` breaks the moment the on-disk layout differs — a teammate's machine, a cloud agent, or a fresh re-clone into a different directory. A per-user registry maps a logical name (`backend`) to a path instead, and every cross-repo command resolves the name at call time rather than trusting a recorded path. For the idea in brief, see [Cross-repo references]({{< relref "/docs/concepts/cross-repo-references" >}}).
+Register each project you want to reach once on every machine you work on:
 
-## Per-project identity
+1. Give the project a name. In that project's `aitasks/metadata/project_config.yaml`, set `project.name`:
 
-Each aitasks project declares its logical identity in `aitasks/metadata/project_config.yaml`:
+   ```yaml
+   project:
+     name: backend
+   ```
 
-```yaml
-project:
-  name: backend
-  git_remote: https://example.com/acme/backend.git
-  project_group: storefront
-```
+   Without it, the project's directory name is used. Use lowercase letters, digits, `_` and `-`, and give each project a different name.
+2. From that project's directory, register it:
 
-| Field | Required | Notes |
-|---|---|---|
-| `name` | No — defaults to the directory basename | Logical key. Lowercase `[a-z0-9_-]`, unique across your registered projects. |
-| `git_remote` | No | Canonical clone URL. Shown in listings, and used by `ait projects doctor --clone` to re-clone a stale project. |
-| `project_group` | No | Optional fallback group slug used when the per-user registry has no group for this project. Slugs match `^[a-z0-9][a-z0-9_-]*$`. |
+   ```bash
+   cd /home/you/work/backend
+   ait projects add
+   ```
 
-`ait projects add` reads this block; if `name` is omitted it falls back to the project directory's basename.
+   Running it again refreshes the entry. Opening the project with `ait ide` registers it too.
+3. Back in your own project, run `ait projects list`. It shows `backend` with its path.
+4. Use the name: [create a task there](#creating-a-task-in-a-linked-project), [send a note to one of its tasks](#sending-a-note-to-a-linked-projects-task), or [refer to its tasks and files](#referring-to-cross-project-tasks-and-files).
+
+Every verb and option of `ait projects` is listed on the [`ait projects` reference page]({{< relref "/docs/commands/projects" >}}).
 
 ## The project registry
 
-Registered projects live in a per-user index at `~/.config/aitasks/projects.yaml` (override the location with the `AITASKS_PROJECTS_INDEX` environment variable). It is a flat list:
+The list of projects registered on a machine is the project registry. Each user has one per machine. It is kept outside every repository, so it is never committed, and each machine maps the names to its own checkouts. Change it with `ait projects` rather than by editing it. Where the file lives, its format, and what happens when it cannot be read are on the reference page, under [The registry file]({{< relref "/docs/commands/projects" >}}#the-registry-file).
 
-```yaml
-projects:
-  - name: frontend
-    path: /home/you/work/frontend
-    git_remote: https://example.com/acme/frontend.git
-    last_opened: 2026-05-31
-    project_group: storefront
-  - name: backend
-    path: /home/you/work/backend
-    last_opened: 2026-05-31
-    project_group: storefront
-```
+## How a name resolves to a path
 
-The file is **gitignored** — it is per-user and machine-specific. Manage it with `ait projects add` rather than editing it by hand.
+A command finds the project behind a name in your running aitasks tmux sessions and in the project registry. Where neither has it, such as in CI or on a remote agent, set an `AITASKS_PROJECT_<name>` environment variable to the project's root directory. The order these are checked in is under [Name resolution]({{< relref "/docs/commands/projects" >}}#name-resolution).
 
-If the file cannot be read — for example, a hand edit saved it in an encoding other than UTF-8, or a directory sits at its path — the commands that list or change the registry (`list`, `add`, `remove`, `update`, `prune`, `doctor` and the `group` subcommands) stop with an error and leave the file exactly as it is, so fix or remove it and retry. Session discovery in the TUIs keeps working and treats the registry as empty until then.
+When a name matches nothing, or points at a directory that no longer holds an aitasks project, the command reports it and stops. To fix it, register the project with `ait projects add`, or repoint the name with `ait projects update` (see [Keep the registry current](#keep-the-registry-current)). A repository is cloned only when you ask for it with `ait projects doctor --clone`.
 
-### Project groups
+To see where a name leads, run `ait projects resolve backend`. Its output for each case is listed under [Name resolution]({{< relref "/docs/commands/projects" >}}#name-resolution).
 
-A **project-group** keeps related registered projects together in the TUI switcher and Stats TUI. For example, `frontend` and `backend` can both belong to the `storefront` group while another set of repos belongs to `internal_tools`.
+## Keep the registry current
 
-The registry's `project_group` field is the normal source of truth for your machine. If a registry entry has no group, aitasks falls back to that repo's `project.project_group` value from `project_config.yaml`. Clearing a group with `ait projects group unset` writes a reserved `-` marker in the registry, which means "explicitly ungrouped" and prevents fallback to the repo config.
+When a project's checkout moves or is deleted, its entry goes stale: the name still points at the old directory, and `ait projects list` marks it as stale.
 
-Manage membership with the CLI:
+- If the project moved, point the name at its new location:
 
-```bash
-ait projects group list
-ait projects group set frontend storefront
-ait projects group set backend storefront
-ait projects group unset backend
-ait projects group rename storefront customer_app
-ait projects group sync
-```
+  ```bash
+  ait projects update backend /home/you/work/services/backend
+  ```
 
-`rename` updates every registry entry in the old group; if the new group already exists, the two groups are merged. `sync` fills in only missing registry groups from each repo's `project.project_group`; it does not overwrite an explicit group or an explicit ungrouped marker.
+  The entry keeps its `git_remote` and its group.
+- If the project is gone, run `ait projects prune --dry-run` to see which entries would be dropped, then `ait projects prune`, which asks before dropping each one.
+- To go through the stale entries one at a time, run `ait projects doctor`. For each one it offers to prune it, update its path, keep it, or skip the rest. With `--clone` it also offers to clone the project again into its old path, for an entry whose `project_config.yaml` set `project.git_remote` when it was registered.
 
-### How a name resolves to a path
+## Group related projects
 
-When a command needs the path for a logical name, the resolver tries three sources in order:
+A project group keeps related projects together in the [TUI switcher]({{< relref "/docs/tuis" >}}#navigating-between-tuis) and the [Stats TUI]({{< relref "/docs/tuis/stats" >}}), so you move through one group's projects at a time (see [Switching between projects](#switching-between-projects)).
 
-1. **Live tmux scan** — currently running project sessions (matched by project name, then session name).
-2. **Per-user index** — the `projects.yaml` registry above.
-3. **Process environment** — an `AITASKS_PROJECT_<name>` variable set in the calling shell, useful as a manual override in non-tmux contexts (CI, remote agents).
+1. Put each project in a group:
 
-Resolution reports one of three states, which surface throughout the tooling:
+   ```bash
+   ait projects group set frontend storefront
+   ait projects group set backend storefront
+   ```
 
-| State | Meaning |
-|---|---|
-| `RESOLVED` (listed as **LIVE** / **OK**) | The name maps to a valid aitasks project on disk. |
-| `NOT_FOUND` | No registered project matched the name. |
-| `STALE` | The name is registered, but its path no longer holds an aitasks project (moved or deleted). |
+   A group name uses lowercase letters, digits, `_` and `-`, and starts with a letter or digit.
+2. Run `ait projects group list` to check. It shows each group with its projects, and the projects in no group last.
 
-A name that does not resolve is reported, never repaired for you. A command that needs it stops and prints how to register the project (`cd /path/to/backend && ait projects add`). Nothing clones a repository to make a reference resolve: you named the project, and only you know which checkout it means. Cloning happens only when you ask for it, with `ait projects doctor --clone`.
+A project can also name a default group as `project.project_group` in its `project_config.yaml`. A group set with `ait projects group set` takes precedence over it. `ait projects group unset` takes a project out of its group, even one its config names. Renaming or merging a group, copying config groups into the registry, and the exact order in which a project's group is chosen are under [Project groups]({{< relref "/docs/commands/projects" >}}#project-groups).
 
-## The `ait projects` command
+## Run a command in a linked project
 
-`ait projects` manages the registry and resolves names:
-
-| Verb | What it does |
-|---|---|
-| `ait projects list` | List every registered project with its status (LIVE / OK / STALE). |
-| `ait projects add [<path>]` | Register the project at `<path>` (default: current directory). Idempotent — re-running refreshes the entry. |
-| `ait projects resolve <name>` | Print the resolver result for `<name>`: `RESOLVED:<path>`, `NOT_FOUND:<name>`, or `STALE:<name>:<path>`. |
-| `ait projects exec <name> -- <command>` | Resolve `<name>`, `cd` into its root, then run `<command>` there. |
-| `ait projects remove <name> [--force]` | Drop an entry from the registry. Prompts for confirmation unless `--force`. |
-| `ait projects update <name> <new_path>` | Repoint a moved project to a new on-disk root (refreshes `last_opened`, keeps `git_remote`). |
-| `ait projects prune [--dry-run] [--yes]` | Drop every STALE entry at once. Prompts per entry unless `--yes`; `--dry-run` lists matches without changing anything. |
-| `ait projects doctor [--clone]` | Walk every STALE entry interactively, offering prune / update / clone / keep / skip-all per entry. Cloning is opt-in via `--clone` and only offered when the entry has a `git_remote`. |
-| `ait projects group list` | Show registered projects grouped by effective project-group, with `(ungrouped)` last. |
-| `ait projects group set <name> <group>` | Assign a project to a project-group slug. |
-| `ait projects group unset <name>` | Explicitly clear a project's group. |
-| `ait projects group rename <old> <new>` | Rename a group; merges if `<new>` already exists. |
-| `ait projects group sync` | Backfill missing registry groups from repo configs. |
-
-A few examples:
+`ait projects exec` runs one command inside another project without leaving yours. It changes into that project's root directory first:
 
 ```bash
-# Register the project in the current directory, then confirm it is listed
-cd /home/you/work/backend
-ait projects add
-ait projects list
-
-# Run a one-off command inside a sibling project without leaving this one
-ait projects exec backend -- ./.aitask-scripts/aitask_ls.sh -v 5
-
-# Put related projects in the same switcher/stats navigation group
-ait projects group set frontend storefront
-ait projects group set backend storefront
-
-# Clean up after a project moves or is deleted
-ait projects update backend /home/you/work/services/backend
-ait projects prune --dry-run
+ait projects exec backend -- ./ait ls -v 5
 ```
 
-## Creating a task in a sibling project
+If the name does not resolve, nothing runs and the error says why.
 
-`ait create --batch --project <name>` creates a task in another registered project without leaving the one you are in. It resolves `<name>`, then runs that project's own task creation so the new task is numbered and committed in the sibling repo.
+## Creating a task in a linked project
+
+`ait create --batch --project <name>` creates a task in another linked project without leaving the one you are in. It resolves `<name>`, then runs that project's own task creation, so the new task is numbered and committed in that project.
 
 ```bash
 # From inside `frontend`, file a coordination task in `backend`
@@ -141,32 +97,24 @@ ait create --batch --project backend \
     --commit
 ```
 
-Two constraints:
-
 - `--project` requires `--batch` (non-interactive creation).
-- `--project` **can** be combined with `--parent`, but the parent is resolved in the **target** project: `ait create --batch --project backend --parent 42` creates a child of `backend`'s task 42. A task can never be made a child of a parent in a *different* project: a parent and its children always live in one project, and a change that spans two repos is [two parents, one per repo]({{< relref "/docs/workflows/cross_project_dependencies" >}}#planning-paired-work-across-two-repos).
+- `--project` can be combined with `--parent`, and the parent is looked up in the target project: `ait create --batch --project backend --parent 42` creates a child of `backend`'s task 42. A parent and its children always live in one project, so a task can never be the child of a task in another project. A change that spans two repos is [two parents, one per repo]({{< relref "/docs/workflows/cross_project_dependencies" >}}#planning-paired-work-across-two-repos).
 
-## Sending a note to a sibling project's task
+The other `ait create` options are listed under [`ait create`]({{< relref "/docs/commands/task-management" >}}#ait-create).
 
-When a task in another project needs context rather than new work, send it a
-[task note]({{< relref "/docs/workflows/task-notes" >}}#a-task-in-another-repository)
-with `--project`:
+## Sending a note to a linked project's task
+
+When a task in another project needs context rather than new work, send it a [task note]({{< relref "/docs/workflows/task-notes" >}}#a-task-in-another-repository) with `--project`:
 
 ```bash
-ait note 42 --project mobile --from 349 --text "..."
+ait note 42 --project backend --from 349 --text "..."
 ```
 
-The name resolves as described in
-[how a name resolves to a path](#how-a-name-resolves-to-a-path), except that
-every source is checked and a conflict between them refuses the note instead of
-picking one. The other
-project's own tooling writes and commits it. The resolution rules, the recorded
-sender and every refusal are documented once, in
-[`ait note`]({{< relref "/docs/commands/note" >}}#sending-to-another-repository).
+The name resolves as described in [How a name resolves to a path](#how-a-name-resolves-to-a-path), with one difference: every place is checked. If two of them point at different checkouts, or one could not be read, the note is refused instead of being written to one of them. The other project's own tooling writes and commits the note. The recorded sender and every refusal are listed under [`ait note`]({{< relref "/docs/commands/note" >}}#sending-to-another-repository).
 
 ## Referring to cross-project tasks and files
 
-When a plan, commit message, or task description needs to point at another project's task or file, write the reference with the project's logical name:
+When a plan, commit message or task description needs to point at another project's task or file, write the reference with the project's name:
 
 ```text
 backend#835_3             # task 835_3 in the `backend` project (preferred)
@@ -177,40 +125,26 @@ backend:src/protocol.rs   # a file inside the `backend` project
 - For tasks: `<project>#<id>`, where `<id>` is a parent (`835`) or a parent-child pair (`835_3`). The `t` prefix is optional.
 - For files: `<project>:<path>`, where `<path>` is relative to the project root.
 
-Writing references this way keeps them unambiguous and machine-resolvable, instead of a disk path that only works on one machine.
+Tooling resolves such a reference on every machine where the project's name resolves.
 
-Once names resolve, see [Cross-Project Dependencies]({{< relref "/docs/workflows/cross_project_dependencies" >}}) to block tasks on another project's work, read and update its tasks with `--project`, surface cross-repo links on the board, and plan a change that spans two repos.
+Once names resolve, see [Cross-Project Dependencies]({{< relref "/docs/workflows/cross_project_dependencies" >}}) to block tasks on another project's work, read and update its tasks with `--project`, see cross-repo links on the board, and plan a change that spans two repos.
 
 ## Switching between projects
 
-The `ait` TUI's project switcher lists registered projects even when their tmux session is not currently running. Selecting an inactive project spawns its tmux session and teleports you into it. A project whose path has gone stale is shown dimmed with a `(stale)` marker; selecting it offers to prune the entry or repoint it to the project's new location.
+The TUI switcher (`j` in any main TUI) lists your registered projects, including those whose tmux session is not running. Selecting one that is not running starts its session and moves you into it. A project whose path has gone stale is shown dimmed with a `(stale)` marker. Selecting it offers **Prune**, which removes the entry, and **Repoint**, which points it at the project's new location.
 
-When project-groups are configured, the switcher uses two navigation axes:
+When project groups are set, the switcher moves along two axes:
 
-- **Left / Right** cycles the current ring: projects in the selected project-group, plus any live session outside that group so active work remains reachable.
-- **`[` / `]`** changes the selected project-group and rebuilds the ring.
+- **Left** / **Right** cycle through the projects of the selected group, plus any running session outside that group, so active work stays reachable.
+- **`[`** / **`]`** change the selected group.
 
-The Stats TUI uses the same project-group navigation for session-aware panes. On the agent ranking panes, `[` / `]` keep their time-window meaning instead.
+The Stats TUI uses the same group navigation when it shows two or more projects. On the agent ranking panes, `[` / `]` change the time window instead.
 
-`ait monitor` is intentionally **unchanged** — its multi-project view stays scoped to live tmux sessions only. Registered-but-inactive projects appear in the switcher, not in the monitor.
+`ait monitor` shows only projects with a running tmux session. A registered project that is not running appears in the switcher only.
 
-## Recipe: register a linked project and spawn a task in it
+## See also
 
-```bash
-# 1. Make sure the linked project declares its identity
-#    (aitasks/metadata/project_config.yaml → project.name: backend)
-
-# 2. Register it from its own directory
-cd /home/you/work/backend
-ait projects add
-
-# 3. Back in your current project, confirm the name resolves
-ait projects list
-ait projects resolve backend        # → RESOLVED:/home/you/work/backend
-
-# 4. File a coordination task in the linked project
-ait create --batch --project backend \
-    --name add_pagination_endpoint --type feature --priority medium \
-    --desc "Add the paginated list endpoint the new frontend screen needs" \
-    --commit
-```
+- [`ait projects`]({{< relref "/docs/commands/projects" >}}): every verb, the registry file, project groups and name resolution
+- [Cross-repo references]({{< relref "/docs/concepts/cross-repo-references" >}}): why projects are referred to by name
+- [Cross-Project Dependencies]({{< relref "/docs/workflows/cross_project_dependencies" >}}): blocking on another project's work, and planning a change across two repos
+- [Task notes]({{< relref "/docs/workflows/task-notes" >}}): sending context to a task in another project

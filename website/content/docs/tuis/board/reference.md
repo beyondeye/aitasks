@@ -55,6 +55,7 @@ depth: [advanced]
 | `m` | Move the focused entry's task to a column | By-Trail view (focused card; not a child, not a ghost) |
 | `M` | Move the focused wave's tasks to a column, in wave order | By-Trail view (focused live card) |
 | `n` | Create a new task | Board |
+| `#` | Open a cross-repo reference of the focused task in a read-only popup: the `xdeps` entries and any `backend#42` notation in the task's body. With several, a picker lists them first (`Tab` moves between them and **Cancel**). `Esc` or `c` closes the popup. It takes no lock and starts no pick | Board (focused card with cross-repo references; hidden on ghost cards) |
 | `x` | Toggle expand/collapse child tasks | Board (parent or child card) |
 | `x` | Expand / collapse the focused task group | Board (focused group header) |
 | `Space` | Mark / unmark the focused task (`✓` / `□`) | Board (parent cards only; hidden in In-Flight, By-Topic and By-Trail views) |
@@ -104,12 +105,22 @@ depth: [advanced]
 │ 🚫 blocked | 👤 alice           │  ← Status/blocked, assigned to
 │ 📋 Ready · Planned              │  ← Status, with `· Planned` when an approved plan awaits implementation
 │ 🔗 t12, t15                     │  ← Blocking dependency links
+│ ↗ backend#42 [Implementing]     │  ← Cross-repo dependencies, with live status
 │ 📎 folded into t42              │  ← Folded indicator (if applicable)
 │ 👶 3 children                   │  ← Child task count (if parent)
 └─────────────────────────────────┘
 ```
 
 Not all lines are shown on every card — lines only appear when the corresponding data exists.
+
+**Cross-repo lines.** A task with `xdeprepo` and `xdeps` gets a `↗` line, separate
+from the `🔗` line, with one entry per linked task in another project: `backend#42`
+when that task is `Done`, `backend#42 [Implementing]` for any other status, and
+`backend#42 (UNREACHABLE)` when the project does not resolve, the task does not
+exist there, or the check got no answer within 10 seconds. While any entry is not
+`Done` (an unreachable one counts as not done), the status line shows
+`🌐 blocked (cross-repo)`. The statuses are read again each time the board
+refreshes. `#` opens the linked task itself (see [Task Operations](#task-operations)).
 
 **The `· Planned` qualifier** marks a task whose plan was approved and whose implementation was
 deliberately deferred (the "Approve and stop here" checkpoint), so it reads differently from a task
@@ -310,10 +321,11 @@ it does, and the card shows the classification's glyph:
 **Work in other projects.** A member blocked by a task in another project
 carries a `↗` line and `🌐 blocked (cross-repo)`, and a cross-repo ghost shows
 its live status from its own project — see
-[Cross-repo dependencies in implementation trails]({{< relref "/docs/workflows/cross_project_dependencies" >}}#cross-repo-dependencies-in-implementation-trails).
+[Cross-repo entries]({{< relref "/docs/tuis/trails/reference" >}}#cross-repo-entries)
+in the trails reference.
 Press `L` to list the trails in other projects that are linked to this one and
 jump to one — see
-[Jumping to a linked trail in another project]({{< relref "/docs/workflows/cross_project_dependencies" >}}#jumping-to-a-linked-trail-in-another-project).
+[Linked trails and the jump]({{< relref "/docs/tuis/trails/reference" >}}#linked-trails-and-the-jump).
 
 **The summary pane.** A short pane below the wave columns carries the trail's
 free-form summary — the prose answer to "what should land next, and why". It

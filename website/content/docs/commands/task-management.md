@@ -111,6 +111,18 @@ At fold time the new task's `file_references` gains every entry the folded
 tasks held (including entries those tasks had absorbed from tasks folded into them), copied as exact strings with duplicates removed and no range
 arithmetic: its own entries stay first, in their order.
 
+### Cross-repo options
+
+These options link a task to another project, named by its logical name. The workflow they serve is [Cross-Project Dependencies]({{< relref "/docs/workflows/cross_project_dependencies" >}}).
+
+| Option | Description |
+|--------|-------------|
+| `--xdeprepo NAME` | The one linked project this task coordinates with (writes `xdeprepo`). It must resolve, through a running tmux session, the registry or an `AITASKS_PROJECT_<name>` variable ([Name resolution]({{< relref "/docs/commands/projects" >}}#name-resolution)): a name that does not resolve, or resolves to a stale path, is refused and no task is created. On its own it records the intent to coordinate, which opts the task into [paired cross-repo planning]({{< relref "/docs/workflows/cross_project_dependencies" >}}#planning-paired-work-across-two-repos) |
+| `--xdeps IDS` | Comma-separated task IDs in that project, in its own numbering (`42`, `16_2`). Requires `--xdeprepo`, because the IDs mean nothing without the project they belong to. Each ID must exist in that project, in any status, or no task is created |
+| `--project NAME` | Create the task in the linked project `NAME` instead of this one: that project's own `ait create` runs there, with every other option. Requires `--batch`. `--parent` then names a parent in that project. With `--silent`, the printed path is absolute, so it can be used from this project |
+
+Batch mode checks `--xdeprepo` and `--xdeps` before anything is written, for a draft as well as with `--commit`. The interactive flow adds a cross-repo project step after **Dependencies**. It offers only registered projects that resolve, other than this one, and is skipped when there are none. Choosing a project writes `xdeprepo` and adds two entries to the description's reference menu, for an archived task or a file of that project; the interactive flow never sets `xdeps`.
+
 ---
 
 ## ait ls
@@ -166,6 +178,18 @@ An unknown column id is **rejected**, naming the configured ids. That matters be
 This covers the files `ait ls` actually looks at — those matching `t<...>_<...>.md`. A name further from the convention, such as `tbroken.md`, is not a listing candidate in the first place: it is absent from the listing with no warning, because nothing ever visits it. Neither shape is reachable through `ait create`, which always assigns an id.
 
 **Metadata format:** Supports both YAML frontmatter (primary) and legacy single-line format (`--- priority:high effort:low depends:1,4`).
+
+### Listing another project's tasks
+
+`--project NAME` lists the tasks of the linked project `NAME`: the name is resolved as described under [Name resolution]({{< relref "/docs/commands/projects" >}}#name-resolution), and that project's own `ait ls` runs there with the other options. A name that does not resolve, or resolves to a stale path, stops it with an error that names the fix (`ait projects add`).
+
+```bash
+ait ls --project backend -v 15
+```
+
+### Cross-repo dependencies in the listing
+
+A task with cross-repo dependencies (`xdeprepo` and `xdeps`) stays blocked until every listed task in that project is `Done`. A project that does not resolve, or a task that does not exist there, blocks it too. Such a task stays in the listing and sorts with the other blocked tasks, after the unblocked ones. With `-v`, its status names what blocks it, and marks a linked task as unreachable when its status could not be read. The exact status text is under [Details](#details).
 
 ---
 
@@ -248,6 +272,31 @@ ait update --batch 10 --remove-child t10_1      # Remove child from parent
 - Child task format: use `10_1` or `t10_1` to target child tasks
 - When a child task is set to Done, automatically removes it from parent's `children_to_implement` and warns when all children are complete
 - Parent tasks cannot be set to Done while `children_to_implement` is non-empty
+
+### Updating a task in another project
+
+`--project NAME` updates a task in the linked project `NAME`: the name is resolved as described under [Name resolution]({{< relref "/docs/commands/projects" >}}#name-resolution), and that project's own `ait update` makes the change, with every other option. It requires `--batch`. A name that does not resolve, or resolves to a stale path, stops it before anything is written.
+
+```bash
+# From frontend: point backend's task 42 at frontend's task 7
+ait update --batch --project backend 42 --priority high --xdeps 7 --xdeprepo frontend
+```
+
+The `--xdeps` IDs are checked in the project `--xdeprepo` names, so in this example `frontend` must resolve too. Without `--xdeprepo`, `--xdeps` is accepted when the task already has an `xdeprepo`, and the IDs are checked in that project (the same holds for an update in this project).
+
+The option is meant for administrative fields: `--priority`, `--effort`, `--labels`, `--add-label`, `--remove-label`, `--deps`, `--xdeps`, `--xdeprepo`, `--assigned-to`, `--boardcol`, `--boardidx`, and `--status` with `Ready`, `Editing` or `Postponed`. These are refused before anything runs in the other project:
+
+- `--name`: a rename changes a filename, and a parent's child list, in the other project;
+- `--status Implementing` and `--status Done`: these go through that project's own `/aitask-pick`, where the lock and the plan are handled;
+- `--status Folded`: folding needs both task bodies.
+
+Only those refusals are checked; any other option reaches the other project's `ait update` unchanged. In the other project the update is also refused when the task is locked from a different host, or by a different user. Pick the task there to release the lock, or wait.
+
+---
+
+## Details
+
+With `-v`, `ait ls` prints a blocked task's status as `Blocked (by <list>)`. The list holds the unmet local `depends` entries first, then the first unmet cross-repo dependency only, even when several are unmet, written `<project>#<id>`; entries are separated by a comma with no space, for example `Blocked (by 12,backend#42)`. A cross-repo entry is written `<project>#<id> (UNREACHABLE)`, for example `Blocked (by backend#42 (UNREACHABLE))`, when its status could not be read: the project does not resolve, the lookup failed, or the task does not exist there. A local entry that matches no task is written `<id> (UNRESOLVED)`. When the dependency scan cannot run, the list holds every local `depends` entry rather than only the unmet ones (or `depends:` when the field is a block list), and the status ends in ` [unverified]`. When the scanner ran but failed or returned incomplete output, a warning on stderr also names the failed scan; when the scanner script is missing or not executable, no warning is printed.
 
 ---
 

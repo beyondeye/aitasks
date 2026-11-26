@@ -33,7 +33,7 @@ project:
 | Field        | Required | Notes |
 |--------------|----------|-------|
 | `name`       | No (default: directory basename) | Logical key. Lowercase, `[a-z0-9_-]`. Must be unique across the user's registered projects. |
-| `git_remote` | No       | Canonical clone URL. Used for display today; reserved for future auto-clone-on-`NOT_FOUND`. |
+| `git_remote` | No       | Canonical clone URL. `ait projects add` copies it into the registry, `list` shows it, and `ait projects doctor --clone` clones a stale entry from it after confirmation. Nothing clones automatically on `NOT_FOUND`. |
 | `project_group` | No | Optional fallback group slug for this repo. Valid slugs match `^[a-z0-9][a-z0-9_-]*$`. |
 
 `ait projects add` reads this block; if `project.name` is absent it falls
@@ -57,9 +57,26 @@ projects:
     project_group: apps
 ```
 
-Managed by `ait projects add` (atomic write, idempotent). The file is
-**gitignored** (per-user, machine-specific). Edit by hand at your own
-risk — `ait projects add` is the canonical interface.
+Managed by `ait projects add` (atomic write, idempotent). The file lives
+outside every repository (per-user, machine-specific), so it is never
+committed. Edit by hand at your own risk — `ait projects add` is the
+canonical interface.
+
+**Write path.** Every mutating verb in `aitask_projects.sh` (`add`,
+`remove`, `update`, `prune`, `doctor`, `group set|unset|rename|sync`) holds
+the registry mutex `${REGISTRY_FILE}.lockd` (`lib/registry_lock.sh`, an
+adapter over `lib/stale_lock.sh`; 10 s acquire timeout, t1073) across a
+whole-file read-modify-write: a strict re-read inside the lock
+(`agent_launch_utils.py --list-registry-strict`), a full rebuild from the five
+fields (`build_registry_yaml`, which drops comments and unknown keys), and
+`ait_atomic_write_text`. The full rebuild is why an unreadable registry dies
+instead of reading as empty (t2163): an empty read would rewrite the file with
+no entries. `remove` takes the lock only after its confirmation prompt and
+re-reads inside it, so the mutex is never held across a prompt. The mutex is
+released by the EXIT trap `registry_lock_acquire` installs, so the script must
+not install another `trap … EXIT` (t2164). The bootstrap's silent `add`
+(`lib/tmux_bootstrap.sh`, `… >/dev/null 2>&1 || true`) swallows a lock
+timeout, skipping one `last_opened` refresh.
 
 ## Project groups
 
@@ -105,7 +122,15 @@ which re-emits the resolver's output verbatim.
    the bootstrap claims the session), else a pane-cwd vote, else the
    legacy tmux global env var `AITASKS_PROJECT_<sess>` —
    `discover_aitasks_sessions()` applies all three internally (t1922).
-2. **Per-user index** — `~/.config/aitasks/projects.yaml` (above).
+2. **Per-user index** — `~/.config/aitasks/projects.yaml` (above). The
+   single-name lookup (`index_lookup_path`) is a lean awk reader, kept off
+   Python for resolve latency and pinned to `--resolve-index` by
+   `tests/test_registry_reader_parity.sh`. It skips a registry path that is
+   not a regular file and reads non-UTF-8 bytes as they are, which is why
+   `resolve` / `exec` / `create --project` keep working on a registry that
+   the strict reader (and so every mutating verb) refuses. The first entry
+   with the name wins, and a STALE hit returns `STALE:` without consulting
+   tier 3.
 3. **Process env var** — `AITASKS_PROJECT_<name>` set in the calling
    shell environment. Useful as a manual override for non-tmux contexts
    (CI, remote agents). This is the *process* env var, not the tmux
