@@ -148,8 +148,7 @@ class FakeMon:
                  windows=("zsh",), window_rc=0, window_panes=None,
                  window_list_rc=0, places=None, active=None, join_rc=0,
                  select_rc=0, pane_windows=None, client_session=None,
-                 client_name="/dev/pts/9", client_pid="5150", clients=None,
-                 clients_rc=0, client_control="0"):
+                 client_name="/dev/pts/9", client_pid="5150", client_control="0"):
         self.panes = list(panes)
         self.list_rc = list_rc
         self.socket = socket
@@ -170,9 +169,6 @@ class FakeMon:
         self.client_name = client_name
         self.client_pid = client_pid
         self.client_control = client_control
-        # `list-clients` rows (name, pid); default: the launch client itself.
-        self.clients = clients
-        self.clients_rc = clients_rc
         self.calls: list[list[str]] = []
         self.stamps: dict[tuple[str, str], str] = {}
         self.killed: list[str] = []
@@ -211,12 +207,6 @@ class FakeMon:
                 return (0, answer + "\n") if answer else (1, "")
             # _probe_pane: the pane is live unless it was killed.
             return 0, ("" if target in self.killed else target) + "\n"
-        if verb == "list-clients":
-            if self.clients_rc != 0:
-                return self.clients_rc, ""
-            rows = (self.clients if self.clients is not None
-                    else [(self.client_name, self.client_pid)])
-            return 0, "".join(f"{n}\t{p}\n" for n, p in rows)
         if verb == "list-windows":
             return self.window_rc, "\n".join(self.windows) + "\n"
         if verb == "set-option":
@@ -409,6 +399,8 @@ class _SpawnFixture(TmuxSocketContainmentMixin, unittest.TestCase):
         self.cmd = patch.object(mc, "resolve_dry_run_command",
                                 return_value="env AITASK_AGENT_STRING=x claude").start()
         self.focus = patch.object(mc, "switch_to_pane_anywhere", return_value=True).start()
+        # The cold cross-session jump: one guarded dispatch (t2349).
+        self.jump = patch.object(mc, "switch_client_to_pane", return_value="moved").start()
         self.split = patch.object(mc, "launch_split_pane",
                                   return_value=("%50", 5050, None)).start()
         self.found_companion = patch.object(mc, "window_companion_pane",
@@ -465,16 +457,21 @@ class SpawnTests(_SpawnFixture):
     def test_a_cold_spawn_moves_a_client_attached_elsewhere(self):
         # t2338: `new-window` selects the window only inside the target
         # session, so a client attached to another session is switched.
-        res = self.spawn(FakeMon(socket=self.sock, client_session="other"))
+        mon = FakeMon(socket=self.sock, client_session="other")
+        res = self.spawn(mon)
         self.assertEqual((res.status, res.detail), ("spawned", ""))
-        self.focus.assert_called_once_with("%42", client="/dev/pts/9")
+        self.jump.assert_called_once_with("%42", client="/dev/pts/9", client_pid="5150")
+        # The identity check is the jump's own (one dispatch, t2349): no
+        # separate re-check, and the unguarded switch is never used for it.
+        self.focus.assert_not_called()
+        self.assertNotIn("list-clients", mon.verbs())
 
     def test_a_cold_spawn_leaves_a_same_session_client_alone(self):
         # `new-window` already gave that client the window; the user may have
         # moved on while the companion spawned, so nothing pulls them back.
         res = self.spawn(FakeMon(socket=self.sock, client_session="s"))
         self.assertEqual((res.status, res.detail), ("spawned", ""))
-        self.focus.assert_not_called()
+        self.jump.assert_not_called()
 
     def test_a_session_switch_during_startup_gains_no_late_jump(self):
         # Launched from the target session; the user switches to another
@@ -488,7 +485,7 @@ class SpawnTests(_SpawnFixture):
         self.companion.side_effect = companion
         res = self.spawn(mon)
         self.assertEqual((res.status, res.detail), ("spawned", ""))
-        self.focus.assert_not_called()
+        self.jump.assert_not_called()
 
     def test_a_cross_session_launch_jumps_whatever_happens_during_startup(self):
         mon = FakeMon(socket=self.sock, client_session="other")
@@ -498,7 +495,7 @@ class SpawnTests(_SpawnFixture):
             return "%43"
         self.companion.side_effect = companion
         self.spawn(mon)
-        self.focus.assert_called_once_with("%42", client="/dev/pts/9")
+        self.jump.assert_called_once_with("%42", client="/dev/pts/9", client_pid="5150")
 
     def test_the_client_session_is_read_before_the_window_exists(self):
         mon = FakeMon(socket=self.sock, client_session="other")
@@ -515,14 +512,15 @@ class SpawnTests(_SpawnFixture):
         mon = FakeMon(socket=self.sock, client_session="other",
                       client_name="/dev/pts/77")
         self.spawn(mon)
-        self.focus.assert_called_once_with("%42", client="/dev/pts/77")
+        self.jump.assert_called_once_with("%42", client="/dev/pts/77",
+                                          client_pid="5150")
 
     def test_an_unparseable_client_read_moves_nothing(self):
         for answer in ("", "\t1\t0\tother", "/dev/pts/9\t1\t0\t",
                        "/dev/pts/9\tx\t0\tother", "/dev/pts/9\t1\tother",
                        "/dev/pts/9\t1\t\tother", "nosep"):
             with self.subTest(answer=answer):
-                self.focus.reset_mock()
+                self.jump.reset_mock()
                 mon = FakeMon(socket=self.sock)
                 real = mon.tmux_run
 
@@ -533,7 +531,7 @@ class SpawnTests(_SpawnFixture):
                     return real(args, timeout)
                 mon.tmux_run = run
                 self.spawn(mon)
-                self.focus.assert_not_called()
+                self.jump.assert_not_called()
 
     def test_the_client_read_targets_the_caller_pane(self):
         # Never "the current client": over a control-routed monitor that is the
@@ -551,78 +549,65 @@ class SpawnTests(_SpawnFixture):
                       client_name="client-77", client_control="1")
         res = self.spawn(mon)
         self.assertEqual((res.status, res.detail), ("spawned", ""))
-        self.focus.assert_not_called()
+        self.jump.assert_not_called()
 
     def test_no_caller_pane_moves_nothing_and_reads_nothing(self):
         for pane in (None, "", "7", "%7x", "=s:1"):
             with self.subTest(pane=pane):
-                self.focus.reset_mock()
+                self.jump.reset_mock()
                 mon = FakeMon(socket=self.sock, client_session="other")
                 res = self.spawn(mon, caller_pane=pane)
                 self.assertEqual(res.status, "spawned")
-                self.focus.assert_not_called()
+                self.jump.assert_not_called()
                 self.assertFalse([c for c in mon.calls
                                   if c[-1] == mc._SITREP_CLIENT_FORMAT])
 
-    def test_a_reused_pty_name_is_not_the_initiator(self):
-        # The initiator closed during startup; a NEW terminal (another pid)
-        # now holds the same /dev/pts name. It must not be moved.
-        mon = FakeMon(socket=self.sock, client_session="other",
-                      clients=[("/dev/pts/9", "9999")])
-        res = self.spawn(mon)
-        self.assertEqual((res.status, res.detail), ("spawned", ""))
-        self.focus.assert_not_called()
+    def test_each_jump_outcome_maps_to_its_warning(self):
+        # The jump reports; the spawn only maps its answer. `absent` (the
+        # initiator has gone, or its pty name now belongs to another pid) is
+        # silent; `skipped` (tmux < 3.4 could not check it atomically) and
+        # `failed` (a tmux error) are warned. Never a second attempt, never a
+        # separate re-check, never the unguarded switch.
+        for outcome, detail in (("moved", ""), ("absent", ""),
+                                ("skipped", "focus_skipped"),
+                                ("failed", "focus_failed")):
+            with self.subTest(outcome=outcome):
+                self.jump.reset_mock()
+                self.focus.reset_mock()
+                self.jump.return_value = outcome
+                mon = FakeMon(socket=self.sock, client_session="other")
+                res = self.spawn(mon)
+                self.assertEqual((res.status, res.pane, res.detail),
+                                 ("spawned", "%42", detail))
+                self.assertEqual(self.jump.call_count, 1)
+                self.focus.assert_not_called()
+                self.assertNotIn("list-clients", mon.verbs())
 
-    def test_a_gone_initiator_moves_nothing(self):
-        mon = FakeMon(socket=self.sock, client_session="other", clients=[])
-        self.spawn(mon)
-        self.focus.assert_not_called()
-
-    def test_an_unreadable_client_listing_moves_nothing(self):
-        mon = FakeMon(socket=self.sock, client_session="other", clients_rc=1)
-        self.spawn(mon)
-        self.focus.assert_not_called()
-
-    def test_the_identity_is_rechecked_after_the_companion_spawn(self):
-        mon = FakeMon(socket=self.sock, client_session="other")
+    def test_the_jump_runs_after_the_companion_spawn(self):
         order = []
         self.companion.side_effect = lambda *a, **k: order.append("companion") or "%43"
-        real = mon.tmux_run
-
-        def run(args, timeout=5.0):
-            if args[0] == "list-clients":
-                order.append("recheck")
-            return real(args, timeout)
-        mon.tmux_run = run
-        self.spawn(mon)
-        self.assertEqual(order, ["companion", "recheck"])
-        self.focus.assert_called_once_with("%42", client="/dev/pts/9")
+        self.jump.side_effect = lambda pane, **k: order.append(f"jump:{pane}") or "moved"
+        self.spawn(FakeMon(socket=self.sock, client_session="other"))
+        self.assertEqual(order, ["companion", "jump:%42"])
 
     def test_a_cold_spawn_with_no_client_moves_nothing(self):
         res = self.spawn(FakeMon(socket=self.sock))
         self.assertEqual((res.status, res.detail), ("spawned", ""))
-        self.focus.assert_not_called()
+        self.jump.assert_not_called()
 
     def test_a_cold_spawn_without_select_does_not_move_focus(self):
         mon = FakeMon(socket=self.sock, client_session="other")
         res = self.spawn(mon, select_window=False)
         self.assertEqual((res.status, res.detail), ("spawned", ""))
-        self.focus.assert_not_called()
+        self.jump.assert_not_called()
         self.assertFalse([c for c in mon.calls_of("display-message")
                           if c[-1] == mc._SITREP_CLIENT_FORMAT])
 
     def test_a_cold_spawn_whose_focus_fails_warns(self):
-        self.focus.return_value = False
+        self.jump.return_value = "failed"
         res = self.spawn(FakeMon(socket=self.sock, client_session="other"))
         self.assertEqual((res.status, res.pane, res.detail),
                          ("spawned", "%42", "focus_failed"))
-
-    def test_the_focus_follows_the_companion_spawn(self):
-        order = []
-        self.companion.side_effect = lambda *a, **k: order.append("companion") or "%43"
-        self.focus.side_effect = lambda pane, client=None: order.append(f"focus:{pane}") or True
-        self.spawn(FakeMon(socket=self.sock, client_session="other"))
-        self.assertEqual(order, ["companion", "focus:%42"])
 
     def test_lookup_failure_refuses_without_launching(self):
         res = self.spawn(FakeMon(socket=self.sock, list_rc=1))
@@ -859,7 +844,7 @@ class RoleSpawnTests(_SpawnFixture):
                        windows=("zsh", "agent-sitrep"), client_session="other")
         res = self.spawn(mon)
         self.assertEqual((res.status, res.pane), ("spawned", "%42"))
-        self.focus.assert_called_once_with("%42", client="/dev/pts/9")
+        self.jump.assert_called_once_with("%42", client="/dev/pts/9", client_pid="5150")
 
     def test_a_failed_move_keeps_the_one_tui_and_warns(self):
         mon = self.mon(self.tui_only(), join_rc=1,
@@ -1167,6 +1152,10 @@ class OpenCliTests(TmuxSocketContainmentMixin, unittest.TestCase):
             msg(0, "SITREP_SPAWNED:%5|s:w\nSITREP_WARN:tui_moved\n"
                    "SITREP_WARN:companion_not_spawned\n"),
             ("Sitrep window opened (tui_moved, companion_not_spawned)", "warning"))
+        # A cold jump tmux < 3.4 could not check atomically (t2349) is a
+        # visible warning, not a silent success.
+        self.assertEqual(msg(0, "SITREP_SPAWNED:%5|s:w\nSITREP_WARN:focus_skipped\n"),
+                         ("Sitrep window opened (focus_skipped)", "warning"))
         self.assertEqual(msg(1, "SITREP_REFUSED:tui:stamp:removed\n"),
                          ("Sitrep not opened: tui:stamp:removed", "error"))
 

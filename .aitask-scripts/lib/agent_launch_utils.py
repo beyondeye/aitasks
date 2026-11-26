@@ -53,7 +53,7 @@ from monitor_marker import (  # noqa: F401
 )
 # The bound-helper rule (t2073_3): shadow and scratchpad panes are helpers, never
 # occupants. One definition, shared with monitor_core.
-from helper_panes import BOUND_HELPER_TARGET_OPTIONS, is_bound_helper
+from helper_panes import BOUND_HELPER_TARGET_OPTIONS, all_of, is_bound_helper
 
 # Known git management TUIs in preference order
 KNOWN_GIT_TUIS = ["lazygit", "gitui", "tig"]
@@ -2155,6 +2155,135 @@ def switch_to_pane_anywhere(pane_id: str, *, client: str | None = None) -> bool:
         if rc != 0:
             return False
     return True
+
+
+# --- the guarded client jump (t2349) -----------------------------------------
+#
+# Every value spliced into a guard condition or a nested command string must
+# match one of these first. None contains `#{},'` or whitespace, so a value can
+# change neither the condition's structure nor the single-quoted command.
+_JUMP_CLIENT_NAME_RE = re.compile(r"[A-Za-z0-9/._-]+")
+_JUMP_PID_RE = re.compile(r"[0-9]+")
+_JUMP_PANE_RE = re.compile(r"%[0-9]+")
+_JUMP_SESSION_RE = re.compile(r"\$[0-9]+")
+_JUMP_WINDOW_RE = re.compile(r"@[0-9]+")
+#: The destination's ids, read once: the switch names them, never a name.
+_JUMP_IDS_FORMAT = "#{session_id}\t#{window_id}"
+#: Printed by the switch branch after its one `switch-client` succeeded.
+_JUMP_MOVED = "MOVED"
+_JUMP_ABSENT = "ABSENT:"
+_JUMP_SKIPPED = "SKIPPED:"
+
+
+def _client_identity_condition(name: str, pid: str) -> str:
+    """The format that holds for the client named ``name`` running ``pid``.
+
+    Name AND pid: a terminal closed while the caller waited frees its pty, and
+    a new client can get the same ``/dev/pts/N`` name (t2338). Both values must
+    already match the splice regexes. A function of its own so a live mutant
+    can drop the pid half.
+    """
+    return all_of([f"#{{==:#{{client_name}},{name}}}",
+                   f"#{{==:#{{client_pid}},{pid}}}"])
+
+
+def _jump_result(rc: int, out: str, else_marker: str) -> str | None:
+    """Classify one guarded dispatch: ``moved``, ``failed``, or the else value.
+
+    The exit status comes first — a nonzero exit is ``failed`` whatever was
+    printed (the switch, or the dispatch itself, failed). Success needs exit 0
+    AND the ``MOVED`` line. Returns the text after ``else_marker`` (``""`` when
+    empty) for the else branch, and None for anything else (also ``failed``).
+    """
+    if rc != 0:
+        return "failed"
+    lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+    if lines == [_JUMP_MOVED]:
+        return "moved"
+    if len(lines) == 1 and lines[0].startswith(else_marker):
+        return "else:" + lines[0][len(else_marker):]
+    # Empty stdout is not the else branch (that prints at least the bare
+    # marker), and two lines or another text is no answer at all.
+    return None
+
+
+def switch_client_to_pane(pane_id: str, *, client: str, client_pid: str) -> str:
+    """Move the client ``client`` (pid ``client_pid``) to ``pane_id``, guarded.
+
+    The identity check and the switch are ONE tmux dispatch (`if-shell -F`):
+    the server evaluates the condition and runs the chosen branch in the same
+    command-queue pass, so no client attaches or detaches between them, and a
+    terminal that took the initiator's freed pty name is never moved (t2349).
+    ``switch_to_pane_anywhere`` (three separate calls, any client) is unchanged
+    for its own callers.
+
+    Returns:
+
+    * ``"moved"`` — the client is on the pane (its window and pane selected);
+    * ``"absent"`` — that client (name AND pid) is not attached; nothing moved;
+    * ``"skipped"`` — the identity could not be checked atomically (tmux < 3.4
+      and tmux resolved another client, or a value that cannot be spliced);
+      nothing moved;
+    * ``"failed"`` — a tmux error (the pane is gone or moved, the dispatch
+      failed, an unreadable answer); nothing is known to have moved.
+
+    Two stages, each one dispatch (measured on tmux 3.8 and a real 3.3a):
+
+    * **A, the client loop** — ``#{==:#{L:#{?<identity>,1,}},1}``. ``L:`` loops
+      over every client (tmux >= 3.4), whichever client dispatches. The EXACT
+      comparison is load-bearing: on 3.3a the unknown ``L:`` expands to a
+      literal ``L:``/``L:1``, which a truthiness test would take as true and
+      move a wrong-pid client. Else branch: ``ABSENT:#{L:1}`` — ``ABSENT:1`` on
+      3.4+ with clients attached, ``ABSENT:`` on older tmux or with no client.
+    * **B, the resolved client** (only after ``ABSENT:`` empty) —
+      ``<identity>`` evaluated against the client tmux resolves for this
+      command. That depends on the dispatching process's context, not on
+      ``-t``: with the caller's ``TMUX``/``TMUX_PANE`` it is the terminal
+      viewing the caller's session; unscoped, or from another session's
+      context, it is another one (the most recently active), and then the jump
+      is skipped. Else branch ``SKIPPED:#{client_name}``: an empty name means
+      no client at all (``absent``).
+
+    Both branches switch with ONE ``switch-client -c <name> -t $S:@W.%P``:
+    tmux validates the full target before moving anything, so a pane killed
+    or moved after the id read fails with the client where it was. (A
+    ``switch-client`` + ``select-window`` + ``select-pane`` sequence leaves it
+    in the destination session on the wrong pane.)
+    """
+    if not _JUMP_PANE_RE.fullmatch(pane_id or ""):
+        return "failed"
+    if not (_JUMP_CLIENT_NAME_RE.fullmatch(client or "")
+            and _JUMP_PID_RE.fullmatch(client_pid or "")):
+        return "skipped"
+    rc, out = _TMUX.run(["display-message", "-p", "-t", pane_id, _JUMP_IDS_FORMAT])
+    if rc != 0:
+        return "failed"
+    sid, _, wid = (out.splitlines() or [""])[0].strip().partition("\t")
+    if not (_JUMP_SESSION_RE.fullmatch(sid) and _JUMP_WINDOW_RE.fullmatch(wid)):
+        return "failed"
+    switch = (f"switch-client -c '{client}' -t '{sid}:{wid}.{pane_id}'"
+              f" ; display-message -p {_JUMP_MOVED}")
+    identity = _client_identity_condition(client, client_pid)
+
+    rc, out = _TMUX.run([
+        "if-shell", "-F", "-t", pane_id,
+        f"#{{==:#{{L:#{{?{identity},1,}}}},1}}", switch,
+        f"display-message -p '{_JUMP_ABSENT}#{{L:1}}'"])
+    result = _jump_result(rc, out, _JUMP_ABSENT)
+    if result is None:
+        return "failed"
+    if result != "else:":
+        return "absent" if result.startswith("else:") else result
+
+    rc, out = _TMUX.run([
+        "if-shell", "-F", "-t", pane_id, identity, switch,
+        f"display-message -p '{_JUMP_SKIPPED}#{{client_name}}'"])
+    result = _jump_result(rc, out, _JUMP_SKIPPED)
+    if result is None:
+        return "failed"
+    if result.startswith("else:"):
+        return "skipped" if result != "else:" else "absent"
+    return result
 
 
 def _parse_pane_pid(stdout: str) -> int | None:

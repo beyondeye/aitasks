@@ -366,7 +366,8 @@ exists but switching to it failed — reported, never claimed as focused;
 `--no-select` / `select_window=False` reuses it without switching) or `refused`.
 `pane` is always the agent's pane; `detail` is a comma-joined warning list
 (`companion_not_spawned`, `tui_not_spawned:<why>`, `tui_moved`, `tui_not_moved`,
-`focus_failed`, `focus_not_restored`), one `SITREP_WARN:` line each. `--root` is
+`focus_failed`, `focus_skipped`, `focus_not_restored`), one `SITREP_WARN:`
+line each. `--root` is
 validated once, inside the Python parsers (`sitrep_cli.root_arg`: empty or a `..`
 segment → exit 2, every spelling, abbreviations disabled).
 
@@ -420,6 +421,33 @@ segment → exit 2, every spelling, abbreviations disabled).
   read first; with `select_window` the client then switches to the agent,
   without it the original active pane is reselected if the companion spawn moved
   it (`focus_not_restored` when that fails).
+- **Cold jump from another session.** `new-window` selects the new window only
+  inside the target session, so a `spawned` call made from another session
+  moves the client that asked, read at launch from the caller's pane
+  (`_sitrep_launch_client`; a control client is refused). The identity check
+  and the move are one tmux dispatch, `switch_client_to_pane`
+  (`lib/agent_launch_utils.py`). It is an `if-shell -F` whose condition must
+  EXACTLY match that client's name AND pid, followed by one
+  `switch-client -c <name> -t $S:@W.%P`. The full target makes tmux refuse a
+  pane that died or moved, without moving anything. As a result, a terminal
+  that took the initiator's freed pty name is never moved.
+  - On tmux 3.4 or newer the check loops over every attached client (`#{L:}`).
+  - On older tmux it can only test the client tmux resolves for the
+    dispatching process's context. That is the initiator in the normal
+    `sitrep_open` call, which runs with the caller's `TMUX`/`TMUX_PANE`.
+    When tmux resolves another client, nothing moves and the open warns
+    `focus_skipped`.
+
+  The outcomes:
+  - The initiator is moved.
+  - It is **confirmed** gone and nothing moves, silently. On 3.4+ the client
+    loop no longer finds that name and pid. On older tmux this is confirmed only
+    when no client at all resolves.
+  - Its identity **cannot be confirmed** and nothing moves, with a
+    `focus_skipped` warning. This happens on older tmux when it resolves another
+    terminal, including when the initiator has detached while another terminal
+    stays attached.
+  - A tmux error warns `focus_failed`.
 - **Agent exit.** The TUI is a real sibling for the cleanup hook, so a dead
   agent pane is removed and the TUI and minimonitor stay (the minimonitor is
   not alone, so it does not auto-close). The next `ait sitrep` respawns the agent
@@ -1172,6 +1200,7 @@ against the rendered skill.
 | `tests/test_sitrep_direction.py`, Tests 17 to 22 of `tests/test_sitrep_refresh.sh` | direction freshness: the snapshot grammar, one case per reason, every combination of the verdict's evidence (incl. "unreadable is never current"), the one-fetch trail read under a handle repointed between reads, the unassigned count, the budget and the ledger rotation, the stamp race (incl. a `next` item that is not a member), and the proposal verbs with a recheck cut short |
 | `tests/test_sitrep_window.py` | lookup matcher, spawn decisions, the CLI (mocks) |
 | `tests/test_sitrep_window_live.sh` | the spawn against a private tmux server (cleanup hook stubbed) |
+| `tests/test_sitrep_window_select_live.sh`, `tests/test_multi_session_primitives.sh` (Tier 1c) | the selecting spawn and its cold cross-session jump with real terminal clients: the client that asked moves, no other one — not a replacement on its freed pty, also in the gap just before the switch (case 8) — and the guarded jump itself (case 9: wrong pid, two terminals in two dispatch contexts, a destination killed or moved after the id read). `AIT_LIVE_TMUX_BIN=<tmux>` runs the whole file against another tmux, e.g. a 3.3a without the `#{L:}` client loop; the primitives tier pins the jump's argv and outcome grammar |
 | `tests/test_sitrep_window_hook_live.sh` | the window under the REAL companion cleanup hook: the agent exits → its pane goes, the TUI and companion stay; `ait sitrep` respawns the agent above the TUI |
 | `tests/test_sitrep_tui_app.py` | the TUI's read views over a fixture store built through the real writer: snapshots and last-good-parse, the What-to-do / How texts (incl. `test_recovery_guidance_per_category`), columns, pointers and the Markdown viewer, details, the Q&A screens, reload, header, click-selects |
 | `tests/test_sitrep_tui_actions.py` | the actions (`r`, `x`, `R`, `A`, `p`, `b`, `P`) through the real writer: re-resolution against the current store, `STALE` handling, restore `--if-damaged`, the agent state; task metadata, the Created column, the `d` toggle and the label filter; `CrashDetectorStepTests` (the `r` crash step) and `RecoverPickTests` (`p` on recovery items) |

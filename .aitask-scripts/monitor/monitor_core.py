@@ -70,6 +70,7 @@ from agent_launch_utils import (  # noqa: E402
     launch_window_pane,
     maybe_spawn_minimonitor,
     resolve_dry_run_command,
+    switch_client_to_pane,
     switch_to_pane_anywhere,
     tmux_session_scope_target,
     tmux_window_target,
@@ -5813,8 +5814,6 @@ def _sitrep_active_pane(monitor, window_id: str) -> str | None:
 #: a new client attached meanwhile can get the same ``/dev/pts/N`` name (t2338).
 _SITREP_CLIENT_FORMAT = ("#{client_name}\t#{client_pid}\t#{client_control_mode}"
                          "\t#{client_session}")
-#: The attached clients, for re-checking that identity before the jump.
-_SITREP_CLIENTS_FORMAT = "#{client_name}\t#{client_pid}"
 
 
 class _SitrepClient(NamedTuple):
@@ -5849,20 +5848,6 @@ def _sitrep_launch_client(monitor, caller_pane: str | None) -> _SitrepClient | N
     if not name or not session or not pid.isdigit() or control != "0":
         return None
     return _SitrepClient(name, pid, session)
-
-
-def _sitrep_client_still_attached(monitor, client: _SitrepClient) -> bool:
-    """Whether the SAME client (name AND pid) is still attached.
-
-    False on any doubt — an unreadable listing, or the name now held by a
-    different process — so a replacement terminal on a reused pty is never
-    moved. A remaining window between this read and the switch is the width
-    of one tmux round trip.
-    """
-    rc, out = monitor.tmux_run(["list-clients", "-F", _SITREP_CLIENTS_FORMAT])
-    if rc != 0:
-        return False
-    return f"{client.name}\t{client.pid}" in out.splitlines()
 
 
 def _sitrep_pane_window(monitor, pane: str) -> str | None:
@@ -6093,16 +6078,22 @@ def spawn_sitrep(monitor, *, target_root, session: str, select_window: bool,
         # LAUNCH time (`launch_client`, above): a client that was already in
         # the target session got the window from `new-window` itself and is
         # left alone, wherever the user went during startup — another window
-        # or another session. The jump names that client (`-c`), so if it has
-        # detached meanwhile nothing moves — never another terminal, not even
-        # one that got its pty name. No client, or an unreadable one: nothing
-        # to move.
-        # Re-checked by name AND pid first: if the initiator has gone, its pty
-        # name may already belong to another terminal.
-        if (launch_client is not None and launch_client.session != session
-                and _sitrep_client_still_attached(monitor, launch_client)):
-            if not switch_to_pane_anywhere(agent, client=launch_client.name):
+        # or another session. No client, or an unreadable one: nothing to move.
+        # The jump checks that client's name AND pid and switches it in ONE
+        # tmux dispatch (`switch_client_to_pane`, t2349): if the initiator has
+        # gone, a terminal that got its pty name is never moved, not even one
+        # that attached a moment before the switch. `absent` (confirmed gone)
+        # is silent, as before; `skipped` (tmux < 3.4 resolved another client,
+        # so the identity could not be confirmed — also when the initiator
+        # detached while another terminal stays attached) moves nothing and
+        # says so.
+        if launch_client is not None and launch_client.session != session:
+            jump = switch_client_to_pane(agent, client=launch_client.name,
+                                         client_pid=launch_client.pid)
+            if jump == "failed":
                 warns.append("focus_failed")
+            elif jump == "skipped":
+                warns.append("focus_skipped")
         return SitrepSpawn("spawned", agent, f"{session}:{window}",
                            ",".join(warns), tui)
     # A repair: the companion restores the full-height column if it is gone,

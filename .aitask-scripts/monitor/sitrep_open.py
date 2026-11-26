@@ -12,7 +12,8 @@ package: tests/test_no_lib_to_tui_import.sh). The read-only verbs `root` and
     SITREP_FOCUSED:<pane>
     SITREP_WARN:<item>                         0+ lines after an exit-0 line, e.g.
                                                companion_not_spawned, tui_moved,
-                                               tui_not_spawned:<why>, focus_failed
+                                               tui_not_spawned:<why>, focus_failed,
+                                               focus_skipped
     SITREP_FOCUS_FAILED:<pane>                 exit 1 (it exists; switching failed)
     SITREP_REFUSED:<reason>                    exit 1
 
