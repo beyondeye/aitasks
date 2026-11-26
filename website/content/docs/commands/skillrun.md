@@ -33,7 +33,7 @@ agent receives `--profile _skillrun_<unique>`; the file is deleted when the
 agent exits. With `--dry-run`, the merged YAML is printed to standard error
 instead, and no profile file is written. The launch dialog's one-shot save in the TUIs uses the same
 mechanism; see
-[Editing the profile in a launch dialog]({{< relref "/docs/skills/aitask-pick/execution-profiles" >}}#editing-the-profile-in-a-launch-dialog).
+[Choosing and editing the profile in a launch dialog]({{< relref "/docs/skills/aitask-pick/execution-profiles" >}}#choosing-and-editing-the-profile-in-a-launch-dialog).
 
 How a profile-aware skill turns the chosen profile into the instructions it
 follows is in [Skill Templating and Dispatch]({{< relref "/docs/development/skill-templating" >}}).

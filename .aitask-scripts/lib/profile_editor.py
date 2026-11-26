@@ -8,7 +8,9 @@ Public API:
     - CycleField, ConfigRow, EditStringScreen
     - compose_profile_fields(profile_data, *, id_prefix, expanded_field=None)
     - collect_profile_values(query_one, base_data, *, id_prefix)
-    - ProfileEditScreen(GuardedModalScreen)
+    - ProfileEditScreen(GuardedModalScreen) — `narrow=True` for ~40-col panes
+    - ProfileInfo, scan_profiles(project_root), PROFILE_NAME_RE
+    - ProfilePickerScreen(GuardedModalScreen) — choose a profile by name
 
 Widget IDs follow the exact existing scheme used by `settings_app.py` so the
 profile-string Enter handler and value collection stay compatible:
@@ -19,7 +21,10 @@ profile-string Enter handler and value collection stay compatible:
 """
 from __future__ import annotations
 
+import re
+import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterator
 
@@ -36,7 +41,9 @@ from textual.app import ComposeResult  # noqa: E402
 from textual.binding import Binding  # noqa: E402
 from textual.containers import Container, Horizontal, VerticalScroll  # noqa: E402
 from textual.message import Message  # noqa: E402
-from textual.widgets import Button, Input, Label, Static  # noqa: E402
+from textual.geometry import Region  # noqa: E402
+from textual.widgets import Button, Input, Label, OptionList, Static  # noqa: E402
+from textual.widgets.option_list import Option  # noqa: E402
 
 from guarded_dismiss import GuardedModalScreen  # noqa: E402
 
@@ -450,7 +457,13 @@ PROFILE_FIELD_GROUPS: list[tuple[str, list[str]]] = [
 # Widgets
 # ---------------------------------------------------------------------------
 class CycleField(Static):
-    """Focusable widget that cycles through options with Left/Right keys."""
+    """Focusable widget that cycles through options with Left/Right keys.
+
+    `compact=True` (ProfileEditScreen's narrow mode) renders two lines — the
+    label, then only the current option (`◀ value ▶  i/n`) — so long option
+    lists stay readable in a ~40-col pane. Its clicks act on what was actually
+    drawn (see `_compact_click_target`), so a label that wraps stays inert.
+    """
 
     can_focus = True
 
@@ -461,12 +474,16 @@ class CycleField(Static):
             self.value = value
 
     def __init__(self, label: str, options: list, current: str, field_key: str,
-                 id: str | None = None):
-        super().__init__(id=id)
+                 id: str | None = None, compact: bool = False):
+        super().__init__(id=id, classes="compact" if compact else "")
         self.label = label
         self.options = options
         self.field_key = field_key
         self.current_index = options.index(current) if current in options else 0
+        self.compact = compact
+        if compact:
+            # Inline style: beats any App-level `CycleField { height: 1 }`.
+            self.styles.height = "auto"
 
     @property
     def current_value(self) -> str:
@@ -478,6 +495,12 @@ class CycleField(Static):
         # one containing "[/bold]" would otherwise raise MarkupError on render.
         # Escaping keeps the rendered width equal to len(opt), which
         # _option_index_at relies on.
+        if self.compact:
+            return (
+                f"  {escape(self.label)}:\n"
+                f"  [dim]◀[/] [bold reverse] {escape(self.current_value)} [/] "
+                f"[dim]▶  {self.current_index + 1}/{len(self.options)}[/]"
+            )
         parts = []
         for i, opt in enumerate(self.options):
             if i == self.current_index:
@@ -514,8 +537,36 @@ class CycleField(Static):
             return -2
         return None
 
+    def _compact_click_target(self, x: int, y: int) -> int | None:
+        """Map a widget-relative click to -1 (◀, previous), -2 (next) or None.
+
+        Reads the clicked row back from the render, in the same frame as
+        `event.offset`: a row without ◀ or ▶ is a label row — including a
+        wrapped label's continuation — and does nothing. On a control row the
+        ◀ cell goes back and every other cell goes forward.
+        """
+        width = self.outer_size.width
+        if width <= 0 or y < 0:
+            return None
+        strips = self.render_lines(Region(0, y, width, 1))
+        if not strips:
+            return None
+        row = strips[0].text
+        if "◀" not in row and "▶" not in row:
+            return None
+        if "◀" in row and x == row.index("◀"):
+            return -1
+        return -2
+
     def on_click(self, event) -> None:
         """Select option directly when clicked."""
+        if self.compact:
+            target = self._compact_click_target(event.offset.x, event.offset.y)
+            if target == -1:
+                self.cycle_prev()
+            elif target == -2:
+                self.cycle_next()
+            return
         content_offset = event.get_content_offset(self)
         if content_offset is None:
             return
@@ -554,8 +605,12 @@ class ConfigRow(Static):
     def __init__(self, key: str, value: str, config_layer: str = "project",
                  row_key: str = "", id: str | None = None,
                  subordinate: bool = False, raw_value: str | None = None,
-                 extra_indent: int = 0):
-        super().__init__(id=id)
+                 extra_indent: int = 0, compact: bool = False):
+        super().__init__(id=id, classes="compact" if compact else "")
+        self.compact = compact
+        if compact:
+            # Two lines, key then value (wrapping); see CycleField.compact.
+            self.styles.height = "auto"
         self.key = key
         self.value = value
         self.raw_value = raw_value if raw_value is not None else value
@@ -569,6 +624,11 @@ class ConfigRow(Static):
             badge = "[#FFB86C][USER][/]"
         else:
             badge = "[#50FA7B][PROJECT][/]"
+
+        if self.compact:
+            # The modal hard-codes the [PROJECT] badge, so compact drops it:
+            # 11 columns matter in a ~40-col pane.
+            return f"  [bold]{escape(self.key)}:[/bold]\n    {escape(self.value)}"
 
         pad = " " * self.extra_indent
 
@@ -632,6 +692,7 @@ def compose_profile_fields(
     *,
     id_prefix: str,
     expanded_field: str | None = None,
+    compact: bool = False,
 ) -> Iterator:
     """Yield grouped field widgets + description labels for a profile.
 
@@ -643,7 +704,11 @@ def compose_profile_fields(
         string    -> ConfigRow  id "profile_str_{key}__{id_prefix}"
         int       -> ConfigRow  id "profile_int_{key}__{id_prefix}"
         list      -> ConfigRow  id "profile_str_{key}__{id_prefix}" (CSV row)
+
+    `compact=True` renders every field as a two-line row (label, then value)
+    and indents the hint lines less — ProfileEditScreen's narrow mode.
     """
+    hint_indent = "  " if compact else "      "
     for group_label, field_keys in PROFILE_FIELD_GROUPS:
         yield Label(f"  {group_label}", classes="section-header")
         for key in field_keys:
@@ -662,7 +727,7 @@ def compose_profile_fields(
                     current = _UNSET
                 yield CycleField(
                     key, ["true", "false", _UNSET], current,
-                    key, id=widget_id,
+                    key, id=widget_id, compact=compact,
                 )
             elif ktype == "enum":
                 opts = list(options or []) + [_UNSET]
@@ -670,13 +735,13 @@ def compose_profile_fields(
                 if current not in opts:
                     opts.insert(0, current)
                 yield CycleField(
-                    key, opts, current, key, id=widget_id,
+                    key, opts, current, key, id=widget_id, compact=compact,
                 )
             elif ktype == "string":
                 current = str(current_raw) if current_raw is not None else ""
                 yield ConfigRow(
                     key, current, config_layer="project", row_key=key,
-                    id=f"profile_str_{key}__{id_prefix}",
+                    id=f"profile_str_{key}__{id_prefix}", compact=compact,
                 )
             elif ktype == "int":
                 if isinstance(current_raw, bool):
@@ -689,7 +754,7 @@ def compose_profile_fields(
                     current = str(current_raw)
                 yield ConfigRow(
                     key, current, config_layer="project", row_key=key,
-                    id=f"profile_int_{key}__{id_prefix}",
+                    id=f"profile_int_{key}__{id_prefix}", compact=compact,
                 )
             elif ktype == "list":
                 # Edited as a comma-separated string row (reuses the string
@@ -707,19 +772,19 @@ def compose_profile_fields(
                     current = str(current_raw)
                 yield ConfigRow(
                     key, current, config_layer="project", row_key=key,
-                    id=f"profile_str_{key}__{id_prefix}",
+                    id=f"profile_str_{key}__{id_prefix}", compact=compact,
                 )
 
             info = PROFILE_FIELD_INFO.get(key)
             if info:
                 if expanded_field == key:
                     yield Label(
-                        f"      [dim]{info[1]}[/dim]",
+                        f"{hint_indent}[dim]{info[1]}[/dim]",
                         classes="section-hint",
                     )
                 else:
                     yield Label(
-                        f"      [dim]{info[0]}[/dim]",
+                        f"{hint_indent}[dim]{info[0]}[/dim]",
                         classes="section-hint",
                     )
 
@@ -830,6 +895,10 @@ class ProfileEditScreen(GuardedModalScreen):
             on_save_one_shot=save_one_shot,
         )
 
+    A save callback that returns exactly ``False`` rejected the save: the
+    editor stays open with the user's draft. Any other return value (``None``
+    included, so existing callbacks are unaffected) dismisses as before.
+
     When both `on_save_persistent` and `on_save_one_shot` are wired, two
     Save buttons are rendered and the dismiss payload becomes
     `(mode, updated)` where `mode` is `"persistent"` or `"one_shot"`. The
@@ -895,20 +964,70 @@ class ProfileEditScreen(GuardedModalScreen):
         padding: 0 0 0 3;
         color: $text-muted;
     }
+
+    /* Narrow variant (minimonitor companion pane, ~31-40 cols): full width,
+       compact chrome, a wrapped help line, two-line field rows (the
+       `compact` CycleField / ConfigRow render) and stacked buttons. Mirrors
+       the narrow mode of AgentCommandScreen / AgentModelPickerScreen. */
+    ProfileEditScreen.narrow #profile_edit_dialog {
+        width: 100%;
+        height: 100%;
+        min-width: 30;
+        padding: 0 1;
+        border: round $accent;
+    }
+    ProfileEditScreen.narrow #profile_edit_title {
+        height: auto;
+    }
+    ProfileEditScreen.narrow #profile_edit_help {
+        height: auto;
+        padding: 0;
+        text-align: left;
+    }
+    ProfileEditScreen.narrow #profile_edit_scroll {
+        margin: 0;
+        scrollbar-size-vertical: 1;
+    }
+    ProfileEditScreen.narrow ConfigRow,
+    ProfileEditScreen.narrow CycleField {
+        padding: 0;
+    }
+    ProfileEditScreen.narrow .section-header {
+        padding: 1 0 0 0;
+    }
+    ProfileEditScreen.narrow .section-hint {
+        width: 100%;
+        padding: 0 0 0 1;
+    }
+    ProfileEditScreen.narrow #profile_edit_buttons {
+        layout: vertical;
+        height: auto;
+    }
+    ProfileEditScreen.narrow #profile_edit_buttons Button {
+        width: 1fr;
+        min-width: 0;
+        margin: 0;
+    }
     """
 
     def __init__(
         self,
         profile_data: dict,
-        on_save: Callable[[dict], None] | None = None,
+        on_save: Callable[[dict], bool | None] | None = None,
         *,
-        on_save_persistent: Callable[[dict], None] | None = None,
-        on_save_one_shot: Callable[[dict], None] | None = None,
+        on_save_persistent: Callable[[dict], bool | None] | None = None,
+        on_save_one_shot: Callable[[dict], bool | None] | None = None,
         title: str = "Edit Profile",
         persistent_button_label: str = "(S)ave",
-        one_shot_button_label: str = "Save as (O)ne-shot",
+        one_shot_button_label: str | None = None,
+        narrow: bool = False,
     ):
         super().__init__()
+        # Narrow layout for the minimonitor companion pane (~40 cols): compose()
+        # adds the `narrow` CSS class and renders compact two-line field rows.
+        self._narrow = narrow
+        if one_shot_button_label is None:
+            one_shot_button_label = "(O)ne-shot" if narrow else "Save as (O)ne-shot"
         self.profile_data = dict(profile_data)
         # Legacy `on_save` maps to the persistent slot when explicit
         # persistent/one-shot callbacks were not provided.
@@ -920,16 +1039,23 @@ class ProfileEditScreen(GuardedModalScreen):
         self._one_shot_button_label = one_shot_button_label
 
     def compose(self) -> ComposeResult:
-        with Container(id="profile_edit_dialog"):
-            yield Label(f"[bold]{self._title}[/bold]", id="profile_edit_title")
-            yield Label(
-                "[dim]↑↓: navigate  |  ←→: cycle  |  Enter: edit string/int  "
-                "|  S: save  |  O: save one-shot  |  Esc: cancel[/dim]",
-                id="profile_edit_help",
+        if self._narrow:
+            self.add_class("narrow")
+            help_text = (
+                "[dim]↑↓ move · ←→ cycle · Enter edit\n"
+                "S save · O one-shot · Esc cancel[/dim]"
             )
+        else:
+            help_text = (
+                "[dim]↑↓: navigate  |  ←→: cycle  |  Enter: edit string/int  "
+                "|  S: save  |  O: save one-shot  |  Esc: cancel[/dim]"
+            )
+        with Container(id="profile_edit_dialog"):
+            yield Label(f"[bold]{escape(self._title)}[/bold]", id="profile_edit_title")
+            yield Label(help_text, id="profile_edit_help")
             with _NoArrowsVerticalScroll(id="profile_edit_scroll"):
                 yield from compose_profile_fields(
-                    self.profile_data, id_prefix="modal",
+                    self.profile_data, id_prefix="modal", compact=self._narrow,
                 )
             with Horizontal(id="profile_edit_buttons"):
                 yield Button(
@@ -1009,7 +1135,11 @@ class ProfileEditScreen(GuardedModalScreen):
                 self.app.notify(msg, severity="error")
             return
         if self._on_save_persistent is not None:
-            self._on_save_persistent(updated)
+            # A callback that returns exactly False rejected the save (e.g. the
+            # profile changed on disk): keep the editor open so the draft is
+            # not lost. Any other return value (None included) is success.
+            if self._on_save_persistent(updated) is False:
+                return
         # Preserve legacy dismiss payload (just `updated`) when only the
         # legacy single-callback shape is in use; emit (mode, updated) when
         # the caller opted into dual-save semantics.
@@ -1028,7 +1158,9 @@ class ProfileEditScreen(GuardedModalScreen):
                 self.app.notify(msg, severity="error")
             return
         if self._on_save_one_shot is not None:
-            self._on_save_one_shot(updated)
+            # Exactly False = rejected: keep the editor and its draft open.
+            if self._on_save_one_shot(updated) is False:
+                return
         self.dismiss(("one_shot", updated))
 
     @on(Button.Pressed, "#btn_profile_edit_cancel")
@@ -1044,3 +1176,152 @@ class ProfileEditScreen(GuardedModalScreen):
     def action_save_one_shot(self) -> None:
         if self._dual_mode:
             self.do_save_one_shot()
+
+
+# ---------------------------------------------------------------------------
+# Profile discovery + picker (consumer: AgentCommandScreen's Pr(o)file, t2363)
+# ---------------------------------------------------------------------------
+# A profile name is handed to the launched skill as ONE `--profile` argv token
+# and becomes part of a `<skill>-<profile>-/` directory name, so only a single
+# path-safe token can be selected.
+PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
+
+
+@dataclass(frozen=True)
+class ProfileInfo:
+    name: str
+    filename: str  # scanner filename, e.g. "fast.yaml" or "local/fast.yaml"
+    description: str
+    usable: bool
+
+
+def scan_profiles(project_root: Path | str) -> list[ProfileInfo]:
+    """The execution profiles of `project_root`, in scanner order.
+
+    Runs that project's own `aitask_scan_profiles.sh` (local/ shadows project/
+    by filename) with the target-root environment, so an inherited
+    PROFILES_DIR cannot redirect it. Keeps the FIRST row per declared name —
+    the same pick `aitask_skill_render.sh` makes for `--profile <name>` — and
+    leaves out `_skillrun_*` one-shot overrides. Returns [] on any failure.
+    """
+    from agent_launch_utils import target_root_profile_env
+
+    root = Path(project_root)
+    script = root / ".aitask-scripts" / "aitask_scan_profiles.sh"
+    try:
+        result = subprocess.run(
+            [str(script)], capture_output=True, text=True, timeout=5,
+            cwd=str(root), env=target_root_profile_env(),
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return []
+    if result.returncode != 0:
+        return []
+    seen: set[str] = set()
+    out: list[ProfileInfo] = []
+    for line in result.stdout.splitlines():
+        if not line.startswith("PROFILE|"):
+            continue
+        parts = line.split("|", 3)
+        if len(parts) < 3:
+            continue
+        filename, name = parts[1], parts[2]
+        description = parts[3] if len(parts) > 3 else ""
+        if not name or name.startswith("_skillrun_") or name in seen:
+            continue
+        seen.add(name)
+        out.append(ProfileInfo(
+            name=name, filename=filename, description=description,
+            usable=bool(PROFILE_NAME_RE.match(name)),
+        ))
+    return out
+
+
+class ProfilePickerScreen(GuardedModalScreen):
+    """Choose one execution profile. Dismisses with the chosen name, or None.
+
+    Options carry positional ids (`p<index>`), never the raw name, so no
+    profile name can collide with Textual's id rules. A profile whose name is
+    not a single safe token is listed disabled, with the reason.
+    """
+
+    BINDINGS = [Binding("escape", "cancel", "Cancel", show=False)]
+
+    DEFAULT_CSS = """
+    #profile_pick_dialog {
+        width: 60%;
+        height: auto;
+        max-height: 80%;
+        background: $surface;
+        border: thick $accent;
+        padding: 1 2;
+    }
+    #profile_pick_title { text-style: bold; padding: 0 0 1 0; }
+    #profile_pick_list { height: auto; max-height: 20; }
+    #profile_pick_hint { color: $text-muted; padding: 1 0 0 0; }
+
+    /* Narrow variant (minimonitor companion pane, ~40 cols). */
+    ProfilePickerScreen.narrow #profile_pick_dialog {
+        width: 100%;
+        min-width: 30;
+        padding: 0 1;
+        border: round $accent;
+    }
+    ProfilePickerScreen.narrow #profile_pick_title { padding: 0; }
+    ProfilePickerScreen.narrow #profile_pick_hint { padding: 0; }
+    """
+
+    def __init__(
+        self,
+        profiles: list[ProfileInfo],
+        current: str | None = None,
+        default: str | None = None,
+        narrow: bool = False,
+    ):
+        super().__init__()
+        self._profiles = list(profiles)
+        self._current = current
+        self._default = default
+        self._narrow = narrow
+
+    def compose(self) -> ComposeResult:
+        if self._narrow:
+            self.add_class("narrow")
+        options = []
+        for index, info in enumerate(self._profiles):
+            title = escape(info.name)
+            if info.name == self._default:
+                title += " [dim](default)[/dim]"
+            if info.usable:
+                detail = escape(info.description)
+            else:
+                detail = "cannot be passed as --profile"
+            prompt = f"{title}\n  [dim]{detail}[/dim]" if detail else title
+            options.append(Option(prompt, id=f"p{index}", disabled=not info.usable))
+        with Container(id="profile_pick_dialog"):
+            yield Label("Select profile", id="profile_pick_title")
+            yield OptionList(*options, id="profile_pick_list")
+            yield Label("Enter: select · Esc: cancel", id="profile_pick_hint")
+
+    def on_mount(self) -> None:
+        option_list = self.query_one("#profile_pick_list", OptionList)
+        for index, info in enumerate(self._profiles):
+            if info.name == self._current and info.usable:
+                option_list.highlighted = index
+                break
+        option_list.focus()
+
+    @on(OptionList.OptionSelected, "#profile_pick_list")
+    def _on_selected(self, event: OptionList.OptionSelected) -> None:
+        option_id = event.option.id or ""
+        if not option_id.startswith("p"):
+            return
+        try:
+            info = self._profiles[int(option_id[1:])]
+        except (ValueError, IndexError):
+            return
+        if info.usable:
+            self.dismiss(info.name)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)

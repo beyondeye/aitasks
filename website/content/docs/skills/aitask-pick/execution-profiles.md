@@ -114,12 +114,18 @@ In `default_profiles.<skill>`, `<skill>` is one of the valid skill names above (
 
 To start a profile-aware skill from the shell under a chosen profile, use [`ait skillrun`]({{< relref "/docs/commands/skillrun" >}}), for example `ait skillrun pick --profile fast 42`.
 
-## Editing the profile in a launch dialog
+## Choosing and editing the profile in a launch dialog
 
-The launch dialog that `ait board` and other TUIs open to start a skill has a **Profile** row with **(E)dit**. It opens the same profile editor as `ait settings`, with two ways to save:
+The launch dialog that `ait board` and other TUIs open to start a profile-aware skill has a **Profile** row that shows the profile the run will use. Skills without profile support, such as `/aitask-work-report`, have no Profile row.
 
-- **(S)ave** writes `aitasks/metadata/profiles/local/<name>.yaml`. This is the user-layer override (gitignored), and it shadows any project profile of the same name for future runs.
-- **Save as (O)ne-shot** writes `aitasks/metadata/profiles/local/_skillrun_<unique>.yaml` and changes the launch command to `--profile _skillrun_<unique>`, the same mechanism as `ait skillrun --profile-override`. One-shot files at least an hour old are removed, best-effort, whenever a launch dialog opens.
+**Pr(o)file** lists the project's profiles and marks the skill's default. Choosing another profile adds `--profile <name>` to the launch command. Choosing the default again removes the flag, and the skill resolves its default itself. A profile whose name is not a single word of letters, digits, `.`, `_` or `-` is listed but cannot be chosen, because it cannot be passed as one `--profile` argument.
+
+The launch command also unsets `PROFILES_DIR`, `LOCAL_PROFILES_DIR`, `USERCONFIG` and `PROJECT_CONFIG` for the agent, so the agent reads the same project files as the dialog, even if those variables are set where the agent starts. This holds when the dialog launches a task in another project, too.
+
+**(E)dit** opens the selected profile in the same profile editor as `ait settings`. In a narrow pane, such as the minimonitor companion pane, the editor fills the pane and shows each field on two lines: the field name, then its current value between `◀` and `▶`. Use ←/→ to change the value. The editor has two ways to save:
+
+- **(S)ave** writes the selected profile to `aitasks/metadata/profiles/local/`, under the file name the profile already uses. This is the user-layer override (gitignored), and it shadows the project profile of the same name for future runs. If the profile's skill variants cannot be refreshed afterwards, a warning says so; the next run of the skill refreshes them.
+- **Save as (O)ne-shot** (labelled **(O)ne-shot** in a narrow pane) writes `aitasks/metadata/profiles/local/_skillrun_<unique>.yaml` and changes the launch command to `--profile _skillrun_<unique>`, the same mechanism as `ait skillrun --profile-override`. The Profile row then shows **(one-shot)** after the profile name. Choosing another profile with **Pr(o)file** discards the one-shot edits. One-shot files at least an hour old are removed, best-effort, whenever a launch dialog opens.
 
 ## Notes
 

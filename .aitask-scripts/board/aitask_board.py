@@ -223,7 +223,7 @@ from board_column_dialogs import (
 from textual.app import App, SuspendNotSupported
 from textual.content import Content
 from textual.containers import Container, Horizontal, HorizontalScroll, VerticalScroll
-from textual.widgets import Header, Static, Label, Markdown, Input, Button, SelectionList, DataTable
+from textual.widgets import Header, Static, Label, Markdown, Input, Button, SelectionList, DataTable, OptionList
 from textual.widgets.selection_list import Selection
 from textual.screen import Screen, ModalScreen
 from textual.binding import Binding
@@ -2451,8 +2451,9 @@ class KanbanApp(BoardFocusMailboxMixin, TuiSwitcherMixin, ShortcutsMixin,
         if action in ("nav_left", "nav_right") and len(self.screen_stack) > 1:
             return False
         # Vertical nav (up/down) falls through only when the focused modal
-        # widget owns row/line navigation itself — currently the shortcut
-        # editor's DataTable. For every other modal (TaskDetailScreen metadata
+        # widget owns row/line navigation itself — the shortcut editor's
+        # DataTable and an OptionList (the launch dialog's profile picker,
+        # t2363). For every other modal (TaskDetailScreen metadata
         # fields, the task/dep/child pickers built from focusable Static items,
         # AgentCommandScreen buttons) up/down must reach action_nav_up/down,
         # which moves focus between widgets via focus_previous/next. Widget- and
@@ -2460,7 +2461,7 @@ class KanbanApp(BoardFocusMailboxMixin, TuiSwitcherMixin, ShortcutsMixin,
         # TuiSwitcherOverlay, SectionViewerScreen) are handled by the guards
         # below.
         if action in ("nav_up", "nav_down") and len(self.screen_stack) > 1 \
-                and isinstance(self.app.focused, DataTable):
+                and isinstance(self.app.focused, (DataTable, OptionList)):
             return False
         # Tab normally jumps to the board search box. While a modal is on the
         # stack that yanks focus out of the modal (e.g. the cross-repo ref

@@ -370,6 +370,51 @@ def resolve_dry_run_command(
         return None
 
 
+# Environment overrides that redirect the profile helpers away from the project
+# they live in: aitask_scan_profiles.sh (and so aitask_skill_render.sh and
+# aitask_skill_rerender.sh) honours the first two, aitask_skill_resolve_profile.sh
+# the last two. Without them every helper finds its files from its own
+# SCRIPT_DIR, i.e. the project the script belongs to (t2363).
+PROFILE_ENV_OVERRIDES = (
+    "PROFILES_DIR", "LOCAL_PROFILES_DIR", "USERCONFIG", "PROJECT_CONFIG",
+)
+
+
+def target_root_profile_env() -> dict[str, str]:
+    """`os.environ` without PROFILE_ENV_OVERRIDES — the one environment the
+    launch dialog uses to scan, resolve and re-render a project's profiles."""
+    return {k: v for k, v in os.environ.items() if k not in PROFILE_ENV_OVERRIDES}
+
+
+def with_target_root_profile_env(cmd: str) -> str:
+    """Carry target_root_profile_env() into a resolver-built launch command.
+
+    Inserts `-u <NAME>` for each PROFILE_ENV_OVERRIDES name right after the
+    command's leading `env` word (resolve_dry_run_command always emits one,
+    t1850), so the launched skill resolves and renders its profile from the
+    same files the dialog read — whatever the environment it is launched in
+    (the TUI's for a terminal run, the tmux server's for a tmux run). `env -u`
+    still execs, so the pane pid stays the agent's (t1465).
+
+    Idempotent: a name already unset there is not added again. A command that
+    does not start with `env` is returned unchanged.
+    """
+    if not (cmd == "env" or cmd.startswith("env ")):
+        return cmd
+    rest = cmd[len("env"):]
+    present: set[str] = set()
+    tokens = rest.split()
+    i = 0
+    while i + 1 < len(tokens) and tokens[i] == "-u":
+        present.add(tokens[i + 1])
+        i += 2
+    missing = [n for n in PROFILE_ENV_OVERRIDES if n not in present]
+    if not missing:
+        return cmd
+    flags = " ".join(f"-u {n}" for n in missing)
+    return f"env {flags}{rest}"
+
+
 def pick_launch_argv(
     project_root: Path,
     task_id: str,

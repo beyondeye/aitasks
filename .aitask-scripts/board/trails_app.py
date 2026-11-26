@@ -81,7 +81,7 @@ from textual.containers import HorizontalScroll, VerticalScroll
 from textual.css.query import NoMatches
 from textual.screen import ModalScreen, Screen
 from rich.text import Text
-from textual.widgets import DataTable, Header, Input, SelectionList, Static
+from textual.widgets import DataTable, Header, Input, OptionList, SelectionList, Static
 
 from agent_command_screen import build_pick_screen
 from agent_launch_utils import (
@@ -940,7 +940,8 @@ class TrailsApp(TuiSwitcherMixin, ShortcutsMixin, TrailScreenMixin, App):
             # the board, to keep section_viewer a lazy import.
             if type(self.screen).__name__ == "SectionViewerScreen":
                 return False
-            if isinstance(self.app.focused, (Input, SelectionList, DataTable)):
+            # OptionList: the launch dialog's profile picker (t2363).
+            if isinstance(self.app.focused, (Input, SelectionList, DataTable, OptionList)):
                 return False
             if action in ("nav_left", "nav_right") and len(self.screen_stack) > 1:
                 return False

@@ -65,6 +65,8 @@ from agent_launch_utils import (  # noqa: E402
     pick_launch_argv,
     resolve_agent_string,
     resolve_dry_run_command,
+    target_root_profile_env,
+    with_target_root_profile_env,
 )
 from guarded_dismiss import GuardedDismissMixin  # noqa: E402
 from shortcuts_mixin import ShortcutsMixin  # noqa: E402
@@ -78,9 +80,37 @@ _FRESH_WINDOW_OPERATIONS = frozenset(
     {"pick", "raw", "explain", "qa", "resume", "syncfix", "work-report", "trail"}
 )
 
-_PROFILES_DIR = Path("aitasks/metadata/profiles")
-_LOCAL_PROFILES_DIR = _PROFILES_DIR / "local"
 _SKILLRUN_PRUNE_AGE_SECONDS = 3600  # 1 hour
+
+
+def _profiles_dir(project_root: Path | str) -> Path:
+    """The project's execution-profile directory — always under its root, never
+    the process cwd (a dialog may serve another project, t2363)."""
+    return Path(project_root) / "aitasks" / "metadata" / "profiles"
+
+
+def _local_profiles_dir(project_root: Path | str) -> Path:
+    return _profiles_dir(project_root) / "local"
+
+
+def _atomic_write_yaml(path: Path, data: dict) -> None:
+    """Atomically write a profile through the shared `atomic_write` helper: a
+    reader never sees a half-written file, a symlinked profile keeps its link
+    (the backing file is replaced) and an existing file keeps its mode."""
+    from atomic_write import atomic_write
+    atomic_write(str(path), lambda fh: yaml.safe_dump(data, fh, sort_keys=False))
+
+
+def skill_is_profile_aware(project_root: Path | str, skill_name: str | None) -> bool:
+    """Whether `/aitask-<skill_name>` parses `--profile` (it has a profile
+    dispatch stub). Same rule as aitask_skillrun.sh: the skill ships a
+    `.claude/skills/aitask-<skill>/SKILL.md.j2` authoring template."""
+    if not skill_name:
+        return False
+    return (
+        Path(project_root) / ".claude" / "skills" / f"aitask-{skill_name}"
+        / "SKILL.md.j2"
+    ).is_file()
 
 # Opening-window debounce (t1279). A host that opens this dialog with a key the
 # dialog itself binds (e.g. the board's By-Trail `R`, which lands on `R -> run`)
@@ -98,17 +128,18 @@ def _monotonic() -> float:
     return time.monotonic()
 
 
-def _prune_stale_skillrun_overrides() -> None:
+def _prune_stale_skillrun_overrides(project_root: Path | str = ".") -> None:
     """Best-effort remove _skillrun_*.yaml in profiles/local/ older than 1h.
 
     Long enough that an in-flight agent has already loaded its override (the
     on-disk file is no longer load-bearing once read), short enough that the
     directory does not accumulate stale per-run overrides.
     """
-    if not _LOCAL_PROFILES_DIR.is_dir():
+    local_dir = _local_profiles_dir(project_root)
+    if not local_dir.is_dir():
         return
     now = time.time()
-    for p in _LOCAL_PROFILES_DIR.glob("_skillrun_*.yaml"):
+    for p in local_dir.glob("_skillrun_*.yaml"):
         try:
             if now - p.stat().st_mtime > _SKILLRUN_PRUNE_AGE_SECONDS:
                 p.unlink(missing_ok=True)
@@ -129,9 +160,12 @@ def resolve_skill_profile(
     """
     script = Path(project_root) / ".aitask-scripts" / "aitask_skill_resolve_profile.sh"
     try:
+        # Target-root env: an inherited USERCONFIG / PROJECT_CONFIG must not
+        # make the dialog show another project's default (t2363).
         result = subprocess.run(
             [str(script), skill_name],
             capture_output=True, text=True, timeout=5,
+            env=target_root_profile_env(),
         )
         if result.returncode == 0:
             return result.stdout.strip() or "default"
@@ -248,6 +282,16 @@ class AgentCommandScreen(GuardedDismissMixin, ShortcutsMixin, ModalScreen):
         width: auto;
         min-width: 10;
     }
+    /* Profile row (t2363): a status line (name + one-shot badge) and the
+       Pr(o)file / (E)dit buttons. */
+    #profile_status, #profile_buttons {
+        width: auto;
+        height: 3;
+    }
+    #profile_oneshot_badge {
+        color: $warning;
+        padding: 0 1 0 0;
+    }
     /* No max-height: once the dialog scrolls, a cap only clips the tab
        content inside the TabbedContent, the Run / Cancel row first. */
     #agent_cmd_tabs {
@@ -360,6 +404,31 @@ class AgentCommandScreen(GuardedDismissMixin, ShortcutsMixin, ModalScreen):
     AgentCommandScreen.narrow #profile_row Label {
         height: auto;
     }
+    /* One status row: the name truncates with an ellipsis, the one-shot badge
+       is always shown in full. Then one row of two half-width buttons, so the
+       row stays 4 rows tall in a 31-col pane. */
+    AgentCommandScreen.narrow #profile_status {
+        width: 100%;
+        height: 1;
+    }
+    AgentCommandScreen.narrow #profile_row_label {
+        width: 1fr;
+        height: 1;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
+    }
+    AgentCommandScreen.narrow #profile_oneshot_badge {
+        width: auto;
+        height: 1;
+    }
+    AgentCommandScreen.narrow #profile_buttons {
+        width: 100%;
+        height: 3;
+        layout: horizontal;
+    }
+    AgentCommandScreen.narrow #profile_buttons Button {
+        min-width: 0;
+    }
     AgentCommandScreen.narrow #agent_row Button,
     AgentCommandScreen.narrow #profile_row Button,
     AgentCommandScreen.narrow .agent-cmd-copy-row Button,
@@ -409,6 +478,8 @@ class AgentCommandScreen(GuardedDismissMixin, ShortcutsMixin, ModalScreen):
         Binding("D", "tab_direct", "Direct tab", show=False),
         Binding("e", "edit_profile", "Edit Profile", show=False),
         Binding("E", "edit_profile", "Edit Profile", show=False),
+        Binding("o", "select_profile", "Select Profile", show=False),
+        Binding("O", "select_profile", "Select Profile", show=False),
         # Own the escape key so the dialog is cancelable on hosts that do NOT
         # delegate to handle_escape() (e.g. the minimonitor Shift+E launch).
         # Non-priority: board/codebrowser bind escape App-level with
@@ -464,13 +535,35 @@ class AgentCommandScreen(GuardedDismissMixin, ShortcutsMixin, ModalScreen):
         self._selected_window: str | None = None
         self._tmux_ready = False
         self._tmux_run_pending = False
-        # Per-run profile editing state. Profile row is rendered only when
-        # skill_name is set (operation alone is not enough — brainstorm uses
-        # `operation=None` but has a slash-command-less launch).
+        # Per-run profile state. The Profile row is rendered only for a skill
+        # that really parses `--profile` (a profile dispatch stub): skill_name
+        # alone is not enough — work-report and explain pass one but have no
+        # profile dispatch (t2363). operation alone is not enough either —
+        # brainstorm uses `operation=None` but has a slash-command-less launch.
         self.skill_name = skill_name
+        self._profiles_enabled = skill_is_profile_aware(self._project_root, skill_name)
+        if self._profiles_enabled and default_profile is None:
+            # Callers that omit it (board Trail / Resume, codebrowser QA) get
+            # the default the skill's own stub resolves.
+            default_profile = resolve_skill_profile(skill_name, self._project_root)
         self.default_profile = default_profile
-        self.current_profile_name: str | None = default_profile
+        # The real profile the run uses (the default until the user picks one),
+        # and an optional `_skillrun_*` one-shot override layered on it.
+        self._selected_profile: str | None = default_profile
         self._profile_override_name: str | None = None
+        # = override or selected: the profile the command names.
+        self.current_profile_name: str | None = default_profile
+        self._profile_infos = None  # lazy scan_profiles() cache
+        # What the open editor was based on — the file it loaded, the selected
+        # base profile's file and the persistent-save target, each as
+        # (role, path, bytes) — so a save can refuse when any changed meanwhile.
+        self._edit_snapshot: tuple | None = None
+        if self._profiles_enabled:
+            # The launched skill re-resolves its default profile and re-reads
+            # the profile file in its own environment; carry the dialog's
+            # target-root environment into the command so both read the
+            # same files (t2363).
+            self.full_command = with_target_root_profile_env(self.full_command)
         # Narrow layout for the minimonitor companion pane (~40 cols). When set,
         # compose() adds the `narrow` CSS class that stacks rows vertically.
         self._narrow = narrow
@@ -485,22 +578,28 @@ class AgentCommandScreen(GuardedDismissMixin, ShortcutsMixin, ModalScreen):
         # Stamped at first paint by _stamp_opened(); None means "not on screen
         # yet", which swallows the key (fail safe).
         self._opened_at: float | None = None
-        _prune_stale_skillrun_overrides()
+        _prune_stale_skillrun_overrides(self._project_root)
 
     def compose(self):
         if self._narrow:
             self.add_class("narrow")
         with Container(id="agent_cmd_dialog"):
             yield Label(self.title_text, id="agent_cmd_title")
-            if self.skill_name:
+            if self._profiles_enabled:
                 with Horizontal(id="profile_row"):
-                    yield Label(
-                        f"Profile: {self.current_profile_name or '(default)'}",
-                        id="profile_row_label",
-                    )
-                    yield Button(
-                        "(E)dit", variant="primary", id="btn_edit_profile",
-                    )
+                    with Horizontal(id="profile_status"):
+                        yield Label(self._profile_row_text(), id="profile_row_label")
+                        yield Label(
+                            "(one-shot)", id="profile_oneshot_badge",
+                            classes="" if self._profile_override_name else "hidden",
+                        )
+                    with Horizontal(id="profile_buttons"):
+                        yield Button(
+                            "Pr(o)file", variant="primary", id="btn_select_profile",
+                        )
+                        yield Button(
+                            "(E)dit", variant="primary", id="btn_edit_profile",
+                        )
             if self.operation:
                 with Horizontal(id="agent_row"):
                     yield Label(
@@ -955,9 +1054,9 @@ class AgentCommandScreen(GuardedDismissMixin, ShortcutsMixin, ModalScreen):
             agent_string=agent_string,
         )
         if new_cmd:
-            self.full_command = new_cmd
+            self.full_command = self._with_profile_env(new_cmd)
             try:
-                self.query_one("#agent_cmd_input", Input).value = new_cmd
+                self.query_one("#agent_cmd_input", Input).value = self.full_command
             except Exception:
                 pass
         else:
@@ -966,18 +1065,67 @@ class AgentCommandScreen(GuardedDismissMixin, ShortcutsMixin, ModalScreen):
                 severity="error",
             )
 
-    def _build_command_args(self) -> list[str]:
-        """Build args for resolve_dry_run_command.
+    # --- Profile selection (t2363) ---
+    #
+    # Every path that changes which profile the run uses (select, one-shot
+    # save, override clear) resolves the candidate command FIRST and commits
+    # state + UI only on success, so the row, the edit target and the command
+    # the host launches never disagree.
 
-        Prepends `--profile <override_name>` when a one-shot override is
-        active, so agent-change and profile-edit code paths converge on the
-        same arg shape (stub contract: agent's slash command receives
-        --profile parsed from ARGUMENTS).
+    def _with_profile_env(self, cmd: str) -> str:
+        """Carry the target-root profile env into `cmd` (profile-aware only)."""
+        return with_target_root_profile_env(cmd) if self._profiles_enabled else cmd
+
+    def _profile_args(self, selected: str | None, override: str | None) -> list[str]:
+        """Args for resolve_dry_run_command under a candidate profile state.
+
+        The one-shot override wins; otherwise a selected profile other than
+        the default is named. The default itself gets no `--profile` — the
+        launched skill resolves it, in the same environment the dialog did
+        (see with_target_root_profile_env). An `--profile` the caller already
+        put in operation_args is never doubled.
         """
         args = list(self.operation_args)
-        if self._profile_override_name:
-            args = ["--profile", self._profile_override_name] + args
+        if not self._profiles_enabled or "--profile" in args:
+            return args
+        name = override or (
+            selected if selected and selected != self.default_profile else None
+        )
+        if name:
+            args = ["--profile", name] + args
         return args
+
+    def _build_command_args(self) -> list[str]:
+        """Build args for resolve_dry_run_command from the current state.
+
+        Agent-change and profile code paths converge on the same arg shape
+        (stub contract: agent's slash command receives --profile parsed from
+        ARGUMENTS).
+        """
+        return self._profile_args(self._selected_profile, self._profile_override_name)
+
+    def _resolve_candidate(self, args: list[str]) -> str | None:
+        """Resolve the command for `args` without changing any state."""
+        if not self.operation:
+            return None
+        return resolve_dry_run_command(
+            self._project_root, self.operation, *args,
+            agent_string=self.current_agent_string,
+        )
+
+    def _commit_command(self, cmd: str, args: list[str]) -> None:
+        """Install a resolved command: Input, prompt and the prompt label."""
+        self.full_command = self._with_profile_env(cmd)
+        try:
+            self.query_one("#agent_cmd_input", Input).value = self.full_command
+        except Exception:
+            pass
+        if self.skill_name:
+            self.prompt_str = f"/aitask-{self.skill_name} {' '.join(args)}".rstrip()
+            try:
+                self.query_one("#agent_cmd_prompt_label", Label).update(self.prompt_str)
+            except Exception:
+                pass
 
     def _refresh_agent_row(self) -> None:
         if not self.operation:
@@ -1000,25 +1148,85 @@ class AgentCommandScreen(GuardedDismissMixin, ShortcutsMixin, ModalScreen):
         else:
             use_last_btn.add_class("hidden")
 
+    def _profile_row_text(self) -> str:
+        return f"Profile: {self._selected_profile or '(default)'}"
+
     def _refresh_profile_row(self) -> None:
-        if not self.skill_name:
+        if not self._profiles_enabled:
             return
         try:
-            label = self.query_one("#profile_row_label", Label)
-            label.update(f"Profile: {self.current_profile_name or '(default)'}")
+            self.query_one("#profile_row_label", Label).update(self._profile_row_text())
+            badge = self.query_one("#profile_oneshot_badge", Label)
         except Exception:
             return
+        badge.set_class(not self._profile_override_name, "hidden")
+
+    def _profile_info_map(self) -> dict:
+        """name -> ProfileInfo for this project (first scanner row per name)."""
+        if self._profile_infos is None:
+            from profile_editor import scan_profiles
+            self._profile_infos = scan_profiles(self._project_root)
+        return {info.name: info for info in self._profile_infos}
+
+    def action_select_profile(self) -> None:
+        if not self._profiles_enabled:
+            return
+        from profile_editor import ProfilePickerScreen
+        self._profile_info_map()
+        if not self._profile_infos:
+            self.app.notify("No execution profiles found", severity="warning")
+            return
+        self.app.push_screen(
+            ProfilePickerScreen(
+                self._profile_infos,
+                current=self._selected_profile,
+                default=self.default_profile,
+                narrow=self._narrow,
+            ),
+            self._on_profile_picked,
+        )
+
+    def _on_profile_picked(self, name) -> None:
+        if not name or not self._profiles_enabled:
+            return
+        info = self._profile_info_map().get(name)
+        if info is None or not info.usable:
+            self.app.notify(
+                f"Profile '{name}' cannot be passed as --profile", severity="error",
+            )
+            return
+        if name == self._selected_profile and not self._profile_override_name:
+            return
+        args = self._profile_args(name, None)
+        new_cmd = self._resolve_candidate(args)
+        if not new_cmd:
+            self.app.notify(
+                f"Could not resolve the command for profile '{name}' — kept "
+                f"'{self._selected_profile or '(default)'}'",
+                severity="error",
+            )
+            return
+        self._commit_command(new_cmd, args)
+        if self._profile_override_name:
+            # The one-shot edits were made on the previous profile.
+            self.app.notify("One-shot edits discarded", severity="warning")
+            self._profile_override_name = None
+        self._selected_profile = name
+        self.current_profile_name = name
+        self._refresh_profile_row()
 
     def action_edit_profile(self) -> None:
-        if not self.skill_name:
+        if not self._profiles_enabled:
             return
         from profile_editor import ProfileEditScreen
+        # Re-scan: a local/ override may have appeared since the dialog opened
+        # (another session, `ait settings`), and it shadows the project file.
+        self._profile_infos = None
+        self._edit_snapshot = self._take_edit_snapshot()
         data = self._load_active_profile_data()
-        base_name = (
-            self._profile_override_name
-            or self.current_profile_name
-            or "(default)"
-        )
+        base_name = self._selected_profile or "(default)"
+        if self._profile_override_name:
+            base_name += " (one-shot)"
         title = f"Edit Profile: {base_name}"
         self.app.push_screen(
             ProfileEditScreen(
@@ -1026,157 +1234,224 @@ class AgentCommandScreen(GuardedDismissMixin, ShortcutsMixin, ModalScreen):
                 on_save_persistent=self._on_profile_saved_persistent,
                 on_save_one_shot=self._on_profile_saved_one_shot,
                 title=title,
+                narrow=self._narrow,
             )
         )
 
-    def _load_active_profile_data(self) -> dict:
-        """Load the in-flight override or the active base profile YAML.
-
-        local/ shadows project/ — same precedence as
-        aitask_scan_profiles.sh. Returns an empty dict if no file is found
-        (the schema still renders, with every field as _UNSET).
-        """
-        if self._profile_override_name:
-            path = _LOCAL_PROFILES_DIR / f"{self._profile_override_name}.yaml"
-            if path.is_file():
-                try:
-                    with open(path) as f:
-                        return yaml.safe_load(f) or {}
-                except OSError:
-                    pass
-        name = self.current_profile_name or self.default_profile
-        if not name:
-            return {}
-        candidates = [
-            _LOCAL_PROFILES_DIR / f"{name}.yaml",
-            _PROFILES_DIR / f"{name}.yaml",
+    def _profile_file_candidates(self, name: str) -> list[Path]:
+        """Files that hold profile `name` under this project, in lookup order:
+        the scanner's pick first (renderer parity), then by-name fallbacks."""
+        out: list[Path] = []
+        info = self._profile_info_map().get(name)
+        if info is not None:
+            out.append(_profiles_dir(self._project_root) / info.filename)
+        out += [
+            _local_profiles_dir(self._project_root) / f"{name}.yaml",
+            _profiles_dir(self._project_root) / f"{name}.yaml",
         ]
-        for p in candidates:
-            if p.is_file():
-                try:
-                    with open(p) as f:
-                        return yaml.safe_load(f) or {}
-                except OSError:
-                    continue
-        return {}
+        return out
 
-    def _on_profile_saved_persistent(self, updated: dict) -> None:
-        if not self.skill_name:
-            return
-        name = self.default_profile or self.current_profile_name
+    def _selected_profile_file(self) -> Path | None:
+        """The selected profile's own file under the project root — what the
+        launched skill reads for it (None if none exists)."""
+        name = self._selected_profile
+        if not name:
+            return None
+        for p in self._profile_file_candidates(name):
+            if p.is_file():
+                return p
+        return None
+
+    def _active_profile_file(self) -> Path | None:
+        """The file the editor loads: the in-flight override, else the
+        selected profile's file under the project root (None if none exists)."""
+        if self._profile_override_name:
+            path = (_local_profiles_dir(self._project_root)
+                    / f"{self._profile_override_name}.yaml")
+            if path.is_file():
+                return path
+        return self._selected_profile_file()
+
+    def _persistent_target(self) -> Path | None:
+        """Where a persistent save writes the selected profile: its scanned
+        file name under profiles/local/, so a profile whose file name differs
+        from its name is shadowed, not duplicated."""
+        name = self._selected_profile
+        if not name:
+            return None
+        info = self._profile_info_map().get(name)
+        fname = Path(info.filename).name if info is not None else f"{name}.yaml"
+        return _local_profiles_dir(self._project_root) / fname
+
+    def _take_edit_snapshot(self) -> tuple:
+        """(role, path, bytes) of every file a persistent save depends on.
+
+        Each is tracked independently: with a one-shot active the editor
+        LOADS the override file but a persistent save WRITES the base
+        profile, so a newer base must stop the save even though the loaded
+        file is unchanged."""
+        out = []
+        for role, path in (("loaded", self._active_profile_file()),
+                           ("base", self._selected_profile_file()),
+                           ("target", self._persistent_target())):
+            out.append((role, path, self._read_bytes(path)))
+        return tuple(out)
+
+    @staticmethod
+    def _read_bytes(path: Path | None) -> bytes | None:
+        if path is None:
+            return None
+        try:
+            return path.read_bytes()
+        except OSError:
+            return None
+
+    def _load_active_profile_data(self) -> dict:
+        """Load the in-flight override or the selected profile's YAML.
+
+        Paths are under the dialog's project root. Returns an empty dict if no
+        file is found (the schema still renders, with every field as _UNSET).
+        """
+        path = self._active_profile_file()
+        if path is None:
+            return {}
+        try:
+            with open(path) as f:
+                return yaml.safe_load(f) or {}
+        except (OSError, yaml.YAMLError):
+            return {}
+
+    def _on_profile_saved_persistent(self, updated: dict) -> bool:
+        """Persist the editor's values as the selected profile.
+
+        Returns False when nothing was written, so ProfileEditScreen keeps the
+        editor (and the user's draft) open."""
+        if not self._profiles_enabled:
+            return False
+        name = self._selected_profile
         if not name:
             self.app.notify("No active profile to save", severity="error")
-            return
+            return False
+        # Refuse to overwrite when anything the save depends on changed since
+        # Edit opened — the loaded file, the base profile or the write target
+        # (edited elsewhere, or a local/ override appeared that now shadows
+        # it): saving would replace those values with the editor's stale copy.
+        self._profile_infos = None
+        if (self._edit_snapshot is not None
+                and self._take_edit_snapshot() != self._edit_snapshot):
+            self.app.notify(
+                f"Profile '{name}' changed on disk since the editor opened — "
+                "not saved. Reopen (E)dit to edit the current version.",
+                severity="error", timeout=8,
+            )
+            return False
         updated = dict(updated)
         updated["name"] = name
-        _LOCAL_PROFILES_DIR.mkdir(parents=True, exist_ok=True)
-        out_path = _LOCAL_PROFILES_DIR / f"{name}.yaml"
+        out_path = self._persistent_target()
         try:
-            with open(out_path, "w") as f:
-                yaml.safe_dump(updated, f, sort_keys=False)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            _atomic_write_yaml(out_path, updated)
         except OSError as exc:
             self.app.notify(f"Failed to save profile: {exc}", severity="error")
-            return
+            return False
+        self._profile_infos = None
+        self._edit_snapshot = None
         self.app.notify(f"Saved profile '{name}' to profiles/local/")
         # Synchronously refresh every rendered skill closure for this
         # profile (t777_20). Atomic per-file overwrites keep any open
-        # SKILL.md handles in concurrently-running agents valid.
+        # SKILL.md handles in concurrently-running agents valid. Run it in the
+        # project's root and target-root env: the renderer re-runs the
+        # scanner, which would otherwise follow an inherited PROFILES_DIR.
+        rerender = self._project_root / ".aitask-scripts" / "aitask_skill_rerender.sh"
+        failure = None
         try:
-            subprocess.run(
-                ["./.aitask-scripts/aitask_skill_rerender.sh", name],
+            result = subprocess.run(
+                [str(rerender), name],
                 check=False, capture_output=True, text=True, timeout=60,
+                cwd=str(self._project_root), env=target_root_profile_env(),
             )
-        except (OSError, subprocess.TimeoutExpired):
+            if result.returncode != 0:
+                lines = (result.stderr or "").strip().splitlines()
+                failure = f"exit {result.returncode}" + (f": {lines[-1]}" if lines else "")
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            failure = str(exc) or type(exc).__name__
+        if failure:
             self.app.notify(
-                "Profile saved but rerender helper failed — "
-                "next render will still re-check freshness.",
-                severity="warning", timeout=5,
+                f"Profile saved, but refreshing its skill variants failed "
+                f"({failure}) — the next render re-checks freshness.",
+                severity="warning", timeout=8,
             )
         if self._profile_override_name:
             # Persistent save supersedes the one-shot override — reset the
-            # dialog command back to the resolved profile name.
+            # dialog command back to the selected profile.
             self._clear_one_shot_override()
         self._refresh_profile_row()
+        return True
 
-    def _on_profile_saved_one_shot(self, updated: dict) -> None:
-        if not self.skill_name:
-            return
-        if self._profile_override_name is None:
-            unique = f"{os.getpid()}_{int(time.time() * 1000)}"
-            self._profile_override_name = f"_skillrun_{unique}"
+    def _on_profile_saved_one_shot(self, updated: dict) -> bool:
+        """Save the editor's values as this run's one-shot override. Returns
+        False when nothing was saved, so the editor stays open."""
+        if not self._profiles_enabled:
+            return False
         name = self._profile_override_name
+        if name is None:
+            unique = f"{os.getpid()}_{int(time.time() * 1000)}"
+            name = f"_skillrun_{unique}"
         updated = dict(updated)
         updated["name"] = name
         base_desc = updated.get("description") or ""
         if "(per-run override)" not in base_desc:
             updated["description"] = f"{base_desc} (per-run override)".strip()
-        _LOCAL_PROFILES_DIR.mkdir(parents=True, exist_ok=True)
-        out_path = _LOCAL_PROFILES_DIR / f"{name}.yaml"
+        # Resolve BEFORE publishing the file: when an override is already
+        # active this save rewrites the very file the current command names,
+        # so a failed resolution must leave that file as it was.
+        new_cmd = args = None
+        if self.operation:
+            args = self._profile_args(self._selected_profile, name)
+            new_cmd = self._resolve_candidate(args)
+            if not new_cmd:
+                self.app.notify(
+                    f"Failed to resolve command with override profile {name}",
+                    severity="error",
+                )
+                return False
+        local_dir = _local_profiles_dir(self._project_root)
+        out_path = local_dir / f"{name}.yaml"
         try:
-            with open(out_path, "w") as f:
-                yaml.safe_dump(updated, f, sort_keys=False)
+            local_dir.mkdir(parents=True, exist_ok=True)
+            _atomic_write_yaml(out_path, updated)
         except OSError as exc:
             self.app.notify(
                 f"Failed to write override: {exc}", severity="error"
             )
-            return
-        self.current_profile_name = name
-        self._apply_profile_override()
-        self._refresh_profile_row()
-
-    def _apply_profile_override(self) -> None:
-        if not self.operation or not self._profile_override_name:
-            return
-        new_args = self._build_command_args()
-        new_cmd = resolve_dry_run_command(
-            self._project_root,
-            self.operation,
-            *new_args,
-            agent_string=self.current_agent_string,
-        )
+            return False
         if new_cmd:
-            self.full_command = new_cmd
-            try:
-                self.query_one("#agent_cmd_input", Input).value = new_cmd
-            except Exception:
-                pass
-            self.prompt_str = (
-                f"/aitask-{self.skill_name} {' '.join(new_args)}".rstrip()
-            )
-        else:
-            self.app.notify(
-                f"Failed to resolve command with override profile "
-                f"{self._profile_override_name}",
-                severity="error",
-            )
+            self._commit_command(new_cmd, args)
+        self._profile_override_name = name
+        self.current_profile_name = name
+        self._refresh_profile_row()
+        return True
 
     def _clear_one_shot_override(self) -> None:
-        """Reset the dialog to use the base profile (no override)."""
+        """Reset the dialog to the selected profile (no override)."""
         if not self._profile_override_name:
             return
         # Leave the override file in profiles/local/ — the 1h prune handles
         # cleanup. Mid-run deletion would be a no-op anyway since the agent
         # has already read it.
+        if self.operation:
+            args = self._profile_args(self._selected_profile, None)
+            new_cmd = self._resolve_candidate(args)
+            if not new_cmd:
+                self.app.notify(
+                    "Could not resolve the command without the one-shot "
+                    "override — kept it", severity="error",
+                )
+                return
+            self._commit_command(new_cmd, args)
         self._profile_override_name = None
-        self.current_profile_name = self.default_profile
-        if not self.operation:
-            return
-        new_cmd = resolve_dry_run_command(
-            self._project_root, self.operation,
-            *self._build_command_args(),
-            agent_string=self.current_agent_string,
-        )
-        if new_cmd:
-            self.full_command = new_cmd
-            try:
-                self.query_one("#agent_cmd_input", Input).value = new_cmd
-            except Exception:
-                pass
-            if self.skill_name:
-                self.prompt_str = (
-                    f"/aitask-{self.skill_name} "
-                    f"{' '.join(self.operation_args)}"
-                ).rstrip()
+        self.current_profile_name = self._selected_profile
+        self._refresh_profile_row()
 
     @on(Button.Pressed, "#btn_change_agent")
     def _btn_change_agent(self) -> None:
@@ -1189,6 +1464,10 @@ class AgentCommandScreen(GuardedDismissMixin, ShortcutsMixin, ModalScreen):
     @on(Button.Pressed, "#btn_edit_profile")
     def _btn_edit_profile(self) -> None:
         self.action_edit_profile()
+
+    @on(Button.Pressed, "#btn_select_profile")
+    def _btn_select_profile(self) -> None:
+        self.action_select_profile()
 
     def on_key(self, event) -> None:
         if self._in_opening_window(event.key):
@@ -1221,8 +1500,13 @@ class AgentCommandScreen(GuardedDismissMixin, ShortcutsMixin, ModalScreen):
             event.prevent_default()
             return
         if event.key in ("e", "E"):
-            if self.skill_name:
+            if self._profiles_enabled:
                 self.action_edit_profile()
+            event.prevent_default()
+            return
+        if event.key in ("o", "O"):
+            if self._profiles_enabled:
+                self.action_select_profile()
             event.prevent_default()
             return
         if not self._tmux_available:

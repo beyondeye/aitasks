@@ -49,6 +49,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / ".aitask-scripts" / "lib"))
 
 from textual.app import App, ComposeResult  # noqa: E402
+from textual.geometry import Region  # noqa: E402
 from textual.widgets import Button, Input, Label, Select, TabbedContent  # noqa: E402
 
 import agent_command_screen as acs  # noqa: E402
@@ -83,12 +84,14 @@ _SHORT_PANE = (40, 30)
 # layout only the tab heights (20 -> 17 / 10) and the Direct-tab dialog height
 # (36 -> 29) changed: the tab content is sized to its content instead of padded
 # to the old 20-row cap, and every control is where it was. Regenerate only for
-# a deliberate wide-mode layout change.
+# a deliberate wide-mode layout change. t2363 added the Pr(o)file button in
+# front of (E)dit: only btn_edit_profile moved (x 19 -> 31).
 _WIDE_SIZE = (120, 40)
 _WIDE_HEADER = {
     "agent_cmd_title": (3, 2, 14, 2),
     "profile_row": (3, 4, 90, 3),
-    "btn_edit_profile": (19, 4, 10, 3),
+    "btn_select_profile": (19, 4, 11, 3),
+    "btn_edit_profile": (31, 4, 10, 3),
     "agent_row": (3, 8, 90, 3),
     "btn_change_agent": (31, 8, 10, 3),
     "agent_cmd_input": (3, 13, 90, 3),
@@ -160,7 +163,7 @@ def _isolate(test: unittest.TestCase) -> None:
         ("get_tmux_windows", lambda session: list(_WINDOWS)),
         ("load_tmux_defaults", lambda root: dict(_TMUX_DEFAULTS)),
         # It globs profiles/local/ relative to cwd — never delete repo files.
-        ("_prune_stale_skillrun_overrides", lambda: None),
+        ("_prune_stale_skillrun_overrides", lambda *a, **k: None),
     ):
         stack.enter_context(mock.patch.object(acs, name, value))
     for memory in (
@@ -729,6 +732,85 @@ class AgentCommandDialogNarrowTests(unittest.TestCase):
                     self._wide_regions(_CenteredDialogHost, tab, expected),
                     expected,
                 )
+
+    # --- Profile row in narrow mode (t2363) -------------------------------
+
+    def test_narrow_profile_row_stays_four_rows(self):
+        """Adding Pr(o)file keeps the narrow profile row at 4 rows (a 1-row
+        status line + one row of two half-width buttons): the pane has no
+        spare row for more, and both buttons sit inside the dialog."""
+        async def runner(size):
+            app = _DialogHost(narrow=True)
+            async with app.run_test(size=size) as pilot:
+                await _settle(pilot)
+                screen = app.screen
+                self.assertEqual(screen.query_one("#profile_row").region.height, 4)
+                self.assertEqual(screen.query_one("#profile_status").region.height, 1)
+                for button_id in ("btn_select_profile", "btn_edit_profile"):
+                    self._assert_inside_dialog(screen, button_id, size, str(size))
+                select = screen.query_one("#btn_select_profile").region
+                edit = screen.query_one("#btn_edit_profile").region
+                self.assertEqual(select.y, edit.y, "buttons share one row")
+
+        for size in _PANE_SIZES:
+            with self.subTest(size=size):
+                self._run(runner(size))
+
+    def test_narrow_long_profile_name_keeps_badge_and_buttons(self):
+        """A long profile name truncates with an ellipsis on the one status
+        row; the one-shot badge stays fully visible; Run / Cancel still fit on
+        open. Exercised after selecting the name and after a one-shot save."""
+        long_name = "a_very_long_local_profile_name_x"  # 32 chars
+
+        def rendered(widget) -> str:
+            """The widget's own drawn row (padding included)."""
+            width = widget.outer_size.width
+            if width <= 0:
+                return ""
+            return widget.render_lines(Region(0, 0, width, 1))[0].text
+
+        def status_text(screen) -> str:
+            label = screen.query_one("#profile_row_label")
+            badge = screen.query_one("#profile_oneshot_badge")
+            return rendered(label) + (rendered(badge) if badge.display else "")
+
+        async def runner(size, tab, with_override):
+            app = _DialogHost(narrow=True)
+            async with app.run_test(size=size) as pilot:
+                await _settle(pilot)
+                screen = app.screen
+                if tab != "tab_tmux":
+                    await _show_tab(app, pilot, tab)
+                screen._selected_profile = long_name
+                screen.current_profile_name = long_name
+                if with_override:
+                    screen._profile_override_name = "_skillrun_1_2"
+                screen._refresh_profile_row()
+                await _settle(pilot)
+                where = f"{size} {tab} override={with_override}"
+                self.assertEqual(
+                    screen.query_one("#profile_status").region.height, 1, where)
+                self._assert_inside_dialog(screen, "profile_row_label", size, where)
+                text = status_text(screen)
+                self.assertIn("…", text, f"{where}: {text!r}")
+                if with_override:
+                    self._assert_inside_dialog(
+                        screen, "profile_oneshot_badge", size, where)
+                    self.assertTrue(
+                        text.rstrip().endswith("(one-shot)"), f"{where}: {text!r}")
+                else:
+                    badge = screen.query_one("#profile_oneshot_badge")
+                    self.assertEqual(badge.region.width, 0, where)
+                self.assertEqual(
+                    screen.query_one("#agent_cmd_dialog").scroll_y, 0, where)
+                for button_id in _ACTIONS[tab]:
+                    self._assert_inside_dialog(screen, button_id, size, where)
+
+        for size in ((31, 44), (40, 44)):
+            for tab in ("tab_tmux", "tab_direct"):
+                for with_override in (False, True):
+                    with self.subTest(size=size, tab=tab, override=with_override):
+                        self._run(runner(size, tab, with_override))
 
 
 if __name__ == "__main__":

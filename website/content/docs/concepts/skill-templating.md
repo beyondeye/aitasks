@@ -33,8 +33,9 @@ such as "if your profile sets X, skip this step".
   Without a default, the skill uses the `default` profile.
 - From a shell, [`ait skillrun`]({{< relref "/docs/commands/skillrun" >}})
   `pick --profile fast 42` starts a coding agent with the skill already invoked.
-- In the launch dialog of `ait board` and other TUIs, **(E)dit** on the
-  **Profile** row changes the profile for one run or saves it for later runs.
+- In the launch dialog of `ait board` and other TUIs, **Pr(o)file** on the
+  **Profile** row picks another profile for this run, and **(E)dit** changes
+  the profile for one run or saves it for later runs.
 
 The variant folders are created automatically next to the skill, with names
 ending in `-` (such as `aitask-pick-fast-`). Never edit or commit them.
