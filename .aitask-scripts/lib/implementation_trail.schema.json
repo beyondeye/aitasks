@@ -92,7 +92,7 @@
           "additionalProperties": { "type": "string" }
         },
         "input_digest": {
-          "description": "Digest over the normalized input snapshot (member/observed task frontmatter subset: status, depends, gates, boardcol/boardidx presence, plan-file identity). Recompute-and-compare is the staleness primitive; the normalization procedure is versioned with the schema so digests are comparable only within a schema version.",
+          "description": "Digest over the normalized input snapshot (each input's kind, reference and presence; per task file: status, depends and pending gates; per plan file: its content hash. Board column and position are deliberately not inputs, so moving a card never stales a trail). Recompute-and-compare is the staleness primitive; the normalization procedure is versioned with the schema so digests are comparable only within a schema version.",
           "type": "string",
           "pattern": "^[a-f0-9]{12,64}$"
         },

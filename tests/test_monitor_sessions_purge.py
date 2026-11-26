@@ -16,8 +16,9 @@ while a monitor is open, and one property of the file they share.
     The pass is DISPATCHED, never awaited by the render path, and it is
     scheduled on its own flag so a wedged sessions wrapper cannot stop marks
     being purged (or the reverse). It runs two commands — the store's liveness
-    purge and `aitask_frozen.sh reconcile` — because retirement must not depend
-    on a TUI being open, and this is the opportunistic half of that.
+    purge and `aitask_frozen.sh reconcile`. This pass is reconcile's only
+    automatic caller — no freeze or restore path runs it — and the only other
+    route is running `aitask_frozen.sh reconcile` by hand.
 
 Everything is driven through the mixin directly: the seams are named methods for
 exactly this reason, so no Textual worker outlives the test (see
@@ -177,8 +178,8 @@ class SessionsPurgeTests(unittest.IsolatedAsyncioTestCase):
             names,
             [("aitask_agent_sessions.sh", "purge"),
              ("aitask_frozen.sh", "reconcile")],
-            "reconcile must run too — retirement cannot depend on a TUI being "
-            "open, and this is the opportunistic half of that",
+            "reconcile must run too — this pass is its only automatic caller "
+            "(no freeze/restore path runs it)",
         )
 
     async def test_it_rekeys_the_monitors_panes_from_session_to_root(self):

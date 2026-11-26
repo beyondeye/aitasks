@@ -6,9 +6,11 @@
 # reached from places that can only run a command string:
 #
 #   * a TUI keybinding (t1705_7 wires the minimonitor / monitor keys);
-#   * `tmux run-shell -b "<repo>/.aitask-scripts/aitask_frozen.sh reconcile"`,
-#     which is how a coordinator that must OUTLIVE the pane it respawns gets
-#     started — a detached tmux server job, not a child of the dying pane.
+#   * `tmux run-shell -b "<repo>/.aitask-scripts/aitask_frozen.sh restore <id>"`
+#     (or `drop <id>`),
+#     which is how a coordinator that must OUTLIVE a pane it replaces or closes
+#     gets started (restore replaces the stand-in's process, drop kills the
+#     stand-in pane) — a detached tmux server job, not a child of that pane.
 #
 # Verbs:
 #   freeze <pane_id>          freeze one agent pane into a stand-in viewer

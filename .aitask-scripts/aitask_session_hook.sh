@@ -64,10 +64,11 @@
 #
 # So a codex session id may still be missing here: on an older codex, before the
 # first turn, or after a `/new` the hook did not report. The FREEZE engine
-# covers an older codex and an unreported `/new` (t1804, Linux only): it reads the
-# rollout the agent's own process holds open (`codex_session_for_pid`) while it
-# is still alive. Before the first turn there is no rollout either, so an agent
-# frozen then has no session at all and restores via re-pick.
+# covers an older codex and an unreported `/new` (t1804; Linux and macOS since
+# t2048): it reads the rollout the agent's own process holds open
+# (`codex_session_for_pid`) while it is still alive. Before the first turn there
+# is no rollout either, so an agent frozen then has no session at all and
+# restores via re-pick.
 #
 # A restored codex therefore acks LATE, when the user first types, long after the
 # restore settled (verified by its open rollout, or by liveness). The store never

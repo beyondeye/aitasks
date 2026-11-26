@@ -2349,12 +2349,13 @@ class ReconcileTableTests(_FreezeTestCase):
 class ReconcileRestoringTests(_FreezeTestCase):
     """The `restoring` rows of the §C table.
 
-    Nothing can PRODUCE a `restoring` record until t1705_5 ships
-    `restore-begin`'s caller, so these rows are unreachable in a live run today
-    and the live suite cannot cover them. They are implemented and tested here
-    because reconcile owns the whole table: a record left `restoring` by a dead
-    coordinator has to be settled by something, and reconcile is the only thing
-    that runs.
+    The restore coordinator (`lib/agent_restore.py`) produces `restoring`
+    records through `restore-begin`, so a coordinator that dies mid-restore
+    leaves one behind. These rows live in reconcile because it owns the whole
+    table: for a restore still pending after its coordinator stops (no
+    confirm/abort ran, and no valid startup ack has settled it), reconcile
+    checks it using server-observable evidence, takes the lease only before it
+    attempts a repair, and may leave the restore pending.
 
     Every giving-up branch ends the same way — `restore-abort` (→ `aborting`),
     then the stand-in back and `standin-respawned` (→ `frozen`) — so the record

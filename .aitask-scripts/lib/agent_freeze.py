@@ -10,8 +10,9 @@ Three entry points, all reachable through `aitask_frozen.sh`:
 
 * :func:`freeze_pane`  — one pane, the §C transaction below;
 * :func:`freeze_all`   — every agent-facing pane on every aitasks tmux session;
-* :func:`reconcile`    — the §C repair table, run after every freeze, from the
-  monitor maintenance tick, and by hand.
+* :func:`reconcile`    — the §C repair table, run from the monitor maintenance
+  pass and by hand (`aitask_frozen.sh reconcile`); neither freeze nor restore
+  calls it.
 
 Two hard boundaries, both load-bearing, are **enforced in
 `lib/agent_frozen_ops.py`** — the module this engine shares with the restore
@@ -1292,10 +1293,12 @@ def _reconcile_restoring(
 ) -> str:
     """The `restoring` rows of the §C table.
 
-    The restore COORDINATOR is t1705_5; this is only the repair side, and it is
-    here because reconcile owns the whole §C table — a `restoring` record whose
-    coordinator died has to be settled by somebody, and until t1705_5 lands that
-    somebody is the only thing that runs.
+    The restore COORDINATOR is `lib/agent_restore.py`; this is only the repair
+    side, for a restore still pending after its coordinator stops (no
+    confirm/abort ran, and no valid startup ack has settled the record). It
+    checks the restore using server-observable evidence, takes the lease only
+    before it attempts a repair, and may leave the restore pending. It lives
+    here because reconcile owns the whole §C table.
 
     Every branch that gives up ends the same way: `restore-abort` (→ `aborting`,
     still owned by this nonce), then get the STAND-IN back and
@@ -1807,11 +1810,16 @@ def reconcile() -> list[str]:
     monitor maintenance tick). Returns the wire lines it produced.
 
     The whole §C table is here, `restoring` rows included, even though the
-    restore COORDINATOR is t1705_5: a `restoring` record whose coordinator died
-    has to be settled by something, and reconcile is the only thing that runs.
-    Nothing can produce such a record until t1705_5 ships `restore-begin`'s
-    caller, so those rows are unreachable today — but they are unit-tested, and
-    writing them later would mean re-deriving the table from the plan twice.
+    restore COORDINATOR is `lib/agent_restore.py`, which creates `restoring`
+    records through `restore-begin`. Such a record is normally settled directly:
+    by the coordinator's own confirm/abort, or by a valid startup ack from the
+    relaunched agent (`upsert --restore-of`: the nonce must match, and in resume
+    mode so must the previous session id), which makes it `live` and clears the
+    lease. For a restore still pending after its coordinator stops — including
+    an agent that survived but has not acked yet (interactive codex acks only at
+    its first turn) — reconcile checks it using server-observable evidence,
+    takes the lease only before it attempts a repair, and may leave the restore
+    pending.
     """
     lines: list[str] = []
     now = agent_sessions._now()

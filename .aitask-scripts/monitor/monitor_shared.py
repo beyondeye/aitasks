@@ -1886,14 +1886,26 @@ class AgentMarksMixin:
         * ``aitask_agent_sessions.sh purge --observed`` retires `live` records
           whose window or pane is gone — the observation file carries `PANE`
           rows for that, which the marks purge ignores;
-        * ``aitask_frozen.sh reconcile`` settles every non-`live` record whose
-          lease has gone stale, from server-observable facts only.
+        * ``aitask_frozen.sh reconcile`` tries to settle every non-`live` record
+          whose lease has gone stale, from server-observable facts only.
 
-        Reconcile has a second producer (the coordinator runs it after every
-        freeze/restore) precisely so retirement does not depend on a TUI being
-        open; this call is the opportunistic one. Both are best-effort — a
-        maintenance pass must never break a refresh tick — and both are given the
-        freeze budget rather than the marks budget, because reconcile can respawn
+        Reconcile is the recovery for a record left stuck in a transitional
+        state, and there are exactly two ways to invoke it: this pass — its only
+        automatic caller, first one startup grace after construction, then every
+        ``_MARKS_PURGE_INTERVAL`` — and ``aitask_frozen.sh reconcile`` run by
+        hand. No freeze or restore path calls it. A valid startup ack from a
+        relaunched agent (``upsert --restore-of``: the nonce must match, and in
+        resume mode so must the previous session id) can settle a `restoring`
+        record directly, making it `live` and clearing its lease; but the agent
+        surviving is not enough on its own, since interactive codex sends
+        SessionStart only at its first turn. Reconcile checks a pending restore
+        using server-observable evidence, takes the lease only before it
+        attempts a repair, and may leave the restore pending.
+
+        Both commands are best-effort — a maintenance pass must never break a
+        refresh tick — but their budgets differ: the purge gets the marks budget
+        (``_MARKS_CMD_TIMEOUT``), while reconcile, through ``_run_frozen_cmd``,
+        gets the freeze budget (``_FREEZE_ONE_TIMEOUT``), because it can respawn
         a stand-in.
         """
         if self._sessions_purge_inflight:
