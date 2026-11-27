@@ -1,0 +1,58 @@
+# Pinned copy for tests/test_skill_parity_runtime_vs_rendered.sh (t2365).
+# The frozen *.pre-rewrite fixtures in tests/fixtures/skills/ encode the
+# profile values below. The test reads this copy, never
+# aitasks/metadata/profiles/ (absent in a clean checkout and free to
+# drift) or seed/profiles/ (the shipped defaults, which differ).
+# Change it only together with the fixtures.
+name: fast
+description: Minimal prompts - skip confirmations, stop after plan approval
+skip_task_confirmation: true
+default_email: userconfig
+create_worktree: false
+plan_preference: use_current
+plan_preference_child: verify
+plan_verification_required: 1
+plan_verification_stale_after_hours: 24
+post_plan_action: ask
+post_plan_action_for_child: ask
+# Usage is still recorded; only the rating prompt and the verified-score update
+# are rendered away from this profile's skills.
+enableFeedbackQuestions: false
+explore_auto_continue: false
+explore_label_confirm: ask
+qa_mode: ask
+manual_verification_followup_mode: ask
+record_gates: true
+default_gates: [risk_evaluated]
+max_parallel_gates: 2
+# Default effort tier for the shadow's implementation review. Takes effect only
+# when default_profiles.shadow names this profile (project_config.yaml for the
+# team, userconfig.yaml for you personally):
+#     default_profiles:
+#       shadow: fast
+# Without that mapping the shadow resolves to 'default' and keeps prompting.
+shadow_impl_review_tier: advanced
+# SHIPPED OFF. Quoted deliberately: YAML 1.1 parses a bare `off` as the boolean
+# false (the renderer accepts both, but the quoted form says what it means).
+#
+# `warn` remains the default when the key is ABSENT -- this is an opt-OUT by the
+# shipped profiles, not a change of default. The check prompts too often to
+# ship on: measured 2026-09-17 over 131 live candidates it returns 0
+# CLEAR / 86 CLEAR_CAVEATED / 31 CONFLICT / 14 UNCHECKABLE -- 45 prompts, 34% of
+# picks -- and of 6 sampled CONFLICTs only 1 was a real edit collision; the other
+# 5 named a file one side merely runs or cites. Set `warn` or `confirm` in your
+# own profile to opt in.
+parallel_admission: "off"
+
+# The OPT-IN pre-claim parallel-safety assessment (`aitask-pick`, immediately
+# before the task is claimed). "off" -- which is also what an ABSENT key means --
+# renders the procedure away entirely: no checker invocation, no reading of
+# in-flight tasks, no prompt, and so no cost on a normal pick. Set "show"
+# (display; prompt only on a graded overlap or an unusable checker) or "ask"
+# (always prompt) to opt in. A headless profile never prompts in either mode.
+parallel_assessment: "off"
+
+# Step 8e: which option to take when the relations analysis is incomplete
+# (ask | wait | fallback | proceed). `wait` never passes --over-cap; a headless
+# profile cannot ask, so `ask` there means proceed.
+relations_incomplete_action: ask

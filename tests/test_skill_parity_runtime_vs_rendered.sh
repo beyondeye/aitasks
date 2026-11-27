@@ -71,8 +71,8 @@ RENDER="$PYTHON $PROJECT_DIR/.aitask-scripts/lib/skill_template.py"
 
 PICK_SKILL="$PROJECT_DIR/.claude/skills/aitask-pick/SKILL.md.j2"
 WORKFLOW_DIR="$PROJECT_DIR/.claude/skills/task-workflow"
-PROFILES_DIR="$PROJECT_DIR/aitasks/metadata/profiles"
 FIXTURE_DIR="$PROJECT_DIR/tests/fixtures/skills"
+PROFILES_DIR="$FIXTURE_DIR/profiles"
 
 # Verify fixtures are present (Phase 1 must have landed first)
 if [[ ! -f "$FIXTURE_DIR/aitask-pick/SKILL.md.pre-rewrite" ]]; then
