@@ -90,7 +90,10 @@ from trail_discovery import (
     _trail_versions, compute_trail_overlaps, discover_trails, load_trail_blob,
     sequenced_trail_read,
 )
+from trail_critical_path import canonical_ref, critical_path
 from trail_links import scan_linked_trails
+from trail_overlay import overlay_for_entry, overlay_freshness
+from trail_task_states import resolve_for_trail
 
 
 CODEAGENT_SCRIPT = Path(".aitask-scripts") / "aitask_codeagent.sh"
@@ -270,7 +273,12 @@ class TrailSession:
     Cross-repo status (t1957_1) has its own stamp, ``xdep_gen``. ``xdep``
     holds COMPLETED probe results only (``repo#id`` → status) and
     ``xdep_inflight`` the refs the current probe covers; a ref in neither is
-    rendered "not checked", never as a failure."""
+    rendered "not checked", never as a failure.
+
+    The highlight overlay (t2335_3) has its own stamp too, ``overlay_gen``.
+    Its advice exists only while its inputs are the ones it was computed
+    from: every refresh or replacement of them drops ``overlay_states`` (see
+    ``TrailScreenMixin._invalidate_overlay``)."""
     handle: str
     doc: dict | None = None
     error: str = ""                # fail-closed load error
@@ -287,6 +295,19 @@ class TrailSession:
     focus_col_id: str = ""
     updated: bool = False          # background change not yet seen (tab's •)
     read_seq: int = 0              # fetch-order sequence of `doc` (0 = unknown)
+    # --- Highlight overlay (t2335_3): per-tab VIEW state, never written to
+    # the trail. `highlight` is the set of task ids to mark (a sitrep
+    # direction's tasks); `overlay_states` the resolved task states the advice
+    # is computed from, or None while it is not available for the current
+    # inputs; `overlay_gen` the stamp of the latest states request;
+    # `overlay` the last computed `CriticalPath`.
+    highlight: tuple = ()
+    highlight_total: int = 0       # size of the sender's whole set
+    highlight_direction: str = ""  # the direction's slug (identity)
+    highlight_title: str = ""      # the direction's title (display)
+    overlay_states: dict | None = None
+    overlay_gen: int = 0
+    overlay: object = None
 
 
 def _session_field(name: str, default_factory):
@@ -573,6 +594,9 @@ class TrailScreenMixin:
         session.versions_fallback = list(versions)
         session.drift = None
         session.drift_gen = self._bump_trail_gen()
+        if session.highlight:
+            # The document the advice was computed from is gone.
+            self._invalidate_overlay(session)
         if session is self._trail_active:
             # Start BEFORE rendering: the render reads the xdep probe's
             # in-flight coverage, so a new member must already read
@@ -607,6 +631,174 @@ class TrailScreenMixin:
             tasks_by_id = self._live_tasks_by_id()     # once for every tab
             for session in self._trail_sessions.values():
                 self._resolve_trail_members(session, tasks_by_id)
+        # The task files were just re-read: advice computed from the previous
+        # read must not stay on screen (t2335_3). Only a session with a
+        # highlight has any; the board never does.
+        for session in self._trail_sessions.values():
+            if session.highlight:
+                self._invalidate_overlay(session)
+
+    # --- Highlight overlay (t2335_3) ---------------------------------------
+    #
+    # View state only. The advice (which cards are on the critical path, what
+    # is next) is computed by `trail_critical_path.critical_path` from three
+    # inputs: the trail document, the task states resolved by
+    # `trail_task_states` — the resolver the `critical-path` CLI verb uses, so
+    # both surfaces agree — and the session's cross-repo probe results (the
+    # same ones the cards render). The states are resolved off the UI thread.
+
+    def _invalidate_overlay(self, session) -> None:
+        """Drop ``session``'s advice and, when it still has a highlight,
+        request task states for its current inputs.
+
+        Called whenever an input is refreshed or replaced: the task files
+        (`r`, any reload), the document (reload / version watch), the
+        highlight itself (a new request, the clear key). Until the new states
+        land the cards carry the highlight marker only and the banner says
+        the states are being resolved — never advice from older inputs. The
+        fresh ``overlay_gen`` retires every result still in flight."""
+        session.overlay_states = None
+        session.overlay = None
+        session.overlay_gen = self._bump_trail_gen()
+        if session.highlight and session.doc is not None and not session.error:
+            self._trail_overlay_states_worker(
+                session, session.overlay_gen, session.doc,
+                tuple(session.highlight), self._get_local_project())
+
+    # Own group (see `_trail_link_worker`): a cancel before start would leave
+    # the banner at "resolving task states…".
+    @work(thread=True, group="trail_overlay")
+    def _trail_overlay_states_worker(self, session, gen: int, doc,
+                                     highlight: tuple, local_project: str):
+        try:
+            states = resolve_for_trail(
+                doc, highlight, local_project=local_project,
+                tasks_dir=self.tasks_dir,
+                registry_file=getattr(self.manager, "gates_registry_file",
+                                      None))
+        except Exception:
+            # Fail closed: with no states every task reads "unresolved".
+            states = {}
+        self.app.call_from_thread(self._on_trail_overlay_states, session, gen,
+                                  states)
+
+    def _on_trail_overlay_states(self, session, gen: int, states: dict):
+        # Bound to the session OBJECT and its unique stamp: a clear, a newer
+        # highlight, a reload, or a close (and a close + reopen, which makes a
+        # new session object) retires the result.
+        if (self._trail_sessions.get(session.handle) is not session
+                or session.overlay_gen != gen or not session.highlight):
+            return
+        session.overlay_states = states
+        if session is self._trail_active:
+            # In place: no re-mount, so focus and a pending card request stay.
+            self._refresh_trail_overlay()
+
+    def _trail_overlay_highlight_refs(self, session) -> frozenset:
+        local = self._get_local_project()
+        return frozenset(r for r in (canonical_ref(h, local)
+                                     for h in session.highlight) if r)
+
+    def _compute_trail_overlay(self, session):
+        """The ``CriticalPath`` for ``session`` from its current inputs, or
+        None while the task states are not available."""
+        if (not session.highlight or session.overlay_states is None
+                or session.doc is None or session.error):
+            return None
+        try:
+            return critical_path(
+                session.doc, list(session.highlight),
+                states=session.overlay_states, remote=session.xdep,
+                remote_pending=session.xdep_inflight,
+                local_project=self._get_local_project())
+        except (ValueError, AssertionError):
+            return None
+
+    def _trail_overlay_for(self, session, ref):
+        """``(kind, note)`` for member ``ref`` under ``session``'s overlay."""
+        label = ("direction" if (session.highlight_direction
+                                 or session.highlight_title) else "highlighted")
+        return overlay_for_entry(
+            ref, session.overlay,
+            highlight=self._trail_overlay_highlight_refs(session),
+            freshness=overlay_freshness(session.drift), label=label,
+            local_project=self._get_local_project())
+
+    def _refresh_trail_overlay(self) -> None:
+        """Recompute the active session's overlay and update every mounted
+        trail card and the banner IN PLACE."""
+        session = self._trail_active
+        if session is None:
+            self._refresh_trail_overlay_bar()
+            return
+        session.overlay = self._compute_trail_overlay(session)
+
+        def overlay_of(view):
+            if session.highlight:
+                return self._trail_overlay_for(session, view.entry.get("task"))
+            return ("", "")
+
+        # The views first: a card of the current render that has not been
+        # mounted or composed yet reads its view when it composes, so a
+        # result that lands in that window is not lost.
+        for view in self.__dict__.get("_trail_lane_views", ()):
+            new = overlay_of(view)
+            if view.overlay is not None or new[0]:
+                view.overlay = new
+        for card in self.query("TaskCard"):
+            view = getattr(card, "trail_view", None)
+            if view is None or not card.is_attached:
+                continue
+            new = overlay_of(view)
+            if view.overlay is None and not new[0]:
+                continue
+            card.apply_overlay(*new)
+        self._refresh_trail_overlay_bar()
+
+    def _refresh_trail_overlay_bar(self) -> None:
+        """Repaint the host's overlay banner. A host with an overlay entry
+        point overrides this; the board has none."""
+
+    def _start_xdep_for_new_overlay_keys(self) -> None:
+        """After a task reload: probe cross-repo keys nobody has checked.
+
+        `r` stays zero-subprocess for a session without a highlight. With
+        one, a key added by the reload (a new ``xdeps:`` entry) would
+        otherwise stay unchecked here while the CLI verb probes it. There is
+        ONE probe path: the session's existing full worker over the latest
+        key set. Newest wins, and its completion replaces the result map and
+        clears the whole in-flight set, so overlapping probes cannot strand a
+        key or let an older result overwrite a newer one."""
+        tasks_by_id = None
+        for session in self._trail_sessions.values():
+            if not session.highlight:
+                continue
+            if tasks_by_id is None:
+                tasks_by_id = self._live_tasks_by_id()
+            self._start_xdep_for_overlay(session, tasks_by_id)
+
+    def _start_xdep_for_overlay(self, session, tasks_by_id=None) -> None:
+        """Start ``session``'s cross-repo probe when its overlay needs a key
+        that has neither a result nor a probe in flight.
+
+        A tab with a highlight probes more than one without (the foreign
+        tasks its members' saved dependencies name: `_session_xdep_refs`), so
+        this also runs when a highlight is first put on a tab."""
+        if not session.highlight or session.doc is None or session.error:
+            return
+        keys = self._session_xdep_refs(session, tasks_by_id)
+        if any(key not in session.xdep and key not in session.xdep_inflight
+               for key in keys):
+            self._start_session_xdep(session)
+
+    def _session_xdep_refs(self, session, tasks_by_id=None) -> dict:
+        """The cross-repo refs ``session`` needs probed: what its cards show,
+        plus — only with a highlight — what the overlay's advice reads."""
+        if tasks_by_id is None:
+            tasks_by_id = self._live_tasks_by_id()
+        return trail_xdep_refs(session.doc, tasks_by_id,
+                               self._get_local_project(),
+                               advice=bool(session.highlight))
 
     def _resolve_trail_members(self, session, tasks_by_id=None) -> None:
         """Warm the manager's archive cache for ``session``'s members by running
@@ -661,6 +853,8 @@ class TrailScreenMixin:
         order = list(self._trail_sessions)
         idx = order.index(handle)
         del self._trail_sessions[handle]
+        # Retire a states result in flight for the closed tab (t2335_3).
+        session.overlay_gen = self._bump_trail_gen()
         if self._trail_watch_handle == handle:
             self._stop_trail_watch()
         if session is self._trail_active:
@@ -945,12 +1139,18 @@ class TrailScreenMixin:
     def action_trail_refresh_local(self):
         """`r` in By-Trail: reload task files from disk and re-project the
         CACHED trail document. Zero subprocesses, no agent, no artifact read —
-        a card whose frontmatter status changed on disk updates immediately."""
+        a card whose frontmatter status changed on disk updates immediately.
+
+        One exception (t2335_3): a tab with a highlight overlay whose reload
+        found a cross-repo key that was never checked starts the cross-repo
+        probe, so the overlay's advice is not left reading "unchecked"."""
         if self._modal_is_active():
             return
         focused = self._focused_card()
         refocus = focused.task_data.filename if focused else ""
         self._load_trail_tasks()           # file I/O; archive reads (see there)
+        # Before the render, which reads the probe's in-flight coverage.
+        self._start_xdep_for_new_overlay_keys()
         self._rerender_trail(refocus)
 
     def action_trail_refresh_drift(self):
@@ -1334,11 +1534,24 @@ class TrailScreenMixin:
         """Project the active trail onto the live By-Topic task universe."""
         drift_by_ref = trail_drift_by_ref(
             self._trail_drift[1] if self._trail_drift else [])
-        return build_trail_lanes(
+        lanes = build_trail_lanes(
             self._trail_doc, self._live_tasks_by_id(), self._get_local_project(),
             self.manager.find_task_including_archived, drift_by_ref,
             xdep_status=self._trail_xdep,
             xdep_inflight=self._trail_xdep_inflight)
+        session = self._trail_active
+        # The views of the render in progress: `_refresh_trail_overlay`
+        # updates them along with the mounted cards.
+        self._trail_lane_views = [view for lane in lanes
+                                  for view in lane.entries]
+        if session is not None and session.highlight:
+            # Highlight overlay (t2335_3). Without a highlight this is a
+            # no-op and every view keeps `overlay = None` — the board's case.
+            session.overlay = self._compute_trail_overlay(session)
+            for view in self._trail_lane_views:
+                view.overlay = self._trail_overlay_for(
+                    session, view.entry.get("task"))
+        return lanes
 
     def _open_trail_select(self, rescan: bool = False, then=None):
         """Open the trail-selection modal, running discovery when needed.
@@ -1585,8 +1798,7 @@ class TrailScreenMixin:
         Cached results stay shown while the new probe runs."""
         if session.doc is None or session.error:
             return
-        refs = trail_xdep_refs(session.doc, self._live_tasks_by_id(),
-                               self._get_local_project())
+        refs = self._session_xdep_refs(session)
         session.xdep_gen = self._bump_trail_gen()
         session.xdep_inflight = frozenset(refs)
         if refs:

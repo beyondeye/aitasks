@@ -1013,7 +1013,10 @@ class BindingOwnershipTests(TrailsAppTestBase):
 
     def test_every_trails_row_has_an_identical_board_twin(self):
         board = _rows(self.ab.KanbanApp.BINDINGS)
-        tab_actions = {b.action for b in self.ta.TRAIL_TAB_BINDINGS}
+        # Trails-only rows: the tab keys (t1895) and the highlight overlay's
+        # clear key (t2335_3).
+        tab_actions = {b.action for b in (*self.ta.TRAIL_TAB_BINDINGS,
+                                          *self.ta.TRAIL_OVERLAY_BINDINGS)}
         for b in self.ta.TrailsApp.BINDINGS:
             if b.action in MIXIN_ACTIONS or b.action in tab_actions:
                 continue
@@ -1025,8 +1028,13 @@ class BindingOwnershipTests(TrailsAppTestBase):
         """The tab keys (t1895) are this App's own `board`-scope rows: the board
         declares none of their actions and binds none of their keys, so they
         can neither shadow nor be shadowed by a Kanban row."""
-        tab_rows = self.ta.TRAIL_TAB_BINDINGS
-        self.assertTrue(tab_rows)
+        # The highlight overlay's clear key (t2335_3) is a trails-only row
+        # under the same rule.
+        tab_rows = [*self.ta.TRAIL_TAB_BINDINGS,
+                    *self.ta.TRAIL_OVERLAY_BINDINGS]
+        self.assertTrue(self.ta.TRAIL_TAB_BINDINGS)
+        self.assertEqual([b.key for b in self.ta.TRAIL_OVERLAY_BINDINGS],
+                         ["h"])
         board_actions = {b.action for b in self.ab.KanbanApp.BINDINGS}
         board_keys = {k for b in self.ab.KanbanApp.BINDINGS
                       for k in b.key.split(",")}
@@ -2231,22 +2239,42 @@ class _PaneStore:
     def mark_cap(self, pane):
         self.cap_log.append(("mark_cap", pane))
         self.order.append(("mark_cap", pane))
+        self.order_all.append(("mark_cap", pane))
         self.opts.setdefault(pane, {})["cap"] = "1"
         return True
 
     def unmark_cap(self, pane):
         self.cap_log.append(("unmark_cap", pane))
         self.order.append(("unmark_cap", pane))
+        self.order_all.append(("unmark_cap", pane))
         self.opts.get(pane, {}).pop("cap", None)
+        return True
+
+    # The highlight-form capability stamp (t2335_3). Its own log, so the verb
+    # sequences the older tests pin on `log` / `cap_log` / `order` stay exact;
+    # `order_all` interleaves every stamp for the tests that need the order.
+    def mark_hl(self, pane):
+        self.hl_log.append(("mark_hl", pane))
+        self.order_all.append(("mark_hl", pane))
+        self.opts.setdefault(pane, {})["hl"] = "1"
+        return True
+
+    def unmark_hl(self, pane):
+        self.hl_log.append(("unmark_hl", pane))
+        self.order_all.append(("unmark_hl", pane))
+        self.opts.get(pane, {}).pop("hl", None)
         return True
 
     def patches(self, ta):
         self.cap_log = getattr(self, "cap_log", [])
         self.order = getattr(self, "order", [])
+        self.hl_log = getattr(self, "hl_log", [])
+        self.order_all = getattr(self, "order_all", [])
 
         def logged(verb, fn):
             def run(pane, *args):
                 self.order.append((verb, pane))
+                self.order_all.append((verb, pane))
                 return fn(pane, *args)
             return run
         return [patch.object(ta, "pane_on_gateway_server", logged("verify", self.verify)),
@@ -2257,6 +2285,8 @@ class _PaneStore:
                 # (patched) gateway check passes.
                 patch.object(ta, "mark_trails_card_focus", self.mark_cap),
                 patch.object(ta, "unmark_trails_card_focus", self.unmark_cap),
+                patch.object(ta, "mark_trails_highlight", self.mark_hl),
+                patch.object(ta, "unmark_trails_highlight", self.unmark_hl),
                 # Polls are driven by the test, never by the timer.
                 patch.object(ta, "TRAIL_FOCUS_POLL_SECONDS", 3600)]
 
@@ -3294,6 +3324,1459 @@ class LinkedTrailsTabTests(TrailsAppTestBase):
             app._reconcile_discovered_trails([info])
             self.assertNotEqual(app._trail_active.doc, original)
         self._revision_case(change, expect_modal=False)
+
+
+# --- The highlight overlay (t2335_3) ------------------------------------------
+
+import gzip as _gzip  # noqa: E402
+import json as _json  # noqa: E402
+import tarfile as _tarfile  # noqa: E402
+import threading as _threading  # noqa: E402
+
+import cross_repo_deps as _cross_repo_deps  # noqa: E402
+import trail_critical_path as _tcp  # noqa: E402
+import trail_gather as _trail_gather  # noqa: E402
+import trail_schema as _trail_schema  # noqa: E402
+import trail_task_states as _tts  # noqa: E402
+
+OV_TS = "2026-07-23T10:00:00Z"
+OV_PASS_MARK = ("> **✅ gate:{gate}** run=2026-01-01T00:00:00Z status=pass "
+                "attempt=1 type=human")
+KEY7 = "otherproj#7"
+KEY8 = "otherproj#8"
+KEY9 = "otherproj#9"
+
+#: Members: 9100 (Ready), 9101 (depends on 9100), 9102 (depends on the outside
+#: task 9110), 9103 (Postponed), 9104 (Implementing), 9105 (a cross-repo
+#: prerequisite), 9106 (Done), 9107 (Ready, free). Not members: 9110 and 9120.
+OVERLAY_TOPOLOGY = (
+    bf.FixtureTask(task_id="9100", slug="root"),
+    bf.FixtureTask(task_id="9101", slug="dep", extra={"depends": [9100]}),
+    bf.FixtureTask(task_id="9102", slug="outdep", extra={"depends": [9110]}),
+    bf.FixtureTask(task_id="9103", status="Postponed", slug="hold"),
+    bf.FixtureTask(task_id="9104", status="Implementing", slug="busy"),
+    bf.FixtureTask(task_id="9105", slug="xdep",
+                   extra={"xdeprepo": "otherproj", "xdeps": [7]}),
+    bf.FixtureTask(task_id="9106", status="Done", slug="done"),
+    bf.FixtureTask(task_id="9107", slug="free"),
+    bf.FixtureTask(task_id="9110", slug="outside"),
+    bf.FixtureTask(task_id="9120", slug="stranger",
+                   extra={"depends": [9101]}),
+)
+OVERLAY_MEMBERS = ("9100", "9101", "9102", "9103", "9104", "9105", "9106",
+                   "9107")
+
+
+def _overlay_doc(ids=OVERLAY_MEMBERS, *, title="Alpha trail", foreign=(),
+                 trail_id="trail-overlay") -> dict:
+    """A schema-valid trail (so the CLI verb reads the very document the TUI
+    renders): one wave of `core` entries, plus foreign ghost members."""
+    doc = _xdep_doc([str(i) for i in ids], list(foreign))
+    doc.update({
+        "title": title, "trail_id": trail_id,
+        "schema_version": (_trail_schema.load_schema()["properties"]
+                           ["schema_version"]["const"]),
+        "owner": f"aitasks#{ids[0]}",
+        "scope": {"kind": "ad_hoc", "topics": []},
+        "generation": {
+            "generated_at": OV_TS,
+            "generator": {"agent_string": "test/agent"},
+            "input_digest": "0" * 64,
+            "inputs": [{"ref": f"aitasks#{ids[0]}", "kind": "task_file"}],
+        },
+        "freshness": {"state": "current", "checked_at": OV_TS},
+        "evidence": [{"evidence_id": "ev1", "source_type": "board_state",
+                      "ref": "board", "observed_at": OV_TS, "summary": "s"}],
+    })
+    return doc
+
+
+class OverlayTestBase(bf.PristineTreeMixin, TrailsAppTestBase):
+    """A tree whose statuses and dependencies the overlay tests control.
+
+    The tree is restored before every test; a test that ADDS a file removes
+    it itself (`self.addCleanup`)."""
+
+    FIXTURE_TASKS = OVERLAY_TOPOLOGY
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._snapshot_pristine()
+
+    # --- the tree ------------------------------------------------------------
+
+    def task_file(self, task_id: str) -> Path:
+        base = (self.tree / ".aitask-data" / "aitasks").resolve()
+        [path] = list(base.glob(f"t{task_id}_*.md"))
+        return path
+
+    def set_field(self, task_id: str, **fields) -> None:
+        """Rewrite frontmatter keys of one task file (added when absent)."""
+        path = self.task_file(task_id)
+        head, sep, body = path.read_text(encoding="utf-8")[4:].partition(
+            "\n---\n")
+        lines = head.split("\n")
+        for key, value in fields.items():
+            rendered = (f"{key}: [{', '.join(str(v) for v in value)}]"
+                        if isinstance(value, (list, tuple))
+                        else f"{key}: {value}")
+            for i, line in enumerate(lines):
+                if line.startswith(f"{key}:"):
+                    lines[i] = rendered
+                    break
+            else:
+                lines.append(rendered)
+        path.write_text("---\n" + "\n".join(lines) + sep + body,
+                        encoding="utf-8")
+
+    def add_gate_pass(self, task_id: str, gate="review_approved") -> None:
+        self.set_field(task_id, status="Implementing", gates=[gate])
+        path = self.task_file(task_id)
+        path.write_text(path.read_text(encoding="utf-8")
+                        + "\n## Gate Runs\n\n"
+                        + OV_PASS_MARK.format(gate=gate) + "\n",
+                        encoding="utf-8")
+
+    def bundle_done_task(self, task_id: str) -> None:
+        """Put a Done task in a numbered archive bundle, and nowhere else."""
+        base = (self.tree / ".aitask-data" / "aitasks").resolve()
+        number = int(task_id)
+        d = base / "archived" / f"_b{number // 1000}"
+        d.mkdir(parents=True, exist_ok=True)
+        payload = b"---\nstatus: Done\npriority: low\n---\nbody\n"
+        raw = io.BytesIO()
+        with _tarfile.open(fileobj=raw, mode="w") as tar:
+            info = _tarfile.TarInfo(f"t{task_id}_bundled.md")
+            info.size = len(payload)
+            tar.addfile(info, io.BytesIO(payload))
+        path = d / f"old{number // 100}.tar.gz"
+        path.write_bytes(_gzip.compress(raw.getvalue()))
+        self.addCleanup(lambda: (path.unlink(missing_ok=True),))
+
+    # --- seams ---------------------------------------------------------------
+
+    def infos(self):
+        return [self.info_for(HANDLE_A, _overlay_doc()),
+                self.info_for(HANDLE_B, _overlay_doc(
+                    ("9107", "9100"), title="Beta trail",
+                    trail_id="trail-overlay-b"))]
+
+    def info_for(self, handle, doc):
+        return TrailInfo(handle=handle, owner_id="9100", owner_archived=False,
+                         owner_folded=False, name=doc["title"], doc=doc)
+
+    def seams(self, *, infos=None, drift=("CURRENT", []), remote=None,
+              probes=None, extra_on_rescan=None, gate=None):
+        """discover / drift / load / probe patches. ``remote`` maps a
+        ``repo#id`` key to its status (a missing key probes as unreachable);
+        the same stub serves the TUI's worker and the CLI verb. With ``gate``
+        every scan after the first waits on it and then also returns
+        ``extra_on_rescan``."""
+        infos = list(infos if infos is not None else self.infos())
+        remote = remote if remote is not None else {}
+        probes = probes if probes is not None else []
+        calls = {"discover": 0}
+
+        def discover():
+            calls["discover"] += 1
+            found = [TrailInfo(**vars(i)) for i in infos]
+            if calls["discover"] > 1 and extra_on_rescan is not None:
+                if gate is not None:
+                    gate.wait(10)
+                found.append(extra_on_rescan)
+            return found, []
+
+        def load(handle):
+            known = infos + ([extra_on_rescan] if extra_on_rescan else [])
+            return next(i.doc for i in known if i.handle == handle), "", []
+
+        def probe(repo, task_id):
+            key = f"{repo}#{task_id}"
+            probes.append(key)
+            return remote.get(key, "")
+
+        drift_fn = drift if callable(drift) else (lambda handle: drift)
+        return [patch.object(self.ts, "discover_trails", discover),
+                patch.object(self.ts, "run_trail_drift", drift_fn),
+                patch.object(self.ts, "load_trail_blob", load),
+                patch.object(self.ts, "probe_xdep_status", probe),
+                patch.object(_cross_repo_deps, "probe_xdep_status", probe)]
+
+    def run_app(self, body, *, seams=None, store=None, size=(200, 48),
+                prepare=None, **app_kwargs):
+        """Boot an App under the seams and run ``body(app, pilot)``.
+        ``prepare(app)`` runs before boot (to replace a worker)."""
+        async def go():
+            patches = list(seams if seams is not None else self.seams())
+            if store is not None:
+                patches += store.patches(self.ta)
+            app = bf.make_trails_app(**app_kwargs)
+            app._t_notes = NoteRecorder(app)
+            if prepare is not None:
+                prepare(app)
+            with contextlib.ExitStack() as ctx:
+                for p in patches:
+                    ctx.enter_context(p)
+                async with app.run_test(size=size) as pilot:
+                    await self._settle(app, pilot)
+                    await body(app, pilot)
+                    await self._settle(app, pilot)
+            return app
+        return self._run(go())
+
+    # --- workers under test control -----------------------------------------
+
+    @staticmethod
+    def hold_states(app) -> list:
+        """Replace the states worker: record the request, deliver nothing."""
+        held = []
+        app._trail_overlay_states_worker = (
+            lambda session, gen, doc, highlight, local: held.append(
+                (session, gen, doc, highlight, local)))
+        return held
+
+    def deliver_states(self, app, request) -> None:
+        """Land one held states request with the REAL resolver's answer."""
+        session, gen, doc, highlight, local = request
+        states = _tts.resolve_for_trail(
+            doc, highlight, local_project=local, tasks_dir=app.tasks_dir,
+            registry_file=app.manager.gates_registry_file)
+        app._on_trail_overlay_states(session, gen, states)
+
+    @staticmethod
+    def hold_xdep(app) -> list:
+        """Replace the xdep worker: record ``(gen, handle, refs)``."""
+        held = []
+        app._trail_xdep_worker = (
+            lambda gen, handle, refs: held.append((gen, handle, dict(refs))))
+        return held
+
+    @staticmethod
+    def deliver_xdep(app, request, statuses: dict) -> None:
+        gen, handle, refs = request
+        app._on_trail_xdep(gen, handle,
+                           {key: statuses.get(key, "") for key in refs})
+
+    # --- reading the screen --------------------------------------------------
+
+    def card(self, app, ref):
+        ref = ref if "#" in str(ref) else f"aitasks#{ref}"
+        for card in app.query(self.ab.TaskCard):
+            entry = getattr(card, "trail_entry", None)
+            if entry is not None and card.is_attached \
+                    and entry.get("task") == ref:
+                return card
+        return None
+
+    def marker(self, app, ref) -> str:
+        card = self.card(app, ref)
+        if card is None:
+            return "<no card>"
+        labels = list(card.query(".trail-overlay"))
+        self.assertLessEqual(len(labels), 1, "one overlay line per card")
+        return str(labels[0].render()) if labels else ""
+
+    def markers(self, app) -> dict:
+        out = {}
+        for card in app.query(self.ab.TaskCard):
+            entry = getattr(card, "trail_entry", None)
+            if entry is None or not card.is_attached:
+                continue
+            text = self.marker(app, entry.get("task"))
+            if text:
+                out[entry.get("task").split("#", 1)[1]
+                    if entry.get("task").startswith("aitasks#")
+                    else entry.get("task")] = text
+        return out
+
+    @staticmethod
+    def border(card) -> str:
+        return card.styles.border_top[0]
+
+    def bar(self, app) -> str:
+        bar = app.query_one("#trail_overlay")
+        return bar.text if bar.display else ""
+
+    def line_of(self, app, ref, css) -> str:
+        labels = list(self.card(app, ref).query(css))
+        return str(labels[0].render()) if labels else ""
+
+    # --- the CLI verb over the same tree and document ------------------------
+
+    def cli(self, doc, highlight) -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "trail.json"
+            path.write_text(_json.dumps(doc), encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                rc = _trail_gather.main(["critical-path", "--trail", str(path),
+                                         "--highlight", ",".join(highlight)])
+        self.assertEqual(rc, 0, out.getvalue())
+        lines = out.getvalue().splitlines()
+        self.assertTrue(lines and lines[0].startswith("TRAIL:"), lines)
+        return lines
+
+    @staticmethod
+    def cli_sets(lines) -> dict:
+        """The verb's answer as comparable sets."""
+        out = {"highlight": {}, "path": {}, "advisory": set(),
+               "outside": set(), "released": set(), "landed": set(),
+               "xdep": set(), "next": [], "not_in_trail": set(),
+               "blocked_by": set()}
+        for line in lines:
+            prefix, _, rest = line.partition(":")
+            f = rest.split("|")
+            if prefix == "HIGHLIGHT":
+                out["highlight"][f[0]] = f[3]
+            elif prefix == "PATH":
+                out["path"][f[0]] = f[4]
+            elif prefix == "ADVISORY":
+                out["advisory"].add(f[0])
+            elif prefix == "OUTSIDE":
+                out["outside"].add((f[0], f[1]))
+            elif prefix == "RELEASED":
+                out["released"].add(f[0])
+            elif prefix == "LANDED":
+                out["landed"].add(f[0])
+            elif prefix == "XDEP":
+                out["xdep"].add((f[0], f[1], f[3] == "blocked"))
+            elif prefix == "NEXT":
+                out["next"].append(f[0])
+            elif prefix == "NOT_IN_TRAIL":
+                out["not_in_trail"].add((f[0], f[1]))
+            elif prefix == "BLOCKED_BY":
+                out["blocked_by"].add((f[0], f[1], f[3], f[4], f[5]))
+        return out
+
+    @staticmethod
+    def tui_sets(result) -> dict:
+        """The overlay's answer (a `CriticalPath`) in the same shape."""
+        return {
+            "highlight": {n.ref: n.readiness for n in result.highlighted},
+            "path": {n.ref: n.readiness for n in result.path},
+            "advisory": {row[0] for row in result.advisory},
+            "outside": {(row[0], row[1]) for row in result.outside},
+            "released": {row[0] for row in result.released},
+            "landed": {row[0] for row in result.landed},
+            "xdep": {(row[0], row[1], row[3]) for row in result.cross_repo},
+            "next": list(result.next_actionable),
+            "not_in_trail": {(row[0], row[1]) for row in result.not_in_trail},
+            "blocked_by": {(e[0], e[1], e[2], e[3], e[4] or "-")
+                           for e in result.blocked_by},
+        }
+
+    def assertParity(self, app, doc, highlight) -> dict:
+        """The CLI verb and the active tab's overlay give the same sets."""
+        session = app._trail_active
+        self.assertIsNotNone(session.overlay, "the overlay has no advice")
+        cli = self.cli_sets(self.cli(doc, highlight))
+        self.assertEqual(self.tui_sets(session.overlay), cli)
+        return cli
+
+
+class OverlayFixtureTests(OverlayTestBase):
+
+    def test_the_fixture_document_is_schema_valid(self):
+        for info in self.infos():
+            self.assertEqual(_trail_schema.validate_trail(info.doc), [])
+        self.assertEqual(_trail_schema.validate_trail(
+            _overlay_doc(foreign=[XREF])), [])
+
+
+class OverlayBootTests(OverlayTestBase):
+    """`--highlight`: markers on the cards, the banner row, the clear key."""
+
+    def boot(self, body, highlight=("9101",), **kwargs):
+        kwargs.setdefault("initial_highlight_direction", "ci")
+        kwargs.setdefault("initial_highlight_title", "Stabilize CI")
+        return self.run_app(body, initial_trail=HANDLE_A,
+                            initial_highlight=highlight, **kwargs)
+
+    def test_boot_marks_the_cards_and_names_the_overlay(self):
+        async def body(app, pilot):
+            self.assertEqual(self.markers(app), {
+                "9101": "★ direction · blocked by 1",
+                "9100": "» critical path · next"})
+            self.assertEqual(self.border(self.card(app, "9101")), "heavy")
+            self.assertNotEqual(self.border(self.card(app, "9102")), "heavy")
+            # the focused card (9100) wears its focus border, not an idle one
+            self.assertEqual(self.border(self.card(app, "9100")), "double")
+            bar = self.bar(app)
+            self.assertTrue(bar.startswith(
+                "★ direction: Stabilize CI · 1 highlighted · "
+                "» 1 on the critical path"), bar)
+            self.assertIn("next t9100", bar)
+            self.assertTrue(bar.endswith("h clears"), bar)
+            self.assertIn("★", app.query_one("#trail_tabs").render().plain)
+            # glyph plus a text attribute, never colour alone
+            label = self.card(app, "9101").query(".trail-overlay").first()
+            self.assertTrue(label.has_class("trail-overlay-highlight"))
+            self.assertTrue(self.card(app, "9100").query(
+                ".trail-overlay").first().has_class("trail-overlay-path"))
+        self.boot(body)
+
+    def test_before_the_states_land_only_the_highlight_is_claimed(self):
+        box = {}
+
+        def prepare(app):
+            box["held"] = self.hold_states(app)
+
+        async def body(app, pilot):
+            held = box["held"]
+            self.assertEqual(self.markers(app), {"9101": "★ direction"})
+            self.assertEqual(self.border(self.card(app, "9101")), "heavy")
+            bar = self.bar(app)
+            self.assertIn("resolving task states…", bar)
+            self.assertNotIn("next", bar)
+            self.assertNotIn("critical path", bar)
+            self.assertEqual(len(held), 1)
+            self.deliver_states(app, held[0])
+            await self._settle(app, pilot)
+            self.assertEqual(self.marker(app, "9100"),
+                             "» critical path · next")
+            self.assertEqual(self.marker(app, "9101"),
+                             "★ direction · blocked by 1")
+            self.assertNotIn("resolving", self.bar(app))
+        self.boot(body, prepare=prepare)
+
+    def test_h_clears_in_place_and_is_hidden_afterwards(self):
+        async def body(app, pilot):
+            cards = [id(c) for c in app.query(self.ab.TaskCard)]
+            focused = self._focused_filename(app)
+            self.assertTrue(app.check_action("trail_overlay_clear", ()))
+            await pilot.press("h")
+            await self._settle(app, pilot)
+            self.assertEqual(self.markers(app), {})
+            self.assertEqual(self.bar(app), "")
+            self.assertNotEqual(self.border(self.card(app, "9101")), "heavy")
+            self.assertEqual([id(c) for c in app.query(self.ab.TaskCard)],
+                             cards, "the clear must not re-mount the cards")
+            self.assertEqual(self._focused_filename(app), focused)
+            self.assertTrue(app._t_notes.has("Highlight cleared"))
+            self.assertFalse(app.check_action("trail_overlay_clear", ()))
+            self.assertNotIn("★",
+                             app.query_one("#trail_tabs").render().plain)
+            session = app._trail_active
+            self.assertEqual((session.highlight, session.highlight_title,
+                              session.overlay), ((), "", None))
+            before = len(app._t_notes.notes)
+            await pilot.press("h")
+            await self._settle(app, pilot)
+            self.assertEqual(len(app._t_notes.notes), before)
+        self.boot(body)
+
+    def test_the_overlay_never_writes_the_trail_or_the_tasks(self):
+        before = bf.snapshot(self.tree)
+
+        async def body(app, pilot):
+            await pilot.press("r")
+            await self._settle(app, pilot)
+            await pilot.press("h")
+            await self._settle(app, pilot)
+        app = self.boot(body)
+        self.assertEqual(bf.snapshot(self.tree), before)
+        self.assertEqual(app._trail_session(HANDLE_A).doc, _overlay_doc())
+
+    def test_the_overlay_is_per_tab(self):
+        async def body(app, pilot):
+            self.assertIn("9101", self.markers(app))
+            await pilot.press("s")
+            await self._wait_screen(app, pilot,
+                                    self.ab.board_trail_view.TrailSelectScreen)
+            await pilot.press("down")
+            await pilot.press("enter")
+            await self._settle(app, pilot)
+            self.assertEqual(app.active_trail_handle, HANDLE_B)
+            self.assertEqual(self.markers(app), {})
+            self.assertEqual(self.bar(app), "")
+            self.assertFalse(app.check_action("trail_overlay_clear", ()))
+            await pilot.press("[")
+            await self._settle(app, pilot)
+            self.assertEqual(app.active_trail_handle, HANDLE_A)
+            self.assertEqual(self.markers(app), {
+                "9101": "★ direction · blocked by 1",
+                "9100": "» critical path · next"})
+            self.assertIn("Stabilize CI", self.bar(app))
+        self.boot(body)
+
+    def test_a_stale_or_unknown_trail_qualifies_next(self):
+        for drift, card_text, bar_text in (
+                (("STALE", [("status_changed", "aitasks#9101", "x")]),
+                 "» critical path · next? (trail stale)",
+                 "next t9100 (trail stale — R refreshes)"),
+                (("UNAVAILABLE:infra", []),
+                 "» critical path · next? (freshness unknown)",
+                 "next? t9100 (freshness unknown)")):
+            with self.subTest(drift=drift[0]):
+                async def body(app, pilot, card_text=card_text,
+                               bar_text=bar_text):
+                    self.assertEqual(self.marker(app, "9100"), card_text)
+                    self.assertIn(bar_text, self.bar(app))
+                self.boot(body, seams=self.seams(drift=drift))
+
+    def test_a_drift_result_updates_the_qualifier(self):
+        verdicts = [("CURRENT", [])]
+
+        async def body(app, pilot):
+            self.assertEqual(self.marker(app, "9100"),
+                             "» critical path · next")
+            verdicts[0] = ("STALE", [])
+            await pilot.press("d")
+            await self._settle(app, pilot)
+            self.assertEqual(self.marker(app, "9100"),
+                             "» critical path · next? (trail stale)")
+        self.boot(body, seams=self.seams(drift=lambda handle: verdicts[0]))
+
+    def test_while_freshness_is_being_checked_next_is_qualified(self):
+        def prepare(app):
+            app._trail_drift_worker = lambda gen, handle: None
+
+        async def body(app, pilot):
+            self.assertEqual(self.marker(app, "9100"),
+                             "» critical path · next? (checking…)")
+        self.boot(body, prepare=prepare)
+
+    def test_a_truncated_request_shows_the_count_at_any_width(self):
+        async def body(app, pilot):
+            bar = self.bar(app)
+            self.assertIn("1 highlighted (showing 1 of 300)", bar)
+            self.assertLessEqual(len(bar), 60)
+        self.boot(body, initial_highlight_total=300, size=(60, 40))
+
+    def test_the_banner_names_outside_and_cross_repo_prerequisites(self):
+        async def body(app, pilot):
+            bar = self.bar(app)
+            self.assertIn("1 outside the trail (not followed)", bar)
+            self.assertIn("1 cross-repo blocker (not followed)", bar)
+            self.assertNotIn("next", bar)
+            self.assertEqual(self.marker(app, "9105"),
+                             "★ direction · blocked by 1")
+            self.assertEqual(self.line_of(app, "9105", ".trail-xdep-blocked"),
+                             "🌐 blocked (cross-repo)")
+            self.assertEqual(self.marker(app, "9102"),
+                             "★ direction · blocked by 1")
+        self.boot(body, highlight=("9102", "9105"),
+                  seams=self.seams(remote={KEY7: "Implementing"}))
+
+    def test_title_shapes_and_the_fallback_labels(self):
+        cases = (
+            (dict(initial_highlight_title="Ünïcode | pipes ★"),
+             "★ direction: Ünïcode | pipes ★ · ", "★ direction · "),
+            (dict(initial_highlight_title="a\x07b"),
+             "★ direction: a�b · ", "★ direction · "),
+            (dict(initial_highlight_title="--follow-up"),
+             "★ direction: --follow-up · ", "★ direction · "),
+            (dict(initial_highlight_title="", ),
+             "★ direction: ci · ", "★ direction · "),
+            (dict(initial_highlight_title="",
+                  initial_highlight_direction=""),
+             "★ highlight · ", "★ highlighted · "),
+        )
+        for kwargs, bar_head, card_head in cases:
+            with self.subTest(kwargs=kwargs):
+                async def body(app, pilot, bar_head=bar_head,
+                               card_head=card_head):
+                    self.assertTrue(self.bar(app).startswith(bar_head),
+                                    self.bar(app))
+                    self.assertTrue(
+                        self.marker(app, "9101").startswith(card_head))
+                self.boot(body, **kwargs)
+
+    def test_a_highlighted_task_that_is_not_in_the_trail_is_counted(self):
+        async def body(app, pilot):
+            bar = self.bar(app)
+            self.assertIn("2 highlighted", bar)
+            self.assertIn("1 not in trail", bar)
+            # 9120 depends on member 9101, which depends on 9100.
+            self.assertEqual(self.markers(app), {
+                "9107": "★ direction · next",
+                "9101": "» critical path · blocked",
+                "9100": "» critical path · next"})
+        self.boot(body, highlight=("9107", "9120"))
+
+    # --- main() ------------------------------------------------------------
+
+    def test_main_passes_the_highlight(self):
+        titles = ("Stabilize CI", "Ünïcode | pipes ★", "--follow-up", "-x")
+        for title in titles:
+            with self.subTest(title=title), \
+                    patch.object(self.ta, "TrailsApp") as app_cls:
+                self.ta.main(["--trail", HANDLE_A,
+                              "--highlight=t12,13_2,proj#t14,12",
+                              "--highlight-total=40",
+                              "--highlight-direction=ci-stab",
+                              f"--highlight-title={title}"])
+                kw = app_cls.call_args.kwargs
+                self.assertEqual(kw["initial_highlight"],
+                                 ("12", "13_2", "proj#14"))
+                self.assertEqual(kw["initial_highlight_total"], 40)
+                self.assertEqual(kw["initial_highlight_direction"], "ci-stab")
+                self.assertEqual(kw["initial_highlight_title"], title)
+        with patch.object(self.ta, "TrailsApp") as app_cls:
+            self.ta.main(["--trail", HANDLE_A])
+            kw = app_cls.call_args.kwargs
+            self.assertIsNone(kw["initial_highlight"])
+            self.assertEqual(kw["initial_highlight_total"], 0)
+
+    def test_the_writers_cold_argv_parses_back_through_main(self):
+        """`launch_or_focus_trails` builds the cold command line and `main()`
+        parses it: the two ends agree on every value, including a title that
+        starts with `-` and a set that was cut."""
+        import agent_launch_utils as alu
+        ids = [str(n) for n in range(1, 258)]                  # 257
+        for title in ("Stabilize CI", "Ünïcode | pipes ★", "--follow-up",
+                      "-x"):
+            with self.subTest(title=title):
+                calls = []
+
+                def run(args, timeout=5.0):
+                    calls.append(list(args))
+                    return 0, ""
+
+                with patch.object(alu._TMUX, "run", run), \
+                        patch.object(alu, "trails_supports_highlight",
+                                     return_value=True), \
+                        patch.object(alu, "trails_supports_task_focus",
+                                     return_value=True):
+                    ok, warning = alu.launch_or_focus_trails(
+                        "sess", Path("/srv/proj"), HANDLE_A, "12_3",
+                        highlight=ids, direction="ci-stab", title=title)
+                self.assertTrue(ok)
+                self.assertIn("first 256 of 257", warning)
+                argv = calls[-1]
+                start = argv.index("./ait")
+                self.assertEqual(argv[start + 1], "trails")
+                with patch.object(self.ta, "TrailsApp") as app_cls:
+                    self.ta.main(argv[start + 2:])
+                kw = app_cls.call_args.kwargs
+                self.assertEqual(kw["initial_trail"], HANDLE_A)
+                self.assertEqual(kw["initial_task"], "12_3")
+                self.assertEqual(kw["initial_highlight"], tuple(ids[:256]))
+                self.assertEqual(kw["initial_highlight_total"], 257)
+                self.assertEqual(kw["initial_highlight_direction"], "ci-stab")
+                self.assertEqual(kw["initial_highlight_title"], title)
+
+    def test_main_refuses_bad_highlight_flags(self):
+        many = ",".join(str(n) for n in range(1, 258))
+        bad = (["--highlight", "12"],
+               ["--trail", HANDLE_A, "--highlight", "12,x"],
+               ["--trail", HANDLE_A, "--highlight", ""],
+               ["--trail", HANDLE_A, "--highlight", many],
+               ["--trail", HANDLE_A, "--highlight-total", "3"],
+               ["--trail", HANDLE_A, "--highlight-direction=ci"],
+               ["--trail", HANDLE_A, "--highlight-title=x"],
+               ["--trail", HANDLE_A, "--highlight", "1,2",
+                "--highlight-total", "1"],
+               ["--trail", HANDLE_A, "--highlight", "1",
+                "--highlight-direction=Bad Slug"],
+               ["--trail", HANDLE_A, "--highlight", "1",
+                "--highlight-direction=" + "a" * 513],
+               ["--trail", HANDLE_A, "--highlight", "1",
+                "--highlight-title=" + "x" * 121],
+               ["--trail", HANDLE_A, "--highlight", "1",
+                "--highlight-title=two\nlines"],
+               ["--trail", HANDLE_A, "--highlight", "1",
+                "--highlight-title=   "])
+        with patch.object(self.ta, "TrailsApp") as app_cls, \
+                contextlib.redirect_stderr(io.StringIO()):
+            for argv in bad:
+                with self.subTest(argv=argv[:4]), \
+                        self.assertRaises(SystemExit):
+                    self.ta.main(argv)
+        app_cls.assert_not_called()
+        # the bounds themselves are accepted
+        ok = ",".join(str(n) for n in range(1, 257))
+        with patch.object(self.ta, "TrailsApp") as app_cls:
+            self.ta.main(["--trail", HANDLE_A, "--highlight", ok,
+                          "--highlight-direction=" + "a" * 512,
+                          "--highlight-title=" + "x" * 120])
+            self.assertEqual(len(app_cls.call_args.kwargs["initial_highlight"]),
+                             256)
+
+
+class OverlayParityTests(OverlayTestBase):
+    """The CLI verb and the overlay answer the same question from the same
+    resolver, so over one tree and one document their sets are equal — before
+    and after the tree changes."""
+
+    def boot(self, body, highlight, *, doc=None, **kwargs):
+        doc = doc or _overlay_doc()
+        kwargs.setdefault("seams", self.seams(
+            infos=[self.info_for(HANDLE_A, doc)],
+            remote=kwargs.pop("remote", None)))
+        return self.run_app(
+            lambda app, pilot: body(app, pilot, doc),
+            initial_trail=HANDLE_A, initial_highlight=tuple(highlight),
+            initial_highlight_direction="ci", **kwargs)
+
+    def test_an_outside_prerequisite_turning_done(self):
+        async def body(app, pilot, doc):
+            cli = self.assertParity(app, doc, ["9102"])
+            self.assertEqual(cli["highlight"], {"aitasks#9102": "blocked"})
+            self.assertEqual(cli["outside"], {("aitasks#9110", "open")})
+            self.assertEqual(self.marker(app, "9102"),
+                             "★ direction · blocked by 1")
+            self.set_field("9110", status="Done")
+            await pilot.press("r")
+            await self._settle(app, pilot)
+            cli = self.assertParity(app, doc, ["9102"])
+            self.assertEqual(cli["next"], ["aitasks#9102"])
+            self.assertEqual(cli["outside"], set())
+            self.assertEqual(self.marker(app, "9102"), "★ direction · next")
+        self.boot(body, ["9102"])
+
+    def test_a_cross_repo_prerequisite_turning_done(self):
+        remote = {KEY7: "Implementing"}
+
+        async def body(app, pilot, doc):
+            cli = self.assertParity(app, doc, ["9105"])
+            self.assertEqual(cli["highlight"], {"aitasks#9105": "blocked"})
+            self.assertEqual(cli["xdep"], {("aitasks#9105", KEY7, True)})
+            self.assertEqual(self.marker(app, "9105"),
+                             "★ direction · blocked by 1")
+            self.assertEqual(self.line_of(app, "9105", ".trail-xdep-blocked"),
+                             "🌐 blocked (cross-repo)")
+            remote[KEY7] = "Done"
+            await pilot.press("d")
+            await self._settle(app, pilot)
+            cli = self.assertParity(app, doc, ["9105"])
+            self.assertEqual(cli["next"], ["aitasks#9105"])
+            self.assertEqual(cli["xdep"], {("aitasks#9105", KEY7, False)})
+            self.assertEqual(self.marker(app, "9105"), "★ direction · next")
+            self.assertEqual(self.line_of(app, "9105", ".trail-xdep-blocked"),
+                             "")
+        self.boot(body, ["9105"], remote=remote)
+
+    def test_a_cross_repo_prerequisite_added_by_an_edit(self):
+        for status, ends in (("Done", "next"), ("Implementing", "blocked")):
+            with self.subTest(status=status):
+                self.setUp()        # the tree, restored for each variant
+                remote = {KEY7: "Done"}
+
+                async def body(app, pilot, doc, status=status, ends=ends):
+                    cli = self.assertParity(app, doc, ["9100"])
+                    self.assertEqual(cli["next"], ["aitasks#9100"])
+                    held = self.hold_xdep(app)
+                    self.set_field("9100", xdeprepo="otherproj", xdeps=[8])
+                    remote[KEY8] = status
+                    cli = self.cli_sets(self.cli(doc, ["9100"]))
+                    self.assertEqual(cli["highlight"], {"aitasks#9100": ends})
+                    self.assertIn(("aitasks#9100", KEY8, status != "Done"),
+                                  cli["xdep"])
+                    await pilot.press("r")
+                    await self._settle(app, pilot)
+                    # the reload found a key nobody checked: ONE full probe
+                    self.assertEqual(len(held), 1)
+                    self.assertEqual(set(held[0][2]), {KEY7, KEY8})
+                    session = app._trail_active
+                    self.assertIn(KEY8, session.xdep_inflight)
+                    self.assertEqual(self.marker(app, "9100"),
+                                     "★ direction · blocked by 1")
+                    self.assertIn(f"{KEY8} (checking…)",
+                                  self.line_of(app, "9100", ".trail-xdeps"))
+                    self.assertIn("checking 1 cross-repo prerequisite…",
+                                  self.bar(app))
+                    self.assertNotIn("next", self.bar(app))
+                    self.deliver_xdep(app, held[0], remote)
+                    await self._settle(app, pilot)
+                    self.assertEqual(session.xdep_inflight, frozenset())
+                    after = self.assertParity(app, doc, ["9100"])
+                    self.assertEqual(after, cli)
+                    self.assertEqual(
+                        self.marker(app, "9100"),
+                        "★ direction · next" if ends == "next"
+                        else "★ direction · blocked by 1")
+                self.boot(body, ["9100"], remote=remote)
+
+    def test_r_without_a_highlight_stays_zero_subprocess(self):
+        """Control for the test above: the same edit, no overlay."""
+        probes = []
+
+        async def body(app, pilot):
+            self.assertEqual(probes, [KEY7])
+            held = self.hold_xdep(app)
+            self.set_field("9100", xdeprepo="otherproj", xdeps=[8])
+            await pilot.press("r")
+            await self._settle(app, pilot)
+            self.assertEqual(held, [])
+            self.assertEqual(probes, [KEY7])
+            self.assertIn(f"{KEY8} (not checked)",
+                          self.line_of(app, "9100", ".trail-xdeps"))
+        self.run_app(body, initial_trail=HANDLE_A,
+                     seams=self.seams(remote={KEY7: "Done"}, probes=probes))
+
+    def test_a_foreign_member_is_unverified_not_blocked(self):
+        doc = _overlay_doc(foreign=[XREF])
+
+        async def body(app, pilot, doc):
+            cli = self.assertParity(app, doc, [XREF])
+            self.assertEqual(cli["highlight"], {XREF: "unverified"})
+            self.assertEqual((cli["next"], cli["blocked_by"]), ([], set()))
+            self.assertEqual(
+                self.marker(app, XREF),
+                "★ direction · readiness unverified (cross-repo)")
+            self.assertEqual(self.border(self.card(app, XREF)), "heavy")
+        self.boot(body, [XREF], doc=doc, remote={XREF: "Ready", KEY7: "Done"})
+
+    def test_a_foreign_members_saved_prerequisite_is_probed(self):
+        """A foreign member's dependencies are known only from the saved
+        evidence. The foreign task named there has no card; both surfaces
+        probe it, so neither reads it as an unchecked blocker."""
+        doc = _overlay_doc(foreign=[XREF])
+        doc["waves"][0]["entries"][-1]["snapshot"]["depends"] = ["otherproj#5"]
+        probes = []
+        remote = {XREF: "Ready", "otherproj#5": "Done", KEY7: "Done"}
+
+        async def body(app, pilot, doc):
+            self.assertIn("otherproj#5", probes)
+            self.assertEqual(app._trail_active.xdep["otherproj#5"], "Done")
+            cli = self.assertParity(app, doc, [XREF])
+            self.assertEqual(cli["highlight"], {XREF: "unverified"})
+            self.assertEqual(cli["outside"], set())
+            self.assertIn("otherproj#5", cli["landed"])
+            self.assertEqual(
+                self.marker(app, XREF),
+                "★ direction · readiness unverified (cross-repo)")
+            # not Done: a blocker on both surfaces
+            remote["otherproj#5"] = "Implementing"
+            await pilot.press("d")
+            await self._settle(app, pilot)
+            cli = self.assertParity(app, doc, [XREF])
+            self.assertEqual(cli["highlight"], {XREF: "blocked"})
+            self.assertEqual(cli["outside"], {("otherproj#5", "open")})
+            self.assertEqual(self.marker(app, XREF),
+                             "★ direction · blocked by 1")
+        self.boot(body, [XREF], doc=doc, seams=self.seams(
+            infos=[self.info_for(HANDLE_A, doc)], remote=remote,
+            probes=probes))
+
+    def test_the_saved_prerequisite_is_probed_only_for_a_highlight(self):
+        """Without a highlight nothing reads that result (the task has no
+        card), so the tab does not probe it. A highlight arriving on the open
+        tab starts the probe, and the advice then matches the CLI."""
+        doc = _overlay_doc(foreign=[XREF])
+        doc["waves"][0]["entries"][-1]["snapshot"]["depends"] = ["otherproj#5"]
+        probes = []
+        remote = {XREF: "Ready", "otherproj#5": "Implementing", KEY7: "Done"}
+
+        async def body(app, pilot):
+            await self._settle(app, pilot)
+            session = app._trail_active
+            self.assertIn(XREF, probes)                 # its card needs it
+            self.assertNotIn("otherproj#5", probes)
+            self.assertNotIn("otherproj#5", session.xdep)
+            app._deliver_trail_focus(HANDLE_A, None, (XREF,), 1, "ci", "")
+            await self._settle(app, pilot)
+            self.assertIn("otherproj#5", probes)
+            self.assertEqual(session.xdep["otherproj#5"], "Implementing")
+            cli = self.assertParity(app, doc, [XREF])
+            self.assertEqual(cli["highlight"], {XREF: "blocked"})
+            self.assertEqual(self.marker(app, XREF),
+                             "★ direction · blocked by 1")
+        self.run_app(body, initial_trail=HANDLE_A, seams=self.seams(
+            infos=[self.info_for(HANDLE_A, doc)], remote=remote,
+            probes=probes))
+
+    def test_done_and_released_highlighted_tasks(self):
+        self.add_gate_pass("9107")
+
+        async def body(app, pilot, doc):
+            cli = self.assertParity(app, doc, ["9106", "9107"])
+            self.assertEqual(cli["highlight"], {"aitasks#9106": "landed",
+                                                "aitasks#9107": "released"})
+            self.assertEqual(cli["next"], [])
+            self.assertEqual(self.marker(app, "9106"), "★ direction · landed")
+            self.assertEqual(
+                self.marker(app, "9107"),
+                "★ direction · cleared for dependents, awaiting landing")
+        self.boot(body, ["9106", "9107"])
+
+    def test_next_is_pick_eligibility_on_both_surfaces(self):
+        async def body(app, pilot, doc):
+            lines = self.cli(doc, ["9100", "9103", "9104"])
+            self.assertParity(app, doc, ["9100", "9103", "9104"])
+            self.assertEqual([ln for ln in lines if ln.startswith("NEXT:")],
+                             ["NEXT:aitasks#9100|1|stale"])
+            self.assertIn("ON_HOLD:aitasks#9103|1|Postponed", lines)
+            self.assertIn("IN_PROGRESS:aitasks#9104|1|Implementing", lines)
+            self.assertEqual(self.markers(app), {
+                "9100": "★ direction · next",
+                "9103": "★ direction · on hold (Postponed)",
+                "9104": "★ direction · in progress"})
+            self.assertIn("next t9100", self.bar(app))
+        self.boot(body, ["9100", "9103", "9104"])
+
+    def _bundled_tree(self):
+        """outside 9120 -> open member 9107 -> bundle-only Done member 9050."""
+        self.bundle_done_task("9050")
+        self.set_field("9107", depends=[9050])
+        self.set_field("9120", depends=[9107])
+        return _overlay_doc(OVERLAY_MEMBERS + ("9050",))
+
+    def test_bundled_prerequisite_under_an_outside_highlight(self):
+        doc = self._bundled_tree()
+
+        async def body(app, pilot, doc):
+            cli = self.assertParity(app, doc, ["9120"])
+            self.assertEqual(cli["not_in_trail"], {("aitasks#9120", "open")})
+            self.assertEqual(cli["path"], {"aitasks#9107": "blocked"})
+            self.assertEqual(cli["blocked_by"], {
+                ("aitasks#9120", "aitasks#9107", "depends", "open", "-"),
+                ("aitasks#9107", "aitasks#9050", "depends", "unresolved",
+                 "bundled")})
+            self.assertIn("aitasks#9050", cli["landed"])
+            self.assertEqual((cli["next"], cli["highlight"]), ([], {}))
+            self.assertEqual(
+                self.marker(app, "9107"),
+                "» critical path · blocked · t9050 unresolved (bundled)")
+            self.assertEqual(self.marker(app, "9050"), "")
+            title = str(self.card(app, "9050").query(
+                ".task-title").first().render())
+            self.assertTrue(title.startswith("✔ "), title)
+        self.boot(body, ["9120"], doc=doc)
+
+    def test_bundled_prerequisite_under_a_highlighted_member(self):
+        doc = self._bundled_tree()
+
+        async def body(app, pilot, doc):
+            cli = self.assertParity(app, doc, ["9107"])
+            self.assertEqual(cli["highlight"], {"aitasks#9107": "blocked"})
+            self.assertEqual(cli["blocked_by"], {
+                ("aitasks#9107", "aitasks#9050", "depends", "unresolved",
+                 "bundled")})
+            self.assertEqual(
+                self.marker(app, "9107"),
+                "★ direction · blocked by 1 · t9050 unresolved (bundled)")
+        self.boot(body, ["9107"], doc=doc)
+
+
+class OverlayXdepOverlapTests(OverlayTestBase):
+    """Overlapping cross-repo probes. There is one probe path — the session's
+    full worker — and the newest wins, so no order of completion can strand a
+    key in flight or let an older result overwrite a newer one. The worker is
+    replaced by a recorder; the test lands each result when it chooses."""
+
+    HIGHLIGHT = ("9100", "9105", "9107")
+
+    def boot(self, body):
+        box = {}
+
+        def prepare(app):
+            box["held"] = self.hold_xdep(app)
+
+        async def wrapped(app, pilot):
+            held = box["held"]
+            # activation started the first probe: land it (KEY7 is Done)
+            self.assertEqual([set(h[2]) for h in held], [{KEY7}])
+            self.deliver_xdep(app, held[0], {KEY7: "Done"})
+            await self._settle(app, pilot)
+            self.assertEqual(self.marker(app, "9105"), "★ direction · next")
+            await body(app, pilot, held)
+        return self.run_app(wrapped, prepare=prepare, initial_trail=HANDLE_A,
+                            initial_highlight=self.HIGHLIGHT,
+                            initial_highlight_direction="ci",
+                            seams=self.seams(remote={KEY7: "Done", KEY8: "Done",
+                                                     KEY9: "Done"}))
+
+    async def _two_edits(self, app, pilot, held):
+        self.set_field("9100", xdeprepo="otherproj", xdeps=[8])
+        await pilot.press("r")
+        await self._settle(app, pilot)
+        self.set_field("9107", xdeprepo="otherproj", xdeps=[9])
+        await pilot.press("r")
+        await self._settle(app, pilot)
+        self.assertEqual([set(h[2]) for h in held[1:]],
+                         [{KEY7, KEY8}, {KEY7, KEY8, KEY9}])
+        return held[1], held[2]
+
+    def _assert_all_resolved(self, app):
+        session = app._trail_active
+        self.assertEqual(session.xdep, {KEY7: "Done", KEY8: "Done",
+                                        KEY9: "Done"})
+        self.assertEqual(session.xdep_inflight, frozenset())
+        self.assertParity(app, _overlay_doc(), list(self.HIGHLIGHT))
+        self.assertEqual(self.markers(app), {
+            "9100": "★ direction · next", "9105": "★ direction · next",
+            "9107": "★ direction · next"})
+
+    def test_two_edits_first_probe_completes_first(self):
+        async def body(app, pilot, held):
+            first, second = await self._two_edits(app, pilot, held)
+            session = app._trail_active
+            self.deliver_xdep(app, first, {KEY7: "Done", KEY8: "Done"})
+            await self._settle(app, pilot)
+            # superseded: nothing it said was taken, nothing was released
+            self.assertEqual(session.xdep, {KEY7: "Done"})
+            self.assertEqual(session.xdep_inflight,
+                             frozenset({KEY7, KEY8, KEY9}))
+            self.deliver_xdep(app, second, {KEY7: "Done", KEY8: "Done",
+                                            KEY9: "Done"})
+            await self._settle(app, pilot)
+            self._assert_all_resolved(app)
+        self.boot(body)
+
+    def test_two_edits_second_probe_completes_first(self):
+        async def body(app, pilot, held):
+            first, second = await self._two_edits(app, pilot, held)
+            self.deliver_xdep(app, second, {KEY7: "Done", KEY8: "Done",
+                                            KEY9: "Done"})
+            await self._settle(app, pilot)
+            self._assert_all_resolved(app)
+            # the older probe lands late, with a different answer
+            self.deliver_xdep(app, first, {KEY7: "Implementing",
+                                           KEY8: "Implementing"})
+            await self._settle(app, pilot)
+            self._assert_all_resolved(app)
+        self.boot(body)
+
+    def test_no_key_is_stuck_in_flight_afterwards(self):
+        async def body(app, pilot, held):
+            _first, second = await self._two_edits(app, pilot, held)
+            self.deliver_xdep(app, second, {KEY7: "Done", KEY8: "Done",
+                                            KEY9: "Done"})
+            await self._settle(app, pilot)
+            await pilot.press("r")
+            await self._settle(app, pilot)
+            self.assertEqual(len(held), 3, "nothing new: no probe")
+            self.set_field("9101", xdeprepo="otherproj", xdeps=[10])
+            await pilot.press("r")
+            await self._settle(app, pilot)
+            self.assertEqual(len(held), 4)
+            self.assertIn("otherproj#10", held[3][2])
+            self.deliver_xdep(app, held[3], {KEY7: "Done", KEY8: "Done",
+                                             KEY9: "Done"})
+            await self._settle(app, pilot)
+            self.assertEqual(app._trail_active.xdep_inflight, frozenset())
+        self.boot(body)
+
+    def test_a_full_refresh_overlapping_an_r_started_probe(self):
+        for newest_first in (False, True):
+            with self.subTest(newest_first=newest_first):
+                self.setUp()
+
+                async def body(app, pilot, held, newest_first=newest_first):
+                    self.set_field("9100", xdeprepo="otherproj", xdeps=[8])
+                    await pilot.press("r")
+                    await self._settle(app, pilot)
+                    await pilot.press("d")
+                    await self._settle(app, pilot)
+                    self.assertEqual(len(held), 3)
+                    older, newest = held[1], held[2]
+                    stale = {KEY7: "Implementing", KEY8: "Implementing"}
+                    fresh = {KEY7: "Done", KEY8: "Done"}
+                    session = app._trail_active
+                    if newest_first:
+                        self.deliver_xdep(app, newest, fresh)
+                        await self._settle(app, pilot)
+                        self.deliver_xdep(app, older, stale)
+                    else:
+                        self.deliver_xdep(app, older, stale)
+                        await self._settle(app, pilot)
+                        self.assertEqual(session.xdep, {KEY7: "Done"})
+                        self.deliver_xdep(app, newest, fresh)
+                    await self._settle(app, pilot)
+                    self.assertEqual(session.xdep, fresh)
+                    self.assertEqual(session.xdep_inflight, frozenset())
+                    self.assertEqual(self.marker(app, "9100"),
+                                     "★ direction · next")
+                self.boot(body)
+
+    def test_a_cached_done_being_rechecked_is_never_a_plain_next(self):
+        for landed, card_text, blocked_line in (
+                ("Implementing", "★ direction · blocked by 1",
+                 "🌐 blocked (cross-repo)"),
+                ("NOT_FOUND", "★ direction · blocked by 1",
+                 "🌐 blocked (cross-repo)"),
+                ("", "★ direction · blocked by 1", "🌐 blocked (cross-repo)"),
+                ("Done", "★ direction · next", "")):
+            with self.subTest(landed=landed):
+                self.setUp()
+
+                async def body(app, pilot, held, landed=landed,
+                               card_text=card_text, blocked_line=blocked_line):
+                    await pilot.press("d")
+                    await self._settle(app, pilot)
+                    self.assertEqual(len(held), 2)
+                    # the previous evidence stays visible and still decides,
+                    # but the claim is qualified
+                    self.assertEqual(
+                        self.marker(app, "9105"),
+                        "★ direction · next? (rechecking cross-repo)")
+                    self.assertEqual(
+                        self.line_of(app, "9105", ".trail-xdep-blocked"), "")
+                    bar = self.bar(app)
+                    self.assertIn("rechecking 1 cross-repo prerequisite…", bar)
+                    self.assertIn("rechecking cross-repo)", bar)
+                    self.assertNotIn(" next t", bar)
+                    # a task that relies on no remote evidence stays plain
+                    self.assertEqual(self.marker(app, "9100"),
+                                     "★ direction · next")
+                    self.deliver_xdep(app, held[1], {KEY7: landed})
+                    await self._settle(app, pilot)
+                    self.assertEqual(self.marker(app, "9105"), card_text)
+                    self.assertEqual(
+                        self.line_of(app, "9105", ".trail-xdep-blocked"),
+                        blocked_line)
+                    self.assertNotIn("rechecking", self.bar(app))
+                self.boot(body)
+
+
+class OverlayRequestOrderTests(OverlayTestBase):
+    """Every order in which an overlay request, its trail, the states worker
+    and a card-focus request can arrive. Each test asserts BOTH the overlay
+    (which cards carry a marker, the banner) and the focused card."""
+
+    FULL_A = {"9101": "★ direction · blocked by 1",
+              "9100": "» critical path · next"}
+
+    def late_info(self):
+        return self.info_for(HANDLE_C, _overlay_doc(
+            title="Gamma trail", trail_id="trail-overlay-c"))
+
+    @staticmethod
+    def req(app, handle, hl=("9101",), task=None, title="Stabilize CI"):
+        app._deliver_trail_focus(handle, task, hl, len(hl), "ci", title)
+
+    def test_a_request_under_a_modal_is_applied_on_resume(self):
+        async def body(app, pilot):
+            focused = self._focused_filename(app)
+            app.push_screen(_Modal.make())
+            await self._settle(app, pilot)
+            self.req(app, HANDLE_B, hl=("9107",))
+            await self._settle(app, pilot)
+            self.assertEqual(app.active_trail_handle, HANDLE_A)
+            self.assertEqual(app._pending_trail_focus[1:], (HANDLE_B, None))
+            self.assertEqual(app._held_overlay[0], ("9107",))
+            self.assertEqual(self.bar(app), "")
+            app.pop_screen()
+            await self._settle(app, pilot)
+            self.assertEqual(app.active_trail_handle, HANDLE_B)
+            self.assertEqual(self.markers(app), {"9107": "★ direction · next"})
+            self.assertIn("Stabilize CI", self.bar(app))
+            self.assertIsNone(app._held_overlay)
+            self.assertIsNone(app._pending_overlay)
+            self.assertIsNotNone(app._focused_card())
+            self.assertNotEqual(focused, None)
+        self.run_app(body, initial_trail=HANDLE_A)
+
+    def test_an_unknown_trail_gets_its_overlay_after_the_rescan(self):
+        async def body(app, pilot):
+            self.req(app, HANDLE_C)
+            await self._settle(app, pilot)
+            self.assertEqual(app.active_trail_handle, HANDLE_C)
+            self.assertEqual(self.markers(app), self.FULL_A)
+            self.assertIsNotNone(app._focused_card())
+        self.run_app(body, initial_trail=HANDLE_A,
+                     seams=self.seams(extra_on_rescan=self.late_info()))
+
+    def test_a_newer_request_supersedes_one_waiting_on_its_rescan(self):
+        gate = _threading.Event()
+
+        async def body(app, pilot):
+            self.req(app, HANDLE_C)
+            await self._wait_until(pilot, lambda: isinstance(
+                app.screen, self.ts.LoadingOverlay))
+            self.req(app, HANDLE_B, hl=("9107",), title="Second")
+            self.assertIsNone(app._pending_overlay)
+            gate.set()
+            await self._settle(app, pilot)
+            self.assertEqual(app.active_trail_handle, HANDLE_B)
+            self.assertNotIn(HANDLE_C, app._trail_sessions)
+            self.assertEqual(self.markers(app), {"9107": "★ direction · next"})
+            self.assertIn("direction: Second", self.bar(app))
+            self.assertEqual(app._trail_session(HANDLE_A).highlight, ())
+        try:
+            self.run_app(body, initial_trail=HANDLE_A, seams=self.seams(
+                extra_on_rescan=self.late_info(), gate=gate))
+        finally:
+            gate.set()
+
+    def test_leaving_for_another_tab_cancels_a_pending_overlay(self):
+        gate = _threading.Event()
+
+        async def body(app, pilot):
+            # two tabs open: A (active) and B
+            app._deliver_trail_focus(HANDLE_B)
+            await self._settle(app, pilot)
+            app._deliver_trail_focus(HANDLE_A)
+            await self._settle(app, pilot)
+            self.req(app, HANDLE_C)
+            await self._wait_until(pilot, lambda: isinstance(
+                app.screen, self.ts.LoadingOverlay))
+            self.assertIsNotNone(app._pending_overlay)
+            app._switch_trail_session(HANDLE_B)     # the user moves away
+            self.assertIsNone(app._pending_overlay)
+            gate.set()
+            await self._settle(app, pilot)
+            # the trail still opens (the request is current), without it
+            self.assertEqual(app.active_trail_handle, HANDLE_C)
+            self.assertEqual(self.markers(app), {})
+            self.assertEqual(self.bar(app), "")
+            self.assertEqual(app._trail_session(HANDLE_C).highlight, ())
+        try:
+            self.run_app(body, initial_trail=HANDLE_A, seams=self.seams(
+                extra_on_rescan=self.late_info(), gate=gate))
+        finally:
+            gate.set()
+
+    def test_a_request_for_the_active_trail_is_applied_in_place(self):
+        async def body(app, pilot):
+            await pilot.press("down")
+            await self._settle(app, pilot)
+            focused = app._focused_card()
+            cards = [id(c) for c in app.query(self.ab.TaskCard)]
+            self.assertEqual(self.markers(app), {})
+            self.req(app, HANDLE_A)
+            await self._settle(app, pilot)
+            self.assertEqual(self.markers(app), self.FULL_A)
+            self.assertIn("Stabilize CI", self.bar(app))
+            self.assertEqual([id(c) for c in app.query(self.ab.TaskCard)],
+                             cards, "applied in place: no re-mount")
+            self.assertIs(app._focused_card(), focused)
+            self.assertTrue(app.check_action("trail_overlay_clear", ()))
+        self.run_app(body, initial_trail=HANDLE_A)
+
+    def test_highlight_and_task_together_both_land(self):
+        async def body(app, pilot):
+            self.req(app, HANDLE_B, hl=("9107",), task="9100")
+            await self._settle(app, pilot)
+            self.assertEqual(app.active_trail_handle, HANDLE_B)
+            self.assertEqual(self.markers(app), {"9107": "★ direction · next"})
+            self.assertEqual(self._focused_filename(app),
+                             self.task_file("9100").name)
+            self.assertIsNone(app._pending_card)
+            self.assertFalse(app._t_notes.has("not visible"))
+        self.run_app(body, initial_trail=HANDLE_A)
+
+    def test_a_plain_request_leaves_an_existing_overlay_alone(self):
+        async def body(app, pilot):
+            self.assertEqual(self.markers(app), self.FULL_A)
+            app._deliver_trail_focus(HANDLE_A)
+            await self._settle(app, pilot)
+            self.assertEqual(self.markers(app), self.FULL_A)
+            app._deliver_trail_focus(HANDLE_B, "9100")
+            await self._settle(app, pilot)
+            self.assertEqual(self.markers(app), {})
+            app._deliver_trail_focus(HANDLE_A, "9101")
+            await self._settle(app, pilot)
+            self.assertEqual(self.markers(app), self.FULL_A)
+            self.assertEqual(self._focused_filename(app),
+                             self.task_file("9101").name)
+            self.assertIn("Stabilize CI", self.bar(app))
+        self.run_app(body, initial_trail=HANDLE_A,
+                     initial_highlight=("9101",),
+                     initial_highlight_title="Stabilize CI")
+
+    def test_a_newer_highlight_replaces_the_tabs_overlay(self):
+        async def body(app, pilot):
+            self.assertEqual(self.markers(app), self.FULL_A)
+            self.req(app, HANDLE_A, hl=("9107",), title="Second")
+            await self._settle(app, pilot)
+            self.assertEqual(self.markers(app), {"9107": "★ direction · next"})
+            self.assertIn("direction: Second", self.bar(app))
+            self.assertNotEqual(self.border(self.card(app, "9101")), "heavy")
+        self.run_app(body, initial_trail=HANDLE_A,
+                     initial_highlight=("9101",),
+                     initial_highlight_direction="ci")
+
+    def _held_app(self, body, **kwargs):
+        box = {}
+
+        def prepare(app):
+            box["held"] = self.hold_states(app)
+
+        async def wrapped(app, pilot):
+            await body(app, pilot, box["held"])
+        kwargs.setdefault("initial_trail", HANDLE_A)
+        if kwargs.get("initial_highlight"):
+            kwargs.setdefault("initial_highlight_direction", "ci")
+        return self.run_app(wrapped, prepare=prepare, **kwargs)
+
+    def test_states_landing_for_a_background_tab(self):
+        async def body(app, pilot, held):
+            app._deliver_trail_focus(HANDLE_B)
+            await self._settle(app, pilot)
+            self.assertEqual(app.active_trail_handle, HANDLE_B)
+            session_a = app._trail_session(HANDLE_A)
+            # opening B re-read the task files: A's request was re-issued
+            self.assertGreaterEqual(len(held), 2)
+            cards = [id(c) for c in app.query(self.ab.TaskCard)]
+            focused = app._focused_card()
+            self.deliver_states(app, held[0])            # superseded
+            self.assertIsNone(session_a.overlay_states)
+            self.deliver_states(app, held[-1])
+            await self._settle(app, pilot)
+            self.assertIsNotNone(session_a.overlay_states)
+            self.assertEqual(self.markers(app), {})
+            self.assertEqual(self.bar(app), "")
+            self.assertEqual([id(c) for c in app.query(self.ab.TaskCard)],
+                             cards)
+            self.assertIs(app._focused_card(), focused)
+            await pilot.press("[")
+            await self._settle(app, pilot)
+            self.assertEqual(app.active_trail_handle, HANDLE_A)
+            self.assertEqual(self.markers(app), self.FULL_A)
+        self._held_app(body, initial_highlight=("9101",))
+
+    def test_states_landing_before_the_card_focus(self):
+        async def body(app, pilot, held):
+            self.req(app, HANDLE_B, hl=("9107",), task="9100")
+            # no pause yet: the trail was activated, its cards are not mounted
+            # and the card focus has not run
+            self.deliver_states(app, held[-1])
+            await self._settle(app, pilot)
+            self.assertEqual(self._focused_filename(app),
+                             self.task_file("9100").name)
+            self.assertEqual(self.markers(app), {"9107": "★ direction · next"})
+            self.assertIsNone(app._pending_card)
+            self.assertFalse(app._t_notes.has("not visible"))
+            self.assertFalse(app._t_notes.has("is not in trail"))
+        self._held_app(body)
+
+    def test_states_landing_after_the_card_focus(self):
+        async def body(app, pilot, held):
+            self.req(app, HANDLE_B, hl=("9107",), task="9100")
+            await self._settle(app, pilot)
+            card = app._focused_card()
+            self.assertEqual(self._focused_filename(app),
+                             self.task_file("9100").name)
+            self.assertEqual(self.markers(app), {"9107": "★ direction"})
+            marked = self.card(app, "9107")
+            self.deliver_states(app, held[-1])
+            await self._settle(app, pilot)
+            self.assertIs(app._focused_card(), card)
+            self.assertIs(self.card(app, "9107"), marked, "no re-mount")
+            self.assertEqual(self.markers(app), {"9107": "★ direction · next"})
+        self._held_app(body)
+
+    def test_r_with_a_delayed_worker_shows_no_old_advice(self):
+        async def body(app, pilot, held):
+            self.deliver_states(app, held[-1])
+            await self._settle(app, pilot)
+            self.assertEqual(self.markers(app), self.FULL_A)
+            self.set_field("9100", status="Done")
+            count = len(held)
+            await pilot.press("r")
+            await self._settle(app, pilot)
+            self.assertEqual(len(held), count + 1)
+            # between the reload and the new states: the highlight only
+            self.assertEqual(self.markers(app), {"9101": "★ direction"})
+            bar = self.bar(app)
+            self.assertIn("resolving task states…", bar)
+            self.assertNotIn("next", bar)
+            self.assertNotIn("critical path", bar)
+            self.deliver_states(app, held[-1])
+            await self._settle(app, pilot)
+            self.assertEqual(self.markers(app), {"9101": "★ direction · next"})
+            self.assertIn("next t9101", self.bar(app))
+        self._held_app(body, initial_highlight=("9101",))
+
+    def test_a_reloaded_document_drops_the_old_advice(self):
+        """A reload that brings a different document (here 9100 is no longer
+        a member) replaces an input: the advice computed for the old document
+        goes, and a states result still in flight for it is discarded."""
+        async def body(app, pilot, held):
+            self.deliver_states(app, held[-1])
+            await self._settle(app, pilot)
+            self.assertEqual(self.markers(app), self.FULL_A)
+            session = app._trail_active
+            old = (session, session.overlay_gen, session.doc,
+                   tuple(session.highlight), "aitasks")
+            count = len(held)
+            app._on_trail_reload(
+                session.reload_gen, HANDLE_A,
+                _overlay_doc(("9101", "9107")), "", [], session.read_seq + 100)
+            await self._settle(app, pilot)
+            self.assertEqual(len(held), count + 1)
+            self.assertIsNone(session.overlay_states)
+            self.assertEqual(self.markers(app), {"9101": "★ direction"})
+            self.assertIn("resolving task states…", self.bar(app))
+            self.deliver_states(app, old)        # for the document that left
+            await self._settle(app, pilot)
+            self.assertIsNone(session.overlay_states)
+            self.deliver_states(app, held[-1])
+            await self._settle(app, pilot)
+            self.assertEqual(self.markers(app),
+                             {"9101": "★ direction · blocked by 1"})
+            self.assertIn("1 outside the trail (not followed)", self.bar(app))
+        self._held_app(body, initial_highlight=("9101",))
+
+    def test_clearing_while_a_result_is_pending_discards_it(self):
+        async def body(app, pilot, held):
+            await pilot.press("r")
+            await self._settle(app, pilot)
+            pending = held[-1]
+            await pilot.press("h")
+            await self._settle(app, pilot)
+            self.deliver_states(app, pending)
+            await self._settle(app, pilot)
+            self.assertEqual(self.markers(app), {})
+            self.assertEqual(self.bar(app), "")
+            self.assertIsNone(app._trail_active.overlay_states)
+        self._held_app(body, initial_highlight=("9101",))
+
+    def test_close_and_reopen_while_a_result_is_pending(self):
+        async def body(app, pilot, held):
+            first = app._trail_session(HANDLE_A)
+            old = held[-1]
+            await pilot.press("ctrl+w")
+            await self._settle(app, pilot)
+            self.assertIsNone(app.active_trail_handle)
+            self.assertEqual(self.bar(app), "")
+            self.req(app, HANDLE_A, title="Reopened")
+            await self._settle(app, pilot)
+            second = app._trail_session(HANDLE_A)
+            self.assertIsNot(second, first)
+            self.deliver_states(app, old)        # the closed tab's result
+            await self._settle(app, pilot)
+            self.assertIsNone(second.overlay_states)
+            self.assertEqual(self.markers(app), {"9101": "★ direction"})
+            self.deliver_states(app, held[-1])   # the reopened tab's own
+            await self._settle(app, pilot)
+            self.assertEqual(self.markers(app), self.FULL_A)
+            self.assertIn("direction: Reopened", self.bar(app))
+        self._held_app(body, initial_highlight=("9101",))
+
+    # --- the mailbox -----------------------------------------------------------
+
+    def test_a_mailbox_request_carries_the_whole_overlay(self):
+        store = _PaneStore()
+        import agent_launch_utils as alu
+        token = alu.encode_highlight_title("Ünïcode | pipes ★")
+
+        async def body(app, pilot):
+            store.write("%1", f"{HANDLE_B} 9100 hl=9107 of=300 "
+                              f"direction=ci-stab title={token}")
+            app._poll_trail_focus()
+            await self._settle(app, pilot)
+            self.assertEqual(app.active_trail_handle, HANDLE_B)
+            session = app._trail_active
+            self.assertEqual(
+                (session.highlight, session.highlight_total,
+                 session.highlight_direction, session.highlight_title),
+                (("9107",), 300, "ci-stab", "Ünïcode | pipes ★"))
+            bar = self.bar(app)
+            self.assertTrue(bar.startswith(
+                "★ direction: Ünïcode | pipes ★ · 1 highlighted "
+                "(showing 1 of 300)"), bar)
+            self.assertEqual(self._focused_filename(app),
+                             self.task_file("9100").name)
+            # a malformed highlight form opens nothing and is not echoed
+            store.write("%1", f"{HANDLE_A} hl=9101,9101")
+            app._poll_trail_focus()
+            await self._settle(app, pilot)
+            self.assertEqual(app.active_trail_handle, HANDLE_B)
+            self.assertTrue(app._t_notes.has("Ignored a malformed trail request"))
+        self.run_app(body, store=store, initial_trail=HANDLE_A,
+                     focus_pane="%1")
+        # The capabilities are advertised BEFORE the receiver stamp and
+        # withdrawn AFTER it, so no writer sees a stamp without them.
+        stamps = [verb for verb, _pane in store.order_all
+                  if verb.startswith(("mark", "unmark"))]
+        self.assertEqual(stamps, ["mark_cap", "mark_hl", "mark",
+                                  "unmark", "unmark_cap", "unmark_hl"])
 
 
 if __name__ == "__main__":

@@ -85,10 +85,13 @@ from textual.widgets import DataTable, Header, Input, OptionList, SelectionList,
 
 from agent_command_screen import build_pick_screen
 from agent_launch_utils import (
-    BOARD_TASK_ID_RE, TmuxLaunchConfig, focus_existing_agent_window,
-    launch_in_tmux, mark_trails_card_focus, mark_trails_receiver,
-    maybe_spawn_minimonitor, pane_on_gateway_server, parse_trails_focus_target,
-    read_trails_focus_request, unmark_trails_card_focus, unmark_trails_receiver,
+    BOARD_TASK_ID_RE, HIGHLIGHT_DIRECTION_MAX, HIGHLIGHT_DIRECTION_RE,
+    HIGHLIGHT_MAX, HIGHLIGHT_TITLE_MAX, TmuxLaunchConfig,
+    focus_existing_agent_window, launch_in_tmux, mark_trails_card_focus,
+    mark_trails_highlight, mark_trails_receiver, maybe_spawn_minimonitor,
+    normalize_highlight_id, pane_on_gateway_server, parse_trails_request,
+    read_trails_focus_request, unmark_trails_card_focus,
+    unmark_trails_highlight, unmark_trails_receiver, valid_highlight_title,
 )
 from artifact_manifest import HANDLE_RE
 from board_task_manager import TaskManager
@@ -103,6 +106,9 @@ from board_widgets import WIDGET_CSS, TaskCard
 from multirow_footer import MultiRowFooter
 from shortcuts_mixin import ShortcutsMixin
 from topic_semantics import task_own_id
+from trail_overlay import (
+    overlay_banner_text, overlay_freshness, overlay_safe_text,
+)
 from tui_switcher import TuiSwitcherMixin, TuiSwitcherOverlay
 
 
@@ -139,6 +145,12 @@ TRAIL_TAB_BINDINGS = [
       for n in range(1, 10)),
 ]
 
+#: The highlight overlay's clear key (t2335_3) — a trails-only row, like the
+#: tab keys: the board has no highlight entry point and binds `h` to nothing.
+TRAIL_OVERLAY_BINDINGS = [
+    Binding("h", "trail_overlay_clear", "Clear Highlight"),
+]
+
 #: Widest a tab title may render before it is elided (cells).
 TAB_TITLE_CELLS = 24
 
@@ -147,11 +159,12 @@ TRAIL_FOCUS_POLL_SECONDS = 1.0
 
 
 def trail_tab_label(index: int, session) -> str:
-    """`<index> <title> <glyph>[ •]` for one open trail.
+    """`<index> <title>[ ★] <glyph>[ •]` for one open trail.
 
     The glyph is the tab's freshness: ✗ the trail failed to load, ⟳ the drift
     check is pending, ✓ current, ⚠ stale, ? drift unavailable. `•` marks a
-    background tab whose state changed since it was last shown."""
+    background tab whose state changed since it was last shown. `★` marks a
+    tab that carries a highlight overlay (t2335_3)."""
     title = str((session.doc or {}).get("title") or session.handle)
     if cell_len(title) > TAB_TITLE_CELLS:
         title = set_cell_size(title, TAB_TITLE_CELLS - 1) + "…"
@@ -166,7 +179,8 @@ def trail_tab_label(index: int, session) -> str:
     else:
         glyph = "?"
     dot = " •" if session.updated else ""
-    return f"{index} {title} {glyph}{dot}"
+    star = " ★" if session.highlight else ""
+    return f"{index} {title}{star} {glyph}{dot}"
 
 
 class TrailTabStrip(Static):
@@ -219,6 +233,35 @@ class TrailTabStrip(Static):
             self.app._select_trail_tab(handle)
 
 
+class TrailOverlayBar(Static):
+    """One row under the tab strip naming the active tab's highlight overlay
+    (t2335_3): the direction, the counts, the next task, the clear key.
+    Hidden without an overlay. Kept off the header banner on purpose, so the
+    header's freshness shedding ladder is unchanged. Text only — the title is
+    untrusted and is never markup."""
+
+    DEFAULT_CSS = """
+    TrailOverlayBar {
+        height: 1;
+        width: 100%;
+        background: $boost;
+        text-style: bold;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
+    }
+    """
+
+    def __init__(self, **kwargs):
+        super().__init__("", markup=False, **kwargs)
+        self.can_focus = False
+        self.text = ""
+
+    def set_text(self, text: str) -> None:
+        self.text = text
+        self.update(Text(text))
+        self.display = bool(text)
+
+
 class TrailsApp(TuiSwitcherMixin, ShortcutsMixin, TrailScreenMixin, App):
     """The stand-alone trail reader. A `TrailHost` (see board_trail_screen.py)."""
 
@@ -259,6 +302,8 @@ class TrailsApp(TuiSwitcherMixin, ShortcutsMixin, TrailScreenMixin, App):
         PICK_BINDING,
         # Tab keys — this App's own rows (see TRAIL_TAB_BINDINGS).
         *TRAIL_TAB_BINDINGS,
+        # The highlight overlay's clear key (see TRAIL_OVERLAY_BINDINGS).
+        *TRAIL_OVERLAY_BINDINGS,
     ]
 
     # --- The active trail is a property (t2211_10) ---------------------------
@@ -276,19 +321,25 @@ class TrailsApp(TuiSwitcherMixin, ShortcutsMixin, TrailScreenMixin, App):
 
     @_trail_active.setter
     def _trail_active(self, session) -> None:
-        pending = self.__dict__.get("_pending_card")
-        if pending is not None:
-            handle = session.handle if session is not None else None
-            if handle != pending[1]:
-                self.__dict__["_pending_card"] = None
+        handle = session.handle if session is not None else None
+        # A pending overlay request (t2335_3) follows the same rule.
+        for slot in ("_pending_card", "_pending_overlay"):
+            pending = self.__dict__.get(slot)
+            if pending is not None and handle != pending[1]:
+                self.__dict__[slot] = None
         self.__dict__["_trail_active_slot"] = session
 
     def __init__(self, *, tasks_dir: Path, metadata_file: Path,
                  gates_registry_file: Path, initial_trail: str | None = None,
                  initial_task: str | None = None,
+                 initial_highlight=None, initial_highlight_total: int = 0,
+                 initial_highlight_direction: str = "",
+                 initial_highlight_title: str = "",
                  focus_pane: str | None = None, focus_tmux_env: str = ""):
         """``initial_trail`` opens that trail at boot instead of the selector,
         and ``initial_task`` (a bare task id) then focuses that member's card.
+        ``initial_highlight`` (task ids) opens it with those members
+        highlighted; the total / direction / title describe that set.
         ``focus_pane`` / ``focus_tmux_env`` are this process's ``$TMUX_PANE`` /
         ``$TMUX``, passed in by ``main()`` (never read here, so a test App
         cannot stamp the pane of the terminal running the suite); without a
@@ -297,6 +348,9 @@ class TrailsApp(TuiSwitcherMixin, ShortcutsMixin, TrailScreenMixin, App):
         # ``(seq, handle, task)`` or None. Set before the mixin's state init,
         # which assigns `_trail_active` (the property above reads this).
         self.__dict__["_pending_card"] = None
+        # An overlay request waiting for its trail (t2335_3):
+        # ``(seq, handle, (highlight, total, direction, title))`` or None.
+        self.__dict__["_pending_overlay"] = None
         super().__init__()
         self.current_tui_name = "trails"
         self._tasks_dir = Path(tasks_dir)
@@ -317,6 +371,11 @@ class TrailsApp(TuiSwitcherMixin, ShortcutsMixin, TrailScreenMixin, App):
         # --- Open-by-name: `--trail` and the pane mailbox (t1957_2) ---
         self._initial_trail = initial_trail
         self._initial_task = initial_task or None
+        self._initial_highlight = (tuple(initial_highlight)
+                                   if initial_highlight else None)
+        self._initial_highlight_total = int(initial_highlight_total or 0)
+        self._initial_highlight_direction = initial_highlight_direction or ""
+        self._initial_highlight_title = initial_highlight_title or ""
         self._focus_pane = focus_pane or None
         self._focus_tmux_env = focus_tmux_env or ""
         # Id of the last mailbox request seen (the boot baseline included).
@@ -329,6 +388,8 @@ class TrailsApp(TuiSwitcherMixin, ShortcutsMixin, TrailScreenMixin, App):
         self._focus_delivery_seq = 0
         #: ``(seq, handle, task | None)`` held by the selector or a modal.
         self._pending_trail_focus: tuple[int, str, str | None] | None = None
+        #: The overlay part of that held request (set and cleared with it).
+        self._held_overlay: tuple | None = None
 
     # --- Composition -------------------------------------------------------
 
@@ -339,6 +400,9 @@ class TrailsApp(TuiSwitcherMixin, ShortcutsMixin, TrailScreenMixin, App):
         tabs = TrailTabStrip(id="trail_tabs")
         tabs.display = False
         yield tabs
+        overlay_bar = TrailOverlayBar(id="trail_overlay")
+        overlay_bar.display = False
+        yield overlay_bar
         container = HorizontalScroll(id="board_container")
         container.can_focus = False
         yield container
@@ -361,8 +425,12 @@ class TrailsApp(TuiSwitcherMixin, ShortcutsMixin, TrailScreenMixin, App):
     def on_mount(self):
         self.refresh_board()
         if self._initial_trail:
-            self.call_after_refresh(self._deliver_trail_focus,
-                                    self._initial_trail, self._initial_task)
+            self.call_after_refresh(
+                self._deliver_trail_focus, self._initial_trail,
+                self._initial_task, self._initial_highlight,
+                self._initial_highlight_total,
+                self._initial_highlight_direction,
+                self._initial_highlight_title)
         else:
             # Boot straight into the selection flow, as the board does on `z`.
             self.call_after_refresh(self._open_trail_select)
@@ -381,6 +449,7 @@ class TrailsApp(TuiSwitcherMixin, ShortcutsMixin, TrailScreenMixin, App):
             # it still advertises the task form.
             unmark_trails_receiver(self._focus_pane)
             unmark_trails_card_focus(self._focus_pane)
+            unmark_trails_highlight(self._focus_pane)
             self._focus_stamped = False
 
     # --- Open-by-name: `--trail` and the pane mailbox (t1957_2) -----------
@@ -405,12 +474,14 @@ class TrailsApp(TuiSwitcherMixin, ShortcutsMixin, TrailScreenMixin, App):
         # writer that finds the stamp then also finds the capability. A failed
         # capability write leaves an ordinary receiver (bare handles only).
         mark_trails_card_focus(pane)
+        # Likewise the highlight form (t2335_3).
+        mark_trails_highlight(pane)
         stamped = mark_trails_receiver(pane)
         self.call_from_thread(self._on_trail_focus_registered, baseline,
                               stamped)
 
     def _on_trail_focus_registered(self, baseline: str, stamped: bool):
-        parsed = parse_trails_focus_target(baseline)
+        parsed = parse_trails_request(baseline)
         self._seen_focus_id = parsed[0] if parsed else None
         if not stamped:
             return          # no writer targets an unstamped pane: nothing to poll
@@ -434,46 +505,67 @@ class TrailsApp(TuiSwitcherMixin, ShortcutsMixin, TrailScreenMixin, App):
 
     def _on_trail_focus_value(self, value: str | None):
         self._focus_poll_busy = False
-        parsed = parse_trails_focus_target(value)
+        parsed = parse_trails_request(value)
         if parsed is None:
             return          # read failed, or no request
-        request_id, target = parsed
+        request_id, request = parsed
         if request_id == self._seen_focus_id:
             return
         self._seen_focus_id = request_id
-        if target is None:
+        if request is None:
             # Untrusted input: recorded as seen (never retried), not echoed.
             self.notify("Ignored a malformed trail request", severity="warning")
             return
-        self._deliver_trail_focus(*target)
+        self._deliver_trail_focus(
+            request.handle, request.task, request.highlight, request.total,
+            request.direction, request.title)
 
-    def _deliver_trail_focus(self, handle: str, task: str | None = None):
+    def _deliver_trail_focus(self, handle: str, task: str | None = None,
+                             highlight=None, total: int = 0,
+                             direction: str = "", title: str = ""):
         """Accept a request to open ``handle`` (and focus member ``task``'s
-        card); it supersedes every older one."""
+        card, and highlight the ``highlight`` ids); it supersedes every older
+        one. ``highlight=None`` is a request without a highlight set: it
+        leaves an overlay the tab already has alone."""
         self._focus_delivery_seq += 1
         self._pending_trail_focus = None
+        self._held_overlay = None
         self._pending_card = None
-        self._apply_trail_focus(self._focus_delivery_seq, handle, task)
+        self._pending_overlay = None
+        overlay = None
+        if highlight:
+            ids = tuple(highlight)
+            overlay = (ids, max(int(total or 0), len(ids)), direction or "",
+                       title or "")
+        self._apply_trail_focus(self._focus_delivery_seq, handle, task,
+                                overlay=overlay)
 
     def _apply_trail_focus(self, seq: int, handle: str, task: str | None = None,
-                           *, announce: bool = True):
+                           *, overlay: tuple | None = None,
+                           announce: bool = True):
         if seq != self._focus_delivery_seq:
             return          # a newer request was accepted since
         if isinstance(self.screen, TrailSelectScreen):
             # The selector is a question the request answers: close it, and the
             # base screen's resume hook applies the request.
             self._pending_trail_focus = (seq, handle, task)
+            self._held_overlay = overlay
             self.screen.dismiss(None)
             return
         if self._modal_is_active():
             self._pending_trail_focus = (seq, handle, task)
+            self._held_overlay = overlay
             if announce:
                 self.notify(f"Trail {handle} opens when this dialog closes")
             return
         self._pending_trail_focus = None
+        self._held_overlay = None
         # The card request rides along until its trail is active and the card
         # is focused or reported (see `_focus_trail_member`).
         self._pending_card = (seq, handle, task) if task else None
+        # The overlay request rides along until its trail is active; the
+        # render that shows the trail consumes it (see below).
+        self._pending_overlay = (seq, handle, overlay) if overlay else None
         self._open_trail_by_handle(
             handle, is_current=lambda: seq == self._focus_delivery_seq)
 
@@ -482,7 +574,8 @@ class TrailsApp(TuiSwitcherMixin, ShortcutsMixin, TrailScreenMixin, App):
         else resume a card request a modal interrupted (t2211_10)."""
         pending = self._pending_trail_focus
         if pending is not None:
-            self._apply_trail_focus(*pending, announce=False)
+            self._apply_trail_focus(*pending, overlay=self._held_overlay,
+                                    announce=False)
             return
         card = self._pending_card
         if card is not None and card[1] == self.active_trail_handle:
@@ -498,10 +591,96 @@ class TrailsApp(TuiSwitcherMixin, ShortcutsMixin, TrailScreenMixin, App):
 
     def _activate_trail(self, handle: str):
         super()._activate_trail(handle)
+        # A fresh or background trail was just rendered, and that render
+        # consumed the overlay request. What is left is the trail that was
+        # ALREADY active (no render ran) or one that did not load: apply the
+        # request in place, so card focus is not disturbed.
+        if self._consume_pending_overlay():
+            self._refresh_trail_overlay()
+            self._refresh_trail_tabs()
+            self.refresh_bindings()
         card = self._pending_card
         if (card is not None and card[1] == handle
                 and card[0] == self._focus_delivery_seq):
             self._schedule_card_focus()
+
+    # --- Highlight overlay (t2335_3) ---------------------------------------
+    #
+    # `_pending_overlay` is resumable state like `_pending_card`: it is
+    # cleared when it is written into its trail's session, when a newer
+    # request supersedes it, or when the active trail changes to another
+    # handle (the `_trail_active` setter). The session then owns the overlay
+    # (see `TrailScreenMixin._invalidate_overlay`).
+
+    def _consume_pending_overlay(self) -> bool:
+        """Write a pending overlay request into the ACTIVE session when it is
+        the one the request names. True when it was written."""
+        pending = self._pending_overlay
+        session = self._trail_active
+        if pending is None:
+            return False
+        seq, handle, overlay = pending
+        if seq != self._focus_delivery_seq:
+            self._pending_overlay = None
+            return False
+        if session is None or session.handle != handle:
+            return False
+        self._pending_overlay = None
+        (session.highlight, session.highlight_total,
+         session.highlight_direction, session.highlight_title) = overlay
+        self._invalidate_overlay(session)
+        # A tab with a highlight needs more cross-repo evidence than its
+        # cards did; this runs before the render that reads the coverage.
+        self._start_xdep_for_overlay(session)
+        return True
+
+    def _build_active_trail_lanes(self):
+        # Render-time consumption: a trail that opens with a highlight shows
+        # the markers on its first render.
+        self._consume_pending_overlay()
+        return super()._build_active_trail_lanes()
+
+    def _refresh_trail_overlay_bar(self) -> None:
+        try:
+            bar = self.query_one("#trail_overlay", TrailOverlayBar)
+        except NoMatches:
+            return          # before the first compose
+        session = self._trail_active
+        if session is None or not session.highlight:
+            bar.set_text("")
+            return
+        pending_note = "resolving task states…"
+        if session.error or session.doc is None:
+            pending_note = "trail not loaded"
+        bar.set_text(overlay_banner_text(
+            self.size.width,
+            title=overlay_safe_text(session.highlight_title),
+            direction=session.highlight_direction,
+            shown=len(session.highlight), total=session.highlight_total,
+            result=session.overlay, freshness=overlay_freshness(session.drift),
+            local_project=self._get_local_project(),
+            pending_note=pending_note))
+
+    def action_trail_overlay_clear(self):
+        """`h`: drop the active tab's highlight overlay. View state only —
+        the trail is not touched. In place: no re-render, focus stays."""
+        if self._modal_is_active():
+            return
+        session = self._trail_active
+        if session is None or not session.highlight:
+            return
+        session.highlight = ()
+        session.highlight_total = 0
+        session.highlight_direction = ""
+        session.highlight_title = ""
+        pending = self._pending_overlay
+        if pending is not None and pending[1] == session.handle:
+            self._pending_overlay = None
+        self._invalidate_overlay(session)     # retires a result in flight
+        self._refresh_trail_overlay()
+        self._refresh_trail_tabs()
+        self.refresh_bindings()
+        self.notify("Highlight cleared")
 
     def _schedule_card_focus(self) -> None:
         card = self._pending_card
@@ -778,6 +957,7 @@ class TrailsApp(TuiSwitcherMixin, ShortcutsMixin, TrailScreenMixin, App):
         `Auto-refresh: …`, which this App has no timer for. The tab strip is
         repainted with it, so the active tab's glyph moves with the banner."""
         self._refresh_trail_tabs()
+        self._refresh_trail_overlay_bar()
         if self.active_trail_handle:
             super()._refresh_subtitle()
             return
@@ -958,6 +1138,9 @@ class TrailsApp(TuiSwitcherMixin, ShortcutsMixin, TrailScreenMixin, App):
                 return tabs >= 1
             suffix = action[len("trail_tab_"):]
             return suffix.isdigit() and int(suffix) <= tabs
+        if action == "trail_overlay_clear":
+            session = self._trail_active
+            return bool(session is not None and session.highlight)
         if action in ("trail_move_wave", "trail_sync"):
             # Declared for shortcut ownership (C10), never live here: the
             # board-only machinery they reach does not exist in this App.
@@ -1006,8 +1189,18 @@ def main(argv: list[str] | None = None) -> None:
     `--trail <handle>` is a user flag (and the cold path of
     `launch_or_focus_trails`): validated as an artifact handle here, it opens
     that trail at boot. `--task <id>` (only with `--trail`; a `t` prefix is
-    accepted and dropped) then focuses that member's card. `$TMUX_PANE` / `$TMUX` are read here and only here, so
-    the pane mailbox exists only for a real launch."""
+    accepted and dropped) then focuses that member's card.
+
+    `--highlight <id,id,…>` (only with `--trail`) opens the trail with those
+    tasks highlighted and their critical path marked — a sitrep direction's
+    tasks. `--highlight-total`, `--highlight-direction` and
+    `--highlight-title` describe that set (how many tasks the sender has in
+    all, the direction's id, its display title) and need `--highlight`. Pass a
+    value as one token, `--highlight-title=<title>`: a title may start with
+    `-`. Everything is refused here, before the TUI starts.
+
+    `$TMUX_PANE` / `$TMUX` are read here and only here, so the pane mailbox
+    exists only for a real launch."""
     import argparse
 
     parser = argparse.ArgumentParser(description="aitasks implementation-trails TUI")
@@ -1020,6 +1213,17 @@ def main(argv: list[str] | None = None) -> None:
                         help="open this trail (art:...) instead of the selector")
     parser.add_argument("--task", metavar="TASK_ID",
                         help="with --trail: focus this member's card (12, t12, 12_3)")
+    parser.add_argument("--highlight", metavar="IDS",
+                        help="with --trail: highlight these tasks and mark "
+                             "what must land before them (12,t13,14_2)")
+    parser.add_argument("--highlight-total", metavar="N", type=int,
+                        help="with --highlight: size of the whole set when "
+                             "IDS is only its first part")
+    parser.add_argument("--highlight-direction", metavar="SLUG",
+                        help="with --highlight: the direction's id")
+    parser.add_argument("--highlight-title", metavar="TITLE",
+                        help="with --highlight: the direction's title "
+                             "(use --highlight-title=TITLE)")
     args = parser.parse_args(argv)
     if args.trail is not None and not HANDLE_RE.match(args.trail):
         parser.error(f"invalid trail handle {args.trail!r}: expected art:<id>")
@@ -1030,6 +1234,47 @@ def main(argv: list[str] | None = None) -> None:
         task = args.task[1:] if args.task.startswith("t") else args.task
         if not BOARD_TASK_ID_RE.match(task):
             parser.error(f"invalid task id {args.task!r}: expected 12, t12 or 12_3")
+    highlight = None
+    if args.highlight is not None:
+        if args.trail is None:
+            parser.error("--highlight needs --trail (the trail to highlight in)")
+        ids = []
+        for raw in args.highlight.split(","):
+            norm = normalize_highlight_id(raw)
+            if norm is None:
+                parser.error(f"invalid --highlight id {raw!r}: expected 12, "
+                             "t12, 12_3 or project#12")
+            if norm not in ids:
+                ids.append(norm)
+        if len(ids) > HIGHLIGHT_MAX:
+            parser.error(f"--highlight takes at most {HIGHLIGHT_MAX} ids "
+                         f"(got {len(ids)}); pass the first {HIGHLIGHT_MAX} "
+                         "and the full count as --highlight-total")
+        highlight = tuple(ids)
+    for flag, value in (("--highlight-total", args.highlight_total),
+                        ("--highlight-direction", args.highlight_direction),
+                        ("--highlight-title", args.highlight_title)):
+        if value is not None and highlight is None:
+            parser.error(f"{flag} needs --highlight")
+    total = 0
+    if args.highlight_total is not None:
+        total = args.highlight_total
+        if total < len(highlight):
+            parser.error(f"--highlight-total {total} is below the "
+                         f"{len(highlight)} ids given")
+    direction = args.highlight_direction or ""
+    if args.highlight_direction is not None and (
+            not HIGHLIGHT_DIRECTION_RE.match(direction)
+            or len(direction) > HIGHLIGHT_DIRECTION_MAX):
+        parser.error("invalid --highlight-direction: expected a direction id "
+                     f"(a-z, 0-9, _ and -; at most {HIGHLIGHT_DIRECTION_MAX} "
+                     "characters)")
+    title = ""
+    if args.highlight_title is not None:
+        if not valid_highlight_title(args.highlight_title):
+            parser.error("invalid --highlight-title: one line, 1 to "
+                         f"{HIGHLIGHT_TITLE_MAX} characters")
+        title = args.highlight_title.strip()
     given = list(dict.fromkeys(args.tasks_dir or []))
     if len(given) > 1:
         parser.error("conflicting --tasks-dir values "
@@ -1041,6 +1286,10 @@ def main(argv: list[str] | None = None) -> None:
               gates_registry_file=tasks / "metadata" / "gates.yaml",
               initial_trail=args.trail,
               initial_task=task,
+              initial_highlight=highlight,
+              initial_highlight_total=total,
+              initial_highlight_direction=direction,
+              initial_highlight_title=title,
               focus_pane=os.environ.get("TMUX_PANE") or None,
               focus_tmux_env=os.environ.get("TMUX", "")).run()
 

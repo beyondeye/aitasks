@@ -7,15 +7,16 @@
 #   snapshot --scope task|topic|multi_topic [--owner <id> | --no-owner]
 #            [--allow-archived-owner] <ids...>
 #   drift --trail <path-or-art:handle>
+#   critical-path --trail <path-or-art:handle> --highlight <id,id,...>
 #
 # Must be invoked with cwd at the project root (the `ait` dispatcher / skill
 # convention — the artifact CLI and the Python lib resolve config paths
 # relative to cwd). Internal skill helper — deliberately NOT wired into the
 # `ait` dispatcher.
 #
-# Handle resolution boundary: a `drift --trail art:<handle>` argument is
-# resolved here via aitask_artifact.sh into a temp file; the Python lib only
-# ever sees a path. The artifact CLI's success output ("Wrote <path>") goes
+# Handle resolution boundary: a `--trail art:<handle>` argument (of `drift`
+# and of `critical-path`) is resolved here via aitask_artifact.sh into a temp
+# file; the Python lib only ever sees a path. The artifact CLI's success output ("Wrote <path>") goes
 # to stderr so stdout stays protocol-clean; a failed resolution emits
 # ERROR:artifact_unresolved:<handle> on stdout and exits 0 (a validation
 # outcome consumers can distinguish from CURRENT/STALE/invalid_trail).
@@ -30,14 +31,19 @@ source "$SCRIPT_DIR/lib/python_resolve.sh"
 
 PYTHON="$(require_ait_python)"
 
-# Rewrite `drift --trail art:<handle>` into a temp-file path; everything else
-# passes through untouched.
+# Rewrite `--trail art:<handle>` (drift, critical-path) into a temp-file
+# path; everything else passes through untouched.
 args=("$@")
 tmp_trail=""
 cleanup() { if [[ -n "$tmp_trail" ]]; then rm -f "$tmp_trail"; fi; }
 trap cleanup EXIT
 
-if [[ "${1:-}" == "drift" ]]; then
+resolve_trail_handle=0
+case "${1:-}" in
+    drift|critical-path) resolve_trail_handle=1 ;;
+esac
+
+if [[ "$resolve_trail_handle" -eq 1 ]]; then
     for i in "${!args[@]}"; do
         if [[ "${args[$i]}" == "--trail" ]]; then
             next=$((i + 1))

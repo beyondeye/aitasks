@@ -13,6 +13,7 @@ Usage:
 """
 from __future__ import annotations
 
+import base64
 import contextlib
 import os
 import re
@@ -3365,15 +3366,15 @@ def unmark_trails_card_focus(pane: str) -> bool:
     return unmark_pane_receiver(pane, TRAILS_CARD_FOCUS_OPTION)
 
 
-def _trails_receiver_takes_task(pane: str) -> bool:
-    """Does ``pane``'s receiver understand the task form? True only when ONE
-    read shows the pane itself (the echo) with a capability stamp naming the
-    same pid as its receiver stamp -- a stale capability left by an earlier
-    process in that pane names another pid. Any failure answers False, so the
-    caller falls back to the form every receiver understands."""
+def _trails_receiver_has(pane: str, option: str) -> bool:
+    """Does ``pane``'s receiver advertise capability ``option``? True only
+    when ONE read shows the pane itself (the echo) with a capability stamp
+    naming the same pid as its receiver stamp -- a stale capability left by an
+    earlier process in that pane names another pid. Any failure answers False,
+    so the caller falls back to the form every receiver understands."""
     rc, out = _TMUX.run(["display-message", "-p", "-t", pane,
                          f"#{{pane_id}}\t#{{{TRAILS_RECEIVER_OPTION}}}"
-                         f"\t#{{{TRAILS_CARD_FOCUS_OPTION}}}"])
+                         f"\t#{{{option}}}"])
     if rc != 0:
         return False
     parts = out.rstrip("\n").split("\t")
@@ -3381,6 +3382,11 @@ def _trails_receiver_takes_task(pane: str) -> bool:
         return False
     stamp, capability = parts[1].strip(), parts[2].strip()
     return bool(_TRAILS_STAMP_RE.fullmatch(stamp)) and capability == stamp
+
+
+def _trails_receiver_takes_task(pane: str) -> bool:
+    """Does ``pane``'s receiver understand the task form?"""
+    return _trails_receiver_has(pane, TRAILS_CARD_FOCUS_OPTION)
 
 
 def trails_supports_task_focus(project_root: Path) -> bool:
@@ -3412,8 +3418,202 @@ def _live_trails_receivers(session: str) -> list[tuple[str, str]] | None:
     return _live_pane_receivers(session, TRAILS_RECEIVER_OPTION)
 
 
+# --- A trails request that also highlights a set of tasks (t2335_3) ------------
+#
+# `"<id> <handle>[ <task>][ hl=<ids>[ of=<n>]][ direction=<slug>][ title=<b64>]"`
+# asks a running TrailsApp to open the trail with those members highlighted (a
+# sitrep direction's tasks). Like the task form, it is sent only to a receiver
+# that advertises it (`@aitask_trails_highlight <pid>`): an older TrailsApp
+# refuses the extra tokens as malformed and would open nothing.
+#
+# Identity and display travel separately: `direction=` is the direction's slug
+# (the sitrep store's own grammar), `title=` its display title, base64url of
+# the UTF-8 text so spaces and `|` survive a space-separated payload.
+
+TRAILS_HIGHLIGHT_OPTION = "@aitask_trails_highlight"
+#: One highlighted id: a bare task id, optionally project-qualified.
+HIGHLIGHT_ID_RE = re.compile(r"^(?:[a-z0-9_-]+#)?[0-9]+(?:_[0-9]+)?\Z")
+#: Most ids one request carries. A longer set is cut to the first
+#: ``HIGHLIGHT_MAX`` and the total sent with it (``of=``), never refused.
+HIGHLIGHT_MAX = 256
+#: The sitrep store's direction-slug grammar (``sitrep_todo.DIRECTION_RE``,
+#: unbounded there). The transport bound is ``HIGHLIGHT_DIRECTION_MAX``.
+HIGHLIGHT_DIRECTION_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*\Z")
+HIGHLIGHT_DIRECTION_MAX = 512
+#: The store's ``MAX_DIRECTION_TITLE`` single-line rule.
+HIGHLIGHT_TITLE_MAX = 120
+_HIGHLIGHT_TITLE_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{1,640}\Z")
+_HIGHLIGHT_PAYLOAD_RE = re.compile(
+    r"^(art:[a-z0-9][a-z0-9._-]{0,127})"
+    r"(?: ([0-9]+(?:_[0-9]+)?))?"
+    r"(?: hl=((?:[a-z0-9_-]+#)?[0-9]+(?:_[0-9]+)?"
+    r"(?:,(?:[a-z0-9_-]+#)?[0-9]+(?:_[0-9]+)?)*)(?: of=([1-9][0-9]{0,8}))?)?"
+    r"(?: direction=([a-z0-9][a-z0-9_-]*))?"
+    r"(?: title=([A-Za-z0-9_-]{1,640}))?\Z")
+
+
+@dataclass(frozen=True)
+class TrailsRequest:
+    """One parsed trails request. ``highlight`` is None for a request that
+    carries no highlight set (the task / bare forms); ``total`` is the size of
+    the sender's whole set (larger than ``len(highlight)`` when it was cut)."""
+    handle: str
+    task: str | None = None
+    highlight: tuple | None = None
+    total: int = 0
+    direction: str = ""
+    title: str = ""
+
+
+def valid_highlight_title(title: str) -> bool:
+    """The display-title rule: one line, 1..``HIGHLIGHT_TITLE_MAX`` characters
+    once stripped (the sitrep store's rule for a direction title)."""
+    if not isinstance(title, str) or "\r" in title or "\n" in title:
+        return False
+    return 0 < len(title.strip()) <= HIGHLIGHT_TITLE_MAX
+
+
+def encode_highlight_title(title: str) -> str:
+    """``title`` as the ``title=`` token: base64url of its UTF-8, unpadded."""
+    raw = title.strip().encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def decode_highlight_title(token: str) -> str | None:
+    """The title a ``title=`` token carries, or None when the token is not a
+    valid encoding of a valid title (untrusted input)."""
+    if not isinstance(token, str) or not _HIGHLIGHT_TITLE_TOKEN_RE.match(token):
+        return None
+    try:
+        raw = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))
+        title = raw.decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return None
+    # Canonical only: one title has one token.
+    if encode_highlight_title(title) != token or title != title.strip():
+        return None
+    return title if valid_highlight_title(title) else None
+
+
+def parse_trails_request(value: str | None):
+    """A raw request value -> ``(id, TrailsRequest)``; ``(id, None)`` when
+    malformed; None for no request.
+
+    Accepts every form: bare handle, task, and highlight. Whole-or-nothing —
+    the value is untrusted, so a request with any part that does not parse
+    (an id outside the grammar, more than ``HIGHLIGHT_MAX`` ids, a duplicate
+    id, an ``of=`` below the id count, a slug over the bound, a title token
+    that does not decode to a valid title) is malformed as a whole."""
+    parsed = parse_pane_request(value, _HIGHLIGHT_PAYLOAD_RE)
+    if parsed is None:
+        return None
+    request_id, payload = parsed
+    if payload is None:
+        return request_id, None
+    m = _HIGHLIGHT_PAYLOAD_RE.match(payload)
+    handle, task, ids, of, direction, token = m.groups()
+    highlight = None
+    total = 0
+    if ids is not None:
+        highlight = tuple(ids.split(","))
+        if (len(highlight) > HIGHLIGHT_MAX
+                or len(set(highlight)) != len(highlight)):
+            return request_id, None
+        total = int(of) if of is not None else len(highlight)
+        if total < len(highlight):
+            return request_id, None
+    elif direction is not None or token is not None:
+        return request_id, None          # a direction names a highlight set
+    if direction is not None and len(direction) > HIGHLIGHT_DIRECTION_MAX:
+        return request_id, None
+    title = ""
+    if token is not None:
+        decoded = decode_highlight_title(token)
+        if decoded is None:
+            return request_id, None
+        title = decoded
+    return request_id, TrailsRequest(handle, task, highlight, total,
+                                     direction or "", title)
+
+
+def mark_trails_highlight(pane: str) -> bool:
+    """Advertise that this process's receiver takes the highlight form."""
+    return mark_pane_receiver(pane, TRAILS_HIGHLIGHT_OPTION)
+
+
+def unmark_trails_highlight(pane: str) -> bool:
+    return unmark_pane_receiver(pane, TRAILS_HIGHLIGHT_OPTION)
+
+
+def trails_supports_highlight(project_root: Path) -> bool:
+    """Does ``project_root``'s ``ait trails`` take ``--highlight`` (t2335_3)?
+
+    The ``trails_supports_focus`` text probe for the quoted flag literal.
+    Unreadable -> False."""
+    path = Path(project_root) / ".aitask-scripts" / "board" / "trails_app.py"
+    try:
+        return '"--highlight"' in path.read_text(encoding="utf-8",
+                                                 errors="replace")
+    except OSError:
+        return False
+
+
+_HIGHLIGHT_INPUT_RE = re.compile(
+    r"^(?:([a-z0-9_-]+)#)?t?([0-9]+(?:_[0-9]+)?)\Z")
+
+
+def normalize_highlight_id(raw) -> str | None:
+    """``12`` / ``t12_3`` / ``proj#t12`` -> the wire form (no ``t`` before the
+    number), or None when ``raw`` is not a task id."""
+    m = _HIGHLIGHT_INPUT_RE.match(str(raw).strip())
+    if m is None:
+        return None
+    return f"{m.group(1)}#{m.group(2)}" if m.group(1) else m.group(2)
+
+
+def _prepare_trails_highlight(highlight, direction, title):
+    """Validate and bound a highlight request before any tmux call.
+
+    Returns ``(error, ids, total, direction, title, warnings)``. ``ids`` keeps
+    the caller's order with duplicates dropped, cut to ``HIGHLIGHT_MAX``;
+    ``total`` is the size before the cut. A valid slug longer than the
+    transport bound is LEFT OUT with a warning — the highlight and the trail
+    still open — while a slug or title that breaks its grammar is an error."""
+    ids: list[str] = []
+    for raw in highlight:
+        text = normalize_highlight_id(raw)
+        if text is None:
+            return f"invalid highlight id: {raw!r}", [], 0, "", "", []
+        if text not in ids:
+            ids.append(text)
+    if not ids:
+        return "empty highlight set", [], 0, "", "", []
+    warnings: list[str] = []
+    total = len(ids)
+    if total > HIGHLIGHT_MAX:
+        ids = ids[:HIGHLIGHT_MAX]
+        warnings.append(
+            f"highlighting the first {HIGHLIGHT_MAX} of {total} tasks")
+    direction = direction or ""
+    if direction:
+        if not HIGHLIGHT_DIRECTION_RE.match(direction):
+            return f"invalid direction id: {direction!r}", [], 0, "", "", []
+        if len(direction) > HIGHLIGHT_DIRECTION_MAX:
+            direction = ""
+            warnings.append("direction id too long to send — the trail opens "
+                            "with the title only")
+    title = title or ""
+    if title:
+        if not valid_highlight_title(title):
+            return ("invalid direction title: one line, at most "
+                    f"{HIGHLIGHT_TITLE_MAX} characters"), [], 0, "", "", []
+        title = title.strip()
+    return None, ids, total, direction, title, warnings
+
+
 def launch_or_focus_trails(
     session: str, project_root: Path, handle: str, task_id: str | None = None,
+    highlight=None, direction: str | None = None, title: str | None = None,
 ) -> tuple[bool, str | None]:
     """Open trail ``handle`` in ``session``'s ``ait trails``.
 
@@ -3431,40 +3631,108 @@ def launch_or_focus_trails(
     alone opens and the second value is a warning. Without ``task_id`` every
     tmux call is the same as before.
 
-    Returns ``(success, error_or_warning)``.
+    ``highlight`` (task ids, t2335_3) also asks for those members to be
+    highlighted with their critical path — a sitrep direction's tasks —
+    ``direction`` naming the direction's slug and ``title`` its display
+    title. More than ``HIGHLIGHT_MAX`` ids are cut to the first
+    ``HIGHLIGHT_MAX`` (the total travels with them) and a slug over the
+    transport bound is left out; both are warnings, and the trail still opens.
+    The highlight form goes only to a receiver that advertises it and, on the
+    cold path, to a project whose trails takes ``--highlight``; otherwise the
+    task / bare form is used and a warning says so. Without ``highlight``
+    every tmux call is the same as before (``direction`` / ``title`` are then
+    ignored).
+
+    Returns ``(success, error_or_warning)``; several warnings are joined
+    with ``"; "``.
     """
     if not HANDLE_RE.match(handle or ""):
         return False, f"invalid trail handle: {handle!r}"
     if task_id is not None and not BOARD_TASK_ID_RE.match(task_id):
         return False, f"invalid task id: {task_id!r}"
+    ids: list[str] = []
+    total = 0
+    warnings: list[str] = []
+    if highlight is not None:
+        error, ids, total, direction, title, warnings = (
+            _prepare_trails_highlight(highlight, direction, title))
+        if error:
+            return False, error
     receivers = _live_trails_receivers(session)
     if receivers is None:
         return False, "tmux list-panes failed"
     if receivers:
+        pane = receivers[0][0]
+        if highlight is not None and _trails_receiver_has(
+                pane, TRAILS_HIGHLIGHT_OPTION):
+            payload = handle
+            if task_id is not None:
+                payload += f" {task_id}"
+            payload += " hl=" + ",".join(ids)
+            if total > len(ids):
+                payload += f" of={total}"
+            if direction:
+                payload += f" direction={direction}"
+            if title:
+                payload += f" title={encode_highlight_title(title)}"
+            ok, msg = _deliver_pane_request(receivers[0], TRAILS_FOCUS_OPTION,
+                                            payload)
+            if not ok:
+                return ok, msg
+            return True, "; ".join(warnings) or None
+        if highlight is not None:
+            # An older receiver: keep the parts it understands, say what it
+            # cannot do. The size / slug warnings describe a highlight that is
+            # not shown at all, so they are dropped.
+            warnings = ["the running ait trails cannot highlight a direction "
+                        "— restart it to see the overlay"]
         if task_id is None:
-            return _deliver_pane_request(receivers[0], TRAILS_FOCUS_OPTION, handle)
-        if _trails_receiver_takes_task(receivers[0][0]):
-            return _deliver_pane_request(receivers[0], TRAILS_FOCUS_OPTION,
-                                         f"{handle} {task_id}")
+            ok, msg = _deliver_pane_request(receivers[0], TRAILS_FOCUS_OPTION,
+                                            handle)
+            if not ok or highlight is None:
+                return ok, msg
+            return True, "; ".join(warnings)
+        if _trails_receiver_takes_task(pane):
+            ok, msg = _deliver_pane_request(receivers[0], TRAILS_FOCUS_OPTION,
+                                            f"{handle} {task_id}")
+            if not ok or highlight is None:
+                return ok, msg
+            return True, "; ".join(warnings)
         ok, msg = _deliver_pane_request(receivers[0], TRAILS_FOCUS_OPTION, handle)
         if not ok:
             return ok, msg
-        return True, ("the running ait trails cannot focus a card — restart it "
-                      f"to show t{task_id}")
+        return True, "; ".join(
+            ["the running ait trails cannot focus a card — restart it "
+             f"to show t{task_id}"] + warnings)
     argv = ["./ait", "trails", "--trail", handle]
-    warning = None
+    cold_warnings: list[str] = []
     if task_id is not None:
         if trails_supports_task_focus(project_root):
             argv += ["--task", task_id]
         else:
-            warning = ("this project's ait trails cannot focus a card — opened "
-                       "the trail only")
+            cold_warnings.append("this project's ait trails cannot focus a "
+                                 "card — opened the trail only")
+    if highlight is not None:
+        if trails_supports_highlight(project_root):
+            # `--opt=value`, one token each: a value that starts with `-`
+            # (a title such as "--follow-up") stays a value.
+            argv.append("--highlight=" + ",".join(ids))
+            if total > len(ids):
+                argv.append(f"--highlight-total={total}")
+            if direction:
+                argv.append(f"--highlight-direction={direction}")
+            if title:
+                argv.append(f"--highlight-title={title}")
+            cold_warnings += warnings
+        else:
+            cold_warnings.append("this project's ait trails cannot highlight "
+                                 "a direction — opened the trail only")
     rc, _ = _TMUX.run(
         ["new-window", "-t", tmux_window_target(session, ""),
          "-c", str(project_root), "-n", "trails", *argv])
     if rc != 0:
         return False, "tmux new-window failed"
-    return True, warning
+    return True, "; ".join(cold_warnings) or None
 
 
 # --- `ait board --focus` mailbox (t2211_3) -------------------------------------

@@ -198,6 +198,104 @@ class LiveMailboxTests(unittest.TestCase):
         self.assertEqual(argv_file.read_text().splitlines(),
                          ["trails", "--trail", HANDLE, "--task", "12_3"])
 
+    # --- the highlight request (t2335_3) -----------------------------------
+
+    def test_a_capable_receiver_gets_the_highlight_form(self):
+        """The whole request survives a real pane option: 256 ids, the total,
+        the slug and a title with spaces, a pipe and non-ASCII text."""
+        first, second = self.panes
+        self.assertTrue(alu.mark_trails_card_focus(second))
+        self.assertTrue(alu.mark_trails_highlight(second))
+        self.assertTrue(alu.mark_trails_receiver(second))
+        self.assertTrue(alu._trails_receiver_has(second,
+                                                 alu.TRAILS_HIGHLIGHT_OPTION))
+        ids = [str(n) for n in range(10_000, 10_300)]           # 300
+        title = "Stabilize CI | Ünïcode ★"
+        ok, warning = alu.launch_or_focus_trails(
+            SESSION, Path(self.tmpdir), HANDLE, "2211_10", highlight=ids,
+            direction="ci-stab", title=title)
+        self.assertTrue(ok)
+        self.assertEqual(warning, "highlighting the first 256 of 300 tasks")
+        self.assertEqual(alu.read_trails_focus_request(first), "")
+        value = alu.read_trails_focus_request(second)
+        _request_id, request = alu.parse_trails_request(value)
+        self.assertEqual(request, alu.TrailsRequest(
+            HANDLE, "2211_10", tuple(ids[:256]), 300, "ci-stab", title))
+        # Reading does not consume it.
+        self.assertEqual(alu.read_trails_focus_request(second), value)
+
+    def test_project_qualified_ids_survive_the_pane_option(self):
+        """`#` starts a tmux format; an id such as `tools#12` must come back
+        from the pane option exactly as it was written."""
+        _first, second = self.panes
+        self.assertTrue(alu.mark_trails_highlight(second))
+        self.assertTrue(alu.mark_trails_receiver(second))
+        ids = ["tools#12", "s#3_1", "h#22", "t#7", "12"]
+        ok, warning = alu.launch_or_focus_trails(
+            SESSION, Path(self.tmpdir), HANDLE, highlight=ids, direction="ci")
+        self.assertEqual((ok, warning), (True, None))
+        value = alu.read_trails_focus_request(second)
+        _request_id, request = alu.parse_trails_request(value)
+        self.assertEqual(request.highlight, tuple(ids))
+        self.assertEqual(request.direction, "ci")
+
+    def test_a_receiver_without_the_highlight_capability(self):
+        _first, second = self.panes
+        self.assertTrue(alu.mark_trails_card_focus(second))
+        self.assertTrue(alu.mark_trails_receiver(second))
+        self.assertFalse(alu._trails_receiver_has(second,
+                                                  alu.TRAILS_HIGHLIGHT_OPTION))
+        ok, warning = alu.launch_or_focus_trails(
+            SESSION, Path(self.tmpdir), HANDLE, "12", highlight=["12", "13"],
+            title="Stabilize CI")
+        self.assertTrue(ok)
+        self.assertIn("cannot highlight a direction", warning)
+        value = alu.read_trails_focus_request(second)
+        # Exactly what that app accepts: the task form, nothing more.
+        self.assertEqual(alu.parse_trails_focus_target(value)[1],
+                         (HANDLE, "12"))
+
+    def test_a_stale_highlight_capability_of_another_pid_does_not_count(self):
+        _first, second = self.panes
+        self.assertTrue(alu.mark_trails_receiver(second))
+        self.client.run(["set-option", "-p", "-t", second,
+                         alu.TRAILS_HIGHLIGHT_OPTION, "1"])
+        self.assertFalse(alu._trails_receiver_has(second,
+                                                  alu.TRAILS_HIGHLIGHT_OPTION))
+        self.assertTrue(alu.unmark_trails_highlight(second))
+        _rc, out = self.client.run(["display-message", "-p", "-t", second,
+                                    f"#{{{alu.TRAILS_HIGHLIGHT_OPTION}}}"])
+        self.assertEqual(out.strip(), "")
+
+    def test_no_receiver_opens_a_trails_window_with_the_highlight(self):
+        """Each value reaches the new process as ONE argument: a title with
+        spaces is not split, and one that starts with `-` stays a value."""
+        root = Path(self.tmpdir) / "projh"
+        root.mkdir()
+        app = root / ".aitask-scripts" / "board" / "trails_app.py"
+        app.parent.mkdir(parents=True)
+        app.write_text('parser.add_argument("--task")\n'
+                       'parser.add_argument("--highlight")\n',
+                       encoding="utf-8")
+        argv_file = root / "argv.txt"
+        stub = root / "ait"
+        stub.write_text('#!/bin/sh\n'
+                        'printf "%s\\n" "$@" > argv.tmp && mv argv.tmp argv.txt\n'
+                        'exec sleep 600\n')
+        stub.chmod(0o755)
+        title = "--follow up | $(id) ★"
+        ok, err = alu.launch_or_focus_trails(
+            SESSION, root, HANDLE, "12_3", highlight=["t12", "13_2"],
+            direction="ci", title=title)
+        self.assertEqual((ok, err), (True, None))
+        deadline = time.monotonic() + 10
+        while not argv_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(argv_file.read_text(encoding="utf-8").splitlines(), [
+            "trails", "--trail", HANDLE, "--task", "12_3",
+            "--highlight=12,13_2", "--highlight-direction=ci",
+            f"--highlight-title={title}"])
+
     def test_server_identity_against_the_real_socket(self):
         rc, sock = self.client.run(["display-message", "-p", "-t",
                                     self.panes[0], "#{socket_path}"])

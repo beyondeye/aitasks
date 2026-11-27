@@ -664,7 +664,7 @@ docstring (`board/__init__.py`) states the contract; the tests below enforce it.
 | `aitask_board.py` | `KanbanApp` and `BoardScreen`, the Kanban columns and render paths, the board key map and `check_action`, the task-select / confirm modals, the `TASKS_DIR`-derived module constants, and the three injected helpers (`_load_task_types`, `_get_user_email`, `_owned_tmux_session`) |
 | `trails_app.py` | `TrailsApp` + `TrailsScreen` — the read-only trail reader |
 | `board_trail_screen.py` | `TrailScreenMixin` (the trail App half both Apps inherit), the `TrailHost` protocol, and `TRAIL_BINDINGS` |
-| `board_trail_view.py` | the pure trail view: wave lanes, trail cards, the selector / detail / summary modals, `TRAIL_CSS` |
+| `board_trail_view.py` | the pure trail view: wave lanes, trail cards (with the highlight-overlay card mixin), the selector / detail / summary modals, `TRAIL_CSS` |
 | `board_widgets.py` | board-generic widgets (`TaskCard`, `ColumnHeader`, `PickerItem`, `LoadingOverlay`, …) and `WIDGET_CSS` |
 | `board_task_model.py` | `Task`, `MoveResult`, `MergeResult` |
 | `board_task_manager.py` | `TaskManager` (paths passed by keyword) |
@@ -707,6 +707,63 @@ capability guard refuses them even from a remapped key. Both board modules
 are listed in `KNOWN_BINDING_SOURCES` under `board`; `TrailsApp`'s
 `_shortcuts_exclude_sources` keeps its `?` editor from executing
 `aitask_board` or `board_detail_screen`.
+
+**The highlight overlay is per-tab view state, and only `ait trails` can set
+it.** `ait trails --highlight` (and the pane mailbox's highlight form) marks a
+set of trail members, a sitrep direction's tasks, and what must land before
+them. The pieces, and the rules each one keeps:
+
+- *State.* `TrailSession` carries `highlight`, `highlight_total`,
+  `highlight_direction` (the direction's slug: identity) and `highlight_title`
+  (display text), plus `overlay_states`, `overlay_gen` and `overlay`. Nothing
+  here is written to the trail artifact or to a task.
+- *One rule, one resolver.* The advice is `lib/trail_critical_path.critical_path`
+  (pure) over task states from `lib/trail_task_states` — the same two modules
+  the `critical-path` verb of `aitask_trail_gather.sh` uses, so the CLI and
+  the cards cannot disagree. The states are resolved in a thread worker, never
+  in a render. Remote statuses are the session's `xdep` / `xdep_inflight`, the
+  results the cards already render; `xdep_inflight` is passed whole, so a
+  result that is being re-read qualifies the claim that relies on it.
+- *Invalidation.* `TrailScreenMixin._invalidate_overlay(session)` drops
+  `overlay_states` and draws a fresh `overlay_gen` whenever an input is
+  refreshed or replaced: the task files (`_load_trail_tasks`), the document
+  (`_apply_trail_content`), the highlight (a new request, the `h` clear), and
+  a tab close. A worker result applies only when its session object is still
+  the open one and its stamp is still current. While the states are missing,
+  cards carry the bare `★` marker and no path or `next` claim.
+- *In place.* `_refresh_trail_overlay` updates the views and calls
+  `card.apply_overlay` on the mounted cards; it never re-mounts, so a card
+  focus request in flight keeps its target. `_build_active_trail_lanes`
+  attaches the overlay at render time for every other path.
+- *One probe path.* `r` stays zero-subprocess, except for a tab with a
+  highlight whose reload found a cross-repo key that was never checked: that
+  starts the session's existing full xdep worker (newest wins, its completion
+  replaces the result map and clears the whole in-flight set). Do not add a
+  second, partial probe. The key set is wider for a tab with a highlight
+  (`_session_xdep_refs`, `trail_xdep_refs(..., advice=True)`): it adds the
+  foreign tasks the members' saved dependencies name, which have no card and
+  which only the advice reads. Putting a highlight on a tab therefore starts
+  the worker when one of those keys is unchecked; a tab without a highlight
+  (and the board, always) keeps the card-only set.
+- *Markers.* `★` highlighted (bold, heavy idle border), `»` critical path
+  (bold), `›` advisory predecessor (italic): a glyph plus a text attribute,
+  distinct from the classification and status glyphs. The words are
+  `lib/trail_overlay.py` (pure, unit-tested); the banner is `TrailOverlayBar`,
+  a row of its own under the tab strip, so the header's freshness shedding
+  ladder is unchanged.
+- *Requests.* `launch_or_focus_trails(…, highlight=, direction=, title=)` sends
+  the highlight form only to a receiver that advertises
+  `@aitask_trails_highlight` (stamped before the receiver stamp, like the
+  task-form capability) and passes `--highlight=…` only to a project whose
+  `trails_app.py` has the flag; otherwise the trail still opens and the second
+  return value says what was left out. A set over `HIGHLIGHT_MAX` (256) is cut
+  and its total sent (`of=` / `--highlight-total`), never refused. Values go as
+  one `--opt=value` token each, so a title that starts with `-` stays a value.
+  Several warnings are joined with `"; "`.
+- *The board is out.* `KanbanApp` has no flag, no mailbox form and no key that
+  sets a highlight, so its By-Trail cards never carry `overlay`. The shared
+  renderer makes this a test obligation: `ByTrailNoOverlayTests` in
+  `tests/test_board_bytrail_view.py` pins the cards label for label.
 
 **Adding a board module** is a four-site change in the tests, besides the
 module itself: `BOARD_MODULE_NAMES` in `tests/lib/board_fixture.py`, a

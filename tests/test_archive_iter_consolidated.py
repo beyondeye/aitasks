@@ -26,6 +26,7 @@ from archive_iter import (
     _is_child_filename,
     checked_glob,
     find_archived_markdown_by_id,
+    find_bundled_markdown_by_id,
     iter_all_archived_markdown,
     iter_archived_frontmatter,
 )
@@ -260,6 +261,83 @@ class TestFindArchivedMarkdownById(unittest.TestCase):
 
     def test_missing_returns_none(self):
         self.assertIsNone(find_archived_markdown_by_id("404", self.archived))
+
+
+class TestFindBundledMarkdownById(unittest.TestCase):
+    """The bundle-only reader (t2335_3): a hit is a bundle hit by construction,
+    which the combined lookup's ``(basename, text)`` result cannot say."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.archived = Path(self.tmp.name) / "archived"
+        self.archived.mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_finds_numbered_bundle_parent_and_child(self):
+        _make_archive(
+            self.archived / "_b0" / "old0.tar.zst",
+            {"t50_task.md": "tar parent", "t50/t50_2_child.md": "tar child"},
+        )
+
+        self.assertEqual(find_bundled_markdown_by_id("50", self.archived),
+                         ("t50_task.md", "tar parent"))
+        self.assertEqual(find_bundled_markdown_by_id("t50_2", self.archived),
+                         ("t50_2_child.md", "tar child"))
+
+    def test_finds_tar_gz_bundle_and_legacy_archive(self):
+        _make_tar_gz(self.archived / "_b0" / "old1.tar.gz",
+                     {"t150_task.md": "gz parent"})
+        _make_archive(self.archived / "old.tar.zst",
+                      {"t999_legacy.md": "legacy"})
+
+        self.assertEqual(find_bundled_markdown_by_id("150", self.archived),
+                         ("t150_task.md", "gz parent"))
+        self.assertEqual(find_bundled_markdown_by_id("999", self.archived),
+                         ("t999_legacy.md", "legacy"))
+
+    def test_a_loose_copy_is_never_returned(self):
+        (self.archived / "t12_parent.md").write_text("loose", encoding="utf-8")
+        child_dir = self.archived / "t12"
+        child_dir.mkdir()
+        (child_dir / "t12_2_child.md").write_text("loose child",
+                                                  encoding="utf-8")
+        errors: list = []
+
+        self.assertIsNone(find_bundled_markdown_by_id("12", self.archived,
+                                                      errors=errors))
+        self.assertIsNone(find_bundled_markdown_by_id("12_2", self.archived,
+                                                      errors=errors))
+        self.assertEqual(errors, [])
+        # the combined lookup still finds them, loose first
+        self.assertEqual(find_archived_markdown_by_id("12", self.archived),
+                         ("t12_parent.md", "loose"))
+
+    def test_loose_and_bundled_copies_are_told_apart_only_here(self):
+        (self.archived / "t50_task.md").write_text("loose", encoding="utf-8")
+        _make_archive(self.archived / "_b0" / "old0.tar.zst",
+                      {"t50_task.md": "bundled"})
+
+        self.assertEqual(find_archived_markdown_by_id("50", self.archived),
+                         ("t50_task.md", "loose"))
+        self.assertEqual(find_bundled_markdown_by_id("50", self.archived),
+                         ("t50_task.md", "bundled"))
+
+    def test_unreadable_bundle_is_reported(self):
+        bundle = self.archived / "_b0" / "old0.tar.zst"
+        bundle.parent.mkdir(parents=True)
+        bundle.write_bytes(b"not a zstd frame")
+        errors: list = []
+
+        self.assertIsNone(find_bundled_markdown_by_id("50", self.archived,
+                                                      errors=errors))
+        self.assertTrue(errors)
+        self.assertIsNone(find_bundled_markdown_by_id("50", self.archived))
+
+    def test_malformed_id_and_missing(self):
+        self.assertIsNone(find_bundled_markdown_by_id("abc", self.archived))
+        self.assertIsNone(find_bundled_markdown_by_id("404", self.archived))
 
 
 class TestIterArchivedFrontmatter(unittest.TestCase):

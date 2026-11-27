@@ -69,6 +69,8 @@ from trail_links import (
     STALE, TIMEOUT,
 )
 from cross_repo_deps import classify_xdep_status, xdep_ref_pairs
+from trail_critical_path import trail_remote_keys
+from trail_overlay import OVERLAY_HIGHLIGHT
 
 
 # Artifact-version watch cadence (t1268): how often to poll `artifact
@@ -119,6 +121,11 @@ TRAIL_CSS = """
        split the vertical space evenly instead of the pane taking six rows.
        NEVER add `dock: bottom` — see the compose() comment and t1278. */
     #trail_summary { height: 6; border-top: hkey $secondary-background; padding: 0 1; }
+    /* Highlight overlay markers (t2335_3). The glyph and the text attribute
+       carry the meaning — no colour — so they read on a monochrome terminal. */
+    .task-info.trail-overlay-highlight { text-style: bold; }
+    .task-info.trail-overlay-path { text-style: bold; }
+    .task-info.trail-overlay-advisory { text-style: italic; }
 """
 
 
@@ -145,6 +152,10 @@ class TrailEntryView:
     # modal can show its header and description. Kept apart from `task`, which
     # means "live" to every card and gating seam.
     archived_task: "Task | None" = None
+    # Highlight overlay (t2335_3): ``(kind, note)`` from `overlay_for_entry`,
+    # or None when the view carries no overlay — the board's case always, and
+    # the only state in which a card composes exactly as it did before.
+    overlay: tuple | None = None
 
 
 @dataclass
@@ -245,31 +256,95 @@ def _xdep_member_display(task, status_map, inflight):
     return display, blocked
 
 
-def trail_xdep_refs(doc, tasks_by_id, local_project) -> dict:
+def trail_xdep_refs(doc, tasks_by_id, local_project, *,
+                    advice: bool = False) -> dict:
     """Every ref the trail's cross-repo display needs probed (t1957_1).
 
     Maps ``repo#id`` to ``(repo, id)``: each live local member's
     ``xdeprepo``/``xdeps`` pairs, plus each foreign member ref (a
     ``cross_repo`` ghost) that parses as ``<project>#<id>``. Local and
-    unparseable refs are excluded; duplicates collapse onto one key."""
-    refs: dict = {}
-    for wave in (doc or {}).get("waves") or []:
-        for entry in wave.get("entries") or []:
-            ref = entry.get("task")
-            local_id = trail_ref_to_local_id(ref, local_project)
-            if local_id is None:
-                parsed = parse_cross_repo_ref(str(ref or ""))
-                if parsed:
-                    refs[f"{parsed[0]}#{parsed[1]}"] = parsed
-                continue
-            task = tasks_by_id.get(local_id)
-            if task is None:
-                continue
-            for repo, xid in xdep_ref_pairs(
-                    task.metadata.get("xdeprepo"),
-                    task.metadata.get("xdeps", []) or []):
-                refs[f"{repo}#{xid}"] = (repo, xid)
-    return refs
+    unparseable refs are excluded; duplicates collapse onto one key.
+
+    ``advice=True`` (a tab with a highlight overlay, t2335_3) adds the foreign
+    tasks the members' SAVED dependencies name: they have no card, and only
+    the overlay's advice reads their results. That is then exactly the set
+    the ``critical-path`` CLI verb probes — the key set has one definition,
+    ``trail_critical_path.trail_remote_keys``."""
+    def pairs(task_id):
+        task = tasks_by_id.get(task_id)
+        if task is None:
+            return ()
+        return xdep_ref_pairs(task.metadata.get("xdeprepo"),
+                              task.metadata.get("xdeps", []) or [])
+    return trail_remote_keys(doc, pairs, local_project,
+                             saved_prerequisites=advice)
+
+
+# --- Highlight overlay (t2335_3) ---------------------------------------------
+#
+# `ait trails --highlight` marks a set of members (a sitrep direction's tasks)
+# and what must land before them. View state only: nothing here writes the
+# trail. The text of the markers and of the banner is `lib/trail_overlay.py`;
+# this module holds the card half.
+
+
+def _overlay_label(overlay) -> Label:
+    kind, note = overlay
+    return Label(note, classes=f"task-info trail-overlay trail-overlay-{kind}",
+                 markup=False)
+
+
+class TrailOverlayCardMixin:
+    """The overlay half of both trail cards: the marker line right under the
+    title, the heavy idle border of a highlighted card, and `apply_overlay`,
+    which changes them IN PLACE — the card is never re-mounted, so a focus
+    handoff in flight keeps its target.
+
+    The view (`trail_view.overlay`) is the source; `_overlay_shown` is what
+    this card has put on screen. A card that has not composed yet only needs
+    its view updated: its `compose` reads the view."""
+
+    _overlay_shown = None          # the (kind, note) composed / applied last
+    _overlay_composed = False
+
+    def _overlay_kind(self) -> str:
+        overlay = self.trail_view.overlay
+        return overlay[0] if overlay else ""
+
+    def _overlay_compose(self):
+        overlay = self.trail_view.overlay
+        self._overlay_composed = True
+        self._overlay_shown = overlay
+        if overlay and overlay[0]:
+            yield _overlay_label(overlay)
+
+    def apply_overlay(self, kind: str, note: str) -> None:
+        new = (kind, note)
+        self.trail_view.overlay = new
+        if not self._overlay_composed:
+            return                 # compose() will read the view
+        shown = self._overlay_shown or ("", "")
+        if shown == new:
+            return
+        self._overlay_shown = new
+        labels = list(self.query(".trail-overlay"))
+        if not kind:
+            for label in labels:
+                label.remove()
+        elif labels:
+            labels[0].update(note)
+            labels[0].set_classes(
+                f"task-info trail-overlay trail-overlay-{kind}")
+        else:
+            titles = list(self.query(".task-title"))
+            if titles:
+                self.mount(_overlay_label(new), after=titles[0])
+            else:
+                self.mount(_overlay_label(new))
+        if not self.has_focus:
+            # A focused card keeps its focus border until it blurs.
+            self.styles.border = (self._idle_border_style(),
+                                  self._priority_border_color())
 
 
 def build_trail_lanes(doc, tasks_by_id, local_project, archived_lookup,
@@ -502,7 +577,7 @@ def _remote_status_text(view: TrailEntryView) -> str:
     return _status_badge_text(view.remote_status, "")
 
 
-class TrailTaskCard(TaskCard):
+class TrailTaskCard(TrailOverlayCardMixin, TaskCard):
     """Card for a live local task inside a By-Trail wave column (RFC §9.1)."""
 
     def __init__(self, view: TrailEntryView, wave: dict,
@@ -535,6 +610,7 @@ class TrailTaskCard(TaskCard):
         else:
             title.append(f"{task_num} {task_name}".strip())
         yield Label(title, classes="task-title")
+        yield from self._overlay_compose()
         yield Label(_trail_badge_text(self.trail_entry),
                     classes="task-info trail-badges", markup=False)
         # Deferred-plan qualifier (t1603_1). The guard is `status or
@@ -568,6 +644,11 @@ class TrailTaskCard(TaskCard):
         yield Label("[enter details]",
                     classes="task-info trail-ops", markup=False)
 
+    def _idle_border_style(self):
+        if self._overlay_kind() == OVERLAY_HIGHLIGHT:
+            return "heavy"
+        return super()._idle_border_style()
+
     def on_click(self, event):
         # No expand-children double-click in By-Trail. Overriding is not
         # enough: Textual runs `on_click` for every class in the MRO, so the
@@ -580,7 +661,7 @@ class TrailTaskCard(TaskCard):
             self.app.action_view_details()
 
 
-class TrailGhostCard(TaskCard):
+class TrailGhostCard(TrailOverlayCardMixin, TaskCard):
     """Read-only ghost card for archived / missing / cross-repo trail members
     (RFC §9.1: no move actions; §9.2 ghost rows).
 
@@ -611,6 +692,7 @@ class TrailGhostCard(TaskCard):
         else:
             title.append(ref)
         yield Label(title, classes="task-title")
+        yield from self._overlay_compose()
         kind = _TRAIL_GHOST_LABELS.get(self.trail_view.ghost_kind,
                                        self.trail_view.ghost_kind)
         yield Label(f"👻 {kind} — read-only", classes="task-info")
@@ -627,6 +709,8 @@ class TrailGhostCard(TaskCard):
         return "gray"
 
     def _idle_border_style(self):
+        if self._overlay_kind() == OVERLAY_HIGHLIGHT:
+            return "heavy"
         return "dashed"
 
     def on_click(self, event):

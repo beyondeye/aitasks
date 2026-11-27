@@ -1183,6 +1183,19 @@ class XdepModelTests(ByTrailTestBase):
         self.assertEqual(tv.trail_xdep_refs(_xdep_doc(["44"]), tasks,
                                             "aitasks"), {})
 
+    def test_trail_xdep_refs_adds_saved_prerequisites_only_for_advice(self):
+        """A foreign task a member's saved dependencies name has no card:
+        an ordinary view does not probe it, a tab with an overlay does."""
+        tv = self.ab.board_trail_view
+        doc = _xdep_doc(["43"], ["otherproj#3"])
+        doc["waves"][0]["entries"][-1]["snapshot"] = {"depends": ["farproj#9"]}
+        tasks = {"43": self._mk_task("t43_b.md")}
+        self.assertEqual(tv.trail_xdep_refs(doc, tasks, "aitasks"),
+                         {"otherproj#3": ("otherproj", "3")})
+        self.assertEqual(
+            tv.trail_xdep_refs(doc, tasks, "aitasks", advice=True),
+            {"otherproj#3": ("otherproj", "3"), "farproj#9": ("farproj", "9")})
+
     def test_ref_state_resolved_checking_unchecked(self):
         tv = self.ab.board_trail_view
         status = {"r#1": "", "r#2": "Done"}
@@ -6387,6 +6400,115 @@ class LinkedTrailsTests(ByTrailTestBase):
                     self.assertNotIsInstance(app.screen, ab.TrailJumpConfirmScreen)
                     self.assertEqual([(j.launch, j.to_confirm) for j in finished],
                                      [(True, ())])
+
+        self._run(go())
+
+
+class ByTrailNoOverlayTests(ByTrailTestBase):
+    """t2335_3 post-phase (board_render_parity_test): the highlight overlay
+    lives in the renderer and the cards this view shares with `ait trails`,
+    and the board has no entry point for it. Without a highlight every card
+    is label-for-label and border-for-border what it was, through every
+    refresh; and the comparison is shown to be able to fail."""
+
+    @staticmethod
+    def _card_snapshot(app, ab) -> list:
+        """`(member ref, every label text, border style)` per trail card."""
+        rows = []
+        for card in app.query(ab.TaskCard):
+            if getattr(card, "trail_entry", None) is None:
+                continue
+            rows.append((card.trail_entry.get("task"),
+                         tuple(_label_texts(card, "Label")),
+                         card.styles.border_top[0]))
+        return rows
+
+    def _assert_no_overlay(self, app, ab):
+        self.assertEqual(len(app.query(".trail-overlay")), 0)
+        for card in app.query(ab.TaskCard):
+            view = getattr(card, "trail_view", None)
+            if view is None:
+                continue
+            self.assertIsNone(view.overlay)
+            self.assertNotEqual(card.styles.border_top[0], "heavy")
+            for text in _label_texts(card, "Label"):
+                for glyph in ("★", "»", "›"):
+                    self.assertNotIn(glyph, text)
+        for session in app._trail_sessions.values():
+            self.assertEqual(session.highlight, ())
+            self.assertIsNone(session.overlay)
+            self.assertIsNone(session.overlay_states)
+
+    def test_the_board_has_no_overlay_entry_point(self):
+        ab = self.ab
+        actions = {b.action for b in ab.KanbanApp.BINDINGS}
+        self.assertNotIn("trail_overlay_clear", actions)
+        self.assertFalse(hasattr(ab.KanbanApp, "action_trail_overlay_clear"))
+        self.assertFalse(hasattr(ab.KanbanApp, "_consume_pending_overlay"))
+        board_src = (Path(ab.__file__)).read_text(encoding="utf-8")
+        for needle in ("--highlight", "initial_highlight", "_pending_overlay",
+                       "_invalidate_overlay", "trail_overlay_clear",
+                       "TRAIL_OVERLAY_BINDINGS", "launch_or_focus_trails("):
+            self.assertNotIn(needle, board_src, needle)
+
+    def test_cards_are_unchanged_without_a_highlight(self):
+        ab = self.ab
+
+        async def go():
+            app = ab.KanbanApp()
+            async with app.run_test(size=(160, 48)) as pilot:
+                await pilot.pause()
+                member, local_id = _first_parent(app)
+                doc = _xdep_doc([local_id, "9001", "99999"],
+                                ["otherproj#3"])
+                await self._enter_synthetic_bytrail(app, pilot, doc)
+                await self._settle(pilot)
+                self._assert_no_overlay(app, ab)
+                baseline = self._card_snapshot(app, ab)
+                self.assertEqual(len(baseline), 4)
+                # every in-memory refresh path keeps the cards as they were
+                await pilot.press("r")
+                await self._settle(pilot)
+                self._assert_no_overlay(app, ab)
+                self.assertEqual(self._card_snapshot(app, ab), baseline)
+                app._rerender_trail()
+                await self._settle(pilot)
+                self.assertEqual(self._card_snapshot(app, ab), baseline)
+                # the in-place path is a no-op here too
+                cards = [id(c) for c in app.query(ab.TaskCard)]
+                app._refresh_trail_overlay()
+                await self._settle(pilot)
+                self._assert_no_overlay(app, ab)
+                self.assertEqual(self._card_snapshot(app, ab), baseline)
+                self.assertEqual([id(c) for c in app.query(ab.TaskCard)],
+                                 cards)
+
+                # Positive control: the same renderer DOES change a card once
+                # a session carries a highlight, so the equality above can
+                # fail. (Nothing on the board sets one; this assigns it.)
+                import trail_critical_path as tcp
+                session = app._trail_active
+                # 9001 is not the focused card, so its idle border shows.
+                session.highlight = ("9001",)
+                session.overlay_states = {
+                    "aitasks#9001": tcp.TaskState(
+                        tcp.OPEN, "", "Ready", (), ())}
+                app._rerender_trail()
+                await self._settle(pilot)
+                marked = self._card_snapshot(app, ab)
+                self.assertNotEqual(marked, baseline)
+                first = next(row for row in marked
+                             if row[0] == "aitasks#9001")
+                # (freshness is still being checked in this synthetic entry)
+                self.assertIn("★ highlighted · next? (checking…)", first[1])
+                self.assertEqual(first[2], "heavy")
+                session.highlight = ()
+                session.overlay_states = None
+                session.overlay = None
+                app._rerender_trail()
+                await self._settle(pilot)
+                self.assertEqual(self._card_snapshot(app, ab), baseline)
+                self._assert_no_overlay(app, ab)
 
         self._run(go())
 

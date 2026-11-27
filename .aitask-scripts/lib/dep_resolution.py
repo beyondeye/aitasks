@@ -33,6 +33,18 @@ is ``UNRESOLVABLE`` and says so. ``lib/archive_iter.find_archived_markdown_by_id
 resolved more than the others would break the parity this module exists to
 provide.
 
+**Two readers, two questions.** :meth:`LocalDepResolver.facts` answers the
+picker's question and is two-state: facts, or ``None`` for "no usable file"
+(absent and unreadable alike — both block, and both render ``(UNRESOLVED)``).
+:meth:`LocalDepResolver.lookup` answers a different one — "where does this id
+stand in the precedence chain?" — and is tri-state: ``FOUND``, ``UNREADABLE``,
+``ABSENT``. It walks the same locations in the same order and goes on to the
+next one **only on confirmed absence**; a location that cannot be examined
+stops the walk as ``UNREADABLE``, because a copy there would outrank every
+later one. A caller that reads a lower-precedence source (a bundle) needs that
+distinction: it may fall back only after ``ABSENT``. ``facts()`` stays two-state
+so the three picker surfaces keep one answer.
+
 Stdlib + ``task_yaml`` + ``gate_ledger`` only. Base-layer module: it imports
 nothing from a TUI directory (``tests/test_no_lib_to_tui_import.sh``).
 
@@ -49,6 +61,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import sys
 from dataclasses import dataclass
 
@@ -278,6 +291,78 @@ def _file_identity(path: str) -> tuple[int, int] | None:
     return (st.st_mtime_ns, st.st_size)
 
 
+#: :func:`_dir_state` answers.
+_DIR_ABSENT = "absent"
+_DIR_PRESENT = "present"
+_DIR_ERROR = "error"
+
+
+def _dir_state(path: str) -> tuple[str, str]:
+    """``(state, detail)`` for one directory of the precedence chain.
+
+    ``absent`` only for a confirmed absence (``ENOENT`` / ``ENOTDIR``: the path
+    or one of its parents is not there). Anything else that keeps the directory
+    from being examined — a permission or I/O error, a symlink loop, a
+    non-directory in its place — is ``error``: a task file there cannot be ruled
+    out. :func:`_dir_identity` folds both into ``None`` for its cache key and
+    keeps doing so; this is the reader for callers that must tell them apart.
+    """
+    try:
+        st = os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return _DIR_ABSENT, ""
+    except OSError as exc:
+        return _DIR_ERROR, f"{path}: {exc}"
+    if not stat.S_ISDIR(st.st_mode):
+        return _DIR_ERROR, f"{path}: not a directory"
+    return _DIR_PRESENT, ""
+
+
+FOUND = "FOUND"
+UNREADABLE = "UNREADABLE"
+ABSENT = "ABSENT"
+
+
+@dataclass(frozen=True)
+class Lookup:
+    """Where one id stands in the precedence chain (:meth:`LocalDepResolver.lookup`).
+
+    ``FOUND`` carries ``facts``, the file ``path`` and its parsed frontmatter
+    (``metadata``). ``UNREADABLE`` carries the ``path`` that could not be
+    examined and why (``detail``). ``ABSENT`` carries nothing: every location
+    was confirmed not to hold the id."""
+    kind: str
+    facts: DepFacts | None = None
+    path: str = ""
+    detail: str = ""
+    metadata: dict | None = None
+
+
+def _index_entries(directory: str, entries, child_prefix: str | None) -> dict[str, str]:
+    """``{canonical_id: path}`` for one directory listing — the ONE filename
+    rule :meth:`LocalDepResolver._index_for` and :meth:`LocalDepResolver.lookup`
+    share."""
+    index: dict[str, str] = {}
+    for name in sorted(entries):
+        if not name.endswith(".md"):
+            continue
+        m = re.match(r"^t(\d+)(?:_(\d+))?_", name)
+        if not m:
+            continue
+        if child_prefix is not None:
+            # Child dir: only t<parent>_<child>_* belongs to it.
+            if m.group(2) is None or m.group(1) != child_prefix:
+                continue
+            key = f"{m.group(1)}_{m.group(2)}"
+        else:
+            # Top level: t<N>_<M>_* files are children that were filed
+            # flat; a parent id must not prefix-match one (the t1026
+            # rule the board's find_task_by_id states).
+            key = f"{m.group(1)}_{m.group(2)}" if m.group(2) else m.group(1)
+        index.setdefault(key, os.path.join(directory, name))
+    return index
+
+
 class LocalDepResolver:
     """Resolve ``depends:`` ids against ONE tasks tree, loose files only.
 
@@ -308,9 +393,14 @@ class LocalDepResolver:
     re-resolve for it.
     """
 
-    def __init__(self, tasks_dir, registry_file: str | None = None) -> None:
+    def __init__(self, tasks_dir, registry_file: str | None = None, *,
+                 archived_dir=None) -> None:
+        """``archived_dir`` overrides the loose-archive location (default
+        ``<tasks_dir>/archived``) for a caller whose layout is configured
+        (``ARCHIVED_DIR``); every reader of this resolver then uses it."""
         self.tasks_dir = str(tasks_dir)
-        self.archived_dir = os.path.join(self.tasks_dir, "archived")
+        self.archived_dir = (str(archived_dir) if archived_dir is not None
+                             else os.path.join(self.tasks_dir, "archived"))
         self.registry_file = registry_file
         self._dir_index: dict[str, tuple[tuple[int, int] | None, dict[str, str]]] = {}
         self._facts: dict[str, tuple[tuple[int, int] | None, int, DepFacts | None]] = {}
@@ -371,45 +461,114 @@ class LocalDepResolver:
                 entries = os.listdir(directory)
             except OSError:
                 entries = []
-            for name in sorted(entries):
-                if not name.endswith(".md"):
-                    continue
-                m = re.match(r"^t(\d+)(?:_(\d+))?_", name)
-                if not m:
-                    continue
-                if child_prefix is not None:
-                    # Child dir: only t<parent>_<child>_* belongs to it.
-                    if m.group(2) is None or m.group(1) != child_prefix:
-                        continue
-                    key = f"{m.group(1)}_{m.group(2)}"
-                else:
-                    # Top level: t<N>_<M>_* files are children that were filed
-                    # flat; a parent id must not prefix-match one (the t1026
-                    # rule the board's find_task_by_id states).
-                    key = f"{m.group(1)}_{m.group(2)}" if m.group(2) else m.group(1)
-                index.setdefault(key, os.path.join(directory, name))
+            index = _index_entries(directory, entries, child_prefix)
         self._dir_index[directory] = (identity, index)
         return index
 
     def _path_for(self, canonical: str) -> str | None:
         """Active location wins over archived — the precedence every surface
         already intends. Bundles are never consulted (see module docstring)."""
-        if "_" in canonical:
-            parent = canonical.split("_", 1)[0]
-            candidates = (
-                (os.path.join(self.tasks_dir, f"t{parent}"), parent),
-                (os.path.join(self.archived_dir, f"t{parent}"), parent),
-            )
-        else:
-            candidates = (
-                (self.tasks_dir, None),
-                (self.archived_dir, None),
-            )
-        for directory, child_prefix in candidates:
+        for directory, child_prefix in self._candidates(canonical):
             hit = self._index_for(directory, child_prefix).get(canonical)
             if hit:
                 return hit
         return None
+
+    def _candidates(self, canonical: str) -> tuple:
+        """``(directory, child_prefix)`` pairs in precedence order: active,
+        then loose archived."""
+        if "_" in canonical:
+            parent = canonical.split("_", 1)[0]
+            return (
+                (os.path.join(self.tasks_dir, f"t{parent}"), parent),
+                (os.path.join(self.archived_dir, f"t{parent}"), parent),
+            )
+        return (
+            (self.tasks_dir, None),
+            (self.archived_dir, None),
+        )
+
+    def _listing(self, directory: str, child_prefix, listings):
+        """``(state, detail, index)`` of one directory for :meth:`lookup`.
+
+        ``listings`` (a dict the caller owns) reuses the answer within one
+        resolution pass, errors included; ``None`` reads the tree afresh."""
+        key = (directory, child_prefix)
+        if listings is not None and key in listings:
+            return listings[key]
+        state, detail = _dir_state(directory)
+        index: dict[str, str] = {}
+        if state == _DIR_PRESENT:
+            try:
+                entries = os.listdir(directory)
+            except (FileNotFoundError, NotADirectoryError):
+                state = _DIR_ABSENT        # gone between the stat and the listing
+            except OSError as exc:
+                state, detail = _DIR_ERROR, f"{directory}: {exc}"
+            else:
+                index = _index_entries(directory, entries, child_prefix)
+        answer = (state, detail, index)
+        if listings is not None:
+            listings[key] = answer
+        return answer
+
+    def lookup(self, canonical: str | None, *, listings=None) -> Lookup:
+        """Precedence-strict, tri-state resolution of one canonical id.
+
+        Walks the locations :meth:`_path_for` walks, in the same order, and
+        moves on from a location **only when it is confirmed not to hold the
+        id**: the directory does not exist, or it was listed and holds no such
+        file. A directory that cannot be stat'ed or listed, and a matching file
+        that cannot be read or parsed, end the walk as ``UNREADABLE`` — a copy
+        there outranks every later location, so nothing later may stand in for
+        it.
+
+        Uncached by default: every call reads the tree as it is now. A caller
+        resolving many ids in one pass may hand in a ``listings`` dict, which
+        reuses each directory's listing (and its error, if it had one) for the
+        pass; the task FILE is still read on every call. A reused listing may
+        only answer where it cannot hide a higher-precedence copy: a hit in
+        the FIRST location, an error, or absence everywhere (which the caller
+        rechecks afresh after its bundle read). A hit in a LOWER location —
+        a loose archived copy — is never accepted from reused listings,
+        because a copy may have appeared above it since they were taken; nor
+        is a listed file that has since gone. Both are answered by one fresh
+        walk. A check that must see the tree afresh passes no ``listings``.
+        """
+        if not canonical:
+            return Lookup(UNREADABLE, detail="not a canonical task id")
+        for position, (directory, child_prefix) in enumerate(
+                self._candidates(canonical)):
+            state, detail, index = self._listing(directory, child_prefix,
+                                                 listings)
+            if state == _DIR_ERROR:
+                return Lookup(UNREADABLE, path=directory, detail=detail)
+            if state == _DIR_ABSENT:
+                continue
+            path = index.get(canonical)
+            if not path:
+                continue
+            if listings is not None and position > 0:
+                return self.lookup(canonical)
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    text = fh.read()
+            except FileNotFoundError as exc:
+                if listings is not None:
+                    return self.lookup(canonical)   # moved since the listing
+                return Lookup(UNREADABLE, path=path, detail=f"{path}: {exc}")
+            except (OSError, UnicodeDecodeError) as exc:
+                return Lookup(UNREADABLE, path=path, detail=f"{path}: {exc}")
+            parsed = parse_frontmatter(text)
+            if parsed is None:
+                return Lookup(UNREADABLE, path=path,
+                              detail=f"{path}: unparseable frontmatter")
+            facts = self._facts_from_text(text, path)
+            if facts is None:
+                return Lookup(UNREADABLE, path=path,
+                              detail=f"{path}: unparseable frontmatter")
+            return Lookup(FOUND, facts=facts, path=path, metadata=parsed[0])
+        return Lookup(ABSENT)
 
     def facts(self, canonical: str | None) -> DepFacts | None:
         """Resolved facts for one canonical id, or ``None`` if unresolvable."""

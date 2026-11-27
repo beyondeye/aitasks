@@ -566,6 +566,132 @@ class CoreTests(_TreeCase):
         self.assertEqual(rows["t203"], "999 (UNRESOLVED)")
 
 
+class LookupTests(_TreeCase):
+    """`lookup()` — the precedence-strict, tri-state reader (t2335_3).
+
+    It walks the same locations as `facts()` and goes on from one only on
+    CONFIRMED absence. Stat and listing failures are injected by patching
+    `os.stat` / `os.listdir` for one path, so the tests do not depend on file
+    permissions (and so pass as root too).
+    """
+
+    def resolver(self):
+        r = dep_resolution.LocalDepResolver(
+            str(self.tasks), str(self.tasks / "metadata" / "gates.yaml"))
+        r.begin_cycle()
+        return r
+
+    @staticmethod
+    def _failing(real, target, exc=PermissionError):
+        target = os.path.abspath(str(target))
+
+        def fake(path, *args, **kwargs):
+            if os.path.abspath(str(path)) == target:
+                raise exc(13, "Permission denied", str(path))
+            return real(path, *args, **kwargs)
+        return fake
+
+    def test_found_active_and_loose_archived(self):
+        r = self.resolver()
+        active = r.lookup("101")
+        self.assertEqual((active.kind, active.facts.status),
+                         (dep_resolution.FOUND, "Ready"))
+        self.assertEqual(active.metadata["status"], "Ready")
+        self.assertEqual(Path(active.path).parent, self.tasks)
+        archived = r.lookup("102")
+        self.assertEqual((archived.kind, archived.facts.status),
+                         (dep_resolution.FOUND, "Done"))
+        self.assertEqual(Path(archived.path).parent, self.tasks / "archived")
+        self.assertTrue(r.lookup("103").facts.gate_released)
+        self.assertFalse(r.lookup("104").facts.gate_released)
+
+    def test_absent_only_when_every_location_is_confirmed_absent(self):
+        r = self.resolver()
+        self.assertEqual(r.lookup("999").kind, dep_resolution.ABSENT)
+        # 50 lives only inside a bundle: loose resolution never sees it.
+        self.assertEqual(r.lookup("50").kind, dep_resolution.ABSENT)
+        # a child id whose parent directories do not exist anywhere
+        self.assertEqual(r.lookup("777_1").kind, dep_resolution.ABSENT)
+        self.assertEqual(r.lookup(None).kind, dep_resolution.UNREADABLE)
+
+    def test_unreadable_file_and_unparseable_frontmatter(self):
+        path = write_task(self.tasks, "400", "Ready")
+        write_task(self.tasks, "400", "Done", archived=True)
+        path.write_text("no frontmatter here\n", encoding="utf-8")
+        r = self.resolver()
+        found = r.lookup("400")
+        self.assertEqual(found.kind, dep_resolution.UNREADABLE)
+        self.assertEqual(found.path, str(path))
+        path.write_text(_task_text("Ready"), encoding="utf-8")
+        import builtins
+        with patch.object(builtins, "open",
+                          side_effect=self._failing(builtins.open, path)):
+            self.assertEqual(r.lookup("400").kind, dep_resolution.UNREADABLE)
+        self.assertEqual(r.lookup("400").facts.status, "Ready")
+
+    def test_active_dir_failure_never_falls_back_to_the_archived_copy(self):
+        r = self.resolver()
+        for func in ("stat", "listdir"):
+            with patch.object(os, func, side_effect=self._failing(
+                    getattr(os, func), self.tasks)):
+                found = r.lookup("102")          # loose archived, Done
+                self.assertEqual(found.kind, dep_resolution.UNREADABLE, func)
+                self.assertIsNone(found.facts, func)
+                # no file with this id anywhere: still not "absent"
+                self.assertEqual(r.lookup("999").kind,
+                                 dep_resolution.UNREADABLE, func)
+        self.assertEqual(r.lookup("102").kind, dep_resolution.FOUND)
+
+    def test_child_directory_failure_never_falls_back(self):
+        write_task(self.tasks, "300_1", "Done", archived=True)
+        active_dir = self.tasks / "t300"
+        r = self.resolver()
+        # absent active child dir: confirmed absence, the archived copy is it
+        self.assertEqual(r.lookup("300_1").facts.status, "Done")
+        with patch.object(os, "stat",
+                          side_effect=self._failing(os.stat, active_dir)):
+            self.assertEqual(r.lookup("300_1").kind, dep_resolution.UNREADABLE)
+        active_dir.mkdir()
+        with patch.object(os, "listdir",
+                          side_effect=self._failing(os.listdir, active_dir)):
+            self.assertEqual(r.lookup("300_1").kind, dep_resolution.UNREADABLE)
+        self.assertEqual(r.lookup("300_1").kind, dep_resolution.FOUND)
+        active_dir.rmdir()
+        active_dir.write_text("a file where the directory should be\n")
+        self.assertEqual(r.lookup("300_1").kind, dep_resolution.UNREADABLE)
+
+    def test_archived_dir_failure_is_unreadable_not_absent(self):
+        r = self.resolver()
+        with patch.object(os, "listdir", side_effect=self._failing(
+                os.listdir, self.tasks / "archived")):
+            self.assertEqual(r.lookup("999").kind, dep_resolution.UNREADABLE)
+            # the active copy outranks the archive: still found
+            self.assertEqual(r.lookup("101").kind, dep_resolution.FOUND)
+
+    def test_a_directory_that_vanishes_between_stat_and_listing_is_absent(self):
+        r = self.resolver()
+        with patch.object(os, "listdir", side_effect=self._failing(
+                os.listdir, self.tasks / "archived", FileNotFoundError)):
+            self.assertEqual(r.lookup("999").kind, dep_resolution.ABSENT)
+
+    def test_facts_and_classify_are_unchanged(self):
+        """`facts()` stays two-state: the picker surfaces keep one answer."""
+        r = self.resolver()
+        for dep in ("100", "101", "102", "103", "104", "50", "999"):
+            r.lookup(dep)                       # lookup() disturbs no cache
+        for dependent, (dep, expected) in DEPENDENTS.items():
+            [v] = r.classify([dep])
+            self.assertEqual(v.verdict, expected, dep)
+        self.assertIsNone(r.facts("999"))
+        self.assertIsNone(r.facts("50"))
+        fresh = self.resolver()
+        with patch.object(os, "stat",
+                          side_effect=self._failing(os.stat, self.tasks)):
+            # `_dir_identity` folds a stat error into absence, as before.
+            self.assertIsNone(dep_resolution._dir_identity(str(self.tasks)))
+            self.assertEqual(fresh.facts("102").status, "Done")
+
+
 class MalformedDependsTests(_TreeCase):
     """A `depends:` field that is not a list must fail CLOSED on every surface.
 

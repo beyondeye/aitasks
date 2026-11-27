@@ -2752,6 +2752,379 @@ class WrapperIntegrationTests(TrailGatherCase):
                         proc2.stdout)
 
 
+# --- J1b. The critical-path verb (t2335_3) -----------------------------------
+
+
+class CriticalPathVerbTests(TrailGatherCase):
+    """`critical-path --trail … --highlight …`: the line protocol the sitrep
+    skill quotes. The rule itself is pinned in tests/test_trail_critical_path.py
+    and the state table in tests/test_trail_task_states.py; here the verb is
+    driven end to end over real task files and a stored trail."""
+
+    PASS_MARK = ("> **✅ gate:{gate}** run=2026-01-01T00:00:00Z status=pass "
+                 "attempt=1 type=human")
+
+    def setUp(self):
+        super().setUp()
+        self.repo.write_task("100", "root")
+        self.repo.write_task("101", "member", anchor=100, depends=[100])
+        self.repo.write_task("102", "other", anchor=100)
+
+    def trail(self, extra_entries=(), **kwargs) -> Path:
+        snap = self.snapshot("--scope", "topic", "100")
+        entries = [(f"mainproj#{i}",
+                    self.entry_snapshot(snap, f"mainproj#{i}"))
+                   for i in ("100", "101", "102")]
+        return self.make_trail(snap, entries=entries + list(extra_entries),
+                               **kwargs)
+
+    def crit(self, trail: Path, highlight: str) -> list[str]:
+        out, rc = self.run_cli("critical-path", "--trail", str(trail),
+                               "--highlight", highlight)
+        self.assertEqual(rc, 0, out)
+        return out.splitlines()
+
+    @staticmethod
+    def of(lines, prefix) -> list[str]:
+        return [ln for ln in lines if ln.startswith(prefix + ":")]
+
+    def test_protocol_lines_for_a_current_trail(self):
+        lines = self.crit(self.trail(), "101")
+        self.assertEqual(lines, [
+            "TRAIL:trail-test-fixture",
+            "FRESHNESS:current|-",
+            "HIGHLIGHT:mainproj#101|1|open|blocked|1|Ready|-",
+            "NEXT:mainproj#100|1|current",
+            "BLOCKER:mainproj#101|mainproj#100|1|depends|open|-",
+            "BLOCKED_BY:mainproj#101|mainproj#100|1|depends|open|-",
+            "PATH:mainproj#100|1|depends|open|next|Ready|-",
+            "SUMMARY:highlighted=1|path=1|advisory=0|landed=0|released=0|"
+            "not_in_trail=0|outside=0|xdep_blocked=0|unresolved=0|next=1|"
+            "in_progress=0|on_hold=0",
+        ])
+
+    def test_highlight_spellings_and_duplicates(self):
+        trail = self.trail()
+        want = self.crit(trail, "101")
+        self.assertEqual(self.crit(trail, "t101, mainproj#101,101"), want)
+
+    def test_bad_highlight_is_an_error_alone(self):
+        trail = self.trail()
+        self.assertEqual(self.crit(trail, "101,what"),
+                         ["ERROR:bad_highlight:what"])
+        self.assertEqual(self.crit(trail, "101,,102"),
+                         ["ERROR:bad_highlight:-"])
+
+    def test_invalid_and_unreadable_trail(self):
+        bad = self.repo.root / "bad.json"
+        bad.write_text("{not json", encoding="utf-8")
+        self.assertEqual(self.crit(bad, "101"), ["ERROR:invalid_trail:1"])
+        self.assertEqual(self.crit(Path("nope/missing.json"), "101"),
+                         ["ERROR:trail_unreadable:nope/missing.json"])
+
+    def test_a_dependency_added_after_the_trail_was_written(self):
+        trail = self.trail()
+        self.repo.write_task("102", "other", anchor=100, depends=[101])
+        lines = self.crit(trail, "102")
+        freshness = self.of(lines, "FRESHNESS")[0]
+        self.assertTrue(freshness.startswith("FRESHNESS:stale|"), freshness)
+        self.assertIn("dependency_changed", freshness)
+        self.assertIn("HIGHLIGHT:mainproj#102|1|open|blocked|2|Ready|-", lines)
+        self.assertIn("BLOCKED_BY:mainproj#102|mainproj#101|1|depends|open|-",
+                      lines)
+        # the one remaining NEXT carries the stale qualifier
+        self.assertEqual(self.of(lines, "NEXT"), ["NEXT:mainproj#100|1|stale"])
+
+    def test_a_dependency_removed_after_the_trail_was_written(self):
+        trail = self.trail()
+        self.repo.write_task("101", "member", anchor=100)
+        lines = self.crit(trail, "101")
+        self.assertIn("SUPERSEDED:mainproj#100|mainproj#101", lines)
+        self.assertEqual(self.of(lines, "NEXT"), ["NEXT:mainproj#101|1|stale"])
+        self.assertEqual(self.of(lines, "PATH"), [])
+        self.assertEqual(self.of(lines, "BLOCKER"), [])
+
+    def test_cross_repo_prerequisite_blocks_until_done(self):
+        self.repo.write_task("102", "other", anchor=100, xdeprepo="other",
+                             xdeps=[7])
+        trail = self.trail()
+        probed = []
+
+        def probe(status):
+            def fake(repo, task_id):
+                probed.append((repo, task_id))
+                return status
+            return fake
+
+        with mock.patch.object(trail_gather.cross_repo_deps,
+                               "probe_xdep_status", probe("Implementing")):
+            lines = self.crit(trail, "102")
+        self.assertEqual(probed, [("other", "7")])
+        self.assertIn("XDEP:mainproj#102|other#7|Implementing|blocked", lines)
+        self.assertIn("HIGHLIGHT:mainproj#102|1|open|blocked|1|Ready|-", lines)
+        self.assertIn("BLOCKER:mainproj#102|other#7|-|xdep|open|Implementing",
+                      lines)
+        self.assertEqual(self.of(lines, "NEXT"), [])
+        self.assertIn("xdep_blocked=1", lines[-1])
+        with mock.patch.object(trail_gather.cross_repo_deps,
+                               "probe_xdep_status", probe("Done")):
+            lines = self.crit(trail, "102")
+        self.assertIn("XDEP:mainproj#102|other#7|Done|clear", lines)
+        self.assertEqual(self.of(lines, "NEXT"),
+                         ["NEXT:mainproj#102|1|current"])
+        with mock.patch.object(trail_gather.cross_repo_deps,
+                               "probe_xdep_status", probe("")):
+            lines = self.crit(trail, "102")
+        self.assertIn("XDEP:mainproj#102|other#7|UNREACHABLE|blocked", lines)
+        self.assertEqual(self.of(lines, "NEXT"), [])
+
+    def test_next_is_pick_eligibility(self):
+        self.repo.write_task("101", "member", anchor=100, status="Postponed")
+        self.repo.write_task("102", "other", anchor=100,
+                             status="Implementing")
+        lines = self.crit(self.trail(), "100,101,102")
+        self.assertEqual(self.of(lines, "NEXT"),
+                         ["NEXT:mainproj#100|1|current"])
+        self.assertEqual(self.of(lines, "ON_HOLD"),
+                         ["ON_HOLD:mainproj#101|1|Postponed"])
+        self.assertEqual(self.of(lines, "IN_PROGRESS"),
+                         ["IN_PROGRESS:mainproj#102|1|Implementing"])
+        self.assertIn("next=1|in_progress=1|on_hold=1", lines[-1])
+
+    def test_done_and_released_highlighted_tasks(self):
+        registry = self.repo.root / "aitasks" / "metadata" / "gates.yaml"
+        registry.write_text(
+            (SCRIPTS_DIR / "gates_reference.yaml").read_text(encoding="utf-8"),
+            encoding="utf-8")
+        self.repo.write_task("100", "root", status="Done")
+        self.repo.write_task(
+            "102", "other", anchor=100, status="Implementing",
+            gates=["review_approved"],
+            body="body\n\n## Gate Runs\n\n"
+                 + self.PASS_MARK.format(gate="review_approved") + "\n")
+        lines = self.crit(self.trail(), "100,102,101")
+        self.assertIn("HIGHLIGHT:mainproj#100|1|done|landed|0|Done|-", lines)
+        self.assertIn(
+            "HIGHLIGHT:mainproj#102|1|released|released|0|Implementing|-",
+            lines)
+        self.assertIn("HIGHLIGHT:mainproj#101|1|open|next|0|Ready|-", lines)
+        self.assertEqual(self.of(lines, "NEXT"),
+                         ["NEXT:mainproj#101|1|current"])
+        self.assertIn("LANDED:mainproj#100|1|-", lines)
+
+    def test_outside_prerequisite_is_reported_and_never_next(self):
+        self.repo.write_task("300", "outside", depends=[301])
+        self.repo.write_task("301", "deeper")
+        self.repo.write_task("102", "other", anchor=100, depends=[300])
+        lines = self.crit(self.trail(), "102")
+        self.assertIn("OUTSIDE:mainproj#300|open|-", lines)
+        self.assertEqual(self.of(lines, "NEXT"), [])
+        self.assertFalse([ln for ln in lines if "mainproj#301" in ln])
+        self.assertIn("outside=1", lines[-1])
+
+    def test_completed_outside_root_is_not_expanded(self):
+        """t2367 (1): only a Done task that is not a member is highlighted;
+        its file still lists a Ready member."""
+        trail = self.trail()
+        self.repo.write_task("200", "stranger", status="Done", depends=[102])
+        lines = self.crit(trail, "200")
+        self.assertIn("NOT_IN_TRAIL:mainproj#200|done|-", lines)
+        for prefix in ("PATH", "BLOCKED_BY", "NEXT", "HIGHLIGHT", "BLOCKER"):
+            self.assertEqual(self.of(lines, prefix), [], prefix)
+        self.assertIn("path=0", lines[-1])
+        self.assertIn("not_in_trail=1", lines[-1])
+        self.assertIn("next=0", lines[-1])
+
+    def test_mixed_outside_highlight_member_bundled_prerequisite(self):
+        """t2367 (2): outside A -> open member B -> bundle-only Done member C."""
+        _write_zst_bundle(
+            self.repo.root / "aitasks" / "archived" / "_b0" / "old0.tar.zst",
+            {"t50_c.md": "---\nstatus: Done\n---\nbody\n"})
+        self.repo.write_task("102", "other", anchor=100, depends=[50])
+        self.repo.write_task("200", "stranger", depends=[102])
+        trail = self.trail(extra_entries=[("mainproj#50", {"status": "Done"})])
+        lines = self.crit(trail, "200")
+        self.assertIn("NOT_IN_TRAIL:mainproj#200|open|-", lines)
+        self.assertIn("BLOCKED_BY:mainproj#200|mainproj#102|1|depends|open|-",
+                      lines)
+        self.assertIn("PATH:mainproj#102|1|depends|open|blocked|Ready|-",
+                      lines)
+        self.assertIn(
+            "BLOCKED_BY:mainproj#102|mainproj#50|1|depends|unresolved|bundled",
+            lines)
+        self.assertIn("LANDED:mainproj#50|1|bundle", lines)
+        for prefix in ("NEXT", "HIGHLIGHT", "BLOCKER"):
+            self.assertEqual(self.of(lines, prefix), [], prefix)
+        # the same tree with B itself highlighted
+        lines = self.crit(trail, "102")
+        self.assertIn("HIGHLIGHT:mainproj#102|1|open|blocked|1|Ready|-", lines)
+        self.assertIn(
+            "BLOCKER:mainproj#102|mainproj#50|1|depends|unresolved|bundled",
+            lines)
+        self.assertEqual(self.of(lines, "NEXT"), [])
+
+    def test_missing_prerequisite_never_clears(self):
+        self.repo.write_task("102", "other", anchor=100, depends=[999])
+        lines = self.crit(self.trail(), "102")
+        self.assertIn("OUTSIDE:mainproj#999|unresolved|missing", lines)
+        self.assertEqual(self.of(lines, "NEXT"), [])
+        self.assertIn("unresolved=1", lines[-1])
+
+    def test_advice_and_freshness_come_from_one_loaded_document(self):
+        """The verb reads the trail file ONCE. If the file is replaced after
+        that read, every line still describes the document that was read:
+        the name, the advice and the freshness cannot be about two trails."""
+        trail = self.trail()
+        want = self.crit(trail, "101")
+        self.assertIn("FRESHNESS:current|-", want)
+        other = json.loads(trail.read_text(encoding="utf-8"))
+        other["trail_id"] = "trail-other"
+        other["generation"]["input_digest"] = "f" * 64          # reads STALE
+        other["waves"][0]["entries"] = other["waves"][0]["entries"][:1]
+        real = trail_gather._load_stored_trail
+        loads = []
+
+        def load_then_replace(path, out):
+            doc = real(path, out)
+            loads.append(path)
+            Path(path).write_text(json.dumps(other), encoding="utf-8")
+            return doc
+
+        with mock.patch.object(trail_gather, "_load_stored_trail",
+                               load_then_replace):
+            got = self.crit(trail, "101")
+        self.assertEqual(loads, [str(trail)])
+        self.assertEqual(got, want)
+        # control: the replacement really is another, stale document
+        after = self.crit(trail, "101")
+        self.assertEqual(after[0], "TRAIL:trail-other")
+        self.assertTrue(after[1].startswith("FRESHNESS:stale|"), after[1])
+        self.assertIn("NOT_IN_TRAIL:mainproj#101|open|-", after)
+
+    def test_drift_and_drift_for_doc_agree(self):
+        trail = self.trail()
+        self.repo.write_task("102", "other", anchor=100, status="Done")
+        by_path = self.drift(trail)["raw"]
+        buf = io.StringIO()
+        doc = trail_schema.load_trail(str(trail))
+        self.assertEqual(trail_gather.drift_for_doc(doc, buf), 0)
+        self.assertEqual(buf.getvalue(), by_path)
+        self.assertTrue(by_path.startswith("STALE\n"))
+
+    def test_a_task_depending_on_itself_is_blocked_like_in_the_picker(self):
+        self.repo.write_task("102", "other", anchor=100, depends=[102])
+        lines = self.crit(self.trail(), "102")
+        self.assertIn("HIGHLIGHT:mainproj#102|1|open|blocked|1|Ready|-", lines)
+        self.assertIn("BLOCKED_BY:mainproj#102|mainproj#102|1|depends|"
+                      "unresolved|self_dependency", lines)
+        self.assertNotIn("mainproj#102",
+                         " ".join(self.of(lines, "NEXT")))
+        # the picker's own verdict for the same edge
+        import dep_resolution
+        resolver = dep_resolution.LocalDepResolver(
+            str(self.repo.root / "aitasks"))
+        [verdict] = resolver.classify([102])
+        self.assertTrue(verdict.blocking)
+
+    def test_an_outside_highlight_never_names_itself_as_its_blocker(self):
+        """BLOCKED_BY for a NOT_IN_TRAIL ref names trail members only."""
+        self.repo.write_task("190", "outside", depends=[190, 102])
+        lines = self.crit(self.trail(), "190")
+        self.assertIn("NOT_IN_TRAIL:mainproj#190|open|-", lines)
+        self.assertEqual(
+            [line.split("|")[1] for line in self.of(lines, "BLOCKED_BY")
+             if line.startswith("BLOCKED_BY:mainproj#190|")],
+            ["mainproj#102"])
+        self.assertNotIn("self_dependency", "\n".join(lines))
+
+    def test_archived_dir_override_applies_to_every_local_read(self):
+        """ARCHIVED_DIR: the Done prerequisite lives in the configured archive.
+        `drift` finds it there; the advice must find it there too."""
+        elsewhere = self.repo.root / "elsewhere"
+        elsewhere.mkdir()
+        self.repo.write_task("103", "prereq", anchor=100)
+        self.repo.write_task("102", "other", anchor=100, depends=[103])
+        snap = self.snapshot("--scope", "topic", "100")
+        trail = self.make_trail(snap, entries=[
+            (f"mainproj#{i}", self.entry_snapshot(snap, f"mainproj#{i}"))
+            for i in ("100", "101", "102", "103")])
+        self.repo.task_path("103", "prereq").unlink()
+        (elsewhere / "t103_prereq.md").write_text(
+            "---\nstatus: Done\npriority: low\neffort: low\n---\nbody\n",
+            encoding="utf-8")
+        # without the override the task is nowhere: a blocker
+        lines = self.crit(trail, "102")
+        self.assertIn("BLOCKED_BY:mainproj#102|mainproj#103|1|depends|"
+                      "unresolved|missing", lines)
+        os.environ["ARCHIVED_DIR"] = str(elsewhere)
+        self.addCleanup(os.environ.pop, "ARCHIVED_DIR", None)
+        self.assertIn(("task_completed", "mainproj#103"),
+                      [(c, t) for c, t, _ in self.drift(trail)["reasons"]])
+        lines = self.crit(trail, "102")
+        self.assertEqual(self.of(lines, "BLOCKED_BY"), [])
+        self.assertIn("LANDED:mainproj#103|1|archived", lines)
+        self.assertIn("NEXT:mainproj#102|1|stale", lines)
+
+    def test_a_foreign_saved_prerequisite_is_probed(self):
+        probed = []
+
+        def fake(repo, task_id):
+            probed.append(f"{repo}#{task_id}")
+            return {"other#7": "Ready", "other#5": "Done"}.get(
+                f"{repo}#{task_id}", "")
+
+        trail = self.trail(extra_entries=[
+            ("other#7", {"status": "Ready", "depends": ["other#5"]})])
+        with mock.patch.object(trail_gather.cross_repo_deps,
+                               "probe_xdep_status", fake):
+            lines = self.crit(trail, "other#7")
+        self.assertEqual(sorted(probed), ["other#5", "other#7"])
+        self.assertIn("HIGHLIGHT:other#7|1|open|unverified|0|Ready|-", lines)
+        self.assertEqual(self.of(lines, "OUTSIDE"), [])
+        self.assertIn("LANDED:other#5|-|-", lines)
+
+    def test_wrapper_runs_the_verb_and_resolves_a_handle(self):
+        trail = self.trail()
+        proc = self.run_wrapper("critical-path", "--trail", str(trail),
+                                "--highlight", "101")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.splitlines()[:2],
+                         ["TRAIL:trail-test-fixture", "FRESHNESS:current|-"])
+        self.assertIn("NEXT:mainproj#100|1|current", proc.stdout)
+        missing = self.run_wrapper("critical-path", "--trail",
+                                   "art:no-such-handle", "--highlight", "101")
+        self.assertEqual(missing.returncode, 0, missing.stderr)
+        self.assertEqual(missing.stdout,
+                         "ERROR:artifact_unresolved:art:no-such-handle\n")
+        usage = self.run_wrapper("critical-path", "--trail", str(trail))
+        self.assertEqual(usage.returncode, 2)
+
+    def test_wrapper_resolves_an_art_handle_like_drift(self):
+        env = os.environ.copy()
+        run = lambda *a: subprocess.run(  # noqa: E731
+            list(a), cwd=self.repo.root, check=True, env=env,
+            capture_output=True, text=True)
+        run("git", "add", "-A")
+        run("git", "commit", "-q", "-m", "fixture: tasks")
+        trail = self.trail()
+        create = subprocess.run(
+            [str(SCRIPTS_DIR / "aitask_artifact.sh"), "create", "100",
+             str(trail), "--kind", "implementation_trail",
+             "--handle", "art:trail-test"],
+            capture_output=True, text=True, cwd=self.repo.root, env=env,
+            timeout=120)
+        self.assertEqual(create.returncode, 0, create.stdout + create.stderr)
+        by_path = self.run_wrapper("critical-path", "--trail", str(trail),
+                                   "--highlight", "101")
+        by_handle = self.run_wrapper("critical-path", "--trail",
+                                     "art:trail-test", "--highlight", "101")
+        self.assertEqual(by_handle.returncode, 0, by_handle.stderr)
+        # Protocol lines only on stdout (the "Wrote <path>" notice is stderr),
+        # and the same answer as for the path.
+        self.assertEqual(by_handle.stdout, by_path.stdout)
+        self.assertTrue(by_handle.stdout.startswith("TRAIL:trail-test-fixture\n"))
+
+
 # --- J2. Fail-closed infra path (characterization) ---------------------------
 
 

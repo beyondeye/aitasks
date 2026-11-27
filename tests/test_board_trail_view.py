@@ -68,8 +68,9 @@ MOVED_NAMES = (
 #: Defined by the view after the move, so never in the board's old body:
 #: `TRAIL_CSS` (new with the move), `TRAIL_SELECT_RESCAN` (the selector's
 #: rescan sentinel, t1895), the cross-repo status projection (t1957_1),
-#: the linked-trail modals (t1957_4), the generation-time label (t2112) and the
-#: two-pane selector's list, detail pane and their renderers (t2173_2).
+#: the linked-trail modals (t1957_4), the generation-time label (t2112), the
+#: two-pane selector's list, detail pane and their renderers (t2173_2) and the
+#: highlight overlay (t2335_3).
 VIEW_ONLY_NAMES = (
     "TRAIL_CSS", "TRAIL_SELECT_RESCAN",
     "XDEP_RESOLVED", "XDEP_CHECKING", "XDEP_UNCHECKED", "xdep_ref_state",
@@ -79,6 +80,8 @@ VIEW_ONLY_NAMES = (
     "_GENERATED_AT_RE", "trail_generated_label",
     "_trail_select_title", "trail_select_prompt", "trail_select_detail",
     "TrailTitleList", "TrailDetailPane",
+    # The highlight overlay's card half (t2335_3). Its text is lib/trail_overlay.
+    "_overlay_label", "TrailOverlayCardMixin",
 )
 
 

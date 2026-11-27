@@ -56,6 +56,25 @@ There is no sync key in this TUI. When the change was made elsewhere, sync task 
 
 Pressing only **r** after a sync leaves a new or updated trail unseen.
 
+### How to See Where a Group of Tasks Stands in a Trail
+
+When several tasks belong together, for example the tasks of one direction in the sitrep list, you can open a trail with those tasks marked and see what each of them waits for:
+
+1. Start the TUI with the trail and the tasks:
+
+   ```bash
+   ait trails --trail art:trail-checkout --highlight 12,14_2,31 --highlight-title="Stabilize CI"
+   ```
+
+2. Find the `★` cards. These are the tasks you named. The text after `★ direction ·` says where each one stands: `next` means it can be picked now, `blocked by 2` means it waits on two other tasks.
+3. Find the `»` cards. These are the tasks that must land before a `★` task. The one that reads `» critical path · next` is where the work can start.
+4. Read the row under the tabs for what the cards cannot show: tasks that are waited for and are not in this trail, cross-repo tasks that are not done, and named tasks that have no entry in the trail.
+5. Press **h** to remove the marks. Nothing was saved, so the trail is as it was.
+
+A `next` written as `next? (trail stale)` relies on a trail that has drifted from the task files; press **R** to re-author the trail before you rely on it. After a task's status changed, press **r**: the marks other than `★` disappear briefly and return when the task files have been read again.
+
+Every marker, text and banner part is listed in [Task highlight]({{< relref "/docs/tuis/trails/reference" >}}#task-highlight).
+
 ### How to Start a Trail for a Member
 
 Focus a live card and press **T**. This opens the [`/aitask-trail`]({{< relref "/docs/skills/aitask-trail" >}}) trail-creation workflow for that task in a code agent, through the usual agent-launch dialog — the TUI itself writes nothing. The agent gathers the task state, shows you the proposed waves and their reasoning, and writes a new trail **only after you confirm** its proposal. To re-author the trail you are already reading, use **R** instead.

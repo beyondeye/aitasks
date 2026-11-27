@@ -133,6 +133,7 @@ from board_trail_view import (
     XDEP_CHECKING, XDEP_RESOLVED, XDEP_UNCHECKED, _remote_status_text,
     _xdep_member_display, trail_xdep_refs, xdep_ref_state,
     _GENERATED_AT_RE, trail_generated_label,
+    TrailOverlayCardMixin, _overlay_label,
 )
 
 # The By-Trail view's App half — session state, workers, trail actions, the

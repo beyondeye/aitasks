@@ -16,6 +16,12 @@ caller that must tell them apart (a scan that reports itself complete, t1957_3)
 passes a list as the keyword-only ``errors`` argument; every failure that could
 hide a record is then appended to it as ``"<path>: <reason>"``. Leaving
 ``errors`` unset keeps every reader best-effort.
+
+``find_archived_markdown_by_id`` reads a loose archived file first and a bundle
+second, and its result does not say which. A caller for which the SOURCE of the
+copy matters (``trail_task_states``: a task known only from a bundle is treated
+differently from a loose one) uses ``find_bundled_markdown_by_id``, which reads
+bundles only.
 """
 
 import fnmatch
@@ -145,6 +151,33 @@ def find_archived_markdown_by_id(
             except OSError as exc:
                 _note(errors, path, exc)
                 continue
+
+    return find_bundled_markdown_by_id(normalized, archived_dir, errors=errors)
+
+
+def find_bundled_markdown_by_id(
+    task_id: str,
+    archived_dir: Path,
+    *,
+    errors: list | None = None,
+) -> Tuple[str, str] | None:
+    """Return ``(filename, text)`` for one task ID found in an archive BUNDLE.
+
+    The bundle half of :func:`find_archived_markdown_by_id`, and nothing else:
+    the numbered bundle for the parent ID (``.tar.zst``, then ``.tar.gz``), then
+    legacy ``old.tar.*``. It never reads a loose file, so a hit is a bundle hit
+    by construction — which the combined lookup cannot say, because it returns
+    the same ``(basename, text)`` shape for a loose copy and a bundled one.
+
+    Same ``errors`` contract: ``None`` with ``errors`` still empty means the
+    task is in no bundle; with ``errors`` non-empty the lookup could not rule
+    that out.
+    """
+    normalized = str(task_id).lstrip("t")
+    match = re.fullmatch(r"(\d+)(?:_(\d+))?", normalized)
+    if not match:
+        return None
+    parent_id = int(match.group(1))
 
     zst_path = archive_path_for_id(parent_id, archived_dir)
     archive_paths = [zst_path, zst_path.with_suffix("").with_suffix(".tar.gz")]
