@@ -40,6 +40,7 @@ from textual import on  # noqa: E402
 from textual.app import ComposeResult  # noqa: E402
 from textual.binding import Binding  # noqa: E402
 from textual.containers import Container, Horizontal, VerticalScroll  # noqa: E402
+from textual.content import Content  # noqa: E402
 from textual.message import Message  # noqa: E402
 from textual.geometry import Region  # noqa: E402
 from textual.widgets import Button, Input, Label, OptionList, Static  # noqa: E402
@@ -598,14 +599,28 @@ class CycleField(Static):
 
 
 class ConfigRow(Static):
-    """Focusable config key-value display with layer badge."""
+    """Focusable config key-value display.
+
+    `key` and `value` are plain text: they are drawn literally and never parsed
+    as markup, so a profile value such as `[/bold]x` or `[ on red]note` shows as
+    typed (t2371). `suffix` is an optional annotation drawn after the value: a
+    `Content` is appended as-is, a `str` is parsed as TRUSTED markup. A caller
+    that puts data in a suffix must build a `Content`, e.g.
+    `Content.from_markup("  [dim](preset: $p)[/dim]", p=name)` — the `$p`
+    substitution keeps `name` literal.
+    """
 
     can_focus = True
+
+    # Colour that applies to everything after the layer badge position.
+    _LAYER_COLORS = {"user": "#FFB86C"}
+    _DEFAULT_LAYER_COLOR = "#50FA7B"
 
     def __init__(self, key: str, value: str, config_layer: str = "project",
                  row_key: str = "", id: str | None = None,
                  subordinate: bool = False, raw_value: str | None = None,
-                 extra_indent: int = 0, compact: bool = False):
+                 extra_indent: int = 0, compact: bool = False,
+                 suffix: str | Content = ""):
         super().__init__(id=id, classes="compact" if compact else "")
         self.compact = compact
         if compact:
@@ -618,27 +633,48 @@ class ConfigRow(Static):
         self.row_key = row_key or key
         self.subordinate = subordinate
         self.extra_indent = extra_indent
+        self.suffix = suffix
 
-    def render(self) -> str:
-        if self.config_layer == "user":
-            badge = "[#FFB86C][USER][/]"
-        else:
-            badge = "[#50FA7B][PROJECT][/]"
+    def _suffix_content(self) -> Content:
+        if isinstance(self.suffix, Content):
+            return self.suffix
+        return Content.from_markup(self.suffix) if self.suffix else Content("")
+
+    def render(self) -> Content:
+        # Build literal Content segments FIRST: Content() strips control
+        # characters (e.g. an embedded \r) before any span is placed, whereas
+        # Content.assemble() computes span offsets on the raw string and strips
+        # afterwards — shifting every later style (the dim hint) by one column.
+        key = Content(f"{self.key}:").stylize("bold")
+        value = Content(str(self.value))
+        suffix = self._suffix_content()
 
         if self.compact:
             # The modal hard-codes the [PROJECT] badge, so compact drops it:
             # 11 columns matter in a ~40-col pane.
-            return f"  [bold]{escape(self.key)}:[/bold]\n    {escape(self.value)}"
+            return Content.assemble("  ", key, "\n    ", value, suffix)
 
         pad = " " * self.extra_indent
+        # The [PROJECT]/[USER] badge has never drawn: the old markup string
+        # `[#50FA7B][PROJECT][/]` parsed `[PROJECT]` as a tag, `[/]` closed
+        # that tag, and only the colour stayed open over the rest of the row.
+        # The badge position stays empty and the colour is kept, so the row
+        # draws exactly as before; restoring the badge is a separate change.
+        color = self._LAYER_COLORS.get(self.config_layer,
+                                       self._DEFAULT_LAYER_COLOR)
 
         if self.subordinate:
             # Indented subordinate row (user override under project)
             has_override = self.value not in ("(inherits project)", "(not set)", "")
-            clear_hint = "  [dim](d to remove)[/dim]" if has_override else ""
-            return f"      {pad}└ {badge}  {self.value}{clear_hint}"
+            hint = (Content.assemble("  ", ("(d to remove)", "dim"))
+                    if has_override else Content(""))
+            tail = Content.assemble("  ", value, suffix, hint)
+            return Content.assemble(
+                f"      {pad}└ ", tail.stylize_before(color),
+            )
 
-        return f"  {pad}{badge}  [bold]{self.key}:[/bold]  {self.value}"
+        tail = Content.assemble("  ", key, "  ", value, suffix)
+        return Content.assemble(f"  {pad}", tail.stylize_before(color))
 
     def on_focus(self):
         self.add_class("row-focused")

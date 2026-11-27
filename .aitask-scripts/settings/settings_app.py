@@ -80,6 +80,7 @@ from textual import on, work  # noqa: E402
 from textual.app import App, ComposeResult  # noqa: E402
 from textual.binding import Binding  # noqa: E402
 from textual.containers import Container, Horizontal, Vertical, VerticalScroll  # noqa: E402
+from textual.content import Content  # noqa: E402
 from textual.message import Message  # noqa: E402
 from textual.screen import ModalScreen  # noqa: E402
 from textual.worker import get_current_worker  # noqa: E402
@@ -589,6 +590,16 @@ def _match_preset_name(raw_value: str, presets: list[dict]) -> str | None:
         if parsed == pval:
             return preset["name"]
     return None
+
+
+def _preset_suffix(preset_name: str | None) -> Content | str:
+    """The dim `(preset: <name>)` annotation for a ConfigRow `suffix`.
+
+    The name comes from a presets file, so it is substituted as a variable
+    (drawn literally) rather than interpolated into the markup."""
+    if not preset_name:
+        return ""
+    return Content.from_markup("  [dim](preset: $name)[/dim]", name=str(preset_name))
 
 
 def _normalize_model_id(cli_id: str) -> str:
@@ -2861,15 +2872,18 @@ class SettingsApp(TuiSwitcherMixin, ShortcutsMixin, App):
             if proj_lm is not None:
                 proj_raw_lm = str(proj_lm)
                 proj_display_lm = proj_raw_lm
+                proj_suffix_lm = ""
             else:
                 proj_raw_lm = framework_default
-                proj_display_lm = f"{framework_default}  [dim](framework default)[/dim]"
+                proj_display_lm = framework_default
+                proj_suffix_lm = "  [dim](framework default)[/dim]"
             launch_label = f"brainstorm-{atype} launch_mode"
             container.mount(ConfigRow(
                 launch_label, proj_display_lm,
                 config_layer="project", row_key=lm_key,
                 id=f"agent_proj_brainstorm_launch_{atype}_{rc}",
                 raw_value=proj_raw_lm,
+                suffix=proj_suffix_lm,
                 extra_indent=4,
             ))
 
@@ -2928,28 +2942,30 @@ class SettingsApp(TuiSwitcherMixin, ShortcutsMixin, App):
             # Project row
             proj_val = project_defaults.get(key, "(not set)")
             proj_raw = str(proj_val)
-            proj_display = proj_raw
+            proj_suffix = ""
             if proj_val and proj_val != "(not set)":
-                proj_display += self._get_verified_label(key, proj_raw)
+                proj_suffix = self._get_verified_label(key, proj_raw)
             container.mount(ConfigRow(
-                key, proj_display, config_layer="project", row_key=key,
+                key, proj_raw, config_layer="project", row_key=key,
                 id=f"agent_proj_{sk}_{rc}",
                 raw_value=proj_raw,
+                suffix=proj_suffix,
             ))
             _mount_superseded_note("project", key)
 
             # User row (subordinate, indented under project row)
             if key in local_defaults:
                 user_raw = str(local_defaults[key])
-                user_val = user_raw + self._get_verified_label(key, user_raw)
+                user_suffix = self._get_verified_label(key, user_raw)
             else:
                 user_raw = "(inherits project)"
-                user_val = user_raw
+                user_suffix = ""
             container.mount(ConfigRow(
-                key, user_val, config_layer="user", row_key=key,
+                key, user_raw, config_layer="user", row_key=key,
                 id=f"agent_user_{sk}_{rc}",
                 subordinate=True,
                 raw_value=user_raw,
+                suffix=user_suffix,
             ))
             _mount_superseded_note("local", key)
 
@@ -3491,15 +3507,16 @@ class SettingsApp(TuiSwitcherMixin, ShortcutsMixin, App):
             raw_value = self.config_mgr.project_config.get(key)
             formatted = _format_yaml_value(raw_value)
             display_value = formatted or "(not set)"
+            preset_suffix: Content | str = ""
             if key in ("verify_build", "test_command", "lint_command") and raw_value is not None:
                 cmd_presets = _load_command_presets(key)
-                preset_name = _match_preset_name(formatted, cmd_presets)
-                if preset_name:
-                    display_value = f"{display_value}  [dim](preset: {preset_name})[/dim]"
+                preset_suffix = _preset_suffix(
+                    _match_preset_name(formatted, cmd_presets))
             container.mount(ConfigRow(
                 key, display_value, config_layer="project", row_key=key,
                 id=f"project_cfg_{_safe_id(key)}_{rc}",
                 raw_value=formatted,
+                suffix=preset_suffix,
             ))
             container.mount(Label(
                 f"      [dim]{info['summary']}[/dim]",
@@ -3594,12 +3611,14 @@ class SettingsApp(TuiSwitcherMixin, ShortcutsMixin, App):
             row = self.query_one(f"#{row_id}", ConfigRow)
             row.raw_value = value
             display = _format_yaml_value(value) or "(not set)"
+            preset_suffix: Content | str = ""
             if key in ("verify_build", "test_command", "lint_command") and value:
                 presets = _load_command_presets(key)
-                preset_name = _match_preset_name(value, presets)
-                if preset_name:
-                    display = f"{display}  [dim](preset: {preset_name})[/dim]"
+                preset_suffix = _preset_suffix(_match_preset_name(value, presets))
             row.value = display
+            # Reset on every edit: a value that no longer matches a preset
+            # must not keep the previous annotation.
+            row.suffix = preset_suffix
             row.refresh()
             self.notify(f"Updated {key} — press Save to persist")
         except Exception as exc:
@@ -4224,7 +4243,7 @@ class SettingsApp(TuiSwitcherMixin, ShortcutsMixin, App):
         branch = gitbranch.get("branch")
         branch = "" if branch is None else str(branch)
         container.mount(ConfigRow(
-            "gitbranch branch", escape(branch) or "(not set)",
+            "gitbranch branch", branch or "(not set)",
             config_layer="project", row_key="backends.gitbranch.branch",
             id=f"artifacts_cfg_gitbranch_branch_{rc}", raw_value=branch,
         ))
@@ -4365,7 +4384,7 @@ class SettingsApp(TuiSwitcherMixin, ShortcutsMixin, App):
         try:
             row = self.query_one(f"#{row_id}", ConfigRow)
             row.raw_value = value
-            row.value = escape(value) or "(not set)"
+            row.value = value or "(not set)"
             row.refresh()
             self.notify(f"Updated {key} — press Save to persist")
         except Exception as exc:

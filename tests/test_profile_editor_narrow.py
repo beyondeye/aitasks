@@ -208,7 +208,9 @@ class NarrowEditorTests(unittest.TestCase):
                 )
                 row = screen.query_one("#profile_str_description__modal", ConfigRow)
                 self.assertEqual(row.region.height, 1)
-                self.assertIn("[PROJECT]", row.render())
+                # The wide row draws key and value on one line (the
+                # [PROJECT] badge text has never drawn; see ConfigRow.render).
+                self.assertIn("description:  Minimal prompts", drawn_rows(row)[0])
 
         self.run_async(body())
 
