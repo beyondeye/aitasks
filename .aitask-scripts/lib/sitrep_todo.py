@@ -2084,13 +2084,25 @@ def op_set_state_batch(args, text):
 def op_situation(args, text):
     """Set or clear a direction's situation text. Clearing removes the TEXT
     only: the record stays, and the block goes when nothing agent-written is
-    left in it (_commit_todo prunes it). Members keep naming the direction."""
+    left in it (_commit_todo prunes it). Members keep naming the direction.
+
+    `--expect-rev absent|<rev>` is optional: with it the write applies only
+    while the block still has that rev (STALE / ABSENT otherwise, nothing
+    written); without it the verb is unconditional, as before t2335_4."""
     slug = parse_slug(args.direction)
     lines = validate_situation(text)
+    guarded = args.expect_rev is not None
+    expect = _parse_expect_rev(args.expect_rev) if guarded else None
     if args.check_only:
         return
     store = load_todo(args.store)
     d = store.directions.get(slug)
+    # The optional guard (t2335_4): the caller compared its text with the
+    # record it read at this rev. A block that changed since -- another
+    # session's summary, pair or text -- answers STALE and nothing is written,
+    # for a set and for a clear alike.
+    if guarded and not _expect_direction(slug, d, expect):
+        return
     if not lines:
         if d is None or not d.situation:
             print(f"SITUATION:{slug}|absent")
@@ -2139,6 +2151,13 @@ def _copy_direction(d: Direction) -> Direction:
 def op_direction_set(args, text):
     """Create or update a direction's agent-written fields (t2335_1).
 
+    `--with-situation` (t2335_4) pairs the summary with the situation text:
+    stdin is the summary on line 1 and the text after it, and the two change
+    in ONE write under the same rev and evidence checks, or neither does. No
+    line after the first clears the text. It exists so a summary and the text
+    that must agree with it can never be left half-saved by a refusal between
+    two writes.
+
     A summary travels with `--digest`, the name of the retained baseline it
     was written from. That baseline must verify (load_baseline) and its
     store-side lines must match the store AS IT IS NOW, under the lock: a
@@ -2156,9 +2175,22 @@ def op_direction_set(args, text):
                   if t.strip()]
     nxt = None if args.next is None else normalize_next(args.next)
     summary = digest = None
+    situation = None
+    if args.with_situation and not args.input:
+        raise RequestError("--with-situation goes with --summary-file -")
     if args.input:
         if "\r" in text:
             raise RequestError("summary must not contain carriage returns")
+        if args.with_situation:
+            # The paired form: line 1 is the summary, the rest the situation
+            # text, under the `situation` verb's own rule. Both are validated
+            # here, before the store is read, so a bad text writes nothing.
+            first, _sep, rest = text.partition("\n")
+            if not first.strip():
+                raise RequestError("--with-situation needs a summary on line 1 "
+                                   "(use `situation` to change the text alone)")
+            situation = validate_situation(rest)
+            text = first
         body = text[:-1] if text.endswith("\n") else text
         if "\n" in body:
             raise RequestError("summary must be one line (one paragraph)")
@@ -2198,6 +2230,8 @@ def op_direction_set(args, text):
         if item_ref and int(item_ref.group(1)) not in store.items:
             raise RequestError(f"next {nxt} names no item")
         new.next = nxt
+    if situation is not None:
+        new.situation = situation
     if summary is not None:
         new.summary, new.digest = summary, digest
     if summary:
@@ -2219,7 +2253,8 @@ def op_direction_set(args, text):
             != (before.summary, before.digest, before.trails, before.next)):
         new.reset_freshness()
     _check_direction_values(slug, new)
-    if old is not None and old.header_lines() == new.header_lines():
+    if (old is not None and old.header_lines() == new.header_lines()
+            and old.situation == new.situation):
         print(f"DIRECTION:{slug}|unchanged|{old.rev or '-'}")
         return
     revs = Revs(args.store)
@@ -3029,6 +3064,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--group", default=None)
     sp = mk("situation", op_situation, True, True)
     sp.add_argument("direction")
+    sp.add_argument("--expect-rev", default=None)
     sp = mk("upsert-context", op_upsert_context, True, True)
     sp.add_argument("id")
     sp.add_argument("--expect-rev", type=int, default=None)
@@ -3037,6 +3073,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--expect-rev", required=True)
     for flag in ("--title", "--trails", "--next", "--digest"):
         sp.add_argument(flag, default=None)
+    sp.add_argument("--with-situation", action="store_true")
     mk("direction-assign-batch", op_direction_assign_batch, True, True)
     sp = mk("direction-rank", op_direction_rank, True, True)
     sp.add_argument("--expect-ranked", required=True)

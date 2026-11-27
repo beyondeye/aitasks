@@ -32,7 +32,7 @@ The sitrep agent is advisory. It never picks a task, pushes, commits or edits co
    It shows all proposals in one list and asks once before writing anything. A trail that several wrap-ups point at gets one watch, linked to all of them. Follow-up tasks a run created are already in the list as task items, so they are not proposed again. An "Analyze unparsed agent output …" item is triaged the same way; see [Output the harvest could not read](#output-the-harvest-could-not-read).
 5. Ask. Press `a` on an item to ask about it, or ask the agent in your own words: "is main pushed?", "what did the t2175 runs leave open?", "what is this trail waiting for?". Sitrep answers from the sources the items point at: task and plan files, the agents' retained closing output, commits and trails. When an answer relies on an item that was last checked more than an hour ago, it says so and suggests `r`; for a crashed-agent item it gives the age of the evidence instead. Every question and answer is kept in a dated log next to the list, which `l` opens in the TUI.
 
-   For a stale trail, sitrep offers to refresh it with [`/aitask-trail`]({{< relref "/docs/skills/aitask-trail" >}}); on your yes, that skill asks again before it writes a new version. For what to pick next, it relates the Pick now items to the ranking of [`/aitask-backlog-roadmap`]({{< relref "/docs/skills/aitask-backlog-roadmap" >}}). The sitrep agent never ranks or picks a task itself; it names the `/aitask-pick` command for you to run in another agent window, and pressing `p` on the item in the TUI opens a dialog that launches it for you.
+   For a stale trail, sitrep offers to refresh it with [`/aitask-trail`]({{< relref "/docs/skills/aitask-trail" >}}); on your yes, that skill asks again before it writes a new version. For what to pick next, it follows your ranked [work directions](#work-directions-and-implementation-trails) first, and then relates the Pick now items to the ranking of [`/aitask-backlog-roadmap`]({{< relref "/docs/skills/aitask-backlog-roadmap" >}}). The sitrep agent never ranks or picks a task itself; it names the `/aitask-pick` command for you to run in another agent window, and pressing `p` on the item in the TUI opens a dialog that launches it for you.
 6. Dismiss what you will not do. Press `x` on an item in the TUI and give a reason. Only you dismiss: the agent may suggest it, and when you ask it to dismiss, it names the key. A dismissed item stays dismissed; later harvests and re-checks never bring it back. The one exception is a crashed-agent item: if the task is claimed again and that new claim is abandoned too, the item comes back for the new attempt.
 7. Close finished agents with `h`. In [`ait monitor`]({{< relref "/docs/tuis/monitor" >}}) or a minimonitor, press `h` on a finished agent. Its output is harvested into the list first: the whole screen of a live agent, or the kept capture of a [frozen]({{< relref "/docs/workflows/freeze-and-restore-agents" >}}) one. A dialog then shows each new or already-known item, any warnings about a wrap-up that looked incomplete, and the outcome. Closing is offered when the output was read, when part of it could not be read reliably and the whole output was kept for a sitrep review (see [Output the harvest could not read](#output-the-harvest-could-not-read)), and when it held nothing new. When the output could not be captured or harvested, the dialog says why, the agent and its output are kept, and no close is offered.
 
@@ -42,9 +42,31 @@ The sitrep agent is advisory. It never picks a task, pushes, commits or edits co
 
 While `ait monitor` or a minimonitor is open, it also harvests, about every 10 minutes, every frozen agent's capture that no list holds, so those agents can be dropped. The full monitor's title bar shows `sitrep N now` while the list has open Pick now items.
 
-## Work directions
+## Work directions and implementation trails
 
-A **work direction** groups sitrep items that serve the same line of work. During triage, the sitrep agent reads the wrap-ups, judges which items fit together, and proposes a grouping for you to confirm before it saves the items. Trail evidence helps the agent explain what is blocking the work and what should land next.
+A **work direction** groups the sitrep items that serve one line of work: its tasks, actions, questions and watches. An [implementation trail]({{< relref "/docs/concepts/implementation-trails" >}}) records the order in which a set of tasks should land. Sitrep keeps the two apart and links them through the tasks they share.
+
+| | Work direction | Implementation trail |
+|---|---|---|
+| Groups | The sitrep items of one current line of work | Tasks, in waves that land one after the other |
+| Ordered by | A rank among the directions, which you confirm | The waves and dependencies inside the trail, each recorded with its evidence |
+| Use it to | Decide which line of work to continue, and take its suggested next step | Decide in which order the tasks of a large set should land |
+
+1. Ask for the directions. Type `>d` to the agent. It reads the open items and proposes which items belong to which direction, then a title, a one-line summary and a next step for each direction, and one ranked order with a reason for every position. It reuses the directions that exist before it proposes a new one. During triage it already proposes a direction for each new item.
+2. Confirm once. The agent shows the whole proposal in one question. Reorder the directions or drop some of them first if you want: a direction you drop keeps what was saved for it before. Nothing is saved until you confirm, and the rank stays as you confirmed it until you change it.
+3. Read the linked trails. The agent looks up, by task ID, which trails of this project contain a direction's tasks, and links those trails to the direction. A direction can use several trails, and one trail can serve several directions. Take a direction named `stabilize-ci` that holds tasks 14_2 and 31, both in the second wave of the trail `art:trail-checkout`. Task 12 is not part of the direction, but the trail lists it in its first wave as a prerequisite of the later waves, so it has to land first. The agent names task 12 as the direction's next step and says that it lies outside the direction. An earlier-wave task that the trail only recommends doing first does not block the direction, and the agent mentions it as a recommendation.
+4. See the direction in its trail. The agent prints a command that opens the trail with the direction's tasks marked:
+
+   ```bash
+   ait trails --trail art:trail-checkout --highlight 14_2,31 --highlight-direction=stabilize-ci --highlight-title='Stabilize CI'
+   ```
+
+   The `★` cards are the direction's tasks. The `»` cards are the tasks that must land before them, here task 12, and a `›` card is a task the trail only recommends doing first. The marks belong to that tab: the saved trail does not change, and `h` removes them. [How to See Where a Group of Tasks Stands in a Trail]({{< relref "/docs/tuis/trails/how-to" >}}#how-to-see-where-a-group-of-tasks-stands-in-a-trail) explains each mark.
+5. Keep a direction current. Press `r` in the sitrep TUI. Its re-check also compares every direction's summary with the tasks, items and trails it was written from, and reports one line per direction. When a member task closes, an item joins the direction or a linked trail changes, that line says the direction is stale. Type `>d stabilize-ci` to have that one direction summarized again; the rank of the other directions stays as it is. A direction the agent has just saved is shown as not yet checked until the next re-check.
+
+When a direction has tasks and none of them is in a trail of this project, the agent offers to create a trail with [`/aitask-trail`]({{< relref "/docs/skills/aitask-trail" >}}), and creates it only on your yes. It makes no offer when it could not read every trail or when the direction holds a task of another project, because it then cannot tell whether a trail already covers the direction.
+
+You can ask about a direction in your own words, for example "what is blocking stabilize-ci?". The agent answers from the items and trails as they are now, and tells you first when the direction is stale. `>p` names the next step of the highest-ranked direction that has a task you can pick.
 
 ## Crashed agents
 

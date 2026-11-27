@@ -155,11 +155,17 @@
 #                                   / NOT_FOUND:c<N> per line
 #   dismiss <id> [--outcome T] [--expect-rev N]
 #                                   STATE:c<N>|dismissed|<rev>
-#   situation <direction>           stdin (empty clears) -> SITUATION:<direction>|set
+#   situation <direction> [--expect-rev absent|<rev>]
+#                                   stdin (empty clears) -> SITUATION:<direction>|set
 #                                   | removed | absent. Clearing removes the TEXT
 #                                   only: the direction's record stays, the block
 #                                   goes when nothing agent-written is left, and
-#                                   members keep naming the direction
+#                                   members keep naming the direction. With
+#                                   --expect-rev the write (set or clear) applies
+#                                   only while the block still has that rev, else
+#                                   STALE:<slug>|<rev> | ABSENT:<slug> and nothing
+#                                   is written; without it the verb is
+#                                   unconditional
 #   upsert-context <id> [--expect-rev N]
 #                                   stdin -> CONTEXT:c<N>|created|replaced|unchanged
 #                                   | STALE:c<N>|<rev>; on a recover: item the
@@ -193,7 +199,7 @@
 #                                   entry gets the minimal one; a duplicate id or
 #                                   the reserved slug is exit 2
 #   direction-set <direction> --expect-rev absent|<rev> [--title T]
-#       [--trails a,b] [--next R] [--summary-file - --digest H]
+#       [--trails a,b] [--next R] [--summary-file - --digest H [--with-situation]]
 #                                   DIRECTION:<slug>|created|updated|unchanged|<rev>
 #                                   | STALE:<slug>|<rev> | ABSENT:<slug>
 #                                   | EVIDENCE_CHANGED:<slug>|<kind>|<key> per
@@ -205,7 +211,12 @@
 #                                   store now. A change to summary, digest, trails
 #                                   or next resets the freshness; this verb never
 #                                   writes `current`. `absent` also matches a block
-#                                   an older format left with no rev
+#                                   an older format left with no rev.
+#                                   --with-situation: stdin is the summary on line
+#                                   1 and the situation text after it (the
+#                                   `situation` verb's rules; no line after the
+#                                   first clears the text). Record and text change
+#                                   in ONE write, or on any refusal neither does
 #   direction-rank --expect-ranked <a,b|-> [--clear]
 #                                   stdin: <direction>|<rev or absent> per line, in
 #                                   rank order; replaces the WHOLE order, all or
@@ -328,12 +339,13 @@ Usage: aitask_sitrep_todo.sh add --kind K --title T [--ref R] [--group G] [--sta
        aitask_sitrep_todo.sh set-state <id> <state> [--checked-at TS] [--outcome T] [--expect-rev N]
        aitask_sitrep_todo.sh set-state --batch        (lines on stdin)
        aitask_sitrep_todo.sh dismiss <id> [--outcome T] [--expect-rev N]
-       aitask_sitrep_todo.sh situation <direction>    (text on stdin)
+       aitask_sitrep_todo.sh situation <direction> [--expect-rev absent|<rev>]   (text on stdin)
        aitask_sitrep_todo.sh upsert-context <id> [--expect-rev N]   (entry on stdin)
        aitask_sitrep_todo.sh directions [<direction>]
        aitask_sitrep_todo.sh direction-assign --batch (lines on stdin)
        aitask_sitrep_todo.sh direction-set <direction> --expect-rev absent|<rev> [--title T]
-                                 [--trails a,b] [--next R] [--summary-file - --digest H]
+                                 [--trails a,b] [--next R]
+                                 [--summary-file - --digest H [--with-situation]]
        aitask_sitrep_todo.sh direction-rank --expect-ranked <a,b|-> [--clear]   (lines on stdin)
        aitask_sitrep_todo.sh direction-freshness --batch   (lines on stdin)
        aitask_sitrep_todo.sh direction-remove <direction> --expect-rev <rev>
@@ -716,10 +728,20 @@ cmd_dismiss() {
 }
 
 cmd_situation() {
-    [ $# -eq 1 ] || usage
+    [ $# -ge 1 ] || usage
+    local args=("$1")
+    shift
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --expect-rev)
+                [ $# -ge 2 ] || err_usage "$1 requires a value"
+                args+=("$1" "$2"); shift 2 ;;
+            *) usage ;;
+        esac
+    done
     read_stdin
-    precheck situation "$1" --input -
-    mutate todo situation "$1" --input -
+    precheck situation "${args[@]}" --input -
+    mutate todo situation "${args[@]}" --input -
 }
 
 cmd_upsert_context() {
@@ -750,7 +772,7 @@ cmd_direction_assign() {
 
 cmd_direction_set() {
     [ $# -ge 1 ] || usage
-    local args=("$1") summary=false
+    local args=("$1") summary=false paired=false
     shift
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -761,9 +783,14 @@ cmd_direction_set() {
                 [ $# -ge 2 ] || err_usage "--summary-file requires a value"
                 [[ "$2" == "-" ]] || err_usage "--summary-file takes '-' (the summary on stdin)"
                 summary=true; shift 2 ;;
+            --with-situation) paired=true; shift ;;
             *) usage ;;
         esac
     done
+    if [[ "$paired" == true ]]; then
+        [[ "$summary" == true ]] || err_usage "--with-situation goes with --summary-file -"
+        args+=(--with-situation)
+    fi
     if [[ "$summary" == true ]]; then
         read_stdin
         args+=(--input -)

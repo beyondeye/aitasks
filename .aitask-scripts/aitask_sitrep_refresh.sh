@@ -134,9 +134,10 @@
 # access).
 #
 # Callers: the monitor's trailing maintenance tick
-# (monitor/monitor_shared.py `_maybe_refresh_sitrep`), the sitrep skill
-# (t2175_4, which owes the code-agent permission touchpoints when its SKILL.md
-# first calls this), and on-demand use. Deliberately not an `ait` verb.
+# (monitor/monitor_shared.py `_maybe_refresh_sitrep`), the sitrep TUI, the
+# sitrep skill (only the two proposal verbs, `snapshot` and `recheck`, of its
+# `>d` code; it never runs the refresh itself), and on-demand use. Deliberately
+# not an `ait` verb.
 #
 # `task_utils.sh` is NOT sourced (it claims the EXIT trap at source time; the
 # same reason as aitask_sitrep_todo.sh).

@@ -124,6 +124,13 @@ The parser refuses a file that breaks one of these rules (exit 4):
 The rev covers the block, header and situation text together. It does not
 cover membership.
 
+The situation text has two writers. `situation <slug>` sets or clears it and
+takes an optional `--expect-rev absent|<rev>`, checked under the lock
+(`STALE:` / `ABSENT:`, nothing written); the skill always passes it.
+`direction-set --with-situation` writes it together with a summary: stdin is
+the summary on line 1 and the text after it, and the two change in one write or
+neither does.
+
 ### Membership
 
 - An item is in the direction its context names (`- direction: <slug>`;
@@ -140,6 +147,12 @@ cover membership.
 - `direction-assign --batch` changes only the direction key, for several items
   in one all-or-nothing write guarded by each item's rev. An item with no
   context entry gets the minimal one that can hold the key.
+- It checks item revs, not the directions'. Per block that gained or lost a
+  member it prints `DIRECTION:<slug>|updated|<rev>`, or `…|unchanged|<rev>` when
+  the block already read `unknown` and so was not rewritten. That rev says
+  where the block is now. It does not say that nothing else changed the block
+  since a caller's earlier read, so a caller that goes on to `direction-set`
+  first compares the block's saved fields and situation text with what it read.
 - A write that changes membership resets the freshness of every block that
   gained or lost a member to `unknown`.
 - Clearing the situation text (`situation <slug>` with empty input) removes the
@@ -325,6 +338,23 @@ the missing directions and ends `…_FAILED:incomplete|<done> of <requested>`
 with exit 1. A proposal the writer would refuse is refused here first (exit
 2): an unknown member, or a `next` item that does not exist.
 
+Three rules keep every stop of that sequence consistent:
+
+- **A move touches two directions.** One `direction-assign` line names the
+  destination and takes the item out of its source. It is sent only while both
+  are in the confirmed proposal. When one of them is dropped the move is
+  cancelled, the other's member set changes back, and its snapshot is taken
+  again before the user confirms.
+- **A summary and the text that must agree with it are one write.**
+  `direction-set --with-situation` saves both or neither. A separate
+  `situation` call after the sets could be cut off by a refused
+  `direction-rank`, leaving a new summary beside an old text.
+- **A proposal that changes only the rank has no proposal line.** `snapshot`
+  and `recheck` refuse empty input, and no summary is being saved, so such a
+  save skips both; `--expect-ranked` and the revs guard it. Unranking every
+  ranked direction is `direction-rank --expect-ranked <order> --clear` with no
+  input: the verb refuses an empty order without `--clear`.
+
 Leaving a direction out of a proposal drops the proposed edits to it, and
 nothing else:
 
@@ -345,7 +375,7 @@ Nothing is rolled back after a refusal, because each state is valid by itself:
 |---|---|---|
 | `direction-assign` | nothing | unchanged |
 | `direction-set` for one direction | the assignments, and the records set before it | that direction has its new members, its previous record or none, and freshness `unknown` |
-| `direction-rank` | the assignments and records | the previous order stands |
+| `direction-rank` | the assignments and records | the previous order stands; each saved record's summary and situation text agree |
 
 `direction-rank` replaces the whole order from one list and takes
 `--expect-ranked`, the full ranked order the caller saw. A rank that another
@@ -632,7 +662,9 @@ opened. The size cap is 256 KiB. A refused pointer reads `Not followed: <why>`.
   every non-task item, cross-repo item and missing task file is hidden while it
   is on. Per-session UI state, never written to the store.
 
-**Trail membership** (`sitrep_tui/sitrep_tui_trails.py`) is one
+**Trail membership** (`lib/trail_membership.py`, re-exported by
+`sitrep_tui/sitrep_tui_trails.py`; the skill reads the same derivation through
+`aitask_trail_gather.sh membership`) is one
 `trail_links.export_project(root)` subprocess per scan, in a thread worker:
 after a store change, when a task item's details open, and every 60 s. A
 task is `in` some trails, in `none`, or `unknown` (the export failed,
@@ -1106,17 +1138,66 @@ from its Capabilities section. It does **not** harvest or refresh: the TUI does
 both at its start and on `r`. `list` exit 4 (store unusable) → it names the
 TUI's `R` and writes nothing until `list` reads again.
 
-- **Codes:** `>t [c<N>]`, `>w [<direction>]`, `>q [c<N>]`, `>tr [c<N>]`, `>p`, `>c`,
-  `>?`. A bare `>t` triages every open triage item as one batch; `>t c<N>` only
-  that item (it never reads, proposes for or closes another one). A bare `>w` /
-  `>tr` covers every direction / trail watch.
+- **Codes:** `>t [c<N>]`, `>w [<direction>]`, `>d [<direction>]`, `>q [c<N>]`,
+  `>tr [c<N>]`, `>p`, `>c`, `>?`. A bare `>t` triages every open triage item as
+  one batch; `>t c<N>` only that item (it never reads, proposes for or closes
+  another one). A bare `>w` / `>tr` covers every direction / trail watch. A bare
+  `>d` proposes the whole set of directions; `>d <direction>` re-summarises one.
 - **Writes only through writer verbs** (`add`, `set-state`, `situation`,
-  `upsert-context`, `qa`, plus `aitask_sitrep.sh case review`), with
-  `--expect-rev` on every write to an existing item; `STALE:` means re-read,
-  never retry blind. `dismiss` and `restore` are not the agent's: they are the
-  TUI's `x` and `R`.
+  `upsert-context`, `qa`; for directions `direction-assign`, `direction-set`,
+  `direction-rank`, and `direction-remove` only on an explicit request to
+  delete; plus `aitask_sitrep.sh case review`), with `--expect-rev` on every
+  write to an existing item or direction (`--expect-ranked` for the order);
+  `STALE:` means re-read and compare again, never retry blind. `dismiss` and
+  `restore` are not the agent's: they are the TUI's `x` and `R`. Neither are
+  `direction-freshness` and `retain-baseline`: the refresh writes the verdict,
+  and `aitask_sitrep_refresh.sh snapshot` retains the baseline.
+- **Directions (`>d`)** follow *Saving a proposal*. One read (`list`,
+  `directions`, `read todo` for the situation text, every member's context),
+  then the trail evidence for EVERY task ref (`aitask_trail_gather.sh
+  membership` and `critical-path`), then `snapshot`, one confirmation that
+  carries the whole proposal and the full ranked order, `recheck`, and the
+  writes: `direction-assign --batch`, `direction-set` per direction (the paired
+  `--with-situation` form when the situation text changes with the summary),
+  `direction-rank`. Points that are easy to get wrong, each stated in the skill:
+  - a summary is written from its baseline file only; critical-path detail is
+    not in the baseline, so it goes into the proposal text and `>q` answers;
+  - a move is cancelled when either of its two directions is dropped, and the
+    other one is snapshotted again;
+  - the rev `direction-assign` prints is used for `direction-set` only after
+    the block's saved fields and situation text were compared with the state
+    the proposal was drafted from (see *Membership*);
+  - a rank-only save skips `snapshot` and `recheck`, and unranking everything is
+    the `--clear` form;
+  - a refusal stops the sequence; what landed stays and is reported, and
+    nothing is rolled back;
+  - a saved direction reads `unknown` until the next refresh.
+- **Next steps are judged by one eligibility rule**, in `>d` and in `>p`. A
+  task that a `critical-path` call reports with a readiness other than `next`
+  is not eligible, whatever else says so. Every other candidate, a trail's
+  `NEXT:` included, needs `Status: Ready` in `aitask_ls.sh -v --all-levels
+  9999`, the picker's own listing: `NEXT:` reads the task's status and the
+  trail's blockers, so a Ready parent with pending children is `NEXT:` there
+  and `Has children` in the picker. The Pick now group and a saved `next` are
+  stored values, not evidence.
+- **Trail coverage** is about the trails this project owns. The skill offers
+  `/aitask-trail` for a direction only when it has at least one task ref, the
+  `membership` scan was complete, and every ref came back `NO_TRAIL`. One
+  `UNKNOWN` (a partial or failed scan, a task of another project) means the
+  coverage is unknown and nothing is offered. The `ait trails --highlight`
+  command it names for the user follows the launcher's bounds
+  (`_prepare_trails_highlight`): at most `HIGHLIGHT_MAX` ids with
+  `--highlight-total`, and no `--highlight-direction` for a slug over
+  `HIGHLIGHT_DIRECTION_MAX`.
+- **Situation text and summary never contradict.** `>w` reads the record,
+  compares its draft with `DIRECTION_SUMMARY`, and pauses the write when a
+  disagreement survives one re-read of the items, offering `>d <direction>`,
+  which saves the pair in one write. Every `situation` call passes
+  `--expect-rev`; on `STALE:` the comparison is repeated.
 - **Requests from the sitrep TUI** ("Requests from the sitrep TUI" in the
-  skill): the five request lines of `AGENT_REQUESTS`. A request carries the
+  skill): the five request lines of `AGENT_REQUESTS`. `>d` is not one of them:
+  it is typed by hand, and its own step 1 is the fresh read and the
+  known-direction check. A request carries the
   authority of typed input and no more, so every write is still confirmed. Before
   each one the agent re-reads `list` (plus `context c<N>` for an item request,
   `directions` + `read todo` for `>w`) and checks the request on that fresh
@@ -1147,11 +1228,16 @@ TUI's `R` and writes nothing until `list` reads again.
   done when the commit reaches the push destination.
 - **Answers come from the sources** through the context pointers, never from a
   remembered summary; a `checked_at` older than an hour is called out. Every Q&A
-  goes to `qa.md`.
+  goes to `qa.md`. A question about a direction is answered from a fresh
+  `directions`, its members' sources and its trail evidence, never from the
+  saved summary; a `stale` or `unknown` direction is called out before the
+  answer.
 - **Trails and picks** are reported and offered, never acted on: a stale trail
   is refreshed only by running `/aitask-trail --refresh` on the user's yes;
-  suggestions come from `/aitask-backlog-roadmap --show`, never a ranking of its
-  own; it never picks a task.
+  `>p` follows the confirmed direction order (the first ranked direction with
+  an eligible task) and then relates the result to
+  `/aitask-backlog-roadmap --show`, never a ranking of its own; it never picks
+  a task.
 - **Recovery items** (see *Crash recovery items*) are read, never written: no
   `add` of a `recover:` ref (the writer refuses it), no `set-state` or
   `upsert-context` on one, and `recovery-apply` is not an agent verb. Their
@@ -1184,14 +1270,16 @@ Every helper the skill calls is on the five code-agent allow-lists
 (`aidocs/framework/aitasks_extension_points.md`, "Adding a new helper script"):
 `aitask_sitrep_todo.sh`, `aitask_sitrep_harvest.sh`, `aitask_sitrep_refresh.sh`,
 `aitask_sitrep.sh`, plus the trail readers `aitask_artifact.sh` and
-`aitask_trail_gather.sh`. `tests/test_sitrep_skill_contract.sh` checks that set
-against the rendered skill.
+`aitask_trail_gather.sh`, and the picker's listing `aitask_ls.sh`. The skill
+calls the refresh helper only for its two proposal reads, `snapshot` and
+`recheck`, never as a refresh run. `tests/test_sitrep_skill_contract.sh` checks
+that set, and that rule, against the rendered skill.
 
 ## Tests
 
 | Test | Covers |
 |---|---|
-| `tests/test_sitrep_todo.sh`, `tests/test_sitrep_todo_format.py` | writer, format, recovery; directions (the record grammar, each verb, baselines, the membership stamp, the upgrade from formats 1 to 3 and the mixed-version guards) |
+| `tests/test_sitrep_todo.sh`, `tests/test_sitrep_todo_format.py` | writer, format, recovery; directions (the record grammar, each verb, baselines, the membership stamp, the upgrade from formats 1 to 3 and the mixed-version guards); Tests 18p and 18s of the `.sh`: the paired `direction-set --with-situation` (one write or none, with the old form pinned by a control) and the guarded `situation --expect-rev` (incl. the interleaving with another session's pair, and the unguarded control) |
 | `tests/test_sitrep_harvest.sh`, `tests/test_sitrep_harvest.py` | harvest, receipts (incl. the link lines and the legacy lock-free short-circuit / backfill), the drop/purge gates, the self-harvest skip |
 | `tests/test_frozen_sitrep.py`, `tests/test_monitor_frozen_sitrep_badge.py`, `tests/test_agent_freeze.py` (`DropLegacyReceiptRealHarvestTests`) | the frozen-agent badge: receipt shapes vs `capture_harvested`, every state, the publish gate's races, the coalesced off-refresh pass, instance binding; the real Drop of a certified legacy receipt under a held harvest mutex |
 | `tests/test_sitrep_corpus.sh`, `tests/test_sitrep_corpus.py`, `tests/test_sitrep_corpus_fixtures.py` | the confidence check (every reason, per-occurrence pairing, negatives), legacy receipts, case files and provenance, faults, the replay / export loop, committed fixtures |
@@ -1208,10 +1296,11 @@ against the rendered skill.
 | `tests/test_sitrep_request_delivery.py`, `tests/sitrep_request_fixtures.py` | delivery without tmux: the readiness table per `shadow_state`, the dispatch ack, the composer-payload proof over real captured composers of claude / codex / opencode, every result code |
 | `tests/test_sitrep_request_delivery_live.sh` | delivery against a real tmux server and a scripted Claude-shaped agent: respawns, freezes, copy-mode and user typing interleaved between the phases |
 | `tests/test_sitrep_tui_trails.py`, `tests/test_sitrep_tui_trails_actions.py` | trail membership (fail-closed `unknown`, partial scans), the trail picker, `z` and the details' trail rows |
+| `tests/test_trail_membership.py` | the `membership` verb over the same derivation: one case per answer, `NO_TRAIL` only from a complete scan, a foreign ref never searched, the TUI re-exporting the same objects, the real wrapper over a fixture repository with two stored trails |
 | `tests/test_board_focus.py`, `tests/test_board_focus_writer.py`, `tests/test_board_focus_mailbox_live.py` | `ait board --focus` and the board's pane mailbox (`launch_or_focus_board`) |
 | `tests/test_trails_focus_writer.py`, `tests/test_trails_focus_mailbox_live.py` | `ait trails --trail --task` and the trails mailbox's task form |
 | `tests/test_skill_render_aitask_sitrep.sh` | the skill's render, goldens, stubs |
-| `tests/test_sitrep_skill_contract.sh` | the skill's documented commands against the real helpers |
+| `tests/test_sitrep_skill_contract.sh` | the skill's documented commands against the real helpers; section f runs the `>d` example blocks end to end (snapshot, recheck, assign, set, rank, the `--clear` and rank-only edges, the paired write under a later rank refusal, the unverified `direction-assign` rev, the picker's listing, the bounds of the named `ait trails` command) |
 | `tests/test_monitor_sitrep_harvest_close.py` | `h` / `S`: report parsing, the owned-group runner (timeout and cancel), target and sitrep-window guards, run identity, confirm callback, maintenance order, the count, the dialog, the real key presses, the switcher `S` |
 | `tests/test_kill_agent_run_guarded.sh` | the guarded run kill against a private tmux server (respawned / frozen pane refused, always pane-only: the last agent's window and companion stay, a pane moved into another agent's window and a helper swapped for an unrelated agent leave that agent alive) |
 | `tests/test_monitor_harvest_close_live.sh` | `h` end to end against a private tmux server: real gateway capture → real `harvest capture` → store items → guarded close of the pane only (window and companion stay), on both tmux routes; a failed harvest keeps the pane; `agent-sitrep` is never captured; a respawn after the harvest is refused. Opt-in: refuses inside tmux or with `-L ait` alive |

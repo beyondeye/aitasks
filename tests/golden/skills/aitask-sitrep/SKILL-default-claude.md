@@ -47,16 +47,21 @@ after Step 0.
    ```bash
    ./.aitask-scripts/aitask_sitrep_todo.sh list
    ./.aitask-scripts/aitask_sitrep_todo.sh read todo
+   ./.aitask-scripts/aitask_sitrep_todo.sh directions
    ```
    `list` prints `ITEM:c<N>|<rev>|<kind>|<state>|<group>|<checked_at>|<ref>|<derived>|<outcome>|<title>`
-   (title LAST; it may contain `|`) or `NO_ITEMS`. **Exit 4** means the store is
+   (title LAST; it may contain `|`) or `NO_ITEMS`. `directions` prints one
+   `DIRECTION:` line per direction and a last `UNASSIGNED:<n>|…` line (see
+   `>d`), or `NO_DIRECTIONS`. **Exit 4** means the store is
    unusable: say so, and tell the user to restore it from the sitrep TUI (its
    Restore key, `R` by default). Run no restore yourself, and write nothing
    until `list` reads again.
 3. **Greet.** One short paragraph: who you are, the Pick now / Next / Waiting
    counts, how many triage items are open (and how many of them are
    `Analyze unparsed agent output` reviews), how many crash-recovery items are
-   open (see **The list**), that the sitrep TUI below shows
+   open (see **The list**), how many directions there are, how many of them
+   read `stale` or `unknown`, and how many pending items are in no direction,
+   that the sitrep TUI below shows
    the list and does refresh, dismiss and restore, and the capability menu
    built from **Capabilities** below — one short phrase per capability, led by its
    shortcode. Add: they can just ask in their own words, a `>` code is
@@ -119,13 +124,26 @@ it was last checked: the detector and refresh write it only on a change.
 ## Writing (load-bearing rules)
 
 - Use only these verbs of `./.aitask-scripts/aitask_sitrep_todo.sh`: `add`,
-  `set-state`, `situation`, `upsert-context` and `qa` — plus
-  `./.aitask-scripts/aitask_sitrep.sh case review`
-  to record a review (it writes through the same writer). Pass multi-line input
+  `set-state`, `situation`, `upsert-context` and `qa`; for directions (`>d`)
+  `direction-assign`, `direction-set` and `direction-rank`, and
+  `direction-remove` only when the user explicitly asks to delete a direction —
+  plus `./.aitask-scripts/aitask_sitrep.sh case review`
+  to record a review (it writes through the same writer), and the two proposal
+  reads of `./.aitask-scripts/aitask_sitrep_refresh.sh`, `snapshot` and
+  `recheck` (see `>d`). `direction-freshness` and `retain-baseline` are not
+  yours: the refresh writes a direction's freshness, and `snapshot` retains the
+  baseline. Pass multi-line input
   on stdin through a quoted heredoc, exactly like the examples below.
 - Every write to an existing item passes `--expect-rev <rev>`, the `rev` from
   your latest `list`. `STALE:c<N>|<rev>` means someone changed the item since:
   re-read with `list`, re-check, and only then retry — never retry blind.
+- Every write to a direction is guarded the same way. `situation` and
+  `direction-set` take `--expect-rev`: the block's rev from your latest
+  `directions`, or `absent` when it prints `-` (the direction has no record
+  yet). `direction-rank` takes `--expect-ranked`. `STALE:<direction>|<rev>`,
+  `ABSENT:<direction>`, `STALE_ORDER:` and `EVIDENCE_CHANGED:` all mean that
+  this call wrote nothing: read again, compare again, and only then go on.
+  Never resend the same input with a rev you have not compared against.
 - Exit 2: the request was invalid (a field too long, a `|` outside the title, a
   forbidden context key) — fix it and retry once. Exit 3 (`LOCK_BUSY`): wait a
   few seconds and retry once. Exit 4: stop writing and report.
@@ -293,7 +311,8 @@ SITREP_CTX
    means the item is still open and the case still pending: re-read the rev
    with `list`, re-check, and run it again — never retry blind. The evidence
    stays in the store whatever the item's state.
-5. Then rewrite the situation text of every direction you touched (`>w`).
+5. Then rewrite the situation text of every direction you touched (`>w`, with
+   its guard and its summary check).
 
 ### `>w [<direction>]` — write the situation text
 
@@ -316,11 +335,472 @@ open or unknown `recover:` item is left, `>w` removes it (empty input).
 
 <!-- sitrep-example:situation -->
 ```bash
-./.aitask-scripts/aitask_sitrep_todo.sh situation <DIRECTION> <<'SITREP_SIT'
+./.aitask-scripts/aitask_sitrep_todo.sh situation <DIRECTION> --expect-rev <DIRECTION_REV> <<'SITREP_SIT'
 <SITUATION>
 SITREP_SIT
 ```
 <!-- /sitrep-example -->
+
+**Every situation write is guarded.** Before you write a direction's text, read
+`./.aitask-scripts/aitask_sitrep_todo.sh directions` (or `directions
+<direction>`) and take `<DIRECTION_REV>` from its `DIRECTION:` line: the block's
+rev, or `absent` when it prints `-`. `STALE:<direction>|<rev>` or
+`ABSENT:<direction>` means the block changed after your read — another session
+saved a summary or a text — and nothing was written: read `directions` again
+and repeat the comparison below against what is there now. This holds for a
+direction with no summary and for the removal (empty input) too.
+
+**Situation text and summary are two forms of one account.** The summary that
+`>d` saves is the short form: one line, shown wherever directions are listed.
+The situation text is the long form. The list must never hold two accounts of
+one direction that contradict each other, so:
+
+- A direction with no `DIRECTION_SUMMARY:` line has nothing to contradict:
+  write its text.
+- With a summary, draft the text from the items, then compare the draft with
+  the summary. They agree: write. They disagree (the summary calls an item open
+  that your draft calls done, names another next step, and so on): re-read
+  `list` and the members' contexts once, and correct the draft where the draft
+  was wrong.
+- A disagreement that survives that re-read **pauses the write**, whatever the
+  record's freshness reads: run no `situation` call for that direction. Say
+  what differs, quoting the summary and its `DIRECTION_DRIFT:` reasons, and
+  offer `>d <direction>`, which re-summarises from the current evidence and
+  saves the summary and the rewritten text in one confirmation and one write.
+  When the record reads `current` although the items moved, also name the
+  sitrep TUI's Refresh key (`r` by default).
+- A bare `>w` writes the directions that agree and lists the paused ones.
+- `>w` never changes a summary. Removing the text of a direction that no longer
+  applies is not a new account and is not paused.
+- A record that reads `stale` or `unknown` while the two texts agree is
+  written, with one line naming `>d <direction>`.
+
+### `>d [<direction>]` — work directions
+
+A direction's **record** is its title, rank, linked trails, next step and
+summary. A bare `>d` proposes the whole set: which pending items belong to which
+direction, each record, and ONE ranked order. `>d <direction>` re-summarises
+only that direction: its members and every direction's rank stay as they are.
+The freshness of a record (`current`, `stale`, `unknown`) is computed by the
+refresh, never by you. The grouping, the summaries and the order are your
+judgement; every fact under them comes from the reads below, and nothing is
+saved before the user has confirmed it.
+
+1. **Read** — this is code, not your judgement:
+   ```bash
+   ./.aitask-scripts/aitask_sitrep_todo.sh list
+   ./.aitask-scripts/aitask_sitrep_todo.sh directions
+   ./.aitask-scripts/aitask_sitrep_todo.sh read todo
+   ```
+   `directions` prints, per direction (the ranked ones by rank, then the rest):
+   `DIRECTION:<slug>|<rev>|<stamp>|<rank>|<freshness>|<checked_at>|<digest>|<next>|<trails>|<pending>|<members>|<title>`
+   (rev and rank are `-` when absent; title LAST); then, when set,
+   `DIRECTION_SUMMARY:<slug>|<summary>`; one
+   `DIRECTION_DRIFT:<slug>|<code>|<count>|<keys>` per reason its last freshness
+   check found; and one `DIRECTION_MEMBER:<slug>|c<N>|<state>|<kind>|<ref>` per
+   member. The last line is `UNASSIGNED:<n>|c1,c2`, the pending items in no
+   direction; with no direction at all it prints `NO_DIRECTIONS`. For
+   `>d <direction>` run `directions <direction>` instead:
+   `NOT_FOUND:<direction>` (exit 2) means it is not a known direction — say what
+   `directions` lists and write nothing.
+   `directions` does not print situation text. It is in `read todo`: the lines
+   of the direction's `#### <slug> | rev=<N>` block after its nine `- key:`
+   lines. That `<N>` must equal the rev `directions` printed for the block; when
+   it does not, the store changed between the two reads: read both again.
+   Two cases have no rev to compare, and reading again does not produce one:
+   - `directions` prints `-` and `read todo` has a heading `#### <slug>` with
+     no ` | rev=` part: a block from an older store format, not upgraded yet.
+     It has no `- key:` lines; every line under the heading is situation text.
+     Its `--expect-rev` is `absent`, and the first write upgrades the store.
+   - `directions` prints `-` and `read todo` has no heading for the slug: the
+     direction exists only through its members. It has no record and no
+     situation text; `--expect-rev` is `absent`.
+   Then read `context c<N>` for every pending member (state `open` or
+   `unknown`), and for a bare `>d` for every unassigned item.
+   Keep, per direction, the **state your proposal is drafted from**: its rev,
+   title, rank, trails, next, summary, digest and situation text. Step 7
+   compares against it.
+2. **Trail evidence** — for EVERY task ref of those items: `t<N>`, the task of
+   a `recover:t<N>`, and a cross-repo `<project>#<N>` as stored. Leave none out:
+   a ref you do not pass cannot be reported as unsearched.
+   ```bash
+   ./.aitask-scripts/aitask_trail_gather.sh membership --tasks <IDS>
+   ./.aitask-scripts/aitask_trail_gather.sh critical-path --trail <HANDLE> --highlight <IDS>
+   ```
+   `membership` answers for the trails **this project owns**:
+   `IN_TRAIL:<ref>|<handle>|<waves>|<trail name>` per trail a task is in,
+   `NO_TRAIL:<ref>` (printed only after a complete scan), or
+   `UNKNOWN:<ref>|<reason>`. A ref of another project is always `UNKNOWN`: its
+   project's trails were not searched. The last line is
+   `MEMBERSHIP:in=<n>|none=<n>|unknown=<n>|scan=<complete|partial|failed>|<detail>`.
+   Run `critical-path` once per trail that holds at least one of a direction's
+   tasks, highlighting that direction's task refs. What its lines mean:
+   - `NEXT:<ref>|<waves>|<current|stale|unknown>` — nothing this trail knows
+     blocks the task and its status is Ready. The last word is the TRAIL's
+     freshness, not the direction's: quote it with the claim, and never derive
+     one from the other.
+   - `HIGHLIGHT:<ref>|<waves>|<state>|<readiness>|…` — one per highlighted
+     trail member. The readiness is `next`, `blocked`, `unresolved`,
+     `unverified`, `in_progress`, `on_hold`, `landed` or `released`.
+     `IN_PROGRESS:` and `ON_HOLD:` tasks are clear of blockers and are not
+     picks.
+   - `BLOCKER:<highlighted ref>|<blocker ref>|…` (through every step) and
+     `BLOCKED_BY:<ref>|<direct blocker>|…` name what a task waits on.
+     `OUTSIDE:` (a prerequisite with no entry in the trail) and `XDEP:` (a
+     cross-repo prerequisite) block too. Their own prerequisites were not
+     examined, so an `OUTSIDE` ref is never pick advice. A blocker ending
+     `…|unresolved|bundled` is Done but exists only in an archive bundle: its
+     dependent is not a pick.
+   - `PATH:<ref>|<waves>|<depends|wave>|<state>|<readiness>|…` — a task that
+     must land before a highlighted one: a dependency, or a task the trail
+     marks as a prerequisite in an earlier wave. One whose readiness is `next`
+     is where the work can start, and it may lie outside the direction.
+   - `ADVISORY:<ref>|<waves>|<state>|…` — a task the trail only recommends
+     landing first (an earlier wave without a prerequisite mark, or an advisory
+     relation). It does not block: mention it, never report it as a blocker.
+   - `LANDED:` and `RELEASED:` — prerequisites that are done, or cleared for
+     their dependents. `SUPERSEDED:<from>|<to>` — a saved dependency the task
+     file no longer lists.
+   - `NOT_IN_TRAIL:<ref>|<state>|…` — a highlighted task this trail does not
+     hold. It has no readiness here.
+   - `TRAIL:<id>` and `FRESHNESS:<current|stale|unknown>|<codes>` open the
+     output (the trail's own freshness and why), and `SUMMARY:…` closes it with
+     the counts.
+   - A lone `ERROR:<kind>:<id>` line: report it as it is.
+
+   The verb checks cross-repo prerequisites one at a time (up to 10 seconds
+   each): say so before a trail that has many.
+3. **Draft the proposal** (bare `>d`). Reuse the directions `directions` lists
+   before you propose a new slug; a new slug (`[a-z0-9][a-z0-9_-]*`) only for
+   items none of them fits. Never move a `recover:` item, and never name
+   `crashed-agents` for another item: its members are derived, so its proposal
+   line carries `=` for them. Per direction:
+   - a **title**: one line, at most 120 characters, without `"`, `$`, a
+     backtick or a backslash (it travels in a double-quoted argument);
+   - its **linked trails**: the handles that hold at least one of its tasks, at
+     most 8; only an `art:trail-…` handle can be linked. A link that is already
+     saved is REMOVED only on proof: `membership` ended `scan=complete`, none
+     of the direction's task refs came back `UNKNOWN:`, and no `IN_TRAIL:`
+     line names that handle for any of them. With `scan=partial` or
+     `scan=failed`, or with an `UNKNOWN:` ref, a trail that could not be read
+     looks exactly like a trail that holds none of the tasks: keep every saved
+     link (add the ones the scan did find), say which links could not be
+     verified, and never drop one. Dropping a real link also takes its trail
+     out of the direction's freshness checks;
+   - its **next step**, by the eligibility rule below; none when no task passes
+     it;
+   - its place in ONE **ranked order**, with a reason per position. The
+     evidence for the order: each task's priority and effort (through its
+     `task:` pointer), the crash-recovery tiers of `>p`, each trail's `NEXT:`
+     lines and waves, and `/aitask-backlog-roadmap --show` (read-only). The
+     order you propose is always COMPLETE: every direction that is ranked now,
+     in its place, plus the newly ranked ones.
+
+   Every direction that gains or loses a member is part of the proposal,
+   because its evidence changes. For `>d <direction>`: members as stored; the
+   title, trails and next step again only where the evidence changed; no rank.
+
+   **The eligibility rule** (`>p` uses the same one). The Pick now group is a
+   stored grouping and proves nothing about whether a task can be picked. A
+   task is a next step only on evidence read in this turn, and a known blocker
+   always wins:
+   1. *Blocked wins.* A task that any `critical-path` call of this turn reports
+      with a readiness other than `next` is not eligible, even when another
+      trail prints `NEXT:` for it and whatever group it is in. Keep its
+      `BLOCKER:`, `BLOCKED_BY:`, `OUTSIDE:` and `XDEP:` lines: they are what the
+      direction waits on.
+   2. *The picker's verdict, for every candidate.* Read it once per turn:
+      ```bash
+      ./.aitask-scripts/aitask_ls.sh -v --all-levels 9999
+      ```
+      It lists the Ready tasks of every level, one per line:
+      `t<N>_<name>.md [Status: <status>, …]`. A local task is eligible only when
+      its line reads exactly `Status: Ready`. That holds for a task with a
+      `NEXT:` line too: `NEXT:` reads the task's status and the trail's
+      blockers, not the picker, so a Ready parent with pending children is
+      `NEXT:` in a trail and `Status: Has children` here, where a pick opens
+      the choice of a child. `Status: Blocked (by …)`,
+      `Status: Blocked [unverified]`, `Status: Has children`, or no line at all
+      (the listing holds Ready tasks only): not eligible. Quote the line, or
+      say that the task is not Ready. For a `Has children` parent the
+      candidates are its children (the `t<N>_<M>_…` lines of parent `t<N>`)
+      whose own lines read `Status: Ready`: name the parent as what the trail
+      orders next and the child as the pick. That child is a candidate like any
+      other, and the trail call that highlighted the parent says nothing about
+      it: before you name it, run `membership` for the child's own ref and
+      `critical-path` highlighting it in every trail that holds it, and apply
+      rules 1 and 3 to those lines (a child that a trail reports `blocked` is
+      not a pick, whatever the parent's `NEXT:` says). A task that a `(by …)`
+      part names is eligible only by this same check, with its own trail
+      evidence too. A cross-repo ref has no line here:
+      not eligible.
+   3. *Trail evidence qualifies the claim; it never replaces rule 2.* A task
+      that a linked trail knows must also have a `NEXT:` line there; quote that
+      trail's freshness word. It may be a task outside the direction that must
+      land first: say so. The picker's verdict alone is enough only for a
+      task that `membership` reported `NO_TRAIL:` — a complete scan found it
+      in no trail of this project: say that no trail orders it. "The direction
+      has no linked trail" or "no `IN_TRAIL:` line" is not that proof. When
+      the candidate's own line is `UNKNOWN:` (a partial or failed scan), a
+      trail that could not be read may hold it behind an unfinished
+      prerequisite: without a `NEXT:` line for it from a trail that was read,
+      do not name it as a pick. Say that the pick could not be verified, name
+      what could not be read, and name the sitrep TUI's Refresh key or a retry.
+      With such a `NEXT:` line and an `UNKNOWN:` or `scan=partial` result, name
+      it and add that other trails could not be read.
+
+   The blocker lines of the trails and of the picker are both kept and
+   reported. The candidates are the direction's pending task members first,
+   then the tasks they wait on. With no eligible task the next step is none
+   (`-`), and the proposal says what the direction waits on. A non-task item
+   (`c<N>`: an action or a watch) can be the next step only while it is `open`;
+   say that it is an item, not a pick.
+4. **Snapshot — the one read for summary and baseline.** One line per direction
+   whose record or members the proposal edits; a direction that only changes
+   rank has no line:
+<!-- sitrep-example:direction-snapshot -->
+```bash
+./.aitask-scripts/aitask_sitrep_refresh.sh snapshot <<'SITREP_PROPOSAL'
+<PROPOSAL>
+SITREP_PROPOSAL
+```
+<!-- /sitrep-example -->
+
+   A line is `<direction>|<members>|<trails>|<next>`. Each of the three fields
+   is `=` (as stored), `-` (none) or a value: item ids (`c1,c2`, the direction's
+   complete proposed member set), trail handles, a task ref or `c<N>`. It prints
+   `SNAPSHOT:<slug>|<digest>|baselines/<digest>.txt|<pending>|<unreadable count>`
+   per direction, and last `SNAPSHOTS:<retained>|<refused>`.
+   - `SNAPSHOT_UNREADABLE:<slug>|<kind>|<key>` names an input that could not be
+     read. The summary can still be saved; tell the user that this direction
+     will read `unknown` until that input can be read.
+   - `SNAPSHOT_TOO_LARGE:<slug>|<bytes>|<limit>`: nothing was retained, so that
+     direction can get no summary. Say so. For any other direction offer to
+     split it in two. `crashed-agents` cannot be split, its members are never
+     reassigned: it keeps its rank and its situation text, and has no summary
+     until its pending items shrink.
+   - `SNAPSHOT_FAILED:`, a `SNAPSHOT_INCOMPLETE:` line, or exit 1: propose
+     nothing from part of a result; report it and stop. Exit 2: the line itself
+     is wrong (an unknown member, a `next` item that does not exist): fix it.
+
+   Read each `<store>/baselines/<digest>.txt` (`<store>` from
+   `./.aitask-scripts/aitask_sitrep_todo.sh path`) and write that direction's
+   summary **from that file only**: one line, at most 400 characters, saying
+   what its `member:`, `task:`, `trail:` and `next:` lines show. What blocks
+   what (the `critical-path` lines and the picker's listing) goes in your
+   proposal text and in `>q` answers, never in a summary: it is not in the
+   baseline, so a summary that quoted it could become wrong without the
+   direction turning stale. A baseline is never taken again at write time.
+   When a direction's current situation text would contradict its new summary,
+   also draft the rewritten text now: step 7 saves the two in one write.
+5. **Confirm once.**
+
+   **⚠️ NON-SKIPPABLE.** This confirmation is the user's decision about their
+   own ranked list. Auto mode, a "work without stopping" directive, an
+   execution profile (no profile key covers it) and a generic "don't ask" do
+   not replace it. The only way past it is the user deciding the proposal in
+   chat before the prompt.
+
+   Ask with `AskUserQuestion`, and put the proposal **inside the question
+   text**, condensed: per direction one or two lines (slug, title, items gained
+   and lost, trails, next step, summary), then, for every direction whose
+   situation text the save replaces, that direction's NEW situation text in
+   full, word for word as step 7 will send it, then the FULL ranked order with
+   a reason per position, then the items left in no direction. The user must
+   never confirm a text they were not shown: a marker such as "text rewritten"
+   is not enough. Options "Save all", "Let me adjust", "Not now".
+   - "Let me adjust": the user may reorder, drop or edit. A dropped direction
+     loses only its proposed edits: no `direction-set` for it, and its saved
+     record, members and rank stay; it stays in the order unless the user
+     explicitly asked to unrank it.
+   - **A move touches two directions.** Moving an item from A to B is ONE
+     assign line that names B and takes the item out of A, so leaving out A's
+     `direction-set` does not keep A's members. When either end of a move is
+     dropped, the move is cancelled: its assign line is not sent and the item
+     stays where it is. That changes the member set of the OTHER end, which is
+     still in the proposal: rebuild its line, its snapshot and its summary.
+   - After any adjustment that changes a member set, trails or a next step —
+     a cancelled move included — run `snapshot` again for those lines, rewrite
+     those summaries from the new baselines, and ask again with the rebuilt
+     proposal.
+   - "Not now": write nothing.
+   - A proposal with nothing to change (no assignment, no record edit, the
+     order as it is) is reported as such and ends here, with no prompt and no
+     write.
+6. **Recheck before the first write** — the same lines, each with `|<digest>`,
+   the digest its `SNAPSHOT:` line printed:
+<!-- sitrep-example:direction-recheck -->
+```bash
+./.aitask-scripts/aitask_sitrep_refresh.sh recheck <<'SITREP_PROPOSAL'
+<PROPOSAL_DIGESTS>
+SITREP_PROPOSAL
+```
+<!-- /sitrep-example -->
+
+   It prints `RECHECK_SAME:<slug>|<digest>` per direction that still matches.
+   Write only after exit 0 and a last line `RECHECK:same`. `RECHECK:changed|<n>`
+   (with `RECHECK_CHANGED:` and `RECHECK_REASON:` lines) or `RECHECK_FAILED:`
+   means the evidence moved while the user was deciding, or the check did not
+   finish: write nothing, go back to step 1, revise, snapshot and confirm
+   again. Part of a result is never a pass.
+
+   **A rank-only save.** The proposal lines are the directions with a record or
+   membership edit. When the CONFIRMED proposal has none — the user dropped
+   every record edit, or asked only to reorder or to unrank — there is nothing
+   to snapshot and nothing to recheck (both verbs refuse empty input, and no
+   summary is being saved). Skip steps 4 and 6 for it, keep the confirmation of
+   the full order, and send only the rank call of step 7, with the order seen
+   in step 1 and each direction's rev from a fresh `directions` read. The
+   writer's `STALE_ORDER:`, `STALE:` and `ABSENT:` answers guard that write.
+7. **Save, in this order; stop at the first refusal.**
+   - **Assign** (skip it when no item changes direction). One line per item,
+     `<id>|<rev>|<direction or ->`, with the item revs of the step-1 `list`,
+     and only for moves whose two ends are both still in the confirmed
+     proposal:
+<!-- sitrep-example:direction-assign -->
+```bash
+./.aitask-scripts/aitask_sitrep_todo.sh direction-assign --batch <<'SITREP_ASSIGN'
+<ASSIGNMENTS>
+SITREP_ASSIGN
+```
+<!-- /sitrep-example -->
+
+     It is all or nothing: a `STALE:c<N>|<rev>`, `NOT_FOUND:c<N>` or
+     `KEPT:c<N>|recovery` line means nothing was written. Otherwise it prints
+     `ASSIGNED:c<N>|<direction>|<rev>` per item, and per block that gained or
+     lost a member `DIRECTION:<slug>|updated|<rev>` — or
+     `DIRECTION:<slug>|unchanged|<rev>` when the block already read `unknown`,
+     so it was not rewritten and kept its rev. A direction with no block gets
+     no such line.
+     Never use `upsert-context` to change an item's direction.
+   - **Verify the rev before you use it.** `direction-assign` checks item revs
+     only. The rev it prints for a block, `updated` or `unchanged`, can sit on
+     top of an edit another session made to that direction after your step-1
+     read (a new summary, a new situation text, another title, trails or next
+     step), and a `direction-set` sent with that rev would be accepted and
+     overwrite or contradict that edit. So for every block it printed, before
+     that block's `direction-set`, read `directions <slug>` and `read todo`
+     again and require both:
+     - the block's rev equals the rev `direction-assign` printed, and
+     - its title, rank, trails, next, summary, digest and situation text equal
+       the state you kept in step 1 (its freshness, `checked_at` and drift are
+       not compared: the assignment resets them).
+
+     Both hold: that rev is the block's `--expect-rev`. Either fails: someone
+     else edited the direction. Send no `direction-set` for it. The
+     assignments stay (step 8). Say what differs, go back to step 1 for that
+     direction, redraft its remaining edits from what is there now, and confirm
+     again before you write them.
+     A block `direction-assign` did not print keeps its step-1 rev, which the
+     writer checks; a direction that had no block takes `absent`.
+   - **Set**, once per direction in the proposal:
+<!-- sitrep-example:direction-set -->
+```bash
+./.aitask-scripts/aitask_sitrep_todo.sh direction-set <DIRECTION> \
+  --expect-rev <DIRECTION_REV> --title "<TITLE>" --trails "<TRAILS>" \
+  --next "<NEXT>" --summary-file - --digest <DIGEST> <<'SITREP_SUMMARY'
+<SUMMARY>
+SITREP_SUMMARY
+```
+<!-- /sitrep-example -->
+
+     `--trails` and `--next` carry exactly the values of the proposal line: an
+     empty string for none, and no flag at all for `=`. It answers
+     `DIRECTION:<slug>|created|<rev>` (or `updated`, `unchanged`), or
+     `STALE:<slug>|<rev>`, `ABSENT:<slug>` or
+     `EVIDENCE_CHANGED:<slug>|<kind>|<key>`: nothing written.
+   - **Set, paired** — instead of the plain form, for a direction whose
+     situation text changes with its summary. The same call with
+     `--with-situation`; stdin is the summary on line 1, then the situation
+     text:
+<!-- sitrep-example:direction-set-paired -->
+```bash
+./.aitask-scripts/aitask_sitrep_todo.sh direction-set <DIRECTION> \
+  --expect-rev <DIRECTION_REV> --title "<TITLE>" --trails "<TRAILS>" \
+  --next "<NEXT>" --summary-file - --digest <DIGEST> --with-situation <<'SITREP_SUMMARY'
+<SUMMARY>
+<SITUATION>
+SITREP_SUMMARY
+```
+<!-- /sitrep-example -->
+
+     Summary and text are one write: both saved, or on any refusal neither.
+     This is the only way `>d` changes situation text. Never follow a
+     `direction-set` with a separate `situation` call: a refusal in between
+     would leave the list with two accounts that disagree.
+   - **Rank** (bare `>d` only), by the confirmed order:
+     - it equals the order seen in step 1 and names no new direction: no rank
+       call;
+     - it is not empty and differs: one line per direction in rank order,
+       `<direction>|<rev or absent>`, the revs from a fresh `directions` read
+       after the last `direction-set`; `<ORDER_SEEN>` is the full ranked order
+       of the step-1 read (`a,b`, or `-` for none):
+<!-- sitrep-example:direction-rank -->
+```bash
+./.aitask-scripts/aitask_sitrep_todo.sh direction-rank --expect-ranked <ORDER_SEEN> <<'SITREP_RANK'
+<RANK_LINES>
+SITREP_RANK
+```
+<!-- /sitrep-example -->
+
+     - it is EMPTY because the user explicitly asked to unrank every ranked
+       direction: the writer refuses empty input, so the call is the clear
+       form, with the order seen:
+<!-- sitrep-example:direction-rank-clear -->
+```bash
+./.aitask-scripts/aitask_sitrep_todo.sh direction-rank --expect-ranked <ORDER_SEEN> --clear </dev/null
+```
+<!-- /sitrep-example -->
+
+     It answers `RANKED:<slug>|<rank>|<rev>` and `UNRANKED:<slug>|<rev>` lines,
+     or `STALE_ORDER:<current order>`, `STALE:<slug>|<rev>` or `ABSENT:<slug>`:
+     nothing written. An order that is empty because nothing was ranked and
+     nothing is to be ranked is the first case: never send `--clear` unless the
+     user asked to unrank.
+8. **A refusal stops the sequence.** The earlier writes of the same save stay,
+   and each is valid by itself: a direction with new members and its previous
+   summary reads `unknown`, never `current`; a direction whose record was
+   saved has a summary and a situation text that agree, whether or not the
+   rank was saved after it. Report which writes landed and which did not,
+   quoting the result lines; read `directions` again; revise only what is
+   left; confirm; resume. Never retry blind, and never roll back.
+9. **Afterwards.** Say that the saved directions read `unknown` until the next
+   refresh computes their freshness, and name the sitrep TUI's Refresh key (`r`
+   by default).
+
+   **Seeing a direction in its trail.** For a direction with a linked trail,
+   name this command for the user to run, and never run it yourself:
+   `ait trails --trail <handle> --highlight <ids> --highlight-direction=<slug>`.
+   - `<ids>` are the direction's task refs in the order `directions` lists its
+     members, written without the `t` before the number (`12,14_2`; a
+     `<project>#<N>` stays as it is), each once.
+   - `ait trails` refuses more than 256 ids. With more, pass the first 256, add
+     `--highlight-total=<the full count>`, and tell the user that the trail
+     marks 256 of that many tasks.
+   - It also refuses a `--highlight-direction` longer than 512 characters:
+     leave the flag out for such a slug, and say that the trail opens without
+     the direction's name.
+   - Add `--highlight-title='<title>'` only when the title holds no single
+     quote; otherwise leave it out.
+
+   **Uncovered directions.** Coverage is about the trails this project owns. A
+   direction is uncovered only when all three hold: it has at least one task
+   ref; `membership` ended `scan=complete`; and EVERY task ref of the
+   direction, passed in that call, came back `NO_TRAIL`. Then offer to create a
+   trail with `/aitask-trail` (an ad-hoc set of tasks, or its topics), saying
+   that no trail of this project holds these tasks, and run it only on the
+   user's yes; that skill asks again before it writes. One `UNKNOWN:` line — a
+   partial or failed scan, or a task of another project — means the coverage is
+   unknown: say which refs, and offer nothing. A direction with no task ref
+   (only actions, questions or watches) gives no evidence either way: offer
+   nothing. Never create a trail unasked, and never one per direction by
+   default.
+
+   **Deleting a direction.** Only when the user explicitly asks to delete it:
+   `./.aitask-scripts/aitask_sitrep_todo.sh direction-remove <direction>
+   --expect-rev <rev>`. It prints `DIRECTION_REMOVED:<slug>|<members>` and
+   leaves the items assigned. Leaving a direction out of a proposal never
+   means deleting it.
 
 ### `>q [c<N>]` — ask anything (also any question in plain words)
 
@@ -346,6 +826,18 @@ SITREP_QA
 <!-- /sitrep-example -->
 
 A Q&A entry is at most 4000 bytes, and no line may start with `## `.
+
+**Questions about a direction** ("what is blocking X", "what should I do next
+on Y", "which direction is behind"): read
+`./.aitask-scripts/aitask_sitrep_todo.sh directions` fresh, the contexts and
+sources of its pending members, and its trail evidence as in `>d` step 2
+(`membership` and `critical-path` for its task refs). Answer from those, never
+from the saved summary or the situation text. When the direction reads `stale`
+or `unknown`, say so BEFORE the answer, with its `DIRECTION_DRIFT:` reasons,
+and name `>d <direction>`; a direction with no record (rev `-`) has never been
+summarised. Judge a next step by the eligibility rule of `>d` step 3, and quote
+a `NEXT:` with the trail's own freshness word. Log the exchange with `--items`
+naming the members you relied on.
 
 ### `>tr [c<N>]` — trails
 
@@ -379,6 +871,24 @@ reclaims through the crash-recovery prompt and resumes from the recorded
 checkpoint. Then flag the cleanup, for the user to run: for a `stale_lock`,
 `ait lock --unlock <N>` after the user has checked who holds it; for an
 `orphan`, `/aitask-pick <N>` to resume it, or the board to decide its status.
+
+**Then the directions, in their confirmed order.** Read
+`./.aitask-scripts/aitask_sitrep_todo.sh directions`. Walk the ranked
+directions from rank 1 to the first one that has an eligible task, judged now
+by the eligibility rule of `>d` step 3. Run `membership` ONCE, with the task
+refs of all ranked directions in one call (each call scans every trail of the
+project), and reuse its lines as you walk; run `critical-path` per direction
+only as far as the walk gets. A blocked reading wins, and every candidate — a
+`NEXT:` one included — needs `Status: Ready` in the `aitask_ls.sh` read; a
+`Has children` parent yields its Ready children. Neither the Pick now group nor
+the saved next step makes a task eligible. Name the eligible task and
+`/aitask-pick <id>` for the user. Name the saved next step only when this
+reading agrees with it; when it does not, say so and name `>d <direction>`.
+Give one line per higher-ranked direction you passed over, saying what it waits
+on, from the blocker lines. Call out a direction that reads `stale` or
+`unknown`. With no ranked direction, say so and name `>d`. The order is the one
+the user confirmed, not one of your own. Then relate the result to the backlog
+roadmap, as above.
 
 ### `>c` — the unparsed-output corpus
 
@@ -437,8 +947,9 @@ Then check the request on that fresh read:
 On a failed check (an id `list` does not show, the wrong kind or state, an
 unknown direction), say what the fresh read shows and write nothing. A write to an
 existing item takes its rev from that fresh `list`, as **Writing** says
-(`set-state` and `case review` take `--expect-rev`; `add`, `situation` and `qa`
-take none); a `STALE:` answer means re-read and re-check. Any other code gets
+(`set-state` and `case review` take `--expect-rev`, and `situation` takes the
+direction's rev from that fresh `directions`; `add` and `qa` take none); a
+`STALE:` answer means re-read and re-check. Any other code gets
 the reply every unrecognised code gets: say so and reprint the menu.
 
 ## Done in the sitrep TUI, not here
@@ -446,7 +957,9 @@ the reply every unrecognised code gets: say so and reprint the menu.
 Showing the list, harvest, the crash check and refresh, dismissing an item and
 restoring a damaged store are the sitrep TUI's keys (`r` Refresh, `x` Dismiss, `R` Restore
 by default). When the user asks you for one of them, name the key; do not run
-the harvest, the refresh, `dismiss` or `restore` yourself.
+the harvest, the refresh, `dismiss` or `restore` yourself. The freshness of a
+direction is written by that refresh too: after `>d` has saved, name `r`. The
+`snapshot` and `recheck` calls of `>d` are proposal reads, not the refresh.
 
 ## Guardrail — advisory only (load-bearing)
 
@@ -466,3 +979,10 @@ Never suggest `git restore`, `git stash` or a checkout on a tree whose survey
 `warning:` line is not `none` (surviving work, unattributed shared-tree edits,
 or incomplete evidence), and when two tasks' surviving files overlap, say so
 before advising either one.
+
+Directions are the user's ranked list. Never save a grouping, a record or an
+order the user has not confirmed, never delete a direction or create a trail
+without an explicit yes, and never write a direction's freshness. Recovery
+items are read, never written, and that includes `direction-assign`:
+`crashed-agents` is ranked and summarised like any other direction, and no item
+is ever assigned to it or moved out of it.

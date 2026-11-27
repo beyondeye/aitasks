@@ -3,9 +3,12 @@
 # the real helpers (t2175_4). The render itself is test_skill_render_aitask_sitrep.sh.
 #
 #   a  every ./.aitask-scripts/<helper> the rendered skill names exists and has
-#      exactly one entry in each of the 5 code-agent permission files
-#   b  every `aitask_sitrep_todo.sh <verb>` / `aitask_sitrep.sh <verb>` the skill
-#      uses is a verb of that helper's header
+#      exactly one `./.aitask-scripts/<helper>` entry in each of the 5 code-agent
+#      permission files; the refresh helper is named only for its two proposal
+#      reads, `snapshot` and `recheck` (the skill never runs the refresh itself)
+#   b  every `<helper> <verb>` the skill uses, for aitask_sitrep_todo.sh,
+#      aitask_sitrep.sh, aitask_sitrep_refresh.sh and aitask_trail_gather.sh, is
+#      a verb of that helper's header
 #   c  end to end FROM A HARVESTED TRIAGE ITEM, in a scratch repository with a
 #      scratch HOME and session store: `ait sitrep triage` reports the trail
 #      handle as unwatched (the triage question's own pointer does not count);
@@ -26,6 +29,12 @@
 #      (AGENT_REQUESTS) is listed in the skill's "Requests from the sitrep TUI"
 #      section and has its own capability heading (### `>code`), and the
 #      section lists no code the TUI does not type
+#   f  directions (t2335_4), end to end from the `>d` example blocks in a
+#      scratch repository: snapshot -> recheck -> assign -> set -> rank; the
+#      empty-order and rank-only edges; the paired summary + situation write and
+#      a rank refusal after it; why the rev `direction-assign` prints must be
+#      verified; the picker's listing the eligibility rule reads; the bounds of
+#      the `ait trails` command the skill names; the guarded `situation` write
 #   m  each of a, b, c (trail source), d and r is red against a broken copy
 #
 # Bodies run in the main shell, so the plain counters are enough.
@@ -100,10 +109,26 @@ check_helpers() {
                 | sed 's|^\./\.aitask-scripts/||' | sort -u); do
         [[ -f "$SCRIPTS/$h" ]] || { echo "MISSING_HELPER:$h"; continue; }
         for f in "${PERMISSION_FILES[@]}"; do
-            n="$(grep -cE "/${h//./\\.}[\":* ]" "$f")"
+            # Anchored on `.aitask-scripts/`: the entry for the path the skill
+            # actually calls. A legacy entry for another directory (the old
+            # `./aiscripts/` layout) counts neither for nor against.
+            n="$(grep -cE "\\.aitask-scripts/${h//./\\.}[\":* ]" "$f")"
             [[ "$n" == 1 ]] || echo "ALLOWLIST:$h:$(basename "$f"):$n"
         done
     done
+}
+
+# a: the refresh helper is called only for its proposal reads. A mention
+# followed by a backtick is prose; one followed by whitespace is a call, and
+# its first word must be `snapshot` or `recheck`.
+check_refresh_calls() {
+    "$AIT_PYTHON" - "$1" <<'PY'
+import re, sys
+for n, line in enumerate(open(sys.argv[1]), 1):
+    for m in re.finditer(r"aitask_sitrep_refresh\.sh(?:[ \t]+(\S+)|[ \t]*$)", line):
+        if m.group(1) not in ("snapshot", "recheck"):
+            print(f"BARE_REFRESH:{n}")
+PY
 }
 
 # b: every verb the skill uses is a verb of the helper's header ("#   <verb>").
@@ -114,7 +139,7 @@ check_verbs() {
         # A usage line of the header: `#   <verb> …` or `#   ait sitrep <verb> …`.
         grep -qE "^#[[:space:]]{2,}(ait sitrep )?${verb}([[:space:]]|$)" "$SCRIPTS/$helper" \
             || echo "UNKNOWN_VERB:$helper:$verb"
-    done < <(grep -oE '(aitask_sitrep_todo|aitask_sitrep)\.sh [a-z][a-z-]*' "$skill" | sort -u)
+    done < <(grep -oE '(aitask_sitrep_todo|aitask_sitrep|aitask_sitrep_refresh|aitask_trail_gather)\.sh [a-z][a-z-]*' "$skill" | sort -u)
 }
 
 # d: advisory sentences present; any paragraph naming a writing action is a
@@ -218,6 +243,14 @@ last_question() {
 }
 field() { printf '%s\n' "$1" | sed -n "s/^$2://p" | head -1; }
 rev_of() { (cd "$S" && "$WR" list) | awk -F'|' -v c="ITEM:$1" '$1==c {print $2}'; }
+# The DIRECTION line of <slug>: field n (2 rev, 4 rank, 5 freshness, 7 digest).
+dir_field() { (cd "$S" && "$WR" directions "$1" 2>/dev/null) | sed -n '1p' | cut -d'|' -f"$2"; }
+dir_rev() { dir_field "$1" 2; }
+todo_text() { (cd "$S" && "$WR" read todo); }
+# The lines of <slug>'s block in Part 1 (heading to the blank line).
+block_of() { todo_text | sed -n "/^#### $1 | rev=/,/^\$/p"; }
+add_item() { (cd "$S" && "$WR" add "$@") | sed -n 's/^ADDED:\(c[0-9]*\)$/\1/p'; }
+baseline_count() { find "$S/.aitask-sitrep/baselines" -type f 2>/dev/null | wc -l | tr -d ' '; }
 
 # =============================================================================
 echo "=== a: helpers exist and are allow-listed ==="
@@ -227,7 +260,15 @@ assert_contains "the skill names the writer" "aitask_sitrep_todo.sh" "$(cat "$SK
 # The sitrep TUI owns harvest and refresh (t2211_5); their allow-list entries
 # stay, contract (a) only checks the helpers the skill names.
 assert_not_contains "the skill no longer runs the harvest" "aitask_sitrep_harvest.sh" "$(cat "$SKILL")"
-assert_not_contains "the skill no longer runs the refresh" "aitask_sitrep_refresh.sh" "$(cat "$SKILL")"
+# ... nor the refresh: it names that helper only for the two proposal reads of
+# `>d` (t2335_4), never as a bare run.
+assert_eq "the refresh helper is called only for snapshot / recheck" "" \
+    "$(check_refresh_calls "$SKILL")"
+assert_contains "the skill names the snapshot read" "aitask_sitrep_refresh.sh snapshot" "$(cat "$SKILL")"
+assert_contains "... and the recheck" "aitask_sitrep_refresh.sh recheck" "$(cat "$SKILL")"
+assert_contains "the skill reads the picker's own listing" \
+    "./.aitask-scripts/aitask_ls.sh -v --all-levels 9999" "$(cat "$SKILL")"
+assert_contains "the skill reads trail membership" "aitask_trail_gather.sh membership --tasks" "$(cat "$SKILL")"
 assert_contains "the skill names ait sitrep's helper" "aitask_sitrep.sh triage" "$(cat "$SKILL")"
 
 echo "=== b: verbs exist ==="
@@ -310,9 +351,17 @@ T3="$(last_question)"
 assert_eq "a non-watch item does not count as watching" "TRAIL_UNWATCHED:art:trail-other" \
     "$(triage_of "$T3" | grep '^TRAIL_')"
 
-export SX_SITUATION="Demo work: $P1 waits on a push of main."
+export SX_SITUATION="Demo work: $P1 waits on a push of main." SX_DIRECTION_REV=absent
 run_example "$SKILL" situation
-assert_eq "situation example" "SITUATION:demo|set" "$OUT"
+assert_eq "situation example (a first text: --expect-rev absent)" "SITUATION:demo|set" "$OUT"
+before="$(todo_text)"
+export SX_SITUATION="A later text."
+run_example "$SKILL" situation
+assert_contains "situation example with a rev that moved is refused" "STALE:demo|" "$OUT"
+assert_eq "... and wrote nothing" "$before" "$(todo_text)"
+SX_DIRECTION_REV="$(dir_rev demo)"
+run_example "$SKILL" situation
+assert_eq "situation example with the fresh rev" "SITUATION:demo|set" "$OUT"
 export SX_ITEMS="$P1" SX_QUESTION="Is main pushed?" SX_ANSWER="No: $P1 is open (read from its push: ref)."
 run_example "$SKILL" qa
 assert_contains "qa example" "QA:" "$OUT"
@@ -385,6 +434,165 @@ assert_contains "the review item is closed" "STATE:$TR|done|" "$OUT"
 assert_contains "the case is now reviewed" "|reviewed|" "$(cd "$S" && "$SR" case list 2>/dev/null)"
 
 # =============================================================================
+echo "=== f: directions, from the >d example blocks ==="
+S="$(new_repo s_dir)"
+I1="$(add_item --kind task --title "first" --ref t51)"
+I2="$(add_item --kind task --title "second" --ref t52)"
+I3="$(add_item --kind action --title "third")"
+
+export SX_PROPOSAL="alpha|$I1,$I2|-|$I1"
+run_example "$SKILL" direction-snapshot
+assert_eq "direction-snapshot example accepted" "0" "$RC"
+DG="$(printf '%s\n' "$OUT" | sed -n 's/^SNAPSHOT:alpha|\([0-9a-f]\{16\}\)|.*/\1/p')"
+assert_contains "... one snapshot retained" "SNAPSHOTS:1|0" "$OUT"
+assert_eq "... its baseline file is in the store" "yes" \
+    "$([[ -n "$DG" && -f "$S/.aitask-sitrep/baselines/$DG.txt" ]] && echo yes || echo no)"
+assert_contains "... and lists the proposed members" "member: $I1|open|t51" \
+    "$(cat "$S/.aitask-sitrep/baselines/$DG.txt" 2>/dev/null)"
+
+export SX_PROPOSAL_DIGESTS="alpha|$I1,$I2|-|$I1|$DG"
+run_example "$SKILL" direction-recheck
+assert_eq "direction-recheck example: exit 0" "0" "$RC"
+assert_contains "... RECHECK:same" "RECHECK:same" "$OUT"
+
+export SX_ASSIGNMENTS="$I1|$(rev_of "$I1")|alpha
+$I2|$(rev_of "$I2")|alpha"
+run_example "$SKILL" direction-assign
+assert_contains "direction-assign example assigns the first" "ASSIGNED:$I1|alpha|" "$OUT"
+assert_contains "... and the second" "ASSIGNED:$I2|alpha|" "$OUT"
+
+export SX_DIRECTION=alpha SX_DIRECTION_REV=absent SX_TITLE="Alpha work" SX_TRAILS="" \
+    SX_NEXT="$I1" SX_DIGEST="$DG" SX_SUMMARY="Two tasks open."
+run_example "$SKILL" direction-set
+assert_contains "direction-set example creates the record" "DIRECTION:alpha|created|" "$OUT"
+
+export SX_ORDER_SEEN="-" SX_RANK_LINES="alpha|$(dir_rev alpha)"
+run_example "$SKILL" direction-rank
+assert_contains "direction-rank example ranks it" "RANKED:alpha|1|" "$OUT"
+assert_eq "directions shows the rank and the digest" "1|$DG" "$(dir_field alpha 4)|$(dir_field alpha 7)"
+assert_contains "... and the summary" "DIRECTION_SUMMARY:alpha|Two tasks open." \
+    "$(cd "$S" && "$WR" directions alpha)"
+
+echo "--- f: unranking the last ranked direction needs the clear form"
+export SX_ORDER_SEEN=alpha SX_RANK_LINES=""
+run_example "$SKILL" direction-rank
+assert_eq "direction-rank with an empty order is refused (exit 2)" "2" "$RC"
+assert_eq "... and the rank is still there" "1" "$(dir_field alpha 4)"
+run_example "$SKILL" direction-rank-clear
+assert_contains "direction-rank-clear example unranks it" "UNRANKED:alpha|" "$OUT"
+assert_eq "... the rank is gone, the record kept" "-|$DG" "$(dir_field alpha 4)|$(dir_field alpha 7)"
+
+echo "--- f: a rank-only save has no snapshot and no recheck"
+N0="$(baseline_count)"
+export SX_PROPOSAL=""
+run_example "$SKILL" direction-snapshot
+assert_eq "direction-snapshot with no proposal line is refused (exit 2)" "2" "$RC"
+assert_eq "... and retained nothing" "$N0" "$(baseline_count)"
+(cd "$S" && "$WR" direction-set beta --expect-rev absent --title "Beta work" >/dev/null)
+export SX_ORDER_SEEN="-" SX_RANK_LINES="alpha|$(dir_rev alpha)
+beta|$(dir_rev beta)"
+run_example "$SKILL" direction-rank
+assert_contains "two directions ranked" "RANKED:beta|2|" "$OUT"
+export SX_ORDER_SEEN="alpha,beta" SX_RANK_LINES="beta|$(dir_rev beta)
+alpha|$(dir_rev alpha)"
+run_example "$SKILL" direction-rank
+assert_contains "the rank call alone reorders them" "RANKED:beta|1|" "$OUT"
+assert_eq "... and the order is saved" "1|2" "$(dir_field beta 4)|$(dir_field alpha 4)"
+
+echo "--- f: summary and situation text are one write"
+export SX_DIRECTION=alpha SX_DIRECTION_REV; SX_DIRECTION_REV="$(dir_rev alpha)"
+export SX_SUMMARY="Two tasks open; the first is next." SX_SITUATION="$I1 and $I2 are open."
+run_example "$SKILL" direction-set-paired
+assert_contains "direction-set-paired example accepted" "DIRECTION:alpha|updated|" "$OUT"
+PAIR_REV="$(dir_rev alpha)"
+assert_contains "... the summary is saved" "- summary: Two tasks open; the first is next." "$(block_of alpha)"
+assert_contains "... with its situation text, in the same block" "$I1 and $I2 are open." "$(block_of alpha)"
+# Another session changes the order behind the caller's back: the rank step
+# of the same save is refused, and the pair it saved before still agrees.
+(cd "$S" && "$WR" direction-rank --expect-ranked beta,alpha --clear </dev/null >/dev/null)
+export SX_ORDER_SEEN="beta,alpha" SX_RANK_LINES="alpha|$(dir_rev alpha)
+beta|$(dir_rev beta)"
+run_example "$SKILL" direction-rank
+assert_contains "a rank refused after the paired write" "STALE_ORDER:" "$OUT"
+assert_contains "... leaves the saved summary" "- summary: Two tasks open; the first is next." "$(block_of alpha)"
+assert_contains "... and the text that goes with it" "$I1 and $I2 are open." "$(block_of alpha)"
+before="$(todo_text)"
+export SX_DIRECTION_REV="$PAIR_REV" SX_SUMMARY="A newer summary." SX_SITUATION="A newer text."
+[[ "$(dir_rev alpha)" != "$PAIR_REV" ]] || SX_DIRECTION_REV=1
+run_example "$SKILL" direction-set-paired
+assert_contains "a paired write with a stale rev is refused" "STALE:alpha|" "$OUT"
+assert_eq "... summary and text both unchanged" "$before" "$(todo_text)"
+
+echo "--- f: the rev direction-assign prints proves nothing about the block's fields"
+(cd "$S" && printf 'The text the proposal was drafted from.\n' \
+    | "$WR" situation beta --expect-rev "$(dir_rev beta)" >/dev/null)
+(cd "$S" && printf 'Another session wrote this afterwards.\n' \
+    | "$WR" situation beta --expect-rev "$(dir_rev beta)" >/dev/null)
+export SX_ASSIGNMENTS="$I3|$(rev_of "$I3")|beta"
+run_example "$SKILL" direction-assign
+# `updated` or `unchanged`: a block that already read `unknown` is not rewritten.
+AREV="$(printf '%s\n' "$OUT" | sed -n 's/^DIRECTION:beta|[a-z]*|\([0-9]*\)$/\1/p')"
+assert_eq "direction-assign prints the block's current rev" "$(dir_rev beta)" "$AREV"
+assert_contains "... and that rev carries the other session's text" \
+    "Another session wrote this afterwards." "$(block_of beta)"
+export SX_PROPOSAL="beta|=|=|="
+run_example "$SKILL" direction-snapshot
+BDG="$(printf '%s\n' "$OUT" | sed -n 's/^SNAPSHOT:beta|\([0-9a-f]\{16\}\)|.*/\1/p')"
+export SX_DIRECTION=beta SX_DIRECTION_REV="$AREV" SX_TITLE="Beta work" SX_TRAILS="" SX_NEXT="" \
+    SX_DIGEST="$BDG" SX_SUMMARY="One action open." SX_SITUATION="A text that never saw the other session's."
+run_example "$SKILL" direction-set-paired
+assert_contains "control: the writer ACCEPTS a set with the printed rev (so the skill compares the fields first)" \
+    "DIRECTION:beta|updated|" "$OUT"
+
+echo "--- f: evidence that moved refuses the save"
+(cd "$S" && "$WR" set-state "$I1" done --expect-rev "$(rev_of "$I1")" >/dev/null)
+run_example "$SKILL" direction-recheck
+assert_eq "direction-recheck after a member closed: exit 1" "1" "$RC"
+assert_contains "... RECHECK:changed" "RECHECK:changed|1" "$OUT"
+before="$(todo_text)"
+export SX_DIRECTION=alpha SX_DIRECTION_REV SX_TITLE="Alpha work" SX_TRAILS="" SX_NEXT="$I1" \
+    SX_DIGEST="$DG" SX_SUMMARY="Still two tasks open."
+SX_DIRECTION_REV="$(dir_rev alpha)"
+run_example "$SKILL" direction-set
+assert_contains "direction-set with the old digest: EVIDENCE_CHANGED" "EVIDENCE_CHANGED:alpha|member|$I1" "$OUT"
+assert_eq "... nothing written" "$before" "$(todo_text)"
+
+echo "--- f: the picker's listing the eligibility rule reads"
+mkdir -p "$S/aitasks/t60"
+mk_task() {   # mk_task <path> <depends> [extra frontmatter line]
+    printf -- '---\npriority: medium\neffort: low\ndepends: %s\nissue_type: feature\nstatus: Ready\nlabels: []\n%s---\n\nbody\n' \
+        "$2" "${3:+$3$'\n'}" > "$S/$1"
+}
+mk_task aitasks/t51_first.md "[52]"
+mk_task aitasks/t52_second.md "[]"
+mk_task aitasks/t60_parent.md "[]" "children_to_implement: [t60_1]"
+mk_task aitasks/t60/t60_1_child.md "[]"
+LS_CMD="$(grep -oE '\./\.aitask-scripts/aitask_ls\.sh -v --all-levels [0-9]+' "$SKILL" | head -1)"
+LS="$(cd "$S" && bash -c "${LS_CMD/.\/.aitask-scripts\//$SCRIPTS/}" 2>/dev/null)"
+assert_contains "a member with an unfinished prerequisite reads Blocked, whatever its group" \
+    "t51_first.md [Status: Blocked (by " "$LS"
+assert_contains "its prerequisite reads Ready" "t52_second.md [Status: Ready," "$LS"
+assert_contains "a Ready parent with a pending child reads Has children" \
+    "t60_parent.md [Status: Has children," "$LS"
+assert_contains "... and the child reads Ready" "t60_1_child.md [Status: Ready," "$LS"
+
+echo "--- f: the ait trails command the skill names"
+unknown_flags=""
+for flag in $(grep -oE -- '--highlight(-[a-z]+)?' "$SKILL" | sort -u); do
+    grep -qF -- "\"$flag\"" "$SCRIPTS/board/trails_app.py" || unknown_flags+="$flag "
+done
+assert_eq "every --highlight flag the skill names is a trails argument" "" "$unknown_flags"
+HMAX="$(sed -n 's/^HIGHLIGHT_MAX = \([0-9]*\)$/\1/p' "$SCRIPTS/lib/agent_launch_utils.py")"
+DMAX="$(sed -n 's/^HIGHLIGHT_DIRECTION_MAX = \([0-9]*\)$/\1/p' "$SCRIPTS/lib/agent_launch_utils.py")"
+assert_eq "the launcher's limits were read" "yes" "$([[ -n "$HMAX" && -n "$DMAX" ]] && echo yes || echo no)"
+assert_contains "the id limit the skill states is the launcher's" \
+    "refuses more than $HMAX ids" "$(cat "$SKILL")"
+assert_contains "... and it passes the first $HMAX with the full count" \
+    "pass the first $HMAX, add" "$(cat "$SKILL")"
+assert_contains "the slug limit the skill states is the launcher's" \
+    "longer than $DMAX characters" "$(cat "$SKILL")"
+
+# =============================================================================
 echo "=== m: each check is red against a broken copy ==="
 mutant() { cp "$SKILL" "$TMP/m.md"; "$AIT_PYTHON" -c "$1" "$TMP/m.md"; }
 mutant 'import sys; p=sys.argv[1]; s=open(p).read(); open(p,"w").write(s.replace("aitask_sitrep.sh root","aitask_nope.sh root",1))'
@@ -392,6 +600,27 @@ assert_contains "a: an unknown helper is reported" "MISSING_HELPER:aitask_nope.s
 mutant 'import sys; p=sys.argv[1]; s=open(p).read(); open(p,"w").write(s.replace("aitask_sitrep_todo.sh list","aitask_sitrep_todo.sh frobnicate",1))'
 assert_contains "b: an unknown verb is reported" "UNKNOWN_VERB:aitask_sitrep_todo.sh:frobnicate" \
     "$(check_verbs "$TMP/m.md")"
+mutant 'import sys; p=sys.argv[1]; s=open(p).read(); open(p,"w").write(s.replace("aitask_sitrep_refresh.sh snapshot","aitask_sitrep_refresh.sh frobnicate",1))'
+assert_contains "b: an unknown verb of the refresh helper is reported" \
+    "UNKNOWN_VERB:aitask_sitrep_refresh.sh:frobnicate" "$(check_verbs "$TMP/m.md")"
+assert_contains "a: ... and it is no longer one of the two proposal reads" "BARE_REFRESH:" \
+    "$(check_refresh_calls "$TMP/m.md")"
+mutant 'import sys; p=sys.argv[1]; s=open(p).read(); open(p,"w").write(s.replace("aitask_trail_gather.sh membership","aitask_trail_gather.sh frobnicate",1))'
+assert_contains "b: an unknown verb of the trail helper is reported" \
+    "UNKNOWN_VERB:aitask_trail_gather.sh:frobnicate" "$(check_verbs "$TMP/m.md")"
+mutant 'import sys; p=sys.argv[1]; s=open(p).read(); open(p,"w").write(s + "\nThen refresh:\n\n    ./.aitask-scripts/aitask_sitrep_refresh.sh --root .\n")'
+assert_contains "a: a bare run of the refresh is reported" "BARE_REFRESH:" \
+    "$(check_refresh_calls "$TMP/m.md")"
+mutant 'import sys; p=sys.argv[1]; s=open(p).read(); open(p,"w").write(s + "\nThen refresh:\n\n    ./.aitask-scripts/aitask_sitrep_refresh.sh\n")'
+assert_contains "a: ... also with nothing after it" "BARE_REFRESH:" \
+    "$(check_refresh_calls "$TMP/m.md")"
+# a: a permission file without the picker's entry is reported.
+REAL_PERMISSION_FILES=("${PERMISSION_FILES[@]}")
+grep -v 'aitask-scripts/aitask_ls\.sh' "${PERMISSION_FILES[0]}" > "$TMP/settings.local.json"
+PERMISSION_FILES=("$TMP/settings.local.json" "${REAL_PERMISSION_FILES[@]:1}")
+assert_contains "a: a helper missing from one permission file is reported" \
+    "ALLOWLIST:aitask_ls.sh:settings.local.json:0" "$(check_helpers "$SKILL")"
+PERMISSION_FILES=("${REAL_PERMISSION_FILES[@]}")
 mutant 'import sys; p=sys.argv[1]; s=open(p).read(); open(p,"w").write(s + "\nWhen done, run `git push` for the user.\n")'
 assert_contains "d: a writing action outside a prohibition is reported" "NOT_A_PROHIBITION:" \
     "$(check_advisory "$TMP/m.md")"

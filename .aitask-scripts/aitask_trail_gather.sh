@@ -8,6 +8,7 @@
 #            [--allow-archived-owner] <ids...>
 #   drift --trail <path-or-art:handle>
 #   critical-path --trail <path-or-art:handle> --highlight <id,id,...>
+#   membership --tasks <id,id,...>
 #
 # Must be invoked with cwd at the project root (the `ait` dispatcher / skill
 # convention — the artifact CLI and the Python lib resolve config paths

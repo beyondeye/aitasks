@@ -1257,6 +1257,132 @@ assert_contains "an empty summary clears it" "DIRECTION:alpha|updated|" "$OUT"
 assert_eq "... and the digest, and resets the freshness" "||unknown" "$(block alpha | sed -n 's/^- summary:\(.*\)/\1/p')|$(dir_field alpha 7)|$(dir_field alpha 5)"
 
 # =============================================================================
+echo "=== Test 18p: direction-set --with-situation, the paired write (t2335_4) ==="
+# A summary and the situation text that must agree with it change in ONE write.
+# The store continues from Test 18: alpha has a record and no summary.
+# text_of <slug>: the block's situation text (everything after the nine header lines).
+text_of() { block "$1" | sed -e '1,10d' -e '/^$/d'; }
+run - direction-set alpha --expect-rev "$(dir_rev alpha)" --next t10
+P0="$(dir_rev alpha)"
+before="$(cat "$S/todo.md")"
+run "Alpha: two tasks open.
+c1 and c2 are open.
+Nothing is blocked." direction-set alpha --expect-rev "$P0" --summary-file - --digest "$ADIG" --with-situation
+P1="$(dir_rev alpha)"
+assert_eq "the paired write -> updated, one new rev" "DIRECTION:alpha|updated|$P1" "$OUT"
+assert_eq "... the rev moved once" "yes" "$([[ "$P1" -gt "$P0" ]] && echo yes || echo no)"
+assert_contains "... the summary is stored" "- summary: Alpha: two tasks open." "$(block alpha)"
+assert_contains "... with its digest" "- digest: $ADIG" "$(block alpha)"
+assert_eq "... and the situation text, in the same block" "c1 and c2 are open.
+Nothing is blocked." "$(text_of alpha)"
+before="$(cat "$S/todo.md")"
+run "Alpha: two tasks open.
+c1 and c2 are open.
+Nothing is blocked." direction-set alpha --expect-rev "$P1" --summary-file - --digest "$ADIG" --with-situation
+assert_eq "the same pair -> unchanged, rev kept" "DIRECTION:alpha|unchanged|$P1" "$OUT"
+assert_eq "... nothing rewritten" "$before" "$(cat "$S/todo.md")"
+run "Alpha: two tasks open.
+c1 is open, c2 too." direction-set alpha --expect-rev "$P1" --summary-file - --digest "$ADIG" --with-situation
+P2="$(dir_rev alpha)"
+assert_eq "a pair that changes only the text -> updated" "DIRECTION:alpha|updated|$P2" "$OUT"
+assert_eq "... the text is the new one" "c1 is open, c2 too." "$(text_of alpha)"
+before="$(cat "$S/todo.md")"
+run "A newer summary.
+A newer text." direction-set alpha --expect-rev "$P1" --summary-file - --digest "$ADIG" --with-situation
+assert_eq "a stale rev refuses the pair" "STALE:alpha|$P2" "$OUT"
+assert_eq "... summary AND text byte-identical" "$before" "$(cat "$S/todo.md")"
+# The evidence check covers the pair: a member that closed since the baseline.
+run - set-state c1 done
+before="$(cat "$S/todo.md")"
+run "A newer summary.
+A newer text." direction-set alpha --expect-rev "$(dir_rev alpha)" --summary-file - --digest "$ADIG" --with-situation
+assert_contains "changed evidence refuses the pair" "EVIDENCE_CHANGED:alpha|member|c1" "$OUT"
+assert_eq "... summary AND text byte-identical" "$before" "$(cat "$S/todo.md")"
+run - set-state c1 open
+before="$(cat "$S/todo.md")"
+PR="$(dir_rev alpha)"
+run - direction-set alpha --expect-rev "$PR" --title "x" --with-situation
+assert_eq "--with-situation without --summary-file - -> exit 2" "2" "$RC"
+run "
+Only a text." direction-set alpha --expect-rev "$PR" --summary-file - --digest "$ADIG" --with-situation
+assert_eq "an empty first line -> exit 2" "2" "$RC"
+run "A summary.
+# a heading" direction-set alpha --expect-rev "$PR" --summary-file - --digest "$ADIG" --with-situation
+assert_eq "a text line starting with # -> exit 2" "2" "$RC"
+run "A summary.
+$(printf 'x%.0s' $(seq 1 1300))" direction-set alpha --expect-rev "$PR" --summary-file - --digest "$ADIG" --with-situation
+assert_eq "an over-long text -> exit 2" "2" "$RC"
+run "A summary.
+A text." direction-set alpha --expect-rev "$PR" --summary-file - --with-situation
+assert_eq "a pair without --digest -> exit 2" "2" "$RC"
+# Control: the old form did not move -- two lines without the flag are refused.
+run "A summary.
+A text." direction-set alpha --expect-rev "$PR" --summary-file - --digest "$ADIG"
+assert_eq "control: two lines WITHOUT the flag are still refused" "2" "$RC"
+assert_contains "... as a two-line summary" "one line" "$ERR"
+assert_eq "none of the refusals wrote anything (the bad text never saved its summary)" \
+    "$before" "$(cat "$S/todo.md")"
+run "Alpha: two tasks open." direction-set alpha --expect-rev "$PR" --summary-file - --digest "$ADIG" --with-situation
+assert_contains "no line after the first clears the text" "DIRECTION:alpha|updated|" "$OUT"
+assert_eq "... the text is gone" "" "$(text_of alpha)"
+assert_contains "... and the record is kept" "- summary: Alpha: two tasks open." "$(block alpha)"
+# A plain direction-set leaves the text alone (the flag is the only way in).
+run "Kept text." situation alpha
+run "Another summary." direction-set alpha --expect-rev "$(dir_rev alpha)" --summary-file - --digest "$ADIG"
+assert_eq "control: a plain direction-set never touches the situation text" "Kept text." "$(text_of alpha)"
+# Creating a direction with the pair.
+PAIRED="$(snapshot paired)"
+retain_snapshot "$PAIRED"
+run "A new direction.
+Its first text." direction-set paired --expect-rev absent --summary-file - --digest "$DIG" --with-situation
+assert_contains "the pair creates a record" "DIRECTION:paired|created|" "$OUT"
+assert_eq "... with its text" "Its first text." "$(text_of paired)"
+
+# =============================================================================
+echo "=== Test 18s: situation --expect-rev, the guarded text write (t2335_4) ==="
+S0="$(dir_rev alpha)"
+before="$(cat "$S/todo.md")"
+run "Overwrite." situation alpha --expect-rev 999999
+assert_eq "a stale rev -> STALE, for a set" "STALE:alpha|$S0" "$OUT"
+run "" situation alpha --expect-rev 999999
+assert_eq "... and for a clear" "STALE:alpha|$S0" "$OUT"
+run "Overwrite." situation alpha --expect-rev absent
+assert_eq "absent against an existing block -> STALE" "STALE:alpha|$S0" "$OUT"
+run "First." situation nosuch --expect-rev 7
+assert_eq "a rev for a direction with no block -> ABSENT" "ABSENT:nosuch" "$OUT"
+run "Overwrite." situation alpha --expect-rev nope
+assert_eq "a malformed --expect-rev -> exit 2" "2" "$RC"
+assert_eq "none of the refusals wrote anything" "$before" "$(cat "$S/todo.md")"
+run "Guarded text." situation alpha --expect-rev "$S0"
+assert_eq "the matching rev sets the text" "SITUATION:alpha|set" "$OUT"
+assert_eq "... stored" "Guarded text." "$(text_of alpha)"
+assert_eq "... under a new rev" "yes" "$([[ "$(dir_rev alpha)" -gt "$S0" ]] && echo yes || echo no)"
+run "" situation alpha --expect-rev "$(dir_rev alpha)"
+assert_eq "the matching rev clears the text" "SITUATION:alpha|removed" "$OUT"
+run "First text." situation fresh --expect-rev absent
+assert_eq "absent writes the first text of a direction with no block" "SITUATION:fresh|set" "$OUT"
+# The interleaving the guard exists for. Session one reads the block (rev R1)
+# and compares its draft with the summary it sees; session two then saves a new
+# pair; session one's write must not land on top of it.
+run "Session one's earlier text." situation alpha --expect-rev "$(dir_rev alpha)"
+R1="$(dir_rev alpha)"
+run "Session two: c2 is the only one left.
+Session two's text." direction-set alpha --expect-rev "$R1" --summary-file - --digest "$ADIG" --with-situation
+R2="$(dir_rev alpha)"
+assert_contains "session two saved its pair" "DIRECTION:alpha|updated|$R2" "$OUT"
+before="$(cat "$S/todo.md")"
+run "Session one's text, which agreed with the OLD summary." situation alpha --expect-rev "$R1"
+assert_eq "session one's guarded write is refused" "STALE:alpha|$R2" "$OUT"
+assert_eq "... session two's summary and text are intact" "$before" "$(cat "$S/todo.md")"
+assert_eq "... the text is still session two's" "Session two's text." "$(text_of alpha)"
+# Control: the same write WITHOUT the guard lands -- the defect the guard closes.
+run "Session one's text, which agreed with the OLD summary." situation alpha
+assert_eq "control: the unguarded write overwrites it" "SITUATION:alpha|set" "$OUT"
+assert_eq "... leaving a text beside a summary it was never compared with" \
+    "Session one's text, which agreed with the OLD summary.|Session two: c2 is the only one left." \
+    "$(text_of alpha)|$(block alpha | sed -n 's/^- summary: //p')"
+
+# =============================================================================
 echo "=== Test 18b: direction-assign --batch ==="
 reset_store
 run "$(ctx "One." "- sources:" "  - commit: abcdef1")" add --kind task --title one --ref t10 --context-file -

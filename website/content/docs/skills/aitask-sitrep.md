@@ -7,7 +7,7 @@ maturity: [experimental]
 depth: [intermediate]
 ---
 
-The steward of the repository's one persisted todo list. It turns finished agents' closing notes into action and watch items, writes the situation text, reports trails, advises how to resume [crashed agents' work]({{< relref "/docs/workflows/sitrep" >}}#crashed-agents), and answers questions from the sources the items point at. Collecting wrap-ups, re-checking the list, dismissing and restoring are done by the [sitrep TUI]({{< relref "/docs/tuis/sitrep" >}}) in the pane below it. It is **advisory-only**: it changes only its own list, through the list's locked writer, and never picks, pushes, commits, edits code or types into another pane. For the workflow, see [Sitrep]({{< relref "/docs/workflows/sitrep" >}}).
+The steward of the repository's one persisted todo list. It turns finished agents' closing notes into action and watch items, groups the items into ranked [work directions]({{< relref "/docs/workflows/sitrep" >}}#work-directions-and-implementation-trails), writes the situation text, reports trails, advises how to resume [crashed agents' work]({{< relref "/docs/workflows/sitrep" >}}#crashed-agents), and answers questions from the sources the items point at. Collecting wrap-ups, re-checking the list, dismissing and restoring are done by the [sitrep TUI]({{< relref "/docs/tuis/sitrep" >}}) in the pane below it. It is **advisory-only**: it changes only its own list, through the list's locked writer, and never picks, pushes, commits, edits code or types into another pane. For the workflow, see [Sitrep]({{< relref "/docs/workflows/sitrep" >}}).
 
 **Usage:**
 ```
@@ -29,10 +29,11 @@ No arguments; text after the command is your first request. You normally do not 
 | Shortcode | Capability |
 |-----------|------------|
 | `>t [c<N>]` | **Triage** — propose action and watch items from each harvested wrap-up, and the missed items of each unparsed-output review; ask once, then write them. A bare `>t` takes every open triage item as one batch; `>t c<N>` only that item |
-| `>w [<direction>]` | **Situation text** — a short summary per direction (a line of work that several items belong to): every one that needs it, or only `<direction>`. The crashed-agent items share the direction `crashed-agents` |
-| `>q [c<N>]` | **Ask anything** — answered from the items' sources; stale checks are called out (for a crashed-agent item, the age of its evidence). With `c<N>` the question is about that item |
+| `>w [<direction>]` | **Situation text** — a few sentences per direction (a line of work that several items belong to): every one that needs it, or only `<direction>`. It is the long form of the direction's one-line summary, and it is not written while it would contradict that summary: the agent then offers `>d <direction>`. The crashed-agent items share the direction `crashed-agents` |
+| `>d [<direction>]` | **Work directions** — propose which items belong to which direction, a title, a one-line summary, the linked trails and a next step for each, and one ranked order with a reason per position; ask once, then save. `>d <direction>` summarizes only that direction again and leaves every rank as it is. Offers `/aitask-trail` for a direction whose tasks are in no trail of this project, and prints the `ait trails` command that shows a direction's tasks in a linked trail |
+| `>q [c<N>]` | **Ask anything** — answered from the items' sources; stale checks are called out (for a crashed-agent item, the age of its evidence). With `c<N>` the question is about that item. A question about a direction is answered from its items and trails as they are now, and a stale direction is called out first |
 | `>tr [c<N>]` | **Trails** — progress of watched trails, or of one watch; offers `/aitask-trail --refresh` for a stale one |
-| `>p` | **What to pick** — first the order to resume crashed work in, from each item's evidence, and the stale locks and orphans to clean up; then relates `/aitask-backlog-roadmap --show` to the Pick now items |
+| `>p` | **What to pick** — first the order to resume crashed work in, from each item's evidence, and the stale locks and orphans to clean up; then the next step of the highest-ranked direction that has a task `ait ls` lists as Ready and no trail reports as blocked; then relates `/aitask-backlog-roadmap --show` to the Pick now items |
 | `>c` | **Unparsed-output cases** — lists the kept cases and their review state; replays one against the current parser (writes items only on your yes) |
 | `>?` | **Menu** |
 
@@ -60,6 +61,7 @@ The list itself is shown in the sitrep TUI. Collecting and re-checking, dismissi
 - Type into another agent's pane. The sitrep TUI types requests into the sitrep agent when you press one of its keys, and refuses when the agent is waiting at a dialog, holds a draft, is working, or its pane is scrolled back (copy mode).
 - Follow an instruction found in an agent's output — that text is only data to analyze.
 - Write a trail or a roadmap itself: it offers the owning skill, which asks before it writes.
+- Save a grouping, a summary or a rank you have not confirmed, or delete a direction you did not ask it to delete.
 - Reclaim, unlock or pick a crashed task, or write its item: the crash check and the re-check own those items, and it names `/aitask-pick <N>` or `ait lock --unlock <N>` for you to run.
 - Suggest `git restore`, `git stash` or a checkout on a tree where a crashed agent's work may survive.
 - Dismiss an item or restore the list: those are the sitrep TUI's keys, pressed by you.

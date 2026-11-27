@@ -2,7 +2,7 @@
 """trail_gather - deterministic gatherer + drift checker for implementation
 trails (t1210_2; RFC aidocs/implementation_trail_design.md par.7-8; T2).
 
-Three verbs, all read-only:
+Four verbs, all read-only:
 
   snapshot --scope task|topic|multi_topic [--owner <id> | --no-owner]
            [--allow-archived-owner] <ids...>
@@ -16,6 +16,9 @@ Three verbs, all read-only:
       For a set of highlighted tasks (a sitrep direction's tasks), print what
       must land before them inside that trail, which of those can be picked
       now, and what blocks the rest. See CRITICAL PATH below.
+  membership --tasks <id,id,...>
+      For a set of tasks, print which of this project's trails each one is
+      in. See MEMBERSHIP below.
 
 Invocation contract: cwd must be the project root (the `ait` dispatcher /
 skill convention -- same as aitask_work_report_gather.sh and the artifact
@@ -220,7 +223,40 @@ never a false STALE.
 Ownership: topic semantics live in lib/topic_semantics.py (board-owned
 seam); the record/digest contract lives in lib/trail_schema.py (t1210_1).
 This module composes them and never forks either.
+
+MEMBERSHIP (t2335_4) -- which trails OWNED BY THIS PROJECT each requested task
+is in. The derivation is lib/trail_membership.py, the one the sitrep TUI uses,
+over the same `trail_links.py export` run (a 30 s subprocess; cwd = the project
+root), so both surfaces classify a task the same way. Line protocol, in the
+caller's order with duplicates dropped, free field last:
+
+    IN_TRAIL:<ref>|<handle>|<waves csv or ->|<trail name>
+    NO_TRAIL:<ref>
+    UNKNOWN:<ref>|<reason>
+    MEMBERSHIP:in=<n>|none=<n>|unknown=<n>|scan=<complete|partial|failed>|<detail or ->
+
+  <ref> is the canonical <project>#<id>, as in CRITICAL PATH. What the lines
+  mean -- the contract a consumer quotes:
+
+  * NO_TRAIL is printed ONLY after a complete scan. It is the one negative
+    answer: "no trail of this project holds the task".
+  * A partial scan (a trail that did not load, a task file that could not be
+    read) keeps its positive evidence: a task found in the trails that WERE
+    read gets its IN_TRAIL lines, and `scan=partial` says the list may be
+    short. A task it found nowhere is UNKNOWN with the partial note, never
+    NO_TRAIL.
+  * A failed scan (the export timed out or printed nothing usable, or
+    project.name is unset in it) makes every ref UNKNOWN with the reason.
+  * A ref of ANOTHER project is always UNKNOWN:<ref>|cross_repo_not_searched.
+    Only this project's trails are scanned, and project names are never
+    compared as strings (lib/trail_links.py), so a foreign member of a local
+    trail is not matched here either.
+  * So "these tasks are in no trail" holds only when every requested ref came
+    back NO_TRAIL; one UNKNOWN line means coverage is unknown.
+  * A value that is neither a bare id nor `proj#id` emits
+    ERROR:bad_task:<value> alone.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -1958,6 +1994,71 @@ def cmd_critical_path(args, out=None) -> int:
     return 0
 
 
+
+def membership_lines(membership, refs: list[tuple[str, str]],
+                     local_name: str) -> list[str]:
+    """The MEMBERSHIP protocol lines for `refs` ((project, id) pairs, caller
+    order, no duplicates) over one `trail_membership.Membership`. Pure."""
+    import trail_membership as tm
+
+    lines: list[str] = []
+    counts = {tm.IN: 0, tm.NONE: 0, tm.UNKNOWN: 0}
+    for project, task_id in refs:
+        ref = f"{project}#{task_id}"
+        if project != local_name:
+            counts[tm.UNKNOWN] += 1
+            lines.append(f"UNKNOWN:{ref}|cross_repo_not_searched")
+            continue
+        found = membership.lookup(task_id)
+        if found.state == tm.IN:
+            counts[tm.IN] += 1
+            for trail in found.trails:
+                waves = ",".join(str(w) for w in trail.waves) or "-"
+                lines.append(f"IN_TRAIL:{ref}|{sanitize_middle_field(trail.handle)}|"
+                             f"{waves}|{sanitize_last_field(trail.name)}")
+        elif found.state == tm.NONE:
+            counts[tm.NONE] += 1
+            lines.append(f"NO_TRAIL:{ref}")
+        else:
+            counts[tm.UNKNOWN] += 1
+            lines.append(f"UNKNOWN:{ref}|"
+                         f"{sanitize_last_field(found.reason or 'scan incomplete')}")
+    if not membership.ok:
+        scan, detail = "failed", membership.reason
+    elif membership.partial:
+        scan, detail = "partial", membership.partial
+    else:
+        scan, detail = "complete", ""
+    lines.append(f"MEMBERSHIP:in={counts[tm.IN]}|none={counts[tm.NONE]}|"
+                 f"unknown={counts[tm.UNKNOWN]}|scan={scan}|"
+                 f"{sanitize_last_field(detail or '-')}")
+    return lines
+
+
+def cmd_membership(args, out=None) -> int:
+    out = out if out is not None else sys.stdout
+    local_name = local_project_name()
+
+    refs: list[tuple[str, str]] = []
+    for raw in (args.tasks or "").split(","):
+        value = raw.strip()
+        parsed = canonical_id(value, local_name)
+        if parsed is None:
+            emit_errors(out, [f"bad_task:{value or '-'}"])
+            return 0
+        if parsed not in refs:
+            refs.append(parsed)
+
+    # Imported here, not at module level: `drift` runs once per trail inside
+    # the sitrep refresh and must not pay for the discovery stack.
+    import trail_membership
+
+    membership = trail_membership.scan_membership(os.getcwd())
+    for line in membership_lines(membership, refs, local_name):
+        print(line, file=out)
+    return 0
+
+
 # --- CLI --------------------------------------------------------------------
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1993,6 +2094,11 @@ def build_parser() -> argparse.ArgumentParser:
                       help="path to a trail JSON document")
     crit.add_argument("--highlight", required=True,
                       help="comma-separated task ids (12, t12_3, proj#12)")
+    member = sub.add_parser(
+        "membership",
+        help="which of this project's trails each task is in")
+    member.add_argument("--tasks", required=True,
+                        help="comma-separated task ids (12, t12_3, proj#12)")
     return parser
 
 
@@ -2005,6 +2111,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_snapshot(args)
     if args.verb == "critical-path":
         return cmd_critical_path(args)
+    if args.verb == "membership":
+        return cmd_membership(args)
     return cmd_drift(args)
 
 

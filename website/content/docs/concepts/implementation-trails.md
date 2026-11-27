@@ -56,6 +56,7 @@ several topics — not for a handful of tasks with obvious dependencies.
 ## See also
 
 - [Implementation Trails]({{< relref "/docs/workflows/implementation-trails" >}}) — what a trail records, creating, reading and refreshing one, and where it is stored
+- [Work directions and implementation trails]({{< relref "/docs/workflows/sitrep" >}}#work-directions-and-implementation-trails) — how a trail differs from a sitrep work direction, and how sitrep links the two
 - [`/aitask-trail`]({{< relref "/docs/skills/aitask-trail" >}}) — the skill that writes trails
 - [Trails TUI]({{< relref "/docs/tuis/trails" >}}) — the stand-alone reader
 - [Board reference]({{< relref "/docs/tuis/board/reference" >}}#by-trail) — the By-Trail view and its keys
