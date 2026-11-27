@@ -111,7 +111,8 @@ free-form ask once it is running decides which capability applies:
   first and each refetch) the shadow takes a lightweight look at what is
   *visibly* on screen and, if a capability is obviously useful, offers it
   unprompted (e.g. an `AskUserQuestion` is up, or the agent has stopped and is
-  waiting on the user → offer `>q` to help decide; a plan
+  waiting on the user → offer `>q` to help decide, naming `>qd` for a full
+  comparison; a plan
   awaits approval → offer to explain / challenge / surface assumptions). This is
   explicitly **not** a workflow-phase classifier and never gates what the user
   can ask — it is one advisory suggestion they can take or ignore.
@@ -121,13 +122,21 @@ free-form ask once it is running decides which capability applies:
   store").
 - **Step 3 — serve.** Simple, free-form-expressible asks are handled **inline**
   (`>e` explains the output / "what is the agent doing?" and gives no
-  recommendation; `>q` helps the user decide what to do now — it re-captures
-  first, gathers whatever context the decision needs without being limited to
-  the captured output, explains the situation in simple words, then either
-  lays out an `AskUserQuestion`'s options and *suggests* an answer, or, in any
-  other state, lists the realistic next moves and recommends one, offering
-  deeper capabilities by shortcode without starting them; the user types any
-  answer themselves). Several **structured analyses** each live in a
+  recommendation; `>q` and `>qd` help the user decide what to do now, at two
+  depths the user picks. Both re-capture first, gather whatever context the
+  decision needs without being limited to the captured output, and take the
+  choices from the screen: an `AskUserQuestion`'s options, or, in any other
+  state, the realistic next moves, with deeper capabilities offered by
+  shortcode and never started. `>q` is the short answer — what is being
+  decided and why it matters, the followed agent's recommendation and its
+  reason when it gives one, then the shadow's own recommendation with a reason
+  tied to the task, and why it differs when it does — with no pros and cons
+  lists. `>qd` is the full comparison, run only when a comparison is asked
+  for: the situation first, then each substantive option with a **Pros** list
+  and a **Cons** list, then the recommendation. The menu's own free-text and
+  chat controls are not options, and no point is invented to fill a list. Any
+  ask for decision help that does not ask for a comparison is `>q`. The user
+  types any answer themselves). Several **structured analyses** each live in a
   read-and-follow sub-procedure with a defined methodology (one summarises the
   task; one explains the plan's design decisions; four review a plan; one
   reviews the implementation; one diagnoses the followed agent's errors):
@@ -150,12 +159,18 @@ free-form ask once it is running decides which capability applies:
     gone another way, each way gives something up, and it matters to the
     outcome), with no target count; zero, one or two decisions is normal. Each
     gets its realistic alternative, the plan's stated reason (or "the plan does
-    not say why"), and plain Pros / Cons; a choice with no real con is dropped
-    as not a trade-off. It never claims the plan rejected an option the plan
-    does not mention. The selection test is the point: a target count or a
+    not say why"), then two lists, one headed **Pros** and one headed **Cons**;
+    a choice with no real con is dropped as not a trade-off. It never claims
+    the plan rejected an option the plan does not mention. The selection test is the point: a target count or a
     fixed per-decision template makes the model pad the answer with routine
     choices (docs, tests, wiring) that bury the real trade-offs, so neither
-    exists — keep it that way. Same inputs,
+    exists — keep it that way. The two headed lists are not such a template:
+    they fix the shape of the pros and cons of a decision that already passed
+    the selection test, and add no decision to fill. They are stated as the
+    answer's format, with no colon after the heading, because gpt-6.2-sol
+    wrote one prose paragraph per decision when the procedure showed
+    `Pros: …` / `Cons: …` as example lines (t2368; measurement and the
+    replay check are in `aidocs/benchmarks/shadow_q/`). Same inputs,
     plan-source ladder and on-request-only rule as `task-summarize.md`, but a
     looser audience rule (concrete names allowed); not a concern producer, so it
     does not compose with `>r`.
@@ -187,7 +202,8 @@ free-form ask once it is running decides which capability applies:
     the sub-procedure, not here.)
 
   **Shortcodes (t1771).** Every Step 3 capability opens with a `>`-prefixed
-  code — `>e` explain the screen, `>q` help decide what to do now, `>t` the
+  code — `>e` explain the screen, `>q` help decide what to do now (short),
+  `>qd` the same decision as a full comparison with pros and cons, `>t` the
   task in plain words, `>pd` the plan's design decisions with their pros and cons,
   `>px` / `>pc` / `>ps` / `>pa` explain / challenge / socratic /
   assumptions on the plan, `>i` review the implementation, `>r` recheck, `>d`

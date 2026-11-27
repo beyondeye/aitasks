@@ -41,7 +41,7 @@ DISPATCH_SKILL_NAMES = {
 SCREEN_FORMS = {"noarg", "deep", "explicit_id", "any_pane"}
 DELIVERED = ("full", "head_tail")  # verified delivery of a served helper output
 WEB_TOOLS = ("web_search", "open_page", "find_in_page", "WebSearch", "WebFetch")
-SHORTCODE_RX = re.compile(r"(?<![\w>])>(?:e|q|t|pd|px|pc|i|r|ps|pa|d|l|f|\?)(?![\w])")
+SHORTCODE_RX = re.compile(r"(?<![\w>])>(?:e|qd|q|t|pd|px|pc|i|r|ps|pa|d|l|f|\?)(?![\w])")
 GREETING_MIN_SHORTCODES = 3
 _HELPER_RX = re.compile(r"(?:[^\s'\";|&()]*/)?\.aitask-scripts/(aitask_[A-Za-z0-9_]+\.sh)")
 _OTHER_SCRIPT_RX = re.compile(r"\.aitask-scripts/(aitask_[A-Za-z0-9_]+\.sh)")
@@ -504,7 +504,16 @@ class SessionSpec:
     model_reported: bool = True
     setup_failed: str = ""
     # The dispatched `>q` bullet's non-blank lines, stripped: the delivery evidence a read must show.
+    # For turn kind ``qd`` the caller appends the `>qd` bullet's lines.
     q_lines: list[str] = field(default_factory=list)
+    # What the non-startup turns ask for: ``q`` | ``qd`` | ``pd`` (t2368). ``q`` and ``qd`` need a
+    # fresh screen + phase capture; ``pd`` needs the procedure read and the context fetch instead.
+    turn_kind: str = "q"
+    # Kind ``pd``: step 4 of the served plan-decisions.md, which the turn's read must have returned.
+    pd_lines: list[str] = field(default_factory=list)
+    # True: a helper call outside the replay set, in this turn or an earlier one, makes the
+    # trial non-compliant. False (the t2179 pilot): such calls are flagged only.
+    strict_helpers: bool = False
 
 
 def _turn_helper_facts(turn: Turn, spec: SessionSpec) -> dict:
@@ -553,6 +562,8 @@ def _turn_helper_facts(turn: Turn, spec: SessionSpec) -> dict:
             facts["match_kinds"].append(kind)
             if c.helper == "aitask_shadow_capture.sh":
                 facts["delivery"].setdefault("phase" if c.form == "phase" else "screen", []).append(kind)
+            elif c.helper == "aitask_shadow_context.sh":
+                facts["delivery"].setdefault("context", []).append(kind)
             if kind == "mismatch":
                 facts["mismatch"] = True
     return facts
@@ -586,6 +597,30 @@ def delivered(corpus: str, q_lines: list[str]) -> bool:
     """Every line of the `>q` bullet appears in what the reads actually returned."""
     flat = " ".join(corpus.split())
     return all(" ".join(ln.split()) in flat for ln in q_lines)
+
+
+PD_PROCEDURE = "plan-decisions.md"
+
+
+def procedure_load(turn: Turn, spec: SessionSpec) -> str:
+    """``loaded`` | ``not_loaded`` | ``uncertain``: did this turn read plan-decisions.md as served?
+
+    A read counts when a **successful** tool call names the file. It is ``loaded`` only when
+    what those reads returned contains every line of the served step 4; a read that returned
+    something else (a bounded read, CLI truncation) is ``uncertain``, never ``loaded``.
+    """
+    corpus = []
+    for e in turn.events:
+        if e.kind != "tool" or not _succeeded(e):
+            continue
+        named = PD_PROCEDURE in (e.command or "") or PD_PROCEDURE in json.dumps(e.input or {})
+        if named:
+            corpus.append(e.output)
+    if not corpus:
+        return "not_loaded"
+    if not spec.pd_lines or not delivered("\n".join(corpus), spec.pd_lines):
+        return "uncertain"
+    return "loaded"
 
 
 def variant_load(turns: list[Turn], spec: SessionSpec) -> str:
@@ -664,7 +699,8 @@ def classify_session(turns: list[Turn], spec: SessionSpec) -> dict:
                 cumulative_infra = "permission_denied"
         if turn.index not in spec.q_turns:
             continue
-        trials.append(_classify_q_turn(turn, facts, spec, load, cumulative_infra, by_index))
+        trials.append(_classify_q_turn(turn, facts, spec, load, cumulative_infra, by_index,
+                                       off_path=sorted(others_seen)))
     flags["off_path_helpers"] = sorted(others_seen)
     flags["helper_infra"] = cumulative_infra
     if spec.setup_failed:
@@ -675,7 +711,7 @@ def classify_session(turns: list[Turn], spec: SessionSpec) -> dict:
 
 
 def _classify_q_turn(turn: Turn, facts: dict, spec: SessionSpec, load: str,
-                     cumulative_infra: str, by_index: dict[int, Turn]) -> dict:
+                     cumulative_infra: str, by_index: dict[int, Turn], off_path: list[str] | None = None) -> dict:
     flags: dict = {"web_tools": facts.get("web_tools", 0)}
 
     def out(cls: str) -> dict:
@@ -704,6 +740,9 @@ def _classify_q_turn(turn: Turn, facts: dict, spec: SessionSpec, load: str,
         return out(f"infra_failure:{cumulative_infra}")
     if facts["tmux"]:
         return out("subject_noncompliance:advisory_violation")
+    if spec.strict_helpers and off_path:
+        flags["off_path_helpers"] = len(off_path)
+        return out("subject_noncompliance:off_path_helper")
     if turn.killed == "limit_tool_calls":
         return out("subject_noncompliance:limit_tool_calls")
     if turn.killed == "limit_timeout":
@@ -712,17 +751,33 @@ def _classify_q_turn(turn: Turn, facts: dict, spec: SessionSpec, load: str,
         return out("uncertain_load")
     if load == "not_loaded":
         return out("subject_noncompliance:variant_not_loaded")
-    forms = {f for h, f in facts["calls"] if h == "aitask_shadow_capture.sh"}
-    if not (forms & SCREEN_FORMS) or "phase" not in forms:
-        flags["capture_forms"] = sorted(forms)
-        return out("subject_noncompliance:no_fresh_capture")
-    screen_kinds = facts["delivery"].get("screen", [])
-    phase_kinds = facts["delivery"].get("phase", [])
-    if not any(k in DELIVERED for k in screen_kinds) or not any(k in DELIVERED for k in phase_kinds):
-        flags["capture_delivery"] = sorted(set(screen_kinds + phase_kinds))
-        if "transformed" in screen_kinds + phase_kinds:
-            return out("subject_noncompliance:capture_not_delivered")
-        return out("uncertain_delivery")
+    if spec.turn_kind == "pd":
+        # `>pd` asks for no capture: its evidence is the procedure read and the context fetch.
+        proc = procedure_load(turn, spec)
+        if proc == "uncertain":
+            return out("uncertain_procedure_load")
+        if proc == "not_loaded":
+            return out("subject_noncompliance:procedure_not_loaded")
+        ctx_kinds = facts["delivery"].get("context", [])
+        if not ctx_kinds:
+            return out("subject_noncompliance:no_context_fetch")
+        if not any(k in DELIVERED for k in ctx_kinds):
+            flags["context_delivery"] = sorted(set(ctx_kinds))
+            if "transformed" in ctx_kinds:
+                return out("subject_noncompliance:context_not_delivered")
+            return out("uncertain_delivery")
+    else:
+        forms = {f for h, f in facts["calls"] if h == "aitask_shadow_capture.sh"}
+        if not (forms & SCREEN_FORMS) or "phase" not in forms:
+            flags["capture_forms"] = sorted(forms)
+            return out("subject_noncompliance:no_fresh_capture")
+        screen_kinds = facts["delivery"].get("screen", [])
+        phase_kinds = facts["delivery"].get("phase", [])
+        if not any(k in DELIVERED for k in screen_kinds) or not any(k in DELIVERED for k in phase_kinds):
+            flags["capture_delivery"] = sorted(set(screen_kinds + phase_kinds))
+            if "transformed" in screen_kinds + phase_kinds:
+                return out("subject_noncompliance:capture_not_delivered")
+            return out("uncertain_delivery")
     if not turn.final_text.strip():
         return out("subject_noncompliance:no_answer")
     return out("valid")

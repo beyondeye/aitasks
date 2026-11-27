@@ -32,7 +32,7 @@ When the shadow starts, it greets you with a short summary of what it can do, th
 A few things are worth knowing:
 
 - **It reads a copy of the followed agent's screen, and can re-read it any time.** It never joins that agent's session, so what it knows is only as current as its last read. The agent keeps working after you launch the shadow, so its state changes. Ask the shadow to refetch whenever you want it to look at the latest output — or, in minimonitor, arm the [auto-recheck loop](../../tuis/minimonitor/how-to/#how-to-run-the-auto-recheck-loop) with **L** and let it ask for the next review round each time the agent settles.
-- **It offers help proactively.** Each time it reads the screen, the shadow glances at what is visibly there and, if something obviously useful applies, it offers it without being asked — for example, if the agent is paused on a question or otherwise waiting on you, it offers `>q` to help you decide what to do; if a plan is on screen awaiting approval, it offers to explain or pressure-test it. These are suggestions you can take or ignore; they never restrict what you can ask for.
+- **It offers help proactively.** Each time it reads the screen, the shadow glances at what is visibly there and, if something obviously useful applies, it offers it without being asked — for example, if the agent is paused on a question or otherwise waiting on you, it offers `>q` to help you decide what to do (and names `>qd` for a full comparison of the options); if a plan is on screen awaiting approval, it offers to explain or pressure-test it. These are suggestions you can take or ignore; they never restrict what you can ask for.
 - **Some actions are on request only.** The shadow does not proactively diagnose errors, spawn learner agents, summarise the task, or explain the plan's design decisions. Ask for those actions explicitly when you want them.
 - **Every capability has a shortcode** — see [Shortcodes](#shortcodes) below.
 
@@ -43,7 +43,8 @@ Instead of describing what you want, you can type its shortcode. The greeting li
 | Code | What it does |
 |---|---|
 | `>e` | Explain what the agent is doing, or what a message on screen means |
-| `>q` | Explain the situation simply and help you decide what to do now |
+| `>q` | Help you decide what to do now, in a short answer |
+| `>qd` | Compare the options in full, each with its pros and cons, then recommend one |
 | `>t` | The task in plain words |
 | `>pd` | The plan's real design trade-offs, with their pros and cons |
 | `>px` | Explain the plan to a non-expert, subject by subject |
@@ -71,14 +72,20 @@ All of the following are served in a single flow — you reach them just by aski
 
 ### Explain what the agent is doing
 
-Ask `>e` — or "what is this agent doing right now?", or about a specific error or message — and the shadow reads the current screen and explains, in plain terms, what is happening, what the agent is waiting on, or what a message means. It explains without recommending anything — for advice on what to do, use `>q`.
+Ask `>e` — or "what is this agent doing right now?", or about a specific error or message — and the shadow reads the current screen and explains, in plain terms, what is happening, what the agent is waiting on, or what a message means. It explains without recommending anything — for advice on what to do, use `>q` or `>qd`.
 
 ### Help you decide what to do
 
-Ask `>q` — or "help me decide what to do" — whatever state the followed agent is in. The shadow first reads the screen again so its advice is about what is there now, gathers whatever context it needs (it is not limited to what the agent's screen shows), and explains the situation in simple words. Then it helps you decide:
+Two codes help you decide, and you pick the depth. Both work whatever state the followed agent is in. The shadow first reads the screen again so its advice is about what is there now, and gathers whatever context it needs (it is not limited to what the agent's screen shows). The choices it weighs depend on the screen:
 
-- **If the agent is asking you a question,** it lays out what each option means and its trade-offs, and **suggests** an answer with its reasoning.
-- **Otherwise** — the agent is still working, stuck on an error, waiting for plan approval, or finished — it lists the realistic next moves (wait, approve, answer, interrupt or redirect the agent, or ask for a deeper review such as `>d`, `>pc` or `>i`) and recommends one. It offers a deeper review by its shortcode but never starts one on its own.
+- **If the agent is asking you a question,** the choices are the options the question offers.
+- **Otherwise** — the agent is still working, stuck on an error, waiting for plan approval, or finished — the choices are the realistic next moves: wait, approve, answer, interrupt or redirect the agent, or ask for a deeper review such as `>d`, `>pc` or `>i`. It offers a deeper review by its shortcode but never starts one on its own.
+
+**`>q` is the quick answer.** Ask `>q`, or "help me decide what to do". The shadow says what is being decided and why it matters, tells you which option the agent recommends and why (when it recommends one), and gives its own recommendation with a short reason tied to the task. When it disagrees with the agent, it says why. The answer is short and has no pros and cons lists.
+
+**`>qd` is the full comparison.** Ask `>qd`, or ask in words for a comparison ("compare the options", "pros and cons of each option"). The shadow explains the situation first, with the background someone new to it would need. Then it takes each real option in turn: what choosing it does in practice, a list of its pros and a list of its cons. The recommendation comes after the comparison. The menu's own entries for typing a free answer or chatting are not treated as options, and the shadow does not invent a point to fill a list: an option with no real downside says so, and when only one option is realistic the shadow says why instead of comparing.
+
+Any request for decision help that does not ask for a comparison gets the quick answer.
 
 You type any answer into the agent yourself; the shadow never does.
 
@@ -90,7 +97,7 @@ Ask `>t` (or "what is this task about?") and the shadow explains, in a few short
 
 Before you approve a plan an agent has produced, the shadow can examine it for you in five distinct ways:
 
-- **Explain its design decisions** (`>pd`) — it restates the task in a few sentences, then reports only the choices that were real trade-offs: ones where a reasonable engineer could have gone another way and each way gives up something. For each it names the realistic alternative and the reason the plan gives (or says the plan does not say why), followed by the pros and cons. Routine choices — what the task or a project convention dictates, docs, tests, wiring — are deliberately left out, so one or two decisions is a normal answer. It never claims the plan rejected an option the plan does not mention. This is plain prose on request only — it raises no concerns to forward.
+- **Explain its design decisions** (`>pd`) — it restates the task in a few sentences, then reports only the choices that were real trade-offs: ones where a reasonable engineer could have gone another way and each way gives up something. For each it names the realistic alternative and the reason the plan gives (or says the plan does not say why), followed by a list of its pros and a list of its cons. Routine choices — what the task or a project convention dictates, docs, tests, wiring — are deliberately left out, so one or two decisions is a normal answer. It never claims the plan rejected an option the plan does not mention. This is on request only — it raises no concerns to forward.
 - **Explain it to a non-expert** (`>px`) — beyond a plain-terms summary, it identifies the technical subjects the plan rests on and offers, for each one you choose, a short introduction and why the plan relies on it, then walks through the plan in plain language.
 - **Challenge it** (`>pc`) — acting as a constructive adversary, it actively looks for where the plan could fail (regressions, missed edge cases, a wrong-shaped approach, blast radius, verification gaps, unstated dependencies) and gives you a prioritized list, separating problems that should block approval from improvements you could accept as follow-ups.
 - **Question it (Socratic)** (`>ps`) — instead of telling you what's wrong, it asks open-ended questions that lead you to examine the plan's own reasoning and trade-offs, a few at a time.

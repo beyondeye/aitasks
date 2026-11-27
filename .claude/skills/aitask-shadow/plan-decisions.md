@@ -6,8 +6,9 @@ made* — "explain the task in simple words, the design decisions in the plan,
 and their pros and cons" — without reading the plan themselves.
 
 It is **decision-first and non-interactive**: a short statement of the task,
-then the few choices in the plan that were genuine trade-offs, each with its
-pros and cons. That is what sets it apart from its neighbours:
+then the few choices in the plan that were genuine trade-offs, each with a
+list of its pros and a list of its cons. That is what sets it apart from its
+neighbours:
 
 - `task-summarize.md` (`>t`) explains the task and the approach, but never names
   the plan's decisions or weighs them;
@@ -32,7 +33,7 @@ store, writes no plan snapshot, and carries no round header —
 `concern-format.md` does not apply, and it does not compose with `>r`. Of
 `round-preamble.md` only §6's **source selection** applies (which plan text to
 read, and in what order); its snapshot writes, round headers and review
-preambles do not. It is prose for a human, nothing more.
+preambles do not. It is an answer for a human, nothing more.
 
 **Inputs:** the source task id (shadow Step 2), then
 
@@ -93,12 +94,13 @@ agent's pane.
 4. **Write the answer:**
    - **The task**, in two or three plain sentences: what it achieves and why it
      is worth doing.
-   - **The decisions**, most consequential first. For each, a short paragraph:
-     what the plan chose, the realistic alternative, and the plan's reason for
-     its choice — or "the plan does not say why" when it gives none. Then:
-
-         Pros: …
-         Cons: …
+   - **The decisions**, most consequential first. For each: a line naming the
+     decision, then two or three sentences on what the plan chose, the
+     realistic alternative, and the plan's reason for its choice — or "the
+     plan does not say why" when it gives none. Then two lists, one headed
+     **Pros** and one headed **Cons**, one real point per item. The two
+     separate lists are the format the user wants; do not fold the pros and
+     cons into the sentences above.
 
      Write only real pros and cons. If you cannot name a real con, the choice
      was not a trade-off — drop it.

@@ -265,7 +265,7 @@ done
 
 echo "=== Test 2s: shortcodes present, rule text intact, bare form absent ==="
 SHORTCODES=(
-    '`>e`' '`>q`' '`>t`' '`>pd`' '`>px`' '`>pc`' '`>i`' '`>i1`' '`>i4`' '`>r`'
+    '`>e`' '`>q`' '`>qd`' '`>t`' '`>pd`' '`>px`' '`>pc`' '`>i`' '`>i1`' '`>i4`' '`>r`'
     '`>rpc`' '`>ri`' '`>ri3`' '`>rpa`' '`>rd`' '`>ps`' '`>pa`' '`>d`' '`>l`'
     '`>f`' '`>?`'
 )
@@ -293,12 +293,14 @@ for profile in "${PROFILES[@]}"; do
         "bare code" "$sk"
 done
 
-# === Test 2q: >q is "help me decide what to do now" in every state (t2094) ===
+# === Test 2q: >q / >qd are "help me decide what to do now" in every state (t2094, t2368) ===
 #
-# >q re-captures first, is not limited to the captured output, explains in
-# simple words, and has a defined decision for a non-AskUserQuestion screen in
-# which deeper capabilities are only offered. >e stays explain-only so the two
-# codes do not overlap. The old AskUserQuestion-only title must not come back.
+# Both re-capture first, are not limited to the captured output, and have a
+# defined set of choices for a non-AskUserQuestion screen in which deeper
+# capabilities are only offered. >q is the short answer with no pros and cons
+# lists, decision first; >qd is the full comparison, asked for explicitly, with
+# two headed lists per substantive option. >e stays explain-only so the codes do
+# not overlap. The old AskUserQuestion-only title must not come back.
 
 echo "=== Test 2q: >q decide-now contract, >e explain-only, stub descriptions ==="
 DECIDE_LINES=(
@@ -306,10 +308,21 @@ DECIDE_LINES=(
     '**Capture the screen again first.**'
     're-read `--phase`'
     'you are not limited to'
-    '**Explain the situation in simple words.**'
-    '**An `AskUserQuestion` is on screen:**'
-    '**Any other state**'
+    '`>qd` — **The decision'"'"'s options, with their pros and cons**'
+    'explicitly ask for a comparison is `>q`'
+    '**Work out the choices.**'
+    '**No question on screen**'
     'never started on your own'
+    'has no pros and cons lists'
+    'first, before any recommendation, what is being decided'
+    'which one and its'
+    '2, 3 and 5 of `>q`'
+    '**The situation in simple words**, first, before any recommendation'
+    'one headed **Pros** and one headed **Cons**'
+    'are not options'
+    'Never invent a point to fill a list'
+    'When only one option is realistic'
+    '(`>qd` for a full comparison'
     'Explanation only: give no recommendation'
 )
 for profile in "${PROFILES[@]}"; do
@@ -319,6 +332,10 @@ for profile in "${PROFILES[@]}"; do
     done
     assert_not_contains "$profile: old AskUserQuestion-only >q title gone" \
         'Help answer an `AskUserQuestion`' "$sk"
+    assert_not_contains "$profile: >pd bullet no longer argues for prose" \
+        'Plain prose' "$sk"
+    assert_contains "$profile: >pd bullet asks for the two lists" \
+        'then a list of its pros and a list' "$sk"
 done
 for stub in .claude/skills/aitask-shadow/SKILL.md .agents/skills/aitask-shadow/SKILL.md \
             .opencode/skills/aitask-shadow/SKILL.md .opencode/commands/aitask-shadow.md; do
@@ -457,10 +474,19 @@ assert_contains "decisions: selection test, not coverage" \
     "**Signal, not coverage.**" "$decisions"
 assert_contains "decisions: no target number of decisions" \
     "There is no target number." "$decisions"
+assert_contains "decisions: pros and cons are two headed lists, stated as the format" \
+    "one headed" "$decisions"
+assert_contains "decisions: the lists are not folded into the prose" \
+    "do not fold the pros and" "$decisions"
+assert_not_contains "decisions: no label-and-colon example lines" "Pros: …" "$decisions"
+assert_not_contains "decisions: no wording that argues for prose" \
+    "prose for a human" "$decisions"
 assert_contains "decisions: a choice with no real con is dropped" \
     "If you cannot name a real con, the choice" "$decisions"
+# The opening quote sits at a line end in the source ('"the' / 'plan does not say
+# why"'), so the pin is the part that stays on one line.
 assert_contains "decisions: a missing reason is said, not invented" \
-    '"the plan does not say why"' "$decisions"
+    'plan does not say why" when it gives none' "$decisions"
 assert_contains "decisions: never claims a rejection the plan does not make" \
     "Never say the plan considered or" "$decisions"
 assert_not_contains "decisions: no quota wording" "three to six" "$decisions"

@@ -34,6 +34,11 @@ wording verbatim.
 | `v3_explicit_semantics.md` | explicit semantic requirements, no layout | Cover the situation, every option's practical benefits and costs (an explanation of the option itself, not only why it loses), and task-grounded reasoning. Plain language is not brevity. Do not invent drawbacks | Naming the missing semantic content, and separating "accessible" from "short", makes answers more consistent than v2 without the formatting side effects of a template. |
 | `v4_prescriptive.md` | the more prescriptive proposal from the shadow conversation | Per-option what happens / main benefit / main drawback / when it makes sense, then recommend in relation to the task, plus a pre-send self-check | The most explicit wording gives the most consistent coverage. The open question is whether it buys anything over v3, or invites slot-filling such as invented drawbacks. |
 
+`v5_quick.md` is not a t2179 variant and is not in `VARIANTS`, so the pilot
+matrix does not include it. It is the production `>q` bullet since t2368 (the
+short answer; the full comparison moved to a separate `>qd` bullet). The t2368
+live check ran it, see `../README.md`.
+
 No optional extra variant (for example, a worked example) is tested. A worked
 example would hand one variant more source evidence than the others and
 confound the comparison. The report states this.

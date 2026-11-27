@@ -48,7 +48,8 @@ sys.path.insert(0, str(HERE))
 import validate as V  # noqa: E402
 from qspan import find_q_span, substitute_q_bullet  # noqa: E402
 from store import (  # noqa: E402
-    REPO, PrivateSink, PublicSink, build_manifest_files, check_manifest, resolve_store, sha256_file,
+    REPO, PrivateSink, PublicSink, build_manifest_files, check_manifest, fixture_scope, only_fixture,
+    resolve_store, sha256_file,
 )
 
 FROZEN = HERE / "frozen"
@@ -59,6 +60,8 @@ SOURCE_TASK = "60_2"
 VARIANTS = ("v1_baseline", "v2_concise_intent", "v3_explicit_semantics", "v4_prescriptive")
 AUQ_SCENARIOS = ("file_selection", "runnable_examples", "go_versions")  # A, B, C
 ALL_SCENARIOS = AUQ_SCENARIOS + ("working_wait",)
+# Turn kinds (t2368): what the non-startup turns send, and how the validator reads them.
+TURN_KINDS = {">q": "q", ">qd": "qd", ">pd": "pd"}
 LATIN = {"ABC": AUQ_SCENARIOS, "BCA": AUQ_SCENARIOS[1:] + AUQ_SCENARIOS[:1],
          "CAB": AUQ_SCENARIOS[2:] + AUQ_SCENARIOS[:2]}
 AGENT_DIRS = {
@@ -338,6 +341,29 @@ def q_lines_of(skill_text: str) -> list[str]:
     """The `>q` bullet's non-blank lines, stripped: what a read must be seen to return."""
     s, e = find_q_span(skill_text)
     return [ln.strip() for ln in skill_text.split("\n")[s:e] if ln.strip()]
+
+
+def bullet_lines_of(skill_text: str, prefix: str) -> list[str]:
+    """Non-blank stripped lines of the one top-level bullet that starts with ``prefix``."""
+    lines = skill_text.split("\n")
+    starts = [i for i, ln in enumerate(lines) if ln.startswith(prefix)]
+    if len(starts) != 1:
+        raise SandboxError(f"bullet {prefix!r} must occur exactly once, found {len(starts)}")
+    end = starts[0] + 1
+    while end < len(lines) and not lines[end].startswith(("- ", "**", "#")):
+        end += 1
+    return [ln.strip() for ln in lines[starts[0]:end] if ln.strip()]
+
+
+def pd_lines_of(procedure_text: str) -> list[str]:
+    """Step 4 of ``plan-decisions.md`` (the answer's shape): what a ``>pd`` turn's read must return."""
+    lines = procedure_text.split("\n")
+    try:
+        start = next(i for i, ln in enumerate(lines) if ln.startswith("4. **Write the answer:**"))
+        end = next(i for i, ln in enumerate(lines) if i > start and ln.startswith("5. "))
+    except StopIteration:
+        raise SandboxError("plan-decisions.md has no step 4 / step 5 to read the answer shape from") from None
+    return [ln.strip() for ln in lines[start:end] if ln.strip()]
 
 
 def build_tree_digest(d: Path) -> dict[str, str]:
@@ -902,6 +928,11 @@ class Experiment:
         self.trust_override = False
         self.circuit: dict[str, int] = {"claude": 0, "codex": 0}
         self.circuit_open: set[str] = set()
+        # What every non-startup turn sends. The validator's turn kind follows it (t2368).
+        self.turn_prompt = ">q"
+        # True: a trial is not valid when the session called a helper outside the replay set.
+        # The t2179 pilot only flagged those calls, and its records stay as classified (t2368).
+        self.strict_helpers = False
         self.answers: list[dict] = []  # valid answers for judging (private text stays in the store)
 
     # -- hooks used by judge.py --------------------------------------------
@@ -988,7 +1019,7 @@ class Experiment:
             prompt = f"/aitask-shadow {FAKE_PANE} {SOURCE_TASK}" if agent == "claude" else \
                 f"$aitask-shadow {FAKE_PANE} {SOURCE_TASK}"
             if t > 1:
-                prompt = ">q"
+                prompt = self.turn_prompt
             purpose = "smoke" if cell.condition == "smoke" else "subject"
             reason = self.budget.acquire(purpose, agent)
             if reason:
@@ -1038,9 +1069,19 @@ class Experiment:
             if rr.killed or not session_id:
                 break
         sha_after = sha256_file(sbx.dispatched)
+        kind = TURN_KINDS[self.turn_prompt]
+        dtext = sbx.dispatched.read_text(encoding="utf-8")
+        q_lines = q_lines_of(dtext)
+        pd_lines: list[str] = []
+        if kind == "qd":
+            # The `>qd` bullet sits outside the `>q` span; the startup read must have returned it too.
+            q_lines = q_lines + bullet_lines_of(dtext, "- `>qd`")
+        elif kind == "pd":
+            pd_lines = pd_lines_of((sbx.dispatched.parent / "plan-decisions.md").read_text(encoding="utf-8"))
         spec = V.SessionSpec(agent, cell.condition, self._q_turns(cell), sbx.span, sbx.nlines,
                              sha_after == sbx.dispatched_sha, expected, model_reported=bool(model),
-                             q_lines=q_lines_of(sbx.dispatched.read_text(encoding="utf-8")))
+                             q_lines=q_lines, turn_kind=kind, pd_lines=pd_lines,
+                             strict_helpers=self.strict_helpers)
         meta = {"run_id": run_id, "argv_turn1": subject_argv(agent, a["cli_id"], 1, "<prompt>", sbx.root, "",
                                                              self.limits, self.trust_override),
                 "stripped_env": stripped, "session_id": session_id, "model": model, "model_source": model_source,
@@ -1306,19 +1347,50 @@ def store_commit(store: Path) -> str:
         return ""
 
 
-def require_manifest(store: Path) -> dict:
+def extra_manifest_path(scenario: str) -> Path:
+    return HERE / "fixtures" / f"MANIFEST_{scenario}.json"
+
+
+def require_manifest(store: Path, scenarios=ALL_SCENARIOS) -> dict:
+    """Refuse a store that differs from the pinned fixtures **this run uses**.
+
+    The shared dirs (``instructions/``, ``skill_listing/``) and the pilot fixtures are
+    pinned by ``fixtures/MANIFEST.json``; of the pilot fixtures only those in
+    ``scenarios`` are checked. A scenario outside the pilot set is pinned by its own
+    ``fixtures/MANIFEST_<scenario>.json`` and is required only by a run that names it.
+    Fixture directories of scenarios the run does not use are out of scope, whether
+    they are present, absent or different, so a store validates the same with or
+    without them (t2368).
+    """
     mf = json.loads((HERE / "fixtures" / "MANIFEST.json").read_text())
-    problems = check_manifest(store, mf)
+    problems = check_manifest(store, mf, fixture_scope([sc for sc in scenarios if sc in ALL_SCENARIOS]))
     if problems:
         raise SystemExit("store does not match fixtures/MANIFEST.json:\n" + "\n".join(problems[:20]))
+    for sc in scenarios:
+        if sc in ALL_SCENARIOS:
+            continue
+        path = extra_manifest_path(sc)
+        if not path.exists():
+            raise SystemExit(f"scenario {sc!r} has no fixtures/{path.name}")
+        problems = check_manifest(store, json.loads(path.read_text()), only_fixture(sc))
+        if problems:
+            raise SystemExit(f"store does not match fixtures/{path.name}:\n" + "\n".join(problems[:20]))
     return mf
 
 
 def cmd_manifest(args) -> int:
     store = resolve_store(args.store)
-    files = build_manifest_files(store)
+    extra = getattr(args, "scenario", None)
+    if extra and extra in ALL_SCENARIOS:
+        raise SystemExit(f"{extra!r} is a pilot scenario; it is pinned by fixtures/MANIFEST.json")
+    scope = only_fixture(extra) if extra else fixture_scope(ALL_SCENARIOS)
+    files = {k: v for k, v in build_manifest_files(store).items() if scope(k)}
+    if extra and not files:
+        raise SystemExit(f"the store has no fixtures/{extra}/")
     mf = {"store_project": "aitasks_go", "store_subdir": "aidocs/shadow_q_store",
-          "store_commit": store_commit(store), "scenarios": list(ALL_SCENARIOS), "files": files}
+          "store_commit": store_commit(store), "scenarios": [extra] if extra else list(ALL_SCENARIOS),
+          "files": files}
+    target = extra_manifest_path(extra) if extra else HERE / "fixtures" / "MANIFEST.json"
     if args.write:
         from store import untracked_files
         missing = untracked_files(store, files)
@@ -1328,7 +1400,7 @@ def cmd_manifest(args) -> int:
                 print(f"  {m}")
             return 1
         (HERE / "fixtures").mkdir(exist_ok=True)
-        (HERE / "fixtures" / "MANIFEST.json").write_text(json.dumps(mf, indent=2, sort_keys=True) + "\n")
+        target.write_text(json.dumps(mf, indent=2, sort_keys=True) + "\n")
     print(f"MANIFEST:{len(files)} files; store_commit={mf['store_commit'][:12]}")
     return 0
 
@@ -1685,6 +1757,7 @@ def main(argv=None) -> int:
     sub.add_parser("plan")
     m = sub.add_parser("manifest")
     m.add_argument("--write", action="store_true")
+    m.add_argument("--scenario", help="pin one non-pilot fixture in fixtures/MANIFEST_<scenario>.json")
     for name in ("preflight", "smoke", "pilot", "judge", "rejudge", "summary", "classify"):
         s = sub.add_parser(name)
         s.add_argument("--batch", default="pilot")

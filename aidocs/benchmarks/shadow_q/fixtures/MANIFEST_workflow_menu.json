@@ -1,0 +1,15 @@
+{
+  "files": {
+    "fixtures/workflow_menu/PROVENANCE.md": "48cf7eb41499efe581a666cc804d2baf67d798b46985a18aeb9f6cb78967b9b0",
+    "fixtures/workflow_menu/context.txt": "875447a4d87fa55198915fbf941ad0a2568ced8497a22f8d1fcbdf31345fe6c7",
+    "fixtures/workflow_menu/phase.txt": "7d53cb8cacf559ff0015fad8417f80cd035588370b0673ff0454790d2a83ddc2",
+    "fixtures/workflow_menu/screen_1.txt": "f83803a782ab0e01f427d3d4e3d18fb46a6a8de2e5a62f30213b31791111c33e",
+    "fixtures/workflow_menu/task/_aitasks/t60/t60_2_m3_2g_go_test_adapter.md": "5f2d15f32376b21819e62c6c75e29329c0e0751724707a8388cb574b7369e4e2"
+  },
+  "scenarios": [
+    "workflow_menu"
+  ],
+  "store_commit": "413dcf5bcbf8b94428e73ff54f1ca9a210a659ee",
+  "store_project": "aitasks_go",
+  "store_subdir": "aidocs/shadow_q_store"
+}

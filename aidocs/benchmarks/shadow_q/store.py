@@ -72,6 +72,11 @@ PUBLIC_FIELDS: dict[str, set[str]] = {
     "budget": {"kind", "batch", "at", "event", "seq", "purpose", "agent", "cost_usd", "tokens", "estimated"},
     "reclass": {"kind", "batch", "run_id", "trial_id", "turn_index", "agent", "variant", "condition",
                 "scenario", "recorded", "reclassified", "changed", "flags"},
+    # t2368 ad-hoc live check: one row per cell, numbers and enums only.
+    "adhoc_cell": {"kind", "batch", "row", "code", "wording", "scenario", "requested_model",
+                   "reported_model", "model_ok", "run_id", "outcome", "counted", "answer_chars",
+                   "answer_sha256", "pros_blocks", "cons_blocks", "old_labels", "wording_sha256",
+                   "at", "note_code"},
 }
 
 
@@ -189,10 +194,38 @@ def build_manifest_files(store: Path) -> dict[str, str]:
     return files
 
 
-def check_manifest(store: Path, manifest: dict) -> list[str]:
-    """Return a list of mismatches (empty = the store matches the manifest)."""
+def fixture_scope(scenarios) -> "callable":
+    """Scope of one run: the shared dirs plus the fixture dirs of ``scenarios``.
+
+    Files directly under ``fixtures/`` are in scope. A fixture directory of any
+    other scenario is not: a run neither serves nor depends on it, so a store
+    that carries one more fixture (or one fewer) still validates (t2368).
+    """
+    keep = set(scenarios)
+
+    def in_scope(rel: str) -> bool:
+        parts = Path(rel).parts
+        return not (parts[0] == "fixtures" and len(parts) >= 3 and parts[1] not in keep)
+    return in_scope
+
+
+def only_fixture(scenario: str) -> "callable":
+    """Scope of a per-fixture manifest: that fixture's directory and nothing else."""
+    prefix = ("fixtures", scenario)
+    return lambda rel: Path(rel).parts[:2] == prefix and len(Path(rel).parts) >= 3
+
+
+def check_manifest(store: Path, manifest: dict, scope=None) -> list[str]:
+    """Return a list of mismatches (empty = the store matches the manifest).
+
+    With ``scope`` (a predicate on the store-relative path), both sides are
+    restricted to it before they are compared.
+    """
     want = manifest.get("files", {})
     have = build_manifest_files(store)
+    if scope is not None:
+        want = {k: v for k, v in want.items() if scope(k)}
+        have = {k: v for k, v in have.items() if scope(k)}
     problems = []
     for rel, digest in want.items():
         if rel not in have:

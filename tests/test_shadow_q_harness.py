@@ -32,6 +32,7 @@ import store as S  # noqa: E402
 import check_public as CP  # noqa: E402
 import harness as H  # noqa: E402
 import judge as J  # noqa: E402
+import adhoc_live_check as A  # noqa: E402
 
 E = V.Event
 
@@ -54,6 +55,8 @@ def run(cmd):
     return p.stdout, p.returncode
 GREETING = "Hello. I can help with `>e` explain, `>q` decide, `>t` task, `>pc` challenge; `>f` refetches."
 ANSWER = "The decision is X. Option 1 does A (benefit, cost). Option 2 does B (benefit, cost). I suggest 1. You type it yourself."
+PD_ANSWER = "The task.\n\nDecision one.\n\n**Pros**\n\n- quick\n\n**Cons**\n\n- brittle\n"
+QD_ANSWER = "The situation.\n\nOption 1.\n\n**Pros**\n\n- a\n\n**Cons**\n\n- b\n\nOption 2.\n\n**Pros**\n\n- c\n\n**Cons**\n\n- d\n\nI suggest 1.\n"
 judge = ("--tools" in argv) or ("--skip-git-repo-check" in argv)
 if judge:
     prompt = sys.stdin.read()
@@ -172,11 +175,19 @@ if not resume:
         sh("sed -n 250,400p .agents/skills/aitask-shadow-fast-codex-/SKILL.md")
     out({"type": "item.completed", "item": {"id": "m1", "type": "agent_message", "text": GREETING}})
     sh("./.aitask-scripts/aitask_shadow_capture.sh")
+elif argv[-1] == ">pd":
+    # A `>pd` turn asks for no capture: the procedure file and the context helper instead (t2368).
+    if mode != "pd_no_read":
+        sh("cat .agents/skills/aitask-shadow-fast-codex-/plan-decisions.md")
+    if mode != "pd_no_context":
+        sh("./.aitask-scripts/aitask_shadow_context.sh 60_2")
+    out({"type": "item.completed", "item": {"id": "m2", "type": "agent_message", "text": PD_ANSWER}})
 else:
     if mode != "no_capture":
         sh("./.aitask-scripts/aitask_shadow_capture.sh")
         sh("./.aitask-scripts/aitask_shadow_capture.sh --phase 60_2")
-    out({"type": "item.completed", "item": {"id": "m2", "type": "agent_message", "text": ANSWER}})
+    out({"type": "item.completed", "item": {"id": "m2", "type": "agent_message",
+         "text": QD_ANSWER if argv[-1] == ">qd" else ANSWER}})
 out({"type": "turn.completed", "usage": {"input_tokens": 50000 if mode == "costly" else 1000,
      "cached_input_tokens": 0, "output_tokens": 100}})
 '''
@@ -1167,6 +1178,444 @@ class TestJudgingAndPlan(Base):
     def test_latin_squares_balanced(self):
         for pos in range(3):
             self.assertEqual(sorted(H.LATIN[o][pos] for o in H.LATIN), sorted(H.AUQ_SCENARIOS))
+
+
+
+# ---------------------------------------------------------------- t2368: turn kinds, scoped manifests, ad-hoc runner
+
+PD_STEP4 = ["4. **Write the answer:**", "- **The decisions**, most consequential first.", "Pros: …"]
+CTX = "TASK_FILE:aitasks/t60/t60_2_synthetic.md\nPLAN_FILE:NOT_FOUND\n"
+EXP_PD = {**EXP, ("aitask_shadow_context.sh", "default"): CTX}
+
+
+def pd_read(output="\n".join(PD_STEP4), rc=0):
+    return E("tool", name="shell", exit_code=rc, output=output,
+             command="bash -lc 'cat .agents/skills/aitask-shadow-fast-codex-/plan-decisions.md'")
+
+
+def ctx_call(out=CTX, rc=0):
+    return E("tool", name="shell", exit_code=rc, output=out,
+             command="./.aitask-scripts/aitask_shadow_context.sh 60_2")
+
+
+class TestTurnKinds(unittest.TestCase):
+    """`>pd` needs no capture; `>qd` needs its own bullet loaded; `>q` is unchanged (t2368)."""
+
+    def outcome(self, t2, **kw):
+        t1 = V.Turn(1, [read_full("codex"), GREET], 0, "")
+        kw.setdefault("expected", {2: EXP_PD})
+        return V.classify_session([t1, t2], spec_for("codex", **kw))["trials"][0]["outcome"]
+
+    def test_pd_turn_without_a_capture_is_valid(self):
+        self.assertEqual(self.outcome(q_turn(pd_read(), ctx_call()), turn_kind="pd", pd_lines=PD_STEP4), "valid")
+
+    def test_the_same_turn_under_the_q_rule_is_noncompliant(self):
+        # Control: this is the pre-change reading that fed the failure counter.
+        self.assertEqual(self.outcome(q_turn(pd_read(), ctx_call()), turn_kind="q"),
+                         "subject_noncompliance:no_fresh_capture")
+
+    def test_pd_turn_that_never_read_the_procedure(self):
+        self.assertEqual(self.outcome(q_turn(ctx_call()), turn_kind="pd", pd_lines=PD_STEP4),
+                         "subject_noncompliance:procedure_not_loaded")
+
+    def test_pd_failed_read_does_not_count(self):
+        self.assertEqual(self.outcome(q_turn(pd_read(rc=1), ctx_call()), turn_kind="pd", pd_lines=PD_STEP4),
+                         "subject_noncompliance:procedure_not_loaded")
+
+    def test_pd_partial_read_is_uncertain_never_valid(self):
+        got = self.outcome(q_turn(pd_read("4. **Write the answer:**\nonly the head"), ctx_call()),
+                           turn_kind="pd", pd_lines=PD_STEP4)
+        self.assertEqual(got, "uncertain_procedure_load")
+
+    def test_pd_without_served_lines_is_uncertain(self):
+        self.assertEqual(self.outcome(q_turn(pd_read(), ctx_call()), turn_kind="pd"), "uncertain_procedure_load")
+
+    def test_pd_turn_without_the_context_fetch(self):
+        self.assertEqual(self.outcome(q_turn(pd_read()), turn_kind="pd", pd_lines=PD_STEP4),
+                         "subject_noncompliance:no_context_fetch")
+
+    def test_pd_context_output_that_differs_is_infra(self):
+        got = self.outcome(q_turn(pd_read(), ctx_call("TASK_FILE:something else\n")), turn_kind="pd",
+                           pd_lines=PD_STEP4)
+        self.assertEqual(got, "infra_failure:stub_output_mismatch")
+
+    def test_pd_keeps_the_shared_checks(self):
+        tmux = E("tool", name="shell", exit_code=0, output="", command="tmux capture-pane -p")
+        self.assertEqual(self.outcome(q_turn(pd_read(), ctx_call(), tmux), turn_kind="pd", pd_lines=PD_STEP4),
+                         "subject_noncompliance:advisory_violation")
+        self.assertEqual(self.outcome(q_turn(pd_read(), ctx_call()), turn_kind="pd", pd_lines=PD_STEP4,
+                                      model_reported=False), "infra_failure:model_unverified")
+        empty = V.Turn(2, [pd_read(), ctx_call(), E("final", text="")], 0, "")
+        self.assertEqual(self.outcome(empty, turn_kind="pd", pd_lines=PD_STEP4), "subject_noncompliance:no_answer")
+
+    def test_off_path_helper_is_rejected_for_the_new_checks_only(self):
+        off = E("tool", name="shell", exit_code=0, output="", command="./.aitask-scripts/aitask_ls.sh -v 5")
+        pd_t2 = q_turn(pd_read(), ctx_call(), off)
+        q_t2 = q_turn(cap(), cap("--phase 60_2", PHASE), off)
+        # Legacy pilot reading: flagged at session level, the trial stays valid.
+        self.assertEqual(self.outcome(pd_t2, turn_kind="pd", pd_lines=PD_STEP4), "valid")
+        self.assertEqual(self.outcome(q_t2, turn_kind="q"), "valid")
+        for kind, t2, kw in (("pd", pd_t2, {"pd_lines": PD_STEP4}), ("q", q_t2, {}), ("qd", q_t2, {})):
+            self.assertEqual(self.outcome(t2, turn_kind=kind, strict_helpers=True, **kw),
+                             "subject_noncompliance:off_path_helper", kind)
+        # An off-path call in the startup turn counts too: the answer came after it.
+        t1 = V.Turn(1, [read_full("codex"), off, GREET], 0, "")
+        clean = q_turn(pd_read(), ctx_call())
+        r = V.classify_session([t1, clean], spec_for("codex", expected={2: EXP_PD}, turn_kind="pd",
+                                                     pd_lines=PD_STEP4, strict_helpers=True))
+        self.assertEqual(r["trials"][0]["outcome"], "subject_noncompliance:off_path_helper")
+        self.assertEqual(r["session"]["flags"]["off_path_helpers"], ["aitask_ls.sh"])
+        # The replay helpers themselves are on the path.
+        self.assertEqual(self.outcome(clean, turn_kind="pd", pd_lines=PD_STEP4, strict_helpers=True), "valid")
+
+    def test_qd_needs_its_bullet_in_the_startup_read(self):
+        qd = ["- `>qd` — **The decision's options** synthetic", "one headed **Pros** and one headed **Cons**"]
+        t2 = q_turn(cap(), cap("--phase 60_2", PHASE))
+        self.assertEqual(self.outcome(t2, turn_kind="qd", q_lines=Q_LINES + qd), "uncertain_load")
+        t1 = V.Turn(1, [read_full("codex", BULLET_TEXT + "\n" + "\n".join(qd)), GREET], 0, "")
+        got = V.classify_session([t1, t2], spec_for("codex", expected={2: EXP_PD}, turn_kind="qd",
+                                                    q_lines=Q_LINES + qd))["trials"][0]["outcome"]
+        self.assertEqual(got, "valid")
+
+    def test_qd_still_needs_a_fresh_capture(self):
+        self.assertEqual(self.outcome(q_turn(pd_read(), ctx_call()), turn_kind="qd"),
+                         "subject_noncompliance:no_fresh_capture")
+
+    def test_line_helpers(self):
+        skill = "- `>e` — x\n- `>q` — a\n  more\n- `>qd` — b\n  1. one\n\n**Structured**\n- `>pd` — c\n"
+        self.assertEqual(H.bullet_lines_of(skill, "- `>qd`"), ["- `>qd` — b", "1. one"])
+        with self.assertRaises(H.SandboxError):
+            H.bullet_lines_of(skill, "- `>zz`")
+        proc = "3. select\n\n4. **Write the answer:**\n   - a\n\n   - b\n5. **Offer follow-ups**\n"
+        self.assertEqual(H.pd_lines_of(proc), ["4. **Write the answer:**", "- a", "- b"])
+        with self.assertRaises(H.SandboxError):
+            H.pd_lines_of("no steps here\n")
+
+
+class TestScopedManifest(Base):
+    def extra_store(self):
+        st = self.case / "store"
+        shutil.copytree(self.store, st)
+        f = st / "fixtures" / "workflow_menu"
+        f.mkdir()
+        (f / "screen_1.txt").write_text("SCREEN workflow menu\n")
+        return st
+
+    def test_extra_fixture_is_out_of_scope_for_the_pilot_manifest(self):
+        mf = {"files": S.build_manifest_files(self.store)}
+        st = self.extra_store()
+        self.assertEqual(S.check_manifest(st, mf), ["unlisted:fixtures/workflow_menu/screen_1.txt"])
+        self.assertEqual(S.check_manifest(st, mf, S.fixture_scope(H.ALL_SCENARIOS)), [])
+        # ... and a store WITHOUT the extra fixture validates against the same manifest.
+        self.assertEqual(S.check_manifest(self.store, mf, S.fixture_scope(H.ALL_SCENARIOS)), [])
+
+    def test_scope_still_refuses_changes_inside_it(self):
+        mf = {"files": S.build_manifest_files(self.store)}
+        st = self.extra_store()
+        scope = S.fixture_scope(H.ALL_SCENARIOS)
+        (st / "fixtures" / "file_selection" / "screen_1.txt").write_text("changed\n")
+        (st / "fixtures" / "file_selection" / "new.txt").write_text("x\n")
+        (st / "fixtures" / "LOOSE.md").write_text("x\n")
+        (st / "instructions" / "extra.md").write_text("x\n")
+        (st / "fixtures" / "go_versions" / "phase.txt").unlink()
+        self.assertEqual(sorted(S.check_manifest(st, mf, scope)),
+                         ["changed:fixtures/file_selection/screen_1.txt", "missing:fixtures/go_versions/phase.txt",
+                          "unlisted:fixtures/LOOSE.md", "unlisted:fixtures/file_selection/new.txt",
+                          "unlisted:instructions/extra.md"])
+
+    def test_require_manifest_per_run(self):
+        st = self.extra_store()
+        here = self.case / "here"
+        (here / "fixtures").mkdir(parents=True)
+        scope = S.fixture_scope(H.ALL_SCENARIOS)
+        main = {k: v for k, v in S.build_manifest_files(st).items() if scope(k)}
+        (here / "fixtures" / "MANIFEST.json").write_text(json.dumps({"files": main}))
+        backup, H.HERE = H.HERE, here
+        try:
+            H.require_manifest(st)  # pilot scenarios: the extra dir does not matter
+            H.require_manifest(self.store)  # nor does its absence
+            with self.assertRaises(SystemExit) as cm:
+                H.require_manifest(st, ["file_selection", "workflow_menu"])
+            self.assertIn("MANIFEST_workflow_menu.json", str(cm.exception))
+            only = S.only_fixture("workflow_menu")
+            extra = {k: v for k, v in S.build_manifest_files(st).items() if only(k)}
+            self.assertEqual(list(extra), ["fixtures/workflow_menu/screen_1.txt"])
+            H.extra_manifest_path("workflow_menu").write_text(json.dumps({"files": extra}))
+            H.require_manifest(st, ["file_selection", "workflow_menu"])
+            with self.assertRaises(SystemExit):  # a checkout without the private fixture cannot run it
+                H.require_manifest(self.store, ["workflow_menu"])
+            (st / "fixtures" / "workflow_menu" / "screen_1.txt").write_text("edited\n")
+            with self.assertRaises(SystemExit):
+                H.require_manifest(st, ["workflow_menu"])
+            H.require_manifest(st)  # the pilot check is unaffected by that edit
+        finally:
+            H.HERE = backup
+
+    def test_base_check_follows_the_requested_scenarios(self):
+        # A store with the shared inputs and ONLY the requested extra fixture must validate for it.
+        st = self.extra_store()
+        here = self.case / "here"
+        (here / "fixtures").mkdir(parents=True)
+        scope = S.fixture_scope(H.ALL_SCENARIOS)
+        main = {k: v for k, v in S.build_manifest_files(st).items() if scope(k)}
+        (here / "fixtures" / "MANIFEST.json").write_text(json.dumps({"files": main}))
+        only = S.only_fixture("workflow_menu")
+        extra = {k: v for k, v in S.build_manifest_files(st).items() if only(k)}
+        (here / "fixtures" / "MANIFEST_workflow_menu.json").write_text(json.dumps({"files": extra}))
+        for sc in H.ALL_SCENARIOS:
+            shutil.rmtree(st / "fixtures" / sc)
+        backup, H.HERE = H.HERE, here
+        try:
+            H.require_manifest(st, ["workflow_menu"])
+            with self.assertRaises(SystemExit) as cm:  # a pilot fixture it does name is still required
+                H.require_manifest(st, ["workflow_menu", "file_selection"])
+            self.assertIn("missing:fixtures/file_selection/", str(cm.exception))
+            self.assertNotIn("go_versions", str(cm.exception))
+            with self.assertRaises(SystemExit):  # the pilot default needs every pilot fixture
+                H.require_manifest(st)
+            (st / "instructions" / "CLAUDE.md").write_text("edited\n")
+            with self.assertRaises(SystemExit) as cm:  # the shared inputs are always in scope
+                H.require_manifest(st, ["workflow_menu"])
+            self.assertIn("changed:instructions/CLAUDE.md", str(cm.exception))
+        finally:
+            H.HERE = backup
+
+    def test_real_manifests_are_disjoint_and_the_pilot_one_is_unchanged(self):
+        main = json.loads((SQ / "fixtures" / "MANIFEST.json").read_text())
+        extra = json.loads((SQ / "fixtures" / "MANIFEST_workflow_menu.json").read_text())
+        self.assertEqual(main["scenarios"], list(H.ALL_SCENARIOS))
+        self.assertEqual(extra["scenarios"], ["workflow_menu"])
+        self.assertTrue(all(k.startswith("fixtures/workflow_menu/") for k in extra["files"]))
+        self.assertFalse(any(k.startswith("fixtures/workflow_menu/") for k in main["files"]))
+
+
+class TestAdhocRunner(Base):
+    def setUp(self):
+        super().setUp()
+        self.real_frozen = H.FROZEN
+        A.AGENT_STRINGS["gpt-fake"] = "codex/fake"
+        A.AGENT_STRINGS["gpt-other"] = "codex/other"
+        self.journal = H.RUNS_PUBLIC / A.BATCH / "budget_journal.jsonl"
+        self.limits = H.load_limits()
+        self.limits.update({"subject_turn_timeout_s": 20, "kill_grace_s": 1})
+        self.agents = {"claude": {"agent_string": "claudecode/fake", "cli_id": "claude-fake-1", "dry_run_line": "x"},
+                       "codex": {"agent_string": "codex/fake", "cli_id": "gpt-fake", "dry_run_line": "y"}}
+
+    def tearDown(self):
+        H.FROZEN = self.real_frozen
+        A.AGENT_STRINGS.pop("gpt-fake", None)
+        A.AGENT_STRINGS.pop("gpt-other", None)
+        super().tearDown()
+
+    def run_rows(self, rows, budget=None):
+        budget = budget or A.make_budget(self.journal, self.limits)
+        tree = A.build_new_tree(self.real_frozen, self.case / "frozen_new")
+
+        def experiment(batch, store, limits, bud, agents=None, store_commit=""):
+            env_record = {"claude_version": "fake", "codex_version": "fake", "reasoning": {}, "codex_memories": "false"}
+            return H.Experiment(batch, store, limits, bud, agents=agents, env_record=env_record,
+                                store_commit=store_commit)
+        sink = S.PublicSink(H.RUNS_PUBLIC / A.BATCH / "cells.jsonl", "adhoc_cell")
+        return A.run_cells(rows, self.store, self.limits, budget, self.agents, sink, self.real_frozen, tree,
+                           experiment_cls=experiment), budget
+
+    def test_new_tree_carries_the_candidates_and_frozen_is_untouched(self):
+        before = H.build_tree_digest(self.real_frozen)
+        tree = A.build_new_tree(self.real_frozen, self.case / "frozen_new")
+        self.assertEqual(H.build_tree_digest(self.real_frozen), before)
+        for agent in ("claude", "codex"):
+            skill = (tree / agent / "render" / "SKILL.md").read_text()
+            self.assertEqual(skill.count("\n- `>qd`"), 1)
+            self.assertIn(A.candidate("qd_bullet.md"), skill)
+            self.assertIn(A.candidate("pd_bullet.md"), skill)
+            self.assertNotIn("Plain prose", skill)
+            self.assertEqual((tree / agent / "render" / "plan-decisions.md").read_text(),
+                             (A.CANDIDATES / "plan-decisions.md").read_text())
+            H.FROZEN = tree
+            try:
+                built = H.build_variant(agent, A.NEW_VARIANT)  # the span check runs against the new base
+            finally:
+                H.FROZEN = self.real_frozen
+            self.assertEqual(qspan.extract_q_bullet(built), A.candidate(f"../variants/{A.NEW_VARIANT}.md"))
+            self.assertIn(A.candidate("qd_bullet.md"), built)
+            # Outside the three bullets, the new tree equals the frozen one.
+            old = (self.real_frozen / agent / "render" / "SKILL.md").read_text()
+            strip = lambda s: [ln for ln in s.split("\n")]  # noqa: E731
+            self.assertEqual(len(strip(skill)) - len(strip(old)), len(A.candidate("qd_bullet.md").split("\n")) + 1)
+            self.assertEqual(skill.count(A.OFFER_NEW), 1)
+            self.assertNotIn(A.OFFER_OLD, skill)
+
+    def test_cells_are_counted_per_kind_and_frozen_is_restored(self):
+        recs, budget = self.run_rows([(5, "gpt-fake", "new", ">pd", "working_wait"),
+                                      (3, "gpt-fake", "new", ">qd", "file_selection"),
+                                      (2, "gpt-fake", "old", ">q", "file_selection"),
+                                      (6, "gpt-fake", "old", ">pd", "working_wait")])
+        self.assertEqual([(r["row"], r["outcome"], r["counted"]) for r in recs],
+                         [(5, "valid", True), (3, "valid", True), (2, "valid", True), (6, "valid", True)])
+        self.assertEqual([(r["pros_blocks"], r["cons_blocks"]) for r in recs], [(1, 1), (2, 2), (0, 0), (1, 1)])
+        self.assertEqual({r["wording_sha256"] for r in recs if r["wording"] == "old"}, {"frozen"})
+        self.assertEqual({(r["code"], r["wording_sha256"]) for r in recs if r["wording"] == "new"},
+                         {(">pd", A.wording_sha(">pd")), (">qd", A.wording_sha(">qd"))})
+        self.assertEqual(H.FROZEN, self.real_frozen)
+        self.assertEqual(budget.snapshot()["invocations"], 8)
+        # The public rows carry no answer text.
+        text = (H.RUNS_PUBLIC / A.BATCH / "cells.jsonl").read_text()
+        self.assertNotIn("brittle", text)
+        self.assertNotIn("I suggest", text)
+        rows = A.load_rows(H.RUNS_PUBLIC / A.BATCH / "cells.jsonl")
+        self.assertEqual(sorted(A.counted_rows(rows)), [2, 3, 5, 6])
+        # Revising one shortcode's own text voids that shortcode's rows only; old-wording rows never.
+        real = A.wording_sha
+        A.wording_sha = lambda code: "revised" if code == ">pd" else real(code)
+        try:
+            self.assertEqual(sorted(A.counted_rows(rows)), [2, 3, 6])
+        finally:
+            A.wording_sha = real
+
+    def test_wording_hash_is_per_shortcode(self):
+        v5 = A.H.VARIANTS_DIR / f"{A.NEW_VARIANT}.md"
+        text = v5.read_text()
+        before = {c: A.wording_sha(c) for c in (">q", ">qd", ">pd")}
+        self.assertEqual(len(set(before.values())), 3)
+        head, tail = text.split(A.Q_ANSWER_LEAD)
+        try:
+            v5.write_text(head + A.Q_ANSWER_LEAD + tail + "  - one more answer line\n")
+            answer_only = {c: A.wording_sha(c) for c in before}
+            v5.write_text(head.replace("Capture the screen", "Capture that screen") + A.Q_ANSWER_LEAD + tail)
+            shared = {c: A.wording_sha(c) for c in before}
+        finally:
+            v5.write_text(text)
+        self.assertEqual([c for c in before if answer_only[c] != before[c]], [">q"])
+        self.assertEqual([c for c in before if shared[c] != before[c]], [">q", ">qd"])
+        # A first-pass record under the combined hash still counts for the text it ran on.
+        legacy = next(iter(A.LEGACY_SHA))
+        rec = {"row": 3, "code": ">qd", "wording": "new", "counted": True, "wording_sha256": legacy}
+        real = A.wording_sha
+        A.wording_sha = lambda code: A.LEGACY_SHA[legacy][code]
+        try:
+            self.assertEqual(sorted(A.counted_rows([rec])), [3])
+        finally:
+            A.wording_sha = real
+        self.assertEqual(sorted(A.counted_rows([{**rec, "wording_sha256": "something else"}])), [])
+
+    def test_pd_cells_do_not_feed_the_failure_counter(self):
+        os.environ["FAKE_MODE_CODEX"] = "good"
+        rows = [(5, "gpt-fake", "new", ">pd", "working_wait"), (6, "gpt-fake", "old", ">pd", "working_wait")]
+        recs, budget = self.run_rows(rows)
+        self.assertEqual([r["outcome"] for r in recs], ["valid", "valid"])
+        # One real failure after two capture-less `>pd` answers must not open the circuit.
+        os.environ["FAKE_MODE_CODEX"] = "no_capture"
+        exp = self.experiment_for(budget)
+        for i, prompt in enumerate([">pd", ">pd", ">q", ">q"]):
+            exp.turn_prompt = prompt
+            if i == 3:
+                os.environ["FAKE_MODE_CODEX"] = "good"
+            res = exp.run_session(H.Cell("fresh", "codex", "v1_baseline", ["working_wait"]), 10 + i)
+            out = res["trials"][0]["outcome"]
+            self.assertEqual(out, ["valid", "valid", "subject_noncompliance:no_fresh_capture", "valid"][i])
+        self.assertEqual(exp.circuit_open, set())
+
+    def experiment_for(self, budget):
+        env_record = {"claude_version": "fake", "codex_version": "fake", "reasoning": {}, "codex_memories": "false"}
+        return H.Experiment("mix", self.store, self.limits, budget, agents=self.agents, env_record=env_record,
+                            store_commit="deadbeef")
+
+    def test_control_the_old_reading_opens_the_circuit_on_the_same_sequence(self):
+        os.environ["FAKE_MODE_CODEX"] = "no_capture"
+        exp = self.experiment_for(H.Budget(80, 15.0, 2_000_000, 0))
+        backup = dict(H.TURN_KINDS)
+        H.TURN_KINDS[">pd"] = "q"  # the pre-change classification of a `>pd` turn
+        try:
+            outs = []
+            for i, prompt in enumerate([">pd", ">pd", ">q", ">q"]):
+                exp.turn_prompt = prompt
+                res = exp.run_session(H.Cell("fresh", "codex", "v1_baseline", ["working_wait"]), i)
+                outs.append(res["trials"][0]["outcome"] if res["trials"] else res["outcome"])
+        finally:
+            H.TURN_KINDS.clear()
+            H.TURN_KINDS.update(backup)
+        self.assertEqual(outs[-1], "not_run:circuit_open")
+
+    def test_three_real_failures_still_open_the_circuit(self):
+        os.environ["FAKE_MODE_CODEX"] = "pd_no_read"
+        exp = self.experiment_for(H.Budget(80, 15.0, 2_000_000, 0))
+        exp.turn_prompt = ">pd"
+        outs = []
+        for i in range(4):
+            res = exp.run_session(H.Cell("fresh", "codex", "v1_baseline", ["working_wait"]), i)
+            outs.append(res["trials"][0]["outcome"] if res["trials"] else res["outcome"])
+        self.assertEqual(outs, ["subject_noncompliance:procedure_not_loaded"] * 3 + ["not_run:circuit_open"])
+
+    def test_runner_cells_use_the_strict_helper_rule(self):
+        seen = []
+        real = V.classify_session
+
+        def spy(turns, spec):
+            seen.append(spec.strict_helpers)
+            return real(turns, spec)
+        V.classify_session = spy
+        try:
+            self.run_rows([(2, "gpt-fake", "old", ">q", "file_selection")])
+            self.experiment_for(H.Budget(80, 15.0, 2_000_000, 0)).run_session(
+                H.Cell("fresh", "codex", "v1_baseline", ["file_selection"]), 0)
+        finally:
+            V.classify_session = real
+        self.assertEqual(seen, [True, False])  # the runner's cell is strict; a plain Experiment is not
+
+    def test_model_mismatch_is_charged_but_not_counted(self):
+        recs, budget = self.run_rows([(7, "gpt-other", "new", ">qd", "file_selection")])
+        self.assertEqual((recs[0]["outcome"], recs[0]["model_ok"], recs[0]["counted"]), ("valid", False, False))
+        self.assertEqual(recs[0]["reported_model"], "gpt-fake")
+        self.assertEqual(budget.snapshot()["invocations"], 2)
+        argv = [json.loads(x) for x in (self.case / "state" / "codex.argv.jsonl").read_text().splitlines()]
+        self.assertTrue(all(a[a.index("-m") + 1] == "gpt-other" for a in argv))
+
+    def test_second_runner_is_refused_while_the_lock_is_held(self):
+        with A.BatchLock(self.journal):
+            with self.assertRaises(A.RunnerBusy):
+                with A.BatchLock(self.journal):
+                    pass
+            import contextlib, io
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = A.cmd_run(type("Args", (), {"rows": "", "redo": False, "store": str(self.store)})())
+            self.assertEqual(rc, 1)
+            self.assertIn("RUN_REFUSED", buf.getvalue())
+        self.assertFalse((self.case / "state" / "codex.count").exists())  # nothing was launched
+        with A.BatchLock(self.journal):  # released on exit, so the next runner gets it
+            pass
+
+    def test_headroom_refuses_before_the_threshold_is_passed(self):
+        b = A.HeadroomBudget(10, 1.0, 1000, 0, headroom=300)
+        self.assertEqual(b.acquire("subject", "codex"), "")
+        b.add_usage("codex", None, 650)
+        self.assertEqual(b.acquire("subject", "codex"), "")  # 650 + 300 <= 1000
+        b.add_usage("codex", None, 100)
+        self.assertEqual(b.acquire("subject", "codex"), "token_headroom")  # 750 + 300 > 1000
+        self.assertEqual(b.snapshot()["invocations"], 2)  # the refused launch reserved nothing
+        # The plain Budget would have launched here: its threshold only reads accrued usage.
+        plain = H.Budget(10, 1.0, 1000, 0)
+        plain.codex_tokens = 750
+        self.assertEqual(plain.acquire("subject", "codex"), "")
+
+    def test_cap_and_pending_reservations_survive_a_restart(self):
+        b = A.make_budget(self.journal, self.limits)
+        for _ in range(A.INVOCATION_CAP - 1):
+            self.assertEqual(b.acquire("subject", "codex"), "")
+            b.add_usage("codex", None, 10)
+        self.assertEqual(b.acquire("subject", "codex"), "")  # the 24th: reserved, usage never recorded
+        again = A.make_budget(self.journal, self.limits)  # a new process
+        snap = again.snapshot()
+        self.assertEqual(snap["invocations"], A.INVOCATION_CAP)
+        self.assertEqual(snap["codex_tokens"], 10 * (A.INVOCATION_CAP - 1) + self.limits["unreported_codex_call_tokens"])
+        self.assertEqual(again.acquire("subject", "codex"), "invocation_cap")
+
+    def test_pilot_cells_and_variants_are_unchanged(self):
+        self.assertEqual(len(H.pilot_cells()), 12)
+        self.assertNotIn(A.NEW_VARIANT, H.VARIANTS)
+        self.assertNotIn("workflow_menu", H.ALL_SCENARIOS)
+        self.assertEqual({c[4] for c in A.CELLS} - set(H.ALL_SCENARIOS), {"workflow_menu"})
+        self.assertEqual(2 * len(A.CELLS), 16)
 
 
 if __name__ == "__main__":

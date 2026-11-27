@@ -144,7 +144,8 @@ you read the followed agent's screen — the first capture *and every later
 refetch* — glance at the new state and, if it makes one of your capabilities
 obviously useful, offer it without waiting to be asked — e.g. the screen now
 shows an `AskUserQuestion`, or the agent has stopped and is waiting on the user
-→ offer `>q` to help the user decide what to do; a plan is on screen
+→ offer `>q` to help the user decide what to do (`>qd` for a full comparison
+of its options); a plan is on screen
 awaiting approval → offer to explain it, challenge it, or surface its
 assumptions. Because the followed agent moves through different states as it
 works, what is relevant changes between refetches — re-evaluate on each one. This
@@ -279,25 +280,53 @@ costs one short sentence, never a refusal.
   Explanation only: give no recommendation; when the user wants to know what
   to *do*, that is `>q`.
 - `>q` — **Help me decide what to do now** ("help me decide", "what should I
-  do?", "what do I answer?", "explain it simply and help me decide") — in
-  **every** state the followed agent can be in, not only when it is asking a
-  question:
+  do?", "what do I answer?", "explain it simply and help me decide") — the
+  quick answer, in **every** state the followed agent can be in, not only
+  when it is asking a question. Any ask for decision help that does not
+  explicitly ask for a comparison is `>q`. `>qd` below is the full
+  comparison. Both follow these steps:
   1. **Capture the screen again first.** Run Step 1 and re-read `--phase`, even
      if you captured recently.
   2. **Gather whatever context the decision needs** — you are not limited to
      the followed agent's captured output.
-  3. **Explain the situation in simple words.**
-  4. **Then the decision.**
-     - **An `AskUserQuestion` is on screen:** explain each option and its
-       trade-offs and **suggest** an answer with your reasoning.
-     - **Any other state** (still working, stuck or erroring, a plan waiting
-       for approval, finished): list the realistic next moves — wait, approve
-       the plan, answer, interrupt or redirect the agent, or ask for a deeper
-       shadow capability such as `>d`, `>pc` or `>i` — and recommend one with a
-       short reason. A deeper capability is **offered by its shortcode,
-       never started on your own**; the user asks for it.
+  3. **Work out the choices.** A question on screen: the options it offers.
+     **No question on screen** (still working, stuck or erroring, a plan
+     waiting for approval, finished): the realistic next moves — wait,
+     approve the plan, answer, interrupt or redirect the agent, or ask for a
+     deeper shadow capability such as `>d`, `>pc` or `>i`. A deeper
+     capability is **offered by its shortcode, never started on your own**;
+     the user asks for it.
+  4. **Write the answer** for the code that was asked.
   5. Remind the user that whatever they decide, they type it into the followed
      agent themselves — you do not.
+
+  **The `>q` answer is short** and has no pros and cons lists. The user wants
+  it in this order:
+  - first, before any recommendation, what is being decided and why it
+    matters, in one or two sentences of simple words;
+  - then, when the followed agent recommends an option, which one and its
+    reason;
+  - last, your recommendation, with a short reason tied to this task. When it
+    differs from the followed agent's, say why its reason does not hold here.
+- `>qd` — **The decision's options, with their pros and cons** ("compare the
+  options", "pros and cons of each option", "weigh the options") — the full
+  comparison, only when a comparison is explicitly asked for. Follow steps 1,
+  2, 3 and 5 of `>q`, and write the answer in this order:
+  - **The situation in simple words**, first, before any recommendation: what
+    is happening and what has to be decided, with the background someone new
+    to it would need.
+  - **Each substantive option**: what choosing it does in practice, then two
+    lists, one headed **Pros** and one headed **Cons**, one real point per
+    item. The two separate lists are the format the user wants: a sentence
+    that mixes a benefit and a cost does not replace them. The menu's own
+    controls, such as free text or chat, are not options. Every point is
+    specific to this situation: what the user gains or loses for this task.
+    Never invent a point to fill a list. When an option has no real downside,
+    its Cons list is one item saying so. When only one option is realistic,
+    say why and skip the lists.
+  - **Your recommendation**, after the comparison, with the reason drawn from
+    this task's facts. When it differs from the followed agent's, say why its
+    reason does not hold here.
 
 **Structured analyses (read and follow the sub-procedure file):**
 
@@ -310,12 +339,12 @@ costs one short sentence, never a refusal.
   capture, not as a proactive offer.
 - `>pd` — **The plan's design decisions, with their pros and cons** ("explain
   the design decisions", "pros and cons of this plan", "why did it choose this
-  approach?") → read and follow `plan-decisions.md`. Plain prose: the task in
-  brief, then only the choices that were real trade-offs — each with its
-  realistic alternative, the plan's stated reason, and its pros and cons —
-  never a complete tour of the plan. Not a concern producer, so it does not
-  compose with `>r`. **Never emit it unprompted** — not at startup, not after a
-  capture, not as a proactive offer.
+  approach?") → read and follow `plan-decisions.md`. The task in brief, then
+  only the choices that were real trade-offs — each with its realistic
+  alternative, the plan's stated reason, then a list of its pros and a list
+  of its cons — never a complete tour of the plan. Not a concern producer, so
+  it does not compose with `>r`. **Never emit it unprompted** — not at
+  startup, not after a capture, not as a proactive offer.
 - `>px` — **Explain a plan to a non-expert** → read and follow `plan-explain.md`.
   (Goes beyond a plain-terms summary: it surfaces the technical subjects the plan
   rests on and offers per-subject introductions + motivations.)

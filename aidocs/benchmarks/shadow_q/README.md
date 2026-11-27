@@ -27,6 +27,48 @@ aitasks_go repository.
 | `limits.json`, `matrix.json` | the frozen pilot limits, and the proposed (unapproved) main matrix |
 | `runs/<batch>/` | numbers-only JSONL: sessions, trials, invocations, scores, preflight |
 | `pilot_report.md` | the pilot's measured numbers, harness issues and open decisions |
+| `scan_sessions.py` | free, numbers-only scan of local shadow session logs: per shortcode, model and skill text (old / new / unknown), how many answers carry separate Pros and Cons lists (t2368) |
+| `adhoc_live_check.py`, `t2368/`, `runs/t2368/` | the t2368 live check of the production `>q` / `>qd` / `>pd` wording (see below) |
 
-Tests: `python3 tests/test_shadow_q_harness.py` (offline; fake CLIs and a
+## The t2368 production wording check
+
+t2368 changed production: `>q` became a short answer, `>qd` was added as the
+full comparison with a Pros list and a Cons list per option, and `>pd` asks for
+the same two lists per decision. `frozen/` and `variants/v1`-`v4` still hold
+the text from before that change, by design, so they no longer describe
+production.
+
+`adhoc_live_check.py` ran the changed wording on the real Codex CLI before it
+was committed. It reuses this harness with four additions:
+- **A turn prompt.** `Experiment.turn_prompt` (default `>q`) is what every
+  non-startup turn sends. The validator's turn kind follows it: `q` and `qd`
+  need a fresh screen and phase capture, `pd` needs the `plan-decisions.md`
+  read and the context fetch instead.
+- **A strict helper rule.** With `Experiment.strict_helpers` (the runner sets
+  it), a trial is not valid when the session called a `.aitask-scripts` helper
+  outside the replay set. The pilot only flagged such calls, and its records
+  keep that reading.
+- **A candidate tree.** New-wording cells run on a copy of `frozen/` with the
+  files in `t2368/` and `variants/v5_quick.md` applied. `frozen/` is not
+  touched. `verify-production` checks that production is byte-equal to those
+  candidates.
+- **A fifth fixture, `workflow_menu`.** A routine workflow decision with the
+  followed agent's recommendation on screen. It is pinned by its own
+  `fixtures/MANIFEST_workflow_menu.json`, and only a run that names it requires
+  it. `require_manifest` checks the shared directories plus the fixtures of the
+  scenarios a run uses, so `pilot`, `preflight` and `smoke` work on a store
+  checkout with or without this fixture. The cells that use it need a store
+  checkout that has it.
+
+`runs/t2368/cells.jsonl` holds one numbers-only row per attempted cell. A
+new-wording row counts only while its shortcode's candidate text is unchanged.
+`scan_sessions.py` measures the same answer shape on real use, with the old
+and new skill text as separate samples. An answer joins a sample only when a
+read of the skill file before it can be attributed to that file alone. The
+shadow often reads `plan-decisions.md` in the same call as a screen capture,
+and a capture can show skill text, so roughly half of the `>pd` answers
+measured for t2368 class as `unknown` and stay out of both samples.
+
+Tests: `python3 tests/test_shadow_q_harness.py` and
+`python3 tests/test_shadow_scan_sessions.py` (offline; fake CLIs and a
 synthetic store).
