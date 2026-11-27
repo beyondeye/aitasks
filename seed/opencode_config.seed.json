@@ -27,6 +27,7 @@
       "./.aitask-scripts/aitask_change_surface.sh *": "allow",
       "./.aitask-scripts/aitask_changelog.sh *": "allow",
       "./.aitask-scripts/aitask_claim_id.sh *": "allow",
+      "./.aitask-scripts/aitask_doc_review.sh *": "allow",
       "./.aitask-scripts/aitask_explain_context.sh *": "allow",
       "./.aitask-scripts/aitask_followup_backfill.sh *": "allow",
       "./.aitask-scripts/aitask_learn_wrappers.sh *": "allow",

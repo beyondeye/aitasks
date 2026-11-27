@@ -20,6 +20,7 @@ prefix_rule(pattern = ["./.aitask-scripts/aitask_contribution_check.sh"], decisi
 prefix_rule(pattern = ["./.aitask-scripts/aitask_contribution_review.sh"], decision = "allow", justification = "Aitasks helper script")
 prefix_rule(pattern = ["./.aitask-scripts/aitask_create.sh"], decision = "allow", justification = "Aitasks helper script")
 prefix_rule(pattern = ["./.aitask-scripts/aitask_create_manual_verification.sh"], decision = "allow", justification = "Aitasks helper script")
+prefix_rule(pattern = ["./.aitask-scripts/aitask_doc_review.sh"], decision = "allow", justification = "Aitasks helper script")
 prefix_rule(pattern = ["./.aitask-scripts/aitask_explain_cleanup.sh"], decision = "allow", justification = "Aitasks helper script")
 prefix_rule(pattern = ["./.aitask-scripts/aitask_explain_context.sh"], decision = "allow", justification = "Aitasks helper script")
 prefix_rule(pattern = ["./.aitask-scripts/aitask_explain_extract_raw_data.sh"], decision = "allow", justification = "Aitasks helper script")

@@ -40,7 +40,7 @@ The central skill of the aitasks framework. This is a full development lifecycle
 - **Direct task selection** — `/aitask-pick 10` selects a parent task; `/aitask-pick 10_2` selects a specific child task. Both formats skip the interactive selection step and show a brief summary for confirmation (skippable via profile)
 - **Task decomposition** — During planning, if a task is assessed as high complexity, offers to break it into child subtasks. Each child task is created with detailed context (key files, reference patterns, implementation steps, verification) so it can be executed independently in a fresh context
 - **Plan mode integration** — Uses the active agent's planning flow for codebase exploration and plan design. When an existing plan file is found, offers: "Use current plan" (skip planning), "Verify plan" (check against current code), or "Create from scratch". Plan approval is always required
-- **Review cycle** — After implementation, the user reviews changes before any commit. The "Need more changes" option creates numbered change request entries in the plan file, then loops back to review. Each iteration is tracked with timestamps
+- **Review cycle** — After implementation, the user reviews changes before any commit. The "Need more changes" option creates numbered change request entries in the plan file, then loops back to review. Each iteration is tracked with timestamps. When the task changed documentation pages, the agent checks those pages before each review round and shows you what it found
 - **Issue update integration** — When archiving a task that has a linked `issue` field, offers to update the linked issue: close with implementation notes, comment only, close silently, or skip. Uses `ait issue-update` which auto-detects associated commits and extracts plan notes
 - **Abort handling** — Available at multiple checkpoints (after planning, after implementation). Reverts task status, optionally deletes the plan file, cleans up worktree/branch if created, and commits the status change
 - **Branch/worktree support** — Optionally creates an isolated git worktree at `aiwork/<task_name>/` on a new `aitask/<task_name>` branch. After implementation, merges back to the base branch and cleans up the worktree and branch
@@ -68,6 +68,10 @@ why both are advisory, and why the preflight ships off.
 ## Build Verification
 
 The skill can optionally verify the build after implementation. See [Build Verification](build-verification/) for configuration details.
+
+## Documentation Review
+
+When a task changes documentation pages, the review step checks them against your project's doc-update guide, the file that sets the project's documentation rules. It does this before each review round. If a page changes after that check, the page is checked again and nothing is committed until you have seen the new result. See [Documentation Review](documentation-review/) for what is checked, what you are shown and when a commit is held back.
 
 ## Commit Attribution
 

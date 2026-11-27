@@ -18,7 +18,11 @@
 #   - the step-6 log names reader= with all six values;
 #   - the review skill resolves the guide via the config resolver, reads the guide
 #     only through `## Reader levels`, copies none of the guide's prose-rule
-#     bullets, and skips level check + fresh-reader without a level model.
+#     bullets, and skips level check + fresh-reader without a level model;
+#   - (t2369) evidence mode: the review skill reads the frozen guide copy, gives
+#     its verdict on a snapshot and reports it as evidence=; gate step 3b runs
+#     `begin` before the review and records the REPORTED evidence with
+#     claims=not-run, computing no hash of its own.
 #
 # Controls (each check is shown to be able to fail):
 #   - every gate check (G_*) fails against the gate text before this task, read
@@ -91,6 +95,24 @@ check_gate() {
     if [[ -n "$l3" && -n "$l3b" && -n "$l4" ]] && (( l3 < l3b && l3b < l4 )); then ok=1; fi
     out_check G_review_step_between_3_and_4 "$ok"
     out_check G_review_runs_doc_review_skill "$(all_of "$s3b" '.claude/skills/aitask-docs-review/SKILL.md' '--caller gate')"
+
+    # t2369: the guide and the procedure are frozen BEFORE the review reads them,
+    # and the gate records the evidence the review reported -- never a hash it
+    # computes itself after the review.
+    local lbegin lfollow
+    lbegin="$(printf '%s\n' "$s3b" | grep -nF -- 'aitask_doc_review.sh begin <task-id>' | head -n1 | cut -d: -f1)"
+    lfollow="$(printf '%s\n' "$s3b" | grep -nF -- 'Read and follow' | head -n1 | cut -d: -f1)"
+    ok=0
+    if [[ -n "$lbegin" && -n "$lfollow" ]] && (( lbegin < lfollow )) \
+        && has "$s3b" 'PROCEDURE_COPY' && has "$s3b" '--evidence <task-id> --review-key <key>'; then ok=1; fi
+    out_check G_review_begins_before_review "$ok"
+    ok=0
+    if has "$s3b" 'aitask_doc_review.sh stamp <task-id> --review-key <key>' \
+        && has "$s3b" '--snapshot <evidence sha>' \
+        && has "$s3b" '--claims not-run --source gate:<run-id>' && has "$s3b" '**Compute no hash here.**' \
+        && has "$s3b" 'as reported' \
+        && ! has "$s3b" 'aitask_doc_review.sh digest' && ! has "$s3b" 'sha256sum' && ! has "$s3b" 'shasum'; then ok=1; fi
+    out_check G_review_records_reported_evidence "$ok"
 
     # Step 3: complete drafts plus a .base taken first, drafted from the .base.
     out_check G_step3_writes_draft_and_base "$(all_of "$s3" 'docs_updated_<run-id>_drafts' '<page path>.draft' '<page path>.base' 'complete')"
@@ -182,6 +204,14 @@ check_skill() {
     out_check S_moved_fact_reuses_existing_draft "$(all_of "$body" '**The owning page already has a `.draft` there:**' 'leave its `.base` exactly as it is' 'Never re-copy the live' '**It has no draft yet:**' 'within the budget, Step 4) in this same call')"
     out_check S_fresh_reader_page_text_inline "$(all_of "$body" 'the page text, inline' 'not to open files')"
     out_check S_no_level_model_skips "$(all_of "$s6" 'skip the level check and the fresh-reader test' '`level=not-run(no-level-model)`' '`reader=not-run(no-level-model)`' '`BUDGET_USED:0`')"
+
+    # t2369, evidence mode: the guide is the frozen copy, the verdict is on a
+    # snapshot, and the report names that snapshot.
+    local sev
+    sev="$(sec "$sk" '^## Evidence mode')"
+    out_check S_evidence_guide_is_frozen_copy "$(all_of "$sev" '`GUIDE_COPY:`' 'never read the live' '`<key>` is the only key this call uses')"
+    out_check S_evidence_verdict_on_snapshot "$(all_of "$sev" 'aitask_doc_review.sh snapshot <task-id> -- <page path>' '--from <draft file>' '**on the snapshot file**' 'take a new snapshot and repeat the pass')"
+    out_check S_evidence_reported "$(all_of "$body" '`evidence=<sha>`' '`REVIEW_KEY:<key>`' 'never hashes a file itself' '[--evidence <task-id> --review-key <key>]')"
 }
 
 # expect_all <desc-prefix> <ok|fail> <check output> — one assertion per CHECK line.
@@ -257,6 +287,35 @@ expect_one "mutant: a second guide heading read by name is caught" S_reader_leve
 m="$(mutant five_values)"
 grep -v 'not-run(cap)' "$SKILL" > "$m"
 expect_one "mutant: a missing reader= value is caught" S_reader_six_values fail "$(check_skill "$m" "$GUIDE")"
+
+# t2369 evidence mode.
+m="$(mutant live_guide)"
+grep -v 'GUIDE_COPY' "$SKILL" > "$m"
+expect_one "mutant: reading the guide from its live path is caught" S_evidence_guide_is_frozen_copy fail "$(check_skill "$m" "$GUIDE")"
+
+m="$(mutant verdict_on_live_file)"
+grep -v 'on the snapshot file' "$SKILL" > "$m"
+expect_one "mutant: a verdict on a file that can still change is caught" S_evidence_verdict_on_snapshot fail "$(check_skill "$m" "$GUIDE")"
+
+m="$(mutant no_evidence_reported)"
+grep -v 'evidence=<sha>' "$SKILL" > "$m"
+expect_one "mutant: a report without the evidence snapshot is caught" S_evidence_reported fail "$(check_skill "$m" "$GUIDE")"
+
+# t2369 gate recording: targeted mutants of the real gate text (the pinned
+# pre-change control above already fails both checks wholesale).
+gmutant() { cp "$GATE" "$FIXTURE_ROOT/$1.md"; echo "$FIXTURE_ROOT/$1.md"; }
+
+m="$(gmutant gate_hashes_draft)"
+awk '{print} /^\*\*Record what was reviewed\.\*\*/ {print "First run `aitask_doc_review.sh digest -- <draft>` on each draft."}' "$GATE" > "$m"
+expect_one "mutant: a gate that hashes the draft itself is caught" G_review_records_reported_evidence fail "$(check_gate "$m")"
+
+m="$(gmutant gate_no_claims_marker)"
+sed 's/--claims not-run --source gate:<run-id>/--claims ok --source gate:<run-id>/' "$GATE" > "$m"
+expect_one "mutant: a gate recording claims it never checked is caught" G_review_records_reported_evidence fail "$(check_gate "$m")"
+
+m="$(gmutant gate_begin_after_review)"
+grep -vF 'aitask_doc_review.sh begin <task-id>' "$GATE" > "$m"
+expect_one "mutant: a review that starts before the guide is frozen is caught" G_review_begins_before_review fail "$(check_gate "$m")"
 
 m="$(mutant moved_fact_recopy)"
 grep -v -F -- 'leave its `.base` exactly as it is' "$SKILL" > "$m"

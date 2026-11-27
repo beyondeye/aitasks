@@ -233,6 +233,32 @@ A `review_approved` pass is recordable only for a commit made this way
 from running `git commit` itself; what the guard ensures is that such a
 commit never acquires a recorded review approval.
 
+The task workflow puts its **final documentation guard**
+(`aitask_doc_review.sh guard --receipt <session_id>:<receipt_id>`, see
+`aidocs/framework/doc_review_record.md`) in front of `commit-approved`. That
+guard checks the documentation pages among the bound paths against the
+documentation review the approval prompt showed. It must not block the retry of
+a run that already landed its commit, so it first asks
+`aitask_gate.sh commit-outcome <task> <session_id>:<receipt_id>`, a read-only
+verb that prints one line and always exits 0:
+
+| Line | Meaning |
+| --- | --- |
+| `COMMIT_OUTCOME:none` | no question state, no such occurrence in this checkout, or it has no consumption |
+| `COMMIT_OUTCOME:prepared\|<commit>` | claimed for `t<task>:review_approved` with a recorded commit that is not on its bound branch |
+| `COMMIT_OUTCOME:applied\|<commit>` | the same, and the commit is an ancestor of the bound branch — the test `commit()` uses to answer `duplicate` |
+| `COMMIT_OUTCOME:other\|<reason>` | claimed by another consumer or receipt (`conflict`), `revoked`, or carrying no commit (`no_commit`): `commit-approved` would refuse it |
+| `COMMIT_OUTCOME:unknown\|<reason>` | the state could not be read; not an answer |
+
+Only `applied` exempts a receipt from the guard: nothing new can land, and
+`commit-approved` answers `duplicate`. A `prepared` receipt is guarded like one
+with no commit, because `commit-approved` would build its commit again on the
+current tip and move the branch. The verb opens the database read-only and
+reads the occurrence row directly — it builds no `Store` (whose constructor
+creates tables and sets the file mode) and never calls `Store.status()` (which
+persists a revocation) — so it leaves the state byte-identical, and it does not
+create the database to say there is none.
+
 ### Merging an approved revision
 
 `aitask_merge_task.sh begin` is the merge boundary. In a Codex tool shell it

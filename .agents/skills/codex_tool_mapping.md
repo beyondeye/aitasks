@@ -186,16 +186,40 @@ accepted:
   acknowledges the claim. Do not call `aitask_question_consume` for any of
   the three gates yourself.
 - **The review commit.** Do not run `git commit` for the reviewed change.
-  Write the commit message to a file and run:
+  Write the commit message to a file and run `commit-approved` **behind the
+  workflow's final documentation guard**, as one command:
 
   ```bash
-  ./.aitask-scripts/aitask_gate.sh commit-approved <task_id> \
-      <session_id>:<receipt_id> <message-file>
+  if ./.aitask-scripts/aitask_doc_review.sh guard <task_id> \
+       --receipt <session_id>:<receipt_id> \
+       --committing <doc page among the review question's artifacts>... \
+       --committing-deleted <doc page among its deleted paths>... \
+       -- <documentation set>...; then
+    ./.aitask-scripts/aitask_gate.sh commit-approved <task_id> \
+        <session_id>:<receipt_id> <message-file>
+  else
+    rc=$?
+    echo "DOC_GUARD_FAILED:$rc"
+    exit "$rc"
+  fi
   ```
 
-  It commits exactly the `artifacts` and `deleted` paths of the review
-  question, with the content they had when you asked, onto the branch that
-  was checked out then. `COMMIT:committed|<commit>` or
+  The guard's arguments come from the workflow's Documentation Review
+  Procedure (`doc-review.md`, `## Final commit guard`, item 5): the
+  documentation pages among the review question's `artifacts` go under
+  `--committing`, those among its `deleted` paths under `--committing-deleted`.
+  Keep the `else` branch — a bare `if …; then …; fi` returns 0 when the guard
+  fails. A task with no documentation passes the guard.
+
+  **`DOC_GUARD_FAILED:<rc>`** means the documentation guard stopped before
+  `commit-approved` ran in this call. Do not conclude that the receipt is
+  unclaimed or that no commit exists. Read the `RECEIPT_OUTCOME:` line the
+  guard printed and follow item 5 of that section, which says what to do for
+  `none`, `prepared` and `unknown`; this file does not restate it.
+
+  `commit-approved` commits exactly the `artifacts` and `deleted` paths of the
+  review question, with the content they had when you asked, onto the branch
+  that was checked out then. `COMMIT:committed|<commit>` or
   `COMMIT:duplicate|<commit>` means the commit exists; then record the gate
   as above with the same `approval=`. `COMMIT_REFUSED:<reason>` (exit 3)
   means nothing was committed: a reviewed file changed

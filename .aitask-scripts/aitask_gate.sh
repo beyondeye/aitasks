@@ -207,6 +207,8 @@ delegate_python_deps() {
 #                 at approval, onto the branch and base blobs bound with them -
 #                 never from the working tree. A review_approved pass is
 #                 recordable only for a commit made this way.
+#                 (commit-outcome is its read-only companion: whether a
+#                 receipt already has such a commit - t2369.)
 #   append        a `pass` for a human approval gate needs approval=<evidence>
 #                 and is refused (exit 3, nothing written) without a receipt
 #                 this task may claim for exactly that gate.
@@ -971,6 +973,27 @@ cmd_commit_approved() {
     delegate_python_approval commit --task "${task_id#t}" --session "${approval%%:*}" \
         --receipt "${approval#*:}" --message-file "$message_file" && return 0
     exit "$EXIT_APPROVAL_REFUSED"
+}
+
+# commit-outcome: does this receipt already have a review commit, and has it
+# landed? (t2369). Read-only evidence for the documentation guard
+# (aitask_doc_review.sh guard --receipt), which must not guard a new commit when
+# an interrupted run already landed one. Prints exactly one line and ALWAYS
+# exits 0:
+#   COMMIT_OUTCOME:none                no state, no such occurrence here, unclaimed
+#   COMMIT_OUTCOME:prepared|<commit>   claimed, its commit is not on the bound branch
+#   COMMIT_OUTCOME:applied|<commit>    claimed, its commit is on the bound branch
+#   COMMIT_OUTCOME:other|<reason>      another consumer/receipt, revoked, no commit
+#   COMMIT_OUTCOME:unknown|<reason>    the state could not be read - NOT an answer
+# Not scoped to a Codex session, like commit-approved: it acts only on a receipt.
+cmd_commit_outcome() {
+    local task_id="${1:-}" approval="${2:-}"
+    if [[ -z "$task_id" || "$approval" != *:* ]]; then
+        die "Usage: aitask_gate.sh commit-outcome <task-id> <session_id>:<receipt_id>"
+    fi
+    delegate_python_approval commit-outcome --task "${task_id#t}" \
+        --session "${approval%%:*}" --receipt "${approval#*:}" \
+        || echo "COMMIT_OUTCOME:unknown|approval state could not be read"
 }
 
 # merge-guard: the merge boundary of a merge approval (t2281). Called by
@@ -1761,6 +1784,14 @@ Commands:
         and exit 3 with nothing committed. Repeating it is safe.
         See aidocs/codeagents/codex_questions.md.
 
+  commit-outcome <task-id> <session_id>:<receipt_id>
+        Evidence verb (t2369), read-only: does this review receipt already
+        have a commit? Prints one line and always exits 0 -
+        COMMIT_OUTCOME:none, prepared|<commit> (not on its branch yet),
+        applied|<commit> (on its branch), other|<reason> (commit-approved
+        would refuse it) or unknown|<reason> (the state could not be read).
+        Asked by aitask_doc_review.sh guard --receipt.
+
   merge-guard <task-id> <destination-branch> <source-ref> [<session_id>:<receipt_id>]
         Decision verb (t2281), called by aitask_merge_task.sh begin from a
         Codex tool shell. MERGE:unguarded outside an attended Codex session;
@@ -1884,6 +1915,7 @@ main() {
         merge-guard) shift; cmd_merge_guard "$@" ;;
         approvals-settled) shift; cmd_approvals_settled "$@" ;;
         commit-approved) shift; cmd_commit_approved "$@" ;;
+        commit-outcome) shift; cmd_commit_outcome "$@" ;;
         active) shift; cmd_active "$@" ;;
         materialize-active) shift; cmd_materialize_active "$@" ;;
         active-gates-status) shift; cmd_active_gates_status "$@" ;;

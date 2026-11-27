@@ -6,6 +6,9 @@ aitask_gate.sh). It answers three questions the store alone cannot:
 
   claim   - may THIS receipt record THIS task's approval gate right now?
   check   - is a recorded approval still the approval of what is on disk?
+  commit-outcome - does THIS receipt already have a review commit, and is it
+            on its branch? (read-only; the documentation guard asks before
+            it guards a new commit - t2369)
   commit  - commit the change set a review approved, from the approved bytes
             (commit.py); the only way a review approval becomes recordable.
   merge   - may THIS revision be merged into THIS branch now? (the merge
@@ -20,7 +23,9 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+import sqlite3
 import sys
+from urllib.parse import quote
 
 from . import commit as approved_commit
 from . import projection
@@ -281,6 +286,56 @@ def check(store, task, gate, occurrence=None):
     return verdict, body["id"], detail
 
 
+def commit_outcome(state_dir, project, task, session_id, receipt_id):
+    """Whether a review receipt already has a commit. Returns (kind, detail).
+
+      none      no question state, no such occurrence in this checkout, or the
+                occurrence has no consumption
+      prepared  claimed for this task's review with a recorded commit that is
+                not on its bound branch (commit() would build and land it)
+      applied   the same, and the commit is an ancestor of the bound branch -
+                the test commit() uses to answer `duplicate`
+      other     claimed by another consumer or another receipt, revoked, or
+                carrying no commit: commit() would refuse it
+
+    Strictly read-only. It opens the database read-only instead of building a
+    Store (whose constructor creates tables and chmods the file), and reads the
+    row directly instead of Store.status(), which persists a revocation.
+    """
+    db = Path(state_dir) / "questions.sqlite3"
+    if not db.exists():
+        return "none", ""
+    try:
+        conn = sqlite3.connect(f"file:{quote(str(db))}?mode=ro", uri=True, timeout=5)
+        try:
+            row = conn.execute("SELECT body FROM sessions WHERE id = ?",
+                               (session_id,)).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        raise QuestionError("question state is busy or unreadable") from exc
+    if row is None:
+        return "none", ""
+    body = load(row[0])
+    resolved = Path(project).resolve(strict=True)
+    if body.get("project") != str(resolved):
+        return "none", ""
+    claim_record = body.get("consumption")
+    if not claim_record:
+        return "none", ""
+    if (claim_record.get("consumer") != consumer_key(task, projection.CHANGE_CHECKPOINT)
+            or claim_record.get("receipt_id") != receipt_id):
+        return "other", "conflict"
+    if claim_record.get("revoked"):
+        return "other", "revoked"
+    effect = claim_record.get("effect")
+    if not isinstance(effect, dict) or not effect.get("commit") or not effect.get("ref"):
+        return "other", "no_commit"
+    landed = approved_commit._git(resolved, "merge-base", "--is-ancestor",
+                                  effect["commit"], effect["ref"], check=False)
+    return ("applied" if landed.returncode == 0 else "prepared"), effect["commit"]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="aitask_questions.approval")
     parser.add_argument("--project", required=True, type=Path)
@@ -303,6 +358,10 @@ def main(argv=None):
     p.add_argument("--task", required=True)
     p.add_argument("--gate", required=True, choices=APPROVAL_GATES)
     p.add_argument("--occurrence", default=None)
+    p = sub.add_parser("commit-outcome")
+    p.add_argument("--task", required=True)
+    p.add_argument("--session", required=True)
+    p.add_argument("--receipt", required=True)
     p = sub.add_parser("merge")
     p.add_argument("--task", required=True)
     p.add_argument("--source", required=True)
@@ -315,6 +374,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     try:
+        if args.verb == "commit-outcome":
+            # Before any Store is built: this verb must leave the state untouched.
+            kind, detail = commit_outcome(args.state_dir, args.project, args.task,
+                                          args.session, args.receipt)
+            print(f"COMMIT_OUTCOME:{kind}" + (f"|{detail}" if detail else ""))
+            return 0
         if args.verb == "check" and not (args.state_dir / "questions.sqlite3").exists():
             # Never create state just to say there is none.
             print("APPROVAL:UNBOUND|-|no question state for this user")
@@ -371,12 +436,20 @@ def main(argv=None):
         print("ACK:" + store.acknowledge(args.session, body["consumption"]["id"])["outcome"])
         return 0
     except QuestionError as exc:
+        if args.verb == "commit-outcome":
+            # Corrupt or locked state: not an answer. The caller reads anything
+            # but none / prepared / applied / other as "unknown".
+            print(f"COMMIT_OUTCOME:unknown|{exc}")
+            return 0
         # Unknown session, foreign project, corrupt or locked state: refuse.
         prefix = {"check": "APPROVAL:STALE|-|", "commit": "COMMIT_REFUSED:",
                   "merge": "MERGE_REFUSED:", "settled": "APPROVALS:blocked|"}.get(args.verb, "CLAIM_REFUSED:")
         print(f"{prefix}{exc}")
         return 0 if args.verb == "check" else EXIT_REFUSED
     except OSError:
+        if args.verb == "commit-outcome":
+            print("COMMIT_OUTCOME:unknown|state or project could not be read")
+            return 0
         print("COMMIT_REFUSED:message_unreadable")
         return EXIT_REFUSED
 

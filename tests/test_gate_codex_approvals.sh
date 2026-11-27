@@ -34,6 +34,12 @@
 #  12. The commit boundary: commit-approved commits the approved bytes whatever
 #      the working tree holds by then, only the bound paths, onto the bound
 #      branch and base; it is refused when either moved under the approval.
+#  16. commit-outcome (t2369) reports, read-only, whether a review receipt
+#      already has a commit and whether it landed; and the documentation guard
+#      (aitask_doc_review.sh guard --receipt) uses it: an interrupted run whose
+#      commit landed is completed as `duplicate` even after the guide drifted,
+#      while a receipt with no commit, or with a commit that never landed, is
+#      guarded.
 #
 # Hermetic: scratch project, scratch question state. Never touches the real
 # ~/.local/state or the checkout's .codex/config.toml.
@@ -1087,6 +1093,134 @@ assert_eq "a child whose parent stays open is not held by the parent's review" "
 out="$(cd "$PROJ" && "$ARCHIVE" --dry-run 160_1 2>&1)"
 case "$out" in *APPROVAL_BLOCKED*) other=blocked ;; *) other=unblocked ;; esac
 assert_eq "last child outside Codex: not blocked by the parent's question" "unblocked" "$other"
+
+# ---------------------------------------------------------------------------
+echo "--- 16. commit-outcome and the documentation guard (t2369) ---"
+DOCREV="$PROJECT_DIR/.aitask-scripts/aitask_doc_review.sh"
+outcome() { "$GATE" commit-outcome "$1" "$2" 2>&1; }
+state_sum() { cksum < "$AIT_QUESTIONS_STATE_DIR/questions.sqlite3"; }
+commits() { git -C "$PROJ" rev-list --count HEAD; }
+# The documentation helper, run in the scratch project against its own guide
+# and review procedure, with its record outside the work tree.
+dr() { (cd "$PROJ" && AIT_DOC_REVIEW_GUIDE_ROOT="$PROJ" AIT_DOC_REVIEW_DIR="$TMP/docrev" "$DOCREV" "$@" 2>&1); }
+# review_page <task> <page> - a clean documentation review of one page, presented
+review_page() {
+    local k s
+    k="$(dr begin "$1" | sed -n 's/^REVIEW_KEY://p')"
+    s="$(dr snapshot "$1" -- "$2" | sed -n 's/^SNAPSHOT:\([0-9a-f]*\)|.*/\1/p')"
+    dr stamp "$1" --review-key "$k" --snapshot "$s" --level ok --prose ok \
+        --reader "not-run(not-beginner)" --claims ok -- "$2" >/dev/null
+    dr status "$1" --mark-presented -- "$2" >/dev/null
+}
+# guarded <task> <session:receipt> <page> - the guarded commit-approved block
+# exactly as doc-review.md documents it, with the REAL helper and the REAL gate.
+guarded() {
+    printf 'documentation: Reviewed page (t%s)\n' "$1" > "$TMP/msg16"
+    ( cd "$PROJ" && AIT_DOC_REVIEW_GUIDE_ROOT="$PROJ" AIT_DOC_REVIEW_DIR="$TMP/docrev" bash -c '
+if "$0" guard "$2" --receipt "$3" --committing "$4" -- "$4"; then
+  "$1" commit-approved "$2" "$3" "$5"
+else
+  rc=$?
+  echo "DOC_GUARD_FAILED:$rc"
+  exit "$rc"
+fi' "$DOCREV" "$GATE" "$1" "$2" "$3" "$TMP/msg16" 2>&1 )
+}
+mkdir -p "$PROJ/docs" "$PROJ/.claude/skills/aitask-docs-review"
+printf 'guide A\n' > "$TASK_DIR/metadata/doc_update_guide.md"
+printf 'review procedure\n' > "$PROJ/.claude/skills/aitask-docs-review/SKILL.md"
+
+assert_eq "commit-outcome with no state database: none" "COMMIT_OUTCOME:none" \
+    "$(AIT_QUESTIONS_STATE_DIR="$TMP/no_state_16" "$GATE" commit-outcome 170 abc:def 2>&1)"
+[[ ! -e "$TMP/no_state_16" ]]
+assert_eq "commit-outcome never creates question state to say there is none" "0" "$?"
+
+make_task 170
+printf 'doc page\n' > "$PROJ/docs/page.md"
+r170="$(ask t170 review_approved o1 approve_start "$PROJ/docs/page.md")"
+review_page 170 docs/page.md
+sum="$(state_sum)"
+assert_eq "commit-outcome before any commit: none" "COMMIT_OUTCOME:none" "$(outcome 170 "$r170")"
+assert_eq "commit-outcome of an unknown session: none" "COMMIT_OUTCOME:none" "$(outcome 170 "nosuchsession:${r170#*:}")"
+assert_eq "commit-outcome leaves the state byte-identical (unclaimed)" "$sum" "$(state_sum)"
+
+before="$(commits)"
+out="$(guarded 170 "$r170" docs/page.md)"; rc=$?
+assert_eq "first guarded run: exit 0" "0" "$rc"
+assert_contains "first guarded run: the store held no commit" "RECEIPT_OUTCOME:none" "$out"
+assert_contains "first guarded run: the guard is clean" "GUARD:clean" "$out"
+assert_contains "first guarded run: committed" "COMMIT:committed|" "$out"
+sha170="$(printf '%s\n' "$out" | sed -n 's/^COMMIT:committed|//p')"
+assert_eq "first guarded run: one commit" "$((before + 1))" "$(commits)"
+# The session stops here: the review gate is never recorded.
+sum="$(state_sum)"
+assert_eq "commit-outcome after the commit landed: applied, the same commit" "COMMIT_OUTCOME:applied|$sha170" "$(outcome 170 "$r170")"
+assert_eq "commit-outcome for another task id: not applied" "COMMIT_OUTCOME:other|conflict" "$(outcome 171 "$r170")"
+assert_eq "commit-outcome for another receipt of the occurrence: not applied" "COMMIT_OUTCOME:other|conflict" "$(outcome 170 "${r170%%:*}:not-the-receipt")"
+assert_eq "commit-outcome leaves the state byte-identical (claimed)" "$sum" "$(state_sum)"
+
+# The interrupted run is retried after the guide drifted.
+printf 'guide B\n' > "$TASK_DIR/metadata/doc_update_guide.md"
+before="$(commits)"
+out="$(guarded 170 "$r170" docs/page.md)"; rc=$?
+assert_eq "retry after guide drift: exit 0" "0" "$rc"
+assert_contains "retry after guide drift: the landed commit is recognised" "RECEIPT_OUTCOME:applied|$sha170" "$out"
+assert_contains "retry after guide drift: clean without judging the drift" "GUARD:clean|existing_commit" "$out"
+assert_contains "retry after guide drift: the original commit, no second one" "COMMIT:duplicate|$sha170" "$out"
+assert_eq "retry after guide drift: no new commit" "$before" "$(commits)"
+assert_eq "retry after guide drift: the tip is still the original commit" "$sha170" "$(head_of)"
+codex "$GATE" append 170 review_approved pass type=human "approval=$r170" >/dev/null 2>&1
+assert_eq "the recovered commit is recordable" "0" "$?"
+
+# Control: a NEW receipt after the drift, with no commit yet, is guarded.
+printf 'doc page, edited\n' > "$PROJ/docs/page.md"
+r170b="$(ask t170 review_approved o2 approve_start "$PROJ/docs/page.md")"
+before="$(commits)"
+out="$(guarded 170 "$r170b" docs/page.md)"; rc=$?
+assert_eq "new receipt after drift: exit 1" "1" "$rc"
+assert_contains "new receipt after drift: no commit for it" "RECEIPT_OUTCOME:none" "$out"
+assert_contains "new receipt after drift: blocked" "GUARD:blocked|" "$out"
+assert_contains "new receipt after drift: failure marker" "DOC_GUARD_FAILED:1" "$out"
+assert_not_contains "new receipt after drift: commit-approved never ran" "COMMIT" "$(printf '%s\n' "$out" | grep -v '^COMMIT_PATH:')"
+assert_eq "new receipt after drift: nothing committed" "$before" "$(commits)"
+assert_eq "new receipt after drift: still unclaimed" "COMMIT_OUTCOME:none" "$(outcome 170 "$r170b")"
+git -C "$PROJ" checkout -q -- docs/page.md
+
+# A PREPARED receipt: its commit object exists but never reached the branch.
+# Produced the way it really happens - the run is cut off between recording the
+# commit and moving the branch: a reference-transaction hook refuses the update.
+printf 'guide A\n' > "$TASK_DIR/metadata/doc_update_guide.md"
+make_task 172
+printf 'second page\n' > "$PROJ/docs/page2.md"
+r172="$(ask t172 review_approved o1 approve_start "$PROJ/docs/page2.md")"
+review_page 172 docs/page2.md
+tip172="$(head_of)"
+printf '#!/bin/sh\n[ "$1" = prepared ] && exit 1\nexit 0\n' > "$PROJ/.git/hooks/reference-transaction"
+chmod +x "$PROJ/.git/hooks/reference-transaction"
+out="$(guarded 172 "$r172" docs/page2.md)"; rc=$?
+rm -f "$PROJ/.git/hooks/reference-transaction"
+assert_eq "interrupted run: commit-approved refused, exit 3" "3" "$rc"
+assert_contains "interrupted run: the guard had passed" "GUARD:clean" "$out"
+assert_not_contains "interrupted run: a commit refusal is not a guard failure" "DOC_GUARD_FAILED" "$out"
+assert_eq "interrupted run: the branch never moved" "$tip172" "$(head_of)"
+o172="$(outcome 172 "$r172")"
+assert_contains_re "commit-outcome of the interrupted run: prepared" '^COMMIT_OUTCOME:prepared\|[0-9a-f]{40,64}$' "$o172"
+sha172="${o172#COMMIT_OUTCOME:prepared|}"
+git -C "$PROJ" cat-file -e "$sha172^{commit}" 2>/dev/null
+assert_eq "the prepared commit object exists" "0" "$?"
+printf 'guide C\n' > "$TASK_DIR/metadata/doc_update_guide.md"
+out="$(guarded 172 "$r172" docs/page2.md)"; rc=$?
+assert_eq "prepared + guide drift: exit 1" "1" "$rc"
+assert_contains "prepared + guide drift: outcome reported" "RECEIPT_OUTCOME:prepared|$sha172" "$out"
+assert_contains "prepared + guide drift: blocked" "GUARD:blocked|scope_changed" "$out"
+assert_contains "prepared + guide drift: failure marker" "DOC_GUARD_FAILED:1" "$out"
+assert_eq "prepared + guide drift: the branch tip is unchanged" "$tip172" "$(head_of)"
+# What the guard prevented: commit-approved itself WOULD land the commit now.
+out="$(commit_approved 172 "$r172")"
+assert_contains "contrast: unguarded commit-approved lands a prepared receipt" "COMMIT:committed|" "$out"
+moved=no; [[ "$(head_of)" != "$tip172" ]] && moved=yes
+assert_eq "contrast: ... and moves the branch" "yes" "$moved"
+git -C "$PROJ" checkout -q -- . 2>/dev/null
+rm -f "$TASK_DIR/metadata/doc_update_guide.md"
 
 echo ""
 echo "========================="

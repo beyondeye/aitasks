@@ -21,6 +21,8 @@ Callers:
 
 - the `docs_updated` gate (`.claude/skills/aitask-gate-docs-updated/SKILL.md`,
   step 3b), which passes the drafts it is about to apply;
+- the task workflow's review step, which audits the documentation pages a task
+  changed before each commit approval (`--caller audit`);
 - an audit of existing pages;
 - a person, ad hoc, on any page.
 
@@ -28,6 +30,7 @@ Callers:
 
 ```
 /aitask-docs-review <path>... [--budget <n>] [--caller gate|adhoc|audit]
+                    [--evidence <task-id> --review-key <key>]
 ```
 
 - `<path>` — one or more pages. From the gate these are `.draft` files under
@@ -40,8 +43,51 @@ Callers:
   files it was given (see "Procedure invariants"). With `adhoc` or `audit` it
   reports only, and edits a live page only when the person asks for it.
 
+- `--evidence <task-id> --review-key <key>` — given together, by a caller that
+  records the result in the task's documentation review record
+  (`./.aitask-scripts/aitask_doc_review.sh`). The caller has **already** run
+  that helper's `begin`, which froze the guide and this procedure and printed
+  `GUIDE_COPY:`, `PROCEDURE_COPY:` and `REVIEW_KEY:<key>`; the caller is
+  following `PROCEDURE_COPY`. See "Evidence mode" below. Without the pair the
+  review records nothing and behaves as described everywhere else in this file.
+
 The review never extends its own budget. Running more tests than the budget
 allows is the caller's decision, made with the user.
+
+## Evidence mode
+
+With `--evidence`, the verdict on a page must be a verdict on **bytes that
+cannot change afterwards**, read under **the guide as it was when the call
+began**. Three rules, and they hold for every caller:
+
+- **The guide is the frozen copy.** In Step 1, read the file `begin` printed as
+  `GUIDE_COPY:` instead of resolving the guide yourself; never read the live
+  guide in this call. `GUIDE:none` from `begin` means there is no guide (the
+  Step 6 path). `<key>` is the only key this call uses.
+- **The verdict is on a snapshot.** Once nothing more will change a page in this
+  call — after the Step 3 fixes, and after any fact moved in from another page —
+  freeze it:
+
+  ```bash
+  ./.aitask-scripts/aitask_doc_review.sh snapshot <task-id> -- <page path>
+  ./.aitask-scripts/aitask_doc_review.sh snapshot <task-id> --from <draft file> -- <page path>
+  ```
+
+  The first form freezes a live page. The second, for `--caller gate`, freezes
+  the `.draft` under the page's destination path. Both print
+  `SNAPSHOT:<sha>|<snapshot file>|<page path>`. Make your **final** level and
+  prose pass, and run the fresh-reader test, **on the snapshot file**. If that
+  pass finds something you fix, the fix edits the draft (or, when the person
+  asked for edits, the page), and you take a new snapshot and repeat the pass.
+  The pass that changes nothing is the one whose snapshot you report. A draft
+  you create or change for a moved fact is frozen and passed the same way.
+- **The report names the evidence.** Each page's result line carries
+  `evidence=<sha>` — the snapshot the verdict is about — and the footer carries
+  `REVIEW_KEY:<key>`. The caller stamps the record with exactly those; this
+  skill never calls the helper's stamping verbs and never hashes a file itself.
+
+A `SNAPSHOT_REFUSED:` line means no evidence exists for that page: report it as
+unresolved with the reason, with `evidence=none`.
 
 ## Procedure invariants
 
@@ -88,6 +134,9 @@ The command prints one line: the guide's path, or an empty line when no guide is
 configured or the helper could not run. Read the whole guide. An empty line means
 there is no guide: take the no-level-model path (Step 6), and say in the report
 that no guide was found.
+
+With `--evidence`, skip that command: the guide is the `GUIDE_COPY:` file the
+caller's `begin` printed ("Evidence mode"). Read the whole of it.
 
 ### Step 2: Detect the level model
 
@@ -198,6 +247,9 @@ Unresolved: <N> — <list, or none>
 BUDGET_USED:<n> BUDGET_LEFT:<m> NOT_RUN_CAP:<paths, or none>
 ```
 
+With `--evidence`, the result line of each page ends with `evidence=<sha>` (or
+`evidence=none`), and the footer gains a second line, `REVIEW_KEY:<key>`.
+
 `reader=` takes exactly one of these six values per page:
 
 | Value | Meaning |
@@ -232,9 +284,14 @@ When the guide has no level model, or no guide was found:
 - Delete a fact instead of moving it.
 - Run more fresh-reader tests than the budget passed in.
 - Edit a live page with `--caller adhoc` or `audit` unless the person asks.
+- With `--evidence`: read the live guide, give a verdict on a file that can
+  still change, or report an `evidence=` value for text you did not make your
+  final pass on.
 
 ## Notes
 
 - The `docs_updated` gate runs this skill on its drafts before it asks the user
   to confirm, so the reader report is about the exact text that will be applied.
+- The review record and what its page states mean are described in
+  `aidocs/framework/doc_review_record.md`.
 - Codex CLI and OpenCode wrappers for this skill do not exist yet.

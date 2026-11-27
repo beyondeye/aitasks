@@ -45,6 +45,8 @@ The skill does not carry its own idea of how your project documents things. It r
 
 It then writes each proposed page as a complete draft, next to a copy of the page as it was when drafting began, and runs [`/aitask-docs-review`]({{< relref "/docs/skills/aitask-docs-review" >}}) on the drafts. When it asks you before touching anything (apply, adjust, mark not needed, or reject), it shows that review's findings with the drafts. Adjusted drafts are reviewed again before it asks once more. Autonomous execution profiles follow their configured policy instead of blocking on the question.
 
+After each review it records every reviewed page's result together with the exact text that was reviewed. The task's review step reuses that result for a page that was applied unchanged, so the page is not reviewed twice; see [Documentation Review]({{< relref "/docs/skills/aitask-pick/documentation-review" >}}#results-from-the-docs_updated-gate). The gate does not check a page's facts against the code. The review step does that.
+
 When it applies the drafts, it writes a page only if nobody else changed it since drafting began. A page another session edited meanwhile is merged with that edit and shown to you again; a page another session created or deleted goes back to drafting.
 
 ## Results

@@ -179,12 +179,25 @@ spends or grants budget (3b, 4a) writes the new value back.
 
 ### 3b. Review the drafts
 
-Read and follow **`.claude/skills/aitask-docs-review/SKILL.md`** (by file path, so
-every agent tree can follow it) with:
+**First freeze what the review will read.** Before each review call run:
+
+```bash
+./.aitask-scripts/aitask_doc_review.sh begin <task-id>
+```
+
+It prints `GUIDE_COPY:<file>` (absent when the project has no guide),
+`PROCEDURE_COPY:<file>` and `REVIEW_KEY:<key>`. `BEGIN_REFUSED:<reason>` means
+the guide could not be resolved: the review still runs, without `--evidence` and
+without the recording below, and the step-6 log says so.
+
+Read and follow **`.claude/skills/aitask-docs-review/SKILL.md`** — through the
+frozen `PROCEDURE_COPY` that `begin` printed, by file path, so every agent tree
+can follow it — with:
 
 - the `.draft` paths written or changed since their last review;
 - `--caller gate`;
-- `--budget <n>`, where `<n>` is the value in `"$drafts/.reader_budget"`.
+- `--budget <n>`, where `<n>` is the value in `"$drafts/.reader_budget"`;
+- `--evidence <task-id> --review-key <key>`.
 
 Subtract the review's `BUDGET_USED` and write the result back to
 `.reader_budget`. The budget is **3 per gate run, cumulative across every review
@@ -201,6 +214,36 @@ same call, so all of them reach step 4 reviewed. Keep its report for steps 4 and
 6.
 When the guide has no level model, the review skips the level check and the
 fresh-reader test (`not-run(no-level-model)`) and uses no budget.
+
+**Record what was reviewed.** The review judged each draft on a frozen snapshot
+and reported it as `evidence=<sha>`. After each review call, for **every page in
+its report** (the drafts it added for moved facts included), record the result
+under the page's **destination** path:
+
+```bash
+./.aitask-scripts/aitask_doc_review.sh stamp <task-id> --review-key <key> \
+    --snapshot <evidence sha> --level <…> --prose <…> --reader <…> \
+    --claims not-run --source gate:<run-id> \
+    [--unresolved-file <file>] -- <page path>
+```
+
+- `--level`, `--prose` and `--reader` are the review's own values for that page,
+  as reported — never a summary of them.
+- `--unresolved-file` is a JSON list of `{"finding": …, "disposition": "open"}`,
+  one entry per problem the review left unresolved for that page.
+- `--claims not-run`: this gate does not check the facts on the pages against
+  the implementation. The task workflow's review step does, for these pages.
+- **Compute no hash here.** `<evidence sha>` is the value the review reported,
+  nothing else — hashing the `.draft` after the review would bind the result to
+  whatever the draft holds by then, not to the text that was reviewed.
+
+This is what lets the task workflow's review step reuse the result without
+reviewing the page again — and only when the page that was applied is
+byte-identical to that snapshot and the guide has not changed. A draft that
+changes after its review is reviewed again by the rule in step 4b, which records
+it again; a page with no `evidence=` gets no record. `STAMP_REFUSED:<reason>` is
+written to the step-6 log and changes nothing else: that page is simply reviewed
+by the workflow's review step.
 
 ### 4. Confirm with the user
 
@@ -374,6 +417,9 @@ log="${logdir}/docs_updated_<run-id>.log"
   elsewhere** (the "move" choice writes and confirms the other page's draft
   first).
 - **Apply a draft that changed after its last review.**
+- **Hash a draft yourself to record its review**, or record values the review
+  did not report. The record takes the review's `evidence=` snapshot and its
+  own `level` / `prose` / `reader` values.
 - **Reset `.reader_budget`** when step 3 is re-entered in the same run, or extend
   the fresh-reader budget without the user's explicit "Run more fresh-reader
   tests" choice (never in autonomous profiles).
