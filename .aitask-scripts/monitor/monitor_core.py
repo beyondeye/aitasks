@@ -1738,27 +1738,19 @@ class TmuxControlClient:
                 return outcome
         return False
 
-    async def _inspect(self) -> Optional[list[tuple[str, str]]]:
-        """List the server's sessions as ``(id, name)`` rows; None on failure.
+    async def _inspect(self) -> tuple[Optional[list[tuple[str, str]]], bool]:
+        """List the server's sessions ONCE: ``(rows, no_server)``.
+
+        ``rows`` are ``(id, name)`` pairs, or None when the listing failed.
+        ``no_server`` is True only when THAT failure was tmux's own no-server
+        answer (``run_checked`` outcome ``no_server``); a timeout, a missing
+        binary or any other failure is not it. It is classified from the same
+        call that failed: a second listing could meet a server that came back
+        meanwhile and erase the outage (t2373).
 
         A listing, never ``display-message -t``: that verb tolerates a target it
         cannot find and answers ``rc 0`` with an empty body, so it cannot prove
         that the project is absent (measured on tmux 3.8).
-        """
-        rc, out = await self._gateway.run_async(
-            ["list-sessions", "-F", SESSION_ID_NAME_FORMAT],
-            timeout=_START_QUERY_TIMEOUT,
-        )
-        return parse_session_rows(out) if rc == 0 else None
-
-    async def _server_is_gone(self) -> bool:
-        """Whether tmux positively reports that no server is running.
-
-        Asked only after a reconnect's listing failed. The server can go away
-        while the previous client is being closed: the ``%exit`` it sends then
-        is ignored (``_closing``), so this is the one place left that can tell
-        "tmux shut down" from "the probe did not get through". Only tmux's own
-        no-server answer counts — a timeout or any other failure is not it.
         """
         try:
             result = await asyncio.to_thread(
@@ -1768,8 +1760,10 @@ class TmuxControlClient:
         except Exception:
             # Not being able to ask is not an answer. (An exception here would
             # also end the supervisor's reconnect loop for good.)
-            return False
-        return result.outcome == "no_server"
+            return None, False
+        if result.outcome == "ok":
+            return parse_session_rows(result.stdout), False
+        return None, result.outcome == "no_server"
 
     async def _helper_owned(self, helper_id: str) -> Optional[bool]:
         """Whether session ``helper_id`` carries our marker as ITS OWN option."""
@@ -1780,9 +1774,14 @@ class TmuxControlClient:
 
     async def _start_pass(self, final: bool) -> Optional[bool]:
         """One start pass. True: attached. False: give up. None: retry."""
-        rows = await self._inspect()
+        rows, no_server = await self._inspect()
         if rows is None:
-            if self._expected_project_id is not None and await self._server_is_gone():
+            # Only a reconnect has an expected project to lose. The server can
+            # go away while the previous client is being closed: the %exit it
+            # sends then is ignored (``_closing``), so this listing is the one
+            # place left that can tell "tmux shut down" from "the listing did
+            # not get through". Only tmux's own no-server answer counts.
+            if self._expected_project_id is not None and no_server:
                 self.lost_project = "server_gone"
             return False
         project_id = session_id_by_name(rows, self.session)

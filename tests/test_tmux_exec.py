@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -858,6 +859,197 @@ class TestControlAttachArgv(unittest.TestCase):
                 argv = c._attach_argv()
                 self.assertEqual(argv[argv.index("-t") + 1], session_target("mysess"))
                 self.assertNotIn("mysess", argv)
+
+
+_NO_SERVER = tmux_exec.TmuxResult(
+    "no_server", 1, "", "no server running on /tmp/tmux-1000/ait\n")
+
+
+def _ok_listing(*rows: tuple[str, str]) -> "tmux_exec.TmuxResult":
+    return tmux_exec.TmuxResult(
+        "ok", 0, "".join(f"{sid}\t{name}\n" for sid, name in rows), "")
+
+
+class _QueuedListingGateway:
+    """A start-listing gateway with ONE ordered reply queue (t2373).
+
+    ``run_async`` and ``run_checked`` both pop from the same queue and append
+    to the same call log, so the code under test meets the replies in the order
+    tmux would give them, whichever method it lists through. ``run_async``
+    returns the reply as ``(rc, stdout)``, dropping stderr exactly as the real
+    method does, so a no-server reply reads as ``(1, "")`` there.
+    """
+
+    def __init__(self, *replies, raises: Exception | None = None):
+        self.replies = list(replies)
+        self.raises = raises
+        self.calls: list[tuple[str, list[str]]] = []
+
+    def _pop(self, method, args):
+        self.calls.append((method, list(args)))
+        if self.raises is not None:
+            raise self.raises
+        return self.replies.pop(0)
+
+    def run_checked(self, args, timeout=5.0):
+        return self._pop("run_checked", args)
+
+    async def run_async(self, args, timeout=5.0):
+        reply = self._pop("run_async", args)
+        return reply.rc, reply.stdout
+
+
+class TestControlStartListing(unittest.TestCase):
+    """A start pass classifies the ONE listing that failed (t2373).
+
+    A second no-server probe after a failed listing could meet a server that
+    came back meanwhile, and the outage would be lost: ``lost_project`` empty,
+    no ``exit_seen`` for the supervisor. Only tmux's own no-server answer counts;
+    a timeout, a missing binary or an exception is "could not look".
+    """
+
+    PROJECT = ("$1", "p1")
+
+    def run_pass(self, gateway, expected="$1"):
+        client = TmuxControlClient(session="p1", socket_args=[],
+                                   expected_project_id=expected)
+        client._gateway = gateway
+        outcome = asyncio.run(client._start_pass(final=True))
+        return client, outcome
+
+    def listings(self, gateway):
+        return [m for m, args in gateway.calls if args[:1] == ["list-sessions"]]
+
+    def test_no_server_then_server_back_keeps_the_outage(self):
+        # The reviewer's seam: the listing says "no server", and a second
+        # listing would find the server back with the project in it.
+        gw = _QueuedListingGateway(_NO_SERVER, _ok_listing(self.PROJECT))
+        client, outcome = self.run_pass(gw)
+        # The loss reason first: that is the observable bug, not the count.
+        self.assertEqual(client.lost_project, "server_gone")
+        self.assertIs(outcome, False)
+        self.assertEqual(self.listings(gw), ["run_checked"])
+        self.assertEqual(len(gw.replies), 1, "the second reply must stay unread")
+
+    def test_timed_out_listing_is_not_absence(self):
+        gw = _QueuedListingGateway(tmux_exec.TmuxResult("failed", -1, "", ""))
+        client, outcome = self.run_pass(gw)
+        self.assertEqual(client.lost_project, "")
+        self.assertIs(outcome, False)
+        self.assertEqual(len(gw.calls), 1)
+
+    def test_missing_tmux_binary_is_not_no_server(self):
+        gw = _QueuedListingGateway(tmux_exec.TmuxResult("no_tmux", -1, "", ""))
+        client, outcome = self.run_pass(gw)
+        self.assertEqual(client.lost_project, "")
+        self.assertIs(outcome, False)
+        self.assertEqual(len(gw.calls), 1)
+
+    def test_listing_exception_is_not_an_answer(self):
+        gw = _QueuedListingGateway(raises=RuntimeError("boom"))
+        client, outcome = self.run_pass(gw)
+        self.assertEqual(client.lost_project, "")
+        self.assertIs(outcome, False)
+
+    def test_no_server_on_a_first_start_records_nothing(self):
+        # No expected project: there was nothing to lose.
+        gw = _QueuedListingGateway(_NO_SERVER)
+        client, outcome = self.run_pass(gw, expected=None)
+        self.assertEqual(client.lost_project, "")
+        self.assertIs(outcome, False)
+
+    def test_listing_without_the_project_reads_as_gone(self):
+        gw = _QueuedListingGateway(_ok_listing(("$4", "keep")))
+        client, outcome = self.run_pass(gw)
+        self.assertEqual(client.lost_project, "gone")
+        self.assertIs(outcome, False)
+        self.assertEqual(len(gw.calls), 1)
+
+
+class TestControlStartListingCancel(unittest.TestCase):
+    """Cancelling a start while its threaded listing is in flight (t2373).
+
+    Runs at client level on the test's own loop: a failed
+    ``TmuxControlBackend.start()`` calls ``stop()`` before it returns, which
+    stops the loop, so a release after it would see no spawn from teardown
+    alone. ``stop()`` and the start timeout both end a start by cancelling the
+    task running ``client.start()`` — which is what this does directly.
+    """
+
+    def harness(self):
+        entered = threading.Event()
+        release = threading.Event()
+        finished = threading.Event()
+        self.addCleanup(release.set)
+        checked_calls = []
+
+        class BlockingGateway:
+            def run_checked(self, args, timeout=5.0):
+                checked_calls.append(list(args))
+                entered.set()
+                release.wait(10)
+                finished.set()
+                # The project and no helper row: create mode, a spawn is next.
+                return _ok_listing(("$1", "p1"))
+
+        spawned = []
+
+        async def recorder(*argv, **kwargs):
+            spawned.append([os.fsdecode(a) if isinstance(a, bytes) else a
+                            for a in argv])
+            raise FileNotFoundError("recorder: nothing is ever spawned")
+
+        client = TmuxControlClient(session="p1", socket_args=[])
+        client._gateway = BlockingGateway()
+        return client, entered, release, finished, checked_calls, spawned, recorder
+
+    def drive(self, cancel: bool):
+        client, entered, release, finished, checked, spawned, recorder = self.harness()
+
+        async def run():
+            task = asyncio.create_task(client.start())
+            try:
+                self.assertTrue(await asyncio.to_thread(entered.wait, 2),
+                                "listing never started")
+                if cancel:
+                    task.cancel()
+                # The loop keeps running from here on: a start that ignored the
+                # cancel would reach the spawn once the listing answers.
+                release.set()
+                self.assertTrue(await asyncio.to_thread(finished.wait, 2),
+                                "listing worker never finished")
+                if cancel:
+                    # Await the terminal state, with a deadline: a start that
+                    # ignored the cancel would go on to the spawn and return
+                    # False here instead of raising.
+                    with self.assertRaises(asyncio.CancelledError):
+                        await asyncio.wait_for(task, 2)
+                    self.assertTrue(task.cancelled())
+                    return None
+                return await asyncio.wait_for(task, 2)
+            finally:
+                release.set()
+                if not task.done():
+                    task.cancel()
+
+        with patch.object(monitor_core.asyncio, "create_subprocess_exec", recorder):
+            outcome = asyncio.run(run())
+        return client, outcome, checked, spawned
+
+    def test_cancel_during_the_listing_spawns_nothing(self):
+        client, _, checked, spawned = self.drive(cancel=True)
+        self.assertEqual(len(checked), 1)
+        self.assertEqual(spawned, [])
+        self.assertIsNone(client._proc)
+
+    def test_positive_control_without_cancel_reaches_the_spawn(self):
+        # Proves the recorder sees the spawn the cancel case says never happened.
+        client, outcome, checked, spawned = self.drive(cancel=False)
+        self.assertIs(outcome, False)
+        self.assertEqual(len(checked), 1)
+        self.assertEqual(len(spawned), 1, spawned)
+        self.assertIn("-C", spawned[0])
+        self.assertIsNone(client._proc)
 
 
 class TestControlHelperPrimitives(unittest.TestCase):

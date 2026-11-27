@@ -977,12 +977,16 @@ class NoLeakedClientTests(LiveCase):
         self.assertIsNone(first._proc)
 
     def test_control_server_shutdown_without_the_no_server_probe_is_silent(self):
-        # Pre-fix control: a failed reconnect listing is never classified.
+        # Pre-fix control: a failed reconnect listing is never classified —
+        # the real listing runs, its no-server answer is dropped.
+        real_inspect = TmuxControlClient._inspect
+
         async def never(self):
-            return False
+            rows, _no_server = await real_inspect(self)
+            return rows, False
 
         self.session("p1")
-        with patch.object(TmuxControlClient, "_server_is_gone", never), \
+        with patch.object(TmuxControlClient, "_inspect", never), \
                 patch.object(monitor_core, "_RECONNECT_BACKOFFS", (1.5, 0.2, 0.2, 0.2, 0.2)):
             b = self.started("p1")
             self.timeout_then(b, lambda: self.tmux("kill-server"))
