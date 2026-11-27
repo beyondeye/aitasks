@@ -107,9 +107,11 @@
 #     them but not the armed trap. Every "is it armed?" check compares the
 #     recorded arming shell ("${BASHPID:-$$}:${BASH_SUBSHELL}") with the
 #     current one.
-#   * lib/archive_utils.sh's sweep stays the OUTERMOST layer. Its own wrapping
-#     is peeled off before the caller's text is saved, and the re-arm puts it
-#     back (see _registry_lock_save_caller_exit_trap).
+#   * lib/archive_utils.sh's sweep stays the OUTERMOST layer, by identity, not
+#     by peeling text (t2362). The acquire re-arms the sweep FIRST, so the text
+#     it saves is the sweep's chain for the caller's own handler id; the release
+#     restores that text, which runs exactly that handler again (see
+#     _registry_lock_save_caller_exit_trap).
 
 [[ -n "${_AIT_REGISTRY_LOCK_LOADED:-}" ]] && return 0
 _AIT_REGISTRY_LOCK_LOADED=1
@@ -246,19 +248,25 @@ _registry_lock_arm_exit_trap() {
         return 0
     fi
     _registry_lock_trap_mode=chain
+    # Give a raw caller trap its own archive handler id FIRST (t2362), so the
+    # text saved below is the sweep's chain for that id: restoring it at the
+    # release re-selects exactly that handler, with no text to peel.
+    if declare -F ait_archive_rearm_exit_trap >/dev/null; then ait_archive_rearm_exit_trap; fi
     _registry_lock_save_caller_exit_trap
     # Installed FROM the constant the chain recognises itself by, so the two
     # cannot drift (see _REGISTRY_LOCK_CHAIN_CMD for why it carries "$@").
     # shellcheck disable=SC2064  # the constant IS the trap text; its "$@" stays literal
     trap "$_REGISTRY_LOCK_CHAIN_CMD" EXIT
-    # The archive sweep wraps the chain as the OUTERMOST layer (t2032); the
-    # caller text was saved with that layer peeled off, so it is not doubled.
+    # The archive sweep wraps the chain as the OUTERMOST layer (t2032), as a
+    # handler of its own; the saved caller text names the caller's handler, so
+    # at exit the sweep runs us and we run the caller (t2362).
     if declare -F ait_archive_rearm_exit_trap >/dev/null; then ait_archive_rearm_exit_trap; fi
     return 0
 }
 
 # The chain's trap text: the one value both installed (arm, above) and
-# recognised (_registry_lock_owned_tail). `"$@"` is expanded at EXIT time, in
+# located in the display (_registry_lock_splice) and by the save guard
+# (_registry_lock_owned_tail). `"$@"` is expanded at EXIT time, in
 # the exit context, and handed to the chain, so the caller's handler -- eval'd
 # inside a function -- still sees the script's positional parameters
 # ($1, $#, "$@").
@@ -283,49 +291,123 @@ _REGISTRY_LOCK_CHAIN_CMD='_registry_lock_exit_chain "$@"'
 _registry_lock_owned_tail() {
     local text="$1" cmd="$2" head run n=0
     _RL_HEAD=""
-    if [[ "$text" == "$cmd" ]]; then
+    # `[ = ]` and `${x%pat}`, never `[[ == ]]` / `case`, for anything with
+    # letters: a caller's `shopt -s nocasematch` folds case in those (t2362).
+    if [ "$text" = "$cmd" ]; then
         return 0
     fi
-    case "$text" in
-        *"; $cmd")
-            head="${text%"; $cmd"}"
-            run="$head"
-            while [[ "$run" == *\\ ]]; do
-                run="${run%\\}"
-                n=$(( n + 1 ))
-            done
-            if (( n % 2 == 1 )); then
-                return 1          # odd run: the `;` itself is escaped
-            fi
-            _RL_HEAD="$head"
-            return 0 ;;
-    esac
+    head="${text%"; $cmd"}"
+    if [ "$head" != "$text" ]; then
+        run="$head"
+        while [ "${run%\\}" != "$run" ]; do
+            run="${run%\\}"
+            n=$(( n + 1 ))
+        done
+        if (( n % 2 == 1 )); then
+            return 1          # odd run: the `;` itself is escaped
+        fi
+        _RL_HEAD="$head"
+        return 0
+    fi
     return 1
 }
 
-# _registry_lock_join <head> <tail> -- "<head>; <tail>", dropping an empty side,
-# into _RL_JOINED.
-_registry_lock_join() {
-    if [[ -z "$1" ]]; then
-        _RL_JOINED="$2"
-    elif [[ -z "$2" ]]; then
-        _RL_JOINED="$1"
+# _registry_lock_splice <text> <repl> -> _RL_SPLICED: the trap text <text> with
+# OUR executing command replaced by the caller's text <repl> -- what `trap -p`
+# shows the caller's handler. DISPLAY ONLY, and it keeps the same safety
+# property as its twin, _ait_archive_splice in lib/archive_utils.sh: <repl> is
+# shown as the FIRST command only when the trap's first command provably is
+# our call, so a first-command detector (lib/ledger_block.sh) reports a lost
+# status as a failure, never as a silent success:
+#   1. the first command is our call -- `_registry_lock_exit_chain`, then
+#      optionally a separator and `"$@"`, then a command boundary (blanks and
+#      line continuations read as bash reads them) -> replace that leading
+#      span;
+#   2. the exact command appears elsewhere -> replace its LAST occurrence (a
+#      prepend's shape, e.g. `t; <cmd>;` keeps both `t; ` and `;`); an empty
+#      <repl> drops the "; " before it, so `t; <cmd>` renders `t`;
+#   3. a non-blank text where our call cannot be located -> the text, then
+#      <repl> on a new line (the text alone when <repl> is empty);
+#   4. a blank text -> <repl>.
+_registry_lock_splice() {
+    local t="$1" repl="$2" r r2 n w=_registry_lock_exit_chain head
+    # Rule 1. Separators and boundaries are read exactly as in the twin
+    # (_ait_archive_skip_seps / _ait_archive_at_boundary): a run of blanks and
+    # line continuations holding at least one blank separates words, and a
+    # continuation alone joins them. Inlined, because this lib loads without
+    # archive_utils. Case-exact throughout (nocasematch, t2362).
+    r="$t"
+    while :; do
+        n="${r#[[:space:]]}"; [ "$n" = "$r" ] || { r="$n"; continue; }
+        n="${r#"$_RL_BSNL"}"; [ "$n" = "$r" ] || { r="$n"; continue; }
+        break
+    done
+    if [ "${r:0:${#w}}" = "$w" ]; then
+        r="${r:${#w}}"
+        _registry_lock_skip_blanks "$r"
+        if [ "$_RL_SAW_BLANK" = 1 ] && [ "${_RL_REST:0:4}" = '"$@"' ]; then
+            r2="${_RL_REST:4}"
+            if _registry_lock_at_boundary "$r2"; then r="$r2"; fi
+        fi
+        if _registry_lock_at_boundary "$r"; then
+            _RL_SPLICED="$repl$r"
+            return 0
+        fi
+    fi
+    head="${t%"$_REGISTRY_LOCK_CHAIN_CMD"*}"
+    if [ "$head" != "$t" ]; then                 # contains our command (case-exact)
+        [ -n "$repl" ] || head="${head%; }"
+        _RL_SPLICED="$head$repl${t##*"$_REGISTRY_LOCK_CHAIN_CMD"}"
+    elif [[ "$t" == *[![:space:]]* ]]; then
+        if [ -n "$repl" ]; then
+            _RL_SPLICED="$t"$'\n'"$repl"
+        else
+            _RL_SPLICED="$t"
+        fi
     else
-        _RL_JOINED="$1; $2"
+        _RL_SPLICED="$repl"
     fi
 }
 
+# A backslash-newline line continuation (twin: _AIT_ARCHIVE_BSNL).
+_RL_BSNL=$'\\\n'
+
+# _registry_lock_skip_blanks <s> -> _RL_REST, _RL_SAW_BLANK: <s> without its
+# leading run of [:blank:] and line continuations; _RL_SAW_BLANK=1 iff the run
+# held a real blank (twin: _ait_archive_skip_seps).
+_registry_lock_skip_blanks() {
+    local r="$1" n
+    _RL_SAW_BLANK=0
+    while :; do
+        n="${r#[[:blank:]]}"; [ "$n" = "$r" ] || { r="$n"; _RL_SAW_BLANK=1; continue; }
+        n="${r#"$_RL_BSNL"}"; [ "$n" = "$r" ] || { r="$n"; continue; }
+        break
+    done
+    _RL_REST="$r"
+}
+
+# _registry_lock_at_boundary <rest> -- 0 iff a word ended where <rest> begins
+# (twin: _ait_archive_at_boundary).
+_registry_lock_at_boundary() {
+    local r="$1" n
+    while :; do
+        n="${r#"$_RL_BSNL"}"
+        [ "$n" != "$r" ] || break
+        r="$n"
+    done
+    [ -n "$r" ] || return 0
+    case "$r" in [[:space:]]*|";"*|"&"*|"|"*|")"*) return 0 ;; esac
+    return 1
+}
+
 # _registry_lock_save_caller_exit_trap -- store the current EXIT trap text in
-# _registry_lock_saved_trap, with lib/archive_utils.sh's own layer peeled off.
+# _registry_lock_saved_trap, VERBATIM.
 #
-# The peel is what keeps the two wrappers from eating each other. Saving
-# `_ait_archive_exit_chain` verbatim and then re-arming the sweep would let the
-# sweep overwrite its stored caller (_AIT_ARCHIVE_CALLER_EXIT_TRAP) with OUR
-# command, and exit would recurse sweep -> us -> sweep -> us. So the sweep's
-# chain command is replaced by the text it runs at exit, and its bare cleanup
-# command is dropped. The re-arm then puts the sweep back outside us, and
-# release puts it back outside the caller -- the pre-acquire state.
-# _AIT_ARCHIVE_CALLER_EXIT_TRAP is only READ here.
+# With lib/archive_utils.sh loaded, the acquire has just re-armed the sweep, so
+# this text is the sweep's chain for the caller's own handler id (t2362).
+# Restoring it at the release re-selects exactly that handler, and at exit our
+# chain evaluating it runs that handler: the two wrappers cannot eat each
+# other, because nothing is recognised or peeled by text.
 _registry_lock_save_caller_exit_trap() {
     local cur
     cur="$(trap -p EXIT)"
@@ -335,18 +417,6 @@ _registry_lock_save_caller_exit_trap() {
     fi
     cur="${cur#trap -- }"; cur="${cur% EXIT}"
     eval "cur=$cur"                       # unquote bash's own rendering
-    if declare -F ait_archive_rearm_exit_trap >/dev/null; then
-        # The sweep's chain is installed as _AIT_ARCHIVE_CHAIN_CMD
-        # (`_ait_archive_exit_chain "$@"`, t2332); a hand-written bare
-        # `_ait_archive_exit_chain` tail is peeled too.
-        if _registry_lock_owned_tail "$cur" _ait_archive_cleanup; then
-            cur="$_RL_HEAD"
-        elif _registry_lock_owned_tail "$cur" "${_AIT_ARCHIVE_CHAIN_CMD:-_ait_archive_exit_chain}" \
-             || _registry_lock_owned_tail "$cur" _ait_archive_exit_chain; then
-            _registry_lock_join "$_RL_HEAD" "${_AIT_ARCHIVE_CALLER_EXIT_TRAP-}"
-            cur="$_RL_JOINED"
-        fi
-    fi
     # Our own command can only be here if the state above was lost; never save
     # it (it would eval itself at exit).
     if _registry_lock_owned_tail "$cur" "$_REGISTRY_LOCK_CHAIN_CMD"; then
@@ -390,8 +460,8 @@ _registry_lock_restore_exit_trap() {
 #     is prepended inside the hold with txn_chain_exit_trap and so runs first;
 #   * `$?` is restored to the dying status before the caller's text runs;
 #   * `trap -p EXIT` is rewritten with our command replaced by the caller's
-#     text, so a first-command detector (lib/ledger_block.sh) reads its real
-#     position;
+#     text (_registry_lock_splice), so a first-command detector
+#     (lib/ledger_block.sh) reads its real position;
 #   * the caller's text is eval'd with the positional parameters the trap
 #     passed in ("$@" at exit), so a handler reading $1 / "$@" still works.
 # Re-arming EXIT inside the running handler does not re-run it. The two `trap`
@@ -412,12 +482,8 @@ _registry_lock_exit_chain() {
     if [[ -n "$__rl_cur" ]]; then
         eval "__rl_now=$__rl_cur"         # unquote bash's own rendering
     fi
-    if _registry_lock_owned_tail "$__rl_now" "$_REGISTRY_LOCK_CHAIN_CMD"; then
-        _registry_lock_join "$_RL_HEAD" "$__rl_saved"
-        __rl_now="$_RL_JOINED"
-    else
-        __rl_now="$__rl_saved"
-    fi
+    _registry_lock_splice "$__rl_now" "$__rl_saved"
+    __rl_now="$_RL_SPLICED"
     if [[ -n "$__rl_now" ]]; then
         trap -- "$__rl_now" EXIT   # archive-sweep: exit-handler
     else

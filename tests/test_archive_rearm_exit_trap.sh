@@ -26,6 +26,12 @@
 #         txn prepend (t2332)
 #   R-term re-arm stays a no-op (no recursion, caller runs once) for the
 #         chain re-installed with a terminator / newline / prefix (t2332)
+#   O     handler identity, not trap text (t2362): the ledger guard's command
+#         position (quoted copy, respaced call leading / not leading), save +
+#         restore, comment / quoted-data callers, the R-term shapes x
+#         registry_lock, re-source after a txn prepend, hold-time clear /
+#         replace, registry_lock's display behind a prefix, a self-naming id,
+#         line continuations, and byte-exact ownership under nocasematch
 #   R1-R2 real entry points -- `aitask_gate.sh append` and `aitask_note.sh`:
 #         a task that exists only inside an archive bundle is refused (its
 #         extraction is swept at exit) and leaves nothing behind; a loose
@@ -56,8 +62,9 @@ TOTAL=0
 LIB="$PROJECT_DIR/.aitask-scripts/lib"
 SHELL_UNDER_TEST="${SHELL_UNDER_TEST:-${BASH:-bash}}"
 WARN="ran behind another command"
-# The sweep chain's installed trap text (_AIT_ARCHIVE_CHAIN_CMD, t2332).
-CH='_ait_archive_exit_chain "$@"'
+# The sweep chain's installed trap text for handler id <k> (t2332 forwards
+# "$@"; t2362 gives every installed handler its own id).
+ch() { printf '_ait_archive_exit_chain --ait-id=%s "$@"' "$1"; }
 
 FIX="$(mktemp -d "${TMPDIR:-/tmp}/test_archive_rearm_XXXXXX")"
 trap 'rm -rf "$FIX"' EXIT
@@ -118,7 +125,7 @@ assert_eq "1: the status survives the chain" "7" "$RC"
 assert_eq "1: the bundled extraction was swept" "0" "$LEFT"
 assert_eq "1: the script's handler ran once" "ran" "$(cat "$MARK")"
 assert_contains "1: the re-armed trap is the chain" \
-    "TRAP:trap -- '$CH' EXIT" "$OUT"
+    "TRAP:trap -- '$(ch 0)' EXIT" "$OUT"
 
 run_case '
 trap '\''echo ran >> "$MARK"'\'' EXIT
@@ -185,7 +192,7 @@ ait_archive_rearm_exit_trap
 ait_archive_rearm_exit_trap
 echo "TRAP:$(trap -p EXIT)"'
 assert_eq "7: a second re-arm does not run the handler twice" "ran" "$(cat "$MARK")"
-assert_contains "7: still one chain" "TRAP:trap -- '$CH' EXIT" "$OUT"
+assert_contains "7: still one chain" "TRAP:trap -- '$(ch 0)' EXIT" "$OUT"
 assert_eq "7: swept" "0" "$LEFT"
 
 # --- 8: a ( ) child that re-arms its own trap -----------------------------------
@@ -228,7 +235,7 @@ registry_lock_acquire '$AITASKS_LOCK_DIR/reg9' 2 || exit 98
 echo \"TRAP:\$(trap -p EXIT)\"
 exit 5"
 assert_contains "9: acquire re-arms through the chain" \
-    "TRAP:trap -- '$CH' EXIT" "$OUT"
+    "TRAP:trap -- '$(ch 0)' EXIT" "$OUT"
 assert_eq "9: dying while held keeps the status" "5" "$RC"
 assert_dir_not_exists "9: dying while held still releases the lock" "$AITASKS_LOCK_DIR/reg9"
 assert_eq "9: dying while held still sweeps" "0" "$LEFT"
@@ -296,11 +303,11 @@ ait_archive_rearm_exit_trap"
 # row | libs | expected H | expected T | trap text after a release (flow a)
 for spec in \
     "none||0|0|_ait_archive_cleanup" \
-    "plain||1|0|$CH" \
-    "chain||1|0|$CH" \
-    "txn||1|1|$CH" \
-    "tg||1|1|$CH" \
-    "ledger||0|0|$CH" \
+    "plain||1|0|$(ch 0)" \
+    "chain||1|0|$(ch 0)" \
+    "txn||1|1|$(ch 1)" \
+    "tg||1|1|$(ch 1)" \
+    "ledger||0|0|$(ch 0)" \
     "noarch|noarchive|1|0|h"; do
     IFS='|' read -r row libs want_h want_t want_trap <<<"$spec"
     setup_var="M_SETUP_$row"
@@ -327,19 +334,18 @@ for spec in \
     done
 done
 
-# M-lit: the archive layer is peeled by whole COMMAND, not substring. A caller
-# trap whose quoted data merely names the sweep's functions must come back
-# verbatim and still reach its paths. (No sweep re-arm before the acquire:
-# archive_utils.sh's own idempotence check is a substring match and would
-# treat this text as already wrapped -- a known defect owned by t2362, which
-# is also why LEFT is not asserted here. t2332 kept the substring rule because
-# every whole-command spelling it misses recurses; see archive_utils.sh.)
+# M-lit: a caller trap whose quoted data merely NAMES the sweep's functions is
+# a caller like any other (t2362). Ownership is byte-exact, so the acquire's
+# re-arm gives it its own handler id: it is stored verbatim, it still reaches
+# the paths it names, and the sweep still runs (LEFT 0). After a release the
+# trap is the archive chain for that id.
 for flow in a b; do
     D="$FIX/mlit$flow"
     mkdir -p "$D/_ait_archive_cleanup" "$D/_ait_archive_exit_chain"
     tail='exit 0'
     [[ "$flow" == a ]] && tail="registry_lock_release \"\$AITASKS_LOCK_DIR/mlit$flow\"
 echo \"TRAP:\$(trap -p EXIT)\"
+echo \"STORED:\$_AIT_ARCHIVE_CALLER_EXIT_TRAP\"
 exit 0"
     run_case "
 D='$D'
@@ -348,9 +354,12 @@ registry_lock_acquire \"\$AITASKS_LOCK_DIR/mlit$flow\" 2 || exit 98
 $tail"
     assert_eq "M-lit[$flow]: exits 0" "0" "$RC"
     if [[ "$flow" == a ]]; then
-        assert_contains "M-lit[$flow]: release restores the caller's text verbatim" \
-            "TRAP:trap -- 'rmdir \"\$D/_ait_archive_cleanup\" \"\$D/_ait_archive_exit_chain\" && echo H >> \"\$MARK\"' EXIT" "$OUT"
+        assert_contains "M-lit[$flow]: release restores the archive chain" \
+            "TRAP:trap -- '$(ch 0)' EXIT" "$OUT"
+        assert_contains "M-lit[$flow]: the stored caller is the caller's text, verbatim" \
+            "STORED:rmdir \"\$D/_ait_archive_cleanup\" \"\$D/_ait_archive_exit_chain\" && echo H >> \"\$MARK\"" "$OUT"
     fi
+    assert_eq "M-lit[$flow]: swept" "0" "$LEFT"
     assert_eq "M-lit[$flow]: the caller's handler ran once" "1" "$(m_count H)"
     assert_dir_not_exists "M-lit[$flow]: it removed the first path it names" "$D/_ait_archive_cleanup"
     assert_dir_not_exists "M-lit[$flow]: it removed the second path it names" "$D/_ait_archive_exit_chain"
@@ -485,6 +494,272 @@ exit 0"
     assert_eq "$tag: the caller's handler ran once" "1" "$(m_count H)"
     assert_eq "$tag: the separated command ran $want_t time(s)" "$want_t" "$(m_count T)"
     assert_eq "$tag: swept" "0" "$LEFT"
+done
+
+# --- O: handler identity, not trap text (t2362) --------------------------------
+# Every installed handler has its own id (`_ait_archive_exit_chain --ait-id=<k>
+# "$@"`), and a re-arm owns a trap only when its text is byte-exactly one of
+# those install texts. Each fixture builds its shape from the trap text that is
+# ACTUALLY installed (rb: read back with `trap -p EXIT`, or saved whole), so the
+# same fixture runs against any version of the lib, and every expectation is a
+# result, not a comparison with another implementation.
+echo "--- O: handler identity and display position ---"
+O_DEFS='
+h() { echo H >> "$MARK"; }
+t() { echo T >> "$MARK"; }
+x() { echo X >> "$MARK"; }
+rb() { cur="$(trap -p EXIT)"; cur="${cur#trap -- }"; cur="${cur% EXIT}"; eval "now=$cur"; }
+SFX='\'' "$@"'\''
+mkbs() { bs="${now%%[[:blank:]]*} \\
+${now#*[[:blank:]]}"; }
+'
+o_common() {  # <tag> [lock dir name] -- the assertions every O run shares
+    local tag="$1"
+    assert_not_contains "$tag: no runaway nesting" "maximum function nesting" "$OUT"
+    assert_eq "$tag: swept" "0" "$LEFT"
+    if [[ -n "${2:-}" ]]; then
+        assert_dir_not_exists "$tag: no lock left behind" "$AITASKS_LOCK_DIR/$2"
+    fi
+}
+
+# O-status: the ledger's first-command guard reads the trap text the chain
+# shows it. `quoted`: the call leads and a quoted copy of it follows -- the
+# guard must see itself first (42). `nonlead`: a no-op leads and the call is
+# respaced (`sp`), so it cannot be located as text -- the guard must still see
+# itself behind the no-op and report the lost status (1, with its warning),
+# never a silent success. `lead`: the respaced call leads -- first again (42).
+# `cont` / `nonlead_cont`: the same two positions with a backslash-newline line
+# continuation after the wrapper name (`bs`), which bash folds into the same
+# command: leading is still first (42), behind a no-op it is still not (1).
+for v in quoted nonlead lead cont nonlead_cont; do
+    run_case "V='$v'
+$O_DEFS
+ait_ledger_lock_acquire t2362 \"os_\$V\" 'test lock' 'test lock'
+echo \"LOCK:\$_AIT_LEDGER_LOCK_DIR\"
+trap 'ait_ledger_lock_exit_trap' EXIT
+ait_archive_rearm_exit_trap
+rb
+sp=\"\${now%\"\$SFX\"} \$SFX\"
+case \"\$V\" in
+    quoted)  trap -- \"\$now; : '\$now'\" EXIT ;;
+    nonlead) trap -- \":; \$sp\" EXIT ;;
+    lead)    trap -- \"\$sp\" EXIT ;;
+    cont)    mkbs; trap -- \"\$bs\" EXIT ;;
+    nonlead_cont) mkbs; trap -- \":; \$bs\" EXIT ;;
+esac
+ait_archive_rearm_exit_trap
+exit 42"
+    tag="O-status[$v]"
+    LOCKDIR="$(sed -n 's/^LOCK://p' <<<"$OUT" | head -n1)"
+    assert_contains "$tag: the ledger lock was really held" "LOCK:$AITASKS_LOCK_DIR/" "$OUT"
+    if [[ "$v" == nonlead* ]]; then
+        assert_eq "$tag: a no-op ahead of the guard loses the status: generic 1" "1" "$RC"
+        assert_contains "$tag: the first-command guard fires" "$WARN" "$OUT"
+    else
+        assert_eq "$tag: the guard leads, so exit 42 survives" "42" "$RC"
+        assert_not_contains "$tag: no first-command warning" "$WARN" "$OUT"
+    fi
+    assert_dir_not_exists "$tag: the ledger lock was released" "$LOCKDIR"
+    o_common "$tag"
+done
+
+# O-saverestore: wrap h, save the trap, prepend t, re-arm, restore the saved
+# text, re-arm. The restored text names h's handler, so only h runs.
+for v in txn hand; do
+    run_case "V='$v'
+$O_DEFS
+. \"\$SCRIPT_DIR/lib/txn_snapshot.sh\"
+trap 'h' EXIT
+ait_archive_rearm_exit_trap
+saved=\"\$(trap -p EXIT)\"
+if [[ \"\$V\" == txn ]]; then txn_chain_exit_trap t; else rb; trap -- \"t; \$now\" EXIT; fi
+ait_archive_rearm_exit_trap
+eval \"\$saved\"
+ait_archive_rearm_exit_trap
+exit 0"
+    tag="O-saverestore[$v]"
+    assert_eq "$tag: exits 0" "0" "$RC"
+    assert_eq "$tag: the restored handler ran once" "1" "$(m_count H)"
+    assert_eq "$tag: the dropped prepend did not run" "0" "$(m_count T)"
+    o_common "$tag"
+done
+
+# O-comment / O-lit: a caller trap that only NAMES the sweep's functions (a
+# comment, quoted data) is a caller: it is wrapped, stored verbatim, and swept.
+run_case "$O_DEFS
+rb
+trap -- \"h # docs; \$now\" EXIT
+ait_archive_rearm_exit_trap
+echo \"STORED:\$_AIT_ARCHIVE_CALLER_EXIT_TRAP\"
+echo \"TRAP:\$(trap -p EXIT)\"
+exit 0"
+assert_eq "O-comment: exits 0" "0" "$RC"
+assert_eq "O-comment: the caller's handler ran once" "1" "$(m_count H)"
+assert_contains "O-comment: stored verbatim" "STORED:h # docs; _ait_archive_cleanup" "$OUT"
+assert_contains "O-comment: the trap is the chain" "TRAP:trap -- '$(ch 0)' EXIT" "$OUT"
+o_common "O-comment"
+
+D="$FIX/olit"
+mkdir -p "$D/_ait_archive_cleanup" "$D/_ait_archive_exit_chain"
+run_case "D='$D'
+trap 'rmdir \"\$D/_ait_archive_cleanup\" \"\$D/_ait_archive_exit_chain\" && echo H >> \"\$MARK\"' EXIT
+ait_archive_rearm_exit_trap
+echo \"STORED:\$_AIT_ARCHIVE_CALLER_EXIT_TRAP\"
+echo \"TRAP:\$(trap -p EXIT)\"
+exit 0"
+assert_eq "O-lit: exits 0" "0" "$RC"
+assert_eq "O-lit: the caller's handler ran once" "1" "$(m_count H)"
+assert_contains "O-lit: stored verbatim" \
+    "STORED:rmdir \"\$D/_ait_archive_cleanup\" \"\$D/_ait_archive_exit_chain\" && echo H >> \"\$MARK\"" "$OUT"
+assert_contains "O-lit: the trap is the chain" "TRAP:trap -- '$(ch 0)' EXIT" "$OUT"
+assert_dir_not_exists "O-lit: it removed the first path it names" "$D/_ait_archive_cleanup"
+assert_dir_not_exists "O-lit: it removed the second path it names" "$D/_ait_archive_exit_chain"
+o_common "O-lit"
+
+# O-shape: the chain re-installed with a terminator / behind a newline / behind
+# a prefix and a terminator, re-armed or not, then a registry lock taken and
+# released (a) or held at exit (b). h must run exactly once in every flow.
+for shape in semi:0 nl:1 pfx:1; do
+    IFS=: read -r s want_t <<<"$shape"
+    for rearm in yes no; do
+        for flow in a b; do
+            lk="os_$s$rearm$flow"
+            run_case "S='$s' REARM='$rearm' FLOW='$flow' L=\"\$AITASKS_LOCK_DIR/$lk\"
+$O_DEFS
+trap 'h' EXIT
+ait_archive_rearm_exit_trap
+rb
+case \"\$S\" in
+    semi) trap -- \"\$now;\" EXIT ;;
+    nl)   trap -- \"t\"\$'\\n'\"\$now\" EXIT ;;
+    pfx)  trap -- \"t; \$now;\" EXIT ;;
+esac
+if [[ \"\$REARM\" == yes ]]; then ait_archive_rearm_exit_trap; fi
+registry_lock_acquire \"\$L\" 2 || exit 98
+if [[ \"\$FLOW\" == a ]]; then registry_lock_release \"\$L\"; fi
+exit 0"
+            tag="O-shape[$s/rearm=$rearm/$flow]"
+            assert_eq "$tag: exits 0" "0" "$RC"
+            assert_eq "$tag: the caller's handler ran once" "1" "$(m_count H)"
+            assert_eq "$tag: the separated command ran $want_t time(s)" "$want_t" "$(m_count T)"
+            o_common "$tag" "$lk"
+        done
+    done
+done
+
+# O-resrc: a txn prepend, then a guard-reset re-source (which re-wraps), then a
+# registry lock released (a) or held at exit (b).
+for flow in a b; do
+    run_case "FLOW='$flow' L=\"\$AITASKS_LOCK_DIR/ors$flow\"
+$O_DEFS
+. \"\$SCRIPT_DIR/lib/txn_snapshot.sh\"
+trap 'h' EXIT
+ait_archive_rearm_exit_trap
+txn_chain_exit_trap t
+unset _AIT_ARCHIVE_UTILS_LOADED
+. \"\$SCRIPT_DIR/lib/archive_utils.sh\"
+registry_lock_acquire \"\$L\" 2 || exit 98
+if [[ \"\$FLOW\" == a ]]; then registry_lock_release \"\$L\"; fi
+exit 0"
+    tag="O-resrc[$flow]"
+    assert_eq "$tag: exits 0" "0" "$RC"
+    assert_eq "$tag: the caller's handler ran once" "1" "$(m_count H)"
+    assert_eq "$tag: the txn prepend ran once" "1" "$(m_count T)"
+    o_common "$tag" "ors$flow"
+done
+
+# O-hold: the trap is cleared, or replaced, during the hold. The release gives
+# back the pre-acquire trap, and h runs once.
+for v in clear replace; do
+    run_case "V='$v' L=\"\$AITASKS_LOCK_DIR/oh$v\"
+$O_DEFS
+trap 'h' EXIT
+ait_archive_rearm_exit_trap
+registry_lock_acquire \"\$L\" 2 || exit 98
+if [[ \"\$V\" == clear ]]; then trap - EXIT; else trap 'x' EXIT; fi
+ait_archive_rearm_exit_trap
+registry_lock_release \"\$L\"
+echo \"TRAP:\$(trap -p EXIT)\"
+exit 0"
+    tag="O-hold[$v]"
+    assert_eq "$tag: exits 0" "0" "$RC"
+    assert_eq "$tag: the pre-acquire handler ran once" "1" "$(m_count H)"
+    assert_eq "$tag: the hold-time handler ended with the hold" "0" "$(m_count X)"
+    assert_contains "$tag: release restores the archive chain" "TRAP:trap -- '$(ch 0)' EXIT" "$OUT"
+    o_common "$tag" "oh$v"
+done
+
+# O-rldisp: registry_lock's chain shows the caller the trap text with ITS
+# command replaced -- here behind a prefix and with a terminator, while held.
+# The prefix must survive into what the caller reads.
+R_WANT='trap -- '\''t; echo H >> "$MARK"; trap -p EXIT >> "$MARK";'\'' EXIT'
+for v in noarch arch; do
+    libs=""; rearm=""
+    if [[ "$v" == noarch ]]; then libs=noarchive; else rearm=ait_archive_rearm_exit_trap; fi
+    run_case "L=\"\$AITASKS_LOCK_DIR/ord$v\"
+$O_DEFS
+trap -- 'echo H >> \"\$MARK\"; trap -p EXIT >> \"\$MARK\"' EXIT
+$rearm
+registry_lock_acquire \"\$L\" 2 || exit 98
+rb
+trap -- \"t; \$now;\" EXIT
+$rearm
+exit 0" "" "$libs"
+    tag="O-rldisp[$v]"
+    assert_eq "$tag: exits 0" "0" "$RC"
+    assert_eq "$tag: the caller's handler ran once" "1" "$(m_count H)"
+    assert_eq "$tag: the prefix ran once" "1" "$(m_count T)"
+    assert_eq "$tag: the caller reads the trap with the prefix kept" \
+        "$R_WANT" "$(grep '^trap -- ' "$MARK" | head -n1)"
+    assert_not_contains "$tag: no runaway nesting" "maximum function nesting" "$OUT"
+    assert_dir_not_exists "$tag: no lock left behind" "$AITASKS_LOCK_DIR/ord$v"
+    [[ "$v" == arch ]] && assert_eq "$tag: swept" "0" "$LEFT"
+done
+
+# O-self: a hand-written chain call naming an id that does not exist yet. The
+# re-arm stores it as that id, so it names itself; a nested call must carry a
+# LOWER id than the one running, so it runs nothing and nothing recurses.
+run_case "$O_DEFS
+trap 'h' EXIT
+ait_archive_rearm_exit_trap
+trap -- '_ait_archive_exit_chain --ait-id=1 \"\$@\"' EXIT
+ait_archive_rearm_exit_trap
+exit 0"
+assert_eq "O-self: exits 0" "0" "$RC"
+assert_eq "O-self: h is unreachable from a self-naming text" "0" "$(m_count H)"
+o_common "O-self"
+
+# O-case: ownership is byte-exact even when the script set `shopt -s
+# nocasematch`, which folds case in `[[ == ]]` and `case`. A caller's own
+# `_AIT_ARCHIVE_CLEANUP` handler, or a call to its own `_AIT_ARCHIVE_EXIT_CHAIN
+# --AIT-ID=0`, is a caller: wrapped, run once, and swept.
+for v in cleanup chain; do
+    run_case "V='$v'
+$O_DEFS
+shopt -s nocasematch
+_AIT_ARCHIVE_CLEANUP() { echo H >> \"\$MARK\"; }
+_AIT_ARCHIVE_EXIT_CHAIN() { echo X >> \"\$MARK\"; }
+if [ \"\$V\" = cleanup ]; then
+    trap _AIT_ARCHIVE_CLEANUP EXIT
+else
+    trap 'h' EXIT
+    ait_archive_rearm_exit_trap
+    trap -- '_AIT_ARCHIVE_EXIT_CHAIN --AIT-ID=0 \"\$@\"' EXIT
+fi
+ait_archive_rearm_exit_trap
+echo \"TRAP:\$(trap -p EXIT)\"
+exit 0"
+    tag="O-case[$v]"
+    assert_eq "$tag: exits 0" "0" "$RC"
+    if [[ "$v" == cleanup ]]; then
+        assert_eq "$tag: the caller's own cleanup ran once" "1" "$(m_count H)"
+        assert_contains "$tag: it was wrapped, not taken for ours" "TRAP:trap -- '$(ch 0)' EXIT" "$OUT"
+    else
+        assert_eq "$tag: the caller's own function ran once" "1" "$(m_count X)"
+        assert_eq "$tag: the earlier handler it replaced did not run" "0" "$(m_count H)"
+        assert_contains "$tag: it was wrapped, not taken for ours" "TRAP:trap -- '$(ch 1)' EXIT" "$OUT"
+    fi
+    o_common "$tag"
 done
 
 # --- R: real entry points ------------------------------------------------------

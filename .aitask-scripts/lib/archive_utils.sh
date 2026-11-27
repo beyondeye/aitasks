@@ -141,16 +141,34 @@ if [[ "${_AIT_ARCHIVE_OWNER_PID:-}" != "${BASHPID:-$$}" ]]; then
     _AIT_ARCHIVE_TMPBASE="${TMPDIR:-/tmp}"
     [[ "$_AIT_ARCHIVE_TMPBASE" == /* ]] || _AIT_ARCHIVE_TMPBASE="$PWD/$_AIT_ARCHIVE_TMPBASE"
 fi
-: "${_AIT_ARCHIVE_CALLER_EXIT_TRAP:=}"   # written ONLY by _ait_archive_wrap_exit_trap
-# (lib/registry_lock.sh READS it to peel this sweep's layer off a caller trap it
-# saves, so the sweep stays the outermost wrapper -- t2322.)
-# The sweep chain's trap text, the ONE value it is installed from (and the one
-# lib/registry_lock.sh peels by). `"$@"` stays literal here and expands at EXIT
-# time, in the exit context, so the caller's text -- eval'd inside
-# _ait_archive_exit_chain -- still sees the script's positional parameters
+# --- EXIT-trap handler identity (t2362) ---------------------------------------
+# Every wrap gives the trap text it found its OWN handler id <k>: the text is
+# stored in _AIT_ARCHIVE_CALLERS[k] and the trap becomes
+#     _ait_archive_exit_chain --ait-id=<k> "$@"
+# The id travels as the EXECUTING call's own argument, so the chain never has
+# to work out from trap text which handler it is running. Entries are never
+# modified, reused or freed: a script may have saved a trap text that names an
+# old id (`saved=$(trap -p EXIT)` ... `eval "$saved"`), and restoring it must
+# run exactly that handler again, not whatever was wrapped since. `"$@"` stays
+# literal and expands at EXIT time, in the exit context, so the caller's text
+# -- eval'd inside the chain -- still sees the script's positional parameters
 # ($1, $#, "$@") (t2332; the twin of _REGISTRY_LOCK_CHAIN_CMD).
+# Like the tag above, this state survives a re-source in the SAME shell:
+# resetting it would orphan every id already installed.
+[[ -n "${_AIT_ARCHIVE_CALLERS+x}" ]] || _AIT_ARCHIVE_CALLERS=()
+# The handler id the chain is running, and the shell running it
+# ("<pid>:<subshell depth>"): a nested call is held to a LOWER id, and a ( )
+# child that re-armed its own trap starts at its own handler.
+: "${_AIT_ARCHIVE_EXIT_RUNNING:=}"
+: "${_AIT_ARCHIVE_EXIT_RUNNING_SHELL:=}"
+# Read-only mirror of _AIT_ARCHIVE_CALLERS[0], the first caller this shell's
+# sweep wrapped, for tests and diagnostics. Written once, when id 0 is
+# allocated; nothing decides ownership from it.
+: "${_AIT_ARCHIVE_CALLER_EXIT_TRAP:=}"
 # shellcheck disable=SC2016  # the "$@" is meant to stay unexpanded
-_AIT_ARCHIVE_CHAIN_CMD='_ait_archive_exit_chain "$@"'
+_AIT_ARCHIVE_CHAIN_PFX='_ait_archive_exit_chain --ait-id='
+# shellcheck disable=SC2016  # the "$@" is meant to stay unexpanded
+_AIT_ARCHIVE_CHAIN_SFX=' "$@"'
 _AIT_ARCHIVE_TMPDIR=""
 # The shell that CREATED _AIT_ARCHIVE_TMPDIR (t2032). A `( )` child inherits
 # the variable but not the dir: its cleanup must leave a parent's live direct
@@ -202,51 +220,206 @@ _ait_archive_cleanup() {
     return 0
 }
 
-# _ait_archive_exit_chain -- the EXIT handler installed when the sourcing
-# shell already had one (t2023). Composing trap TEXT cannot work: an APPENDED
-# command never runs after a handler that calls `exit` (ait_ledger_lock_exit_trap
-# ends in one), and a PREPENDED one hands the caller our status instead of the
-# dying one and trips ledger_block.sh's first-command detector. So this runs
-# our cleanup first, then the caller's handler exactly as the UNWRAPPED
-# composition would run it:
+# _ait_archive_is_id <s> -- 0 iff <s> is a canonical decimal handler id: "0",
+# or at most 9 digits with no leading zero (so it rebuilds byte-exactly and
+# cannot overflow into a negative -- i.e. from-the-end -- array index). Globs,
+# not =~, so bash 3.2's regex quoting rules do not matter.
+_ait_archive_is_id() {
+    case "$1" in
+        0) return 0 ;;
+        ""|0*|*[!0-9]*) return 1 ;;
+    esac
+    (( ${#1} <= 9 ))
+}
+
+# _ait_archive_owned_text <text> -- 0 iff <text> is BYTE-EXACTLY the install
+# text of a handler id this shell allocated. This is the whole ownership rule:
+# a caller trap that merely names our functions -- in quoted data, in a
+# comment, re-spaced, behind a separator -- is somebody else's text and gets a
+# handler of its own (t2362).
+_ait_archive_owned_text() {
+    local id
+    id="${1#"$_AIT_ARCHIVE_CHAIN_PFX"}"
+    [ "$id" != "$1" ] || return 1
+    id="${id%"$_AIT_ARCHIVE_CHAIN_SFX"}"
+    _ait_archive_is_id "$id" || return 1
+    [ "$1" = "$_AIT_ARCHIVE_CHAIN_PFX$id$_AIT_ARCHIVE_CHAIN_SFX" ] || return 1
+    (( id < ${#_AIT_ARCHIVE_CALLERS[@]} ))
+}
+
+# Case-exact matching, deliberately. With `shopt -s nocasematch` a script's
+# `[[ == ]]`, `case` and `${x/pat/rep}` fold case, so a caller's own
+# `_AIT_ARCHIVE_CLEANUP` handler would compare equal to ours. Every identity or
+# position match below that involves letters therefore uses `[ = ]`,
+# `${x#pat}` / `${x%pat}` or `${x:i:n}`, which nocasematch does not touch
+# (t2362). `case` stays only where its patterns carry no letters.
+
+# A backslash-newline: a line continuation, which bash removes before it splits
+# words.
+_AIT_ARCHIVE_BSNL=$'\\\n'
+
+# _ait_archive_skip_seps <s> <space:0|1> -> _AIT_ARCHIVE_REST: <s> without its
+# leading run of [:blank:] (with 1: [:space:]) and line continuations, and
+# _AIT_ARCHIVE_SAW_BLANK=1 iff that run held a real blank. Only a blank
+# separates two words: a continuation alone JOINS them (`a\<newline>b` is the
+# one word `ab`).
+_ait_archive_skip_seps() {
+    local r="$1" n
+    _AIT_ARCHIVE_SAW_BLANK=0
+    while :; do
+        if [ "$2" = 1 ]; then n="${r#[[:space:]]}"; else n="${r#[[:blank:]]}"; fi
+        if [ "$n" != "$r" ]; then r="$n"; _AIT_ARCHIVE_SAW_BLANK=1; continue; fi
+        n="${r#"$_AIT_ARCHIVE_BSNL"}"
+        if [ "$n" != "$r" ]; then r="$n"; continue; fi
+        break
+    done
+    _AIT_ARCHIVE_REST="$r"
+}
+
+# _ait_archive_at_boundary <rest> -- 0 iff the word just read ended where
+# <rest> begins: nothing left, or (past any continuations, which join and so
+# end nothing) a blank, a newline or one of `; & | )`.
+_ait_archive_at_boundary() {
+    local r="$1" n
+    while :; do
+        n="${r#"$_AIT_ARCHIVE_BSNL"}"
+        [ "$n" != "$r" ] || break
+        r="$n"
+    done
+    [ -n "$r" ] || return 0
+    case "$r" in [[:space:]]*|";"*|"&"*|"|"*|")"*) return 0 ;; esac
+    return 1
+}
+
+# _ait_archive_lead_span <text> <id|""> -- 0 iff the FIRST command of <text> is
+# a chain call carrying handler <id> ("" = the hand-written bare name, no id),
+# and sets _AIT_ARCHIVE_LEAD to the leading span that call occupies: leading
+# whitespace, the name, `--ait-id=<id>`, an optional `"$@"`, up to a command
+# boundary. Between words, any run of blanks and line continuations that holds
+# at least one blank, which is what bash itself treats as a separator.
+# Pure parameter expansion -- no regex, no fork. Display only.
+_ait_archive_lead_span() {
+    local t="$1" id="$2" r w r2
+    _AIT_ARCHIVE_LEAD=""
+    _ait_archive_skip_seps "$t" 1
+    r="$_AIT_ARCHIVE_REST"
+    w=_ait_archive_exit_chain
+    [ "${r:0:${#w}}" = "$w" ] || return 1
+    r="${r:${#w}}"
+    if [ -n "$id" ]; then
+        _ait_archive_skip_seps "$r" 0
+        [ "$_AIT_ARCHIVE_SAW_BLANK" = 1 ] || return 1
+        r="$_AIT_ARCHIVE_REST"
+        w="--ait-id=$id"
+        [ "${r:0:${#w}}" = "$w" ] || return 1
+        r="${r:${#w}}"
+    fi
+    _ait_archive_skip_seps "$r" 0
+    if [ "$_AIT_ARCHIVE_SAW_BLANK" = 1 ] && [ "${_AIT_ARCHIVE_REST:0:4}" = '"$@"' ]; then
+        r2="${_AIT_ARCHIVE_REST:4}"
+        if _ait_archive_at_boundary "$r2"; then r="$r2"; fi
+    fi
+    _ait_archive_at_boundary "$r" || return 1
+    _AIT_ARCHIVE_LEAD="${t%"$r"}"
+}
+
+# _ait_archive_splice <text> <id|""> <repl> -> _AIT_ARCHIVE_SPLICED: the trap
+# text <text> with the EXECUTING call (handler <id>) replaced by its caller's
+# text <repl>, i.e. the trap as the caller wrote it. This is DISPLAY ONLY --
+# it is what `trap -p` shows the caller's handler, and nothing here decides
+# ownership or recursion. Its one safety property: it shows <repl> as the
+# FIRST command only when the trap's first command provably IS the executing
+# call (rule 1). Everywhere else a non-empty head stays in front, so a
+# first-command detector (lib/ledger_block.sh's _ait_ledger_exit_trap_is_first)
+# reports a lost status as a failure, never as a silent success:
+#   1. the first command is the call (re-spacing and line continuations
+#      between its words tolerated)
+#                                     -> replace THAT leading span;
+#   2. the exact canonical token appears elsewhere -> replace its LAST
+#      occurrence (the shape every prepend produces; the head stays);
+#   3. a non-blank text where the call cannot be located (a re-spaced
+#      non-leading call, an indirect one) -> the text, a newline, then <repl>;
+#   4. a blank text -> <repl>.
+# Known imperfection: a non-leading call FOLLOWED by a quoted copy of its own
+# canonical token has the copy replaced by rule 2. The head is still kept, so
+# the first-command verdict is unaffected.
+# Twin: _registry_lock_splice in lib/registry_lock.sh (this lib loads alone in
+# 63 test scaffolds, so the two are not shared).
+_ait_archive_splice() {
+    local t="$1" id="$2" repl="$3" tok=_ait_archive_exit_chain head
+    [ -z "$id" ] || tok="$_AIT_ARCHIVE_CHAIN_PFX$id$_AIT_ARCHIVE_CHAIN_SFX"
+    head="${t%"$tok"*}"
+    if _ait_archive_lead_span "$t" "$id"; then
+        _AIT_ARCHIVE_SPLICED="$repl${t#"$_AIT_ARCHIVE_LEAD"}"
+    elif [ "$head" != "$t" ]; then              # contains the token (case-exact)
+        _AIT_ARCHIVE_SPLICED="$head$repl${t##*"$tok"}"
+    elif [[ "$t" == *[![:space:]]* ]]; then
+        _AIT_ARCHIVE_SPLICED="$t"$'\n'"$repl"
+    else
+        _AIT_ARCHIVE_SPLICED="$repl"
+    fi
+}
+
+# _ait_archive_exit_chain [--ait-id=<k>] [args...] -- the EXIT handler
+# installed when the sourcing shell already had one (t2023). Composing trap
+# TEXT cannot work: an APPENDED command never runs after a handler that calls
+# `exit` (ait_ledger_lock_exit_trap ends in one), and a PREPENDED one hands the
+# caller our status instead of the dying one and trips ledger_block.sh's
+# first-command detector. So this runs our cleanup first, then caller <k>'s
+# handler exactly as the UNWRAPPED composition would run it:
+#   * which handler: the id the executing call carries (t2362). A nested call
+#     -- from inside a caller's text, or from lib/registry_lock.sh's chain
+#     evaluating the text it saved -- runs the handler IT names. It must name
+#     a LOWER id than the one running in this shell (a caller text was captured
+#     before its own id existed, so it can only name older ones), and an
+#     unallocated id runs nothing: no text, however hand-crafted, can recurse.
+#     A hand-written bare `_ait_archive_exit_chain` (no id) runs the handler
+#     below the running one, else the newest;
 #   * `$?` is the status this function received -- the dying one, also when a
 #     later txn_chain_exit_trap prepended a handler ahead of us (it restores
 #     the status around that handler);
-#   * `trap -p EXIT` shows the CURRENT trap text with our token replaced by the
-#     caller's handler. Not the caller's text alone: after a
-#     txn_chain_exit_trap prepend that would tell the ledger detector it ran
-#     first, and an `exit 42` would end as a silent 0. The WHOLE installed
-#     command (_AIT_ARCHIVE_CHAIN_CMD) is replaced, so the caller does not see
-#     its text with a stray ` "$@"` after it; a hand-written bare
-#     `_ait_archive_exit_chain` is replaced by name;
-#   * positional parameters are the script's: the trap passes "$@" in
-#     (_AIT_ARCHIVE_CHAIN_CMD), so a handler reading $1 / "$@" works, also
-#     under `set -u` (t2332).
-# Recognition here and in _ait_archive_wrap_exit_trap is still by SUBSTRING,
-# deliberately: whole-command recognition needs real shell lexing (separators,
-# terminators, comments), and every spelling it misses makes the chain store
-# itself as its own caller and recurse. The substring rule fails the benign
-# way instead -- a caller trap that merely NAMES these functions in quoted data
-# is taken as already wrapped, so the sweep is skipped (t2362 owns that).
+#   * `trap -p EXIT` shows the CURRENT trap text with the executing call
+#     replaced by the caller's text (_ait_archive_splice), so the ledger
+#     detector reads its real position;
+#   * positional parameters are the script's: the trap passes "$@" in and the
+#     id is shifted off, so a handler reading $1 / "$@" works, also under
+#     `set -u` (t2332).
 # Re-arming EXIT inside the running handler does not re-run it, and
 # `(exit N) && :` sets `$?` without tripping errexit (a failing non-final
 # command of an && list is exempt). The caller's own `exit N` still decides.
 _ait_archive_exit_chain() {
-    local __ait_rc=$? __ait_cur __ait_now   # `__ait_rc=$?` MUST stay first
+    local __ait_rc=$? __ait_id="" __ait_disp="" __ait_here __ait_prev="" __ait_cur="" __ait_s __ait_a1="${1-}"   # `__ait_rc=$?` MUST stay first
     _ait_archive_cleanup
+    __ait_here="${BASHPID:-$$}:${BASH_SUBSHELL:-0}"
+    if [ "$_AIT_ARCHIVE_EXIT_RUNNING_SHELL" = "$__ait_here" ]; then
+        __ait_prev="$_AIT_ARCHIVE_EXIT_RUNNING"
+    fi
+    if [ "${__ait_a1:0:9}" = --ait-id= ]; then
+        __ait_id="${__ait_a1:9}"; __ait_disp="$__ait_id"; shift
+    elif [ -n "$__ait_prev" ]; then     # a hand-written bare spelling (no id)
+        __ait_id=$(( __ait_prev - 1 ))
+    else
+        __ait_id=$(( ${#_AIT_ARCHIVE_CALLERS[@]} - 1 ))
+    fi
+    _ait_archive_is_id "$__ait_id" || return 0
+    (( __ait_id < ${#_AIT_ARCHIVE_CALLERS[@]} )) || return 0
+    if [[ -n "$__ait_prev" ]]; then
+        (( __ait_id < __ait_prev )) || return 0
+    fi
     __ait_cur="$(trap -p EXIT)"
-    __ait_cur="${__ait_cur#trap -- }"; __ait_cur="${__ait_cur% EXIT}"
-    eval "__ait_now=$__ait_cur"             # unquote bash's own rendering
-    case "$__ait_now" in
-        *"$_AIT_ARCHIVE_CHAIN_CMD"*)
-            __ait_now="${__ait_now%%"$_AIT_ARCHIVE_CHAIN_CMD"*}${_AIT_ARCHIVE_CALLER_EXIT_TRAP}${__ait_now#*"$_AIT_ARCHIVE_CHAIN_CMD"}" ;;
-        *_ait_archive_exit_chain*)        # a hand-written bare spelling
-            __ait_now="${__ait_now%%_ait_archive_exit_chain*}${_AIT_ARCHIVE_CALLER_EXIT_TRAP}${__ait_now#*_ait_archive_exit_chain}" ;;
-        *)  __ait_now="$_AIT_ARCHIVE_CALLER_EXIT_TRAP" ;;
-    esac
-    trap -- "$__ait_now" EXIT
+    if [[ -n "$__ait_cur" ]]; then
+        __ait_cur="${__ait_cur#trap -- }"; __ait_cur="${__ait_cur% EXIT}"
+        eval "__ait_cur=$__ait_cur"             # unquote bash's own rendering
+    fi
+    _ait_archive_splice "$__ait_cur" "$__ait_disp" "${_AIT_ARCHIVE_CALLERS[__ait_id]}"
+    trap -- "$_AIT_ARCHIVE_SPLICED" EXIT
+    _AIT_ARCHIVE_EXIT_RUNNING="$__ait_id"
+    _AIT_ARCHIVE_EXIT_RUNNING_SHELL="$__ait_here"
     (exit "$__ait_rc") && :
-    eval "$_AIT_ARCHIVE_CALLER_EXIT_TRAP"
+    eval "${_AIT_ARCHIVE_CALLERS[__ait_id]}"
+    __ait_s=$?
+    _AIT_ARCHIVE_EXIT_RUNNING="$__ait_prev"
+    return "$__ait_s"
 }
 
 # _ait_archive_arm_exit_trap -- install the cleanup WITHOUT dropping an EXIT
@@ -256,9 +429,9 @@ _ait_archive_exit_chain() {
 # shows the PARENT's handler, which is not active there -- composing would run
 # the parent's cleanup when the subshell exits, and trusting the display for
 # idempotence would leave the subshell with no trap at all. Idempotent: a
-# re-source finds our name and returns with the stored handler intact, and the
-# substring match also keeps a re-source from storing a composition that
-# already contains our chain (which would then eval itself).
+# re-source finds one of our own install texts and returns with every stored
+# handler intact. A re-source after a prepend wraps the composition as a NEW
+# handler; the composition names an older id, so it can never eval itself.
 _ait_archive_arm_exit_trap() {
     if (( ${BASH_SUBSHELL:-0} > 0 )); then
         trap _ait_archive_cleanup EXIT
@@ -268,23 +441,31 @@ _ait_archive_arm_exit_trap() {
 }
 
 # _ait_archive_wrap_exit_trap -- wrap the EXIT trap armed NOW so the sweep runs
-# first: none -> the bare cleanup; someone else's -> store its text and install
-# the chain; already ours -> no-op (that also keeps a re-source from storing a
-# composition that contains our chain, which would then eval itself). "Ours"
-# is a SUBSTRING match on purpose -- see _ait_archive_exit_chain (t2332/t2362).
+# first: none -> the bare cleanup; byte-exactly one of our own install texts
+# (the bare cleanup, or the chain for an allocated id) -> no-op; anything else
+# -> store it as a NEW handler id and install the chain for that id. There is
+# no text recognition beyond that byte-exact check (t2362): a miss can only
+# allocate one more handler, never make the chain store itself.
 _ait_archive_wrap_exit_trap() {
-    local cur
+    local cur id
     cur="$(trap -p EXIT)"
-    case "$cur" in *_ait_archive_cleanup*|*_ait_archive_exit_chain*) return 0 ;; esac
     if [[ -z "$cur" ]]; then
         trap _ait_archive_cleanup EXIT
         return 0
     fi
     cur="${cur#trap -- }"; cur="${cur% EXIT}"
-    eval "_AIT_ARCHIVE_CALLER_EXIT_TRAP=$cur"   # unquote bash's own rendering
-    # Installed FROM the constant the chain rewrite and registry_lock's peel
-    # recognise, so the three cannot drift; its "$@" stays literal.
-    trap -- "$_AIT_ARCHIVE_CHAIN_CMD" EXIT
+    eval "cur=$cur"                             # unquote bash's own rendering
+    # `[ = ]`, not `[[ == ]]`: byte-exact even under the caller's nocasematch.
+    if [ "$cur" = _ait_archive_cleanup ] || _ait_archive_owned_text "$cur"; then
+        return 0
+    fi
+    id=${#_AIT_ARCHIVE_CALLERS[@]}
+    _AIT_ARCHIVE_CALLERS[id]="$cur"
+    if (( id == 0 )); then
+        _AIT_ARCHIVE_CALLER_EXIT_TRAP="$cur"
+    fi
+    # shellcheck disable=SC2064  # the id expands now on purpose; the "$@" stays literal
+    trap -- "$_AIT_ARCHIVE_CHAIN_PFX$id$_AIT_ARCHIVE_CHAIN_SFX" EXIT
 }
 
 # ait_archive_rearm_exit_trap -- put the sweep back after a script REPLACED or
