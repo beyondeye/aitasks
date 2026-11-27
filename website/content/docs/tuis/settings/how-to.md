@@ -36,7 +36,7 @@ All keyboard actions documented below remain available.
 If you previously set a per-user override and want to revert to the project default:
 
 1. Press **a** to go to the **Agent Defaults** tab
-2. Navigate to the entry showing an **[USER]** badge
+2. Navigate to the **[USER]** row that holds your override (it shows `(d to remove)`)
 3. Press **d** or **Delete**
 4. The user override is removed and the project default is restored
 

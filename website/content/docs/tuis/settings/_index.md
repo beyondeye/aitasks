@@ -26,7 +26,7 @@ The Settings TUI organizes configuration into tabs, each accessible via a keyboa
 Shows the default agent/model for each operation (`task-pick`, `explain`, `batch-review`, `raw`). These defaults are used when launching tasks from the [Board]({{< relref "/docs/tuis/board" >}}) TUI and running explain from the [Code Browser]({{< relref "/docs/tuis/codebrowser" >}}) TUI. Each entry displays:
 
 - The current value (e.g., `claudecode/opus4_6`)
-- A layer badge: **[PROJECT]** (green) for project-level defaults or **[USER]** (amber) for per-user overrides
+- Its layer: a **[PROJECT]** row (green) with the project default, and below it a **[USER]** row (amber) with your per-user override or `(inherits project)`
 - **[Verified score]({{< relref "/docs/skills/verified-scores" >}}) context** -- score, run count, and recency (e.g., `[96 (9 runs, 2 this mo, 5 prev mo)]`). "this mo" and "prev mo" count only runs from the current and the previous calendar month
 - When the same underlying LLM has scores from multiple providers, an **all providers** summary appears below (e.g., `all providers: 96 (12 runs, 3 this mo)`)
 - A description of what the operation does

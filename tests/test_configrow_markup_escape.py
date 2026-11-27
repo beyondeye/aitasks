@@ -8,9 +8,13 @@ literal segments; trusted annotations travel in `suffix`.
 
 Pinned here:
   - every form (wide, subordinate, compact) draws hostile keys/values verbatim;
-  - for ordinary values the new row is identical to the old markup row in text
-    AND style (the old render is kept below as `_old_render`, verbatim), including
-    the layer colour that leaks past the never-drawn `[PROJECT]`/`[USER]` badge;
+  - for ordinary values a row WITHOUT `layer_badge` is identical to the old
+    markup row in text AND style (the old render is kept below as `_old_render`,
+    verbatim), including the layer colour that leaked past the never-drawn
+    `[PROJECT]`/`[USER]` badge — the opt-in badge (t2380) must not move them;
+  - a `layer_badge` row draws the badge literally in the layer colour, keeps
+    hostile values verbatim, and wraps whole segments instead of clipping a
+    long model name or the `(d to remove)` hint at 74 content columns (t2380);
   - `suffix` accepts trusted markup (str) and data-bearing `Content`;
   - the wide ProfileEditScreen and the settings Profiles tab render a hostile
     description and keep the raw value for save;
@@ -197,6 +201,192 @@ class RowRenderTests(unittest.TestCase):
             suffix = Content.from_markup("  [dim](preset: $p)[/dim]", p=v)
             plain = _content(ConfigRow("k", "pytest", suffix=suffix)).plain
             self.assertEqual(plain, f"    k:  pytest  (preset: {v})")
+
+
+PROJECT_COLOR, USER_COLOR = "#50FA7B", "#FFB86C"
+LONG_PROJECT = "opencode/opencode_gemini_3_5_flash_lite"
+LONG_USER = "opencode/opencode_muse_spark_1_3_contributor_free"
+
+
+def _styles_at(content: Content, index: int) -> set[str]:
+    return {str(s.style) for s in content.spans if s.start <= index < s.end}
+
+
+class LayerBadgeTests(unittest.TestCase):
+    """The opt-in `[PROJECT]`/`[USER]` badge (t2380)."""
+
+    def run_rows(self, rows, body, size=(100, 30)):
+        RowRenderTests.run_rows(self, rows, body, size)
+
+    def test_badge_draws_in_every_non_compact_form(self):
+        cases = [
+            (dict(key="k", value="v"), "  [PROJECT]  k:  v"),
+            (dict(key="k", value="v", config_layer="user"), "  [USER]  k:  v"),
+            (dict(key="k", value="v", config_layer="user", subordinate=True),
+             "      └ [USER]  v  (d to remove)"),
+            (dict(key="k", value="(inherits project)", config_layer="user",
+                  subordinate=True), "      └ [USER]  (inherits project)"),
+            (dict(key="k", value="v", extra_indent=4), "      [PROJECT]  k:  v"),
+            (dict(key="k", value="v", config_layer="user", subordinate=True,
+                  extra_indent=4), "          └ [USER]  v  (d to remove)"),
+        ]
+        rows = [ConfigRow(id=f"b{i}", layer_badge=True, **kw)
+                for i, (kw, _) in enumerate(cases)]
+
+        def body(app):
+            for i, (kw, want) in enumerate(cases):
+                row = app.query_one(f"#b{i}")
+                self.assertEqual(drawn(row), [want], kw)
+                self.assertEqual(row.region.height, 1, kw)
+        self.run_rows(rows, body)
+
+    def test_badge_style_key_bold_and_hint_dim(self):
+        wide = _content(ConfigRow("k", "v", layer_badge=True))
+        b = wide.plain.index("[PROJECT]")
+        for i in range(b, b + len("[PROJECT]")):
+            self.assertIn(PROJECT_COLOR, _styles_at(wide, i))
+        k = wide.plain.index("k:")
+        self.assertIn("bold", _styles_at(wide, k))
+        self.assertIn(PROJECT_COLOR, _styles_at(wide, wide.plain.index("v")))
+        self.assertEqual(_styles_at(wide, 0), set())  # prefix stays unstyled
+
+        sub = _content(ConfigRow("k", "op\rus", config_layer="user",
+                                 subordinate=True, layer_badge=True))
+        self.assertEqual(sub.plain, "      └ [USER]  opus  (d to remove)")
+        u = sub.plain.index("[USER]")
+        for i in range(u, u + len("[USER]")):
+            self.assertIn(USER_COLOR, _styles_at(sub, i))
+        dim = [s for s in sub.spans if s.style == "dim"]
+        self.assertEqual(len(dim), 1)
+        self.assertEqual(sub.plain[dim[0].start:dim[0].end], "(d to remove)")
+
+    def test_hostile_values_beside_the_badge_draw_verbatim(self):
+        values = HOSTILE + ["[USER]", "[/]", "[PROJECT]"]
+        rows = []
+        for i, v in enumerate(values):
+            rows.append(ConfigRow(v, v, id=f"w{i}", layer_badge=True))
+            rows.append(ConfigRow(v, v, config_layer="user", subordinate=True,
+                                  id=f"s{i}", layer_badge=True))
+
+        def body(app):
+            for i, v in enumerate(values):
+                self.assertEqual(drawn(app.query_one(f"#w{i}")),
+                                 [f"  [PROJECT]  {v}:  {v}"])
+                self.assertEqual(drawn(app.query_one(f"#s{i}")),
+                                 [f"      └ [USER]  {v}  (d to remove)"])
+        self.run_rows(rows, body)
+
+    def test_compact_rows_never_draw_the_badge(self):
+        row = ConfigRow("default_email", "userconfig", compact=True,
+                        layer_badge=True)
+        want = Content.from_markup(_old_render(_OldRow(
+            "default_email", "userconfig", compact=True)))
+        got = _content(row)
+        self.assertEqual(got.plain, want.plain)
+        self.assertEqual(list(got.spans), list(want.spans))
+
+    def test_long_rows_wrap_whole_segments_at_74_columns(self):
+        rows = [
+            ConfigRow("brainstorm-module_decomposer", LONG_PROJECT, id="p",
+                      layer_badge=True),
+            ConfigRow("pick", LONG_USER, config_layer="user", subordinate=True,
+                      id="u", layer_badge=True),
+            ConfigRow("pick", "claudecode/opus5_5", id="f", layer_badge=True,
+                      suffix=" [dim][96 (9 runs)][/dim]"),
+        ]
+
+        def body(app):
+            self.assertEqual(drawn(app.query_one("#p")), [
+                "  [PROJECT]  brainstorm-module_decomposer:",
+                f"             {LONG_PROJECT}",
+            ])
+            self.assertEqual(drawn(app.query_one("#u")), [
+                f"      └ [USER]  {LONG_USER}",
+                "                (d to remove)",
+            ])
+            fits = app.query_one("#f")
+            self.assertEqual(fits.region.height, 1)
+            self.assertEqual(drawn(fits),
+                             ["  [PROJECT]  pick:  claudecode/opus5_5 [96 (9 runs)]"])
+        self.run_rows(rows, body, size=(74, 30))
+
+    def test_continuation_indent_shrinks_to_keep_a_segment_whole(self):
+        # 64 content cells (a 70-column Settings): the 16-cell indent plus the
+        # 49-cell name would be 65, so Textual would split the name and push
+        # the hint below the measured height. The indent shrinks to 15.
+        row = ConfigRow("pick", LONG_USER, config_layer="user",
+                        subordinate=True, id="u", layer_badge=True)
+
+        def body(app):
+            u = app.query_one("#u")
+            self.assertEqual(drawn(u), [
+                "      └ [USER]",
+                f"               {LONG_USER}",
+                "                (d to remove)",
+            ])
+            self.assertEqual(u.region.height, 3)
+        self.run_rows([row], body, size=(64, 30))
+
+    def test_segment_wider_than_the_row_clips_without_hidden_lines(self):
+        # 38 cells: the name cannot fit on any line, so it is clipped at the
+        # edge (nowrap) instead of adding a line the height did not count, and
+        # the hint after it stays visible.
+        row = ConfigRow("pick", LONG_USER, config_layer="user",
+                        subordinate=True, id="u", layer_badge=True)
+
+        def body(app):
+            u = app.query_one("#u")
+            self.assertEqual(drawn(u), [
+                "      └ [USER]",
+                LONG_USER[:38],
+                "                (d to remove)",
+            ])
+            self.assertEqual(u.region.height, len(u._badge_lines(38)))
+            # A too-wide segment WITH spaces is clipped too (nowrap), never
+            # word-wrapped onto a line the height did not count.
+            s = app.query_one("#s")
+            self.assertEqual(drawn(s), [
+                "  [PROJECT]  pick:  claudecode/opus5_5",
+                ("word " * 10).strip()[:38],
+            ])
+            self.assertEqual(s.region.height, 2)
+        spaced = ConfigRow("pick", "claudecode/opus5_5", id="s",
+                           layer_badge=True,
+                           suffix=" [dim]" + ("word " * 10).strip() + "[/dim]")
+        self.run_rows([row, spaced], body, size=(38, 30))
+
+    def test_key_moves_whole_to_a_continuation_line(self):
+        # 38 cells (a 44-column Settings): "  [PROJECT]  " + the 29-cell key is
+        # 42, so the key must not ride on line 1 with the badge, where nowrap
+        # would clip it; it moves whole, as the value does.
+        row = ConfigRow("brainstorm-module_decomposer", LONG_PROJECT, id="p",
+                        layer_badge=True)
+
+        def body(app):
+            p = app.query_one("#p")
+            self.assertEqual(drawn(p), [
+                "  [PROJECT]",
+                "         brainstorm-module_decomposer:",
+                LONG_PROJECT[:38],  # 39 cells: wider than the row, clipped
+            ])
+            self.assertEqual(p.region.height, 3)
+            key_line = p._badge_lines(38)[1]
+            k = key_line.plain.index("brainstorm")
+            self.assertIn("bold", _styles_at(key_line, k))
+            self.assertIn(PROJECT_COLOR, _styles_at(key_line, k))
+        self.run_rows([row], body, size=(38, 30))
+
+    def test_continuation_lines_keep_styles(self):
+        row = ConfigRow("pick", LONG_USER, config_layer="user", subordinate=True,
+                        layer_badge=True)
+        first, cont = row._badge_lines(74)
+        self.assertEqual(cont.plain, "                (d to remove)")
+        self.assertEqual(_styles_at(cont, 0), set())  # indent unstyled
+        h = cont.plain.index("(")
+        self.assertEqual(_styles_at(cont, h), {USER_COLOR, "dim"})
+        dim = [s for s in cont.spans if s.style == "dim"]
+        self.assertEqual(cont.plain[dim[0].start:dim[0].end], "(d to remove)")
+        self.assertIn(USER_COLOR, _styles_at(first, first.plain.index("opencode")))
 
 
 class _ProfileHost(App):

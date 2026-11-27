@@ -608,6 +608,14 @@ class ConfigRow(Static):
     that puts data in a suffix must build a `Content`, e.g.
     `Content.from_markup("  [dim](preset: $p)[/dim]", p=name)` — the `$p`
     substitution keeps `name` literal.
+
+    `layer_badge` (opt-in, default off) draws the `[PROJECT]` / `[USER]` layer
+    badge before the key (wide rows) or the value (subordinate rows). Only rows
+    whose layer varies — the Agent Defaults project/user pairs — pass it; every
+    other row draws without it, and compact rows never draw it. A badge row is
+    width-aware: when its one-line form does not fit, whole segments (value,
+    suffix, removal hint) move to continuation lines instead of being clipped
+    at the row edge (t2380).
     """
 
     can_focus = True
@@ -615,17 +623,28 @@ class ConfigRow(Static):
     # Colour that applies to everything after the layer badge position.
     _LAYER_COLORS = {"user": "#FFB86C"}
     _DEFAULT_LAYER_COLOR = "#50FA7B"
+    _LAYER_LABELS = {"user": "[USER]"}
+    _DEFAULT_LAYER_LABEL = "[PROJECT]"
 
     def __init__(self, key: str, value: str, config_layer: str = "project",
                  row_key: str = "", id: str | None = None,
                  subordinate: bool = False, raw_value: str | None = None,
                  extra_indent: int = 0, compact: bool = False,
-                 suffix: str | Content = ""):
+                 suffix: str | Content = "", layer_badge: bool = False):
         super().__init__(id=id, classes="compact" if compact else "")
         self.compact = compact
+        self.layer_badge = layer_badge
         if compact:
             # Two lines, key then value (wrapping); see CycleField.compact.
             self.styles.height = "auto"
+        elif layer_badge:
+            # One line when it fits, more when it wraps; see _badge_lines.
+            # nowrap: _badge_lines alone decides the line breaks, so the drawn
+            # lines always equal the measured height — a segment wider than the
+            # whole row is clipped at the edge instead of adding a line.
+            self.styles.height = "auto"
+            self.styles.text_wrap = "nowrap"
+            self.styles.text_overflow = "clip"
         self.key = key
         self.value = value
         self.raw_value = raw_value if raw_value is not None else value
@@ -640,7 +659,73 @@ class ConfigRow(Static):
             return self.suffix
         return Content.from_markup(self.suffix) if self.suffix else Content("")
 
+    @property
+    def _draws_badge(self) -> bool:
+        return self.layer_badge and not self.compact
+
+    def _layer_color(self) -> str:
+        return self._LAYER_COLORS.get(self.config_layer,
+                                      self._DEFAULT_LAYER_COLOR)
+
+    def _badge_lines(self, width: int) -> list[Content]:
+        """Lines of a badge row laid out for a content `width`.
+
+        Line 1 starts with the prefix and the badge. The key (wide rows), the
+        value, the suffix and the removal hint are atomic units, each carrying
+        its own leading spaces; a unit that would cross `width` starts a continuation
+        line, without its leading spaces, indented to the column after the
+        badge — or less, as far as needed to keep the unit whole (down to
+        column 0; a unit wider than `width` is clipped by `nowrap`).
+        `width <= 0` (not laid out yet) keeps everything on one line.
+        The prefix and indent are unstyled; the rest carries the layer colour.
+        """
+        color = self._layer_color()
+        label = self._LAYER_LABELS.get(self.config_layer,
+                                       self._DEFAULT_LAYER_LABEL)
+        badge = Content.styled(label, color)
+        pad = " " * self.extra_indent
+        value = Content(str(self.value))
+        suffix = self._suffix_content()
+        if self.subordinate:
+            prefix = Content(f"      {pad}└ ")
+            has_override = self.value not in ("(inherits project)", "(not set)", "")
+            units = [Content.assemble("  ", value), suffix]
+            if has_override:
+                units.append(Content.assemble("  ", ("(d to remove)", "dim")))
+        else:
+            prefix = Content(f"  {pad}")
+            key = Content(f"{self.key}:").stylize("bold")
+            units = [Content.assemble("  ", key), Content.assemble("  ", value),
+                     suffix]
+
+        full_indent = prefix.cell_length + badge.cell_length + 2
+        lines: list[tuple[Content, list[Content]]] = [(prefix, [badge])]
+        used = prefix.cell_length + badge.cell_length
+        for unit in units:
+            if not unit.plain:
+                continue
+            if width > 0 and used + unit.cell_length > width:
+                lead = len(unit.plain) - len(unit.plain.lstrip(" "))
+                body = unit[lead:]
+                indent = max(0, min(full_indent, width - body.cell_length))
+                lines.append((Content(" " * indent), [body]))
+                used = indent + body.cell_length
+            else:
+                lines[-1][1].append(unit)
+                used += unit.cell_length
+        return [Content.assemble(start, Content.assemble(*rest).stylize_before(color))
+                for start, rest in lines]
+
+    def get_content_height(self, container, viewport, width: int) -> int:
+        if self._draws_badge:
+            return len(self._badge_lines(width))
+        return super().get_content_height(container, viewport, width)
+
     def render(self) -> Content:
+        if self._draws_badge:
+            # `size` is the content area, the same width the layout measured
+            # in get_content_height, so the drawn lines match the row height.
+            return Content("\n").join(self._badge_lines(self.size.width))
         # Build literal Content segments FIRST: Content() strips control
         # characters (e.g. an embedded \r) before any span is placed, whereas
         # Content.assemble() computes span offsets on the raw string and strips
@@ -650,18 +735,14 @@ class ConfigRow(Static):
         suffix = self._suffix_content()
 
         if self.compact:
-            # The modal hard-codes the [PROJECT] badge, so compact drops it:
-            # 11 columns matter in a ~40-col pane.
+            # Compact rows never draw the layer badge: 11 columns matter in a
+            # ~40-col pane.
             return Content.assemble("  ", key, "\n    ", value, suffix)
 
         pad = " " * self.extra_indent
-        # The [PROJECT]/[USER] badge has never drawn: the old markup string
-        # `[#50FA7B][PROJECT][/]` parsed `[PROJECT]` as a tag, `[/]` closed
-        # that tag, and only the colour stayed open over the rest of the row.
-        # The badge position stays empty and the colour is kept, so the row
-        # draws exactly as before; restoring the badge is a separate change.
-        color = self._LAYER_COLORS.get(self.config_layer,
-                                       self._DEFAULT_LAYER_COLOR)
+        # A row without `layer_badge` draws no badge; the layer colour still
+        # covers everything after the badge position, as it always has.
+        color = self._layer_color()
 
         if self.subordinate:
             # Indented subordinate row (user override under project)

@@ -20,6 +20,10 @@ What is pinned here, and why each case exists:
   through Enter;
 * a malformed table / registry only produces warnings; the CLI's keep memory
   is shown, never written.
+* only the Agent Defaults rows draw the `[PROJECT]`/`[USER]` layer badge
+  (t2380), and at 80 columns a long model name and the `(d to remove)` hint
+  wrap onto a continuation line instead of being clipped (negative control: the
+  same row held to one line loses the hint).
 
 Run: python3 tests/test_settings_superseded_models.py
 """
@@ -194,6 +198,131 @@ class RenderTests(_Fixture):
                     lines[y] for y in range(note.region.y,
                                             note.region.y + note.region.height))
                 self.assertIn("superseded by claudecode/opus5_5", note_text)
+        self._run(runner())
+
+    def test_agent_defaults_rows_draw_layer_badges(self):
+        # t2380: only the Agent Defaults project/user pairs opt into the badge.
+        async def runner():
+            app = self.make_app()
+            async with app.run_test(size=SIZE) as pilot:
+                await pilot.pause()
+                lines = self.screen_lines(app)
+                proj = self.row(app, "project", "pick")
+                user = self.row(app, "user", "pick")
+                self.assertIn("[PROJECT]  pick:  claudecode/opus5",
+                              lines[proj.region.y])
+                self.assertIn("└ [USER]  (inherits project)",
+                              lines[user.region.y])
+
+                rows = list(app.query(ConfigRow))
+                agent = [r for r in rows if (r.id or "").startswith(
+                    ("agent_proj_", "agent_user_"))]
+                other = [r for r in rows if r not in agent]
+                self.assertTrue(agent and other)  # neither side is vacuous
+                self.assertEqual([r.id for r in agent if not r.layer_badge], [])
+                self.assertEqual([r.id for r in other if r.layer_badge], [])
+        self._run(runner())
+
+    def test_long_values_and_removal_hint_survive_80_columns(self):
+        long_proj = "opencode/opencode_gemini_3_5_flash_lite"
+        long_user = "opencode/opencode_muse_spark_1_3_contributor_free"
+        _write_json(self.root / META / "models_opencode.json", _registry(
+            "opencode_gemini_3_5_flash_lite",
+            "opencode_muse_spark_1_3_contributor_free"))
+        _write_json(self.root / PROJECT, {"defaults": {
+            "pick": "claudecode/opus5",
+            "brainstorm-module_decomposer": long_proj}})
+        _write_json(self.root / LOCAL, {"defaults": {"pick": long_user}})
+
+        def row_lines(lines, row):
+            return [lines[y] for y in range(row.region.y,
+                                            row.region.y + row.region.height)]
+
+        def on_some_line(rlines, text):
+            return any(text in line for line in rlines)
+
+        async def runner():
+            app = self.make_app()
+            async with app.run_test(size=(80, 60)) as pilot:
+                await pilot.pause()
+                proj = self.row(app, "project", "brainstorm-module_decomposer")
+                user = self.row(app, "user", "pick")
+                lines = self.screen_lines(app)
+                plines = row_lines(lines, proj)
+                for text in ("[PROJECT]", "brainstorm-module_decomposer:",
+                             long_proj):
+                    self.assertTrue(on_some_line(plines, text), (text, plines))
+                ulines = row_lines(lines, user)
+                self.assertEqual(user.region.height, 2, ulines)
+                for text in ("[USER]", long_user, "(d to remove)"):
+                    self.assertTrue(on_some_line(ulines, text), (text, ulines))
+
+                # Negative control: the same badge row held to one line (the
+                # rejected unwrapped layout) loses the removal hint.
+                ctrl = ConfigRow("pick", long_user, config_layer="user",
+                                 row_key="negctrl", id="negctrl",
+                                 subordinate=True, layer_badge=True)
+                ctrl.styles.height = 1
+                await user.parent.mount(ctrl, before=user)
+                await pilot.pause()
+                lines = self.screen_lines(app)
+                self.assertEqual(ctrl.region.height, 1)
+                ctrl_line = lines[ctrl.region.y]
+                self.assertIn("[USER]", ctrl_line)
+                self.assertNotIn("(d to remove)", ctrl_line)
+        self._run(runner())
+
+    def test_long_override_and_hint_survive_70_columns(self):
+        # 70 columns = 64 content cells: the full 16-cell continuation indent
+        # plus the 49-cell name is 65, which would split the name and push the
+        # hint below the row. The shallower indent keeps both whole.
+        long_user = "opencode/opencode_muse_spark_1_3_contributor_free"
+        _write_json(self.root / META / "models_opencode.json", _registry(
+            "opencode_muse_spark_1_3_contributor_free"))
+        _write_json(self.root / LOCAL, {"defaults": {"pick": long_user}})
+
+        async def runner():
+            app = self.make_app()
+            async with app.run_test(size=(70, 60)) as pilot:
+                await pilot.pause()
+                user = self.row(app, "user", "pick")
+                self.assertEqual(user.size.width, 64)
+                lines = self.screen_lines(app)
+                ulines = [lines[y] for y in range(
+                    user.region.y, user.region.y + user.region.height)]
+                self.assertEqual(user.region.height,
+                                 len(user._badge_lines(user.size.width)), ulines)
+                for text in ("[USER]", long_user, "(d to remove)"):
+                    self.assertTrue(any(text in line for line in ulines),
+                                    (text, ulines))
+        self._run(runner())
+
+    def test_badge_and_full_key_survive_44_columns(self):
+        # 44 columns = 38 content cells: badge + key is 42 cells, so the key
+        # moves whole to a continuation line instead of being clipped.
+        long_proj = "opencode/opencode_gemini_3_5_flash_lite"
+        _write_json(self.root / META / "models_opencode.json", _registry(
+            "opencode_gemini_3_5_flash_lite"))
+        _write_json(self.root / PROJECT, {"defaults": {
+            "pick": "claudecode/opus5",
+            "brainstorm-module_decomposer": long_proj}})
+
+        async def runner():
+            app = self.make_app()
+            async with app.run_test(size=(44, 60)) as pilot:
+                await pilot.pause()
+                proj = self.row(app, "project", "brainstorm-module_decomposer")
+                self.assertEqual(proj.size.width, 38)
+                proj.scroll_visible(animate=False)
+                await pilot.pause()
+                lines = self.screen_lines(app)
+                plines = [lines[y] for y in range(
+                    proj.region.y, proj.region.y + proj.region.height)]
+                self.assertEqual(proj.region.height,
+                                 len(proj._badge_lines(proj.size.width)), plines)
+                for text in ("[PROJECT]", "brainstorm-module_decomposer:"):
+                    self.assertTrue(any(text in line for line in plines),
+                                    (text, plines))
         self._run(runner())
 
     def test_malformed_table_only_warns(self):

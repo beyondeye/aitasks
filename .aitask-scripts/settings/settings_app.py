@@ -2885,6 +2885,7 @@ class SettingsApp(TuiSwitcherMixin, ShortcutsMixin, App):
                 raw_value=proj_raw_lm,
                 suffix=proj_suffix_lm,
                 extra_indent=4,
+                layer_badge=True,
             ))
 
             if local_lm is not None:
@@ -2900,6 +2901,7 @@ class SettingsApp(TuiSwitcherMixin, ShortcutsMixin, App):
                 subordinate=True,
                 raw_value=user_raw_lm,
                 extra_indent=4,
+                layer_badge=True,
             ))
 
             desc_lm = OPERATION_DESCRIPTIONS.get(lm_key, "")
@@ -2950,6 +2952,7 @@ class SettingsApp(TuiSwitcherMixin, ShortcutsMixin, App):
                 id=f"agent_proj_{sk}_{rc}",
                 raw_value=proj_raw,
                 suffix=proj_suffix,
+                layer_badge=True,
             ))
             _mount_superseded_note("project", key)
 
@@ -2966,6 +2969,7 @@ class SettingsApp(TuiSwitcherMixin, ShortcutsMixin, App):
                 subordinate=True,
                 raw_value=user_raw,
                 suffix=user_suffix,
+                layer_badge=True,
             ))
             _mount_superseded_note("local", key)
 
@@ -3021,12 +3025,14 @@ class SettingsApp(TuiSwitcherMixin, ShortcutsMixin, App):
                 synth_key, "(not set)", config_layer="project", row_key=synth_key,
                 id=f"agent_proj_{sk}_{rc}",
                 raw_value="(not set)",
+                layer_badge=True,
             ))
             container.mount(ConfigRow(
                 synth_key, "(inherits project)", config_layer="user", row_key=synth_key,
                 id=f"agent_user_{sk}_{rc}",
                 subordinate=True,
                 raw_value="(inherits project)",
+                layer_badge=True,
             ))
             desc = OPERATION_DESCRIPTIONS.get(synth_key, "")
             if desc:

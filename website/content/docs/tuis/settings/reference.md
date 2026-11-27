@@ -86,6 +86,8 @@ depth: [advanced]
 | `batch-review` | Model used for batch code review operations |
 | `raw` | Model used for direct/ad-hoc code agent invocations (passthrough mode) |
 
+Each operation has a **[PROJECT]** row and, under it, a **[USER]** row. When a row is wider than the terminal, the parts that do not fit (the operation name, the model name, the verified score, the `(d to remove)` hint) move whole onto the lines below, indented less when needed, so a part is cut off only when it is wider than the whole row.
+
 ## Configuration Files
 
 | File | Scope | Editable via TUI | Description |
