@@ -128,6 +128,25 @@ jobs:
             exit 1
           fi
 
+      # The existing freshness check, on this clean git checkout provisioned with
+      # the shipped seed profiles: a headless closure file that is stale, or was
+      # rendered but never committed, blocks the release. Only then is the exact
+      # headless prerender list written into seed/, which the tarball ships
+      # (t2365). Local equivalent: a `git clone` + the same script.
+      - name: Setup Python (release-input verification)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install the renderer's dependencies
+        run: python -m pip install 'minijinja>=2.0,<3' pyyaml
+
+      - name: Verify the release input and write the headless prerender manifest
+        run: |
+          # AIT_PYTHON must be an executable path (python_resolve.sh tests -x).
+          AIT_PYTHON="$(command -v python)" \
+            ./.aitask-scripts/aitask_release_verify.sh . --manifest seed/headless_prerenders.txt
+
       - name: Build skills directory from .claude/skills
         run: |
           mkdir -p skills

@@ -44,6 +44,9 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/terminal_compat.sh"
 
 AIT_DATA_DIR_NAME=".aitask-data"
 AIT_DATA_LINKS=(aitasks aiplans)
+# The branch the .aitask-data worktree checks out. AIT_DATA_BRANCH_SPEC below
+# and ait_data_dir_for_checkout both read it.
+AIT_DATA_BRANCH_NAME="aitask-data"
 
 # ait_data_link_target <name> -> the required raw target for <root>/<name>.
 # One definition so the writer and every validator agree by construction.
@@ -158,6 +161,115 @@ ait_linked_worktree_roots() {
     return 0
 }
 
+# ait_expected_data_dir <main_root>
+#   The canonical path of the primary's data worktree, <main_root>/.aitask-data.
+#   One definition of "the data dir a checkout must point at", shared by
+#   ait_link_worktree_data (which writes a linked worktree's .aitask-data link)
+#   and ait_data_dir_for_checkout (which validates one), so they cannot drift.
+ait_expected_data_dir() {
+    ait_canon_path "$1/$AIT_DATA_DIR_NAME"
+}
+
+# ait_data_dir_for_checkout <dir>
+#   Set AIT_DATA_DIR to the canonical path of the data worktree that the checkout
+#   at <dir> (its toplevel) uses, after proving it is the framework's own, and
+#   print it. Returns 1, with AIT_DATA_DIR_ERR naming the failed check, otherwise.
+#   Read-only. Call it directly, not inside $(...), when the error matters: a
+#   command substitution's subshell drops both variables.
+#
+#   The accepted layouts are exactly the ones the framework writes:
+#     - the primary checkout: .aitask-data is a real directory (git worktree add);
+#     - a linked task checkout given the layout by ait_link_worktree_data
+#       (`aitask_init_data.sh --link-worktree`): .aitask-data is a symlink whose
+#       canonical target is ait_expected_data_dir of the primary.
+#   The directory must then BE the primary's data worktree, which
+#   `rev-parse --is-inside-work-tree` cannot show (it is true for any directory
+#   inside the primary): its own worktree toplevel, in the primary's repository,
+#   not the primary itself, with the data branch checked out.
+ait_data_dir_for_checkout() {
+    local dir="$1" proj rc=0 data common_main common_data top branch
+    AIT_DATA_DIR=""
+    AIT_DATA_DIR_ERR=""
+    proj="$(ait_canon_path "$dir")" || { AIT_DATA_DIR_ERR="checkout-unreadable"; return 1; }
+    ait_linked_worktree_roots "$proj" || rc=$?
+    case "$rc" in
+        0)
+            if [[ ! -L "$proj/$AIT_DATA_DIR_NAME" ]]; then
+                AIT_DATA_DIR_ERR="linked-checkout-data-not-link"; return 1
+            fi
+            data="$(ait_expected_data_dir "$AIT_WT_MAIN_ROOT")" \
+                || { AIT_DATA_DIR_ERR="primary-has-no-data-dir"; return 1; }
+            [[ "$(ait_canon_path "$proj/$AIT_DATA_DIR_NAME" 2>/dev/null)" == "$data" ]] \
+                || { AIT_DATA_DIR_ERR="foreign-data-link"; return 1; }
+            ;;
+        1)
+            if ! ait_main_worktree_root "$proj" || [[ "$AIT_WT_MAIN_ROOT" != "$proj" ]]; then
+                AIT_DATA_DIR_ERR="not-a-checkout-root"; return 1
+            fi
+            if [[ -L "$proj/$AIT_DATA_DIR_NAME" || ! -d "$proj/$AIT_DATA_DIR_NAME" ]]; then
+                AIT_DATA_DIR_ERR="primary-data-not-dir"; return 1
+            fi
+            data="$(ait_expected_data_dir "$proj")" \
+                || { AIT_DATA_DIR_ERR="primary-data-not-dir"; return 1; }
+            ;;
+        *)
+            AIT_DATA_DIR_ERR="topology-indeterminate"; return 1 ;;
+    esac
+    top="$(git -C "$data" rev-parse --show-toplevel 2>/dev/null)" \
+        && top="$(ait_canon_path "$top")" && [[ "$top" == "$data" ]] \
+        || { AIT_DATA_DIR_ERR="data-not-worktree-root"; return 1; }
+    [[ "$data" != "$AIT_WT_MAIN_ROOT" ]] || { AIT_DATA_DIR_ERR="data-is-primary"; return 1; }
+    common_main="$(cd "$AIT_WT_MAIN_ROOT" 2>/dev/null && git rev-parse --git-common-dir 2>/dev/null)" \
+        && common_main="$(cd "$AIT_WT_MAIN_ROOT" && ait_canon_path "$common_main")" \
+        || { AIT_DATA_DIR_ERR="primary-common-dir"; return 1; }
+    common_data="$(cd "$data" 2>/dev/null && git rev-parse --git-common-dir 2>/dev/null)" \
+        && common_data="$(cd "$data" && ait_canon_path "$common_data")" \
+        || { AIT_DATA_DIR_ERR="data-common-dir"; return 1; }
+    [[ "$common_data" == "$common_main" ]] || { AIT_DATA_DIR_ERR="data-other-repository"; return 1; }
+    branch="$(git -C "$data" symbolic-ref --short -q HEAD 2>/dev/null)" || branch=""
+    [[ "$branch" == "$AIT_DATA_BRANCH_NAME" ]] || { AIT_DATA_DIR_ERR="data-wrong-branch"; return 1; }
+    AIT_DATA_DIR="$data"
+    printf '%s\n' "$data"
+}
+
+# ait_resolve_data_root <project_dir>
+#   Set AIT_DATA_ROOT to the canonical directory that <project_dir>/aitasks
+#   stands for, and print it; or return 1 with AIT_DATA_DIR_ERR set. Read-only.
+#   Same subshell caveat as ait_data_dir_for_checkout.
+#     - aitasks is a real directory  -> legacy layout, that directory;
+#     - aitasks is the framework's link (exactly ait_data_link_target aitasks) ->
+#       <data worktree>/aitasks, the data worktree proven by
+#       ait_data_dir_for_checkout, and that aitasks a real directory.
+#   Anything else (another or dangling link, a foreign data dir) fails. Callers
+#   that must refuse links apply their no-link check BENEATH the returned root:
+#   the aitasks link itself is accepted here, by the layout rule, not there.
+ait_resolve_data_root() {
+    local proj target data
+    AIT_DATA_ROOT=""
+    AIT_DATA_DIR_ERR=""
+    proj="$(ait_canon_path "$1")" || { AIT_DATA_DIR_ERR="checkout-unreadable"; return 1; }
+    if [[ ! -L "$proj/aitasks" ]]; then
+        if [[ -d "$proj/aitasks" ]]; then
+            AIT_DATA_ROOT="$(ait_canon_path "$proj/aitasks")" \
+                || { AIT_DATA_DIR_ERR="aitasks-unreadable"; return 1; }
+            printf '%s\n' "$AIT_DATA_ROOT"
+            return 0
+        fi
+        AIT_DATA_DIR_ERR="no-aitasks"; return 1
+    fi
+    target="$(readlink "$proj/aitasks")" || { AIT_DATA_DIR_ERR="aitasks-link-unreadable"; return 1; }
+    [[ "$target" == "$(ait_data_link_target aitasks)" ]] \
+        || { AIT_DATA_DIR_ERR="aitasks-link-target"; return 1; }
+    # Called directly: its error and result travel in globals.
+    ait_data_dir_for_checkout "$proj" >/dev/null || return 1
+    data="$AIT_DATA_DIR"
+    if [[ -L "$data/aitasks" || ! -d "$data/aitasks" ]]; then
+        AIT_DATA_DIR_ERR="data-aitasks-not-dir"; return 1
+    fi
+    AIT_DATA_ROOT="$data/aitasks"
+    printf '%s\n' "$AIT_DATA_ROOT"
+}
+
 # ait_ensure_data_symlinks <root>
 #   Create the two data symlinks under <root> if absent; drop a dangling link
 #   first. An existing, resolving link is left alone whatever its target — see
@@ -205,7 +317,7 @@ ait_link_worktree_data() {
 
     wt_canon="$(ait_canon_path "$wt")" || return 1
     main_canon="$(ait_canon_path "$main")" || return 1
-    data_canon="$(ait_canon_path "$main_canon/$AIT_DATA_DIR_NAME")" || return 1
+    data_canon="$(ait_expected_data_dir "$main_canon")" || return 1
 
     # --- Phase 1: preflight (read-only) ---
 
@@ -273,7 +385,7 @@ ait_link_worktree_data() {
 # reconcile is config-only and runs on every route (fetch, create, a local
 # branch, setup's re-run).
 
-AIT_DATA_BRANCH_SPEC="+refs/heads/aitask-data:refs/remotes/origin/aitask-data"
+AIT_DATA_BRANCH_SPEC="+refs/heads/${AIT_DATA_BRANCH_NAME}:refs/remotes/origin/${AIT_DATA_BRANCH_NAME}"
 
 # ait_fetch_data_branch <repo_dir>
 #   Download origin's aitask-data into refs/remotes/origin/aitask-data with an

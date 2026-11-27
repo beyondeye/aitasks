@@ -1366,6 +1366,76 @@ _install_refuse_unverified_commit() {
     info "Once git works again, review 'git status' and commit only the framework files you reviewed, naming each path: $recovery — a commit without paths also commits anything else already staged."
 }
 
+# --- Codex headless prerender protection (t2365) ---------------------------
+# The release ships its exact headless prerender list as
+# seed/headless_prerenders.txt; the Codex part (.agents/skills/) is delivered by
+# sync_codex_headless_prerenders (lib/headless_prerenders.sh) on every install.
+# Before anything is written, each of those paths is classified independently of
+# the ignore rules: a path with a pre-existing change — tracked edit, staged
+# entry, untracked or ignored local file, link, or (bootstrap) bytes or mode
+# that differ from the release — is never written, and joins the dirty baseline
+# so the framework commit leaves it alone. The classifier is the release's own
+# lib, read from the tarball into the temp dir (install.sh cannot source the
+# extracted framework yet) and run in a subshell, so nothing it defines leaks.
+AIT_INSTALL_HEADLESS_MANIFEST=""
+AIT_INSTALL_PROTECTED_HEADLESS=""
+
+# prepare_headless_protection <tarball> <tmpdir>
+# Sets AIT_INSTALL_HEADLESS_MANIFEST (empty: an older tarball without the list —
+# nothing is delivered, as before) and AIT_INSTALL_PROTECTED_HEADLESS
+# (`path<TAB>reason` lines). The mode is the commit's own eligibility probe:
+# framework tracked -> strict, not tracked -> bootstrap (the installer's own
+# untracked output is not a change), no repository -> nogit (bytes only),
+# unreadable -> every path protected.
+prepare_headless_protection() {
+    local tarball="$1" dir="$2/headless" mode vrc=0 out rc=0
+    AIT_INSTALL_HEADLESS_MANIFEST=""
+    AIT_INSTALL_PROTECTED_HEADLESS=""
+    mkdir -p "$dir" || return 0
+    if ! tar -xzOf "$tarball" seed/headless_prerenders.txt > "$dir/manifest" 2>/dev/null \
+        || [[ ! -s "$dir/manifest" ]]; then
+        rm -f "$dir/manifest"
+        return 0
+    fi
+    if ! tar -xzOf "$tarball" .aitask-scripts/lib/headless_prerenders.sh > "$dir/lib.sh" 2>/dev/null \
+        || [[ ! -s "$dir/lib.sh" ]]; then
+        warn "The release lists headless prerenders but ships no lib/headless_prerenders.sh — Codex headless prerenders will not be delivered."
+        return 0
+    fi
+    if _install_is_worktree "$INSTALL_DIR"; then
+        _install_version_tracked "$INSTALL_DIR" || vrc=$?
+        case $vrc in
+            0) mode=strict ;;
+            1) mode=bootstrap ;;
+            *) mode=unverified ;;
+        esac
+    elif [[ -e "$INSTALL_DIR/.git" ]]; then
+        mode=unverified
+    else
+        mode=nogit
+    fi
+    # shellcheck disable=SC1091  # the release's lib, extracted to a temp file
+    out="$(source "$dir/lib.sh" && ait_manifest_changes "$INSTALL_DIR" "$dir/manifest" "$mode")" || rc=$?
+    if (( rc != 0 )); then
+        # Could not classify: protect every Codex path rather than guess.
+        out="$(awk '$3 ~ /^\.agents\/skills\/./ { printf "%s\tunverified\n", $3 }' "$dir/manifest")"
+    fi
+    AIT_INSTALL_PROTECTED_HEADLESS="$out"
+    AIT_INSTALL_HEADLESS_MANIFEST="$dir/manifest"
+    return 0
+}
+
+# _install_union_protected_headless — add the protected headless paths to the
+# main dirty baseline (after snapshot_pre_install_dirty, which resets it). Not
+# when that baseline is unverified: commit_installed_files refuses then anyway.
+_install_union_protected_headless() {
+    [[ -n "$AIT_INSTALL_PROTECTED_HEADLESS" ]] || return 0
+    [[ "$AIT_INSTALL_BASELINE_UNVERIFIED" != "1" ]] || return 0
+    AIT_INSTALL_DIRTY_BASELINE="$(printf '%s\n%s\n' "$AIT_INSTALL_DIRTY_BASELINE" \
+        "$(printf '%s\n' "$AIT_INSTALL_PROTECTED_HEADLESS" | cut -f1)" | sed '/^$/d' | sort -u)"
+    return 0
+}
+
 # Snapshot the pre-install dirty framework-path state. main() MUST call this
 # before extraction — nothing earlier writes into INSTALL_DIR. Each baseline is
 # gated only on its own committer's eligibility, so neither commit can ever act
@@ -1827,10 +1897,15 @@ main() {
         fi
     done
 
+    # The Codex headless prerender paths, classified before the first write
+    # into INSTALL_DIR (t2365); extraction never touches .agents/.
+    prepare_headless_protection "$tarball_path" "$tmpdir"
+
     # Baseline of the user's uncommitted framework-path work, taken before the
     # first write into INSTALL_DIR. commit_installed_files and
     # commit_installed_data_files commit only what changed beyond it.
     snapshot_pre_install_dirty
+    _install_union_protected_headless
 
     info "Extracting to $INSTALL_DIR..."
     tar -xzf "$tarball_path" -C "$INSTALL_DIR"
@@ -1978,6 +2053,33 @@ main() {
         upgrade_store_gitignore_rules
     fi
 
+    # Re-include newly committed headless prerender dirs, then deliver the Codex
+    # headless prerenders — on EVERY install, fresh or existing, whether or not
+    # Codex was ever set up, so a clean clone of the project loads both remote
+    # Codex skills without `ait setup` (t2365). Configuration stays opt-in in
+    # setup. Before the commit, so the delivery rides it; protected paths were
+    # baselined above and are left alone.
+    if [[ "$EXISTING_INSTALL" == true ]] && \
+       declare -F upgrade_prerender_gitignore_rules >/dev/null; then
+        info "Checking .gitignore headless prerender entries..."
+        upgrade_prerender_gitignore_rules
+    fi
+    if [[ -n "$AIT_INSTALL_HEADLESS_MANIFEST" ]] && \
+       declare -F ait_headless_store_manifest >/dev/null; then
+        # Kept beside the Codex staging so `ait setup` delivers the same files.
+        # Through the verified data root, never following a link at the
+        # destination (a plain cp would write a consumer's link target).
+        info "Storing the headless prerender manifest..."
+        ait_headless_store_manifest "$INSTALL_DIR" "$AIT_INSTALL_HEADLESS_MANIFEST" \
+            && info "  Stored at aitasks/metadata/headless_prerenders.txt"
+    fi
+    if [[ -n "$AIT_INSTALL_HEADLESS_MANIFEST" ]] && \
+       declare -F sync_codex_headless_prerenders >/dev/null; then
+        info "Delivering Codex headless prerenders..."
+        sync_codex_headless_prerenders "$INSTALL_DIR" "$AIT_INSTALL_HEADLESS_MANIFEST" \
+            "$AIT_INSTALL_PROTECTED_HEADLESS" || true
+    fi
+
     commit_installed_files
     commit_installed_data_files
 
@@ -1995,8 +2097,11 @@ main() {
     # Rendered Codex skills from before this update are directly invocable and
     # never pass through the stub that would re-render them, so give each one
     # that lacks the codex_tool_mapping.md pointer a refresh here: upgrade never
-    # runs setup (t2297). Rendered dirs are gitignored, so this commits
-    # nothing. Never fatal; same declare -F guard as above.
+    # runs setup (t2297). The shipped headless prerenders are not touched here:
+    # the sync above delivered them from the release, and the refresh skips every
+    # dir the manifest ships and never closure-renders their profile (t2365). What
+    # it may still write is gitignored on-demand variants, so after the commit is
+    # the right place. Never fatal; same declare -F guard as above.
     if [[ "$EXISTING_INSTALL" == true ]] && \
        declare -F refresh_codex_rendered_entries >/dev/null; then
         info "Checking rendered Codex skills..."

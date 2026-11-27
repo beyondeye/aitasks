@@ -35,6 +35,10 @@ source "$SCRIPT_DIR/lib/github_release.sh"
 # shellcheck source=lib/data_symlinks.sh
 source "$SCRIPT_DIR/lib/data_symlinks.sh"
 
+# The committed headless prerender set and its Codex delivery (t2365).
+# shellcheck source=lib/headless_prerenders.sh
+source "$SCRIPT_DIR/lib/headless_prerenders.sh"
+
 # Per-user framework root ($AITASKS_HOME) — the engine install dir (t1852_1).
 # shellcheck source=lib/aitasks_home.sh
 source "$SCRIPT_DIR/lib/aitasks_home.sh"
@@ -2323,7 +2327,8 @@ setup_data_branch() {
     # they stay tracked for Claude Code Web where `ait setup` has not run; they
     # MUST come after the broad `*-/` patterns. Keep this list in sync with the
     # repo .gitignore until t777_29 unifies both via
-    # aitask_regen_gitignore_prerender.sh.
+    # aitask_regen_gitignore_prerender.sh. The negations come from
+    # lib/headless_prerenders.sh (_ait_prerender_negation_rules), the one list.
     local skill_block=(
         "# Per-profile rendered skill variants (on-demand, not committed)"
         "# Convention: rendered dirs end with a trailing hyphen; authoring"
@@ -2335,16 +2340,9 @@ setup_data_branch() {
         "# Pre-rendered headless variants, committed so the skill works where"
         "# 'ait setup' has not run (e.g. Claude Code Web). Negations win only"
         "# when they follow the broad patterns above."
-        "!.claude/skills/aitask-pickrem-remote-/"
-        "!.agents/skills/aitask-pickrem-remote-codex-/"
-        "!.opencode/skills/aitask-pickrem-remote-/"
-        "!.claude/skills/aitask-pickweb-remote-/"
-        "!.agents/skills/aitask-pickweb-remote-codex-/"
-        "!.opencode/skills/aitask-pickweb-remote-/"
-        "!.claude/skills/task-workflow-remote-/"
-        "!.agents/skills/task-workflow-remote-codex-/"
-        "!.opencode/skills/task-workflow-remote-/"
     )
+    local _neg
+    while IFS= read -r _neg; do skill_block+=("$_neg"); done < <(_ait_prerender_negation_rules)
     blk_rc=0
     _ait_ensure_gitignore_block "$gitignore" _ait_gitignore_has_skill_block \
         "${skill_block[@]}" || blk_rc=$?
@@ -3660,6 +3658,36 @@ _ait_gitignore_has_skill_block() {
     grep -qF -e ".claude/skills/*-/" -- "$1" 2>/dev/null
 }
 
+# _ait_prerender_negation_rules — the `!<dir>` re-includes for the committed
+# headless prerender dirs, in lib/headless_prerenders.sh order (t2365).
+_ait_prerender_negation_rules() {
+    local d
+    while IFS= read -r d; do printf '!%s\n' "$d"; done < <(ait_headless_prerender_dirs)
+}
+
+# --- Re-include newly committed prerender dirs on existing projects (t2365) ---
+# setup_data_branch Step 7 writes the rendered-skill block once, behind a
+# whole-block guard, so a dir added to the committed set later (ait-git-remote-)
+# never reached a project that already had the block: its prerender stayed
+# ignored there. This adds only the missing `!` lines, appended — after the
+# block's broad `*-/` patterns, where a negation wins. With no block the rendered
+# dirs are not ignored at all, so a lone negation would mean nothing: no-op.
+# Write-only and never fatal; commits nothing (install.sh commit_installed_files
+# and setup's commit_framework_files carry the .gitignore change).
+upgrade_prerender_gitignore_rules() {
+    local gi="$SCRIPT_DIR/../.gitignore" rc=0 rules=() r
+    [[ -f "$gi" ]] || return 0
+    _ait_gitignore_has_skill_block "$gi" || return 0
+    while IFS= read -r r; do rules+=("$r"); done < <(_ait_prerender_negation_rules)
+    _ait_add_gitignore_rules "$gi" "Committed headless prerender dirs (re-included)" "${rules[@]}" || rc=$?
+    case "$rc" in
+        0) success "Re-included committed headless prerender dirs in .gitignore: $_ait_gitignore_added" ;;
+        1) ;;
+        *) _ait_warn_gitignore_rules_failed "Committed headless prerenders" "${rules[@]}" ;;
+    esac
+    return 0
+}
+
 # _ait_ensure_gitignore_block <gitignore> <guard> <line>...
 #   -> 0 appended, 1 already present, 2 could not inspect or write (an existing
 #      path that is not a regular file, an unreadable file, a failed or
@@ -4919,6 +4947,14 @@ _render_entry_with_fragment() {
 # Focused on the pointer: a variant that already carries it is left to the
 # normal stub dispatch. Never fails the caller; orphans (no source skill) are
 # skipped. Optional argument: the project dir (default: this checkout).
+#
+# Shipped headless prerenders are not this function's (t2365): with a release
+# manifest stored, every .agents/skills/<dir> it ships is skipped by both passes
+# (sync_codex_headless_prerenders delivers them verbatim from the release), and
+# pass 1 never renders an entry whose profile has shipped dirs, because that
+# closure render would rewrite them; pass 2 pointer-patches such an entry alone.
+# What is left is gitignored on-demand variants, which is why install.sh can run
+# this after its framework commit.
 refresh_codex_rendered_entries() {
     local project_dir="${1:-$SCRIPT_DIR/..}"
     local root="$project_dir/.agents/skills"
@@ -4942,6 +4978,26 @@ refresh_codex_rendered_entries() {
     done
 
     local refreshed=0 patched=0 skipped=0 base skill profile entry
+    # Shipped headless dirs and their profiles (t2365): see the header.
+    local shipped="" shipped_profiles="" hp_manifest sd sskill sprof hp_rc=0
+    hp_manifest="$(ait_headless_stored_manifest "$project_dir")" || hp_rc=$?
+    if (( hp_rc == 0 )); then
+        shipped="$(ait_headless_shipped_dirs "$hp_manifest")"
+    elif (( hp_rc != 1 )); then
+        # Rejected lookup: which files the release ships is unknown, so keep off
+        # the committed set as this framework version defines it.
+        shipped="$(ait_headless_static_shipped_dirs)"
+    fi
+    if [[ -n "$shipped" ]]; then
+        while IFS= read -r sd; do
+            [[ -n "$sd" ]] || continue
+            sskill="$(_codex_rendered_skill_of "$sd" ${sources[@]+"${sources[@]}"})"
+            [[ -n "$sskill" ]] || continue
+            sprof="${sd#"$sskill"-}"
+            sprof="${sprof%-codex-}"
+            [[ -n "$sprof" ]] && shipped_profiles="${shipped_profiles}${sprof}"$'\n'
+        done <<< "$shipped"
+    fi
     # shellcheck source=lib/atomic_write.sh
     source "$SETUP_LIB_DIR/atomic_write.sh"
     # Pass 1: re-render templated entries that lack the pointer.
@@ -4950,11 +5006,13 @@ refresh_codex_rendered_entries() {
         [[ -f "$entry" ]] || continue
         grep -qF "$marker" "$entry" && continue
         base="$(basename "$d")"
+        [[ -n "$shipped" ]] && printf '%s\n' "$shipped" | grep -qxF -- "$base" && continue
         skill="$(_codex_rendered_skill_of "$base" ${templated[@]+"${templated[@]}"})"
         [[ -n "$skill" ]] || continue
         profile="${base#"$skill"-}"
         profile="${profile%-codex-}"
         [[ -n "$profile" ]] || continue
+        [[ -n "$shipped_profiles" ]] && printf '%s' "$shipped_profiles" | grep -qxF -- "$profile" && continue
         if (cd "$project_dir" && "$render" "$skill" --profile "$profile" --agent codex) >/dev/null 2>&1 \
             && grep -qF "$marker" "$entry"; then
             refreshed=$((refreshed + 1))
@@ -4967,6 +5025,7 @@ refresh_codex_rendered_entries() {
         [[ -f "$entry" ]] || continue
         grep -qF "$marker" "$entry" && continue
         base="$(basename "$d")"
+        [[ -n "$shipped" ]] && printf '%s\n' "$shipped" | grep -qxF -- "$base" && continue
         skill="$(_codex_rendered_skill_of "$base" ${sources[@]+"${sources[@]}"})"
         if [[ -z "$skill" ]]; then
             skipped=$((skipped + 1))
@@ -5046,16 +5105,28 @@ setup_codex_cli() {
         [[ -d "$skill_dir" ]] || continue
         local skill_name
         skill_name="$(basename "$skill_dir")"
+        # A rendered dir (trailing hyphen) is a headless prerender: delivered
+        # whole, from the release manifest, by sync_codex_headless_prerenders
+        # (t2365). A SKILL.md-only copy here would half-install it.
+        [[ "$skill_name" == *- ]] && continue
         mkdir -p "$dest_skills/$skill_name"
         cp "$skill_dir/SKILL.md" "$dest_skills/$skill_name/SKILL.md"
         installed=$((installed + 1))
     done
-    # Copy shared helper docs (codex)
-    for doc in codex_tool_mapping.md; do
-        if [[ -f "$staging_skills/$doc" ]]; then
-            cp "$staging_skills/$doc" "$dest_skills/$doc"
-        fi
-    done
+    # Shared helper docs (codex). With a release manifest the tool mapping is one
+    # of its files and the sync owns it (verified, never over a local change).
+    # Only a manifest that is genuinely ABSENT (staging from before it existed)
+    # keeps the plain copy; a rejected lookup (unverified data root, a link
+    # there) must not fall back to writing over a shipped file (t2365).
+    local hp_rc=0
+    ait_headless_stored_manifest "$project_dir" >/dev/null || hp_rc=$?
+    if (( hp_rc == 1 )); then
+        for doc in codex_tool_mapping.md; do
+            if [[ -f "$staging_skills/$doc" ]]; then
+                cp "$staging_skills/$doc" "$dest_skills/$doc"
+            fi
+        done
+    fi
     success "  Installed $installed unified skill wrappers to .agents/skills/"
 
     # 2. Assemble and insert instructions (Layer 1 + Layer 2, with markers)
@@ -5317,6 +5388,20 @@ setup_codex_agent() {
     else
         codex_questions_without_codex_setup "skipped (Codex CLI not installed)"
     fi
+    # The release's headless prerenders are delivered whether or not Codex is
+    # installed or set up — they are plain files a clean clone must carry
+    # (t2365). Configuration above stays opt-in.
+    local hp_manifest hp_rc=0
+    hp_manifest="$(ait_headless_stored_manifest "$SCRIPT_DIR/..")" || hp_rc=$?
+    case "$hp_rc" in
+        0) sync_codex_headless_prerenders "$SCRIPT_DIR/.." "$hp_manifest" \
+               "${AIT_SETUP_PROTECTED_HEADLESS:-}" || true ;;
+        1) ;;   # no manifest stored (older staging): nothing to deliver
+        *) # Re-run in the parent shell to read the reason (the $() dropped it).
+           ait_headless_stored_manifest "$SCRIPT_DIR/.." >/dev/null 2>&1 || true
+           warn "Codex headless prerenders not delivered: the stored manifest was rejected (${AIT_HEADLESS_MANIFEST_ERR:-unknown}); shipped files are left untouched."
+           info "  'ait setup' repairs the task-data layout; 'ait upgrade' restores the manifest." ;;
+    esac
     refresh_codex_rendered_entries
 }
 
@@ -5950,6 +6035,12 @@ setup_contribution_check() {
 # uncommitted rather than sweeping the developer's edit.
 AIT_SETUP_DIRTY_BASELINE=""
 AIT_SETUP_DATA_DIRTY_BASELINE=""
+# Codex headless manifest paths snapshot_pre_setup_dirty found changed
+# (`path<TAB>reason`); never written by the sync, excluded from the commit.
+AIT_SETUP_PROTECTED_HEADLESS=""
+# 1 when the stored headless manifest was REJECTED: commit_framework_files then
+# keeps every candidate in the static Codex committed set out of the commit.
+AIT_SETUP_HEADLESS_REJECTED=0
 AIT_SETUP_BASELINE_ARMED=0
 # ARMED means "a snapshot ran"; UNVERIFIED means "it ran but could not read the
 # dirty state", so its empty baseline is unknown rather than clean and the
@@ -6160,6 +6251,36 @@ snapshot_pre_setup_dirty() {
     local vrc=0
     # unverified: flag the main baseline; commit_framework_files refuses.
     _ait_framework_version_tracked "$project_dir" || vrc=$?
+
+    # Codex headless prerenders (t2365): classify BEFORE the bootstrap return,
+    # so bootstrap is never unprotected. The mode comes from the same VERSION
+    # probe the committer uses: tracked -> strict, untracked -> bootstrap (the
+    # installer's own untracked output is committable), unreadable -> every path
+    # protected. Protected paths join the baseline in every mode; in bootstrap the
+    # baseline is otherwise still empty, so commit-all is unchanged for the rest.
+    local hp_manifest hp_mode hp_rc=0
+    AIT_SETUP_PROTECTED_HEADLESS=""
+    AIT_SETUP_HEADLESS_REJECTED=0
+    hp_manifest="$(ait_headless_stored_manifest "$project_dir")" || hp_rc=$?
+    case "$hp_rc" in
+        0)
+            case $vrc in
+                0) hp_mode=strict ;;
+                1) hp_mode=bootstrap ;;
+                *) hp_mode=unverified ;;
+            esac
+            AIT_SETUP_PROTECTED_HEADLESS="$(ait_manifest_changes "$project_dir" "$hp_manifest" "$hp_mode")"
+            ;;
+        1) ;;   # no manifest stored (older staging): nothing is delivered
+        *)
+            # Rejected lookup: no trusted list, so nothing in the committed Codex
+            # set may be judged pristine. commit_framework_files applies the
+            # exclusion to its own candidate list (ait_headless_rejected_scope_filter).
+            AIT_SETUP_HEADLESS_REJECTED=1
+            ;;
+    esac
+    AIT_SETUP_DIRTY_BASELINE="$(ait_headless_protected_paths "$AIT_SETUP_PROTECTED_HEADLESS")"
+
     case $vrc in
         0) ;;
         1) return 0 ;;
@@ -6171,9 +6292,13 @@ snapshot_pre_setup_dirty() {
     while IFS= read -r p; do fw_paths+=("$p"); done < <(_ait_framework_paths "$project_dir" 1)
     if [[ ${#fw_paths[@]} -gt 0 ]]; then
         # unverified: flag the main baseline; commit_framework_files refuses.
-        AIT_SETUP_DIRTY_BASELINE="$(_ait_list_framework_changes "$project_dir" \
+        local fw_changes=""
+        fw_changes="$(_ait_list_framework_changes "$project_dir" \
             "$(_ait_data_branch_exclude_re "$project_dir")" "${fw_paths[@]}")" || main_rc=$?
         (( main_rc == 0 )) || AIT_SETUP_BASELINE_UNVERIFIED=1
+        # Union with the protected headless paths recorded above.
+        AIT_SETUP_DIRTY_BASELINE="$(printf '%s\n%s\n' "$fw_changes" "$AIT_SETUP_DIRTY_BASELINE" \
+            | sed '/^$/d' | LC_ALL=C sort -u)"
     fi
     return 0
 }
@@ -6227,15 +6352,23 @@ commit_framework_files() {
     # Baseline diff: commit only files that were NOT already dirty before
     # setup ran; report the rest and leave them alone (never sweep foreign
     # in-progress work into the framework commit).
+    local keep_out="$AIT_SETUP_DIRTY_BASELINE"
+    if [[ "${AIT_SETUP_HEADLESS_REJECTED:-0}" == "1" ]]; then
+        # The stored headless manifest was rejected (t2365): no candidate inside
+        # the static Codex committed set — linked ancestors and staged removals
+        # included — is judged pristine. Applied to THIS list, not a scan.
+        keep_out="$(printf '%s\n%s\n' "$keep_out" \
+            "$(printf '%s\n' "$all_changes" | ait_headless_rejected_scope_filter)" | sed '/^$/d')"
+    fi
     local changed_files=() excluded_files=() changed_file
     while IFS= read -r changed_file; do
         [[ -n "$changed_file" ]] || continue
         changed_files+=("$changed_file")
-    done < <(printf '%s\n' "$all_changes" | _ait_subtract "$AIT_SETUP_DIRTY_BASELINE")
+    done < <(printf '%s\n' "$all_changes" | _ait_subtract "$keep_out")
     while IFS= read -r changed_file; do
         [[ -n "$changed_file" ]] || continue
         excluded_files+=("$changed_file")
-    done < <(printf '%s\n' "$all_changes" | _ait_intersect "$AIT_SETUP_DIRTY_BASELINE")
+    done < <(printf '%s\n' "$all_changes" | _ait_intersect "$keep_out")
 
     local _i
     if [[ ${#excluded_files[@]} -gt 0 ]]; then
@@ -7164,6 +7297,10 @@ main() {
     echo ""
 
     prune_retired_scripts "$SCRIPT_DIR/.."
+
+    # Write-only, like the step below, so commit_framework_files carries it and
+    # no helper's own .gitignore commit sweeps it under another message (t2365).
+    upgrade_prerender_gitignore_rules
 
     # MUST stay the last step before commit_framework_files: it leaves its
     # .gitignore rewrite for that commit, and an earlier .gitignore helper's own

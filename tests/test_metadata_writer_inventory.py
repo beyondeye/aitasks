@@ -134,6 +134,11 @@ KNOWN_UNCOMMITTED: dict[str, str] = {
     # setup_code_agents whenever CODEX_QUESTIONS_DECISION_WRITTEN is set
     # (commit_setup_metadata_writes has already run by then).
     ".aitask-scripts/aitask_setup.sh::record_codex_questions_decision": "caller commits: main() flushes it after setup_code_agents",
+    # t2365: stores the release's headless prerender manifest. Its only caller,
+    # install.sh main(), runs it before commit_installed_files (legacy layout) and
+    # commit_installed_data_files (branch mode), which carry the file.
+    ".aitask-scripts/lib/headless_prerenders.sh::ait_headless_store_manifest":
+        "caller commits: install.sh runs it before its framework commits",
     ".aitask-scripts/lib/config_utils.py::_save_json": "primitive; callers commit",
     ".aitask-scripts/lib/config_utils.py::import_all_configs": "primitive; settings _handle_import commits",
     ".aitask-scripts/lib/board_columns.py::create_column": "pure lib; aitask_board_column.sh commits",
@@ -185,6 +190,10 @@ PINNED_FILES = frozenset(
     # write task files, gitignores, registries or runtime state that merely sit
     # near a metadata path reference. Listed so a genuinely new file stands out.
     ".aitask-scripts/agentcrew/agentcrew_runner.py",
+    # t2365: provisions aitasks/metadata/profiles/ from seed/ only inside a
+    # clean release checkout, and refuses when aitasks/ exists at all — it never
+    # writes a working repository's task data, so there is nothing to commit.
+    ".aitask-scripts/aitask_release_verify.sh",
     ".aitask-scripts/aitask_artifact.sh",
     ".aitask-scripts/aitask_attach.sh",
     ".aitask-scripts/aitask_brainstorm_init.sh",

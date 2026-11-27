@@ -19,8 +19,25 @@ or any per-agent stub surface (`.claude/skills/<skill>/SKILL.md`,
 This renders every `.j2` against `default.yaml` for the 3 supported agents
 (claude, codex, opencode) — the default profile only; other profiles are not
 rendered, except that a skill marked `prerender_for_headless` also has its
-committed headless-profile prerenders walk-verified against the source. It
-walks each authoring template's dep closure
+committed headless-profile prerenders walk-verified against the source.
+
+The walk-verify reads the files on disk, so in a working checkout an ignored
+or uncommitted local render hides a closure file that was never committed. The
+release therefore runs the same check on a **clean** input:
+`./.aitask-scripts/aitask_release_verify.sh . --manifest seed/headless_prerenders.txt`
+on its git checkout. The script provisions the shipped `seed/profiles/` and
+runs this verifier unchanged, so a stale or uncommitted closure file blocks the
+release. It then writes `seed/headless_prerenders.txt`: the exact headless
+file list, with a hash and git mode per file. Install and `ait setup` deliver
+exactly that list's `.agents/skills/` part, and never overwrite or commit a
+listed path the consumer has changed (`lib/headless_prerenders.sh`). A
+committed headless dir must therefore appear in
+`lib/headless_prerenders.sh`, which `.gitignore` and setup's negation rules
+mirror. Before releasing, run the same check locally on a `git clone` of the
+commit (never a `git archive` export: the wrapper-parity stage needs git
+metadata) with `AIT_PYTHON=~/.aitask/venv/bin/python`.
+
+The verifier also walks each authoring template's dep closure
 to verify every transitive `.md` reference resolves and renders cleanly, and
 asserts each stub surface contains the canonical markers from
 `aidocs/framework/stub-skill-pattern.md` (resolver call, render call, trailing-hyphen

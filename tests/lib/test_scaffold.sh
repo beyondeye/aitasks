@@ -105,6 +105,10 @@ if [[ -z "${_AIT_TEST_SCAFFOLD_LOADED:-}" ]]; then
         # per-user $AITASKS_HOME root) and, from M1.4 on, by the ait-testmap shim.
         # A stdlib-only leaf with no deps.
         cp "$PROJECT_DIR/.aitask-scripts/lib/aitasks_home.sh"      "$repo_dir/.aitask-scripts/lib/"
+        # headless_prerenders.sh is sourced at startup by aitask_setup.sh (t2365
+        # — the committed headless prerender set and its Codex delivery). Depends
+        # on terminal_compat.sh and data_symlinks.sh, both copied above.
+        cp "$PROJECT_DIR/.aitask-scripts/lib/headless_prerenders.sh" "$repo_dir/.aitask-scripts/lib/"
     }
 
     # --- Python module closure ---------------------------------------------
