@@ -332,6 +332,10 @@ fi
 # an associative array (macOS system bash is 3.2; see sed_macos_issues.md).
 dep_scan_keys=()
 dep_scan_vals=()
+# Task files the scan could not read or evaluate (its `UNVERIFIED<TAB><path>`
+# rows): their dependency state is UNKNOWN, so they must not list as Ready
+# merely because they have no blocking row.
+dep_scan_unverified=()
 dep_scan_state="unverified"
 build_dep_blocking_map() {
     local gate_script="$SCRIPT_DIR/aitask_gate.sh" out rc=0 k v
@@ -360,6 +364,10 @@ build_dep_blocking_map() {
     dep_scan_state="ok"
     while IFS=$'\t' read -r k v; do
         [[ -n "$k" && "$k" != "SCAN_OK" ]] || continue
+        if [[ "$k" == "UNVERIFIED" ]]; then
+            dep_scan_unverified+=("$v")
+            continue
+        fi
         dep_scan_keys+=("$k")
         dep_scan_vals+=("$v")
     done <<< "$out"
@@ -444,6 +452,16 @@ lookup_dep_blocking() {
             printf '%s' "${dep_scan_vals[i]}"
             return 0
         fi
+    done
+    return 1
+}
+
+# Whether the scan reported this task file as unreadable (an UNVERIFIED row).
+# Same fork-free array scan as lookup_dep_blocking above.
+is_dep_unverified() {
+    local p
+    for p in "${dep_scan_unverified[@]+"${dep_scan_unverified[@]}"}"; do
+        [[ "$p" == "$1" ]] && return 0
     done
     return 1
 }
@@ -600,6 +618,20 @@ parse_yaml_frontmatter() {
     done < "$file_path"
 }
 
+# Dependency state is unknown for the current task: blocked, and the verdict
+# says so. d_text can be empty or "None" even though the task does declare
+# deps (block-list syntax, or a key this parser could not read), so name the
+# field rather than printing an empty list.
+mark_deps_unverified() {
+    blocked=1
+    blocked_unverified=1
+    if [[ "$d_text" != "None" && -n "$d_text" ]]; then
+        blocking_info="$d_text"
+    else
+        blocking_info="depends:"
+    fi
+}
+
 calculate_blocked_status() {
     blocked=0
     blocked_unverified=0
@@ -613,12 +645,20 @@ calculate_blocked_status() {
     # two TUIs cannot spell the same state three ways.
     if [[ "$dep_scan_state" == "ok" ]]; then
         local scan_hit
+        if is_dep_unverified "$current_task_file"; then
+            # The scan could not read (or evaluate) THIS file. Honoured
+            # regardless of depends_key_present: the scanner is the authority
+            # on the path, and a bad byte inside the key itself (`dep\xffends:`)
+            # is exactly what makes this script's own key detection miss it.
+            # So an unreadable file that declares no dependency at all also
+            # lists as unverified — its dependency state really is unknown.
+            mark_deps_unverified
         # Only a task that declares a `depends:` KEY can appear in the scan
         # output, so skip the lookup for the ~75% that declare none. Key
         # presence, never the parsed value: gating on d_text skipped every
         # block-list task, because this script's parser reads inline lists only
         # — and the cross-surface parity test caught exactly that.
-        if [[ "$depends_key_present" -eq 1 ]] \
+        elif [[ "$depends_key_present" -eq 1 ]] \
                 && scan_hit=$(lookup_dep_blocking "$current_task_file"); then
             blocked=1
             blocking_info="$scan_hit"
@@ -628,15 +668,7 @@ calculate_blocked_status() {
         # its OWN state, not "nothing is blocked": listing a dependent as Ready
         # here would fail OPEN. Show it as blocked and say the verdict is
         # unverified (the stderr warning names the failing verb).
-        blocked=1
-        blocked_unverified=1
-        # d_text can be empty here even though the key is present (block-list
-        # syntax), so name the field rather than printing an empty list.
-        if [[ "$d_text" != "None" && -n "$d_text" ]]; then
-            blocking_info="$d_text"
-        else
-            blocking_info="depends:"
-        fi
+        mark_deps_unverified
     fi
 
     # Check cross-repo dependencies (xdeps + xdeprepo)

@@ -884,10 +884,20 @@ cmd_deps_unblock_batch() {
 #
 #   <path>\t<display-csv>          e.g.  aitasks/t20_x.md<TAB>10, 2 (UNRESOLVED)
 #
-# followed by a terminal `SCAN_OK` line. The trailer is LOAD-BEARING: without it,
-# "no task is blocked" and "the scan never ran" are the same empty output, and a
-# consumer that guessed the former would fail OPEN — which is the defect class
-# t1527 removes. Callers MUST require the trailer; see aitask_ls.sh.
+# and, for every task file it could not read (an I/O error, or bytes that are
+# not UTF-8), or whose evaluation hit an I/O error (OSError):
+#
+#   UNVERIFIED\t<path>              e.g.  UNVERIFIED<TAB>aitasks/t21_x.md
+#
+# whose dependency state is therefore UNKNOWN — a consumer must not read its
+# absence from the blocking rows as "not blocked" (stderr names the cause).
+# Any OTHER exception while evaluating a readable file — a decode error from a
+# gate witness, say — is not isolated: the scan ends without SCAN_OK.
+# All rows are followed by a terminal `SCAN_OK` line. The trailer is
+# LOAD-BEARING: without it, "no task is blocked" and "the scan never ran" are
+# the same empty output, and a consumer that guessed the former would fail OPEN
+# — which is the defect class t1527 removes. Callers MUST require the trailer;
+# see aitask_ls.sh.
 #
 # Unlike deps-unblock-batch there is no `|| echo` fallback and stderr is NOT
 # discarded by the caller: a scan that cannot run is its own state, not a
@@ -1708,6 +1718,13 @@ Commands:
         `<id> (UNRESOLVED)` — fail-closed, matching the cross-repo
         `(UNREACHABLE)` treatment. Numbered archive bundles are never extracted,
         so an id that lives only in one is unresolvable by design.
+        A task file that cannot be read (an I/O error, or bytes that are not
+        UTF-8), or whose evaluation hits an I/O error (OSError), is isolated
+        to `UNVERIFIED<TAB><path>` plus a stderr diagnostic: its dependency
+        state is unknown, so its missing blocking row does NOT mean "not
+        blocked". Any other exception while evaluating a readable file (a
+        decode error from a gate witness, say) ends the scan without the
+        trailer.
         REQUIRE the SCAN_OK trailer: empty output alone cannot distinguish
         "nothing is blocked" from "the scan never ran", and treating the latter
         as the former fails OPEN.

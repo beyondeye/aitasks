@@ -692,6 +692,121 @@ class LookupTests(_TreeCase):
             self.assertEqual(fresh.facts("102").status, "Done")
 
 
+class InvalidUtf8Tests(_TreeCase):
+    """A task file that is not valid UTF-8 is UNREADABLE, never fatal (t2379).
+
+    `facts()` and the blocking scan used to catch `OSError` only, so one bad
+    byte raised `UnicodeDecodeError` out of every surface and killed the scan
+    before its `SCAN_OK` trailer. Unreadable is also never "not blocked": the
+    scan names the file in an `UNVERIFIED` row, and `ait ls` lists it as
+    `[unverified]`, whether the bad byte sits in the body or inside the
+    `depends:` key bash itself would have used to notice the field.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.body_bad = self.tasks / "t410_x.md"
+        self.body_bad.write_bytes(
+            b"---\nstatus: Ready\ndepends: [999]\n---\n\nbad byte: \xff\n")
+        self.key_bad = self.tasks / "t412_x.md"
+        self.key_bad.write_bytes(
+            b"---\nstatus: Ready\ndep\xffends: [999]\n---\n\n# body\n")
+        write_task(self.tasks, "411", "Ready", depends=["410"])
+
+    def resolver(self):
+        r = dep_resolution.LocalDepResolver(
+            str(self.tasks), str(self.tasks / "metadata" / "gates.yaml"))
+        r.begin_cycle()
+        return r
+
+    def _scan(self):
+        buf, err = io.StringIO(), io.StringIO()
+        with patch.object(sys, "stderr", err):
+            dep_resolution.scan(str(self.tasks),
+                                str(self.tasks / "metadata" / "gates.yaml"), buf)
+        return buf.getvalue().splitlines(), err.getvalue()
+
+    def test_facts_and_classify_treat_it_as_unresolvable(self):
+        r = self.resolver()
+        self.assertIsNone(r.facts("410"))
+        [v] = r.classify(["410"])
+        self.assertEqual(v.verdict, dep_resolution.UNRESOLVABLE)
+        self.assertTrue(v.blocking)
+        self.assertEqual(v.display(), "410 (UNRESOLVED)")
+        self.assertEqual(r.lookup("410").kind, dep_resolution.UNREADABLE)
+
+    def test_scan_reports_it_and_keeps_every_other_decision(self):
+        lines, err = self._scan()
+        self.assertEqual(lines[-1], "SCAN_OK")
+        self.assertIn(f"UNVERIFIED\t{self.body_bad}", lines)
+        self.assertIn(f"UNVERIFIED\t{self.key_bad}", lines)
+        rows = dict(ln.split("\t", 1) for ln in lines[:-1]
+                    if not ln.startswith("UNVERIFIED\t"))
+        self.assertEqual(rows[str(self.tasks / "t411_x.md")], "410 (UNRESOLVED)")
+        self.assertEqual(rows[str(self.tasks / "t203_x.md")], "999 (UNRESOLVED)")
+        self.assertIn(str(self.body_bad), err)
+        self.assertIn(str(self.key_bad), err)
+
+    def test_ait_ls_lists_both_placements_as_unverified(self):
+        out = subprocess.run(
+            [str(LS), "-v", "-s", "all", "--all-levels", "999"],
+            cwd=self.tree, capture_output=True, text=True,
+            errors="replace", env={**os.environ, "TASK_DIR": "aitasks"})
+        by_id = {ln.split("_", 1)[0]: ln for ln in out.stdout.splitlines()
+                 if ln.startswith("t")}
+        self.assertIn("Status: Blocked (by 999) [unverified]", by_id["t410"])
+        self.assertIn("Status: Blocked (by depends:) [unverified]",
+                      by_id["t412"])
+        self.assertNotIn("Status: Ready", by_id["t412"])
+        # A healthy dependent of the corrupt task stays blocked on a decided
+        # verdict, and the rest of the tree was decided too: the scan did not
+        # fail as a whole (that would mark every dependent [unverified]).
+        self.assertIn("Status: Blocked (by 410 (UNRESOLVED))", by_id["t411"])
+        self.assertNotIn("[unverified]", by_id["t411"])
+        self.assertIn("Status: Blocked (by 999 (UNRESOLVED))", by_id["t203"])
+        self.assertNotIn("[unverified]", by_id["t203"])
+
+    def test_decode_recovery_covers_only_the_task_file_read(self):
+        """A decode failure while EVALUATING a readable task (a gate witness,
+        say) is not that task being unreadable: the scan must die without its
+        trailer, not drop the task's row under SCAN_OK."""
+        target = str(self.tasks / "t203_x.md")
+        real = dep_resolution.LocalDepResolver.classify_text
+
+        def failing(exc):
+            # t203 is the only READABLE task whose text declares `[999]`: t410
+            # and t412 never get past the read.
+            def fake(resolver, text):
+                if "depends: [999]" in text:
+                    raise exc
+                return real(resolver, text)
+            return fake
+
+        bad = UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+        buf = io.StringIO()
+        with patch.object(dep_resolution.LocalDepResolver, "classify_text",
+                          failing(bad)), \
+                patch.object(sys, "stderr", io.StringIO()):
+            with self.assertRaises(UnicodeDecodeError):
+                dep_resolution.scan(
+                    str(self.tasks),
+                    str(self.tasks / "metadata" / "gates.yaml"), buf)
+        self.assertNotIn("SCAN_OK", buf.getvalue())
+
+        # The pre-existing OSError boundary stays per-file, and is now reported
+        # as an UNVERIFIED row rather than a silently missing verdict.
+        with patch.object(dep_resolution.LocalDepResolver, "classify_text",
+                          failing(OSError(5, "I/O error"))):
+            lines, err = self._scan()
+        self.assertEqual(lines[-1], "SCAN_OK")
+        self.assertIn(f"UNVERIFIED\t{target}", lines)
+        rows = dict(ln.split("\t", 1) for ln in lines[:-1]
+                    if not ln.startswith("UNVERIFIED\t"))
+        self.assertNotIn(target, rows)
+        self.assertEqual(rows[str(self.tasks / "t411_x.md")], "410 (UNRESOLVED)")
+        self.assertIn(target, err)
+
+
 class MalformedDependsTests(_TreeCase):
     """A `depends:` field that is not a list must fail CLOSED on every surface.
 

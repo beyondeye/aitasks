@@ -129,9 +129,12 @@ for profile in "${PROFILES[@]}"; do
     assert_contains "$profile: collision re-prompts the slug" \
         "the slug is taken: re-prompt for a new slug" "$skill"
 
-    # (g) OWNER:none requires an explicit owner before create.
+    # (g) OWNER:none requires an explicit owner before create. The rule wraps
+    # across a line in the template, so it is matched on the golden with every
+    # whitespace run (newlines included) folded to one space.
+    skill_flat="$(printf '%s' "$skill" | tr -s '[:space:]' ' ')"
     assert_contains "$profile: OWNER:none owner handoff" \
-        "explicit owner choice is REQUIRED" "$skill"
+        "an explicit owner choice is REQUIRED before any create" "$skill_flat"
 
     # (h) Ad-hoc scope maps to task scope with children disclosure and
     # records scope.kind ad_hoc.
@@ -146,10 +149,11 @@ for profile in "${PROFILES[@]}"; do
     assert_contains "$profile: single-write invariant" \
         "At most ONE artifact write per flow" "$skill"
 
-    # (j) Refresh re-snapshot passes the stored owner and never re-opens
-    # ownership (multi-topic/ad-hoc must not fall to OWNER:none).
+    # (j) Refresh re-snapshot passes the stored owner (with
+    # --allow-archived-owner, since a trail outlives its owner) and never
+    # re-opens ownership (multi-topic/ad-hoc must not fall to OWNER:none).
     assert_contains "$profile: refresh passes the stored owner" \
-        'Always pass `--owner <id>`' "$skill"
+        'Always pass `--owner <owner> --allow-archived-owner`' "$skill"
     assert_contains "$profile: refresh never re-opens ownership" \
         "refresh never" "$skill"
 

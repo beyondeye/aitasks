@@ -89,6 +89,13 @@ _CANONICAL_RE = re.compile(r"^t?(\d+)(?:_(\d+))?$")
 
 _TERMINAL = "SCAN_OK"
 
+#: First field of the scan's second row kind, ``UNVERIFIED\t<path>``: that task
+#: file could not be read (or not evaluated), so its own dependency state is
+#: UNKNOWN. Without the row a skipped file simply has no blocking row, which a
+#: consumer reads as "not blocked" — the fail-open this module exists to remove.
+#: No real row key can collide with it: scan rows are ``<tasks_dir>/t…md``.
+_UNVERIFIED = "UNVERIFIED"
+
 
 def canonical_dep_id(raw) -> str | None:
     """``"t423_6"`` / ``"423_6"`` / ``"423"`` / ``423`` -> ``"423_6"`` / ``"423"``.
@@ -605,7 +612,10 @@ class LocalDepResolver:
         try:
             with open(path, encoding="utf-8") as fh:
                 text = fh.read()
-        except OSError:
+        except (OSError, UnicodeDecodeError):
+            # Not valid UTF-8 is unreadable in the same sense as an I/O error,
+            # and `lookup()` already says so. Only the read is guarded: a decode
+            # error from evaluating a readable file is not this file's state.
             return None
         return self._facts_from_text(text, path)
 
@@ -697,13 +707,34 @@ def scan(tasks_dir: str, registry_file: str | None, out) -> int:
     for the whole scan — the t1472 amortization, preserved. Ends with the
     ``SCAN_OK`` trailer so the consumer can tell a real "nothing is blocked"
     from a scan that died before producing anything.
+
+    A task file that cannot be read — an I/O error, or bytes that are not
+    UTF-8 — or whose evaluation hits an ``OSError`` is isolated to that file: a
+    stderr diagnostic names it and an ``UNVERIFIED\t<path>`` row tells the
+    consumer its dependency state is unknown. Any other failure while
+    evaluating a readable file (a decode error from a gate witness, say)
+    propagates: the scan dies without its trailer, which the consumer already
+    treats as "nothing could be verified", rather than dropping one task's row
+    under a trailer that claims the rest was decided.
     """
     resolver = LocalDepResolver(tasks_dir, registry_file)
     resolver.begin_cycle()
+    def unverified(path: str, exc: BaseException) -> None:
+        # Per-file totality boundary, same rule as deps-unblock-batch: one
+        # unreadable task file must not cost every other decision. It is
+        # reported on stderr AND in the output, never silently skipped: a
+        # missing row reads as "not blocked" to the consumer.
+        sys.stderr.write(f"deps-blocking-scan: {path}: {exc}\n")
+        out.write(f"{_UNVERIFIED}\t{path}\n")
+
     for path in _iter_task_files(tasks_dir):
         try:
             with open(path, encoding="utf-8") as fh:
                 text = fh.read()
+        except (OSError, UnicodeDecodeError) as exc:
+            unverified(path, exc)
+            continue
+        try:
             # Prime BEFORE classifying: this file is very likely some other
             # task's dependency, and priming turns that lookup into a cache hit.
             # Only for files the pre-filter is about to parse anyway — priming
@@ -712,10 +743,9 @@ def scan(tasks_dir: str, registry_file: str | None, out) -> int:
                 resolver.prime(path, _canonical_from_path(path), text)
             verdicts = resolver.classify_text(text)
         except OSError as exc:
-            # Per-file totality boundary, same rule as deps-unblock-batch: one
-            # unreadable task file must not cost every other decision. It is
-            # reported, not silently skipped.
-            sys.stderr.write(f"deps-blocking-scan: {path}: {exc}\n")
+            # Deliberately NOT UnicodeDecodeError: the file itself was read, so
+            # a decode failure here comes from evaluation (see the docstring).
+            unverified(path, exc)
             continue
         blocking = [v for v in verdicts if v.blocking]
         if not blocking:
