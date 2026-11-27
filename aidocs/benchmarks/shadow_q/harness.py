@@ -21,12 +21,17 @@ Design notes (full rationale in the t2179_1 plan):
   goes through ``store.PublicSink``'s whitelist.
 * The invocation cap is strict and checked before every launch. The cost and
   token thresholds stop new launches; in-flight turns finish.
+* Every paid command holds the batch's exclusive lock (``BatchLock``) for its
+  whole run, so the cap also holds across concurrent processes. A batch owned
+  by a runner (``RUNNER_BATCHES``) is refused: its approved cap is the runner's.
 """
 from __future__ import annotations
 
 import argparse
 import dataclasses
 import datetime as _dt
+import fcntl
+import functools
 import glob
 import hashlib
 import json
@@ -35,6 +40,7 @@ import random
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -55,6 +61,16 @@ from store import (  # noqa: E402
 FROZEN = HERE / "frozen"
 VARIANTS_DIR = HERE / "variants"
 RUNS_PUBLIC = HERE / "runs"
+JOURNAL_NAME = "budget_journal.jsonl"
+# Lowercase ASCII that starts and ends with a letter or digit. A volume may fold a spelling onto
+# another directory: case on a case-insensitive one, trailing dots on FAT (`t2368.` is `t2368`).
+# Names in this form are already folded. Ownership is still matched by on-disk identity
+# (`runner_owner`), so a folding this rule does not foresee cannot reach an owned journal either.
+BATCH_NAME_RE = re.compile(r"[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?")
+# Batches owned by a separate runner: batch -> (runner, approved invocation cap). A paid
+# harness command never spends from one, because its approved cap and thresholds are the
+# runner's (the harness would apply limits.json's pilot cap to the same journal).
+RUNNER_BATCHES = {"t2368": ("adhoc_live_check.py", 24)}
 FAKE_PANE = "%9999"
 SOURCE_TASK = "60_2"
 VARIANTS = ("v1_baseline", "v2_concise_intent", "v3_explicit_semantics", "v4_prescriptive")
@@ -657,6 +673,131 @@ def run_cli(argv: list[str], cwd: Path, env: dict, agent: str, timeout_s: float,
 # Budget
 # --------------------------------------------------------------------------
 
+def batch_journal(batch: str) -> Path:
+    """The budget journal of ``batch``. Raises ``ValueError`` unless the name is its one identity.
+
+    The name comes from the command line, and the lock is created before the store is
+    checked, so it is validated before any path is used: a plain name, and a journal path
+    that is not an alias. A symlinked batch directory or journal (even one pointing at
+    another batch inside ``runs/``) and a hard-linked journal are refused, because each
+    would let one journal sit behind two names: two locks, or an owned batch's journal
+    reached under a name the ``RUNNER_BATCHES`` check does not know. Names are lowercase
+    ASCII, so no two valid names fold to the same directory on a case-insensitive volume.
+    A lookup that fails (a file where the batch directory should be, a symlink loop) is a
+    ``ValueError`` too: every refusal reaches the callers through the one exception they catch.
+    """
+    if not isinstance(batch, str) or not BATCH_NAME_RE.fullmatch(batch):
+        raise ValueError(f"invalid batch name {batch!r} (lowercase letters, digits, '.', '_', '-'; "
+                         "starting and ending with a letter or digit)")
+    journal = RUNS_PUBLIC / batch / JOURNAL_NAME
+    try:
+        resolved = journal.resolve()
+        if resolved != RUNS_PUBLIC.resolve() / batch / JOURNAL_NAME:
+            raise ValueError(f"batch {batch!r}: {journal} is an alias of {resolved}")
+        try:
+            dir_st = os.lstat(journal.parent)
+        except FileNotFoundError:
+            return journal
+        if not stat.S_ISDIR(dir_st.st_mode):
+            raise ValueError(f"batch {batch!r}: {journal.parent} is not a directory")
+        try:
+            st = os.lstat(journal)
+        except FileNotFoundError:
+            return journal
+    except (OSError, RuntimeError) as exc:  # RuntimeError: a symlink loop on older Pythons
+        raise ValueError(f"batch {batch!r}: cannot look up {journal}: {exc}") from None
+    # lstat, not stat: a journal that is a symlink (even one to itself, which resolve() leaves
+    # spelled as it was) is not a regular file.
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"batch {batch!r}: {journal} is not a regular file")
+    if st.st_nlink != 1:
+        raise ValueError(f"batch {batch!r}: {journal} is hard-linked ({st.st_nlink} links)")
+    return journal
+
+
+def runner_owner(batch: str, journal: Path) -> tuple[str, int] | None:
+    """The ``(runner, cap)`` owning this batch, by name or by the batch directory's on-disk identity.
+
+    Names alone are not enough: a folding volume can give one directory several spellings.
+    So an existing batch directory is also compared, by device and inode, with every owned
+    batch's directory. Call it once the directory exists (the caller holds the batch lock,
+    which created it); a lookup that fails is a ``ValueError``.
+
+    Nothing is followed (``lstat``). An owned entry that is not a plain directory (a symlink,
+    even a looping one, or a file) has its own inode, so it matches no batch directory:
+    ``batch_journal`` refuses it to the runner as well, so no runner spends from whatever it
+    points at, and it does not block other batches.
+    """
+    if batch in RUNNER_BATCHES:
+        return RUNNER_BATCHES[batch]
+    try:
+        here = os.lstat(journal.parent)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise ValueError(f"batch {batch!r}: cannot look up {journal.parent}: {exc}") from None
+    for name, owner in RUNNER_BATCHES.items():
+        try:
+            st = os.lstat(RUNS_PUBLIC / name)
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise ValueError(f"batch {batch!r}: cannot look up owned batch {name}: {exc}") from None
+        if (st.st_dev, st.st_ino) == (here.st_dev, here.st_ino):
+            return owner
+    return None
+
+
+class BatchBusy(RuntimeError):
+    """Another process (or another command in this one) holds the batch lock."""
+
+
+class BatchLock:
+    """Exclusive, non-blocking ``flock`` for one batch's budget journal.
+
+    The journal makes the cap durable across restarts of one process; this lock makes it
+    hold across concurrent processes: recovery and every reservation of a batch happen in
+    the one lock holder. ``flock`` locks belong to the open file description, so a second
+    ``BatchLock`` is refused even inside the same process, and the kernel drops the lock
+    when the holder dies (a leftover lock file is never stale).
+    """
+
+    _held: set[str] = set()  # lock paths this process holds
+
+    def __init__(self, journal: Path):
+        self.path = Path(str(journal) + ".lock")
+        self.fd: int | None = None
+
+    def __enter__(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd = None
+        try:
+            # No O_TRUNC: an existing file is never emptied. O_NOFOLLOW: a planted symlink fails.
+            fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            raise BatchBusy(f"another process holds {self.path}") from None
+        except OSError as exc:
+            if fd is not None:
+                os.close(fd)
+            raise BatchBusy(f"cannot lock {self.path}: {exc}") from None
+        self.fd = fd
+        BatchLock._held.add(str(self.path))
+        return self
+
+    def __exit__(self, *_exc):
+        if self.fd is not None:
+            BatchLock._held.discard(str(self.path))
+            fcntl.flock(self.fd, fcntl.LOCK_UN)
+            os.close(self.fd)
+            self.fd = None
+
+    @classmethod
+    def held(cls, journal: Path) -> bool:
+        return str(journal) + ".lock" in cls._held
+
+
 class Budget:
     """Strict invocation ceiling + stop-launch cost/token thresholds (thread-safe, durable).
 
@@ -675,6 +816,10 @@ class Budget:
     twice.
 
     **Any** threshold stops **every** new launch, of either agent (subject or judge).
+
+    The journal is durable for one process at a time: two processes that recovered it
+    concurrently would both reserve the same next ``seq``. Concurrent processes are
+    serialized by :class:`BatchLock`, which every paid command holds for its whole run.
     """
 
     def __init__(self, cap: int, claude_cost_usd: float, codex_tokens: int, reserve: int = 0,
@@ -1434,13 +1579,54 @@ def cmd_preflight(args) -> int:
     return 0 if all_ok else 1
 
 
+def _batch_locked(cmd):
+    """Run a paid command holding its batch's lock; refuse an invalid, aliased or runner-owned batch.
+
+    Every refusal happens before the store is read or the journal is recovered, and prints
+    ``RUN_REFUSED:<reason>`` (exit 1). An invalid or aliased name, and an owned batch named as
+    such, are refused before any file is created. Ownership is checked again by directory
+    identity once the lock has created the batch directory, which catches a spelling that a
+    folding volume maps onto an owned batch.
+    """
+    def refuse_owned(batch: str, owner: tuple[str, int]) -> int:
+        runner, cap = owner
+        print(f"RUN_REFUSED:batch {batch} belongs to {runner} (approved cap {cap}); run it through that runner")
+        return 1
+
+    @functools.wraps(cmd)
+    def run(args) -> int:
+        try:
+            journal = batch_journal(args.batch)
+        except ValueError as exc:
+            print(f"RUN_REFUSED:{exc}")
+            return 1
+        if args.batch in RUNNER_BATCHES:
+            return refuse_owned(args.batch, RUNNER_BATCHES[args.batch])
+        try:
+            with BatchLock(journal):
+                try:
+                    owner = runner_owner(args.batch, journal)
+                except ValueError as exc:
+                    print(f"RUN_REFUSED:{exc}")
+                    return 1
+                if owner is not None:
+                    return refuse_owned(args.batch, owner)
+                return cmd(args)
+        except BatchBusy as exc:
+            print(f"RUN_REFUSED:{exc}")
+            return 1
+    return run
+
+
 def _experiment(args, reserve: int = 0) -> Experiment:
+    journal = batch_journal(args.batch)
+    if not BatchLock.held(journal):
+        raise RuntimeError("_experiment() needs the batch lock: decorate the command with @_batch_locked")
     store = resolve_store(args.store)
     require_manifest(store)
     limits = load_limits()
     p = limits["pilot"]
-    pub = RUNS_PUBLIC / args.batch
-    journal = pub / "budget_journal.jsonl"
+    pub = journal.parent
     budget = Budget(p["invocation_cap"], p["claude_cost_threshold_usd"], p["codex_token_threshold"], reserve,
                     journal=journal, batch=args.batch,
                     unreported_claude_usd=limits["unreported_claude_call_usd"],
@@ -1486,6 +1672,7 @@ def smoke_verdict(res: dict) -> tuple[bool, list[str], list[str]]:
     return not stops, stops, notes
 
 
+@_batch_locked
 def cmd_smoke(args) -> int:
     exp = _experiment(args)
     ok_all = True
@@ -1528,6 +1715,7 @@ def pending_cells(batch: str, cells: list[Cell]) -> list[Cell]:
     return [c for c in cells if c.cell_id not in launched]
 
 
+@_batch_locked
 def cmd_pilot(args) -> int:
     limits = load_limits()
     exp = _experiment(args, reserve=limits["pilot"]["reserve_for_controls"])
@@ -1552,6 +1740,7 @@ def cmd_pilot(args) -> int:
     return 0
 
 
+@_batch_locked
 def cmd_judge(args) -> int:
     import judge as J
     limits = load_limits()
@@ -1565,6 +1754,7 @@ def cmd_judge(args) -> int:
     return 0
 
 
+@_batch_locked
 def cmd_rejudge(args) -> int:
     """Re-judge chosen answers with the current judge prompt (both judges); before/after go public as numbers."""
     import judge as J

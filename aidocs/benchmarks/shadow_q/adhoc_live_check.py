@@ -13,8 +13,10 @@ candidate wording, and records numbers only.
   from ``variants/v5_quick.md`` through the normal span substitution. The real
   ``frozen/`` is never touched.
 
-Budget: one batch (``t2368``), one journal, one runner process at a time (an
-exclusive ``flock`` held for the whole run), a strict invocation cap, and a
+Budget: one batch (``t2368``), one journal, one process at a time per batch (the
+harness's ``BatchLock``, shared with its paid commands and held for the whole run;
+the harness's own commands refuse this batch, so its cap stays this runner's), a
+strict invocation cap, and a
 token threshold checked with headroom before **every** launch. The headroom is
 an estimate of one call, not a bound: a single call can exceed it.
 
@@ -31,7 +33,6 @@ from __future__ import annotations
 
 import argparse
 import copy
-import fcntl
 import hashlib
 import json
 import shutil
@@ -75,33 +76,9 @@ CELLS = (
 )
 
 
-class RunnerBusy(RuntimeError):
-    """Another runner process holds the batch lock."""
-
-
-class BatchLock:
-    """Exclusive, non-blocking lock for one batch: recovery and reservation stay in one process."""
-
-    def __init__(self, journal: Path):
-        self.path = Path(str(journal) + ".lock")
-        self.fh = None
-
-    def __enter__(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.fh = open(self.path, "w")
-        try:
-            fcntl.flock(self.fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            self.fh.close()
-            self.fh = None
-            raise RunnerBusy(f"another runner holds {self.path}") from None
-        return self
-
-    def __exit__(self, *_exc):
-        if self.fh is not None:
-            fcntl.flock(self.fh, fcntl.LOCK_UN)
-            self.fh.close()
-            self.fh = None
+# The batch lock is the harness's own: the same lock smoke / pilot / judge / rejudge hold.
+BatchLock = H.BatchLock
+RunnerBusy = H.BatchBusy
 
 
 class HeadroomBudget(H.Budget):
@@ -307,8 +284,12 @@ def run_cells(rows: list[tuple], store: Path, limits: dict, budget: H.Budget, ag
 
 def cmd_run(args) -> int:
     limits = H.load_limits()
-    pub = H.RUNS_PUBLIC / BATCH
-    journal = pub / "budget_journal.jsonl"
+    try:
+        journal = H.batch_journal(BATCH)
+    except ValueError as exc:
+        print(f"RUN_REFUSED:{exc}")
+        return 1
+    pub = journal.parent
     cells_path = pub / "cells.jsonl"
     wanted = {int(x) for x in args.rows.split(",") if x} if args.rows else None
     try:

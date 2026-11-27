@@ -30,6 +30,26 @@ aitasks_go repository.
 | `scan_sessions.py` | free, numbers-only scan of local shadow session logs: per shortcode, model and skill text (old / new / unknown), how many answers carry separate Pros and Cons lists (t2368) |
 | `adhoc_live_check.py`, `t2368/`, `runs/t2368/` | the t2368 live check of the production `>q` / `>qd` / `>pd` wording (see below) |
 
+**Budget across processes.**
+- Every paid command (`smoke` / `pilot` / `judge` / `rejudge`) and
+  `adhoc_live_check.py run` holds an exclusive lock on its batch
+  (`runs/<batch>/budget_journal.jsonl.lock`) for its whole run. A second process
+  on the same batch is refused with `RUN_REFUSED` before it reads the journal, so
+  the invocation cap holds across concurrent processes.
+- A batch that a runner owns (`t2368`, cap 24) is refused by the harness's own
+  paid commands. Its approved cap belongs to the runner, so switching entry
+  points cannot raise it.
+- A batch name may contain only lowercase letters, digits, `.`, `_` and `-`, and
+  must start and end with a letter or a digit. Some filesystems fold spellings
+  onto one directory: on a case-insensitive one `T2368` is `t2368`, and on FAT
+  `t2368.` is too. Ownership is therefore also checked by the directory's
+  identity on disk, so a spelling that reaches an owned batch's directory is
+  refused like the owned name itself.
+- A batch directory that is not a plain directory, a journal that is not a
+  regular file (a symlink, even one to itself), a hard-linked journal, and a
+  batch path that cannot be looked up are all refused. So one batch name always
+  names exactly one journal and one lock.
+
 ## The t2368 production wording check
 
 t2368 changed production: `>q` became a short answer, `>qd` was added as the

@@ -1618,5 +1618,429 @@ class TestAdhocRunner(Base):
         self.assertEqual(2 * len(A.CELLS), 16)
 
 
+# ---------------------------------------------------------------- batch lock (t2376)
+PAID_COMMANDS = (["smoke"], ["pilot"], ["judge"], ["rejudge", "--trials", "x", "--tag", "t"])
+
+# A second process running the real `judge` command: only the parts that need the private
+# store, real agents or judging output are stood in. It holds the lock until told to finish.
+LOCK_HOLDER = r'''
+import sys
+from pathlib import Path
+sq, runs, store = sys.argv[1:4]
+sys.path.insert(0, sq)
+import harness as H
+import judge as J
+H.RUNS_PUBLIC = Path(runs)
+H.require_manifest = lambda *a, **k: {}
+H.resolve_agents = lambda: {"claude": {"agent_string": "claudecode/fake", "cli_id": "claude-fake-1"},
+                            "codex": {"agent_string": "codex/fake", "cli_id": "gpt-fake"}}
+H.environment_record = lambda: {"claude_version": "fake", "codex_version": "fake"}
+H.store_commit = lambda store: "deadbeef"
+H.rebuild_scores_json = lambda *a, **k: {}
+
+
+def hold(exp, answers):
+    print("HOLDING " + H.__file__, flush=True)
+    sys.stdin.readline()
+    return {"calibration": {}}
+
+
+J.judge_batch = hold
+sys.exit(H.main(["--store", store, "judge", "--batch", "b"]))
+'''
+
+
+# Runs inside a user namespace whose runs root is a case-folding tmpfs: `T2368` and `t2368`
+# are one directory there, as on a case-insensitive or FAT volume.
+FOLDING_VOLUME = r'''
+import contextlib, io, json, os, re, sys
+from pathlib import Path
+sq, runs, store = sys.argv[1:4]
+sys.path.insert(0, sq)
+import harness as H
+H.RUNS_PUBLIC = Path(runs)
+# Stand-ins, as in the parent: a command that gets past the refusal reaches recover() (the spy).
+H.require_manifest = lambda *a, **k: {}
+H.resolve_agents = lambda: {"claude": {"agent_string": "claudecode/fake", "cli_id": "claude-fake-1"},
+                            "codex": {"agent_string": "codex/fake", "cli_id": "gpt-fake"}}
+H.environment_record = lambda: {"claude_version": "fake", "codex_version": "fake"}
+H.store_commit = lambda store: "deadbeef"
+owned = Path(runs) / "t2368"
+owned.mkdir()
+(owned / H.JOURNAL_NAME).write_text('{"event": "baseline", "seq": 24}\n')
+out = {"folds": os.path.samestat(os.stat(Path(runs) / "T2368"), os.stat(owned)), "harness": H.__file__}
+recovered = []
+
+
+def spy(budget, journal, *a, **k):
+    recovered.append(str(journal))
+    raise AssertionError("recovered")
+
+
+H.Budget.recover = spy
+
+
+def run(argv):
+    buf = io.StringIO()
+    rc, err = None, None
+    with contextlib.redirect_stdout(buf):
+        try:
+            rc = H.main(argv)
+        except BaseException as exc:
+            err = repr(exc)
+    return {"rc": rc, "out": buf.getvalue(), "err": err}
+
+
+paid = [["smoke"], ["pilot"], ["judge"], ["rejudge", "--trials", "x", "--tag", "t"]]
+out["name_rule"] = [run(["--store", store] + c + ["--batch", "T2368"]) for c in paid]
+# A spelling the name rule admits but the volume folds onto t2368: widen the rule to stand in
+# for one (as trailing dots on FAT were), so only the directory-identity check is left.
+H.BATCH_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+out["identity"] = [run(["--store", store] + c + ["--batch", "T2368"]) for c in paid]
+out["recovered"] = recovered
+out["journal"] = (owned / H.JOURNAL_NAME).read_text()
+print(json.dumps(out))
+'''
+FOLD_MOUNT = 'mount -t tmpfs -o casefold tmpfs "$1" && mkdir "$1/runs" && chattr +F "$1/runs"'
+
+
+class TestBatchLock(Base):
+    """Paid commands hold one per-batch lock, refuse runner-owned batches and aliased journals."""
+
+    STUBS = {"require_manifest": lambda *a, **k: {},
+             "resolve_agents": lambda: {"claude": {"agent_string": "claudecode/fake", "cli_id": "claude-fake-1"},
+                                        "codex": {"agent_string": "codex/fake", "cli_id": "gpt-fake"}},
+             "environment_record": lambda: {"claude_version": "fake", "codex_version": "fake"},
+             "store_commit": lambda store: "deadbeef"}
+
+    def setUp(self):
+        super().setUp()
+        # The same stand-ins the lock holder uses: a contender that wrongly gets past the
+        # lock reaches recover() (and the spy) instead of dying in the manifest check.
+        self.saved = {k: getattr(H, k) for k in self.STUBS}
+        for k, v in self.STUBS.items():
+            setattr(H, k, v)
+        self.recovered: list = []
+        self.real_recover = H.Budget.recover
+
+    def tearDown(self):
+        H.Budget.recover = self.real_recover
+        for k, v in self.saved.items():
+            setattr(H, k, v)
+        super().tearDown()
+
+    def spy_recover(self):
+        def spy(budget, journal, *a, **k):
+            self.recovered.append(str(journal))
+            raise AssertionError(f"recovered {journal} before refusing")
+        H.Budget.recover = spy
+
+    def run_main(self, argv):
+        import contextlib, io
+        buf = io.StringIO()
+        err = None
+        rc = None
+        with contextlib.redirect_stdout(buf):
+            try:
+                rc = H.main(argv)
+            except BaseException as exc:  # noqa: BLE001 - reported by the caller's assertions
+                err = exc
+        return rc, buf.getvalue(), err
+
+    def launched(self):
+        state = self.case / "state"
+        return sorted(p.name for p in state.glob("*.count")) if state.exists() else []
+
+    def assert_refused(self, argv, *needles):
+        rc, out, err = self.run_main(argv)
+        self.assertEqual(self.recovered, [], f"{argv}: the journal was recovered before the refusal")
+        self.assertIsNone(err, f"{argv}: raised instead of refusing: {err!r}")
+        self.assertEqual(rc, 1, f"{argv}: {out}")
+        self.assertIn("RUN_REFUSED:", out, argv)
+        for n in needles:
+            self.assertIn(n, out, argv)
+        self.assertEqual(self.launched(), [], f"{argv}: a CLI was launched")
+        return out
+
+    def paid(self, batch):
+        return [["--store", str(self.store)] + cmd + ["--batch", batch] for cmd in PAID_COMMANDS]
+
+    def test_two_harness_commands_on_one_batch(self):
+        answers = self.store / "runs" / "b" / "answers.json"
+        answers.parent.mkdir(parents=True, exist_ok=True)
+        answers.write_text("[]\n")
+        proc = subprocess.Popen([sys.executable, "-c", LOCK_HOLDER, str(SQ), str(H.RUNS_PUBLIC), str(self.store)],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                env=dict(os.environ))
+        try:
+            first: list[str] = []
+            reader = __import__("threading").Thread(target=lambda: first.append(proc.stdout.readline()))
+            reader.start()
+            reader.join(30)
+            self.assertTrue(first and first[0].startswith("HOLDING "), f"holder never held: {first} {proc.poll()}")
+            self.assertEqual(first[0].split(" ", 1)[1].strip(), H.__file__)  # both processes run one copy
+            journal = H.batch_journal("b")
+            before = journal.read_bytes()  # the holder's recover() wrote the baseline
+            self.assertIn(b'"baseline"', before)
+            self.spy_recover()
+            for argv in self.paid("b"):
+                self.assert_refused(argv, "another process holds")
+                self.assertEqual(journal.read_bytes(), before)
+            H.Budget.recover = self.real_recover
+            with H.BatchLock(H.batch_journal("other")):  # the lock is per batch
+                pass
+            proc.stdin.write("\n")
+            proc.stdin.flush()
+            out, err = proc.communicate(timeout=30)
+            self.assertEqual(proc.returncode, 0, err)
+            self.assertIn("CALIBRATION:", out)
+            self.assertIn("BUDGET:", out)  # the holder ran the whole command under the lock
+            with H.BatchLock(journal):  # released when the holder finished
+                pass
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
+            answers.unlink(missing_ok=True)
+
+    def test_runner_and_harness_share_one_lock(self):
+        self.assertIs(A.BatchLock, H.BatchLock)
+        self.assertIs(A.RunnerBusy, H.BatchBusy)
+        import contextlib, io
+        with H.BatchLock(H.batch_journal(A.BATCH)):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = A.cmd_run(type("Args", (), {"rows": "", "redo": False, "store": str(self.store)})())
+        self.assertEqual(rc, 1)
+        self.assertIn("RUN_REFUSED:another process holds", buf.getvalue())
+        self.assertEqual(self.launched(), [])
+
+    def test_switching_entry_points_cannot_raise_the_approved_cap(self):
+        self.assertEqual(A.INVOCATION_CAP, H.RUNNER_BATCHES[A.BATCH][1])
+        journal = H.batch_journal(A.BATCH)
+        limits = H.load_limits()
+        b = A.make_budget(journal, limits)
+        for _ in range(A.INVOCATION_CAP):
+            self.assertEqual(b.acquire("subject", "codex"), "")
+            b.add_usage("codex", None, 10)
+        self.assertEqual(b.acquire("subject", "codex"), "invocation_cap")
+        # The harness's own cap for the same journal would allow more: that is what is refused.
+        self.assertGreater(limits["pilot"]["invocation_cap"], A.INVOCATION_CAP)
+        before = journal.read_bytes()
+        lock = Path(str(journal) + ".lock")
+        self.spy_recover()
+        for argv in self.paid(A.BATCH):
+            self.assert_refused(argv, "belongs to adhoc_live_check.py", "approved cap 24")
+            self.assertEqual(journal.read_bytes(), before)
+            self.assertFalse(lock.exists(), "the refusal created the lock file")
+
+    def test_batch_names_cannot_leave_the_runs_root(self):
+        outside = self.case / "outside"
+        self.spy_recover()
+        for bad in (str(outside / "x"), "../x", "a/../../x", ".hidden", "a/b", ""):
+            for argv in self.paid(bad):
+                self.assert_refused(argv, "invalid batch name")
+        self.assertFalse(outside.exists())
+        self.assertFalse((self.case / "x").exists())
+        self.assertFalse(H.RUNS_PUBLIC.exists(), "a refused name created something under the runs root")
+
+        runs = H.RUNS_PUBLIC
+        runs.mkdir(parents=True)
+        # A batch directory that is a symlink out of the runs root.
+        ext = self.case / "ext_target"
+        ext.mkdir()
+        (runs / "ext").symlink_to(ext)
+        for argv in self.paid("ext"):
+            self.assert_refused(argv, "is an alias of")
+        self.assertEqual(list(ext.iterdir()), [])
+        # A batch directory that is a symlink to an owned batch inside the root.
+        (runs / "t2368").mkdir()
+        owned = runs / "t2368" / H.JOURNAL_NAME
+        owned.write_text('{"event": "baseline", "seq": 24}\n')
+        (runs / "foo").symlink_to("t2368")
+        for argv in self.paid("foo"):
+            self.assert_refused(argv, "is an alias of")
+        self.assertEqual(owned.read_text(), '{"event": "baseline", "seq": 24}\n')
+        self.assertFalse(Path(str(owned) + ".lock").exists())
+        # A journal symlink between two in-root batches: two lock paths, one journal.
+        (runs / "b1").mkdir()
+        j1 = runs / "b1" / H.JOURNAL_NAME
+        j1.write_text('{"event": "baseline", "seq": 3}\n')
+        (runs / "b2").mkdir()
+        (runs / "b2" / H.JOURNAL_NAME).symlink_to(Path("..") / "b1" / H.JOURNAL_NAME)
+        for argv in self.paid("b2"):
+            self.assert_refused(argv, "is an alias of")
+        self.assertFalse((runs / "b2" / (H.JOURNAL_NAME + ".lock")).exists())
+        # A hard link is the alias resolve() cannot see: both names are refused.
+        (runs / "b3").mkdir()
+        os.link(j1, runs / "b3" / H.JOURNAL_NAME)
+        for name in ("b3", "b1"):
+            with self.assertRaisesRegex(ValueError, "hard-linked"):
+                H.batch_journal(name)
+        for argv in self.paid("b3"):
+            self.assert_refused(argv, "hard-linked")
+        self.assertEqual(j1.read_text(), '{"event": "baseline", "seq": 3}\n')
+        # The lock file is never truncated, and a planted symlink in its place is refused.
+        (runs / "b5").mkdir()
+        lock5 = runs / "b5" / (H.JOURNAL_NAME + ".lock")
+        lock5.write_text("keep\n")
+        with H.BatchLock(runs / "b5" / H.JOURNAL_NAME):
+            pass
+        self.assertEqual(lock5.read_text(), "keep\n")
+        (runs / "b4").mkdir()
+        target = self.case / "target.txt"
+        target.write_text("t\n")
+        (runs / "b4" / (H.JOURNAL_NAME + ".lock")).symlink_to(target)
+        with self.assertRaisesRegex(H.BatchBusy, "cannot lock"):
+            with H.BatchLock(runs / "b4" / H.JOURNAL_NAME):
+                pass
+        self.assertEqual(target.read_text(), "t\n")
+        self.assertFalse(H.BatchLock.held(runs / "b4" / H.JOURNAL_NAME))
+
+    def test_runner_refuses_an_aliased_journal(self):
+        import contextlib, io
+        runs = H.RUNS_PUBLIC
+        (runs / "other").mkdir(parents=True)
+        target = runs / "other" / H.JOURNAL_NAME
+        target.write_text('{"event": "baseline", "seq": 5}\n')
+        (runs / A.BATCH).mkdir()
+        own = runs / A.BATCH / H.JOURNAL_NAME
+        made: list = []
+        real_make = A.make_budget
+
+        def make_spy(*a, **k):
+            made.append(a)
+            raise AssertionError("make_budget reached")
+        self.spy_recover()
+        A.make_budget = make_spy
+        try:
+            for link in (lambda: own.symlink_to(Path("..") / "other" / H.JOURNAL_NAME), lambda: os.link(target, own),
+                         lambda: own.symlink_to(H.JOURNAL_NAME)):  # the last one: linked to itself
+                own.unlink(missing_ok=True)
+                link()
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = A.cmd_run(type("Args", (), {"rows": "", "redo": False, "store": str(self.store)})())
+                self.assertEqual((rc, made, self.recovered), (1, [], []))
+                self.assertIn("RUN_REFUSED:", buf.getvalue())
+                self.assertEqual(self.launched(), [])
+                self.assertFalse(Path(str(own) + ".lock").exists())
+                self.assertEqual(target.read_text(), '{"event": "baseline", "seq": 5}\n')
+        finally:
+            A.make_budget = real_make
+
+    def test_case_aliases_and_lookup_failures_are_refused(self):
+        import contextlib, io
+        # Valid names are lowercase ASCII, so none can fold onto another on a case-insensitive
+        # volume: `T2368` would be t2368's directory there, under the harness's larger cap.
+        for key in H.RUNNER_BATCHES:
+            self.assertRegex(key, H.BATCH_NAME_RE)
+        runs = H.RUNS_PUBLIC
+        (runs / "t2368").mkdir(parents=True)
+        owned = runs / "t2368" / H.JOURNAL_NAME
+        owned.write_text('{"event": "baseline", "seq": 24}\n')
+        self.spy_recover()
+        # Trailing dots fold away on FAT (`t2368.` is `t2368`), so a name ends in a letter or digit.
+        for name in ("T2368", "Pilot", "B", "t2368.", "t2368..", "t2368-", "t2368_"):
+            for argv in self.paid(name):
+                self.assert_refused(argv, "invalid batch name")
+        self.assertEqual(owned.read_text(), '{"event": "baseline", "seq": 24}\n')
+        self.assertFalse(Path(str(owned) + ".lock").exists())
+        # A failing lookup is a refusal, not a traceback, in every entry point.
+        (runs / "plainfile").write_text("not a batch\n")
+        (runs / "loop").symlink_to("loop")
+        # A journal linked to itself: resolve() leaves its spelling as it was and lstat() sees
+        # one link, so only the file-type check stops recovery from hitting ELOOP.
+        (runs / "selfj").mkdir()
+        (runs / "selfj" / H.JOURNAL_NAME).symlink_to(H.JOURNAL_NAME)
+        (runs / "fifo").mkdir()
+        os.mkfifo(runs / "fifo" / H.JOURNAL_NAME)
+        # A lookup that raises (a name too long for the filesystem; a directory it may not search)
+        # goes through the same refusal as every other lookup failure.
+        cases = [("plainfile", "is not a directory"), ("loop", "batch 'loop'"),
+                 ("selfj", "is not a regular file"), ("fifo", "is not a regular file"), ("a" * 300, "cannot look up")]
+        if os.geteuid() != 0:
+            (runs / "noperm").mkdir()
+            (runs / "noperm").chmod(0)
+            self.addCleanup((runs / "noperm").chmod, 0o755)
+            cases.append(("noperm", "cannot look up"))
+        for name, needle in cases:
+            with self.assertRaises(ValueError):
+                H.batch_journal(name)
+            for argv in self.paid(name):
+                self.assert_refused(argv, needle)
+        self.assertEqual((runs / "plainfile").read_text(), "not a batch\n")
+        made: list = []
+        real_make = A.make_budget
+        A.make_budget = lambda *a, **k: made.append(a)
+        shutil.rmtree(runs / "t2368")
+        (runs / "t2368").write_text("not a batch\n")
+        try:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = A.cmd_run(type("Args", (), {"rows": "", "redo": False, "store": str(self.store)})())
+        finally:
+            A.make_budget = real_make
+        self.assertEqual((rc, made, self.recovered), (1, [], []))
+        self.assertIn("RUN_REFUSED:batch 't2368':", buf.getvalue())
+        self.assertIn("is not a directory", buf.getvalue())
+        self.assertEqual(self.launched(), [])
+
+    def test_ownership_holds_on_a_folding_volume(self):
+        if not (shutil.which("unshare") and shutil.which("chattr")):
+            self.skipTest("needs unshare and chattr for a case-folding tmpfs")
+        probe = self.case / "probe"
+        probe.mkdir()
+        r = subprocess.run(["unshare", "-rm", "sh", "-c", FOLD_MOUNT, "sh", str(probe)], capture_output=True, text=True)
+        if r.returncode != 0:
+            self.skipTest(f"no unprivileged case-folding tmpfs here: {r.stderr.strip()}")
+        mnt = self.case / "fold"
+        mnt.mkdir()
+        r = subprocess.run(["unshare", "-rm", "sh", "-c", FOLD_MOUNT + ' && exec "$2" -c "$3" "$4" "$1/runs" "$5"',
+                            "sh", str(mnt), sys.executable, FOLDING_VOLUME, str(SQ), str(self.store)],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertTrue(out["folds"], "the volume does not fold case: the test would prove nothing")
+        self.assertEqual(out["harness"], H.__file__)
+        for res in out["name_rule"]:
+            self.assertEqual((res["rc"], res["err"]), (1, None), res)
+            self.assertIn("RUN_REFUSED:invalid batch name", res["out"])
+        for res in out["identity"]:
+            self.assertEqual((res["rc"], res["err"]), (1, None), res)
+            self.assertIn("RUN_REFUSED:batch T2368 belongs to adhoc_live_check.py (approved cap 24)", res["out"])
+        self.assertEqual(out["recovered"], [], "an alias of the owned batch was recovered")
+        self.assertEqual(out["journal"], '{"event": "baseline", "seq": 24}\n')
+
+    def test_an_unusable_owned_entry_does_not_block_other_batches(self):
+        runs = H.RUNS_PUBLIC
+        runs.mkdir(parents=True)
+        (runs / "foo").mkdir()
+        # Each of these makes t2368 unusable to its runner too (batch_journal refuses it there),
+        # so it is no owned directory: a healthy batch, even the symlink's target, still runs.
+        for make in (lambda: (runs / "t2368").symlink_to("t2368"), lambda: (runs / "t2368").symlink_to("foo"),
+                     lambda: (runs / "t2368").write_text("not a batch\n")):
+            owned = runs / "t2368"
+            if owned.is_symlink() or owned.is_file():
+                owned.unlink()
+            make()
+            with self.assertRaises(ValueError):
+                H.batch_journal(A.BATCH)
+            for batch in ("b", "foo"):
+                self.recovered.clear()
+                self.spy_recover()
+                rc, out, err = self.run_main(["--store", str(self.store), "pilot", "--batch", batch])
+                self.assertNotIn("RUN_REFUSED", out, (batch, out))
+                # The spy stops the command at recovery: it got past every refusal.
+                self.assertEqual(self.recovered, [str(H.batch_journal(batch))], (batch, out, err))
+                H.Budget.recover = self.real_recover
+
+    def test_experiment_refuses_without_the_batch_lock(self):
+        args = type("Args", (), {"batch": "b", "store": str(self.store)})()
+        with self.assertRaisesRegex(RuntimeError, "@_batch_locked"):
+            H._experiment(args)
+        self.assertFalse(H.batch_journal("b").exists())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
