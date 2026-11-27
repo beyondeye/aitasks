@@ -72,7 +72,9 @@ website/.hugo_build.lock
 # by aitask_regen_gitignore_prerender.sh (scans `headless: true` profiles ×
 # `prerender_for_headless: true` skills). For now hardcoded to:
 #   pickrem + pickweb (headless skills) × remote profile × 4 agents,
-#   plus the task-workflow-remote- closure pickrem/pickweb transitively depend on.
+#   plus the task-workflow-remote- and ait-git-remote- closures pickrem/pickweb
+#   transitively depend on. Keep this list in sync with
+#   .aitask-scripts/lib/headless_prerenders.sh (tests pin the parity).
 # Pre-rendered headless variants committed so the skill works in Claude Code
 # Web where `ait setup` has not run.
 # t834: agents with a shared physical root (codex today; +agy in t814) carry
@@ -86,6 +88,9 @@ website/.hugo_build.lock
 !.claude/skills/task-workflow-remote-/
 !.agents/skills/task-workflow-remote-codex-/
 !.opencode/skills/task-workflow-remote-/
+!.claude/skills/ait-git-remote-/
+!.agents/skills/ait-git-remote-codex-/
+!.opencode/skills/ait-git-remote-/
 
 # Docs screenshot tool: sessions and staged batches (per-checkout, never committed)
 website/screenshots/.staging/
