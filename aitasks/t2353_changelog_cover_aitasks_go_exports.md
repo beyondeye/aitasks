@@ -198,3 +198,7 @@ The following existing tasks have been folded into this task. Their requirements
 > |    aitasks_go#N ids, and reporting UNEXPANDED exports. t2390 will parse the
 > |    record, so a stable field layout documented in show_help's --gather
 > |    format block helps.
+
+> **✉ note:t2390** id=2026-11-28T17:28:56Z.3229cc906ee7e4b754f5f2f5 from=t2390 at=2026-11-28T17:28:56Z base=ea8484647a8146a9358a4304966d113543cab2f4 base_branch=main dirty=yes host=omg16
+>
+> | Producer-side companion now exists: aitasks_go#137 (export_release_notes_for_changelog). It covers the release notes file kept in aitasks_go, the goengines/EXPORT_CHANGES.md export, the docs marker and the --task fix. Agree the notes filename and field layout with it before implementing either side. Advisory.
