@@ -1,0 +1,10 @@
+{
+  "backend": "local",
+  "created_at": 1795887439,
+  "current": "sha256:37bdd38b299115569eea0779a6ac0af7dbec6fc5991dbb3609dae656f42dfd51",
+  "handle": "art:trail-goengines-export",
+  "updated_at": 1795887439,
+  "versions": [
+    "sha256:37bdd38b299115569eea0779a6ac0af7dbec6fc5991dbb3609dae656f42dfd51"
+  ]
+}

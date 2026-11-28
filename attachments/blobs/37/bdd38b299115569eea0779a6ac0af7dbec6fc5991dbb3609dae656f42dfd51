@@ -1,0 +1,160 @@
+{
+ "schema_version": "1.1.0",
+ "trail_id": "trail-goengines-export",
+ "title": "goengines export and release coverage",
+ "owner": "aitasks#2353",
+ "scope": {
+  "kind": "ad_hoc",
+  "topics": ["aitasks#2138", "aitasks#2272", "aitasks#2353", "aitasks#2390", "aitasks_go#118", "aitasks_go#119", "aitasks_go#137", "aitasks_go#83"],
+  "selection_note": "Ad-hoc set chosen by the user on 2026-11-28: the tasks that define and improve the one-way goengines export from aitasks_go into aitasks, plus the two that make each export's content visible in the aitasks changelog (aitasks#2353, with its producer companion aitasks_go#137 created the same day) and website docs (aitasks#2390). Split out of aitasks_go's trail-go-ship-path, which keeps aitasks_go#118/#83/#119 in its export-tooling wave alongside the Go TUI and monitor roadmap; aitasks#2353, #2390, #2272 and #2169 were not in any trail. aitasks#2138 appears in topics only because aitasks#2169 is anchored there."
+ },
+ "generation": {
+  "generated_at": "2026-11-28T17:34:13Z",
+  "generator": {"agent_string": "claudecode/sonnet5_5", "skill": "aitask-trail"},
+  "input_digest": "bd154fd36382f573",
+  "inputs": [
+   {"kind": "task_file", "ref": "aitasks#2169"},
+   {"kind": "task_file", "ref": "aitasks#2272"},
+   {"kind": "task_file", "ref": "aitasks#2353"},
+   {"kind": "task_file", "ref": "aitasks#2390"},
+   {"kind": "task_file", "ref": "aitasks_go#118"},
+   {"kind": "task_file", "ref": "aitasks_go#119"},
+   {"kind": "task_file", "ref": "aitasks_go#137"},
+   {"kind": "task_file", "ref": "aitasks_go#83"}
+  ]
+ },
+ "freshness": {"state": "current", "checked_at": "2026-11-28T17:34:13Z"},
+ "rendering_hints": {"depth": "lite"},
+ "narrative": {
+  "problem_statement": "Go engines are developed in private aitasks_go and reach public aitasks as one export commit. Today the export is manual operator work, the public side has no health check, and an export's content is invisible in the aitasks changelog and website docs: the commit's (tNN) suffix is an aitasks_go id that resolves to an unrelated aitasks task. This trail orders the work that makes the export repeatable and checked and makes each export's content reportable.",
+  "recommendation_summary": "Start with the notes contract: aitasks_go#137 (producer notes shipped as goengines/EXPORT_CHANGES.md) and aitasks#2353 (changelog gather reads them), agreeing the file format between them first. Then the paired export skills aitasks_go#118 and aitasks#2272, then docs coverage aitasks#2390 (hard-depends on #2353). aitasks#2169, aitasks_go#83 and aitasks_go#119 are independent and can run at any time.",
+  "overview": "Pick next: aitasks_go#137 and aitasks#2353 together. Neither has a recorded dependency, but they share one format (notes filename, entry fields, the docs marker #2390 asked for), so agree it first, by note or in #137's plan, before either side is implemented. #2353's gather side (not resolving export (tNN) suffixes locally, the UNEXPANDED: path for the old t22/t25 exports, the help-text fix) does not need #137 and can start immediately.\n\nThen the export skills. aitasks#2272 holds on aitasks_go#118 through xdeps so the two share one line protocol. #118 is also the natural home for #137's export-time drafting step; landing #137's format first keeps #118 from inventing its own.\n\naitasks#2390 has the only recorded hard edge: it depends on #2353.\n\nIndependent: aitasks#2169 waits for the first v* tag after the bootstrap export. v0.41.0, v0.42.0 and v0.42.1 are tagged in this checkout, so its trigger has occurred; that it has not yet been observed is read only from its Ready status. aitasks_go#83 is low effort; aitasks_go#119 is a design question that may keep the single-sha model.\n\nOverlap: aitasks_go#118/#83/#119 are also members of aitasks_go's trail-go-ship-path (wave w5-export-tooling). That trail is not changed by this one; refresh it there if the two diverge.",
+  "method_note": "Lite trail from one gatherer snapshot (--scope task over the eight ids, owner aitasks#2353). Ordering uses the one recorded depends edge (aitasks#2390 -> aitasks#2353) plus advisory reasoning from the member task files. aitasks#2272's xdeps on aitasks_go#118 was read from its frontmatter, not from the snapshot. The post-bootstrap tags were read from git tag in this checkout as of 2026-11-28; whether any Release run was inspected for aitasks#2169 was not checked. NOT verified: file-level overlap between members, in-flight work (no --with-inflight run), and whether other export-related tasks exist beyond the user's chosen set."
+ },
+ "waves": [
+  {
+   "wave_id": "w1-notes-contract",
+   "ordinal": 1,
+   "title": "Export notes contract (producer + changelog consumer)",
+   "purpose": "Define the public-safe per-task notes aitasks_go ships inside each export, and make aitasks' changelog gather read them instead of mis-attributing the export's (tNN) suffix.",
+   "why_now": "Every later consumer (docs-gap, the export skills' hand-off) reads this format; the v0.42.1 and v0.41.0 changelogs already lost 12+ tasks of exported work.",
+   "consequence_of_delay": "Each further release changelog under-reports exported work and attributes it to unrelated aitasks tasks.",
+   "entries": [
+    {
+     "entry_id": "e-aitasks_go-137",
+     "task": "aitasks_go#137",
+     "topic": "aitasks_go#137",
+     "position": 1,
+     "classification": "core",
+     "snapshot": {"status": "Ready", "priority": "high", "effort": "medium", "depends": [], "gates_pending": ["risk_evaluated"]},
+     "rationale": "Producer half: keeps per-task notes (aitasks_go#N id, type, visibility, summary, docs marker) and ships them as a hashed goengines/ file; also restricts export.sh --task to aitasks ids. Only the private repo can judge which changes reach users.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "e-aitasks-2353",
+     "task": "aitasks#2353",
+     "topic": "aitasks#2353",
+     "position": 2,
+     "classification": "core",
+     "snapshot": {"status": "Ready", "priority": "high", "effort": "medium", "depends": [], "gates_pending": ["risk_evaluated"]},
+     "rationale": "Consumer half: detects export commits by trailer, emits EXPORT records from the notes file in the tree, and renders (aitasks_go#N) entries in the changelog. Its gather fixes do not need #137; its notes parsing does, so agree the format first.",
+     "confidence": "high"
+    }
+   ]
+  },
+  {
+   "wave_id": "w2-export-skills",
+   "ordinal": 2,
+   "title": "Export skills on both sides",
+   "purpose": "Replace the manual export procedure with a private-side skill that curates and runs the export, and a public-side skill that checks the staged tree and guides the path-scoped commit.",
+   "why_now": "Two products (ait-testmap, ait-tui) already ride the export and ait-monitord is next; #137's drafting step wants a home in #118.",
+   "entries": [
+    {
+     "entry_id": "e-aitasks_go-118",
+     "task": "aitasks_go#118",
+     "topic": "aitasks_go#118",
+     "position": 1,
+     "classification": "core",
+     "snapshot": {"status": "Ready", "priority": "medium", "effort": "medium", "depends": [], "gates_pending": ["risk_evaluated"]},
+     "rationale": "Wraps promote/export.sh: per-product change report, readiness, curation, export, health check, hand-off. Its status step already lists the range's tasks, which is the input #137's notes drafting needs. Its context section is stale (still names 544ed20 as the last export).",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e-aitasks-2272",
+     "task": "aitasks#2272",
+     "topic": "aitasks#2272",
+     "position": 2,
+     "classification": "core",
+     "snapshot": {"status": "Ready", "priority": "medium", "effort": "medium", "depends": [], "gates_pending": ["risk_evaluated"]},
+     "rationale": "Receiving-side counterpart of #118: verifies the exported tree, answers whether an aitasks_go task is exported, guides review and commit. Holds on #118 via xdeps so both skills share one protocol.",
+     "confidence": "high"
+    }
+   ]
+  },
+  {
+   "wave_id": "w3-docs-coverage",
+   "ordinal": 3,
+   "title": "Website docs coverage for exported features",
+   "purpose": "Make aitask-docs-gap see exported features through the EXPORT records and settle which repository writes their website docs.",
+   "entries": [
+    {
+     "entry_id": "e-aitasks-2390",
+     "task": "aitasks#2390",
+     "topic": "aitasks#2390",
+     "position": 1,
+     "classification": "core",
+     "snapshot": {"status": "Ready", "priority": "medium", "effort": "medium", "depends": ["aitasks#2353"], "gates_pending": ["risk_evaluated"]},
+     "rationale": "Recorded depends on #2353: it consumes the EXPORT record and #137's docs marker. Also records the ownership rule (website docs written in aitasks once the enabling export ships).",
+     "confidence": "high"
+    }
+   ]
+  },
+  {
+   "wave_id": "w4-independent",
+   "ordinal": 4,
+   "title": "Independent checks and design",
+   "purpose": "Export-adjacent work with no ordering constraint against the waves above; pick whenever there is room.",
+   "entries": [
+    {
+     "entry_id": "e-aitasks-2169",
+     "task": "aitasks#2169",
+     "topic": "aitasks#2138",
+     "position": 1,
+     "classification": "optional",
+     "snapshot": {"status": "Ready", "priority": "medium", "effort": "low", "depends": [], "gates_pending": ["risk_evaluated"]},
+     "rationale": "Observes the first export-mode Release run. Its trigger (a v* tag after the bootstrap export) has occurred: v0.41.0, v0.42.0 and v0.42.1 exist. Low effort; independent of the other members.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e-aitasks_go-83",
+     "task": "aitasks_go#83",
+     "topic": "aitasks_go#83",
+     "position": 2,
+     "classification": "optional",
+     "snapshot": {"status": "Ready", "priority": "low", "effort": "low", "depends": [], "gates_pending": [], "followup_kind": "risk_mitigation"},
+     "rationale": "Export-step check that the public goengines/README.md Interfaces mirror matches the private copy; same check family as #118's health step, so it can fold into it if #118 lands first.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e-aitasks_go-119",
+     "task": "aitasks_go#119",
+     "topic": "aitasks_go#119",
+     "position": 3,
+     "classification": "optional",
+     "snapshot": {"status": "Ready", "priority": "low", "effort": "high", "depends": [], "gates_pending": ["risk_evaluated"]},
+     "rationale": "Design question: per-product export vs the single-sha snapshot. It leans on #118's per-product change report for measurement, and may conclude the single-sha model stays.",
+     "confidence": "low"
+    }
+   ]
+  }
+ ],
+ "evidence": [
+  {
+   "evidence_id": "ev-snapshot",
+   "source_type": "command_output",
+   "ref": "./.aitask-scripts/aitask_trail_gather.sh snapshot --scope task --owner 2353 2353 2390 2272 2169 aitasks_go#118 aitasks_go#83 aitasks_go#119 aitasks_go#137",
+   "observed_at": "2026-11-28T17:34:13Z",
+   "summary": "Eight Ready members; one depends edge (aitasks#2390 -> aitasks#2353); digest bd154fd36382f573."
+  }
+ ]
+}

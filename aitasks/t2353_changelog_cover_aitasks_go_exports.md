@@ -8,7 +8,11 @@ labels: [aitask_changelog, go_engine, cross_repo]
 gates: [risk_evaluated]
 folded_tasks: [1360]
 created_at: 2026-11-24 12:41
-updated_at: 2026-11-24 12:42
+updated_at: 2026-11-28 19:37
+artifacts:
+  - handle: art:trail-goengines-export
+    kind: implementation_trail
+    name: goengines export and release coverage
 ---
 
 ## Problem
