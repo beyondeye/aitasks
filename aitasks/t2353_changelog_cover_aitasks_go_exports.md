@@ -176,3 +176,25 @@ Reorder the format block in `show_help` to match the real emission order
 The following existing tasks have been folded into this task. Their requirements are incorporated in the description above. These references exist only for post-implementation cleanup.
 
 - **t1360** (`t1360_fix_changelog_gather_help_field_order.md`)
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2390** id=2026-11-28T17:25:21Z.6a8f2ef5cab11385a90fd4d7 from=t2390 at=2026-11-28T17:25:21Z base=ea8484647a8146a9358a4304966d113543cab2f4 base_branch=main dirty=yes host=omg16
+>
+> | Related task created: t2390 (docs_gap_cover_aitasks_go_exports). It depends on t2353 and owns website docs coverage for features exported from aitasks_go. Two coordination points for t2353's planning, advisory:
+> | 
+> | 1. Producer-side notes format. When t2353 defines the per-task entry in the
+> |    notes file (promote/CHANGES.md in aitasks_go, shipped as
+> |    goengines/EXPORT_CHANGES.md) and creates the companion aitasks_go task,
+> |    please consider adding a docs marker field: none / needs-docs, optionally
+> |    with the affected website page. t2390 plans to have aitask-docs-gap read
+> |    that field.
+> | 
+> | 2. Scope split for .claude/skills/aitask-docs-gap/SKILL.md. t2353's
+> |    blast-radius item only needs docs-gap to TOLERATE the new
+> |    `=== EXPORT ... ===` gather record. Making docs-gap USE that record is
+> |    t2390's scope: listing needs-docs entries as gap candidates, citing
+> |    aitasks_go#N ids, and reporting UNEXPANDED exports. t2390 will parse the
+> |    record, so a stable field layout documented in show_help's --gather
+> |    format block helps.
