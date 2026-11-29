@@ -1,0 +1,31 @@
+---
+priority: medium
+effort: low
+depends: []
+issue_type: bug
+status: Ready
+labels: [tui]
+gates: [risk_evaluated]
+anchor: 2175
+followup_kind: upstream_defect
+created_at: 2026-11-29 23:07
+updated_at: 2026-11-29 23:07
+---
+
+## Origin
+
+Spawned from t2391 during Step 8b review.
+
+## Upstream defect
+
+- `.aitask-scripts/lib/shortcuts_mixin.py:101-144 — _relink_live_bindings appends a saved override after a default binding already on that key (and register_app_bindings applies overrides with no collision check), so the default fires and the saved shortcut is dead in every TUI whenever a default key moves onto a saved one; t2391 works around it only inside the sitrep TUI`
+
+## Diagnostic context
+
+t2391 gave the sitrep TUI's `n` to a new request (What now) and moved Pick advice to `N`. A user with a saved `sitrep_tui.request_pick_advice: n` override then found that `n` fired What now and `N` fired nothing. The cause: `keybinding_registry.register_app_bindings` substitutes the override key with no collision check, and `ShortcutsMixin._relink_live_bindings` appends the overridden binding to the key's live bucket (`mapping[new_key] = [*mapping.get(new_key, []), active_b]`), where the default binding already sitting on that key fires first. The shortcut editor blocks such collisions at edit time, so they arise only when a default key changes in a release. Shared-scope overrides (`shared.tui_switcher`) hit the same path.
+
+t2391's workaround is sitrep-only and narrow: `SitrepActionsMixin._settle_displaced_defaults` (with `MOVED_DEFAULT_ACTIONS`) removes the moved default from the saved key and moves it to the overriding action's freed default key, or leaves it unbound with a startup notice. A review rejected applying that rule to every binding inside sitrep, because it changed unrelated collisions (e.g. `shared.tui_switcher: r` took Refresh's key). A framework fix needs its own design, because every TUI's shortcuts are affected.
+
+## Suggested fix
+
+Decide one framework rule for "a saved override lands on a key a default now uses" (likely: the saved binding wins its key, and the displaced default either moves to the overrider's freed default or is reported as unbound), implement it in `ShortcutsMixin` / `keybinding_registry` with real-key-press tests in `tests/test_shortcuts_mixin_live_remap.py`, then retire the sitrep-local `_settle_displaced_defaults`.
