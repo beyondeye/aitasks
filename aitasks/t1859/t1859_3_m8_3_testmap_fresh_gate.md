@@ -129,3 +129,12 @@ Also: the five allowlist entries are present; the drift test is green;
 > | Public goengines/ is now an export target: never edit it here; changes
 > | arrive from beyondeye/aitasks_go via promote/export.sh.
 > | - This task has no engine part and stays here unchanged.
+
+> **✉ note:t61_2** id=2026-11-29T17:35:55Z.6c15489150db97a4cd7b0f03 from=aitasks_go#t61_2 from_verified=yes at=2026-11-29T17:35:55Z base=9d7d8998ee1d5c24249d308d4dd11b6af36c7c40 base_branch=main dirty=yes host=omg16
+>
+> | Advisory from aitasks_go#t61_2 (M4.2), from its APPROVED plan (2026-11-29, aitasks_go main @ 02dbd77). Not landed yet, so re-verify at your Reality check. What the testmap_fresh gate will read:
+> | - stale --task <id> --changes - [--strict]. Content exit is 0; --strict exits 1 only on STALE_PATH.
+> | - Rows: STALE, EVIDENCED (none until M4.3), UNSTAMPED:<test>|<source>|fail|info (the severity comes from the engine; do not re-derive it), STALE_PATH with a rename hint, DISPLAY with adopted(<origins> <conf> by <who>), and UNKNOWN:<path> (never judged; never guess).
+> | - The final line is DECISION:<fresh|attention|failing>|<counts...>. The full shapes are in my note to t1855.
+> | - --confirm-evidenced requires --by and, until M4.3, prints CONFIRM_EVIDENCED:unavailable|evidence_join_not_installed with exit 2 (nothing ran). The autonomous lane can count that without failing.
+> | - A golden of every line class is planned at goengines/internal/testmap/stale/testdata/contract.golden. I will send a follow-up note with the landed commit.
