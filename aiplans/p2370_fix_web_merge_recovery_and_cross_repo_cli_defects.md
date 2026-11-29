@@ -397,3 +397,612 @@ User decisions (2026-11-27):
 ### Planned mitigations
 - timing: pre-phase | name: verify_render_baseline | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: code-health — pre-existing render hunks | desc: confirm render inputs equal HEAD, then read-only walk-verify of every remote prerender (3 agents) against the working tree before any re-render
 - timing: post-phase | name: fixture_webmerge_rerun | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: goal-achievement — web-merge re-run untested | desc: scratch git fixture running the new Step 3 commands for a first run, a re-run, a marker-only repair conflict, a code conflict, and an earlier open merge, each with a pre-fix control
+
+## Post-Review Changes
+
+### Change Request 1 (2026-11-27 14:10)
+- **Requested by user:** four review concerns, each confirmed against the code:
+  (1) branch deletion after `./ait git push`, which prints `FAILED:<reason>:<n>`
+  and still exits 0 (`task_push` returns 0; `task_push_report`,
+  `lib/task_utils.sh:1631-1638`); (2) child-archive retry advice:
+  `archive_child` edits the parent's `children_to_implement` (L749) before the
+  folded deletions and the moves, so unchanged child files prove nothing;
+  (3) the `aitask_update.sh` pre-parser's `-?*` let a bare `-` reach the other
+  project; (4) `aitask_explain_context.sh` kept the arithmetic `-eq 0` zero
+  check (`08` octal error, a 20-digit count wrapping to 0).
+- **Changes made:**
+  - web-merge Step 6: `./ait git push --batch`, and delete the remote branch
+    only when `git push` exited 0 and the last line is
+    `PUSHED`/`NOTHING`/`NO_REMOTE`; otherwise keep it and warn. The same
+    condition applies at the 3-pre-2 hint, the VERIFICATION_* finish and the
+    materialize-gates manual repair.
+  - Step 5 exit 1: no re-run advice at all (only exit-2 refusals are known to
+    happen before any write); the inspection names the parent task for a child.
+  - Docs: the same push gating; the manual recovery inspects the parent too; the
+    "nothing changed" case is finished by running `aitask_archive.sh` by hand
+    (not by a skill re-run); claude-web.md says other archive errors are
+    finished by hand, not by a re-run.
+  - `aitask_update.sh`: `-*` (matches parse_args); tests for a standalone `-`
+    refused and `--labels -` forwarded.
+  - `aitask_explain_context.sh`: `^0+$` string test for the no-op; tests for
+    `000` (no-op) and `08` (no octal error).
+- **Files affected:** `.claude/skills/aitask-web-merge/SKILL.md`,
+  `.claude/skills/aitask-web-merge/materialize-gates.md`,
+  `website/content/docs/skills/aitask-web-merge.md`,
+  `website/content/docs/workflows/claude-web.md`,
+  `.aitask-scripts/aitask_update.sh`, `.aitask-scripts/aitask_explain_context.sh`,
+  `tests/test_update_cross_repo.sh`, `tests/test_explain_context.sh`.
+- **Concern resolutions:** (1) fixed (skill Step 6/5, materialize-gates, both
+  pages); (2) fixed (skill Step 5 exit 1, web-merge page "The archive script
+  fails", claude-web page); (3) fixed (`aitask_update.sh`, two tests);
+  (4) fixed now instead of as a follow-up (`aitask_explain_context.sh`, two
+  tests).
+
+### Change Request 2 (2026-11-27 15:05)
+- **Requested by user:** two review concerns, both confirmed:
+  (1) the push commands' tokens are not evidence that the work reached the remote:
+  a task-data worktree with no remote prints `NO_REMOTE`, and a push
+  configuration that updates only `main` reports `PUSHED` while the archive
+  commit stays local; (2) the no-change manual retry ran `aitask_archive.sh` and
+  jumped to cleanup without requiring it to succeed and commit.
+- **Changes made:**
+  - web-merge Step 6c is now a **publication check** on the remote refs:
+    `branch_tip` (recorded in 3a-bis, now also on the skipped-merge path; 3b
+    merges that recorded sha) is an ancestor of main's fetched upstream; the
+    `ARCHIVED_TASK:` path exists on the task-data upstream and the original task
+    path does not. A missing upstream, a failed fetch or missing evidence fails
+    it, and the branch is kept. 6b no longer treats its tokens as confirmation;
+    the retry warning tells the reader to re-run the check. Every manual
+    deletion path (3-pre-2 hint, VERIFICATION_* finish, materialize-gates
+    repair) uses the same check; a manual finish sets `branch_tip` from a fresh
+    fetch, so later commits on the web branch fail it.
+  - materialize-gates manual repair and both doc manual paths go on only when
+    `aitask_archive.sh` exits 0 and prints `COMMITTED:`; another exit is a stop
+    of its own.
+  - Docs: new "Before the web branch is deleted" section on the web-merge page
+    (the check, and why push tokens are not evidence) linked from Step 7 and
+    every manual finish; claude-web.md says the branch is deleted only once the
+    remote holds both.
+- **Verification:** new fixture `fixture_publication_check.sh`, 7/7, run
+  against a bare origin with `main` + `aitask-data` and a linked data worktree:
+  (A) nothing pushed → fails; (B) data worktree without upstream → fails;
+  (C) `remote.origin.push` limited to main: the data push exits 0 yet the check
+  fails (archive absent on remote); (D) code pushed, data not → fails;
+  (E) both published → passes; (F) a commit pushed to the web branch after the
+  merge, with a manual `branch_tip` → fails. `cat-file -e` on a missing path
+  returns 128, and a bad ref also fails the archived-path test on the same ref,
+  so a bad ref can never read as a pass. The merge fixture was updated for the
+  sha merge and still passes 25/0.
+- **Files affected:** `.claude/skills/aitask-web-merge/SKILL.md`,
+  `.claude/skills/aitask-web-merge/materialize-gates.md`,
+  `website/content/docs/skills/aitask-web-merge.md`,
+  `website/content/docs/workflows/claude-web.md`.
+- **Concern resolutions:** (1) fixed (Step 6b/6c, every manual path, both
+  pages); (2) fixed (web-merge page no-change paragraph and abort repair,
+  materialize-gates step 3).
+
+### Change Request 3 (2026-11-29 10:30)
+- **Requested by user:** eight review concerns, all confirmed against the code:
+  (1) the unconditional `git push origin --delete` could remove a newer
+  unmerged tip pushed after verification; (2) Step 6c used the current
+  checkout's upstream without checking that it is the primary branch tracking
+  `refs/heads/<primary>`; (3) one candidate per marker, but deletion removes the
+  whole branch, including the recovery branch of a sibling task on it; (4) the
+  path-based archive check passed on an older archive published independently;
+  (5) tracking refs were trusted, so a stale `origin/aitask-data` outlived a
+  deleted remote branch; (6) the marker (Step 1), the merge (3a-bis) and the
+  plan (Step 4) each dereferenced `origin/<branch>` separately, across a pull
+  that fetches; (7) the active-task check ran before the pull, but in legacy
+  mode the pull can bring in the archival; (8) pickweb's stub stopped only on a
+  non-zero exit, while `aitask_init_data.sh` prints `NO_DATA_BRANCH` with exit 0
+  when fetching the data branch fails.
+- **Design change:** instead of skill prose, the evidence and the deletion live
+  in `aitask_web_merge.sh`, as two tested verbs.
+  - `destination` → `DEST_OK:<remote>|<branch>` / `DEST_INVALID:<reason>`:
+    HEAD is `detect_primary_branch()` and tracks `refs/heads/<it>` on a real
+    remote.
+  - `cleanup <branch> <branch_tip> <archive_commit>` → `DELETED:` /
+    `KEPT:<reason>`. It requires exactly one `completed_*` marker at the tip,
+    the destination check, the tip on the remote primary, and the archive
+    commit on the remote branch the data worktree tracks. Remote refs are read
+    by `ls-remote --exit-code <exact ref>`, then that ref is fetched and the
+    object checked (never a tracking ref). The delete runs under
+    `--force-with-lease=refs/heads/<branch>:<tip>`.
+- **Skill:**
+  - Step 1 records `branch_tip` per candidate and reads the marker from it.
+  - 3-pre-0 runs `destination`.
+  - 3a-post-1 stops the branch if `origin/<branch>` moved during the pull.
+  - 3a-post-2 is the active-task check, now after the pull.
+  - 3b and Step 4 use `branch_tip`.
+  - Step 5 records `archive_commit` from `COMMITTED:` (none → keep).
+  - 6c runs `cleanup`.
+  - Every manual path (VERIFICATION_* finish, archived-task stop,
+    materialize-gates repair) removes the branch only through `cleanup`.
+- **pickweb:** the stub continues only on `INITIALIZED` / `ALREADY_INIT` /
+  `LEGACY_MODE`, and the template's Step 0a now aborts on `NO_DATA_BRANCH`
+  (re-rendered for 3 agents, golden regenerated).
+- **Docs:**
+  - web-merge.md: Steps 1/3/7; a "Before the web branch is deleted" section
+    with the command, its conditions and a reason table; manual paths routed
+    to it.
+  - claude-web.md: destination stop and kept-branch bullets.
+  - pickweb.md: `NO_DATA_BRANCH` stop.
+- **Verification:** new `tests/test_web_merge_cleanup.sh`, 22/22:
+  - destination OK / web-tracking checkout refused / no upstream refused;
+  - (A) nothing published → `code_not_published`;
+  - (B) data worktree without upstream → `data_no_upstream`;
+  - (C) push config limited to main, where the data push exits 0 →
+    `archive_not_published`;
+  - (D) older archive at the same path published independently (setup witness:
+    the path exists on the remote) → `archive_not_published`;
+  - (E) remote data branch deleted while its tracking ref survives (witness:
+    the tracking ref still holds the archive) → `data_ref_unreadable`;
+  - (F) two markers → `markers_at_tip:2`, branch kept;
+  - (G) all published → `DELETED`, branch gone;
+  - (H) newer tip pushed after verification → `delete_refused`, newer tip still
+    on the remote; control: the old unconditional delete removes it;
+  - (I) bad args fail closed.
+  - Also run: `test_web_merge`, `test_web_merge_materialize`,
+    `test_no_unscoped_task_commit`, `test_workflow_end_banner_contract`,
+    `test_skill_dispatch_contract`, `aitask_skill_verify.sh`, `check_links`.
+- **Files affected:** `.aitask-scripts/aitask_web_merge.sh`,
+  `tests/test_web_merge_cleanup.sh` (new),
+  `.claude/skills/aitask-web-merge/SKILL.md`,
+  `.claude/skills/aitask-web-merge/materialize-gates.md`,
+  `.claude/skills/aitask-pickweb/SKILL.md`, `.claude/skills/aitask-pickweb/SKILL.md.j2`,
+  the three `aitask-pickweb-remote-` renders,
+  `tests/golden/skills/aitask-pickweb/SKILL-remote-claude.md`,
+  `website/content/docs/skills/aitask-web-merge.md`,
+  `website/content/docs/workflows/claude-web.md`,
+  `website/content/docs/skills/aitask-pickweb.md`.
+- **Concern resolutions:** (1)-(7) fixed as above; (8) fixed now rather than as a
+  follow-up (stub and template).
+
+### Change Request 4 (2026-11-29 11:40)
+- **Requested by user:** six review concerns, all confirmed:
+  (1) `remote_ref_sha` took the first `ls-remote` line (the pattern also matches
+  refs that only end in `refs/heads/main`), and its fetch was not bound to that
+  sha; (2) ancestry alone passed after the archival was reverted;
+  (3) `./ait git push --batch` rebases on a non-fast-forward, so the pre-push
+  `COMMITTED:` hash is not the published commit; (4) 6e looped whenever branches
+  remained, not only for "Process all"; (5) the manual multi-marker deletion had
+  no lease; (6) Plan File Handling showed `origin/<branch>` instead of the
+  pinned tip.
+- **Changes made:**
+  - `fetched_ref_sha`: one `fetch --no-write-fetch-head <remote> +<exact ref>:<private ref>`
+    (unique per call, deleted afterwards), and the sha is read from that private
+    ref. No `ls-remote`, tracking ref or FETCH_HEAD. Needs git ≥ 2.29; on an
+    older git the fetch fails and `cleanup` keeps the branch.
+  - `archive_published`: the archive commit, or its rebased twin (same stable
+    patch-id in `merge-base..remote`).
+  - `archive_state_holds`: every path the archive commit added (`A`) exists in
+    the remote tree and every path it deleted (`D`) is absent. New reason
+    `archive_not_current`.
+  - `cleanup <branch> <tip> <archive_commit>...`: the marker count must equal
+    the number of archive commits (reason `markers_at_tip:<n>:archives_given:<m>`),
+    so a multi-task branch has a leased, verified route.
+  - Skill 6c documents all of this plus the multi-task route ("never a plain
+    `git push origin --delete`"); 6e loops only for "Process all sequentially",
+    otherwise it asks.
+  - Docs: the cleanup section (conditions, rebased copy, state check, reason
+    table) and Plan File Handling (pinned tip).
+- **Verification:** `tests/test_web_merge_cleanup.sh` 29/29.
+  - The fixture's archive now mirrors `aitask_archive.sh` (stamps the task,
+    moves task and plan), so an independently published older archive differs
+    from it (case D).
+  - New cases:
+    - F: both archive commits given → DELETED;
+    - J: look-alike `refs/a/refs/heads/main` listed first by `ls-remote`
+      (control) → `code_not_published`;
+    - K: archival reverted on the remote (witness: the archive commit is still
+      in the history) → `archive_not_current`;
+    - L: data push rebased the archive (control: the original hash is not on
+      the remote) → DELETED via the rebased twin.
+  - Isolated mutants: disabling the state check fails only K; disabling the
+    twin search fails only L.
+  - Also run: `test_web_merge`, `test_web_merge_materialize`,
+    `test_no_unscoped_task_commit`, `test_workflow_end_banner_contract`,
+    `test_skill_dispatch_contract`, `aitask_skill_verify.sh`, `check_links`.
+- **Files affected:** `.aitask-scripts/aitask_web_merge.sh`,
+  `tests/test_web_merge_cleanup.sh`, `.claude/skills/aitask-web-merge/SKILL.md`,
+  `website/content/docs/skills/aitask-web-merge.md`.
+- **Concern resolutions:** (1)-(4) fixed as above; (5) and (6) fixed now rather
+  than as follow-ups.
+
+### Change Request 5 (2026-11-29 13:00)
+- **Requested by user:** four review concerns, all confirmed:
+  (1) marker count versus argument count did not bind the proof to the
+  markers' task ids, so the same t1 archive passed twice, or an unrelated commit,
+  returned DELETED; (2) stable patch-id changes when an unrelated edit sits
+  inside the hunk context, so a correct rebased child archive was refused;
+  (3) the state check ignored modified paths, so a restored
+  `children_to_implement` entry passed; (4) the manual `git log -1` recipe could
+  pick a later edit rather than the archive commit.
+- **Design change (swap, not another patch):** each round found a new hole in
+  "prove it through one archive commit", so `cleanup` no longer takes or traces
+  an archive commit. It is now `cleanup <branch> <branch_tip>` and proves:
+  (a) the local task-data HEAD is an ancestor of the freshly fetched remote
+  task-data branch, so everything this checkout committed (plan copy, archive,
+  any rebase of them) is published; and (b) for every `completed_t<id>.json` at
+  the tip, the task is archived in the remote tree **now**: no active task file,
+  archived task file present, no active plan, archived plan present, and for a
+  child the active parent's `children_to_implement` no longer lists `t<p>_<c>`.
+  `archive_published`, `_patch_id` and `archive_state_holds` are removed. A
+  multi-task branch needs no extra arguments: its last task's cleanup deletes
+  it. Concern (4) disappears with the argument.
+- **Skill/docs:**
+  - Step 5 no longer records `archive_commit`.
+  - 6c describes the new proof; the multi-task route is "process the other
+    candidates; the last cleanup deletes".
+  - The VERIFICATION_*, archived-task and materialize-gates manual paths call
+    `cleanup <branch> <branch_tip>`.
+  - The docs section and reason table are rewritten (`data_not_published`,
+    `task_not_archived:t<id>:<fact>`, `no_markers_at_tip`, `bad_marker`,
+    `data_tree_unreadable`, `data_head_unreadable`).
+- **Verification:** `tests/test_web_merge_cleanup.sh` rewritten, 31/31.
+  - The fixture archives like `aitask_archive.sh`: stamp, move task and plan,
+    drop a child from its parent.
+  - Cases A-E and G-J kept.
+  - (F) two tasks, one archived → `task_not_archived:t2:active_task_present`;
+    after t2 is archived → DELETED.
+  - (K) remote revert → `task_not_archived:t1:active_task_present`.
+  - (L) rebased archive → DELETED (control: the pre-push hash is not on the
+    remote).
+  - (M) a published commit that archives nothing → `task_not_archived`.
+  - (N) child archive rebased over a non-adjacent parent edit inside the hunk
+    context (control: stable patch-id differs) → DELETED; a restored parent
+    entry → `still_listed_in_parent`.
+  - Isolated mutants: skipping the published check fails only C and D;
+    skipping the parent check fails only N's restore case; skipping the
+    per-task loop fails F, K, M and N.
+  - Also run: `test_web_merge`, `test_web_merge_materialize`,
+    `test_no_unscoped_task_commit`, `test_workflow_end_banner_contract`,
+    `test_skill_dispatch_contract`, `aitask_skill_verify.sh`, `check_links`,
+    shellcheck (no new findings).
+- **Files affected:** `.aitask-scripts/aitask_web_merge.sh`,
+  `tests/test_web_merge_cleanup.sh`, `.claude/skills/aitask-web-merge/SKILL.md`,
+  `.claude/skills/aitask-web-merge/materialize-gates.md`,
+  `website/content/docs/skills/aitask-web-merge.md`.
+- **Concern resolutions:** (1)-(3) fixed by the state-based proof; (4) fixed
+  by removing the argument (no recipe needed).
+
+### Change Request 6 (2026-11-29 14:20)
+- **Requested by user:** four review concerns, all confirmed:
+  (1) only the archived plan's path was checked, so an older plan archived
+  under the same id passed; (2) `cleanup` took the task id from the marker
+  filename while the skill takes it from the JSON, so `completed_t1.json` with
+  `task_id: 2` was proved by t1; (3) only the first physical line of
+  `children_to_implement` was read, so wrapped flow lists and block lists were
+  missed; (4) archives already packed into `old*.tar.zst` were not recognised.
+- **Changes made:**
+  - `marker_task_id` (verb `marker-id <tip> <marker>` → `MARKER:<id>` /
+    `MARKER_INVALID:<reason>`): filename id and JSON `task_id` (via the resolved
+    Python) must agree. The skill's Step 1 and `cleanup` use the same check; a
+    disagreeing or unreadable marker drops the candidate, and `cleanup` keeps
+    the branch (`bad_marker:<name>:<reason>`).
+  - `task_archived_in`: the single archived plan's blob must equal the blob of
+    `plan_t<id>.md` at the pinned tip (`archived_plan_differs` /
+    `archived_plan_ambiguous` / `web_plan_missing` / `archived_plan_unreadable`).
+    Step 4c now writes the plan with `git show … > <path>` so the bytes match.
+  - The parent is read from the remote tree into a temp file and parsed with
+    `read_yaml_list` (wrapped flow and block lists); a failed read is
+    `parent_unreadable`.
+  - Bundled archives: documented route in the skill and the reference.
+    `aitask_zip_old.sh unpack <id>` restores loose copies (prints
+    `UNPACKED_TASK:` / `UNPACKED_PLAN:`); commit them with
+    `aitask_task_commit.sh`, push, re-run `cleanup`.
+- **Verification:** `tests/test_web_merge_cleanup.sh` 39/39.
+  - The fixture now carries real marker JSON and web plans, and copies the plan
+    like Step 4.
+  - New cases: (O) stale archived plan → `archived_plan_differs`; (P)
+    `marker-id` agreeing / disagreeing, and `cleanup` → `bad_marker:…:id_mismatch:1:2`;
+    (Q) wrapped flow list and block list naming t5_1 on a continuation line
+    (controls: the first physical line does not name it) →
+    `still_listed_in_parent`.
+  - Isolated mutants: plan compare → only O; marker agreement → only P; the
+    old first-line list reader → only Q (both forms).
+  - Also run: `test_web_merge`, `test_web_merge_materialize`,
+    `test_no_unscoped_task_commit`, `test_workflow_end_banner_contract`,
+    `test_skill_dispatch_contract`, `aitask_skill_verify.sh`, `check_links`,
+    shellcheck (no new findings).
+- **Files affected:** `.aitask-scripts/aitask_web_merge.sh`,
+  `tests/test_web_merge_cleanup.sh`, `.claude/skills/aitask-web-merge/SKILL.md`,
+  `website/content/docs/skills/aitask-web-merge.md`.
+- **Concern resolutions:** (1)-(3) fixed; (4) fixed by documenting the existing
+  unpack route in the skill and the reference (the follow-up disposition
+  allowed either).
+
+### Change Request 7 (2026-11-29 15:10)
+- **Requested by user:** three review concerns, all confirmed:
+  (1) Step 4c's `git show … > <plan>` truncated an existing plan before git read
+  the source, so a failed read left a zero-byte plan; (2) the raw blob
+  comparison failed when staging normalized the copied plan (CRLF under
+  `core.autocrlf=true`); (3) the unpack instructions passed a task id
+  (`aitask_zip_old.sh unpack` takes a parent number and restores the whole
+  family) and committed only the restored files, though unpack also rewrites or
+  deletes the bundle.
+- **Changes made:**
+  - Step 4c: read into a `mktemp` file, then `mv` it over the plan only after a
+    successful read; on failure `PLAN_COPY_FAILED` stops the branch with the
+    plan untouched.
+  - `task_archived_in`: when the raw blobs differ, compare with
+    `git cat-file blob <web> | task_git hash-object --path=<archived plan> --stdin`,
+    i.e. the blob staging would store for that path. A stale plan still differs.
+  - Unpack route (skill and reference): `unpack <parent number>`, then one
+    scoped commit naming the restored files **and** the rewritten or deleted
+    bundles (`./ait git status --short -- aitasks/archived aiplans/archived`
+    lists them).
+  - Docs: the plan comparison wording and the temp-file plan copy.
+- **Verification:**
+  - `tests/test_web_merge_cleanup.sh` 41/41. New case R: a CRLF web plan
+    copied with `core.autocrlf=true` (control: the raw blobs differ) → DELETED.
+    O (stale plan) is still kept.
+  - Scratch check of the new 4c command: with the pinned plan missing it prints
+    `PLAN_COPY_FAILED` and `plan.md` keeps its notes; control: the old redirect
+    leaves it at 0 bytes.
+  - Also run: `test_web_merge`, `test_web_merge_materialize`,
+    `test_no_unscoped_task_commit`, `test_workflow_end_banner_contract`,
+    `test_skill_dispatch_contract`, `aitask_skill_verify.sh`, `check_links`,
+    shellcheck (no new findings).
+- **Files affected:** `.aitask-scripts/aitask_web_merge.sh`,
+  `tests/test_web_merge_cleanup.sh`, `.claude/skills/aitask-web-merge/SKILL.md`,
+  `website/content/docs/skills/aitask-web-merge.md`.
+- **Concern resolutions:** (1) and (2) fixed; (3) fixed now in both the skill
+  and the reference.
+
+### Change Request 8 (2026-11-29 15:50)
+- **Requested by user:** two review concerns, both confirmed:
+  (1) Step 4c staged the plan in `$TMPDIR`, which can sit on another
+  filesystem, where `mv` copies over the plan instead of renaming, so a failure
+  part-way damages it; (2) the staged-blob fallback used the cleanup checkout's
+  own conversion settings, so toggling `core.autocrlf` alone flipped the
+  verdict on identical published refs.
+- **Changes made:**
+  - Step 4c: `mktemp "$(dirname "$dest")/.webmerge_plan.XXXXXX"`, then
+    `mv -f` (a same-directory rename); `PLAN_COPY_FAILED` on any failure.
+  - `norm_blob_hash`: `cat-file blob | sed 's/\r$//' | git hash-object --no-filters --stdin`
+    for both committed blobs, so the comparison is the same on every checkout
+    and any non-line-ending difference still fails.
+  - Skill 6c and reference wording updated accordingly.
+- **Verification:**
+  - `tests/test_web_merge_cleanup.sh` 42/42. New: R with `core.autocrlf=false`
+    on the same published refs → DELETED. Control: the previous
+    `hash-object --path` comparison fails exactly that case.
+  - Scratch check of the new 4c through a symlinked plans directory: a failed
+    read prints `PLAN_COPY_FAILED` and keeps `notes`; a good read writes the web
+    plan; no temp file is left in either case.
+  - Also run: `test_web_merge`, `test_web_merge_materialize`,
+    `test_no_unscoped_task_commit`, `test_workflow_end_banner_contract`,
+    `test_skill_dispatch_contract`, `aitask_skill_verify.sh`, `check_links`,
+    shellcheck (no new findings).
+- **Files affected:** `.aitask-scripts/aitask_web_merge.sh`,
+  `tests/test_web_merge_cleanup.sh`, `.claude/skills/aitask-web-merge/SKILL.md`,
+  `website/content/docs/skills/aitask-web-merge.md`.
+- **Concern resolutions:** (1) and (2) fixed.
+
+### Change Request 9 (2026-11-29 16:30)
+- **Requested by user:** three review concerns, all confirmed:
+  (1) the hand-rolled same-directory `mv` in Step 4c bypassed
+  `lib/atomic_write.sh`: it moved the temp *inside* a directory at the plan path
+  and left a new plan at mode 0600; (2) the new test used bare `sed -i`, which
+  stops on BSD/macOS sed; (3) `sed 's/\r$//'` also stripped a lone CR at EOF,
+  so a plan differing only by that byte passed.
+- **Changes made:**
+  - New verb `aitask_web_merge.sh copy-plan <branch_tip> <task_id> <dest>` →
+    `PLAN_COPIED:<dest>` / `PLAN_COPY_FAILED:<reason>`, writing through
+    `ait_atomic_render` (staged beside the destination, mode kept, directory
+    refused, empty output refused). Step 4c calls it; the reference documents
+    it.
+  - `norm_blob_hash` rewrites only `\r\n` byte pairs (resolved Python,
+    `bytes.replace`), so a lone CR and final-newline presence stay significant.
+  - Test: sources `terminal_compat.sh` and uses `sed_inplace` everywhere. The
+    fixture's Step 4 simulation now calls the real `copy-plan`.
+- **Verification:** `tests/test_web_merge_cleanup.sh` 50/50.
+  - New (S) `copy-plan`: byte-exact copy, mode 0644 kept, missing web plan
+    refused with the existing file untouched, a directory at the destination
+    refused with nothing moved inside it.
+  - New (T) a web plan ending in a lone CR, archived without it →
+    `archived_plan_differs`. Control: the old `sed` normalization fails T.
+  - Also run: `test_web_merge`, `test_web_merge_materialize`,
+    `test_no_unscoped_task_commit`, `test_workflow_end_banner_contract`,
+    `test_skill_dispatch_contract`, `aitask_skill_verify.sh`, `check_links`,
+    shellcheck (no new findings).
+- **Files affected:** `.aitask-scripts/aitask_web_merge.sh`,
+  `tests/test_web_merge_cleanup.sh`, `.claude/skills/aitask-web-merge/SKILL.md`,
+  `website/content/docs/skills/aitask-web-merge.md`.
+- **Concern resolutions:** (1) and (2) fixed; (3) fixed now rather than as a
+  follow-up.
+
+### Change Request 10 (2026-11-29 17:05)
+- **Requested by user:** two review concerns, both confirmed:
+  (1) `copy-plan` replaced the plan without the framework's task-data write
+  preflight, so with the data worktree mid-merge it overwrote the plan and then
+  the plan commit was refused; (2) the source check accepted any object and the
+  renderer used `git show`, so a tree at `plan_t<id>.md` wrote a tree listing
+  over the plan.
+- **Changes made:** `cmd_copy_plan` requires `git cat-file -t` = `blob` (else
+  `PLAN_COPY_FAILED:web_plan_not_a_file:<type>`) and renders with
+  `git cat-file blob`. Before writing it runs `assert_task_data_writable` in a
+  subshell (`AIT_GIT_SKIP_STATE_CHECK` honoured) and reports
+  `PLAN_COPY_FAILED:task_data_not_writable:<state>`. Skill 4c and the reference
+  are updated.
+- **Verification:** `tests/test_web_merge_cleanup.sh` 55/55. New S cases: a
+  tree at the plan path, and the data worktree mid-merge on a conflict (setup
+  witness: MERGE_HEAD present); both refuse with the existing plan untouched.
+  Controls in isolated copies: the old existence check plus `git show` fails
+  the tree case, and no preflight fails the mid-merge case. Also run:
+  `test_web_merge`, `test_web_merge_materialize`,
+  `test_no_unscoped_task_commit`, `check_links`, shellcheck (no new findings).
+- **Files affected:** `.aitask-scripts/aitask_web_merge.sh`,
+  `tests/test_web_merge_cleanup.sh`, `.claude/skills/aitask-web-merge/SKILL.md`,
+  `website/content/docs/skills/aitask-web-merge.md`.
+- **Concern resolutions:** (1) and (2) fixed.
+
+### Change Request 11 (2026-11-29 12:50, external edit found at the commit check)
+- **What happened:** after the round-11 approval prompt was shown, another
+  writer edited `.aitask-scripts/aitask_web_merge.sh`,
+  `tests/test_web_merge_cleanup.sh`, `.claude/skills/aitask-web-merge/SKILL.md`
+  and `website/content/docs/skills/aitask-web-merge.md` (mtimes
+  12:40:38–12:41:25), and the documentation commit check refused the commit
+  (`PAGE:changed`). Nothing was committed.
+- **The edit:** `regular_web_plan_blob` reads the pinned plan entry with
+  `git ls-tree --full-tree` and accepts only modes 100644/100755. A symlink
+  (120000, which git also stores as a blob) or a tree fails with
+  `web_plan_not_a_file:<type>`. Both `copy-plan` and the cleanup plan check use
+  it. New test case U covers a symlink at the plan path, refused by both even
+  when the archived bytes match. The docs table and Plan File Handling item 2
+  were reworded to match.
+- **Verified here:** `tests/test_web_merge_cleanup.sh` 59/59; shellcheck shows
+  no new findings; `test_web_merge`, `test_web_merge_materialize`,
+  `test_no_unscoped_task_commit`, `test_workflow_end_banner_contract` and
+  `check_links` pass. A doc review round re-reviewed the changed page and
+  re-checked claude-web.md's claims.
+
+### Change Request 12 (2026-11-29 13:30)
+- **Requested by user:** four review concerns, all confirmed:
+  (1) the archived plan was resolved by object id without its tree-entry mode,
+  and the archived task was checked by name only, so a symlink entry whose
+  bytes equal the web plan passed; (2) Step 3d continued when `MERGE_HEAD` was
+  absent even if the tip was still unmerged (a merge aborted by hand after a
+  conflict); (3) Step 3c discarded `git rm` failures, and under an index lock
+  the merge commit carried the completion marker; (4) `--short` symbolic refs
+  turned `main` into `heads/main` when a tag `main` existed, and `destination`
+  accepted a remote that is not configured.
+- **Changes made:**
+  - `regular_entry_blob <runner> <tree> <path> <label>`: one regular-file
+    check (mode 100644/100755) for the web plan, the archived plan and the
+    archived task (`*_not_a_file:<type>`, `archived_task_ambiguous`).
+  - Full `refs/heads/` names in both worktrees; `destination` adds
+    `DEST_INVALID:remote_missing:<r>`, and `cleanup` adds
+    `KEPT:data_remote_missing:<r>`.
+  - Skill 3c runs `git rm -r -f -q --ignore-unmatch` and requires `RM_RC:0`, no
+    unresolved paths, and an empty `git ls-files -- .aitask-data-updated/`.
+    Skill 3d, when `MERGE_HEAD` is absent, continues only if the tip is an
+    ancestor of HEAD, and otherwise stops the branch.
+  - The docs reason table and wording are updated.
+- **Verification:**
+  - `tests/test_web_merge_cleanup.sh` 66/66. New cases:
+    - V: the archived plan as a symlink entry with the web plan's blob
+      (control: the blobs are equal); the archived task as a symlink entry;
+    - W: a tag `main` → still `DEST_OK` and `DELETED`; a missing main remote →
+      `remote_missing`; a missing data remote → `data_remote_missing`.
+  - Controls in isolated copies: the old archived-plan lookup fails V; the old
+    `--short` lookup fails W.
+  - Step 3 mechanics: the scratch fixture below, verbatim, with its output.
+    The earlier scratch fixtures (`fixture_webmerge_rerun.sh`,
+    `fixture_publication_check.sh`) were lost when the scratchpad was cleared.
+    Their scenarios are superseded: publication by the committed
+    `tests/test_web_merge_cleanup.sh`, merge mechanics by this fixture.
+- **Files affected:** `.aitask-scripts/aitask_web_merge.sh`,
+  `tests/test_web_merge_cleanup.sh`, `.claude/skills/aitask-web-merge/SKILL.md`,
+  `website/content/docs/skills/aitask-web-merge.md`.
+- **Concern resolutions:** (1)-(4) fixed.
+
+#### Step 3 fixture (closure evidence)
+
+```bash
+#!/usr/bin/env bash
+# fixture_step3.sh — t2370: the aitask-web-merge Step 3 commands as SKILL.md
+# now states them (3-pre-1 open merge, 3a-bis ancestry skip, 3b merge + failed
+# merge classification, 3c checked removal, 3d MERGE_HEAD + ancestry backstop),
+# run against a scratch origin/clone. Each scenario prints the verdict the
+# skill would act on; controls show the earlier commands' behaviour.
+set -uo pipefail
+PASS=0; FAIL=0
+chk() { if [[ "$2" == "$3" ]]; then PASS=$((PASS+1)); echo "PASS: $1"; else FAIL=$((FAIL+1)); echo "FAIL: $1 (expected '$2', got '$3')"; fi; }
+ROOT="$(mktemp -d "${TMPDIR:-/tmp}/wm_step3.XXXXXX")"; trap 'rm -rf "$ROOT"' EXIT
+export GIT_AUTHOR_NAME=f GIT_AUTHOR_EMAIL=f@x GIT_COMMITTER_NAME=f GIT_COMMITTER_EMAIL=f@x GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+B=claude/web1
+
+fresh() {
+    rm -rf "$ROOT"/{o.git,w,l}
+    git init -q --bare -b main "$ROOT/o.git"; git clone -q "$ROOT/o.git" "$ROOT/w" 2>/dev/null; cd "$ROOT/w"
+    printf 'base\n' > code.txt; git add . && git commit -qm init && git push -q origin main
+    git checkout -qb "$B"; printf 'web\n' > code.txt; mkdir -p .aitask-data-updated
+    printf 'plan\n' > .aitask-data-updated/plan_t1.md; printf '{"task_id":"1"}\n' > .aitask-data-updated/completed_t1.json
+    git add . && git commit -qm web && git push -q origin "$B"
+    git clone -q "$ROOT/o.git" "$ROOT/l" 2>/dev/null; cd "$ROOT/l"
+}
+
+# step3 — the SKILL.md Step 3 sequence after 3a. Echoes one verdict.
+step3() {
+    git rev-parse -q --verify MERGE_HEAD >/dev/null && { echo OPEN_MERGE; return; }
+    git fetch -q origin; branch_tip=$(git rev-parse "origin/$B")
+    local rc=0; git merge-base --is-ancestor "$branch_tip" HEAD || rc=$?
+    [[ $rc -eq 0 ]] && { echo SKIP_MERGED; return; }
+    [[ $rc -eq 1 ]] || { echo ANCESTOR_ERR; return; }
+    if [[ "${SKIP_MERGE:-}" != 1 ]] && ! git merge "$branch_tip" --no-ff --no-commit >/dev/null 2>&1; then
+        local mh un
+        mh=$(git rev-parse -q --verify MERGE_HEAD || true); un=$(git diff --name-only --diff-filter=U)
+        [[ -n "$mh" ]] || { echo STOP_REFUSED; return; }
+        [[ "$mh" == "$branch_tip" ]] || { echo STOP_FOREIGN; return; }
+        [[ -n "$un" ]] || { echo STOP_EMPTY_UNMERGED; return; }
+        grep -qv '^\.aitask-data-updated/' <<<"$un" && { echo CODE_CONFLICT; return; }
+    fi
+    # 3c
+    local rmrc=0; git rm -r -f -q --ignore-unmatch -- .aitask-data-updated/ || rmrc=$?
+    [[ $rmrc -eq 0 ]] || { echo "STOP_RM_FAILED:$rmrc"; return; }
+    [[ -z "$(git diff --name-only --diff-filter=U)" ]] || { echo STOP_UNRESOLVED; return; }
+    [[ -z "$(git ls-files -- .aitask-data-updated/)" ]] || { echo STOP_METADATA_IN_INDEX; return; }
+    # 3d
+    local mh2; mh2=$(git rev-parse -q --verify MERGE_HEAD || true)
+    if [[ -z "$mh2" ]]; then
+        git merge-base --is-ancestor "$branch_tip" HEAD && { echo NOTHING_TO_COMMIT; return; }
+        echo STOP_NOT_MERGED; return
+    fi
+    [[ "$mh2" == "$branch_tip" ]] || { echo STOP_FOREIGN; return; }
+    git commit -qm "feature: web (t1)" && echo COMMITTED
+}
+
+echo "=== 1: first run, then re-run ==="
+fresh
+chk "1: first run commits" COMMITTED "$(step3)"
+chk "1: marker not in HEAD" no "$(git cat-file -e HEAD:.aitask-data-updated/completed_t1.json 2>/dev/null && echo yes || echo no)"
+chk "1: re-run skips the merge" SKIP_MERGED "$(step3)"
+
+echo "=== 2: index lock while 3c removes the metadata ==="
+fresh
+git merge "$(git rev-parse origin/$B)" --no-ff --no-commit >/dev/null 2>&1
+touch .git/index.lock
+rmrc=0; git rm -r -f -q --ignore-unmatch -- .aitask-data-updated/ 2>/dev/null || rmrc=$?
+chk "2: git rm fails under the lock" 128 "$rmrc"
+chk "2 control: the unresolved-path listing is empty anyway" "" "$(git diff --name-only --diff-filter=U)"
+chk "2: the metadata is still in the index (3c's last check catches it)" yes \
+    "$([[ -n "$(git ls-files -- .aitask-data-updated/)" ]] && echo yes || echo no)"
+rm -f .git/index.lock
+# Control: the earlier 3c (`git rm … 2>/dev/null || true` + unresolved-path
+# check only) would go on to commit the marker.
+touch .git/index.lock; git rm -rf .aitask-data-updated/ 2>/dev/null || true; rm -f .git/index.lock
+[[ -z "$(git diff --name-only --diff-filter=U)" ]] && git commit -qm "old 3d" >/dev/null 2>&1
+chk "2 control: the earlier 3c commits the completion marker" yes \
+    "$(git cat-file -e HEAD:.aitask-data-updated/completed_t1.json 2>/dev/null && echo yes || echo no)"
+
+echo "=== 3: conflict, merge aborted by hand, then the flow resumes at 3c ==="
+fresh
+printf 'main edit\n' > code.txt && git commit -qam "main edits code"
+git merge "$(git rev-parse origin/$B)" --no-ff --no-commit >/dev/null 2>&1 || true
+git merge --abort
+chk "3: no MERGE_HEAD after the abort" no "$(git rev-parse -q --verify MERGE_HEAD >/dev/null && echo yes || echo no)"
+chk "3: resuming at 3c/3d stops, the tip is not merged" STOP_NOT_MERGED "$(SKIP_MERGE=1 step3)"
+
+echo; echo "RESULT: $PASS passed, $FAIL failed"; [[ $FAIL -eq 0 ]]
+```
+
+Output:
+
+```
+=== 1: first run, then re-run ===
+PASS: 1: first run commits
+PASS: 1: marker not in HEAD
+PASS: 1: re-run skips the merge
+=== 2: index lock while 3c removes the metadata ===
+PASS: 2: git rm fails under the lock
+PASS: 2 control: the unresolved-path listing is empty anyway
+PASS: 2: the metadata is still in the index (3c's last check catches it)
+PASS: 2 control: the earlier 3c commits the completion marker
+=== 3: conflict, merge aborted by hand, then the flow resumes at 3c ===
+PASS: 3: no MERGE_HEAD after the abort
+PASS: 3: resuming at 3c/3d stops, the tip is not merged
+
+RESULT: 9 passed, 0 failed
+```
