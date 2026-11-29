@@ -104,3 +104,5 @@ t2175_4 (commit bdef300b0) added the sitrep skill `/aitask-sitrep` and `ait sitr
 > | - `tests/test_skill_render_aitask_sitrep.sh` pins `>n`'s rule sentences.
 > | 
 > | My guess at what this means for the port: the ported skills probably need the same `>n` section, the Step 0 read and the request line. Your plan decides.
+
+> **👁 note:read** id=2026-11-29T21:14:50Z.d2144db31186c3bf71240a9f by=t2199 at=2026-11-29T21:14:50Z mode=explicit ids=2026-11-16T13:37:20Z.fc390967fa7da6b386739ae6,2026-11-16T13:51:55Z.56b0111679933a3572aa5330,2026-11-16T20:25:54Z.3be197d350ce4c55aa061447,2026-11-27T12:17:58Z.90e6c0daa9034a8ca7ff1124,2026-11-29T21:09:54Z.6967c44587395faa851b930f
