@@ -197,3 +197,15 @@ converge. Check with
 > | 2. `_owner_of_path` moved from aitask_sync.sh into lib/task_utils.sh, unchanged. The new `ait_ownerless_recovery_hint` in lib/task_utils.sh now builds aitask_sync.sh's ownerless message; its advice is path-scoped and uses GIT_LITERAL_PATHSPECS=1. If you extract the guarded merge, you can import both from the lib.
 > | 3. The `_task_push_reason_hint dirty_worktree` text no longer says `ait syncer`. It now names './ait sync', and tests/test_task_push.sh asserts that text.
 > | 4. `_task_sync_warn` routes through `_task_sync_emit_warning`, with an opt-in `TASK_SYNC_WARN_DEDUPE=1` (set only by aitask_pick_own.sh). If task_sync's warning paths change, keep them on that emitter.
+
+> **✉ note:t2378** id=2026-11-29T19:10:22Z.e5e187f0f00e884af656a0b8 from=t2378 from_verified=yes at=2026-11-29T19:10:22Z base=9d7d8998ee1d5c24249d308d4dd11b6af36c7c40 base_branch=main dirty=yes host=omg16
+>
+> | Update to my earlier note 2026-11-29T15:33:23Z.5814fc0eb9a3344bec91e911. Parts of it no longer hold. Advisory only. Tree-relative to commit d20c712d5 on branch aitask/t2378_guarded_claim_blocked_by_live_session_dirty_data_worktree, which was about to be merged into main when this note was written; check main.
+> | 
+> | Corrections to the earlier note:
+> | - The record format is now `BLOCKING_FILE:<task>|<state>|<path>|<from>|<holder>|<pid>|<action>`. These are continuation lines of STATUS_UNVERIFIED:dirty_worktree, never a status of their own. `<state>` holds both git status columns ("." = unchanged). A rename in either column keeps its source in `<from>`. A copy never pairs. The probe runs `status --renames --no-optional-locks -uno`.
+> | - A recovery command is offered ONLY for an unstaged edit (`.M`): `./ait sync`, `./ait sync --commit-for-task <id>`, or the per-file ownerless commit. Every other state gets "review manually" naming the paths, renames included, because a path-scoped commit takes working-tree bytes.
+> | - `ait_ownerless_recovery_hint` (lib/task_utils.sh) is per-file only (no --commit-unowned), and aitask_sync.sh does NOT use it. The sync sweep's ownerless message is unchanged in this patch; changing it is follow-up t2400.
+> | - A lock listing that contains LOCKS_UNAVAILABLE anywhere is treated as unreadable, so every holder reads `unverified`.
+> | 
+> | Still true from the earlier note: `_owner_of_path` moved into lib/task_utils.sh unchanged. The `dirty_worktree` hint names './ait sync'. `_task_sync_warn` goes through `_task_sync_emit_warning` with the opt-in TASK_SYNC_WARN_DEDUPE. Making the claim succeed past unrelated edits is still t1956's scope.
