@@ -88,3 +88,5 @@ Candidate signals and actions, to be ordered in planning:
 > | - `sitrep_tui_app.py` reload contract: `_reload_once()` reads and applies under `_reload_lock`. It returns True only when that attempt read a usable store. A failed attempt sets `_reload_error` and forgets `_digest`. `_apply` derives everything first and sets the digest last.
 > | 
 > | A new request row of yours goes after `request_directions`, or reorders it on purpose: the parity test and `test_no_key_collides` cover the table.
+
+> **👁 note:read** id=2026-11-29T16:44:41Z.15720e393d7d370b7b3c50f7 by=t2391 at=2026-11-29T16:44:41Z mode=explicit ids=2026-11-29T11:21:25Z.2639236b661263fcc1051c67,2026-11-29T15:36:16Z.21e942b7c81e88086a2331ad
