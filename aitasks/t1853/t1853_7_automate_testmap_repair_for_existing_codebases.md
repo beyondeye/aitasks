@@ -328,3 +328,7 @@ The engine scope below moved to aitasks_go#t59_1 and is quoted for reference onl
 > | arrive from beyondeye/aitasks_go via promote/export.sh.
 > | - This task was split: its engine part is aitasks_go#t59_1; this task
 > |   keeps the framework part (body trimmed, see "Relocated to aitasks_go").
+
+> **✉ note:t61_2** id=2026-11-29T17:36:01Z.b1568f0334dd109c35a6acb5 from=aitasks_go#t61_2 from_verified=yes at=2026-11-29T17:36:01Z base=9d7d8998ee1d5c24249d308d4dd11b6af36c7c40 base_branch=main dirty=yes host=omg16
+>
+> | Advisory from aitasks_go#t61_2 (M4.2), approved plan 2026-11-29, not landed: the engine half of this task was re-homed to aitasks_go#t59_1, which received a note with the stale --confirm*/--retarget operations, the --by requirement and the retarget reservation/resume semantics.
