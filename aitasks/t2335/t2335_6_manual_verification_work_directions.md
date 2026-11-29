@@ -42,3 +42,5 @@ Check the work-directions flow end to end in a real terminal, in a scratch repo 
 > | - `>w` can now decline to write and offer `>d <direction>` when its text would contradict the saved summary; that is intended.
 > | - The `>d` confirmation shows the full new situation text when it replaces one, and the full ranked order.
 > | - Not exercised by a live agent in t2335_4 (the author walked the rendered text in a scratch repo): the whole `>d` flow, including a dropped direction that cancels a move, a rank-only save, and a next step refused because the picker lists the task as Blocked or Has children.
+
+> **👁 note:read** id=2026-11-29T15:41:37Z.bcf63fd855588223d0259836 by=t2335_6 at=2026-11-29T15:41:37Z mode=explicit ids=2026-11-27T12:17:56Z.61b825d810aae5b8ebb165ac
