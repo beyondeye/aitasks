@@ -777,7 +777,12 @@ A client calls `ensure_server()`, or the `ensure` CLI. A client that gets
   existing directory, else `~/.aitask/run/`. It is created with mode 0700 and
   re-checked with `lstat`: it must be a real directory owned by the user, with no
   group or other bits. A directory the user owns with loose bits is tightened to
-  0700. Anything else is refused (`unsafe_runtime_dir`).
+  0700. Anything else is refused (`unsafe_runtime_dir`). The directory is always
+  absolute: a relative `XDG_RUNTIME_DIR` or `HOME` is anchored to the caller's
+  working directory before any file name is derived, because the spawned server
+  runs in the project root and must bind the path the caller probed and locked.
+  Anchoring only prefixes the working directory. It never collapses `..`, so
+  after a symlink `link/..` still names the directory that was checked to exist.
 - **Key.** The answering tmux server is asked for its own socket path
   (`list-sessions -F '#{socket_path}'`, through the gateway). Every way of naming
   a server therefore converges on one key: `-L`, `AITASKS_TMUX_SOCKET`,
@@ -822,7 +827,7 @@ three states:
 |---|---|
 | `RUNNING:<sock>\|<pid>` | A server answered a `hello` probe with this version. |
 | `STARTED:<sock>\|<pid>` | This call started it. |
-| `UNAVAILABLE:<reason>` | Fall back in-process. Reasons: `no_tmux_server`, `unsafe_runtime_dir`, `socket_path_too_long`, `lock_failed:<e>`, `lock_timeout`, `unsafe_socket_path`, `spawn_failed:<e>`, `server_failed:<last log line>`, `start_timeout`. |
+| `UNAVAILABLE:<reason>` | Fall back in-process. Reasons: `no_tmux_server`, `unsafe_runtime_dir`, `socket_path_too_long`, `lock_failed:<e>` (opening the lock file, or a `flock` error other than contention), `lock_timeout`, `unsafe_socket_path`, `spawn_failed:<e>`, `server_failed:<last log line>`, `start_timeout`. |
 
 The CLI prints exactly one of those lines and exits 0 or 1.
 
@@ -834,7 +839,10 @@ The steps:
    Each retry probes again, because another caller may be starting the server.
 3. With the lock held, remove a stale socket.
 4. Spawn `serve` detached: `start_new_session`, so there is no controlling
-   terminal, and stdio goes to the log.
+   terminal, and stdio goes to the log. Its working directory is the project
+   root, which is passed as `--project-root` too. A relative root is therefore
+   anchored to the caller's working directory first, the same way as the runtime
+   directory.
 5. Poll the probe every 50 ms until the server's `welcome` arrives. The server
    binds its socket before it starts the tmux control client, so readiness does
    not wait for the control channel.
@@ -878,6 +886,12 @@ socket path from the one it was keyed under (`--tmux-socket-path`, exit 4).
   change, including when a connection closes. A pin therefore takes effect on the
   next capture.
 - **A failed tick** is logged and commits nothing, and `gen` does not advance.
+  A generation that would not encode is a failed tick too. The next generation
+  is built on a copy of the encoder and adopted only once both its delta and its
+  largest legal snapshot reply encode within the server line limit. The largest
+  reply is full content and shadows with a `MAX_ID_CHARS`-character id, since a
+  subscribe or resync reply carries the request's id. So no subscriber ever
+  misses a generation, and every later subscribe can be answered.
   The next attempt waits one interval, so a persistent failure is retried at the
   tick cadence rather than in a loop. The server keeps running.
 - **Oversized values.** A `refresh_seconds` integer of any size is compared as an
@@ -936,9 +950,28 @@ reconnecting client can take the lock for a fresh server while the procedure
 runs.
 
 1. **Find the process.** `ps -ww -eo pid=,args=` (`-ww`: args never truncated,
-   on procps and BSD ps alike). The server is the one process whose args
-   contain `serve --socket <sock>` as whole tokens. This process itself is
-   excluded.
+   on procps and BSD ps alike) lists the candidates. This process itself is
+   excluded. The server is the one process whose argv holds `serve --socket
+   <arg>`, adjacent, where `<arg>` names `<sock>`.
+
+   The exact argv and working directory are read from the process itself.
+   On Linux they come from `/proc/<pid>/cmdline` and `/proc/<pid>/cwd`. On
+   macOS they come from `sysctl(KERN_PROCARGS2)` and the `cwd` line of
+   `lsof -a -p <pid> -d cwd -Fn`. Both argv sources separate arguments with
+   NUL, so a space in a path is never a boundary. With that argv, `<arg>` names
+   `<sock>` when it is `<sock>` exactly or reaches the same file: both paths
+   `stat` to one device and inode, so the socket must exist and every directory
+   on the way must be one the kernel can walk. A relative `<arg>` comes from a
+   server started with a relative runtime directory. It is resolved against
+   the process's working directory, and matches nothing when that cannot be
+   read.
+
+   Where the exact argv cannot be read (no backend on the platform, or not
+   permitted), only the exact spelling `serve --socket <sock>` in `ps`'s joined
+   args matches. An alternate spelling is never guessed from joined args, so a
+   server started with a relative runtime directory is not verified there.
+
+   The outcomes:
    - None, and nothing accepts on the socket → `STALE:<sock>`. Not a failure:
      `ensure` removes a stale socket under the lock.
    - None, but something accepts → `RETIRE_FAILED:<sock>|unverified`. Nothing
@@ -949,10 +982,20 @@ runs.
    before `serve` must be exactly `P`, after `realpath`, or the target prints
    `SKIPPED:<sock>|other_owner`. With an owner, an unverified socket prints
    `SKIPPED:<sock>|unverified` instead of failing.
-3. **Re-read that pid's args** (`ps -ww -o args= -p <pid>`), then send SIGTERM.
-4. **Wait** (5 s by default) until the pid is gone: no such process, or its args
-   no longer match. A zombie reports `[name] <defunct>`, and a recycled pid runs
-   something else, so both count as gone. An unreadable `ps` never does.
+3. **Re-read that pid's evidence**, of the same kind that identified it (its
+   exact argv and working directory, else `ps -ww -o args= -p <pid>`), then
+   send SIGTERM. Exact argv that can no longer be read, or a relative socket
+   argument whose working directory can no longer be read, stops here with
+   `RETIRE_FAILED:<sock>|evidence_unavailable`, and nothing is signalled.
+4. **Wait** (5 s by default) until the pid is gone: no such process, or one
+   that no longer matches. A zombie has no argv (`[name] <defunct>` in `ps`),
+   and a recycled pid runs something else, so both count as gone. Evidence that
+   cannot be read never does. When the argv cannot be read, only `ps` args
+   without `serve --socket` count as gone. A relative socket argument whose
+   working directory cannot be read stays unknown. Evidence identical to the
+   one verified in step 3 is that process still alive. This holds even after a
+   graceful server has unlinked its socket, when there is no file left to
+   compare.
 5. **Report** `RETIRED:<sock>|pid=<p>`, or
    `RETIRE_FAILED:<sock>|pid=<p>|still_running`. There is no SIGKILL: a server
    that ignores SIGTERM is reported, and is ended by hand.
@@ -1304,7 +1347,7 @@ The mobile wire protocol is unchanged.
 | `pane_record(snap, …)` / `monitor_pane_record(monitor, snap)` / `pane_snapshot(record, timestamp=…)` | `PaneSnapshot` ⇄ record. `monitor_pane_record` reads compare mode, override and last change from a `TmuxMonitor`. |
 | `sessions_member(mapping)` / `discovery_member(enumerated, agents, panes_by_window)` | Build those members from the producer's shapes. |
 | `StreamFrame` | One generation's wire-shaped state. |
-| `StreamEncoder` | Server side: `update(frame, ts=…)` → the next delta; `snapshot(…)` → the current state. Encodes full content. |
+| `StreamEncoder` | Server side: `update(frame, ts=…)` → the next delta; `snapshot(…)` → the current state; `copy()` → an independent encoder at the same state, for a tentative generation. Encodes full content. |
 | `filter_message(msg, content=…, include_shadows=…)` | One subscriber's projection of a shared snapshot or delta. |
 | `snapshot_message(frame, gen=…, ts=…, …)` | A snapshot of a frame for one subscriber. |
 | `StreamState` | Client side: `apply(msg)` with the generation and patch rules; `snapshots()`, `shadow_snapshots()`, `completed`, `parked`, `sessions`, `discovery`, `control_state`. |

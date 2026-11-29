@@ -280,6 +280,17 @@ class EnsureTests(LiveCase):
         answer = sr_probe(sock, "stale")
         self.assertEqual(answer["server"]["pid"], pid)
 
+    def test_relative_xdg_runtime_dir_starts(self):
+        # Relative to the CLI's cwd (self.base); the server it spawns runs in
+        # the default project root (the repo), a different directory (t2387).
+        self.env["XDG_RUNTIME_DIR"] = "run"
+        expected_dir = Path(os.path.realpath(self.base)) / "run" / "aitasks"
+        path = self.server_cli("path", "--version", "relxdg").stdout.strip()
+        self.assertEqual(Path(path).parent, expected_dir, path)
+        state, sock, pid = self.ensure("--version", "relxdg")
+        self.assertEqual((state, sock), ("STARTED", path))
+        self.assertEqual(sr_probe(sock, "relxdg")["server"]["pid"], pid)
+
     def test_versions_are_isolated(self):
         _, sock_a, pid_a = self.ensure("--version", "va")
         _, sock_b, pid_b = self.ensure("--version", "vb")

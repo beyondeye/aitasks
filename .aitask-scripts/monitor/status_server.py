@@ -130,6 +130,11 @@ PROBE_TIMEOUT = 1.0
 _POLL = 0.05
 #: ``sun_path`` is 104 bytes on macOS (108 on Linux), terminator included.
 MAX_SOCKET_PATH_BYTES = 103
+#: The id of the largest legal snapshot reply: ``MAX_ID_CHARS`` control
+#: characters, each escaping to six bytes (``\u0000``). ``_commit`` encodes a
+#: snapshot carrying it before adopting a generation, so a subscribe or resync
+#: with any legal id can always be answered.
+_WORST_CASE_REPLY_ID = "\x00" * sp.MAX_ID_CHARS
 
 SERVER_SCRIPT = Path(__file__).resolve()
 
@@ -360,14 +365,17 @@ def ensure_server(*, version: str | None = None, session: str = "",
     raises for an environment problem — every one is an ``UNAVAILABLE`` reason.
     """
     version = version or framework_version()
-    root = Path(project_root) if project_root else _SCRIPTS_DIR.parent
     tmux_socket = tmux_socket_path(tmux_client)
     if tmux_socket is None:
         return EnsureResult("UNAVAILABLE", reason="no_tmux_server")
     try:
+        # Absolute (anchored to our cwd): the spawned server runs in the
+        # project root and must bind the path probed and locked here.
         directory = ensure_runtime_dir(runtime_dir())
     except Unavailable as exc:
         return EnsureResult("UNAVAILABLE", reason=exc.reason)
+    except OSError as exc:   # the cwd a relative path needs is gone
+        return EnsureResult("UNAVAILABLE", reason=f"unsafe_runtime_dir:{exc.strerror or exc}")
     paths = server_paths(tmux_socket, version, directory)
     if len(os.fsencode(str(paths.socket))) > MAX_SOCKET_PATH_BYTES:
         return EnsureResult("UNAVAILABLE", reason="socket_path_too_long")
@@ -381,7 +389,13 @@ def ensure_server(*, version: str | None = None, session: str = "",
     except OSError as exc:
         return EnsureResult("UNAVAILABLE", reason=f"lock_failed:{exc.strerror}")
     try:
-        while not _try_lock(fd):
+        while True:
+            try:
+                if _try_lock(fd):
+                    break
+            except OSError as exc:   # not contention: ENOLCK, EBADF, ...
+                return EnsureResult("UNAVAILABLE",
+                                    reason=f"lock_failed:{exc.strerror or exc}")
             ok, pid = _welcome_pid(probe(paths.socket, version), version)
             if ok:
                 return EnsureResult("RUNNING", str(paths.socket), pid)
@@ -394,6 +408,11 @@ def ensure_server(*, version: str | None = None, session: str = "",
         except Unavailable as exc:
             return EnsureResult("UNAVAILABLE", reason=exc.reason)
         try:
+            # Anchored here, after the running-server probe: the server is
+            # started with cwd=root AND --project-root root, so a relative
+            # root would be read as root/root. .absolute() keeps `..` meaning
+            # what it means from our cwd; a vanished cwd is spawn_failed.
+            root = Path(project_root).absolute() if project_root else _SCRIPTS_DIR.parent
             proc = _spawn_server(paths, fd, version=version, tmux_socket=tmux_socket,
                                  session=session, project_root=root, grace=grace,
                                  python=python)
@@ -1028,15 +1047,24 @@ class StatusServer:
 
     def _commit(self) -> int:
         """Encode the current state as the next generation and broadcast it.
-        Synchronous from encoder update to the last enqueue."""
-        delta = self._encoder.update(self._build_frame(), ts=time.time())
-        full = None
+        Synchronous from encoder update to the last enqueue.
+
+        The generation is built on a copy of the encoder and adopted only once
+        its delta AND its largest legal snapshot reply encode. A frame over the
+        line limit (``FramingError``) therefore raises with the encoder — and
+        every subscriber — still on the previous generation: the caller logs a
+        failed tick and no subscriber sees a gap. Requiring the snapshot keeps
+        every later subscribe / resync answerable; any filtered delta or
+        snapshot is no larger, since filtering only strips."""
+        encoder = self._encoder.copy()
+        delta = encoder.update(self._build_frame(), ts=time.time())
+        full = sp.encode(delta, direction=sp.SERVER)
+        sp.encode(encoder.snapshot(id=_WORST_CASE_REPLY_ID), direction=sp.SERVER)
+        self._encoder = encoder
         for conn in list(self._connections):
             if not conn.subscribed:
                 continue
             if conn.full_view():
-                if full is None:
-                    full = sp.encode(delta, direction=sp.SERVER)
                 conn.enqueue(full)
             else:
                 conn.send(sp.filter_message(delta, content=conn.content,

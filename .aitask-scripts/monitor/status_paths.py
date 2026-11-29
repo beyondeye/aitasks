@@ -32,12 +32,19 @@ SOCKET_NAME_RE = re.compile(
 def runtime_dir(environ=None) -> Path:
     """``$XDG_RUNTIME_DIR/aitasks`` when that is an existing directory, else
     ``~/.aitask/run``. Resolution only — ``status_server.ensure_runtime_dir``
-    creates and checks it."""
+    creates and checks it.
+
+    Always absolute: a relative ``XDG_RUNTIME_DIR`` (or ``HOME``) is anchored
+    to the caller's working directory, so a server spawned in another working
+    directory binds the same path. The anchor only prefixes the cwd and never
+    collapses ``..`` — after a symlink, ``link/..`` keeps naming the directory
+    ``isdir`` just checked. Raises ``OSError`` only when the working directory
+    cannot be determined for a relative path."""
     env = os.environ if environ is None else environ
     xdg = env.get("XDG_RUNTIME_DIR")
     if xdg and os.path.isdir(xdg):
-        return Path(xdg) / RUNTIME_SUBDIR
-    return Path(os.path.expanduser(FALLBACK_RUNTIME_DIR))
+        return (Path(xdg) / RUNTIME_SUBDIR).absolute()
+    return Path(os.path.expanduser(FALLBACK_RUNTIME_DIR)).absolute()
 
 
 def version_slug(version: str) -> str:

@@ -17,8 +17,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import io
 import os
+import shutil
 import socket
 import sys
 import tempfile
@@ -1068,6 +1070,215 @@ class RestartVerbTests(unittest.TestCase):
                 self.assertEqual([c["version"] for c in self.ensure_calls], [VERSION])
                 self.assertFalse(any(line.startswith("RETIRE_ONLY:") for line in lines), lines)
                 self.assertTrue(lines[-1].startswith("REPLACEMENT:"), lines)
+
+
+# ---------------------------------------------------------------------------
+# ensure_server contract: absolute paths, total over flock errors (t2387)
+# ---------------------------------------------------------------------------
+
+def _short_tmp() -> str:
+    """A short scratch dir: the socket path must fit AF_UNIX's ~104 bytes."""
+    for base in ("/tmp", None):
+        try:
+            return tempfile.mkdtemp(prefix="ait2387_", dir=base)
+        except OSError:
+            continue
+    raise unittest.SkipTest("no writable temp directory")
+
+
+class EnsureContractTests(unittest.TestCase):
+    """`ensure_server` with the tmux probe, the hello probe and the spawn
+    stubbed. The real `runtime_dir` is never stubbed: it is where the
+    absolutization under test lives."""
+
+    def setUp(self):
+        self.tmp = Path(os.path.realpath(_short_tmp()))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        old_cwd = os.getcwd()
+        os.chdir(self.tmp)
+        self.addCleanup(os.chdir, old_cwd)       # runs before the rmtree
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("XDG_RUNTIME_DIR", None)
+        self.spawns: list = []
+
+    def use_xdg(self, value: str) -> None:
+        os.environ["XDG_RUNTIME_DIR"] = value
+
+    def absolute_xdg(self) -> None:
+        xdg = self.tmp / "xdg"
+        xdg.mkdir(mode=0o700, exist_ok=True)
+        self.use_xdg(str(xdg))
+
+    def run_ensure(self, **kw) -> ss.EnsureResult:
+        def fake_spawn(paths, lock_fd, *, version, tmux_socket, session,
+                       project_root, grace, python):
+            self.spawns.append((paths, project_root))
+            return SimpleNamespace(poll=lambda: 1)    # exits at once
+        with mock.patch.object(ss, "tmux_socket_path", return_value="/tmp/ait2387-tmux/default"), \
+                mock.patch.object(ss, "probe", return_value=None), \
+                mock.patch.object(ss, "_spawn_server", side_effect=fake_spawn):
+            return ss.ensure_server(version="t", deadline=1.0, **kw)
+
+    def test_runtime_dir_is_absolute_for_relative_xdg_and_home(self):
+        (self.tmp / "rel").mkdir()
+        self.assertEqual(ss.runtime_dir({"XDG_RUNTIME_DIR": "rel"}),
+                         self.tmp / "rel" / "aitasks")
+        os.environ["HOME"] = "relhome"
+        self.assertEqual(ss.runtime_dir({}), self.tmp / "relhome" / ".aitask" / "run")
+
+    def _dotdot_fixture(self) -> None:
+        (self.tmp / "real" / "sub").mkdir(parents=True)
+        os.symlink(self.tmp / "real" / "sub", self.tmp / "link")
+
+    def _assert_names_real(self, got: Path) -> None:
+        self.assertTrue(got.is_absolute(), got)
+        self.assertEqual(os.path.realpath(got.parent), str(self.tmp / "real"),
+                         "the directory used is not the one isdir() checked")
+        self.assertNotEqual(got, self.tmp / "aitasks", "`..` was collapsed lexically")
+
+    def test_runtime_dir_keeps_dotdot_meaning_for_an_absolute_input(self):
+        # Positive control: the old code already passes; it guards against an
+        # os.path.abspath rewrite, which would collapse link/.. to the tmp dir.
+        self._dotdot_fixture()
+        self._assert_names_real(ss.runtime_dir({"XDG_RUNTIME_DIR": f"{self.tmp}/link/.."}))
+
+    def test_runtime_dir_keeps_dotdot_meaning_for_a_relative_input(self):
+        self._dotdot_fixture()
+        self._assert_names_real(ss.runtime_dir({"XDG_RUNTIME_DIR": "link/.."}))
+
+    def test_spawn_gets_absolute_socket_and_project_root(self):
+        (self.tmp / "xdg").mkdir(mode=0o700)
+        self.use_xdg("xdg")
+        result = self.run_ensure(project_root="relproj")
+        self.assertEqual(len(self.spawns), 1, result.line())
+        paths, root = self.spawns[0]
+        self.assertEqual(paths.directory, self.tmp / "xdg" / "aitasks")
+        self.assertTrue(paths.socket.is_absolute(), paths.socket)
+        self.assertEqual(root, self.tmp / "relproj")
+
+    def test_relative_project_root_in_deleted_cwd_is_unavailable(self):
+        self.absolute_xdg()
+        gone = self.tmp / "gone"
+        gone.mkdir()
+        os.chdir(gone)
+        gone.rmdir()
+        result = self.run_ensure(project_root="rel")
+        self.assertEqual(result.line(), "UNAVAILABLE:spawn_failed:No such file or directory")
+        self.assertEqual(self.spawns, [])
+
+    def test_non_contention_flock_error_is_unavailable(self):
+        self.absolute_xdg()
+        with mock.patch.object(ss.fcntl, "flock",
+                               side_effect=OSError(errno.ENOLCK, "No locks available")):
+            result = self.run_ensure()
+        self.assertEqual(result.line(), "UNAVAILABLE:lock_failed:No locks available")
+        self.assertEqual(self.spawns, [])
+
+
+# ---------------------------------------------------------------------------
+# _commit adopts only an encodable generation (t2387)
+# ---------------------------------------------------------------------------
+
+class EncoderCopyTests(unittest.TestCase):
+
+    def test_frame_is_detached_from_the_shared_state(self):
+        enc = sp.StreamEncoder()
+        enc.update(sp.StreamFrame(discovery={"enumerated": ["s1"], "agents": [], "windows": []}),
+                   ts=1.0)
+        twin = enc.copy()
+        enc.frame().discovery["enumerated"].append("edited")
+        self.assertEqual(twin.snapshot()["discovery"]["enumerated"], ["s1"])
+        self.assertEqual(enc.snapshot()["discovery"]["enumerated"], ["s1"])
+
+
+class CommitEncodingTests(ServerCase):
+    """A generation whose delta, or whose largest legal snapshot reply, would
+    exceed the server line limit is a failed tick: nothing is adopted, so no
+    subscriber sees a gap."""
+
+    #: `,"id":` + two quotes + MAX_ID_CHARS six-byte `\\u0000` escapes.
+    ID_OVERHEAD = 6 + 2 + 6 * sp.MAX_ID_CHARS
+    WORST_ID = "\x00" * sp.MAX_ID_CHARS
+
+    def setUp(self):
+        self.p1, self.p2 = pane("%1", "agent-a"), pane("%2", "agent-b")
+
+    def limit(self, nbytes: int):
+        return mock.patch.object(sp, "MAX_SERVER_LINE_BYTES", nbytes)
+
+    async def refresh(self, client: Client) -> list:
+        """Every message up to and including the refresh's result or error."""
+        await client.send({"type": "refresh", "id": "r"})
+        msgs = []
+        while True:
+            msg = await client.recv()
+            msgs.append(msg)
+            if msg.get("id") == "r" and msg["type"] in ("result", "error"):
+                return msgs
+
+    def assert_refused(self, msgs: list, gen: int) -> None:
+        self.assertEqual([m["type"] for m in msgs], ["error"], msgs)
+        self.assertEqual(msgs[-1]["request"], "refresh")
+        self.assertEqual(self.server._encoder.gen, gen, "a refused generation was adopted")
+
+    async def test_oversized_delta_commits_nothing_and_leaves_no_gap(self):
+        self.fake.snaps = {"%1": snap(self.p1, "small")}
+        a, state, first = await self.subscribed()
+        self.assertEqual(first["gen"], 1)
+        self.fake.snaps["%1"] = snap(self.p1, "x" * 50_000)
+        with self.limit(20_000):
+            self.assert_refused(await self.refresh(a), 1)
+        self.fake.snaps["%1"] = snap(self.p1, "small-2")
+        msgs = await self.refresh(a)
+        self.assertEqual([(m["type"], m.get("gen")) for m in msgs],
+                         [("delta", 2), ("result", 2)])
+        state.apply(msgs[0])                       # contiguous: no StreamGap
+        self.assertEqual(state.records()["%1"]["content"], "small-2")
+
+    async def test_unsnapshottable_state_is_not_adopted(self):
+        size = 15_000
+        self.fake.snaps = {"%1": snap(self.p1, "a" * size)}
+        a, _, _ = await self.subscribed()
+        self.fake.snaps["%2"] = snap(self.p2, "b" * size)
+        with self.limit(24_000):               # the %2 delta fits; both panes do not
+            self.assert_refused(await self.refresh(a), 1)
+            await a.send({"type": "subscribe", "id": "re"})
+            reply = await a.recv()
+        self.assertEqual((reply["type"], reply["gen"], reply["id"]), ("snapshot", 1, "re"))
+
+    async def _long_id_state(self) -> tuple:
+        """gen 1 holding `%1` = "b"*N, its id-less snapshot size, and the
+        subscriber. Toggling the content to "a"*N keeps the snapshot size
+        within a few bytes (only gen/ts digits can differ)."""
+        n = 20_000
+        self.fake.snaps = {"%1": snap(self.p1, "b" * n)}
+        a, _, _ = await self.subscribed()
+        size = len(sp.encode(self.server._encoder.snapshot(), direction=sp.SERVER))
+        self.fake.snaps["%1"] = snap(self.p1, "a" * n)
+        return a, size
+
+    async def test_long_id_reply_boundary_refuses_below(self):
+        a, size = await self._long_id_state()
+        # The delta and an id-less snapshot fit; a reply carrying the longest
+        # legal id would not, so the generation must not be adopted.
+        with self.limit(size + self.ID_OVERHEAD - 50):
+            self.assert_refused(await self.refresh(a), 1)
+
+    async def test_long_id_reply_boundary_serves_above(self):
+        # Positive control (passes on the old code too): the reserve is exactly
+        # the longest legal id, not more, and that reply really is served.
+        a, size = await self._long_id_state()
+        with self.limit(size + self.ID_OVERHEAD + 50):
+            msgs = await self.refresh(a)
+            self.assertEqual([(m["type"], m.get("gen")) for m in msgs],
+                             [("delta", 2), ("result", 2)])
+            b = await self.client()
+            await b.send({"type": "subscribe", "id": self.WORST_ID})
+            reply = await b.recv()
+        self.assertEqual((reply["type"], reply["gen"]), ("snapshot", 2), reply.get("message"))
+        self.assertEqual(reply["id"], self.WORST_ID)
 
 
 if __name__ == "__main__":

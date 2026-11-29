@@ -22,6 +22,7 @@ tmux. It provides
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import math
 import re
@@ -998,14 +999,15 @@ def snapshot_message(
 
 def frame_from_members(members: dict) -> StreamFrame:
     """Inverse of the member form: a :class:`StreamFrame` from snapshot-shaped
-    members (records are copied)."""
+    members. Every member is copied (``discovery`` deeply), so editing the
+    returned frame never changes the state it was read from."""
     return StreamFrame(
         panes={k: _copy_record(v) for k, v in members.get("panes", {}).items()},
         shadows={k: _copy_record(v) for k, v in members.get("shadows", {}).items()},
         completed=frozenset(members.get("completed", ())),
         sessions={k: dict(v) for k, v in members.get("sessions", {}).items()},
         parked=frozenset(tuple(p) for p in members.get("parked", ())),
-        discovery=members.get("discovery", empty_discovery()),
+        discovery=copy.deepcopy(members.get("discovery", empty_discovery())),
         control_state=members.get("control_state", "stopped"),
     )
 
@@ -1057,6 +1059,24 @@ class StreamEncoder:
 
     def frame(self) -> StreamFrame:
         return frame_from_members(self._members)
+
+    def copy(self) -> "StreamEncoder":
+        """An encoder at the same generation and state, for building the next
+        generation tentatively and adopting it only once it is known to encode.
+
+        The copy isolates :meth:`update` calls only: ``update`` binds a freshly
+        built members dict and never mutates the held one, so updating either
+        encoder leaves the other's generation and state as they were. The
+        member VALUES are shared, not copied, and :meth:`update` returns some
+        of them inside the delta (the top-level members). Callers must
+        therefore treat every returned delta and snapshot as read-only, as the
+        server does (it only serializes them): mutating one would change the
+        state of every encoder that shares it. :meth:`frame` is detached and
+        safe to edit (see :func:`frame_from_members`)."""
+        other = StreamEncoder(gen=self._gen)
+        other._members = self._members
+        other._ts = self._ts
+        return other
 
     def update(self, frame: StreamFrame, *, ts: float) -> dict:
         new = _frame_members(frame)

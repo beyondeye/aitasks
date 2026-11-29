@@ -27,6 +27,7 @@ import unittest
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MONITOR = REPO_ROOT / ".aitask-scripts" / "monitor"
@@ -53,7 +54,8 @@ class Case(unittest.TestCase):
     def setUp(self):
         if shutil.which("ps") is None:
             raise unittest.SkipTest("ps not installed")
-        self.base = Path(_short_tmp())
+        # realpath: the kernel reports a process's cwd physically.
+        self.base = Path(os.path.realpath(_short_tmp()))
         self.addCleanup(shutil.rmtree, self.base, True)
         self.procs: list = []
         self.addCleanup(self._reap)
@@ -65,16 +67,27 @@ class Case(unittest.TestCase):
             proc.wait(timeout=5)
             proc.stdout.close()
 
-    def spawn(self, sock, mode="graceful", script=FAKE) -> subprocess.Popen:
+    def spawn(self, sock, mode="graceful", script=FAKE, cwd=None) -> subprocess.Popen:
         proc = subprocess.Popen(
             [sys.executable, str(script), "serve", "--socket", str(sock), "--mode", mode],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            cwd=None if cwd is None else str(cwd))
         self.procs.append(proc)
         self.assertEqual(proc.stdout.readline().strip(), "READY")
         return proc
 
     def sock(self, name="s.sock") -> Path:
         return self.base / name
+
+
+def run_cli(*argv) -> tuple[int, str]:
+    buf = StringIO()
+    with redirect_stdout(buf):
+        try:
+            rc = srst.main(list(argv))
+        except SystemExit as exc:          # argparse errors
+            rc = exc.code
+    return rc, buf.getvalue()
 
 
 class RecordingKill:
@@ -187,6 +200,378 @@ class RetireTests(Case):
         self.assertEqual(kill.signals(), [])
 
 
+#: The real-process tests below that rely on an alternate spelling need this
+#: platform's process-evidence backend (Linux /proc, macOS sysctl + lsof).
+requires_process_evidence = unittest.skipUnless(
+    srst.process_evidence(os.getpid()) is not None,
+    "no process-evidence backend on this platform: only the exact spelling is verifiable")
+
+
+class RelativeArgvTests(Case):
+    """A server started by the pre-t2387 code with a relative
+    `XDG_RUNTIME_DIR` (from the project root, the one case that worked) has a
+    RELATIVE `--socket` in its argv, while every caller now passes the
+    absolute path. It is still the verified server of that socket, through
+    its own working directory (t2387)."""
+
+    def legacy_server(self, name="s.sock", cwd=None) -> tuple[Path, subprocess.Popen]:
+        cwd = cwd or self.base
+        proc = self.spawn(name, cwd=cwd)              # argv: serve --socket s.sock
+        return cwd / name, proc
+
+    @requires_process_evidence
+    def test_status_names_the_legacy_server(self):
+        sock, proc = self.legacy_server()
+        self.assertEqual(srst.describe(sock)["pid"], str(proc.pid))
+        self.assertEqual(srst.describe(sock)["script"], str(FAKE))
+
+    @requires_process_evidence
+    def test_restart_retires_the_legacy_server(self):
+        sock, proc = self.legacy_server()
+        self.assertEqual(srst.retire_one(sock, wait=5.0), f"RETIRED:{sock}|pid={proc.pid}")
+        self.assertEqual(proc.wait(timeout=5), 0)
+        self.assertFalse(sock.exists())
+
+    @requires_process_evidence
+    def test_owner_scoped_upgrade_retire_over_the_default_runtime_dir(self):
+        # The hook's own path: no --runtime-dir, a relative XDG_RUNTIME_DIR,
+        # run from the directory the legacy server was started in.
+        (self.base / "run" / "aitasks").mkdir(parents=True)
+        rel = f"run/aitasks/monitor-{KEY}-0.40.1.sock"
+        proc = self.spawn(rel, cwd=self.base)
+        old_cwd = os.getcwd()
+        os.chdir(self.base)
+        self.addCleanup(os.chdir, old_cwd)
+        with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": "run"}):
+            rc, out = run_cli("retire", "--all-keys", "--all-versions",
+                              "--owner-path", str(FAKE))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out.strip(), f"RETIRED:{self.base / rel}|pid={proc.pid}")
+        self.assertEqual(proc.wait(timeout=5), 0)
+
+    def test_same_relative_spelling_from_another_cwd_is_not_the_server(self):
+        other = self.base / "other"
+        other.mkdir()
+        _, proc = self.legacy_server(cwd=other)       # binds other/s.sock
+        kill = RecordingKill()
+        target = self.base / "s.sock"
+        self.assertEqual(srst.retire_one(target, kill=kill), f"STALE:{target}")
+        self.assertEqual(kill.calls, [])
+        self.assertIsNone(proc.poll())
+
+    # -- faked process table: the exact-argv evidence is injected -----------
+
+    def real_socket_file(self) -> tuple[str, str]:
+        """``(<base>/r, <base>/r/s.sock)`` with the file present: an alternate
+        spelling matches only on filesystem evidence."""
+        r = self.base / "r"
+        r.mkdir()
+        (r / "s.sock").touch()
+        return str(r), str(r / "s.sock")
+
+    ARGV = ("python3", "a.py", "serve", "--socket", "s.sock")
+    PS_ROW = "4300 python3 a.py serve --socket s.sock\n"
+
+    def ps(self, argv):
+        return self.PS_ROW if "-eo" in argv else self.PS_ROW.split(" ", 1)[1]
+
+    def test_unreadable_cwd_matches_nothing(self):
+        r, sock = self.real_socket_file()
+        kill = RecordingKill()
+        line = srst.retire_one(sock, ps=self.ps, kill=kill, connectable=lambda s: True,
+                               inspect=lambda pid: (self.ARGV, None))
+        self.assertEqual(line, f"RETIRE_FAILED:{sock}|unverified")
+        self.assertEqual(kill.calls, [])
+
+    def test_evidence_lost_before_the_signal_sends_nothing(self):
+        r, sock = self.real_socket_file()
+        evidence = iter([(self.ARGV, r), None])
+        kill = RecordingKill()
+        line = srst.retire_one(sock, ps=self.ps, kill=kill, inspect=lambda pid: next(evidence))
+        self.assertEqual(line, f"RETIRE_FAILED:{sock}|evidence_unavailable")
+        self.assertEqual(kill.signals(), [])
+
+    def test_cwd_lost_before_the_signal_sends_nothing(self):
+        # Separate from losing the whole argv: the same relative argv is still
+        # readable, only its cwd is not. Never STALE, which the upgrade hook
+        # would pass over in silence.
+        r, sock = self.real_socket_file()
+        evidence = iter([(self.ARGV, r), (self.ARGV, None)])
+        kill = RecordingKill()
+        line = srst.retire_one(sock, ps=self.ps, kill=kill, inspect=lambda pid: next(evidence))
+        self.assertEqual(line, f"RETIRE_FAILED:{sock}|evidence_unavailable")
+        self.assertEqual(kill.signals(), [])
+
+    @requires_process_evidence
+    def test_cwd_lost_before_the_signal_on_a_live_legacy_server(self):
+        proc = self.spawn("s.sock", cwd=self.base)
+        sock = self.base / "s.sock"
+        real = srst.process_evidence
+        seen = []          # reads of OUR server: discovery, then the re-check
+
+        def inspect(pid):
+            evidence = real(pid)
+            if pid != proc.pid or evidence is None:
+                return evidence          # every other process on the host as is
+            seen.append(pid)
+            return evidence if len(seen) == 1 else (evidence[0], None)
+        kill = RecordingKill()
+        line = srst.retire_one(sock, kill=kill, inspect=inspect)
+        self.assertEqual(line, f"RETIRE_FAILED:{sock}|evidence_unavailable")
+        self.assertEqual(kill.signals(), [])
+        self.assertIsNone(proc.poll())
+        self.assertTrue(srst.socket_connectable(sock), "the server must still be serving")
+
+    def gone(self, sock, evidence, verified):
+        return srst.pid_gone(7, sock, ps=lambda argv: None, kill=lambda p, s: None,
+                             inspect=lambda pid: evidence, verified=verified)
+
+    def test_a_live_relative_server_is_not_gone(self):
+        r, sock = self.real_socket_file()
+        # Evidence differs from the verified one (another cwd string for the
+        # same directory would too) but still names the socket: alive.
+        self.assertFalse(self.gone(sock, (self.ARGV, r), (self.ARGV, r + "/.")))
+
+    def test_a_reused_pid_in_another_cwd_is_gone(self):
+        r, sock = self.real_socket_file()
+        (self.base / "q").mkdir()
+        self.assertTrue(self.gone(sock, (self.ARGV, str(self.base / "q")), (self.ARGV, r)))
+
+    def test_unreadable_evidence_after_the_signal_is_not_gone(self):
+        r, sock = self.real_socket_file()
+        self.assertFalse(self.gone(sock, None, (self.ARGV, r)))
+
+    def test_a_zombie_with_no_argv_is_gone(self):
+        r, sock = self.real_socket_file()
+        self.assertTrue(self.gone(sock, ((), r), (self.ARGV, r)))
+
+    def test_the_verified_process_is_not_gone_once_its_socket_is_unlinked(self):
+        # A graceful server unlinks its socket before it exits: an alternate
+        # spelling then has no file to compare, and only identity is left.
+        sock = f"{self.base}/r/s.sock"                         # does not exist
+        b = str(self.base / "b")
+        argv = ("python3", "a.py", "serve", "--socket", "../r/s.sock")
+        self.assertFalse(self.gone(sock, (argv, b), (argv, b)))
+        self.assertTrue(self.gone(sock, (argv, b), (("python3", "other.py"), b)),
+                        "different evidence: another process")
+
+    def test_a_relative_argument_with_its_cwd_lost_is_not_gone(self):
+        # argv still readable, cwd not: the argument cannot be resolved, so
+        # the wait stays unknown rather than calling a live server gone.
+        r, sock = self.real_socket_file()
+        self.assertFalse(self.gone(sock, (self.ARGV, None), (self.ARGV, r)))
+
+    def test_unreadable_argv_falls_back_to_ps_for_positive_absence(self):
+        r, sock = self.real_socket_file()
+
+        def gone_with_ps(text):
+            return srst.pid_gone(7, sock, ps=lambda argv: text, kill=lambda p, s: None,
+                                 inspect=lambda pid: None, verified=(self.ARGV, r))
+        self.assertTrue(gone_with_ps("[python3] <defunct>\n"), "a zombie is gone")
+        self.assertFalse(gone_with_ps("python3 a.py serve --socket s.sock\n"))
+        self.assertFalse(gone_with_ps(None), "ps unreadable too: unknown")
+
+    def test_an_untraversable_spelling_is_not_the_server(self):
+        # `<base>/nope/../run/s.sock` collapses on the string to the live
+        # socket, but the kernel cannot walk `nope`: no evidence, no match.
+        (self.base / "run").mkdir()
+        sock = self.base / "run" / "s.sock"
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        listener.bind(str(sock))
+        listener.listen(1)
+        self.addCleanup(listener.close)
+        token = f"{self.base}/nope/../run/s.sock"
+        row = f"4400 python3 a.py serve --socket {token}\n"
+        inspect = lambda pid: (("python3", "a.py", "serve", "--socket", token), None)  # noqa: E731
+        kill = RecordingKill()
+        self.assertEqual(srst.retire_one(sock, ps=lambda argv: row, kill=kill, inspect=inspect),
+                         f"RETIRE_FAILED:{sock}|unverified")
+        self.assertEqual(kill.calls, [])
+        self.assertEqual(srst.describe(sock, ps=lambda argv: row, inspect=inspect)["pid"], "-")
+
+    def test_argv_spellings(self):
+        # Real files: an alternate spelling matches only on filesystem evidence.
+        b = self.base
+        for d in ("r", "q", "a/c", "rr"):
+            (b / d).mkdir(parents=True)
+        for f in ("r/s.sock", "q/s.sock", "a/c/s.sock", "rr/s.sock"):
+            (b / f).touch()
+        m = srst.argv_match
+        r, q = str(b / "r"), str(b / "q")
+        serve = lambda arg: ("x", "serve", "--socket", arg, "--lock-fd", "3")  # noqa: E731
+        self.assertTrue(m(serve("s.sock"), f"{r}/s.sock", cwd=r))
+        self.assertTrue(m(serve("./s.sock"), f"{r}/s.sock", cwd=r))
+        self.assertTrue(m(serve("../q/s.sock"), f"{r}/../q/s.sock", cwd=r))
+        self.assertTrue(m(serve("../q/s.sock"), f"{q}/s.sock", cwd=r))
+        self.assertFalse(m(serve(f"{b}/a/b/../c/s.sock"), f"{b}/a/c/s.sock"),
+                         "a/b does not exist: not traversable, never the same")
+        (b / "a" / "b").mkdir()
+        self.assertTrue(m(serve(f"{b}/a/b/../c/s.sock"), f"{b}/a/c/s.sock"),
+                        "an absolute argument needs no cwd")
+        self.assertFalse(m(serve("s.sock"), f"{r}/s.sock"), "no cwd: exact only")
+        self.assertFalse(m(serve("s.sock"), f"{r}/s.sock", cwd=q))
+        self.assertFalse(m(serve("s.sock"), f"{b}/rr/s.sock", cwd=r))
+        self.assertFalse(m(("x", "serve", "--lock-fd", "3", "--socket", f"{r}/s.sock"),
+                           f"{r}/s.sock"), "`serve --socket` must be adjacent")
+        self.assertTrue(m(serve("s.sock"), f"{r}/s.sock", owner="x", cwd=r))
+        self.assertFalse(m(serve("s.sock"), f"{r}/s.sock", owner="/y/x", cwd=r))
+
+    # -- real servers, real ps and /proc ------------------------------------
+
+    @requires_process_evidence
+    def test_legacy_server_under_a_runtime_dir_with_a_space(self):
+        run = self.base / "my run"
+        run.mkdir()
+        name = f"monitor-{KEY}-0.40.1.sock"
+        proc = self.spawn(f"my run/{name}", cwd=self.base)   # argv: --socket "my run/<name>"
+        sock = run / name
+        self.assertEqual(srst.describe(sock)["pid"], str(proc.pid))
+        self.assertEqual(srst.describe(sock)["script"], str(FAKE))
+        rc, out = run_cli("retire", "--all-keys", "--all-versions",
+                          "--owner-path", str(FAKE), "--runtime-dir", str(run))
+        self.assertEqual((rc, out.strip()), (0, f"RETIRED:{sock}|pid={proc.pid}"))
+        self.assertEqual(proc.wait(timeout=5), 0)
+
+    @requires_process_evidence
+    def test_distinct_sockets_whose_joined_args_overlap(self):
+        # `d/s.sock` and `d/s.sock x` are two sockets; ps joins the second's
+        # args as `... --socket d/s.sock x`, whose first word is the first.
+        (self.base / "d").mkdir()
+        one = self.spawn("d/s.sock", cwd=self.base)
+        two = self.spawn("d/s.sock x", cwd=self.base)
+        self.assertEqual(srst.describe(self.base / "d" / "s.sock")["pid"], str(one.pid))
+        self.assertEqual(srst.describe(self.base / "d" / "s.sock x")["pid"], str(two.pid))
+        self.assertEqual(srst.retire_one(self.base / "d" / "s.sock", wait=5.0),
+                         f"RETIRED:{self.base / 'd' / 's.sock'}|pid={one.pid}")
+        self.assertIsNone(two.poll(), "the other socket's server was stopped")
+
+    def _dotdot_server(self) -> tuple[Path, Path, subprocess.Popen]:
+        """A server started from <base>/b with `--socket ../run/s.sock`: the
+        socket is <base>/run/s.sock, reachable by two spellings."""
+        (self.base / "b").mkdir()
+        (self.base / "run").mkdir()
+        proc = self.spawn("../run/s.sock", cwd=self.base / "b")
+        return self.base / "run" / "s.sock", self.base / "b" / ".." / "run" / "s.sock", proc
+
+    @requires_process_evidence
+    def test_both_spellings_of_a_dotdot_token_name_the_server(self):
+        direct, anchored, proc = self._dotdot_server()
+        for sock in (direct, anchored):
+            with self.subTest(sock=str(sock)):
+                self.assertEqual(srst.describe(sock)["pid"], str(proc.pid))
+        self.assertEqual(srst.retire_one(direct, owner=str(FAKE), wait=5.0),
+                         f"RETIRED:{direct}|pid={proc.pid}")
+        self.assertEqual(proc.wait(timeout=5), 0)
+
+    @requires_process_evidence
+    def test_owner_scoped_retire_lists_the_direct_spelling(self):
+        (self.base / "b").mkdir()
+        run = self.base / "run"
+        run.mkdir()
+        name = f"monitor-{KEY}-0.40.1.sock"
+        proc = self.spawn(f"../run/{name}", cwd=self.base / "b")
+        rc, out = run_cli("retire", "--all-keys", "--all-versions",
+                          "--owner-path", str(FAKE), "--runtime-dir", str(run))
+        self.assertEqual((rc, out.strip()), (0, f"RETIRED:{run / name}|pid={proc.pid}"))
+        self.assertEqual(proc.wait(timeout=5), 0)
+
+    def test_without_argv_evidence_only_the_exact_spelling_matches(self):
+        # A platform with no /proc: ps's joined args are all there is, and an
+        # alternate spelling is never guessed from them (fail closed).
+        legacy, proc = self.legacy_server()                  # argv: --socket s.sock
+        no_proc = lambda pid: None  # noqa: E731
+        self.assertEqual(srst.describe(legacy, inspect=no_proc)["pid"], "-")
+        kill = RecordingKill()
+        self.assertEqual(srst.retire_one(legacy, inspect=no_proc, kill=kill),
+                         f"RETIRE_FAILED:{legacy}|unverified")
+        self.assertEqual(kill.calls, [])
+        exact = self.sock("exact.sock")
+        other = self.spawn(exact)                             # absolute argv
+        self.assertEqual(srst.describe(exact, inspect=no_proc)["pid"], str(other.pid))
+        self.assertIsNone(proc.poll())
+
+    @requires_process_evidence
+    def test_runtime_dir_with_leading_whitespace(self):
+        run = self.base / " run"
+        run.mkdir()
+        proc = self.spawn(" run/s.sock", cwd=self.base)
+        self.assertEqual(srst.describe(run / "s.sock")["pid"], str(proc.pid))
+        self.assertEqual(srst.retire_one(run / "s.sock", wait=5.0),
+                         f"RETIRED:{run / 's.sock'}|pid={proc.pid}")
+
+
+class EvidenceBackendTests(unittest.TestCase):
+    """Both platform paths of `process_evidence`, exercised on any host: the
+    macOS buffer parser and backend plumbing with the syscall replaced, and
+    the no-backend fallback (fail closed) with a real legacy server."""
+
+    @staticmethod
+    def procargs2(argc: int, exe: bytes, args: list, env: list) -> bytes:
+        body = exe + b"\0" * 3 + b"".join(a + b"\0" for a in args + env)
+        return argc.to_bytes(4, sys.byteorder, signed=True) + body
+
+    def test_procargs2_keeps_every_argument_whole(self):
+        raw = self.procargs2(5, b"/usr/bin/python3",
+                             [b"python3", b"/t/status_server.py", b"serve", b"--socket",
+                              b" my run/s.sock"], [b"HOME=/h", b"PATH=/bin"])
+        self.assertEqual(srst.parse_procargs2(raw),
+                         ("python3", "/t/status_server.py", "serve", "--socket", " my run/s.sock"))
+
+    def test_procargs2_malformed_is_none(self):
+        self.assertIsNone(srst.parse_procargs2(b"\x01"))
+        self.assertIsNone(srst.parse_procargs2(self.procargs2(3, b"/x", [b"a"], [])[:-1]))
+        self.assertIsNone(srst.parse_procargs2((-1).to_bytes(4, sys.byteorder, signed=True)))
+
+    def test_darwin_backend_plumbing(self):
+        argv = ("python3", "a.py", "serve", "--socket", "s.sock")
+        calls = []
+
+        def ps(cmd):
+            calls.append(cmd)
+            return "p42\nfcwd\nn/Users/u/proj\n"
+        with mock.patch.object(srst, "_has_proc", return_value=False), \
+                mock.patch.object(srst, "_platform", return_value="darwin"), \
+                mock.patch.object(srst, "_darwin_argv", return_value=argv):
+            self.assertEqual(srst.process_evidence(42, ps=ps), (argv, "/Users/u/proj"))
+        self.assertEqual(calls, [["lsof", "-a", "-p", "42", "-d", "cwd", "-Fn"]])
+        with mock.patch.object(srst, "_has_proc", return_value=False), \
+                mock.patch.object(srst, "_platform", return_value="darwin"), \
+                mock.patch.object(srst, "_darwin_argv", return_value=None):
+            self.assertIsNone(srst.process_evidence(42, ps=ps))
+
+    def test_no_backend_is_none(self):
+        with mock.patch.object(srst, "_has_proc", return_value=False), \
+                mock.patch.object(srst, "_platform", return_value="sunos5"):
+            self.assertIsNone(srst.process_evidence(os.getpid()))
+
+
+class NoBackendFallbackTests(Case):
+    """A platform with no evidence backend, through the DEFAULT inspector: a
+    legacy relative server is not verifiable there (fail closed, never
+    signalled), while an exact spelling still is."""
+
+    def setUp(self):
+        super().setUp()
+        for target, value in (("_has_proc", False), ("_platform", "sunos5")):
+            patcher = mock.patch.object(srst, target, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_legacy_relative_server_is_unverified_and_untouched(self):
+        proc = self.spawn("s.sock", cwd=self.base)
+        sock = self.base / "s.sock"
+        self.assertEqual(srst.describe(sock)["pid"], "-")
+        self.assertEqual(srst.retire_one(sock, owner=str(FAKE)), f"SKIPPED:{sock}|unverified")
+        self.assertIsNone(proc.poll())
+
+    def test_exact_spelling_is_still_retired(self):
+        sock = self.sock("exact.sock")
+        proc = self.spawn(sock)
+        self.assertEqual(srst.describe(sock)["pid"], str(proc.pid))
+        self.assertEqual(srst.retire_one(sock, owner=str(FAKE), wait=5.0),
+                         f"RETIRED:{sock}|pid={proc.pid}")
+
+
 class _Completed:
     def __init__(self, returncode, stdout=""):
         self.returncode, self.stdout, self.stderr = returncode, stdout, ""
@@ -228,7 +613,9 @@ class InspectionFailureTests(unittest.TestCase):
             if sig == signal.SIGTERM:
                 state["signalled"] = True
         with mock.patch.object(srst.subprocess, "run", side_effect=run):
-            line = srst.retire_one(self.SOCK, wait=0.3, kill=recording_kill)
+            # pid 4200 is faked: the real /proc must not describe it.
+            line = srst.retire_one(self.SOCK, wait=0.3, kill=recording_kill,
+                                   inspect=lambda pid: None)
         self.assertEqual(line, f"RETIRE_FAILED:{self.SOCK}|pid=4200|still_running")
 
 
@@ -319,13 +706,7 @@ class ListSocketsTests(unittest.TestCase):
 class CliTests(Case):
 
     def run_cli(self, *argv) -> tuple[int, str]:
-        buf = StringIO()
-        with redirect_stdout(buf):
-            try:
-                rc = srst.main(list(argv))
-            except SystemExit as exc:          # argparse errors
-                rc = exc.code
-        return rc, buf.getvalue()
+        return run_cli(*argv)
 
     def test_scope_flags_are_mandatory(self):
         self.assertEqual(self.run_cli("retire", "--owner-path", str(FAKE))[0], 2)
