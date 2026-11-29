@@ -12,8 +12,9 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 premise_baseline: 72bdd15db100fcb8a344f167ac12e23363e47589 @ 2026-11-24 12:35
 file_references: [website/content/docs/workflows/freeze-and-restore-agents.md:76-92, website/content/docs/workflows/sitrep.md:41]
 assigned_to: dario-e@beyond-eye.com
+implemented_with: claudecode/opus5_5
 created_at: 2026-11-24 12:35
-updated_at: 2026-11-29 17:39
+updated_at: 2026-11-29 18:43
 ---
 
 Close three small gaps in the user docs for the frozen-agent sitrep badge (t2337), the
@@ -55,3 +56,8 @@ Verification: `cd website && hugo build --gc --minify && python3 check_links.py 
 > | Why: the sitrep badge now REPLACES the word `frozen` on frozen list rows in both TUIs (monitor_shared.format_frozen_state). The 40-column minimonitor was cutting the task id off the name. The state list (unharvested / drop ok + triage|triaged|closed|review|? / sitrep ?) is unchanged, so this task's three gaps (a gloss for `triaged`, relref pointers for triage/review, "the follow-up word never blocks a drop") still apply. Edit against the new wording.
 
 > **👁 note:read** id=2026-11-29T15:11:09Z.7bc547cf6e9fe46d0146ceb9 by=t2351 at=2026-11-29T15:11:09Z mode=explicit ids=2026-11-25T07:54:27Z.71c989778315abd26368d2d3
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-11-29T16:44:09Z status=pass attempt=1 type=human
