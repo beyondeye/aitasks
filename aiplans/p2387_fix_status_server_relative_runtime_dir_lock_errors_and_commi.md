@@ -248,3 +248,299 @@ Intended outcome: match the Go port's fixed behaviour (`EffectiveRuntimeDir`,
 
 ### Planned mitigations
 - timing: post-phase | name: measure_snapshot_encode_cost | type: performance | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: per-commit full-snapshot encode CPU cost | desc: time the snapshot encode on a realistic 30-pane frame; report before committing if over 20 ms per commit
+
+## Post-Review Changes
+
+### Change Request 1 (2026-11-29 11:05)
+- **Requested by user:** two review concerns, to verify and address if valid.
+  (1) [medium, blocking] With an absolute `runtime_dir()`, `status_restart.args_match`
+  searches argv for the absolute spelling. A server the old code started with a
+  relative `XDG_RUNTIME_DIR` (from its project root) has a relative `--socket`
+  token, so `status` lost its PID, `restart` said `RETIRE_FAILED:unverified`
+  and the owner-scoped upgrade retire said `SKIPPED`. (2) [low, follow-up]
+  `StreamEncoder.copy()` claimed independence but shares member values, which
+  `update()` also returns inside the delta.
+- **Changes made:** (1) Confirmed: a control with HEAD's `status_restart.py`
+  reproduced all three outcomes. In `status_restart.py`, a relative `--socket`
+  token now matches when it names the absolute socket from THAT process's own
+  working directory, read from the process (`/proc/<pid>/cwd`, else `lsof`).
+  The cwd is looked up only for args that carry a relative token. An unreadable
+  cwd matches nothing (fail closed: `unverified` or `STALE`). `Proc` carries the
+  cwd. `retire_one` re-reads the cwd with the args before SIGTERM
+  (`RETIRE_FAILED:<sock>|cwd_unavailable` when it is gone, and nothing is
+  signalled). `pid_gone` matches against the verified cwd, so a live legacy
+  server is never reported gone right after the signal. `describe` uses the
+  matched index. Spellings matched: exact, `rel`, `./rel`. (2) Confirmed;
+  docstring only, since the server only serializes returned state: the copy
+  isolates `update()` calls, the member values are shared, and callers must
+  treat returned deltas and snapshots as read-only.
+- **Files affected:** `.aitask-scripts/monitor/status_restart.py`,
+  `.aitask-scripts/monitor/status_protocol.py`,
+  `aidocs/framework/monitor_status_protocol.md` (Restart steps 1, 3, 4),
+  `tests/test_monitor_status_restart.py` (`RelativeArgvTests`, 8 tests;
+  `run_cli` hoisted to module level).
+- **Verification:** with HEAD's `status_restart.py`, the 3 real-process
+  transition tests fail with exactly the reported outcomes (`pid '-'`,
+  `RETIRE_FAILED|unverified`, `SKIPPED|unverified`). The 4 new-API tests error
+  on the old signatures. The different-cwd negative (positive control) passes
+  on both. With the fix: 31/31 in the restart tests, 184 across the monitor
+  suites, and the restart hook 13/13.
+- **Concern resolutions:** (1) fixed (status_restart.py plus spec Restart
+  steps 1/3/4). (2) fixed (`StreamEncoder.copy` docstring; no isolation was
+  added because no caller mutates returned state).
+
+### Change Request 2 (2026-11-29 12:10)
+- **Requested by user:** three review concerns, to verify and address if valid.
+  (1) [medium, blocking] The relative matcher sliced the absolute target at the
+  process's cwd prefix, so a server started with `--socket ../run/test.sock`
+  was found only through the anchored spelling, not the direct absolute path
+  of the same socket. (2) [low] After SIGTERM, `pid_gone` read the args against
+  the saved cwd, so a reused pid with the same relative argv in another cwd was
+  reported `still_running`. (3) [low] The `copy()` contract omitted `frame()`,
+  which exposed the held `discovery` dict.
+- **Changes made:** (1) Confirmed. `match_index` keeps the exact-spelling match
+  (the only one that handles a path with whitespace). Otherwise it takes the
+  token after `serve --socket` and resolves it: an absolute token as is, a
+  relative one against the process's own cwd, and with no cwd no match. It is
+  then compared with `<sock>` by `realpath` (`_same_path`), so every spelling
+  of the same filesystem path matches, and `..`/symlinks resolve on the
+  filesystem. Owner verification is unchanged (`_owned`). `_spellings` was
+  removed. (2) Confirmed. `pid_gone(..., cwd_of=)` re-reads the pid's CURRENT
+  cwd for relative args, and an unreadable cwd is "not gone" (conservative);
+  `retire_one` passes `cwd_of`. (3) Confirmed. `frame_from_members` now
+  deep-copies `discovery`, so every member it returns is detached, and the
+  `copy()` docstring says `frame()` is safe to edit.
+- **Files affected:** `.aitask-scripts/monitor/status_restart.py`,
+  `.aitask-scripts/monitor/status_protocol.py`,
+  `aidocs/framework/monitor_status_protocol.md` (Restart steps 1 and 4),
+  `tests/test_monitor_status_restart.py` (+4 tests, `pid_gone` test moved to
+  `cwd_of`, more `args_match` cases), `tests/test_monitor_status_server.py`
+  (`EncoderCopyTests`).
+- **Verification:** mutants (lexical-only `_same_path`; `frame_from_members`
+  without the deep copy) fail the direct-spelling, owner-scoped direct-listing,
+  `args_match` and frame-detachment tests. With the fix: 286 across the
+  monitor/protocol/recording suites, the restart tests 35/35, and the restart
+  hook 13/13.
+- **Concern resolutions:** (1) fixed (status_restart.py plus spec Restart step 1).
+  (2) fixed (`pid_gone` plus spec step 4). (3) fixed (detached in
+  `frame_from_members`; docstring).
+
+### Change Request 3 (2026-11-29 12:55)
+- **Requested by user:** two review concerns, to verify and address if valid.
+  (1) [medium, blocking] The alternate-spelling branch read the socket argument
+  only up to the first whitespace of ps's joined args, so a legacy server under
+  a relative runtime dir containing a space was found by the old exact match
+  but not by `describe` on the new absolute path. (2) [low] Non-strict
+  `realpath` treated a path through a nonexistent directory followed by `..`
+  as the reachable direct path.
+- **Changes made:** (1) Confirmed. `match_index` tries the argument at every
+  token end (`_token_ends`: each whitespace boundary after the flag, and the
+  end), so a path containing spaces is read whole. The owner check is applied
+  per occurrence, as before. (2) Confirmed. `_same_path` (realpath) is replaced
+  by `_same_file`: both paths must `stat` to one device and inode, which is
+  positive evidence through the kernel's own traversal, so an untraversable
+  path never matches. For the exit wait, where missing evidence must stay
+  conservative, `pid_gone(..., verified=(args, cwd))` treats args identical to
+  those verified before the signal, from the same current cwd, as the same
+  live process, even after a graceful server unlinked its socket and `stat`
+  has nothing to compare. `retire_one` passes `verified`.
+- **Files affected:** `.aitask-scripts/monitor/status_restart.py`,
+  `aidocs/framework/monitor_status_protocol.md` (Restart steps 1 and 4),
+  `tests/test_monitor_status_restart.py` (`test_relative_spellings` moved to
+  real files; +3 tests: a space in the runtime dir end to end through
+  `describe` and the owner-scoped CLI, an untraversable `nope/..` spelling,
+  and the verified process with its socket unlinked; two fake-path tests moved
+  onto real files).
+- **Verification:** three mutants, each caught by its targeted test: a
+  first-space-only token, non-strict `realpath` in place of `stat`, and no
+  verified-identity check. With the fix: restart 38/38, 2212
+  monitor/minimonitor/applink tests, and the restart hook 13/13.
+- **Concern resolutions:** (1) fixed (status_restart.py plus spec step 1).
+  (2) fixed (`_same_file` plus the `verified` exit-wait identity; spec steps
+  1 and 4).
+
+### Change Request 4 (2026-11-29 13:40)
+- **Requested by user:** [medium, blocking] Guessing argument boundaries at
+  whitespace in ps's joined args is ambiguous: with real servers on `d/s.sock`
+  and `d/s.sock x`, the lookup for one returned both pids, and a relative
+  runtime dir beginning with whitespace returned no pid. Use argument
+  boundaries the process itself preserves, or independent evidence, keeping
+  the file-identity and ownership checks; cover distinct sockets and leading
+  whitespace.
+- **Changes made:** Confirmed: the round-3 matcher (kept in a scratch mutant)
+  fails both new real-server tests with exactly the reported outcomes.
+  `status_restart.py` now matches on the process's own evidence:
+  `process_evidence(pid)` returns `(argv, cwd)` from `/proc/<pid>/cmdline`
+  (NUL-separated, so arguments stay whole) and `/proc/<pid>/cwd`. It returns
+  `None` when argv cannot be read, and an empty argv for a zombie.
+  - `argv_index` / `argv_match` need `serve --socket <arg>` adjacent in that
+    argv, with `<arg>` equal to `<sock>` or `_same_file` (stat device and inode;
+    a relative arg is joined to the process's cwd and matches nothing without
+    one). The owner is the argument right before `serve`.
+  - `ps` only lists the candidates (rows containing `serve --socket`). For each
+    one the exact argv decides when it is readable. Otherwise the HEAD-identical
+    exact-spelling text match (`args_match`) is the fallback, so on a platform
+    without `/proc` no alternate spelling is ever guessed (fail closed) and the
+    `lsof` cwd fallback is gone.
+  - `retire_one` re-verifies with the same kind of evidence
+    (`RETIRE_FAILED|evidence_unavailable` when argv can no longer be read).
+    `pid_gone(..., inspect=, verified=)` treats evidence identical to the
+    verified evidence as the same live process, unreadable evidence as not
+    gone, and an empty argv as gone. `describe` takes the script from argv.
+  - `_inspector` gives a faked process table (a non-default `ps`) no real
+    `/proc` evidence, which keeps the fake-ps tests hermetic.
+    `InspectionFailureTests` passes `inspect=` explicitly, since it drives the
+    real `run_ps`.
+  - Removed: the `_token_ends` boundary guessing, the relative-token regex,
+    `process_cwd` and its `lsof` fallback.
+- **Files affected:** `.aitask-scripts/monitor/status_restart.py`,
+  `aidocs/framework/monitor_status_protocol.md` (Restart steps 1, 3 and 4
+  rewritten), `tests/test_monitor_status_restart.py` (`RelativeArgvTests` moved
+  to `inspect=`; new: distinct sockets whose joined args overlap, a leading
+  whitespace runtime dir, the no-`/proc` fallback, a zombie with no argv, and
+  argv spelling and owner cases).
+- **Verification:** the round-3 matcher fails the two new real-server tests
+  (`'<pid1>,<pid2>' != '<pid1>'`, `'-' != '<pid>'`), and the earlier rounds'
+  real-server tests pass on both. With the fix: restart 42/42, 2216
+  monitor/minimonitor/applink tests, and the restart hook 13/13.
+- **Concern resolutions:** fixed (status_restart.py, spec Restart steps 1/3/4).
+  Platform note: without `/proc` (macOS), a server that the old code started
+  with a relative runtime dir is reported `unverified` / `SKIPPED`, the
+  fail-closed outcome, and is stopped by hand or by its idle grace.
+
+### Change Request 5 (2026-11-29 14:20)
+- **Requested by user:** (1) [medium, blocking] Without readable `/proc` argv
+  (macOS), the fallback compares the absolute socket with ps text, so a
+  legacy relative server loses its pid and the owner-scoped retire says
+  `SKIPPED:unverified`; several real-process tests assumed `/proc` with no
+  platform guard. Preserve legacy recognition with reliable process evidence
+  and test both platform paths. (2) [medium, blocking] In the exit wait, with
+  the relative argv readable but the cwd not, the evidence differs from the
+  verified pair, `argv_match` fails, and a live process is reported gone.
+- **Changes made:** (1) Confirmed. `process_evidence` now has a macOS backend:
+  argv from `sysctl(KERN_PROCARGS2)` through ctypes (`_darwin_argv`), parsed by
+  the pure `parse_procargs2` (native int argc, exec path, NUL padding, argc
+  NUL-terminated arguments), and the cwd from `lsof -a -p <pid> -d cwd -Fn`
+  (`_lsof_cwd`, the `n/<path>` field). Backend selection goes through
+  `_has_proc()` / `_platform()`. A platform with neither backend keeps the
+  fail-closed exact-spelling fallback. The real-process alternate-spelling
+  tests carry `requires_process_evidence` (skip with a reason where the
+  platform has no backend). (2) Confirmed. `pid_gone`: when a relative socket
+  argument is read without a cwd, it stays unknown (not gone). When argv
+  cannot be read, it falls back to ps, and only ps args without
+  `serve --socket` (a zombie, a recycled pid) count as gone; unreadable ps
+  stays unknown.
+- **Files affected:** `.aitask-scripts/monitor/status_restart.py`,
+  `aidocs/framework/monitor_status_protocol.md` (Restart steps 1 and 4),
+  `tests/test_monitor_status_restart.py` (`requires_process_evidence` guard;
+  partial-evidence and ps-fallback wait tests; `EvidenceBackendTests`: the
+  procargs2 parser, malformed buffers, darwin plumbing with the syscall
+  stubbed, no backend; `NoBackendFallbackTests`: real servers through the
+  default inspector with no backend).
+- **Verification:** mutants (partial-evidence branch removed; unreadable-argv
+  back to a bare "not gone") each fail their targeted test. With the fix:
+  restart 50/50, 2224 monitor/minimonitor/applink tests, and the restart hook
+  13/13. **Not verified on macOS:** this host is Linux, so the ctypes
+  `sysctl(KERN_PROCARGS2)` call itself never ran. Its parser and plumbing are
+  tested with synthetic buffers and a stubbed syscall, and any failure of the
+  call returns `None`, which is the fail-closed fallback.
+- **Concern resolutions:** (1) fixed (macOS backend plus platform guard and
+  both-path tests); the macOS syscall is unverified on real hardware.
+  (2) fixed (`pid_gone` partial evidence).
+
+### Change Request 6 (2026-11-29 14:55)
+- **Requested by user:** [medium, blocking] The pre-signal recheck treated
+  partial evidence (the same relative argv readable, the cwd not) as `STALE`.
+  With a live legacy server it sent no signal, while the socket kept
+  accepting, and the upgrade hook does not report `STALE`, so a failed restart
+  passed in silence. Apply the exit wait's partial-evidence rule before
+  signalling, return `RETIRE_FAILED:evidence_unavailable`, and cover it
+  separately from losing the whole argv.
+- **Changes made:** Confirmed: the previous recheck fails both new tests.
+  `retire_one`'s recheck now treats evidence with a cwd of `None` whose argv
+  does not match exactly and carries a relative socket argument (the same
+  predicate as `pid_gone`) like unreadable argv: `STALE` only when
+  `kill(pid, 0)` proves the pid gone, otherwise
+  `RETIRE_FAILED:<sock>|evidence_unavailable`, with nothing signalled.
+- **Files affected:** `.aitask-scripts/monitor/status_restart.py`,
+  `aidocs/framework/monitor_status_protocol.md` (Restart step 3),
+  `tests/test_monitor_status_restart.py`: a faked-table test separate from the
+  whole-argv test, and a live legacy server whose cwd is withheld on the
+  recheck only, asserting no signal and that the socket still accepts. The
+  inspector stub is keyed by the server's pid, because discovery also inspects
+  every other `serve --socket` process on the host.
+- **Verification:** the mutant with the previous recheck fails both new
+  tests. With the fix: restart 52/52, 2226 monitor/minimonitor/applink tests,
+  and the restart hook 13/13.
+- **Concern resolutions:** fixed (`retire_one` recheck plus spec step 3).
+
+## Final Implementation Notes
+- **Actual work done:** All three upstream defects are fixed as planned.
+  - `status_paths.runtime_dir()` returns an anchored absolute path
+    (`.absolute()`: no `..` collapsing).
+  - `ensure_server` makes the project root absolute inside the spawn `try`,
+    after the running-server probe, and maps a cwd-less `OSError` to
+    `unsafe_runtime_dir:<e>` and a non-contention `flock` error to
+    `lock_failed:<e>`.
+  - `_commit` builds the next generation on `StreamEncoder.copy()` and adopts
+    it only once the delta and the largest legal snapshot reply (an id of
+    `MAX_ID_CHARS` control characters) both encode.
+
+  Six review rounds then hardened a consequence the plan had not foreseen:
+  `status_restart.py`'s server identification now that every caller passes an
+  absolute socket. It matches on the process's own exact argv and cwd
+  (`process_evidence`: `/proc` on Linux; `sysctl(KERN_PROCARGS2)` plus
+  `lsof -Fn` on macOS), with `stat` device/inode identity for an alternate
+  spelling, and HEAD's exact-spelling text match as the fail-closed fallback.
+  Partial or missing evidence stays unknown in the pre-signal recheck
+  (`RETIRE_FAILED|evidence_unavailable`) and in the exit wait (not gone).
+  Evidence identical to the verified evidence means alive.
+  `frame_from_members` now detaches `discovery`.
+- **Deviations from plan:** The plan never touched `status_restart.py`. It was
+  changed because of review Change Requests 1–6 (see Post-Review Changes);
+  absolutizing `runtime_dir()` would otherwise have stopped `status`,
+  `restart` and the upgrade hook from recognising servers started by the old
+  code with a relative runtime dir. `StreamEncoder.copy()`'s contract and
+  `frame_from_members`' detachment came from the same review.
+- **Issues encountered:**
+  - The `..` semantics review moved the design from `os.path.abspath` to
+    `Path.absolute()`.
+  - Guessing argument boundaries in ps's joined args was found ambiguous
+    (overlapping socket names, leading whitespace), which led to exact argv
+    from the process.
+  - Non-strict `realpath` accepted untraversable paths, which led to `stat`
+    identity.
+  - A live-server test had to key its inspector stub by pid, because
+    discovery also inspects other sessions' real monitor servers on this
+    host.
+  - The full Python suite reports 3 failures not caused by t2387:
+    `test_metadata_writer_inventory` (also fails on HEAD) and two
+    `test_shadow_disposition_surfaces` tests (another session's uncommitted
+    edit to `website/content/docs/workflows/shadow-agent.md`).
+- **Key decisions:**
+  - `.absolute()` over `abspath` (the checked directory is the used one). This
+    diverges from Go's `filepath.Abs` only for symlink-then-`..`, so an
+    advisory note goes to aitasks_go#47_5.
+  - The worst-case reply id is validated as a real message, not computed as
+    byte arithmetic.
+  - Process evidence over ps text; ps only lists candidates.
+  - No untested `lsof`-only heuristics on Linux.
+  - The macOS `sysctl` path is implemented but has not run on real hardware.
+    Its parser and plumbing are tested with synthetic buffers and a stubbed
+    syscall, and any failure falls back to fail-closed.
+  - Snapshot preflight cost: a 1.35 ms median per commit on a 312 KB frame
+    (30 panes + 5 shadows × ~8 KB), well under the 20 ms threshold (post-phase
+    mitigation `measure_snapshot_encode_cost`, done).
+  - The `path` / `status` verbs can still raise for `XDG_RUNTIME_DIR=.` or a
+    relative `HOME` in a deleted cwd. They make no "never raises" promise and
+    are left as they are.
+- **Documentation review:** `aidocs/framework/monitor_status_protocol.md`:
+  level=findings:1, prose=ok, reader=not-run(untagged), claims=ok (7 rounds,
+  final evidence after Change Request 6). Unresolved finding: the page sets no
+  `depth` field. Disposition: left as it is, pre-existing; none of the 35
+  `aidocs/framework/*.md` design docs carry frontmatter. No page was deleted
+  or renamed. The 25 dirty website pages from other sessions were excluded by
+  the user.
+- **Upstream defects identified:**
+  - `.aitask-scripts/monitor/status_server.py:246-256 — _remove_stale_socket lets an OSError other than FileNotFoundError from lstat/unlink (e.g. EACCES on a runtime dir made unreadable) escape ensure_server, breaking its "never raises" contract (only Unavailable is caught at :406-409)`
+  - `tests/test_metadata_writer_inventory.py:186 — .aitask-scripts/lib/doc_review_record.py (from t2369) writes under aitasks/metadata but is not classified in WIRED / KNOWN_UNCOMMITTED / PINNED_FILES, so NewWriterTripwire.test_no_unclassified_file_writes_metadata fails on HEAD`
