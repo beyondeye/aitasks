@@ -5,12 +5,16 @@ depends: [t2335_5]
 issue_type: manual_verification
 status: Implementing
 labels: [sitrep, tui, trails]
+active_gates: []
+active_gates_filtered: []
+active_gates_profile: fast
+active_gates_digest: 4a36c12bb96d.681bafac2cb9.08c6f06389cd
 verifies: [2335]
 premise_baseline: c443f811efd914e808d99dce252774f7a6f398de @ 2026-11-19 05:12
 assigned_to: dario-e@beyond-eye.com
 anchor: 2175
 created_at: 2026-11-19 05:12
-updated_at: 2026-11-29 17:41
+updated_at: 2026-11-29 17:42
 ---
 
 ## Goal
