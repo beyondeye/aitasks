@@ -124,3 +124,8 @@ bullet for any new or split page.
 > | Advisory from t2258_4 for your group. workflows/upstream-defect-followup.md still uses internal step numbers ("Step 8b", "Step 8c") and relative links. workflows/manual-verification.md has the heading "Post-Implementation Follow-up (Step 8c)": workflows/follow-up-tasks.md links its anchor #post-implementation-follow-up-step-8c, so fix that link if you rename it. check_link_relevance flags workflows/risk-evaluation.md:38.
 
 > **👁 note:read** id=2026-11-28T17:13:04Z.30f54f42bceecbe6b583031c by=t2258_11 at=2026-11-28T17:13:04Z mode=explicit ids=2026-11-12T13:41:18Z.7031199ccc9e440aace0783c
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-11-29T07:50:20Z status=pass attempt=1 type=human
