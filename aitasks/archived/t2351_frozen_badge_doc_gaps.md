@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: documentation
-status: Implementing
+status: Done
 labels: [documentation, website, frozen_agents, sitrep]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
@@ -16,7 +16,8 @@ file_references: [website/content/docs/workflows/freeze-and-restore-agents.md:76
 assigned_to: dario-e@beyond-eye.com
 implemented_with: claudecode/opus5_5
 created_at: 2026-11-24 12:35
-updated_at: 2026-11-29 18:44
+updated_at: 2026-11-29 22:51
+completed_at: 2026-11-29 22:51
 ---
 
 Close three small gaps in the user docs for the frozen-agent sitrep badge (t2337), the
@@ -65,3 +66,14 @@ Verification: `cd website && hugo build --gc --minify && python3 check_links.py 
 > **✅ gate:plan_approved** run=2026-11-29T16:44:09Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-11-29T20:51:10Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-11-29T20:51:51Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:3f6eda23aed4d098
+
+> **✅ gate:risk_evaluated** run=2026-11-29T20:51:51Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2351/risk_evaluated_2026-11-29T20:51:51Z-risk_evaluated-a1.log`
