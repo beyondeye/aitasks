@@ -782,5 +782,110 @@ class ResultMessageTests(unittest.TestCase):
                         .startswith("Not sent: the agent is waiting"))
 
 
+
+class PrecheckTests(unittest.IsolatedAsyncioTestCase):
+    """The caller's ``precheck`` (t2335_5): awaited after readiness and the
+    ``after_readiness`` pause, as the last step before the paste; a reason (or
+    a raise) refuses with nothing typed; without one nothing changes."""
+
+    def setUp(self):
+        self.events: list = []
+
+    async def run_(self, mon, precheck=None, pause=None, text=REQ):
+        counter = iter(range(1, 100))
+
+        async def default_pause(phase):
+            self.events.append(f"pause:{phase}")
+
+        return await d.deliver_sitrep_request(
+            mon, ROOT, text, roles=lambda m, r: (True, PANE, None),
+            resolve_agent=lambda t: "claude", pause=pause or default_pause,
+            sleep=_nosleep, nonce=lambda: f"{next(counter):016x}", precheck=precheck)
+
+    async def test_without_a_precheck_the_sequence_is_unchanged(self):
+        mon = FakeMon([REST, REST, SHORT, POST_ENTER], modes=[False, False],
+                      acks=["sent", "sent"])
+        res = await self.run_(mon)
+        self.assertEqual((res.code, res.request), (d.SUBMITTED, REQ))
+        self.assertEqual(mon.events, ["identity", "capture", "capture", "mode",
+                                      "load-buffer", "paste", "capture", "width", "mode",
+                                      "enter", "capture"])
+
+    async def test_it_runs_after_readiness_and_the_pause_before_the_paste(self):
+        mon = FakeMon([REST, REST, SHORT, POST_ENTER], modes=[False, False],
+                      acks=["sent", "sent"])
+        seen = []
+
+        async def precheck():
+            seen.append((list(mon.events), list(self.events)))
+            return ""
+
+        res = await self.run_(mon, precheck=precheck)
+        self.assertEqual(res.code, d.SUBMITTED)
+        self.assertEqual(seen, [(["identity", "capture", "capture", "mode"],
+                                 ["pause:after_readiness"])])
+
+    async def test_a_reason_refuses_with_nothing_typed(self):
+        mon = FakeMon([REST, REST], modes=[False], acks=["sent"])
+
+        async def precheck():
+            return "rev_moved:5->6"
+
+        res = await self.run_(mon, precheck=precheck)
+        self.assertEqual((res.code, res.detail), (f"refused:{d.R_STALE_TARGET}",
+                                                  "rev_moved:5->6"))
+        self.assertNotIn("load-buffer", mon.events)
+        self.assertNotIn("paste", mon.events)
+        self.assertEqual(mon.stdin, [])
+        self.assertIn("changed since the key was pressed", res.message())
+
+    async def test_a_raising_precheck_fails_closed(self):
+        mon = FakeMon([REST, REST], modes=[False], acks=["sent"])
+
+        async def precheck():
+            raise RuntimeError("boom")
+
+        res = await self.run_(mon, precheck=precheck)
+        self.assertEqual((res.code, res.detail), (f"refused:{d.R_STALE_TARGET}",
+                                                  "precheck_error"))
+        self.assertNotIn("paste", mon.events)
+
+    async def test_a_write_during_readiness_is_caught_with_the_real_store(self):
+        """The TUI's own precheck over a real store: the direction changes on
+        disk at the after-readiness checkpoint (after the drain), so a check
+        made before the delivery could not have seen it."""
+        import shutil
+        import tempfile
+        import test_sitrep_tui_app as base
+        from sitrep_tui import sitrep_tui_app as appmod
+        tmp = tempfile.TemporaryDirectory(prefix="sitrep_precheck_")
+        self.addCleanup(tmp.cleanup)
+        shutil.copytree(base._DirFixture.template(), tmp.name, symlinks=True,
+                        dirs_exist_ok=True)
+        root = Path(tmp.name) / "repo"
+        store_dir = root / ".aitask-sitrep"
+        app = appmod.SitrepTuiApp(str(root), str(store_dir))
+        seen_rev, _stamp = base.dir_state(root, "alpha")
+
+        async def write_during(phase):
+            if phase == "after_readiness":
+                base.direction_set(root, "alpha", "--title", "Renamed meanwhile")
+
+        async def precheck():
+            return await app._direction_precheck("alpha", seen_rev)
+
+        for writes, want in ((False, d.SUBMITTED), (True, f"refused:{d.R_STALE_TARGET}")):
+            with self.subTest(writes=writes):
+                mon = FakeMon([REST, REST, SHORT, POST_ENTER], modes=[False, False],
+                              acks=["sent", "sent"])
+                res = await self.run_(mon, precheck=precheck,
+                                      pause=write_during if writes else None)
+                self.assertEqual(res.code, want)
+                if writes:
+                    self.assertTrue(res.detail.startswith(f"rev_moved:{seen_rev}->"))
+                    self.assertNotIn("paste", mon.events)
+                    self.assertEqual(mon.stdin, [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

@@ -48,9 +48,11 @@ for _p in (str(SCRIPTS), str(SCRIPTS / "lib")):
         sys.path.insert(0, _p)
 
 import sitrep_corpus as C  # noqa: E402
+import sitrep_direction as SD  # noqa: E402
 import sitrep_harvest as H  # noqa: E402
 import sitrep_todo as st  # noqa: E402
 from sitrep_tui import sitrep_tui_app as appmod  # noqa: E402
+from sitrep_tui import sitrep_tui_directions as dirs  # noqa: E402
 from sitrep_tui import sitrep_tui_model as model  # noqa: E402
 from sitrep_tui import sitrep_tui_widgets as widgets  # noqa: E402
 from textual.widgets import OptionList, Static, TextArea  # noqa: E402
@@ -232,6 +234,107 @@ def build_fixture(base: Path) -> dict:
             "analysis_ptr": analysis_ptr, "raw_rel": raw_rel, "raw_sha": raw_sha}
 
 
+# -- directions (t2335_5): writer-built direction fixtures ---------------------------
+
+REFRESH = SCRIPTS / "aitask_sitrep_refresh.sh"
+
+
+def item_rev(root, num: int) -> int:
+    line = next(ln for ln in writer(root, "list").splitlines()
+                if ln.startswith(f"ITEM:c{num}|"))
+    return int(line.split("|")[1])
+
+
+def dir_state(root, slug: str) -> tuple:
+    """``(rev, stamp)`` of ``slug`` as the ``directions`` verb prints it
+    (rev 0 for a direction with no block)."""
+    line = next(ln for ln in writer(root, "directions", slug).splitlines()
+                if ln.startswith(f"DIRECTION:{slug}|"))
+    fields = line.split("|")
+    return (0 if fields[1] == "-" else int(fields[1])), fields[2]
+
+
+def assign(root, slug: str, *nums: int) -> None:
+    writer(root, "direction-assign", "--batch",
+           stdin="".join(f"c{n}|{item_rev(root, n)}|{slug}\n" for n in nums))
+
+
+def direction_set(root, slug: str, *args: str, stdin: str = "") -> None:
+    rev, _stamp = dir_state(root, slug)
+    writer(root, "direction-set", slug, "--expect-rev", str(rev) if rev else "absent",
+           *args, stdin=stdin)
+
+
+def summarise(root, slug: str, summary: str, members: str = "=", trails: str = "=",
+              nxt: str = "=") -> None:
+    """Save ``summary`` with a real retained baseline (the refresh's
+    ``snapshot`` verb), as ``>d`` saves one."""
+    p = subprocess.run([str(REFRESH), "snapshot", "--root", str(root)], cwd=str(root),
+                       input=f"{slug}|{members}|{trails}|{nxt}\n", capture_output=True,
+                       text=True, env=_env(), timeout=120)
+    line = next(ln for ln in p.stdout.splitlines() if ln.startswith(f"SNAPSHOT:{slug}|"))
+    digest = line.split("|")[1]
+    direction_set(root, slug, "--summary-file", "-", "--digest", digest,
+                  stdin=summary + "\n")
+
+
+def set_freshness(root, slug: str, freshness: str, checked_at: str, drift: str = "") -> None:
+    rev, stamp = dir_state(root, slug)
+    writer(root, "direction-freshness", "--batch",
+           stdin=f"{slug}|{rev}|{stamp}|{freshness}|{checked_at}|{drift}\n")
+
+
+def rank(root, *slugs: str) -> None:
+    current = [ln.split("|")[0][len("DIRECTION:"):]
+               for ln in writer(root, "directions").splitlines()
+               if ln.startswith("DIRECTION:") and ln.split("|")[3] != "-"]
+    lines = []
+    for slug in slugs:
+        rev, _ = dir_state(root, slug)
+        lines.append(f"{slug}|{rev if rev else 'absent'}\n")
+    writer(root, "direction-rank", "--expect-ranked", ",".join(current) or "-",
+           stdin="".join(lines))
+
+
+def add_directions(root) -> dict:
+    """The directions world on top of the base fixture (which already has
+    `sitrep` -- a block and one member -- and `board` -- situation only):
+
+    * ``alpha`` rank 1, "Alpha work", trail art:trail-demo, next t30, members
+      in all three groups (t30 now, Mobile#42 next, aitasks#t12_3 waiting),
+      a real summary, ``current``;
+    * ``beta`` rank 2, no title, no trail, one member (t31), ``stale`` with
+      ``task_archived:3:t2298+t2299``;
+    * ``gamma`` a member (t32) and NO block: no record.
+    """
+    ids = {}
+    ids["a_now"] = _added(writer(root, "add", "--kind", "task", "--title", "Alpha now",
+                                 "--ref", "t30", "--group", "now"))
+    ids["a_next"] = _added(writer(root, "add", "--kind", "task", "--title", "Alpha next",
+                                  "--ref", "Mobile#42", "--group", "next"))
+    ids["a_wait"] = _added(writer(root, "add", "--kind", "task", "--title", "Alpha wait",
+                                  "--ref", "aitasks#t12_3", "--group", "waiting"))
+    ids["b_one"] = _added(writer(root, "add", "--kind", "task", "--title", "Beta one",
+                                 "--ref", "t31", "--group", "next"))
+    ids["g_one"] = _added(writer(root, "add", "--kind", "task", "--title", "Gamma one",
+                                 "--ref", "t32", "--group", "now"))
+    assign(root, "alpha", ids["a_now"], ids["a_next"], ids["a_wait"])
+    assign(root, "beta", ids["b_one"])
+    assign(root, "gamma", ids["g_one"])
+    direction_set(root, "alpha", "--title", "Alpha work", "--trails", "art:trail-demo",
+                  "--next", "t30")
+    direction_set(root, "beta", "--next", "c%d" % ids["b_one"])
+    rank(root, "alpha", "beta")
+    summarise(root, "alpha", "Alpha is on track; t30 lands next.")
+    set_freshness(root, "alpha", "current", "2026-11-05T11:00:00Z")
+    set_freshness(root, "beta", "stale", "2026-11-05T10:00:00Z", "task_archived:3:t2298+t2299")
+    return ids
+
+
+#: The directions order `add_directions` gives: ranked, then unranked by slug.
+DIRECTIONS_ORDER = ["alpha", "beta", "board", "gamma", "sitrep"]
+
+
 class _Fixture:
     _template: "tempfile.TemporaryDirectory | None" = None
     facts: dict = {}
@@ -244,22 +347,49 @@ class _Fixture:
         return Path(_Fixture._template.name)
 
 
+class _DirFixture:
+    """The base fixture plus ``add_directions``, built once (t2335_5)."""
+    _template: "tempfile.TemporaryDirectory | None" = None
+    ids: dict = {}
+
+    @classmethod
+    def template(cls) -> Path:
+        if cls._template is None:
+            cls._template = tempfile.TemporaryDirectory(prefix="sitrep_tui_dirfx_")
+            shutil.copytree(_Fixture.template(), cls._template.name, symlinks=True,
+                            dirs_exist_ok=True)
+            cls.ids = add_directions(Path(cls._template.name) / "repo")
+        return Path(cls._template.name)
+
+
 def setUpModule():  # noqa: N802
     _Fixture.template()
 
 
+def cleanup_fixtures() -> None:
+    """Remove the built templates AND forget them, so a later module (the
+    request and trail suites reuse ``_DirFixture``) rebuilds instead of
+    copying a deleted directory (t2335_5 review)."""
+    for cls in (_DirFixture, _Fixture):
+        if cls._template is not None:
+            cls._template.cleanup()
+            cls._template = None
+    _Fixture.facts = {}
+    _DirFixture.ids = {}
+
+
 def tearDownModule():  # noqa: N802
-    if _Fixture._template is not None:
-        _Fixture._template.cleanup()
+    cleanup_fixtures()
 
 
 class _Case:
     """Per-test copy of the fixture (symlinks kept as symlinks)."""
 
-    def make_copy(self) -> None:
+    def make_copy(self, template: "Path | None" = None) -> None:
         self._tmp = tempfile.TemporaryDirectory(prefix="sitrep_tui_")
         base = Path(self._tmp.name)
-        shutil.copytree(_Fixture.template(), base, symlinks=True, dirs_exist_ok=True)
+        shutil.copytree(template or _Fixture.template(), base, symlinks=True,
+                        dirs_exist_ok=True)
         # The escape symlink points at the TEMPLATE's outside/ -- re-point it
         # at this copy's so each test is self-contained.
         link = base / "repo" / "escape.md"
@@ -1190,7 +1320,8 @@ class ReloadTests(_AppCase):
             header = str(app.screen_stack[0].query_one("#st-header", Static).content)
             self.assertIn("store unusable", header)
             self.assertEqual(app.screen_stack[0].query_one("#st-tabs").drawn_text,
-                             " All 0 │ Triage 0 │ Tasks 0 │ Recovery 0 │ Watches 0 ")
+                             " All 0 │ Triage 0 │ Tasks 0 │ Recovery 0 │ Watches 0 "
+                             "│ Directions 0 ")
 
 
 class AgeRefreshTests(_AppCase):
@@ -1548,19 +1679,28 @@ TAB_MEMBERS = {
               "unknowntask", "status_ready", "status_postponed", "status_implementing"},
     "recovery": set(),
     "watches": {"watch", "baddate", "trailwatch"},
+    # t2335_5: the Directions tab holds no item.
+    "directions": set(),
 }
 #: The fixture's items whose state is not `open` (not counted on the strip).
 NOT_OPEN = {"question", "dismissed", "done", "unknowntask"}
+#: The fixture's directions: `sitrep` (a member and a block) and `board` (a
+#: block with situation text only). Neither is `current`, so the Directions
+#: tab carries its `!` mark.
+FIXTURE_DIRECTIONS = 2
+#: The Directions tab's mark while a direction is not current.
+FLAG = "!"
 
 
-def _strip_rows(counts, active: str = "all") -> list:
-    return [(t.id, t.label, t.short, t.mark, n, t.id == active)
+def _strip_rows(counts, active: str = "all", flag: str = "") -> list:
+    return [(t.id, t.label, t.short, t.mark, n, t.id == active,
+             flag if t.kind == model.DIRECTIONS_KIND else "")
             for t, n in zip(model.LIST_TABS, counts)]
 
 
-def _strip_line(counts, width: int) -> str:
+def _strip_line(counts, width: int, flag: str = "") -> str:
     return "│".join(text for _id, text, _a in
-                    widgets.strip_segments(_strip_rows(counts), width))
+                    widgets.strip_segments(_strip_rows(counts, flag=flag), width))
 
 
 def recover_item(root, tid: str, category: str, inc: str) -> int:
@@ -1590,8 +1730,13 @@ class ItemTypeTabTests(_Case, unittest.TestCase):
             self.assertIn(kind, (*model.ITEM_TYPES, model.BY_KIND), key)
         self.assertEqual(set(model.KIND_ITEM_TYPE), set(st.KINDS))
         self.assertTrue(set(model.KIND_ITEM_TYPE.values()) <= set(model.ITEM_TYPES))
-        self.assertEqual([t.item_type for t in model.LIST_TABS[1:]], list(model.ITEM_TYPES))
+        item_tabs = [t for t in model.LIST_TABS if t.kind == "items"]
+        self.assertEqual([t.item_type for t in item_tabs[1:]], list(model.ITEM_TYPES))
         self.assertIsNone(model.LIST_TABS[0].item_type)
+        # t2335_5: one non-item tab, last.
+        self.assertEqual([t.id for t in model.LIST_TABS if t.kind != "items"],
+                         ["directions"])
+        self.assertEqual(model.LIST_TABS[-1].kind, model.DIRECTIONS_KIND)
 
     def test_marks_and_shorts_are_distinct(self):
         for field in ("id", "label", "short", "mark"):
@@ -1607,7 +1752,9 @@ class ItemTypeTabTests(_Case, unittest.TestCase):
             holders = [t.id for t in model.LIST_TABS[1:] if t.holds(item, check)]
             want = [k for k, names in TAB_MEMBERS.items() if name in names]
             self.assertEqual(holders, want, name)
+            self.assertEqual(len(holders), 1, name)
             self.assertTrue(model.LIST_TABS[0].holds(item, check), name)
+            self.assertFalse(model.tab_by_id("directions").holds(item, check), name)
 
     def test_recovery_items_open_and_closed(self):
         for state in ("open", "done", "dismissed", "unknown"):
@@ -1622,39 +1769,61 @@ class ItemTypeTabTests(_Case, unittest.TestCase):
         counts = model.tab_counts(self.store, self.checks)
         want = {k: len(names - NOT_OPEN) for k, names in TAB_MEMBERS.items()}
         want["all"] = len(set(self.ids) - NOT_OPEN)
+        want["directions"] = FIXTURE_DIRECTIONS
         self.assertEqual(counts, want)
         self.assertEqual(model.tab_counts(None, {}), {t.id: 0 for t in model.LIST_TABS})
 
     def test_layouts_by_width(self):
-        counts = [14, 2, 9, 0, 3]
+        counts = [14, 2, 9, 0, 3, 2]
         self.assertEqual(_strip_line(counts, 100),
-                         " All 14 │ Triage 2 │ Tasks 9 │ Recovery 0 │ Watches 3 ")
-        self.assertEqual(_strip_line(counts, 45), " All 14 │ Tri 2 │ Tsk 9 │ Rec 0 │ Wat 3 ")
-        self.assertEqual(_strip_line(counts, 30), "All14│Tri2│Tsk9│Rec0│Wat3")
+                         " All 14 │ Triage 2 │ Tasks 9 │ Recovery 0 │ Watches 3 │ Directions 2 ")
+        self.assertEqual(_strip_line(counts, 62),
+                         " All 14 │ Tri 2 │ Tsk 9 │ Rec 0 │ Wat 3 │ Dir 2 ")
+        self.assertEqual(_strip_line(counts, 45), "All14│Tri2│Tsk9│Rec0│Wat3│Dir2")
+        self.assertEqual(_strip_line(counts, 30), "All14│Tri2│Tsk9│Rec0│Wat3│Dir2")
         self.assertEqual(_strip_line(counts, 0),
-                         " All 14 │ Triage 2 │ Tasks 9 │ Recovery 0 │ Watches 3 ",
+                         " All 14 │ Triage 2 │ Tasks 9 │ Recovery 0 │ Watches 3 │ Directions 2 ",
                          "an unknown width draws the full labels")
 
-    def test_mnemonic_layouts_keep_five_distinct_targets_at_30(self):
+    def test_the_flag_follows_the_count_in_every_layout(self):
+        # t2335_5: the Directions tab's `!` (a direction is not current).
+        counts = [14, 2, 9, 0, 3, 2]
+        self.assertEqual(_strip_line(counts, 100, FLAG),
+                         " All 14 │ Triage 2 │ Tasks 9 │ Recovery 0 │ Watches 3 │ Directions 2! ")
+        self.assertEqual(_strip_line(counts, 31, FLAG), "All14│Tri2│Tsk9│Rec0│Wat3│Dir2!")
+        self.assertEqual(_strip_line(counts, 30, FLAG), "A14│?2│T9│R0│W3│D2!")
+        # Capped: the flag is budgeted, never cut.
+        line = _strip_line([10000] * 6, 30, FLAG)
+        self.assertEqual(line, "A99+│?99+│T99+│R99+│W99+│D9+!")
+        self.assertLessEqual(widgets.cell_len(line), 30)
+        # A six-tuple row (no flag element) draws as before.
+        rows6 = [r[:6] for r in _strip_rows(counts)]
+        self.assertEqual(widgets.strip_segments(rows6, 100),
+                         widgets.strip_segments(_strip_rows(counts), 100))
+
+    def test_mnemonic_layouts_keep_six_distinct_targets_at_30(self):
         cases = [
-            ([300, 100, 100, 100, 100], "A300│?100│T100│R100│W100"),        # exact 3-digit
-            ([2000, 1000, 1000, 0, 0], "A2000│?1000│T1000│R0│W0"),          # equal 4-digit
-            ([10000, 1000, 1000, 100, 7900], "A10000│?1000│T1000│R100│W7900"),  # 5-digit fits
-            ([10000] * 5, "A999+│?999+│T999+│R999+│W999+"),                  # genuine overflow
-            ([30010, 10000, 10000, 10000, 10], "A999+│?999+│T999+│R999+│W10"),  # mixed overflow
-            ([10000, 10000, 10000, 10000, 5], "A10000│?10000│T10000│R10000│W5"),  # exact fit
+            ([300, 100, 100, 100, 100, 7], "", "A300│?100│T100│R100│W100│D7"),   # exact 3-digit
+            ([300, 100, 100, 100, 100, 7], FLAG, "A300│?100│T100│R100│W100│D7!"),
+            ([2000, 1000, 1000, 0, 0, 3], "", "A2000│?1000│T1000│R0│W0│D3"),     # equal 4-digit
+            ([10000, 1000, 1000, 100, 7900, 12], "", "A99+│?99+│T99+│R100│W99+│D12"),  # mixed
+            ([10000] * 6, "", "A99+│?99+│T99+│R99+│W99+│D99+"),                   # overflow
+            ([10000] * 6, FLAG, "A99+│?99+│T99+│R99+│W99+│D9+!"),
+            ([30010, 10000, 10000, 10000, 10, 4], "", "A99+│?99+│T99+│R99+│W10│D4"),
+            ([10000, 10000, 10000, 10000, 5, 1], "", "A99+│?99+│T99+│R99+│W5│D1"),
         ]
-        for counts, want in cases:
-            with self.subTest(counts=counts):
-                segs = widgets.strip_segments(_strip_rows(counts), 30)
+        for counts, flag, want in cases:
+            with self.subTest(counts=counts, flag=flag):
+                segs = widgets.strip_segments(_strip_rows(counts, flag=flag), 30)
                 line = "│".join(text for _i, text, _a in segs)
                 self.assertEqual(line, want)
                 self.assertLessEqual(widgets.cell_len(line), 30)
                 self.assertEqual([i for i, _t, _a in segs], [t.id for t in model.LIST_TABS])
                 texts = [t for _i, t, _a in segs]
-                self.assertEqual(len(set(texts)), 5, "distinguishable")
-        self.assertEqual(widgets.cell_len(_strip_line([10000] * 5, 19)), 19)
-        self.assertEqual(_strip_line([10000] * 5, 19), "A9+│?9+│T9+│R9+│W9+")
+                self.assertEqual(len(set(texts)), 6, "distinguishable")
+        # Six tabs fit the capped layout from 23 cells (6 x 3 + 5 separators).
+        self.assertEqual(widgets.cell_len(_strip_line([10000] * 6, 23)), 23)
+        self.assertEqual(_strip_line([10000] * 6, 23), "A9+│?9+│T9+│R9+│W9+│D9+")
 
 
 #: A 30-column pane tall enough that the screen does not scroll: at 30x16 the
@@ -1744,7 +1913,7 @@ class TabTests(_AppCase):
             self.assertEqual(app._tab, "all", "right wraps")
             await pilot.press("left")
             await pilot.pause()
-            self.assertEqual(app._tab, "watches", "left wraps")
+            self.assertEqual(app._tab, "directions", "left wraps to the last tab")
             await self.assert_no_workers(app)
 
     async def test_an_empty_tab_is_selectable_and_highlights_nothing(self):
@@ -1818,13 +1987,14 @@ class TabTests(_AppCase):
             strip = self.strip(app)
             await self.settle(pilot, strip)
             self.assertEqual(strip.size.width, 30)
-            self.assertEqual(strip.drawn_text, "All14│Tri2│Tsk9│Rec0│Wat3")
+            # Six tabs and the Directions mark: the mnemonic layout at 30.
+            self.assertEqual(strip.drawn_text, "A14│?2│T9│R0│W3│D2!")
             self.assert_rendered_whole(strip)
-            self.assertEqual(self.active_segment(strip), "All14")
+            self.assertEqual(self.active_segment(strip), "A14")
             for tab in reversed(model.LIST_TABS):
                 await self.click_tab(pilot, app, tab.id)
                 self.assertEqual(app._tab, tab.id)
-                self.assertTrue(self.active_segment(strip).startswith(tab.short))
+                self.assertTrue(self.active_segment(strip).startswith(tab.mark))
             await pilot.resize_terminal(*SIZE)
             await pilot.pause()
             await self.settle(pilot, strip)
@@ -1832,9 +2002,11 @@ class TabTests(_AppCase):
 
     async def test_large_counts_rendered_and_clicked_at_30(self):
         cases = [
+            ({"all": 300, "triage": 100, "tasks": 100, "recovery": 100,
+              "watches": 100, "directions": 7}, "A300│?100│T100│R100│W100│D7!"),
             ({"all": 10000, "triage": 1000, "tasks": 1000, "recovery": 100,
-              "watches": 7900}, "A10000│?1000│T1000│R100│W7900"),
-            ({t.id: 10000 for t in model.LIST_TABS}, "A999+│?999+│T999+│R999+│W999+"),
+              "watches": 7900, "directions": 12}, "A99+│?99+│T99+│R100│W99+│D12!"),
+            ({t.id: 10000 for t in model.LIST_TABS}, "A99+│?99+│T99+│R99+│W99+│D9+!"),
         ]
         for counts, want in cases:
             with self.subTest(want=want), \
@@ -1858,7 +2030,7 @@ class TabTests(_AppCase):
         leaves the strip fewer than 30 cells. The layout follows the cells it
         really has, and every count and click target stays on screen."""
         counts = {"all": 10000, "triage": 1000, "tasks": 1000, "recovery": 100,
-                  "watches": 7900}
+                  "watches": 7900, "directions": 12}
         with mock.patch.object(model, "tab_counts", return_value=counts):
             app = self.make_app()
             async with app.run_test(size=(30, 16)) as pilot:
@@ -1871,7 +2043,8 @@ class TabTests(_AppCase):
                 self.assertEqual(strip.drawn_text, "".join(
                     t if i == 0 else "│" + t for i, (_id, t, _a) in enumerate(
                         widgets.strip_segments(
-                            [(t.id, t.label, t.short, t.mark, counts[t.id], False)
+                            [(t.id, t.label, t.short, t.mark, counts[t.id], False,
+                              FLAG if t.kind == model.DIRECTIONS_KIND else "")
                              for t in model.LIST_TABS], strip.size.width))))
                 self.assert_rendered_whole(strip)
                 for tab in model.LIST_TABS:
@@ -2048,6 +2221,495 @@ class TabTests(_AppCase):
             await self.open_details(app, pilot, self.ids["task"])
             footer = " ".join(str(w.render()) for w in app.screen.query("FooterKey"))
             self.assertNotIn("Next tab", footer, "inert, hence hidden, on details")
+
+
+# -- the Directions tab (t2335_5) ---------------------------------------------------
+
+STORE_V3 = REPO / "tests" / "fixtures" / "sitrep" / "store_v3"
+
+
+def _mem_store(rows, directions=None) -> st.TodoStore:
+    """An in-memory store: ``rows`` are ``(num, state, group, ref, direction)``."""
+    store = st.TodoStore()
+    for num, state, group, ref, direction in rows:
+        store.items[num] = st.Item(num, num, "task", state, group, "never", ref,
+                                   "script", "", f"item {num}")
+        if direction:
+            store.contexts[num] = st.ContextEntry(background="b", origin=[("agent", "a")],
+                                                  direction=direction)
+    store.directions.update(directions or {})
+    return store
+
+
+class DirectionModelTests(_Case, unittest.TestCase):
+    def setUp(self):
+        self.make_copy(_DirFixture.template())
+        self.addCleanup(self.drop_copy)
+        patcher = mock.patch.dict(os.environ, {"AITASK_SITREP_NOW": NOW})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.dids = _DirFixture.ids
+        self.store = model.load_snapshot(self.store_dir).store
+        self.views = {v.slug: v for v in dirs.direction_views(self.store)}
+
+    def test_order_is_ranked_then_unranked_by_slug(self):
+        views = dirs.direction_views(self.store)
+        self.assertEqual([v.slug for v in views], DIRECTIONS_ORDER)
+        self.assertEqual([v.rank for v in views], [1, 2, 0, 0, 0])
+        self.assertEqual(dirs.direction_views(None), [])
+
+    def test_each_freshness_state(self):
+        v = self.views
+        self.assertEqual((v["alpha"].freshness, v["alpha"].drift), ("current", ()))
+        self.assertEqual(v["beta"].freshness, "stale")
+        self.assertEqual(v["beta"].drift, (("task_archived", 3, ("t2298", "t2299")),))
+        self.assertEqual(v["board"].freshness, "unknown", "a block never checked")
+        # A direction with members and no block has no record: the refresh's
+        # own verdict for it is stale / never_summarized.
+        self.assertFalse(v["gamma"].has_record)
+        self.assertEqual((v["gamma"].freshness, v["gamma"].rev), ("stale", 0))
+        self.assertEqual(v["gamma"].drift, (("never_summarized", 0, ()),))
+        self.assertTrue(dirs.needs_attention(list(v.values())))
+        self.assertFalse(dirs.needs_attention([v["alpha"]]))
+        self.assertEqual([dirs.freshness_word(x) for x in ("current", "stale", "unknown",
+                                                           "odd")],
+                         ["current", "STALE", "unknown", "odd"])
+
+    def test_every_refresh_reason_code_has_text(self):
+        self.assertEqual(set(dirs.REASON_TEXT), set(SD.VOCABULARY))
+        for code, text in dirs.REASON_TEXT.items():
+            self.assertTrue(text and text != code, code)
+
+    def test_reason_rendering(self):
+        self.assertEqual(dirs.reason_text(("task_archived", 3, ["t1", "t2"])),
+                         "task archived: t1, t2 (+1 more)")
+        self.assertEqual(dirs.reason_text(("member_added", 1, ["c4"])), "item added: c4")
+        self.assertEqual(dirs.reason_text(("inputs_changed", 0, [])), "inputs changed")
+        self.assertEqual(dirs.reason_text(("trail_stale", 4, [])), "trail drifted (4)")
+        self.assertEqual(dirs.reason_text(("brand_new_code", 2, ["x"])),
+                         "brand_new_code: x (+1 more)", "an unknown code is shown raw")
+        self.assertEqual(dirs.reason_text("garbage"), "garbage", "never raises")
+
+    def test_rows_are_two_lines_and_the_second_follows_the_freshness(self):
+        now = model.resolve_now()
+        rows = {slug: dirs.direction_row_text(v, now).split("\n")
+                for slug, v in self.views.items()}
+        for slug, lines in rows.items():
+            self.assertEqual(len(lines), 2, slug)
+            self.assertTrue(lines[1].startswith(dirs.LINE2_INDENT), slug)
+        self.assertEqual(rows["alpha"][1].strip(), "Alpha is on track; t30 lands next.")
+        self.assertEqual(rows["beta"][1].strip(), "task archived: t2298, t2299 (+1 more)",
+                         "a STALE row shows its first drift reason, not the summary")
+        self.assertEqual(rows["gamma"][1].strip(), "never summarised")
+        self.assertEqual(rows["board"][1].strip(), "(no summary yet)")
+        self.assertIn("current", rows["alpha"][0])
+        self.assertIn("1h ago", rows["alpha"][0])
+        self.assertIn("3 items", rows["alpha"][0])
+        self.assertIn("t30", rows["alpha"][0])
+        self.assertTrue(rows["alpha"][0].endswith("Alpha work"))
+        self.assertTrue(rows["beta"][0].startswith("2  STALE"))
+        self.assertTrue(rows["beta"][0].endswith(" beta"), "no title: the slug")
+        self.assertTrue(rows["gamma"][0].startswith("-  STALE"), "unranked")
+
+    def test_header_and_rows_align(self):
+        header = dirs.direction_header_text()
+        line1 = dirs.direction_row_text(self.views["alpha"], model.resolve_now()).split("\n")[0]
+        for heading, value in (("Fresh", "current"), ("Items", "3 items"), ("Next", "t30"),
+                               ("Direction", "Alpha work")):
+            self.assertEqual(line1.index(value), header.index(heading), heading)
+        long_next = dataclasses_replace(self.views["alpha"], next="proj#1234_56")
+        line1 = dirs.direction_row_text(long_next, model.resolve_now()).split("\n")[0]
+        self.assertEqual(line1.index("Alpha work"), header.index("Direction"),
+                         "a long next is cut to its cell")
+        self.assertIn("proj#1234…", line1)
+
+    def test_a_rank_keeps_all_its_digits_and_the_columns_align(self):
+        base_view = self.views["alpha"]
+        views = [dataclasses_replace(base_view, slug=f"r{n}", rank=n) for n in (1, 100, 101)]
+        rank_w = dirs.rank_width(views)
+        self.assertEqual(rank_w, 3)
+        self.assertEqual(dirs.rank_width([self.views["gamma"]]), 2, "the minimum")
+        header = dirs.direction_header_text(rank_w)
+        now = model.resolve_now()
+        firsts = [dirs.direction_row_text(v, now, rank_w).split("\n")[0] for v in views]
+        self.assertEqual([f.split()[0] for f in firsts], ["1", "100", "101"],
+                         "never cut to 1…")
+        for line in firsts:
+            self.assertEqual(line.index("current"), header.index("Fresh"))
+            self.assertEqual(line.index("Alpha work"), header.index("Direction"))
+
+    def test_the_highlight_set(self):
+        ids, unsendable = dirs.direction_task_ids(self.store, "alpha")
+        self.assertEqual(ids, ["30", "aitasks#12_3"])
+        self.assertEqual(unsendable, ["Mobile#42"])
+        store = _mem_store([(1, "open", "now", "t5", "d"), (2, "done", "now", "t6", "d"),
+                            (3, "unknown", "next", "t5", "d"),
+                            (4, "open", "now", "recover:t7", "d"),
+                            (5, "open", "now", "mobile.app#9", "d"),
+                            (6, "open", "now", "push:main@abcdef1", "d"),
+                            (7, "open", "now", "proj#t8_2", "d")])
+        self.assertEqual(dirs.direction_task_ids(store, "d"),
+                         (["5", "7", "proj#8_2"], ["mobile.app#9"]),
+                         "closed skipped, duplicate collapsed, recover named, a "
+                         "push ref is no task")
+        self.assertEqual(dirs.direction_task_ids(None, "d"), ([], []))
+
+    def test_the_title_sent_is_never_the_slug_fallback(self):
+        self.assertEqual(dirs.highlight_title(self.views["alpha"]), "Alpha work")
+        self.assertIsNone(dirs.highlight_title(self.views["beta"]), "untitled")
+        self.assertEqual(self.views["beta"].title, "beta", "displayed as the slug")
+        ok = dataclasses_replace(self.views["alpha"], record_title="x" * 120)
+        self.assertEqual(dirs.highlight_title(ok), "x" * 120)
+
+    def test_current_rev(self):
+        self.assertEqual(dirs.current_rev(self.store, "gamma"), 0)
+        self.assertEqual(dirs.current_rev(self.store, "alpha"),
+                         self.store.directions["alpha"].rev)
+        self.assertIsNone(dirs.current_rev(self.store, "nope"))
+        self.assertIsNone(dirs.current_rev(None, "alpha"))
+
+    def test_counts_and_texts(self):
+        self.assertEqual(model.tab_counts(self.store)["directions"], len(DIRECTIONS_ORDER))
+        self.assertEqual(dirs.unassigned_text(1), "1 item in no direction")
+        self.assertEqual(dirs.unassigned_text(0), "0 items in no direction")
+
+    def test_a_format_3_store_reads(self):
+        snap = model.load_snapshot(str(STORE_V3))
+        self.assertEqual(snap.todo_error, "")
+        views = dirs.direction_views(snap.store)
+        # Its recovery item names `sitrep` explicitly, so no crashed-agents.
+        self.assertEqual([v.slug for v in views], ["board", "sitrep"])
+        for v in views:
+            self.assertEqual(v.rev, 0, v.slug)
+            self.assertEqual(len(dirs.direction_row_text(v, model.resolve_now())
+                                 .split("\n")), 2)
+
+
+def dataclasses_replace(view, **kw):
+    import dataclasses
+    return dataclasses.replace(view, **kw)
+
+
+class _DirAppCase(_AppCase):
+    def setUp(self):
+        self.make_copy(_DirFixture.template())
+        self.addCleanup(self.drop_copy)
+        patcher = mock.patch.dict(os.environ, {"AITASK_SITREP_NOW": NOW})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.dids = _DirFixture.ids
+
+    async def to_dirs(self, app, pilot) -> None:
+        app._select_tab("directions")
+        await pilot.pause()
+
+    def row_ids(self, app) -> list:
+        ol = self.main_list(app)
+        return [ol.get_option_at_index(i).id for i in range(ol.option_count)]
+
+    def select_row(self, app, oid: str) -> None:
+        ol = self.main_list(app)
+        ol.highlighted = ol.get_option_index(oid)
+        app.refresh_bindings()
+
+    async def open_direction(self, app, pilot, slug: str):
+        self.select_row(app, f"dir:{slug}")
+        await pilot.press("enter")
+        await pilot.pause()
+        self.assertIsInstance(app.screen, appmod.DirectionDetailScreen)
+        return app.screen
+
+
+class DirectionsTabTests(_DirAppCase):
+    async def test_the_tab_is_last_and_counts_directions_with_a_mark(self):
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            strip = app.screen_stack[0].query_one("#st-tabs", widgets.ItemTabStrip)
+            self.assertEqual(strip.spans[-1][2], "directions")
+            self.assertTrue(strip.drawn_text.endswith(" Directions 5! "), strip.drawn_text)
+            with mock.patch.object(appmod.dirs, "needs_attention", return_value=False):
+                app._render_tabs()
+            self.assertTrue(strip.drawn_text.endswith(" Directions 5 "), strip.drawn_text)
+
+    async def test_rows_in_order_then_the_no_direction_line(self):
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            await self.to_dirs(app, pilot)
+            self.assertEqual(self.row_ids(app),
+                             [f"dir:{s}" for s in DIRECTIONS_ORDER] + ["unassigned"])
+            ol = self.main_list(app)
+            self.assertEqual(ol.highlighted_option.id, "dir:alpha", "first row on switch")
+            self.assertEqual(self.label(ol, "dir:alpha").count("\n"), 1)
+            n = len(st.unassigned_items(app.store))
+            self.assertEqual(self.label(ol, "unassigned"), dirs.unassigned_text(n))
+            self.assertFalse(ol.get_option("unassigned").disabled)
+            columns = str(app.screen_stack[0].query_one("#st-columns", Static).content)
+            self.assertEqual(columns, dirs.direction_header_text())
+            self.assertEqual(app._order, [], "no item rows on this tab")
+
+    async def test_the_empty_state_names_the_effective_key(self):
+        import keybinding_registry
+        real = keybinding_registry.resolve_key
+
+        def remap(scope, action, default=None):
+            return "X" if action == "request_directions" else real(scope, action, default)
+
+        app = self.make_app()
+        with mock.patch.object(appmod.dirs, "direction_views", return_value=[]), \
+                mock.patch.object(keybinding_registry, "resolve_key", side_effect=remap):
+            async with app.run_test(size=SIZE) as pilot:
+                await pilot.pause()
+                await self.to_dirs(app, pilot)
+                self.assertEqual(self.row_ids(app), ["dirnone", "unassigned"])
+                ol = self.main_list(app)
+                self.assertTrue(ol.get_option("dirnone").disabled)
+                self.assertIn("press X to ask the agent to propose them (>d)",
+                              self.label(ol, "dirnone"))
+                self.assertEqual(ol.highlighted_option.id, "unassigned")
+
+    async def test_the_no_direction_line_opens_all_filtered_and_f_or_a_switch_clears(self):
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            want = {f"c{n}" for n in st.unassigned_items(app.store)}
+            await self.to_dirs(app, pilot)
+            self.select_row(app, "unassigned")
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertEqual(app._tab, "all")
+            self.assertTrue(app._unassigned_only)
+            self.assertEqual(set(app._order), want, "exactly the items in no direction")
+            header = str(app.screen_stack[0].query_one("#st-header", Static).content)
+            self.assertIn("in no direction (F clears)", header)
+            self.assertTrue(app.check_action("clear_label_filter", ()))
+            await pilot.press("F")
+            await pilot.pause()
+            self.assertFalse(app._unassigned_only)
+            self.assertGreater(len(app._order), len(want))
+            # Again, then a tab switch clears it too.
+            await self.to_dirs(app, pilot)
+            self.select_row(app, "unassigned")
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertTrue(app._unassigned_only)
+            await pilot.press("right")
+            await pilot.pause()
+            self.assertFalse(app._unassigned_only)
+
+    async def test_enter_opens_the_details_with_groups_and_trails(self):
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            await self.to_dirs(app, pilot)
+            screen = await self.open_direction(app, pilot, "alpha")
+            body = screen.body_text(model.resolve_now())
+            for want in ("Rank        1", "Freshness   current · checked", "Next        t30",
+                         "Items       3 open, 3 in all", "Trails      1 linked",
+                         "Alpha is on track; t30 lands next."):
+                self.assertIn(want, body)
+            links = screen.query_one("#dd-links", OptionList)
+            ids = [links.get_option_at_index(i).id for i in range(links.option_count)]
+            d = self.dids
+            self.assertEqual(ids, ["hdr:now", f"item:{d['a_now']}", "hdr:next",
+                                   f"item:{d['a_next']}", "hdr:waiting",
+                                   f"item:{d['a_wait']}", "trail:art:trail-demo"])
+            self.assertEqual([str(links.get_option(h).prompt) for h in
+                              ("hdr:now", "hdr:next", "hdr:waiting")],
+                             ["Now (1)", "Next (1)", "Waiting (1)"])
+            self.assertEqual(screen.direction_slug, "alpha")
+            self.assertEqual(screen.direction_rev, app.store.directions["alpha"].rev)
+            links.highlighted = links.get_option_index(f"item:{d['a_now']}")
+            links.focus()
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, appmod.ItemDetailScreen)
+            self.assertEqual(app.screen.item_num, d["a_now"])
+
+    async def test_details_without_a_trail_or_a_record(self):
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            await self.to_dirs(app, pilot)
+            screen = await self.open_direction(app, pilot, "beta")
+            body = screen.body_text(model.resolve_now())
+            self.assertIn("Drift\n- task archived: t2298, t2299 (+1 more)", body)
+            self.assertIn("No summary yet.", body)
+            self.assertIn("No situation text.", body)
+            links = screen.query_one("#dd-links", OptionList)
+            row = links.get_option("trailnone")
+            self.assertTrue(row.disabled)
+            self.assertIn("No linked trail — D asks the agent to re-summarise (>d beta)",
+                          str(row.prompt))
+            await pilot.press("escape")
+            await pilot.pause()
+            screen = await self.open_direction(app, pilot, "gamma")
+            self.assertIn("Record      none yet", screen.body_text(model.resolve_now()))
+            await pilot.press("escape")
+            await pilot.pause()
+            screen = await self.open_direction(app, pilot, "board")
+            self.assertIn("Situation\nBoard work is idle.",
+                          screen.body_text(model.resolve_now()))
+
+    async def test_the_situation_pane_and_item_keys_are_hidden_on_the_tab(self):
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            pane = app.screen_stack[0].query_one("#st-situation")
+            self.assertFalse(pane.has_class("hidden"))
+            await self.to_dirs(app, pilot)
+            self.assertTrue(pane.has_class("hidden"))
+            for action in ("toggle_closed", "filter_labels", "clear_label_filter",
+                           "toggle_situation", "dismiss_item", "pick_task",
+                           "open_in_board", "show_push", "request_triage"):
+                self.assertFalse(app.check_action(action, ()), action)
+            self.assertTrue(app.check_action("open_item", ()))
+            self.assertTrue(app.check_action("next_tab", ()))
+            await pilot.press("left")
+            await pilot.pause()
+            self.assertFalse(pane.has_class("hidden"))
+
+    async def test_ages_follow_the_clock_and_a_reload_keeps_the_row(self):
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            await self.to_dirs(app, pilot)
+            ol = self.main_list(app)
+            self.assertIn("1h ago", self.label(ol, "dir:alpha"))
+            os.environ["AITASK_SITREP_NOW"] = "2026-11-05T14:30:00Z"
+            app._refresh_ages()
+            self.assertIn("3h ago", self.label(ol, "dir:alpha"))
+            self.select_row(app, "dir:gamma")
+            writer(self.root, "add", "--kind", "task", "--title", "New", "--group", "now")
+            await app._poll_store()
+            await pilot.pause()
+            self.assertEqual(ol.highlighted_option.id, "dir:gamma", "kept by id")
+            self.assertEqual(app._tab, "directions")
+
+    async def test_a_failed_reload_attempt_is_never_a_usable_store(self):
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            self.assertTrue(await app._reload_now())
+            with mock.patch.object(model, "load_snapshot",
+                                   side_effect=RuntimeError("read failed")):
+                self.assertFalse(await app._reload_now(),
+                                 "the cached store proves nothing")
+                await app._poll_store()          # the timer path never raises
+            self.assertIsNotNone(app.store)
+            self.assertEqual(app.todo_error, "")
+            self.assertTrue(await app._reload_now(), "a later good read")
+
+    def _views_rev(self, app, slug: str) -> int:
+        return dirs.find_view(app._dir_views, slug).rev
+
+    async def test_a_failed_apply_is_retried_against_the_same_bytes(self):
+        """One generation or none: a failure while deriving the views keeps
+        the old store AND views, and the next read re-applies the same bytes
+        (the digest is not marked applied) instead of skipping them."""
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            old = app.store.directions["alpha"].rev
+            direction_set(self.root, "alpha", "--title", "Retried")
+            real = dirs.direction_views
+            calls = []
+
+            def once(store):
+                calls.append(1)
+                if len(calls) == 1:
+                    raise RuntimeError("views failed")
+                return real(store)
+
+            with mock.patch.object(appmod.dirs, "direction_views", side_effect=once):
+                self.assertFalse(await app._reload_now())
+                self.assertEqual(app.store.directions["alpha"].rev, old, "old store kept")
+                self.assertEqual(self._views_rev(app, "alpha"), old, "old views kept")
+                self.assertIsNone(app._digest, "not marked applied")
+                self.assertTrue(await app._reload_now(), "the retry applies")
+            new = app.store.directions["alpha"].rev
+            self.assertGreater(new, old)
+            self.assertEqual(self._views_rev(app, "alpha"), new, "store and views agree")
+            self.assertEqual(len(calls), 2, "the same bytes were parsed and applied again")
+
+    async def test_a_failed_render_after_the_commit_is_redrawn_on_retry(self):
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            await self.to_dirs(app, pilot)
+            direction_set(self.root, "alpha", "--title", "Redrawn")
+            real = app._rebuild_list
+            calls = []
+
+            def once(*a, **k):
+                calls.append(1)
+                if len(calls) == 1:
+                    raise RuntimeError("render failed")
+                return real(*a, **k)
+
+            with mock.patch.object(app, "_rebuild_list", side_effect=once):
+                self.assertFalse(await app._reload_now())
+                rev = app.store.directions["alpha"].rev
+                self.assertEqual(self._views_rev(app, "alpha"), rev, "one generation")
+                self.assertIsNone(app._digest)
+                self.assertTrue(await app._reload_now())
+            await pilot.pause()
+            self.assertEqual(app._dir_revs["alpha"], rev, "the list was redrawn")
+            self.assertIn("Redrawn", app._dir_labels["dir:alpha"])
+
+    async def test_wide_ranks_render_whole_in_the_tab(self):
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            app._dir_views = [dataclasses_replace(v, rank=100 + i)
+                              for i, v in enumerate(app._dir_views[:2])] + app._dir_views[2:]
+            await self.to_dirs(app, pilot)
+            ol = self.main_list(app)
+            self.assertTrue(self.label(ol, "dir:alpha").startswith("100 "))
+            self.assertTrue(self.label(ol, "dir:beta").startswith("101 "))
+            columns = str(app.screen_stack[0].query_one("#st-columns", Static).content)
+            self.assertEqual(columns, dirs.direction_header_text(3))
+
+    async def test_two_lines_per_direction_cut_never_wrapped_at_80_columns(self):
+        direction_set(self.root, "alpha", "--title", "A" * 40 + " long title " * 6)
+        for size in ((80, 20), (80, 16)):
+            with self.subTest(size=size):
+                app = self.make_app()
+                async with app.run_test(size=size) as pilot:
+                    await pilot.pause()
+                    await self.to_dirs(app, pilot)
+                    await pilot.pause()
+                    ol = self.main_list(app)
+                    width = ol.scrollable_content_region.width
+                    rendered = ["".join(seg.text for seg in ol.render_line(y)).rstrip()
+                                for y in range(ol.size.height)]
+                    want = []
+                    now = model.resolve_now()
+                    for view in app._dir_views:
+                        for line in dirs.direction_row_text(view, now).split("\n"):
+                            want.append(line if widgets.cell_len(line) <= width
+                                        else line[:width - 1] + "…")
+                    shown = min(len(want), ol.size.height)
+                    self.assertGreaterEqual(shown, 8, "four directions in a short pane")
+                    # Every row is exactly its two lines, each cut to the width:
+                    # a wrap would shift every later line.
+                    self.assertEqual(rendered[:shown], [w.rstrip() for w in want[:shown]])
+                    self.assertTrue(rendered[0].endswith("…"), "the long title is cut")
+                    for line in rendered:
+                        self.assertLessEqual(widgets.cell_len(line), width)
+
+    async def test_a_format_3_store_renders_the_tab(self):
+        root = Path(self._tmp.name) / "v3"
+        shutil.copytree(STORE_V3, root / ".aitask-sitrep")
+        app = appmod.SitrepTuiApp(str(root), str(root / ".aitask-sitrep"),
+                                  reload_interval=3600.0)
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            self.assertEqual(app.todo_error, "")
+            await self.to_dirs(app, pilot)
+            self.assertEqual(self.row_ids(app), ["dir:board", "dir:sitrep", "unassigned"])
+            self.assertIn("unknown", self.label(self.main_list(app), "dir:board"))
 
 
 class LauncherTests(unittest.TestCase):

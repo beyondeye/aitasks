@@ -54,19 +54,39 @@ def tearDownModule():  # noqa: N802
 
 class FakeDeliver:
     """The app's ``deliver`` seam: records each line; answers ``result`` (a
-    code), optionally holding until ``release`` is set."""
+    code), optionally holding until ``release`` is set.
+
+    Like the real delivery it awaits a ``precheck`` (t2335_5) at its
+    after-readiness point and types nothing when it returns a reason;
+    ``during_readiness`` (async) runs inside the readiness window, before it.
+    ``typed`` holds the lines that got past the precheck."""
 
     def __init__(self, code: str = delivery.SUBMITTED, detail: str = "", hold: bool = False):
         self.lines: list = []
+        self.typed: list = []
+        self.prechecked: list = []
         self.code = code
         self.detail = detail
+        self.during_readiness = None
         self.release = asyncio.Event()
         if not hold:
             self.release.set()
 
-    async def __call__(self, line: str):
+    async def __call__(self, line: str, precheck=None):
         self.lines.append(line)
+        self.prechecked.append(precheck is not None)
         await self.release.wait()
+        if self.during_readiness is not None:
+            await self.during_readiness()
+        if precheck is not None:
+            try:
+                stale = await precheck()
+            except Exception:  # noqa: BLE001 - fails closed, as the real one
+                stale = "precheck_error"
+            if stale:
+                return delivery.DeliveryResult(
+                    f"{delivery.REFUSED}:{delivery.R_STALE_TARGET}", stale, line)
+        self.typed.append(line)
         return delivery.DeliveryResult(self.code, self.detail, line)
 
 
@@ -126,6 +146,21 @@ class BuildRequestTests(unittest.TestCase):
         self.assertEqual(reqs.build_request(by["request_pick_advice"]), ">p")
         self.assertEqual(reqs.build_request(by["request_ask"], it, text="  why   {x}?  "),
                          ">q c12 why {x}?")
+
+    def test_the_directions_lines(self):
+        by = reqs.REQUESTS_BY_ACTION
+        d = by["request_directions"]
+        self.assertEqual((d.key, d.label, d.template, d.bare),
+                         ("D", "Summarise", ">d {direction}", ">d"))
+        self.assertEqual(reqs.build_request(d, direction="alpha"), ">d alpha")
+        self.assertEqual(reqs.build_request(d, direction=""), ">d", "store-wide")
+        self.assertEqual(reqs.build_request(d), ">d", "nothing in view: store-wide")
+        for bad in ("Alpha", "a b", "-x", "a{b}", "a\nb"):
+            self.assertEqual(reqs.build_request(d, direction=bad), "", bad)
+        # A template with no bare form still refuses an empty direction.
+        self.assertEqual(reqs.build_request(by["request_situation"], direction=""), "")
+        self.assertEqual(reqs.build_request(by["request_situation"], direction="beta"),
+                         ">w beta")
 
     def test_unbuildable_requests_are_empty(self):
         by = reqs.REQUESTS_BY_ACTION
@@ -389,6 +424,327 @@ class SendTests(_ReqCase):
             body = screen.body_text(model.resolve_now())
         self.assertIn("Press  g  to have the sitrep agent", body)
         self.assertIn(f">t c{self.ids['triage']}", body)
+
+
+# -- the direction request (t2335_5) ------------------------------------------------
+
+class _DirReqCase(_ReqCase, ta._DirCase):
+    async def open_direction(self, app, pilot, slug: str):
+        await self.to_directions(app, pilot)
+        self.select_row(app, f"dir:{slug}")
+        await pilot.press("enter")
+        await pilot.pause()
+        self.assertIsInstance(app.screen, appmod.DirectionDetailScreen)
+        return app.screen
+
+    def rename_on_disk(self, title: str = "Renamed meanwhile"):
+        async def write():
+            ta.base.direction_set(self.root, "alpha", "--title", title)
+        return write
+
+    async def settled(self, app, pilot):
+        await self.until(pilot, lambda: not app._request_inflight, "settled")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+
+class DirectionRequestTests(_DirReqCase):
+    async def test_where_the_key_is_shown(self):
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await self.started(app, pilot)
+            self.assertFalse(self.shown(app, "request_directions"), "item tabs: hidden")
+            await self.open_details(app, pilot, self.ids["task"])
+            self.assertFalse(self.shown(app, "request_directions"), "item details")
+            await pilot.press("escape")
+            await pilot.pause()
+            await self.to_directions(app, pilot)
+            for oid in ("dir:alpha", "dir:gamma", "unassigned"):
+                self.select_row(app, oid)
+                self.assertTrue(self.shown(app, "request_directions"), oid)
+            screen = await self.open_direction(app, pilot, "beta")
+            self.assertTrue(self.shown(app, "request_directions"), "direction details")
+            self.assertTrue(self.shown(app, "request_pick_advice"), ">p is store-wide")
+            for action in reqs.ITEM_REQUESTS:
+                self.assertFalse(self.shown(app, action), action)
+            self.assertIs(app.screen, screen)
+
+    async def test_hidden_while_the_agent_does_not_run(self):
+        app = self.make_app(probe=(True, None, "%2"))
+        async with app.run_test(size=SIZE) as pilot:
+            await self.until(pilot, lambda: app.agent_state == "absent", "absent")
+            await self.to_directions(app, pilot)
+            self.assertFalse(self.shown(app, "request_directions"))
+
+    async def test_the_lines_sent(self):
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await self.started(app, pilot)
+            await self.to_directions(app, pilot)
+            self.select_row(app, "dir:alpha")
+            await pilot.press("D")
+            await self.settled(app, pilot)
+            self.select_row(app, "unassigned")
+            await pilot.press("D")
+            await self.settled(app, pilot)
+            await self.open_direction(app, pilot, "gamma")
+            await pilot.press("D")
+            await self.settled(app, pilot)
+        self.assertEqual(self.deliver.typed, [">d alpha", ">d", ">d gamma"])
+        self.assertEqual(self.deliver.prechecked, [True, False, True],
+                         "only a named direction is re-checked")
+
+    async def test_the_empty_state_sends_the_store_wide_form(self):
+        app = self.make_app()
+        with mock.patch.object(appmod.dirs, "direction_views", return_value=[]):
+            async with app.run_test(size=SIZE) as pilot:
+                await self.started(app, pilot)
+                await self.to_directions(app, pilot)
+                ol = app.screen_stack[0].query_one("#st-list")
+                ol.highlighted = None
+                app.refresh_bindings()
+                self.assertTrue(self.shown(app, "request_directions"))
+                await pilot.press("D")
+                await self.settled(app, pilot)
+        self.assertEqual(self.deliver.typed, [">d"])
+
+    async def test_a_change_during_readiness_types_nothing_from_the_row(self):
+        app = self.make_app()
+        self.deliver.during_readiness = self.rename_on_disk()
+        async with app.run_test(size=SIZE) as pilot:
+            await self.started(app, pilot)
+            await self.to_directions(app, pilot)
+            drawn = app._dir_revs["alpha"]
+            self.select_row(app, "dir:alpha")
+            await pilot.press("D")
+            await self.settled(app, pilot)
+            self.assertEqual(self.deliver.lines, [">d alpha"], "the fast check passed")
+            self.assertEqual(self.deliver.typed, [], "the precheck refused")
+            self.assertIsInstance(app.screen, actions.ResultDialog)
+            self.assertIn(f"result: {actions.STALE_TARGET_CODE}", app.screen.body_text())
+            self.assertTrue(self.toast_with("alpha changed since the row was drawn — "
+                                            "press D again"))
+            self.assertGreater(app._dir_revs["alpha"], drawn, "the ordered reload drew it")
+            await pilot.press("escape")
+            await pilot.pause()
+            # Positive control: nothing changes now, so the same key types.
+            self.deliver.during_readiness = None
+            self.select_row(app, "dir:alpha")
+            await pilot.press("D")
+            await self.settled(app, pilot)
+        self.assertEqual(self.deliver.typed, [">d alpha"])
+
+    async def test_a_change_during_readiness_types_nothing_from_details(self):
+        app = self.make_app()
+        self.deliver.during_readiness = self.rename_on_disk()
+        async with app.run_test(size=SIZE) as pilot:
+            await self.started(app, pilot)
+            first = await self.open_direction(app, pilot, "alpha")
+            await pilot.press("D")
+            await self.settled(app, pilot)
+            self.assertEqual(self.deliver.typed, [])
+            self.assertIsInstance(app.screen, actions.ResultDialog)
+            await pilot.press("escape")
+            await pilot.pause()
+            screen = app.screen
+            self.assertIsInstance(screen, appmod.DirectionDetailScreen)
+            self.assertIsNot(screen, first, "replaced")
+            self.assertEqual(screen.direction_rev, app.store.directions["alpha"].rev,
+                             "from the applied store")
+            self.assertIn("Renamed meanwhile", str(screen.query_one("#dd-title").content))
+            self.assertTrue(self.toast_with("details refreshed; press D again"))
+
+    async def test_a_store_damaged_during_readiness_types_nothing(self):
+        app = self.make_app()
+
+        async def damage():
+            ta._damage(self.store_dir)
+
+        self.deliver.during_readiness = damage
+        async with app.run_test(size=SIZE) as pilot:
+            await self.started(app, pilot)
+            first = await self.open_direction(app, pilot, "alpha")
+            await pilot.press("D")
+            await self.settled(app, pilot)
+            self.assertEqual(self.deliver.typed, [])
+            self.assertIsInstance(app.screen, actions.ResultDialog)
+            self.assertIn("detail: store_unreadable:", app.screen.body_text())
+            self.assertTrue(app.todo_error, "the ordered reload saw the damage")
+            await pilot.press("escape")
+            await pilot.pause()
+            self.assertIs(app.screen, first, "not replaced from the cached store")
+            self.assertTrue(self.toast_with("the store could not be read"))
+            self.assertFalse(app._request_inflight)
+
+    async def test_a_transient_read_failure_says_try_again_not_restore(self):
+        """A reload that RAISED (no store problem diagnosed) is not a damaged
+        store: the hint is a retry, and Restore stays out of it."""
+        app = self.make_app()
+        patcher = mock.patch.object(model, "load_snapshot",
+                                    side_effect=RuntimeError("read failed"))
+
+        async def flaky():
+            patcher.start()
+
+        self.deliver.during_readiness = flaky
+        try:
+            async with app.run_test(size=SIZE) as pilot:
+                await self.started(app, pilot)
+                first = await self.open_direction(app, pilot, "alpha")
+                await pilot.press("D")
+                await self.settled(app, pilot)
+                patcher.stop()
+                self.assertEqual(self.deliver.typed, [])
+                self.assertIsInstance(app.screen, actions.ResultDialog)
+                self.assertIn("precheck_error", app.screen.body_text())
+                await pilot.press("escape")
+                await pilot.pause()
+                self.assertIs(app.screen, first, "not replaced from the cached store")
+                self.assertEqual(app.todo_error, "")
+                self.assertTrue(self.toast_with(
+                    "alpha: the store could not be re-read just now — nothing sent; "
+                    "press D to try again"))
+                self.assertFalse(self.toast_with("restore"))
+                self.assertFalse(app._request_inflight)
+        finally:
+            mock.patch.stopall()
+
+    async def test_the_fast_check_refuses_details_opened_before_a_poll(self):
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await self.started(app, pilot)
+            first = await self.open_direction(app, pilot, "alpha")
+            ta.base.direction_set(self.root, "alpha", "--title", "Polled meanwhile")
+            await app._poll_store()
+            await pilot.press("D")
+            await self.until(pilot, lambda: app.screen is not first, "replaced")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            self.assertEqual(self.deliver.lines, [], "never reached the delivery")
+            self.assertEqual(app.screen.direction_rev, app.store.directions["alpha"].rev)
+            self.assertFalse(app._request_inflight)
+
+    async def test_a_name_too_long_to_type_is_handed_over_to_type_by_hand(self):
+        slug = "s" * 513
+        num = ta.base._added(self.writer("add", "--kind", "task", "--title", "Long",
+                                         "--ref", "t77", "--group", "now"))
+        ta.base.assign(self.root, slug, num)
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await self.started(app, pilot)
+            await self.to_directions(app, pilot)
+            self.select_row(app, f"dir:{slug}")
+            self.assertTrue(self.shown(app, "request_directions"))
+            await pilot.press("D")
+            await pilot.pause()
+            dialog = app.screen
+            self.assertIsInstance(dialog, actions.ManualRequestDialog)
+            self.assertEqual(dialog.line, f">d {slug}")
+            self.assertGreater(len(dialog.line), delivery.REQUEST_MAX_CHARS)
+            self.assertIn(f"the request is {len(dialog.line)} characters, and the TUI "
+                          f"types at most {delivery.REQUEST_MAX_CHARS}", dialog.explanation)
+            self.assertEqual(reqs.build_request(reqs.REQUESTS_BY_ACTION["request_directions"],
+                                                direction=slug), "",
+                             "the delivery's limit is kept")
+            await pilot.click("#mr-close")
+            await pilot.pause()
+        self.assertEqual(self.deliver.lines, [], "nothing typed")
+
+    async def test_the_manual_dialog_keeps_its_buttons_in_a_short_pane(self):
+        """At the documented pane sizes Copy and Close are painted (docked;
+        the long line scrolls in what is left), the fixed warning is painted
+        in full, and Copy hands over the EXACT line."""
+        slug = "s" * 513
+        num = ta.base._added(self.writer("add", "--kind", "task", "--title", "Long",
+                                         "--ref", "t77", "--group", "now"))
+        ta.base.assign(self.root, slug, num)
+        for size in ((80, 16), (80, 20), (30, 16)):
+            with self.subTest(size=size):
+                app = self.make_app()
+                copied = []
+                with mock.patch.object(actions, "copy_to_system_clipboard",
+                                       side_effect=lambda _app, text: copied.append(text)):
+                    async with app.run_test(size=size) as pilot:
+                        await self.started(app, pilot)
+                        await self.to_directions(app, pilot)
+                        self.select_row(app, f"dir:{slug}")
+                        await pilot.press("D")
+                        await pilot.pause()
+                        await pilot.pause()
+                        screen = app.screen
+                        self.assertIsInstance(screen, actions.ManualRequestDialog)
+                        region = screen.region
+                        for bid in ("#mr-copy", "#mr-close"):
+                            button = screen.query_one(bid)
+                            r = button.region
+                            self.assertTrue(r.height > 0 and region.contains_region(r),
+                                            (size, bid))
+                            widget, _ = screen.get_widget_at(r.x + r.width // 2,
+                                                             r.y + r.height // 2)
+                            self.assertIs(widget, button, (size, bid))
+                        warning = screen.query_one("#mr-warning")
+                        wr = warning.region
+                        self.assertEqual(wr.height, len(screen.MANUAL_WARNING), size)
+                        for y in range(wr.y, wr.y + wr.height):
+                            widget, _ = screen.get_widget_at(wr.x, y)
+                            self.assertIs(widget, warning, (size, y))
+                        painted = ["".join(s.text for s in warning.render_line(i)).strip()
+                                   for i in range(wr.height)]
+                        self.assertEqual(painted, list(screen.MANUAL_WARNING), size)
+                        title = screen.query_one("#mr-title")
+                        self.assertEqual(title.region.height, 1, size)
+                        self.assertTrue("".join(s.text for s in title.render_line(0))
+                                        .rstrip().endswith("…"), size)
+                        await pilot.click("#mr-copy")
+                        await pilot.pause()
+                        self.assertEqual(copied, [f">d {slug}"], size)
+                        self.assertIs(app.screen, screen, "Copy keeps the dialog")
+                        await pilot.click("#mr-close")
+                        await pilot.pause()
+                        self.assertNotIsInstance(app.screen, actions.ManualRequestDialog)
+                self.assertEqual(self.deliver.lines, [], "nothing typed")
+
+    async def test_two_reloads_apply_in_read_order(self):
+        """The ordering rule: a slow read that started first can never be
+        applied over a newer one (the reload lock serializes read+apply)."""
+        import threading
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await self.started(app, pilot)
+            applied = []
+            real_apply = app._apply
+
+            def record(snap):
+                if snap.store is not None:
+                    applied.append(snap.store.directions["alpha"].rev)
+                real_apply(snap)
+
+            app._apply = record
+            gate = threading.Event()
+            real_load = model.load_snapshot
+            blocked = []
+
+            def slow_first(store_dir, prev=None):
+                snap = real_load(store_dir, prev)
+                if not blocked:
+                    blocked.append(True)
+                    gate.wait(30)
+                return snap
+
+            ta.base.direction_set(self.root, "alpha", "--title", "Rev one")
+            with mock.patch.object(model, "load_snapshot", side_effect=slow_first):
+                first = asyncio.ensure_future(app._poll_store())     # reads rev one
+                await pilot.pause(0.2)
+                ta.base.direction_set(self.root, "alpha", "--title", "Rev two")
+                second = asyncio.ensure_future(app._reload_now())    # reads rev two
+                await pilot.pause(0.2)
+                gate.set()
+                await first
+                usable = await second
+            self.assertTrue(usable)
+            self.assertEqual(applied, sorted(applied), "never a regression")
+            self.assertEqual(len(applied), 2)
+            self.assertEqual(app.store.directions["alpha"].title, "Rev two")
 
 
 # -- the ask dialog -----------------------------------------------------------------------

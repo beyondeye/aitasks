@@ -641,7 +641,7 @@ assert_contains "r: ... and its missing capability" "NO_CAPABILITY:>zz" "$OUT"
 mutant 'import sys; p=sys.argv[1]; s=open(p).read(); open(p,"w").write(s.replace("### `>tr [c<N>]`","### `>trails [c<N>]`",1))'
 assert_eq "r: a TUI code whose capability heading is gone is reported" "NO_CAPABILITY:>tr" \
     "$(check_requests "$TMP/m.md")"
-mutant 'import sys; p=sys.argv[1]; s=open(p).read(); open(p,"w").write(s.replace("- `>p` — what to pick next (`>p`).","- `>p` — what to pick next (`>p`).\n- `>x c<N>` — dismiss that item.",1))'
+mutant 'import sys; p=sys.argv[1]; s=open(p).read(); open(p,"w").write(s.replace("- `>d` — propose the directions (`>d`).","- `>d` — propose the directions (`>d`).\n- `>x c<N>` — dismiss that item.",1))'
 assert_eq "r: a documented code the TUI does not type is reported" "STALE_DOC_CODE:>x" \
     "$(check_requests "$TMP/m.md")"
 # c: a trail-watch example without its trail source is never selected by refresh.

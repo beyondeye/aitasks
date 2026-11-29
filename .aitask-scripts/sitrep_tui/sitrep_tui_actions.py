@@ -20,7 +20,14 @@ The deterministic work the sitrep agent used to do for the TUI's user, as keys:
   and pick advice (`n`) TYPE a request into the sitrep agent and submit it,
   through ``monitor/agent_request_delivery.py`` (readiness, guarded paste, the
   composer proof before every Enter). Shown only while the agent runs; one at a
-  time; every outcome is reported, and ``unknown`` never reads as sent.
+  time; every outcome is reported, and ``unknown`` never reads as sent;
+* **directions** (t2335_5), on the Directions tab and a direction's details:
+  `D` types ``>d <direction>`` (``>d`` store-wide). The rev the user saw is
+  re-checked against a FRESH read of the store inside the delivery, as its
+  last step before the paste (``precheck``), so a change during the readiness
+  drain is caught too; `z` opens the direction's trail in ``ait trails`` with
+  its tasks highlighted, and a highlight limited by something known before the
+  jump is confirmed in a dialog first (``DirectionTrailDialog``).
 
 Rules: every store write goes through the store's one writer, with
 ``cwd=<root>`` and without ``AITASK_SITREP_DIR`` (the store this TUI reads).
@@ -33,8 +40,10 @@ presses the key again.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as _dt
 import os
+import shlex
 from pathlib import Path
 
 from textual import work
@@ -58,10 +67,14 @@ from monitor.sitrep_close import (
     run_owned_group,
 )
 from monitor import agent_request_delivery as delivery
+from sitrep_tui import sitrep_tui_directions as dirs
 from sitrep_tui import sitrep_tui_model as model
 from sitrep_tui import sitrep_tui_requests as reqs
 from sitrep_tui import sitrep_tui_trails as trails_model
 from tui_clipboard import copy_to_system_clipboard
+
+#: The delivery result of a request whose precheck found its target changed.
+STALE_TARGET_CODE = f"{delivery.REFUSED}:{delivery.R_STALE_TARGET}"
 
 WRITER_SH = model.SCRIPTS_DIR / "aitask_sitrep_todo.sh"
 HARVEST_SH = model.SCRIPTS_DIR / "aitask_sitrep_harvest.sh"
@@ -86,6 +99,9 @@ ITEM_ACTIONS = frozenset({"pick_task", "open_in_board", "open_in_trails", "show_
 #: Agent requests (t2211_4): shown on the main list and an item's details, only
 #: while the sitrep agent runs; the item-scoped ones are also ITEM_ACTIONS.
 REQUEST_ACTIONS = frozenset(r.action for r in reqs.AGENT_REQUESTS)
+#: Requests that act on the direction in view (t2335_5): the Directions tab
+#: and a direction's details.
+DIRECTION_ACTIONS = reqs.DIRECTION_REQUESTS
 #: Main-screen actions added by this module.
 MAIN_ACTIONS = frozenset({"restore_store", "respawn_agent"})
 #: Store-wide actions shown on the main list AND on an item's details (the
@@ -109,14 +125,16 @@ ACTION_BINDINGS = (
 _KEY_PLACEHOLDERS = {"k_pick": "pick_task", "k_board": "open_in_board",
                      "k_push": "show_push", "k_dismiss": "dismiss_item",
                      "k_refresh": "harvest_refresh", "k_triage": "request_triage",
-                     "k_ask": "request_ask", "k_trail": "request_trail_refresh"}
+                     "k_ask": "request_ask", "k_trail": "request_trail_refresh",
+                     "k_directions": "request_directions"}
 
 _ACTION_LABEL = {"pick_task": "Pick", "open_in_board": "Open in board",
                  "open_in_trails": "Show in trails",
                  "show_push": "Push command", "dismiss_item": "Dismiss",
                  "request_triage": "Triage", "request_ask": "Ask the agent",
                  "request_situation": "Situation text",
-                 "request_trail_refresh": "Trail refresh"}
+                 "request_trail_refresh": "Trail refresh",
+                 "request_directions": "Summarise"}
 
 
 def writer_env() -> dict:
@@ -431,6 +449,63 @@ class PushCommandDialog(GuardedModalScreen):
         self.dismiss(None)
 
 
+class ManualRequestDialog(GuardedModalScreen):
+    """A request the TUI cannot type (t2335_5: a direction name longer than the
+    delivery takes): why, and the line to type yourself, copyable. Nothing is
+    typed from here.
+
+    Short-pane layout (``DirectionTrailDialog``'s rules): a one-line elided
+    title, fixed warning lines (``MANUAL_WARNING``, never the name), a
+    scrolling area that may shrink to nothing (the explanation, then the line
+    itself), and the buttons DOCKED at the bottom -- the line is longer than
+    any pane, so nothing it holds may push Copy / Close off the screen."""
+
+    DEFAULT_CSS = _DIALOG_CSS.format(cls="ManualRequestDialog") + """
+    ManualRequestDialog > Container { max-height: 100%; padding: 0 1; }
+    ManualRequestDialog .dlg-title { margin: 0; height: 1;
+                                     text-wrap: nowrap; text-overflow: ellipsis; }
+    ManualRequestDialog #mr-warning { color: $warning; height: auto; }
+    ManualRequestDialog #mr-more { height: 1fr; min-height: 0; }
+    ManualRequestDialog #mr-why { height: auto; margin: 0 0 1 0; }
+    ManualRequestDialog #mr-text { background: $boost; padding: 0 1; height: auto; }
+    ManualRequestDialog .dlg-buttons { dock: bottom; height: 3; }
+    """
+    BINDINGS = [Binding("escape", "close", "Close", show=False)]
+
+    #: The fixed warning: each line at most 24 cells (a 30-column pane).
+    MANUAL_WARNING = ("Too long to type here.", "Copy it, then type it", "into the agent.")
+
+    def __init__(self, title: str, explanation: str, line: str) -> None:
+        super().__init__()
+        self.title_text = title
+        self.explanation = explanation
+        self.line = line
+
+    def compose(self) -> ComposeResult:
+        with Container():
+            yield Static(Content(self.title_text), classes="dlg-title", id="mr-title")
+            yield Static(Content("\n".join(self.MANUAL_WARNING)), id="mr-warning")
+            with VerticalScroll(id="mr-more"):
+                yield Static(Content(self.explanation), id="mr-why")
+                yield Static(Content(self.line), id="mr-text")
+            with Container(classes="dlg-buttons"):
+                yield Button("Copy", variant="primary", id="mr-copy")
+                yield Button("Close", variant="default", id="mr-close")
+
+    def on_mount(self) -> None:
+        self.query_one("#mr-copy", Button).focus()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "mr-copy":
+            copy_to_system_clipboard(self.app, self.line)
+            self.app.notify("Request copied", markup=False)
+            return
+        self.dismiss(None)
+
+    def action_close(self) -> None:
+        self.dismiss(None)
+
+
 class LabelFilterDialog(GuardedModalScreen):
     """Pick the labels the main list is filtered by (t2211_9).
 
@@ -598,7 +673,12 @@ class SitrepActionsMixin:
     """The action flows of ``SitrepTuiApp``. Host contract: ``root``,
     ``store``, ``store_dir``, ``todo_error``, ``qa_error``, ``_checks``, ``_poll_store()``,
     ``_selected_cid()``, ``_is_main_screen(screen)``, ``open_item(num)``,
-    ``_render_header()``, ``_render_banner()``."""
+    ``_render_header()``, ``_render_banner()``; for directions (t2335_5)
+    ``_direction_in_view()`` (``(slug, seen rev)``, ``("", None)`` for the
+    store-wide target, or None), ``open_direction(slug)`` and
+    ``_reload_now()`` (the ordered reload; True when that attempt read a
+    usable store) and ``_dir_views`` (the directions of the applied store
+    generation)."""
 
     def _init_actions(self, runner=None, roles_probe=None, own_session=None,
                       startup_harvest: bool = False, trails_scan=None,
@@ -1024,13 +1104,20 @@ class SitrepActionsMixin:
     def action_request_pick_advice(self) -> None:
         self._start_request("request_pick_advice")
 
+    def action_request_directions(self) -> None:
+        self._start_request("request_directions")
+
     def _start_request(self, action: str) -> None:
         """Re-check everything the binding gate checked, then build and send."""
         req = reqs.REQUESTS_BY_ACTION[action]
         screen = self._top_screen()
-        if not (self._is_main_screen(screen) or getattr(screen, "item_num", None) is not None):
+        if not (self._is_main_screen(screen) or getattr(screen, "item_num", None) is not None
+                or getattr(screen, "direction_slug", None) is not None):
             return
         if not self._request_ok_now():
+            return
+        if action in reqs.DIRECTION_REQUESTS:
+            self._start_direction_request(req, screen)
             return
         item = None
         if action in reqs.ITEM_REQUESTS:
@@ -1068,29 +1155,140 @@ class SitrepActionsMixin:
             return False
         return True
 
-    def _send_request(self, req: "reqs.AgentRequest", item, text: str) -> None:
+    def _send_request(self, req: "reqs.AgentRequest", item, text: str,
+                      direction: "str | None" = None, precheck=None,
+                      on_stale=None) -> None:
+        """Build ``req``'s line and deliver it. ``precheck`` (an async callable,
+        t2335_5) goes to the delivery, which awaits it as its last step before
+        the paste; ``on_stale`` (async) runs when it refused."""
         if not self._request_ok_now():
             return
-        line = reqs.build_request(req, item, self.store, text)
+        line = reqs.build_request(req, item, self.store, text, direction=direction)
         if not line:
-            what = item.cid if item is not None else "this store"
+            what = (item.cid if item is not None
+                    else (direction or "this store"))
             self.notify(f"{req.label}: no request can be built for {what}",
                         severity="warning", markup=False)
             return
         self._request_inflight = True
         self.refresh_bindings()
-        self.run_worker(self._deliver_flow(req, line), group="sitrep-request",
-                        exit_on_error=False)
+        self.run_worker(self._deliver_flow(req, line, precheck, on_stale),
+                        group="sitrep-request", exit_on_error=False)
 
-    async def _deliver_flow(self, req: "reqs.AgentRequest", line: str) -> None:
+    async def _deliver_flow(self, req: "reqs.AgentRequest", line: str,
+                            precheck=None, on_stale=None) -> None:
         try:
-            result = await self._deliver(line)
+            if precheck is None:
+                result = await self._deliver(line)
+            else:
+                result = await self._deliver(line, precheck=precheck)
         except Exception as e:  # noqa: BLE001 - reported, never a crash or a "sent"
             result = delivery.DeliveryResult(delivery.UNKNOWN, f"error: {e}", line)
         finally:
             self._request_inflight = False
             self.refresh_bindings()
+        if on_stale is not None and result.code == STALE_TARGET_CODE:
+            # Before the result panel: the refresh replaces the details only
+            # while they are the active screen.
+            try:
+                await on_stale()
+            except Exception as e:  # noqa: BLE001 - the refusal is still reported
+                self.log.error(f"sitrep tui: refresh after a stale request failed: {e}")
         self.report_request(req, result)
+
+    # -- the direction request (t2335_5) -----------------------------------------
+
+    def _start_direction_request(self, req: "reqs.AgentRequest", screen) -> None:
+        """``D``: ``>d <slug>`` for the direction in view, ``>d`` store-wide.
+
+        The rev the user SAW (the row as drawn, the details as opened) is
+        compared with the polled store here -- a fast fail only -- and again,
+        authoritatively, by the delivery's precheck against a fresh read of
+        the store right before the paste."""
+        target = self._direction_in_view()
+        if target is None:
+            return
+        if self.store is None or self.todo_error:
+            self.notify(f"The store is unusable — press {self.key_for('restore_store')} "
+                        "to restore it", severity="warning", markup=False)
+            return
+        slug, seen = target
+        if not slug:
+            self._send_request(req, None, "", direction="")
+            return
+        if dirs.current_rev(self.store, slug) != seen:
+            self.run_worker(self._after_direction_refusal(screen, slug),
+                            group="sitrep-direction-refresh", exit_on_error=False)
+            return
+        manual = f">d {slug}"
+        if len(manual) > delivery.REQUEST_MAX_CHARS:
+            # The store's slug grammar is unbounded; the delivery's one-line
+            # rule is not. Say so, and hand over the line to type.
+            self.push_screen(ManualRequestDialog(
+                f"Summarise {slug}",
+                f"This direction's name is too long for the TUI to type: the request "
+                f"is {len(manual)} characters, and the TUI types at most "
+                f"{delivery.REQUEST_MAX_CHARS}. Type it into the sitrep agent "
+                "yourself:", manual))
+            return
+
+        async def precheck() -> str:
+            return await self._direction_precheck(slug, seen)
+
+        async def on_stale() -> None:
+            await self._after_direction_refusal(screen, slug)
+
+        self._send_request(req, None, "", direction=slug, precheck=precheck,
+                           on_stale=on_stale)
+
+    async def _direction_precheck(self, slug: str, seen_rev: int) -> str:
+        """The delivery's last check before the paste: a FRESH read of the
+        store (never the polled copy). ``""`` when ``slug`` still has the rev
+        the user saw, else the reason. Its snapshot is never applied: the one
+        reload path (``_reload_now``) keeps the applied store in read order."""
+        snap = await asyncio.to_thread(model.load_snapshot, self.store_dir)
+        if snap is None or snap.store is None or snap.todo_error:
+            err = (snap.todo_error if snap is not None else "") or "no store"
+            return f"store_unreadable:{err}"
+        now = dirs.current_rev(snap.store, slug)
+        if now is None:
+            return "gone"
+        if now != seen_rev:
+            return f"rev_moved:{seen_rev}->{now}"
+        return ""
+
+    async def _after_direction_refusal(self, screen, slug: str) -> None:
+        """A ``D`` for ``slug`` was refused as stale: reload through the one
+        ordered path, then refresh what the user looks at FROM THE APPLIED
+        STORE and say to press the key again. An unusable reload refreshes
+        nothing (the cached store proves nothing)."""
+        usable = await self._reload_now()
+        key = self.key_for("request_directions")
+        if not usable:
+            if self.todo_error or self.store is None:
+                msg = (f"{slug}: the store could not be read "
+                       f"({self.todo_error or 'unusable'}) — nothing sent")
+            else:
+                msg = (f"{slug}: the store could not be re-read just now — nothing "
+                       f"sent; press {key} to try again")
+            self.notify(msg, severity="warning", markup=False)
+            return
+        on_details = (getattr(screen, "direction_slug", None) == slug
+                      and self.screen is screen)
+        if dirs.current_rev(self.store, slug) is None:
+            if on_details:
+                await screen.dismiss()
+            self.notify(f"{slug} is no longer a direction — nothing sent",
+                        severity="warning", markup=False)
+            return
+        if on_details:
+            await screen.dismiss()
+            self.open_direction(slug)
+            self.notify(f"{slug} changed since these details were opened — details "
+                        f"refreshed; press {key} again", severity="warning", markup=False)
+        else:
+            self.notify(f"{slug} changed since the row was drawn — press {key} again",
+                        severity="warning", markup=False)
 
     def report_request(self, req: "reqs.AgentRequest", result: "delivery.DeliveryResult") -> None:
         """Toast every outcome; anything but ``submitted`` also opens the result
@@ -1287,6 +1485,15 @@ class SitrepActionsMixin:
                 self._kick_frozen_scan()
 
     def action_open_in_trails(self) -> None:
+        target = self._direction_in_view()
+        if target is not None:
+            if target[0]:
+                screen = self.screen
+                chosen = None
+                if getattr(screen, "direction_slug", None) is not None:
+                    chosen = screen.highlighted_trail()
+                self._direction_trail_flow(target[0], chosen)
+            return
         item = self._resolve_action_item("open_in_trails")
         if item is None:
             return
@@ -1340,6 +1547,165 @@ class SitrepActionsMixin:
     @work(thread=True, group="sitrep-trails-jump", exclusive=True, exit_on_error=False)
     def _trails_jump_worker(self, handle: str, task_id: str, name: str) -> None:
         for msg, severity in open_in_trails(self.root, handle, task_id, name):
+            self.call_from_thread(self.notify, msg, severity=severity, markup=False)
+
+    # -- a direction in its trail (t2335_5) ------------------------------------------
+
+    def trail_name(self, handle: str) -> str:
+        """The display name of trail ``handle`` from the last membership scan,
+        else the handle itself (untrusted text: shown as plain text)."""
+        scan = self._trails
+        for refs in (scan.by_task.values() if scan is not None and scan.ok else ()):
+            for ref in refs:
+                if ref.handle == handle:
+                    return ref.name or handle
+        return handle
+
+    def _direction_view_now(self, slug: str) -> "dirs.DirectionView | None":
+        """``slug`` in the CURRENT store, or None (with a toast)."""
+        if self.store is None or self.todo_error:
+            self.notify(f"The store is unusable — press {self.key_for('restore_store')} "
+                        "to restore it", severity="warning", markup=False)
+            return None
+        # The views of the APPLIED store generation (set with it in `_apply`):
+        # no rebuild, no membership rescan.
+        view = dirs.find_view(self._dir_views, slug)
+        if view is None:
+            self.notify(f"{slug} is no longer a direction", severity="warning",
+                        markup=False)
+        return view
+
+    def _jump_state(self, view: "dirs.DirectionView") -> tuple:
+        """``(ids, skipped, mode)`` of a jump for ``view`` (of the applied
+        store generation): ``full`` (every task highlighted), ``partial``
+        (some refs cannot be sent) or ``bare`` (nothing to highlight: the trail
+        opens without a new highlight)."""
+        ids, skipped = dirs.direction_task_ids(self.store, view.slug, pending=view.pending)
+        mode = "partial" if ids and skipped else ("full" if ids else "bare")
+        return list(ids), tuple(skipped), mode
+
+    def _direction_trail_flow(self, slug: str, chosen: "str | None" = None) -> None:
+        """``z`` on a direction (and Enter on a details trail row, with
+        ``chosen``): resolve the trail against the CURRENT store, then jump."""
+        view = self._direction_view_now(slug)
+        if view is None:
+            return
+        if not view.trails:
+            self.notify(f"{view.title} has no linked trail — press "
+                        f"{self.key_for('request_directions')} to ask the agent: >d {slug}",
+                        severity="warning", markup=False)
+            return
+        if chosen is not None:
+            if chosen not in view.trails:
+                self.notify(f"{chosen} is no longer linked to {view.title} — not shown",
+                            severity="warning", markup=False)
+                return
+            self._confirm_direction_jump(view, chosen)
+            return
+        if len(view.trails) == 1:
+            self._confirm_direction_jump(view, view.trails[0])
+            return
+
+        def on_result(handle) -> None:
+            if handle is not None:
+                self._direction_trail_flow(slug, handle)   # re-resolves
+
+        rows = [trails_model.TrailRef(h, self.trail_name(h)) for h in view.trails]
+        self.push_screen(trails_model.TrailPickerDialog(
+            slug, rows, title=f"Show {view.title} in which trail?"), on_result)
+
+    def open_direction_trail(self, screen, handle: str) -> None:
+        """Enter on a direction details' trail row: that row's OWN handle."""
+        if self.screen is not screen:
+            return
+        slug = getattr(screen, "direction_slug", None)
+        if slug:
+            self._direction_trail_flow(slug, handle)
+
+    def _confirm_direction_jump(self, view: "dirs.DirectionView", handle: str,
+                                notice: str = "") -> None:
+        """Jump, or first say in a dialog what limits the highlight -- nothing
+        that is known before the jump may only be said after it: a jump to
+        another tmux session shows no notice here. ``view`` is of the applied
+        store generation."""
+        slug = view.slug
+        ids, skipped, mode = self._jump_state(view)
+        if mode == "full":
+            self._launch_direction_trail(view, handle, ids)
+            return
+        name = self.trail_name(handle)
+
+        def on_result(ok) -> None:
+            if ok:
+                self.run_worker(self._recheck_direction_jump(slug, handle, mode, skipped),
+                                group="sitrep-direction-jump", exit_on_error=False)
+
+        self.push_screen(trails_model.DirectionTrailDialog(
+            f"Show {view.title} in trail {name}", mode, skipped, notice), on_result)
+
+    async def _recheck_direction_jump(self, slug: str, handle: str, shown_mode: str,
+                                      shown_skipped: tuple) -> None:
+        """After "Open trail": reload through the ordered path, recompute the
+        jump and launch only what the dialog described. A change re-presents
+        the dialog; an unusable store launches nothing (its cached copy may
+        still match and proves nothing)."""
+        usable = await self._reload_now()
+        if not usable:
+            restore = self.key_for("restore_store")
+            if not (self.todo_error or self.store is None):
+                # A transient failure (``_reload_error``), not a store problem:
+                # Restore would not be offered, and a retry is the answer.
+                self.notify("The store could not be re-read just now — nothing "
+                            f"opened; press {self.key_for('open_in_trails')} to try "
+                            "again", severity="warning", markup=False)
+                return
+            if self._is_main_screen(self.screen):
+                msg = (f"The store could not be read — nothing opened; press {restore} "
+                       "to restore")
+            else:
+                msg = ("The store could not be read — nothing opened; go back to the "
+                       f"list ({self._back_key()}) and press {restore} to restore")
+            self.notify(msg, severity="warning", markup=False)
+            return
+        view = self._direction_view_now(slug)
+        if view is None:
+            return
+        if handle not in view.trails:
+            self.notify(f"{handle} is no longer linked to {view.title} — not shown",
+                        severity="warning", markup=False)
+            return
+        ids, skipped, mode = self._jump_state(view)
+        if (mode, skipped) == (shown_mode, shown_skipped):
+            self._launch_direction_trail(view, handle, ids)
+            return
+        if mode == "full":
+            self.notify(f"{view.title} changed while the dialog was open — press "
+                        f"{self.key_for('open_in_trails')} again",
+                        severity="warning", markup=False)
+            return
+        self._confirm_direction_jump(view, handle,
+                                     notice="The direction changed while this was open.")
+
+    def _back_key(self) -> str:
+        """The effective key of a direction details screen's Back."""
+        try:
+            import keybinding_registry
+            return keybinding_registry.resolve_key("sitrep_tui.direction", "close",
+                                                   "escape") or "escape"
+        except Exception:  # noqa: BLE001 - a hint, never fatal
+            return "escape"
+
+    def _launch_direction_trail(self, view: "dirs.DirectionView", handle: str,
+                                ids: list) -> None:
+        self._direction_jump_worker(handle, list(ids), view.slug,
+                                    dirs.highlight_title(view), view.title,
+                                    self.trail_name(handle))
+
+    @work(thread=True, group="sitrep-trails-jump", exclusive=True, exit_on_error=False)
+    def _direction_jump_worker(self, handle: str, ids: list, slug: str,
+                               title: "str | None", label: str, name: str) -> None:
+        for msg, severity in open_direction_in_trails(self.root, handle, ids, slug,
+                                                      title, label, name):
             self.call_from_thread(self.notify, msg, severity=severity, markup=False)
 
     def action_show_push(self) -> None:
@@ -1405,6 +1771,54 @@ def open_in_board(root: str, task_id: str) -> list:
         failed=lambda msg: f"Could not open t{task_id} in the board: {msg}",
         opened_elsewhere=lambda dest: f"The board opened in session '{dest}'",
         shown=f"Showing t{task_id} in the board")
+
+
+def open_direction_in_trails(root: str, handle: str, ids: list, slug: str,
+                             title: "str | None" = None, label: str = "",
+                             name: str = "") -> list:
+    """Show direction ``slug``'s tasks ``ids`` highlighted in trail ``handle``
+    (t2335_5), in this project's ``ait trails``, moving the client there.
+    ``title``: the record's own title, sent only when the launcher's rule
+    accepts it (``dirs.highlight_title``). With no ``ids`` the trail opens
+    alone -- the caller has already said so (``DirectionTrailDialog``)."""
+    what = label or slug
+    shown_name = name or handle
+    ids = list(ids)
+    if ids:
+        def launch(dest, project):
+            return alu.launch_or_focus_trails(dest, project, handle, highlight=ids,
+                                              direction=slug, title=title)
+        cold = direction_trails_command(handle, ids, slug, title)
+    else:
+        def launch(dest, project):
+            return alu.launch_or_focus_trails(dest, project, handle)
+        cold = f"./ait trails --trail {handle}"
+    return _jump_in_project_session(
+        root, launch, cold_hint=cold,
+        failed=lambda msg: f"Could not show {what} in trail {shown_name}: {msg}",
+        opened_elsewhere=lambda dest: f"ait trails opened in session '{dest}'",
+        shown=f"Showing {what} in trail {shown_name}")
+
+
+def direction_trails_command(handle: str, ids: list, slug: str,
+                             title: "str | None" = None) -> str:
+    """The ``./ait trails`` command a user runs by hand for a direction's
+    highlight, under the launcher's OWN bounds (``_prepare_trails_highlight``):
+    at most ``HIGHLIGHT_MAX`` ids with the real total as ``--highlight-total``,
+    a slug over the transport bound left out, the title only when valid. So
+    the command is one the trails parser accepts."""
+    err, sent, total, sent_slug, sent_title, _warnings = alu._prepare_trails_highlight(
+        list(ids), slug, title)
+    if err:
+        return f"./ait trails --trail {handle}"
+    parts = ["./ait", "trails", "--trail", handle, "--highlight=" + ",".join(sent)]
+    if total > len(sent):
+        parts.append(f"--highlight-total={total}")
+    if sent_slug:
+        parts.append(f"--highlight-direction={sent_slug}")
+    if sent_title:
+        parts.append("--highlight-title=" + sent_title)
+    return " ".join(shlex.quote(p) for p in parts)
 
 
 def open_in_trails(root: str, handle: str, task_id: str, name: str = "") -> list:

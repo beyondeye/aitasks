@@ -55,29 +55,32 @@ def _capped(count: int, allowed: int) -> str:
 def strip_segments(rows: list, width: int) -> list:
     """The tab texts to draw in ``width`` cells: ``[(tab_id, text, active)]``.
 
-    ``rows`` is ``[(tab_id, label, short, mark, count, active)]``. Candidates,
-    each measured as a WHOLE row with the real counts and the separators, the
-    first that fits wins:
+    ``rows`` is ``[(tab_id, label, short, mark, count, active)]``, each with
+    an optional seventh element ``flag``: text drawn right after the count in
+    every layout (the Directions tab's ``!`` when a direction needs attention,
+    t2335_5). Candidates, each measured as a WHOLE row with the real counts,
+    flags and separators, the first that fits wins:
 
     1. full, padded -- `` Triage 3 ``
     2. short, padded -- `` Tri 3 ``
     3. compact -- ``Tri3``
     4. mnemonic with the exact count -- ``?3``
     5. mnemonic, capped: only when 4 does not fit. Each tab gets an equal
-       budget and a count wider than its budget is capped to nines and a
-       ``+``; the width sets the cap (``999+`` at 30 cells, ``99+`` at 28).
+       budget and a count wider than its budget (less the mark and the flag)
+       is capped to nines and a ``+``; the width sets the cap.
 
-    Layout 5 fits five tabs in 19 cells; below that the strip's CSS ellipsis
-    clips (30 columns is the documented minimum). An unknown width (0, before
-    the first layout) draws the full labels."""
+    Layout 5 fits six tabs in 23 cells (6 x 3 + 5 separators); below that the
+    strip's CSS ellipsis clips (30 columns is the documented minimum). An
+    unknown width (0, before the first layout) draws the full labels."""
     if not rows:
         return []
+    rows = [tuple(r) if len(r) >= 7 else (*r, "") for r in rows]
     sep = cell_len(TAB_SEPARATOR) * (len(rows) - 1)
     candidates = (
-        [f" {label} {count} " for _i, label, _s, _m, count, _a in rows],
-        [f" {short} {count} " for _i, _l, short, _m, count, _a in rows],
-        [f"{short}{count}" for _i, _l, short, _m, count, _a in rows],
-        [f"{mark}{count}" for _i, _l, _s, mark, count, _a in rows],
+        [f" {label} {count}{flag} " for _i, label, _s, _m, count, _a, flag in rows],
+        [f" {short} {count}{flag} " for _i, _l, short, _m, count, _a, flag in rows],
+        [f"{short}{count}{flag}" for _i, _l, short, _m, count, _a, flag in rows],
+        [f"{mark}{count}{flag}" for _i, _l, _s, mark, count, _a, flag in rows],
     )
     texts = None
     if width <= 0:
@@ -89,8 +92,8 @@ def strip_segments(rows: list, width: int) -> list:
                 break
     if texts is None:
         budget = (width - sep) // len(rows)
-        texts = [f"{mark}{_capped(count, budget - cell_len(mark))}"
-                 for _i, _l, _s, mark, count, _a in rows]
+        texts = [f"{mark}{_capped(count, budget - cell_len(mark) - cell_len(flag))}{flag}"
+                 for _i, _l, _s, mark, count, _a, flag in rows]
     return [(row[0], text, row[5]) for row, text in zip(rows, texts)]
 
 
@@ -128,8 +131,8 @@ class ItemTabStrip(Static):
         self.drawn_text = ""
 
     def set_tabs(self, rows: list) -> None:
-        """``rows``: ``[(tab_id, label, short, mark, count, active)]`` in tab
-        order."""
+        """``rows``: ``[(tab_id, label, short, mark, count, active[, flag])]``
+        in tab order (see :func:`strip_segments`)."""
         self._rows = list(rows)
         self._draw()
 

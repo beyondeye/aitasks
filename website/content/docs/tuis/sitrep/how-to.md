@@ -77,6 +77,7 @@ For work that needs the agent, press a request key. The TUI types a one-line req
 - **w** — rewrite the situation text of this item's direction.
 - **T** — have the agent report on the trail this watch follows, and offer to refresh it.
 - **n** — ask the agent what to pick next.
+- **D** — on the **Directions** tab or a direction's details, have the agent summarise that direction again (`>d <direction>`), or propose the directions (`>d`) when none is highlighted.
 
 The request keys are shown only while the agent is running, and only one request is delivered at a time. The agent handles a request exactly like typed input: it re-reads the list first and still asks you before it writes anything.
 
@@ -90,9 +91,21 @@ The detailed list of results is in the [reference](../reference/#request-results
 
 ### How to Show One Kind of Item
 
-The row above the list has one tab per kind of item: **All**, **Triage** (the questions to triage or decide), **Tasks** (tasks to pick, push reminders and other actions), **Recovery** (crashed agents' tasks) and **Watches**. Each tab shows how many open items it has. Press **→** and **←** to move between the tabs, or click one. A tab with nothing in it stays selectable and says so.
+The row above the list has one tab per kind of item: **All**, **Triage** (the questions to triage or decide), **Tasks** (tasks to pick, push reminders and other actions), **Recovery** (crashed agents' tasks) and **Watches**. Each tab shows how many open items it has. The last tab, **Directions**, lists work directions instead of items; see [How to Follow Work Directions](#how-to-follow-work-directions). Press **→** and **←** to move between the tabs, or click one. A tab with nothing in it stays selectable and says so.
 
 Inside a tab the list keeps its **Now** / **Next** / **Waiting** groups, **d** still shows the done and dismissed items of that kind, and the label filter applies on top of the tab. The header then counts what the filter hides in this tab. On a narrow pane the tab labels get shorter, down to one character and the count. The full table is in the [reference](../reference/#tabs).
+
+### How to Follow Work Directions
+
+A work direction is a line of work that several items belong to, such as "stabilize CI". The sitrep agent proposes the directions, their summaries and one ranked order when you type `>d`, and saves them once you confirm.
+
+1. Press **→** until the **Directions** tab is shown. Its number is how many directions there are; a `!` after it means at least one of them is `STALE` or `unknown`.
+2. Read the rows. Each direction takes two lines: its rank, whether its summary is still `current`, when that was last checked, how many of its items are not done yet, its next step and its title, then its summary. A `STALE` direction shows instead why it went stale, such as `task archived: t2298`. When there is no direction yet, press **D** to ask the agent to propose them.
+3. Press **Enter** on a direction to open its details: the whole summary and situation text, every reason it went stale, its items that are not done, grouped **Now**, **Next** and **Waiting**, and its linked trails. **Enter** on an item opens that item's details.
+4. Press **z** to see the direction in its trail. `ait trails` opens with the direction's tasks marked and the tasks that must land before them. When some of the tasks cannot be marked, or none can, a dialog says so first; **Open trail** goes on. A direction with no linked trail says so and names the `>d` request.
+5. Press **r** to re-check the list. A direction whose tasks, items or trails changed turns `STALE`. Press **D** on it to have the agent summarise it again; the ranks of the other directions stay as they are. A direction the agent has just saved reads `unknown` until the next re-check.
+
+The last line of the tab counts the items that are not done and belong to no direction. **Enter** on it shows the **All** tab with only those items, and **F** or another tab shows all of them again.
 
 ### How to Filter by Label
 

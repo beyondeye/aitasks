@@ -23,6 +23,7 @@ Run: ~/.aitask/venv/bin/python -m pytest tests/test_sitrep_tui_trails_actions.py
 
 from __future__ import annotations
 
+import dataclasses
 import threading
 import unittest
 from pathlib import Path
@@ -535,6 +536,492 @@ class OpenInTrailsTests(unittest.TestCase):
                                          launch=(False, "tmux list-panes failed"))
         self.assertEqual(notes, [("Could not show t10 in trail Al{p}ha: tmux list-panes "
                                   "failed", "error")])
+
+
+
+# -- a direction in its trail (t2335_5) ----------------------------------------------
+
+import agent_launch_utils as alu  # noqa: E402
+from sitrep_tui import sitrep_tui_directions as dirs  # noqa: E402
+
+base = ta.base
+TRAIL = "art:trail-demo"
+
+
+class _DirTrailsCase(ta._DirCase):
+    def setUp(self):
+        super().setUp()
+        self.launches: list = []
+        self.events: list = []
+        patcher = mock.patch.object(actions, "open_direction_in_trails", self._launch)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _launch(self, root, handle, ids, slug, title=None, label="", name=""):
+        self.events.append("launch")
+        self.launches.append({"handle": handle, "ids": list(ids), "slug": slug,
+                              "title": title})
+        return [(f"Showing {label or slug} in trail {name or handle}", "information")]
+
+    async def settle(self, app, pilot):
+        for _ in range(3):
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+
+    async def press_z_on(self, app, pilot, slug: str):
+        await self.to_directions(app, pilot)
+        self.select_row(app, f"dir:{slug}")
+        self.assertTrue(self.shown(app, "open_in_trails"), slug)
+        await pilot.press("z")
+        await self.settle(app, pilot)
+
+    async def confirm(self, app, pilot, button: str = "#dt-open"):
+        self.assertIsInstance(app.screen, tt.DirectionTrailDialog)
+        await pilot.click(button)
+        await self.settle(app, pilot)
+
+    def link_trail(self, slug: str, *handles: str) -> None:
+        base.direction_set(self.root, slug, "--trails", ",".join(handles))
+
+    def add_member(self, slug: str, ref: str, title: str = "Member") -> int:
+        num = base._added(self.writer("add", "--kind", "task", "--title", title,
+                                      "--ref", ref, "--group", "next"))
+        base.assign(self.root, slug, num)
+        return num
+
+    def close(self, num: int) -> None:
+        self.writer("set-state", f"c{num}", "done", "--outcome", "landed")
+
+
+class DirectionTrailTests(_DirTrailsCase):
+    async def test_every_task_sendable_launches_straight_away(self):
+        self.link_trail("beta", TRAIL)
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            await self.press_z_on(app, pilot, "beta")
+        self.assertEqual(self.launches, [{"handle": TRAIL, "ids": ["31"], "slug": "beta",
+                                          "title": None}], "untitled: no title is sent")
+
+    async def test_a_partial_highlight_is_confirmed_first(self):
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            await self.press_z_on(app, pilot, "alpha")
+            dialog = app.screen
+            self.assertIsInstance(dialog, tt.DirectionTrailDialog)
+            self.assertEqual((dialog.mode, dialog.skipped), ("partial", ("Mobile#42",)))
+            self.assertEqual(dialog.warning_lines, ("1 ref not sendable.",))
+            self.assertEqual(self.launches, [], "nothing before the answer")
+            await self.confirm(app, pilot)
+        self.assertEqual(self.launches, [{"handle": TRAIL, "ids": ["30", "aitasks#12_3"],
+                                          "slug": "alpha", "title": "Alpha work"}])
+
+    async def test_cancel_launches_nothing(self):
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            await self.press_z_on(app, pilot, "alpha")
+            await self.confirm(app, pilot, "#dt-cancel")
+        self.assertEqual(self.launches, [])
+
+    async def test_two_trails_open_the_picker_named_for_the_direction(self):
+        self.link_trail("beta", TRAIL, "art:trail-other")
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            await self.press_z_on(app, pilot, "beta")
+            self.assertIsInstance(app.screen, tt.TrailPickerDialog)
+            self.assertEqual(app.screen.title, "Show beta in which trail?")
+            app.screen.dismiss("art:trail-other")
+            await self.settle(app, pilot)
+        self.assertEqual([x["handle"] for x in self.launches], ["art:trail-other"])
+
+    async def test_no_linked_trail_says_so_and_names_the_request(self):
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            for slug in ("beta", "gamma"):
+                await self.press_z_on(app, pilot, slug)
+                self.assertTrue(self.toast_with(f"has no linked trail — press D to ask "
+                                                f"the agent: >d {slug}"), slug)
+            self.select_row(app, "unassigned")
+            self.assertFalse(self.shown(app, "open_in_trails"), "not a direction")
+        self.assertEqual(self.launches, [])
+
+    async def test_enter_on_a_details_trail_row(self):
+        self.link_trail("beta", TRAIL)
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            await self.to_directions(app, pilot)
+            self.select_row(app, "dir:beta")
+            await pilot.press("enter")
+            await pilot.pause()
+            links = app.screen.query_one("#dd-links")
+            links.highlighted = links.get_option_index(f"trail:{TRAIL}")
+            links.focus()
+            await pilot.press("enter")
+            await self.settle(app, pilot)
+        self.assertEqual([x["handle"] for x in self.launches], [TRAIL])
+
+    async def test_nothing_to_highlight_after_a_populated_jump_to_the_same_trail(self):
+        """The trail still opens (a bare jump keeps whatever overlay that tab
+        has), and that is said BEFORE the jump, in the dialog."""
+        self.link_trail("beta", TRAIL)
+        self.add_member("delta", "Mobile#7", "Delta only member")
+        self.link_trail("delta", TRAIL)
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            await self.press_z_on(app, pilot, "beta")
+            self.assertEqual(len(self.launches), 1)
+            self.assertEqual(self.launches[0]["ids"], ["31"])
+            # Enter on the empty direction's trail row: the dialog first.
+            self.select_row(app, "dir:delta")
+            await pilot.press("enter")
+            await pilot.pause()
+            links = app.screen.query_one("#dd-links")
+            links.highlighted = links.get_option_index(f"trail:{TRAIL}")
+            links.focus()
+            await pilot.press("enter")
+            await self.settle(app, pilot)
+            dialog = app.screen
+            self.assertIsInstance(dialog, tt.DirectionTrailDialog)
+            self.assertEqual(dialog.mode, "bare")
+            self.assertEqual(dialog.warning_lines,
+                             tt.DIALOG_WARNING_BARE + ("1 ref not sendable.",))
+            more = str(dialog.query_one("#dt-more-text").content)
+            self.assertIn("it is from an earlier request and stays; Clear Highlight (h)",
+                          more)
+            self.assertEqual(len(self.launches), 1, "still nothing launched")
+            await self.confirm(app, pilot)
+            self.assertEqual(self.launches[1], {"handle": TRAIL, "ids": [], "slug": "delta",
+                                                "title": None})
+            # The same for z on that direction.
+            await pilot.press("escape")
+            await pilot.pause()
+            await self.press_z_on(app, pilot, "delta")
+            self.assertIsInstance(app.screen, tt.DirectionTrailDialog)
+            await self.confirm(app, pilot)
+        self.assertEqual([x["ids"] for x in self.launches], [["31"], [], []])
+
+    async def test_a_membership_change_while_the_dialog_is_open(self):
+        d = self.dir_ids
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            # partial -> bare: the sendable members close meanwhile.
+            await self.press_z_on(app, pilot, "alpha")
+            self.close(d["a_now"])
+            self.close(d["a_wait"])
+            await self.confirm(app, pilot)
+            self.assertEqual(self.launches, [])
+            again = app.screen
+            self.assertIsInstance(again, tt.DirectionTrailDialog)
+            self.assertEqual(again.mode, "bare")
+            self.assertEqual(again.notice, "The direction changed while this was open.")
+            await self.confirm(app, pilot)
+            self.assertEqual([x["ids"] for x in self.launches], [[]])
+            # bare -> a different skip set: re-presented, nothing launched.
+            await self.press_z_on(app, pilot, "alpha")
+            self.add_member("alpha", "Mobile#43")
+            await self.confirm(app, pilot)
+            self.assertEqual(len(self.launches), 1)
+            self.assertEqual(app.screen.skipped, ("Mobile#42", "Mobile#43"))
+            await self.confirm(app, pilot, "#dt-cancel")
+
+    async def test_a_skip_set_that_empties_asks_for_z_again(self):
+        d = self.dir_ids
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            await self.press_z_on(app, pilot, "alpha")
+            self.close(d["a_next"])            # Mobile#42: every ref sendable now
+            await self.confirm(app, pilot)
+            self.assertTrue(self.toast_with("Alpha work changed while the dialog was open "
+                                            "— press z again"))
+            self.assertEqual(self.launches, [])
+            # Nothing changes while the next dialog is open: the launch goes.
+            self.add_member("alpha", "Mobile#44")
+            await app._poll_store()
+            await self.press_z_on(app, pilot, "alpha")
+            self.assertEqual(app.screen.skipped, ("Mobile#44",))
+            await self.confirm(app, pilot)
+        self.assertEqual(self.launches[0]["ids"], ["30", "aitasks#12_3"])
+
+    async def test_a_store_unreadable_while_the_dialog_is_open_launches_nothing(self):
+        import keybinding_registry
+        real = keybinding_registry.resolve_key
+
+        def remap(scope, action, default=None):
+            return "Y" if action == "restore_store" else real(scope, action, default)
+
+        for where in ("list", "details"):
+            with self.subTest(where=where):
+                self.toasts.clear()
+                self.launches.clear()
+                shutil_copy_store = Path(self.store_dir) / "todo.md"
+                good = shutil_copy_store.read_bytes()
+                app = self.make_app()
+                with mock.patch.object(keybinding_registry, "resolve_key", side_effect=remap):
+                    async with app.run_test(size=SIZE) as pilot:
+                        await pilot.pause()
+                        if where == "list":
+                            await self.press_z_on(app, pilot, "alpha")
+                        else:
+                            await self.to_directions(app, pilot)
+                            self.select_row(app, "dir:alpha")
+                            await pilot.press("enter")
+                            await pilot.pause()
+                            await pilot.press("z")
+                            await self.settle(app, pilot)
+                        ta._damage(self.store_dir)
+                        await self.confirm(app, pilot)
+                        self.assertEqual(self.launches, [], "the cached store still matched")
+                        self.assertTrue(app.todo_error)
+                        if where == "list":
+                            self.assertTrue(self.toast_with(
+                                "nothing opened; press Y to restore"))
+                        else:
+                            self.assertTrue(self.toast_with(
+                                "nothing opened; go back to the list (escape) and press "
+                                "Y to restore"))
+                shutil_copy_store.write_bytes(good)
+        # Positive control: the same flow on an intact store launches.
+        self.launches.clear()
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            await self.press_z_on(app, pilot, "alpha")
+            await self.confirm(app, pilot)
+        self.assertEqual(len(self.launches), 1)
+
+    async def test_a_failed_reload_while_the_dialog_is_open_launches_nothing(self):
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            await self.press_z_on(app, pilot, "alpha")
+            self.assertIsInstance(app.screen, tt.DirectionTrailDialog)
+            with mock.patch.object(model, "load_snapshot",
+                                   side_effect=RuntimeError("read failed")):
+                await self.confirm(app, pilot)
+            self.assertEqual(self.launches, [], "the cached store still matched")
+            # A transient failure, not a store problem: Restore is not offered
+            # (check_action hides it), so the hint is a retry, never Restore.
+            self.assertEqual(app.todo_error, "")
+            self.assertEqual(app._reload_error, "read failed")
+            self.assertFalse(app.check_action("restore_store", ()))
+            self.assertTrue(self.toast_with(
+                "The store could not be re-read just now — nothing opened; press z "
+                "to try again"))
+            self.assertFalse(self.toast_with("restore"))
+            # The retry it names works: z again, Open trail -> the launch.
+            await self.press_z_on(app, pilot, "alpha")
+            await self.confirm(app, pilot)
+            self.assertEqual(len(self.launches), 1)
+            self.assertEqual(app._reload_error, "")
+
+    async def test_the_explanation_is_shown_before_a_jump_that_reports_nothing(self):
+        """A successful jump to ANOTHER tmux session returns no notice (nobody
+        is looking at this pane); the dialog was on screen before it ran."""
+        self.events.clear()
+        app = self.make_app()
+        real_push = app.push_screen
+
+        def push(screen, *a, **k):
+            if isinstance(screen, tt.DirectionTrailDialog):
+                self.events.append("dialog")
+            return real_push(screen, *a, **k)
+
+        app.push_screen = push
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            await self.press_z_on(app, pilot, "alpha")
+            await self.confirm(app, pilot)
+        self.assertEqual(self.events, ["dialog", "launch"])
+
+
+class DirectionTrailDialogLayoutTests(ta._DirCase):
+    """The dialog keeps its warning and both buttons on screen in a short
+    pane, whatever the name or the number of refs (fixed warning lines; the
+    name only in the elided title; the refs in a bounded, scrolling list)."""
+
+    CASES = {
+        "long_slug": (f"Show {'s' * 513} in trail {TRAIL}", "bare", ()),
+        "many_refs": ("Show Alpha work in trail art:trail-demo", "partial",
+                      tuple(f"Mobile#{i}" for i in range(1, 100))),
+        "long_ref": ("Show Alpha work in trail art:trail-demo", "bare",
+                     ("P" * 400 + "#1",)),
+    }
+
+    async def check(self, size, name):
+        title, mode, skipped = self.CASES[name]
+        app = self.make_app()
+        async with app.run_test(size=size) as pilot:
+            await pilot.pause()
+            app.push_screen(tt.DirectionTrailDialog(title, mode, skipped))
+            await pilot.pause()
+            await pilot.pause()
+            screen = app.screen
+            region = screen.region
+            for bid in ("#dt-open", "#dt-cancel"):
+                button = screen.query_one(bid)
+                r = button.region
+                self.assertTrue(region.contains_region(r), (size, name, bid))
+                widget, _ = screen.get_widget_at(r.x + r.width // 2, r.y + r.height // 2)
+                self.assertIs(widget, button, (size, name, bid))
+            warning = screen.query_one("#dt-warning")
+            wr = warning.region
+            self.assertTrue(region.contains_region(wr), (size, name))
+            self.assertEqual(wr.height, len(screen.warning_lines), (size, name))
+            for y in range(wr.y, wr.y + wr.height):
+                widget, _ = screen.get_widget_at(wr.x, y)
+                self.assertIs(widget, warning, (size, name, y))
+            painted = ["".join(seg.text for seg in warning.render_line(i)).strip()
+                       for i in range(wr.height)]
+            self.assertEqual(painted, list(screen.warning_lines), (size, name))
+            t = screen.query_one("#dt-title")
+            self.assertEqual(t.region.height, 1)
+            line = "".join(seg.text for seg in t.render_line(0)).rstrip()
+            if len(title) > t.region.width:
+                self.assertTrue(line.endswith("…"), (size, name))
+            if name == "many_refs":
+                refs = str(screen.query_one("#dt-refs").content).splitlines()
+                self.assertEqual(refs[1:], [f"Mobile#{i}" for i in range(1, 6)]
+                                 + ["… and 94 more (99 in all)"])
+
+    async def test_the_warning_and_buttons_stay_painted(self):
+        for size in ((80, 16), (80, 20), (30, 16)):
+            for name in self.CASES:
+                with self.subTest(size=size, name=name):
+                    await self.check(size, name)
+
+
+class DirectionHighlightBoundaryTests(ta._DirCase):
+    """What the TUI sends goes through the launcher's REAL validator
+    (``_prepare_trails_highlight``): no mocked acceptance."""
+
+    def views(self):
+        store = model.load_snapshot(self.store_dir).store
+        return store, {v.slug: v for v in dirs.direction_views(store)}
+
+    def test_alpha_is_accepted_with_its_sendable_ids(self):
+        store, views = self.views()
+        ids, unsendable = dirs.direction_task_ids(store, "alpha")
+        self.assertEqual((ids, unsendable), (["30", "aitasks#12_3"], ["Mobile#42"]))
+        err, sent, _total, slug, title, warnings = alu._prepare_trails_highlight(
+            ids, "alpha", dirs.highlight_title(views["alpha"]))
+        self.assertIsNone(err)
+        self.assertEqual((sent, slug, title, warnings),
+                         (["30", "aitasks#12_3"], "alpha", "Alpha work", []))
+        # Negative control: the unfiltered refs are refused as a whole.
+        err, *_ = alu._prepare_trails_highlight(ids + unsendable, "alpha", None)
+        self.assertIn("invalid highlight id", err)
+
+    def test_a_long_untitled_slug(self):
+        store, views = self.views()
+        for n, dropped in ((121, False), (513, True)):
+            slug = "s" * n
+            view = dataclasses.replace(views["beta"], slug=slug, title=slug, record_title="")
+            self.assertIsNone(dirs.highlight_title(view), "no title from the slug")
+            err, _ids, _t, sent_slug, title, warnings = alu._prepare_trails_highlight(
+                ["31"], slug, dirs.highlight_title(view))
+            self.assertIsNone(err, n)
+            self.assertEqual(title, "")
+            self.assertEqual(sent_slug == "", dropped, n)
+            # Negative control: the display fallback as a title is refused.
+            err, *_ = alu._prepare_trails_highlight(["31"], slug, view.title)
+            self.assertIn("invalid direction title", err)
+        ok = dataclasses.replace(views["alpha"], record_title="t" * 120)
+        err, *_ = alu._prepare_trails_highlight(["30"], "alpha", dirs.highlight_title(ok))
+        self.assertIsNone(err)
+
+
+BOARD = Path(__file__).resolve().parent.parent / ".aitask-scripts" / "board"
+
+
+class DirectionTrailsCommandTests(unittest.TestCase):
+    """The hand-run fallback command is one the REAL trails parser accepts."""
+
+    def parse(self, command: str):
+        import shlex
+        import sys
+        if str(BOARD) not in sys.path:
+            sys.path.insert(0, str(BOARD))
+        import trails_app
+        argv = shlex.split(command)
+        self.assertEqual(argv[:2], ["./ait", "trails"])
+        with mock.patch.object(trails_app, "TrailsApp") as app_cls:
+            trails_app.main(argv[2:])        # SystemExit on a refused flag
+        return app_cls.call_args.kwargs
+
+    def test_over_the_bounds_the_command_still_parses(self):
+        ids = [str(n) for n in range(1, 301)]
+        slug = "s" * 513
+        cmd = actions.direction_trails_command(A, ids, slug, "A title")
+        kw = self.parse(cmd)
+        self.assertEqual(len(kw["initial_highlight"]), alu.HIGHLIGHT_MAX)
+        self.assertEqual(kw["initial_highlight_total"], 300, "the real total travels")
+        self.assertEqual(kw["initial_highlight_direction"], "", "the long slug is left out")
+        self.assertEqual(kw["initial_highlight_title"], "A title")
+        # Negative control: the raw, unbounded form is refused by the parser.
+        raw = (f"./ait trails --trail {A} --highlight={','.join(ids)} "
+               f"--highlight-direction={slug}")
+        with self.assertRaises(SystemExit):
+            self.parse(raw)
+
+    def test_a_normal_set_and_a_quoted_title(self):
+        kw = self.parse(actions.direction_trails_command(A, ["30", "x#1"], "alpha",
+                                                         "It's -quoted"))
+        self.assertEqual((kw["initial_highlight"], kw["initial_highlight_direction"],
+                          kw["initial_highlight_title"]),
+                         (("30", "x#1"), "alpha", "It's -quoted"))
+
+
+class OpenDirectionInTrailsTests(unittest.TestCase):
+    def run_jump(self, own, owned, ids, title="Alpha work", live="other",
+                 launch=(True, None), switch=True):
+        with mock.patch.object(actions.alu, "current_tmux_session", return_value=own), \
+                mock.patch.object(actions.alu, "session_owned_by",
+                                  side_effect=lambda s, _r: owned.get(s, False)), \
+                mock.patch.object(actions.alu, "live_project_session", return_value=live), \
+                mock.patch.object(actions.alu, "launch_or_focus_trails",
+                                  return_value=launch) as lot, \
+                mock.patch.object(actions.alu, "switch_client_to",
+                                  return_value=switch) as sw:
+            notes = actions.open_direction_in_trails("/repo", A, ids, "alpha", title,
+                                                     "Al{p}ha work", "Alpha")
+        return notes, lot, sw
+
+    def test_own_session(self):
+        notes, lot, sw = self.run_jump("mine", {"mine": True}, ["30", "x#1"])
+        lot.assert_called_once_with("mine", Path("/repo"), A, highlight=["30", "x#1"],
+                                    direction="alpha", title="Alpha work")
+        sw.assert_not_called()
+        self.assertEqual(notes, [("Showing Al{p}ha work in trail Alpha", "information")])
+
+    def test_another_session_reports_nothing_after_the_switch(self):
+        notes, lot, sw = self.run_jump("mine", {"other": True}, ["30"])
+        lot.assert_called_once()
+        sw.assert_called_once_with("other")
+        self.assertEqual(notes, [])
+
+    def test_the_bare_jump_sends_no_highlight(self):
+        notes, lot, _sw = self.run_jump("mine", {"mine": True}, [])
+        lot.assert_called_once_with("mine", Path("/repo"), A)
+
+    def test_the_cold_hint_and_the_launchers_warning(self):
+        notes, lot, _sw = self.run_jump(None, {}, ["30"], title="It's 'quoted'")
+        lot.assert_not_called()
+        self.assertIn(actions.direction_trails_command(A, ["30"], "alpha", "It's 'quoted'"),
+                      notes[0][0])
+        self.assertIn(f"./ait trails --trail {A} --highlight=30 --highlight-direction=alpha",
+                      notes[0][0])
+        notes, _lot, _sw = self.run_jump("mine", {"mine": True}, ["30"],
+                                         launch=(True, "highlighting the first 256 of 300 "
+                                                       "tasks"))
+        self.assertEqual(notes, [("highlighting the first 256 of 300 tasks", "warning")])
 
 
 if __name__ == "__main__":

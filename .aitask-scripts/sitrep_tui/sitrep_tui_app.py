@@ -17,7 +17,13 @@ it, display only (``frozen_sitrep.FrozenSourceIndex``, t2350). A one-row tab str
 (t2334, ``sitrep_tui_widgets.ItemTabStrip``) shows one item type at a time --
 All / Triage / Tasks / Recovery / Watches (``sitrep_tui_model.LIST_TABS``) --
 switched with left / right or a click; the grouping, ``d`` and the label filter
-compose with it.
+compose with it. The last tab, **Directions** (t2335_5,
+``sitrep_tui_directions``), lists the store's work directions instead of items:
+two lines per direction (rank, freshness, age, open items, next step, title;
+then the summary or the first drift reason), an "N items in no direction" line
+that opens the All tab filtered to those items, a details screen per direction
+(``DirectionDetailScreen``), ``z`` for its tasks highlighted in ``ait trails``
+and ``D`` to ask the agent for ``>d``.
 
 Rules this module keeps:
 
@@ -36,7 +42,10 @@ Rules this module keeps:
 * **Reload by content.** An interval timer hashes ``todo.md`` / ``qa.md`` off
   the event loop; only a changed digest reparses. An unchanged tick still
   refreshes the time-dependent age labels, without reparsing. A store that
-  stops parsing keeps the last good view under a banner.
+  stops parsing keeps the last good view under a banner. Every reload --
+  the tick and the on-demand one (``_reload_now``) -- reads AND applies under
+  one lock, so applies happen in read order and an older read never
+  overwrites a newer store.
 
 The store is ``<canonical root>/.aitask-sitrep`` (see ``sitrep_tui_model``).
 """
@@ -75,6 +84,7 @@ from multirow_footer import MultiRowFooter  # noqa: E402
 from shortcuts_mixin import ShortcutsMixin  # noqa: E402
 from sitrep_tui import sitrep_tui_model as model  # noqa: E402
 from sitrep_tui import sitrep_tui_actions as actions  # noqa: E402
+from sitrep_tui import sitrep_tui_directions as dirs  # noqa: E402
 # The one request table (t2211_4); re-exported so `sitrep_tui_app.AGENT_REQUESTS`
 # names the same object the sitrep skill's parity test reads.
 from sitrep_tui.sitrep_tui_requests import AGENT_REQUESTS  # noqa: E402,F401
@@ -86,6 +96,10 @@ from tui_switcher import TuiSwitcherMixin  # noqa: E402
 
 #: Seconds between store polls (a hash of two small files, off the event loop).
 RELOAD_INTERVAL = 2.0
+
+#: Main-list actions that act on the listed items; hidden on the Directions tab.
+_ITEM_VIEW_ACTIONS = frozenset({"toggle_closed", "filter_labels", "clear_label_filter",
+                                "toggle_situation"})
 
 #: Main-screen actions; hidden (and inert) while a sub-screen is on top.
 _MAIN_ACTIONS = frozenset({"open_item", "toggle_closed", "qa_log", "toggle_situation",
@@ -506,6 +520,129 @@ class ItemDetailScreen(_OpenLinkMixin, ShortcutsMixin, GuardedDismissMixin, Scre
             self.app.push_screen(PointerViewerScreen(view))
 
 
+# -- a direction's details (t2335_5) -------------------------------------------------
+
+class DirectionDetailScreen(_OpenLinkMixin, ShortcutsMixin, GuardedDismissMixin, Screen):
+    """One direction: its record, summary, drift reasons and situation text,
+    then its open items grouped Now / Next / Waiting (Enter opens the item's
+    details) and one row per linked trail (Enter shows the direction's tasks
+    in it, like ``z``).
+
+    A snapshot of the store generation it opened from; only the age line
+    follows the clock. ``direction_rev`` is the rev it showed: ``D`` compares
+    it with the store so a direction that changed since sends nothing."""
+
+    _shortcuts_scope = "sitrep_tui.direction"
+    _links_id = "dd-links"
+    DEFAULT_CSS = _SPLIT_CSS.format(cls="DirectionDetailScreen")
+    BINDINGS = list(_SPLIT_BINDINGS)
+
+    def __init__(self, view: "dirs.DirectionView", store: st.TodoStore,
+                 keys: "dict | None" = None) -> None:
+        super().__init__()
+        self._view = view
+        self._store = store
+        self._keys = keys or dict(model.DEFAULT_KEYS)
+
+    @property
+    def direction_slug(self) -> str:
+        return self._view.slug
+
+    @property
+    def direction_rev(self) -> int:
+        return self._view.rev
+
+    def compose(self) -> ComposeResult:
+        v = self._view
+        yield Static(_text(f"Direction: {v.title} ({v.slug})"), classes="sp-title",
+                     id="dd-title")
+        with VerticalScroll(classes="sp-text", id="dd-text"):
+            yield Static(self.body_content(model.resolve_now()), id="dd-body")
+        yield SelectOnClickList(*self._link_options(), classes="sp-links", id="dd-links")
+        yield _footer()
+
+    def on_mount(self) -> None:
+        self.query_one("#dd-links", OptionList).focus()
+
+    def body_content(self, now: _dt.datetime) -> Content:
+        v = self._view
+        checked = ("never checked" if v.checked_at in ("", "never") else
+                   f"checked {v.checked_at} ({model.age_text(v.checked_at, now)})")
+        lines = [_section("Direction"),
+                 _field("Rank", str(v.rank) if v.rank else "unranked"),
+                 _field("Freshness", f"{dirs.freshness_word(v.freshness)} · {checked}"),
+                 _field("Next", v.next or "—"),
+                 _field("Items", f"{len(v.pending)} open, {len(v.members)} in all"),
+                 _field("Trails", f"{len(v.trails)} linked" if v.trails else "none linked")]
+        if not v.has_record:
+            lines.append(_field("Record", "none yet — the agent has not summarised it"))
+        lines.append(Content(""))
+        lines.append(_section("Summary"))
+        lines.append(Content(v.summary or "No summary yet."))
+        if v.drift:
+            lines.append(Content(""))
+            lines.append(_section("Drift"))
+            lines.extend(Content(f"- {dirs.reason_text(r)}") for r in v.drift)
+        lines.append(Content(""))
+        lines.append(_section("Situation"))
+        lines.extend(Content(line) for line in v.situation)
+        if not v.situation:
+            lines.append(Content("No situation text."))
+        return Content("\n").join(lines)
+
+    def body_text(self, now: _dt.datetime) -> str:
+        return self.body_content(now).plain
+
+    def _link_options(self) -> list:
+        v = self._view
+        opts = []
+        items = self._store.items if self._store is not None else {}
+        pending = [n for n in v.pending if n in items]
+        for slot, heading in st.SLOTS:
+            members = [n for n in pending if st._slot_of(items[n]) == slot]
+            if not members:
+                continue
+            opts.append(Option(Text(f"{model.group_label(slot, heading)} ({len(members)})",
+                                    style="bold"), id=f"hdr:{slot}", disabled=True))
+            for n in members:
+                opts.append(Option(Text(f"c{n} — {items[n].title}"), id=f"item:{n}"))
+        for handle in v.trails:
+            opts.append(Option(Text(f"Trail: {handle}"), id=f"trail:{handle}"))
+        if not v.trails:
+            key = self._keys.get("k_directions", model.DEFAULT_KEYS["k_directions"])
+            opts.append(Option(Text(f"No linked trail — {key} asks the agent to "
+                                    f"re-summarise (>d {v.slug})"),
+                               id="trailnone", disabled=True))
+        if not pending and not v.trails:
+            opts.append(Option(Text("No open items or trails"), id="none", disabled=True))
+        return opts
+
+    def highlighted_trail(self) -> "str | None":
+        """The handle of the highlighted trail row, or None."""
+        try:
+            opt = self.query_one("#dd-links", OptionList).highlighted_option
+        except Exception:  # noqa: BLE001
+            return None
+        oid = opt.id if opt is not None else ""
+        return oid[len("trail:"):] if oid and oid.startswith("trail:") else None
+
+    def refresh_ages(self, now: _dt.datetime) -> None:
+        """The clock moved: re-render the age line (the snapshot is unchanged)."""
+        self.query_one("#dd-body", Static).update(self.body_content(now))
+
+    def action_close(self) -> None:
+        self.dismiss()
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        event.stop()
+        kind, _, arg = (event.option.id or "").partition(":")
+        if kind == "item":
+            self.app.open_item(int(arg))
+        elif kind == "trail":
+            # The selected row's OWN handle, re-validated by the app.
+            self.app.open_direction_trail(self, arg)
+
+
 # -- the pointer viewer ----------------------------------------------------------
 
 class PointerViewerScreen(ShortcutsMixin, GuardedDismissMixin, Screen):
@@ -775,6 +912,23 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
         #: Each task item's TaskMeta (or False: file not found), per store
         #: generation -- set in `_apply` with the store.
         self._metas: dict = {}
+        #: The directions (t2335_5) and the items in no direction, per store
+        #: generation (set in `_apply`).
+        self._dir_views: list = []
+        self._unassigned: frozenset = frozenset()
+        #: The All tab's "in no direction" filter (Enter on that line):
+        #: per-session UI state, cleared by `F` and by any tab switch.
+        self._unassigned_only = False
+        #: The Directions tab as last drawn: each direction's rev (what `D`
+        #: compares) and each row's text (what the age tick compares).
+        self._dir_revs: dict = {}
+        self._dir_labels: dict = {}
+        #: One reload at a time: read AND apply under it (see `_reload_now`).
+        self._reload_lock = asyncio.Lock()
+        #: The last reload attempt's unexpected error ("" when it completed):
+        #: a TRANSIENT failure, unlike `todo_error` (a diagnosed store problem
+        #: that Restore answers).
+        self._reload_error = ""
 
     # composition -----------------------------------------------------------
 
@@ -818,27 +972,65 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
     async def _poll_store(self) -> None:
         """One reload tick. Never raises (a raising timer callback would end the
         app): a read failure is reported by the snapshot, anything else skips
-        this tick."""
-        try:
-            snap = await asyncio.to_thread(model.load_snapshot, self.store_dir,
-                                           self._digest)
-            if snap is None:
-                self._refresh_ages()
-            else:
-                self._apply(snap)
-        except Exception as e:  # noqa: BLE001
-            self.log.error(f"sitrep tui: reload tick failed: {e}")
+        this tick. The read and its apply run under ``_reload_lock``, so two
+        reloads (the tick and ``_reload_now``) apply in the order they read."""
+        await self._reload_once()
+
+    async def _reload_once(self) -> bool:
+        """One locked read + apply. Never raises. True only when THIS attempt
+        read the store and it is usable afterwards: an attempt that failed
+        (an unexpected error, logged) proves nothing, and neither does a parse
+        failure, which keeps the LAST GOOD store with ``todo_error`` set. An
+        unchanged digest is a successful read of the store already applied.
+
+        A failed attempt forgets the digest, so the next one parses and applies
+        the same bytes again rather than skipping them as already applied
+        (``_apply`` commits a whole generation or none of it, but a render
+        after the commit may be what failed). Its error is kept in
+        ``_reload_error``: transient, not a store problem (``todo_error``)."""
+        async with self._reload_lock:
+            try:
+                snap = await asyncio.to_thread(model.load_snapshot, self.store_dir,
+                                               self._digest)
+                if snap is None:
+                    self._refresh_ages()
+                else:
+                    self._apply(snap)
+            except Exception as e:  # noqa: BLE001
+                self.log.error(f"sitrep tui: reload tick failed: {e}")
+                self._digest = None
+                self._reload_error = str(e) or type(e).__name__
+                return False
+            self._reload_error = ""
+            return self.store is not None and not self.todo_error
+
+    async def _reload_now(self) -> bool:
+        """A reload now, through the one ordered path; its own attempt's result
+        (see ``_reload_once``). The timer path (``_poll_store``) stays
+        non-raising and ignores it."""
+        return await self._reload_once()
 
     def _apply(self, snap: model.Snapshot) -> None:
-        self._digest = snap.digest
-        self.todo_error = snap.todo_error
-        self.qa_error = snap.qa_error
-        if snap.store is not None:
-            self.store = snap.store
+        """Apply one snapshot. Everything derived from the store is computed
+        FIRST and committed together with it, the digest last: a failure while
+        deriving leaves the previous generation whole (store, views, digest),
+        never a new store beside old views."""
+        store = snap.store if snap.store is not None else self.store
+        checks = model.refresh_checks(store)
+        metas = model.task_metas(self.root, store)
+        views = dirs.direction_views(store)
+        unassigned = (frozenset(st.unassigned_items(store))
+                      if store is not None else frozenset())
+        self.store = store
         if snap.qa is not None:
             self.qa = snap.qa
-        self._checks = model.refresh_checks(self.store)
-        self._metas = model.task_metas(self.root, self.store)
+        self.todo_error = snap.todo_error
+        self.qa_error = snap.qa_error
+        self._checks = checks
+        self._metas = metas
+        self._dir_views = views
+        self._unassigned = unassigned
+        self._digest = snap.digest
         # A new store generation may name new tasks: rescan their trails.
         self._kick_trails_scan()
         self._loaded_at = _dt.datetime.now().strftime("%H:%M:%S")
@@ -893,7 +1085,40 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
                 lines.extend(directions[slug].situation)
         pane = self._main().query_one("#st-situation", VerticalScroll)
         self._main().query_one("#st-situation-text", Static).update(_text("\n".join(lines)))
-        pane.set_class(not (lines and self._show_situation), "hidden")
+        # The Directions tab hides it: its rows are the directions, and each
+        # direction's details show its situation text (t2335_5).
+        pane.set_class(not (lines and self._show_situation)
+                       or self._on_directions_tab(), "hidden")
+
+    def _on_directions_tab(self) -> bool:
+        return model.tab_by_id(self._tab).kind == model.DIRECTIONS_KIND
+
+    def _selected_row_id(self) -> "str | None":
+        """The highlighted main-list row's id (any kind), or None."""
+        try:
+            opt = self._list().highlighted_option
+        except Exception:  # noqa: BLE001
+            return None
+        if opt is None or opt.disabled:
+            return None
+        return opt.id
+
+    def _direction_in_view(self) -> "tuple | None":
+        """The direction a direction key acts on (t2335_5): ``(slug, the rev
+        the user saw)`` -- a direction's details (the rev as opened) or a
+        highlighted row of the Directions tab (as drawn); ``("", None)`` on
+        that tab with no direction highlighted (the store-wide target); None
+        anywhere else."""
+        top = self._top_screen()
+        if isinstance(top, DirectionDetailScreen):
+            return (top.direction_slug, top.direction_rev)
+        if isinstance(top, _SitrepScreen) and self._on_directions_tab():
+            oid = self._selected_row_id()
+            if oid and oid.startswith("dir:"):
+                slug = oid[len("dir:"):]
+                return (slug, self._dir_revs.get(slug, 0))
+            return ("", None)
+        return None
 
     def _selected_cid(self) -> "str | None":
         try:
@@ -913,7 +1138,8 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
         return model.filter_match(self._metas.get(item.num), self._label_filter)
 
     def _passes(self, item: st.Item) -> bool:
-        return self._in_tab(item) and self._label_ok(item)
+        return (self._in_tab(item) and self._label_ok(item)
+                and (not self._unassigned_only or item.num in self._unassigned))
 
     def _visibility_note(self) -> str:
         """What the list is NOT showing, for the header (t2211_9): the closed
@@ -942,6 +1168,9 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
             note += (f" · filtered by: {shown}"
                      f" · {hidden} hidden ({self._app_key('clear_label_filter', 'F')}"
                      " clears)")
+        if self._unassigned_only:
+            note += (" · in no direction "
+                     f"({self._app_key('clear_label_filter', 'F')} clears)")
         return note
 
     def _app_key(self, action: str, default: str) -> str:
@@ -965,7 +1194,11 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
         the BOTTOM, off-screen in a short pane. ``tab_switched`` (t2334): an
         item the new tab does not show hands the highlight to its FIRST row --
         a position in another tab's list means nothing here. A type tab with no
-        row shows one disabled empty-state line, and nothing is highlighted."""
+        row shows one disabled empty-state line, and nothing is highlighted.
+        The Directions tab draws its own rows (``_rebuild_directions``)."""
+        if self._on_directions_tab():
+            self._rebuild_directions(tab_switched)
+            return
         ol = self._list()
         prev = self._selected_cid()
         prev_pos = self._order.index(prev) if prev in self._order else None
@@ -1008,12 +1241,65 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
         self._render_tabs()
         self.refresh_bindings()
 
+    def _rebuild_directions(self, tab_switched: bool = False) -> None:
+        """The Directions tab's rows (t2335_5): two lines per direction in the
+        store's order, an empty state when there is none, then the "N items in
+        no direction" line. The highlight is kept by row id, else at its
+        position; a tab switch starts at the first selectable row. Row ids
+        never start with ``c``, so no item action ever sees one."""
+        ol = self._list()
+        prev = self._selected_row_id()
+        prev_ids = [ol.get_option_at_index(i).id for i in range(ol.option_count)]
+        prev_pos = prev_ids.index(prev) if prev in prev_ids else None
+        now = model.resolve_now()
+        options, revs, labels = [], {}, {}
+        rank_w = dirs.rank_width(self._dir_views)
+        for view in self._dir_views:
+            label = dirs.direction_row_text(view, now, rank_w)
+            oid = f"dir:{view.slug}"
+            options.append(Option(_row(label), id=oid))
+            revs[view.slug] = view.rev
+            labels[oid] = label
+        if not self._dir_views:
+            options.append(Option(Text(
+                f"No directions yet — press {self.key_for('request_directions')} to ask "
+                "the agent to propose them (>d).", style="dim"),
+                id="dirnone", disabled=True))
+        n = len(self._unassigned)
+        options.append(Option(Text(dirs.unassigned_text(n), style="" if n else "dim"),
+                              id="unassigned", disabled=not n))
+        self._main().query_one("#st-columns", Static).update(
+            _text(dirs.direction_header_text(rank_w)))
+        ol.clear_options()
+        ol.add_options(options)
+        self._order, self._row_labels = [], {}
+        self._dir_revs, self._dir_labels = revs, labels
+        ids = [o.id for o in options]
+        selectable = [o.id for o in options if not o.disabled]
+        target = None
+        if not tab_switched and prev in selectable:
+            target = prev
+        elif selectable:
+            if tab_switched or prev_pos is None:
+                target = selectable[0]
+            else:
+                after = [i for i in ids[min(prev_pos, len(ids) - 1):] if i in selectable]
+                target = after[0] if after else selectable[-1]
+        if target is not None:
+            ol.highlighted = ol.get_option_index(target)
+        self._render_tabs()
+        self.refresh_bindings()
+
     def _render_tabs(self) -> None:
         """Redraw the tab strip: each tab's open count (the label filter NOT
-        applied) and the active one. A store that never parsed counts 0."""
+        applied) and the active one; the Directions tab counts directions and
+        carries ``!`` while one is not current. A store that never parsed
+        counts 0."""
         counts = model.tab_counts(self.store, self._checks)
+        flag = "!" if dirs.needs_attention(self._dir_views) else ""
         self._main().query_one("#st-tabs", ItemTabStrip).set_tabs(
-            [(t.id, t.label, t.short, t.mark, counts.get(t.id, 0), t.id == self._tab)
+            [(t.id, t.label, t.short, t.mark, counts.get(t.id, 0), t.id == self._tab,
+              flag if t.kind == model.DIRECTIONS_KIND else "")
              for t in model.LIST_TABS])
 
     def _refresh_ages(self) -> None:
@@ -1024,6 +1310,14 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
             return
         now = model.resolve_now()
         ol = self._list()
+        if self._on_directions_tab():
+            rank_w = dirs.rank_width(self._dir_views)
+            for view in self._dir_views:
+                oid = f"dir:{view.slug}"
+                label = dirs.direction_row_text(view, now, rank_w)
+                if oid in self._dir_labels and label != self._dir_labels[oid]:
+                    ol.replace_option_prompt(oid, _row(label))
+                    self._dir_labels[oid] = label
         for cid in self._order:
             item = self.store.items.get(int(cid[1:]))
             if item is None:
@@ -1073,13 +1367,34 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
         self.push_screen(QaEntryScreen(entry, self.store,
                                        in_current_log=entry in current))
 
+    def open_direction(self, slug: str) -> None:
+        """A direction's details, from the CURRENT store (t2335_5)."""
+        view = dirs.find_view(self._dir_views, slug) if self.store is not None else None
+        if view is None:
+            self.notify(f"{slug} is no longer a direction", severity="warning",
+                        markup=False)
+            return
+        self.push_screen(DirectionDetailScreen(view, self.store, self.action_keys()))
+
+    def _open_row(self, oid: str) -> None:
+        """Open the main-list row ``oid``: an item, a direction, or the "in no
+        direction" line (the All tab, filtered to those items)."""
+        if oid.startswith("dir:"):
+            self.open_direction(oid[len("dir:"):])
+        elif oid == "unassigned":
+            self._tab = model.LIST_TABS[0].id
+            self._unassigned_only = True
+            self._render_situation()
+            self._rebuild_list(tab_switched=True)
+            self._render_header()
+        elif oid.startswith("c"):
+            self.open_item(int(oid[1:]))
+
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         if event.option_list.id != "st-list":
             return
         event.stop()
-        cid = event.option.id or ""
-        if cid.startswith("c"):
-            self.open_item(int(cid[1:]))
+        self._open_row(event.option.id or "")
 
     def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
         # A rebuild right before exit posts this after the screen stack emptied.
@@ -1100,20 +1415,37 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
             return False
         if action in _MAIN_ACTIONS and not isinstance(top, _SitrepScreen):
             return False
-        if action == "open_item" and self._selected_cid() is None:
+        if action == "open_item":
+            oid = self._selected_row_id() if isinstance(top, _SitrepScreen) else None
+            if not oid or not (oid.startswith(("c", "dir:")) or oid == "unassigned"):
+                return False
+        if (action in _ITEM_VIEW_ACTIONS and isinstance(top, _SitrepScreen)
+                and self._on_directions_tab()):
+            # The Directions tab lists no items: these do nothing there.
             return False
         if action in actions.REQUEST_ACTIONS:
             # t2211_4: only where an item or the store is in view, only while
             # the agent runs, only for an item the request fits; disabled while
             # one is being delivered. The action re-checks all of it.
-            if not isinstance(top, (_SitrepScreen, ItemDetailScreen)):
+            if not isinstance(top, (_SitrepScreen, ItemDetailScreen,
+                                    DirectionDetailScreen)):
                 return False
             if not self.request_available():
                 return False
             if (action in actions.ITEM_ACTIONS
                     and not self._item_action_ok(action, self._current_action_item())):
                 return False
+            if action in actions.DIRECTION_ACTIONS and (
+                    self._direction_in_view() is None
+                    or self.store is None or self.todo_error):
+                return False
             return None if self._request_inflight else True
+        if action == "open_in_trails":
+            # t2335_5: on a direction, `z` shows its tasks in its trail; one
+            # with no trail says so when pressed.
+            target = self._direction_in_view()
+            if target is not None:
+                return bool(target[0]) and self.store is not None and not self.todo_error
         if action in actions.ITEM_ACTIONS:
             if not isinstance(top, (_SitrepScreen, ItemDetailScreen)):
                 return False
@@ -1129,14 +1461,14 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
             return False
         if action == "filter_labels" and not self._can_filter():
             return False
-        if action == "clear_label_filter" and not self._label_filter:
+        if action == "clear_label_filter" and not self._any_filter():
             return False
         return super().check_action(action, parameters)
 
     def action_open_item(self) -> None:
-        cid = self._selected_cid()
-        if cid is not None and isinstance(self.screen, _SitrepScreen):
-            self.open_item(int(cid[1:]))
+        oid = self._selected_row_id()
+        if oid is not None and isinstance(self.screen, _SitrepScreen):
+            self._open_row(oid)
 
     def action_toggle_closed(self) -> None:
         """Show / hide the Recently done and Dismissed groups. A view toggle --
@@ -1173,6 +1505,9 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
         if not isinstance(self.screen, _SitrepScreen):
             return
         self._tab = model.tab_by_id(tab_id).id
+        # The "in no direction" view belongs to the All tab it opened.
+        self._unassigned_only = False
+        self._render_situation()
         self._rebuild_list(tab_switched=True)
         self._render_header()
 
@@ -1196,6 +1531,9 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
     def _can_filter(self) -> bool:
         return bool(self._label_filter) or bool(model.label_counts(self.store, self._metas))
 
+    def _any_filter(self) -> bool:
+        return bool(self._label_filter) or self._unassigned_only
+
     def action_filter_labels(self) -> None:
         if not isinstance(self.screen, _SitrepScreen) or not self._can_filter():
             return
@@ -1211,8 +1549,11 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
         self._render_header()
 
     def action_clear_label_filter(self) -> None:
-        if not self._label_filter:
+        """Clear every list filter: the label filter and the "in no
+        direction" view (t2335_5)."""
+        if not self._any_filter():
             return
+        self._unassigned_only = False
         self._apply_label_filter([])
 
     def action_toggle_situation(self) -> None:
@@ -1272,9 +1613,10 @@ def _tmux_seams(root: str, pane: str, tmux_env: str) -> tuple:
         from monitor import monitor_core
         return monitor_core.find_sitrep_roles(_gw(), root)
 
-    async def deliver(line: str):
+    async def deliver(line: str, precheck=None):
         from monitor import agent_request_delivery
-        return await agent_request_delivery.deliver_sitrep_request(_gw(), root, line)
+        return await agent_request_delivery.deliver_sitrep_request(
+            _gw(), root, line, precheck=precheck)
 
     return probe, (lambda: alu.pane_session(pane)), deliver
 

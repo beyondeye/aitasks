@@ -76,6 +76,7 @@ def setUpModule():  # noqa: N802
 def tearDownModule():  # noqa: N802
     if _TEMPLATE is not None:
         _TEMPLATE.cleanup()
+    base.cleanup_fixtures()
 
 
 class Runner:
@@ -109,11 +110,14 @@ class Runner:
 
 
 class _Case(unittest.IsolatedAsyncioTestCase):
+    def template(self) -> str:
+        return _TEMPLATE.name
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="sitrep_actions_")
         self.addCleanup(tmp.cleanup)
         work = Path(tmp.name)
-        shutil.copytree(_TEMPLATE.name, work, symlinks=True, dirs_exist_ok=True)
+        shutil.copytree(self.template(), work, symlinks=True, dirs_exist_ok=True)
         link = work / "repo" / "escape.md"
         link.unlink()
         os.symlink(work / "outside" / "secret.txt", link)
@@ -175,6 +179,31 @@ class _Case(unittest.IsolatedAsyncioTestCase):
 
     def toast_with(self, text: str) -> bool:
         return any(text in t for t in self.toasts)
+
+
+class _DirCase(_Case):
+    """A copy of the directions world (``base.add_directions``, t2335_5):
+    ``self.dir_ids`` names its items."""
+
+    def template(self) -> str:
+        return str(base._DirFixture.template())
+
+    def setUp(self):
+        super().setUp()
+        self.dir_ids = base._DirFixture.ids
+
+    def dir_list(self, app) -> list:
+        ol = app.screen_stack[0].query_one("#st-list")
+        return [ol.get_option_at_index(i).id for i in range(ol.option_count)]
+
+    async def to_directions(self, app, pilot) -> None:
+        app._select_tab("directions")
+        await pilot.pause()
+
+    def select_row(self, app, oid: str) -> None:
+        ol = app.screen_stack[0].query_one("#st-list")
+        ol.highlighted = ol.get_option_index(oid)
+        app.refresh_bindings()
 
 
 # -- dismiss ---------------------------------------------------------------------
@@ -1841,6 +1870,77 @@ class RunnerCwdEnvTests(unittest.IsolatedAsyncioTestCase):
                     ["sh", "-c", 'echo "${AITASK_SITREP_DIR:-unset}"'], timeout=10,
                     env=actions.writer_env())
             self.assertEqual(out.strip(), "unset", "the TUI's writer env drops the override")
+
+
+
+# -- the "in no direction" view and the label filter (t2335_5) ------------------------
+
+class DirectionFilterTests(_DirCase):
+    def setUp(self):
+        super().setUp()
+        aitasks = Path(self.root) / "aitasks"
+        for tid in ("40", "41"):
+            (aitasks / f"t{tid}_labelled.md").write_text(
+                f"---\npriority: low\neffort: low\nstatus: Ready\nlabels: [ui]\n---\n# t{tid}\n")
+        self.loose = base._added(self.writer("add", "--kind", "task", "--title",
+                                             "Loose labelled", "--ref", "t40",
+                                             "--group", "now"))
+        self.owned = base._added(self.writer("add", "--kind", "task", "--title",
+                                             "Owned labelled", "--ref", "t41",
+                                             "--group", "now"))
+        base.assign(self.root, "alpha", self.owned)
+
+    def order(self, app) -> set:
+        return set(app._order)
+
+    async def open_unassigned(self, app, pilot) -> None:
+        await self.to_directions(app, pilot)
+        self.select_row(app, "unassigned")
+        await pilot.press("enter")
+        await pilot.pause()
+
+    async def test_the_two_filters_compose_and_f_clears_both(self):
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            app._apply_label_filter(["ui"])
+            await pilot.pause()
+            self.assertEqual(self.order(app), {f"c{self.loose}", f"c{self.owned}"})
+            await self.open_unassigned(app, pilot)
+            self.assertEqual(self.order(app), {f"c{self.loose}"}, "the intersection")
+            header = str(app.screen_stack[0].query_one("#st-header").content)
+            self.assertIn("filtered by: ui", header)
+            self.assertIn("in no direction (F clears)", header)
+            self.assertTrue(self.shown(app, "clear_label_filter"))
+            await pilot.press("F")
+            await pilot.pause()
+            self.assertFalse(app._unassigned_only)
+            self.assertEqual(app._label_filter, frozenset())
+            self.assertFalse(self.shown(app, "clear_label_filter"))
+
+    async def test_the_view_alone_shows_the_clear_key(self):
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            self.assertFalse(self.shown(app, "clear_label_filter"))
+            await self.open_unassigned(app, pilot)
+            self.assertTrue(self.shown(app, "clear_label_filter"))
+            self.assertNotIn(f"c{self.owned}", app._order)
+
+    async def test_item_keys_work_under_the_view(self):
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            await self.open_unassigned(app, pilot)
+            self.select(app, self.loose)
+            app.refresh_bindings()
+            self.assertTrue(self.shown(app, "harvest_refresh"))
+            self.assertTrue(self.shown(app, "dismiss_item"))
+            self.assertTrue(self.shown(app, "open_item"))
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, appmod.ItemDetailScreen)
+            self.assertEqual(app.screen.item_num, self.loose)
 
 
 if __name__ == "__main__":

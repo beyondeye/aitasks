@@ -79,6 +79,9 @@ R_NO_AGENT = "no_agent"
 R_FROZEN = "frozen"
 R_DISPATCH_FAILED = "dispatch_failed"
 R_INVALID_REQUEST = "invalid_request"
+#: The caller's ``precheck`` (the last step before the paste) found that the
+#: request's target changed while the delivery ran (t2335_5).
+R_STALE_TARGET = "stale_target"
 
 #: Longest request line typed into an agent (a template plus the user's text).
 REQUEST_MAX_CHARS = 400
@@ -106,6 +109,7 @@ _REFUSALS = {
     R_FROZEN: "the sitrep agent is frozen",
     R_DISPATCH_FAILED: "the request could not be handed to tmux (nothing typed)",
     R_INVALID_REQUEST: "the request is not a single plain line",
+    R_STALE_TARGET: "the direction changed since the key was pressed — nothing typed",
 }
 
 
@@ -261,7 +265,7 @@ async def _pause(pause, phase: str) -> None:
 
 async def deliver_sitrep_request(monitor, root: str, text: str, *, roles=None,
                                  resolve_agent=None, pause=None, sleep=asyncio.sleep,
-                                 nonce=None) -> DeliveryResult:
+                                 nonce=None, precheck=None) -> DeliveryResult:
     """Type ``text`` into the sitrep agent of ``root`` and submit it, guarded.
 
     ``monitor`` is duck-typed: ``tmux_run``, ``tmux_run_async``,
@@ -269,6 +273,14 @@ async def deliver_sitrep_request(monitor, root: str, text: str, *, roles=None,
     ``monitor_core.find_sitrep_roles``), ``resolve_agent(target)`` (default
     :func:`agent_key_for`), ``pause(phase)`` awaited at ``after_readiness``,
     ``after_paste`` and ``before_retry``, ``sleep`` and ``nonce()``.
+
+    ``precheck`` (t2335_5): an optional async callable awaited after readiness
+    passed and after the ``after_readiness`` pause -- the last step before the
+    guarded paste, so it also sees what changed during the readiness drain.
+    It returns ``""`` to go on, or a reason: ``refused:stale_target`` with
+    that reason as the detail, nothing typed. One that raises is the same
+    refusal (detail ``precheck_error``): an unproven target is never typed.
+    Without it every call is exactly as before.
     """
     roles = roles or monitor_core.find_sitrep_roles
     resolve_agent = resolve_agent or agent_key_for
@@ -311,6 +323,13 @@ async def deliver_sitrep_request(monitor, root: str, text: str, *, roles=None,
 
     # Phase 2 -- dispatch.
     await _pause(pause, "after_readiness")
+    if precheck is not None:
+        try:
+            stale = await precheck()
+        except Exception:  # noqa: BLE001 - fail closed: never typed unproven
+            stale = "precheck_error"
+        if stale:
+            return _refused(R_STALE_TARGET, str(stale), text)
     state, reason = await asyncio.to_thread(
         monitor_core.guarded_paste_text, monitor, ident, text, nonce())
     if state == monitor_core.DISPATCH_FAILED:

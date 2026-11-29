@@ -20,12 +20,17 @@ from monitor import agent_request_delivery as delivery
 class AgentRequest:
     """One request key: the Textual ``action``, its default ``key``, the footer
     ``label``, and the ``template`` typed into the agent (``{cid}``,
-    ``{direction}``, ``{text}`` are filled from the item / the ask dialog)."""
+    ``{direction}``, ``{text}`` are filled from the item / the ask dialog /
+    the direction in view). ``bare``: the store-wide line typed when the
+    template's ``{direction}`` has no value (``>d`` for the Directions tab's
+    empty state and its "no direction" row, t2335_5); empty means such a
+    request cannot be built."""
 
     action: str
     key: str
     label: str
     template: str
+    bare: str = ""
 
 
 AGENT_REQUESTS = (
@@ -34,11 +39,15 @@ AGENT_REQUESTS = (
     AgentRequest("request_situation", "w", "Situation text", ">w {direction}"),
     AgentRequest("request_trail_refresh", "T", "Trail refresh", ">tr {cid}"),
     AgentRequest("request_pick_advice", "n", "Pick advice", ">p"),
+    AgentRequest("request_directions", "D", "Summarise", ">d {direction}", bare=">d"),
 )
 REQUESTS_BY_ACTION = {r.action: r for r in AGENT_REQUESTS}
 #: The requests that act on the selected item (the rest are store-wide).
 ITEM_REQUESTS = frozenset({"request_triage", "request_ask", "request_situation",
                            "request_trail_refresh"})
+#: The requests that act on the direction in view (the Directions tab or a
+#: direction's details, t2335_5).
+DIRECTION_REQUESTS = frozenset({"request_directions"})
 
 #: Longest question the ask dialog accepts (a 300-char line was measured to land
 #: in all three agents' composers as typed text, no paste placeholder).
@@ -90,22 +99,32 @@ def item_direction(store: "st.TodoStore | None", item: "st.Item | None") -> str:
 
 
 def build_request(req: AgentRequest, item: "st.Item | None" = None,
-                  store: "st.TodoStore | None" = None, text: str = "") -> str:
+                  store: "st.TodoStore | None" = None, text: str = "",
+                  direction: "str | None" = None) -> str:
     """The line ``req`` types, or ``""`` when it cannot be built safely.
 
     Store and user text are only ever FORMAT ARGUMENTS (braces in them stay
     literal), and the finished line must pass the delivery's one-line rule.
+    ``direction``: the direction in view (the Directions tab, t2335_5); it
+    replaces the item's and must be a valid slug. An empty one builds the
+    request's ``bare`` form when it has one.
     """
+    if direction is not None and direction and not st.DIRECTION_RE.match(direction):
+        return ""
     fields = {"cid": item.cid if item is not None else "",
-              "direction": item_direction(store, item),
+              "direction": (direction if direction is not None
+                            else item_direction(store, item)),
               "text": normalize_ask_text(text)}
-    if "{cid}" in req.template and not fields["cid"]:
+    template = req.template
+    if "{direction}" in template and not fields["direction"]:
+        if not req.bare:
+            return ""
+        template = req.bare
+    if "{cid}" in template and not fields["cid"]:
         return ""
-    if "{direction}" in req.template and not fields["direction"]:
+    if "{text}" in template and (not fields["text"] or ask_text_error(text)):
         return ""
-    if "{text}" in req.template and (not fields["text"] or ask_text_error(text)):
-        return ""
-    line = req.template.format(**fields)
+    line = template.format(**fields)
     if not line.startswith(">") or delivery.request_line_error(line):
         return ""
     return line

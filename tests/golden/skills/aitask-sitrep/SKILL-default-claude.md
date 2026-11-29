@@ -919,7 +919,9 @@ code, and these are the only lines it types:
 - `>q c<N> <question>` — answer a question about that item (`>q`);
 - `>w <direction>` — rewrite that direction's situation text (`>w`);
 - `>tr c<N>` — report that trail watch (`>tr`);
-- `>p` — what to pick next (`>p`).
+- `>p` — what to pick next (`>p`);
+- `>d <direction>` — re-summarise that direction (`>d`);
+- `>d` — propose the directions (`>d`).
 
 A TUI request is the user typing the same line: it carries no more authority
 than typed input, so every write is still confirmed with the user first,
@@ -932,7 +934,8 @@ and rev); for a request naming an item, also
 `./.aitask-scripts/aitask_sitrep_todo.sh context c<N>`; for `>w <direction>`, also
 `./.aitask-scripts/aitask_sitrep_todo.sh directions` (the directions and their
 members) and `./.aitask-scripts/aitask_sitrep_todo.sh read todo` (the current
-situation text) — `list` carries no direction.
+situation text) — `list` carries no direction; for `>d`, the reads of its
+step 1.
 Then check the request on that fresh read:
 
 - `>t c<N>` — an open triage item (the `>t` step 1 check);
@@ -942,7 +945,9 @@ Then check the request on that fresh read:
   line: some item's context names it, or it already has a block); one with no
   situation text yet is fine, `>w` writes its first text. `crashed-agents` is
   listed whenever a `recover:` item, in any state, names no other direction
-  (see `>w`). The TUI's `w` key types `>w crashed-agents` for a recovery item.
+  (see `>w`). The TUI's `w` key types `>w crashed-agents` for a recovery item;
+- `>d <direction>` — a direction `directions` lists (`directions <direction>`
+  does not answer `NOT_FOUND:`); a bare `>d` needs no check.
 
 On a failed check (an id `list` does not show, the wrong kind or state, an
 unknown direction), say what the fresh read shows and write nothing. A write to an

@@ -628,10 +628,10 @@ polled every `AGENT_POLL_INTERVAL` (3.0 s).
   Created / What to do) sits outside the list, so it never scrolls. Rows are
   one line, cut with an ellipsis.
 - **Tabs** (t2334). A one-row strip above the column header filters the list
-  by item type: All / Triage / Tasks / Recovery / Watches. The tabs are
-  descriptors, `LIST_TABS` (`ListTab`: id, label, short label, one-character
-  mark, item type; `None` = every item), not an enum, so a later tab of another
-  kind can be appended. An item's type is `CLASS_ITEM_TYPE[classify(item)]`,
+  by item type: All / Triage / Tasks / Recovery / Watches, then Directions
+  (below). The tabs are descriptors, `LIST_TABS` (`ListTab`: id, label, short
+  label, one-character mark, item type; `None` = every item; `kind`: `items`,
+  or `directions` for a tab that holds no item), not an enum. An item's type is `CLASS_ITEM_TYPE[classify(item)]`,
   the one table keyed by the guidance's own classification, so tabs and "What
   to do" never disagree. The closed, unknown and raw classes map to `BY_KIND`
   and resolve by store kind (`KIND_ITEM_TYPE`; a `recover:` task → Recovery). A
@@ -648,14 +648,36 @@ polled every `AGENT_POLL_INTERVAL` (3.0 s).
   private selector. It posts `ItemTabStrip.Selected`. `strip_segments` picks
   the first layout that fits the measured width (full → short → compact →
   mark + exact count), else mark + a count capped to its equal share of the
-  measured width (`999+` at 30 cells, `99+` at 28): all five targets fit
-  at 30 columns whatever the counts. `left` / `right` are `priority` bindings
+  measured width: all six targets fit at 30 columns whatever the counts (the
+  capped layout needs 23 cells). A row may carry a seventh element, a `flag`
+  drawn right after the count in every layout and budgeted in the capped one. `left` / `right` are `priority` bindings
   in `_MAIN_ACTIONS`. The focused list binds those keys too: without `priority`
   the footer resolves `right` to the list's hidden `scroll_right` (no "Next
   tab"), and a remap onto a key the list claims (`down`) runs the list's
   action. Off the main screen `check_action` returns False, `run_action`
   declines, and the key falls through, so a sub-screen's TextArea keeps the
   arrows.
+- **Directions tab** (t2335_5, `sitrep_tui/sitrep_tui_directions.py`, the
+  model, no Textual). The last tab; its count is `len(known_directions)`, with
+  the flag `!` while any direction is not `current`. Rows follow
+  `known_directions` (ranked by rank, then unranked by slug), two lines each,
+  cut by the list's CSS ellipsis and never wrapped: line 1 is fixed cells (rank
+  or `-`, freshness `current` / `STALE` / `unknown`, the checked age refreshed
+  on the tick like the other ages, the open-item count, next step) then the
+  title (the slug when untitled); line 2 is the summary, or, when `STALE`, the
+  first drift reason in words (`REASON_TEXT`, one entry per code of
+  `sitrep_direction.VOCABULARY`; an unknown code is shown raw). A direction
+  with members and no block has no record and reads `STALE` / never
+  summarised, the refresh's own verdict for it (`no_record`); a format 1-3
+  block or a just-saved one shows what is stored (`unknown`). Row ids are
+  `dir:<slug>` (never `c…`, so no item action sees one). A final line counts
+  `unassigned_items`; Enter on it opens the All tab filtered to exactly those
+  items (`_unassigned_only`, per-session, named in the header, cleared by `F`
+  and by any tab switch). The situation pane and `d f F s` are hidden on this
+  tab. Enter on a direction opens `DirectionDetailScreen`
+  (`sitrep_tui.direction`): record, summary, drift reasons, situation text,
+  then the open members grouped Now / Next / Waiting (Enter → item details)
+  and one row per linked trail.
 - **"What to do" / "How".** `classify` + `NEXT_STEPS` in `sitrep_tui_model.py`
   are the single source. The `{k_*}` placeholders resolve to the **effective**
   keys (user overrides included), so a remap is what the text names. A recovery
@@ -671,9 +693,9 @@ polled every `AGENT_POLL_INTERVAL` (3.0 s).
   values.
   `created_at` is local wall-clock time with no zone; "today" compares calendar
   dates in the local zone (clock seam `AITASK_SITREP_NOW`).
-- **Item details, source viewer, Q&A log and entry** are separate screens with
-  their own shortcut scopes (`sitrep_tui.detail`, `.viewer`, `.qa`,
-  `.qa_entry`; `lib/shortcut_scopes.py`). Details are snapshots. Every action
+- **Item details, direction details, source viewer, Q&A log and entry** are
+  separate screens with their own shortcut scopes (`sitrep_tui.detail`,
+  `.direction`, `.viewer`, `.qa`, `.qa_entry`; `lib/shortcut_scopes.py`). Details are snapshots. Every action
   re-resolves its item against the current store (see the actions below).
 - **Mouse.** A click only selects, on every list (`SelectOnClickList`,
   `sitrep_tui_widgets.py`); Enter opens.
@@ -728,7 +750,33 @@ opened. The size cap is 256 KiB. A refused pointer reads `Not followed: <why>`.
     `launch_or_focus_trails(…, task_id)` with the same session rule: the
     trail opens in `ait trails` with the task's card focused (a running
     trails too old for the task form still opens the trail and says so);
-  - **push** shows the command and never runs it.
+  - **push** shows the command and never runs it;
+  - **a direction in its trail** (`z` on a direction row or its details, and
+    Enter on a details trail row) is `launch_or_focus_trails(…, highlight=,
+    direction=, title=)` with the same session rule, for one of the
+    direction's linked trails (a picker for two or more; none → a toast
+    naming `>d <direction>`). The highlight set is the task refs of the
+    pending members, filtered through the launcher's own
+    `normalize_highlight_id` (`direction_task_ids`: a ref the sitrep grammar
+    accepts and the launcher refuses, such as `Mobile#42`, is skipped and
+    named, since one bad id would refuse the whole set). The title sent is the
+    record's own title when `valid_highlight_title` accepts it, never the slug
+    fallback. What limits the highlight and is known before the jump (some
+    refs skipped, or nothing to highlight, when the trail opens bare and a
+    running trails tab keeps the overlay it has) is confirmed first in
+    `DirectionTrailDialog` (fixed short warning lines, the name only in the
+    elided title, refs bounded with a total, buttons docked): after a jump to
+    another session nothing reaches this TUI. "Open trail" runs the ordered
+    reload, refuses on an unusable store (a parse failure keeps the last good
+    one), and re-presents the dialog when the launch it would make differs.
+- **Reload order.** The poll tick and `_reload_now` (the on-demand reload
+  used after a refused `D` and before a confirmed jump) read and apply under
+  one lock, so an older read is never applied over a newer store. `_apply`
+  derives everything from the new store first (checks, task metadata, the
+  direction views, the unassigned set) and commits it with the store, the
+  digest last: a failure while deriving keeps the previous generation whole.
+  A failed attempt also forgets the digest, so the next read parses and
+  applies the same bytes again instead of skipping them as already applied.
 - **Label filter** (`f` / `F`): task items whose task has any checked label;
   every non-task item, cross-repo item and missing task file is hidden while it
   is on. Per-session UI state, never written to the store.
@@ -757,11 +805,29 @@ How-text keys and the re-export the skill-parity test imports all come from it.
 | `w` | `>w <direction>` | the item is in a direction: its context names one, or it is a crash-recovery item (`recover:` ref), which belongs to the reserved `crashed-agents` direction (`sitrep_todo.item_direction`; a read-side mapping only, the detector still writes no direction, and an explicit context direction wins) |
 | `T` | `>tr c<N>` | `classify` → `watch` (a trail-checked watch) |
 | `n` | `>p` | store-wide |
+| `D` | `>d <direction>`, or `>d` | the Directions tab or a direction's details: the highlighted direction, or the store-wide `>d` on the "in no direction" line and the empty state |
 
 They apply only when `request_available()` holds (the TUI runs in a pane of the
 gateway server and the agent state is `running`). One request is in flight at
 a time: the keys are disabled meanwhile, and a second press is refused, never
-queued. Every action re-checks the item: a moved rev sends nothing.
+queued. Every action re-checks the item: a moved rev sends nothing. `D`
+compares the direction's rev as drawn (or as its details opened) with the
+polled store, and again with a fresh read of the store from a `precheck` the
+delivery awaits as its last step before the paste (after the readiness drain);
+a mismatch or an unreadable store is `refused:stale_target` with nothing typed,
+then the ordered reload and a "press D again" toast. The few tmux calls after
+the precheck are not covered; the skill re-reads the store on every request.
+The store's slug grammar is unbounded and the delivery's line is not: a slug
+that makes `>d <slug>` longer than `REQUEST_MAX_CHARS` is never typed, and
+`ManualRequestDialog` shows the line to type by hand (Copy / Close). The
+no-tmux fallback command for a direction (`direction_trails_command`) is built
+under the launcher's own bounds (`_prepare_trails_highlight`: 256 ids plus
+`--highlight-total`, no slug over 512), so the trails parser accepts it. The
+reload after a refusal or before a confirmed jump (`_reload_now`) returns its
+own attempt's result: a failed read is never a usable store. The hint then
+depends on the cause: a diagnosed store problem (`todo_error`) names Restore;
+an attempt that raised (`_reload_error`, transient) names the key to try again,
+since Restore is not offered without a store error.
 
 Delivery (`monitor/agent_request_delivery.py`, `deliver_sitrep_request`) runs in
 three observed phases:
@@ -769,7 +835,8 @@ three observed phases:
 1. **Readiness.** Two captures `COMPOSER_DRAIN_SECONDS` (0.5 s) apart must both
    show an empty, idle composer (`readiness_verdict` over `shadow_state`), and
    the pane must not be in a tmux mode. Otherwise the request is refused and
-   nothing is typed.
+   nothing is typed. A caller's optional `precheck` (t2335_5, `D`) is awaited
+   next, after the `after_readiness` pause, as the last step before the paste.
 2. **Guarded paste.** The text goes to tmux on stdin (`load-buffer -`; argv
    mangles a trailing `;`, `TmuxClient.run_with_input`), then ONE
    `if-shell -F` on the run identity and `#{pane_in_mode}` = 0
@@ -795,6 +862,7 @@ Results (`DeliveryResult`; user wording from `.message()`):
 | `refused:not_ready:<dialog\|draft\|working\|unknown\|in_mode\|mode_unreadable>` | readiness failed (an agent without a measured grammar is `not_ready:unknown`, detail `agent:<key>`) | no / no |
 | `refused:identity_changed` | the guarded Enter skipped on run identity | **yes** (into the replaced run) / no |
 | `refused:<no_agent\|frozen\|dispatch_failed\|invalid_request>` | before the paste | no / no |
+| `refused:stale_target` | the caller's `precheck` (after readiness, last before the paste) returned a reason, or raised (`precheck_error`) | no / no |
 | `skipped` | the guarded paste's condition failed | no / no |
 | `unknown` | the paste or Enter ack was unreadable, the pre-Enter composer was unprovable, or the post-Enter state proves nothing | **unknown** — never read as sent, never as not sent |
 

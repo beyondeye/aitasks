@@ -22,19 +22,19 @@ keys below apply.
 
 | Key | Footer label | Action | Shown when |
 |-----|--------------|--------|------------|
-| `Enter` | Details | Open the highlighted item's details | An item row is highlighted |
-| `d` | Show done / Hide done | Show or hide the **Recently done** and **Dismissed** groups; showing moves the highlight to the first of them | Always |
+| `Enter` | Details | Open the highlighted item's details; on the **Directions** tab, the direction's details, or the items in no direction | An item row, a direction row or the "in no direction" line is highlighted |
+| `d` | Show done / Hide done | Show or hide the **Recently done** and **Dismissed** groups; showing moves the highlight to the first of them | Not on the **Directions** tab |
 | `l` | Q&A log | Open the Q&A log | Always |
-| `s` | Situation | Show or hide the situation text | Always |
-| `f` | Labels | Open the label filter | Some task in the list has a label, or a filter is on |
-| `F` | Clear filter | Clear the label filter | A filter is on |
-| `→` | Next tab | Show the next item-type tab; after **Watches** comes **All** again | Always |
-| `←` | (hidden) | Show the previous item-type tab; before **All** comes **Watches** | Always |
+| `s` | Situation | Show or hide the situation text | Not on the **Directions** tab |
+| `f` | Labels | Open the label filter | Some task in the list has a label, or a filter is on; not on the **Directions** tab |
+| `F` | Clear filter | Clear the label filter and the "in no direction" view | One of them is on; not on the **Directions** tab |
+| `→` | Next tab | Show the next tab; after **Directions** comes **All** again | Always |
+| `←` | (hidden) | Show the previous tab; before **All** comes **Directions** | Always |
 | `r` | Refresh | Collect new wrap-ups, run the crash check, then re-check the list | Always; greyed out while a run is in progress |
 | `x` | Dismiss | Dismiss the item, with a reason | The item is open or unknown |
 | `p` | Pick | Launch `/aitask-pick` for the item's task, or switch to its running agent window | An open task item that names a task of this repository; for a crash-recovery item, only the `crashed` and `orphan` categories |
 | `b` | Board | Show the item's task in the board | The item names a task of this repository |
-| `z` | Trails | Show the item's task in `ait trails` | The task is known to be in at least one trail |
+| `z` | Trails | Show the item's task in `ait trails`; on a direction, the direction's tasks marked in one of its trails ([The Directions tab](#the-directions-tab)) | The task is known to be in at least one trail, or a direction row is highlighted |
 | `P` | Push cmd | Show the push command, with a Copy button | The item is a push reminder |
 | `R` | Restore | Restore `todo.md` / `qa.md` from the last good copy | One of them cannot be read |
 | `A` | Respawn agent | Start the sitrep agent again beside the TUI | The agent is not running |
@@ -43,6 +43,7 @@ keys below apply.
 | `w` | Situation text | Request: `>w <direction>` | The agent runs, and the item's context names a direction (a line of work that several items belong to), or the item is a crash-recovery item: then it types `>w crashed-agents` |
 | `T` | Trail refresh | Request: `>tr c<N>` | The agent runs, and the item is an open watch that refresh checks through its trail |
 | `n` | Pick advice | Request: `>p` | The agent runs |
+| `D` | Summarise | Request: `>d <direction>` for the highlighted direction; `>d` on the "in no direction" line or when there is no direction yet | The agent runs and the **Directions** tab is shown |
 | `j` | (hidden) | TUI switcher | Always |
 | `?` | Keys | Shortcut editor | Always |
 | `q` | Quit | Quit | Always |
@@ -64,6 +65,17 @@ does not run in a pane of the aitasks tmux server.
 
 On a details screen, `z` uses the highlighted trail row; with none highlighted
 it opens the task's only trail, or a picker when there are several.
+
+### Direction details
+
+| Key | Footer label | Action | Shown when |
+|-----|--------------|--------|------------|
+| `Enter` | Open | Open the highlighted item's details, or show the direction's tasks in the highlighted trail | The links list has focus and an item or trail row is highlighted |
+| `Tab` | Text/links | Move the focus between the text and the links list | Always |
+| `Escape` | Back | Close the details | Always |
+| `z` | Trails | As `Enter` on a trail row; with no trail row highlighted, the direction's only trail, or a picker when there are several | Always |
+| `D` | Summarise | Request: `>d <direction>` | The agent runs |
+| `n` | Pick advice | Request: `>p` | The agent runs |
 
 ### Source viewer
 
@@ -92,6 +104,8 @@ Dialogs have no footer; `Escape` cancels each of them.
 | Label filter | `Space` checks a label, `Enter` applies; **Apply** / **Clear** / **Cancel** |
 | Ask | A one-line question field (`Enter` asks), **Ask** / **Cancel** |
 | Trail picker | `Enter` on a trail opens it; **Cancel** |
+| Direction trail | **Open trail** / **Cancel**; the focus starts on **Cancel** |
+| Request to type yourself | **Copy** / **Close** |
 | Result panel | **Close** |
 
 A click in any list only selects the row; `Enter` opens it.
@@ -102,13 +116,15 @@ A click in any list only selects the row; `Enter` opens it.
 |--------|-------|
 | Main list (and the app-level keys shown on item details) | `sitrep_tui` |
 | Item details | `sitrep_tui.detail` |
+| Direction details | `sitrep_tui.direction` |
 | Source viewer | `sitrep_tui.viewer` |
 | Q&A log | `sitrep_tui.qa` |
 | Q&A entry | `sitrep_tui.qa_entry` |
 
 The dialogs have no scope of their own. The pick dialog is the shared agent
 command dialog of the other TUIs. A rebind of `p`, `b`, `P`, `x`, `r`, `t`, `a`
-or `T` changes the key the items' **How** lines name.
+or `T` changes the key the items' **How** lines name. A rebind of `D` changes
+the key the **Directions** tab's empty line and its messages name.
 
 ## The main list
 
@@ -121,8 +137,9 @@ finished:
 
 - `<state>`: `no items yet`, or `N items · M open in Now` (`1 item` for one). While the done and
   dismissed groups are hidden it adds `· N done, M dismissed hidden`. While a
-  label filter is on it adds `· filtered by: <labels> · N hidden (F clears)`.
-  Both counts cover only the items of the active tab.
+  label filter is on it adds `· filtered by: <labels> · N hidden (F clears)`,
+  and while the "in no direction" view is on, `· in no direction (F clears)`.
+  The counts cover only the items of the active tab.
 - `read`: the time of the last read of the list.
 - `<agent>`: `agent: running`, `agent: not running — press A`, or
   `agent: unknown` (the tmux query failed, or the TUI does not run in a pane of
@@ -134,9 +151,11 @@ When `todo.md` cannot be read and no good copy was read earlier, `<state>` is
 ### Tabs
 
 The row above the column header holds one tab per item type, each with the
-number of its open items. The count includes items the label filter hides. It
+number of its open items, and last the **Directions** tab with the number of
+directions. An item tab's count includes items the label filter hides. It
 leaves out done, dismissed and unknown items, but the tab still lists the
-unknown ones.
+unknown ones. The **Directions** count is followed by `!` while a direction is
+`STALE` or `unknown`.
 
 | Tab | Shows |
 |-----|-------|
@@ -145,6 +164,7 @@ unknown ones.
 | Tasks | Tasks to pick (of this repository, of another project, or without a task reference), push reminders and other actions |
 | Recovery | Crash-recovery items, every category |
 | Watches | Watches, whether or not a re-check follows their trail |
+| Directions | The work directions, not items ([The Directions tab](#the-directions-tab)) |
 
 Done, dismissed and unknown items are in the tab of their kind: a question in
 **Triage**, an action or a task in **Tasks** (a crash-recovery item in
@@ -154,11 +174,11 @@ filter work as on **All**. A tab with no item to show lists the single line
 
 On a narrow pane the labels get shorter, so that every tab stays on the row:
 `Tri 3`, then `Tri3`, then one character and the count (`A` All, `?` Triage,
-`T` Tasks, `R` Recovery, `W` Watches), such as `?3`. When even that row is wider
-than the pane, each tab gets an equal share of the row, and a count too wide for
-its share is cut to nines and a `+`. The pane's width sets the cut: `999+` in a
-30-column strip, `99+` in a 28-column one. Every tab stays visible and clickable
-down to 30 columns.
+`T` Tasks, `R` Recovery, `W` Watches, `D` Directions), such as `?3`. When even
+that row is wider than the pane, each tab gets an equal share of the row, and a
+count too wide for its share is cut to nines and a `+` (`99+` in a 30-column
+strip). The `!` of the **Directions** tab is never cut. Every tab stays visible
+and clickable down to 30 columns.
 
 The active tab lasts until you quit the TUI. It is never saved in the list.
 
@@ -211,6 +231,66 @@ row. That happens when its task's lock is now held on another host (outcome
 
 The **How** lines name the request keys even while the agent is not running;
 the keys themselves appear only once it runs.
+
+## The Directions tab
+
+A work direction groups the items that serve one line of work; the sitrep agent
+proposes the directions and their order when you type `>d`
+([Work directions and implementation trails]({{< relref "/docs/workflows/sitrep" >}}#work-directions-and-implementation-trails)).
+The tab lists them in their confirmed rank order, the unranked ones after them
+by name, with two lines per direction:
+
+| Column | Shows |
+|--------|-------|
+| # | The rank, or `-` when the direction has none |
+| Fresh | `current` (the summary still matches what it was written from), `STALE` (something changed since), or `unknown` (not checked yet, or an input could not be read) |
+| Checked | When the freshness last changed, as in the item list (`—`: never checked) |
+| Items | The direction's items that are not done or dismissed |
+| Next | The direction's next step (an item or a task), `—` when none |
+| Direction | The direction's title, or its name when it has no title |
+
+The second line is the direction's summary. For a `STALE` direction it is the
+first reason the re-check found instead, in words, such as
+`task archived: t2298`. A direction that only its items name, with nothing saved
+for it yet, reads `STALE` with `never summarised`. A reason this version does
+not know is shown as its code.
+
+The last line counts the items that are not done or dismissed and belong to no direction. `Enter` on it
+shows the **All** tab with only those items; `F` or a tab switch shows all of
+them again. With no direction yet, the tab shows `No directions yet — press D
+to ask the agent to propose them (>d).`
+
+The situation text is hidden on this tab; each direction's details show it.
+
+### Direction details
+
+The title is `Direction: <title> (<name>)`. The body shows **Rank**,
+**Freshness** (with when it was checked), **Next**, **Items** (those not done
+or dismissed, and in all), **Trails** (how many are linked), **Record** when nothing is saved for
+the direction yet, then the **Summary**, the **Drift** reasons and the
+**Situation** text. The links list holds the direction's items that are not done or dismissed, grouped
+**Now**, **Next** and **Waiting**, then one `Trail: <handle>` row per linked
+trail, or `No linked trail — D asks the agent to re-summarise (>d <name>)`.
+
+### A direction in its trail
+
+`z` (or `Enter` on a trail row) opens one of the direction's linked trails in
+`ait trails` with the direction's tasks marked and what must land before them.
+The marked tasks are those of the direction's items that are not done or dismissed. A task of a project
+whose name the trails viewer cannot take (such as one with capital letters or a
+dot) is left out. When that happens, or when none of the open items has a task
+to mark, a dialog says so before anything opens:
+
+| Dialog line | Means |
+|-------------|-------|
+| `<N> refs not sendable.` | N of the tasks are not marked; the list below names them |
+| `No task to highlight.` / `Old highlight stays;` / `h in trails clears it.` | The trail opens without new marks. A tab of `ait trails` that already marks another direction keeps those marks until you press `h` there |
+
+**Open trail** checks the list again first. When the direction changed while
+the dialog was open, the dialog comes back with `The direction changed while
+this was open.`, or, when nothing limits the marks any more, a message asks you
+to press `z` again. When the list cannot be read, nothing opens. A direction
+with no linked trail opens nothing and names the `>d <name>` request.
 
 ## Item details
 
@@ -275,6 +355,7 @@ harvest's identity receipts (KEY sources) stay in the store but are not listed.
 | `w` | `>w <direction>` | An item whose context names a direction |
 | `T` | `>tr c<N>` | An open watch that refresh checks through its trail |
 | `n` | `>p` | The whole list |
+| `D` | `>d <direction>`, or `>d` | The highlighted direction; `>d` on the "in no direction" line or when there is no direction yet |
 
 These are the request lines the [`/aitask-sitrep`]({{< relref "/docs/skills/aitask-sitrep" >}})
 skill documents. The question in the ask dialog is one line of at most 300
@@ -285,7 +366,13 @@ Enter). Runs of spaces are collapsed to one.
 A request key works only while the agent is running, and one request at a time:
 a second press while one is being delivered is refused, never queued. Every key
 re-checks the item first: when it changed since the details were opened, nothing
-is sent.
+is sent. `D` also re-checks the direction against a fresh read of the list just
+before it types, after waiting for the agent to be ready: when the direction
+changed since its row was drawn or its details opened, nothing is typed
+(`refused:stale_target`) and the tab or the details show the new state. A
+direction whose name makes `>d <name>` longer than 400 characters is never
+typed: a dialog says why and shows the line to type yourself, with a **Copy**
+button.
 
 Supported agents are Claude Code, Codex CLI and OpenCode, whose input boxes the
 TUI knows how to read. Any other agent is refused before anything is typed.
@@ -321,6 +408,7 @@ Refusal reasons:
 | `frozen` | the sitrep agent is frozen |
 | `dispatch_failed` | the request could not be handed to tmux (nothing typed) |
 | `invalid_request` | the request is not a single plain line |
+| `stale_target` | the direction changed since the key was pressed — nothing typed. Look at its new state, then press `D` again |
 
 ### Recovering from a result
 
@@ -336,11 +424,15 @@ reading its whole input box first; treat `unknown` as possibly sent; and after
 | The list cannot be read | "The store is unusable — press R to restore it" |
 | The item is gone | `c<N> is no longer in the store` (the details close) |
 | The item changed since its details opened | `c<N> changed since these details were opened — details refreshed; press <key> again` |
+| A direction changed before `D` typed | `<name> changed since the row was drawn — press D again`, or on its details `… details refreshed; press D again` |
+| A direction has no linked trail (`z`) | `<title> has no linked trail — press D to ask the agent: >d <name>` |
+| The list could not be read when **Open trail** was pressed | `The store could not be read — nothing opened; press R to restore` (from a direction's details: `go back to the list (escape) and press R to restore`) |
+| The list could not be re-read for a moment (no damage found) | `The store could not be re-read just now — nothing opened; press z to try again`, or after `D`: `<name>: the store could not be re-read just now — nothing sent; press D to try again` |
 | A collect-and-re-check run is already going | "A harvest + refresh is already running" |
 | A dismissal raced another change | The dialog opens again: `c<N> changed since you looked (rev A→B); check it and confirm again.`; when the item is no longer open: `c<N> changed meanwhile and is now <state> — nothing dismissed` |
 | The list's writer is busy | "The store is busy (another writer holds it) — confirm to retry." |
 | Restore, nothing damaged | "The store reads fine — nothing to restore" |
-| `b` / `z` outside an aitasks tmux session | `Not in an aitasks tmux session — run: ./ait board --focus <id>` / `… run: ./ait trails --trail <handle> --task <id>` |
+| `b` / `z` outside an aitasks tmux session | `Not in an aitasks tmux session — run: ./ait board --focus <id>` / `… run: ./ait trails --trail <handle> --task <id>`; for a direction, the `./ait trails` command with its `--highlight` options, holding at most 256 tasks (`--highlight-total` gives the full number) and leaving out a direction name over 512 characters |
 | No tmux session runs the project | "No tmux session runs this project — start one with: ait ide" |
 
 The collect-and-re-check panel has one line for each of its three steps, in

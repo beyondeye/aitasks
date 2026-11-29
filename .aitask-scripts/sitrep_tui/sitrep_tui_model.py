@@ -17,7 +17,10 @@ Everything the TUI shows is computed here, so it is unit-testable without an App
   must not start with ``-``. Every subprocess is an argv list with a timeout.
 * **Item-type tabs** (t2334). ``LIST_TABS`` (descriptors) and ``item_type``
   (one table, ``CLASS_ITEM_TYPE``, keyed by ``classify``) decide which items a
-  tab shows; ``tab_counts`` counts each tab's open items.
+  tab shows; ``tab_counts`` counts each tab's open items. The last tab,
+  **Directions** (t2335_5), is a tab of another ``kind``: it holds no items and
+  shows the store's directions (``sitrep_tui_directions``); its count is the
+  number of directions.
 
 The store is ``<canonical root>/.aitask-sitrep`` -- what every read-side consumer
 uses (``sitrep_cli``, ``monitor/sitrep_close.py``, harvest, refresh); only the
@@ -217,6 +220,7 @@ class NextStep:
 DEFAULT_KEYS = {
     "k_pick": "p", "k_board": "b", "k_push": "P", "k_dismiss": "x",
     "k_refresh": "r", "k_triage": "t", "k_ask": "a", "k_trail": "T",
+    "k_directions": "D",
 }
 
 #: classification key -> ("What to do" template, "How" template). Templates
@@ -427,7 +431,9 @@ def next_step(item: "st.Item", refresh_check: "str | None" = None,
 # "What to do" guidance uses -- through ONE table, so the tabs and the guidance
 # never disagree about what an item is. The tabs themselves are descriptors
 # (`LIST_TABS`), not an enum: the strip and the app iterate them, so a later tab
-# is a new descriptor, not a new branch.
+# is a new descriptor, not a new branch. A descriptor's `kind` says what the
+# tab lists: `items` (the type tabs and All) or `directions` (t2335_5), which
+# holds no item at all and has its own rows in the app.
 
 #: `CLASS_ITEM_TYPE` value: the class says nothing about the type (closed,
 #: unknown or unparseable items) -- the item's kind decides (`KIND_ITEM_TYPE`).
@@ -473,17 +479,25 @@ class ListTab:
     label: str      # the full label ("Triage")
     short: str      # the narrow-pane label ("Tri")
     mark: str       # one distinct character, the narrowest form ("?")
-    item_type: "str | None"   # None: every item
+    item_type: "str | None"   # None: every item (an `items` tab)
+    kind: str = "items"       # "items", or "directions" (holds no item)
 
     def holds(self, item: "st.Item", refresh_check: "str | None" = None) -> bool:
+        if self.kind != "items":
+            return False
         return self.item_type is None or item_type(item, refresh_check) == self.item_type
 
+
+#: The `kind` of the Directions tab (t2335_5).
+DIRECTIONS_KIND = "directions"
 
 LIST_TABS = (ListTab("all", "All", "All", "A", None),
              ListTab("triage", "Triage", "Tri", "?", "triage"),
              ListTab("tasks", "Tasks", "Tsk", "T", "tasks"),
              ListTab("recovery", "Recovery", "Rec", "R", "recovery"),
-             ListTab("watches", "Watches", "Wat", "W", "watches"))
+             ListTab("watches", "Watches", "Wat", "W", "watches"),
+             ListTab("directions", "Directions", "Dir", "D", None,
+                     kind=DIRECTIONS_KIND))
 
 
 def tab_by_id(tab_id: str) -> ListTab:
@@ -494,20 +508,26 @@ def tab_by_id(tab_id: str) -> ListTab:
 def tab_counts(store: "st.TodoStore | None", checks: "dict | None" = None) -> dict:
     """``{tab id: n}`` -- the items each tab holds whose state is ``open`` (the
     header's "open in Now" rule: ``unknown`` items are listed, not counted).
-    The label filter is NOT applied, so a tab's number stays steady. A store
-    that never parsed counts 0 everywhere. Never raises."""
+    The label filter is NOT applied, so a tab's number stays steady. The
+    Directions tab counts directions (``sitrep_todo.known_directions``). A
+    store that never parsed counts 0 everywhere. Never raises."""
     counts = {t.id: 0 for t in LIST_TABS}
     if store is None:
         return counts
     checks = checks or {}
+    item_tabs = [t for t in LIST_TABS if t.kind == "items"]
     try:
         for num, item in store.items.items():
             if item.state != "open":
                 continue
             kind = item_type(item, checks.get(num))
-            for tab in LIST_TABS:
+            for tab in item_tabs:
                 if tab.item_type is None or tab.item_type == kind:
                     counts[tab.id] += 1
+        directions = len(st.known_directions(store))
+        for tab in LIST_TABS:
+            if tab.kind == DIRECTIONS_KIND:
+                counts[tab.id] = directions
     except Exception:  # noqa: BLE001 - decoration
         pass
     return counts
