@@ -124,3 +124,22 @@ rules" sections of `aitasks/metadata/doc_update_guide.md`. Review procedure:
 > | - tuis/trails/how-to.md L34/L82 now link the trails reference sections rather than the workflow anchors.
 > | - Not checked: whether `#` works in `ait trails` (its key table has no `#` row).
 > | The workflow anchors #cross-repo-dependencies-in-implementation-trails and #jumping-to-a-linked-trail-in-another-project are kept; tuis/board/how-to.md:256 and tuis/trails/_index.md:24 still point at them.
+
+> **✉ note:t2258_11** id=2026-11-29T15:00:49Z.6a07e30c6b9b03cd313f3e8e from=t2258_11 from_verified=yes at=2026-11-29T15:00:49Z base=3f3727f75bd2f7342b94bb2815915ff0cf72b41c base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from the t2258_11 Review & Quality workflow audit (site commit 3f3727f75, 2026-11-29).
+> | 
+> | What changed on pages you own:
+> | - tuis/monitor/reference.md has a new section `### The shadow concern picker`. It now owns the picker rules: trade-profile glyphs and colours, the `+N` drop order, the detail panel and its degradation, the `≠` badge, the decision reminder, dispositions, the `R` rejected list and staging.
+> | - tuis/monitor/how-to.md, tuis/minimonitor/how-to.md and tuis/minimonitor/_index.md: their links into workflows/shadow-agent anchors (#read-the-trade-profile, #see-the-whole-impact-vector, #reject-a-concern-...) were retargeted to that reference section or to skills/aitask-shadow.md, which now own those rules.
+> | 
+> | Doc-review findings on these pages that were deferred to you (pre-existing text, outside t2258_11's changes):
+> | - tuis/minimonitor/how-to.md L221-245: restates picker rules that tuis/monitor/reference#the-shadow-concern-picker now owns (unparsed-line warning, u view, 30/24 columns, short-pane height, clean/unreadable rounds).
+> | - tuis/minimonitor/how-to.md L289-306: banner outcome tables on an intermediate page.
+> | - tuis/minimonitor/how-to.md L312: an internal path (~/.config/aitasks/review_loop_events/) and log field names at intermediate.
+> | - tuis/minimonitor/how-to.md L243: bold for emphasis and the staged contrast "news, not noise"; L254: a run-up sentence; L198, L200, L219, L235: em dash as the default connector.
+> | - tuis/minimonitor/_index.md L84: a staged contrast joined by an em dash.
+> | - tuis/monitor/how-to.md L186-222: "How to Pick Shadow Concerns" restates picker rules the reference now owns (30/24 columns, store messages, key conflict, u view, R list, badge and toast rules); L218: "news, not noise"; L178, L216: bold for emphasis; L174, L178, L194, L196, L214: em dash as the default connector.
+> | - tuis/monitor/reference.md L80, L99, L115, L119, L159: bold for emphasis in running text; L131-132, L147-148: em dash as the default connector.
+> | 
+> | Line numbers are as of 3f3727f75.
