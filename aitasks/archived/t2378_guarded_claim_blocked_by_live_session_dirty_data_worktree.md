@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [aitask_pick, sync, concurrency, robustness, task_workflow]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -16,7 +16,8 @@ assigned_to: dario-e@beyond-eye.com
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_5
 created_at: 2026-11-27 08:40
-updated_at: 2026-11-29 13:49
+updated_at: 2026-11-29 21:20
+completed_at: 2026-11-29 21:20
 ---
 
 ## Origin
@@ -131,3 +132,14 @@ Directions, not a decided design:
 > **✅ gate:review_approved** run=2026-11-29T19:10:19Z status=pass attempt=2 type=human
 
 > **✅ gate:merge_approved** run=2026-11-29T19:19:46Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-11-29T19:19:56Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:e3eef0cbdc2d685f
+
+> **✅ gate:risk_evaluated** run=2026-11-29T19:19:56Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2378/risk_evaluated_2026-11-29T19:19:56Z-risk_evaluated-a1.log`
