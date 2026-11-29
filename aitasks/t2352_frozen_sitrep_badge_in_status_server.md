@@ -3,12 +3,13 @@ priority: medium
 effort: high
 depends: []
 issue_type: refactor
-status: Ready
+status: Implementing
 labels: [monitor, minimonitor, frozen_agents, sitrep, performance]
-file_references: [.aitask-scripts/lib/frozen_sitrep.py, .aitask-scripts/monitor/monitor_shared.py:446-480, .aitask-scripts/monitor/monitor_shared.py:907-970, .aitask-scripts/monitor/monitor_core.py, .aitask-scripts/monitor/status_server.py, .aitask-scripts/monitor/status_protocol.py, aidocs/framework/monitor_status_protocol.md, aidocs/framework/sitrep.md]
 premise_baseline: 72bdd15db100fcb8a344f167ac12e23363e47589 @ 2026-11-24 12:36
+file_references: [.aitask-scripts/lib/frozen_sitrep.py, .aitask-scripts/monitor/monitor_shared.py:446-480, .aitask-scripts/monitor/monitor_shared.py:907-970, .aitask-scripts/monitor/monitor_core.py, .aitask-scripts/monitor/status_server.py, .aitask-scripts/monitor/status_protocol.py, aidocs/framework/monitor_status_protocol.md, aidocs/framework/sitrep.md]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-11-24 12:36
-updated_at: 2026-11-24 12:36
+updated_at: 2026-11-29 17:46
 ---
 
 Move the frozen-agent sitrep badge derivation (t2337) out of each TUI process and into
