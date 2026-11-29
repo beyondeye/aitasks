@@ -235,3 +235,47 @@ session holds and names the holder of each one it leaves".
 
 ### Planned mitigations
 - selective_staging_audit · timing: inline post-phase · inline_risk: low · added_complexity: low
+
+## Post-Review Changes
+
+### Change Request 1 (2026-11-29 13:10)
+- **Requested by user:** (1) the report dropped a staged rename's source path and derived ownership from the destination alone, so a t2→t3 rename read as t3 with `./ait sync`, which the sweep skips for cross-task renames; (2) the stderr prose went through `info` (`echo -e`), so a literal backslash in a path or in the quoted command was escape-processed.
+- **Changes made:** `BLOCKING_FILE:` gained a `<from>` field (rename/copy source, empty otherwise); ownership mirrors the sweep (ownerless destination first, then a rename whose ends do not share one owner → holder `cross_task_rename`, task `-`, advice: commit both ends together with a literal, path-scoped `./ait git commit -- <from> <path>`, or undo with `./ait git mv`); the stderr line uses `printf '%s'`. Protocol docs (header, `--help`) and the Step 4 skill text updated; goldens and remote variants regenerated (one hunk each).
+- **Files affected:** `.aitask-scripts/aitask_pick_own.sh`, `.claude/skills/task-workflow/SKILL.md`, the three goldens, the three remote variants, `tests/test_pick_own_expect_status.sh` (cases 9c, 9d; case 9's expected line).
+- **Verification:** suite 146/146; mutant `info` → 9d red; mutant without the rename branch → 9c red (5 assertions).
+
+### Change Request 2 (2026-11-29 13:30)
+- **Requested by user:** the ownerless-destination branch ran before rename handling, so a staged rename `aitasks/t2_source.md` → `aitasks/unsorted.md` got one-file ownerless advice that committed only the destination and left the source's deletion staged.
+- **Changes made:** a rename/copy is judged as a pair first. Only a rename whose two ends share one owning task falls through to the per-task holder logic. Any other rename gets pair advice: commit both ends together, literal and path-scoped, or undo it with `./ait git mv`. The holder is `ownerless` when neither end has an owner and `cross_task_rename` otherwise. The skill wording for `cross_task_rename` is updated, and the goldens and remote variants are regenerated.
+- **Files affected:** `.aitask-scripts/aitask_pick_own.sh`, `.claude/skills/task-workflow/SKILL.md`, the three goldens, the three remote variants, `tests/test_pick_own_expect_status.sh` (new case 9e).
+- **Verification:** suite 151/151. An old-order mutant turns 9e red: it reports `ownerless`, commits only the destination, and leaves `aitasks/unsorted.md` staged.
+
+### Change Request 3 (2026-11-29 13:45)
+- **Requested by user:** the status probe inherited `status.renames=copies`, so a staged copy arrived as a `C` record paired with its source and was advised as a two-path commit, which would also commit the source's own unstaged edits.
+- **Changes made:** the probe runs `status --renames` (rename-only detection regardless of configuration). The parser also pairs only `R` records: a `C` record's source record is consumed but never used as `<from>` (defence in depth).
+- **Files affected:** `.aitask-scripts/aitask_pick_own.sh`, `tests/test_pick_own_expect_status.sh` (new case 9f).
+- **Verification:** suite 156/156. A mutant without `--renames` that pairs `C` records turns 9f red: the copy gets a source path and pair advice.
+
+## Final Implementation Notes
+- **Actual work done:** The guarded claim (`aitask_pick_own.sh --expect-status`) keeps its refusal, `STATUS_UNVERIFIED:dirty_worktree` with the lock released. After it, `_report_blocking_files` now prints one `BLOCKING_FILE:<task>|<path>|<from>|<holder>|<pid>|<action>` line per tracked file whose uncommitted change blocks the re-sync, capped at 20 (`BLOCKING_FILE_MORE:`), or `BLOCKING_FILE_UNKNOWN:` when the listing fails. The same facts go to stderr as prose.
+  - The holder follows the sync sweep's rule that nothing is named without proof: `self`, `other`, `none`, `ownerless`, `cross_task_rename`, else `unverified`. "Me" is the configured userconfig email, so `--commit-for-task` is offered only where it will be accepted.
+  - `_owner_of_path` moved into `lib/task_utils.sh`. The new `ait_ownerless_recovery_hint` gives path-scoped, `%q`-quoted, `GIT_LITERAL_PATHSPECS=1` commands, and `aitask_sync.sh` uses it too, which fixes its old pathspec-less `./ait git commit` advice.
+  - The sync warning is printed once per claim attempt (opt-in `TASK_SYNC_WARN_DEDUPE`). The `dirty_worktree` hint names `./ait sync`.
+  - Also updated: the Step 4 skill text, the goldens and remote variants, the `sync.md` examples, and the `test_task_push.sh` hint assertions.
+- **Deviations from plan:**
+  - The line format gained a `<from>` field, and renames are judged as a pair (Change Requests 1 and 2).
+  - The probe forces `--renames` (Change Request 3).
+  - Five `tests/test_task_push.sh` assertions pinned the old hint text and were updated; the plan's grep missed them because they assert `ait syncer` and `unstaged changes` separately.
+- **Issues encountered:**
+  - The worktree's `website/` has no `node_modules`, so `check_links.py --build` failed for lack of postcss. It passed with a temporary link to the main checkout's `node_modules`, removed afterwards.
+  - The first commit check refused with `SCOPE:never_presented` because the review round's `--mark-presented` step had been skipped. I recorded the scope and issued the approval prompt again.
+  - An early version of test 9b `eval`'d a whole `&&` chain, which ran `./ait` in the test cwd. It now splits the chain first.
+- **Key decisions:**
+  - Scope is diagnostics only (user decision); making the claim succeed past unrelated edits stays with t1956.
+  - Work was committed in an isolated worktree (`aiwork/<task_name>`, branch `aitask/<task_name>`) because the shared checkout carries another session's hunks in the same files. The user merges the branch.
+  - `GIT_LITERAL_PATHSPECS=1` is used instead of `:(literal)`, which the helpers' `aitasks/` scope check rejects.
+- **Documentation review:** `website/content/docs/commands/sync.md` (intermediate, reference) was reviewed this round: level=findings:1, prose=findings:1, reader=not-run(not-beginner), claims=ok, against `lib/task_utils.sh`. Both findings predate this task and are left as they are:
+  - the status-line protocol tables and the exit-codes section on an intermediate page;
+  - the em dash used as the default connector.
+- **Upstream defects identified:**
+  - `.aitask-scripts/aitask_task_commit.sh:80 — paths are passed to git as ordinary (glob) pathspecs, so a path containing '*', '?' or '[' also matches siblings; callers must set GIT_LITERAL_PATHSPECS=1 (aitask_metadata_commit.sh:106-178 has the same shape)`
