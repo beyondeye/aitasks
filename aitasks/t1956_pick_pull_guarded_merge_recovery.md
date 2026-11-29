@@ -3,12 +3,13 @@ priority: medium
 effort: high
 depends: []
 issue_type: enhancement
-status: Ready
+status: Implementing
 labels: [git, sync, concurrency, robustness]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 1599
 created_at: 2026-10-12 16:42
-updated_at: 2026-10-12 16:42
+updated_at: 2026-11-29 23:15
 ---
 
 ## Problem
