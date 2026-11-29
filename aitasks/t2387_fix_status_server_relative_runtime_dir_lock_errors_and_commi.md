@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
@@ -45,3 +47,5 @@ Spawned from aitasks_go#t47_5 (the Go `ait-monitord` lifecycle and server skelet
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-11-29T08:17:36Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-11-29T12:02:47Z status=pass attempt=1 type=human
