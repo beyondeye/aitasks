@@ -406,3 +406,214 @@ Step 9 (Post-Implementation) handles cleanup, archival and the commit to `main`.
 ### Planned mitigations
 - timing: post-phase | name: implicit_full_target_probe | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: shared primitive's implicit-client call shape | desc: live case 9f — switch_to_pane_anywhere without client= from the caller's context lands on the destination pane
 - timing: post-phase | name: live_33a_run | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: tmux < 3.4 semantics of the viewer read and the full-target switch | desc: run the live file under AIT_LIVE_TMUX_BIN=<3.3a> and record per-case results
+
+## Post-Review Changes
+
+### Change Request 1 (2026-11-29 10:39)
+- **Requested by user:** three review concerns, to verify and address:
+  1. the early same-session jump can reverse a navigation made between the
+     detached creation and the stamp (name+pid guard only);
+  2. case 12's fixture had two writable viewers on `$B_PANE`, so the inference
+     was `ambiguous` and the guarded jump never ran;
+  3. control 4X was nondeterministic on tmux 3.3a (failed once).
+- **Changes made:**
+  1. Confirmed (code: the early jump runs after `_sitrep_launch_agent_window`
+     returns). `switch_client_to_pane(..., from_pane=None)`: with `from_pane`
+     both stages run `if-shell -t <from_pane>` and AND
+     `_client_on_pane_condition(name)` into their condition —
+     `#{pane_active}` and an exact comma-delimited `#{m:}` match on
+     `#{window_active_clients_list}`. Measured on 3.8 and 3.3a: inside
+     `#{L:}`, `#{pane_id}` is the target's pane, so the loop cannot test it.
+     The else branches also carry whether the identity held, giving a new
+     outcome `left` (attached but elsewhere; silent in spawn_sitrep). Without
+     `from_pane` the argv is byte-identical. Only the early same-session jump
+     passes `from_pane=caller_pane`; the cross-session and repair jumps keep
+     t2338's "jump whatever happens during startup".
+  2. Confirmed. New `alone_in_b` helper moves every other terminal to D and
+     asserts the initiator is B's only terminal. A new `AIT_LIVE_JUMP_LOG` seam
+     records each jump's result and each simulated navigation in order; case 12
+     asserts `jump:absent|skipped:from=$B_PANE`.
+  3. Confirmed. The `ALWAYS_FOCUS` mutant's late jump is now the NAMED switch
+     (`switch_to_pane_anywhere(pane, client=)`), so 4X tests timing only. Cases
+     3/4 assert `jump:moved:from=$B_PANE|navigate` (the early jump ran BEFORE
+     the navigation); 4X asserts `navigate|jump:moved:from=-`.
+  - New live case 14: `AIT_LIVE_NAVIGATE_AFTER_CREATE` navigates right after
+    `launch_window_pane`, before the stamp. 14a (another window of B) →
+    `navigate|jump:left`, client stays; 14aX (`AIT_LIVE_MUTANT_NO_PANE_GUARD`)
+    pulls it back. 14b (another session) → stays in sel_a (`left`; on 3.3a
+    `left` or `skipped`); 14bX runs only with the client loop (on 3.3a the
+    unguarded mutant's move depends on which client tmux resolves).
+  - `TWO_CALL` mutant signature takes `from_pane` (it would otherwise raise
+    on the new kwarg).
+- **Files affected:** `.aitask-scripts/lib/agent_launch_utils.py`,
+  `.aitask-scripts/monitor/monitor_core.py`, `aidocs/framework/sitrep.md`,
+  `tests/test_multi_session_primitives.sh` (Tier 1c' — 20 assertions),
+  `tests/test_sitrep_window.py` (from_pane in every jump assertion; `left` in
+  the outcome table), `tests/test_sitrep_window_select_live.sh`.
+- **Verification:** primitives 79/79; test_sitrep_window.py 105 passed;
+  monitor 51/51; sitrep_window_live 79/79; no_raw_tmux 5/5; shellcheck
+  -S warning clean; live file 122/122 on tmux 3.8, 121/121 ×3 on Debian tmux
+  3.3a (14bX not run there, by design).
+- **Concern resolutions:** `aidocs/framework/sitrep.md` — fixed: "The jump"
+  states the early jump's `from_pane` test and that the cross-session jump
+  has none; the outcomes list adds `left` and the pane test's formula.
+
+### Change Request 2 (2026-11-29 11:05)
+- **Requested by user:** the early jump's pane test (`#{pane_active}` + the
+  client in `#{window_active_clients_list}`) also holds after the initiator
+  switches to another session of B's session GROUP, which shares the window
+  and its active pane; require the original session too, and cover a grouped
+  session that shares the caller window.
+- **Changes made:** confirmed by a private probe on tmux 3.8 and 3.3a (after
+  `switch-client` into the grouped session both pane-test halves still held).
+  The same probe showed a second instance of the defect: the destination's
+  `$S`, read from the new agent pane, can name ANY session of the group (it
+  named the grouped one in one probe run, the original in another), and the
+  switch's `$S` is the session the client ends in.
+  - `switch_client_to_pane(..., from_pane=, from_session=)` — the two go
+    together (one alone, a malformed pane, or a session name outside
+    `[A-Za-z0-9_@+-]+` → `skipped`, no tmux call). The guard adds
+    `_client_session_condition` = `#{==:#{client_session},<name>}`, inside the
+    `#{L:}` loop (`client_session` there is each client's own — measured; tmux
+    has no client session-id format) and beside the identity in stage B. The
+    "held" half of the else branches stays identity-only, so a client in the
+    group's other session is `left`.
+  - `_pane_switch_target(pane, session=)` pins `$S` to `-t =<session>:`'s
+    `#{session_id}` (measured: `$sb:@W.%P` lands a client from the grouped
+    session in sb on both versions; `-t =sb` without the colon resolves
+    nothing, and name-qualified window/pane targets were unreliable).
+  - `_sitrep_jump` passes `from_session=initiator.session` only with
+    `from_pane`; the late jumps call the primitive unchanged.
+  - Live: `place` takes an optional session (the fixture had the same
+    ambiguity); case 14c (grouped session `sel_grp14` showing B's window):
+    14c-i moved and kept in sel_b; 14c a switch into the grouped session →
+    `left` (3.3a: left|skipped) and the client stays there; 14cX
+    (`AIT_LIVE_MUTANT_NO_SESSION_GUARD`, client loop only) moves it. The
+    no-pane-guard mutant drops the whole pair. The destination pin has no
+    in-file control: which session the pane read names is tmux's choice.
+- **Files affected:** `.aitask-scripts/lib/agent_launch_utils.py`,
+  `.aitask-scripts/monitor/monitor_core.py`, `aidocs/framework/sitrep.md`,
+  `tests/test_multi_session_primitives.sh` (Tier 1c' rewritten, 30
+  assertions), `tests/test_sitrep_window.py`, `tests/test_sitrep_window_select_live.sh`.
+- **Verification:** primitives 89/89; test_sitrep_window.py 105; monitor
+  51/51; sitrep_window_live 79/79; no_raw_tmux 5/5; shellcheck -S warning
+  clean; live 129/129 on tmux 3.8, 127/127 ×3 on 3.3a (14bX/14cX not run there).
+- **Concern resolutions:** `aidocs/framework/sitrep.md` — fixed: "The jump"
+  names `from_session` and the session pin; the outcomes entry explains why
+  the session test and the name-based destination read are needed.
+
+### Change Request 3 (2026-11-29 12:05)
+- **Requested by user:** (1) the session guard rejected every name outside
+  `[A-Za-z0-9_@+-]+`, but tmux and the sitrep CLI accept names with spaces (a
+  same-session open in such a session spawned and warned `focus_skipped`
+  without moving the caller): keep the atomic comparison and the destination
+  pin for every accepted name, replace the unit expectation that a space is
+  rejected, add a live same-session case; (2) the session lookup hand-formatted
+  `f"={session}:"`: use `tmux_session_scope_target` (tmux_gateway.md).
+- **Changes made:** both confirmed.
+  - No session name is spliced any more. `_session_id(name)` reads `$N` with
+    `tmux_session_scope_target(name)` as an argv value; the caller pane's window
+    id is read too; both stages dispatch on the id-only `$S:@W.<from_pane>`, and
+    `_client_session_condition()` is `#{==:#{client_session},#{session_name}}`
+    — `client_session` is each looped client's own, `session_name` the target's
+    (measured on 3.8 and 3.3a with `my, proj`, in-session Y / grouped N; 3.3a's
+    literal loop routes to stage B, which answers Y/N). `_JUMP_SESSION_NAME_RE`
+    is gone; only an empty `from_session` is `skipped`; an unreadable session
+    id or caller window is `failed`. `_pane_switch_target(pane, session_id=)`
+    takes the id.
+  - Tier 1c' reworked (31 assertions): read order session id → caller window
+    → destination ids; `-t $8:@4.%9`; a `my, proj` name moves, reaches tmux as
+    the `=my, proj:` argv value, and never appears in the condition; window
+    read failures; the space/comma/quote "skipped" rows removed.
+  - Live case 15: a session `sel sp15`; 15a a same-session cold spawn moves the
+    initiator onto the agent in that session, no focus warning; 15b a switch
+    away after creation is `left` (3.3a: left|skipped). `spawn` takes
+    `CALLER_IN_SP=1` and `SPAWN_SESSION=<name>`; `alone_in <tty> <pane>
+    <session>` generalises `alone_in_b`; `place` now reports the switch's
+    error. Fixture bug found on 3.3a: 14c killed `sel_grp14` while T14 was in
+    it (14cX, which moves it back, runs only with the client loop), which
+    detaches it — T14 now leaves first.
+- **Files affected:** `.aitask-scripts/lib/agent_launch_utils.py`,
+  `aidocs/framework/sitrep.md`, `tests/test_multi_session_primitives.sh`,
+  `tests/test_sitrep_window_select_live.sh`.
+- **Verification:** primitives 90/90; test_sitrep_window.py 105; monitor
+  51/51; sitrep_window_live 79/79; no_raw_tmux 5/5; shellcheck -S warning
+  clean; live 136/136 on tmux 3.8 (6X's reuse assertion is conditional on the
+  kernel reusing the pty name), 135/135 ×3 on 3.3a.
+- **Concern resolutions:** `aidocs/framework/sitrep.md` — fixed: the session
+  test's formula, the id-only dispatch target, and the helper-based lookup.
+
+## Final Implementation Notes
+- **Actual work done:** all of plan §1–§5 as written:
+  - `switch_to_pane_anywhere` makes one id read and one full-target
+    `switch-client [-c] -t $S:@W.%P`, so there is no half move;
+  - `_pane_switch_target` is shared with `switch_client_to_pane`;
+  - `maybe_spawn_minimonitor(detached=)` adds `-d` and skips the refocus;
+  - `_sitrep_initiator` infers the lone writable viewer of the caller pane
+    from one `list-clients` read;
+  - every sitrep move is the guarded jump; creation is detached; the
+    active-pane restore and `focus_not_restored` were removed; a same-session
+    jump runs early;
+  - docs/comments updated; unit and live tests per plan.
+
+  Review rounds then added the early jump's atomic "still there" guard
+  (`from_pane` + `from_session`; see Post-Review Changes 1–3).
+- **Deviations from plan:**
+  - The early same-session jump now also requires the initiator to be still in
+    its session and on the caller pane, in the same dispatch, and pins the
+    destination to that session's id. This adds a new outcome, `left`
+    (silent). The plan had only the name+pid guard there.
+  - The `ALWAYS_FOCUS` live mutant uses a named, unguarded switch, so 4X is
+    deterministic on tmux < 3.4.
+  - The jump-log, navigate-after-create, no-pane-guard and no-session-guard
+    seams/mutants are new; so are cases 14 (a/b/c) and 15.
+- **Issues encountered:**
+  - The original session crashed after implementation; this session resumed
+    at verification.
+  - The 3.3a binary from t2349 was gone. It was re-fetched from Debian
+    (`tmux_3.3a-3_amd64.deb`, sha256 6bd1558f…9018) into the scratchpad, at
+    the user's choice.
+  - 3.3a-only fixture bugs:
+    - 4X was flaky (1 of 9 runs);
+    - 14c's `kill-session` detached a terminal that 14cX would have moved
+      back first;
+    - `place` resolved a grouped window's session ambiguously and now takes a
+      session.
+  - In the first review round I skipped the doc-review "present" step, so the
+    commit check refused once and the prompt was reissued.
+- **Key decisions:**
+  - The monitor's own jump got only the half-move fix (its client source is
+    the §6 follow-up).
+  - Cross-session and repair jumps keep "jump whatever happens during
+    startup" (t2338); only the early same-session jump checks where the
+    initiator is.
+  - No session name is ever spliced into a format: the dispatch targets ids,
+    and the session test compares `#{client_session}` with `#{session_name}`.
+- **live_33a_run (post-phase mitigation):**
+  - Final: tmux 3.8 136/136; Debian tmux 3.3a 135/135 in 3 runs.
+  - 3.3a divergences, all expected:
+    - 9a/9c skipped vs absent (t2349's stage B);
+    - 12 `skipped` instead of `absent`;
+    - 14b/14c/15b may be `skipped` instead of `left`;
+    - 14bX/14cX are not run (without the client loop the mutant's move
+      depends on which client tmux resolves).
+  - Before the review fixes, the 3.3a run found 4X flaky; that is fixed.
+- **implicit_full_target_probe (post-phase mitigation):** live case 9f,
+  `switch_to_pane_anywhere(pane)` with no client from the caller's context,
+  moves the caller's client onto the destination pane on both versions.
+- **Documentation review:** `aidocs/framework/sitrep.md` — level=findings:1
+  (no `depth` frontmatter; left as is: aidocs/ design docs carry no
+  frontmatter and sit outside the site's level model; pre-existing),
+  prose=ok, reader=not-run(untagged), claims=ok (basis: monitor_core.py,
+  agent_launch_utils.py). No site page changed.
+- **Upstream defects identified:**
+  - `.aitask-scripts/lib/agent_launch_utils.py:_pane_switch_target` — without
+    a session pin, the destination session is read from the target pane,
+    which in a session group can name ANY session of the group (measured
+    both ways on 3.8/3.3a). So `switch_to_pane_anywhere` (monitor,
+    minimonitor, applink jumps) and the unpinned sitrep jumps (focused,
+    cross-session, repair) can switch the client into a grouped session other
+    than the one the caller meant.
+  - `tests/test_metadata_writer_inventory.py:377` —
+    `.aitask-scripts/lib/doc_review_record.py` (landed in t2369) writes under
+    `aitasks/metadata` but is unclassified, so the Python suite fails at HEAD.
