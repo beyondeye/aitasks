@@ -1303,8 +1303,11 @@ _owner_of_path() {
 
 # ait_ownerless_recovery_hint <path> — the prescriptive way to commit ONE
 # dirty task-data file that has no owning task (the sync sweep never commits
-# such a file on its own). Shared by aitask_sync.sh's ownerless report and the
-# guarded claim's refusal report, so the two pieces of advice cannot drift.
+# such a file on its own). Used by the guarded claim's refusal report
+# (aitask_pick_own.sh), and only for an UNSTAGED edit to a tracked file: the
+# state these commands were verified on (the helpers refuse staged deletions).
+# Strictly one file: no bulk alternative such as `./ait sync --commit-unowned`,
+# which commits every ownerless file at once.
 #
 # Every suggested command is path-scoped: never a pathspec-less `git commit`,
 # which would take the whole shared index, including another session's staged
@@ -1325,7 +1328,6 @@ ait_ownerless_recovery_hint() {
         *)
             printf 'Clear it with: GIT_LITERAL_PATHSPECS=1 ./ait git add -- %s && GIT_LITERAL_PATHSPECS=1 ./ait git commit -m %s -- %s' "$qp" "$qm" "$qp" ;;
     esac
-    printf '   (or re-run ./ait sync with --commit-unowned)'
 }
 
 # --- Contributor list (shared by both of its writers) ---

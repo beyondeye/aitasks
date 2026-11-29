@@ -36,16 +36,19 @@
 #   STATUS_UNVERIFIED:<reason>   --expect-status only: the re-sync under the
 #                                lock failed, or the status could not be read.
 #                                Lock released, nothing written (exit 1).
-#   BLOCKING_FILE:<task>|<path>|<from>|<holder>|<pid>|<action>
-#                                After STATUS_UNVERIFIED:dirty_worktree only
-#                                (t2378): one line per tracked file whose
-#                                uncommitted change blocks the re-sync. <task>
-#                                is its owning task or "-"; <from> is a staged
-#                                rename/copy's source path (empty otherwise);
-#                                <holder> is self | other | none | ownerless |
-#                                cross_task_rename | unverified; <action> is the
-#                                recovery that applies. <path>/<from>/<action>
-#                                are percent-encoded (%25 %7C %0A %0D). At most
+#   BLOCKING_FILE:<task>|<state>|<path>|<from>|<holder>|<pid>|<action>
+#                                Continuation of STATUS_UNVERIFIED:dirty_worktree
+#                                (t2378), never a status of its own: one line per
+#                                tracked file whose uncommitted change blocks the
+#                                re-sync. <task> is its owning task or "-";
+#                                <state> its two git status columns ("." =
+#                                unchanged); <from> a rename's source path (empty
+#                                otherwise); <holder> self | other | none |
+#                                ownerless | cross_task_rename | unverified;
+#                                <action> a recovery command only for a verified
+#                                state, else "review manually: ...".
+#                                <path>/<from>/<action> are percent-encoded
+#                                (%25 %7C %0A %0D). At most
 #                                20 lines, then BLOCKING_FILE_MORE:<n>;
 #                                BLOCKING_FILE_UNKNOWN:<reason> when the dirty
 #                                listing failed. The refusal is unchanged.
@@ -145,7 +148,7 @@ Options:
                   lock would otherwise be silently overwritten. A failed
                   re-sync refuses (STATUS_UNVERIFIED) rather than trusting the
                   local file, so a checkout whose task data cannot sync refuses
-                  these claims until it is reconciled (ait syncer). Absent:
+                  these claims until it is reconciled (./ait sync). Absent:
                   behaviour unchanged.
   --help, -h      Show this help
 
@@ -176,13 +179,16 @@ Output format (one structured line to stdout):
                                the status could not be read (python_unavailable,
                                unreadable_status). Lock released, nothing
                                written (exit 1).
-  BLOCKING_FILE:<task>|<path>|<from>|<holder>|<pid>|<action>
-                               After STATUS_UNVERIFIED:dirty_worktree: one line
-                               per tracked file whose uncommitted change blocks
-                               the re-sync, a rename's source (<from>), who
+    BLOCKING_FILE:<task>|<state>|<path>|<from>|<holder>|<pid>|<action>
+                               Continuation lines of
+                               STATUS_UNVERIFIED:dirty_worktree, not a status
+                               of their own: one per tracked file whose
+                               uncommitted change blocks the re-sync, its git
+                               status columns, a rename's source (<from>), who
                                holds it (self | other | none | ownerless |
-                               cross_task_rename | unverified) and the recovery
-                               that applies. <path>/<from>/<action>
+                               cross_task_rename | unverified) and a recovery
+                               command where one is verified for that state,
+                               else "review manually". <path>/<from>/<action>
                                percent-encoded. At most
                                20 lines, then BLOCKING_FILE_MORE:<n>;
                                BLOCKING_FILE_UNKNOWN:<reason> if the listing
@@ -572,24 +578,34 @@ sys.stdout.write(value.strip())
 # --- Blocking-file report (t2378) ---
 # _report_blocking_files — after a STATUS_UNVERIFIED:dirty_worktree refusal,
 # name each tracked file whose uncommitted change blocks the re-sync, who holds
-# it (only when that can be verified) and the recovery that applies:
+# it (only when that can be verified) and a recovery command ONLY where one has
+# been verified for the file's state:
 #
-#   BLOCKING_FILE:<task>|<path>|<from>|<holder>|<pid>|<action>
+#   BLOCKING_FILE:<task>|<state>|<path>|<from>|<holder>|<pid>|<action>
 #   BLOCKING_FILE_MORE:<n>          past the first _BLOCKING_FILE_CAP lines
 #   BLOCKING_FILE_UNKNOWN:<reason>  the dirty listing itself failed
 #
+# <state> is git's two status columns (index, worktree) with "." for an
+# unchanged column, porcelain-v2 style: ".M", "R.", ".R", "D.", ...
+# <from> is a rename's source path (either column), empty otherwise.
 # <holder> uses aitask_sync.sh's _holder_class vocabulary and its rule that
 # nothing is proven without evidence: self | other | none | ownerless |
-# unverified, plus cross_task_rename for a staged rename/copy whose two ends
-# do not share one owning task (the sweep skips those). A rename is judged as a
-# pair: one with no owner at either end is `ownerless`, and either way its
-# action commits (or undoes) both ends together. <from> is that
-# rename's source path, empty for an ordinary file. "Me" is the CONFIGURED email (get_user_email), because that is
-# what `./ait sync --commit-for-task` authorizes against — the claim's --email
-# is not used, so the command is offered only where it will be accepted.
+# unverified, plus cross_task_rename for a rename whose two ends do not share
+# one owning task. "Me" is the CONFIGURED email (get_user_email), which is what
+# `./ait sync --commit-for-task` authorizes against.
+# <action> is a command only for the one state whose recovery is verified:
+#   .M  (unstaged edit)          ./ait sync, ./ait sync --commit-for-task <id>,
+#                                or the ownerless helper commit
+# Every other state gets "review manually" naming its path(s): staged edits,
+# deletions (the helpers refuse them), additions and copies (the sweep can skip
+# a copy under status.renames=copies), conflicts, and every rename. A rename has
+# no safe one-shot command: a path-scoped commit takes WORKING-TREE bytes, so a
+# destination edited, or a source recreated, after the report would be committed
+# -- and a shell guard run from the main checkout cannot see the task-data
+# worktree that `./ait git commit` writes.
 # <path>, <from> and <action> are percent-encoded (%25 %7C %0A %0D), like
-# DEFERRED_FILE.
-# Read-only: --no-optional-locks keeps `git status` from refreshing the index.
+# DEFERRED_FILE. Read-only: --no-optional-locks keeps `git status` from
+# refreshing the index.
 _BLOCKING_FILE_CAP=20
 _pct_field() {
     local v="$1"
@@ -597,14 +613,25 @@ _pct_field() {
     printf '%s' "$v"
 }
 
+# _blocking_manual <path> [<from>] — the action for a state with no verified
+# recovery command.
+_blocking_manual() {
+    local p="$1" from="${2:-}" st="$3"
+    if [[ -n "$from" ]]; then
+        printf 'review manually: no recovery command is verified for state %s; inspect %s and %s with ./ait git status' \
+            "$st" "$(printf '%q' "$from")" "$(printf '%q' "$p")"
+    else
+        printf 'review manually: no recovery command is verified for state %s; inspect %s with ./ait git status' \
+            "$st" "$(printf '%q' "$p")"
+    fi
+}
+
 _report_blocking_files() {
     local tmp rc=0
     tmp="$(mktemp "${TMPDIR:-/tmp}/ait_blocking.XXXXXX" 2>/dev/null)" || {
         echo "BLOCKING_FILE_UNKNOWN:tmpfile_failed"; return 0; }
-    # --renames: rename detection only, whatever status.renames says. With
-    # `copies` configured a staged copy would arrive as a C record paired with
-    # its (possibly dirty) source, and pair advice would commit that source's
-    # unrelated edits too.
+    # --renames: rename detection only, whatever status.renames says, so a
+    # staged copy is never paired with its (possibly dirty) source.
     _ait_data_git --no-optional-locks status --renames --porcelain=v1 -z \
         --untracked-files=no >"$tmp" 2>/dev/null || rc=$?
     if [[ $rc -ne 0 ]]; then
@@ -613,13 +640,11 @@ _report_blocking_files() {
         return 0
     fi
     # NUL-delimited records (a path may hold any byte but NUL): "XY <path>".
-    # A rename carries its SOURCE path as the next record. It is kept beside
-    # the destination (froms[]), never dropped: aitask_sync.sh decides a
-    # rename's ownership from BOTH ends, and so must this report. A copy (C,
-    # not expected under --renames) also carries a source record; it is
-    # consumed but never treated as a pair, because the source stays in place.
-    local -a paths=() froms=()
-    local line rec want_from=false keep_from=false
+    # A rename or copy in EITHER column carries its source path as the next
+    # record. A rename keeps it beside the destination (froms[]); a copy's
+    # source record is consumed but never paired, because the source stays.
+    local -a paths=() froms=() states=()
+    local line rec xy want_from=false keep_from=false
     while IFS= read -r -d '' rec; do
         if [[ "$want_from" == true ]]; then
             [[ "$keep_from" == true ]] && froms[${#paths[@]}-1]="$rec"
@@ -627,25 +652,31 @@ _report_blocking_files() {
             continue
         fi
         [[ ${#rec} -ge 4 ]] || continue
+        xy="${rec:0:2}"
         paths+=("${rec:3}")
         froms+=("")
+        states+=("${xy// /.}")
         keep_from=false
-        case "${rec:0:1}" in
-            R) want_from=true; keep_from=true ;;
-            C) want_from=true ;;
+        case "$xy" in
+            R*|?R) want_from=true; keep_from=true ;;
+            C*|?C) want_from=true ;;
         esac
     done <"$tmp"
     rm -f "$tmp"
     (( ${#paths[@]} )) || return 0
 
-    # One lock snapshot. Unreadable => every holder is `unverified`.
+    # One lock snapshot, read the way aitask_sync.sh reads it: the verdict is
+    # the LAST verdict line, and any LOCKS_UNAVAILABLE makes the whole snapshot
+    # unreadable (a listing that started LOCKS_OK and then failed is not OK).
+    # Unreadable => every holder is `unverified`.
     local -A l_email=() l_host=() l_pid=() l_start=() l_kind=()
-    local locks_ok=false out lrc=0 rest lid le lh lp ls lk
+    local locks_ok=false verdict="" unavailable=false out lrc=0 rest lid le lh lp ls lk
     out="$("$SCRIPT_DIR/aitask_lock.sh" --list --batch 2>/dev/null)" || lrc=$?
     if [[ $lrc -eq 0 ]]; then
         while IFS= read -r line; do
             case "$line" in
-                LOCKS_OK|LOCKS_UNINITIALIZED) locks_ok=true ;;
+                LOCKS_OK|LOCKS_UNINITIALIZED) verdict="$line" ;;
+                LOCKS_UNAVAILABLE) verdict="$line"; unavailable=true ;;
                 LOCK:*)
                     rest="${line#LOCK:}"
                     IFS='|' read -r lid le lh lp ls lk <<<"$rest"
@@ -654,47 +685,41 @@ _report_blocking_files() {
                     l_start["$lid"]="$ls"; l_kind["$lid"]="$lk" ;;
             esac
         done <<<"$out"
+        if [[ "$unavailable" != true && ( "$verdict" == LOCKS_OK || "$verdict" == LOCKS_UNINITIALIZED ) ]]; then
+            locks_ok=true
+        fi
     fi
 
     local me cur
     me="$(get_user_email 2>/dev/null || true)"
     cur="$(hostname 2>/dev/null || true)"
 
-    local p from tid tid2 holder pid action live idx n=0
+    local p from st tid tid2 holder pid action live idx n=0
     for idx in "${!paths[@]}"; do
         p="${paths[$idx]}"
         from="${froms[$idx]:-}"
+        st="${states[$idx]}"
         n=$((n + 1))
         (( n > _BLOCKING_FILE_CAP )) && continue
         pid="-"
-        # A rename/copy is handled as a PAIR before any one-file advice: the
-        # sync sweep commits it only when both ends share one owning task, and
-        # skips it otherwise (an ownerless end, or "ambiguous cross-task
-        # rename"). Single-file advice for either end would commit the
-        # destination and leave the source's deletion staged.
+        action=""
         tid=""; tid2=""
         _owner_of_path "$p" >/dev/null 2>&1 && tid="$(_owner_of_path "$p")"
         [[ -n "$from" ]] && _owner_of_path "$from" >/dev/null 2>&1 && tid2="$(_owner_of_path "$from")"
+
+        # --- holder (who, as far as it can be proven) ---
+        # A rename is one unit: it has a single holder only when both ends
+        # belong to the same task.
         if [[ -n "$from" ]] && [[ -z "$tid" || "$tid" != "$tid2" ]]; then
-            if [[ -z "$tid" && -z "$tid2" ]]; then
-                holder="ownerless"
-                action="no session is going to commit this rename for you; commit both ends together"
-            else
-                holder="cross_task_rename"
-                action="the sync sweep never commits a rename that is not within one task; once the sessions involved agree, commit both ends together"
-            fi
+            if [[ -z "$tid" && -z "$tid2" ]]; then holder="ownerless"; else holder="cross_task_rename"; fi
             tid="-"
-            action+=": GIT_LITERAL_PATHSPECS=1 ./ait git commit -m $(printf '%q' "$(ait_metadata_commit_message "$from" "$p")") -- $(printf '%q' "$from") $(printf '%q' "$p")   (or undo it: GIT_LITERAL_PATHSPECS=1 ./ait git mv -- $(printf '%q' "$p") $(printf '%q' "$from"))"
         elif [[ -z "$tid" ]]; then
             tid="-"
             holder="ownerless"
-            action="$(ait_ownerless_recovery_hint "$p")"
         elif [[ "$locks_ok" != true ]]; then
             holder="unverified"
-            action="wait for that session to commit, then retry"
         elif [[ -z "${l_host[$tid]:-}" ]]; then
             holder="none"
-            action="./ait sync"
         else
             pid="${l_pid[$tid]:--}"
             live="unknown"
@@ -703,26 +728,39 @@ _report_blocking_files() {
             fi
             if [[ "$live" == "dead" ]]; then
                 holder="none"
-                action="./ait sync"
             elif [[ "$live" == "alive" && -n "${l_email[$tid]:-}" && -n "$me" ]]; then
-                if [[ "${l_email[$tid]}" == "$me" ]]; then
-                    holder="self"
-                    action="./ait sync --commit-for-task ${tid}"
-                else
-                    holder="other"
-                    action="wait for that session to commit, then retry"
-                fi
+                if [[ "${l_email[$tid]}" == "$me" ]]; then holder="self"; else holder="other"; fi
             else
                 holder="unverified"
-                action="wait for that session to commit, then retry"
             fi
         fi
-        printf 'BLOCKING_FILE:%s|%s|%s|%s|%s|%s\n' "$tid" "$(_pct_field "$p")" \
+
+        # --- action (a command only where one is verified for this state) ---
+        if [[ "$holder" == unverified && "$locks_ok" != true ]]; then
+            # No session was established at all: the listing was unreadable.
+            action="the lock listing could not be read, so who holds this file is unknown; retry the claim (./.aitask-scripts/aitask_lock_diag.sh if it keeps failing)"
+        elif [[ "$holder" == unverified ]]; then
+            action="a session may still hold it (its liveness or identity could not be verified); wait for it to commit, then retry"
+        elif [[ "$holder" == other ]]; then
+            action="wait for that session to commit, then retry"
+        else
+            case "$st" in
+                .M)
+                    case "$holder" in
+                        self)      action="./ait sync --commit-for-task ${tid}" ;;
+                        none)      action="./ait sync" ;;
+                        ownerless) action="$(ait_ownerless_recovery_hint "$p")" ;;
+                    esac ;;
+            esac
+            [[ -n "$action" ]] || action="$(_blocking_manual "$p" "$from" "$st")"
+        fi
+
+        printf 'BLOCKING_FILE:%s|%s|%s|%s|%s|%s|%s\n' "$tid" "$st" "$(_pct_field "$p")" \
             "$(_pct_field "$from")" "$holder" "$pid" "$(_pct_field "$action")"
         # printf %s, never info/echo -e: a path or quoted command may hold a
         # literal backslash, and escape processing would change both.
-        printf '  blocking: %s%s (task %s, holder %s, pid %s) — %s\n' "$p" \
-            "${from:+ (renamed from ${from})}" "$tid" "$holder" "$pid" "$action" >&2
+        printf '  blocking: %s%s [%s] (task %s, holder %s, pid %s) — %s\n' "$p" \
+            "${from:+ (renamed from ${from})}" "$st" "$tid" "$holder" "$pid" "$action" >&2
     done
     if (( n > _BLOCKING_FILE_CAP )); then
         echo "BLOCKING_FILE_MORE:$(( n - _BLOCKING_FILE_CAP ))"

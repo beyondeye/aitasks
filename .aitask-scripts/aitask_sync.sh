@@ -1154,7 +1154,7 @@ _sweep_dirty() {
                 # like gates.yaml, or a commit that failed. The remedy names the
                 # same helper those writers use, so the advice and the behaviour
                 # cannot drift.
-                _protect "ownerless" "" "$path" "$(_xy_state "$xy")" "ownerless, NOT auto-committed: $path — no session is going to commit this file for you. $(ait_ownerless_recovery_hint "$path")"
+                _protect "ownerless" "" "$path" "$(_xy_state "$xy")" "ownerless, NOT auto-committed: $path — no session is going to commit this file for you. Clear it with: ./.aitask-scripts/aitask_metadata_commit.sh '$path'   (or, for a path outside aitasks/metadata/, ./ait git add '$path' && ./ait git commit -m '$(ait_metadata_commit_message "$path")')   (or re-run with --commit-unowned)"
                 continue
             fi
         fi

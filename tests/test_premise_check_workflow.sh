@@ -611,7 +611,7 @@ for prof in default fast; do
     tokens=$( (cd "$P" && ./.aitask-scripts/aitask_pick_own.sh --help 2>/dev/null) \
         | sed -n 's/^  \([A-Z_][A-Z_]*\):.*/\1/p' | sort -u \
         | while read -r t; do (cd "$P" && ./.aitask-scripts/aitask_pick_own.sh --help 2>/dev/null) \
-            | awk -v t="$t" '$0 ~ "^  "t":" {on=1} on && /--expect-status only/ {print t; exit} on && /^  [A-Z_]+:/ && $0 !~ "^  "t":" {exit}'; done)
+            | awk -v t="$t" '$0 ~ "^  "t":" {on=1} on && /^  [A-Z_]+:/ && $0 !~ "^  "t":" {exit} on && /--expect-status only/ {print t; exit}'; done)
     check "L/$prof: the helper documents the three guarded refusals" \
         "LOCK_REQUIRED STATUS_CHANGED STATUS_UNVERIFIED" "$(printf '%s\n' "$tokens" | sort | tr '\n' ' ' | sed 's/ $//')"
     for t in $tokens; do
@@ -635,10 +635,27 @@ for prof in default fast; do
         "$(printf '%s\n' "$unv" | grep '`unreadable_status`' | grep -c 'could not be read from its task file')"
     check "L/$prof: ...python_unavailable points at ait setup" "1" \
         "$(printf '%s\n' "$unv" | grep '`python_unavailable`' | grep -c 'ait setup')"
-    check "L/$prof: ...ait syncer is offered only for sync reasons" "1" \
+    # The sync remedy is ./ait sync, offered on the sync-classifier line; the
+    # ait syncer TUI is no longer named there (t2378: it showed no problem in
+    # exactly the dirty-worktree case).
+    check "L/$prof: ...the sync-classifier line names ./ait sync" "1" \
+        "$(printf '%s\n' "$unv" | grep 'sync classifier code' | grep -c '`./ait sync`')"
+    check "L/$prof: ...ait syncer is not offered" "0" \
         "$(printf '%s\n' "$unv" | grep -c 'ait syncer')"
-    check "L/$prof: ...and the syncer line is the sync-classifier one" "1" \
-        "$(printf '%s\n' "$unv" | grep 'ait syncer' | grep -c 'sync classifier code')"
+    # BLOCKING_FILE is a CONTINUATION of STATUS_UNVERIFIED:dirty_worktree, never
+    # a refusal of its own: the helper documents it indented under that token
+    # (so the token scan above never counts it), and Step 4 handles it inside
+    # the dirty_worktree reason, not as a top-level branch.
+    helpblk=$( (cd "$P" && ./.aitask-scripts/aitask_pick_own.sh --help 2>/dev/null) \
+        | awk '/^  STATUS_UNVERIFIED:/{on=1; next} on && /^  [A-Z_]+:/{exit} on {print}')
+    check "L/$prof: the helper documents BLOCKING_FILE under STATUS_UNVERIFIED" "1" \
+        "$(printf '%s\n' "$helpblk" | grep -c '^    BLOCKING_FILE:')"
+    check "L/$prof: ...as a continuation of dirty_worktree" "1" \
+        "$(printf '%s\n' "$helpblk" | grep -c 'STATUS_UNVERIFIED:dirty_worktree')"
+    check "L/$prof: Step 4 has no top-level BLOCKING_FILE branch" "0" \
+        "$(printf '%s\n' "$s4" | grep -c '^  - `BLOCKING_FILE')"
+    check "L/$prof: ...it handles BLOCKING_FILE inside the dirty_worktree reason" "1" \
+        "$(printf '%s\n' "$unv" | grep '^    - `dirty_worktree`' | grep -c 'BLOCKING_FILE:<task>|<state>|<path>|<from>|<holder>|<pid>|<action>')"
     lerr=$(printf '%s\n' "$s4" | awk '/^  - `LOCK_ERROR:<message>`/{on=1; print; next} on && /^  - `/{exit} on {print}')
     check "L/$prof: LOCK_ERROR forbids \"Continue without lock\" while a premise answer is pending" "1" \
         "$(printf '%s\n' "$lerr" | grep -c 'When `premise_decision` is set, do NOT offer "Continue without lock"')"
