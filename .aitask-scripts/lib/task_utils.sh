@@ -3016,8 +3016,11 @@ validate_xdeps_pair() {
         STALE:*)
             die "Project '$BATCH_XDEPREPO' is registered but its path is stale: ${resolved#STALE:}"
             ;;
-        NOT_FOUND:*|"")
-            die "Project '$BATCH_XDEPREPO' is not registered. Run \`cd /path/to/$BATCH_XDEPREPO && ait projects add\`."
+        NOT_FOUND:*)
+            die "$(project_unresolved_msg "$BATCH_XDEPREPO")"
+            ;;
+        "")
+            die "Project resolver produced no output for '$BATCH_XDEPREPO' — the project could not be checked."
             ;;
         *)
             die "Project resolver returned unexpected output for '$BATCH_XDEPREPO': $resolved"

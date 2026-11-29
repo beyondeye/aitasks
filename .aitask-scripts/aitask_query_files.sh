@@ -52,7 +52,7 @@ Cross-repo:
   --project <name>             Re-exec the call inside the sibling aitasks
                                project <name> (resolved via the per-user
                                registry at ~/.config/aitasks/projects.yaml).
-                               Must appear before the subcommand.
+                               May appear anywhere in the argument list.
 
 Subcommands:
   task-file <N>                Find active task file for number N

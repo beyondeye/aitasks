@@ -154,7 +154,7 @@ assert_contains "mixed: beta via #-notation" "Beta plan"  "$output3"
 
 # 5. NOT_FOUND — unregistered project name surfaces hint and exits non-zero.
 NF_OUT=$(cd "$CALLER" || exit 1 && "$SCRIPT" --max-plans 1 --project notreal_xxx:foo.py 2>&1 || true)
-assert_contains "NOT_FOUND: hint surfaces" "is not registered" "$NF_OUT"
+assert_contains "NOT_FOUND: hint surfaces" "did not resolve: no running tmux session, registry entry" "$NF_OUT"
 assert_exit_nonzero "NOT_FOUND: non-zero exit" \
     bash -c "cd '$CALLER' && AITASKS_PROJECTS_INDEX='$REGISTRY_FILE' '$SCRIPT' --max-plans 1 --project notreal_xxx:foo.py"
 

@@ -201,6 +201,29 @@ assert_contains "no files error" "No input files specified" "$output"
 output=$(cd "$REPO_DIR" || exit 1 && ./.aitask-scripts/aitask_explain_context.sh --max-plans 2>&1 || true)
 assert_contains "missing max-plans value error" "requires a number" "$output"
 
+# Test 5b: omitting --max-plans is an error, not a silent no-op (t2370)
+exit_code=0
+output=$(cd "$REPO_DIR" && ./.aitask-scripts/aitask_explain_context.sh src/foo.py 2>&1) || exit_code=$?
+assert_eq "omitted --max-plans exits 1" "1" "$exit_code"
+assert_contains "omitted --max-plans names the flag" "--max-plans is required" "$output"
+
+# Test 5c: a non-integer --max-plans is rejected
+exit_code=0
+output=$(cd "$REPO_DIR" && ./.aitask-scripts/aitask_explain_context.sh --max-plans two src/foo.py 2>&1) || exit_code=$?
+assert_eq "non-integer --max-plans exits 1" "1" "$exit_code"
+assert_contains "non-integer --max-plans message" "non-negative integer" "$output"
+
+# Test 5d: counts are compared as strings, not as shell arithmetic (t2370):
+# "000" is still the no-op, and "08" is eight, not an octal error.
+output=$(cd "$REPO_DIR" && ./.aitask-scripts/aitask_explain_context.sh --max-plans 000 src/foo.py 2>&1)
+exit_code=$?
+assert_eq "--max-plans 000 exits 0" "0" "$exit_code"
+assert_eq "--max-plans 000 is a no-op" "" "$output"
+exit_code=0
+output=$(cd "$REPO_DIR" && ./.aitask-scripts/aitask_explain_context.sh --max-plans 08 nonexistent.py 2>&1) || exit_code=$?
+assert_eq "--max-plans 08 exits 0" "0" "$exit_code"
+assert_not_contains "--max-plans 08 is not an octal error" "value too great for base" "$output"
+
 # Test 6: Non-existent file with no cache exits gracefully
 output=$(cd "$REPO_DIR" && ./.aitask-scripts/aitask_explain_context.sh --max-plans 2 nonexistent.py 2>&1)
 exit_code=$?

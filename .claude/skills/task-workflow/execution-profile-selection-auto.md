@@ -1,8 +1,11 @@
 # Execution Profile Selection Procedure (Auto-Select)
 
 This procedure auto-selects an execution profile without interactive prompts.
-It is referenced from Step 1 in non-interactive skills: aitask-pickrem,
-aitask-pickweb.
+No shipped skill runs it: `aitask-pickrem` and `aitask-pickweb` choose their
+profile in their skill stub with `aitask_skill_resolve_profile.sh` (a
+`--profile` argument, then `default_profiles.<skill>` in userconfig, then in
+project_config, then the profile named `default`) and run the variant
+rendered for that profile.
 
 For the interactive variant with `AskUserQuestion`, see `execution-profile-selection.md`.
 

@@ -224,12 +224,16 @@ load_registry_or_die() {
     [[ "${1:-}" == "--locked" ]] && locked=1
     REGISTRY_TSV=""
     python_bin=$(resolve_python)
-    if [[ -n "$python_bin" ]]; then
-        REGISTRY_TSV=$(AITASKS_PROJECTS_INDEX="$REGISTRY_FILE" "$python_bin" \
-            "$SCRIPT_DIR/lib/agent_launch_utils.py" --list-registry-strict) || rc=$?
-    else
-        rc=1
+    if [[ -z "$python_bin" ]]; then
+        # No interpreter is not a registry defect: say so, instead of blaming
+        # the file (t2370).
+        if [[ "$locked" -eq 1 ]]; then
+            registry_lock_release "$REGISTRY_LOCK_DIR"
+        fi
+        die "No Python interpreter is available to read the project registry $REGISTRY_FILE — left unchanged. Run \`ait setup\` to install one, then retry."
     fi
+    REGISTRY_TSV=$(AITASKS_PROJECTS_INDEX="$REGISTRY_FILE" "$python_bin" \
+        "$SCRIPT_DIR/lib/agent_launch_utils.py" --list-registry-strict) || rc=$?
     if [[ "$rc" -ne 0 ]]; then
         if [[ "$locked" -eq 1 ]]; then
             registry_lock_release "$REGISTRY_LOCK_DIR"
@@ -756,7 +760,7 @@ cmd_exec() {
             die "Project '$name' is registered but its path is stale: $rest"
             ;;
         NOT_FOUND:*)
-            die "Project '$name' is not registered. Run \`cd /path/to/$name && ait projects add\`."
+            die "$(project_unresolved_msg "$name")"
             ;;
         *)
             die "Resolver returned unexpected output: $out"

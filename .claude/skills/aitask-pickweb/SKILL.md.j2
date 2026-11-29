@@ -41,7 +41,13 @@ Claude Code Web where `ait setup` has not been run.
 
 Parse stdout:
 - `INITIALIZED` — Display: "Data branch initialized." Proceed.
-- `ALREADY_INIT` / `LEGACY_MODE` / `NO_DATA_BRANCH` — Proceed silently.
+- `ALREADY_INIT` / `LEGACY_MODE` — Proceed silently.
+- `NO_DATA_BRANCH` — the task data is not available: there is no task-data
+  branch, or fetching it failed (the helper exits 0 in both cases). Display the
+  helper's output and abort — show the **Stopped** banner (see
+  `task-workflow/workflow-end.md`) with `outcome=unchanged`, reason "task data
+  not available (NO_DATA_BRANCH)", next "check that the task-data branch was
+  pushed and can be fetched, then re-run `/aitask-pickweb <task-id>`".
 
 If the command fails (non-zero exit), display the error and abort — show the **Stopped** banner (see `task-workflow/workflow-end.md`) with `outcome=unchanged`, reason "task data initialization failed", next "fix the error, then re-run `/aitask-pickweb <task-id>`".
 
@@ -134,7 +140,7 @@ Run a read-only lock check to inform the user if someone else is working on this
 **Check 1 — Done but unarchived task:**
 - Read the task file's frontmatter `status` field
 - If status is `Done`:
-  - Display: "Task t\<N\> has status 'Done'. Cannot implement on Claude Web — use `aitask-web-merge` locally to archive." Abort — show the **Stopped** banner (see `task-workflow/workflow-end.md`) with `outcome=unchanged`, reason "task is Done; cannot implement on Claude Web", next "archive it locally with `aitask-web-merge`".
+  - Display: "Task t\<N\> has status 'Done'. Cannot implement on Claude Web — archive it locally with `/aitask-pick \<N\>`, which offers archival for a Done task (`aitask-web-merge` only handles branches that carry a completion marker)." Abort — show the **Stopped** banner (see `task-workflow/workflow-end.md`) with `outcome=unchanged`, reason "task is Done; cannot implement on Claude Web", next "archive it locally with `/aitask-pick \<N\>`".
 
 **Check 2 — Orphaned parent task:**
 - Check if the task file's frontmatter contains `children_to_implement: []` (empty list)
@@ -144,7 +150,7 @@ Run a read-only lock check to inform the user if someone else is working on this
   ```
   Parse the output: `ARCHIVED_CHILD:<path>` lines mean archived children exist, `NO_ARCHIVED_CHILDREN` means none.
 - If archived children exist:
-  - Display: "Orphaned parent t\<N\> (all children done). Use `aitask-web-merge` locally to archive." Abort — show the **Stopped** banner (see `task-workflow/workflow-end.md`) with `outcome=unchanged`, reason "orphaned parent (all children done)", next "archive it locally with `aitask-web-merge`".
+  - Display: "Orphaned parent t\<N\> (all children done). Archive it locally with `/aitask-pick \<N\>`, which offers archival for an orphaned parent (`aitask-web-merge` only handles branches that carry a completion marker)." Abort — show the **Stopped** banner (see `task-workflow/workflow-end.md`) with `outcome=unchanged`, reason "orphaned parent (all children done)", next "archive it locally with `/aitask-pick \<N\>`".
 
 If neither check triggers, proceed to Step 5.
 
@@ -379,12 +385,12 @@ This skill uses the same profile format as `aitask-pickrem` from `aitasks/metada
 
 | Key | Type | Default | Values | Purpose |
 |-----|------|---------|--------|---------|
-| `name` | string | (required) | Display name | Shown during profile load |
-| `description` | string | (required) | Description text | Shown during profile load |
+| `name` | string | (required) | Profile name | Recorded in the completion marker as `profile` |
 | `plan_preference` | string | `use_current` | `"use_current"`, `"verify"`, `"create_new"` | Step 5.0 existing plan handling |
-| `post_plan_action` | string | `start_implementation` | `"start_implementation"` | Step 5 checkpoint |
+| `post_plan_action` | string | `start_implementation` | `"start_implementation"` | Accepted, with no effect: the Step 5 checkpoint always continues to implementation |
 
 **Fields from pickrem that are IGNORED** (not applicable in web mode):
+- `description` — not displayed; web mode never shows a profile list
 - `default_email`, `force_unlock_stale` — no lock/ownership operations
 - `done_task_action`, `orphan_parent_action` — Done/orphaned tasks abort instead of archive
 - `review_action`, `issue_action` — no archive or issue operations

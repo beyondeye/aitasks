@@ -284,13 +284,13 @@ ait update --batch --project backend 42 --priority high --xdeps 7 --xdeprepo fro
 
 The `--xdeps` IDs are checked in the project `--xdeprepo` names, so in this example `frontend` must resolve too. Without `--xdeprepo`, `--xdeps` is accepted when the task already has an `xdeprepo`, and the IDs are checked in that project (the same holds for an update in this project).
 
-The option is meant for administrative fields: `--priority`, `--effort`, `--labels`, `--add-label`, `--remove-label`, `--deps`, `--xdeps`, `--xdeprepo`, `--assigned-to`, `--boardcol`, `--boardidx`, and `--status` with `Ready`, `Editing` or `Postponed`. These are refused before anything runs in the other project:
+Only administrative fields can be updated this way: `--priority`, `--effort`, `--labels`, `--add-label`, `--remove-label`, `--deps`, `--xdeps`, `--xdeprepo`, `--assigned-to`, `--boardcol`, `--boardidx`, and `--status` with `Ready`, `Editing` or `Postponed`, together with `--commit` and `--silent`. Any other option is refused before anything runs in the other project, with an error that names it and lists the accepted ones. Three refusals carry their own reason:
 
 - `--name`: a rename changes a filename, and a parent's child list, in the other project;
 - `--status Implementing` and `--status Done`: these go through that project's own `/aitask-pick`, where the lock and the plan are handled;
 - `--status Folded`: folding needs both task bodies.
 
-Only those refusals are checked; any other option reaches the other project's `ait update` unchanged. In the other project the update is also refused when the task is locked from a different host, or by a different user. Pick the task there to release the lock, or wait.
+In the other project the update is also refused when the task is locked from a different host, or by a different user. Pick the task there to release the lock, or wait.
 
 ---
 

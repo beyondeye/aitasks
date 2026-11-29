@@ -274,7 +274,7 @@ The argument is position-independent — it can appear anywhere in the argument 
 1. `--profile <name>` argument (highest priority)
 2. `userconfig.yaml` → `default_profiles.<skill>` (personal)
 3. `project_config.yaml` → `default_profiles.<skill>` (team)
-4. Interactive selection / auto-select (fallback)
+4. The profile named `default` (fallback)
 
 **Notes:**
 - Profiles are partial — only include keys you want to pre-configure

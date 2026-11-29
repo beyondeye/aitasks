@@ -74,7 +74,7 @@ cross_repo_reexec_or_continue() {
             die "Project '$project_name' is registered but its path is stale: ${resolved#STALE:}. Run \`cd /path/to/$project_name && ait projects add\` to refresh."
             ;;
         NOT_FOUND:*)
-            die "Project '$project_name' is not registered. Run \`cd /path/to/$project_name && ait projects add\`."
+            die "$(project_unresolved_msg "$project_name")"
             ;;
         *)
             die "Resolver returned unexpected output: $resolved"

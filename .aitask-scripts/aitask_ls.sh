@@ -67,8 +67,8 @@ OPTIONS:
   --tree        Show hierarchical tree view with children indented.
   --project NAME  Re-exec this listing inside the sibling aitasks project
                 NAME (resolved via the per-user registry at
-                ~/.config/aitasks/projects.yaml). Must appear before any
-                other flag/argument.
+                ~/.config/aitasks/projects.yaml). May appear anywhere in
+                the argument list.
   -h, --help    Show this help message.
 
 METADATA FORMAT:

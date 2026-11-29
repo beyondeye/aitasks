@@ -228,6 +228,48 @@ out=$("$PROJECTS_SH" list 2>&1) || rc=$?
 assert_exit_zero_rc_out "control: list with no registry succeeds" "$rc" "$out"
 assert_contains "control: list with no registry says so" "No registered projects" "$out"
 
+# --- 5. No Python interpreter: say so, never blame the registry (t2370) ----
+
+# A PATH of symlinks to every tool on the real PATH except python*, plus a
+# scratch HOME with no ~/.aitask venv and AIT_PYTHON unset, leaves
+# resolve_python() empty. The skip gate checks that isolation itself, never
+# the code under test.
+NOPY_BIN="$TMPROOT/nopy_bin"
+NOPY_HOME="$TMPROOT/nopy_home"
+mkdir -p "$NOPY_BIN" "$NOPY_HOME"
+IFS=':' read -r -a _path_dirs <<< "$PATH"
+for _d in "${_path_dirs[@]}"; do
+    [[ -d "$_d" ]] || continue
+    for _f in "$_d"/*; do
+        _b="${_f##*/}"
+        case "$_b" in python*|pypy*) continue ;; esac
+        [[ -x "$_f" && ! -e "$NOPY_BIN/$_b" ]] && ln -s "$_f" "$NOPY_BIN/$_b"
+    done
+done
+nopy() { env -u AIT_PYTHON -u _AIT_RESOLVED_PYTHON HOME="$NOPY_HOME" PATH="$NOPY_BIN" "$@"; }
+
+if [[ -z "$(nopy bash -c 'command -v python3 || command -v python' 2>/dev/null)" ]]; then
+    for spec in "list|list" "group set|group set alpha suite_b"; do
+        IFS='|' read -r label argline <<< "$spec"
+        read -r -a args <<< "$argline"
+        rm -rf "$REGISTRY_FILE" "$LOCK_DIR"
+        write_registry good
+        cp "$REGISTRY_FILE" "$PRISTINE"
+        rc=0
+        err=$(nopy "$PROJECTS_SH" "${args[@]}" 2>&1 >/dev/null </dev/null) || rc=$?
+        assert_exit_nonzero_rc "no python: $label exits non-zero" "$rc"
+        # list reaches load_registry_or_die's own message; group set stops
+        # earlier at require_python. Both must name the interpreter.
+        assert_contains "no python: $label names the missing interpreter" \
+            "No Python interpreter" "$err"
+        assert_not_contains "no python: $label does not blame the registry" "$CANNOT_READ" "$err"
+        assert_shape_unchanged "no python: $label leaves the registry untouched" non_utf8
+        assert_dir_not_exists "no python: $label releases the registry lock" "$LOCK_DIR"
+    done
+else
+    echo "SKIP: section 5 — could not build a PATH without a Python interpreter"
+fi
+
 # --- Summary ------------------------------------------------------------
 
 echo

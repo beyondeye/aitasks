@@ -131,7 +131,7 @@ sed -i.bak '/^xdeprepo:/d' "$TASK_FILE" && rm -f "$TASK_FILE.bak"
 # --- Case 3: --xdeprepo unregistered → die with hint ---------------------
 run_update --xdeps "1" --xdeprepo "not_registered_xxx"
 assert_exit_nonzero_rc "unregistered project fails"     "$LAST_RC"
-assert_contains    "NOT_FOUND hint emitted" "is not registered" "$LAST_OUT"
+assert_contains    "NOT_FOUND hint emitted" "did not resolve: no running tmux session, registry entry" "$LAST_OUT"
 
 # --- Case 4: --xdeps id missing in sister → fails ------------------------
 run_update --xdeps "999" --xdeprepo "sister"

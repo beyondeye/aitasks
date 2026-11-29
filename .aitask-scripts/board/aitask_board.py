@@ -1446,8 +1446,9 @@ def _resolve_cross_repo_task(repo: str, task_id: str):
                 True)
     elif out.startswith("NOT_FOUND:"):
         return (title,
-                f"Project '{repo}' is not registered. Add it with "
-                f"`ait projects add`.",
+                f"Project '{repo}' did not resolve: no running tmux "
+                f"session, registry entry or AITASKS_PROJECT_{repo} "
+                f"variable names it. Add it with `ait projects add`.",
                 True)
     else:
         return (title, f"Unexpected resolver output for '{repo}': {out}", True)

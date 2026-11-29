@@ -315,10 +315,12 @@ Cross-repo options (batch mode only):
                          updated cross-repo: --xdeps, --xdeprepo, --labels,
                          --add-label, --remove-label, --priority, --effort,
                          --deps, --assigned-to, --boardcol, --boardidx, and
-                         --status (Ready|Editing|Postponed only).
-                         Refused cross-repo: --name (rename), --status
-                         Implementing|Done|Folded (workflow transitions go
-                         through the cross-repo project's own /aitask-pick).
+                         --status (Ready|Editing|Postponed only), plus
+                         --commit and --silent. Any other option is refused
+                         before anything runs in the other project; so are
+                         --name (rename) and --status Implementing|Done|Folded
+                         (workflow transitions go through the cross-repo
+                         project's own /aitask-pick).
                          A lock-check inside the cross-repo project refuses
                          the update if the task is locked by a different
                          host/owner.
@@ -2461,13 +2463,16 @@ main() {
     # Cross-repo redirect (t832_7): if `--project <name>` appears, resolve
     # the name to a sibling aitasks project root, then re-exec that
     # project's own aitask_update.sh with `--project <name>` stripped.
-    # Mirrors aitask_create.sh:1778-1838. Requires --batch; refuses
-    # workflow-state transitions (Implementing/Done/Folded) and rename
-    # (--name) cross-repo.
+    # Mirrors aitask_create.sh:1778-1838. Requires --batch; only the
+    # administrative fields below are accepted cross-repo, and every other
+    # option is refused here, before anything runs in the other project
+    # (t2370). Workflow-state transitions (Implementing/Done/Folded) and
+    # rename (--name) keep their own, more specific refusals.
     local project_name=""
     local has_batch=false
     local has_name=false
     local cross_status=""
+    local cross_disallowed=""
     local forwarded=()
     local _i=0
     local _argv=("$@")
@@ -2493,6 +2498,27 @@ main() {
                 forwarded+=("${_argv[$_i]}" "${_argv[$_i+1]:-}")
                 _i=$((_i + 2))
                 ;;
+            # Administrative value options allowed cross-repo: forward the
+            # option and its value untouched (the value may itself start
+            # with "-", so it is never classified).
+            --priority|-p|--effort|-e|--deps|--xdeps|--xdeprepo|--labels|-l|--add-label|--remove-label|--assigned-to|-a|--boardcol|--boardidx)
+                forwarded+=("${_argv[$_i]}")
+                if [[ $((_i + 1)) -lt ${#_argv[@]} ]]; then
+                    forwarded+=("${_argv[$_i+1]}")
+                fi
+                _i=$((_i + 2))
+                ;;
+            --commit|--silent|--help|-h)
+                forwarded+=("${_argv[$_i]}")
+                _i=$((_i + 1))
+                ;;
+            -*)
+                # Any other option (a bare "-" included, as parse_args treats
+                # it): fine locally, refused with --project.
+                [[ -n "$cross_disallowed" ]] || cross_disallowed="${_argv[$_i]}"
+                forwarded+=("${_argv[$_i]}")
+                _i=$((_i + 1))
+                ;;
             *)
                 forwarded+=("${_argv[$_i]}")
                 _i=$((_i + 1))
@@ -2504,13 +2530,21 @@ main() {
         [[ "$has_batch" == true ]] || die "--project requires --batch"
         [[ "$has_name" == false ]] || die "--project cannot be combined with --name (rename is not supported cross-repo)"
         case "$cross_status" in
+            ""|Ready|Editing|Postponed)
+                ;;
             Implementing|Done)
                 die "cross-repo status transition to '$cross_status' must go through '$project_name's own /aitask-pick workflow (lock acquisition + plan externalization happen there)."
                 ;;
             Folded)
                 die "folding requires reading both task bodies and is not supported cross-repo."
                 ;;
+            *)
+                die "--status '$cross_status' is not supported with --project (allowed cross-repo: Ready, Editing, Postponed)."
+                ;;
         esac
+        if [[ -n "$cross_disallowed" ]]; then
+            die "'$cross_disallowed' is not supported with --project: only administrative fields can be updated in another project (--priority, --effort, --status Ready|Editing|Postponed, --labels, --add-label, --remove-label, --deps, --xdeps, --xdeprepo, --assigned-to, --boardcol, --boardidx, plus --commit and --silent)."
+        fi
 
         local resolved
         resolved=$("$SCRIPT_DIR/aitask_project_resolve.sh" "$project_name")
@@ -2526,7 +2560,7 @@ main() {
                 die "Project '$project_name' is registered but its path is stale: ${resolved#STALE:}"
                 ;;
             NOT_FOUND:*)
-                die "Project '$project_name' is not registered. Run \`cd /path/to/$project_name && ait projects add\`."
+                die "$(project_unresolved_msg "$project_name")"
                 ;;
             *)
                 die "Resolver returned unexpected output: $resolved"

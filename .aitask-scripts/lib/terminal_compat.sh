@@ -20,6 +20,17 @@ info()    { echo -e "${BLUE}$1${NC}"; }
 success() { echo -e "${GREEN}$1${NC}"; }
 warn()    { echo -e "${YELLOW}Warning: $1${NC}" >&2; }
 
+# Message for a project name aitask_project_resolve.sh answered NOT_FOUND for.
+# The resolver searches three tiers (a running tmux session, the per-user
+# registry, an AITASKS_PROJECT_<name> variable), so "not registered" would
+# name only one of them. Shared by every resolver-NOT_FOUND site (t2370);
+# registry-membership checks (ait projects remove/update) keep their own text.
+project_unresolved_msg() {
+    local name="$1"
+    printf "Project '%s' did not resolve: no running tmux session, registry entry or AITASKS_PROJECT_%s variable names it. Register it with \`cd /path/to/%s && ait projects add\`." \
+        "$name" "$name" "$name"
+}
+
 # --- Terminal capability check ---
 # Returns 0 if running in a capable modern terminal, 1 otherwise.
 # Caches result in AIT_TERMINAL_CAPABLE (1=capable, 0=not).

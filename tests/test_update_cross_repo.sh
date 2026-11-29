@@ -94,7 +94,7 @@ TOTAL=$((TOTAL + 1))
 
 # 6. --project with unregistered name → NOT_FOUND
 run_update --batch --project notreal 1 --priority high
-assert_contains "NOT_FOUND surfaces in error message" "is not registered" "$OUT"
+assert_contains "NOT_FOUND surfaces in error message" "did not resolve: no running tmux session, registry entry" "$OUT"
 TOTAL=$((TOTAL + 1))
 [[ "$RC" -ne 0 ]] && PASS=$((PASS + 1)) || { FAIL=$((FAIL + 1)); echo "FAIL: NOT_FOUND must exit non-zero"; }
 
@@ -125,6 +125,40 @@ run_redirect "--boardcol/--boardidx" --batch --project sister 1 --boardcol now -
 > "$SENTINEL"
 "$UPDATE" --batch --project sister 1 --priority high >/dev/null 2>&1
 assert_contains "forwards --batch to sister" "ARG=--batch" "$(cat "$SENTINEL")"
+
+# 15-19. Options outside the administrative allow-list are refused before
+# anything runs in the sister project (t2370): the help promised this, but
+# only --name and three --status values used to be checked.
+run_refused() {
+    local desc="$1" expect="$2"; shift 2
+    > "$SENTINEL"
+    run_update "$@"
+    assert_contains "$desc: refused with a message" "$expect" "$OUT"
+    TOTAL=$((TOTAL + 1))
+    [[ "$RC" -ne 0 ]] && PASS=$((PASS + 1)) || { FAIL=$((FAIL + 1)); echo "FAIL: $desc must exit non-zero"; }
+    assert_eq "$desc: sister never invoked" "" "$(cat "$SENTINEL")"
+}
+
+run_refused "--desc-file"        "'--desc-file' is not supported with --project" \
+    --batch --project sister 1 --desc-file -
+run_refused "--implemented-with" "'--implemented-with' is not supported with --project" \
+    --batch --project sister 1 --implemented-with claudecode/x
+run_refused "--gates"            "'--gates' is not supported with --project" \
+    --batch --project sister 1 --priority high --gates risk_evaluated
+run_refused "--type"             "'--type' is not supported with --project" \
+    --batch --project sister 1 --type bug
+run_refused "--status Blocked"   "--status 'Blocked' is not supported with --project" \
+    --batch --project sister 1 --status Blocked
+run_refused "standalone -"      "'-' is not supported with --project" \
+    --batch --project sister 1 -
+# A value that starts with "-" belongs to its allowed option, not a new flag.
+run_redirect "--labels with a dash-leading value" --batch --project sister 1 --labels "-x"
+run_redirect "--labels with a bare - value"       --batch --project sister 1 --labels -
+
+# 20-22. The bare options and a short alias still re-exec.
+run_redirect "--commit"  --batch --project sister 1 --priority high --commit
+run_redirect "--silent"  --batch --project sister 1 --priority high --silent
+run_redirect "-p"        --batch --project sister 1 -p high
 
 # --- Summary ------------------------------------------------------------
 

@@ -131,8 +131,9 @@ Batch mode (for automation):
                          (in the format used inside --xdeprepo). Requires
                          --xdeprepo. IDs are validated cross-repo at create.
   --xdeprepo NAME        Cross-repo project name (resolved via the registry)
-                         that --xdeps numbers refer to. Both fields are
-                         required together.
+                         that --xdeps numbers refer to. On its own it records
+                         the intent to coordinate with that project; --xdeps
+                         requires it.
   --verifies VERIFIES    Comma-separated task IDs this task verifies. Usually a
                          manual_verification task, but not restricted to one —
                          any issue_type may carry it.
@@ -2716,7 +2717,7 @@ main() {
                 die "Project '$project_name' is registered but its path is stale: ${resolved#STALE:}"
                 ;;
             NOT_FOUND:*)
-                die "Project '$project_name' is not registered. Run \`cd /path/to/$project_name && ait projects add\`."
+                die "$(project_unresolved_msg "$project_name")"
                 ;;
             *)
                 die "Resolver returned unexpected output: $resolved"

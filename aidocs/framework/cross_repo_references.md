@@ -141,7 +141,7 @@ which re-emits the resolver's output verbatim.
 | Line                      | Meaning |
 |---------------------------|---------|
 | `RESOLVED:<absolute-path>`| Project found; path is a valid aitasks project root. |
-| `NOT_FOUND:<name>`        | No registered project matched. |
+| `NOT_FOUND:<name>`        | No resolution tier matched: no running tmux session, registry entry or `AITASKS_PROJECT_<name>` variable names it. |
 | `STALE:<name>:<path>`     | Registered, but `<path>` no longer contains `aitasks/metadata/project_config.yaml`. |
 
 Consumers parse on the prefix and treat unknown prefixes as failure.

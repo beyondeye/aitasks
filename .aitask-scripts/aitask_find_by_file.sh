@@ -53,8 +53,8 @@ list contains an entry for the given path.
 Cross-repo:
   --project <name>    Re-exec the call inside the sibling aitasks project
                       <name> (resolved via the per-user registry at
-                      ~/.config/aitasks/projects.yaml). Must appear before
-                      the <path> argument.
+                      ~/.config/aitasks/projects.yaml). May appear
+                      anywhere in the argument list.
 
 Arguments:
   <path>    File path to search for. Matching is path-only: line

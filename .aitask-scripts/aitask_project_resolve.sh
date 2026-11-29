@@ -86,7 +86,8 @@ every entry from the per-user registry.
 
 Resolve output (single line, exit 0):
   RESOLVED:<absolute-path>   Project found and path is a valid aitasks root.
-  NOT_FOUND:<name>           No registered project matched.
+  NOT_FOUND:<name>           No tier matched (tmux session, registry,
+                             AITASKS_PROJECT_<name> variable).
   STALE:<name>:<path>        Registered, but the path is no longer a valid root.
 
 List output (one line per registered entry, exit 0):

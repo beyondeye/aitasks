@@ -127,7 +127,7 @@ fi
 # --- Case 3: --xdeprepo not registered → die with hint --------------------
 run_create --xdeps "1" --xdeprepo "not_registered_xxx"
 assert_exit_nonzero_rc "unregistered project fails"   "$LAST_RC"
-assert_contains    "NOT_FOUND hint emitted"         "is not registered" "$LAST_OUT"
+assert_contains    "NOT_FOUND hint emitted"         "did not resolve: no running tmux session, registry entry" "$LAST_OUT"
 
 # --- Case 4: --xdeprepo stale → die with stale hint ----------------------
 run_create --xdeps "1" --xdeprepo "stale_one"

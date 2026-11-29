@@ -79,7 +79,7 @@ set +e
 out=$("$CREATE" --batch --project notreal --name foo 2>&1)
 rc=$?
 set -e
-assert_contains "NOT_FOUND surfaces in error message" "is not registered" "$out"
+assert_contains "NOT_FOUND surfaces in error message" "did not resolve: no running tmux session, registry entry" "$out"
 TOTAL=$((TOTAL + 1))
 [[ "$rc" -ne 0 ]] && PASS=$((PASS + 1)) || { FAIL=$((FAIL + 1)); echo "FAIL: NOT_FOUND must exit non-zero"; }
 

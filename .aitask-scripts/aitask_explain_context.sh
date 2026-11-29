@@ -15,7 +15,7 @@ source "$SCRIPT_DIR/lib/python_resolve.sh"
 source "$SCRIPT_DIR/lib/task_utils.sh"
 
 # --- Defaults ---
-MAX_PLANS=0
+MAX_PLANS=""
 INPUT_FILES=()
 declare -A INPUT_BY_PROJECT=()
 CODEBROWSER_DIR=".aitask-explain/codebrowser"
@@ -298,7 +298,7 @@ resolve_project_root() {
             die "Project '$name' is registered but its path is stale: ${resolved#STALE:}. Run \`cd /path/to/$name && ait projects add\` to refresh."
             ;;
         NOT_FOUND:*)
-            die "Project '$name' is not registered. Run \`cd /path/to/$name && ait projects add\`."
+            die "$(project_unresolved_msg "$name")"
             ;;
         *)
             die "Resolver returned unexpected output for '$name': $resolved"
@@ -309,7 +309,14 @@ resolve_project_root() {
 main() {
     parse_args "$@"
 
-    if [[ "$MAX_PLANS" -eq 0 ]]; then
+    # --max-plans is required (its help says so): an omitted flag used to fall
+    # through to the 0 = no-op exit and succeed silently (t2370).
+    [[ -n "$MAX_PLANS" ]] || die "--max-plans is required (0 = no-op). Usage: $0 --max-plans N <file1> [file2...]"
+    [[ "$MAX_PLANS" =~ ^[0-9]+$ ]] || die "--max-plans requires a non-negative integer, got '$MAX_PLANS'"
+
+    # String test, not arithmetic: "08" is an octal error under -eq and a
+    # 20-digit count wraps to 0. The validated digits go to the formatter as-is.
+    if [[ "$MAX_PLANS" =~ ^0+$ ]]; then
         exit 0
     fi
 

@@ -115,7 +115,7 @@ check_not_found() {
     out=$("$@" --project notreal_xxx 2>&1)
     rc=$?
     set -e
-    assert_contains "$label: NOT_FOUND surfaces" "is not registered" "$out"
+    assert_contains "$label: NOT_FOUND surfaces" "did not resolve: no running tmux session, registry entry" "$out"
     TOTAL=$((TOTAL + 1))
     if [[ "$rc" -ne 0 ]]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "FAIL: $label NOT_FOUND must exit non-zero"; fi
 }
