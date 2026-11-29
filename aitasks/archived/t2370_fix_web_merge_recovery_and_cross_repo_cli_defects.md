@@ -5,7 +5,7 @@ risk_goal_achievement: medium
 effort: medium
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [claudeskills, cross_repo]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -17,7 +17,8 @@ anchor: 2258
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_5
 created_at: 2026-11-27 00:46
-updated_at: 2026-11-27 14:41
+updated_at: 2026-11-29 21:08
+completed_at: 2026-11-29 21:08
 ---
 
 ## Origin
@@ -57,3 +58,14 @@ Split by area if useful: (1) web-merge skill stop paths (skip Step 6 on GATE_PEN
 > **✅ gate:plan_approved** run=2026-11-27T12:41:03Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-11-29T17:32:35Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-11-29T19:08:38Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:49db7e9ee09c0324
+
+> **✅ gate:risk_evaluated** run=2026-11-29T19:08:38Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2370/risk_evaluated_2026-11-29T19:08:38Z-risk_evaluated-a1.log`
