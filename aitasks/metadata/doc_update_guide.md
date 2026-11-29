@@ -144,6 +144,10 @@ to the rest. Two more signs: an opening that argues again for the feature
 when its concept page already says why it exists (link to the concept page and
 start with the goal), and a table of keys, shortcodes or refresh costs that a
 TUI or skill reference page already lists (keep the one or two the steps use).
+One more: step numbers from a skill's own procedure ("Step 8b", "Step 3
+Check 3") in the prose. The reader never sees those numbers; name the moment
+they do see instead ("after you approve Commit changes", "when you pick the
+task").
 
 ## How a subject spans levels
 
@@ -180,6 +184,13 @@ A reference page links to a how-to for steps, never for its own rules. When a
 reference page sends readers to a workflow page for the states, messages or
 rules of its own screens, move those rules onto the reference page and let the
 workflow link to them.
+
+A skill's own rules, such as its shortcodes, the tiers of a review it runs
+and the format of what it reports, go on that skill's page in `skills/`.
+Create the page when the skill has none, rather than leaving the rules on a
+workflow page. When two TUIs share one screen, such as a picker both of them
+open, its rules go on the one reference page that owns the screen, and the
+how-to pages of both TUIs link there.
 
 Outside `concepts/`, a short page may end with one section headed "Details",
 written one level above the rest; the page's `depth` is the level of everything
