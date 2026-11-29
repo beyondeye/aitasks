@@ -5,6 +5,10 @@ depends: []
 issue_type: documentation
 status: Implementing
 labels: [documentation, website, frozen_agents, sitrep]
+active_gates: [risk_evaluated]
+active_gates_filtered: []
+active_gates_profile: fast
+active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 premise_baseline: 72bdd15db100fcb8a344f167ac12e23363e47589 @ 2026-11-24 12:35
 file_references: [website/content/docs/workflows/freeze-and-restore-agents.md:76-92, website/content/docs/workflows/sitrep.md:41]
 assigned_to: dario-e@beyond-eye.com
