@@ -868,3 +868,62 @@ After it, check `git show --stat HEAD` against the allowlist count, and that
 
 ### Planned mitigations
 - timing: pre-phase | name: verify_two_line_option_render | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: two-line OptionList prompt geometry (goal-achievement) | desc: scratchpad Textual render check of a two-line nowrap/ellipsis OptionList prompt at 80 columns, with a two-option fallback
+
+## Post-Review Changes
+
+### Change Request 1 (2026-11-29 14:30)
+- **Requested by user:** five review findings: (1) `_reload_now` read the cached store after `_poll_store` swallowed a failed read, so a confirmed jump could launch from the old store; (2) a direction slug that makes `>d <slug>` exceed the 400-character delivery limit left an enabled `D` key with only a generic warning; (3) the no-tmux fallback `./ait trails` command passed every highlight id and the raw slug, which the trails parser refuses (257 ids, 513-char slug); (4) the two-cell rank column cut ranks ≥ 100 to `1…`; (5, follow-up) the trail action rebuilt every direction view and rescanned membership.
+- **Changes made:** (1) `_reload_once` returns its own attempt's result (False on an exception, on `todo_error`, or no store); `_poll_store` stays non-raising; `_reload_now` returns it. (2) `D` on such a direction opens `ManualRequestDialog` (why, the exact line, Copy / Close); the delivery limit is unchanged. (3) `direction_trails_command` builds the fallback under `alu._prepare_trails_highlight` (256 ids + `--highlight-total`, slug over 512 left out, title only when valid, each part shell-quoted). (4) `rank_width(views)` widens the rank column to the widest rank (minimum 2) for the header and all rows. (5) the trail flow reuses `self._dir_views` (the applied generation) and `direction_task_ids(..., pending=view.pending)`; after the confirmation reload the views are the freshly applied ones.
+- **Files affected:** `.aitask-scripts/sitrep_tui/sitrep_tui_app.py`, `sitrep_tui_actions.py`, `sitrep_tui_directions.py`; tests `test_sitrep_tui_app.py` (failed-attempt reload, wide ranks), `test_sitrep_tui_requests.py` (manual request), `test_sitrep_tui_trails_actions.py` (failed reload in the dialog; fallback parsed by the real `trails_app.main` with an unbounded-form negative control); docs `website/content/docs/tuis/sitrep/reference.md`, `aidocs/framework/sitrep.md`.
+- **Concern resolutions:** (1)-(4) fixed as above; (5) fixed inline (low effort, same files) rather than deferred.
+
+### Change Request 2 (2026-11-29 17:30)
+- **Requested by user:** four review findings: (1) `ManualRequestDialog` kept the flow layout, so Copy / Close went unpainted at 80×16, 80×20 and 30×16 for a 513-character slug; (2) `_apply` set the digest and store before deriving `_dir_views`, so a failure there left a new store beside old views, and the retry skipped the same bytes as already applied; (3) `test_sitrep_tui_app.tearDownModule` removed `_Fixture`'s template without forgetting it, so a later module in the same pytest process copied a deleted directory (FileNotFoundError when the suites ran together); (4) an attempt that raised (no `todo_error`) still produced the Restore hint, though Restore is disabled without a store error.
+- **Changes made:** (1) the dialog follows `DirectionTrailDialog`'s short-pane rules: a one-line elided title (the full slug), fixed `MANUAL_WARNING` lines (≤ 24 cells), the explanation and the line in a `1fr` scrolling area, buttons docked. (2) `_apply` derives checks, task metas, direction views and the unassigned set from the new store first, then commits them with the store, the digest last; `_reload_once` forgets the digest on any failure (so a render failure after the commit is redrawn too) and records `_reload_error`. (3) `cleanup_fixtures()` in the app test module removes AND resets both templates (and their facts / ids); the app and actions modules' teardowns call it. (4) both reload callers (`_recheck_direction_jump`, `_after_direction_refusal`) name Restore only for a diagnosed problem (`todo_error` or no store); a transient failure says "could not be re-read just now … press <z / D> to try again".
+- **Files affected:** `.aitask-scripts/sitrep_tui/sitrep_tui_app.py`, `sitrep_tui_actions.py`; tests `test_sitrep_tui_app.py` (failed apply retried against the same bytes; failed render redrawn on retry; `cleanup_fixtures`), `test_sitrep_tui_actions.py` (teardown), `test_sitrep_tui_requests.py` (manual dialog geometry + exact Copy at the three sizes; transient read failure after `D`; `FakeDeliver` fails closed on a raising precheck as the real delivery does), `test_sitrep_tui_trails_actions.py` (transient failure: retry hint, Restore not offered, the retry launches); docs `website/content/docs/tuis/sitrep/reference.md`, `aidocs/framework/sitrep.md`.
+- **Concern resolutions:** all four fixed. Negative control for (1): the pre-fix geometry (shared flow CSS, 8-row line area, no dock) fails the new layout test at 80×16 (`#mr-copy` outside the screen); the docked buttons alone or the `1fr` area alone each keep it passing.
+
+## Final Implementation Notes
+- **Actual work done:** As planned in §1–§9. The new pure model is `sitrep_tui/sitrep_tui_directions.py`: `REASON_TEXT` (one entry per `sitrep_direction.VOCABULARY` code, pinned by a test), `DirectionView`, `direction_views`, `direction_task_ids` (filtered through `alu.normalize_highlight_id`), `highlight_title`, and the row and column helpers with `rank_width`. The Directions tab is last in `LIST_TABS` (`ListTab.kind`, with `holds()` False for it), and the strip shows a `!` flag (optional 7th `strip_segments` element). The tab has two-line rows, the "N items in no direction" line (Enter → All tab filtered, cleared by `F` or any tab switch), and a `DirectionDetailScreen` (scope `sitrep_tui.direction`, members grouped Now / Next / Waiting via `model.group_label(slot, heading)`, trail rows). `z` on a direction uses `DirectionTrailDialog`, which explains a bare or partial highlight BEFORE the jump and recomputes the launch on Open. `D` types `>d <slug>` / `>d`: a fast check at the key press, then the authoritative `precheck` seam in `deliver_sitrep_request` (after readiness, before the paste, `refused:stale_target`). An ordered reload (`_reload_lock` around read+apply) backs both flows. The skill's "Requests from the sitrep TUI" lists `>d`, and the 3 goldens were regenerated.
+- **Deviations from plan:** Additions made during review:
+  - `ManualRequestDialog`: a `>d <slug>` over `REQUEST_MAX_CHARS` is handed over to type by hand.
+  - `direction_trails_command`: the no-tmux fallback, bounded by `_prepare_trails_highlight`.
+  - `rank_width`.
+  - The "transient vs diagnosed" reload hint (`_reload_error`).
+  - `_apply`, which commits a whole generation with the digest last.
+  - The test-fixture cleanup `cleanup_fixtures()`.
+
+  The contract test's stale-code mutant (`tests/test_sitrep_skill_contract.sh`) had to be re-anchored on the new `>d` line, so that file joined the commit.
+- **Issues encountered:** These were all fixed in the same change:
+  - From the two review rounds (Change Requests 1–2):
+    - a reload that failed still counted as usable;
+    - an over-long request line;
+    - an unbounded fallback command;
+    - the rank cut at 100 or more;
+    - the dialog buttons going off screen in short panes;
+    - a store/views mismatch after a failed apply;
+    - a shared test fixture deleted by one module's teardown;
+    - a Restore hint shown for a transient failure.
+  - Fixture facts: the format-3 fixture has no `crashed-agents` direction (its recovery item names `sitrep`), and the model tests needed `AITASK_SITREP_NOW`.
+- **Key decisions:**
+  - **Spike (verify_two_line_option_render):** a single two-line `Text` option under `text-wrap: nowrap; text-overflow: ellipsis` renders exactly 2 rows, each cut with `…` and highlighted together. The single-option design was kept, without the two-option fallback.
+  - **Negative controls:**
+    - Removing the reload lock fails the read-order test.
+    - Undocking `DirectionTrailDialog`'s buttons alone does not fail its layout test: the `1fr` area keeps them in place. The long-warning control does fail it.
+    - For `ManualRequestDialog`, the pre-fix geometry fails the new layout test at 80×16. Docking alone, or the `1fr` area alone, each keeps it passing.
+  - **Editing order (plan §10, readiness 1):** confirmed by the user at the planning checkpoint: "2372 landed and 2391 is in planning phase and I will hold it". t2335_5 edits the shared files first (`SKILL.md.j2`, `sitrep_tui_requests.py`, `sitrep_tui_model.py`, `aidocs/framework/sitrep.md`). t2391 writes none of them until this commit lands. The detector check ran before every later write and before the commit, and never fired.
+- **Documentation review:** `website/content/docs/tuis/sitrep/_index.md`, `how-to.md`, `reference.md`, `website/content/docs/workflows/sitrep.md` and `aidocs/framework/sitrep.md` each got `level=ok`, `prose=ok`, `reader=not-run(not-beginner)` and `claims=ok`. No unresolved findings, and no page was deleted or renamed. `check_links.py --build` → SWEEP: PASSED.
+- **Upstream defects identified:** None
+- **Notes for sibling tasks (t2335_6, manual verification):**
+  - Walk the Directions tab at 80 columns in a 40% pane.
+  - A direction just saved by `>d` reads `unknown` (freshness `—`) until a refresh (`r`) computes it. A direction with members but no block reads `STALE` / `never summarised`.
+  - The situation pane is hidden on the Directions tab, so each direction's situation text is on its details screen.
+  - Check `z` on a direction:
+    - with one trail;
+    - with several trails (the picker);
+    - with no trail (a toast naming `>d <slug>`);
+    - with no task to highlight (the dialog: the old highlight stays, `h` in trails clears it);
+    - with a `Mobile#42`-style ref (partial dialog).
+  - Check `D` from a row, from the details, and on the "in no direction" line (bare `>d`).
+  - A direction changed during the readiness wait gives `refused:stale_target`, then "press D again".
+  - The trails banner of an untitled direction with a slug over 512 characters reads only "highlight". That is the launcher's own bound.
