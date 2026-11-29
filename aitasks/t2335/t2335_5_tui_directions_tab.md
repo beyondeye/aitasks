@@ -11,8 +11,9 @@ active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2175
+implemented_with: claudecode/opus5_5
 created_at: 2026-11-19 05:12
-updated_at: 2026-11-28 18:43
+updated_at: 2026-11-29 13:21
 ---
 
 ## Context
@@ -105,3 +106,8 @@ Child of the sitrep work-directions task; depends on the store, refresh, overlay
 > | - Writer additions you can use: `direction-set --with-situation` (summary + situation text in one write), `situation --expect-rev`.
 
 > **👁 note:read** id=2026-11-28T16:42:32Z.e078c704358b40e8eb5efc0d by=t2335_5 at=2026-11-28T16:42:32Z mode=explicit ids=2026-11-25T09:40:32Z.05fae169950b1c099d354b49,2026-11-25T17:24:38Z.4a18f2232025b24f886c43d0,2026-11-27T06:48:40Z.ee0b150042bc81b6a365a6c4,2026-11-27T12:17:53Z.936e0b28d19d0367cf251d61
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-11-29T11:21:12Z status=pass attempt=1 type=human
