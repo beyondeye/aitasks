@@ -5,7 +5,7 @@ risk_goal_achievement: medium
 effort: medium
 depends: []
 issue_type: feature
-status: Implementing
+status: Done
 labels: [sitrep, skills, tui]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -16,7 +16,8 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2175
 implemented_with: claudecode/opus5_5
 created_at: 2026-11-28 19:38
-updated_at: 2026-11-29 18:46
+updated_at: 2026-11-29 23:10
+completed_at: 2026-11-29 23:10
 ---
 
 ## Problem
@@ -100,3 +101,14 @@ Candidate signals and actions, to be ordered in planning:
 > **✅ gate:plan_approved** run=2026-11-29T16:46:55Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-11-29T21:06:24Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-11-29T21:10:13Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:e834e4024182f957
+
+> **✅ gate:risk_evaluated** run=2026-11-29T21:10:13Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2391/risk_evaluated_2026-11-29T21:10:13Z-risk_evaluated-a1.log`
