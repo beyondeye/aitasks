@@ -103,3 +103,19 @@ check_links.py checks the anchors.
 None identified. All three gaps map to explicit sentences, and the "never blocks
 a drop" claim was checked against the aidocs/frozen_sitrep.py ground truth
 (retained passages and raw output live in the sitrep store, not the capture).
+
+## Post-Review Changes
+
+### Change Request 1 (2026-11-29 17:05)
+- **Requested by user:** remove "the sitrep list holds whatever was worth keeping" from the `drop ok` bullet. A mid-work capture with useful free text (e.g. a build error) can take the `nothing_found` branch, which certifies it and saves no output.
+- **Changes made:** dropped the clause. The bullet now says sitrep has processed the output (or there was none), that a drop deletes the capture, and that the items already saved, plus the material needed to act on them, stay in the sitrep list.
+- **Files affected:** website/content/docs/workflows/freeze-and-restore-agents.md
+- **Concern resolutions:** fixed (freeze-and-restore-agents.md step 6, `drop ok` bullet). Verified: `sitrep_harvest.needs_apply` → `classify(...)[0] != "empty"`; an "empty" classification (no items, no confidence reason) writes only a receipt (`cmd_plan`, `nothing_found`).
+
+## Final Implementation Notes
+- **Actual work done:** Rewrote the `drop ok` bullet in step 6 of `website/content/docs/workflows/freeze-and-restore-agents.md`. It adds a gloss for `triaged` scoped to the wrap-ups linked to this agent, relref pointers from `triage` (sitrep page, step 4 of "Keeping the list") and `review` ("Output the harvest could not read"), and a statement that the follow-up word never holds back a drop because open triage/review items stay in the sitrep list. sitrep.md needed no edit.
+- **Deviations from plan:** Three review rounds tightened the `drop ok` wording. (1) "dropping loses nothing" was dropped, because a `nothing_found` harvest certifies a capture and saves no output. (2) "the harvest has read" became "sitrep has processed … or the agent left no output to save", because an empty or missing capture reads `drop ok` with no receipt. (3) "the sitrep list holds whatever was worth keeping" was removed (Change Request 1), because free text such as a build error is not retained. The doc review also changed "stay in sitrep" to "stay in the sitrep list" (one term per thing).
+- **Issues encountered:** The guarded claim was refused (`STATUS_UNVERIFIED:dirty_worktree`) while other sessions had uncommitted task-data edits (the case t2378 covers). Retries succeeded once they committed. The first commit check came back `rekeyed` because another session changed `doc_update_guide.md` while the approval prompt was open. I re-reviewed under the new key; the new rules did not apply.
+- **Key decisions:** The step-4 triage target has no anchor of its own, so the link goes to `#keeping-the-list` and names "step 4". All derivation rules stay in aidocs.
+- **Documentation review:** freeze-and-restore-agents.md: level=ok, prose=ok, reader=not-run(not-beginner), claims=ok (bases: lib/agent_sessions.py, lib/sitrep_harvest.py, lib/frozen_sitrep.py, lib/agent_freeze.py); 0 unresolved; no deleted/renamed pages.
+- **Upstream defects identified:** None
