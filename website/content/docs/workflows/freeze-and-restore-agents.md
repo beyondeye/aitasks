@@ -78,11 +78,21 @@ the [monitor reference]({{< relref "/docs/tuis/monitor/reference" >}}).
    output. The cyan `F` beside the mark still says the agent is frozen:
    - `unharvested`: its output is not in the sitrep list yet. A drop first
      saves the output into the list, and keeps the agent if that fails.
-   - `drop ok`: the output is in the list, so dropping loses nothing. A word
-     after it says where the agent's follow-ups stand: `triage` (still to
-     triage), `triaged`, `closed` (dismissed or otherwise closed), `review`
-     (output the harvest could not read is waiting for a review), or `?` (not
-     known yet; the monitors fill it in within about 10 minutes).
+   - `drop ok`: sitrep has processed the agent's current output, or the agent
+     left no output to save. A drop deletes the capture itself; the items
+     already saved from it, and what you need to act on them, stay in the
+     sitrep list. A word after it says where
+     the follow-ups linked to this agent stand: `triage` (a wrap-up from this
+     agent is still to triage; see step 4 of
+     [Keeping the list]({{< relref "/docs/workflows/sitrep" >}}#keeping-the-list)),
+     `triaged` (every wrap-up linked to this agent has been triaged; other
+     agents' wrap-ups may still be open), `closed` (dismissed or otherwise
+     closed), `review` (output the harvest could not read is waiting for a
+     review; see
+     [Output the harvest could not read]({{< relref "/docs/workflows/sitrep" >}}#output-the-harvest-could-not-read)),
+     or `?` (not known yet; the monitors fill it in within about 10 minutes).
+     The word never holds back a drop: an open triage or review item stays in
+     the sitrep list after the agent is dropped, and you act on it there.
    - `sitrep ?`: the state could not be read. This never means it is safe.
 
    Until the state has been read, the row shows `frozen`. The badge is only a
