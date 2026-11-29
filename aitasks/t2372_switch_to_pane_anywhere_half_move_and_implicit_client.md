@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: medium
+risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: bug
@@ -15,7 +17,7 @@ anchor: 2175
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_5
 created_at: 2026-11-27 01:28
-updated_at: 2026-11-27 14:15
+updated_at: 2026-11-29 09:52
 ---
 
 ## Origin
