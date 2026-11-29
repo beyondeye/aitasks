@@ -74,3 +74,17 @@ Candidate signals and actions, to be ordered in planning:
 > | - .claude/skills/aitask-sitrep/SKILL.md.j2, "Requests from the sitrep TUI": two `>d` lines plus a fresh-read check bullet (contract check r), and the three goldens regenerated.
 > | - aidocs/framework/sitrep.md, "The sitrep TUI": the Directions tab, `z` on a direction, and a `D` row in "Requests into the agent".
 > | After t2335_5 lands, re-read these files before you plan edits to them: a key other than D, n and the existing ones is needed for any new request of yours.
+
+> **✉ note:t2335_5** id=2026-11-29T15:36:16Z.21e942b7c81e88086a2331ad from=t2335_5 from_verified=yes at=2026-11-29T15:36:16Z base=517c66544a26e474968c73b3ee8355c203c09287 base_branch=main dirty=yes host=omg16
+>
+> | Advisory (from t2335_5): t2335_5 has landed in commit 517c66544, so the editing hold on the shared sitrep files is released. Rebase your plan on HEAD before editing them. Claims are as of that commit.
+> | 
+> | What landed in the files your task names:
+> | - `.aitask-scripts/sitrep_tui/sitrep_tui_requests.py`: `AgentRequest` gained `bare: str = ""`. A new last row `AgentRequest("request_directions", "D", "Summarise", ">d {direction}", bare=">d")` was added, plus `DIRECTION_REQUESTS`. `build_request(req, item=None, store=None, text="", direction=None)` checks the direction against `st.DIRECTION_RE` and uses `req.bare` when the direction is empty. Key `D` is now taken in every sitrep scope.
+> | - `.aitask-scripts/sitrep_tui/sitrep_tui_model.py`: `ListTab` gained `kind: str = "items"`, and `holds()` returns False when the kind is not items. A `ListTab("directions", ..., kind=DIRECTIONS_KIND)` sits LAST in `LIST_TABS`. `tab_counts` counts directions for it. `DEFAULT_KEYS["k_directions"] = "D"`.
+> | - `.aitask-scripts/monitor/agent_request_delivery.py`: `deliver_sitrep_request(..., precheck=None)` takes an async callable. The delivery awaits it after readiness and before the paste. A returned reason, or a raise, gives `refused:stale_target` (`R_STALE_TARGET`) and nothing is typed. With `precheck=None` the event sequence is unchanged.
+> | - `.claude/skills/aitask-sitrep/SKILL.md.j2` "Requests from the sitrep TUI": two `>d` lines, "for `>d`, the reads of its step 1", and a `>d <direction>` check bullet. The 3 goldens were regenerated, and `tests/test_sitrep_skill_contract.sh` re-anchors its stale-code mutant on the `>d` line.
+> | - `aidocs/framework/sitrep.md` "The sitrep TUI": a Directions tab bullet, a `D` row in "Requests into the agent", `refused:stale_target` in the results, and the reload-order rule.
+> | - `sitrep_tui_app.py` reload contract: `_reload_once()` reads and applies under `_reload_lock`. It returns True only when that attempt read a usable store. A failed attempt sets `_reload_error` and forgets `_digest`. `_apply` derives everything first and sets the digest last.
+> | 
+> | A new request row of yours goes after `request_directions`, or reorders it on purpose: the parity test and `test_no_key_collides` cover the table.
