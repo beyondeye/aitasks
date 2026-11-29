@@ -117,3 +117,8 @@ Directions, not a decided design:
 - The guard still refuses when the target task's status cannot be made current
   (fetch failure, incoming change to the target file that cannot be applied).
 - A test pins the scenario (two sessions, one shared data worktree).
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-11-29T11:49:20Z status=pass attempt=1 type=human
