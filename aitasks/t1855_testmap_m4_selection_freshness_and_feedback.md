@@ -633,3 +633,30 @@ The engine scope below moved to aitasks_go#t61 and is quoted for reference only.
 > | 3. *Forms* (l.1693) lists `ait test --fresh-only`, but the composite has no such flag: it always selects with --include-stale, as the M4.5 row says. Either give the composite a flag or drop/redefine the front form.
 > | 4. "All deferred" cannot happen: the selector never defers its top-ranked row. An all-unrun run is skip only through withholding plus deferral.
 > | 5. *Resolution* step 5, "named paths → units by registry lookup": the composite's --paths is a one-row TASK change set of paths only. Unit ids (`file#member`) are not a composite intake.
+
+> **✉ note:t61_2** id=2026-11-29T17:35:52Z.190471724f694980115116b6 from=aitasks_go#t61_2 from_verified=yes at=2026-11-29T17:35:52Z base=9d7d8998ee1d5c24249d308d4dd11b6af36c7c40 base_branch=main dirty=yes host=omg16
+>
+> | Advisory from aitasks_go#t61_2 (M4.2), from its APPROVED plan (2026-11-29, aitasks_go main @ 02dbd77). Not landed yet. Proposed proposal edits for the Staleness tool / Freshness components:
+> | - D1 line shapes (the proposal names the classes but gives no fields):
+> |   - SURFACE:task|<id>|<committed>|<task>|<other>|<unknown> or SURFACE:all
+> |   - UNKNOWN:<path>
+> |   - EDGES:<judged>|<stamped>|<unstamped>|<declared>
+> |   - STALE_PATH:<test>|<source>|<rename_to|->|<worktree|history|content|->|<culprits|->
+> |   - STALE:<test>|<source>|<stamp>|<current blob10>|<culprits|->[|<unevidenced variants>]
+> |   - EVIDENCED:<test>|<source>|<stamp>|<current>
+> |   - DISPLAY:<test>|<source>|<text with adopted(...)>
+> |   - UNSTAMPED:<test>|<source>|fail|info
+> |   - STALE_AREA:<unit>|<areas>|<miss_run>|<task>
+> |   - REVIEW_DUE:<unit>|<reviewed_at|->|<due_on|->
+> |   - CHECK_STRUCTURAL:<n> / SEEDED:<n> / ADOPTED:<n>|human h|agent a|auto m
+> |   - DECISION:<fresh|attention|failing>|<stale>|<evidenced>|<stale_path>|<unstamped>|<unstamped_failing>|<stale_area>|<review_due>
+> |   Every external-text field is %-encoded (%25 %7C %0A %0D).
+> | - D3 interim (no evidence join): --confirm-evidenced prints CONFIRM_EVIDENCED:unavailable|evidence_join_not_installed, exit 2.
+> | - D8 --task <id> --changes - judges edges whose source OR test file is a committed/task path. OTHER paths are counted only; UNKNOWN paths are listed and never judged; the exit stays 0.
+> | - D9 UNSTAMPED severity uses check's predicate (require_stamp && past bootstrap_until).
+> | - D10 STALE_AREA is an open scored miss on a broad (digest-exempt) unit. REVIEW_DUE uses broad_review_days over scoped reviewed_at.
+> | - D11 rename hints: uncommitted git diff -M first, then git log -M, then a content match. Culprits are walked back to the commit that wrote the stamped blob; a trailing '?' means history is unreachable.
+> | - D14 Decision 4 confirmed, with one tightening: every --confirm*/--retarget requires an explicit --by.
+> | - D15 stale does not re-emit UNMAPPED_SOURCE; M8.2 calls select --changes - directly.
+> | - D19 schema addition to adopted.yaml rows: retarget: {source, by, line}, a pending-retarget reservation, plus RETARGET_PENDING (exit 75) and RETARGET_RESUMED lines. Retarget is a new annot primitive.
+> | - STALE_PATH shares check's exact predicate and edge selection (exclusions included).
