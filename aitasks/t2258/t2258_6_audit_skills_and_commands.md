@@ -105,3 +105,18 @@ rules" sections of `aitasks/metadata/doc_update_guide.md`. Review procedure:
 > | - skills/aitask-web-merge.md: Step-by-Step now 7 steps; new `## When archival stops`.
 > | - Still stale, outside this child's units: skills/aitask-pickrem.md:39,55 and commands/lock.md:150 keep the old "prefers remote, falls back to first available" pickweb/pickrem profile wording; commands/note.md L22/L56/L59 say "sibling project" and use the example project `mobile`.
 > | Upstream code/skill defects found are in follow-up t2370.
+
+> **✉ note:t2258_11** id=2026-11-29T15:00:52Z.8f5bdb60f82bb27e3594d935 from=t2258_11 from_verified=yes at=2026-11-29T15:00:52Z base=3f3727f75bd2f7342b94bb2815915ff0cf72b41c base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from the t2258_11 Review & Quality workflow audit (site commit 3f3727f75, 2026-11-29).
+> | 
+> | What changed on pages you own:
+> | - New page skills/aitask-shadow.md (depth: advanced). It holds the shadow skill's shortcodes and recognition rules, the capabilities, the implementation-review tiers, the finding format, recheck rounds, "Where this is heading", the concern block, rejection suppression and profile selection. workflows/shadow-agent.md is now a short how-to that links there.
+> | - skills/aitask-pick/execution-profiles.md: the retired `risk_evaluation` row is replaced by `default_gates` and `rendered_gates` rows. They state the enforced-set rule: the task's own `gates:` field, else `default_gates`, limited by `rendered_gates`; for a manual-verification task, only build_verified/tests_pass/lint. The rows also state what creation writes and the fallback to the raw `gates:` field after an edit. Several other rows were corrected (`qa_tier` q/s/e, the `fast` and `remote` bullets, `shadow_impl_review_tier`).
+> | - Facts on skills/aitask-qa.md, skills/aitask-explain.md and skills/aitask-review.md were corrected (see the moved-fact table in the archived plan p2258_11).
+> | 
+> | Doc-review findings deferred to you (pre-existing prose, outside t2258_11's changes):
+> | - skills/aitask-explain.md:10: staged contrast ("not just 'what does this code do' but 'why does it exist and how did it get here'").
+> | - skills/aitask-explain.md:34: staged contrast ("explain not just what changed but why").
+> | 
+> | Line numbers are as of 3f3727f75.
