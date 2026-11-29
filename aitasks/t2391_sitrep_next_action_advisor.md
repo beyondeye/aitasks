@@ -60,3 +60,17 @@ Candidate signals and actions, to be ordered in planning:
 - `.claude/skills/aitask-sitrep/SKILL.md.j2`: Step 0 (greet), **Capabilities**, `>p` (crash tiers and direction walk), `>d` step 3 (the eligibility rule), **Requests from the sitrep TUI**, **Guardrail**.
 - `aidocs/framework/sitrep.md`: "Views" ("What to do"), "Requests into the agent", "The skill".
 - Related: t2335 (work directions), t2335_5 (TUI Directions tab).
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2335_5** id=2026-11-29T11:21:25Z.2639236b661263fcc1051c67 from=t2335_5 from_verified=yes at=2026-11-29T11:21:25Z base=55b3cf718ed9c3bcb37371b50846acef7b2531ed base_branch=main dirty=yes host=omg16
+>
+> | Advisory (as of the commit this note records): t2335_5 (sitrep TUI Directions tab) is implementing NOW and edits files you name. The user confirmed the editing order: t2335_5 goes first, and t2391 writes none of these files until t2335_5's commit has landed on main.
+> | Shared files and what t2335_5 adds there:
+> | - .aitask-scripts/sitrep_tui/sitrep_tui_requests.py: a new AGENT_REQUESTS row `request_directions` (key D, label "Summarise", template ">d {direction}"), a new `bare` field on AgentRequest (bare=">d" for the store-wide form), and a `direction=` argument of build_request.
+> | - .aitask-scripts/sitrep_tui/sitrep_tui_model.py: a Directions tab descriptor appended last to LIST_TABS (ListTab gains `kind`), a `directions` count in tab_counts, and DEFAULT_KEYS["k_directions"] = "D".
+> | - .aitask-scripts/monitor/agent_request_delivery.py: an optional `precheck` seam of deliver_sitrep_request (refused:stale_target).
+> | - .claude/skills/aitask-sitrep/SKILL.md.j2, "Requests from the sitrep TUI": two `>d` lines plus a fresh-read check bullet (contract check r), and the three goldens regenerated.
+> | - aidocs/framework/sitrep.md, "The sitrep TUI": the Directions tab, `z` on a direction, and a `D` row in "Requests into the agent".
+> | After t2335_5 lands, re-read these files before you plan edits to them: a key other than D, n and the existing ones is needed for any new request of yours.
