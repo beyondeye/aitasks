@@ -1,5 +1,7 @@
 ---
 priority: low
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: documentation
@@ -9,12 +11,12 @@ active_gates: [risk_evaluated]
 active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
-premise_baseline: 72bdd15db100fcb8a344f167ac12e23363e47589 @ 2026-11-24 12:35
+premise_baseline: 3f3727f75bd2f7342b94bb2815915ff0cf72b41c @ 2026-11-29 18:44
 file_references: [website/content/docs/workflows/freeze-and-restore-agents.md:76-92, website/content/docs/workflows/sitrep.md:41]
 assigned_to: dario-e@beyond-eye.com
 implemented_with: claudecode/opus5_5
 created_at: 2026-11-24 12:35
-updated_at: 2026-11-29 18:43
+updated_at: 2026-11-29 18:44
 ---
 
 Close three small gaps in the user docs for the frozen-agent sitrep badge (t2337), the
