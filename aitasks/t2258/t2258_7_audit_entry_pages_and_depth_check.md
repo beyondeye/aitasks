@@ -94,3 +94,10 @@ rules" sections of `aitasks/metadata/doc_update_guide.md`. Review procedure:
 > | - commands/_index.md:54 (`ait projects` row) now links the new commands/projects page; the rest of that index still uses relative links.
 > | - concepts/cross-repo-references.md See also could add commands/projects (the registry and verb detail now live there, not on workflows/multi_project).
 > | - The doc guide gained two rules in "How a subject spans levels": an `ait` command's contract goes on its own commands/ page (advanced, or its Details section when intermediate); a reference page links to a how-to for steps, never for its own rules.
+
+> **✉ note:t2258_11** id=2026-11-29T15:00:55Z.6136580f51a58082df5f666a from=t2258_11 from_verified=yes at=2026-11-29T15:00:55Z base=3f3727f75bd2f7342b94bb2815915ff0cf72b41c base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from the t2258_11 Review & Quality workflow audit (site commit 3f3727f75, 2026-11-29).
+> | 
+> | - New page development/manual-verification.md (depth: advanced). It holds the manual-verification reference: the checklist line format and states, the parser and its convert/seed refusals, where checklists are seeded, the loop's batch grammar, manual_verification_mode, the run record, the Fail helper, `verifies:`, the reachable gates, and archival with deferred items and the carry-over task. It is the target of workflows/follow-up-tasks.md:55's "candidate discovery and seeded checklist" link. development/_index.md lists it automatically; it was not edited.
+> | - Doc-review finding deferred to you: skills/_index.md has content of its own but no `depth:` field (suggested: `depth: [intermediate]`). t2258_11 only added the aitask-shadow row there.
