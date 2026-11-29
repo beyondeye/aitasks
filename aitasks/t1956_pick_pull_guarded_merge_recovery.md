@@ -23,6 +23,12 @@ modified task files. So the pull fails with
 and the pick goes ahead on stale task data. That message was seen live on the t1696
 pick (2026-10-12).
 
+The guarded claim used after a premise-staleness decision has a stricter
+failure mode. `aitask_pick_own.sh --expect-status Ready` must verify the task's
+status under the claim lock. In the t2351 pick, it returned
+`STATUS_UNVERIFIED:dirty_worktree` because live sessions for t2335_5 and t2378
+had unrelated task-data edits. The t2378 change improves that diagnostic.
+
 `./ait sync` already recovers both shapes safely:
 - **Behind only** (t1725_3): fast-forward (`merge --ff-only`), deferring only when an
   incoming commit touches a protected file.
@@ -44,6 +50,8 @@ provably safe, using the **same guarded-merge logic** as `ait sync`, not a copy 
    rather than reading the sweep's `PROT_*` globals, which only `ait sync`'s sweep
    builds from the lock branch.
 2. **Wire it into `task_sync()`**:
+   - no incoming commits after a successful fetch → `up-to-date` without a
+     rebase;
    - behind-only → fast-forward;
    - diverged → guarded merge;
    - anything unsafe → decline and keep today's best-effort failure and hint.
@@ -66,14 +74,29 @@ converge. Check with
 ## Non-goals
 
 - Changing when `ait sync` itself defers, or its sweep / commit-on-behalf behaviour.
-- Making the pull block or die: `task_sync()` stays best-effort and must never abort
-  a pick (see its header comment).
+- Changing the claim guard: `task_sync()` stays best-effort and reports its
+  outcome. `--expect-status` still requires successful verification under the
+  claim lock before the task is changed.
 - Task frontmatter conflict auto-merge (t1727, landed; t1459).
 
 ## Acceptance criteria
 
+- **Guarded claim with no incoming commits.** In a shared task-data worktree,
+  leave another live session's tracked task or plan file dirty. After a
+  successful fetch under the claim lock confirms there are no incoming commits,
+  a pick with `--expect-status Ready` verifies the clean target task file and
+  claims it. The other session's edits stay byte-identical, unstaged and out of
+  the claim commit.
 - **Behind only**, live-held dirty file, incoming commits disjoint from it: the pick's
   pull fast-forwards; the dirty file is byte-identical, still dirty, and in no commit.
+  Exercise this through `--expect-status Ready` as well, and verify that the claim
+  uses the target's post-fast-forward status.
+- **Guarded claim refusal.** If the fetch fails, the target file has
+  uncommitted edits, or an incoming change to it cannot be applied safely, the
+  claim releases its lock without updating the task. If the current status
+  differs from the expected status, the claim reports the change and leaves
+  the current status intact. Cover these cases in
+  `tests/test_pick_own_expect_status.sh`.
 - **Diverged**, disjoint sides: the pull converges with a guarded merge and the
   result reaches origin (0 ahead / 0 behind); protected bytes are preserved.
 - **Every decline case keeps today's outcome**, with nothing changed (HEAD, index and
