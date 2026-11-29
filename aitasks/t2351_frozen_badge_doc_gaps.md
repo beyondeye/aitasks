@@ -3,12 +3,13 @@ priority: low
 effort: low
 depends: []
 issue_type: documentation
-status: Ready
+status: Implementing
 labels: [documentation, website, frozen_agents, sitrep]
-file_references: [website/content/docs/workflows/freeze-and-restore-agents.md:76-92, website/content/docs/workflows/sitrep.md:41]
 premise_baseline: 72bdd15db100fcb8a344f167ac12e23363e47589 @ 2026-11-24 12:35
+file_references: [website/content/docs/workflows/freeze-and-restore-agents.md:76-92, website/content/docs/workflows/sitrep.md:41]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-11-24 12:35
-updated_at: 2026-11-24 12:35
+updated_at: 2026-11-29 17:39
 ---
 
 Close three small gaps in the user docs for the frozen-agent sitrep badge (t2337), the
