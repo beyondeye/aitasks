@@ -109,7 +109,7 @@ echo "=== Test 2s: shortcodes and shortcode rules present ==="
 # Full headings: a bare '### `>t' prefix would also match `>tr`.
 SHORTCODES=('### `>t [c<N>]`' '### `>w [<direction>]`' '### `>d [<direction>]`'
             '### `>q [c<N>]`' '### `>tr [c<N>]`'
-            '### `>p`' '### `>c`' '### `>?`')
+            '### `>p`' '### `>n`' '### `>c`' '### `>?`')
 # Show, refresh, dismiss and restore are the sitrep TUI's keys (t2211_5).
 NOT_SHORTCODES=('### `>s`' '### `>x' '### `>r`')
 SHORTCODE_RULES=(
@@ -120,6 +120,21 @@ SHORTCODE_RULES=(
     '## Requests from the sitrep TUI'
     'no more authority'
     '## Done in the sitrep TUI, not here'
+    # t2391: the load-bearing rules of `>n` (one rendered line each).
+    '**Tiers, in this fixed order** — crashed work, triage, directions,'
+    'The list is clean when every read of step 1'
+    'never run `>p`'
+    'While any of these applies, never say that the list is clear.'
+    'exit 0 with empty output is a successful read'
+    'own CURRENT context has a `trail:` source'
+    '`./.aitask-scripts/aitask_sitrep_todo.sh read context` ONCE'
+    'A stored `drift …` outcome is never the classification'
+    "the sitrep TUI's main list (\`r\` by default)"
+    'exactly the first entry its step 4 would print'
+    'Never call a wave new.'
+    'summarised → `>d <direction>`, whatever its freshness reads. This rule'
+    'Never claim an age for a triage item'
+    'nothing: no item, no context, no Q&A entry.'
 )
 for profile in "${PROFILES[@]}"; do
     sk="$($RENDER "$TEMPLATE" "$PROFILES_DIR/$profile.yaml" claude 2>&1)"

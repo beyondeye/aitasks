@@ -57,6 +57,10 @@ every verb takes `--root <path>`, default `.`, mapped to the canonical root):
   list [--pending|--reviewed]      CASE:<hex>|<status>|c<N>|<item state>|
                                    <codes>|origins=<n>|record=|agent=|task=|
                                    captured_at=|parser=<rev>  ...  | NO_CASES
+                                   (no case, or no corpus yet);
+                                   CASES_UNREADABLE:<what>|<error> per part of
+                                   the corpus that could not be read, then exit
+                                   1 -- an unreadable corpus is never NO_CASES
   show <hex>                       INPUT:<raw>|ok|missing|mismatch, then per
                                    origin ORIGIN: / ANALYSIS: / REASON: / ITEM:
                                    lines, EXCERPT:, REVIEW:, REVIEW_ITEM:
@@ -422,13 +426,27 @@ def scan_cases(store_dir: str) -> dict:
     """Every case in the store: ``{case hex: Case}``. A scan of the TRUSTED
     `cases/` namespace only -- never `sources/`, where harvested text could
     pose as a record -- and never the item contexts, so a case is
-    discoverable whatever its item says."""
+    discoverable whatever its item says. Read errors are dropped here; a
+    caller that must tell "no case" from "could not read" uses
+    :func:`scan_cases_checked`."""
+    return scan_cases_checked(store_dir)[0]
+
+
+def scan_cases_checked(store_dir: str) -> tuple:
+    """``(cases, errors)``: :func:`scan_cases`, plus one ``(what, error)`` per
+    part of the corpus that could not be read (t2391). A missing `cases/`
+    directory is a corpus with no case yet, not an error; any other failure to
+    list it (not a directory, no permission) or to read a case file is one."""
     cases = {}
+    errors = []
     sdir = os.path.join(store_dir, "cases")
     try:
         names = sorted(os.listdir(sdir))
-    except OSError:
+    except FileNotFoundError:
         names = []
+    except OSError as e:
+        names = []
+        errors.append(("cases", type(e).__name__))
     headers = set(st.CASE_RECORD_HEADERS)
     for name in names:
         m = re.fullmatch(r"([0-9a-f]{16})\.txt", name)
@@ -438,7 +456,8 @@ def scan_cases(store_dir: str) -> dict:
         try:
             with open(path, "rb") as fh:
                 data = fh.read(st.MAX_RETAIN_BYTES + 1)
-        except OSError:
+        except OSError as e:
+            errors.append((f"cases/{name}", type(e).__name__))
             continue
         text = data.decode("utf-8", "replace")
         head, first, multi = parse_kv(text)
@@ -484,7 +503,7 @@ def scan_cases(store_dir: str) -> dict:
                 caps = [p for t, p in ctx.sources if t == "capture"] if ctx else []
                 c.excerpt = caps[0] if caps else ""
             c.reviews.sort(key=lambda r: r[1].get("at", ""))
-    return cases
+    return cases, errors
 
 
 def raw_state(store_dir: str, c: Case) -> str:
@@ -623,7 +642,13 @@ def _reason_labels(analysis) -> list:
 
 def cmd_list(args) -> int:
     _root, store_dir = _store_dir(args)
-    cases = scan_cases(store_dir)
+    cases, errors = scan_cases_checked(store_dir)
+    if errors:
+        # A case that could not be read may be one still to review: never
+        # answer NO_CASES (or a partial list) for it.
+        for what, err in errors:
+            print(f"CASES_UNREADABLE:{what}|{err}")
+        return 1
     rows = []
     for hexname in sorted(cases):
         c = cases[hexname]

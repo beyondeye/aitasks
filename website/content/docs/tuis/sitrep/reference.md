@@ -42,7 +42,8 @@ keys below apply.
 | `a` | Ask agent | Request: `>q c<N> <question>` (asks for the question first) | The agent runs, and an item is highlighted |
 | `w` | Situation text | Request: `>w <direction>` | The agent runs, and the item's context names a direction (a line of work that several items belong to), or the item is a crash-recovery item: then it types `>w crashed-agents` |
 | `T` | Trail refresh | Request: `>tr c<N>` | The agent runs, and the item is an open watch that refresh checks through its trail |
-| `n` | Pick advice | Request: `>p` | The agent runs |
+| `n` | What now | Request: `>n` | The agent runs |
+| `N` | Pick advice | Request: `>p` | The agent runs |
 | `D` | Summarise | Request: `>d <direction>` for the highlighted direction; `>d` on the "in no direction" line or when there is no direction yet | The agent runs and the **Directions** tab is shown |
 | `j` | (hidden) | TUI switcher | Always |
 | `?` | Keys | Shortcut editor | Always |
@@ -61,7 +62,7 @@ does not run in a pane of the aitasks tmux server.
 | `Escape` | Back | Close the details | Always |
 | `r` | Refresh | As on the main list | As on the main list |
 | `x` `p` `b` `z` `P` | | As on the main list, for this item | As on the main list |
-| `t` `a` `w` `T` `n` | | As on the main list, for this item | As on the main list |
+| `t` `a` `w` `T` `n` `N` | | As on the main list, for this item | As on the main list |
 
 On a details screen, `z` uses the highlighted trail row; with none highlighted
 it opens the task's only trail, or a picker when there are several.
@@ -75,7 +76,8 @@ it opens the task's only trail, or a picker when there are several.
 | `Escape` | Back | Close the details | Always |
 | `z` | Trails | As `Enter` on a trail row; with no trail row highlighted, the direction's only trail, or a picker when there are several | Always |
 | `D` | Summarise | Request: `>d <direction>` | The agent runs |
-| `n` | Pick advice | Request: `>p` | The agent runs |
+| `n` | What now | Request: `>n` | The agent runs |
+| `N` | Pick advice | Request: `>p` | The agent runs |
 
 ### Source viewer
 
@@ -125,6 +127,15 @@ The dialogs have no scope of their own. The pick dialog is the shared agent
 command dialog of the other TUIs. A rebind of `p`, `b`, `P`, `x`, `r`, `t`, `a`
 or `T` changes the key the items' **How** lines name. A rebind of `D` changes
 the key the **Directions** tab's empty line and its messages name.
+
+**What now** is on `n` and **Pick advice** on `N` by default. A shortcut you
+saved on one of those two keys keeps it. For example, with Pick advice saved
+on `n`, `n` still sends `>p`, and What now moves to the default key of the
+action you rebound, here `N`. When that key is in use too, the request has no
+key: the TUI says so when it starts, and you type its code (`>n`, `>p`) in the
+agent or bind it with `?`. No other key moves this way. When both shortcuts
+belong to this TUI, the shortcut editor marks them as a collision until you
+rebind one.
 
 ## The main list
 
@@ -354,7 +365,8 @@ harvest's identity receipts (KEY sources) stay in the store but are not listed.
 | `a` | `>q c<N> <question>` | Any item |
 | `w` | `>w <direction>` | An item whose context names a direction |
 | `T` | `>tr c<N>` | An open watch that refresh checks through its trail |
-| `n` | `>p` | The whole list |
+| `n` | `>n` | The whole list |
+| `N` | `>p` | The whole list |
 | `D` | `>d <direction>`, or `>d` | The highlighted direction; `>d` on the "in no direction" line or when there is no direction yet |
 
 These are the request lines the [`/aitask-sitrep`]({{< relref "/docs/skills/aitask-sitrep" >}})

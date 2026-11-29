@@ -616,6 +616,20 @@ assert_eq "9 exit 1" "1" "$RC"
 assert_contains "9 case_input_too_large" "HARVEST_FAILED:$ID9|case_input_too_large" "$OUT"
 assert_file_not_exists "9 no receipt" "$(cap_of "$ID9").harvested"
 
+echo "--- 10. case list: no corpus is NO_CASES, an unreadable one fails (t2391)"
+R10="$(new_repo r10)"
+printf -- '- background: seed\n- origin: agent=test date=2026-11-29\n' \
+    | (cd "$R10" && "$PROJECT_DIR/.aitask-scripts/aitask_sitrep_todo.sh" add --kind action \
+        --title seed --context-file -) >/dev/null
+RC=0; OUT="$(case_cmd "$R10" list --pending 2>&1)" || RC=$?
+assert_eq "10a no cases/ yet: exit 0" "0" "$RC"
+assert_eq "10a ... and NO_CASES" "NO_CASES" "$OUT"
+: > "$(store_of "$R10")/cases"
+RC=0; OUT="$(case_cmd "$R10" list --pending 2>&1)" || RC=$?
+assert_eq "10b cases/ is a file: exit 1" "1" "$RC"
+assert_eq "10b ... and says so, never NO_CASES" "CASES_UNREADABLE:cases|NotADirectoryError" "$OUT"
+rm -f "$(store_of "$R10")/cases"
+
 echo ""
 echo "==============================="
 echo "Results: $PASS passed, $FAIL failed, $TOTAL total"

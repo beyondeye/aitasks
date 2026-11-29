@@ -21,8 +21,8 @@ No arguments; text after the command is your first request. You normally do not 
 ## Step-by-Step
 
 1. **Check the root:** the list belongs to the main worktree; started anywhere else, the agent says so and stops.
-2. **Read the list:** it does not collect or re-check. The sitrep TUI does both when it starts and on its **`r`** key.
-3. **Greet:** the counts in Pick now, Next and Waiting, the open triage items, the open crashed-agent items, and the menu below. When the list cannot be read, it says so and points at the TUI's **`R`** (restore) instead.
+2. **Read the list:** the items, the situation text, the directions and the unparsed-output cases still to review. It does not collect or re-check: the sitrep TUI does both when it starts and on its **`r`** key.
+3. **Greet:** the counts in Pick now, Next and Waiting, the open triage items, the open crashed-agent items, the menu below, and one **Recommended next** line: the first suggestion `>n` would make. When the list cannot be read, it says so and points at the TUI's **`R`** (restore) instead.
 
 ## Capabilities
 
@@ -34,6 +34,7 @@ No arguments; text after the command is your first request. You normally do not 
 | `>q [c<N>]` | **Ask anything** — answered from the items' sources; stale checks are called out (for a crashed-agent item, the age of its evidence). With `c<N>` the question is about that item. A question about a direction is answered from its items and trails as they are now, and a stale direction is called out first |
 | `>tr [c<N>]` | **Trails** — progress of watched trails, or of one watch; offers `/aitask-trail --refresh` for a stale one |
 | `>p` | **What to pick** — first the order to resume crashed work in, from each item's evidence, and the stale locks and orphans to clean up; then the next step of the highest-ranked direction that has a task `ait ls` lists as Ready and no trail reports as blocked; then relates `/aitask-backlog-roadmap --show` to the Pick now items |
+| `>n` | **What to do now** — a short ranked list of the sitrep codes to run next for the whole list, each with its reason from the evidence. The order is fixed: anything unverified or not re-checked for over an hour first (re-check with the TUI's Refresh, or `>q c<N>` for an item the re-check cannot verify), then crashed work, triage, directions, situation text, and trails. It runs none of them. When nothing is left to do, it goes straight on to `>p` |
 | `>c` | **Unparsed-output cases** — lists the kept cases and their review state; replays one against the current parser (writes items only on your yes) |
 | `>?` | **Menu** |
 
@@ -41,13 +42,15 @@ You can always ask in your own words instead.
 
 ## Requests from the sitrep TUI
 
-The sitrep TUI types one of these lines into the agent when you press a request key: `t`, `a`, `w` or `T` on an item, or `n` for the whole list:
+The sitrep TUI types one of these lines into the agent when you press a request key: `t`, `a`, `w` or `T` on an item, `D` on the **Directions** tab, or `n` and `N` for the whole list:
 
 - `>t c<N>` — triage that item;
 - `>q c<N> <question>` — answer a question about that item;
 - `>w <direction>` — rewrite that direction's situation text;
 - `>tr c<N>` — report that trail watch;
-- `>p` — what to pick next.
+- `>p` — what to pick next (`N`);
+- `>d <direction>` — summarise that direction again, or a bare `>d` to propose the directions (`D`);
+- `>n` — what to do now (`n`).
 
 A request carries no more authority than the same line typed by you. Before handling one, the agent re-reads the list, because the TUI may have changed it since. It answers a request about an item that no longer fits (gone, already triaged, not a trail watch) by saying what it found, and writing nothing. Every write still waits for your confirmation.
 

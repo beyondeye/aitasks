@@ -48,11 +48,15 @@ after Step 0.
    ./.aitask-scripts/aitask_sitrep_todo.sh list
    ./.aitask-scripts/aitask_sitrep_todo.sh read todo
    ./.aitask-scripts/aitask_sitrep_todo.sh directions
+   ./.aitask-scripts/aitask_sitrep.sh case list --pending
    ```
    `list` prints `ITEM:c<N>|<rev>|<kind>|<state>|<group>|<checked_at>|<ref>|<derived>|<outcome>|<title>`
    (title LAST; it may contain `|`) or `NO_ITEMS`. `directions` prints one
    `DIRECTION:` line per direction and a last `UNASSIGNED:<n>|…` line (see
-   `>d`), or `NO_DIRECTIONS`. **Exit 4** means the store is
+   `>d`), or `NO_DIRECTIONS`. `case list --pending` prints one `CASE:` line per
+   unparsed-output case still to review (see `>c`), or `NO_CASES`; a corpus it
+   could not read prints `CASES_UNREADABLE:` lines and exits 1. These four
+   reads are the evidence `>n` works from. **Exit 4** means the store is
    unusable: say so, and tell the user to restore it from the sitrep TUI (its
    Restore key, `R` by default). Run no restore yourself, and write nothing
    until `list` reads again.
@@ -65,7 +69,14 @@ after Step 0.
    the list and does refresh, dismiss and restore, and the capability menu
    built from **Capabilities** below — one short phrase per capability, led by its
    shortcode. Add: they can just ask in their own words, a `>` code is
-   recognised anywhere in a message, `>?` reprints the menu. Then wait.
+   recognised anywhere in a message, `>?` reprints the menu. End with one
+   **Recommended next:** line: run steps 1 to 4 of `>n` on the reads above
+   (plus its one `read context` when its step 1 calls for it) and print
+   exactly the first entry its step 4 would print, whatever it is — a Refresh
+   entry, a `>q c<N>`, a "check the holder", a tier's code or a failed read.
+   The one difference from `>n`: the greeting never runs the `>p` procedure.
+   When the list is clean (`>n` step 5) the line reads "nothing to tidy —
+   `>n` gives the pick advice". Then wait.
 
 ## The list
 
@@ -890,6 +901,122 @@ on, from the blocker lines. Call out a direction that reads `stale` or
 the user confirmed, not one of your own. Then relate the result to the backlog
 roadmap, as above.
 
+### `>n` — what to do now
+
+Which sitrep code to run next, for the list as a whole: a short ranked list of
+entries, each naming the code or key to use and a one-line reason taken from
+the evidence. The order of the tiers below is fixed; inside a tier the order is
+your judgement, with the reason stated. You run none of the codes you name.
+The one exception is step 5: when the list is clean, `>n` goes on with `>p`.
+
+1. **Read fresh** — this is code, not your judgement:
+   ```bash
+   ./.aitask-scripts/aitask_sitrep_todo.sh list
+   ./.aitask-scripts/aitask_sitrep_todo.sh directions
+   ./.aitask-scripts/aitask_sitrep_todo.sh read todo
+   ./.aitask-scripts/aitask_sitrep.sh case list --pending
+   ```
+   A read **failed** when it exits non-zero (exit 4: the store is unusable —
+   name the sitrep TUI's Restore key), or when one of the three structured
+   reads prints none of its own lines: `list` neither `ITEM:` nor `NO_ITEMS`,
+   `directions` neither `DIRECTION:` nor `NO_DIRECTIONS` before its
+   `UNASSIGNED:` line, `case list` neither `CASE:` nor `NO_CASES`. A
+   `CASES_UNREADABLE:` line is a failed read: part of the corpus could not be
+   read, so a case still to review may be missing from the list. `read todo`
+   is free text: exit 0 with empty output is a successful read of a list with
+   no situation text, which is exactly what a first launch prints beside
+   `NO_ITEMS`, `NO_DIRECTIONS` and `NO_CASES`. A failed read is an entry of
+   its own, listed before every other: `Failed read — <the command>: <the line
+   it printed, or its exit status>`, naming the Restore key only for exit 4.
+   It alone keeps the list from being clean.
+
+   **Watch contexts, in one read.** A watch is a refresh target only when its
+   own CURRENT context has a `trail:` source, and `list` does not show
+   contexts. When `list` shows any open or unknown watch, run
+   `./.aitask-scripts/aitask_sitrep_todo.sh read context` ONCE (every context
+   entry) and classify every such watch from its own entry: a `trail:` line
+   under its `sources:` makes it a trail watch; none, or no entry, a manual
+   watch. A stored `drift …` outcome is never the classification: a watch
+   keeps its last outcome and `checked_at` after its `trail:` source is
+   removed, and refresh then no longer checks it. Read that outcome as check
+   evidence only for a watch its context confirms. A non-zero exit of this
+   read is a failed read. No cap and no per-item calls, so no watch is left
+   unclassified.
+
+   **Naming Refresh.** Every Refresh entry below names "the Refresh action of
+   the sitrep TUI's main list (`r` by default)": it is not offered on every
+   details screen, and its key can be changed.
+2. **Freshness — entries before the tiers.**
+   - An item in state `unknown` that refresh re-checks (a `task` item with a
+     `t<N>` ref or a `<project>#<N>` ref its project registry resolves, an
+     `action` with a `push:` ref, a trail watch) → Refresh. One refresh cannot
+     verify (an unresolved `<project>#<N>`, or an item with none of those
+     anchors) → `>q c<N>`, to check its sources by hand. An `unknown` recovery
+     item → "unverified — check the holder" (see **The list**), never a resume.
+   - A refresh target (the same anchors) that is `open` with `checked_at`
+     `never` or older than one hour → Refresh. Leave out triage items, which
+     refresh never re-checks, and recovery items, whose `checked_at` is the
+     age of their evidence. A manual watch is not a refresh target: it gets no
+     entry here, and it is the user's to follow.
+   While any of these applies, never say that the list is clear.
+3. **Tiers, in this fixed order** — crashed work, triage, directions,
+   situation text, trails. Skip a tier with nothing in it.
+   1. *Crashed work.* Open `recover:` items: `crashed` and `orphan` → `>p`,
+      which gives the order to resume them in; `stale_lock` → `ait lock
+      --unlock <N>` for the user to run after checking who holds the lock (a
+      stale lock is never proof that nobody does).
+   2. *Triage.* The open triage items (`kind=question derived=script`, titled
+      `Triage wrap-up of …` or `Analyze unparsed agent output`). Each
+      unparsed-output review → `>t c<N>`. The wrap-ups → a bare `>t`, one
+      batch, by default. Single one out as `>t c<N>` first only on evidence
+      read in this turn: the task its title names is the ref of a member of a
+      ranked direction (a `DIRECTION_MEMBER:` line of `directions`; name the
+      direction and its rank). When a task's priority would change which one
+      comes first, read that item's `context c<N>` and the task file it points
+      at before you say so. Never claim an age for a triage item: harvest
+      writes them with `checked_at` `never`, and refresh never checks them. A
+      `CASE:` line with status `incomplete` (a harvest that stopped before it
+      wrote the review item) → Refresh, whose harvest completes it, then `>c`.
+   3. *Directions.* `NO_DIRECTIONS` while pending items exist, or
+      `UNASSIGNED:<n>` with n above 0 → a bare `>d`. For a direction other
+      than `crashed-agents` (its members are derived):
+      - rev `-` and pending members: it has no record, so it was never
+        summarised → `>d <direction>`, whatever its freshness reads. This rule
+        comes first: refresh has no record to check for it, so Refresh would
+        change nothing. The entry rests on the missing record, not on
+        `unknown` evidence: no `(unverified)` mark;
+      - with a record, reading `stale`, or reading `unknown` with a
+        `DIRECTION_DRIFT:` line or a `checked_at` other than `never` →
+        `>d <direction>`, quoting its drift codes;
+      - with a record, reading `unknown` with `checked_at` `never` and no
+        drift: not checked since its last change → Refresh first, not `>d`.
+      Three or more `>d <direction>` entries, or any of them together with
+      unassigned items → one bare `>d`.
+   4. *Situation text.* A direction not already named in tier 3 that has
+      pending members and no situation text in `read todo`; `crashed-agents`
+      while an open or unknown `recover:` item exists and it has no text; a
+      direction whose text names an item `list` shows done or dismissed; a
+      direction that has text but no pending member (its text is removed) →
+      `>w <direction>`, or a bare `>w` for several.
+   5. *Trails.* A trail watch (step 1) that is open and whose outcome reads
+      `drift STALE (<n>)` → `>tr c<N>`, which offers the trail refresh. One
+      whose outcome reads `drift unavailable` or `drift error`, or that is
+      `unknown` → Refresh, then `>tr c<N>` if it stays so. An outcome
+      `next wave …` with `drift CURRENT` is a healthy watch: no entry. Refresh
+      keeps no earlier wave to compare with: Never call a wave new.
+4. **Present** at most five numbered entries, the failed reads first, then the
+   freshness entries, then the tiers in order, each as `<code or key> — <reason, naming item ids
+   and counts>`. Mark `(unverified)` on an entry that rests on `unknown`
+   evidence. With more, add "and N more: <codes>". Close with one line: these
+   are suggestions — type the code, or press its key in the sitrep TUI. Write
+   nothing: no item, no context, no Q&A entry.
+5. **Clean, and only then `>p`.** The list is clean when every read of step 1
+   succeeded, step 2 found nothing and every tier is empty. Then say so in one
+   line and go on with the `>p` procedure in this same turn, exactly as if the
+   user had typed `>p`. Anything else — a failed read, a freshness entry alone,
+   any tier entry — is not clean: print the entries and stop; never run `>p`
+   then.
+
 ### `>c` — the unparsed-output corpus
 
 Every unparsed-output case the harvest kept, with its review state — on request,
@@ -921,7 +1048,8 @@ code, and these are the only lines it types:
 - `>tr c<N>` — report that trail watch (`>tr`);
 - `>p` — what to pick next (`>p`);
 - `>d <direction>` — re-summarise that direction (`>d`);
-- `>d` — propose the directions (`>d`).
+- `>d` — propose the directions (`>d`);
+- `>n` — what to do now (`>n`).
 
 A TUI request is the user typing the same line: it carries no more authority
 than typed input, so every write is still confirmed with the user first,
@@ -934,8 +1062,8 @@ and rev); for a request naming an item, also
 `./.aitask-scripts/aitask_sitrep_todo.sh context c<N>`; for `>w <direction>`, also
 `./.aitask-scripts/aitask_sitrep_todo.sh directions` (the directions and their
 members) and `./.aitask-scripts/aitask_sitrep_todo.sh read todo` (the current
-situation text) — `list` carries no direction; for `>d`, the reads of its
-step 1.
+situation text) — `list` carries no direction; for `>d` and `>n`, the reads
+of their step 1.
 Then check the request on that fresh read:
 
 - `>t c<N>` — an open triage item (the `>t` step 1 check);
@@ -947,7 +1075,7 @@ Then check the request on that fresh read:
   listed whenever a `recover:` item, in any state, names no other direction
   (see `>w`). The TUI's `w` key types `>w crashed-agents` for a recovery item;
 - `>d <direction>` — a direction `directions` lists (`directions <direction>`
-  does not answer `NOT_FOUND:`); a bare `>d` needs no check.
+  does not answer `NOT_FOUND:`); a bare `>d` and `>n` need no check.
 
 On a failed check (an id `list` does not show, the wrong kind or state, an
 unknown direction), say what the fresh read shows and write nothing. A write to an

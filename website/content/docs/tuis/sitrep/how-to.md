@@ -62,7 +62,7 @@ After a tmux or machine crash, the list holds one "Recover t42 …" item per tas
 
 1. Press **Enter** on the item. An item shown as unknown is one whose task is now held on another machine or by an agent whose state cannot be checked: its title and details describe the earlier crash, not the current state. **What to do** names the kind, and the title and outcome summarize the evidence: the phase the agent died in, the plan's state, the attributed files and any overlap with another task. The links open the task, its plan and the full record of what was found.
 2. Read the **How** line before you touch the working tree. When it or that record warns about surviving work or uncommitted files with no known owner, leave them alone: no `git restore`, `git stash` or checkout.
-3. To resume a crashed or orphan item, press **p**. The pick asks whether to reclaim the task and resumes from its last recorded checkpoint. With several crashed items, press **n** (or type `>p` to the agent) for the order to resume them in.
+3. To resume a crashed or orphan item, press **p**. The pick asks whether to reclaim the task and resumes from its last recorded checkpoint. With several crashed items, press **N** (or type `>p` to the agent) for the order to resume them in.
 4. For a stale lock, check who holds the lock, then run the `ait lock --unlock <N>` command its **How** line shows. The TUI never runs it. After the next **r**, the item closes when the task is no longer `Implementing`, or becomes an orphan to resume.
 5. To dismiss an item you will not resume, press **x**. It stays dismissed until the task is claimed again and that claim crashes too.
 
@@ -76,7 +76,8 @@ For work that needs the agent, press a request key. The TUI types a one-line req
 - **a** — ask the agent about this item. A one-line dialog takes your question.
 - **w** — rewrite the situation text of this item's direction.
 - **T** — have the agent report on the trail this watch follows, and offer to refresh it.
-- **n** — ask the agent what to pick next.
+- **n** — ask the agent what to do now: which sitrep code to run next for the whole list, with the reason for each. When nothing is left to tidy, it goes on to say what to pick next.
+- **N** — ask the agent what to pick next.
 - **D** — on the **Directions** tab or a direction's details, have the agent summarise that direction again (`>d <direction>`), or propose the directions (`>d`) when none is highlighted.
 
 The request keys are shown only while the agent is running, and only one request is delivered at a time. The agent handles a request exactly like typed input: it re-reads the list first and still asks you before it writes anything.

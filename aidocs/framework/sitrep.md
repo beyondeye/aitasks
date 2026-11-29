@@ -5,7 +5,7 @@ agent windows can be closed without losing their follow-up information (follow-u
 tasks, "push main", a trail's next wave). It is advisory-only: the sitrep agent
 never picks a task, pushes, commits, edits code, or types into another pane. The
 one pane anything types into is the sitrep agent's own, and only from the sitrep
-TUI when the user presses a request key (`t` `a` `w` `T` `n`). That delivery is
+TUI when the user presses a request key (`t` `a` `w` `T` `n` `N` `D`). That delivery is
 guarded: it refuses a busy or moded agent, uses an identity-checked, acked paste,
 and proves the composer before every Enter
 (`.aitask-scripts/monitor/agent_request_delivery.py`).
@@ -804,8 +804,30 @@ How-text keys and the re-export the skill-parity test imports all come from it.
 | `a` | `>q c<N> <text>` | any item (ask dialog: one line, ≤ 300 chars, no control characters, no trailing `@mention`) |
 | `w` | `>w <direction>` | the item is in a direction: its context names one, or it is a crash-recovery item (`recover:` ref), which belongs to the reserved `crashed-agents` direction (`sitrep_todo.item_direction`; a read-side mapping only, the detector still writes no direction, and an explicit context direction wins) |
 | `T` | `>tr c<N>` | `classify` → `watch` (a trail-checked watch) |
-| `n` | `>p` | store-wide |
+| `n` | `>n` | store-wide (t2391; it took `n` from Pick advice) |
+| `N` | `>p` | store-wide |
 | `D` | `>d <direction>`, or `>d` | the Directions tab or a direction's details: the highlighted direction, or the store-wide `>d` on the "in no direction" line and the empty state |
+
+**Saved shortcuts win their key** (`_settle_displaced_defaults`, t2391). The
+registry applies a saved override with no collision check, and the mixin's
+relink appends it to the key's live bucket, where a default binding already on
+that key fires first. The editor refuses such a collision, so it arises only
+when a default moves (t2391 moved Pick advice to `N` and gave `n` to What
+now). Right after the mixin builds the live map, a binding whose effective key
+(`self.BINDINGS`, any scope the registry resolved, `shared` included) differs
+from its class default is *remapped*. Only the two moved defaults
+(`MOVED_DEFAULT_ACTIONS`: `request_what_now`, `request_pick_advice`) are
+settled. When one of them is not remapped and a remapped binding now holds its
+default key, it is removed from that key. It moves to the remapped binding's
+own default key when nothing is bound there any more (Textual's bindings
+count), else it is unbound. Every other collision is left exactly as the
+mixin built it: with a saved `shared.tui_switcher: r`, Refresh (whose default
+never moved) stays first on `r` and keeps firing there. `key_for` / `action_keys` read
+`self._displaced`, so the footer and the How texts name the key that really
+fires. An unbound request gets a startup notice naming its typed code. The
+shortcut editor still shows the registry's view, with the pair highlighted as
+colliding. `SavedShortcutTests` in `tests/test_sitrep_tui_requests.py` presses
+the keys for each case.
 
 They apply only when `request_available()` holds (the TUI runs in a pane of the
 gateway server and the agent state is `running`). One request is in flight at
@@ -957,7 +979,10 @@ records are history, so a failed `resolved` attempt never shows as resolved.
 `case review` on a done item re-closes it with a new accepted outcome; on a
 dismissed one it only adds the record. A case without an item is incomplete.
 Cases are found by scanning the trusted `cases/` namespace, never `sources/`
-and never through item contexts. The review item is recognised by
+and never through item contexts. `case list` reports a scan it could not
+finish (`cases/` not a directory or not listable, a case file unreadable) as
+`CASES_UNREADABLE:` lines and exit 1, never as `NO_CASES`; a missing `cases/`
+is a corpus with no case yet. The review item is recognised by
 **provenance**, never by its (editable) title: a script-derived question whose
 context points at the case key and at a trusted origin or analysis of the same
 case. Nothing prunes `raw/`, `cases/` or `sources/`.
@@ -1278,7 +1303,7 @@ both at its start and on `r`. `list` exit 4 (store unusable) → it names the
 TUI's `R` and writes nothing until `list` reads again.
 
 - **Codes:** `>t [c<N>]`, `>w [<direction>]`, `>d [<direction>]`, `>q [c<N>]`,
-  `>tr [c<N>]`, `>p`, `>c`, `>?`. A bare `>t` triages every open triage item as
+  `>tr [c<N>]`, `>p`, `>n`, `>c`, `>?`. A bare `>t` triages every open triage item as
   one batch; `>t c<N>` only that item (it never reads, proposes for or closes
   another one). A bare `>w` / `>tr` covers every direction / trail watch. A bare
   `>d` proposes the whole set of directions; `>d <direction>` re-summarises one.
@@ -1334,9 +1359,10 @@ TUI's `R` and writes nothing until `list` reads again.
   which saves the pair in one write. Every `situation` call passes
   `--expect-rev`; on `STALE:` the comparison is repeated.
 - **Requests from the sitrep TUI** ("Requests from the sitrep TUI" in the
-  skill): the five request lines of `AGENT_REQUESTS`. `>d` is not one of them:
-  it is typed by hand, and its own step 1 is the fresh read and the
-  known-direction check. A request carries the
+  skill): the request lines of `AGENT_REQUESTS` (`>d <direction>` and a bare
+  `>d` from `D`, `>n` from `n`, `>p` from `N`). For `>d` and `>n` their own
+  step 1 is the fresh read; `>d <direction>` is also checked against
+  `directions`. A request carries the
   authority of typed input and no more, so every write is still confirmed. Before
   each one the agent re-reads `list` (plus `context c<N>` for an item request,
   `directions` + `read todo` for `>w`) and checks the request on that fresh
@@ -1371,6 +1397,30 @@ TUI's `R` and writes nothing until `list` reads again.
   `directions`, its members' sources and its trail evidence, never from the
   saved summary; a `stale` or `unknown` direction is called out before the
   answer.
+- **What now (`>n`)** is a list-level advisor: a ranked list of the codes to
+  run next, each with a reason from the evidence, and nothing run or written.
+  No helper: it reads `list`, `directions`, `read todo` and `case list
+  --pending` (the greet reads the same four), plus ONE `read context` whenever
+  an open or unknown watch exists. A watch is a refresh target only through
+  its own CURRENT `trail:` source, and a stored `drift …` outcome outlives a
+  removed source, so the outcome never classifies a watch. Freshness entries
+  come first: `unknown` refresh targets and refresh targets older than an
+  hour go to the main list's Refresh action, items the refresh cannot verify go
+  to `>q c<N>`, and `unknown` recovery items to "check the holder". Then the
+  fixed tiers: crashed work (`>p`, stale-lock cleanup), triage (a bare `>t` by
+  default; never an age, since harvest writes triage items with `checked_at`
+  `never`), directions (`>d`; a direction with no record goes to
+  `>d <direction>` first, and only one WITH a record that is unchecked since
+  its last change goes to Refresh), situation text (`>w`), trails (`>tr` only on `drift STALE`;
+  `next wave …` appears on every unfinished trail and no earlier wave is kept,
+  so a wave is never called new). **Clean** (every read succeeded, where
+  `read todo`'s exit 0 with empty output is a success, as on a first launch;
+  no freshness entry; no tier entry) is the only state in which it goes on
+  with `>p`. A `case list` that could not read the corpus prints
+  `CASES_UNREADABLE:<what>|<error>` and exits 1 (`scan_cases_checked`; a
+  missing `cases/` is still `NO_CASES`), and that is a failed read. The
+  greet's Recommended next line is the first entry of the same procedure,
+  never the `>p` run.
 - **Trails and picks** are reported and offered, never acted on: a stale trail
   is refreshed only by running `/aitask-trail --refresh` on the user's yes;
   `>p` follows the confirmed direction order (the first ranked direction with
@@ -1431,7 +1481,7 @@ that set, and that rule, against the rendered skill.
 | `tests/test_sitrep_window_hook_live.sh` | the window under the REAL companion cleanup hook: the agent exits → its pane goes, the TUI and companion stay; `ait sitrep` respawns the agent above the TUI |
 | `tests/test_sitrep_tui_app.py` | the TUI's read views over a fixture store built through the real writer: snapshots and last-good-parse, the What-to-do / How texts (incl. `test_recovery_guidance_per_category`), columns, pointers and the Markdown viewer, details, the Q&A screens, reload, header, click-selects |
 | `tests/test_sitrep_tui_actions.py` | the actions (`r`, `x`, `R`, `A`, `p`, `b`, `P`) through the real writer: re-resolution against the current store, `STALE` handling, restore `--if-damaged`, the agent state; task metadata, the Created column, the `d` toggle and the label filter; `CrashDetectorStepTests` (the `r` crash step) and `RecoverPickTests` (`p` on recovery items) |
-| `tests/test_sitrep_tui_requests.py` | the request keys, app side: `AGENT_REQUESTS` as the one table, availability, one in flight, re-checks, the ask dialog, the result panel |
+| `tests/test_sitrep_tui_requests.py` | the request keys, app side: `AGENT_REQUESTS` as the one table, availability, one in flight, re-checks, the ask dialog, the result panel; saved shortcuts against the moved defaults (`SavedShortcutTests`, real key presses) |
 | `tests/test_sitrep_request_delivery.py`, `tests/sitrep_request_fixtures.py` | delivery without tmux: the readiness table per `shadow_state`, the dispatch ack, the composer-payload proof over real captured composers of claude / codex / opencode, every result code |
 | `tests/test_sitrep_request_delivery_live.sh` | delivery against a real tmux server and a scripted Claude-shaped agent: respawns, freezes, copy-mode and user typing interleaved between the phases |
 | `tests/test_sitrep_tui_trails.py`, `tests/test_sitrep_tui_trails_actions.py` | trail membership (fail-closed `unknown`, partial scans), the trail picker, `z` and the details' trail rows |

@@ -396,6 +396,28 @@ class TriageFactTests(unittest.TestCase):
             Path(d, "sources", "2222222222222222.txt").write_text(forged)
             self.assertEqual(C.scan_cases(d), {})
 
+    def test_checked_scan_tells_empty_from_unreadable(self):
+        """t2391: a missing `cases/` is an empty corpus; any other listing or
+        read failure is reported, so `case list` never answers NO_CASES for
+        a corpus it could not read."""
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(C.scan_cases_checked(d), ({}, []), "no corpus yet")
+            Path(d, "cases").write_text("")
+            self.assertEqual(C.scan_cases_checked(d), ({}, [("cases", "NotADirectoryError")]))
+            self.assertEqual(C.scan_cases(d), {}, "the unchecked scan keeps its contract")
+        if os.geteuid() == 0:
+            self.skipTest("root reads a mode-000 file")
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "cases"))
+            p = Path(d, "cases", "3333333333333333.txt")
+            p.write_text("x")
+            p.chmod(0)
+            try:
+                self.assertEqual(C.scan_cases_checked(d),
+                                 ({}, [("cases/3333333333333333.txt", "PermissionError")]))
+            finally:
+                p.chmod(0o600)
+
 
 if __name__ == "__main__":
     unittest.main()

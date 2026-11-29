@@ -144,6 +144,9 @@ class BuildRequestTests(unittest.TestCase):
         self.assertEqual(reqs.build_request(by["request_triage"], it), ">t c12")
         self.assertEqual(reqs.build_request(by["request_trail_refresh"], it), ">tr c12")
         self.assertEqual(reqs.build_request(by["request_pick_advice"]), ">p")
+        self.assertEqual(reqs.build_request(by["request_what_now"]), ">n")
+        self.assertEqual((by["request_what_now"].key, by["request_pick_advice"].key),
+                         ("n", "N"), "t2391: What now took n; Pick advice moved to N")
         self.assertEqual(reqs.build_request(by["request_ask"], it, text="  why   {x}?  "),
                          ">q c12 why {x}?")
 
@@ -252,10 +255,12 @@ class BindingTests(_ReqCase):
                     self.select(app, num)
                     self.assertEqual(tuple(self.shown(app, a) for a in self.ITEM_ACTIONS), want)
                     self.assertTrue(self.shown(app, "request_pick_advice"))
+                    self.assertTrue(self.shown(app, "request_what_now"))
                 with self.subTest(item=name, where="details"):
                     await self.open_details(app, pilot, num)
                     self.assertEqual(tuple(self.shown(app, a) for a in self.ITEM_ACTIONS), want)
                     self.assertTrue(self.shown(app, "request_pick_advice"))
+                    self.assertTrue(self.shown(app, "request_what_now"))
                     await pilot.press("escape")
                     await pilot.pause()
             with self.subTest(where="viewer screens"):
@@ -289,7 +294,7 @@ class BindingTests(_ReqCase):
             app.refresh_bindings()
             await pilot.pause()
             active = app.screen.active_bindings
-            for key in ("t", "a", "n"):
+            for key in ("t", "a", "n", "N"):
                 self.assertIn(key, active)
 
 
@@ -347,9 +352,12 @@ class SendTests(_ReqCase):
             await pilot.press("w")
             await self.until(pilot, lambda: len(self.deliver.lines) == 1, "situation sent")
             await self.until(pilot, lambda: not app._request_inflight, "settled")
-            await pilot.press("n")
+            await pilot.press("N")
             await self.until(pilot, lambda: len(self.deliver.lines) == 2, "pick advice sent")
-        self.assertEqual(self.deliver.lines, [">w sitrep", ">p"])
+            await self.until(pilot, lambda: not app._request_inflight, "settled")
+            await pilot.press("n")
+            await self.until(pilot, lambda: len(self.deliver.lines) == 3, "what now sent")
+        self.assertEqual(self.deliver.lines, [">w sitrep", ">p", ">n"])
 
     async def test_trail_refresh(self):
         app = self.make_app()
@@ -465,6 +473,7 @@ class DirectionRequestTests(_DirReqCase):
             screen = await self.open_direction(app, pilot, "beta")
             self.assertTrue(self.shown(app, "request_directions"), "direction details")
             self.assertTrue(self.shown(app, "request_pick_advice"), ">p is store-wide")
+            self.assertTrue(self.shown(app, "request_what_now"), ">n is store-wide")
             for action in reqs.ITEM_REQUESTS:
                 self.assertFalse(self.shown(app, action), action)
             self.assertIs(app.screen, screen)
@@ -823,6 +832,113 @@ class AskTests(_ReqCase):
                     dlg.query_one("#aq-text").value = "fits?"
                     await pilot.click("#aq-ask")
                     await self.until(pilot, lambda: self.deliver.lines, "sent")
+
+
+# -- saved shortcuts after the default-key move (t2391) ---------------------------------
+
+class SavedShortcutTests(_ReqCase):
+    """t2391 gave `n` to What now and moved Pick advice to `N`. A saved shortcut
+    onto one of those keys must keep its key (`_settle_displaced_defaults`): the
+    displaced default takes the saver's freed default key, or goes unbound with
+    a notice naming its typed code. Real key presses, through the delivery stub;
+    the overrides are what the registry would load from userconfig.yaml."""
+
+    def make_app_with(self, overrides: dict):
+        import keybinding_registry
+        patcher = mock.patch.object(keybinding_registry, "load_user_overrides",
+                                    return_value=overrides)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return self.make_app()
+
+    def actions_on(self, app, key: str) -> list:
+        return [b.action for b in app._bindings.key_to_bindings.get(key, [])]
+
+    async def press_sends(self, app, pilot, key: str, line: str):
+        before = len(self.deliver.lines)
+        await pilot.press(key)
+        await self.until(pilot, lambda: len(self.deliver.lines) > before, f"{key} sent")
+        await self.until(pilot, lambda: not app._request_inflight, "settled")
+        self.assertEqual(self.deliver.lines[-1], line, key)
+
+    async def test_no_override_the_new_defaults(self):
+        app = self.make_app_with({})
+        async with app.run_test(size=SIZE) as pilot:
+            await self.started(app, pilot)
+            self.assertEqual(app._displaced, {})
+            await self.press_sends(app, pilot, "n", ">n")
+            await self.press_sends(app, pilot, "N", ">p")
+
+    async def test_saved_pick_advice_on_n_swaps(self):
+        app = self.make_app_with({"sitrep_tui": {"request_pick_advice": "n"}})
+        async with app.run_test(size=SIZE) as pilot:
+            await self.started(app, pilot)
+            self.assertEqual(self.actions_on(app, "n"), ["request_pick_advice"])
+            self.assertEqual(self.actions_on(app, "N"), ["request_what_now"])
+            self.assertEqual(app.key_for("request_what_now"), "N")
+            await self.press_sends(app, pilot, "n", ">p")
+            await self.press_sends(app, pilot, "N", ">n")
+            app.refresh_bindings()
+            await pilot.pause()
+            self.assertEqual(app.screen.active_bindings["N"].binding.action,
+                             "request_what_now", "the footer names the moved key")
+
+    async def test_no_free_key_leaves_what_now_unbound(self):
+        app = self.make_app_with({"sitrep_tui": {"request_pick_advice": "n",
+                                                 "toggle_situation": "N"}})
+        async with app.run_test(size=SIZE) as pilot:
+            await self.started(app, pilot)
+            self.assertEqual(app._displaced, {"request_what_now": ""})
+            self.assertEqual(app.key_for("request_what_now"), "")
+            self.assertTrue(self.toast_with("Type >n in the sitrep agent"), self.toasts)
+            # Both saved bindings fire.
+            await self.press_sends(app, pilot, "n", ">p")
+            shown = app._show_situation
+            await pilot.press("N")
+            await pilot.pause()
+            self.assertEqual(app._show_situation, not shown, "N toggles the situation")
+            self.assertEqual(self.deliver.lines, [">p"], "N sent nothing")
+
+    async def test_shared_switcher_on_N_moves_pick_advice_to_j(self):
+        app = self.make_app_with({"shared": {"tui_switcher": "N"}})
+        async with app.run_test(size=SIZE) as pilot:
+            await self.started(app, pilot)
+            self.assertEqual(self.actions_on(app, "N"), ["tui_switcher"])
+            self.assertEqual(self.actions_on(app, "j"), ["request_pick_advice"])
+            self.assertEqual(app.key_for("request_pick_advice"), "j")
+            await self.press_sends(app, pilot, "j", ">p")
+            await self.press_sends(app, pilot, "n", ">n")
+
+    async def test_shared_switcher_on_n_moves_what_now_to_j(self):
+        app = self.make_app_with({"shared": {"tui_switcher": "n"}})
+        async with app.run_test(size=SIZE) as pilot:
+            await self.started(app, pilot)
+            self.assertEqual(self.actions_on(app, "n"), ["tui_switcher"])
+            self.assertEqual(self.actions_on(app, "j"), ["request_what_now"])
+            await self.press_sends(app, pilot, "j", ">n")
+            await self.press_sends(app, pilot, "N", ">p")
+
+    async def test_an_unmoved_default_is_left_as_the_mixin_built_it(self):
+        """Regression (review of t2391): `r` (Refresh) never moved, so a saved
+        `shared.tui_switcher: r` is not settled -- Refresh keeps its key and
+        stays bound, exactly as before t2391; only the moved defaults are."""
+        app = self.make_app_with({"shared": {"tui_switcher": "r"},
+                                  "sitrep_tui": {"toggle_situation": "j"}})
+        async with app.run_test(size=SIZE) as pilot:
+            await self.started(app, pilot)
+            self.assertEqual(app._displaced, {})
+            self.assertEqual(self.actions_on(app, "r")[0], "harvest_refresh")
+            self.assertEqual(app.key_for("harvest_refresh"), "r")
+            self.assertFalse(self.toast_with("taken by your saved shortcut"), self.toasts)
+
+    async def test_control_override_equal_to_the_default(self):
+        app = self.make_app_with({"sitrep_tui": {"request_what_now": "n",
+                                                 "request_pick_advice": "N"}})
+        async with app.run_test(size=SIZE) as pilot:
+            await self.started(app, pilot)
+            self.assertEqual(app._displaced, {})
+            await self.press_sends(app, pilot, "n", ">n")
+            await self.press_sends(app, pilot, "N", ">p")
 
 
 if __name__ == "__main__":

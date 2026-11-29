@@ -41,6 +41,7 @@ presses the key again.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import datetime as _dt
 import os
 import shlex
@@ -121,6 +122,10 @@ ACTION_BINDINGS = (
     ("respawn_agent", "A", "Respawn agent"),
     *((r.action, r.key, r.label) for r in reqs.AGENT_REQUESTS),
 )
+#: The actions whose default key t2391 moved (What now took `n`, Pick advice
+#: went to `N`). Only these are settled against a saved shortcut on their new
+#: key (`_settle_displaced_defaults`); a later default move adds its actions.
+MOVED_DEFAULT_ACTIONS = frozenset({"request_what_now", "request_pick_advice"})
 #: NEXT_STEPS placeholder -> action.
 _KEY_PLACEHOLDERS = {"k_pick": "pick_task", "k_board": "open_in_board",
                      "k_push": "show_push", "k_dismiss": "dismiss_item",
@@ -719,6 +724,7 @@ class SitrepActionsMixin:
         #: on every call -- nothing here caches a pane.
         self._deliver = deliver
         self._request_inflight = False
+        self._settle_displaced_defaults()
 
     async def _default_runner(self, argv, timeout: float):
         return await run_owned_group([str(a) for a in argv], timeout=timeout,
@@ -726,6 +732,8 @@ class SitrepActionsMixin:
 
     def _start_actions(self) -> None:
         """Called from the host's on_mount."""
+        for msg in getattr(self, "_displaced_notices", ()):
+            self.notify(msg, severity="warning", markup=False, timeout=12)
         if self._roles_probe is not None:
             self.call_after_refresh(self._kick_agent_poll)
             self.set_interval(AGENT_POLL_INTERVAL, self._kick_agent_poll)
@@ -742,13 +750,82 @@ class SitrepActionsMixin:
 
     # -- keys ------------------------------------------------------------------
 
+    def _settle_displaced_defaults(self) -> None:
+        """A saved shortcut always wins its key (t2391).
+
+        ``ShortcutsMixin`` applies a saved override with no collision check and
+        appends it to the key's live bucket, where a DEFAULT binding already on
+        that key fires first. The shortcut editor refuses such a collision, so
+        it arises only when a default key changes -- t2391 moved Pick advice to
+        `N` and gave `n` to What now, so a saved ``request_pick_advice: n``
+        (or a shared ``tui_switcher: N``) would otherwise lose its key.
+
+        A binding is *remapped* when its effective key (``self.BINDINGS``, every
+        scope the registry resolved, ``shared`` included) differs from its class
+        default. Only a binding whose default MOVED (``MOVED_DEFAULT_ACTIONS``)
+        can be displaced: when it is NOT remapped and its default key is a
+        remapped binding's effective key, it leaves that key, and takes the
+        remapping binding's own default key when nothing is bound there any
+        more (Textual's own bindings count), else it is unbound. Every other
+        collision is left exactly as the mixin built it: it predates the move,
+        and settling it would take a key from a binding whose default never
+        changed.
+        ``self._displaced`` records ``{action: new key or ""}`` for the key
+        texts; an unbound request gets a startup notice naming its typed code.
+        """
+        self._displaced = {}
+        self._displaced_notices = []
+        live = getattr(self, "_bindings", None)
+        defaults = list(getattr(type(self), "BINDINGS", ()))
+        effective = list(getattr(self, "BINDINGS", ()))
+        if live is None or len(defaults) != len(effective):
+            return
+        mapping = live.key_to_bindings
+        pairs = [(d, e) for d, e in zip(defaults, effective)
+                 if getattr(d, "key", None) and getattr(e, "key", None)]
+        winners = {}
+        for d, e in pairs:
+            if d.key != e.key:
+                winners.setdefault(e.key, (d, e))
+        for d, e in pairs:
+            if d.action not in MOVED_DEFAULT_ACTIONS:
+                continue
+            if d.key != e.key or d.key not in winners:
+                continue
+            win_default, win_effective = winners[d.key]
+            if win_effective.action == d.action:
+                continue
+            bucket = [b for b in mapping.get(d.key, []) if b.action != d.action]
+            if bucket:
+                mapping[d.key] = bucket
+            else:
+                mapping.pop(d.key, None)
+            target = win_default.key
+            if target not in mapping:
+                mapping[target] = [dataclasses.replace(e, key=target)]
+                self._displaced[d.action] = target
+                continue
+            self._displaced[d.action] = ""
+            req = reqs.REQUESTS_BY_ACTION.get(d.action)
+            if req is not None:
+                code = req.bare or req.template.split()[0]
+                self._displaced_notices.append(
+                    f"{d.description}: its key {d.key} is taken by your saved "
+                    f"shortcut for {win_effective.description or win_effective.action}"
+                    f", and {target} is in use too. Type {code} in the sitrep agent, "
+                    "or bind it with ?.")
+
     def action_keys(self) -> dict:
         """The effective keys for the NEXT_STEPS placeholders (user overrides
         included), so the "How" text names the key that really works."""
         import keybinding_registry
         defaults = {a: k for a, k, _ in ACTION_BINDINGS}
+        displaced = getattr(self, "_displaced", {})
         keys = {}
         for ph, action in _KEY_PLACEHOLDERS.items():
+            if action in displaced:
+                keys[ph] = displaced[action] or "(unbound: ? to bind)"
+                continue
             try:
                 keys[ph] = keybinding_registry.resolve_key(
                     self._shortcuts_scope, action, defaults[action]) or defaults[action]
@@ -760,6 +837,9 @@ class SitrepActionsMixin:
         placeholder = {v: k for k, v in _KEY_PLACEHOLDERS.items()}.get(action)
         if placeholder:
             return self.action_keys()[placeholder]
+        displaced = getattr(self, "_displaced", {})
+        if action in displaced:
+            return displaced[action]
         default = {a: k for a, k, _ in ACTION_BINDINGS}[action]
         try:
             import keybinding_registry
@@ -1103,6 +1183,9 @@ class SitrepActionsMixin:
 
     def action_request_pick_advice(self) -> None:
         self._start_request("request_pick_advice")
+
+    def action_request_what_now(self) -> None:
+        self._start_request("request_what_now")
 
     def action_request_directions(self) -> None:
         self._start_request("request_directions")

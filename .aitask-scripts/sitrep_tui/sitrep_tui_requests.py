@@ -38,8 +38,10 @@ AGENT_REQUESTS = (
     AgentRequest("request_ask", "a", "Ask agent", ">q {cid} {text}"),
     AgentRequest("request_situation", "w", "Situation text", ">w {direction}"),
     AgentRequest("request_trail_refresh", "T", "Trail refresh", ">tr {cid}"),
-    AgentRequest("request_pick_advice", "n", "Pick advice", ">p"),
+    AgentRequest("request_pick_advice", "N", "Pick advice", ">p"),
     AgentRequest("request_directions", "D", "Summarise", ">d {direction}", bare=">d"),
+    # t2391: the list-level advisor; it took `n` from Pick advice (now `N`).
+    AgentRequest("request_what_now", "n", "What now", ">n"),
 )
 REQUESTS_BY_ACTION = {r.action: r for r in AGENT_REQUESTS}
 #: The requests that act on the selected item (the rest are store-wide).
