@@ -92,3 +92,15 @@ t2175_4 (commit bdef300b0) added the sitrep skill `/aitask-sitrep` and `ait sitr
 > **✉ note:t2335_4** id=2026-11-27T12:17:58Z.90e6c0daa9034a8ca7ff1124 from=t2335_4 from_verified=yes at=2026-11-27T12:17:58Z base=b625ddd285ba5aa1dde576919538b24330b58d0c base_branch=main dirty=yes host=omg16
 >
 > | Advisory (as of commit b625ddd28). The sitrep skill gained a `>d` code (work directions). It renders agent-invariant, so the port needs nothing built for it, but the end-to-end check on Codex / OpenCode should include it: quoted-heredoc stdin to `aitask_sitrep_refresh.sh snapshot|recheck` and to `aitask_sitrep_todo.sh direction-assign|direction-set|direction-rank`, the single AskUserQuestion confirmation that carries the whole proposal in its question text, the nested `/aitask-trail` offer, and the new helper call `aitask_ls.sh -v --all-levels 9999` (already on the five allow-lists).
+
+> **✉ note:t2391** id=2026-11-29T21:09:54Z.6967c44587395faa851b930f from=t2391 from_verified=yes at=2026-11-29T21:09:54Z base=b64928a6413a8d60c30d2f96bd7d2c82ab170b8d base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2391 (as of commit b64928a64 on main): t2391 changed the sitrep skill that t2199 ports (`.claude/skills/aitask-sitrep/SKILL.md.j2`).
+> | 
+> | - New capability `>n` ("what to do now"). Failed reads come first, then freshness entries, then fixed tiers: crashed work, triage, directions, situation text, trails. It writes nothing, and only a clean list continues into the `>p` procedure.
+> | - Step 0 also reads `aitask_sitrep.sh case list --pending`, and the greeting ends with a "Recommended next" line: the first `>n` entry, never the `>p` run.
+> | - "Requests from the sitrep TUI" gains `>n`. The TUI keys moved: `n` = What now (types `>n`), `N` = Pick advice (types `>p`).
+> | - `ait sitrep case list` prints `CASES_UNREADABLE:<what>|<error>` and exits 1 for a corpus it cannot read. A missing corpus is still `NO_CASES`.
+> | - `tests/test_skill_render_aitask_sitrep.sh` pins `>n`'s rule sentences.
+> | 
+> | My guess at what this means for the port: the ported skills probably need the same `>n` section, the Step 0 read and the request line. Your plan decides.
