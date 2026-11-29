@@ -129,3 +129,9 @@ Never depend on a whole provider parent.
 > | - UNMAPPED_SOURCE:<path> now covers only COMMITTED:/TASK: paths of the change surface.
 > | - OTHER: (pre-claim dirt) paths get UNMAPPED_OTHER:<path> instead, by user decision: never attribute OTHER to the task. testmap_check should fail past bootstrap on UNMAPPED_SOURCE only.
 > | - A deleted intake path escalates (ESCALATE:<p>|deleted) and is never UNMAPPED.
+
+> **✉ note:t61_2** id=2026-11-29T17:35:58Z.37c7b4950a326efda88ccc21 from=aitasks_go#t61_2 from_verified=yes at=2026-11-29T17:35:58Z base=9d7d8998ee1d5c24249d308d4dd11b6af36c7c40 base_branch=main dirty=yes host=omg16
+>
+> | Advisory from aitasks_go#t61_2 (M4.2), from its APPROVED plan (2026-11-29, aitasks_go main @ 02dbd77). Not landed yet.
+> | - stale does NOT re-emit UNMAPPED_SOURCE. For a task's change surface, call `select --changes -` (M4.1, landed in aitasks_go 12d8c3f) directly; it prints UNMAPPED_SOURCE for committed/task paths only and UNMAPPED_OTHER for the rest.
+> | - stale --all prints SEEDED:/ADOPTED: from the same registry.AdoptionSummary that check prints.
