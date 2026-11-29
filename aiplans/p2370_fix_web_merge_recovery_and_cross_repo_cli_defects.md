@@ -1006,3 +1006,388 @@ PASS: 3: resuming at 3c/3d stops, the tip is not merged
 
 RESULT: 9 passed, 0 failed
 ```
+
+### Change Request 13 (2026-11-29 14:05)
+- **Requested by user:** two review concerns, both confirmed:
+  (1) the scan, the Step 1 pin, the 3a revalidation and the manual cleanup
+  instructions used the shorthand `origin/<branch>`, which a local branch of
+  that literal name shadows (it resolved to an older commit with exit 0);
+  (2) the active parent was read with `git show` without its tree-entry mode, so
+  a symlink entry handed the list parser the link target's name and cleanup
+  returned DELETED.
+- **Changes made:**
+  - The scan iterates `git for-each-ref refs/remotes/origin/` and reads
+    `refs/remotes/origin/<branch>:.aitask-data-updated/`.
+  - The skill pins and revalidates with
+    `git rev-parse --verify "refs/remotes/origin/<branch>^{commit}"`, and says
+    why the shorthand is never used. The materialize-gates and reference manual
+    paths do the same.
+  - The parent goes through `regular_entry_blob` (`parent_not_a_file:<type>`)
+    and is read with `cat-file blob`.
+  - Found while testing (2): the parent lookup took the first of several files
+    matching `aitasks/t<p>_*.md`. It now refuses that case as `parent_ambiguous`.
+  - The docs reason table is updated.
+- **Verification:** `tests/test_web_merge_cleanup.sh` 70/70. New cases:
+  - Y: the parent as a symlink entry to a committed file that still lists the
+    child → `parent_not_a_file:symlink`; two active t5 files →
+    `parent_ambiguous`.
+  - X: a local branch `origin/claude/web1` at an older commit (control: the
+    shorthand resolves to it) → the scan still reports the remote marker.
+
+  Controls in isolated copies: without the parent regular-file check, Y fails;
+  with the shorthand scan, X fails. The Step 3 fixture still passes 9/9. Also
+  run: `test_web_merge`, `test_web_merge_materialize`,
+  `test_no_unscoped_task_commit`, `test_workflow_end_banner_contract`,
+  `test_skill_dispatch_contract`, `aitask_skill_verify.sh`, `check_links`,
+  shellcheck (no new findings).
+- **Files affected:** `.aitask-scripts/aitask_web_merge.sh`,
+  `tests/test_web_merge_cleanup.sh`, `.claude/skills/aitask-web-merge/SKILL.md`,
+  `.claude/skills/aitask-web-merge/materialize-gates.md`,
+  `website/content/docs/skills/aitask-web-merge.md`.
+- **Concern resolutions:** (1) and (2) fixed.
+
+### Change Request 14 (2026-11-29 14:40)
+- **Requested by user:** two review concerns, both confirmed:
+  (1) 3a-post-1 compared the cached `refs/remotes/origin/<branch>` after a pull
+  from main's configured remote, which need not be `origin`, so a newer origin
+  tip went undetected; (2) a conflict resolution committed by hand carried
+  `.aitask-data-updated/` into HEAD, and every later check still passed (index
+  clean, no MERGE_HEAD, tip an ancestor).
+- **Changes made:**
+  - New verb `aitask_web_merge.sh remote-tip <branch>` → `REMOTE_TIP:<sha>` /
+    `REMOTE_TIP_UNREADABLE:<reason>`, using the same exact-ref private fetch as
+    `cleanup`. 3a-post-1 requires it to equal the pin.
+  - "Resolve manually" now tells the user to stage the resolutions without
+    committing.
+  - New Step 3e: every route that continues (fresh merge commit, 3a-bis
+    already merged, 3d up to date) requires
+    `git ls-tree -r --name-only HEAD -- .aitask-data-updated/` to be empty,
+    and otherwise stops before anything is pushed, with a path-scoped removal
+    commit as the fix.
+  - The docs' Step 3 description is updated.
+- **Verification:**
+  - `tests/test_web_merge_cleanup.sh` 73/73. New case Z: origin's web branch
+    moved after the local tracking ref (control: the tracking ref is still the
+    old tip) → `REMOTE_TIP:<newer>`; an unknown branch →
+    `REMOTE_TIP_UNREADABLE`.
+  - The Step 3 fixture (below, updated verbatim) passes 12/12. New scenario 4:
+    a resolution committed by hand with the marker stops at 3e, both on
+    re-entry and when resuming at 3c/3d.
+  - Also run: `test_web_merge`, `test_web_merge_materialize`,
+    `test_no_unscoped_task_commit`, `test_workflow_end_banner_contract`,
+    `test_skill_dispatch_contract`, `aitask_skill_verify.sh`, `check_links`,
+    shellcheck (no new findings).
+- **Files affected:** `.aitask-scripts/aitask_web_merge.sh`,
+  `tests/test_web_merge_cleanup.sh`, `.claude/skills/aitask-web-merge/SKILL.md`,
+  `website/content/docs/skills/aitask-web-merge.md`.
+- **Concern resolutions:** (1) and (2) fixed.
+
+#### Step 3 fixture, current version (closure evidence; supersedes the Change Request 12 copy)
+
+```bash
+#!/usr/bin/env bash
+# fixture_step3.sh — t2370: the aitask-web-merge Step 3 commands as SKILL.md
+# now states them (3-pre-1 open merge, 3a-bis ancestry skip, 3b merge + failed
+# merge classification, 3c checked removal, 3d MERGE_HEAD + ancestry backstop),
+# run against a scratch origin/clone. Each scenario prints the verdict the
+# skill would act on; controls show the earlier commands' behaviour.
+set -uo pipefail
+PASS=0; FAIL=0
+chk() { if [[ "$2" == "$3" ]]; then PASS=$((PASS+1)); echo "PASS: $1"; else FAIL=$((FAIL+1)); echo "FAIL: $1 (expected '$2', got '$3')"; fi; }
+ROOT="$(mktemp -d "${TMPDIR:-/tmp}/wm_step3.XXXXXX")"; trap 'rm -rf "$ROOT"' EXIT
+export GIT_AUTHOR_NAME=f GIT_AUTHOR_EMAIL=f@x GIT_COMMITTER_NAME=f GIT_COMMITTER_EMAIL=f@x GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+B=claude/web1
+
+fresh() {
+    rm -rf "$ROOT"/{o.git,w,l}
+    git init -q --bare -b main "$ROOT/o.git"; git clone -q "$ROOT/o.git" "$ROOT/w" 2>/dev/null; cd "$ROOT/w"
+    printf 'base\n' > code.txt; git add . && git commit -qm init && git push -q origin main
+    git checkout -qb "$B"; printf 'web\n' > code.txt; mkdir -p .aitask-data-updated
+    printf 'plan\n' > .aitask-data-updated/plan_t1.md; printf '{"task_id":"1"}\n' > .aitask-data-updated/completed_t1.json
+    git add . && git commit -qm web && git push -q origin "$B"
+    git clone -q "$ROOT/o.git" "$ROOT/l" 2>/dev/null; cd "$ROOT/l"
+}
+
+# step3 — the SKILL.md Step 3 sequence after 3a. Echoes one verdict.
+step3() {
+    git rev-parse -q --verify MERGE_HEAD >/dev/null && { echo OPEN_MERGE; return; }
+    git fetch -q origin; branch_tip=$(git rev-parse "origin/$B")
+    local rc=0; git merge-base --is-ancestor "$branch_tip" HEAD || rc=$?
+    [[ $rc -eq 0 ]] && { step3e SKIP_MERGED; return; }
+    [[ $rc -eq 1 ]] || { echo ANCESTOR_ERR; return; }
+    if [[ "${SKIP_MERGE:-}" != 1 ]] && ! git merge "$branch_tip" --no-ff --no-commit >/dev/null 2>&1; then
+        local mh un
+        mh=$(git rev-parse -q --verify MERGE_HEAD || true); un=$(git diff --name-only --diff-filter=U)
+        [[ -n "$mh" ]] || { echo STOP_REFUSED; return; }
+        [[ "$mh" == "$branch_tip" ]] || { echo STOP_FOREIGN; return; }
+        [[ -n "$un" ]] || { echo STOP_EMPTY_UNMERGED; return; }
+        grep -qv '^\.aitask-data-updated/' <<<"$un" && { echo CODE_CONFLICT; return; }
+    fi
+    # 3c
+    local rmrc=0; git rm -r -f -q --ignore-unmatch -- .aitask-data-updated/ || rmrc=$?
+    [[ $rmrc -eq 0 ]] || { echo "STOP_RM_FAILED:$rmrc"; return; }
+    [[ -z "$(git diff --name-only --diff-filter=U)" ]] || { echo STOP_UNRESOLVED; return; }
+    [[ -z "$(git ls-files -- .aitask-data-updated/)" ]] || { echo STOP_METADATA_IN_INDEX; return; }
+    # 3d
+    local mh2; mh2=$(git rev-parse -q --verify MERGE_HEAD || true)
+    if [[ -z "$mh2" ]]; then
+        git merge-base --is-ancestor "$branch_tip" HEAD && { step3e NOTHING_TO_COMMIT; return; }
+        echo STOP_NOT_MERGED; return
+    fi
+    [[ "$mh2" == "$branch_tip" ]] || { echo STOP_FOREIGN; return; }
+    git commit -qm "feature: web (t1)" || { echo COMMIT_FAILED; return; }
+    step3e COMMITTED
+}
+# 3e — every route that continues ends with HEAD free of web metadata.
+step3e() { [[ -z "$(git ls-tree -r --name-only HEAD -- .aitask-data-updated/)" ]] && echo "$1" || echo STOP_METADATA_IN_HEAD; }
+
+echo "=== 1: first run, then re-run ==="
+fresh
+chk "1: first run commits" COMMITTED "$(step3)"
+chk "1: marker not in HEAD" no "$(git cat-file -e HEAD:.aitask-data-updated/completed_t1.json 2>/dev/null && echo yes || echo no)"
+chk "1: re-run skips the merge" SKIP_MERGED "$(step3)"
+
+echo "=== 2: index lock while 3c removes the metadata ==="
+fresh
+git merge "$(git rev-parse origin/$B)" --no-ff --no-commit >/dev/null 2>&1
+touch .git/index.lock
+rmrc=0; git rm -r -f -q --ignore-unmatch -- .aitask-data-updated/ 2>/dev/null || rmrc=$?
+chk "2: git rm fails under the lock" 128 "$rmrc"
+chk "2 control: the unresolved-path listing is empty anyway" "" "$(git diff --name-only --diff-filter=U)"
+chk "2: the metadata is still in the index (3c's last check catches it)" yes \
+    "$([[ -n "$(git ls-files -- .aitask-data-updated/)" ]] && echo yes || echo no)"
+rm -f .git/index.lock
+# Control: the earlier 3c (`git rm … 2>/dev/null || true` + unresolved-path
+# check only) would go on to commit the marker.
+touch .git/index.lock; git rm -rf .aitask-data-updated/ 2>/dev/null || true; rm -f .git/index.lock
+[[ -z "$(git diff --name-only --diff-filter=U)" ]] && git commit -qm "old 3d" >/dev/null 2>&1
+chk "2 control: the earlier 3c commits the completion marker" yes \
+    "$(git cat-file -e HEAD:.aitask-data-updated/completed_t1.json 2>/dev/null && echo yes || echo no)"
+
+echo "=== 3: conflict, merge aborted by hand, then the flow resumes at 3c ==="
+fresh
+printf 'main edit\n' > code.txt && git commit -qam "main edits code"
+git merge "$(git rev-parse origin/$B)" --no-ff --no-commit >/dev/null 2>&1 || true
+git merge --abort
+chk "3: no MERGE_HEAD after the abort" no "$(git rev-parse -q --verify MERGE_HEAD >/dev/null && echo yes || echo no)"
+chk "3: resuming at 3c/3d stops, the tip is not merged" STOP_NOT_MERGED "$(SKIP_MERGE=1 step3)"
+
+echo "=== 4: conflict resolved and COMMITTED by hand, metadata included ==="
+fresh
+printf 'main edit\n' > code.txt && git commit -qam "main edits code"
+git merge "$(git rev-parse origin/$B)" --no-ff --no-commit >/dev/null 2>&1 || true
+printf 'resolved\n' > code.txt && git add -A && git commit -qm "manual resolution"
+chk "4: setup — the manual commit carries the marker" yes "$(git cat-file -e HEAD:.aitask-data-updated/completed_t1.json 2>/dev/null && echo yes || echo no)"
+chk "4: re-entering Step 3 stops at 3e" STOP_METADATA_IN_HEAD "$(step3)"
+chk "4: resuming at 3c/3d stops at 3e too" STOP_METADATA_IN_HEAD "$(SKIP_MERGE=1 step3)"
+
+echo; echo "RESULT: $PASS passed, $FAIL failed"; [[ $FAIL -eq 0 ]]
+```
+
+Output:
+
+```
+=== 1: first run, then re-run ===
+PASS: 1: first run commits
+PASS: 1: marker not in HEAD
+PASS: 1: re-run skips the merge
+=== 2: index lock while 3c removes the metadata ===
+PASS: 2: git rm fails under the lock
+PASS: 2 control: the unresolved-path listing is empty anyway
+PASS: 2: the metadata is still in the index (3c's last check catches it)
+PASS: 2 control: the earlier 3c commits the completion marker
+=== 3: conflict, merge aborted by hand, then the flow resumes at 3c ===
+PASS: 3: no MERGE_HEAD after the abort
+PASS: 3: resuming at 3c/3d stops, the tip is not merged
+=== 4: conflict resolved and COMMITTED by hand, metadata included ===
+PASS: 4: setup — the manual commit carries the marker
+PASS: 4: re-entering Step 3 stops at 3e
+PASS: 4: resuming at 3c/3d stops at 3e too
+
+RESULT: 12 passed, 0 failed
+```
+
+### Change Request 15 (2026-11-29 15:20)
+- **Requested by user:** one review concern, confirmed. Step 3e checked only
+  HEAD's tree, and then went on to 6e, which processes another candidate and
+  pushes `main`. A later clean merge passed 3e, but its push published the
+  earlier merge with the marker in `main`'s first-parent history. A removal
+  commit on top cannot undo that.
+- **Changes made:**
+  - New verb `aitask_web_merge.sh unpublished-metadata` → `METADATA_CLEAN` /
+    `METADATA_IN_UNPUBLISHED:<sha>,…` / `METADATA_UNVERIFIABLE:<reason>`. It
+    checks every **first-parent** commit in `<tracking ref>..HEAD` (the
+    destination's own remote and branch) for a `.aitask-data-updated/` entry.
+    Second parents (the web branch's own commits) carry the directory by design
+    and are not checked. A missing tracking ref fails closed.
+  - Step 3e runs the verb, and on anything but `METADATA_CLEAN` **stops the
+    whole run** (no further candidate, no Step 6, nothing pushed). The
+    affected commits must be rewritten (for the newest commit alone:
+    `git rm -r -q -- .aitask-data-updated/ && git commit --amend --no-edit -- .aitask-data-updated/`,
+    path-scoped; verified in scratch on a merge commit: marker gone, parents
+    kept, another session's staged file left out)
+    before a re-run.
+  - The docs' Step 3 description is updated.
+- **Verification:**
+  - `tests/test_web_merge_cleanup.sh` 79/79. New case AA: a normal unpublished
+    merge is clean (control: its second-parent web commits carry the
+    directory); two candidates where the first carries the marker and HEAD's
+    tree is clean (control: the earlier HEAD-only 3e passes it) →
+    `METADATA_IN_UNPUBLISHED:<first>`; nothing unpublished → clean; no
+    tracking ref → `METADATA_UNVERIFIABLE`.
+  - Controls in isolated copies: without `--first-parent` the normal merge is
+    flagged; checking HEAD only misses the earlier commit.
+  - The Step 3 fixture (below, the current version) passes 14/14. New
+    scenario 5 is the two-candidate case.
+  - Also run: `test_web_merge`, `test_web_merge_materialize`,
+    `test_no_unscoped_task_commit`, `test_workflow_end_banner_contract`,
+    `test_skill_dispatch_contract`, `aitask_skill_verify.sh`, `check_links`,
+    shellcheck (no new findings).
+- **Files affected:** `.aitask-scripts/aitask_web_merge.sh`,
+  `tests/test_web_merge_cleanup.sh`, `.claude/skills/aitask-web-merge/SKILL.md`,
+  `website/content/docs/skills/aitask-web-merge.md`.
+- **Concern resolutions:** fixed.
+
+#### Step 3 fixture, current version (closure evidence; supersedes the earlier copies)
+
+```bash
+#!/usr/bin/env bash
+# fixture_step3.sh — t2370: the aitask-web-merge Step 3 commands as SKILL.md
+# now states them (3-pre-1 open merge, 3a-bis ancestry skip, 3b merge + failed
+# merge classification, 3c checked removal, 3d MERGE_HEAD + ancestry backstop),
+# run against a scratch origin/clone. Each scenario prints the verdict the
+# skill would act on; controls show the earlier commands' behaviour.
+set -uo pipefail
+PASS=0; FAIL=0
+chk() { if [[ "$2" == "$3" ]]; then PASS=$((PASS+1)); echo "PASS: $1"; else FAIL=$((FAIL+1)); echo "FAIL: $1 (expected '$2', got '$3')"; fi; }
+ROOT="$(mktemp -d "${TMPDIR:-/tmp}/wm_step3.XXXXXX")"; trap 'rm -rf "$ROOT"' EXIT
+export GIT_AUTHOR_NAME=f GIT_AUTHOR_EMAIL=f@x GIT_COMMITTER_NAME=f GIT_COMMITTER_EMAIL=f@x GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+B=claude/web1
+
+fresh() {
+    rm -rf "$ROOT"/{o.git,w,l}
+    git init -q --bare -b main "$ROOT/o.git"; git clone -q "$ROOT/o.git" "$ROOT/w" 2>/dev/null; cd "$ROOT/w"
+    printf 'base\n' > code.txt; git add . && git commit -qm init && git push -q origin main
+    git checkout -qb "$B"; printf 'web\n' > code.txt; mkdir -p .aitask-data-updated
+    printf 'plan\n' > .aitask-data-updated/plan_t1.md; printf '{"task_id":"1"}\n' > .aitask-data-updated/completed_t1.json
+    git add . && git commit -qm web && git push -q origin "$B"
+    git clone -q "$ROOT/o.git" "$ROOT/l" 2>/dev/null; cd "$ROOT/l"
+}
+
+# step3 — the SKILL.md Step 3 sequence after 3a. Echoes one verdict.
+step3() {
+    git rev-parse -q --verify MERGE_HEAD >/dev/null && { echo OPEN_MERGE; return; }
+    git fetch -q origin; branch_tip=$(git rev-parse "origin/$B")
+    local rc=0; git merge-base --is-ancestor "$branch_tip" HEAD || rc=$?
+    [[ $rc -eq 0 ]] && { step3e SKIP_MERGED; return; }
+    [[ $rc -eq 1 ]] || { echo ANCESTOR_ERR; return; }
+    if [[ "${SKIP_MERGE:-}" != 1 ]] && ! git merge "$branch_tip" --no-ff --no-commit >/dev/null 2>&1; then
+        local mh un
+        mh=$(git rev-parse -q --verify MERGE_HEAD || true); un=$(git diff --name-only --diff-filter=U)
+        [[ -n "$mh" ]] || { echo STOP_REFUSED; return; }
+        [[ "$mh" == "$branch_tip" ]] || { echo STOP_FOREIGN; return; }
+        [[ -n "$un" ]] || { echo STOP_EMPTY_UNMERGED; return; }
+        grep -qv '^\.aitask-data-updated/' <<<"$un" && { echo CODE_CONFLICT; return; }
+    fi
+    # 3c
+    local rmrc=0; git rm -r -f -q --ignore-unmatch -- .aitask-data-updated/ || rmrc=$?
+    [[ $rmrc -eq 0 ]] || { echo "STOP_RM_FAILED:$rmrc"; return; }
+    [[ -z "$(git diff --name-only --diff-filter=U)" ]] || { echo STOP_UNRESOLVED; return; }
+    [[ -z "$(git ls-files -- .aitask-data-updated/)" ]] || { echo STOP_METADATA_IN_INDEX; return; }
+    # 3d
+    local mh2; mh2=$(git rev-parse -q --verify MERGE_HEAD || true)
+    if [[ -z "$mh2" ]]; then
+        git merge-base --is-ancestor "$branch_tip" HEAD && { step3e NOTHING_TO_COMMIT; return; }
+        echo STOP_NOT_MERGED; return
+    fi
+    [[ "$mh2" == "$branch_tip" ]] || { echo STOP_FOREIGN; return; }
+    git commit -qm "feature: web (t1)" || { echo COMMIT_FAILED; return; }
+    step3e COMMITTED
+}
+# 3e — every route that continues: no unpublished FIRST-PARENT commit of HEAD
+# carries web metadata (as `aitask_web_merge.sh unpublished-metadata` checks).
+step3e() {
+    local c
+    for c in $(git rev-list --first-parent origin/main..HEAD); do
+        [[ -z "$(git ls-tree -r --name-only "$c" -- .aitask-data-updated/)" ]] || { echo STOP_METADATA_IN_HEAD; return; }
+    done
+    echo "$1"
+}
+
+echo "=== 1: first run, then re-run ==="
+fresh
+chk "1: first run commits" COMMITTED "$(step3)"
+chk "1: marker not in HEAD" no "$(git cat-file -e HEAD:.aitask-data-updated/completed_t1.json 2>/dev/null && echo yes || echo no)"
+chk "1: re-run skips the merge" SKIP_MERGED "$(step3)"
+
+echo "=== 2: index lock while 3c removes the metadata ==="
+fresh
+git merge "$(git rev-parse origin/$B)" --no-ff --no-commit >/dev/null 2>&1
+touch .git/index.lock
+rmrc=0; git rm -r -f -q --ignore-unmatch -- .aitask-data-updated/ 2>/dev/null || rmrc=$?
+chk "2: git rm fails under the lock" 128 "$rmrc"
+chk "2 control: the unresolved-path listing is empty anyway" "" "$(git diff --name-only --diff-filter=U)"
+chk "2: the metadata is still in the index (3c's last check catches it)" yes \
+    "$([[ -n "$(git ls-files -- .aitask-data-updated/)" ]] && echo yes || echo no)"
+rm -f .git/index.lock
+# Control: the earlier 3c (`git rm … 2>/dev/null || true` + unresolved-path
+# check only) would go on to commit the marker.
+touch .git/index.lock; git rm -rf .aitask-data-updated/ 2>/dev/null || true; rm -f .git/index.lock
+[[ -z "$(git diff --name-only --diff-filter=U)" ]] && git commit -qm "old 3d" >/dev/null 2>&1
+chk "2 control: the earlier 3c commits the completion marker" yes \
+    "$(git cat-file -e HEAD:.aitask-data-updated/completed_t1.json 2>/dev/null && echo yes || echo no)"
+
+echo "=== 3: conflict, merge aborted by hand, then the flow resumes at 3c ==="
+fresh
+printf 'main edit\n' > code.txt && git commit -qam "main edits code"
+git merge "$(git rev-parse origin/$B)" --no-ff --no-commit >/dev/null 2>&1 || true
+git merge --abort
+chk "3: no MERGE_HEAD after the abort" no "$(git rev-parse -q --verify MERGE_HEAD >/dev/null && echo yes || echo no)"
+chk "3: resuming at 3c/3d stops, the tip is not merged" STOP_NOT_MERGED "$(SKIP_MERGE=1 step3)"
+
+echo "=== 4: conflict resolved and COMMITTED by hand, metadata included ==="
+fresh
+printf 'main edit\n' > code.txt && git commit -qam "main edits code"
+git merge "$(git rev-parse origin/$B)" --no-ff --no-commit >/dev/null 2>&1 || true
+printf 'resolved\n' > code.txt && git add -A && git commit -qm "manual resolution"
+chk "4: setup — the manual commit carries the marker" yes "$(git cat-file -e HEAD:.aitask-data-updated/completed_t1.json 2>/dev/null && echo yes || echo no)"
+chk "4: re-entering Step 3 stops at 3e" STOP_METADATA_IN_HEAD "$(step3)"
+chk "4: resuming at 3c/3d stops at 3e too" STOP_METADATA_IN_HEAD "$(SKIP_MERGE=1 step3)"
+
+echo "=== 5: two candidates, the first committed by hand with the marker ==="
+fresh
+printf 'main edit\n' > code.txt && git commit -qam "main edits code"
+git merge "$(git rev-parse origin/$B)" --no-ff --no-commit >/dev/null 2>&1 || true
+printf 'resolved\n' > code.txt && git add -A && git commit -qm "candidate 1, resolution committed by hand"
+git rm -r -q --cached .aitask-data-updated && rm -rf .aitask-data-updated && git commit -qm "candidate 2 (clean tree)"
+chk "5 control: HEAD's own tree is clean" "" "$(git ls-tree -r --name-only HEAD -- .aitask-data-updated/)"
+chk "5: 3e stops on the earlier unpublished commit" STOP_METADATA_IN_HEAD "$(step3e CONTINUE)"
+
+echo; echo "RESULT: $PASS passed, $FAIL failed"; [[ $FAIL -eq 0 ]]
+```
+
+Output:
+
+```
+=== 1: first run, then re-run ===
+PASS: 1: first run commits
+PASS: 1: marker not in HEAD
+PASS: 1: re-run skips the merge
+=== 2: index lock while 3c removes the metadata ===
+PASS: 2: git rm fails under the lock
+PASS: 2 control: the unresolved-path listing is empty anyway
+PASS: 2: the metadata is still in the index (3c's last check catches it)
+PASS: 2 control: the earlier 3c commits the completion marker
+=== 3: conflict, merge aborted by hand, then the flow resumes at 3c ===
+PASS: 3: no MERGE_HEAD after the abort
+PASS: 3: resuming at 3c/3d stops, the tip is not merged
+=== 4: conflict resolved and COMMITTED by hand, metadata included ===
+PASS: 4: setup — the manual commit carries the marker
+PASS: 4: re-entering Step 3 stops at 3e
+PASS: 4: resuming at 3c/3d stops at 3e too
+=== 5: two candidates, the first committed by hand with the marker ===
+PASS: 5 control: HEAD's own tree is clean
+PASS: 5: 3e stops on the earlier unpublished commit
+
+RESULT: 14 passed, 0 failed
+```
