@@ -1308,7 +1308,7 @@ step3() {
 # carries web metadata (as `aitask_web_merge.sh unpublished-metadata` checks).
 step3e() {
     local c
-    for c in $(git rev-list --first-parent origin/main..HEAD); do
+    for c in $(git rev-list --reverse --first-parent origin/main..HEAD); do
         [[ -z "$(git ls-tree -r --name-only "$c" -- .aitask-data-updated/)" ]] || { echo STOP_METADATA_IN_HEAD; return; }
     done
     echo "$1"
@@ -1391,3 +1391,420 @@ PASS: 5: 3e stops on the earlier unpublished commit
 
 RESULT: 14 passed, 0 failed
 ```
+
+### Change Request 16 (2026-11-29 17:50)
+- **Requested by user:** three review concerns, all confirmed.
+  1. Step 3e checked against the tracking remote, but Step 6a ran a bare
+     `git push`. With `remote.pushDefault` naming another remote, the check
+     said `METADATA_CLEAN` against `upstream/main` while the push sent a
+     metadata-bearing commit to `origin/main`. HEAD could also move between
+     3e and 6a.
+  2. `cmd_unpublished_metadata` dropped `rev-list` errors (process
+     substitution) and read a failed `ls-tree` as empty output, so an
+     injected read failure gave `METADATA_CLEAN`.
+  3. The recovery `git rm` had no `--ignore-unmatch`, so it exited 128 once 3c
+     had staged the removal. The hits were also listed newest first, so "the
+     first listed one" named the wrong repair start.
+- **Changes made:**
+  - `aitask_web_merge.sh`: one shared check, `metadata_verdict <commit>`, sets
+    `VERDICT`/`PUB_REMOTE`/`PUB_BRANCH`.
+    - The remote and branch come from `check_destination`.
+    - The remote branch is read through `fetched_ref_sha`, from each
+      `remote.<r>.pushurl` when any is set, else from the remote, and never
+      from a tracking ref.
+    - A `url.*.pushInsteadOf` rewrite is refused with
+      `METADATA_UNVERIFIABLE:push_url_rewrite`.
+    - `rev-list --reverse --first-parent <commit> --not <tips>` and every
+      `ls-tree --full-tree` are captured with their exit status checked. A
+      failure gives `rev_list_failed` or `tree_read_failed:<sha>`.
+    - Hits are listed oldest first.
+  - `unpublished-metadata` runs that check on HEAD.
+  - New verb `publish-main`: reads HEAD once, checks it, then runs a plain
+    `git push <remote> <sha>:refs/heads/<branch>` to the checked target only.
+    It prints `PUBLISHED:<remote>|<branch>|<sha>`,
+    `PUBLISH_REFUSED:<METADATA_* line>` (nothing pushed) or
+    `PUBLISH_FAILED:<rc>:…`.
+  - `SKILL.md`:
+    - 3e now has the oldest-first list and the two repairs: when the only
+      listed commit is HEAD, the `--ignore-unmatch` amend; otherwise rebuild
+      from `<first sha>^1`.
+    - 6a uses `publish-main`, never a bare `git push`. A refusal stops the
+      whole run, and the finish by hand is `publish-main` until it prints
+      `PUBLISHED:`, then 6b, then 6c `cleanup`, because the task is already
+      archived.
+    - 6b is skipped when the task data lives on `main` (no `.aitask-data`
+      worktree), where `./ait git push` would be a bare `git push`.
+    - The Step 5 VERIFICATION route and the `materialize-gates.md` manual
+      finish publish `main` the same way.
+  - Docs: `skills/aitask-web-merge.md` Step-by-Step items 3 and 7, plus the
+    manual-verification and abort manual finishes.
+- **Verification:**
+  - Scratch check of the recipe in the post-3c state:
+    - without `--ignore-unmatch` the command exits 128;
+    - with it, rc is 0, HEAD's tree is clean, the merge keeps 3 parent words,
+      and another session's staged file is left out.
+  - `tests/test_web_merge_cleanup.sh` passes 105/105.
+    - AA adds four cases:
+      - shim-injected `rev-list` and `ls-tree` failures give UNVERIFIABLE with
+        exit 1 (control: the shim makes the listing fail);
+      - two hits come out oldest first;
+      - a deleted tracking ref is not consulted.
+    - New case AB covers:
+      - the recipe in the post-3c state (control: rc 128 without
+        `--ignore-unmatch`);
+      - two remotes with `pushDefault=origin` (control: a bare push targets
+        origin), where `publish-main` pushes to `upstream` and leaves origin
+        untouched;
+      - a `pushurl` mirror that lacks the commit, which is flagged and refused,
+        with the mirror untouched;
+      - a `pushInsteadOf` rewrite, which is refused;
+      - a metadata commit landing after a clean check, which `publish-main`
+        refuses without pushing;
+      - a normal publish;
+      - a remote that moved, which gives `PUBLISH_FAILED`.
+  - Pre-fix control: an isolated copy with the CR15 function restored fails
+    8 assertions: both read failures return `METADATA_CLEAN` with exit 0, the
+    order is newest first, the tracking ref is still read, the pushurl case
+    comes back clean, and the pushInsteadOf case comes back clean.
+  - Other tests:
+    - `test_web_merge` 10/10;
+    - `test_web_merge_materialize` 62/62;
+    - `test_no_unscoped_task_commit` 103/103;
+    - the Step 3 fixture 14/14, its 3e loop now `--reverse`;
+    - `check_links.py --build` PASSED.
+  - Doc review round 18:
+    - `skills/aitask-web-merge.md`: full review.
+      - Fixes from the review:
+        - the rejected-alternative sentence about a bare `git push` now
+          states the behaviour instead (`pushDefault`, `pushRemote` and
+          `push.default` are ignored);
+        - "Otherwise the skill goes on" makes it clear that the data push
+          does not follow a refusal;
+        - "fix the cause" also covers an UNVERIFIABLE refusal.
+      - Stamped level=ok, prose=ok, reader=not-run(not-beginner), claims=ok.
+        The legacy `./ait git push` claim was checked as a bare
+        `git push --quiet` (`task_git`, `_task_push_once`).
+    - `workflows/claude-web.md`: claims re-checked, ok.
+    - Result: all 5 pages current, `OPEN_FINDINGS:0`.
+
+### Change Request 17 (2026-11-29 18:40)
+- **Requested by user:** three review concerns, all confirmed.
+  1. `metadata_verdict` excluded commits reachable from **any** pushurl tip.
+     With two pushurls, `publish-main` published to the mirror that lacked
+     the commit. Two `url` values with no pushurl had the same hole: a fetch
+     reads only the first url, but a push writes to both.
+  2. Step 6b's `./ait git push --batch` is a bare push from the data worktree.
+     The worktrees share one config, so `remote.<r>.push` refspecs for main
+     and aitask-data published a newer, unchecked, metadata-bearing main.
+  3. `remote_branch_unreadable` printed the raw push URL, credential included.
+- **Changes made:**
+  - `push_endpoints <runner> <remote>`: lists each pushurl when any is set,
+    else each url.
+    - A remote with exactly one url and no pushurl is still read by its name,
+      so every `remote.<r>.*` fetch setting is kept and existing reasons are
+      unchanged.
+    - Labels are positions (`@pushurl#2`, `@url#1`), never URLs.
+    - The `|` separator is split at its first occurrence. A tab separator was
+      tried first: IFS stripped the leading tab and every loop was skipped.
+      The test suite caught it (30 failures).
+    - Every loop now fails closed when it checked no endpoint
+      (`no_endpoint_checked`).
+    - A pushInsteadOf rewrite or a remote with no url is refused.
+  - `metadata_verdict` checks each endpoint's unpublished first-parent range on
+    its own. On one first-parent chain each unpublished set is the newest
+    segment, so the longest list holds the others, and its trees are the ones
+    read.
+  - `cleanup` verifies code and task data at every endpoint, with suffixed
+    reasons. The data-upstream resolution moved into `data_upstream`, which
+    `publish-data` shares.
+  - New verb `publish-data`: `task_git push <dremote> <sha>:<dmerge>`, which
+    pushes only that ref.
+    - Output: `PUBLISHED_DATA:` / `PUBLISH_DATA_FAILED:<rc>:…` /
+      `PUBLISH_DATA_REFUSED:<reason>`.
+    - In legacy mode it runs `publish-main`.
+  - `SKILL.md`:
+    - 6b uses `publish-data`. On a failure it runs `./ait git pull`, then
+      retries once.
+    - The 6c checks note the per-endpoint reads, and the KEPT warning, the
+      unpack route and 3e use the new verbs.
+  - `materialize-gates.md` manual finish uses `publish-main` and then
+    `publish-data`.
+  - Docs `skills/aitask-web-merge.md`: item 7, the manual finishes, the unpack
+    route, and the "Before the web branch is deleted" evidence text and
+    per-endpoint reasons.
+- **Verification:**
+  - `tests/test_web_merge_cleanup.sh` passes 122/122.
+  - New case AC:
+    - two pushurls in either order, where the mirror lacking the commit
+      refuses the push and stays untouched;
+    - two urls, where the second lacks the commit (control: `ls-remote` reads
+      the first url, which holds it) and the push is refused, the second url
+      untouched;
+    - `cleanup` with a stale second url gives
+      `KEPT:code_not_published:origin/main@url#2`;
+    - an unreadable pushurl containing `SECRET-TOKEN` is reported as
+      `@pushurl#1`, with the URL absent.
+  - New case AD:
+    - with push refspecs for both branches, `publish-data` pushes aitask-data
+      only and main stays (control: a bare push from the data worktree
+      publishes the unchecked main);
+    - no data upstream gives `PUBLISH_DATA_REFUSED`;
+    - a legacy clone's `publish-data` gives `PUBLISHED:origin|main|<sha>`.
+  - Pre-fix control: an isolated copy with the CR16 `metadata_verdict` fails
+    7 assertions: both multi-endpoint pushes go through and the URL is
+    printed.
+  - Other tests:
+    - `test_web_merge` 10/10;
+    - `test_web_merge_materialize` 62/62;
+    - `test_no_unscoped_task_commit` 103/103;
+    - the Step 3 fixture 14/14;
+    - shellcheck clean (warnings);
+    - `check_links.py --build` PASSED.
+  - Doc review round 19:
+    - `skills/aitask-web-merge.md`: full review. One prose fix: the
+      parenthetical about `./ait git push` described a rejected alternative,
+      and now states the behaviour ("no other ref, whatever push settings…").
+      Stamped ok/ok/not-run(not-beginner)/ok.
+    - `workflows/claude-web.md`: claims re-checked, ok.
+    - Result: all 5 pages current, `OPEN_FINDINGS:0`.
+
+### Change Request 18 (2026-11-29 19:20)
+- **Requested by user:** three review concerns, all confirmed.
+  1. A relative pushurl `mirror` that is also the name of a remote: the
+     verification `git fetch mirror` read the remote, while
+     `git push origin` wrote to the `./mirror` directory.
+  2. `publish-data` accepted any `refs/heads/` upstream. A task-data branch
+     tracking `origin/main` was published onto the primary branch,
+     unchecked.
+  3. `push.followTags=true` pushed a local annotated tag along with the
+     scoped push (a follow-up concern, fixed here).
+- **Changes made:**
+  - `push_endpoints`:
+    - A local-path value (no `://`, no `host:` before the first `/`) is made
+      absolute against the runner's `rev-parse --show-toplevel`. A scratch
+      check confirmed that git resolves a relative push URL against the
+      pushing worktree's top level: from a subdirectory it wrote to the root's
+      `mirror`, and from a linked worktree to that worktree's own `mirror`.
+    - A `url.*.insteadOf` value matching such a path is refused
+      (`url_rewrite_on_path:<remote>@<kind>#<n>`).
+  - `publish-data` refuses an upstream equal to `refs/heads/<primary>`
+    (`detect_primary_branch`) with `PUBLISH_DATA_REFUSED:target_is_primary:<remote>/<primary>`.
+  - Both scoped pushes now run with `--no-follow-tags --no-recurse-submodules`.
+  - `SKILL.md` 3e, 6a and 6b, the docs (item 7 and the cleanup evidence
+    paragraph) and `--help` are updated to match.
+- **Verification:**
+  - `tests/test_web_merge_cleanup.sh` passes 131/131.
+  - Case AC adds:
+    - a relative `mirror` pushurl next to a remote named `mirror` that holds
+      the commit (control: `ls-remote mirror` reads the named remote). The
+      push is refused and the directory left untouched;
+    - an insteadOf rewrite on a path, which is refused;
+    - `push.followTags=true`, where the tag stays local (control: a plain push
+      sends it).
+  - Case AD adds a data upstream of `refs/heads/main`, which is refused with
+    main untouched.
+  - Pre-fix control: an isolated copy with the three changes reverted fails
+    5 assertions:
+    - the directory receives the push;
+    - the insteadOf case comes back clean;
+    - the tag is pushed;
+    - the primary target is not refused. In that fixture the push then fails
+      only because the histories are not a fast-forward.
+  - Other tests:
+    - `test_web_merge` 10/10;
+    - `test_web_merge_materialize` 62/62;
+    - `test_no_unscoped_task_commit` 103/103;
+    - shellcheck clean;
+    - `check_links.py --build` PASSED.
+  - Doc review round 20:
+    - `skills/aitask-web-merge.md`: full review. One prose fix: the repeated
+      "whatever … says" became "It pushes no tag, even with `push.followTags`
+      set". Stamped ok/ok/not-run(not-beginner)/ok.
+    - `workflows/claude-web.md`: claims re-checked, ok.
+    - Result: all 5 pages current, `OPEN_FINDINGS:0`.
+
+### Change Request 19 (2026-11-29 19:50)
+- **Requested by user:** one review concern, confirmed. The local-path rewrite
+  guard had two holes:
+  - it checked only the raw path, so a rule matching only the absolute form
+    redirected the verification fetch;
+  - it parsed `git config --get-regexp` by cutting at the first space, so a
+    `<base>` containing a space hid its rule. That rule redirected the push.
+
+  Both cases returned `PUBLISHED`.
+- **Changes made:**
+  - `push_endpoints` reads `git config -z --get-regexp '^url\..*\.insteadof$'`
+    into a temp file (bash variables cannot hold NUL). It splits each record at
+    its first newline (key, then value).
+  - A config read that fails with an exit status other than 0 or 1 is refused
+    with `rules_unreadable`.
+  - A path endpoint is refused when any rule's value is a prefix of its raw
+    **or** its absolute form.
+  - The `SKILL.md` 3e wording now says "as written or made absolute".
+- **Verification:**
+  - `tests/test_web_merge_cleanup.sh` passes 135/135. Case AC adds:
+    - a rule matching only `$L/mirror`, which is refused;
+    - a rule whose base is `$ROOT/with space/m.git` (control: the plain
+      listing shows the key split at its space), which is refused, with the
+      directory untouched.
+  - Pre-fix control: an isolated copy with the CR18 guard restored fails 3
+    assertions:
+    - the absolute-only rule gives `PUBLISHED`;
+    - the directory receives the commit;
+    - the space rule is not refused.
+  - Other tests:
+    - `test_web_merge` 10/10;
+    - `test_web_merge_materialize` 62/62;
+    - `test_no_unscoped_task_commit` 103/103;
+    - shellcheck clean.
+  - Doc review round 21: no page text changed. Claims re-checked for
+    `skills/aitask-web-merge.md` and `workflows/claude-web.md`: ok (stamp-claims).
+    All 5 pages current, `OPEN_FINDINGS:0`.
+
+## Final Implementation Notes
+- **Actual work done:** All 16 defects (sections A–F) are fixed.
+  - **web-merge (A)**
+    - Step 3 checks run in this order:
+      - 3-pre-0: `destination` check;
+      - 3-pre-1: refuse an open merge;
+      - 3a: pull;
+      - 3a-post-1: the `remote-tip` pin check;
+      - 3a-post-2: the task-still-active check;
+      - 3a-bis: skip when already merged;
+      - 3b: classify a failed merge;
+      - 3c: checked metadata removal;
+      - 3d: `MERGE_HEAD`/ancestry backstop;
+      - 3e: `unpublished-metadata`, which stops the whole run.
+    - Step 4: `NOCHANGE` is fine, and the plan is copied through `copy-plan`.
+    - Step 5: archival-stop backstop (exit-2 refusals vs. uncertain exit 1).
+    - Step 6:
+      - 6a: `publish-main`;
+      - 6b: `publish-data`;
+      - 6c: verified, leased `cleanup`;
+      - 6e loops automatically only for "Process all".
+    - `materialize-gates.md` "Abort this branch" now has both finish routes.
+    - The verbs live in `aitask_web_merge.sh`:
+      - `destination`, `remote-tip`, `marker-id`;
+      - `copy-plan`, `unpublished-metadata`;
+      - `publish-main`, `publish-data`, `cleanup`.
+    - `tests/test_web_merge_cleanup.sh` (new, 135 assertions) covers them.
+  - **Docs (B)**
+    - `skills/aitask-web-merge.md` and `workflows/claude-web.md` rewritten to
+      match: stop and re-run behaviour, manual finishes, "Before the web
+      branch is deleted" with the reason table, and plan-file handling.
+  - **pickweb (C)**
+    - Stub runs `aitask_init_data.sh` before resolving the profile.
+    - Template schema text corrected.
+    - Done/orphaned tasks now point to `/aitask-pick <N>`.
+    - Re-rendered for 3 agents, and the golden regenerated.
+    - Docs page updated.
+  - **task-workflow (D)**
+    - Auto-select text fixed in `execution-profile-selection-auto.md`,
+      `SKILL.md` and `profiles.md`.
+    - Remote variants re-rendered for 3 agents.
+    - Goldens `SKILL-{default,fast,remote}.md` regenerated.
+  - **Cross-repo CLI (E/F)**
+    - `ait update --project` allow-list enforced, with a `cross_disallowed`
+      refusal before resolve.
+    - Shared `project_unresolved_msg` at every resolver-NOT_FOUND site, plus
+      the board text.
+    - Help fixes in create, ls, find_by_file, query_files and project_resolve.
+    - `--max-plans` is now required in `aitask_explain_context.sh`.
+    - `ait projects` has a dedicated no-Python message.
+    - Seed and aidocs text fixed.
+    - Tests updated.
+- **Deviations from plan:** The 19 review rounds (Change Requests 1–19
+  above) moved most of the web-merge logic out of skill prose and into
+  tested script verbs. The planned "push, then `git push origin --delete`"
+  became `publish-main` / `publish-data` / `cleanup`, which check the
+  remote's own refs:
+  - at every push endpoint;
+  - through exact-ref fetches into private refs;
+  - under a `--force-with-lease` deletion.
+  Archival proof is state-based: the task is archived on the remote as it
+  stands now, which replaced an attempted commit-provenance/patch-id proof.
+  A partial archive (exit 1) is report-and-stop with a manual recovery
+  documented. The skill does no auto-repair, as planned.
+- **Issues encountered:**
+  - An index.lock on the first plan commit; a retry worked.
+  - An external edit during the commit check (CR11), accepted and logged.
+  - `test_no_unscoped_task_commit` flagged an unscoped `--amend` recipe,
+    which is now path-scoped.
+  - A tab-separated endpoint list was silently skipped by IFS whitespace
+    stripping. The suite caught it, and every endpoint loop now fails
+    closed on zero endpoints.
+  - Several fixture mistakes, listed in the CRs.
+- **Key decisions:**
+  - Helpers report evidence lines (`KEPT:<reason>`, `METADATA_*`,
+    `PUBLISH_*`) and the skill branches on them.
+  - Nothing is trusted from tracking refs, `ls-remote` or `FETCH_HEAD`.
+  - Endpoints are labelled by position, never by URL, because a URL can
+    carry credentials.
+  - Local-path endpoints are made absolute against the pushing worktree's
+    top level, and an insteadOf rule matching either form is refused. Rules
+    are read from NUL-delimited records.
+  - Bundled (`old*.tar.zst`) archives need the documented unpack route.
+- **Pre-phase evidence (verify_render_baseline)** was taken before any
+  re-render. The render inputs equalled HEAD:
+  `git diff --quiet HEAD -- .claude/skills/task-workflow/ .claude/skills/aitask-pickweb/ .claude/skills/aitask-pickrem/`
+  printed `TEMPLATES_CLEAN`; no files were untracked (`untracked:[]`); and
+  `./ait git diff --quiet HEAD -- aitasks/metadata/profiles/remote.yaml`
+  printed `PROFILE_CLEAN`. Then
+  `python .aitask-scripts/lib/skill_template.py walk-verify <entry SKILL.md.j2> aitasks/metadata/profiles/remote.yaml <agent> <repo_root>`
+  ran (PY=`~/.aitask/venv/bin/python`):
+  ```
+  WALK_VERIFY aitask-pickweb claude rc=0
+  WALK_VERIFY aitask-pickweb codex rc=0
+  WALK_VERIFY aitask-pickweb opencode rc=0
+  WALK_VERIFY aitask-pickrem claude rc=0
+  WALK_VERIFY aitask-pickrem codex rc=0
+  WALK_VERIFY aitask-pickrem opencode rc=0
+  ```
+  So the pre-existing remote-variant hunks were exactly a fresh render of the
+  HEAD templates.
+- **Post-phase evidence (fixture_webmerge_rerun):** the Step 3 fixture
+  ("Step 3 fixture, current version" under Change Request 15, identical to
+  the final script) passes 14/14. The archive exit-code shape was quoted from
+  `aitask_archive.sh` in Pre-phase item 4 and post-phase notes:
+  - guards before writes at L1202-1204;
+  - folded deletions and the metadata update before the move at
+    L491/L495/L498;
+  - `mv` before `die` at L222/L559;
+  - folded plans tracked but not printed at L648-668.
+- **Final verification:**
+  - `test_web_merge_cleanup` 135/135;
+  - `test_web_merge` 10/10;
+  - `test_web_merge_materialize` 62/62;
+  - `test_no_unscoped_task_commit` 103/103;
+  - the cross-repo CLI tests (per the earlier CRs);
+  - shellcheck clean at warning level;
+  - `check_links.py --build` PASSED.
+- **Documentation review:** round 21 (the last full review was round 20).
+  - `website/content/docs/skills/aitask-web-merge.md`: level=ok, prose=ok,
+    reader=not-run(not-beginner), claims=ok, unresolved 0.
+  - `website/content/docs/workflows/claude-web.md`: level=ok, prose=ok,
+    reader=not-run(not-beginner), claims=ok, unresolved 0.
+  - `website/content/docs/skills/aitask-pickweb.md`: level=ok, prose=ok,
+    reader=not-run(not-beginner), claims=ok, unresolved 0.
+  - `website/content/docs/commands/task-management.md`: level=ok, prose=ok,
+    reader=not-run(not-beginner), claims=ok, unresolved 0.
+  - `aidocs/framework/cross_repo_references.md`: level=findings:1,
+    prose=ok, reader=not-run(untagged), claims=ok, unresolved 1. The
+    finding is "no `depth` field", left as it is: `aidocs/` pages are
+    contributor docs with no frontmatter level model.
+  - No page was deleted or renamed.
+- **Upstream defects identified:**
+  - `.claude/skills/aitask-pickrem/SKILL.md:15` — the stub resolves the
+    profile (`aitask_skill_resolve_profile.sh pickrem`) before task-data
+    init. On a fresh branch-mode clone `default_profiles.pickrem` in
+    `aitasks/metadata/` is not there yet. This is the same defect this task
+    fixed for pickweb.
+  - `website/content/docs/skills/aitask-pickrem.md:34` — says the profile is
+    "Required, auto-selected". Profiles are resolved by
+    `aitask_skill_resolve_profile.sh` (`--profile`, then `default_profiles`,
+    then `default`), not auto-selected.
+  - `.agents/skills/aitask-pickweb/SKILL.md:19`,
+    `.opencode/skills/aitask-pickweb/SKILL.md:17`,
+    `.opencode/commands/aitask-pickweb.md:16` — the non-Claude pickweb stubs
+    still resolve the profile before `aitask_init_data.sh` (the port of this
+    task's Claude stub fix).
