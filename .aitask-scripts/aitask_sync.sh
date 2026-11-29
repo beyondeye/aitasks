@@ -659,32 +659,8 @@ _refuse_unresolved_gitdir() {
     exit 1
 }
 
-# Path -> owning task id, or exit 1 when the path has no derivable owner.
-# This is the INVERSE of resolve_task_file()/resolve_plan_file() in task_utils.sh
-# (id -> path); no shared helper exists for this direction and no sibling needs
-# one, so it lives here.
-_owner_of_path() {
-    local p="$1" d
-    case "$p" in
-        aitasks/*) d="${p#aitasks/}" ;;
-        aiplans/*) d="${p#aiplans/}" ;;
-        *) return 1 ;;
-    esac
-    d="${d#archived/}"
-    # Child: t<P>/t<P>_<C>_*.md — the two parent numbers must agree, otherwise
-    # the path is malformed and guessing an owner for it is exactly the
-    # mis-attribution this task exists to stop.
-    if [[ "$d" =~ ^[tp]([0-9]+)/[tp]([0-9]+)_([0-9]+)_[^/]*\.md$ ]]; then
-        [[ "${BASH_REMATCH[1]}" == "${BASH_REMATCH[2]}" ]] || return 1
-        printf '%s_%s' "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
-        return 0
-    fi
-    if [[ "$d" =~ ^[tp]([0-9]+)_[^/]*\.md$ ]]; then
-        printf '%s' "${BASH_REMATCH[1]}"
-        return 0
-    fi
-    return 1
-}
+# _owner_of_path (path -> owning task id) lives in lib/task_utils.sh, shared
+# with the guarded claim's refusal report (t2378).
 
 # Two-valued path state: `present:<blob>` or `absent`. Returns 1 when the path
 # exists but cannot be hashed — that is an ERROR, never evidence of absence.
@@ -1178,7 +1154,7 @@ _sweep_dirty() {
                 # like gates.yaml, or a commit that failed. The remedy names the
                 # same helper those writers use, so the advice and the behaviour
                 # cannot drift.
-                _protect "ownerless" "" "$path" "$(_xy_state "$xy")" "ownerless, NOT auto-committed: $path — no session is going to commit this file for you. Clear it with: ./.aitask-scripts/aitask_metadata_commit.sh '$path'   (or, for a path outside aitasks/metadata/, ./ait git add '$path' && ./ait git commit -m '$(ait_metadata_commit_message "$path")')   (or re-run with --commit-unowned)"
+                _protect "ownerless" "" "$path" "$(_xy_state "$xy")" "ownerless, NOT auto-committed: $path — no session is going to commit this file for you. $(ait_ownerless_recovery_hint "$path")"
                 continue
             fi
         fi
