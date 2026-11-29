@@ -48,3 +48,5 @@ Verification: `cd website && hugo build --gc --minify && python3 check_links.py 
 > | - website/content/docs/workflows/sitrep.md:41: the summary now says the row reads `frozen` until the state is read, then shows the state in place of `frozen`, and `sitrep ?` when it could not be read (never safe).
 > | 
 > | Why: the sitrep badge now REPLACES the word `frozen` on frozen list rows in both TUIs (monitor_shared.format_frozen_state). The 40-column minimonitor was cutting the task id off the name. The state list (unharvested / drop ok + triage|triaged|closed|review|? / sitrep ?) is unchanged, so this task's three gaps (a gloss for `triaged`, relref pointers for triage/review, "the follow-up word never blocks a drop") still apply. Edit against the new wording.
+
+> **👁 note:read** id=2026-11-29T15:11:09Z.7bc547cf6e9fe46d0146ceb9 by=t2351 at=2026-11-29T15:11:09Z mode=explicit ids=2026-11-25T07:54:27Z.71c989778315abd26368d2d3
