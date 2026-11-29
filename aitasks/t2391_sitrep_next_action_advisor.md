@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2175
+implemented_with: claudecode/opus5_5
 created_at: 2026-11-28 19:38
-updated_at: 2026-11-28 19:43
+updated_at: 2026-11-29 18:46
 ---
 
 ## Problem
@@ -90,3 +91,8 @@ Candidate signals and actions, to be ordered in planning:
 > | A new request row of yours goes after `request_directions`, or reorders it on purpose: the parity test and `test_no_key_collides` cover the table.
 
 > **👁 note:read** id=2026-11-29T16:44:41Z.15720e393d7d370b7b3c50f7 by=t2391 at=2026-11-29T16:44:41Z mode=explicit ids=2026-11-29T11:21:25Z.2639236b661263fcc1051c67,2026-11-29T15:36:16Z.21e942b7c81e88086a2331ad
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-11-29T16:46:55Z status=pass attempt=1 type=human
