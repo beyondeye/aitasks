@@ -6,83 +6,53 @@ description: "Systematic code review using review guides, separate from implemen
 depth: [intermediate]
 ---
 
-The aitasks review system separates code quality review from implementation. The philosophy: first build something that works, then review it for quality improvements. This separation of concerns makes more efficient use of the LLM context — implementation and review are distinct cognitive tasks that benefit from dedicated focus.
+Run [`/aitask-review`]({{< relref "/docs/skills/aitask-review" >}}) after you implement something to check the code against your project's [review guides]({{< relref "/docs/concepts/review-guides" >}}), each a checklist for one kind of quality such as security or error handling, and turn what it finds into tasks. The review runs in its own session, apart from the implementation, so each of them starts with a fresh context, and the fixes go through [`/aitask-pick`]({{< relref "/docs/skills/aitask-pick" >}}) like any other task.
 
-## The Review Cycle
+## Review code and turn the findings into tasks
 
-After completing an implementation task with [`/aitask-pick`](../../skills/aitask-pick/), run a targeted review:
+In this example you have added payment endpoints under a Python `backend/` directory and want to check them for security and error-handling problems.
 
-1. **Run [`/aitask-review`](../../skills/aitask-review/)** — Select the files or commits to review, and choose which review guides to apply. The skill auto-detects the most relevant guides based on the languages and frameworks in your code
-2. **Review findings** — Examine the results grouped by guide and severity. Select which findings to act on
-3. **Create tasks** — Turn selected findings into tasks (single task, grouped by guide, or one per finding)
-4. **Implement fixes** — Run [`/aitask-pick`](../../skills/aitask-pick/) on the review task to fix the issues
+1. Start the skill:
 
-This cycle can be repeated with different review guides to cover multiple quality dimensions (security, performance, style, etc.).
+   ```
+   /aitask-review
+   ```
 
-## Walkthrough: Reviewing a Shell Script Module
+   Choose **Specific paths** and enter `backend/`. Paths, directories and glob patterns work, separated by spaces or commas. To review commits instead, choose **Recent changes**: the skill lists your latest commits ten at a time, leaving out `ait:` commits, and you pick the last 5, the last 10, or a selection such as `1,3-5`.
+2. Select the review guides. The skill matches the files against each guide's environment, using project files such as `pyproject.toml`, file extensions, shebang lines and directory names, and lists the guides with their descriptions, best matches first, then the guides for any language, then the rest. For this backend the Python guides come first. Pick one or two guides, here **Security** and **Error Handling**.
+3. Read the findings. They are grouped by guide and then by severity, and each one names a location, the problem and a suggested fix:
 
-You've just finished adding several new helper scripts to `.aitask-scripts/`. Before moving on, you want to check them against shell scripting best practices.
+   ```
+   ### Security (2 findings)
+   High severity:
+   1. backend/payments/refund.py:42 — SQL query built with string formatting. Suggested fix: use a parameterised query
+   Medium severity:
+   2. backend/payments/webhook.py:15 — Webhook signature is not verified. Suggested fix: check the signature header before parsing
 
-**1. Launch the skill**
+   ### Error Handling (1 finding)
+   Low severity:
+   3. backend/payments/client.py:67 — Log message omits the order ID. Suggested fix: include it
+   ```
 
-```
-/aitask-review
-```
+   Select the findings to act on, or **Select all findings**. Here you select the first two. If a finding belongs to a task that already exists, the skill offers to send it there as a [note]({{< relref "/docs/concepts/task-notes" >}}).
+4. Choose how the findings become tasks: **Single task**, **Group by review guide** or **Separate tasks**. More than one task creates a parent task with one child per guide or per finding. Each task gets the `review` label, and the priority comes from the highest-severity finding you selected. Here **Single task** creates one `high`-priority task with both findings in its description.
+5. Choose **Continue to implementation** to plan and implement the fixes now, in the usual `/aitask-pick` workflow, or **Save for later** to pick the task up with `/aitask-pick <id>`. With several tasks, you pick one child to start or save them all.
 
-Select "Specific paths" when prompted and enter `.aitask-scripts/` as the target.
+## Manage the review guides
 
-**2. Select review guides**
+Review guides live in `aireviewguides/`, in one directory per environment such as `general/`, `python/` and `shell/`. To keep a guide out of the selection, add a pattern for it to `aireviewguides/.reviewguidesignore`, which uses gitignore syntax; [Review Guides]({{< relref "/docs/skills/aitask-review" >}}#review-guides) has an example.
 
-The auto-detection system analyzes the target files, finds `.sh` extensions and bash shebangs, and ranks shell-related guides first. You're presented with a multi-select list:
+To build up your guide library:
 
-- Shell Scripting (score: 7) — top match
-- Error Handling (universal)
-- Code Conventions (universal)
-- Security (universal)
-- ...
-
-Select "Shell Scripting" and "Error Handling" — two guides keeps the review focused.
-
-**3. Review findings**
-
-The skill reads each guide's review instructions and systematically examines the scripts. Findings are presented grouped by guide and severity:
-
-```
-Shell Scripting (3 findings)
-  High: .aitask-scripts/aitask_sync.sh:42 — Unquoted variable in rm command risks glob expansion
-  Medium: .aitask-scripts/aitask_sync.sh:15 — Missing set -euo pipefail
-  Low: .aitask-scripts/aitask_helper.sh:88 — Hardcoded /tmp path instead of mktemp
-
-Error Handling (1 finding)
-  Medium: .aitask-scripts/aitask_sync.sh:67 — Broad trap on EXIT masks specific error handling
-```
-
-**4. Select and create a task**
-
-You select the high and both medium findings (skip the low cosmetic one). Choose "Single task" — a task is created with the three findings in its description, priority set to `high` (from the highest severity finding).
-
-Select "Continue to implementation" to hand off to the standard [`/aitask-pick`](../../skills/aitask-pick/) workflow, which handles planning, implementation, review, and archival.
-
-## Managing Review Guides
-
-Review guides live in `aireviewguides/` organized by environment (`general/`, `python/`, `shell/`, etc.). Each guide is a markdown file with metadata and actionable review instructions. Guides can be excluded from auto-detection by adding patterns to `aireviewguides/.reviewguidesignore` (uses gitignore syntax). Three companion skills manage the guide library:
-
-**Typical guide management workflow:**
-
-1. **Import** — Use [`/aitask-reviewguide-import`](../../skills/aitask-reviewguide-import/) to bring in external coding standards, style guides, or best practices from URLs, local files, or GitHub repositories. The skill transforms narrative content into actionable review checklists
-2. **Classify** — Use [`/aitask-reviewguide-classify`](../../skills/aitask-reviewguide-classify/) to assign metadata (type, labels, environment) to new or unclassified guides. This metadata powers the auto-detection when running reviews
-3. **Merge** — Use [`/aitask-reviewguide-merge`](../../skills/aitask-reviewguide-merge/) to consolidate overlapping guides. When classify finds similar guides, merge resolves the overlap by combining content or deduplicating shared checks
-
-## When to Review
-
-- **After implementing a feature** — Review the implementation for quality, security, and adherence to project conventions
-- **After a batch of changes** — Select recent commits and review them collectively
-- **Periodic codebase audits** — Review specific directories or modules against relevant guides
-- **Onboarding new standards** — Import a new coding standard as a review guide, then review existing code against it to create tasks for bringing the codebase into compliance
+1. Bring in an external coding standard, style guide or checklist from a URL, a local file or a repository with [`/aitask-reviewguide-import`]({{< relref "/docs/skills/aitask-reviewguide-import" >}}). It turns the text into review instructions.
+2. Assign each new guide its type, labels and environment with [`/aitask-reviewguide-classify`]({{< relref "/docs/skills/aitask-reviewguide-classify" >}}). The environment decides when the guide is listed first in step 2 above.
+3. When classify reports that two guides overlap, combine them or remove the shared checks with [`/aitask-reviewguide-merge`]({{< relref "/docs/skills/aitask-reviewguide-merge" >}}).
 
 ## Tips
 
-- **Keep reviews focused** — Select one or two guides per session rather than running all guides at once. Focused reviews produce actionable findings; broad reviews produce noise
-- **Review after implementing** — Use "Recent changes" to review your own work before moving on. This catches issues while context is fresh
-- **Build project-specific guides** — Use [`/aitask-reviewguide-import`](../../skills/aitask-reviewguide-import/) to turn your team's coding standards or style guides into review guides. Project-specific conventions are where automated review adds the most value
-- **Pre-configure frequent combinations** — Set the `review_default_modes` profile key (comma-separated guide names) to auto-select your go-to guides, skipping the selection prompt
+- Select one or two guides per session. A review against every guide produces more findings than you can act on. To cover other kinds of quality, such as performance or style, run the review again with other guides.
+- Use **Recent changes** to review your own work before you move on, while you still remember it.
+- For a periodic audit, choose **Specific paths** and review one directory or module at a time against the guides that match it.
+- Import your team's own conventions as a guide, so reviews check rules no shipped guide contains.
+- To skip the guide selection, set `review_default_modes` in an execution profile to the guides' names, such as `"Security,Error Handling"`. Set `review_auto_continue: true` to go straight on to implementation after the tasks are created. Both keys are described on [`/aitask-review`]({{< relref "/docs/skills/aitask-review" >}}#key-capabilities).
+- When adopting a new standard, import it as a guide and review the existing code against it to get the tasks that bring the code in line.

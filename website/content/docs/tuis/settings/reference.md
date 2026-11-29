@@ -163,7 +163,7 @@ Execution profiles are YAML files with the following keys. All keys are optional
 
 | Key | Type | Options | Description |
 |-----|------|---------|-------------|
-| `shadow_impl_review_tier` | enum | `quick`, `default`, `advanced`, `deep` | Default effort tier for the [shadow's implementation review]({{< relref "/docs/workflows/shadow-agent" >}}#review-the-implementation). Set = a generic "review the implementation" runs at that tier with no prompt; unset = the shadow asks. A tier named in your ask always wins. Takes effect only once `default_profiles.shadow` names this profile |
+| `shadow_impl_review_tier` | enum | `quick`, `default`, `advanced`, `deep` | Default effort tier for the [shadow's implementation review]({{< relref "/docs/skills/aitask-shadow" >}}#choosing-the-tier). Set = a generic "review the implementation" runs at that tier with no prompt; unset = the shadow asks. A tier named in your ask always wins. Read from the profile the shadow resolves: the one `default_profiles.shadow` names, or `default` when no mapping is set |
 
 ### Manual Verification
 

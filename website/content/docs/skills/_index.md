@@ -74,6 +74,7 @@ Review code and manage review guides.
 | [`/aitask-explain`](aitask-explain/) | Explain files: functionality, usage examples, and code evolution traced through aitasks |
 | [`/aitask-qa`](aitask-qa/) | Run QA analysis on any task — discover tests, run them, identify gaps, and create follow-up test tasks |
 | [`/aitask-review`](aitask-review/) | Review code using configurable review guides, then create tasks from findings |
+| [`/aitask-shadow`](aitask-shadow/) | Advisory companion beside a running agent: explains its output, helps you decide, examines its plan, reviews its implementation. Launched from minimonitor or monitor |
 | [`/aitask-reviewguide-classify`](aitask-reviewguide-classify/) | Classify a review guide by assigning metadata and finding similar guides |
 | [`/aitask-reviewguide-merge`](aitask-reviewguide-merge/) | Compare two similar review guides and merge, split, or keep separate |
 | [`/aitask-reviewguide-import`](aitask-reviewguide-import/) | Import external content as a review guide with proper metadata |

@@ -22,7 +22,7 @@ Presents a list of all existing runs (both top-level and codebrowser) with file 
 
 ```bash
 ait explain-runs --list                                              # List all runs with their files
-ait explain-runs --delete .aitask-explain/aiscripts__lib__20260226_155403  # Delete a specific run
+ait explain-runs --delete .aitask-explain/src__billing__20260226_155403    # Delete a specific run
 ait explain-runs --delete-all                                         # Delete all runs
 ait explain-runs --cleanup-stale                                      # Remove stale runs (keep newest per source)
 ```
@@ -37,7 +37,7 @@ ait explain-runs --cleanup-stale                                      # Remove s
 
 **Run directory naming:**
 
-Run directories use the format `<dir_key>__<timestamp>`, where `dir_key` identifies the source directory that was analyzed (e.g., `aiscripts__lib` for `.aitask-scripts/lib/`) and `timestamp` is `YYYYMMDD_HHMMSS`. This naming allows the cleanup tools to identify which runs correspond to the same source directory and remove older duplicates.
+Run directories use the format `<dir_key>__<timestamp>`, where `dir_key` is the analyzed files' common parent directory with `/` replaced by `__` (e.g., `src__billing` for files under `src/billing/`, `_root_` when they share no directory) and `timestamp` is `YYYYMMDD_HHMMSS`. This naming allows the cleanup tools to identify which runs correspond to the same source directory and remove older duplicates.
 
 **Run directory structure:**
 
@@ -57,7 +57,7 @@ Codebrowser runs are stored under `.aitask-explain/codebrowser/<dir_key>__<times
 
 Remove stale aitask-explain run directories, keeping only the newest run per source directory key. This prevents disk usage from growing unboundedly as new analysis runs are generated.
 
-Stale cleanup also happens automatically when the `/aitask-explain` skill generates new data and at codebrowser TUI startup — this command is for manual cleanup or automation.
+Stale cleanup also happens automatically: the `/aitask-explain` skill cleans `.aitask-explain/` each time it generates new data, and the code browser cleans `.aitask-explain/codebrowser/` when it starts. This command is for manual cleanup or automation.
 
 ```bash
 ait explain-cleanup --all                                   # Clean both top-level and codebrowser runs

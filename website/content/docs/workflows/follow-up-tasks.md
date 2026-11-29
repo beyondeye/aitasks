@@ -48,11 +48,11 @@ For example, you are working on task t195, adding keyboard navigation to the fro
 
 ## Automatic Upstream-Defect Follow-up
 
-In the flows above, you ask the agent to create or update a task. `/aitask-pick` also offers one on its own: after you approve "Commit changes" at the review step, when the just-committed plan file documents an *upstream defect* (a separate, pre-existing bug surfaced during diagnosis in a different script, helper, or module), the skill offers to spawn a fresh `bug` aitask for it with the diagnostic chain of reasoning pre-loaded into the body. See [Upstream Defect Follow-up]({{< relref "/docs/workflows/upstream-defect-followup" >}}) for the plan-file contract, the parsing modes, and the seeded task structure.
+In the flows above, you ask the agent to create or update a task. `/aitask-pick` also offers one on its own: after you approve "Commit changes" at the review step, when the just-committed plan file documents an *upstream defect* (a separate, pre-existing bug surfaced during diagnosis in a different script, helper, or module), the skill offers to spawn a fresh `bug` aitask for it with the diagnostic chain of reasoning pre-loaded into the body. See [Upstream Defect Follow-up]({{< relref "/docs/workflows/upstream-defect-followup" >}}) for the plan bullet it reads, the two ways the bullet is read (as listed, or a re-read of the whole plan when it names no defect), and the task it creates.
 
 ## Automatic Manual-Verification Follow-up
 
-After you approve "Commit changes" at the review step, and after the upstream-defect offer, `/aitask-pick` offers to queue a standalone manual-verification task that is picked once the current task archives. It covers behavior only a human can check and automated tests cannot, such as TUI flows, live agent launches and inspecting files on disk. See [Manual Verification → Post-Implementation Follow-up]({{< relref "/docs/workflows/manual-verification#post-implementation-follow-up-step-8c" >}}) for the candidate discovery and seeded checklist.
+After you approve "Commit changes" at the review step, and after the upstream-defect offer, `/aitask-pick` offers to queue a standalone manual-verification task that is picked once the current task archives. It covers behavior only a human can check and automated tests cannot, such as TUI flows, live agent launches and inspecting files on disk. [Manual Verification]({{< relref "/docs/workflows/manual-verification" >}}#after-a-task-is-committed) covers the offer and when it is made, and [Where checklists are seeded]({{< relref "/docs/development/manual-verification" >}}#where-checklists-are-seeded) covers the candidate discovery and the seeded checklist.
 
 ## Automatic Risk-Mitigation Follow-up
 

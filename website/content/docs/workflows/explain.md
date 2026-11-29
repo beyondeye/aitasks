@@ -6,99 +6,33 @@ description: "Use code evolution history to rebuild understanding of why code ex
 depth: [intermediate]
 ---
 
-When AI agents accelerate development, teams can ship features faster than they can understand them. Code that works perfectly may still be opaque — nobody knows why it exists, which task motivated it, or how its design evolved. This gap between code velocity and code comprehension is what Margaret Storey calls [cognitive debt](https://margaretstorey.com/blog/2026/02/09/cognitive-debt/): "the debt compounded from going fast lives in the brains of the developers." The [`/aitask-explain`](../../skills/aitask-explain/) skill addresses this by tracing code back through the aitask and aiplan records that document every change's purpose.
+Use [`/aitask-explain`]({{< relref "/docs/skills/aitask-explain" >}}) when you need to know why a piece of code exists: it traces each part of a file back to the tasks that changed it and the plan notes that record their reasoning. Typical moments are taking over code an agent wrote over several tasks, coming back to a module after months, looking for the change behind a bug, preparing to review code you did not write, and picking up a feature when the person who built it is not available.
 
-**The key insight: technical debt lives in the code; cognitive debt lives in developers' understanding. The aitasks framework addresses both because it stores structured records that capture the "why" behind every change.**
+Technical debt is a problem in the code itself, such as missing error handling, duplicated logic or a security gap, and it builds up when implementation takes shortcuts. [`/aitask-review`]({{< relref "/docs/skills/aitask-review" >}}) finds it and turns its findings into tasks. When agents ship code faster than a team understands it, the team also builds up what Margaret Storey calls [cognitive debt](https://margaretstorey.com/blog/2026/02/09/cognitive-debt/): gaps in the team's understanding of why the code exists. Every task picked with [`/aitask-pick`]({{< relref "/docs/skills/aitask-pick" >}}) leaves a task file, and one that goes through planning also leaves a plan file (a manual-verification task skips planning, so it has none). Both stay in the repository after the task is archived, and `/aitask-explain` reads them to close those gaps.
 
-## Cognitive Debt vs Technical Debt
+## Explain a file and its history
 
-**Technical debt** is about problems in the code itself: missing error handling, duplicated logic, unoptimized patterns, security gaps. It accumulates when teams take shortcuts in implementation. The tool for this is [`/aitask-review`](../../skills/aitask-review/), which systematically reviews code against quality standards and creates tasks from findings.
+In this example you want to understand `src/billing/invoice.py`, which several tasks have changed.
 
-**Cognitive debt** is about problems in developer understanding: nobody knows why a module was structured this way, which edge case prompted a specific guard clause, or how the architecture evolved from its original design. It accumulates when teams — or AI agents — ship changes faster than they build comprehension. The tool for this is [`/aitask-explain`](../../skills/aitask-explain/), which traces code history through structured task and plan records.
+1. Run the skill with the file:
 
-The aitasks framework is well-positioned to address cognitive debt because every change made through [`/aitask-pick`](../../skills/aitask-pick/) creates a task file (with description and metadata) and a plan file (with implementation notes, design decisions, and post-implementation feedback). These records persist in the git history even after archival, and `/aitask-explain` harvests them to reconstruct the narrative of why code exists.
+   ```
+   /aitask-explain src/billing/invoice.py
+   ```
 
-## When to Use Explain
+   A directory such as `src/billing/` explains its git-tracked text files at once (binary files in it are skipped; a binary file you name directly is included), and `src/billing/invoice.py:40-90` focuses the explanation on those lines. Without an argument, the skill asks you to **Search for files** by keyword, name or what the code does, to **Enter paths directly**, or, when earlier runs exist, to **Use existing analysis**. [File Selection]({{< relref "/docs/skills/aitask-explain" >}}#file-selection) describes the search.
+2. Choose one or more modes. **Functionality** explains what the code does, **Usage examples** finds where the project uses it, and **Code evolution** tells how it changed over time and why. If you pick only one, pick Code evolution: it is the only mode that reads the tasks and plans behind the code.
+3. Wait while the skill collects the file's history: its recent commits, the commit that last touched each line, and the task and plan files behind those commits.
+4. Read the explanation. Code evolution tells the story newest first. For this file it might say that the lines of the `apply_discount` function last changed in the task that added coupon stacking, and quote that task's plan on why rounding moved after tax.
+5. Ask about one part of the code with **Ask about specific code section**, by line range, function name or description, such as `lines 40-72` or `apply_discount`. The answer draws on the commits and tasks behind those lines. You can also **Switch analysis mode** or **Analyze different files**.
+6. Choose **Done**, then decide what to do with the collected data. **No, keep** saves it, so the next `/aitask-explain` run can offer **Use existing analysis** and skip collecting it again; you can still choose to refresh it there when the file has changed. **Yes, delete** removes it.
 
-- **Understanding AI-generated code** — When an AI agent implemented a feature over several tasks and you need to understand why specific patterns were chosen. The code evolution mode traces each section back to the task that introduced it and the plan notes that document the reasoning
-- **Onboarding to unfamiliar modules** — When joining a project or returning to code you haven't touched in months. Instead of reading just the current state, see how the module evolved, which tasks shaped it, and what design decisions were made along the way
-- **Debugging with historical context** — When a bug may be related to a recent change, use code evolution to see which tasks introduced specific code sections. The line-range-to-commit-to-task mapping lets you pinpoint exactly when and why a piece of code was added
-- **Code review preparation** — Before reviewing a pull request or module, run explain to get comprehensive background. Understanding the history helps distinguish intentional design from accidental complexity
-- **Knowledge transfer** — When a team member who implemented a feature is unavailable, the explain skill makes the implicit evolution context explicit and shareable. The structured task/plan records serve as institutional memory
+## Browse the history in the code browser
 
-## Walkthrough: Understanding a Refactored Module
-
-You need to understand `.aitask-scripts/lib/task_utils.sh`, a core library that has been modified by many tasks. You don't know the history of the file or why certain patterns exist.
-
-**1. Launch the skill**
-
-```
-/aitask-explain
-```
-
-Select "Enter paths directly" and provide `.aitask-scripts/lib/task_utils.sh`.
-
-> **Tip:** You can also choose "Search for files" to find files by keyword, name, or functionality — useful when you don't know the exact path. See [File Selection](../../skills/aitask-explain/#file-selection) for details.
-
-**2. Select analysis modes**
-
-Choose all three modes: Functionality, Usage examples, and Code evolution. This gives a comprehensive understanding in one pass.
-
-**3. Reference data generation**
-
-The skill runs `aitask_explain_extract_raw_data.sh`, which gathers the commit history (up to 50 commits), runs `git blame` to map every line to its originating commit, and copies the associated task and plan files into an isolated run directory. The Python processor then builds `reference.yaml`, which maps line ranges to commits to task IDs.
-
-**4. Review the explanation**
-
-The skill presents the analysis across all three modes. The functionality section describes the file's purpose, key functions, and data flow. The usage examples section shows where `task_utils.sh` is sourced and which scripts call its functions. The code evolution section provides a newest-first narrative — for example, it might show that lines 45-67 (the `resolve_task_file` function) were last modified in task t130 ("Support child task hierarchy") and that the plan notes for t130 explain why a recursive lookup was added.
-
-**5. Drill into a specific section**
-
-Select "Ask about specific code section" and ask about `resolve_plan_file`. The skill uses the `line_ranges` data from `reference.yaml` to identify which commits and tasks are relevant to that function, reads the corresponding task and plan files, and provides a targeted explanation combining code analysis with historical context.
-
-**6. Keep the data for later**
-
-When done, select "No, keep" at the cleanup prompt. The analysis data is preserved and can be reused next time you run `/aitask-explain` by selecting "Use existing analysis."
-
-## How It Works
-
-The explain skill builds a structured reference that connects lines of code to the tasks that created them:
-
-```
-Target files
-    |
-    v
-aitask_explain_extract_raw_data.sh
-    |-- git log --follow (commit timeline per file)
-    |-- git blame --porcelain (line-to-commit mapping)
-    |-- resolve task/plan files (copy associated aitask/aiplan files)
-    |
-    v
-aitask_explain_process_raw_data.py
-    |-- Aggregates blame lines into contiguous line ranges
-    |-- Maps ranges to commits and task IDs
-    |
-    v
-reference.yaml (line_ranges -> commits -> tasks)
-    |
-    v
-The explain skill reads reference.yaml + task/plan files -> structured explanation
-```
-
-The `reference.yaml` file is the key artifact. It contains per-file data: a commit timeline (newest first) and a list of line ranges, each annotated with which commits and task IDs contributed to those lines. This enables the skill to answer questions like "which task added lines 50-80?" by looking up the line range in the reference data.
-
-Run directories use the naming convention `<dir_key>__<timestamp>` (e.g., `aiscripts__lib__20260226_155403`), where `dir_key` identifies the source directory. When new analysis data is generated, stale runs for the same source directory are automatically cleaned up — only the newest run is kept. This also happens at codebrowser TUI startup.
-
-## Visual Exploration with the Code Browser
-
-The [code browser TUI]({{< relref "/docs/tuis/codebrowser" >}}) (`ait codebrowser`) provides a visual companion to `/aitask-explain`. Instead of a conversational session, the code browser renders explain annotations as a color-coded gutter alongside the source code, showing which aitasks contributed to each section at a glance.
-
-The recommended workflow is: use the code browser to visually scan a file's task annotations, identify sections you want to understand deeper, then press **e** to launch a full `/aitask-explain` session targeting those specific lines. The detail pane (**d**) also shows plan or task content inline for quick context without leaving the browser.
+The [code browser]({{< relref "/docs/tuis/codebrowser" >}}) (`ait codebrowser`) shows the same history as a colour-coded gutter beside the source, with the tasks behind each section. Scan a file there, select the lines you want to understand better, and press **e** to start an `/aitask-explain` session on them. The detail pane (**d**) shows the task or plan for the current line without leaving the browser.
 
 ## Tips
 
-- **Start with code evolution** — If you only pick one mode, start with code evolution. It provides the most unique value compared to what you could learn by just reading the file. Functionality and usage can often be inferred from the code itself; the "why" behind changes cannot
-- **Reuse runs across sessions** — Keep the analysis data when prompted. Subsequent sessions can reuse the cached reference data, avoiding the cost of re-running git analysis. Refresh only when the file has changed significantly
-- **Combine with review** — Use `/aitask-explain` to understand why code exists, then use [`/aitask-review`](../../skills/aitask-review/) to evaluate whether it should change. Understanding context first makes review findings more actionable
-- **Explain directories for module-level understanding** — Pass a directory path to explain all files in a module at once. The shared commit and task context across files often reveals architectural decisions that are invisible when looking at individual files
-- **Manage disk usage** — Stale runs are cleaned up automatically when new data is generated, but you can also run `./.aitask-scripts/aitask_explain_runs.sh --cleanup-stale` to manually remove older runs for the same source directory. Use `./.aitask-scripts/aitask_explain_runs.sh --list` to see all current runs, or the interactive mode to selectively delete individual runs
+- Explain a whole directory to understand a module: the commits and tasks its files share often show design decisions that no single file reveals.
+- Use `/aitask-explain` to learn why code exists, then [`/aitask-review`]({{< relref "/docs/skills/aitask-review" >}}) to judge whether it should change.
+- Kept data builds up over time, although each new run removes older runs for the same directory. `ait explain-runs --list` shows the runs, and `ait explain-runs` lets you delete them one by one; the flags are on [Explain Utilities]({{< relref "/docs/commands/explain" >}}).

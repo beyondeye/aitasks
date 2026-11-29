@@ -195,6 +195,117 @@ unpark it.`, and a [frozen]({{< relref "/docs/tuis/frozenagent" >}}) one shows
 
 The `XL_N` presets are **terminal-aware**: they compute the section height from the current terminal height so the pane-list always has room for N agent cards (2 lines each). Resizing the terminal while in an `XL_N` preset re-applies the sizing. A notification shows the new size label when you cycle.
 
+### The shadow concern picker
+
+`c` opens a checklist of the concerns in the newest [concern block]({{< relref "/docs/skills/aitask-shadow" >}}#the-concern-block) of the agent's [shadow]({{< relref "/docs/workflows/shadow-agent" >}}). Monitor and [minimonitor]({{< relref "/docs/tuis/minimonitor/how-to" >}}#how-to-pick-shadow-concerns) open the same picker, so everything below applies to both, except where the last part says otherwise. The steps for using it are in [How to Pick Shadow Concerns]({{< relref "/docs/tuis/monitor/how-to" >}}#how-to-pick-shadow-concerns).
+
+#### Layout
+
+From top to bottom: the **Concerns** title; a staleness warning, `⚠ These concerns may be stale — the agent has moved on` or `⚠ Freshness unknown — cannot tell whether these concerns are current`, when it applies; `⚠ N line(s) in this block could not be parsed — [u] inspect` when some marker lines yielded no concern; a context line (`N concern(s)`, or `N to address · M informational`, then `forward, reject, or spin off` and the block's round and time); the decision reminder; the list; the detail panel; the key hints; **OK** and **Cancel**.
+
+The list is split into **Needs addressing** (concerns whose disposition is `blocking` or `follow-up`, and concerns with no disposition) and **Informational**, which is dimmed. The two headers appear only when both groups are present.
+
+#### Rows
+
+A row reads `mark  BADGE region  profile  body`:
+
+- **Mark**: `□` unmarked, `✓` to forward, `✗` rejected (the row also dims), `»` to spin off. A row carries one of the four at a time.
+- **Badge**: `HIGH` (red), `MED` (yellow) or `LOW` (dim). For a concern that priced itself, the badge shows the priority derived from its improve side, the strongest known magnitude there, rather than the one the shadow typed. When the two disagree a `≠` follows the badge, so both facts stay visible. A concern that priced nothing keeps its stated priority and never shows `≠`.
+- **Region**: the part of the plan or code the concern targets, shortened with `…` when it does not fit. A concern with no region shows `(no region)`.
+- **Profile**: the trade profile, below.
+- **Body**: the concern text, without its `Improves:` / `Worsens:` / `Effort:` / `Disposition:` / `Verified:` trailer. The trailer is still forwarded.
+
+When the one-line form cannot fit the region, the profile and at least 12 cells of body, the row switches to its multi-line form: mark, badge and region on the first line, the body on the second, and the profile on a third, with the body shortened with `…` to keep it to its line. A concern with no profile takes two lines in that form.
+
+#### Trade profile
+
+A concern that priced itself shows its [impact vector]({{< relref "/docs/skills/aitask-shadow" >}}#the-impact-vector) on the row, for example `▲robus ▼simpl E:lo`:
+
+- `▲` marks what addressing the concern improves and `▼` what it worsens, each followed by the dimension's short label (`goal`, `corr`, `robus`, `perf`, `verif`, `maint`, `simpl`).
+- `E:lo`, `E:md` or `E:hi` is the effort, and `E:?` an effort that was not stated.
+- The arrow's colour is the magnitude: red for high, yellow for medium, grey for low, and a muted blue when the magnitude was not stated. The colour shows how much, not whether it is good or bad, so a high improve and a high worsen share a colour. An unstated magnitude also gets a `?` after its label; it is never shown as low.
+- `▲–` or `▼–` means that side was priced and the price is nothing. A side that was never priced shows no token.
+- `+N` counts the entries of a side that did not fit.
+
+A concern that states none of the three (no improve side, no worsen side, no effort) has no profile. Pricing only a cost, or only an effort, still shows one.
+
+When the row is short of space, the profile drops, in this order: the second entry of each side (counted in `+N`), the `+N` markers, the leading indent of the multi-line form, then the `?` markers. The first improve entry, the first worsen entry and the effort are never dropped, so a row never shows an improvement without its price.
+
+#### Detail panel
+
+For a block with at least one priced concern, a panel below the list spells out the focused concern's vector, one line per entry, with the full dimension name and the magnitude as a word:
+
+```text
+▲correctness (high)
+▲verification (medium)
+▼simplicity (low)
+▼performance (unspecified)
+```
+
+- It follows the focus as you move with **↑**/**↓**, and is filled as soon as the picker opens.
+- It shows only the vector: no body, region or disposition, which are on the row above it.
+- A side that was never priced reads `not priced`, and `Worsens: nothing.` reads `nothing`. A focused concern with no vector reads `no impact vector`, so the previous concern's vector never stays on screen.
+- It needs no key. It appears when the dialog's normal height (80% of the screen) has room for at least two entry lines beyond the rest of the dialog, and takes only the lines it has entries for, up to 8. To find that room it hides the decision reminder first. Below that it does not appear, and the row's profile remains the data.
+- A dimension name is never cut. Where the panel is too narrow for `name (magnitude)`, every line drops the magnitude word and keeps the name; the arrow's colour still carries the magnitude. Where the longest name no longer fits, the panel does not appear.
+- Entries that do not fit its lines are counted with `+N`, never dropped silently.
+
+#### Decision reminder
+
+For a block with at least one priced concern, a picker at least 80 columns wide and 24 rows tall shows one line above the list:
+
+```text
+fwd: obligation or pure win · spin: net-positive or costly · rej: worsens ≥ improves
+```
+
+Forward a concern whose improve side touches something the change is obliged to deliver, or that is a pure win at low effort. Spin it off when it is real and net-positive but obliges nothing, or costs medium effort or more. Reject it when the worsen side is at least as large as the improve side. Below that size the key hints and the list keep the room.
+
+#### Keys
+
+| Key | Action |
+|-----|--------|
+| `↑` / `↓` | Move between concerns |
+| `Space` | Mark the focused concern to forward (`✓`); press again to clear |
+| `r` | Mark it rejected (`✗`); press again to clear |
+| `t` | Mark it to spin off as its own draft task (`»`); press again to clear |
+| `e` | Edit the clipboard payload of the concerns marked to forward. Refused when nothing is marked. In the editor, `ctrl+s` saves (an empty text is refused) and `Esc` returns without keeping the edit |
+| `R` | Open the rejected list |
+| `u` | Show the lines of the block that could not be parsed, with the raw block; `q` or `Esc` returns. With nothing unparsed it says so |
+| `Enter` / **OK** | Confirm |
+| `Esc` / **Cancel** | Cancel: nothing is copied or saved |
+
+Setting one mark on a row clears the others. There are no keys that mark every row. At 30 columns and below, **OK** and **Cancel** are hidden and the key hints switch to a short form; 24 columns is the narrowest width the picker is built for. When the dialog's content does not fit 80% of the screen height, it uses the full height so the key hints stay visible.
+
+Inside the picker these keys belong to the picker: monitor's own `r` (refresh), `t` (scroll to tail), `e` (launch a shadow) and `R` (restart task) do not reach monitor while it is open.
+
+#### Rejected list
+
+`R` lists what is recorded for this task in the shadow's [rejection store]({{< relref "/docs/skills/aitask-shadow" >}}#rejection-suppression): each entry shows its id and who recorded it (`picker` for a rejection, `spinoff` for a concern spun off into its own task), then the concern line. `Space` marks an entry to bring back, `Enter` hands the marks to the picker, and `q` or `Esc` closes the list without marks. Marks from several visits add up.
+
+`R` opens no list when there is nothing to show. It reports `No previously rejected concerns for this task` for an empty store, and warns `No task id for this pane — rejection store unavailable` when the agent's window carries no task id. The second message tells you before you confirm that rejections made here cannot be kept.
+
+#### What confirming does
+
+Nothing is copied or saved until you confirm. Cancelling discards every mark, every un-rejection and any edit.
+
+- **Forwarded concerns** go to the system clipboard: the line `I have some concerns: please verify them and if valid please address them`, a blank line, then each marked concern as `- [priority | region] body`, trailer included, in the block's order. The toast says `Concerns copied to clipboard.`, or `Edited payload copied to clipboard.` when your edit was used. When the forward marks changed after you saved an edit, the regenerated payload is copied and a warning says your edit was discarded. Nothing is typed into any pane.
+- **Rejections** are added to the task's rejection store (`N concern(s) rejected — suppressed next round`), and un-rejections removed from it (`N concern(s) un-rejected`). The store always receives the concern's original text, never an edited payload.
+- **Spin-offs** become draft tasks in `aitasks/new/`, each with the concern's priority, the `shadow-concern` label, and a follow-up link to the task under review (`followup_kind: review_finding`). Drafts claim no task number and commit nothing; finalize them with `ait create`. The toast lists the draft paths and a selector for the batch. Spun-off concerns are also recorded in the rejection store, so the shadow stops raising them. A concern already spun off for this task is skipped with a count. When the drafts are created but the store write fails, the warning says so: the concern will come back next round, and spinning it off again would duplicate the draft.
+- **No task id.** When the agent's window has no task id, nothing is saved, and a warning names what was skipped (`Rejections not persisted`, `spin-off skipped`).
+- **Store errors** are reported: `Rejection store busy — try again` when another writer holds it, and `Rejection store unusable — not retrying (…)` when it cannot be written at all.
+- A second confirmation for the same task is refused while the first one's saving and drafts are still running.
+
+#### Monitor and minimonitor
+
+- **Row layout.** Minimonitor always uses the multi-line row form, because its companion pane is narrow. Monitor uses the one-line form and switches to the multi-line form only where the measured row is too narrow.
+- **Staleness.** Both show the staleness warning inside the picker. Minimonitor also keeps a staleness banner in its own pane; monitor has none, so the picker is where monitor shows it.
+- **Offers.** Minimonitor shows a toast for each fresh block of the agent it follows. Monitor marks every agent whose shadow has an unpicked block with `◆!` on its card, and shows the toast only for the selected agent.
+  - The toast reads `Shadow raised N concern(s) — press 'c' to pick`. N counts the concerns that need addressing; informational ones are counted separately, as `(+M informational)` after `concern(s)`.
+  - Minimonitor appends `(round N)` when the block carries a round header. Monitor's toast names no round; the picker's context line shows it.
+  - Both append `(⚠ STALE — agent moved on)` when the agent has produced output since the shadow last read it, and `(⚠ freshness unknown)` when that cannot be told.
+  - Each block is offered once. A new round is a new block, so it is offered again even when its concerns repeat the last round's.
+  - A clean round raises no toast. A block whose concern lines cannot be parsed raises no toast either: minimonitor shows a warning once per shadow pane, and monitor keeps the `◆!` badge until **c** reports what went wrong. Monitor offers nothing for a parked or frozen agent.
+- **Auto-recheck.** Minimonitor's auto-recheck loop pauses while the picker is open.
+
 ### Configuration
 
 Monitor reads its configuration from `aitasks/metadata/project_config.yaml`. The relevant keys live under `tmux` and `tmux.monitor`:

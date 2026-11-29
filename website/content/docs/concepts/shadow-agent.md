@@ -57,7 +57,8 @@ Step-by-step guides:
 
 ## See also
 
-- [Shadow Agent]({{< relref "/docs/workflows/shadow-agent" >}}) — everything a shadow can do, how to configure it, and what keeps it advisory
+- [Shadow Agent]({{< relref "/docs/workflows/shadow-agent" >}}) — launching a shadow, what to ask it, configuring it, and what keeps it advisory
+- [`/aitask-shadow`]({{< relref "/docs/skills/aitask-shadow" >}}) — every shortcode, the review tiers, the finding format and the concern block
 - [Minimonitor]({{< relref "/docs/tuis/minimonitor" >}}) — the companion sidebar that launches and reads shadows
 - [Monitor]({{< relref "/docs/tuis/monitor" >}}) — launching from the agent list, and the shadow preview column
 

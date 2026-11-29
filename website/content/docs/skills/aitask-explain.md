@@ -13,6 +13,7 @@ Explain files in the project by providing detailed analysis of their functionali
 ```
 /aitask-explain                     # Interactive: select files and analysis mode
 /aitask-explain path/to/file.sh     # Direct: explain a specific file
+/aitask-explain src/app.py:10-50    # Direct: focus the explanation on lines 10-50
 /aitask-explain src/lib/            # Direct: explain all git-tracked files in a directory
 ```
 
@@ -22,7 +23,7 @@ Explain files in the project by providing detailed analysis of their functionali
 
 1. **File selection** — Choose files via three methods: reuse data from a previous explain run, search the project using the file-select interface, or enter file/directory paths directly. Directories are automatically expanded to all git-tracked text files within them
 2. **Mode selection** — Choose one or more analysis modes (multi-select): Functionality (what the code does), Usage examples (how it is used in the project), Code evolution (how it changed over time, traced through commits and aitasks)
-3. **Generate reference data** — Gathers git commit history and blame data for each file, extracts associated task and plan files, and produces a structured `reference.yaml` mapping line ranges to commits to task IDs. Each run creates an isolated directory under `.aitask-explain/<dir_key>__<timestamp>/`, where `dir_key` identifies the source directory (e.g., `aiscripts__lib` for `.aitask-scripts/lib/`). Stale runs for the same source directory are automatically cleaned up
+3. **Generate reference data** — Gathers the last 50 commits of each file (following renames) and the commit that last touched each line, extracts associated task and plan files, and produces a structured `reference.yaml` that groups lines into ranges and maps each range to the commit that last touched it and that commit's task. Each run creates an isolated directory under `.aitask-explain/<dir_key>__<timestamp>/`, where `dir_key` is the analyzed files' common parent directory with `/` replaced by `__` (e.g., `src__billing` for files under `src/billing/`; `_root_` when they share no directory). Stale runs for the same source directory are automatically cleaned up
 4. **Analysis and explanation** — Functionality covers purpose, key components, data flow, error handling, and design patterns. Usage examples searches the project for real imports, references, and call sites. Code evolution presents a newest-first narrative of how the code evolved, citing specific commits and linking to the tasks and plan notes that motivated each change
 5. **Interactive follow-up** — Ask about specific code sections (by line range, function name, or description), switch analysis modes, or analyze different files. Reference data is reused across follow-ups within the same session
 6. **Cleanup** — Choose to delete the run directory or keep it for reuse in future sessions
@@ -49,25 +50,25 @@ The same file search interface is also available in [`/aitask-explore`](../aitas
 
 ## Run Management
 
-Run data is stored under `.aitask-explain/` with one directory per run, using the naming convention `<dir_key>__<timestamp>` (e.g., `aiscripts__lib__20260226_155403`). The `dir_key` identifies the source directory that was analyzed, allowing cleanup tools to identify and remove older runs for the same source. Each directory contains `files.txt` (analyzed files), `reference.yaml` (structured reference data), and `tasks/` + `plans/` subdirectories with extracted aitask and aiplan files. Codebrowser runs are stored under `.aitask-explain/codebrowser/` with the same structure.
+Run data is stored under `.aitask-explain/` with one directory per run, using the naming convention `<dir_key>__<timestamp>` (e.g., `src__billing__20260226_155403`). The `dir_key` identifies the source directory that was analyzed, allowing cleanup tools to identify and remove older runs for the same source. Each directory contains `files.txt` (analyzed files), `reference.yaml`, and `tasks/` + `plans/` subdirectories with extracted aitask and aiplan files. For each file, `reference.yaml` holds a commit timeline, newest first, and the file's contiguous line ranges, each mapped to the commit that last touched it and to that commit's task. Codebrowser runs are stored under `.aitask-explain/codebrowser/` with the same structure.
 
-Stale runs (older runs for the same source directory) are automatically cleaned up when new analysis data is generated and at codebrowser TUI startup. You can also trigger cleanup manually:
+Stale runs (older runs for the same source directory) are automatically cleaned up when new analysis data is generated, and the code browser removes its own stale runs under `.aitask-explain/codebrowser/` when it starts. You can also trigger cleanup manually with [`ait explain-runs`]({{< relref "/docs/commands/explain" >}}):
 
 ```bash
 # List all runs (top-level and codebrowser)
-./.aitask-scripts/aitask_explain_runs.sh --list
+ait explain-runs --list
 
 # Interactive deletion with fzf
-./.aitask-scripts/aitask_explain_runs.sh
+ait explain-runs
 
 # Delete a specific run
-./.aitask-scripts/aitask_explain_runs.sh --delete .aitask-explain/aiscripts__lib__20260226_155403
+ait explain-runs --delete .aitask-explain/src__billing__20260226_155403
 
 # Delete all runs
-./.aitask-scripts/aitask_explain_runs.sh --delete-all
+ait explain-runs --delete-all
 
 # Remove stale runs (keep newest per source directory)
-./.aitask-scripts/aitask_explain_runs.sh --cleanup-stale
+ait explain-runs --cleanup-stale
 ```
 
 ## Visual Browsing
