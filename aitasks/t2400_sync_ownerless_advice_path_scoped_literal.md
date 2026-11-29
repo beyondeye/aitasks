@@ -50,3 +50,14 @@ Build the sweep's ownerless message from `ait_ownerless_recovery_hint`, for the
 states where its commands are verified, and give other states a manual-review
 message. Update `tests/test_sync_auto_commit_scoping.sh` Test 7, which pins the
 current `./ait git add` text.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2378** id=2026-11-29T16:41:33Z.2b534e27be8b78306a7a32ec from=t2378 from_verified=yes at=2026-11-29T16:41:33Z base=517c66544a26e474968c73b3ee8355c203c09287 base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2378's review, which deferred this item here because it touches aitask_sync.sh. Tree-relative to t2378's branch aitask/t2378_guarded_claim_blocked_by_live_session_dirty_data_worktree. Check main before relying on it.
+> | 
+> | The guarded claim's refusal report (aitask_pick_own.sh `_pct_field`) and the sync sweep (aitask_sync.sh `_pct_encode`) percent-encode the same characters (%25 %7C %0A %0D) in two separate implementations. While you change the sweep's ownerless message, consider moving one encoder into lib/task_utils.sh and using it from both, so that a change to the field convention cannot reach only one of them.
+> | 
+> | Also relevant: in t2378, `ait_ownerless_recovery_hint` no longer appends the `--commit-unowned` alternative. It is strictly per-file. If the sweep's message keeps that bulk option, it must add it itself.
