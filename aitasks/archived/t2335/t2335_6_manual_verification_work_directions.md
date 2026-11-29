@@ -3,7 +3,7 @@ priority: medium
 effort: low
 depends: [t2335_5]
 issue_type: manual_verification
-status: Implementing
+status: Done
 labels: [sitrep, tui, trails]
 active_gates: []
 active_gates_filtered: []
@@ -14,7 +14,8 @@ premise_baseline: c443f811efd914e808d99dce252774f7a6f398de @ 2026-11-19 05:12
 assigned_to: dario-e@beyond-eye.com
 anchor: 2175
 created_at: 2026-11-19 05:12
-updated_at: 2026-11-29 18:16
+updated_at: 2026-11-29 18:20
+completed_at: 2026-11-29 18:20
 ---
 
 ## Goal

@@ -3,12 +3,12 @@ priority: high
 effort: high
 depends: []
 issue_type: feature
-status: Ready
+status: Done
 labels: [sitrep, trails, tui, skills]
-children_to_implement: [t2335_6]
 anchor: 2175
 created_at: 2026-11-19 05:12
-updated_at: 2026-11-29 17:36
+updated_at: 2026-11-29 18:20
+completed_at: 2026-11-29 18:20
 ---
 
 ## Problem
