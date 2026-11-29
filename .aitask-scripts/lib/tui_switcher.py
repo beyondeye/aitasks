@@ -1760,8 +1760,7 @@ class TuiSwitcherOverlay(ModalScreen):
                 cmd = self._get_launch_command(name, project_root)
                 self._spawn_in_session(name, cmd)
             # Cross-session: teleport the attached client to the selected
-            # session. Per agent_launch_utils.switch_to_pane_anywhere's
-            # precedent, the target-window operation runs first (setting the
+            # session. The target-window operation runs first (setting the
             # selected session's active window or creating it), then the
             # switch-client call lands the client there.
             self._teleport_if_cross()

@@ -26,9 +26,11 @@
 #   SITREP_FOCUSED:<pane>
 #   SITREP_WARN:<item>    0+ lines after an exit-0 line: companion_not_spawned,
 #                         tui_not_spawned:<why>, tui_moved, tui_not_moved,
-#                         focus_failed, focus_skipped, focus_not_restored
+#                         focus_failed, focus_skipped
 #   SITREP_FOCUS_FAILED:<pane>                 exit 1 (it exists; switching to it
-#                                              failed; --no-select never switches)
+#                                              failed, or no single writable
+#                                              terminal views the caller's pane;
+#                                              --no-select never switches)
 #   SITREP_REFUSED:<reason>                    exit 1
 #     reasons: not_in_tmux, no_session (also an unknown --session), root:<why>,
 #     lock_busy, lookup_failed, no_command, window_list_failed, launch:<why>,

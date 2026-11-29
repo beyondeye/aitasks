@@ -392,11 +392,14 @@ selected agent's (or switcher session's) session; `--session` must name an
 existing session (exact `has-session -t =<s>`), else `SITREP_REFUSED:no_session`.
 It returns `SitrepSpawn(status, pane, window, detail, tui)` with status
 `spawned`, `added_tui`, `respawned_agent`, `focused`, `focus_failed` (a sitrep
-exists but switching to it failed — reported, never claimed as focused;
-`--no-select` / `select_window=False` reuses it without switching) or `refused`.
+exists but the initiator was not moved to it, which the open reports instead
+of claiming the focus; its detail is `focus_failed`, `focus_skipped`,
+`focus_absent` or `focus_<reason>` for a missing inference, see **The initiator
+is inferred**; `--no-select` /
+`select_window=False` reuses it without switching) or `refused`.
 `pane` is always the agent's pane; `detail` is a comma-joined warning list
 (`companion_not_spawned`, `tui_not_spawned:<why>`, `tui_moved`, `tui_not_moved`,
-`focus_failed`, `focus_skipped`, `focus_not_restored`), one `SITREP_WARN:`
+`focus_failed`, `focus_skipped`), one `SITREP_WARN:`
 line each. `--root` is
 validated once, inside the Python parsers (`sitrep_cli.root_arg`: empty or a `..`
 segment → exit 2, every spelling, abbreviations disabled).
@@ -416,8 +419,9 @@ segment → exit 2, every spelling, abbreviations disabled).
   The TUI (`ait sitrep tui --root <root>`, `monitor_core.sitrep_tui_command`) is
   a detached `split-window -v -l 40%` under the agent; the minimonitor is
   `maybe_spawn_minimonitor(..., agent_pane=, explicit=True,
-  force_companion=True, full_height=True)` — tmux `-f`, so it is a full-height
-  right column rather than a split of the agent's cell. The sitrep window always
+  force_companion=True, full_height=True, detached=True)` — tmux `-f`, so it is
+  a full-height right column rather than a split of the agent's cell, and `-d`
+  with no refocus, so it never changes the window's active pane. The sitrep window always
   gets one, whatever `tmux.minimonitor.auto_spawn` or
   `companion_window_prefixes` say (the occupancy, pane-count and lock gates
   still apply). The `agent-` prefix keeps the agent a normal agent for the
@@ -427,8 +431,8 @@ segment → exit 2, every spelling, abbreviations disabled).
 
   | agent | TUI | action | status |
   |---|---|---|---|
-  | live | live | focus the agent | `focused` / `focus_failed` |
-  | — | — | new window: agent, then the TUI (a TUI failure is a warning) | `spawned` |
+  | live | live | jump the inferred initiator to the agent | `focused` / `focus_failed` |
+  | — | — | new window (`-d`): agent, then the TUI (a TUI failure is a warning) | `spawned` |
   | live | — | split the TUI under the agent | `added_tui` |
   | — | live, agent slot empty | `split-window -v -b -l 60%` above the TUI | `respawned_agent` |
   | — | live, slot occupied | new window with the agent; `join-pane -d` moves the TUI under it | `spawned` + `tui_moved` |
@@ -446,16 +450,67 @@ segment → exit 2, every spelling, abbreviations disabled).
   its companion, the one TUI moves to the new agent, and each window then lists
   exactly one agent pane — so each window's minimonitor follows the right one.
   A respawned agent gets the companion cleanup hook (`window_companion_pane`).
-- **Focus.** Every role split is detached (`TmuxLaunchConfig.split_detached`,
-  tmux `-d`). On `added_tui` / `respawned_agent` the window's active pane is
-  read first; with `select_window` the client then switches to the agent,
-  without it the original active pane is reselected if the companion spawn moved
-  it (`focus_not_restored` when that fails).
-- **Cold jump from another session.** `new-window` selects the new window only
-  inside the target session, so a `spawned` call made from another session
-  moves the client that asked, read at launch from the caller's pane
-  (`_sitrep_launch_client`; a control client is refused). The identity check
-  and the move are one tmux dispatch, `switch_client_to_pane`
+- **Focus contract.** tmux keeps one current window per session, shared by
+  every client viewing it, and one active pane per window. So `spawn_sitrep`
+  distinguishes a *client switch* (it chooses a client's session, window or
+  pane) from a *shared-view change* (a session's current window or a window's
+  active pane changes, and every viewer of it sees that).
+  - **Never:** switching any client other than the inferred initiator, and
+    changing any selection as a side effect of *creating* something. The new
+    window (`new-window -d`), every role split
+    (`TmuxLaunchConfig.split_detached`) and the companion (`detached=True`) are
+    created detached; nothing is refocused and no active pane is restored, so a
+    viewer who picks another pane during a repair keeps it.
+  - **Expected shared-view changes:**
+    1. The guarded jump (below) makes the agent's window the current window of
+       its session and the agent its active pane. Every client viewing that
+       session at that moment sees it: on a cross-session jump, the
+       destination session's existing viewers; on a same-session one, every
+       other viewer of it, including one that attached after the inference.
+       No other client's session changes.
+    2. The relocation (`join-pane -d`) takes the TUI out of its occupied
+       window; a viewer whose active pane was the TUI falls back to another
+       pane of that same window (tmux's choice). Its session and window are
+       unchanged.
+- **The initiator is inferred.** With `select_window`, `_sitrep_initiator`
+  reads `list-clients` once, right after the role lookup and before anything
+  is created (one server-wide read: it does not depend on `-t` or on which
+  client routes the command, so a control-routed `monitor.tmux_run` is fine).
+  - The candidates are the clients whose current pane is the caller's pane
+    (`caller_pane`, the `TMUX_PANE` of the process that asked) and that are
+    neither control clients nor read-only (`#{client_readonly}`; a read-only
+    terminal reports control 0 but cannot type, so it never asked).
+  - Exactly one candidate is the inferred initiator. None is `no_client`; two or
+    more are `ambiguous` (clients of one session share the current window, so
+    they cannot be told apart); a row that cannot be parsed fails the read
+    closed (`unreadable`, because it could hide a second viewer); a missing or
+    malformed caller pane is `no_pane`.
+  - `display-message -t <caller pane>` is not used: with nobody viewing the
+    caller's session it names a terminal in another session, and with two
+    viewers it names the newest (measured on tmux 3.8 and 3.3a).
+  - tmux records no trigger-time client, so the rule infers the requester and
+    can be wrong. Between the key press and the read, the initiator can leave the pane while
+    a writable bystander who was already viewing it stays, or leave while one
+    other writable client arrives; input can also come from `send-keys`. The
+    lone remaining viewer is then moved: still at most one client, and only one
+    on the caller's pane.
+  - Without an inference nothing is moved. `focused` then reports
+    `focus_failed` with detail `focus_no_client` / `focus_ambiguous` /
+    `focus_unreadable` / `focus_no_pane`; a spawn or repair warns
+    `focus_skipped` for `ambiguous` / `unreadable` and is silent for
+    `no_client` / `no_pane`.
+- **The jump.** Every move is `switch_client_to_pane` of the inferred
+  initiator: on `focused`; at the end of a repair (`added_tui` /
+  `respawned_agent`); and on a cold spawn. There an initiator in the target
+  session is moved immediately after the agent window exists and is stamped,
+  before the TUI split, the relocation and the companion, and only while it is
+  still in its inferred session and on the caller pane (`from_session` and
+  `from_pane`, checked in the same dispatch as the move). The move is pinned to
+  that session's id, so the initiator never changes session. A user who
+  navigates during startup, including between the creation and the stamp,
+  therefore stays where they went; the jump then reports `left`, silently. An initiator in another session is moved after the companion,
+  wherever it went during startup.
+  The identity check and the move are one tmux dispatch, `switch_client_to_pane`
   (`lib/agent_launch_utils.py`). It is an `if-shell -F` whose condition must
   EXACTLY match that client's name AND pid, followed by one
   `switch-client -c <name> -t $S:@W.%P`. The full target makes tmux refuse a
@@ -477,6 +532,22 @@ segment → exit 2, every spelling, abbreviations disabled).
     `focus_skipped` warning. This happens on older tmux when it resolves another
     terminal, including when the initiator has detached while another terminal
     stays attached.
+  - Only for the early same-session jump: the initiator is attached but no
+    longer in its session on the caller pane (`left`), and nothing moves,
+    silently. The pane test passes when the caller pane is its window's active
+    pane and the initiator is in that window's `#{window_active_clients_list}`.
+    It cannot use the `#{L:}` client loop, because inside it `#{pane_id}` is
+    the dispatch target's pane, not each client's (measured on tmux 3.8 and
+    3.3a). The session test is needed beside it: a session of the same group
+    shares the window and its active pane, so a client that switched to it
+    passes the pane test. It is `#{==:#{client_session},#{session_name}}`
+    with the dispatch targeted at `$S:@W.%P` (the source session's id, the
+    caller pane's window id): inside the loop `client_session` is each
+    client's own and `session_name` the target's, both expanded by tmux, so no
+    session name is spliced and any name tmux accepts works, spaces included.
+    For the same reason the destination's session id is read from the session
+    name (`tmux_session_scope_target`, passed as an argv value), not from the
+    agent pane, whose read can name any session of the group.
   - A tmux error warns `focus_failed`.
 - **Agent exit.** The TUI is a real sibling for the cleanup hook, so a dead
   agent pane is removed and the TUI and minimonitor stay (the minimonitor is

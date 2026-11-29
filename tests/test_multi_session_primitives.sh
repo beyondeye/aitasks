@@ -60,80 +60,70 @@ assert_eq "discover_aitasks_sessions callable" "DISCOVER_CALLABLE:True" "${lines
 assert_eq "switch_to_pane_anywhere callable" "SWITCH_CALLABLE:True" "${lines[3]:-}"
 assert_eq "switch_to_pane_anywhere signature" "SWITCH_PARAMS:pane_id,client" "${lines[4]:-}"
 
-# --- Tier 1b: switch_to_pane_anywhere call ordering (mock-based, no tmux) ---
+# --- Tier 1b: switch_to_pane_anywhere call shape (mock-based, no tmux) ---
 
+# ONE id read, then ONE full-target switch-client (t2372): tmux validates the
+# whole `$S:@W.%P` target before moving anything, so a pane that dies after the
+# read never leaves the client in the destination session on another pane.
 out=$(PYTHONPATH="$LIB_DIR" "$PY" <<'PY'
 import subprocess
 from unittest.mock import patch, MagicMock
 import agent_launch_utils as u
 
-calls = []
+IDS = "#{session_id}\t#{window_id}"
 
-def fake_run(cmd, *args, **kwargs):
-    calls.append(cmd)
-    result = MagicMock()
-    result.returncode = 0
-    # display-message calls read the format string from position 4.
-    if len(cmd) >= 4 and cmd[1:3] == ["-u", "display-message"]:
-        fmt = cmd[-1]
-        if fmt == "#{session_name}":
-            result.stdout = "mysess\n"
-        elif fmt == "#{window_index}":
-            result.stdout = "2\n"
+
+def run_case(pane, *, ids="$3\t@7\n", ids_rc=0, switch_rc=0, **kw):
+    calls = []
+
+    def fake_run(cmd, *args, **kwargs):
+        calls.append(cmd)
+        result = MagicMock()
+        if cmd[1:3] == ["-u", "display-message"] and cmd[-1] == IDS:
+            result.returncode, result.stdout = ids_rc, ids
         else:
-            result.stdout = ""
-    else:
-        result.stdout = ""
-    return result
+            result.returncode, result.stdout = switch_rc, ""
+        return result
 
-with patch.object(subprocess, "run", side_effect=fake_run):
-    ok = u.switch_to_pane_anywhere("%42")
+    with patch.object(subprocess, "run", side_effect=fake_run):
+        ok = u.switch_to_pane_anywhere(pane, **kw)
+    return ok, [" ".join(c[1:]) for c in calls]
 
-print("OK:" + str(ok))
-print("NCALLS:" + str(len(calls)))
-print("CMD0:" + " ".join(calls[0][1:]) if calls else "CMD0:")
-print("CMD1:" + " ".join(calls[1][1:]) if len(calls) > 1 else "CMD1:")
-print("CMD2:" + " ".join(calls[2][1:]) if len(calls) > 2 else "CMD2:")
-print("CMD3:" + " ".join(calls[3][1:]) if len(calls) > 3 else "CMD3:")
-print("CMD4:" + " ".join(calls[4][1:]) if len(calls) > 4 else "CMD4:")
+
+ok, calls = run_case("%42")
+print(f"HAPPY:{ok}|{len(calls)}")
+print("CMD0:" + (calls[0] if calls else ""))
+print("CMD1:" + (calls[1] if len(calls) > 1 else ""))
+ok, calls = run_case("%42", client="/dev/pts/7")
+print(f"CLIENT:{ok}|{len(calls)}")
+print("CMD1C:" + (calls[1] if len(calls) > 1 else ""))
+for label, kw in (("MALFORMED", {"ids": "mysess\t2\n"}),
+                  ("HALFIDS", {"ids": "$3\n"}),
+                  ("READFAIL", {"ids_rc": 1}),
+                  ("SWITCHFAIL", {"switch_rc": 1})):
+    ok, calls = run_case("%42", **kw)
+    print(f"{label}:{ok}|{sum('switch-client' in c for c in calls)}")
+for pane in ("", "42", "=s:1", "%4x"):
+    ok, calls = run_case(pane)
+    print(f"BADPANE:{ok}|{len(calls)}")
 PY
 )
 mapfile -t lines <<<"$out"
-assert_eq "switch_to_pane_anywhere returns True on happy path" "OK:True" "${lines[0]:-}"
-assert_eq "issues 5 tmux calls"                                 "NCALLS:5" "${lines[1]:-}"
-assert_contains "call 0 is display-message session"  "display-message -p -t %42 #{session_name}" "${lines[2]:-}"
-assert_contains "call 1 is display-message window"   "display-message -p -t %42 #{window_index}" "${lines[3]:-}"
-assert_contains "call 2 is switch-client"            "switch-client -t =mysess" "${lines[4]:-}"
-assert_contains "call 3 is select-window"            "select-window -t =mysess:2" "${lines[5]:-}"
-assert_contains "call 4 is select-pane"              "select-pane -t %42" "${lines[6]:-}"
-
-# With a client, switch-client names it (-c) and the rest is unchanged (t2338).
-out=$(PYTHONPATH="$LIB_DIR" "$PY" <<'PY'
-import subprocess
-from unittest.mock import patch, MagicMock
-import agent_launch_utils as u
-
-calls = []
-
-def fake_run(cmd, *args, **kwargs):
-    calls.append(cmd)
-    result = MagicMock()
-    result.returncode = 0
-    fmt = cmd[-1] if cmd[1:3] == ["-u", "display-message"] else ""
-    result.stdout = {"#{session_name}": "mysess\n", "#{window_index}": "2\n"}.get(fmt, "")
-    return result
-
-with patch.object(subprocess, "run", side_effect=fake_run):
-    ok = u.switch_to_pane_anywhere("%42", client="/dev/pts/7")
-print("OK:" + str(ok))
-print("CMD2:" + " ".join(calls[2][1:]))
-print("CMD3:" + " ".join(calls[3][1:]))
-PY
-)
-mapfile -t lines <<<"$out"
-assert_eq "switch_to_pane_anywhere(client=) returns True" "OK:True" "${lines[0]:-}"
-assert_contains "call 2 names the client" "switch-client -c /dev/pts/7 -t =mysess" "${lines[1]:-}"
-assert_contains "call 3 is still select-window" "select-window -t =mysess:2" "${lines[2]:-}"
+assert_eq "switch_to_pane_anywhere: happy path, exactly 2 tmux calls" "HAPPY:True|2" "${lines[0]:-}"
+assert_contains "call 0 is the one id read" \
+    "display-message -p -t %42 #{session_id}	#{window_id}" "${lines[1]:-}"
+assert_contains "call 1 is ONE full-target switch-client" \
+    "switch-client -t \$3:@7.%42" "${lines[2]:-}"
+assert_eq "switch_to_pane_anywhere(client=): 2 calls" "CLIENT:True|2" "${lines[3]:-}"
+assert_contains "the full-target switch names the client (-c)" \
+    "switch-client -c /dev/pts/7 -t \$3:@7.%42" "${lines[4]:-}"
+assert_eq "names instead of ids: False, no switch"     "MALFORMED:False|0" "${lines[5]:-}"
+assert_eq "a session id without a window id: no switch" "HALFIDS:False|0" "${lines[6]:-}"
+assert_eq "a failed id read: False, no switch"          "READFAIL:False|0" "${lines[7]:-}"
+assert_eq "a failed switch-client: False"               "SWITCHFAIL:False|1" "${lines[8]:-}"
+for i in 9 10 11 12; do
+    assert_eq "a non-%N pane id: False and no tmux call (line $i)" "BADPANE:False|0" "${lines[$i]:-}"
+done
 
 # switch_to_pane_anywhere returns False cleanly when tmux is unavailable.
 out=$(PYTHONPATH="$LIB_DIR" "$PY" <<'PY'
@@ -267,6 +257,133 @@ for i in 26 27 28 29 30 31; do
     assert_eq "jump: unsafe name/pid #$((i - 25)) is skipped, no call" "UNSAFE:skipped:0" "${lines[$i]:-}"
 done
 assert_eq "jump: malformed pane fails, no call" "BADPANE:failed:0" "${lines[32]:-}"
+
+# --- Tier 1c': switch_client_to_pane(from_pane=, from_session=) (t2372) ------
+# Still in that session AND on that pane. Both stages run on the caller pane
+# (-t <from_pane>); the session test sits INSIDE the client loop (each client's
+# own `client_session` — a grouped session shares the window and its active
+# pane, so the pane test alone passes there) and beside the identity in stage
+# B; each else branch says whether the identity held (`left`, never `absent`).
+# The session's id (by name, as an argv value) and the caller pane's window id
+# are read first; both stages dispatch on the id-only `$S:@W.%P`, and the
+# session test compares two tmux-expanded values, so ANY session name works.
+# The destination is pinned to that session id.
+out=$(PYTHONPATH="$LIB_DIR" "$PY" <<'PY'
+import subprocess
+from unittest.mock import patch, MagicMock
+import agent_launch_utils as u
+
+VERBS = ("display-message", "if-shell", "switch-client")
+
+
+def run(answers, pane="%42", **kw):
+    calls, queue = [], list(answers)
+
+    def fake(cmd, *a, **k):
+        i = next(n for n, w in enumerate(cmd) if w in VERBS)
+        calls.append(cmd[i:])
+        rc, out = queue.pop(0) if queue else (1, "")
+        res = MagicMock()
+        res.returncode, res.stdout = rc, out
+        return res
+    kw.setdefault("from_pane", "%9")
+    kw.setdefault("from_session", "sel_b")
+    kw = {k: v for k, v in kw.items() if v is not None}
+    with patch.object(subprocess, "run", side_effect=fake):
+        return u.switch_client_to_pane(pane, client="/dev/pts/7", client_pid="5150",
+                                       **kw), calls
+
+
+IDS = (0, "$3\t@5\n")
+SID = (0, "$8\n")                  # sel_b's own id: NOT the pane read's $3
+CWID = (0, "@4\n")                 # the caller pane's window
+PRE = [SID, CWID, IDS]
+ident = u._client_identity_condition("/dev/pts/7", "5150")
+in_sess = u._client_session_condition()
+on_pane = u._client_on_pane_condition("/dev/pts/7")
+print("ONPANE:" + on_pane)
+print("INSESS:" + in_sess)
+res, calls = run(PRE + [(0, "MOVED\n")])
+a = calls[3]
+print(f"A_MOVED:{res}:{len(calls)}")
+print("SIDREAD:" + " ".join(calls[0]))
+print("CWIDREAD:" + " ".join(calls[1]))
+print("A_HEAD:" + " ".join(a[:4]))
+print("A_COND:" + str(a[4] == u.all_of(
+    [f"#{{==:#{{L:#{{?{u.all_of([ident, in_sess])},1,}}}},1}}", on_pane])))
+print("A_THEN:" + a[5])
+print("A_ELSE:" + str(a[6] == f"display-message -p 'ABSENT:#{{L:1}}|#{{L:#{{?{ident},1,}}}}'"))
+for label, answer in (("A_LEFT", "ABSENT:1|1\n"), ("A_ABSENT", "ABSENT:1|\n")):
+    res, calls = run(PRE + [(0, answer)])
+    print(f"{label}:{res}:{len(calls)}")
+res, calls = run(PRE + [(0, "ABSENT:|L:1\n"), (0, "MOVED\n")])
+b = calls[4]
+print(f"B_MOVED:{res}:{len(calls)}")
+print("B_HEAD:" + " ".join(b[:4]))
+print("B_COND:" + str(b[4] == u.all_of([ident, in_sess, on_pane])))
+print("B_ELSE:" + str(b[6] == f"display-message -p 'SKIPPED:#{{client_name}}|#{{?{ident},1,}}'"))
+for label, answer in (("B_LEFT", "SKIPPED:/dev/pts/7|1\n"),
+                      ("B_SKIPPED", "SKIPPED:/dev/pts/9|\n"),
+                      ("B_NOCLIENT", "SKIPPED:|\n")):
+    print(label + ":" + run(PRE + [(0, "ABSENT:|L:\n"), (0, answer)])[0])
+res, _ = run(PRE + [(1, "MOVED\n")])
+print("RC_FIRST:" + res)
+for label, ans in (("SID_RC", [(1, "")]), ("SID_BAD", [(0, "sel_b\n")]),
+                   ("CWID_RC", [SID, (1, "")]), ("CWID_BAD", [SID, (0, "%9\n")])):
+    res, calls = run(ans + [CWID, IDS, (0, "MOVED\n")])
+    print(f"{label}:{res}:{len(calls)}")
+# Any name tmux accepts: it reaches tmux as an argv value only, never a format.
+res, calls = run(PRE + [(0, "MOVED\n")], from_session="my, proj")
+print(f"SPACED:{res}:" + "|".join(calls[0]) + ":" + str("my, proj" in calls[3][4]))
+for kw in ({"from_pane": "=s:1"}, {"from_pane": ""}, {"from_pane": "%9x"},
+           {"from_session": ""}, {"from_session": None}, {"from_pane": None}):
+    res, calls = run(PRE + [(0, "MOVED\n")], **kw)
+    print(f"BADFROM:{res}:{len(calls)}")
+# Unguarded: a held identity in the else text is never `left`, one id read.
+res, calls = run([IDS, (0, "ABSENT:1|1\n")], from_pane=None, from_session=None)
+print(f"NOFROM:{res}:{calls[1][3]}:{len(calls)}")
+PY
+)
+mapfile -t lines <<<"$out"
+assert_eq "from_*: the on-pane test (active pane + exact viewer-list match)" \
+    'ONPANE:#{&&:#{pane_active},#{m:*#,/dev/pts/7#,*,#,#{window_active_clients_list}#,}}' "${lines[0]:-}"
+assert_eq "from_*: the session test compares two tmux-expanded values" \
+    'INSESS:#{==:#{client_session},#{session_name}}' "${lines[1]:-}"
+assert_eq "from_*: session id, caller window, destination ids, one dispatch" \
+    "A_MOVED:moved:4" "${lines[2]:-}"
+assert_contains "from_*: the session id is read by exact name" \
+    "display-message -p -t =sel_b: #{session_id}" "${lines[3]:-}"
+assert_contains "from_*: the caller pane's window id is read" \
+    "display-message -p -t %9 #{window_id}" "${lines[4]:-}"
+assert_eq "from_*: stage A runs on the source session/window/pane, ids only" \
+    'A_HEAD:if-shell -F -t $8:@4.%9' "${lines[5]:-}"
+assert_eq "from_*: stage A = present IN the session (in the loop) AND on the pane" \
+    "A_COND:True" "${lines[6]:-}"
+assert_eq "from_*: the switch is pinned to the source session's id" \
+    "A_THEN:switch-client -c '/dev/pts/7' -t '\$8:@5.%42' ; display-message -p MOVED" "${lines[7]:-}"
+assert_eq "from_*: stage A else carries the identity" "A_ELSE:True" "${lines[8]:-}"
+assert_eq "from_*: present but elsewhere -> left, no stage B" "A_LEFT:left:4" "${lines[9]:-}"
+assert_eq "from_*: not present -> absent, no stage B" "A_ABSENT:absent:4" "${lines[10]:-}"
+assert_eq "from_*: empty probe -> stage B, moved" "B_MOVED:moved:5" "${lines[11]:-}"
+assert_eq "from_*: stage B runs on the same id-only target" 'B_HEAD:if-shell -F -t $8:@4.%9' "${lines[12]:-}"
+assert_eq "from_*: stage B = identity AND session AND on the pane" "B_COND:True" "${lines[13]:-}"
+assert_eq "from_*: stage B else carries the identity" "B_ELSE:True" "${lines[14]:-}"
+assert_eq "from_*: stage B, the initiator elsewhere -> left" "B_LEFT:left" "${lines[15]:-}"
+assert_eq "from_*: stage B, another resolved client -> skipped" "B_SKIPPED:skipped" "${lines[16]:-}"
+assert_eq "from_*: stage B, no client -> absent" "B_NOCLIENT:absent" "${lines[17]:-}"
+assert_eq "from_*: a nonzero exit fails even with MOVED" "RC_FIRST:failed" "${lines[18]:-}"
+assert_eq "from_*: an unreadable session id fails, nothing else read" "SID_RC:failed:1" "${lines[19]:-}"
+assert_eq "from_*: a session answer that is not an id fails" "SID_BAD:failed:1" "${lines[20]:-}"
+assert_eq "from_*: an unreadable caller window fails before any dispatch" "CWID_RC:failed:2" "${lines[21]:-}"
+assert_eq "from_*: a caller window answer that is not an id fails" "CWID_BAD:failed:2" "${lines[22]:-}"
+assert_eq "from_*: a name with a space and a comma is supported, as an argv value only" \
+    "SPACED:moved:display-message|-p|-t|=my, proj:|#{session_id}:False" "${lines[23]:-}"
+for i in 24 25 26 27 28 29; do
+    assert_eq "from_*: malformed, empty or unpaired is skipped, no call (#$((i - 23)))" \
+        "BADFROM:skipped:0" "${lines[$i]:-}"
+done
+assert_eq "unguarded: never left, dispatch on the destination, one id read" \
+    "NOFROM:absent:%42:2" "${lines[30]:-}"
 
 # --- Tier 2: Real tmux behavior (skip cleanly if tmux missing or unusable) ---
 

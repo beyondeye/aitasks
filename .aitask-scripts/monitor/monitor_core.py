@@ -5594,7 +5594,10 @@ class SitrepSpawn(NamedTuple):
     #: ``spawned`` (a new window) | ``added_tui`` (the agent was live, its TUI
     #: was added) | ``respawned_agent`` (the TUI was live, the agent was
     #: respawned above it) | ``focused`` | ``focus_failed`` (both exist, but
-    #: switching failed) | ``refused``.
+    #: the initiator was not moved: ``detail`` is ``focus_failed`` /
+    #: ``focus_skipped`` / ``focus_absent`` for the jump's outcome, or
+    #: ``focus_no_client`` / ``focus_ambiguous`` / ``focus_unreadable`` /
+    #: ``focus_no_pane`` when no initiator was inferred) | ``refused``.
     status: str
     #: The sitrep AGENT's pane id, on every status (``None`` when refused).
     pane: str | None
@@ -5604,7 +5607,7 @@ class SitrepSpawn(NamedTuple):
     #: Refusal reason (``lookup_failed``, ``lock_busy``, ``root:<why>`` …) or,
     #: otherwise, a comma-joined warning list (``companion_not_spawned``,
     #: ``tui_not_spawned:<why>``, ``tui_moved``, ``tui_not_moved``,
-    #: ``focus_failed``, ``focus_not_restored``) — empty when clean.
+    #: ``focus_failed``, ``focus_skipped``) — empty when clean.
     detail: str
     #: The sitrep TUI's pane id, when one is known to exist.
     tui: str | None = None
@@ -5797,67 +5800,114 @@ def _sitrep_place(monitor, pane: str) -> "_SitrepPlace | None":
     return _SitrepPlace(*parts)
 
 
-def _sitrep_active_pane(monitor, window_id: str) -> str | None:
-    """The active pane of window ``window_id``, or None when unreadable."""
-    if not window_id:
-        return None
-    rc, out = monitor.tmux_run(
-        ["display-message", "-p", "-t", window_id, "#{pane_id}"])
-    pane = out.strip() if rc == 0 else ""
-    return pane if _SITREP_PANE_ID_RE.fullmatch(pane) else None
-
-
-#: One read of the caller's client: its name (what ``switch-client -c`` takes),
-#: its process id, whether it is a control client, and its session. The name
-#: alone is not an identity: a terminal closed during startup frees its pty, and
-#: a new client attached meanwhile can get the same ``/dev/pts/N`` name (t2338).
-_SITREP_CLIENT_FORMAT = ("#{client_name}\t#{client_pid}\t#{client_control_mode}"
-                         "\t#{client_session}")
+#: One server-wide read of every attached client: its name (what
+#: ``switch-client -c`` takes), its process id, whether it is a control client
+#: or read-only, its session, and its CURRENT pane. The name alone is not an
+#: identity: a terminal closed during startup frees its pty, and a new client
+#: attached meanwhile can get the same ``/dev/pts/N`` name (t2338).
+_SITREP_INITIATOR_FORMAT = "\t".join([
+    "#{client_name}", "#{client_pid}", "#{client_control_mode}",
+    "#{client_readonly}", "#{client_session}", "#{pane_id}"])
+_SITREP_FLAG_VALUES = ("0", "1")
 
 
 class _SitrepClient(NamedTuple):
-    """The client that asked for the sitrep window, read at launch."""
+    """The inferred initiator of a sitrep open, read before anything is created."""
 
     name: str
     pid: str
     session: str
 
 
-def _sitrep_launch_client(monitor, caller_pane: str | None) -> _SitrepClient | None:
-    """The client viewing ``caller_pane`` (name, pid, session), or None.
+def _sitrep_client_can_type(control: str, readonly: str) -> bool:
+    """Whether a client could have typed the request: not control, not read-only.
 
-    Targeted at the caller's pane (``-t``). Over the CLI gateway
-    (``sitrep_open``) tmux then answers for the client viewing that pane's
-    session. A command sent through a control client is answered for THAT
-    client whatever ``-t`` says — the monitor's own control client in its
-    helper session (t2051) — so a control client is refused here and nothing is
-    moved. None also without a well-formed pane id, when no client views it, the
-    read fails, or the answer is malformed.
+    A function of its own so a live mutant can let read-only clients through.
+    """
+    return control == "0" and readonly == "0"
+
+
+def _sitrep_initiator(monitor, caller_pane: str | None
+                      ) -> "tuple[_SitrepClient | None, str]":
+    """The client inferred to have asked: ``(client, "")`` or ``(None, why)``.
+
+    An **inference**, not an identity — tmux records no trigger-time client.
+    Input reaches the caller's pane only from a client whose current pane it
+    is, so the ONE writable client on ``caller_pane`` (the ``TMUX_PANE`` of the
+    process that asked) is taken as the requester. Control clients and
+    read-only clients (``attach -r`` reports control 0, but cannot type) are
+    never candidates. ``why``:
+
+    * ``no_pane`` — ``caller_pane`` is not a ``%N`` id (nothing is read);
+    * ``unreadable`` — the read failed, or ANY row is malformed: a row that
+      cannot be read could hide a second viewer, so the read fails closed;
+    * ``no_client`` — no writable client is on the pane;
+    * ``ambiguous`` — two or more are. Clients of one session share its current
+      window, so they cannot be told apart, and nobody is moved.
+
+    One `list-clients` read, server-wide: it depends on neither ``-t`` nor the
+    client that routes the command, so a control-routed ``monitor.tmux_run``
+    (t2051) answers it the same way. ``display-message -t <caller pane>`` is not
+    an identity: with nobody viewing the caller's session it names a terminal
+    in ANOTHER session, and with two viewers the newest (measured on tmux 3.8
+    and 3.3a, t2372).
+
+    Residuals (documented in sitrep.md): between the key press and this read
+    the initiator can leave the pane while a writable bystander already on it
+    stays, or leave while one other writable client arrives; input can also
+    come from ``send-keys``. The lone remaining viewer is then moved — still at
+    most one client, and only one on the caller's pane.
     """
     if not caller_pane or not _SITREP_PANE_ID_RE.fullmatch(caller_pane):
-        return None
-    rc, out = monitor.tmux_run(
-        ["display-message", "-p", "-t", caller_pane, _SITREP_CLIENT_FORMAT])
+        return None, "no_pane"
+    rc, out = monitor.tmux_run(["list-clients", "-F", _SITREP_INITIATOR_FORMAT])
     if rc != 0:
-        return None
-    fields = out.strip("\n").split("\t")
-    if len(fields) != 4 or "\n" in out.strip("\n"):
-        return None
-    name, pid, control, session = fields
-    if not name or not session or not pid.isdigit() or control != "0":
-        return None
-    return _SitrepClient(name, pid, session)
+        return None, "unreadable"
+    found: list[_SitrepClient] = []
+    rows = out.split("\n")
+    if rows[-1] == "":
+        rows.pop()            # the final newline; "" (no client at all) -> []
+    for line in rows:         # a blank row INSIDE the answer is malformed
+        fields = line.split("\t")
+        if len(fields) != 6:
+            return None, "unreadable"
+        name, pid, control, readonly, session, pane = fields
+        if (not name or not session or not pid.isdigit()
+                or control not in _SITREP_FLAG_VALUES
+                or readonly not in _SITREP_FLAG_VALUES
+                or not _SITREP_PANE_ID_RE.fullmatch(pane)):
+            return None, "unreadable"
+        if pane == caller_pane and _sitrep_client_can_type(control, readonly):
+            found.append(_SitrepClient(name, pid, session))
+    if not found:
+        return None, "no_client"
+    if len(found) > 1:
+        return None, "ambiguous"
+    return found[0], ""
 
 
-def _sitrep_pane_window(monitor, pane: str) -> str | None:
-    """The id of the window ``pane`` is in NOW, or None when unreadable/gone."""
-    rc, out = monitor.tmux_run(
-        ["display-message", "-p", "-t", pane, "#{pane_id}\t#{window_id}"])
-    if rc != 0:
-        return None
-    found, _, window_id = (out.splitlines() or [""])[0].partition("\t")
-    window_id = window_id.strip()
-    return window_id if found.strip() == pane and window_id.startswith("@") else None
+#: The jump outcomes a spawn or repair reports (``moved``, ``absent`` and
+#: ``left`` are silent), and the no-inference reasons that are warned rather
+#: than silent.
+_SITREP_JUMP_WARNINGS = {"failed": "focus_failed", "skipped": "focus_skipped"}
+_SITREP_WARNED_NO_INITIATOR = frozenset({"ambiguous", "unreadable"})
+
+
+def _sitrep_jump(initiator: "_SitrepClient", agent: str,
+                 from_pane: str | None = None) -> str:
+    """The ONE guarded move of the inferred initiator to ``agent``.
+
+    ``from_pane`` (the caller pane) also requires the initiator to be still in
+    its inferred session AND on that pane, in the same dispatch, and keeps it
+    in that session: ``left`` when it navigated away — also to another session
+    of the same group, which shares the window (t2372).
+    """
+    if from_pane is None:
+        return switch_client_to_pane(agent, client=initiator.name,
+                                     client_pid=initiator.pid)
+    return switch_client_to_pane(agent, client=initiator.name,
+                                 client_pid=initiator.pid, from_pane=from_pane,
+                                 from_session=initiator.session)
 
 
 def _sitrep_split_role(monitor, command: str, anchor: str, place: _SitrepPlace,
@@ -5910,9 +5960,15 @@ def _sitrep_agent_slot_occupied(monitor, tui: str) -> bool | None:
 
 
 def _sitrep_launch_agent_window(monitor, root: str, session: str,
-                                select_window: bool, agent_string: str | None
+                                agent_string: str | None
                                 ) -> tuple[str | None, str, str]:
-    """The agent in a new `agent-sitrep[-n]` window: ``(pane, window, why)``."""
+    """The agent in a new `agent-sitrep[-n]` window: ``(pane, window, why)``.
+
+    Always created DETACHED (`new-window -d`): a selecting `new-window` changes
+    the session's current window for every client viewing it — also one that
+    attached after the initiator was inferred — so only the guarded jump may
+    move anyone (t2372).
+    """
     full_cmd = resolve_dry_run_command(Path(root), "sitrep",
                                        agent_string=agent_string)
     if not full_cmd:
@@ -5927,7 +5983,7 @@ def _sitrep_launch_agent_window(monitor, root: str, session: str,
     window = unique_window_name(names, SITREP_WINDOW_BASE)
     cfg = TmuxLaunchConfig(session=session, window=window,
                            new_session=False, new_window=True,
-                           cwd=root, select_window=select_window)
+                           cwd=root, select_window=False)
     pane, pid, err = launch_window_pane(full_cmd, cfg)
     if err:
         return None, "", f"launch:{err}"
@@ -5954,7 +6010,7 @@ def spawn_sitrep(monitor, *, target_root, session: str, select_window: bool,
     per-server lock, the live role lookup (refuse when it cannot be answered),
     then one of (aidocs/framework/sitrep.md "The sitrep window"):
 
-    * agent and TUI live -> focus the agent;
+    * agent and TUI live -> move the initiator to the agent;
     * neither -> a new `agent-sitrep[-n]` window, cwd = root: the agent, then
       the TUI split under it (a TUI that fails is a warning, the agent stands);
     * agent only -> the TUI split under it (``added_tui``);
@@ -5969,14 +6025,28 @@ def spawn_sitrep(monitor, *, target_root, session: str, select_window: bool,
     the minimonitor companion — ``explicit``, ``force_companion`` and
     ``full_height``: the sitrep window always gets one, as a full-height right
     column, whatever the auto-spawn setting or the configured companion window
-    prefixes. Repairs keep the user's focus: role splits are detached, and
-    without ``select_window`` the window's active pane is restored if the
-    companion spawn moved it.
+    prefixes.
+
+    **Focus contract (t2372).** Nothing it CREATES changes anyone's focus: the
+    window (`new-window -d`), every role split and the companion
+    (``detached=True``) are created detached, nothing is refocused and no
+    active pane is ever restored (a restore could only undo a viewer's own
+    choice). The ONE way it moves a client is :func:`switch_client_to_pane` of
+    the initiator inferred by :func:`_sitrep_initiator` (with
+    ``select_window``): on ``focused``; at the end of a repair; and on a cold
+    spawn right after the window exists (same-session initiator — before the
+    TUI and the companion, and only while it is still on the caller pane, so a
+    user who navigates during startup stays where they went) or after the
+    companion (another session). The expected
+    shared-view changes are tmux's: that jump makes the agent's window current
+    for every viewer of its session, and the relocation's `join-pane` leaves a
+    viewer of the moved TUI on another pane of the same window. No other
+    client's session ever changes.
 
     **Never reads ``TMUX_PANE``** — the caller names the session, and
-    ``caller_pane`` (the pane the request came from) when a cold spawn from
-    another session should move that pane's client into the new window; without
-    it no client is moved. Duck-typed on ``monitor.tmux_run``.
+    ``caller_pane`` (the pane the request came from), whose one writable viewer
+    is the initiator; without it no client is moved. Duck-typed on
+    ``monitor.tmux_run``.
     """
     from sitrep_harvest import HarvestFailure, canonical_root, spawn_test_pause
     try:
@@ -5986,19 +6056,35 @@ def spawn_sitrep(monitor, *, target_root, session: str, select_window: bool,
     wait = SITREP_LOCK_TIMEOUT if lock_timeout is None else lock_timeout
     warns: list[str] = []
     place: _SitrepPlace | None = None
-    original_active: str | None = None
     with _sitrep_spawn_lock(monitor, session, wait) as held:
         if not held:
             return SitrepSpawn("refused", None, "", "lock_busy")
         ok, agent, tui = find_sitrep_roles(monitor, root)
         if not ok:
             return SitrepSpawn("refused", None, "", "lookup_failed")
+        # WHO asked, read once and before anything exists (t2338, t2372): the
+        # caller pane's one writable viewer. Without `select_window` nobody is
+        # moved, so nothing is read.
+        initiator, no_initiator = (_sitrep_initiator(monitor, caller_pane)
+                                   if select_window else (None, ""))
+        if select_window and initiator is None \
+                and no_initiator in _SITREP_WARNED_NO_INITIATOR:
+            focus_warning = "focus_skipped"
+        else:
+            focus_warning = ""
         if agent and tui:
-            # A pane can vanish between the lookup and the switch, and the
-            # selection itself can fail: report it rather than claim the focus.
+            # Moving the initiator is this open's whole job, so anything but
+            # `moved` is reported as a failed focus, never claimed. A pane can
+            # vanish between the lookup and the switch: the full-target jump
+            # then fails with the client where it was.
             # --no-select (select_window False) reuses the pane without moving.
-            if select_window and not switch_to_pane_anywhere(agent):
-                return SitrepSpawn("focus_failed", agent, "", "focus_failed", tui)
+            if select_window:
+                if initiator is None:
+                    return SitrepSpawn("focus_failed", agent, "",
+                                       f"focus_{no_initiator}", tui)
+                jump = _sitrep_jump(initiator, agent)
+                if jump != "moved":
+                    return SitrepSpawn("focus_failed", agent, "", f"focus_{jump}", tui)
             return SitrepSpawn("focused", agent, "", "", tui)
         occupied = False
         if tui and not agent:
@@ -6008,12 +6094,10 @@ def spawn_sitrep(monitor, *, target_root, session: str, select_window: bool,
         # Test seam (inert unless AITASK_SITREP_SPAWN_PAUSE_FIFO is set).
         spawn_test_pause("spawn:after_lookup")
         if agent or (tui and not occupied):
-            # A repair in place: read where, and the window's focus, first.
+            # A repair in place: read where first.
             place = _sitrep_place(monitor, agent or tui)
             if place is None:
                 return SitrepSpawn("refused", None, "", "place_unreadable")
-            if not select_window:
-                original_active = _sitrep_active_pane(monitor, place.window_id)
         if agent:
             tui, why = _sitrep_split_role(
                 monitor, sitrep_tui_command(root), agent, place, before=False,
@@ -6033,22 +6117,31 @@ def spawn_sitrep(monitor, *, target_root, session: str, select_window: bool,
                 return SitrepSpawn("refused", None, "", why)
             status = "respawned_agent"
         else:
-            # WHICH client asked, and where it is NOW, before the window
-            # exists: only a launch from another session needs the explicit
-            # jump below, and only that client may be moved. Read later, a
-            # same-session user who moved to another session during startup
-            # would be pulled back; left implicit, a detached initiator would
-            # be replaced by whatever other client tmux finds (t2338).
-            launch_client = (_sitrep_launch_client(monitor, caller_pane)
-                             if select_window else None)
             agent, window, why = _sitrep_launch_agent_window(
-                monitor, root, session, select_window, agent_string)
+                monitor, root, session, agent_string)
             if not agent:
                 return SitrepSpawn("refused", None, "", why)
             status = "spawned"
+            # Same-session initiator: the jump takes the place of a selecting
+            # `new-window` — right after the window exists, before the TUI, the
+            # relocation and the companion — so a user who navigates during
+            # the rest of startup is not pulled back, and a replacement that
+            # attached before creation is refused by the name+pid guard. It
+            # also requires the initiator to be still in its session and on
+            # the caller pane, in the same dispatch: one who navigated between
+            # the creation and this jump (the stamp runs in between) — also to
+            # a grouped session sharing the window — stays there (`left`).
+            early = initiator is not None and initiator.session == session
+            if early:
+                jump_warning = _SITREP_JUMP_WARNINGS.get(
+                    _sitrep_jump(initiator, agent, from_pane=caller_pane))
+                if jump_warning:
+                    warns.append(jump_warning)
             if tui:
                 # The TUI's window holds the frozen session (or another
                 # occupant): move the one TUI here instead of a second one.
+                # A viewer of that TUI falls back to another pane of ITS
+                # window (tmux's choice) — an expected shared-view change.
                 rc, _ = monitor.tmux_run(
                     ["join-pane", "-d", "-v", "-l", SITREP_TUI_SIZE,
                      "-s", tui, "-t", agent])
@@ -6064,43 +6157,38 @@ def spawn_sitrep(monitor, *, target_root, session: str, select_window: bool,
     if status == "spawned":
         # Forced AND explicit: the sitrep window always gets its companion,
         # whatever `tmux.minimonitor.auto_spawn` or `companion_window_prefixes`
-        # say. The occupancy, pane-count and lock gates still apply.
+        # say. The occupancy, pane-count and lock gates still apply. Detached:
+        # it never changes the window's active pane.
         companion = maybe_spawn_minimonitor(
             session, window, agent_pane=agent, project_root=Path(root),
-            explicit=True, force_companion=True, full_height=True)
+            explicit=True, force_companion=True, full_height=True, detached=True)
         if not companion:
             warns.append("companion_not_spawned")
-        # `new-window` selects the window only inside the TARGET session, so a
-        # client attached to another session (the switcher's cross-session
-        # row, a monitor `S` on another session's agent) would stay where it
-        # is: move it there (t2338). The decision uses the client read at
-        # LAUNCH time (`launch_client`, above): a client that was already in
-        # the target session got the window from `new-window` itself and is
-        # left alone, wherever the user went during startup — another window
-        # or another session. No client, or an unreadable one: nothing to move.
-        # The jump checks that client's name AND pid and switches it in ONE
-        # tmux dispatch (`switch_client_to_pane`, t2349): if the initiator has
-        # gone, a terminal that got its pty name is never moved, not even one
-        # that attached a moment before the switch. `absent` (confirmed gone)
-        # is silent, as before; `skipped` (tmux < 3.4 resolved another client,
-        # so the identity could not be confirmed — also when the initiator
-        # detached while another terminal stays attached) moves nothing and
+        # An initiator in ANOTHER session (the switcher's cross-session row, a
+        # monitor `S` on another session's agent) is moved here after the
+        # companion. The decision uses the session read before the window
+        # existed. The jump checks that client's name AND pid and switches it
+        # in ONE tmux dispatch (`switch_client_to_pane`, t2349): if the
+        # initiator has gone, a terminal that got its pty name is never moved,
+        # not even one that attached a moment before the switch. `absent`
+        # (confirmed gone) is silent; `skipped` (tmux < 3.4 resolved another
+        # client, so the identity could not be confirmed) moves nothing and
         # says so.
-        if launch_client is not None and launch_client.session != session:
-            jump = switch_client_to_pane(agent, client=launch_client.name,
-                                         client_pid=launch_client.pid)
-            if jump == "failed":
-                warns.append("focus_failed")
-            elif jump == "skipped":
-                warns.append("focus_skipped")
+        if initiator is not None and not early:
+            jump_warning = _SITREP_JUMP_WARNINGS.get(_sitrep_jump(initiator, agent))
+            if jump_warning:
+                warns.append(jump_warning)
+        if focus_warning:
+            warns.append(focus_warning)
         return SitrepSpawn("spawned", agent, f"{session}:{window}",
                            ",".join(warns), tui)
     # A repair: the companion restores the full-height column if it is gone,
-    # and is a no-op (its "present" gate) when it survived.
+    # and is a no-op (its "present" gate) when it survived. Detached, like the
+    # role splits: a repair never changes the window's active pane itself.
     companion = maybe_spawn_minimonitor(
         place.session, place.window_name, window_index=place.window_index,
         agent_pane=agent, project_root=Path(root), explicit=True,
-        force_companion=True, full_height=True)
+        force_companion=True, full_height=True, detached=True)
     if not companion:
         # None is either "already present" (the common repair) or "required
         # but not spawned" (a failed split, a refusing gate): ask the window.
@@ -6111,22 +6199,12 @@ def spawn_sitrep(monitor, *, target_root, session: str, select_window: bool,
             # The surviving companion armed its hook on the OLD agent: arm one
             # on the new agent too, so its exit is cleaned up the same way.
             attach_companion_cleanup_hook(agent, existing)
-    if select_window:
-        if not switch_to_pane_anywhere(agent):
-            warns.append("focus_failed")
-    elif original_active is None:
-        if companion:
-            warns.append("focus_not_restored")   # the one mover; no original
-    elif _sitrep_active_pane(monitor, place.window_id) != original_active:
-        # Restore only into the repaired window: the original pane may have
-        # been moved meanwhile, and selecting it would then change the focus
-        # of ANOTHER window while leaving this one unrestored.
-        if _sitrep_pane_window(monitor, original_active) != place.window_id:
-            warns.append("focus_not_restored")
-        else:
-            rc, _ = monitor.tmux_run(["select-pane", "-t", original_active])
-            if rc != 0:
-                warns.append("focus_not_restored")
+    if initiator is not None:
+        jump_warning = _SITREP_JUMP_WARNINGS.get(_sitrep_jump(initiator, agent))
+        if jump_warning:
+            warns.append(jump_warning)
+    if focus_warning:
+        warns.append(focus_warning)
     return SitrepSpawn(status, agent, f"{place.session}:{place.window_name}",
                        ",".join(warns), tui)
 

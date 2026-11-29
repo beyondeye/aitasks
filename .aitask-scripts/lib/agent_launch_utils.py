@@ -2114,50 +2114,6 @@ def resolve_selected_key(
     return None
 
 
-def switch_to_pane_anywhere(pane_id: str, *, client: str | None = None) -> bool:
-    """Teleport the attached tmux client to an arbitrary pane on this server.
-
-    Pane IDs are server-globally unique, so no session hint is required. The
-    function resolves the pane's session and window index via
-    ``display-message``, then issues ``switch-client``, ``select-window``, and
-    ``select-pane`` in order. The first non-zero exit returns ``False``.
-    Returns ``True`` on success; ``False`` if tmux is unavailable, the pane is
-    dead, or no client is attached.
-
-    ``client`` (a ``#{client_name}``) names the client to move. Without it tmux
-    picks the client itself — the caller pane's client, or, when that one has
-    gone, whichever client it finds — so a caller that knows which client asked
-    passes it, and a client that has detached is then never replaced by another
-    one: ``switch-client -c`` fails and nothing moves (t2338).
-    """
-    def _display(fmt: str) -> str | None:
-        rc, out = _TMUX.run(["display-message", "-p", "-t", pane_id, fmt])
-        if rc != 0:
-            return None
-        value = out.strip()
-        return value or None
-
-    sess = _display("#{session_name}")
-    if not sess:
-        return False
-    win = _display("#{window_index}")
-    if not win:
-        return False
-
-    switch = ["switch-client", "-t", tmux_session_target(sess)]
-    if client:
-        switch[1:1] = ["-c", client]
-    for args in (
-        switch,
-        ["select-window", "-t", tmux_window_target(sess, win)],
-        ["select-pane", "-t", pane_id],
-    ):
-        rc, _ = _TMUX.run(args)
-        if rc != 0:
-            return False
-    return True
-
-
 # --- the guarded client jump (t2349) -----------------------------------------
 #
 # Every value spliced into a guard condition or a nested command string must
@@ -2176,6 +2132,76 @@ _JUMP_ABSENT = "ABSENT:"
 _JUMP_SKIPPED = "SKIPPED:"
 
 
+def _session_id(session: str) -> str | None:
+    """The id (``$N``) of the session NAMED ``session``, or None.
+
+    The name goes to tmux as an argv value only (any name tmux accepts, also
+    one with spaces or commas), through the exact whole-session target.
+    """
+    rc, out = _TMUX.run(["display-message", "-p", "-t",
+                         tmux_session_scope_target(session), "#{session_id}"])
+    sid = (out.splitlines() or [""])[0].strip() if rc == 0 else ""
+    return sid if _JUMP_SESSION_RE.fullmatch(sid) else None
+
+
+def _pane_switch_target(pane_id: str, session_id: str | None = None) -> str | None:
+    """The full switch target ``$S:@W.%P`` of ``pane_id``, or None.
+
+    ONE id read (`#{session_id}` and `#{window_id}` together), so the session
+    and window can never come from two different moments, and ids, never
+    names. None for a pane id that is not ``%N``, a failed read, or an answer
+    that is not a session id and a window id.
+
+    ``session_id`` (``$N``) pins ``$S`` to that session. A window shared by a
+    session group is in every session of the group, and the pane read names
+    whichever one tmux resolves; the switch's ``$S`` is the session the client
+    ends in, so a caller that knows the destination session passes it
+    (measured on tmux 3.8 and 3.3a, t2372).
+    """
+    if not _JUMP_PANE_RE.fullmatch(pane_id or ""):
+        return None
+    rc, out = _TMUX.run(["display-message", "-p", "-t", pane_id, _JUMP_IDS_FORMAT])
+    if rc != 0:
+        return None
+    sid, _, wid = (out.splitlines() or [""])[0].strip().partition("\t")
+    if not (_JUMP_SESSION_RE.fullmatch(sid) and _JUMP_WINDOW_RE.fullmatch(wid)):
+        return None
+    if session_id is not None:
+        if not _JUMP_SESSION_RE.fullmatch(session_id):
+            return None
+        sid = session_id
+    return f"{sid}:{wid}.{pane_id}"
+
+
+def switch_to_pane_anywhere(pane_id: str, *, client: str | None = None) -> bool:
+    """Teleport a tmux client to an arbitrary pane on this server.
+
+    Pane ids are server-globally unique, so no session hint is required. The
+    pane's session and window ids are read once, then ONE
+    ``switch-client -t $S:@W.%P`` moves the client: tmux validates the full
+    target before it moves anything, so a pane killed or moved after the read
+    fails with the client where it was. (The former ``switch-client`` +
+    ``select-window`` + ``select-pane`` sequence left it in the destination
+    session on another pane, t2372.) Returns ``True`` on success; ``False``
+    when tmux is unavailable, the pane is not a ``%N`` id or is gone, or the
+    switch fails.
+
+    ``client`` (a ``#{client_name}``) names the client to move. Without it tmux
+    picks the client itself — the caller's client, or, when that one has gone,
+    whichever client it finds. A caller that knows WHICH client asked uses
+    :func:`switch_client_to_pane`, which also checks that client's pid in the
+    same dispatch as the switch.
+    """
+    target = _pane_switch_target(pane_id)
+    if target is None:
+        return False
+    switch = ["switch-client", "-t", target]
+    if client:
+        switch[1:1] = ["-c", client]
+    rc, _ = _TMUX.run(switch)
+    return rc == 0
+
+
 def _client_identity_condition(name: str, pid: str) -> str:
     """The format that holds for the client named ``name`` running ``pid``.
 
@@ -2186,6 +2212,38 @@ def _client_identity_condition(name: str, pid: str) -> str:
     """
     return all_of([f"#{{==:#{{client_name}},{name}}}",
                    f"#{{==:#{{client_pid}},{pid}}}"])
+
+
+def _client_session_condition() -> str:
+    """The format that holds for a client in the dispatch target's session.
+
+    Evaluated with ``if-shell -t $S:@W.%P`` (the source session's id): both
+    sides are expanded by tmux, so no session name is ever spliced and any
+    name tmux accepts works (spaces, commas). Per client inside the ``#{L:}``
+    loop (``client_session`` is the looped client's own, ``session_name`` the
+    target's), and for the resolved client in stage B. Needed beside the pane
+    test: a session of the same group shares the window and its active pane,
+    so a client that switched to it still passes the pane test (measured on
+    tmux 3.8 and 3.3a, t2372). A function of its own so a live mutant can drop
+    it.
+    """
+    return "#{==:#{client_session},#{session_name}}"
+
+
+def _client_on_pane_condition(name: str) -> str:
+    """The format that holds when the client named ``name`` is on the target pane.
+
+    Evaluated with ``if-shell -t <pane>``: the pane is its window's active pane
+    AND ``name`` is in the window's ``window_active_clients_list`` (an exact
+    comma-delimited match, so ``/dev/pts/7`` never matches ``/dev/pts/71``).
+    Every viewer of a window shares its active pane, so the two together are
+    "that client's current pane is this one" — also for a grouped session's
+    viewer. ``#{pane_id}`` inside the ``#{L:}`` client loop is the TARGET's
+    pane, not each client's, so the loop cannot test this (measured on tmux 3.8
+    and 3.3a, t2372). ``name`` must already match the splice regex.
+    """
+    return all_of(["#{pane_active}",
+                   f"#{{m:*#,{name}#,*,#,#{{window_active_clients_list}}#,}}"])
 
 
 def _jump_result(rc: int, out: str, else_marker: str) -> str | None:
@@ -2208,15 +2266,17 @@ def _jump_result(rc: int, out: str, else_marker: str) -> str | None:
     return None
 
 
-def switch_client_to_pane(pane_id: str, *, client: str, client_pid: str) -> str:
+def switch_client_to_pane(pane_id: str, *, client: str, client_pid: str,
+                          from_pane: str | None = None,
+                          from_session: str | None = None) -> str:
     """Move the client ``client`` (pid ``client_pid``) to ``pane_id``, guarded.
 
     The identity check and the switch are ONE tmux dispatch (`if-shell -F`):
     the server evaluates the condition and runs the chosen branch in the same
     command-queue pass, so no client attaches or detaches between them, and a
     terminal that took the initiator's freed pty name is never moved (t2349).
-    ``switch_to_pane_anywhere`` (three separate calls, any client) is unchanged
-    for its own callers.
+    ``switch_to_pane_anywhere`` makes the same full-target switch without the
+    identity check.
 
     Returns:
 
@@ -2226,7 +2286,24 @@ def switch_client_to_pane(pane_id: str, *, client: str, client_pid: str) -> str:
       and tmux resolved another client, or a value that cannot be spliced);
       nothing moved;
     * ``"failed"`` — a tmux error (the pane is gone or moved, the dispatch
-      failed, an unreadable answer); nothing is known to have moved.
+      failed, an unreadable answer); nothing is known to have moved;
+    * ``"left"`` — only with ``from_pane``: that client is attached but no
+      longer in ``from_session`` on ``from_pane``; nothing moved.
+
+    ``from_pane`` (a ``%N`` id) and ``from_session`` (that pane's session, a
+    name), given together, move the client only while it is still in that
+    session AND on that pane, checked in the SAME dispatch as the switch. The
+    session's id and the pane's window id are read first, and both stages run
+    ``if-shell -t $S:@W.<from_pane>`` (ids only) and AND
+    :func:`_client_session_condition` — per client inside the ``#{L:}`` loop —
+    and :func:`_client_on_pane_condition` into their condition. The session
+    test is not redundant: a session of the same group shares the window and
+    its active pane. The destination is then pinned to that session id too
+    (:func:`_pane_switch_target`), so the client never changes session. A user
+    who navigated away after the caller decided to move them is left where
+    they went (t2372). A malformed ``from_pane``, an empty ``from_session``,
+    or only one of the two is ``skipped`` with no tmux call; a session or pane
+    that cannot be read is ``failed``.
 
     Two stages, each one dispatch (measured on tmux 3.8 and a real 3.3a):
 
@@ -2256,34 +2333,65 @@ def switch_client_to_pane(pane_id: str, *, client: str, client_pid: str) -> str:
     if not (_JUMP_CLIENT_NAME_RE.fullmatch(client or "")
             and _JUMP_PID_RE.fullmatch(client_pid or "")):
         return "skipped"
-    rc, out = _TMUX.run(["display-message", "-p", "-t", pane_id, _JUMP_IDS_FORMAT])
-    if rc != 0:
+    guarded = from_pane is not None or from_session is not None
+    if guarded and not (_JUMP_PANE_RE.fullmatch(from_pane or "") and from_session):
+        return "skipped"
+    source_sid = context = None
+    if guarded:
+        source_sid = _session_id(from_session)
+        if source_sid is None:
+            return "failed"
+        rc, out = _TMUX.run(["display-message", "-p", "-t", from_pane, "#{window_id}"])
+        source_wid = (out.splitlines() or [""])[0].strip() if rc == 0 else ""
+        if not _JUMP_WINDOW_RE.fullmatch(source_wid):
+            return "failed"
+        context = f"{source_sid}:{source_wid}.{from_pane}"
+    target = _pane_switch_target(pane_id, source_sid)
+    if target is None:
         return "failed"
-    sid, _, wid = (out.splitlines() or [""])[0].strip().partition("\t")
-    if not (_JUMP_SESSION_RE.fullmatch(sid) and _JUMP_WINDOW_RE.fullmatch(wid)):
-        return "failed"
-    switch = (f"switch-client -c '{client}' -t '{sid}:{wid}.{pane_id}'"
+    switch = (f"switch-client -c '{client}' -t '{target}'"
               f" ; display-message -p {_JUMP_MOVED}")
     identity = _client_identity_condition(client, client_pid)
+    present = f"#{{==:#{{L:#{{?{identity},1,}}}},1}}"
+    if not guarded:
+        context, cond_a, cond_b = pane_id, present, identity
+        else_a = f"display-message -p '{_JUMP_ABSENT}#{{L:1}}'"
+        else_b = f"display-message -p '{_JUMP_SKIPPED}#{{client_name}}'"
+    else:
+        # The else branches also say whether the identity held, so a client
+        # that is attached but elsewhere (`left`) is told apart from a gone
+        # one. `#{L:1}` stays the head: empty on tmux < 3.4 (go to stage B).
+        in_session = _client_session_condition()
+        on_pane = _client_on_pane_condition(client)
+        present_there = (
+            f"#{{==:#{{L:#{{?{all_of([identity, in_session])},1,}}}},1}}")
+        cond_a = all_of([present_there, on_pane])
+        cond_b = all_of([identity, in_session, on_pane])
+        else_a = (f"display-message -p '{_JUMP_ABSENT}#{{L:1}}"
+                  f"|#{{L:#{{?{identity},1,}}}}'")
+        else_b = (f"display-message -p '{_JUMP_SKIPPED}#{{client_name}}"
+                  f"|#{{?{identity},1,}}'")
 
-    rc, out = _TMUX.run([
-        "if-shell", "-F", "-t", pane_id,
-        f"#{{==:#{{L:#{{?{identity},1,}}}},1}}", switch,
-        f"display-message -p '{_JUMP_ABSENT}#{{L:1}}'"])
+    rc, out = _TMUX.run(["if-shell", "-F", "-t", context, cond_a, switch, else_a])
     result = _jump_result(rc, out, _JUMP_ABSENT)
     if result is None:
         return "failed"
-    if result != "else:":
-        return "absent" if result.startswith("else:") else result
+    if result.startswith("else:"):
+        head, _, held = result[len("else:"):].partition("|")
+        if head:
+            return "left" if guarded and held == "1" else "absent"
+    else:
+        return result
 
-    rc, out = _TMUX.run([
-        "if-shell", "-F", "-t", pane_id, identity, switch,
-        f"display-message -p '{_JUMP_SKIPPED}#{{client_name}}'"])
+    rc, out = _TMUX.run(["if-shell", "-F", "-t", context, cond_b, switch, else_b])
     result = _jump_result(rc, out, _JUMP_SKIPPED)
     if result is None:
         return "failed"
     if result.startswith("else:"):
-        return "skipped" if result != "else:" else "absent"
+        name, _, held = result[len("else:"):].partition("|")
+        if not name:
+            return "absent"
+        return "left" if guarded and held == "1" else "skipped"
     return result
 
 
@@ -2937,6 +3045,7 @@ def _companion_check_and_split(
     project_root: Path | None,
     *,
     full_height: bool = False,
+    detached: bool = False,
 ) -> tuple[bool, str | None, str]:
     """The eligibility read and the split: ``(split_ran, companion_pane, agent_pane)``.
 
@@ -2992,6 +3101,9 @@ def _companion_check_and_split(
     split_argv = ["split-window", "-h"]
     if full_height:
         split_argv.append("-f")
+    if detached:
+        # `-d`: the companion never becomes the window's active pane (t2372).
+        split_argv.append("-d")
     split_argv += ["-P", "-F", "#{pane_id}", "-l", str(width)]
     if project_root is not None:
         split_argv += ["-c", str(project_root)]
@@ -3012,6 +3124,7 @@ def maybe_spawn_minimonitor(
     project_root: Path | None = None,
     agent_pane: str | None = None,
     full_height: bool = False,
+    detached: bool = False,
 ) -> str | None:
     """Spawn a minimonitor split pane if conditions are met.
 
@@ -3051,6 +3164,11 @@ def maybe_spawn_minimonitor(
             height as a right column (the sitrep window, whose agent has the
             sitrep TUI split under it — t2211_2). Every other caller keeps the
             split of the agent's own cell.
+        detached: split with tmux ``-d`` and skip the refocus, so the window's
+            active pane — and with it every viewer's focus — is left exactly as
+            it was (the sitrep window, t2372: a viewer who chose another pane
+            while the companion spawned is never pulled back). Every other
+            caller keeps the split-then-refocus-the-agent behaviour.
 
     Returns the new companion pane id (e.g. `%42`) on success, or None if
     no spawn happened (disabled, rejected by a gate, tmux error, etc.).
@@ -3123,7 +3241,7 @@ def maybe_spawn_minimonitor(
             return None
         split_ran, companion_pane, agent_pane = _companion_check_and_split(
             session, win_index, agent_pane, width, project_root,
-            full_height=full_height)
+            full_height=full_height, detached=detached)
     if not split_ran:
         return None
     # Arm the pane-died cleanup hook so the companion is despawned when the
@@ -3136,6 +3254,10 @@ def maybe_spawn_minimonitor(
     # auto-close (t1446) remains the backstop when nothing is installed.
     if agent_pane and companion_pane:
         attach_companion_cleanup_hook(agent_pane, companion_pane)
+    if detached:
+        # The `-d` split never moved the active pane: nothing to refocus, and a
+        # refocus would undo a choice a viewer made meanwhile (t2372).
+        return companion_pane
     # Refocus the agent pane captured above, falling back to pane .0.
     refocus_target = agent_pane or f"{tmux_window_target(session, win_index)}.0"
     _TMUX.spawn(
