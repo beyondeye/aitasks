@@ -3,13 +3,14 @@ priority: medium
 effort: low
 depends: [t2335_5]
 issue_type: manual_verification
-status: Ready
+status: Implementing
 labels: [sitrep, tui, trails]
 verifies: [2335]
 premise_baseline: c443f811efd914e808d99dce252774f7a6f398de @ 2026-11-19 05:12
+assigned_to: dario-e@beyond-eye.com
 anchor: 2175
 created_at: 2026-11-19 05:12
-updated_at: 2026-11-19 05:12
+updated_at: 2026-11-29 17:41
 ---
 
 ## Goal
