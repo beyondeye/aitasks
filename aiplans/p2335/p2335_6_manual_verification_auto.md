@@ -139,6 +139,33 @@ private tmux server, never in the aitasks repository or the user's tmux server.
   `yes, refresh the trail`) did not block delivery. D and n were submitted once
   each while one was showing.
 
+## Final Implementation Notes
+
+- **Actual work done:** all 13 checklist items passed through the autonomous
+  auto-verification route; no code changed. Seven items (1, 4, 5, 7, 8, 12, 13)
+  were checked with the echoing composer fake. Six (2, 3, 6, 9, 10, 11) were
+  checked with a live Claude sitrep agent, after the user chose that over
+  deferring them. Item 6's key-typing half was checked under both agents.
+- **Issues encountered and resolutions:** the screenshot stand-in agent does not
+  echo input, so delivery fails safe as `unknown`; it was swapped for
+  `tests/lib/fake_composer_agent.py`. Item revs move under the TUI's startup
+  refresh, so an assign batch built from an earlier listing is refused whole
+  (`STALE:` per line); it was re-read and resent. A copy of `store_v3` is upgraded
+  at TUI start because its startup refresh makes a real changing write; a second,
+  minimal format-3 store showed that an open with nothing to change leaves the
+  bytes alone.
+- **Reusable for later checks:** the scratchpad wrapper that adds a `trails`+`agents`
+  dataset to `website/screenshots/cli.py` without editing it. When a live agent
+  is needed, run only the `claude` process with the real HOME (the absolute
+  binary path avoids the mise wrapper loop) and keep every aitasks path on the
+  session's scratch HOME. `$HOME/.config/aitasks` is hardcoded in several
+  helpers, so a real-HOME pane would harvest the user's real frozen captures.
+- **Follow-up candidates (not created):** see Observations: the agent's printed
+  `ait trails --highlight` command includes a closed member's task. Separately,
+  `website/screenshots.sh session stop` leaves
+  `<socket>.aitask-companion.lock` / `.aitask-sitrep-spawn.lock` files in
+  `/tmp/tmux-<uid>/`; dozens from earlier sessions are still there.
+
 ## Cleanup
 
 - Removed: the screenshot-tool sessions `b7f6ef08`, `f7d7f53a`, `f75864d2`
