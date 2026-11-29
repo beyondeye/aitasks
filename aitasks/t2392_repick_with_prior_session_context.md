@@ -3,11 +3,12 @@ priority: medium
 effort: high
 depends: []
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [frozen_agents, task_workflow, claudeskills, session_persistence]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-11-29 09:31
-updated_at: 2026-11-29 09:31
+updated_at: 2026-11-29 17:28
 ---
 
 ## Goal
