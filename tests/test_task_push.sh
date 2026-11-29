@@ -499,7 +499,7 @@ assert_eq "classify: unrecognised output falls back to unknown" "unknown" \
     "$(_task_push_classify "fatal: something nobody has seen before" "")"
 
 # Each code must map to a distinct, non-empty hint.
-assert_contains "hint: dirty worktree points at the syncer" "ait syncer" \
+assert_contains "hint: dirty worktree points at ./ait sync (t2378)" "'./ait sync'" \
     "$(_task_push_reason_hint dirty_worktree)"
 # Since t1725_1 a conflicted pull aborts itself, so rebase_conflict means the
 # rebase is GONE and the two sides still diverge. Naming 'rebase --abort' here
@@ -631,8 +631,8 @@ assert_eq "TASK_PUSH_STATUS is failed" "failed" "$TASK_PUSH_STATUS"
 assert_eq "TASK_PUSH_REASON is dirty_worktree" "dirty_worktree" "$TASK_PUSH_REASON"
 assert_eq "TASK_PUSH_UNPUSHED counts the stranded commit" "1" "$TASK_PUSH_UNPUSHED"
 assert_contains "warning names the stranded commit count" "1 commit(s) not pushed" "$dirty_err"
-assert_contains "warning names the actual blocker" "unstaged changes" "$dirty_err"
-assert_contains "warning names the recovery path" "ait syncer" "$dirty_err"
+assert_contains "warning names the actual blocker" "uncommitted edits" "$dirty_err"
+assert_contains "warning names the recovery path" "'./ait sync'" "$dirty_err"
 
 # Nothing reached the remote — this is exactly the state that used to be
 # indistinguishable from success.
@@ -889,8 +889,8 @@ assert_eq "TASK_SYNC_UNPUSHED counts the local commit" "1" "$TASK_SYNC_UNPUSHED"
 assert_eq "TASK_SYNC_UNPULLED reads the stale upstream (0)" "0" "$TASK_SYNC_UNPULLED"
 assert_contains "warning names the local unpushed count" "1 local unpushed" "$sync_err"
 assert_contains "warning flags the remote count as cached" "last successful fetch" "$sync_err"
-assert_contains "warning names the actual blocker" "unstaged changes" "$sync_err"
-assert_contains "warning names the recovery path" "ait syncer" "$sync_err"
+assert_contains "warning names the actual blocker" "uncommitted edits" "$sync_err"
+assert_contains "warning names the recovery path" "'./ait sync'" "$sync_err"
 
 # The remote commit never landed — proof the sync really failed, so the
 # assertions above are not vacuous.

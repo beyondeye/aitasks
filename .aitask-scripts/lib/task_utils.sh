@@ -1274,6 +1274,62 @@ ait_metadata_commit_message() {
     printf 'ait: Update %s and %d more metadata files' "$first" "$(( $# - 1 ))"
 }
 
+# Path -> owning task id, or exit 1 when the path has no derivable owner.
+# This is the INVERSE of resolve_task_file()/resolve_plan_file() (id -> path).
+# It lives here, not in aitask_sync.sh, because the guarded claim's refusal
+# report (aitask_pick_own.sh) names the same owners the sync sweep would (t2378).
+_owner_of_path() {
+    local p="$1" d
+    case "$p" in
+        aitasks/*) d="${p#aitasks/}" ;;
+        aiplans/*) d="${p#aiplans/}" ;;
+        *) return 1 ;;
+    esac
+    d="${d#archived/}"
+    # Child: t<P>/t<P>_<C>_*.md — the two parent numbers must agree, otherwise
+    # the path is malformed and guessing an owner for it is exactly the
+    # mis-attribution this task exists to stop.
+    if [[ "$d" =~ ^[tp]([0-9]+)/[tp]([0-9]+)_([0-9]+)_[^/]*\.md$ ]]; then
+        [[ "${BASH_REMATCH[1]}" == "${BASH_REMATCH[2]}" ]] || return 1
+        printf '%s_%s' "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
+        return 0
+    fi
+    if [[ "$d" =~ ^[tp]([0-9]+)_[^/]*\.md$ ]]; then
+        printf '%s' "${BASH_REMATCH[1]}"
+        return 0
+    fi
+    return 1
+}
+
+# ait_ownerless_recovery_hint <path> — the prescriptive way to commit ONE
+# dirty task-data file that has no owning task (the sync sweep never commits
+# such a file on its own). Used by the guarded claim's refusal report
+# (aitask_pick_own.sh), and only for an UNSTAGED edit to a tracked file: the
+# state these commands were verified on (the helpers refuse staged deletions).
+# Strictly one file: no bulk alternative such as `./ait sync --commit-unowned`,
+# which commits every ownerless file at once.
+#
+# Every suggested command is path-scoped: never a pathspec-less `git commit`,
+# which would take the whole shared index, including another session's staged
+# changes. Values are shell-quoted with %q, and every command runs with
+# GIT_LITERAL_PATHSPECS=1 — shell quoting alone still lets git expand `*`, `?`
+# and `[` in a pathspec, and the variable reaches every git call the helpers
+# make (none of them relies on pathspec magic). A `:(literal)` prefix is not
+# used because the helpers' aitasks/ scope check would reject it.
+ait_ownerless_recovery_hint() {
+    local p="$1" qp qm
+    qp="$(printf '%q' "$p")"
+    qm="$(printf '%q' "$(ait_metadata_commit_message "$p")")"
+    case "$p" in
+        aitasks/metadata/*)
+            printf 'Clear it with: GIT_LITERAL_PATHSPECS=1 ./.aitask-scripts/aitask_metadata_commit.sh %s' "$qp" ;;
+        aitasks/*|aiplans/*)
+            printf 'Clear it with: GIT_LITERAL_PATHSPECS=1 ./.aitask-scripts/aitask_task_commit.sh -m %s %s' "$qm" "$qp" ;;
+        *)
+            printf 'Clear it with: GIT_LITERAL_PATHSPECS=1 ./ait git add -- %s && GIT_LITERAL_PATHSPECS=1 ./ait git commit -m %s -- %s' "$qp" "$qm" "$qp" ;;
+    esac
+}
+
 # --- Contributor list (shared by both of its writers) ---
 
 # The one canonical path. aitask_pick_own.sh and aitask_create.sh each keep a
@@ -1432,6 +1488,23 @@ _task_sync_unpulled_count() {
     _ait_data_git rev-list --count 'HEAD..@{upstream}' 2>/dev/null || true
 }
 
+# _task_sync_emit_warning <msg> — the one output point of _task_sync_warn.
+# TASK_SYNC_WARN_DEDUPE=1 (opt-in, set by aitask_pick_own.sh) skips a message
+# byte-identical to the last one this process emitted: a guarded claim syncs
+# twice (sync_remote, then the under-lock re-sync) and would otherwise print the
+# same failure twice per attempt (t2378). Off by default, so callers that sync
+# repeatedly in one process and assert each warning are unchanged.
+TASK_SYNC_WARN_DEDUPE="${TASK_SYNC_WARN_DEDUPE:-0}"
+_TASK_SYNC_LAST_WARNING=""
+_task_sync_emit_warning() {
+    local msg="$1"
+    if [[ "$TASK_SYNC_WARN_DEDUPE" == "1" && "$msg" == "$_TASK_SYNC_LAST_WARNING" ]]; then
+        return 0
+    fi
+    _TASK_SYNC_LAST_WARNING="$msg"
+    warn "$msg"
+}
+
 # Internal: emit the user-facing warning for a failed sync cycle. Mirrors
 # _task_push_warn's policy — warn only when something is actually at risk, so
 # an offline or single-machine user does not get a warning on every pick.
@@ -1443,7 +1516,7 @@ _task_sync_unpulled_count() {
 _task_sync_warn() {
     local detail="${1:-}" unverified="${2:-}" upstream hint
     if [[ -n "$unverified" ]]; then
-        warn "task data sync: ${unverified}"
+        _task_sync_emit_warning "task data sync: ${unverified}"
         return 0
     fi
     upstream="$(_task_push_upstream)"
@@ -1453,21 +1526,21 @@ _task_sync_warn() {
     hint="$(_task_push_reason_hint "$TASK_SYNC_REASON" "./ait sync")"
 
     if [[ -z "$TASK_SYNC_UNPUSHED" && -z "$TASK_SYNC_UNPULLED" ]]; then
-        warn "task data sync failed (unreconciled commit counts unavailable) — ${hint}${detail}"
+        _task_sync_emit_warning "task data sync failed (unreconciled commit counts unavailable) — ${hint}${detail}"
         return 0
     fi
     if [[ "${TASK_SYNC_UNPUSHED:-0}" != "0" || "${TASK_SYNC_UNPULLED:-0}" != "0" ]]; then
         # The remote count comes from the local upstream ref, which a failed
         # sync may never have refreshed — say so rather than implying it is a
         # current reading of the remote.
-        warn "task data not reconciled${upstream}: ${TASK_SYNC_UNPUSHED:-0} local unpushed, ${TASK_SYNC_UNPULLED:-0} remote unpulled (remote side as of the last successful fetch — this sync may not have refreshed it) — ${hint}${detail}"
+        _task_sync_emit_warning "task data not reconciled${upstream}: ${TASK_SYNC_UNPUSHED:-0} local unpushed, ${TASK_SYNC_UNPULLED:-0} remote unpulled (remote side as of the last successful fetch — this sync may not have refreshed it) — ${hint}${detail}"
         return 0
     fi
     # Nothing is pending, but a local-state blocker keeps every future sync AND
     # push failing, so it is still worth reporting.
     case "$TASK_SYNC_REASON" in
         dirty_worktree|rebase_conflict|rebase_in_progress|data_midop|pull_locked)
-            warn "task data sync failed — ${hint}${detail}" ;;
+            _task_sync_emit_warning "task data sync failed — ${hint}${detail}" ;;
     esac
     return 0
 }
@@ -2405,7 +2478,7 @@ _task_push_reason_hint() {
     local retry_cmd="${2:-./ait git push}"
     case "$1" in
         dirty_worktree)
-            echo "data worktree has unstaged changes blocking rebase; reconcile with 'ait syncer'" ;;
+            echo "the data worktree has uncommitted edits (often other live sessions' task files) blocking the rebase; './ait sync' commits the ones no live session holds and names the holder of each one it leaves" ;;
         # The two converge-only codes below name './ait sync' — the
         # non-interactive converger the recovery tests actually drive — rather
         # than the 'ait syncer' TUI the older arms suggest.

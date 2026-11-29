@@ -247,8 +247,10 @@ attempt fails, the command **still exits 0** but prints a warning naming how
 many commits are stranded and why:
 
 ```
-Warning: 3 commit(s) not pushed to origin/aitask-data — data worktree has
-unstaged changes blocking rebase; reconcile with 'ait syncer'
+Warning: 3 commit(s) not pushed to origin/aitask-data — the data worktree has
+uncommitted edits (often other live sessions' task files) blocking the rebase;
+'./ait sync' commits the ones no live session holds and names the holder of each
+one it leaves
 ```
 
 Recognised failure reasons, each with its own recovery hint: a dirty data
@@ -289,8 +291,9 @@ continues:
 ```
 Warning: task data not reconciled with origin/aitask-data: 2 local unpushed,
 0 remote unpulled (remote side as of the last successful fetch — this sync may
-not have refreshed it) — data worktree has unstaged changes blocking rebase;
-reconcile with 'ait syncer'
+not have refreshed it) — the data worktree has uncommitted edits (often other
+live sessions' task files) blocking the rebase; './ait sync' commits the ones no
+live session holds and names the holder of each one it leaves
 ```
 
 The remote count is read from the local copy of the remote branch. A pull that
