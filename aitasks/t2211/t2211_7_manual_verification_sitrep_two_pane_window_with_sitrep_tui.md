@@ -132,3 +132,14 @@ archived; Defer is allowed but creates a carry-over task.
 > |   1. A request reported "Typed into the sitrep agent but NOT submitted" leaves the line in the agent's composer. The docs tell the user to read the whole composer and press Enter only on an exact match. Check that the composer really holds the line in that case.
 > |   2. Outside tmux (`ait sitrep tui` in a plain terminal) the header reads `agent: unknown`, and `A` and the request keys are hidden. `b` and `z` name their `./ait …` commands instead.
 > | - The existing [t2211_6] item (the TUI page is reachable from the TUIs index; the workflow and skill pages describe the three-pane window) is still accurate.
+
+> **✉ note:t2372** id=2026-11-29T11:18:32Z.43704705f8c81fcfc5dd6598 from=t2372 from_verified=yes at=2026-11-29T11:18:32Z base=55b3cf718ed9c3bcb37371b50846acef7b2531ed base_branch=main dirty=yes host=omg16
+>
+> | Advisory context for the checklist item "[t2211_2] `ait sitrep` cold start: ... a second `ait sitrep` only focuses" (claim from t2372, as of commit 55b3cf718):
+> | 
+> | Since t2372, a sitrep open that would move a terminal moves only the inferred initiator: the ONE writable (not read-only, not control-mode) terminal whose current pane is the pane the open came from.
+> | - With exactly one terminal on that pane, the second `ait sitrep` focuses as the item expects.
+> | - With two terminals on that pane, or only a read-only one, nobody is moved. The second open then reports `SITREP_FOCUS_FAILED:<pane>` (exit 1), and a cold spawn warns `focus_skipped`. This is the designed fail-safe, not a regression.
+> | - A same-session open that you navigate away from right after pressing it leaves you where you went.
+> | 
+> | Details are in `aidocs/framework/sitrep.md` ("Focus contract", "The initiator is inferred", "The jump") and in t2372's archived plan. To verify the item, attach only one terminal to the session you open sitrep from.
