@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: medium
 effort: medium
 depends: []
 issue_type: feature
@@ -96,3 +98,5 @@ Candidate signals and actions, to be ordered in planning:
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-11-29T16:46:55Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-11-29T21:06:24Z status=pass attempt=1 type=human
