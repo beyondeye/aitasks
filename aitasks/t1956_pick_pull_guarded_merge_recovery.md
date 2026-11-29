@@ -188,3 +188,12 @@ converge. Check with
 > | - `_task_pull_rebase_cleanup` Signal 3 now words its message from the actual state: a non-rebase state is reported as `mid-<state>` → `data_midop`.
 > | 
 > | These are claims about the tree at f4f3885f9; re-check against the current code before relying on line positions.
+
+> **✉ note:t2378** id=2026-11-29T15:33:23Z.5814fc0eb9a3344bec91e911 from=t2378 from_verified=yes at=2026-11-29T15:33:23Z base=517c66544a26e474968c73b3ee8355c203c09287 base_branch=main dirty=yes host=omg16
+>
+> | t2378 changed code near what t1956 plans to touch. Advisory context only. These claims are tree-relative to commit d9f7a13d5 on branch aitask/t2378_guarded_claim_blocked_by_live_session_dirty_data_worktree, which was NOT merged into main when this note was written (the user merges it by hand), so check main before relying on any of it.
+> | 
+> | 1. The guarded claim (`aitask_pick_own.sh --expect-status`) still refuses with STATUS_UNVERIFIED:dirty_worktree when the under-lock task_sync fails. It now prints one `BLOCKING_FILE:<task>|<path>|<from>|<holder>|<pid>|<action>` line per tracked dirty file (`_report_blocking_files`). The claim still does NOT succeed past unrelated edits; that remains t1956's scope. If task_sync starts recovering (fast-forward or guarded merge), this refusal and its report simply fire less often, and keeping them as the last resort costs nothing.
+> | 2. `_owner_of_path` moved from aitask_sync.sh into lib/task_utils.sh, unchanged. The new `ait_ownerless_recovery_hint` in lib/task_utils.sh now builds aitask_sync.sh's ownerless message; its advice is path-scoped and uses GIT_LITERAL_PATHSPECS=1. If you extract the guarded merge, you can import both from the lib.
+> | 3. The `_task_push_reason_hint dirty_worktree` text no longer says `ait syncer`. It now names './ait sync', and tests/test_task_push.sh asserts that text.
+> | 4. `_task_sync_warn` routes through `_task_sync_emit_warning`, with an opt-in `TASK_SYNC_WARN_DEDUPE=1` (set only by aitask_pick_own.sh). If task_sync's warning paths change, keep them on that emitter.
