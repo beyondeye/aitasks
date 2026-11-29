@@ -562,10 +562,85 @@ Final Implementation Notes record each ledger entry's outcome (`audited` /
 |---|---|---|---|---|
 | (none at planning; `commands/task-management.md` is excluded from every unit, dirty from t2370) | | | | |
 
+**Close-out (Step 7):** ledger empty. Every unit landed on the first pass
+(U-A1–U-A4, U-A3b, U-B1–U-B4, U-C1–U-C4, U-G); U-D was a no-op (no page's
+description changed). No gate failure, no fallback. `commands/task-management.md`
+was never needed: it already documents `--verifies` / `--add-verifies` /
+`--remove-verifies` (L252-254), so the pages link to it.
+
 ## Moved-fact table
 
-(source#section → fact → destination#anchor → outcome; filled from the
-agents' reports and the survival check.)
+Source#section → destination, condensed per source (the full per-claim record
+is the survival ledger summarised under "Step results"). Every move was
+checked in code; `corrected` rows carry their evidence.
+
+**`workflows/shadow-agent.md` (Agent A + fix A)**
+| source#section | fact | destination | outcome |
+|---|---|---|---|
+| #launching-a-shadow | e/E, both TUIs, placement, one per agent, closes with agent | same page | kept |
+| #what-happens-once-it-is-running | greeting, re-read, proactive offers, request-only codes, never joins the session | skills/aitask-shadow#start-up-and-reading-the-screen | moved |
+| #shortcodes | 15-row table + 5 recognition rules | skills/aitask-shadow#shortcodes | moved (workflow keeps a plain job list) |
+| #explain / #help-you-decide / #the-task-in-plain-words / #interrogate-a-plan | `>e`, `>q`/`>qd`, `>t`, `>pd` `>px` `>pc` `>ps` `>pa` details | skills/aitask-shadow (one section each) | moved |
+| #review-the-implementation | tiers (caps, angles, verdicts), impact vector, dispositions, ordering/caps, never-hidden rule, tier choice | skills/aitask-shadow#effort-tiers … #choosing-the-tier | moved; heading kept on the workflow |
+| #review-the-implementation | change sources, scoping in a shared checkout | skills/aitask-shadow#what-it-reviews | corrected (impl-challenge.md:93-288: per-part ownership judgement, never another task's work) |
+| #review-the-implementation | pending narration | skills/aitask-shadow#before-the-notes-are-written | moved ("Step 8" → the moment) |
+| #diagnose / #learn | `>d` → `/aitask-explore`, `>l` learner window | skills/aitask-shadow#diagnose-errors-d, #learn-a-skill-l | moved |
+| #follow-where-the-review-is-heading | In plain words, Where this is heading, round snapshots | skills/aitask-shadow#in-plain-words, #where-this-is-heading, #round-snapshots | moved; start round corrected (round-preamble.md:44-47) |
+| #forward-concerns… | concern block format | skills/aitask-shadow#the-concern-block | moved; emitters corrected: only `>pc` `>pa` `>d` `>i` (concern-format.md:631-637) |
+| #read-the-trade-profile / #see-the-whole-impact-vector | glyphs, colours, `+N`, detail panel, `≠` badge, decision reminder | tuis/monitor/reference#the-shadow-concern-picker | moved; `+N` and `?` drop order corrected (monitor_shared.py:4500-4560) |
+| #reject-a-concern… | `r`/`R`, staging; store, suppression message | tuis/monitor/reference#rejected-list; skills/aitask-shadow#rejection-suppression | moved |
+| #advisory-only | never types into the pane | same page + skills/aitask-shadow#advisory-only-contract | corrected (helpers also write round snapshots, spawn on confirm) |
+| #configuration | tier key takes effect only once `default_profiles.shadow` names the profile | same page, skills/aitask-shadow#profiles, tuis/settings/reference, execution-profiles | corrected (aitask_skill_resolve_profile.sh:8-10,72: no mapping → `default`) |
+| tuis/monitor/how-to toast | monitor toast names the round | tuis/monitor/reference (Offers) | corrected (monitor_app.py:1421-1424; only minimonitor adds `(round N)`) |
+
+**`workflows/manual-verification.md` (Agent B + fix B)** → `development/manual-verification.md` (new, advanced)
+| source#section | fact | destination | outcome |
+|---|---|---|---|
+| #the-checklist-format | line-format states, annotation rewrite, parser subcommands | DEV#the-checklist-section, #the-parser | moved |
+| #recovering-a-plain-bullet-checklist | seed/convert/abort; "both shapes have a route back" | DEV#the-parser, #when-a-picked-task-has-no-items | corrected (a bare heading is refused by both, aitask_verification_parse.py:254-256,293-294) |
+| #where-checklists-come-from | aggregate sibling, post-commit offer, four candidate sources, stub, skip conditions | MV#where-checklists-come-from (offers, skip conditions) + DEV#where-checklists-are-seeded | moved; single-child split → no offer (corrected, planning.md:343); stub is never auto-filled (corrected) |
+| #running-a-manual-verification-task | "Steps 4 and 5 (worktree) still run" | MV#run step 1 | corrected (always the current branch, SKILL.md:78) |
+| #running… | gates stripped at creation | DEV#gates | corrected (allowlist build_verified/tests_pass/lint, task_utils.sh:2887) |
+| #running… table | Pass/Fail/Skip/Defer/Other, batch grammar, pause | MV#run steps 4-5, DEV#the-verification-loop | moved; resume rules corrected (another user is asked to take the lock over; another host lacks uncommitted states; SKILL.md:235-275) |
+| #autonomous-verification | offer, per-item `auto`, run record, mode table | MV#autonomous-verification (heading kept), DEV#autonomous-verification | moved; "appends" hedged (auto-verification.md:118-145) |
+| #fail-follow-up-bug-task | origin resolution, ORIGIN_AMBIGUOUS, task fields, back-reference | DEV#failed-items | moved; fields and back-reference corrected (aitask_verification_followup.sh:103,209-284) |
+| #defer-and-carry-over | archive refusal, carry-over task | DEV#archival-and-carry-over | moved; name `_carryover` corrected (aitask_archive.sh:957) |
+| #example-end-to-end / #tips | t571 walkthrough | — | dropped (real task ids, duplicate walkthrough); tips merged into steps |
+| #post-implementation-follow-up-step-8c (heading) | inbound anchor from follow-up-tasks.md:55 | MV#after-a-task-is-committed + DEV#where-checklists-are-seeded | renamed; link retargeted to both |
+
+**`workflows/upstream-defect-followup.md` (Agent B + fix B)**
+| source#section | fact | destination | outcome |
+|---|---|---|---|
+| intro, #the-plan-file-contract | canonical bullet, form, None, exclusions | same page #record-the-defect-in-the-plan | kept, generic examples |
+| #when-the-prompt-fires, #fast-path-vs-sanity-check-path, #the-user-prompt, #the-seeded-follow-up-task | parsing modes, question wording, task fields and body | same page #details (advanced) | moved; `followup_kind: upstream_defect` + anchor added; never skipped by profile or "work without stopping" added |
+| #tips | "the contract every other tool reads" | same page | corrected (only upstream-followup.md reads the bullet) |
+| #end-to-end-example, t687 | real-id walkthroughs | — | dropped |
+
+**`risk-evaluation`, `qa-testing`, `explain`, `code-review` (Agent C + fix C)**
+| source#section | fact | destination | outcome |
+|---|---|---|---|
+| risk#enabling-risk-evaluation | `risk_evaluation: true` toggle, Planning group | risk#turn-it-on; execution-profiles `default_gates`/`rendered_gates` rows; concepts/execution-profiles | corrected (gate_ledger.py:851-884; profile_editor.py:217-249,437) |
+| risk#the-risk-plan-section | board fields editable; shown in `ait ls` | risk + tuis/board/reference#task-metadata-fields | corrected (read-only, board_detail_screen.py:1526-1539; `ait ls -v` only) |
+| risk#when-to-inline, #risk-mitigation-follow-ups | metrics, rule, block names, phase headings | risk#details (advanced) | moved |
+| qa#walkthrough | framework scripts as example; follow-up depends on the task | qa procedure (generic frontend example) | corrected (no depends; followup_of/anchor, follow-up-task-creation.md:33-63) |
+| qa#configuration / profile keys | auto-detect patterns; `qa_tier` values | qa + skills/aitask-qa + execution-profiles | corrected (test-execution.md:26-28; q/s/e, profile_editor.py:95) |
+| qa walkthrough | health score 70 | qa step 4 | corrected (85, test-execution.md:73-82) |
+| qa#choosing-a-tier | ~1/5/10 min | — | dropped (no code guarantee) |
+| explain#how-it-works | pipeline, reference.yaml, run dirs | skills/aitask-explain, commands/explain | moved; dir_key corrected (extract_raw_data.sh:84-127), codebrowser cleanup corrected (explain_manager.py:116-130), tuis/codebrowser/reference:141 corrected |
+| code-review#walkthrough | `.aitask-scripts/` as example; score shown in list | code-review procedure (generic backend/) | corrected (list shows name + description, SKILL.md.j2:103-104) |
+| skills/aitask-review | `.reviewguidesignore` inline comment example | same | corrected (git check-ignore: trailing text is part of the pattern) |
+
+Step-8 review corrections (pass 4/5, verified in code): `development/manual-verification` — only the split sibling and the post-commit follow-up go through `aitask_create_manual_verification.sh` (the carry-over is made by `aitask_archive.sh:939-1057`); an autonomous run writes its run record and test data never goes in task/plan files (`auto-verification.md:68-72,122-146`); carry-over `verifies` copied only when non-empty (`aitask_archive.sh:978-979`). `workflows/manual-verification` — a re-pick offers the autonomous run again (`manual-verification.md:51-105`). `skills/aitask-shadow` — helpers also stamp the read time on the shadow's own pane (`aitask_shadow_capture.sh:366-377`). `execution-profiles` — `fast` risk evaluation unless the task's own `gates:` leaves it out. `skills/aitask-qa` — finding no tests scores 0; auto-detect only when neither `test_command` nor `lint_command` is set (`test-execution.md` §4a). `skills/aitask-explain` — one commit per range (`aitask_explain_process_raw_data.py:180-185`). `skills/aitask-review` — children share the parent's topic (`SKILL.md.j2:221-230`). `workflows/code-review` — one priority for all tasks of a review (`SKILL.md.j2:183,209,226`).
+
+## Step results
+
+- **Step 1 (gate):** `scratchpad/gate.sh` (claim / claim-new / check / record, per-file base + last, task-data files via `./ait git`). 27 files claimed clean (25 site pages + `concepts/execution-profiles`, `concepts/shadow-agent`, `tuis/codebrowser/reference` added during fix passes, each claimed clean first; plus the guide). Two agents batched a write and a follow-up edit under one `record` (each confirmed own-edit-only). Final commit-gate `check`: every edited/created file GATE_OK; git status vs tracker: no unrecorded change.
+- **Step 2 (restructure):** all units landed. Lines: shadow-agent 256 → 85, manual-verification 256 → 67, upstream-defect-followup 133 → 43, qa-testing 119 → 56, explain 104 → 38, risk-evaluation 99 → 102 (adds the two-condition setup and a Details section), code-review 88 → 58. New: `skills/aitask-shadow.md` (advanced, 293 lines), `development/manual-verification.md` (advanced, ~170 lines), `tuis/monitor/reference#the-shadow-concern-picker`.
+- **Step 3 (guide):** two lessons added (internal skill step numbers do not belong in user prose; a skill's own rules go on its `skills/` page, a screen shared by two TUIs on the one reference that owns it). `test_docs_review_contract.sh` 87/87.
+- **Step 4 (review):** audit rounds 1 (17 findings), 2 (13), 3 (3, pass-2 edits only), then the formal Step 8 evidence round (frozen guide/procedure, key `6dc42d77…`): 25 pages, findings on lines this task wrote all fixed (11 FACT + 2 prose in pass 4, 2 FACT in pass 5); pre-existing findings on destination pages deferred to owners by user decision (t2258_5: monitor reference/how-to, minimonitor how-to/_index; t2258_6: skills/aitask-explain :10/:34; t2258_7: skills/_index depth; concepts/shadow-agent:16 left as is, for t2258_8). Declined: review-2 finding to cut the shadow how-to's job list (the approved plan specifies a job list with codes).
+- **Step 5 (depth):** `grep -L '^depth:'` over the seven pages is empty; all stay `intermediate`; both new pages `advanced`.
+- **Step 6 (links):** `check_links.py --build` SWEEP PASSED after every pass; `check_link_relevance.py`: `risk-evaluation:38` no longer reported; `skills/aitask-shadow:20` and `code-review:56` opened, both on topic; `test_website_doc_lists.sh` 64/64; `test_docs_vocabulary_coverage.sh` 32/32.
+- **Post-phase (moved_fact_survival_check):** claim ids from frozen origins (`base`, `pre1`…`pre5`), verdict ledger with newest-per-claim revalidation. Run 1: 1062 claims (A 347, B 333, C 382) → 119 weakened/missing. Fix pass 1 + run 2 (reclassify 50, new blocks 69 → 256 claims). Fix pass 2 (review 2) + run 3 (45 reopened/reclassified, 76 new). Pass 3 (review 3) + run 4 (3 + 20). Pass 4 (Step-8 facts) + run 5 (13 + 63). Pass 5 + run 6. Later passes 6-19 (Step-8 review fixes and the four user change requests) each took a `preP` snapshot first and ran a survival run (runs 7-20) on the blocks they changed, plus `coverage.py` (every block removed from `base` or from any `preP` snapshot has a verdict, directly or by same-file hash equivalence). Final ledger (after run 20, newest record per claim): 1792 claims, 1511 preserved, 148 corrected (each with code evidence), 133 dropped (headings, lead-ins, rhetoric, real-id walkthroughs, time estimates without a code guarantee, contributor-only internals); integrity errors 0, reopened 0, unresolved 0; coverage 856 removed blocks, 0 uncovered.
 
 ## Verification
 
@@ -652,3 +727,76 @@ correctness rests on the per-fact code checks.
 
 ### Planned mitigations
 - timing: post-phase | name: moved_fact_survival_check | type: test | priority: medium | effort: medium | inline_risk: low | added_complexity: low | addresses: code-health restructure fact loss (sources and destination consolidations); goal-achievement stale moved facts | desc: claim-level comparison of every removed block (sources and edited destinations) with the current file set by an independent sub-agent, before commit
+
+## Post-Review Changes
+
+### Change Request 1 (2026-11-29)
+- **Requested by user:** four concerns (verify, then address):
+  1. Survival coverage: the removed `skills/aitask-qa.md@base#41` (the `test_command` row) had no verdict under its base id; zero-unresolved checks existing verdicts and cannot prove every removal is accounted for.
+  2. `workflows/explain.md`: "every task … leaves a plan" (a manual-verification task skips planning) and "all its git-tracked files" (binary files are skipped when a directory is expanded).
+  3. `workflows/risk-evaluation.md` (and the `fast` row in execution-profiles): "every task you pick with fast is evaluated" ignores the manual-verification gate allowlist.
+  4. `skills/aitask-shadow.md`: "nothing comes after the block" contradicts `>d`, which asks which concerns to turn into fix tasks after it.
+- **Verified:** all four confirmed in code — run 8's input took only the `pre7` diffs, not the base recompute; `SKILL.md:72-78`; `aitask_explain_extract_raw_data.sh:35-55` (binary filter only in directory expansion); `gate_ledger.py:879-880` + `task_utils.sh:2887` (`build_verified tests_pass lint`); `plan-diagnose-errors.md:49-54,274-283`.
+- **Changes made:**
+  1. New `scratchpad/coverage.py`: every block removed from a file's frozen `base` and every block of each frozen `preP` snapshot missing now must have a verdict under its own id, or be byte-identical (same hash, same file) to a block that has one; each equivalence is listed. `@base#41` is covered by equivalence to `@pre7#41` (run 8). The remaining uncovered texts (the five passages pass 9 changed) went to survival run 10. The commit now requires `coverage.py` exit 0 as well as `revalidate_verdicts.py` exit 0.
+  2–4. Fix pass 9 (`pre9` snapshot): explain intro and step 1 qualified; risk-evaluation shipped-profile sentence and execution-profiles `fast` bullet scoped to tasks that go through planning, with the manual-verification allowlist; aitask-shadow concern-block sentence names the `>d` exception.
+- **Files affected:** workflows/explain.md, workflows/risk-evaluation.md, skills/aitask-pick/execution-profiles.md, skills/aitask-shadow.md; re-reviewed in the Step 8 round (evidence stamps) and survival run 10.
+
+### Change Request 2 (2026-11-29)
+- **Requested by user:** two concerns (verify, then address):
+  1. `workflows/risk-evaluation.md:35` and the execution-profiles `default_gates` row said manual-verification tasks get none of the profile's `default_gates` at creation. The generic batch procedure injects `default_gates` for a `manual_verification` task too, and creation filters the list to the reachable gates, so `tests_pass` can survive while `risk_evaluated` is stripped; only the dedicated checklist helper passes no gates.
+  2. Both pages said the raw `gates:` field is enforced "until the task is picked again" after an edit. Setting the field back to its value at the pick revalidates the stored set without a re-pick.
+- **Verified:** both confirmed. `task-creation-batch.md:95-96,113-114` (injects `--gates` from `default_gates` for any type), `aitask_create.sh:2390-2397` + `task_utils.sh:2893-2915` (`filter_gates_for_issue_type` keeps `build_verified tests_pass lint`), `aitask_create_manual_verification.sh:126-163` (no `--gates`; used by `planning.md:359` and `manual-verification-followup.md:92`); `gate_ledger.py:678-710` (the stored tuple is valid whenever the gates-half digest matches the current `gates:` field).
+- **Changes made:** fix pass 14 (`pre14` snapshot). risk-evaluation: the creation paragraph now states the batch filter (with `tests_pass` as the example of a gate that stays and can hold back archival) and that the split/post-commit checklist task gets no `gates:` field and uses the picking profile's `default_gates`; the edited-gates fallback is its own paragraph and lasts "until the task is picked again or the field is set back to what it was when the task was picked". execution-profiles: the `default_gates` row drops "manual-verification tasks get none" and adds the checklist-helper fallback; the `rendered_gates` row states the fallback lasts while the field differs from its value when the enforced set was computed.
+- **Files affected:** workflows/risk-evaluation.md, skills/aitask-pick/execution-profiles.md; re-reviewed in the Step 8 round and survival run 14.
+- **Re-review of pass 14:** claims all verified; three prose findings (the second name "checklist task" on both pages; no link at the first "manual-verification" on risk-evaluation). Fix pass 15 (`pre15` snapshot): one name throughout, the first use links `workflows/manual-verification`, and both pages say batch creation writes no `gates:` field when none of the three reachable gates is in `default_gates` (`aitask_create.sh:616-620`), so the contrast with the split/post-commit task holds for every profile. Survival run 14: 40 claims, 35 preserved, 5 corrected.
+- **Pass 16 and close-out:** the pass-15 re-review stamped risk-evaluation and found one prose finding on execution-profiles (no link at the first "manual-verification", the `fast` bullet). Fix pass 16 (`pre16`) added the link and the verb in the `default_gates` row; re-review stamped the page. Survival runs 15 (38 preserved) and 16 (46 preserved); the final revalidation reopened 6 claims whose quoted sentences the wording passes rewrote, and run 17 found 5 preserved and 1 corrected (the old "manual-verification tasks get none"). Final: 1750 claims, 0 integrity errors, 0 reopened, 0 unresolved; coverage 849 removed blocks, 0 uncovered.
+
+### Change Request 3 (2026-11-29)
+- **Requested by user:** `workflows/risk-evaluation.md:39` told readers to re-pick a task whose reused plan lacks `## Risk` "with a plan preference that verifies or replans". A profile `verify` preference skips planning when the saved verification is fresh (`DECISION:SKIP`), and a re-pick of an already reviewed task re-enters past planning.
+- **Verified:** confirmed. `planning.md:119-134` (profile `verify` → `aitask_plan_verified.sh decide`, `SKIP` jumps to the checkpoint), `planning.md:184-190` (the interactive Use/Verify/Create prompt only when no `plan_preference` applies), `planning.md:113` (`create_new` replans), `task-workflow/SKILL.md:92-99,338,409` (recorded `IMPLEMENT`/`POSTIMPL` checkpoints resume past planning; `PLAN` when the ledger is empty).
+- **Changes made:** fix pass 17 (`pre17`): the sentence now says to pick such a task before implementation starts, with a profile that enforces the gate and either sets no `plan_preference` (`plan_preference_child` for a child), so the reader can choose Verify plan or Create plan from scratch, or sets `create_new`; a `verify` preference is not enough; a task re-picked after plan approval under a profile that records approval checkpoints resumes where it stopped.
+- **Files affected:** workflows/risk-evaluation.md; re-reviewed in the Step 8 round and survival run 18.
+- **Re-review of pass 17:** two FACT findings and one PROSE finding, all confirmed: a child task falls back to `plan_preference` when `plan_preference_child` is unset (`task-workflow/profiles.md:33`, `planning.md:104-108`), so the prompt needs neither key set; the resume exception covered too much, since "Approve and stop here" records the approval but returns the task to `Ready`, which is not a resume signal (`planning.md:560,584-588`, `SKILL.md:96`); "runs that check" had lost its referent. Fix pass 18 (`pre18`): the paragraph is split, the `ait gates run` and no-verifier sentences stay with the archival check, and the second paragraph states both corrections. Survival run 18: 25 claims, 20 preserved, 5 corrected.
+- **Pass 18 close-out:** re-review stamped risk-evaluation (no findings). Survival run 19 reclassified the 21 claims whose quotes the paragraph split moved (21 preserved) and the new block (7 preserved, 3 corrected).
+
+### Change Request 4 (2026-11-29)
+- **Requested by user:** `workflows/risk-evaluation.md:41` made a recorded plan approval the condition for resuming past planning. In attended Codex an `IMPLEMENT` resume falls back to `PLAN` when the recorded approval no longer stands, e.g. after `risk_evaluated` is declared.
+- **Verified:** confirmed. `aitask_gate.sh:955-968` (`cmd_resume_point`: attended Codex, `_approval_verdict` not FRESH/BOOKKEEPING/PROFILE → `PLAN`), `tests/test_gate_codex_approvals.sh:590-592` ("a gate declared after approval: PLAN").
+- **Changes made:** fix pass 19 (`pre19`): the sentence now says such a task can resume where it stopped, from the checkpoints its profile recorded; resuming at implementation or after it skips planning (the options do not apply), resuming at planning keeps them. No approval-existence condition.
+- **Files affected:** workflows/risk-evaluation.md; re-reviewed in the Step 8 round and survival run 20.
+- **Pass 19 close-out:** re-review stamped risk-evaluation (no findings). Survival run 20: 7 claims, 6 preserved, 1 corrected.
+
+## Final Implementation Notes
+- **Actual work done:** Audited and restructured the seven Review & Quality workflow pages against the doc guide's level model. shadow-agent (256 → 85 lines), manual-verification (256 → 67), upstream-defect-followup (133 → 43), qa-testing (119 → 56), explain (104 → 38) and code-review (88 → 58) are now how-tos with one procedure each and generic examples; risk-evaluation was rewritten around the real gate model (the retired `risk_evaluation` toggle replaced by the task-declaration + profile-allowance conditions, the manual-verification filter, the stale-tuple fallback, and how to bring a reused plan back into planning). Reference detail moved to two new `advanced` pages (`skills/aitask-shadow.md`, `development/manual-verification.md`), a new `tuis/monitor/reference#the-shadow-concern-picker` section, and fact fixes on `skills/aitask-pick/execution-profiles.md` (`default_gates` / `rendered_gates` rows), `skills/aitask-{qa,explain,review}.md`, `commands/explain.md`, `concepts/{execution-profiles,shadow-agent}.md`, `tuis/{board,codebrowser,settings}/reference.md`, the monitor/minimonitor how-tos and `workflows/follow-up-tasks.md`. Two lessons added to the doc guide.
+- **Deviations from plan:** U-D (`workflows/_index.md`) and the `development/_index.md` edit were no-ops (descriptions unchanged; the development index lists pages automatically). `commands/task-management.md` was never needed: it already documents `--verifies`. Survival ran 20 runs instead of the planned 2-3, because every Step 8 review and user change request triggered a snapshot + survival + re-review loop; `coverage.py` was added after the user's CR1 found a coverage gap.
+- **Issues encountered:** many moved facts were stale in the source pages (148 `corrected` claims, each checked in code: retired toggle, `qa_tier` q/s/e, MV runs on the current branch, shadow profile falls back to `default`, minimonitor-only round suffix, health score 85, read-only board risk fields, etc.). An Edit to the plan once failed silently and was caught by plan review. The helper's `stamp` needs one `--basis` flag per pair. One sub-agent published an unrequested artifact (left in place; the user decides).
+- **Key decisions:** shadow picker rules live on the monitor reference (shared by both TUIs). Inbound anchors kept (`#review-the-implementation`, `#autonomous-verification`) or retargeted in the same unit (`follow-up-tasks.md:55` → both the renamed "After a task is committed" heading and the dev page's seeding section). The deferred-items loop is documented as intended, with the procedure contradiction recorded as an upstream defect. Pre-existing findings on destination pages were deferred to owner tasks (user decision).
+- **Documentation review:** Step 8 round key `6dc42d77…`, frozen guide and procedure, no beginner page (no fresh-reader run). level/prose/reader/claims per page:
+  - ok/ok/not-run(not-beginner)/ok: workflows/{shadow-agent, manual-verification, upstream-defect-followup, qa-testing, explain, risk-evaluation, code-review, follow-up-tasks}, skills/{aitask-shadow (new), aitask-qa, aitask-review, aitask-pick/execution-profiles}, development/manual-verification (new), commands/explain, concepts/execution-profiles, tuis/{board,codebrowser,settings}/reference.
+  - Unresolved, deferred by user decision: tuis/minimonitor/how-to (level 3, prose 3) → t2258_5; tuis/monitor/how-to (level 1, prose 3) → t2258_5; tuis/monitor/reference (prose 2) → t2258_5; tuis/minimonitor/_index (prose 1) → t2258_5; skills/aitask-explain (prose 2, lines 10/34) → t2258_6; skills/_index (level 1, depth; reader not-run(untagged)) → t2258_7; concepts/shadow-agent:16 (prose 1) left as is.
+  - No page deleted or renamed.
+- **Upstream defects identified:**
+  - `.claude/skills/task-workflow/manual-verification.md:122,161` — the loop's "current item" is the lowest-numbered pending item, but :272 says deferred items wait for the carry-over checkpoint; the two rules contradict for a deferred item.
+  - `.claude/skills/task-workflow/manual-verification.md:237` — says the run record "appends", while `auto-verification.md:122-133` writes it with the Write tool.
+  - `.claude/skills/task-workflow/manual-verification.md:258,281` — pause skips the commit of annotated states, and "only this user can resume" is inaccurate (another user is asked to take the lock over).
+  - `.aitask-scripts/aitask_archive.sh:945` — the carry-over task keeps the `DEFER` suffix on carried items.
+  - `.claude/skills/task-workflow/planning.md:343` — a single-child split gets no manual-verification offer.
+  - `.aitask-scripts/aitask_verification_parse.py:33` — `SECTION_RE` also matches a prose `## Verification` heading.
+  - `.claude/skills/task-workflow/SKILL.md:666` — promises forced re-verification under `use_current`, which only happens under `plan_preference: verify`.
+  - `.aitask-scripts/lib/profile_editor.py:405-410` — shadow tier help is wrong about the default profile (no mapping falls back to `default`).
+  - `.claude/skills/task-workflow/profiles.md:45` — lists old `qa_tier` values (quick/standard/exhaustive instead of q/s/e).
+  - `.aitask-scripts/lib/profile_editor.py:311` — the `review_default_modes` example is inaccurate.
+  - `.claude/skills/aitask-qa/change-analysis.md:52` — its source-extension list is inaccurate (found by the qa-page review).
+  - `.aitask-scripts/aitask_explain_extract_raw_data.sh:338-339` — help text's `dir_key` example is wrong.
+  - `.aitask-scripts/settings/settings_app.py:388,399` — help mentions only minimonitor's `e`.
+  - `.claude/skills/aitask-shadow/impl-challenge.md:323` — "Nothing routes to Quick" is inaccurate (found by the shadow-page review).
+  - `.aitask-scripts/monitor/monitor_shared.py:4507-4513` — docstring does not match the code (found by the picker-section review).
+  - `aidocs/framework/skill_authoring_conventions.md:160` — still cites the retired `profile.risk_evaluation`.
+  - `aitasks/metadata/task-format.md:62` / `.claude/skills/task-workflow/SKILL.md:148` — the manual-verification staleness pre-check is described but not wired.
+- **Notes for sibling tasks:**
+  - t2258_5 (TUIs): `tuis/monitor/reference.md` now owns the shadow concern picker (`### The shadow concern picker`); the monitor/minimonitor how-tos link there and to `skills/aitask-shadow`. Their remaining level/prose findings are recorded above.
+  - t2258_6 (skills): new `skills/aitask-shadow.md` (advanced); `execution-profiles.md` `default_gates` / `rendered_gates` rows replace the retired `risk_evaluation` row; `skills/aitask-explain.md` prose :10/:34 still open.
+  - t2258_7 (development): new `development/manual-verification.md` (advanced); `skills/_index.md` lacks `depth:`.
+  - Method: a per-file snapshot gate plus frozen-origin claim ids (`<file>@<origin>#<n>`), a `preP` snapshot before every edit pass, newest-record-per-claim revalidation and a coverage check (base + every snapshot) kept 1792 claims accounted for through 19 fix passes. Expect every Step 8 fix to need a fresh snapshot, survival run and re-review; budget for it. Moving a sentence breaks earlier quotes, which shows up as reopened verdicts: reclassify them, do not edit quotes.
+  - Ledger outcome: ledger empty.
