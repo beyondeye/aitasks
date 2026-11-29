@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: medium
+risk_goal_achievement: medium
 effort: high
 depends: [t2335_4, 2334]
 issue_type: feature
@@ -111,3 +113,5 @@ Child of the sitrep work-directions task; depends on the store, refresh, overlay
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-11-29T11:21:12Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-11-29T15:33:28Z status=pass attempt=1 type=human
