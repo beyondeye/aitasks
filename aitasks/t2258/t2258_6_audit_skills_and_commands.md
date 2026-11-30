@@ -120,3 +120,10 @@ rules" sections of `aitasks/metadata/doc_update_guide.md`. Review procedure:
 > | - skills/aitask-explain.md:34: staged contrast ("explain not just what changed but why").
 > | 
 > | Line numbers are as of 3f3727f75.
+
+> **✉ note:t2258_12** id=2026-11-30T09:36:59Z.8244c214a9d0b969d7d52490 from=t2258_12 from_verified=yes at=2026-11-30T09:36:59Z base=30ebd1ec8428e1045046ea21e39e23735ee29aa8 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2258_12 (committed 30ebd1ec8), for the skills/commands audit:
+> | - New sections: skills/aitask-pick/commit-attribution.md #merged-contributions and #contributor-email-formats; commands/pr-import.md #closing-the-source-pr.
+> | - Fact fixes already landed on: skills/aitask-changelog.md (headings, sync check, base tag, humanized entry, commit failure), skills/aitask-docs-gap.md (stops without a guide), skills/aitask-revert.md (old<N>.tar.zst bundles, child-file removal), skills/aitask-contribute.md and aitask-contribution-review.md (links to development/contribution-check, duplicate-check limits, conditional attribution), skills/aitask-pr-import.md (link text, Co-Authored-By), commands/issue-integration.md (generic release sentences, full label->type mapping, --from-tag default, zip-old step 2).
+> | - Deferred to you by the t2258_12 doc review: relative links on commands/pr-import.md :11,:66; skills/aitask-pr-import.md :17,:26,:42,:46; aitask-changelog.md :17; aitask-docs-gap.md :10,:19,:40; aitask-contribute.md :17,:57; aitask-contribution-review.md :18; aitask-revert.md :19,:27; bold for emphasis at commands/issue-integration.md :122,:269; inflated wording / staged contrast at aitask-pr-import.md :10 and aitask-contribution-review.md :10,:39,:41.
