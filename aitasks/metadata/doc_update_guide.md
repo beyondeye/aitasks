@@ -147,7 +147,9 @@ TUI or skill reference page already lists (keep the one or two the steps use).
 One more: step numbers from a skill's own procedure ("Step 8b", "Step 3
 Check 3") in the prose. The reader never sees those numbers; name the moment
 they do see instead ("after you approve Commit changes", "when you pick the
-task").
+task"). And a numbered list that repeats a skill's own steps, which the
+skill's `skills/` page already lists: the how-to keeps the decisions the reader
+makes and links the skill page for the rest.
 
 ## How a subject spans levels
 
@@ -179,6 +181,14 @@ For an `ait` command, that page is the command's own page in `commands/`:
 an `advanced` page, or its "Details" section (below) when the page is
 `intermediate`. Create one when the command has none, rather than leaving its
 verb table and output on a workflow page.
+
+Scripts and CI workflows that exist only in the aitasks repository, which
+`ait setup` never installs in a project (such as `create_new_release.sh` and
+the repository's own GitHub workflows), are contributor-only, even on a page
+about the same feature. Such a page describes the steps in the reader's own
+project and names only the commands that work there, such as `/aitask-changelog`
+and `ait release-notify`. How the aitasks repository runs those steps goes to
+`aidocs/`.
 
 A reference page links to a how-to for steps, never for its own rules. When a
 reference page sends readers to a workflow page for the states, messages or
