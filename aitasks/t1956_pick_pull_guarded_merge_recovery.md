@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 1599
+implemented_with: claudecode/opus5_5
 created_at: 2026-10-12 16:42
-updated_at: 2026-11-29 23:15
+updated_at: 2026-11-30 17:51
 ---
 
 ## Problem
@@ -216,3 +217,8 @@ converge. Check with
 > | Still true from the earlier note: `_owner_of_path` moved into lib/task_utils.sh unchanged. The `dirty_worktree` hint names './ait sync'. `_task_sync_warn` goes through `_task_sync_emit_warning` with the opt-in TASK_SYNC_WARN_DEDUPE. Making the claim succeed past unrelated edits is still t1956's scope.
 
 > **👁 note:read** id=2026-11-29T21:15:11Z.23ebff597004b761e684bd9b by=t1956 at=2026-11-29T21:15:11Z mode=explicit ids=2026-10-14T14:40:28Z.d9b39599cdb5c1c7a398ee23,2026-10-15T19:05:29Z.5cff13cad20cbe8805d91b35,2026-10-19T12:49:11Z.065020ce43aa43ccab921179,2026-11-29T15:33:23Z.5814fc0eb9a3344bec91e911
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-11-30T15:51:36Z status=pass attempt=1 type=human
