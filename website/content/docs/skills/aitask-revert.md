@@ -37,7 +37,7 @@ Revert changes associated with completed tasks — fully or partially. This skil
 
 Reverts all changes from the task. After reverting, choose what happens to the original task:
 
-- **Delete task and plan** — Remove entirely from the archive
+- **Delete task and plan** — Remove the task and plan files entirely from the archive. For a parent task, the archived child task and plan directories (`aitasks/archived/t<id>/` and `aiplans/archived/p<id>/`) are removed too
 - **Keep archived** — Add revert notes to the archived task file
 - **Move back to Ready** — Un-archive and reset status for potential re-implementation
 
@@ -50,16 +50,18 @@ Select which parts of the task to undo. For parent tasks with children, two sele
 
 For standalone tasks (no children), partial revert uses area-based selection.
 
+After you confirm the selection, you choose the same three dispositions for the original task. Each child task that the revert affects, fully or in part, gets a Revert Notes section in its archived file.
+
 ## Key Capabilities
 
 - **Self-contained revert tasks** — The created revert task includes all commit hashes, file lists, area breakdowns, and disposition instructions. The implementing agent doesn't need to re-run analysis
 - **Implementation transparency** — The revert task requires the implementing agent to present a detailed pre-revert summary (what will change, impact analysis, cross-area dependencies) for user approval before executing any changes
 - **Child-aware partial reverts** — For parent tasks with children, select entire child tasks to revert or drill down to specific areas with automatic child-to-area mapping
-- **Deep archive support** — Can discover and revert tasks stored in `old.tar.gz` deep archives
+- **Deep archive support** — Can revert tasks stored in the compressed `old<N>.tar.zst` bundles that [`ait zip-old`]({{< relref "/docs/commands/issue-integration" >}}#ait-zip-old) creates; a task passed as an argument is extracted from its bundle first, with its children and plans
 - **Three disposition options** — Control what happens to the original task after reverting: delete, keep archived with notes, or move back to Ready
 
 **Profile key:** `explore_auto_continue` — Reuses the same key as `/aitask-explore`. Set to `true` to skip the "continue to implementation or save" prompt.
 
 ## Workflows
 
-For a full workflow guide with examples and tips, see [Revert Changes with AI](../../workflows/revert-changes/).
+For a full workflow guide with examples, see [Revert Changes with AI]({{< relref "/docs/workflows/revert-changes" >}}).

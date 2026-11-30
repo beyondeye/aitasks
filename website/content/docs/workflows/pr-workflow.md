@@ -3,150 +3,54 @@ title: "PR Import Workflow"
 linkTitle: "PR Import"
 weight: 35
 description: "End-to-end guide for creating aitasks from pull requests"
-depth: [advanced]
+depth: [intermediate]
 ---
 
-The framework supports creating tasks from external pull requests, providing a structured path for incorporating contributions that cannot be merged directly. Instead of accepting or rejecting a PR as-is, the workflow extracts the contributor's intent and approach, validates it against project conventions, and produces a task that goes through the standard implementation cycle — with proper attribution back to the original contributor.
+Import a pull request as a task when it has the right idea but cannot be merged as it stands, for example because it needs tests, more review or a different approach to fit your code. The task carries the PR's description and discussion, or the code agent's analysis of the PR when you use `/aitask-pr-import`, as context, goes through planning, implementation and review like any other task, and credits the PR's author in the commit. The PR can be a GitHub pull request, a GitLab merge request or a Bitbucket Cloud pull request; the platform is detected from your git remote.
 
-## Motivation
+## Import a PR with analysis
 
-Not every pull request can be merged directly. Common scenarios:
+[`/aitask-pr-import`]({{< relref "/docs/skills/aitask-pr-import" >}}) has the code agent analyze the PR against your codebase before it writes the task.
 
-- **External contributions** need additional review, testing, or alignment with project conventions before the changes can be accepted
-- **Code quality gates** require that all changes go through the project's planning and review workflow, regardless of source
-- **Approach validation** — a PR may have the right idea but an implementation that doesn't fit the codebase patterns, requires refactoring, or has missing edge cases
+1. Run `/aitask-pr-import` from the project root.
+2. Choose how to find the PR: **Enter PR number**, **Browse open PRs**, or **Use existing PR data** for a PR you extracted earlier with `ait pr-import --batch --pr 42 --data-only`.
+3. Read the analysis the agent writes about the PR and how it fits your code.
+4. Choose **Continue analyzing** to ask about the PR or the code it touches, as many times as you need, then **Create task from this PR**. **Abort** ends the analysis without a task.
+5. If pending tasks overlap the PR's scope, the agent lists them. Select the ones the new task fully covers, and they are [folded]({{< relref "/docs/concepts/folded-tasks" >}}) into it.
+6. Check the proposed task name, priority, effort, type and labels, then choose **Create task as proposed** or **Modify before creating**.
+7. Choose **Save for later** to pick the task up later with `/aitask-pick`, or **Continue to implementation** to plan and implement it now. **Save for later** is the default. A profile with `explore_auto_continue: true` skips this question and continues.
 
-Importing PRs as tasks solves this by:
+## Import directly
 
-- Preserving the contributor's ideas and implementation details as structured context for a new task
-- Running the changes through the same planning → implementation → review cycle as any other task
-- Crediting the original contributor via `Co-authored-by` trailers in the final commits
-- Automatically closing the source PR with implementation notes once the task is complete
-
-## How It Works
-
-There are two paths for creating a task from a pull request:
-
-### Path 1: AI-Powered Review (`/aitask-pr-import`)
-
-The [`/aitask-pr-import`](../../skills/aitask-pr-import/) skill provides a fully interactive, AI-assisted workflow:
-
-1. Select a PR (by number, browse open PRs, or use previously extracted data)
-2. AI analyzes the PR — purpose, approach, quality, concerns, codebase alignment
-3. Interactive Q&A to explore specific aspects
-4. Discover and fold related pending tasks
-5. Create a task with rich context and AI-generated implementation approach
-
-This is the recommended path for most PRs, especially those requiring careful analysis.
-
-### Path 2: Direct Import (`ait pr-import`)
-
-The [`ait pr-import`](../../commands/pr-import/#ait-pr-import) command provides direct import without AI analysis. It supports both interactive and batch modes:
-
-**Interactive mode** (default) — browse open PRs with fzf, preview details, select which to import, and choose between creating a basic task or extracting data for later use with `/aitask-pr-import`:
+[`ait pr-import`]({{< relref "/docs/commands/pr-import" >}}#ait-pr-import) creates a task from the PR's title, description, comments and metadata (in batch mode also its reviews) without the code agent's analysis. Use it for straightforward PRs, or to import many at once.
 
 ```bash
-ait pr-import                                         # Interactive PR selection
+ait pr-import                                          # Choose PRs interactively in fzf
+ait pr-import --batch --pr 42                          # Import one PR as a task
+ait pr-import --batch --all --skip-duplicates          # Import every open PR not imported yet
+ait pr-import --batch --pr 42 --data-only              # Extract the PR's data for /aitask-pr-import
+ait pr-import --batch --pr 15 --source gitlab --repo group/project   # A merge request in another GitLab project
+ait pr-import --batch --pr 7 --source bitbucket        # A Bitbucket Cloud pull request
 ```
 
-**Batch mode** — for automation and scripting:
+In interactive mode you choose the PRs, preview each one, and then import it as a basic task, extract its data for `/aitask-pr-import`, or skip it. The command page lists every flag.
 
-```bash
-ait pr-import --batch --pr 42                         # Import a single PR as a task
-ait pr-import --batch --pr 42 --data-only             # Extract data only (for /aitask-pr-import)
-ait pr-import --batch --all --skip-duplicates         # Import all open PRs
-```
+Both ways store the PR's URL in the task's `pull_request` field and its author in `contributor` and `contributor_email` (see the [task file format]({{< relref "/docs/development/task-format" >}})).
 
-This creates tasks with the PR title, description, and metadata — but without the AI analysis that `/aitask-pr-import` provides. Use this for bulk imports or when the PR is straightforward.
+## After the task is done
 
-Both paths store the same metadata in the task frontmatter: `pull_request` (URL), `contributor` (username), and `contributor_email` (for attribution).
+Pick the task with [`/aitask-pick`]({{< relref "/docs/skills/aitask-pick" >}}) and work through it as usual.
 
-## End-to-End Flow
+1. When you commit the implementation, the commit message gets a `Based on PR:` line with the PR's URL and a `Co-Authored-By` trailer that credits the PR's author:
 
-```
-External PR
-    │
-    ├─── /aitask-pr-import ──── AI analysis ──── Task + Plan
-    │                                                │
-    └─── ait pr-import ────────────────────────── Task (basic)
-                                                     │
-                                              /aitask-pick
-                                                     │
-                                          Planning → Implementation
-                                                     │
-                                          Review → Commit (with Co-authored-by)
-                                                     │
-                                          Archive → PR closed with notes
-```
+   ```text
+   feature: Add dark mode support (t42)
 
-## Automated Lifecycle
+   Based on PR: https://github.com/owner/repo/pull/15
 
-Once a task is created from a PR, the standard task workflow (invoked by [`/aitask-pick`](../../skills/aitask-pick/) and related skills) handles the rest automatically:
+   Co-Authored-By: octocat <12345+octocat@users.noreply.github.com>
+   ```
 
-**Contributor attribution** — During the commit step (Step 8 of task-workflow), if the task has `contributor` and `contributor_email` metadata, the commit message includes a `Co-authored-by` trailer crediting the original contributor:
+   [Commit Attribution]({{< relref "/docs/skills/aitask-pick/commit-attribution" >}}) shows the full commit format and the [author email used on each platform]({{< relref "/docs/skills/aitask-pick/commit-attribution" >}}#contributor-email-formats).
 
-```
-feature: Implement auth token refresh (t83)
-
-Co-authored-by: contributor-name <contributor-email@users.noreply.github.com>
-```
-
-Platform-specific email formats:
-- **GitHub:** `<id>+<username>@users.noreply.github.com` (resolved from GitHub API)
-- **GitLab:** `<username>@users.noreply.gitlab.com`
-- **Bitbucket:** Resolved from the PR author's profile
-
-**PR close/decline** — During archival (Step 9 of task-workflow), if the task has a `pull_request` field, the workflow offers to close or decline the source PR with a comment containing:
-- A reference to the resolved task
-- Final implementation notes from the archived plan file
-- Associated commits detected from git history
-- A thank-you note to the contributor
-
-The close behavior is platform-specific: GitHub and GitLab close the PR/MR, Bitbucket declines it.
-
-## Task Metadata Fields
-
-Tasks created from PRs include these additional frontmatter fields:
-
-| Field | Description | Example |
-|-------|-------------|---------|
-| `pull_request` | URL of the source PR/MR | `https://github.com/org/repo/pull/42` |
-| `contributor` | Platform username of the PR author | `octocat` |
-| `contributor_email` | Pre-computed noreply email for `Co-authored-by` | `12345+octocat@users.noreply.github.com` |
-
-These fields are preserved through the full task lifecycle and used during commit attribution and PR close/decline.
-
-## Platform Examples
-
-### GitHub
-
-```bash
-# Extract PR data for AI review
-ait pr-import --batch --pr 42 --data-only --silent
-
-# Review with AI
-/aitask-pr-import    # Select "Use existing PR data", pick #42
-
-# After implementation and archival:
-# → Commit includes: Co-authored-by: user <id+user@users.noreply.github.com>
-# → PR #42 is closed with implementation notes
-```
-
-### GitLab
-
-```bash
-# Import MR directly as a task
-ait pr-import --batch --pr 15 --source gitlab
-
-# For cross-repo MRs:
-ait pr-import --batch --pr 15 --source gitlab --repo group/project
-```
-
-### Bitbucket
-
-```bash
-# Import from Bitbucket Cloud
-ait pr-import --batch --pr 7 --source bitbucket
-
-# After archival: PR is declined (Bitbucket uses "decline" semantics)
-```
+2. When the task is archived, you are asked what to do with the PR: close it with a comment that carries the task's implementation notes and commits, post the comment and leave the PR open, close it without a comment, or leave it alone. On Bitbucket, closing declines the PR. [Closing the source PR]({{< relref "/docs/commands/pr-import" >}}#closing-the-source-pr) lists what the comment contains.

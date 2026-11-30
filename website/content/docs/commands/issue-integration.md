@@ -24,7 +24,7 @@ Import GitHub/GitLab/Bitbucket issues as AI task files. Supports interactive sel
 6. **Labels** — Two-phase: first review each issue label individually (keep/skip via fzf), then iterative add loop (select from existing labels in `labels.txt`, add new label, or done)
 7. **Priority** — fzf selection: high, medium, low
 8. **Effort** — fzf selection: low, medium, high
-9. **Issue type** — Auto-detected from issue labels: `bug` → bug, `refactor`/`tech-debt`/`cleanup` → refactor, otherwise → feature
+9. **Issue type** — Auto-detected from issue labels. On GitHub and GitLab a label matches only when it is exactly one of these words, ignoring case, and the first rule that matches wins: `bug` → bug; `refactor`, `refactoring`, `tech-debt`, `cleanup` → refactor; `test`, `testing`, `tests` → test; `style`, `styling`, `formatting`, `lint`, `linting` → style; `chore`, `maintenance`, `housekeeping`, `deps`, `dependencies` → chore; `documentation`, `docs` → documentation; `performance`, `perf`, `optimization` → performance; otherwise → feature
 10. **Create & commit** — Creates task file via `aitask_create.sh`, then prompts Y/n to commit to git
 
 **Batch mode** (for automation and scripting):
@@ -60,7 +60,7 @@ ait issue-import --batch --all --parent 53 --skip-duplicates
 - Platform-extensible dispatcher architecture (GitHub, GitLab, and Bitbucket backends implemented; add new platforms by implementing backend functions)
 - Auto-detection of source platform from git remote URL (override with `--source`)
 - Issue label → aitask label mapping (lowercase, special chars sanitized)
-- Auto issue type detection from issue labels (`bug`, `refactor`, `tech-debt`, `cleanup`)
+- Auto issue type detection from issue labels (the label → type rules in step 9 above)
 - Duplicate detection across active and archived task directories
 - Issue comments included in task description by default (disable with `--no-comments`)
 - Issue timestamps (created/updated) embedded in task description
@@ -125,7 +125,7 @@ ait issue-update --close --no-comment 83      # Close silently
 
 ## ait release-notify
 
-Comment "Released in vX.Y.Z" on every resolved issue whose fix ships in a release, then move its ledger record to the release's history. In the aitasks repository itself this runs automatically at the end of `./create_new_release.sh` (see [Releases]({{< relref "/docs/workflows/releases" >}})).
+Comment "Released in vX.Y.Z" on every resolved issue whose fix ships in a release, then move its ledger record to the release's history. Run it after you publish a release; [Releases]({{< relref "/docs/workflows/releases" >}}) shows where it fits in the release steps.
 
 ```bash
 ait release-notify --dry-run              # What would be posted for the latest v* tag
@@ -165,7 +165,7 @@ A run that may post goes through these checks in order, and posts nothing unless
 
 A failed check prints `INCOMPLETE:<check>:<state>` with a `HINT:` line, keeps every record pending, and exits with status 3. `--dry-run` reports the same states as `FRESHNESS:`, `DESIGNATION:` and `PUBLICATION:` lines, without requiring them.
 
-The release must exist as a platform release (GitHub release, GitLab release). A project that only pushes tags never gets release notices, because the comment links to the release page.
+The release must exist as a platform release (GitHub release, GitLab release). A project that only pushes tags never gets release notices, because the comment links to the release page. The publication check uses `gh` on GitHub, and `glab` and `jq` on GitLab; with the tool missing the check reports `unknown:cli_missing` and nothing is posted.
 
 ### Publication policy
 
@@ -232,7 +232,7 @@ ait changelog --check-version 0.2.0           # Check if changelog has entry for
 |--------|-------------|
 | `--gather` | Output structured data for all tasks since last release tag |
 | `--check-version VERSION` | Check if CHANGELOG.md has a `## vVERSION` section (exit 0 if found, 1 if not) |
-| `--from-tag TAG` | Override the base tag (default: auto-detect latest semver tag) |
+| `--from-tag TAG` | Override the base tag (default: the highest local `v*` tag by version, on any branch) |
 
 **Output format** for `--gather`:
 
@@ -256,7 +256,8 @@ Each task section includes: issue type (from task frontmatter), human-readable t
 - Semver tag detection (`v*` tags, sorted by version)
 - Task ID extraction from parenthesized `(tNN)` and `(tNN_MM)` patterns in commit messages
 - Plan file resolution via shared `task_utils.sh` (checks active and archived directories)
-- `--check-version` used by `create_new_release.sh` to verify changelog completeness before release
+- `--check-version` tells a release script whether `CHANGELOG.md` has the entry for a version before it tags the release
+- `--gather` reads the commits in `<base tag>..HEAD`, so run it on the branch you release from. With no `v*` tag and no `--from-tag` it stops with "No release tags found" (exit 1)
 - Falls back to showing raw commits when no task-tagged commits are found
 
 ---
@@ -286,7 +287,7 @@ ait zip-old -v                 # Verbose output
 **How it works:**
 
 1. Scans `aitasks/archived/` and `aiplans/archived/` for parent and child files
-2. Keeps the most recent parent file and most recent child (per parent) uncompressed — this preserves task numbering for `ait create`
+2. Skips files still relevant to active work: tasks an active task depends on, and the children of parents that still have active children
 3. Groups eligible files by 100-task bundles and archives each group to a numbered archive:
    - **Bundle** = `task_id / 100` (integer division)
    - **Directory** = `bundle / 10` (integer division)

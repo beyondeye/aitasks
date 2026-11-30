@@ -15,9 +15,10 @@ when it is due.
 ## Archiving completed work
 
 As tasks complete and archive, the archive folders fill with one file per task
-and plan. [`ait zip-old`]({{< relref "/docs/commands/issue-integration#ait-zip-old" >}})
+and plan. [`ait zip-old`]({{< relref "/docs/commands/issue-integration" >}}#ait-zip-old)
 bundles old completed task and plan files into numbered `tar.zst` archives,
-keeping the most recent files uncompressed so task numbering stays intact.
+skipping files still relevant to active work: tasks an active task depends on,
+and the children of parents that still have active children.
 
 ```bash
 ait zip-old --dry-run    # Preview what would be archived
@@ -43,15 +44,15 @@ ait explain-cleanup --dry-run --all
 ## Changelog and release prep
 
 Before cutting a release, gather what changed since the last tag with
-[`ait changelog`]({{< relref "/docs/commands/issue-integration#ait-changelog" >}}) (or the
+[`ait changelog`]({{< relref "/docs/commands/issue-integration" >}}#ait-changelog) (or the
 [`/aitask-changelog`]({{< relref "/docs/skills/aitask-changelog" >}}) skill, which generates a
-categorized entry). The end-to-end release pipeline is documented in
+categorized entry). The release steps are in
 [Releases]({{< relref "/docs/workflows/releases" >}}).
 
 ## Diagnosing the task-data worktree
 
 When task data lives on its own branch,
-[`ait git-health`]({{< relref "/docs/commands/sync#ait-git-health" >}}) reports the
+[`ait git-health`]({{< relref "/docs/commands/sync" >}}#ait-git-health) reports the
 state of the task-data worktree: its branch and commit, and any detached HEAD or
 unfinished rebase or merge that would leave `ait git` stuck. Run it when a fresh
 clone or a moved checkout looks like it is missing tasks.
@@ -63,7 +64,7 @@ ait git-health
 ## Upgrading the framework
 
 To move the installed framework to a newer version, run
-[`ait upgrade`]({{< relref "/docs/commands/setup-install#ait-upgrade" >}}):
+[`ait upgrade`]({{< relref "/docs/commands/setup-install" >}}#ait-upgrade):
 
 ```bash
 ait upgrade          # Move to the latest released version
@@ -72,13 +73,13 @@ ait setup            # Then populate any newly added files and dependencies
 ```
 
 After an upgrade, also run
-[`ait setup`]({{< relref "/docs/commands/setup-install#ait-setup" >}}): a newer version may ship
+[`ait setup`]({{< relref "/docs/commands/setup-install" >}}#ait-setup): a newer version may ship
 new scripts, skills, or dependencies, and `ait setup` installs or restores anything
 the upgrade introduced without touching your existing configuration.
 
 ## See also
 
-- [Releases]({{< relref "/docs/workflows/releases" >}}) — the full release pipeline this maintenance work feeds into.
+- [Releases]({{< relref "/docs/workflows/releases" >}}) — writing the release notes and notifying the issues a release resolves.
 - [Multi-Project]({{< relref "/docs/workflows/multi_project" >}}) — managing several aitasks-integrated repositories at once.
 
 ---

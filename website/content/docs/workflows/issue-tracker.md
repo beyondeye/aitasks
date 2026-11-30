@@ -4,22 +4,22 @@ linkTitle: "Issue Tracker"
 weight: 30
 description: "Round-trip workflow between issue trackers (GitHub, GitLab, Bitbucket) and aitasks"
 aliases: ["/docs/workflows/github-issues/"]
-depth: [advanced]
+depth: [intermediate]
 ---
 
-The framework fully supports issue-based development across GitHub, GitLab, and Bitbucket through the [`ait issue-import`](../../commands/issue-integration/#ait-issue-import) and [`ait issue-update`](../../commands/issue-integration/#ait-issue-update) commands, creating a seamless round-trip between your issue tracker and local task management. The source platform is auto-detected from your git remote URL.
+Turn the issues in your issue tracker into tasks, implement them with the usual task workflow, and report back on each issue when its task is done and again when a release ships it. [`ait issue-import`]({{< relref "/docs/commands/issue-integration" >}}#ait-issue-import) and [`ait issue-update`]({{< relref "/docs/commands/issue-integration" >}}#ait-issue-update) talk to the tracker. The import detects it from your git remote, and the update from the issue's URL.
 
-## The Full Cycle
+## The full cycle
 
-1. **Import** — Run [`ait issue-import`](../../commands/issue-integration/#ait-issue-import) to fetch open issues and create task files. In interactive mode, you can browse issues with fzf, preview their content, and select which ones to import. Issue labels are mapped to aitask labels, and the issue type is auto-detected from labels (bug, chore, documentation, feature, performance, refactor, style, test), falling back to `feature` when no label matches. A link to the original issue is stored in the task's `issue` metadata field
+1. **Import.** Run `ait issue-import`, browse the open issues in fzf, preview them, and choose the ones to import as tasks. The issue's labels become task labels, and the task type is auto-detected from labels (bug, chore, documentation, feature, performance, refactor, style, test), so a label such as `docs` sets `documentation`. `feature` is the fallback: it is set when no label matches one of the other types. The task's `issue` field links back to the issue.
 
-2. **Implement** — Pick the imported task with [`/aitask-pick`](../../skills/aitask-pick/) and go through the normal implementation workflow (planning, coding, review)
+2. **Implement.** Pick the task with [`/aitask-pick`]({{< relref "/docs/skills/aitask-pick" >}}) and plan, implement and review it as usual.
 
-3. **Close** — During post-implementation, the [`/aitask-pick`](../../skills/aitask-pick/) workflow detects the linked `issue` field and offers to update the issue. Choose from: close with implementation notes, comment only, close silently, or skip. The [`ait issue-update`](../../commands/issue-integration/#ait-issue-update) command automatically extracts implementation notes from the archived plan file and detects associated commits by searching git log for the `(t<task_id>)` pattern in commit messages
+3. **Update the issue.** When the task is archived, you are asked what to do with its issue: **Close with notes**, **Comment only**, **Close silently** or **Skip**. The comment carries the implementation notes from the task's plan and lists the task's commits ([how `ait issue-update` finds them]({{< relref "/docs/commands/issue-integration" >}}#ait-issue-update)). A task imported from several merged issues then asks the same question for each issue it was merged from.
 
-4. **Release** — The updated issue is also recorded in a release ledger. Once a release containing the task's commits is published, [`ait release-notify`]({{< relref "/docs/commands/issue-integration#ait-release-notify" >}}) comments "Released in vX.Y.Z" on the issue with a link to the release, so the reporter learns which version ships the fix. It runs from one designated machine and only after the release is verifiably published
+4. **Report the release.** An issue you closed or commented on is recorded in the [release ledger]({{< relref "/docs/commands/issue-integration" >}}#the-release-ledger). Only GitHub and GitLab issues are recorded. After you publish a release that contains the task's commits, run [`ait release-notify`]({{< relref "/docs/commands/issue-integration" >}}#ait-release-notify): it comments "Released in vX.Y.Z" on the issue with a link to the release, so the reporter learns which version ships the fix. It posts only after the release is verifiably published, and only from the machine the project names in `release_notify_host` ([the designated machine]({{< relref "/docs/commands/issue-integration" >}}#the-designated-machine)).
 
-## Batch Import
+## Batch import
 
 ```bash
 ait issue-import --batch --all --skip-duplicates    # Import all open issues

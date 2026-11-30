@@ -62,15 +62,33 @@ ait pr-import --batch --pr 42 --no-diff --no-reviews  # Import without diff (fas
 **Key features:**
 - Multi-platform support: GitHub (`gh`), GitLab (`glab`), and Bitbucket Cloud (`bkt`) backends with auto-detection from git remote URL
 - Duplicate detection across active and archived task directories (matches by PR URL pattern)
-- Contributor email resolution for attribution (GitHub noreply, GitLab noreply, or Bitbucket email)
+- Contributor email resolution for attribution (GitHub noreply, GitLab noreply, or Bitbucket email); the formats are in [Contributor email formats]({{< relref "/docs/skills/aitask-pick/commit-attribution" >}}#contributor-email-formats)
 - Intermediate data format for AI-powered analysis via [`/aitask-pr-import`](../../skills/aitask-pr-import/)
 - PR metadata stored in task frontmatter: `pull_request` (URL), `contributor` (username), `contributor_email`
 - PR label → aitask label mapping (lowercase, special chars sanitized)
-- Auto issue type detection from PR labels (`bug`, `refactor`, `tech-debt`, `cleanup`)
+- Auto issue type detection from GitHub and GitLab PR labels, matched case-insensitively and checked in this order: `bug` → `bug`; `refactor`, `refactoring`, `tech-debt`, `cleanup` → `refactor`; `test`, `testing`, `tests` → `test`; `style`, `styling`, `formatting`, `lint`, `linting` → `style`; `chore`, `maintenance`, `housekeeping`, `deps`, `dependencies` → `chore`; `documentation`, `docs` → `documentation`; `performance`, `perf`, `optimization` → `performance`; anything else → `feature`. Bitbucket PRs are always `feature`
 
 **Intermediate data format** (`--data-only`):
 
 Files are written to `.aitask-pr-data/<num>.md` with YAML frontmatter containing PR metadata (`pr_number`, `pr_url`, `contributor`, `contributor_email`, `platform`, `title`, `state`, `base_branch`, `head_branch`, `additions`, `deletions`, `changed_files`, `fetched_at`) and markdown sections for description, comments, reviews, inline review comments, changed file list, and diff (truncated at `--max-diff-lines`).
+
+## Closing the source PR
+
+When a task with a `pull_request` field is archived, the task workflow asks what to do with the PR:
+
+- **Close/decline with notes**: post the comment below, then close the PR
+- **Comment only**: post the comment and leave the PR open
+- **Close/decline silently**: close the PR without a comment
+- **Skip**: leave the PR untouched
+
+GitHub closes the PR and GitLab the merge request; Bitbucket declines the PR. When the last child of a parent task is archived and the parent is archived with it, the same question is asked for the parent's PR.
+
+The comment contains:
+
+- a `Resolved via aitask t<id>` heading and a sentence saying the PR was reviewed through the aitask workflow and its ideas were incorporated into the implementation, not merged directly
+- the path of the task's plan file, with the plan's `Final Implementation Notes` section under an `Implementation Notes` heading (left out when no plan file is found)
+- the associated commits: every commit whose message contains `(t<id>)`, searched across all branches, one `git log --oneline` line each
+- a thank-you note that mentions the contributor (`@<contributor>`), when the task has a `contributor` field
 
 ---
 

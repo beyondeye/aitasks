@@ -42,11 +42,11 @@ Analyze pull requests from GitHub, GitLab, or Bitbucket using AI-powered code re
 - **Structured intermediate data** — Uses [`ait pr-import --data-only`](../../commands/pr-import/#ait-pr-import) to extract PR metadata, description, comments, reviews, changed files, and diff into a structured format for analysis
 - **Codebase-aware analysis** — Explores the actual codebase during analysis to compare the PR approach against existing patterns and conventions
 - **Related task folding** — Discovers pending tasks that overlap with the PR scope. Selected tasks are folded in, avoiding duplicate work
-- **Contributor attribution** — Stores contributor username and email in task metadata. During implementation, the task workflow uses this for `Co-authored-by` commit trailers
+- **Contributor attribution** — Stores contributor username and email in task metadata. During implementation, the task workflow uses this for `Co-Authored-By` commit trailers
 - **Automated PR lifecycle** — After the task is implemented and archived via [`/aitask-pick`](../aitask-pick/), the task workflow automatically offers to close/decline the source PR with implementation notes
 
 **Profile key:** `explore_auto_continue` — Set to `true` to skip the "save for later or continue" prompt and automatically proceed to implementation.
 
 ## Workflows
 
-For a full workflow guide covering the motivation and end-to-end flow, see [PR Import Workflow](../../workflows/pr-workflow/).
+For the steps of importing a PR, either way, and what happens when the task is committed and archived, see [PR Import Workflow]({{< relref "/docs/workflows/pr-workflow" >}}).

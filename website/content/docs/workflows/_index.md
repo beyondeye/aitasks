@@ -71,7 +71,7 @@ Round-tripping with issue trackers, pull requests, upstream contributions, relea
 - [Issue Tracker](issue-tracker/) — Round-trip workflow between issue trackers (GitHub, GitLab, Bitbucket) and aitasks.
 - [PR Import](pr-workflow/) — End-to-end guide for creating aitasks from pull requests.
 - [Contributions](contribute-and-manage/) — Sharing changes back upstream and managing incoming contributions with aitasks.
-- [Releases](releases/) — Automated changelog generation and release pipeline from task data.
+- [Releases](releases/) — Write release notes from your task data and tell the issues a release resolves.
 - [Revert Changes](revert-changes/) — Reverting features or changes that are no longer needed.
 
 ## Reporting

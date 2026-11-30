@@ -2,141 +2,75 @@
 title: "Releases Workflow"
 linkTitle: "Releases"
 weight: 80
-description: "Automated changelog generation and release pipeline from task data"
-depth: [advanced]
+description: "Write release notes from your task data and tell the issues a release resolves"
+depth: [intermediate]
 ---
 
-Documenting what changed in a new release is one of the most tedious tasks in software development. The aitasks framework solves this by turning your regular development work into the raw material for release notes. Every commit message carries a task ID `(tNN)`, and every completed task has an archived plan file with "Final Implementation Notes." The [`/aitask-changelog`](../../skills/aitask-changelog/) skill harvests this data and uses AI to generate user-facing release notes automatically.
+Write the notes for a new release of your project from the task data you already have. The task workflow writes each commit message as `<issue_type>: <description> (tNN)`, so every commit carries its task id, such as `(t212)`, and each finished task leaves an archived plan with its Final Implementation Notes. [`/aitask-changelog`]({{< relref "/docs/skills/aitask-changelog" >}}) reads both and drafts the `CHANGELOG.md` entry. Tagging and publishing the release stay with your project's own process.
 
-**The key insight:** doing your regular development work with [`/aitask-pick`](../../skills/aitask-pick/) automatically creates the raw material for release notes. No extra documentation effort is needed at release time.
+The changelog is gathered from the highest `v*` tag in your local repository, on any branch, up to the commit you have checked out. The procedure below assumes that tag is the previous release of the line you are releasing. For a maintenance release or a project with no tag yet, see [Other release lines and a first release](#other-release-lines-and-a-first-release).
 
-## The Release Pipeline
+## Release a version
 
-1. **Generate changelog** — Run [`/aitask-changelog`](../../skills/aitask-changelog/) in your code agent session to gather commit and plan data, then generate a categorized changelog entry
-2. **Check docs coverage (optional)** — Run [`/aitask-docs-gap`](../../skills/aitask-docs-gap/) to find shipped changes missing website documentation; it creates one documentation task capturing any gaps
-3. **Create release** — Run `./create_new_release.sh` to bump the version, create a git tag, and push
-4. **Publish** — GitHub Actions automatically builds a release tarball and publishes release notes extracted from the changelog
-5. **Notify resolved issues** — `./create_new_release.sh` then waits for the release workflow to finish and the release assets to be published, and runs [`ait release-notify`]({{< relref "/docs/commands/issue-integration#ait-release-notify" >}}) for the new tag: every issue resolved by a task in the release gets a "Released in vX.Y.Z" comment. If the workflow fails, the wait times out, or a check cannot pass, nothing is posted and the script prints the retry command, `./wait_release_and_notify.sh vX.Y.Z`
-6. **Blog post** — Run `./website/new_release_post.sh` to scaffold a blog post, then write an informal summary of the release highlights
+The example releases `v1.4.0` of a backend service whose last release is `v1.3.0`.
 
-## Walkthrough: Releasing v0.4.0
+1. Switch to the branch you release from and bring it up to date with its remote:
 
-This example shows the three steps using the aitasks project's own v0.4.0 release.
+   ```bash
+   git switch main
+   git pull --rebase
+   ```
 
-### 1. Generate the changelog
+   The skill checks only whether `main` is behind `origin/main`, so it cannot tell you that another release branch is out of date.
 
-Run the skill in your code agent session:
+2. Run `/aitask-changelog` in your code agent. It gathers the tasks committed since `v1.3.0` and drafts a user-facing summary for each, grouped by issue type. It asks for the version and suggests the next patch and minor versions after the one in a `VERSION` file at the repository root; you pick one or enter your own. It refuses a version that is not higher than the newest one in `CHANGELOG.md`. When the newest section of `CHANGELOG.md` already lists some of the tasks, you choose between keeping only the new ones, replacing that section, and stopping. Review and edit the draft:
 
-```
-/aitask-changelog
-```
+   ```markdown
+   ## v1.4.0
 
-The skill runs [`ait changelog --gather`](../../commands/issue-integration/#ait-changelog) behind the scenes, which:
+   ### Features
 
-- Finds the latest release tag (`v0.3.0`) and collects all commits since then
-- Extracts task IDs from commit messages — the `(tNN)` pattern that [`/aitask-pick`](../../skills/aitask-pick/) uses in its commit convention
-- For each task, reads the archived plan file to get the "Final Implementation Notes" section
+   - **Rate limit per api key** (t212): Each API key has its own request
+     limit, so one busy client cannot slow down the others.
 
-The skill then generates concise, user-facing summaries for each task and groups them by issue type. You review the draft, pick a version number (the skill suggests next patch and minor versions), and the entry is written to `CHANGELOG.md`:
+   ### Bug Fixes
 
-```markdown
-## v0.4.0
+   - **Logout on page refresh** (t219): Refreshing a page close to session
+     expiry keeps you logged in.
+   ```
 
-### Features
+   Once you approve it, the skill writes the entry to `CHANGELOG.md`. It also offers an informal, blog-style version for `CHANGELOG_HUMANIZED.md`, which you can skip. Then it commits both files in one commit that names `CHANGELOG.md` and `CHANGELOG_HUMANIZED.md`. That commit fails when either file is not yet tracked, for example on the first run or when you skipped the informal entry and the file does not exist, so check with `git status -- CHANGELOG.md` before you tag and commit the entry yourself if it is still uncommitted.
 
-- **Auto-bootstrap new projects** (t127): Running `ait setup` in a directory
-  without aitasks now automatically bootstraps the framework, eliminating the
-  need to manually download and run the installer.
-- **Interactive codebase exploration** (t129_2): Added `/aitask-explore` skill
-  for investigating problems, exploring code areas, and scoping ideas — with
-  guided follow-up questions and automatic task creation.
+3. Optionally, run [`/aitask-docs-gap`]({{< relref "/docs/skills/aitask-docs-gap" >}}) to find changes in the release that shipped without documentation. When it finds gaps, it lists them and offers to create one documentation task for all of them or for the ones you choose, or to stop with the report only; when it finds none, it reports that the docs are complete.
 
-### Bug Fixes
+4. Tag and publish the release with your project's own process: bump your version file if you have one, tag `v1.4.0`, push the tag, and create the release on your platform. The new `CHANGELOG.md` section can be its notes.
 
-- **Missing changelog in help** (t104): Added the `changelog` command to the
-  `ait` help text.
-- **Exit trap corrupting exit codes** (t150): Fixed an EXIT trap in bash scripts
-  that was overwriting the intended exit code.
+5. Optionally, tell the issues that the release resolves. When a task that came from an issue is archived and you close or comment on the issue, the issue is recorded in the [release ledger]({{< relref "/docs/commands/issue-integration" >}}#the-release-ledger). Once the release is published on GitHub or GitLab, preview the comments, then post them, with the same tag both times:
 
-### Documentation
+   ```bash
+   ait release-notify --tag v1.4.0 --dry-run
+   ait release-notify --tag v1.4.0
+   ```
 
-- **Windows/WSL install notes** (t106): Added inline Windows/WSL guidance and
-  authentication cross-references to the install documentation.
-```
+   Each issue whose task has commits in the release gets a "Released in v1.4.0" comment with a link to the release page. Always pass `--tag`: without it both runs take the highest `v*` tag, which after a maintenance release is not the release you just published.
 
-The skill handles overlap detection (if some tasks were already documented), version validation (ensures strict semver ordering), and supports iterative editing before writing.
+   Posting runs only on the machine that `release_notify_host` in `aitasks/metadata/project_config.yaml` names ([the designated machine]({{< relref "/docs/commands/issue-integration" >}}#the-designated-machine)). With the key unset, a posting run posts nothing and shows the line to add; the `--dry-run` preview still lists what would be posted and reports the designation as unset. The `release_publication_*` keys in the same file set what a published release must have, such as a successful workflow run or uploaded assets ([publication policy]({{< relref "/docs/commands/issue-integration" >}}#publication-policy)). If the task data is behind its remote, the release is not yet published, or another check fails, nothing is posted, every issue stays pending, and the command says what to fix before you run it again.
 
-### 2. Create the release
+## Other release lines and a first release
+
+**A maintenance release.** Suppose `v1.4.0` exists and you release `v1.3.2` from a `release-1.3` branch. `/aitask-changelog` would gather from `v1.4.0`, the highest tag. Gather on the maintenance branch with an explicit base instead, and write the `## v1.3.2` entry from that output yourself or with your code agent:
 
 ```bash
-./create_new_release.sh
+git switch release-1.3
+ait changelog --gather --from-tag v1.3.1
 ```
 
-The script validates that `CHANGELOG.md` has an entry for the new version before proceeding. If the entry is missing, it warns and recommends running `/aitask-changelog` first:
+[`ait changelog`]({{< relref "/docs/commands/issue-integration" >}}#ait-changelog) lists each task with its issue type, plan file, notes and commits. To notify the issues, run `ait release-notify --tag v1.3.2`; it takes `v1.3.1`, the next lower tag, as the previous release.
 
-```
-Current version: 0.3.0
-New version (without 'v' prefix): 0.4.0
-CHANGELOG.md has entry for v0.4.0. Will be used as release notes.
-
-Will update VERSION 0.3.0 -> 0.4.0
-Will create tag v0.4.0 and push to trigger release workflow.
-Continue? [y/N] y
-
-Done! Release workflow triggered for v0.4.0.
-```
-
-Behind the scenes, the script writes the new version to `.aitask-scripts/VERSION`, creates git tag `v0.4.0`, and pushes to origin — triggering the GitHub Actions workflows.
-
-### 3. GitHub Actions publish
-
-Two workflows run automatically:
-
-**Release workflow** (`.github/workflows/release.yml`) — triggers on tag push:
-- Verifies `.aitask-scripts/VERSION` matches the tag (safety check)
-- Builds a distributable tarball containing `ait`, `CHANGELOG.md`, `.aitask-scripts/`, `skills/`, and `seed/`
-- Extracts the v0.4.0 changelog section from `CHANGELOG.md` and uses it as the GitHub Release notes
-- If no changelog section is found, falls back to GitHub's auto-generated release notes
-
-**Documentation workflow** (`.github/workflows/hugo.yml`) — triggers after the Release workflow completes:
-- Rebuilds and deploys the project documentation website to GitHub Pages
-
-## Where the Data Comes From
-
-The release pipeline works because regular development with aitasks already produces structured data:
-
-```
-Commit messages with task IDs          Archived plan files
-  "feature: Add bootstrap (t127)"       "Final Implementation Notes" section
-               ↓                                    ↓
-         ait changelog --gather (combines both sources)
-               ↓
-         /aitask-changelog (AI summarization)
-               ↓
-           CHANGELOG.md
-               ↓
-       create_new_release.sh (version bump + tag + push)
-               ↓
-       GitHub Actions (release tarball + docs deploy)
-               ↓
-       wait_release_and_notify.sh → ait release-notify ("Released in vX.Y.Z" on resolved issues)
-```
-
-Each component feeds the next: [`/aitask-pick`](../../skills/aitask-pick/) enforces the commit message convention (`<issue_type>: <description> (tNN)`), the archival step saves plan files with implementation notes, and [`ait changelog --gather`](../../commands/issue-integration/#ait-changelog) harvests both to produce the raw material for release notes.
-
-## Blog Release Post
-
-After publishing a release, create a blog post to announce it on the [documentation site](/blog/):
-
-1. **Generate scaffold** — Run `./website/new_release_post.sh` (it auto-detects the latest version)
-2. **Write the summary** — Edit the generated file in `website/content/blog/`. The changelog is embedded as a comment for reference. Write 3-5 paragraphs highlighting the most notable features in informal language
-3. **Landing page auto-updated** — When using `--auto` mode (called by `create_new_release.sh`), the "Latest Releases" section in `website/content/_index.md` is automatically updated with the new version, keeping only the 3 most recent entries
-4. **Commit and deploy** — The blog post and landing page changes deploy with the next Hugo site build
-
-The script can also be invoked with a specific version: `./website/new_release_post.sh 0.5.0`
+**A first release.** With no `v*` tag in the repository, the gathering stops, so `/aitask-changelog` cannot draft the first entry. Write it by hand, for example from `git log --oneline`, and tag the release. The next release is gathered from that tag.
 
 ## Tips
 
-- **Run changelog before release** — The release script validates changelog completeness and warns if the entry is missing. Generate the changelog first so release notes are ready when the tag is pushed
-- **Review AI summaries** — The skill shows the draft before writing. Check that summaries focus on user-facing changes rather than internal implementation details
-- **Post-release cleanup** — After releasing, run `ait zip-old` to archive completed task and plan files, keeping the working directories clean for the next development cycle. See the [Release Process](../../development/#release-process) in the Development Guide
+- Run `/aitask-changelog` before you tag, so the notes are ready when you publish.
+- Check that each summary in the draft describes what changed for your users, not file names or internals.
+- After a release, `ait zip-old` bundles old archived task and plan files; see [Repository Maintenance]({{< relref "/docs/workflows/repo-maintenance" >}}).

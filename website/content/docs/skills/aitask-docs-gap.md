@@ -22,7 +22,7 @@ Analyze all tasks landed since the last release and determine which shipped chan
 
 1. **Sync with remote** — Best-effort fetch and behind-check so tasks merged only on the remote are not silently missed
 2. **Gather release scope** — Runs `ait changelog --gather` to collect all tasks since the last release tag, with their issue types, plan files, commits, and implementation notes
-3. **Resolve the doc-update spec** — Reads the project's configured doc-update guide (the `doc_update.guide` setting), which maps change kinds to documentation areas
+3. **Resolve the doc-update spec** — Reads the project's configured doc-update guide (the `doc_update.guide` setting), which maps change kinds to documentation areas. Without a readable guide it stops and names the `doc_update.guide` setting to configure
 4. **Derive changed files** — Lists each task's changed files from its commits, ignoring task/plan data paths
 5. **Classify each task** — Marks every task as documented (its mapped doc page was updated in the release window or already covers the change), a gap (doc-relevant surface shipped without docs), or not doc-relevant (no doc obligation per the guide)
 6. **Confirm findings** — Presents the per-gap findings for approval; you can create the task, narrow it to a subset of gaps, or end with a report only. If no gaps exist, reports "docs are complete for this release" and creates nothing
