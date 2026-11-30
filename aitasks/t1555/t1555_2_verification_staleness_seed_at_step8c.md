@@ -13,7 +13,7 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 1538
 created_at: 2026-08-17 19:00
-updated_at: 2026-08-18 11:29
+updated_at: 2026-11-30 12:37
 ---
 
 Seed the two staleness fields at Step 8c, per
