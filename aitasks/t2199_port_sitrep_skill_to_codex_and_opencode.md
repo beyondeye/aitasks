@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2175
+implemented_with: claudecode/opus5_5
 created_at: 2026-11-04 15:26
-updated_at: 2026-11-29 23:15
+updated_at: 2026-11-30 17:12
 ---
 
 ## Context
@@ -106,3 +107,8 @@ t2175_4 (commit bdef300b0) added the sitrep skill `/aitask-sitrep` and `ait sitr
 > | My guess at what this means for the port: the ported skills probably need the same `>n` section, the Step 0 read and the request line. Your plan decides.
 
 > **👁 note:read** id=2026-11-29T21:14:50Z.d2144db31186c3bf71240a9f by=t2199 at=2026-11-29T21:14:50Z mode=explicit ids=2026-11-16T13:37:20Z.fc390967fa7da6b386739ae6,2026-11-16T13:51:55Z.56b0111679933a3572aa5330,2026-11-16T20:25:54Z.3be197d350ce4c55aa061447,2026-11-27T12:17:58Z.90e6c0daa9034a8ca7ff1124,2026-11-29T21:09:54Z.6967c44587395faa851b930f
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-11-30T15:12:25Z status=pass attempt=1 type=human
