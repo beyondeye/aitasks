@@ -3,13 +3,14 @@ priority: medium
 effort: medium
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [skills, opencode, setup]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2365
 followup_kind: upstream_defect
 created_at: 2026-11-27 10:52
-updated_at: 2026-11-27 10:52
+updated_at: 2026-11-30 17:39
 ---
 
 ## Origin
