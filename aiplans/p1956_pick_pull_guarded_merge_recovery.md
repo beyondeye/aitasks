@@ -430,10 +430,13 @@ behind-only ff.
    2. Seam `pre_publish`, then `gm_publish_cas <remote> <merge-ref> U c`, one
       attempt. If the remote moved after `U` was pinned (advanced, or **rewound**
       to an ancestor), the lease rejects the push. Then **nothing is published
-      and nothing is applied locally**: decline `remote_moved`, reason
-      `local_diverged`, `TASK_SYNC_MERGE_PUBLISHED=no`. task_sync reports
-      `failed`, so a guarded claim refuses (`STATUS_UNVERIFIED:local_diverged`)
-      before its own commit-and-push. Since the local branch is still `H`,
+      and nothing is applied locally**, `TASK_SYNC_MERGE_PUBLISHED=no`, and one
+      fresh refetch classifies the refusal (§T7a): a proven normal advance
+      (`U ⊑ new tip`) → decline `remote_moved`, reason `local_diverged`, and the
+      pick continues as today; a rewind, a rewrite or a failed refetch → reason
+      `history_unverified`, and **every** pick (guarded or not) stops with
+      `STATUS_UNVERIFIED:history_unverified` before it claims or pushes
+      anything (§T7b). Since the local branch is still `H`,
       no later push can carry `c`, and so cannot republish what the rewind
       removed. A network failure → `failed`/`remote_unreachable`, nothing applied.
    3. Published → re-acquire the mutex → **refresh the live protections**:
@@ -737,11 +740,15 @@ dirty, not staged, and in no commit.
     pushes nothing else.
   - **Rewind at `pre_publish`**: the other clone force-pushes the remote back to
     an ancestor of `U` that drops a task file → the lease rejects the push →
-    decline `remote_moved`. The remote stays at the rewound commit
+    the refetch shows a non-descendant tip → `failed`, reason
+    `history_unverified`. The remote stays at the rewound commit
     (`rev-parse` on the bare repo), the dropped task file is not republished,
     local HEAD is `H`, and the protected bytes are unchanged.
   - **Advance at `pre_publish`**: the other clone pushes a new commit → lease
-    rejects → `remote_moved`, and nothing is published or applied.
+    rejects → the refetch proves a normal advance → `remote_moved`, reason
+  `local_diverged`, and nothing is published or applied.
+  - **Refetch fails after the refusal** (the remote made unreachable at a
+    post-refusal seam) → `history_unverified`, nothing published or applied.
 - **resolver fails before `MERGE_HEAD`**: set `merge.verifySignatures=true`
   in the fixture, with H unsigned, so the isolated merge exits 128 → `failed`
   (`resolve_failed`, merge_rc=128). No candidate is built, nothing is published
@@ -846,9 +853,12 @@ cases:
 - **10i** rewind during publication (branch-mode variant through
   `aitask_pick_own.sh` with the guarded claim): diverged-disjoint with a dirty
   `t2`, and at seam `pre_publish` the remote is rewound to an ancestor that drops
-  a task file → `STATUS_UNVERIFIED:local_diverged`, `assert_refused`. The remote
-  still equals the rewound commit after the claim exits, so neither the merge
-  nor any claim commit republished the dropped file.
+  a task file → `STATUS_UNVERIFIED:history_unverified`, exit 1, before any
+  claim or push: `assert_refused` (contributor list unchanged, no claim commit,
+  lock free), the task file is byte-identical, and the remote still equals the
+  rewound commit after the pick exits, so neither the merge nor any claim commit
+  republished the dropped file. The same cell runs without `--expect-status`
+  (an ordinary pick) with identical expectations.
 - **9-series** (9, 9b–9j): add `incoming_touch <tmp> <path>` (B commits to the
   case's blocking path and pushes) to each case, so the refusal premise still
   holds. The BLOCKING_FILE assertions are unchanged.
