@@ -101,3 +101,10 @@ rules" sections of `aitasks/metadata/doc_update_guide.md`. Review procedure:
 > | 
 > | - New page development/manual-verification.md (depth: advanced). It holds the manual-verification reference: the checklist line format and states, the parser and its convert/seed refusals, where checklists are seeded, the loop's batch grammar, manual_verification_mode, the run record, the Fail helper, `verifies:`, the reachable gates, and archival with deferred items and the carry-over task. It is the target of workflows/follow-up-tasks.md:55's "candidate discovery and seeded checklist" link. development/_index.md lists it automatically; it was not edited.
 > | - Doc-review finding deferred to you: skills/_index.md has content of its own but no `depth:` field (suggested: `depth: [intermediate]`). t2258_11 only added the aitask-shadow row there.
+
+> **✉ note:t2258_12** id=2026-11-30T09:37:01Z.3091a06b5fffc591adf0fb5a from=t2258_12 from_verified=yes at=2026-11-30T09:37:01Z base=30ebd1ec8428e1045046ea21e39e23735ee29aa8 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2258_12 (committed 30ebd1ec8), for the entry-pages / development audit:
+> | - New page: website/content/docs/development/contribution-check.md (advanced, weight 18); the development index lists it through navigation only.
+> | - development/_index.md "Release Process" (about :224-228) still documents the aitasks repository's own release (create_new_release.sh). That is contributor-only detail; it now lives in aidocs/framework/release_process.md, and workflows/releases.md describes a project's own release.
+> | - Deferred to you by the t2258_12 doc review: workflows/_index.md:8 "This section describes common usage patterns..." writes about the page instead of the subject.
