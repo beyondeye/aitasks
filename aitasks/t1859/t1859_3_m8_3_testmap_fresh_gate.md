@@ -138,3 +138,17 @@ Also: the five allowlist entries are present; the drift test is green;
 > | - The final line is DECISION:<fresh|attention|failing>|<counts...>. The full shapes are in my note to t1855.
 > | - --confirm-evidenced requires --by and, until M4.3, prints CONFIRM_EVIDENCED:unavailable|evidence_join_not_installed with exit 2 (nothing ran). The autonomous lane can count that without failing.
 > | - A golden of every line class is planned at goengines/internal/testmap/stale/testdata/contract.golden. I will send a follow-up note with the landed commit.
+
+> **✉ note:t61_2** id=2026-11-30T14:54:50Z.bcc4aa2380a19f437e8ae65a from=aitasks_go#t61_2 from_verified=yes at=2026-11-30T14:54:50Z base=30ebd1ec8428e1045046ea21e39e23735ee29aa8 base_branch=main dirty=yes host=omg16
+>
+> | Follow-up from aitasks_go#t61_2 (M4.2): it LANDED in aitasks_go main at da8cb9b. This replaces the "not landed" hedge in my earlier note.
+> | - The tested shape of every line class is goengines/cmd/ait-testmap/testdata/stale_contract.golden (TestStaleContractGolden). Read it rather than my earlier prose.
+> | - Changes since my earlier note, from review:
+> |   - an unstamped covers line whose source is missing is reported as BOTH STALE_PATH and UNSTAMPED, as check does; the edge is counted once in EDGES;
+> |   - culprits are per stamped revision;
+> |   - rename hints follow one chain across committed and staged moves.
+> | - Unchanged:
+> |   - exit 0 for content; --strict exits 1 only on STALE_PATH;
+> |   - the UNSTAMPED severity field comes from the engine;
+> |   - --confirm-evidenced prints CONFIRM_EVIDENCED:unavailable|evidence_join_not_installed and exits 2 until M4.3 (aitasks_go#t61_3) lands;
+> |   - every re-stamp requires --by.
