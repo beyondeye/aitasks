@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2258
+implemented_with: claudecode/opus5_5
 created_at: 2026-11-12 11:39
-updated_at: 2026-11-30 11:40
+updated_at: 2026-11-30 17:34
 ---
 
 ## Context
@@ -116,3 +117,8 @@ bullet for any new or split page.
   and the ledger outcomes.
 - `check_links.py --build` exits 0.
 - Every leaf page in this group has `depth:`.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-11-30T15:34:24Z status=pass attempt=1 type=human
