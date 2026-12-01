@@ -1,5 +1,59 @@
 # Changelog
 
+## v0.43.0
+
+### Features
+
+- **Sitrep on Codex and OpenCode** (t2199): You can configure the sitrep agent to run on Codex or OpenCode as well as Claude Code.
+- **Free-text answers to Codex workflow questions** (t2329): Supported choice questions can offer an Other option for your own answer. You can also add a note to a listed choice and enter your own answer at the ordinary prompt when a form is pending.
+- **Work directions in sitrep** (t2335_1): Sitrep can group related items under a named direction and save its rank, summary, and next item. Existing groupings carry forward when sitrep upgrades the store.
+- **Direction freshness checks** (t2335_2): Refresh checks whether direction summaries still match their items, tasks, and linked trails. Sitrep can also recheck those inputs before saving a proposed update.
+- **Direction highlights in Trails** (t2335_3): Highlight a direction's tasks on a trail and see which prerequisites must land first. Trails suggests a next task when it can verify the trail and its dependencies.
+- **Direction advice from the sitrep agent** (t2335_4): Use `>d` to review a direction or ask about the full set of directions. The agent checks trail membership and asks before saving proposed updates to a direction and its situation text.
+- **Directions tab in sitrep** (t2335_5): Browse ranked directions, inspect their members and freshness, or find items with no direction. Press `z` to open a linked trail with the direction highlighted or `D` to ask the agent about the selection.
+- **What to do next in sitrep** (t2391): Press `n` or ask the sitrep agent `>n` for a ranked shortlist of next actions based on recovery items, triage, directions, stale summaries, and trails. The agent's greeting now includes a recommendation, and `N` opens pick advice.
+
+### Bug Fixes
+
+- **Preserve arguments during archive cleanup** (t2332): Exit handlers now receive the original script arguments when bundled-archive cleanup runs first.
+- **More room for frozen agent names** (t2354): Frozen-agent lists in monitor and minimonitor show the sitrep badge in place of the word “frozen” when a badge is available, leaving more room for the agent name.
+- **Readable recovery item details** (t2357): Sitrep shows the recovery episode in item details and keeps a space between long field labels and their values.
+- **Frozen badges fit docked minimonitor cards** (t2359): Docked cards shorten the timestamp and prioritize the sitrep badge when the frozen status line has limited room.
+- **Preserve custom archive cleanup handlers** (t2362): Re-arming bundled-archive cleanup preserves custom exit handlers even when their text resembles the cleanup command.
+- **Profile selection in the agent launch dialog** (t2363): Choose and edit an execution profile for the target project from the launch dialog. The editor fits narrow panes, and the launch command updates when you choose a different profile.
+- **Reliable Codex headless skills after setup and upgrades** (t2365): Installs, upgrades, and setup keep pre-rendered headless skills aligned with the release. Setup reports local changes that block a safe update.
+- **Quick and detailed shadow decision help** (t2368): Use `>q` for a short answer and `>qd` for pros and cons for each visible choice. Plan-design reviews with `>pd` now give pros and cons for each design decision.
+- **Recoverable web merges and consistent cross-project commands** (t2370): Web merge preserves the source branch if archival stops, and a rerun can finish work whose merge already landed. The fix also applies web-pick profiles before initializing gates and corrects cross-project command behavior and help.
+- **Literal text in settings rows** (t2371): Profile and settings values with brackets display as entered and no longer break the settings screen or the profile editor.
+- **Reliable pane focus from sitrep** (t2372): Opening sitrep moves only the tmux client that initiated the request when that client can be identified. The full pane switch happens in one operation, so a vanished pane cannot leave you halfway through a jump.
+- **Accurate tmux reconnect status** (t2373): Monitor now uses the result of the failed session listing to tell whether the tmux server is gone. A server that starts again immediately no longer masks that result.
+- **Shared spending limits for shadow benchmarks** (t2376): Paid benchmark commands lock a batch for the duration of a run, preventing concurrent runs from exceeding the same invocation budget.
+- **Actionable explanations for blocked claims** (t2378): A guarded claim blocked by task-data edits identifies the blocking files, reports owners when it can verify them, and suggests recovery steps based on the file state.
+- **Unreadable tasks in dependency scans** (t2379): Invalid UTF-8 in a task file no longer stops the scan or leaves the task looking ready. The listing marks its dependencies unverified.
+- **Project and user badges in Agent Defaults** (t2380): Settings shows `[PROJECT]` and `[USER]` again, with wrapping that keeps the source of each setting visible in narrow panes.
+- **More reliable shared monitor status** (t2387): The status server works with relative runtime-directory settings, reports startup lock failures, and preserves the last readable status if it cannot encode an update.
+
+### Improvements
+
+- **Guarded task-data sync when picking tasks** (t1956): Task picking can update task data around unrelated local edits through a guarded fast-forward or merge. It resolves supported conflicts in an isolated checkout and stops when it cannot verify remote history.
+- **Guarded tmux focus when opening sitrep** (t2349): Sitrep checks that the initiating tmux client is still in the expected place at the moment of the switch. If it moved, sitrep leaves it where it is and reports the skipped jump.
+- **Frozen-source hints in sitrep** (t2350): Triage item details show when a linked source agent is still frozen, so you know when it is available to restore for follow-up.
+- **Documentation review after feedback** (t2369): The task workflow rechecks changed documentation against the project guide before each review round. The commit checks that the documentation review still applies to the current changes.
+
+### Documentation
+
+- **Cross-project and remote workflow guides** (t2258_10): Reworked the guides for linked projects, cross-project dependencies, and remote agents into shorter procedures, with detailed command and trail behavior in reference pages.
+- **Review and quality workflow guides** (t2258_11): Shortened the guides for shadow, manual verification, upstream defects, QA, explanations, and code review. Updated risk-evaluation guidance to match the current gate rules.
+- **Git workflow guides** (t2258_12): Simplified the guides for contributions, pull requests, issue trackers, reverts, and releases, including how to publish releases in your own project.
+- **Screen-recording workflow guides** (t2258_13): Rewrote the walkthroughs as focused procedures and added a reference for frame selection, timing, motion measurements, and freeze, black-screen, and silence detection.
+- **Freeze recovery and trail freshness notes** (t2289): Corrected maintainer guidance on when frozen-agent recovery runs, which platforms support Codex capture, and what changes make a trail stale.
+- **What frozen-agent badges mean** (t2351): The freeze-and-restore guide explains the words after `drop ok` and points to where open triage and review items remain available in sitrep.
+- **What a work direction is** (t2364): The sitrep workflow guide explains how directions group related items and how the agent proposes a grouping for you to confirm.
+
+### Tests
+
+- **Stable concern-picker colour tests** (t2331): The colour-ramp tests now check the intended colours even when the test runner inherits `NO_COLOR`.
+
 ## v0.42.1
 
 ### Features
