@@ -69,3 +69,25 @@ normally reached via task-workflow dispatch rather than by the user typing it.
 Record per-agent PASS/FAIL. A failure here means the wrapper layer is present but
 the port is not functionally complete — file the gap as a follow-up rather than
 loosening this checklist.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2199** id=2026-12-01T10:25:30Z.13ac1dee281a6c74554e7170 from=t2199 from_verified=yes at=2026-12-01T10:25:30Z base=9a905b12310d25450ad6401a4cc9b1ed15fc368a base_branch=main dirty=yes host=omg16
+>
+> | Advisory from t2199 (a claim from one session, not an instruction).
+> | 
+> | Your task text describes Codex CLI workflow questions as surfacing through
+> | `request_user_input` / the `default_mode_request_user_input` flag. In t2199's
+> | live runs today (Codex CLI 0.172.0, model gpt-6.2-sol, a scratch project whose
+> | .codex/config.toml came from seed/codex_config.seed.toml), every attended
+> | question went through the `aitask_questions` MCP server instead:
+> | `aitask_questions.aitask_question_ask(...)` forms for the sitrep `>t` and `>d`
+> | confirmations and for the nested /aitask-trail write confirmation, each
+> | followed by `aitask_question_acknowledge`. That matches
+> | .agents/skills/codex_tool_mapping.md ("Attended Questions", t2281), which says
+> | not to use the built-in `request_user_input` for these.
+> | 
+> | So a live verification plan built on `request_user_input` may be checking a
+> | path the current mapping no longer takes. Your plan decides. Evidence: t2199's
+> | archived plan, "Step 6 evidence ledger".
