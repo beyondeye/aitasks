@@ -286,7 +286,7 @@ Picking a task pulls the task data first, so the local task list reflects what
 other machines have already claimed. That pull is best-effort in the same way,
 and reports itself with the same failure reasons and recovery hints as the push
 above — a warning on stderr naming what is left unreconciled, while the pick
-continues:
+continues (the one exception, a rewound remote, is described below):
 
 ```
 Warning: task data not reconciled with origin/aitask-data: 2 local unpushed,
@@ -300,6 +300,26 @@ The remote count is read from the local copy of the remote branch. A pull that
 failed before it could fetch never refreshed that copy, so the number describes
 the remote as of the last successful fetch, not as of now — the message says so
 rather than implying otherwise. The local count carries no such caveat.
+
+Uncommitted edits from other sessions in the same checkout do not stop this pull
+from catching up. It treats every uncommitted file like a file the
+[auto-commit policy](#auto-commit-policy) skipped, and catches up the same two
+ways `ait sync` does: it fast-forwards when this checkout has no commits of its
+own, and on the task data branch it merges when both sides changed different
+files. A task file that both sides changed is merged too when the
+[auto-merge rules](#auto-merge-conflict-resolution) resolve it. The pull
+publishes a merge only if the remote has not moved since it fetched, and only
+then applies the merge to your checkout. When an incoming change would touch an
+uncommitted file or overwrite an ignored one, it changes nothing and warns as
+above.
+
+If the remote task data branch was rewound or rewritten, the pick stops before
+it claims or pushes anything, so the commits the remote dropped are not
+published again. Review them with `./ait git log @{u}..HEAD` and drop or re-push
+them yourself. A data checkout that holds no uncommitted, untracked or ignored
+file at all (not even `userconfig.yaml`) pulls with `git pull --rebase` instead,
+which drops those commits, and so does a project that keeps its task data on the
+code branch; the pick stops there only when that pull fails.
 
 Two cases stay quiet here as well: no remote configured, or a failed pull with
 nothing unreconciled in either direction. A blocked local worktree (a dirty data

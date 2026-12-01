@@ -57,6 +57,8 @@ source "$SCRIPT_DIR/lib/python_resolve.sh"
 source "$SCRIPT_DIR/lib/terminal_compat.sh"
 # shellcheck source=lib/task_utils.sh
 source "$SCRIPT_DIR/lib/task_utils.sh"
+# shellcheck source=lib/guarded_merge.sh
+source "$SCRIPT_DIR/lib/guarded_merge.sh"      # the guarded fast-forward / merge, shared with task_sync (t1956)
 # shellcheck source=lib/pid_anchor.sh
 source "$SCRIPT_DIR/lib/pid_anchor.sh"        # lock_holder_liveness (the t1466 seam)
 # shellcheck source=lib/stale_lock.sh
@@ -461,19 +463,8 @@ _note_skip() { SKIP_REPORT+=("$1"); }
 #                      ignored file created after the check and a moved HEAD,
 #                      with no rebase fallback, and applies only the pinned
 #                      commit, never one fetched later)
-_sync_test_seams_enabled() {
-    local base
-    base="$(dirname "$(ait_lock_dir data_index)")" || return 1
-    [[ -f "$base/.ait_sync_test_seams" ]]
-}
-_sync_test_seam() {
-    local point="$1" var="AIT_SYNC_SEAM_${1}"
-    [[ -n "${!var:-}" ]] || return 0
-    _sync_test_seams_enabled || return 0
-    warn "aitask_sync: TEST SEAM ACTIVE - running ${point} hook"
-    eval "${!var}" || true
-    return 0
-}
+# _sync_test_seams_enabled / _sync_test_seam live in lib/guarded_merge.sh, so
+# task_sync fires the same seam points (t1956).
 
 # --- the holder's pane ----------------------------------------------------
 #
@@ -1553,303 +1544,40 @@ _rebase_blocked() {
 
 # --- guarded merge (t1731) ---------------------------------------------------
 #
-# A DIVERGED branch (local_ahead > 0 AND remote_ahead > 0) whose rebase is
-# blocked used to defer forever: `git pull --rebase` refuses on ANY unstaged
-# tracked change, and with commits on both sides no fast-forward exists. With
-# several agents sharing one checkout that is the steady state, not an incident.
-# A merge refuses only when it would OVERWRITE a dirty file, so when the checks
-# below prove the merge cannot touch a protected path, sync converges by merge
-# commit instead. Merge commits on aitask-data are an accepted, routine outcome
-# of this path; the rebase stays the preferred route whenever _rebase_blocked
-# lets it run, and this path is tried only when it does not.
+# The machinery (prepare, build, the protective fast-forward, every refusal
+# slug) lives in lib/guarded_merge.sh, shared with the pick-time task_sync
+# (t1956). This wrapper hands it the sweep's protected set and keeps sync's own
+# outcome tokens and messages.
 #
-# Built so that nothing is written before everything is known:
-#   1. pin HEAD and @{u} to SHAs once — a concurrent fetch or a holder's commit
-#      can move either ref mid-run, and every later step must see one world;
-#   2. decide (_guarded_merge_prepare), writing nothing but loose objects;
-#   3. build the commit from merge-tree's tree with commit-tree, so its tree is
-#      exactly that tree and no worktree or index byte can enter it;
-#   4. advance with `merge --ff-only --no-autostash --no-overwrite-ignore`, the
-#      ONE command here that writes the worktree. It checks before writing,
-#      refuses to overwrite a dirty, untracked or IGNORED file (git's default
-#      overwrites ignored files silently, and a file created after step 2's scan
-#      is stopped only here), leaves unrelated staged entries alone, refuses if
-#      HEAD moved off the pinned SHA, and never leaves a MERGE_HEAD — so there is
-#      never an --abort, and a refusal is a deferral, not an error.
-#
-# Every refusal names one slug from a closed set, on stderr only (the wire keeps
-# DEFERRED:protected_dirty as its one status):
-#   not_diverged  unknown_state  rev_unresolved  multiple_merge_bases
-#   sides_overlap  merge_conflict  protected_written  ignored_written  ff_refused
-# One slug per guard is what lets tests/test_sync_guarded_merge.sh tell which
-# guard refused apart from git's own backstops; its completeness scan reads the
-# `_gm_refuse <slug>` call sites below.
-#
-# Every git read goes through _ait_data_git, not task_git: task_git's wedge
-# assertion die()s, and a die() here would exit with empty stdout. Only the
-# fast-forward goes through task_git — inside $( ), where a die() is confined to
-# a non-zero status and read as a refusal.
-GM_SLUG=""
-GM_REFUSAL=""
-GM_H=""
-GM_U=""
-GM_TREE=""
-GM_MERGED=""        # the merge commit this run advanced to ("" = none)
-declare -A GM_LOCAL_SIDE=() GM_REMOTE_SIDE=()
-GM_WRITTEN=()
-GM_IGNORED=()
-GM_HIT_W=""         # _gm_ignored_hit: the written path ...
-GM_HIT_P=""         # ... and the ignored file it touches
-
-# _gm_refuse <slug> <detail> — record why the guarded merge declined. Returns 0;
-# the caller returns 1, so recording a refusal can never trip `set -e` itself.
-_gm_refuse() {
-    GM_SLUG="$1"
-    GM_REFUSAL="$2"
-}
-
-_gm_report_refusal() {
-    echo "sync: Guarded merge not possible (${GM_SLUG:-unknown}): ${GM_REFUSAL}" >&2
-}
-
-# A path for a human line on stderr, shell-quoted so a newline in it cannot forge
-# a second line.
-_gm_show() { printf '%q' "$1"; }
-
-# _gm_names_into <local|remote|written|ignored> <git args...> — run a NUL-emitting
-# git listing and load it into the named set. Non-zero when git failed: an
-# unknown set is not an empty one, and every caller refuses on it.
-#
-# The same exit-free mktemp -> read -> rm window as _load_incoming: nothing
-# between mktemp and rm can exit (_ait_data_git never die()s, `|| rc=$?` absorbs
-# the status, the read loop cannot fail), so no trap is needed.
-_gm_names_into() {
-    local set="$1" f p rc=0
-    shift
-    f="$(mktemp)" || return 1
-    _ait_data_git "$@" > "$f" 2>/dev/null || rc=$?
-    if [[ $rc -eq 0 ]]; then
-        while IFS= read -r -d '' p; do
-            case "$set" in
-                local)   GM_LOCAL_SIDE["$p"]=1 ;;
-                remote)  GM_REMOTE_SIDE["$p"]=1 ;;
-                written) GM_WRITTEN+=("$p") ;;
-                ignored) GM_IGNORED+=("$p") ;;
-            esac
-        done < "$f"
-    fi
-    rm -f "$f"
-    return $rc
-}
-
-# _gm_collides <p> <w> — 0 when writing <w> would touch <p>: the same path, one
-# under the other (a directory/file clash, either direction), or either of those
-# after case-folding, because a case-insensitive filesystem (macOS) maps both
-# names onto one file. The path is quoted inside each pattern so glob characters
-# in it match literally.
-_gm_collides() {
-    local p="$1" w="$2" lp lw
-    [[ "$p" == "$w" || "$w" == "$p/"* || "$p" == "$w/"* ]] && return 0
-    lp="${p,,}"
-    lw="${w,,}"
-    [[ "$lp" == "$lw" || "$lw" == "$lp/"* || "$lp" == "$lw/"* ]] && return 0
-    return 1
-}
-
-# _gm_ignored_hit — does writing any path in GM_WRITTEN touch an ignored file
-# that exists now? 0 = yes (GM_HIT_W / GM_HIT_P name one pair), 1 = no, 2 = the
-# ignored files could not be listed (an unknown set is not an empty one: every
-# caller refuses on it). Shared by the guarded merge and do_pull_rebase (t1792).
-#
-# The relation is exactly _gm_collides's — the same path, one under the other,
-# either of those after case-folding — but INDEXED rather than pairwise: in
-# legacy mode the ignored set is the whole project's (12k+ entries measured on
-# this repository), and an ignored x written loop on every pull would cost
-# seconds. Written paths and every ancestor of each are keyed case-folded; each
-# ignored file is then a lookup plus a walk up its own ancestors.
-_gm_ignored_hit() {
-    GM_IGNORED=(); GM_HIT_W=""; GM_HIT_P=""
-    (( ${#GM_WRITTEN[@]} )) || return 1
-    _gm_names_into ignored ls-files -z -o -i --exclude-standard || return 2
-    (( ${#GM_IGNORED[@]} )) || return 1
-    local -A wpath=() wunder=()
-    local w p k a
-    for w in "${GM_WRITTEN[@]}"; do
-        k="${w,,}"; wpath["$k"]="$w"; a="$k"
-        while [[ "$a" == */* ]]; do
-            a="${a%/*}"
-            [[ -n "${wunder[$a]:-}" ]] && break   # this ancestor and all above it are in
-            wunder["$a"]="$w"
-        done
-    done
-    for p in "${GM_IGNORED[@]}"; do
-        k="${p,,}"
-        # p is written itself, or a written path lies under p ...
-        w="${wpath[$k]:-${wunder[$k]:-}}"
-        # ... or p lies under a written path.
-        a="$k"
-        while [[ -z "$w" && "$a" == */* ]]; do
-            a="${a%/*}"
-            w="${wpath[$a]:-}"
-        done
-        if [[ -n "$w" ]]; then
-            GM_HIT_W="$w"; GM_HIT_P="$p"
-            return 0
-        fi
-    done
-    return 1
-}
-
-# _guarded_merge_prepare <local_ahead> <remote_ahead> — 0 = provably safe (sets
-# GM_H GM_U GM_TREE), 1 = not (sets GM_SLUG / GM_REFUSAL). Writes nothing but
-# merge-tree's loose objects.
-_guarded_merge_prepare() {
-    local local_ahead="$1" remote_ahead="$2" i p w base bases mt n
-    GM_SLUG=""; GM_REFUSAL=""; GM_H=""; GM_U=""; GM_TREE=""
-    GM_LOCAL_SIDE=(); GM_REMOTE_SIDE=(); GM_WRITTEN=(); GM_IGNORED=()
-
-    # Diverged only. Behind-only belongs to do_pull_rebase's fast-forward: with nothing of
-    # our own to merge, a merge commit would add nothing but a second parent.
-    if [[ "$local_ahead" -le 0 || "$remote_ahead" -le 0 ]]; then
-        _gm_refuse not_diverged "local_ahead=$local_ahead remote_ahead=$remote_ahead"
-        return 1
-    fi
-    for ((i = 0; i < ${#PROT_STATE[@]}; i++)); do
-        if [[ "${PROT_STATE[$i]}" == "unknown" ]]; then
-            _gm_refuse unknown_state "a protected entry could not be classified"
-            return 1
-        fi
-    done
-
-    # Pin once. Every step below takes these SHAs, never HEAD or @{u}.
-    GM_H="$(_ait_data_git rev-parse --verify --quiet 'HEAD^{commit}' 2>/dev/null)" || GM_H=""
-    GM_U="$(_ait_data_git rev-parse --verify --quiet '@{u}^{commit}' 2>/dev/null)" || GM_U=""
-    if [[ ! "$GM_H" =~ ^[0-9a-f]{40,64}$ || ! "$GM_U" =~ ^[0-9a-f]{40,64}$ ]]; then
-        _gm_refuse rev_unresolved "HEAD or @{u} did not resolve to a commit"
-        return 1
-    fi
-
-    # Exactly one merge base. With criss-cross history ort merges against a
-    # virtual base, and a side diff from any one real base is not what it does.
-    bases="$(_ait_data_git merge-base --all "$GM_H" "$GM_U" 2>/dev/null)" || bases=""
-    n=0
-    [[ -n "$bases" ]] && n="$(printf '%s\n' "$bases" | wc -l | tr -d ' ')"
-    if [[ "$n" != "1" ]]; then
-        _gm_refuse multiple_merge_bases "expected exactly one merge base, found $n"
-        return 1
-    fi
-    base="$bases"
-
-    # POLICY: the two sides changed disjoint path sets, so no path is a conflict
-    # candidate and no merge driver is ever consulted. --no-renames, because
-    # rename detection lists only a rename's destination, and "local renamed
-    # A->B, remote modified A" would then look disjoint.
-    if ! _gm_names_into local diff --name-only -z --no-renames "$base" "$GM_H" \
-       || ! _gm_names_into remote diff --name-only -z --no-renames "$base" "$GM_U"; then
-        _gm_refuse unknown_state "could not list the paths each side changed"
-        return 1
-    fi
-    if (( ${#GM_LOCAL_SIDE[@]} )); then
-        for p in "${!GM_LOCAL_SIDE[@]}"; do
-            if [[ -n "${GM_REMOTE_SIDE[$p]:-}" ]]; then
-                _gm_refuse sides_overlap "local and remote both changed $(_gm_show "$p")"
-                return 1
-            fi
-        done
-    fi
-
-    # PROOF: git's own merge of the pinned commits is clean. This catches what
-    # path-disjointness cannot see, e.g. a file on one side where the other adds
-    # a directory. The first line of the output is the merged tree.
-    mt="$(_ait_data_git merge-tree --write-tree --no-messages "$GM_H" "$GM_U" 2>/dev/null)" || {
-        _gm_refuse merge_conflict "git merge-tree did not produce a clean merge"
-        return 1
-    }
-    GM_TREE="${mt%%$'\n'*}"
-    if [[ ! "$GM_TREE" =~ ^[0-9a-f]{40,64}$ ]]; then
-        _gm_refuse merge_conflict "git merge-tree produced no tree id"
-        return 1
-    fi
-
-    # Protection is checked against exactly the paths the fast-forward writes.
-    if ! _gm_names_into written diff --name-only -z --no-renames "$GM_H" "$GM_TREE"; then
-        _gm_refuse unknown_state "could not list the paths the merge writes"
-        return 1
-    fi
-    (( ${#GM_WRITTEN[@]} )) || return 0
-    for ((i = 0; i < ${#PROT_PATH[@]}; i++)); do
-        p="${PROT_PATH[$i]}"
-        [[ -n "$p" ]] || continue
-        for w in "${GM_WRITTEN[@]}"; do
-            if _gm_collides "$p" "$w"; then
-                _gm_refuse protected_written \
-                    "the merge writes $(_gm_show "$w"), which touches protected $(_gm_show "$p")"
-                return 1
-            fi
-        done
-    done
-
-    # Ignored files present NOW. The sweep never protects them, and git's default
-    # overwrites them silently. This is the early, specific refusal; a file that
-    # appears after this scan is stopped by --no-overwrite-ignore instead.
-    local ig_rc=0
-    _gm_ignored_hit || ig_rc=$?
-    case $ig_rc in
-        0)  _gm_refuse ignored_written \
-                "the merge writes $(_gm_show "$GM_HIT_W"), over ignored $(_gm_show "$GM_HIT_P")"
-            return 1 ;;
-        2)  _gm_refuse unknown_state "could not list ignored files"
-            return 1 ;;
-    esac
-    return 0
-}
-
 # _converge_by_guarded_merge <local_ahead> <remote_ahead>
 #   0 = HEAD advanced to a verified merge commit (GM_MERGED); the caller pushes.
 #   1 = declined and nothing changed (GM_SLUG / GM_REFUSAL); the caller defers.
 #   2 = an unexpected failure, already reported as ERROR:<...>; never push.
 _converge_by_guarded_merge() {
-    _guarded_merge_prepare "$1" "$2" || return 1
-
-    local c now p ff_rc=0 ff_err=""
-    local n=${#PROT_REASON[@]}
-    local -a prot_paths=()
-
-    c="$(_ait_data_git commit-tree "$GM_TREE" -p "$GM_H" -p "$GM_U" \
-        -m "ait: Merge ${GM_U:0:12} into aitask-data — rebase blocked by ${n} protected file(s)" \
-        2>/dev/null)" || c=""
-    if [[ ! "$c" =~ ^[0-9a-f]{40,64}$ ]]; then
-        batch_out "ERROR:guarded_merge_failed"
-        warn "Guarded merge: could not create the merge commit; nothing was changed."
-        return 2
-    fi
-
-    _sync_test_seam pre_guarded_ff
-
-    ff_err="$(task_git merge --ff-only --no-autostash --no-overwrite-ignore --quiet "$c" 2>&1)" || ff_rc=$?
-    if [[ $ff_rc -ne 0 ]]; then
-        _gm_refuse ff_refused "the fast-forward to the merge was refused: ${ff_err//$'\n'/ }"
-        return 1
-    fi
-
-    # Deterministic checks only. A byte-hash of the protected files would be
-    # racy — their holder is live and may write them at any moment — and would
-    # prove nothing about the merge. What the merge guarantees is that its tree
-    # leaves every protected path exactly as HEAD had it.
-    now="$(_ait_data_git rev-parse --verify --quiet HEAD 2>/dev/null)" || now=""
-    for p in "${PROT_PATH[@]}"; do
-        if [[ -n "$p" ]]; then prot_paths+=("$p"); fi
+    local n=${#PROT_REASON[@]} i unknown=0 rc=0
+    local -a paths=()
+    for ((i = 0; i < ${#PROT_STATE[@]}; i++)); do
+        [[ "${PROT_STATE[$i]}" == "unknown" ]] && unknown=1
     done
-    if [[ "$now" != "$c" ]] || { (( ${#prot_paths[@]} )) \
-        && ! GIT_LITERAL_PATHSPECS=1 _ait_data_git diff --quiet "$GM_H" "$c" -- "${prot_paths[@]}" 2>/dev/null; }; then
-        batch_out "ERROR:guarded_merge_unverified"
-        warn "Guarded merge: HEAD is ${now:-unresolvable}, expected $c with every protected path unchanged; nothing will be pushed."
-        return 2
-    fi
-
-    GM_MERGED="$c"
-    echo "sync: guarded merge ${c:0:12} (${GM_U:0:12} into ${GM_H:0:12}); ${n} protected file(s) left uncommitted" >&2
-    return 0
+    for ((i = 0; i < ${#PROT_PATH[@]}; i++)); do
+        [[ -n "${PROT_PATH[$i]}" ]] && paths+=("${PROT_PATH[$i]}")
+    done
+    gm_merge_converge "$1" "$2" \
+        "ait: Merge %U12% into aitask-data — rebase blocked by ${n} protected file(s)" \
+        "$unknown" HEAD '@{u}' ${paths[@]+"${paths[@]}"} || rc=$?
+    case $rc in
+        0)  echo "sync: guarded merge ${GM_MERGED:0:12} (${GM_U:0:12} into ${GM_H:0:12}); ${n} protected file(s) left uncommitted" >&2
+            return 0 ;;
+        1)  return 1 ;;
+    esac
+    batch_out "ERROR:${GM_ERROR}"
+    case "$GM_ERROR" in
+        guarded_merge_failed)
+            warn "Guarded merge: could not create the merge commit; nothing was changed." ;;
+        *)
+            warn "Guarded merge: ${GM_ERROR_DETAIL}" ;;
+    esac
+    return 2
 }
 
 # A merge landed but its push did not (it deferred, or the network failed): say
@@ -2154,18 +1882,12 @@ _pull_pin() {
 # write-time guard. Deletions are excluded: removing a tracked path never
 # touches an untracked file.
 _pull_ff_ignored_check() {
-    local rc=0
-    GM_WRITTEN=()
-    if ! _gm_names_into written diff --name-only -z --no-renames --diff-filter=d "$PULL_H" "$PULL_U"; then
-        _pull_refuse_unverified "could not list the paths the fast-forward writes"
-        return 1
-    fi
-    _gm_ignored_hit || rc=$?
-    case $rc in
-        1)  return 0 ;;
-        0)  batch_out "ERROR:pull_overwrites_ignored"
+    gm_ff_check "$PULL_H" "$PULL_U" 0 && return 0
+    case "$GM_SLUG" in
+        ignored_written)
+            batch_out "ERROR:pull_overwrites_ignored"
             _warn_verbatim "Pull refused: it would write $(_gm_show "$GM_HIT_W") over the ignored local file $(_gm_show "$GM_HIT_P"). Nothing was changed. Move the local file aside, run sync again, then keep the version you want." ;;
-        *)  _pull_refuse_unverified "could not list the ignored files in the data worktree" ;;
+        *)  _pull_refuse_unverified "$GM_REFUSAL" ;;
     esac
     return 1
 }
@@ -2180,14 +1902,11 @@ do_pull_rebase() {
         _pull_ff_ignored_check || return 1
         _sync_test_seam pre_pull_apply
         iinfo "Fast-forwarding $remote_count new commits..."
-        local ff_err="" ff_rc=0
-        # Inside $( ): a die() from task_git's wedge assertion stays confined to a
-        # non-zero status and is reported as a refusal.
-        ff_err="$(task_git "${AIT_RECONCILE_GIT_OPTS[@]}" merge --ff-only --no-autostash \
-            --no-overwrite-ignore --quiet "$PULL_U" 2>&1)" || ff_rc=$?
-        if [[ $ff_rc -ne 0 ]]; then
+        # gm_ff_apply runs task_git inside $( ): a die() from its wedge assertion
+        # stays confined to a non-zero status and is reported as a refusal.
+        if ! gm_ff_apply "$PULL_U"; then
             batch_out "ERROR:pull_ff_refused"
-            _warn_verbatim "Fast-forward to ${PULL_U:0:12} refused; nothing was changed: $(_one_line "$ff_err")"
+            _warn_verbatim "Fast-forward to ${PULL_U:0:12} refused; nothing was changed: $(_one_line "$GM_FF_ERR")"
             return 1
         fi
         return 0

@@ -94,6 +94,7 @@ EMAIL=""
 SYNC_ONLY=false
 FORCE=false
 EXPECT_STATUS=""
+_VERIFIED_TASK_FILE=""   # verify_expected_status: the post-sync path it verified (t1956)
 EMAILS_FILE="$AIT_EMAILS_FILE"
 
 # "This claim OWES the contributor list a commit." Set by store_email() in TWO
@@ -520,13 +521,46 @@ verify_expected_status() {
             return 1 ;;
     esac
 
+    # Checkout recheck (t1956): the status must be read from the checkout that
+    # was synced. The recovery path records which branch and commit it left; a
+    # switch or a move since then means the read would describe something else.
+    if [[ -n "${TASK_SYNC_BRANCH_REF:-}" ]]; then
+        local cur_b cur_h
+        cur_b="$(_ait_data_git symbolic-ref -q HEAD 2>/dev/null)" || cur_b=""
+        cur_h="$(_ait_data_git rev-parse --verify --quiet HEAD 2>/dev/null)" || cur_h=""
+        if [[ "$cur_b" != "$TASK_SYNC_BRANCH_REF" || "$cur_h" != "$TASK_SYNC_HEAD" ]]; then
+            _release_claim_lock "$task_id" "$email"
+            echo "STATUS_UNVERIFIED:unknown"
+            warn "the task data checkout moved after it was synced (now ${cur_b:-a detached HEAD} at ${cur_h:0:12}, synced ${TASK_SYNC_BRANCH_REF} at ${TASK_SYNC_HEAD:0:12}); nothing was claimed"
+            return 1
+        fi
+    fi
+
     local tf="" actual="" py rc=0
+    _VERIFIED_TASK_FILE=""
     tf=$(resolve_task_file "$task_id" 2>/dev/null) || tf=""
     if [[ -z "$tf" || ! -f "$tf" ]]; then
         # The task file is gone (deleted, or archived into a bundle): a real
         # state change, reported as such.
         _release_claim_lock "$task_id" "$email"
         echo "STATUS_CHANGED:missing|${EXPECT_STATUS}"
+        return 1
+    fi
+
+    # The target itself must be exactly its committed content (t1956). Now that
+    # a sync can succeed past OTHER sessions' unsaved files, a dirty target would
+    # otherwise be read — and its unsaved bytes committed with the claim.
+    local trc=0
+    _target_matches_head "$tf" || trc=$?
+    if (( trc == 1 )); then
+        _release_claim_lock "$task_id" "$email"
+        echo "STATUS_UNVERIFIED:dirty_worktree"
+        _report_blocking_files "$tf" "$_TGT_STATE" "$_TGT_FLAG" || true
+        return 1
+    elif (( trc != 0 )); then
+        _release_claim_lock "$task_id" "$email"
+        echo "STATUS_UNVERIFIED:unknown"
+        warn "could not verify that ${tf} matches its committed content: ${_TGT_WHY}; nothing was claimed"
         return 1
     fi
     # Read the status AS YAML, through the framework's reader, so `"Ready"`,
@@ -550,6 +584,10 @@ verify_expected_status() {
         echo "STATUS_CHANGED:${actual}|${EXPECT_STATUS}"
         return 1
     fi
+    # The path that was verified, for the write and the scoped commit: the
+    # under-lock sync may have renamed or moved the task since main() first
+    # resolved it, and committing that stale path would commit nothing (t1956).
+    _VERIFIED_TASK_FILE="$tf"
     return 0
 }
 
@@ -574,6 +612,55 @@ if not isinstance(value, str) or not value.strip() or "\n" in value:
     sys.exit(4)
 sys.stdout.write(value.strip())
 '
+
+# _target_matches_head <rel> — is the target task file exactly its committed
+# content, in the index AND the worktree? 0 clean; 1 not (sets _TGT_STATE, the
+# two status columns, and _TGT_FLAG); 2 could not be established (_TGT_WHY).
+#
+# An empty `git status` is NOT proof: an entry marked assume-unchanged or
+# skip-worktree reports clean while its file holds other bytes. And a clean
+# entry carrying either flag still refuses: `git add` and the scoped commit
+# cannot persist a claim on a skip-worktree entry (and an assume-unchanged one is
+# unreliable for the same write), yet the pick would print OWNED regardless.
+# Read-only: --no-optional-locks, no flag is ever cleared.
+_target_matches_head() {
+    local rel="$1" tag hb ib wb n=0 line
+    _TGT_STATE=""; _TGT_FLAG=""; _TGT_WHY=""
+    line="$(_ait_data_git --no-optional-locks ls-files -v -- ":(literal)$rel" 2>/dev/null)" || {
+        _TGT_WHY="the index could not be read"; return 2; }
+    tag="${line:0:1}"
+    case "$tag" in
+        S|s) _TGT_FLAG="skip-worktree" ;;
+        [a-z]) _TGT_FLAG="assume-unchanged" ;;
+    esac
+    hb="$(_ait_data_git rev-parse --verify --quiet "HEAD:$rel" 2>/dev/null)" || hb=""
+    [[ -n "$hb" ]] || { _TGT_WHY="HEAD has no blob for it"; return 2; }
+    local entries
+    entries="$(_ait_data_git --no-optional-locks ls-files -s -- ":(literal)$rel" 2>/dev/null)" || {
+        _TGT_WHY="the index could not be read"; return 2; }
+    while IFS= read -r line; do
+        [[ -n "$line" ]] || continue
+        n=$((n + 1))
+        # "<mode> <blob> <stage>\t<path>"
+        [[ "$line" =~ ^[0-7]+\ ([0-9a-f]+)\ 0$'\t' ]] && ib="${BASH_REMATCH[1]}"
+    done <<<"$entries"
+    if (( n == 0 )); then
+        _TGT_WHY="it is not in the index"; return 2
+    fi
+    if (( n != 1 )) || [[ -z "${ib:-}" ]]; then
+        _TGT_STATE="UU"     # unmerged stages: certainly not the committed content
+        return 1
+    fi
+    [[ -f "$rel" && ! -L "$rel" ]] || { _TGT_WHY="the file is missing or not a regular file"; return 2; }
+    wb="$(_ait_data_git hash-object --path="$rel" -- "$rel" 2>/dev/null)" || {
+        _TGT_WHY="its content could not be hashed"; return 2; }
+    local x="." y="."
+    [[ "$ib" == "$hb" ]] || x="M"
+    [[ "$wb" == "$ib" ]] || y="M"
+    _TGT_STATE="${x}${y}"
+    [[ "$_TGT_STATE" == ".." && -z "$_TGT_FLAG" ]] && return 0
+    return 1
+}
 
 # --- Blocking-file report (t2378) ---
 # _report_blocking_files — after a STATUS_UNVERIFIED:dirty_worktree refusal,
@@ -626,7 +713,11 @@ _blocking_manual() {
     fi
 }
 
+# Optional forced record (t1956): _report_blocking_files <path> <state> <flag>
+# names the guarded claim's own target even when `git status` cannot see it (an
+# assume-unchanged / skip-worktree entry), always with a manual-review action.
 _report_blocking_files() {
+    local forced_path="${1:-}" forced_state="${2:-}" forced_flag="${3:-}"
     local tmp rc=0
     tmp="$(mktemp "${TMPDIR:-/tmp}/ait_blocking.XXXXXX" 2>/dev/null)" || {
         echo "BLOCKING_FILE_UNKNOWN:tmpfile_failed"; return 0; }
@@ -663,6 +754,18 @@ _report_blocking_files() {
         esac
     done <"$tmp"
     rm -f "$tmp"
+    local forced_idx=-1 fi_
+    if [[ -n "$forced_path" ]]; then
+        # Counted, not expanded bare: before Bash 4.4 `set -u` rejects an empty
+        # array's "${!a[@]}".
+        for (( fi_ = 0; fi_ < ${#paths[@]}; fi_++ )); do
+            [[ "${paths[$fi_]}" == "$forced_path" ]] && forced_idx=$fi_
+        done
+        if (( forced_idx < 0 )); then
+            paths+=("$forced_path"); froms+=(""); states+=("${forced_state:-..}")
+            forced_idx=$(( ${#paths[@]} - 1 ))
+        fi
+    fi
     (( ${#paths[@]} )) || return 0
 
     # One lock snapshot, read the way aitask_sync.sh reads it: the verdict is
@@ -736,7 +839,9 @@ _report_blocking_files() {
         fi
 
         # --- action (a command only where one is verified for this state) ---
-        if [[ "$holder" == unverified && "$locks_ok" != true ]]; then
+        if (( idx == forced_idx )) && [[ -n "$forced_flag" ]]; then
+            action="review manually: $(printf '%q' "$p") is marked ${forced_flag}, so its content cannot be verified and a claim on it could not be committed; check its bytes, clear the flag with ./ait git update-index --no-${forced_flag} -- $(printf '%q' "$p"), then retry"
+        elif [[ "$holder" == unverified && "$locks_ok" != true ]]; then
             # No session was established at all: the listing was unreadable.
             action="the lock listing could not be read, so who holds this file is unknown; retry the claim (./.aitask-scripts/aitask_lock_diag.sh if it keeps failing)"
         elif [[ "$holder" == unverified ]]; then
@@ -881,6 +986,16 @@ main() {
         return 0
     fi
 
+    # Step 1a (t1956): the remote task-data branch was rewound or rewritten (or
+    # its history could not be verified) and this checkout may still hold
+    # commits the remote dropped. Every claim — guarded or not — stops here,
+    # before the lock, the status write, the commit and the push: the claim's
+    # push (and the workflow's later pushes) would republish them.
+    if [[ "${TASK_SYNC_REASON:-}" == "history_unverified" ]]; then
+        echo "STATUS_UNVERIFIED:history_unverified"
+        exit 1
+    fi
+
     # Step 1b: Resolve email from task metadata or userconfig if not provided
     local task_file=""
     task_file=$(resolve_task_file "$TASK_ID" 2>/dev/null) || true
@@ -971,6 +1086,13 @@ main() {
     # write (status, contributor list, commit) -- see verify_expected_status.
     if [[ -n "$EXPECT_STATUS" ]]; then
         verify_expected_status "$TASK_ID" "$EMAIL" || exit 1
+        # From here on, the post-sync path the status was verified at — never
+        # the one resolved before the under-lock sync (a rename in between left
+        # the claim uncommitted while OWNED was printed). The reclaim inputs are
+        # re-read from it for the same reason.
+        task_file="$_VERIFIED_TASK_FILE"
+        prev_status=$(grep '^status:' "$task_file" 2>/dev/null | sed 's/status: *//' || true)
+        prev_assigned=$(grep '^assigned_to:' "$task_file" 2>/dev/null | sed 's/assigned_to: *//' || true)
     fi
 
     # Step 3: Update task metadata

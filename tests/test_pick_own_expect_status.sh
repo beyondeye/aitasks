@@ -117,7 +117,7 @@ TASK
         cp "$SRC/aitask_lock.sh" .aitask-scripts/aitask_lock.real.sh
         cp "$SRC/aitask_pick_own.sh" "$SRC/aitask_update.sh" "$SRC/aitask_task_commit.sh" .aitask-scripts/
         cp "$SRC/lib/task_utils.sh" "$SRC/lib/pid_anchor.sh" "$SRC/lib/archive_utils.sh" \
-            "$SRC/lib/task_yaml.py" .aitask-scripts/lib/
+            "$SRC/lib/task_yaml.py" "$SRC/lib/guarded_merge.sh" .aitask-scripts/lib/
         cp "$PROJECT_DIR/ait" . 2>/dev/null || true
 
         # The window wrapper (see the header).
@@ -146,6 +146,27 @@ _task_pull_rebase() {
         return 1
     fi
     _fixture_orig_task_pull_rebase "$@"
+}
+# t1956: the recovery path fetches explicitly before deciding; the same mark
+# fails that fetch, so the under-lock sync still fails whichever route it takes.
+eval "_fixture_orig_task_sync_fetch() $(declare -f _task_sync_fetch | tail -n +2)"
+_task_sync_fetch() {
+    if [[ -n "${EXPECT_TEST_FAIL_MARK:-}" && -f "$EXPECT_TEST_FAIL_MARK" ]]; then
+        echo "error: simulated fetch failure (fixture)"
+        return 1
+    fi
+    _fixture_orig_task_sync_fetch "$@"
+}
+# Case 10h: a one-shot action right after a task_sync returns, armed by the lock
+# wrapper's action (so it fires after the UNDER-LOCK sync only).
+eval "_fixture_orig_task_sync() $(declare -f task_sync | tail -n +2)"
+task_sync() {
+    _fixture_orig_task_sync "$@"
+    if [[ -n "${EXPECT_TEST_AFTER_SYNC:-}" && -f "${EXPECT_TEST_AFTER_SYNC}.armed" ]]; then
+        rm -f "${EXPECT_TEST_AFTER_SYNC}.armed"
+        bash "$EXPECT_TEST_AFTER_SYNC" >/dev/null 2>&1 || true
+    fi
+    return 0
 }
 OVERRIDE
         chmod +x .aitask-scripts/*.sh ait 2>/dev/null || true
@@ -178,6 +199,21 @@ EOF
     if [[ -n "$mark" ]]; then
         printf 'touch "%s"\n' "$mark" >> "$action"
     fi
+}
+
+# incoming_touch <tmp> <path> — B commits a change to <path> and pushes it. Since
+# t1956 the claim's sync recovers past OTHER sessions' dirty files whenever that
+# is provably safe; an incoming commit that touches the blocking path is what
+# keeps a case's refusal premise ("the re-sync is blocked") true.
+incoming_touch() {
+    local tmp="$1" path="$2"
+    (
+        cd "$tmp/b" || exit 1
+        git pull -q 2>/dev/null
+        mkdir -p "$(dirname "$path")"
+        printf 'incoming change from another machine\n' >> "$path"
+        git add -- "$path" && git commit -q -m "test: incoming touch" && git push -q 2>/dev/null
+    ) >/dev/null 2>&1
 }
 
 status_of() { awk '/^status:/ {sub(/^status:[ \t]*/, ""); print; exit}' "$1"; }
@@ -371,6 +407,7 @@ check "9: precondition: session 2's lock names its live pid" "1" \
 echo "session 2: unsaved work" >> "$T/a/$OTHER_REL"
 other_before=$(cat "$T/a/$OTHER_REL")
 before_emails=$(cat "$T/a/$EMAILS_REL")
+incoming_touch "$T" "$OTHER_REL"   # keeps the re-sync blocked (t1956)
 RC=0
 OUT=$(cd "$T/a" && ./.aitask-scripts/aitask_pick_own.sh 1 --email a@test.com \
     --expect-status Ready 2>"$T/stderr") || RC=$?
@@ -379,9 +416,13 @@ check "9: exactly one BLOCKING_FILE line" "1" "$(printf '%s\n' "$OUT" | grep -c 
 check "9: it names t2, its live holder (self) and the commit-on-behalf command" \
     "BLOCKING_FILE:2|.M|${OTHER_REL}||self|${HOLDER}|./ait sync --commit-for-task 2" \
     "$(printf '%s\n' "$OUT" | grep '^BLOCKING_FILE:')"
+# With the incoming commit (t1956) the counts are non-zero, so the summary is
+# the "not reconciled" form; it must still print once and name ./ait sync.
 check "9: the sync warning is printed once per attempt" "1" \
-    "$(grep -c 'task data sync failed' "$T/stderr")"
-check "9: the warning names ./ait sync" "1" "$(grep 'task data sync failed' "$T/stderr" | grep -c "'./ait sync'")"
+    "$(grep -c 'task data not reconciled' "$T/stderr")"
+check "9: the warning names ./ait sync" "1" "$(grep 'task data not reconciled' "$T/stderr" | grep -c "'./ait sync'")"
+check "9: the refusing guard is named once" "1" \
+    "$(grep -c 'guarded fast-forward not possible (protected_written)' "$T/stderr")"
 check "9: the warning no longer points at ait syncer" "0" "$(grep -c "ait syncer" "$T/stderr")"
 check "9: session 2's file is byte-identical" "$other_before" "$(cat "$T/a/$OTHER_REL")"
 check "9: ...still unstaged" "" "$(git -C "$T/a" diff --cached --name-only)"
@@ -396,6 +437,7 @@ T=$(new_fixture)
 MOVED_REL="aitasks/t3_moved.md"
 git -C "$T/a" mv -- "$OTHER_REL" "$MOVED_REL"
 before_emails=$(cat "$T/a/$EMAILS_REL")
+incoming_touch "$T" "$OTHER_REL"   # keeps the re-sync blocked (t1956)
 RC=0
 OUT=$(cd "$T/a" && ./.aitask-scripts/aitask_pick_own.sh 1 --email a@test.com \
     --expect-status Ready 2>"$T/stderr") || RC=$?
@@ -422,6 +464,7 @@ echo "=== 9e: a rename to an ownerless path is advised as a pair ==="
 T=$(new_fixture)
 UNSORTED_REL="aitasks/unsorted.md"
 git -C "$T/a" mv -- "$OTHER_REL" "$UNSORTED_REL"
+incoming_touch "$T" "$OTHER_REL"   # keeps the re-sync blocked (t1956)
 RC=0
 OUT=$(cd "$T/a" && ./.aitask-scripts/aitask_pick_own.sh 1 --email a@test.com \
     --expect-status Ready 2>"$T/stderr") || RC=$?
@@ -448,6 +491,7 @@ git -C "$T/a" add -- "$OTHER_REL" "$COPY_REL"
 echo "unstaged edit" >> "$T/a/$OTHER_REL"
 check "9f: precondition: plain status reports a copy record" "1" \
     "$(git -C "$T/a" status --porcelain=v1 --untracked-files=no | grep -c '^C ')"
+incoming_touch "$T" "$OTHER_REL"   # keeps the re-sync blocked (t1956)
 RC=0
 OUT=$(cd "$T/a" && ./.aitask-scripts/aitask_pick_own.sh 1 --email a@test.com \
     --expect-status Ready 2>"$T/stderr") || RC=$?
@@ -480,6 +524,7 @@ echo "session 2: unsaved work" >> "$T/a/$OTHER_REL"
 check "9g: precondition: the degraded listing starts LOCKS_OK and ends LOCKS_UNAVAILABLE" "LOCKS_OK LOCKS_UNAVAILABLE" \
     "$(cd "$T/a" && EXPECT_TEST_LIST_DEGRADED=1 ./.aitask-scripts/aitask_lock.sh --list --batch 2>/dev/null \
         | grep -E '^LOCKS_(OK|UNAVAILABLE|UNINITIALIZED)$' | tr '\n' ' ' | sed 's/ $//')"
+incoming_touch "$T" "$OTHER_REL"   # keeps the re-sync blocked (t1956)
 RC=0
 OUT=$(cd "$T/a" && EXPECT_TEST_LIST_DEGRADED=1 ./.aitask-scripts/aitask_pick_own.sh 1 --email a@test.com \
     --expect-status Ready 2>"$T/stderr") || RC=$?
@@ -500,6 +545,7 @@ git -C "$T/a" mv -- "$OTHER_REL" "$MOVED_REL"
 printf 'unrelated new bytes\n' > "$T/a/$OTHER_REL"
 check "9j: precondition: the probe still reads R." "1" \
     "$(git -C "$T/a" status --renames --porcelain=v1 --untracked-files=no | grep -c '^R  ')"
+incoming_touch "$T" "$OTHER_REL"   # keeps the re-sync blocked (t1956)
 RC=0
 OUT=$(cd "$T/a" && ./.aitask-scripts/aitask_pick_own.sh 1 --email a@test.com \
     --expect-status Ready 2>"$T/stderr") || RC=$?
@@ -516,6 +562,7 @@ mv "$T/a/$OTHER_REL" "$T/a/$MOVED_REL"
 git -C "$T/a" add -N -- "$MOVED_REL"
 check "9h: precondition: git reports a worktree rename" "1" \
     "$(git -C "$T/a" status --renames --porcelain=v1 --untracked-files=no | grep -c '^ R ')"
+incoming_touch "$T" "$OTHER_REL"   # keeps the re-sync blocked (t1956)
 RC=0
 OUT=$(cd "$T/a" && ./.aitask-scripts/aitask_pick_own.sh 1 --email a@test.com \
     --expect-status Ready 2>"$T/stderr") || RC=$?
@@ -531,6 +578,7 @@ check "9h: no verified command, so a manual review naming both paths" "1" \
 echo "=== 9i: a staged deletion gets no command the helpers would refuse ==="
 T=$(new_fixture)
 git -C "$T/a" rm -q --cached -- "$OTHER_REL"
+incoming_touch "$T" "$OTHER_REL"   # keeps the re-sync blocked (t1956)
 RC=0
 OUT=$(cd "$T/a" && ./.aitask-scripts/aitask_pick_own.sh 1 --email a@test.com \
     --expect-status Ready 2>"$T/stderr") || RC=$?
@@ -547,6 +595,7 @@ BS_REL='aitasks/t4_a\nb.md'
 printf 'x\n' > "$T/a/$BS_REL"
 git -C "$T/a" add -- "$BS_REL" && git -C "$T/a" commit -q -m "test: backslash name" && git -C "$T/a" push -q 2>/dev/null
 printf 'y\n' >> "$T/a/$BS_REL"
+incoming_touch "$T" "$BS_REL"   # keeps the re-sync blocked (t1956)
 RC=0
 OUT=$(cd "$T/a" && ./.aitask-scripts/aitask_pick_own.sh 1 --email a@test.com \
     --expect-status Ready 2>"$T/stderr") || RC=$?
@@ -604,6 +653,164 @@ for p in "aitasks/metadata/stray.json" "outside/file.txt"; do
         "$(git -C "$T/a" show --name-only --format= HEAD)"
     check "9b [$p]: ...and the unrelated dirty file stays out" "1" \
         "$(git -C "$T/a" diff --name-only -- "$SIB" | grep -c .)"
+done
+
+# --- t1956: the claim's sync recovers past other sessions' unsaved files -----
+default_branch() { git -C "$1/a" symbolic-ref --short HEAD; }
+
+echo "=== 10a: another session's dirty file, no incoming -> the guarded claim succeeds ==="
+T=$(new_fixture)
+echo "session 2: unsaved work" >> "$T/a/$OTHER_REL"
+other_before=$(cat "$T/a/$OTHER_REL")
+run_claim "$T" "" "" --expect-status Ready
+check "10a: exit 0" "0" "$RC"
+check "10a: OWNED" "1" "$(printf '%s\n' "$OUT" | grep -cx 'OWNED:1')"
+check "10a: session 2's file byte-identical" "$other_before" "$(cat "$T/a/$OTHER_REL")"
+check "10a: ...still unstaged" "" "$(git -C "$T/a" diff --cached --name-only)"
+check "10a: ...not in the claim commit" "0" "$(git -C "$T/a" show --name-only --format= HEAD | grep -cxF "$OTHER_REL")"
+check "10a: ...still dirty" "1" "$(git -C "$T/a" status --porcelain -- "$OTHER_REL" | grep -c .)"
+
+echo "=== 10b: behind only, the target's status changes upstream -> read after the fast-forward ==="
+T=$(new_fixture)
+echo "session 2: unsaved work" >> "$T/a/$OTHER_REL"
+before_emails=$(cat "$T/a/$EMAILS_REL")
+write_b_status_script "$T" Postponed "$T/pre"
+bash "$T/pre" >/dev/null 2>&1
+run_claim "$T" "" "" --expect-status Ready
+assert_refused "10b" "$T" "$before_emails" "STATUS_CHANGED:Postponed|Ready"
+check "10b: the fast-forward brought the new status; it is left intact" "Postponed" "$(status_of "$T/a/$TASK_REL")"
+check "10b: session 2's file still dirty" "1" "$(git -C "$T/a" status --porcelain -- "$OTHER_REL" | grep -c .)"
+T=$(new_fixture)
+echo "session 2: unsaved work" >> "$T/a/$OTHER_REL"
+( cd "$T/b" && git pull -q && printf -- '---\nstatus: Ready\n---\nT3\n' > aitasks/t3_x.md \
+    && git add -A && git commit -q -m "b: add t3" && git push -q ) >/dev/null 2>&1
+b_head=$(git -C "$T/b" rev-parse HEAD)
+run_claim "$T" "" "" --expect-status Ready
+check "10b control: OWNED" "1" "$(printf '%s\n' "$OUT" | grep -cx 'OWNED:1')"
+check "10b control: the claim sits on the fast-forwarded tip" "yes" \
+    "$(git -C "$T/a" merge-base --is-ancestor "$b_head" HEAD && echo yes || echo no)"
+check "10b control: no merge commit (a fast-forward)" "0" "$(git -C "$T/a" rev-list --merges --count "${b_head}..HEAD")"
+
+echo "=== 10c: refusals — the fetch fails / the target itself is dirty ==="
+T=$(new_fixture)
+before_emails=$(cat "$T/a/$EMAILS_REL")
+printf 'touch "%s"\n' "$T/fail.mark" > "$T/action"
+run_claim "$T" "$T/action" "$T/fail.mark" --expect-status Ready
+assert_refused "10c/fetch" "$T" "$before_emails" "STATUS_UNVERIFIED:"
+T=$(new_fixture)
+before_emails=$(cat "$T/a/$EMAILS_REL")
+echo "an unsaved edit to the target itself" >> "$T/a/$TASK_REL"
+task_before=$(cat "$T/a/$TASK_REL")
+run_claim "$T" "" "" --expect-status Ready
+assert_refused "10c/target" "$T" "$before_emails" "STATUS_UNVERIFIED:dirty_worktree"
+check "10c/target: the report names the target" "1" "$(printf '%s\n' "$OUT" | grep -c "^BLOCKING_FILE:1|.M|${TASK_REL}|")"
+check "10c/target: its bytes are untouched" "$task_before" "$(cat "$T/a/$TASK_REL")"
+
+echo "=== 10d: the upstream branch was deleted, the tracking ref is intact ==="
+T=$(new_fixture)
+before_emails=$(cat "$T/a/$EMAILS_REL")
+br=$(default_branch "$T")
+tr_before=$(git -C "$T/a" rev-parse "refs/remotes/origin/$br")
+head_before=$(git -C "$T/a" rev-parse HEAD)
+git -C "$T/remote.git" update-ref -d "refs/heads/$br"
+run_claim "$T" "" "" --expect-status Ready
+assert_refused "10d" "$T" "$before_emails" "STATUS_UNVERIFIED:unknown"
+check "10d: HEAD unchanged" "$head_before" "$(git -C "$T/a" rev-parse HEAD)"
+check "10d: tracking ref unchanged" "$tr_before" "$(git -C "$T/a" rev-parse "refs/remotes/origin/$br")"
+
+for flag in assume-unchanged skip-worktree; do
+    echo "=== 10e ($flag): a hidden edit to the target ==="
+    T=$(new_fixture)
+    before_emails=$(cat "$T/a/$EMAILS_REL")
+    echo "hidden unsaved edit" >> "$T/a/$TASK_REL"
+    git -C "$T/a" update-index "--$flag" -- "$TASK_REL"
+    check "10e/$flag: precondition — git status cannot see it" "" "$(git -C "$T/a" status --porcelain -- "$TASK_REL")"
+    task_before=$(cat "$T/a/$TASK_REL"); tag_before=$(git -C "$T/a" ls-files -v -- "$TASK_REL" | cut -c1)
+    run_claim "$T" "" "" --expect-status Ready
+    assert_refused "10e/$flag" "$T" "$before_emails" "STATUS_UNVERIFIED:dirty_worktree"
+    line=$(printf '%s\n' "$OUT" | grep "^BLOCKING_FILE:1|")
+    check "10e/$flag: the hidden edit is named" "1" "$(printf '%s\n' "$line" | grep -c "^BLOCKING_FILE:1|.M|${TASK_REL}|")"
+    check "10e/$flag: a manual review naming the flag" "1" "$(printf '%s\n' "$line" | grep -c "review manually:.*${flag}")"
+    check "10e/$flag: the hidden bytes are preserved" "$task_before" "$(cat "$T/a/$TASK_REL")"
+    check "10e/$flag: the flag is left set" "$tag_before" "$(git -C "$T/a" ls-files -v -- "$TASK_REL" | cut -c1)"
+done
+T=$(new_fixture)
+echo "plain unsaved edit" >> "$T/a/$TASK_REL"
+check "10e control: without a flag git status sees the edit" "1" "$(git -C "$T/a" status --porcelain -- "$TASK_REL" | grep -c .)"
+
+for flag in skip-worktree assume-unchanged; do
+    echo "=== 10f ($flag): a CLEAN target that carries the flag ==="
+    T=$(new_fixture)
+    before_emails=$(cat "$T/a/$EMAILS_REL")
+    git -C "$T/a" update-index "--$flag" -- "$TASK_REL"
+    task_before=$(cat "$T/a/$TASK_REL"); tag_before=$(git -C "$T/a" ls-files -v -- "$TASK_REL" | cut -c1)
+    run_claim "$T" "" "" --expect-status Ready
+    assert_refused "10f/$flag" "$T" "$before_emails" "STATUS_UNVERIFIED:dirty_worktree"
+    check "10f/$flag: named with an unchanged-content state" "1" "$(printf '%s\n' "$OUT" | grep -c "^BLOCKING_FILE:1|\.\.|${TASK_REL}|.*review manually:.*${flag}")"
+    check "10f/$flag: bytes identical" "$task_before" "$(cat "$T/a/$TASK_REL")"
+    check "10f/$flag: HEAD still says Ready" "Ready" "$(git -C "$T/a" show "HEAD:$TASK_REL" | status_of /dev/stdin)"
+    check "10f/$flag: the flag is left set" "$tag_before" "$(git -C "$T/a" ls-files -v -- "$TASK_REL" | cut -c1)"
+    check "10f/$flag: nothing staged" "" "$(git -C "$T/a" diff --cached --name-only)"
+done
+
+for variant in dirty pristine; do
+    echo "=== 10g ($variant): the remote was rewound after this checkout synced ==="
+    T=$(new_fixture)
+    ( cd "$T/b" && git pull -q && printf -- '---\nstatus: Ready\n---\nS\n' > aitasks/t5_s.md \
+        && git add -A && git commit -q -m "b: S adds t5" && git push -q ) >/dev/null 2>&1
+    s_parent=$(git -C "$T/b" rev-parse HEAD~1)
+    ( cd "$T/a" && ./.aitask-scripts/aitask_pick_own.sh --sync >/dev/null 2>&1 )
+    check "10g/$variant: fixture — A has S" "1" "$(ls "$T/a/aitasks" | grep -c t5_s)"
+    ( cd "$T/b" && git reset -q --hard "$s_parent" && git push -q -f ) >/dev/null 2>&1
+    [[ "$variant" == dirty ]] && echo "session 2: unsaved work" >> "$T/a/$OTHER_REL"
+    before_emails=$(cat "$T/a/$EMAILS_REL")
+    RC=0
+    OUT=$(cd "$T/a" && ./.aitask-scripts/aitask_pick_own.sh 5 --email a@test.com --expect-status Ready 2>/dev/null) || RC=$?
+    check "10g/$variant: exit 1" "1" "$RC"
+    check "10g/$variant: never OWNED" "0" "$(printf '%s\n' "$OUT" | grep -c '^OWNED:')"
+    check "10g/$variant: no claim commit" "0" "$(git -C "$T/a" log --all --format=%s | grep -c '^ait: Start work on t5')"
+    check "10g/$variant: contributor list unchanged" "$before_emails" "$(cat "$T/a/$EMAILS_REL")"
+    check "10g/$variant: nothing republished (remote stays rewound)" "$s_parent" "$(git -C "$T/remote.git" rev-parse "refs/heads/$(default_branch "$T")")"
+    if [[ "$variant" == dirty ]]; then
+        check "10g/dirty: history_unverified" "1" "$(printf '%s\n' "$OUT" | grep -cx 'STATUS_UNVERIFIED:history_unverified')"
+        RC=0
+        OUT=$(cd "$T/a" && ./.aitask-scripts/aitask_pick_own.sh 5 --email a@test.com 2>/dev/null) || RC=$?
+        check "10g/dirty ordinary: stops too" "1" "$(printf '%s\n' "$OUT" | grep -cx 'STATUS_UNVERIFIED:history_unverified')"
+        check "10g/dirty ordinary: nothing republished" "$s_parent" "$(git -C "$T/remote.git" rev-parse "refs/heads/$(default_branch "$T")")"
+    else
+        check "10g/pristine: today's pull dropped S, so t5 is gone" "1" "$(printf '%s\n' "$OUT" | grep -cx 'STATUS_CHANGED:missing|Ready')"
+    fi
+done
+
+echo "=== 10h: the checkout is switched after it was synced ==="
+for when in after_fetch after_sync; do
+    T=$(new_fixture)
+    br=$(default_branch "$T")
+    ( cd "$T/a" && git switch -q -c other && sed -i 's/^status: Ready/status: Postponed/' "$TASK_REL" \
+        && git commit -q -am "other: t1 Postponed" && git switch -q "$br" ) >/dev/null 2>&1
+    main_t1=$(git -C "$T/a" show "$br:$TASK_REL"); other_t1=$(git -C "$T/a" show "other:$TASK_REL")
+    before_emails=$(cat "$T/a/$EMAILS_REL")
+    mkdir -p "$T/locks"; touch "$T/locks/.ait_sync_test_seams"
+    RC=0
+    if [[ "$when" == after_fetch ]]; then
+        printf 'touch "%s"\n' "$T/arm" > "$T/action"
+        OUT=$(cd "$T/a" && AITASKS_LOCK_DIR="$T/locks" EXPECT_TEST_ACTION="$T/action" \
+            AIT_SYNC_SEAM_post_fetch="[[ -f '$T/arm' ]] && rm -f '$T/arm' && git switch -q other" \
+            ./.aitask-scripts/aitask_pick_own.sh 1 --email a@test.com --expect-status Ready 2>/dev/null) || RC=$?
+    else
+        printf 'git -C "%s" switch -q other\n' "$T/a" > "$T/after"
+        printf 'touch "%s"\n' "$T/after.armed" > "$T/action"
+        OUT=$(cd "$T/a" && EXPECT_TEST_ACTION="$T/action" EXPECT_TEST_AFTER_SYNC="$T/after" \
+            ./.aitask-scripts/aitask_pick_own.sh 1 --email a@test.com --expect-status Ready 2>/dev/null) || RC=$?
+    fi
+    check "10h/$when: exit 1" "1" "$RC"
+    check "10h/$when: unverified" "1" "$(printf '%s\n' "$OUT" | grep -cx 'STATUS_UNVERIFIED:unknown')"
+    check "10h/$when: never OWNED" "0" "$(printf '%s\n' "$OUT" | grep -c '^OWNED:')"
+    check "10h/$when: lock released" "free" "$(lock_free "$T/a")"
+    check "10h/$when: contributor list unchanged" "$before_emails" "$(cat "$T/a/$EMAILS_REL")"
+    check "10h/$when: t1 unchanged on $br" "$main_t1" "$(git -C "$T/a" show "$br:$TASK_REL")"
+    check "10h/$when: t1 unchanged on other" "$other_t1" "$(git -C "$T/a" show "other:$TASK_REL")"
+    check "10h/$when: no claim commit on either branch" "0" "$(git -C "$T/a" log --all --format=%s | grep -c '^ait: Start work on t1')"
 done
 
 echo ""

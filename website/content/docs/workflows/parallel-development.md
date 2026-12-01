@@ -50,6 +50,7 @@ Neither reserves anything. Both look at the state at the moment they run, and ov
 ## Best Practices
 
 - `/aitask-pick` syncs task data with the remote before it lists tasks, so you see current statuses and assignments. Pull your code branch yourself before you start, as usual.
+- That sync still catches up when other sessions have uncommitted task edits in the same checkout, as long as no incoming change touches them. When an incoming change would touch one, the sync changes nothing, warns, and points at `./ait sync`. If the remote [task data branch]({{< relref "/docs/concepts/git-branching-model" >}}) was rewound or rewritten, the pick can stop before it claims anything. [Task-data pull before task selection]({{< relref "/docs/commands/sync#task-data-pull-before-task-selection" >}}) lists when the sync fast-forwards, merges or stops.
 - Use worktrees when several developers work in parallel, or when several agent sessions work on tasks that touch the same files.
 - Working on the current branch without worktrees is fine when you alone hand tasks to several agent sessions and the tasks do not touch the same files.
 

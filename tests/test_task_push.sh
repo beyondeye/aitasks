@@ -870,7 +870,10 @@ echo "local branch change" > .aitask-data/my_file.txt
 git -C .aitask-data add my_file.txt
 git -C .aitask-data commit -m "branch mode local commit" --quiet
 
-advance_remote "remote_only.txt"
+# The incoming commit touches the very file another session holds dirty, so
+# even the pick-time recovery (t1956: guarded merge / fast-forward) must refuse
+# — this keeps the flagship a refusal. A disjoint incoming commit now converges.
+advance_remote "init.txt"
 
 # Another session's uncommitted edit to a TRACKED file.
 echo "another session's in-flight edit" >> .aitask-data/init.txt
@@ -883,10 +886,12 @@ assert_success "task_sync still returns 0 (best-effort contract)" "$sync_rc"
 assert_eq "TASK_SYNC_STATUS is failed" "failed" "$TASK_SYNC_STATUS"
 assert_eq "TASK_SYNC_REASON is dirty_worktree" "dirty_worktree" "$TASK_SYNC_REASON"
 assert_eq "TASK_SYNC_UNPUSHED counts the local commit" "1" "$TASK_SYNC_UNPUSHED"
-# `pull --rebase` refuses BEFORE it fetches, so the local upstream ref never
-# moved: the remote count reads 0 even though the remote is one commit ahead.
-# This is exactly why the warning must not present it as a current reading.
-assert_eq "TASK_SYNC_UNPULLED reads the stale upstream (0)" "0" "$TASK_SYNC_UNPULLED"
+# The recovery path fetches the configured upstream explicitly BEFORE it
+# decides (t1956), so the remote count is current here: 1. (Today's
+# `pull --rebase` refused before fetching and read a stale 0; the warning still
+# never presents the count as a guaranteed current reading.)
+assert_eq "TASK_SYNC_UNPULLED is current after the recovery's fetch (1)" "1" "$TASK_SYNC_UNPULLED"
+assert_eq "the refusing guard is named (protected_written)" "protected_written" "$TASK_SYNC_DECLINED"
 assert_contains "warning names the local unpushed count" "1 local unpushed" "$sync_err"
 assert_contains "warning flags the remote count as cached" "last successful fetch" "$sync_err"
 assert_contains "warning names the actual blocker" "uncommitted edits" "$sync_err"
@@ -894,7 +899,7 @@ assert_contains "warning names the recovery path" "'./ait sync'" "$sync_err"
 
 # The remote commit never landed — proof the sync really failed, so the
 # assertions above are not vacuous.
-if [[ -e .aitask-data/remote_only.txt ]]; then
+if grep -q "other user change" .aitask-data/init.txt; then
     TOTAL=$((TOTAL + 1)); FAIL=$((FAIL + 1))
     echo "FAIL: sync was expected to fail, but the remote file landed locally"
 else
@@ -921,7 +926,7 @@ echo "local branch change" > .aitask-data/my_file.txt
 git -C .aitask-data add my_file.txt
 git -C .aitask-data commit -m "branch mode local commit" --quiet
 
-advance_remote "remote_only.txt"
+advance_remote "init.txt"   # touches the dirty file: the recovery must refuse too (t1956)
 
 echo "another session's in-flight edit" >> .aitask-data/init.txt
 dirty_sha="$(file_sha .aitask-data/init.txt)"
@@ -939,7 +944,7 @@ assert_eq "18b: the in-flight edit was never rewritten (inode+ctime)" "$dirty_id
 assert_eq "18b: nothing was stashed" "" "$(git -C .aitask-data stash list)"
 assert_eq "18b: HEAD did not move" "$head_before" "$(git -C .aitask-data rev-parse HEAD)"
 assert_eq "18b: the remote commit never landed" "absent" \
-    "$([[ -e .aitask-data/remote_only.txt ]] && echo present || echo absent)"
+    "$(grep -q "other user change" .aitask-data/init.txt && echo present || echo absent)"
 
 popd > /dev/null || exit 1
 
@@ -2896,6 +2901,10 @@ popd > /dev/null || exit 1
 # recognition this would vanish.
 j_setup
 J_MODE=fail; j_stub_runner
+# This cell pins TODAY'S pull path (_task_pull_rebase's postcondition). On this
+# behind-only fixture the pick-time recovery (t1956) would fast-forward instead
+# and never run that pull, so it is declared not applicable here.
+_task_sync_recover() { _TS_FALLBACK_HISTORY=0; return 1; }
 task_sync 2>"$TEST_TMPDIR/j4_err.txt"
 j4_err="$(cat "$TEST_TMPDIR/j4_err.txt")"
 assert_eq "64 J4: TASK_SYNC_STATUS is failed" "failed" "$TASK_SYNC_STATUS"
@@ -2917,6 +2926,7 @@ reload_task_utils
 _AIT_DATA_WORKTREE="."
 J_LOG="$TEST_TMPDIR/j_calls.log"; : > "$J_LOG"; J_LOCKLOG="$TEST_TMPDIR/j_lock.log"; : > "$J_LOCKLOG"
 J_MODE=pullfail; j_stub_runner
+_task_sync_recover() { _TS_FALLBACK_HISTORY=0; return 1; }   # today's pull path, as J4
 task_sync 2>"$TEST_TMPDIR/j4c_err.txt"
 assert_eq "64 J4 control: an unrecognised failure is unknown" "unknown" "$TASK_SYNC_REASON"
 assert_eq "64 J4 control: ... and stays silent at 0/0" "" "$(cat "$TEST_TMPDIR/j4c_err.txt")"

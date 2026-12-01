@@ -430,8 +430,16 @@ declare -A UNREACHABLE=(
     # HEAD or @{u} unresolvable. Without an upstream remote_ahead reads 0, and
     # rule 1 means the guarded path is never entered at all.
     [rev_unresolved]=1
+    # task_sync only (t1956): ait sync uses neither the start-bound apply, the
+    # history boundary, the isolated resolver nor the CAS publish. Each is driven
+    # by tests/test_task_sync_recovery.sh.
+    [head_moved]=1
+    [boundary_unverified]=1
+    [unresolved_conflict]=1
+    [resolver_unavailable]=1
+    [remote_moved]=1
 )
-SRC_SLUGS="$(grep -vE '^[[:space:]]*#' "$PROJECT_DIR/.aitask-scripts/aitask_sync.sh" \
+SRC_SLUGS="$(grep -vE '^[[:space:]]*#' "$PROJECT_DIR/.aitask-scripts/lib/guarded_merge.sh" \
     | grep -oE '_gm_refuse[[:space:]]+"?[a-z_]+' | sed -E 's/.*[[:space:]"]//' | sort -u)"
 if [[ -n "$SRC_SLUGS" ]]; then
     assert_eq "scan: found refusal slugs in the script" "yes" "yes"

@@ -1363,11 +1363,13 @@ ait_email_is_committed() {
 #
 # BOTH counts are sampled AFTER the pull cycle and are read against the LOCAL
 # upstream ref. TASK_SYNC_UNPUSHED is authoritative (HEAD is local).
-# TASK_SYNC_UNPULLED is NOT: `git pull --rebase` refuses before it fetches when
-# the worktree is dirty, and an unreachable remote never updates the ref either,
-# so on a failed sync it reports the remote side as of the LAST SUCCESSFUL FETCH
-# and can read 0 while the remote has in fact moved. Never present it as a
-# current reading of the remote.
+# TASK_SYNC_UNPULLED is current only when the recovery path's own fetch
+# succeeded (it fetches the configured upstream explicitly before deciding).
+# On today's pull path it is NOT: `git pull --rebase` refuses before it fetches
+# when the worktree is dirty, and an unreachable remote never updates the ref
+# either, so on a failed sync it reports the remote side as of the LAST
+# SUCCESSFUL FETCH and can read 0 while the remote has in fact moved. Never
+# present it as a current reading of the remote.
 TASK_SYNC_STATUS=""     # synced | up-to-date | no-remote | failed
 TASK_SYNC_REASON=""     # classifier code when failed (see _task_push_classify)
 TASK_SYNC_UNPUSHED=""   # local commits not on upstream; "" when undeterminable
@@ -1378,6 +1380,392 @@ TASK_SYNC_UNPULLED=""   # cached upstream commits not merged; "" when undetermin
 # value left behind would make the NEXT, ordinary call report a merge that never
 # happened. "" (not 0) is the did-not-happen value, matching its siblings.
 TASK_SYNC_AUTOMERGED=""
+# The recovery path's outcome (t1956), all reset on entry:
+TASK_SYNC_ROUTE=""            # none | ff | merge | resolved | rebase ("" = no sync ran)
+TASK_SYNC_DECLINED=""         # the refusing guard's slug when a recovery declined
+TASK_SYNC_MERGE_PUBLISHED=""  # yes | no for the merge / resolved routes
+TASK_SYNC_BRANCH_REF=""       # set on a recovery-path success: the branch synced ...
+TASK_SYNC_HEAD=""             # ... and the commit it was left at
+# Set when the guarded recovery ran and did NOT complete safely — a decline or an
+# error alike (a fatal isolated resolution, a refused publish, a moved checkout,
+# a busy mutex …); its value names what stopped it. task_push reads it: a plain
+# `pull --rebase` retry in the same process would apply the very update the
+# guards could not clear, with none of them (t1956). "" = no such outcome.
+TASK_SYNC_GUARD_INCOMPLETE=""
+
+# --- Pick-time recovery (t1956) ---------------------------------------------
+#
+# `git pull --rebase` refuses on ANY unstaged tracked change, and the shared
+# task-data checkout almost always holds other live sessions' edits, so the
+# pick-time pull used to fail nearly every time. task_sync now recovers in the
+# cases that are provably safe, with ait sync's own machinery
+# (lib/guarded_merge.sh). For this caller EVERY modified or untracked path is
+# protected: task_sync never commits another session's file.
+#
+#   no incoming commits          -> up-to-date, nothing written
+#   behind only                  -> the protective fast-forward (both modes)
+#   diverged, legacy mode        -> today's pull, unchanged (it never writes a
+#                                   merge commit onto the user's code branch;
+#                                   its ignored-file exposure stays t1984's)
+#   diverged, pristine worktree  -> today's pull (nothing unsaved exists that a
+#                                   replay could overwrite; keeps t1727)
+#   diverged, otherwise          -> the guarded merge, or — for an overlap — the
+#                                   existing task-file resolver run on committed
+#                                   content in a temporary checkout; published
+#                                   with a compare-and-swap push FIRST, then
+#                                   applied locally through the guarded checks
+#   anything unsafe              -> declined: nothing changed, today's failure
+#                                   reason and hint, and the refusing guard named
+#
+# Whenever this checkout has commits the upstream does not, the fork-point must
+# equal the merge base: otherwise the remote was rewound or rewritten and the
+# "local" side holds commits it dropped. That is never accepted as up to date
+# or merged — today's pull (which reconciles through the fork-point) or a
+# `history_unverified` stop. aitask_pick_own.sh refuses every claim on that
+# reason, before it claims or pushes anything.
+#
+# What is excluded and what is only detected: the pull mutex excludes every
+# other managed pull on this host from the fetch through the apply. ait sync,
+# framework writers and raw git are NOT excluded (t1678's writer lock is not
+# landed); against them the apply is bound to the checked branch and commit
+# (gm_bound_apply: refuse before, detect after — never undone), and the publish
+# is a compare-and-swap on the remote.
+#
+# Test seams (lib/guarded_merge.sh's _sync_test_seam, inert in production):
+#   post_fetch      after the fetch, before the route decision
+#   pre_pull_apply  after the fast-forward checks, before its bound apply
+#   pre_bound_apply inside gm_bound_apply, after its pre-check
+#   pre_resolved_check  in the isolated resolver, before its consistency proof
+#   pre_publish     before the compare-and-swap push
+#   post_publish    after it, before the mutex is re-acquired for the apply
+
+# Lazy loader — the _ait_load_automerge pattern. A missing lib means no
+# recovery: task_sync runs today's pull, unchanged.
+_ait_load_guarded_merge() {
+    declare -F gm_bound_apply >/dev/null 2>&1 && return 0
+    [[ -r "${SCRIPT_DIR}/lib/guarded_merge.sh" ]] || return 1
+    # shellcheck source=guarded_merge.sh disable=SC1091
+    source "${SCRIPT_DIR}/lib/guarded_merge.sh" || return 1
+    declare -F gm_bound_apply >/dev/null 2>&1
+}
+
+# _task_sync_upstream — resolve the branch and its configured upstream into
+# _TS_B (full refs/heads/ name), _TS_REMOTE, _TS_MREF (branch.<b>.merge) and
+# _TS_TREF (the tracking ref). 1 = not applicable (detached HEAD, no upstream, a
+# local upstream): today's pull then reports it exactly as before.
+_task_sync_upstream() {
+    _TS_B=""; _TS_REMOTE=""; _TS_MREF=""; _TS_TREF=""
+    local b short
+    b="$(_ait_data_git symbolic-ref -q HEAD 2>/dev/null)" || return 1
+    [[ "$b" == refs/heads/* ]] || return 1
+    short="${b#refs/heads/}"
+    _TS_REMOTE="$(_ait_data_git config --get "branch.${short}.remote" 2>/dev/null)" || return 1
+    _TS_MREF="$(_ait_data_git config --get "branch.${short}.merge" 2>/dev/null)" || return 1
+    [[ -n "$_TS_REMOTE" && "$_TS_REMOTE" != "." && "$_TS_MREF" == refs/heads/* ]] || return 1
+    _TS_TREF="$(_ait_data_git rev-parse --symbolic-full-name '@{u}' 2>/dev/null)" || return 1
+    [[ "$_TS_TREF" == refs/remotes/* ]] || return 1
+    _TS_B="$b"
+}
+
+# _task_sync_fetch — fetch the configured upstream branch AS AN EXPLICIT SOURCE
+# into its tracking ref. A no-argument fetch returns 0 over a stale tracking ref
+# when the remote branch was deleted; naming the source makes that a failure
+# ("couldn't find remote ref"). Its own function so fixtures can fail it.
+_task_sync_fetch() {
+    _ait_data_git "${AIT_RECONCILE_GIT_OPTS[@]}" fetch --quiet "$_TS_REMOTE" \
+        "+${_TS_MREF}:${_TS_TREF}" 2>&1
+}
+
+# _task_sync_dirty_set — the protected set: every modified, staged or untracked
+# path (--no-renames lists both ends of a rename). _TS_TRACKED=1 when any of them
+# is a tracked change; _TS_UNKNOWN=1 when the listing failed (an unknown set is
+# not an empty one).
+_task_sync_dirty_set() {
+    _TS_PROT=(); _TS_TRACKED=0; _TS_UNKNOWN=0
+    local f rec rc=0
+    f="$(mktemp)" || { _TS_UNKNOWN=1; return 0; }
+    _ait_data_git --no-optional-locks status --porcelain=v1 -z --untracked-files=all \
+        --no-renames > "$f" 2>/dev/null || rc=$?
+    if (( rc != 0 )); then
+        _TS_UNKNOWN=1
+        rm -f "$f"
+        return 0
+    fi
+    while IFS= read -r -d '' rec; do
+        [[ ${#rec} -ge 4 ]] || continue
+        _TS_PROT+=("${rec:3}")
+        [[ "${rec:0:2}" != "??" ]] && _TS_TRACKED=1
+    done < "$f"
+    rm -f "$f"
+    return 0
+}
+
+# _task_sync_pristine — 0 when the worktree holds nothing unsaved at all: no
+# tracked or untracked change and no ignored file. Fails closed.
+_task_sync_pristine() {
+    (( _TS_UNKNOWN == 0 && ${#_TS_PROT[@]} == 0 )) || return 1
+    local out rc=0
+    out="$(_ait_data_git ls-files -z -o -i --exclude-standard 2>/dev/null | head -c 1)" || rc=$?
+    (( rc == 0 )) && [[ -z "$out" ]]
+}
+
+# _task_sync_decline <kind> — record a guard's refusal (GM_SLUG/GM_REFUSAL) as a
+# failed, nothing-changed outcome with the matching existing reason code.
+_task_sync_decline() {
+    local kind="$1"
+    TASK_SYNC_DECLINED="${GM_SLUG:-unknown}"
+    case "$GM_SLUG" in
+        ignored_written)     _TS_REASON="ff_ignored" ;;
+        boundary_unverified) _TS_REASON="history_unverified" ;;
+        head_moved)          _TS_REASON="unknown" ;;
+        *)
+            if (( ${#_TS_PROT[@]} )); then
+                _TS_REASON="dirty_worktree"
+            elif [[ "$kind" == "merge" ]]; then
+                _TS_REASON="local_diverged"
+            else
+                _TS_REASON="unknown"
+            fi ;;
+    esac
+    _TS_ERR="task data sync: guarded ${kind} not possible (${GM_SLUG:-unknown}): ${GM_REFUSAL}"
+    _task_sync_emit_warning "$_TS_ERR"
+}
+
+# _task_sync_recheck — the checkout is still on B at <commit>. 0 / 1.
+_task_sync_recheck() {
+    local cur_b cur_h
+    cur_b="$(_ait_data_git symbolic-ref -q HEAD 2>/dev/null)" || cur_b=""
+    cur_h="$(_gm_rev "$_TS_B")"
+    [[ "$cur_b" == "$_TS_B" && "$cur_h" == "$1" ]]
+}
+
+# _task_sync_moved <detail> — the checkout moved under us: a failure, never a
+# "nothing changed" decline.
+_task_sync_moved() {
+    _TS_REASON="unknown"
+    _TS_ERR="task data sync: the data checkout moved during sync — $1"
+    # Always said: the summary warning stays silent for `unknown` when nothing is
+    # pending, and a moved checkout is a local-state problem, not an offline one.
+    _task_sync_emit_warning "$_TS_ERR"
+}
+
+# _task_sync_recover — the recovery path. 0 = outcome set; 1 = not applicable,
+# run today's pull; 2 = failed (_TS_ERR, optional preset _TS_REASON).
+# _TS_FALLBACK_HISTORY=1 asks the caller to report history_unverified if today's
+# pull then fails (the fork-point check refused and only that pull reconciles).
+_task_sync_recover() {
+    _TS_ERR=""; _TS_REASON=""; _TS_C=""; _TS_FALLBACK_HISTORY=0
+    _ait_load_guarded_merge || return 1
+    [[ -z "$(_ait_inprogress_state_at "$(_data_wedge_gitdir)")" ]] || return 1
+    _task_sync_upstream || return 1
+    if ! ait_pull_mutex_acquire; then
+        _TS_ERR="aitask: another session is reconciling the task data right now; pull skipped"
+        return 2
+    fi
+    local rc=0
+    _task_sync_recover_locked || rc=$?
+    ait_pull_mutex_release
+    (( rc == 3 )) || return $rc
+    _task_sync_publish_and_apply
+}
+
+# Under the mutex: fetch, decide, apply the no-write and fast-forward routes, or
+# build a merge candidate (rc 3, _TS_C).
+_task_sync_recover_locked() {
+    local out frc=0 behind ahead legacy=0 brc
+    out="$(_task_sync_fetch)" || frc=$?
+    if (( frc != 0 )); then
+        _TS_ERR="${out:-fetch of ${_TS_MREF} from ${_TS_REMOTE} exited ${frc}}"
+        return 2
+    fi
+    _sync_test_seam post_fetch
+
+    _TS_H="$(_gm_rev "$_TS_B")"
+    _TS_U="$(_gm_rev "$_TS_TREF")"
+    if [[ -z "$_TS_H" || -z "$_TS_U" ]]; then
+        _TS_REASON="unknown"
+        _TS_ERR="task data sync: ${_TS_B} or ${_TS_TREF} did not resolve to a commit"
+        return 2
+    fi
+    if ! _task_sync_recheck "$_TS_H"; then
+        _task_sync_moved "it is no longer on ${_TS_B}"
+        return 2
+    fi
+    behind="$(_ait_data_git rev-list --count "${_TS_H}..${_TS_U}" 2>/dev/null)" || behind=""
+    ahead="$(_ait_data_git rev-list --count "${_TS_U}..${_TS_H}" 2>/dev/null)" || ahead=""
+    if [[ ! "$behind" =~ ^[0-9]+$ || ! "$ahead" =~ ^[0-9]+$ ]]; then
+        _TS_REASON="unknown"
+        _TS_ERR="task data sync: could not count the commits on each side"
+        return 2
+    fi
+    [[ "$(ait_data_mode)" == "legacy" ]] && legacy=1
+    _task_sync_dirty_set
+
+    # History first, whenever this checkout has commits the upstream lacks: a
+    # rewound or rewritten remote is never accepted as "up to date" or merged.
+    if (( ahead > 0 )) && ! gm_boundary_check "$_TS_TREF" "$_TS_H" "$_TS_U"; then
+        if (( legacy )) || _task_sync_pristine; then
+            _TS_FALLBACK_HISTORY=1
+            return 1
+        fi
+        _task_sync_decline merge
+        return 2
+    fi
+
+    if (( behind == 0 )); then
+        # Nothing to write. The checkout was rechecked right after the pin, and
+        # nothing between there and here runs outside this process's mutex.
+        TASK_SYNC_ROUTE="none"
+        TASK_SYNC_STATUS="up-to-date"
+        TASK_SYNC_BRANCH_REF="$_TS_B"
+        TASK_SYNC_HEAD="$_TS_H"
+        return 0
+    fi
+
+    if (( ahead == 0 )); then
+        if ! gm_ff_check "$_TS_H" "$_TS_U" "$_TS_UNKNOWN" ${_TS_PROT[@]+"${_TS_PROT[@]}"}; then
+            _task_sync_decline fast-forward
+            return 2
+        fi
+        _sync_test_seam pre_pull_apply
+        brc=0
+        gm_bound_apply "$_TS_B" "$_TS_H" "$_TS_U" || brc=$?
+        case $brc in
+            0) ;;
+            1)  if [[ "$GM_SLUG" != "head_moved" ]] && ! _task_sync_recheck "$_TS_H"; then
+                    _task_sync_moved "$GM_REFUSAL"
+                    return 2
+                fi
+                _task_sync_decline fast-forward
+                return 2 ;;
+            *)  _task_sync_moved "$GM_ERROR_DETAIL"
+                return 2 ;;
+        esac
+        if (( ${#_TS_PROT[@]} )) && ! GIT_LITERAL_PATHSPECS=1 _ait_data_git diff --quiet \
+                "$_TS_H" "$_TS_U" -- "${_TS_PROT[@]}" 2>/dev/null; then
+            _TS_REASON="unknown"
+            _TS_ERR="task data sync: the fast-forward changed an uncommitted path; inspect with ./ait git status"
+            return 2
+        fi
+        TASK_SYNC_ROUTE="ff"
+        TASK_SYNC_STATUS="synced"
+        TASK_SYNC_BRANCH_REF="$_TS_B"
+        TASK_SYNC_HEAD="$_TS_U"
+        return 0
+    fi
+
+    # Diverged.
+    (( legacy )) && return 1
+    _task_sync_pristine && return 1
+
+    local short="${_TS_B#refs/heads/}" msg
+    msg="ait: Merge ${_TS_U:0:12} into ${short} — pick-time pull"
+    brc=0
+    gm_merge_build "$ahead" "$behind" "$msg" "$_TS_UNKNOWN" "$_TS_H" "$_TS_U" \
+        ${_TS_PROT[@]+"${_TS_PROT[@]}"} || brc=$?
+    case $brc in
+        0)  _TS_C="$GM_CANDIDATE"; TASK_SYNC_ROUTE="merge" ;;
+        1)  case "$GM_SLUG" in
+                sides_overlap|merge_conflict)
+                    brc=0
+                    gm_resolve_isolated "$_TS_H" "$_TS_U" "$msg" || brc=$?
+                    case $brc in
+                        0) _TS_C="$GM_RESOLVED"; TASK_SYNC_ROUTE="resolved" ;;
+                        1) _task_sync_decline merge; return 2 ;;
+                        *) _TS_REASON="unknown"
+                           _TS_ERR="task data sync: ${GM_ERROR}: ${GM_ERROR_DETAIL}"
+                           return 2 ;;
+                    esac ;;
+                *)  _task_sync_decline merge; return 2 ;;
+            esac ;;
+        *)  _TS_REASON="unknown"
+            _TS_ERR="task data sync: ${GM_ERROR}: ${GM_ERROR_DETAIL}"
+            return 2 ;;
+    esac
+
+    if ! gm_apply_check "$_TS_H" "$_TS_C" "$_TS_UNKNOWN" ${_TS_PROT[@]+"${_TS_PROT[@]}"}; then
+        _task_sync_decline merge
+        return 2
+    fi
+    return 3
+}
+
+# Publish the candidate FIRST (compare-and-swap on the pinned upstream), then
+# apply it locally under the re-acquired mutex. A refused publish leaves the
+# local branch at H, so no later push can carry what the remote refused.
+_task_sync_publish_and_apply() {
+    local prc=0 out frc=0 newtip
+    _sync_test_seam pre_publish
+    gm_publish_cas "$_TS_REMOTE" "$_TS_MREF" "$_TS_U" "$_TS_C" || prc=$?
+    if (( prc != 0 )); then
+        TASK_SYNC_MERGE_PUBLISHED="no"
+        local why="${GM_REFUSAL:-$GM_ERROR_DETAIL}"
+        [[ "$GM_ERROR" == "publish_not_ff" ]] && {
+            _TS_REASON="unknown"; _TS_ERR="task data sync: ${why}"; return 2; }
+        # One fresh fetch classifies the refusal: only a proven normal advance
+        # lets the pick continue.
+        out="$(_task_sync_fetch)" || frc=$?
+        newtip=""
+        (( frc == 0 )) && newtip="$(_gm_rev "$_TS_TREF")"
+        if [[ -n "$newtip" && "$newtip" == "$_TS_U" ]]; then
+            # The remote did not move: the push itself failed (network, auth).
+            _TS_ERR="${GM_ERROR_DETAIL:-$why}"
+            return 2
+        fi
+        if [[ -n "$newtip" ]] && _ait_data_git merge-base --is-ancestor "$_TS_U" "$newtip" 2>/dev/null; then
+            GM_SLUG="remote_moved"
+            GM_REFUSAL="the remote branch advanced while the merge was being published; nothing was published or applied"
+            _task_sync_decline merge
+            _TS_REASON="local_diverged"
+            return 2
+        fi
+        TASK_SYNC_DECLINED="remote_moved"
+        _TS_REASON="history_unverified"
+        _TS_ERR="task data sync: the remote branch was rewound or rewritten while the merge was being published (or could not be re-read); nothing was published or applied"
+        _task_sync_emit_warning "$_TS_ERR"
+        return 2
+    fi
+    TASK_SYNC_MERGE_PUBLISHED="yes"
+    _sync_test_seam post_publish
+
+    local note="merge ${_TS_C:0:12} is published; this checkout has not applied it yet (the next sync fast-forwards to it)"
+    if ! ait_pull_mutex_acquire; then
+        _TS_ERR="aitask: another session is reconciling the task data right now; pull skipped — ${note}"
+        return 2
+    fi
+    local rc=0 brc=0
+    # Fresh protections: the set from before the network gap is stale.
+    _task_sync_dirty_set
+    if ! gm_apply_check "$_TS_H" "$_TS_C" "$_TS_UNKNOWN" ${_TS_PROT[@]+"${_TS_PROT[@]}"}; then
+        GM_REFUSAL="${GM_REFUSAL} — ${note}"
+        _task_sync_decline merge
+        rc=2
+    else
+        gm_bound_apply "$_TS_B" "$_TS_H" "$_TS_C" || brc=$?
+        case $brc in
+            0)  if (( ${#_TS_PROT[@]} )) && ! GIT_LITERAL_PATHSPECS=1 _ait_data_git diff --quiet \
+                        "$_TS_H" "$_TS_C" -- "${_TS_PROT[@]}" 2>/dev/null; then
+                    _TS_REASON="unknown"
+                    _TS_ERR="task data sync: the merge changed an uncommitted path; inspect with ./ait git status"
+                    rc=2
+                elif ! _task_sync_recheck "$_TS_C"; then
+                    _task_sync_moved "it is no longer on ${_TS_B} at ${_TS_C:0:12}"
+                    rc=2
+                else
+                    TASK_SYNC_STATUS="synced"
+                    TASK_SYNC_BRANCH_REF="$_TS_B"
+                    TASK_SYNC_HEAD="$_TS_C"
+                fi ;;
+            1)  GM_REFUSAL="${GM_REFUSAL} — ${note}"
+                _task_sync_decline merge
+                rc=2 ;;
+            *)  _task_sync_moved "$GM_ERROR_DETAIL"
+                rc=2 ;;
+        esac
+    fi
+    ait_pull_mutex_release
+    return $rc
+}
 
 # Sync task data from remote (independent of code sync in branch mode)
 # Uses --rebase instead of --ff-only so sync succeeds even when local has
@@ -1394,6 +1782,14 @@ task_sync() {
     TASK_SYNC_UNPUSHED=""
     TASK_SYNC_UNPULLED=""
     TASK_SYNC_AUTOMERGED=""
+    TASK_SYNC_ROUTE=""
+    TASK_SYNC_DECLINED=""
+    TASK_SYNC_MERGE_PUBLISHED=""
+    TASK_SYNC_BRANCH_REF=""
+    TASK_SYNC_HEAD=""
+    TASK_SYNC_GUARD_INCOMPLETE=""
+    GM_ERROR=""   # the label above may read it: never one left by an earlier sync
+    _TS_FALLBACK_HISTORY=0
 
     # A remote probe that FAILED is not "no remote" (t2070): report it with
     # git's own line, the same way task_push does.
@@ -1412,10 +1808,28 @@ task_sync() {
         return 0
     fi
 
-    local before_head after_head pull_err="" detail=""
+    local before_head after_head pull_err="" detail="" rrc=0
     before_head="$(_task_sync_head)"
 
-    if pull_err="$(_task_pull_rebase 2>&1)"; then
+    # The recovery path first (t1956). It either settles the outcome (0), hands
+    # back a failure with its own reason (2), or declares itself not applicable
+    # (1) — then today's pull runs exactly as before.
+    _task_sync_recover || rrc=$?
+    if (( rrc == 0 )); then
+        TASK_SYNC_UNPUSHED="$(_task_push_unpushed_count)"
+        TASK_SYNC_UNPULLED="$(_task_sync_unpulled_count)"
+        return 0
+    fi
+    if (( rrc == 2 )); then
+        pull_err="$_TS_ERR"
+        # Every rc-2 outcome, errors included: only a completed recovery (0) or
+        # an explicit "not applicable" (1, today's pull) clears the way.
+        TASK_SYNC_GUARD_INCOMPLETE="${TASK_SYNC_DECLINED:-${GM_ERROR:-${_TS_REASON:-failed}}}"
+    else
+        TASK_SYNC_ROUTE="rebase"
+    fi
+
+    if (( rrc != 2 )) && pull_err="$(_task_pull_rebase 2>&1)"; then
         case "$pull_err" in
             *"$AIT_PULL_AUTOMERGED_SENTINEL"*) TASK_SYNC_AUTOMERGED=1 ;;
         esac
@@ -1436,7 +1850,15 @@ task_sync() {
     _task_pull_report_automerge "$pull_err"
 
     TASK_SYNC_STATUS="failed"
-    TASK_SYNC_REASON="$(_task_push_classify "" "$pull_err")"
+    if (( rrc == 2 )) && [[ -n "$_TS_REASON" ]]; then
+        TASK_SYNC_REASON="$_TS_REASON"
+    elif (( rrc != 2 && _TS_FALLBACK_HISTORY )); then
+        # The fork-point check refused and only this pull could have reconciled
+        # the rewound history; it failed, so the history stays unverified.
+        TASK_SYNC_REASON="history_unverified"
+    else
+        TASK_SYNC_REASON="$(_task_push_classify "" "$pull_err")"
+    fi
     TASK_SYNC_UNPUSHED="$(_task_push_unpushed_count)"
     TASK_SYNC_UNPULLED="$(_task_sync_unpulled_count)"
     local unverified
@@ -1445,9 +1867,12 @@ task_sync() {
         # The pull completed; only its verification failed. git's first line
         # would describe the (successful) pull, not the problem.
         detail=" (${unverified})"
-    elif [[ "$TASK_SYNC_REASON" == "unknown" ]]; then
+    elif [[ "$TASK_SYNC_REASON" == "unknown" || "$TASK_SYNC_REASON" == "history_unverified" ]]; then
         detail="$(_task_push_first_line "$pull_err")"
-        if [[ -n "$detail" ]]; then
+        if [[ "$detail" == "task data sync: "* ]]; then
+            # The recovery path's own words, not git's.
+            detail=" (${detail#task data sync: })"
+        elif [[ -n "$detail" ]]; then
             detail=" (git: ${detail})"
         fi
     fi
@@ -1490,18 +1915,26 @@ _task_sync_unpulled_count() {
 
 # _task_sync_emit_warning <msg> — the one output point of _task_sync_warn.
 # TASK_SYNC_WARN_DEDUPE=1 (opt-in, set by aitask_pick_own.sh) skips a message
-# byte-identical to the last one this process emitted: a guarded claim syncs
+# byte-identical to one this process already emitted: a guarded claim syncs
 # twice (sync_remote, then the under-lock re-sync) and would otherwise print the
-# same failure twice per attempt (t2378). Off by default, so callers that sync
-# repeatedly in one process and assert each warning are unchanged.
+# same failure twice per attempt (t2378). Every message is remembered, not just
+# the last: a declined recovery prints the refusing guard AND the summary, so
+# "the last one" would never match on the second sync (t1956). Off by default,
+# so callers that sync repeatedly in one process and assert each warning are
+# unchanged.
 TASK_SYNC_WARN_DEDUPE="${TASK_SYNC_WARN_DEDUPE:-0}"
-_TASK_SYNC_LAST_WARNING=""
+# An indexed list scanned linearly (a handful of messages per process), never
+# `declare -A`: task_utils.sh is also sourced from inside functions, where any
+# declare makes a local, and `declare -g` needs Bash 4.2 (the floor is 4.0).
+_TASK_SYNC_WARNED=()
 _task_sync_emit_warning() {
-    local msg="$1"
-    if [[ "$TASK_SYNC_WARN_DEDUPE" == "1" && "$msg" == "$_TASK_SYNC_LAST_WARNING" ]]; then
-        return 0
+    local msg="$1" seen
+    if [[ "$TASK_SYNC_WARN_DEDUPE" == "1" ]]; then
+        for seen in ${_TASK_SYNC_WARNED[@]+"${_TASK_SYNC_WARNED[@]}"}; do
+            [[ "$seen" == "$msg" ]] && return 0
+        done
+        _TASK_SYNC_WARNED+=("$msg")
     fi
-    _TASK_SYNC_LAST_WARNING="$msg"
     warn "$msg"
 }
 
@@ -1539,7 +1972,7 @@ _task_sync_warn() {
     # Nothing is pending, but a local-state blocker keeps every future sync AND
     # push failing, so it is still worth reporting.
     case "$TASK_SYNC_REASON" in
-        dirty_worktree|rebase_conflict|rebase_in_progress|data_midop|pull_locked)
+        dirty_worktree|rebase_conflict|rebase_in_progress|data_midop|pull_locked|history_unverified|ff_ignored)
             _task_sync_emit_warning "task data sync failed — ${hint}${detail}" ;;
     esac
     return 0
@@ -1627,6 +2060,16 @@ task_push() {
     local max_attempts=3
     local grants_left=$_AIT_PUSH_PROGRESS_GRANTS
     local attempt
+    # Pick-time recovery (t1956): when THIS process's task_sync ran the guarded
+    # recovery and it did not complete safely — a guard declined (the update
+    # would write an uncommitted file, overwrite an ignored one such as
+    # userconfig.yaml, or the history could not be verified) or it failed (a
+    # fatal isolated resolution, a refused publish, …) — the retry pull below
+    # would apply that very update through a plain `pull --rebase`, with none of
+    # the guards. So the outcome is carried here: one push attempt, no retry
+    # pull, and the outcome named in the warning. task_sync resets it on entry,
+    # so only the latest sync of this process counts.
+    local guard_slug="${TASK_SYNC_GUARD_INCOMPLETE:-}"
     # Set when any retry pull in this cycle completed but could not be verified
     # (t1739). Reported on BOTH exits and independent of the unpushed count: a
     # later push can still succeed, and the uninspected worktree is a local
@@ -1643,6 +2086,7 @@ task_push() {
             [[ -n "$unverified" ]] && warn "task data push: ${unverified}"
             return 0
         fi
+        [[ -n "$guard_slug" ]] && break
         # Pull with rebase to incorporate remote changes, then retry.
         # Accumulate every attempt's output: attempt 1 carries the real
         # blocker, later attempts only echo the state it left behind.
@@ -1677,6 +2121,11 @@ task_push() {
     TASK_PUSH_STATUS="failed"
     TASK_PUSH_REASON="$(_task_push_classify "$push_err" "$rebase_block")"
     TASK_PUSH_UNPUSHED="$(_task_push_unpushed_count)"
+    if [[ -n "$guard_slug" ]]; then
+        TASK_PUSH_REASON="${TASK_SYNC_REASON:-unknown}"
+        _task_push_warn " (not retried: the task data sync before this push did not complete its guarded update (${guard_slug}), and a retry would pull it without those checks)"
+        return 0
+    fi
     if [[ -n "$unverified" ]]; then
         # git's first line would describe the (completed) pull, not the problem.
         # _task_push_warn is silent at 0 unpushed, so that case gets its own line.
@@ -2488,6 +2937,10 @@ _task_push_reason_hint() {
             echo "an incoming commit would overwrite a local untracked or ignored file (e.g. userconfig.yaml); nothing was changed — move the local file aside, then reconcile with './ait sync'" ;;
         local_diverged)
             echo "local data branch has both unpushed and unpulled commits; reconcile with './ait sync'" ;;
+        # Pick-time recovery (t1956). Deliberately NOT './ait sync': its push
+        # would republish exactly the commits the remote dropped.
+        history_unverified)
+            echo "the remote task-data branch was rewound or rewritten, or its history could not be verified, and this checkout still holds commits the remote may have dropped; nothing was claimed or pushed — review './ait git log @{u}..HEAD' and decide whether to drop or re-push them" ;;
         # Since t1725_1 a conflicted pull ABORTS itself, so this code no longer
         # means "a rebase is sitting there" — it means the rebase is gone and the
         # two sides still diverge. Pointing at 'rebase --abort' here would name a
