@@ -3,12 +3,13 @@ priority: medium
 effort: low
 depends: []
 issue_type: chore
-status: Ready
+status: Implementing
 labels: [website, release_scripts]
-file_references: [.github/workflows/hugo.yml:53-54]
 premise_baseline: 3617792bfe60693f1de1240bfa3e9434faf91638 @ 2026-12-01 22:16
+file_references: [.github/workflows/hugo.yml:53-54]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-01 22:16
-updated_at: 2026-12-01 22:16
+updated_at: 2026-12-01 22:19
 ---
 
 Make the website deploy workflow stop depending on the Snap Store for Dart Sass.
