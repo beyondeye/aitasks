@@ -394,6 +394,27 @@
             "runs": 1,
             "score_sum": 100
           }
+        },
+        "changelog": {
+          "all_time": {
+            "runs": 1,
+            "score_sum": 100
+          },
+          "prev_month": {
+            "period": "",
+            "runs": 0,
+            "score_sum": 0
+          },
+          "month": {
+            "period": "2026-12",
+            "runs": 1,
+            "score_sum": 100
+          },
+          "week": {
+            "period": "2026-W49",
+            "runs": 1,
+            "score_sum": 100
+          }
         }
       }
     }
