@@ -164,3 +164,16 @@ Each cell needs a red-proof mutant run in an isolated scratch copy.
   `website/content/docs/commands/sync.md`. It currently documents the diverged
   route as unprotected.
 - Update the comment in `do_pull_rebase` that points here.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t1956** id=2026-12-01T15:25:57Z.37608b2f2e5e5ad8f924442c from=t1956 from_verified=yes at=2026-12-01T15:25:57Z base=f292e1872320edde0136dc7653b288fab81572dd base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t1956 (committed in f292e1872; claims below are tree-relative to that commit).
+> | 
+> | 1. Same exposure, second route. `task_push` in `.aitask-scripts/lib/task_utils.sh` retries a refused push through `_task_pull_rebase` (`pull --rebase --no-autostash`) between attempts. Like `ait sync`'s diverged rebase, that pull can overwrite an ignored local file (e.g. `aitasks/metadata/userconfig.yaml`) that an incoming commit force-added, or replay an add-then-delete over one. t1956 reproduced both in disposable branch-mode repos through an ordinary pick.
+> | 
+> | 2. What t1956 closed, and what it did not. Only in-process: when the pick-time `task_sync` ran the guarded recovery and did not complete it safely (a decline OR an error), it sets `TASK_SYNC_GUARD_INCOMPLETE`. `task_push` in the same process then pushes once and never retries through the pull. Any other process that calls `task_push` without that sync keeps the unguarded retry; a later `./ait git push` from the workflow is one example. That remainder looks like part of t1984's write-time scope.
+> | 
+> | 3. Reusable pieces. `.aitask-scripts/lib/guarded_merge.sh` is now shared by `ait sync` and `task_sync`. It provides: `gm_ff_check` / `gm_apply_check` (protected and ignored-file collision checks); `gm_bound_apply` (an ff-only apply bound to the branch and start commit, `--no-overwrite-ignore`); `gm_boundary_check` (a fork-point rewind check); `gm_publish_cas` (a lease push of one exact ref); and `gm_resolve_isolated` (the existing task-file resolver on committed content in a temporary worktree, with merge-state and oracle-consistency proofs). A merge-based diverged path may make a pinned rebase unnecessary. t1956 measured that a rebase's write set is not the tip-to-tip diff; the plan's spike (f) is in the archived plan p1956.
