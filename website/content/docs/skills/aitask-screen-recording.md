@@ -36,8 +36,8 @@ This is the flow for `bug` and `anim`. `info` is a one-shot probe: it prints the
 1. **Pick a mode** — `bug` for what happened, `anim` for how something moves (see [Modes](#modes))
 2. **Run the helper** — with `--out` pointing at a scratch location outside the repository
 3. **Read `summary.md` first** — what was found, which files to open, and any warnings
-4. **Read the contact sheets** — one read each; they are sized to stay small, and the summary estimates their image-token cost
-5. **Read single frames only as needed** — each costs about as much as a whole sheet
+4. **Read the contact sheets** — one read each; they are sized to stay small, and a `bug` summary estimates their image-token cost
+5. **Read single frames only as needed** — every image you open costs image tokens
 6. **Read the data files** — `timeline.tsv` (bug) or `curve.tsv` and `fit.json` (anim), when exact values matter
 7. **Report** — a bug as numbered steps citing time and frame, an animation as a duration and a named curve
 
@@ -74,7 +74,7 @@ These do not apply to `info`.
 | `--decimate OPTS` | ffmpeg defaults | Change-detection sensitivity, passed to ffmpeg's `mpdecimate`, e.g. `hi=256:lo=128:frac=0.1` |
 | `--fps N` | — | Image folder only, when the names carry no times: take the images in natural name order (`img2` before `img10`) at N per second. The timing is an assumption, and the summary says so |
 
-`--roi` takes source pixels in display orientation (after any rotation), and takes precedence over `--crop-top` / `--crop-bottom`. The summary prints the factor between saved-frame and source coordinates, so you can read a region off a frame and convert it.
+`--roi` takes source pixels in display orientation (after any rotation), and takes precedence over `--crop-top` / `--crop-bottom`. The summary prints the factor between saved-frame and source coordinates, so you can read a region off a frame and convert it. On Android the status bar is about 3–4 % of the screen height; for an exact `--crop-top`, read its height off a saved frame and convert it the same way.
 
 ### `bug` only
 
@@ -117,12 +117,12 @@ These do not apply to `info`.
 | `--roi X,Y,W,H` | — | Write only this region, in source pixels in display orientation |
 | `--crop-top PX` | 0 | Cut this many pixels off the top of the written frames |
 | `--crop-bottom PX` | 0 | Cut this many pixels off the bottom |
-| `--max-frames N` | 60 | Write at most this many frames, the earliest; the rest are reported with the `--range` that continues |
+| `--max-frames N` | 60 | Write at most this many frames, the earliest; the rest are reported, for `--range` with the `--range` that continues. With `--at` the cap counts distinct frames, since several times can land on one frame; the summary's table of requested times marks each time whose frame was not written, to request again in a second run |
 | `--out DIR` | `$TMPDIR/video-prep/<name>-frames` | Output directory |
 
 In `frames` the crop flags crop the *written image*. In `bug` the same flags only change what change detection looks at; `bug` frames always show the full screen. Frames are written at full resolution (scale 1).
 
-Selection compares each frame's exact presentation time (pts × the stream's time base) with the requested times. The milliseconds in a file name, and every time the summary prints, are rounded, so they are labels rather than selectors: a rounded time passed back as `--at` can select the neighbouring frame.
+Selection compares each frame's exact presentation time (pts × the stream's time base) with the requested times. The milliseconds in a file name, and every time the summary prints, are rounded, so they are labels rather than selectors: a rounded time passed back as `--at` can select the neighbouring frame. At 60 fps, `t00000033.png` is the frame at 33.33 ms, and `--at 0.033` selects the frame before it.
 
 ### `sheet`
 
@@ -139,8 +139,8 @@ Selection compares each frame's exact presentation time (pts × the stream's tim
 **What a label says.** Each tile is labelled `#order name` over `time s +N ms`:
 
 - `+N ms` is the time since the previous image that has a time, so a deleted frame shows up as a larger step. It comes from the rounded milliseconds in the names, so it is accurate to ±1 ms.
-- `first` marks the first image with a time, and `no time in name` an image without one.
-- `edited` marks an image whose SHA-256 no longer matches its row in the folder's `frames.tsv` (see [`frames.tsv`](#framestsv)): its pixels changed, so its recorded geometry no longer applies.
+- `first` takes the place of the `+N ms` step on the first image with a time. `no time in name` replaces the whole time line of an image without one.
+- `edited` marks an image whose SHA-256 no longer matches its row in the folder's `frames.tsv` (see [`frames.tsv`](#framestsv)): its pixels changed, so its recorded geometry no longer applies. The row is found by file name, so a renamed copy has no row and gets no marker.
 
 The summary's **Gaps** list names every step over 1.5 times the median step, when there are at least three images with a time. It is a heuristic: a large step is a deleted image, or a screen that stayed still in a variable-frame-rate recording.
 
@@ -164,6 +164,21 @@ The summary's **Gaps** list names every step over 1.5 times the median step, whe
 Anything else is read as a folder of images, top level only. A `sheet` or `pick` output is refused, with the folder it was made from when that is known. Frames are ordered as `sheet` orders them: by the time in their names, then the untimed ones by name.
 
 **Snapshot first.** Every image is copied into `<out>/src/` and hashed there before anything else is read, so the page shows exactly the bytes that were hashed, even if the originals change meanwhile. A name the copy block could not carry on one line (control characters, `?`, a leading `-` or `.`, and the like) is copied as `renamed_NNNN.<ext>`, never over another snapshot, and the summary lists the renames.
+
+**On the page.** Each thumbnail is labelled like a [`sheet`](#sheet) tile: `#order name` over the time its name carries and the step since the previous frame with a time (`first` for the first, `no time in name` for an untimed one). The focused frame is shown large in the preview beside the grid.
+
+| To… | Do this |
+|-----|---------|
+| Select or deselect a frame | Click it, or press <kbd>Space</kbd> on the focused frame |
+| Select a run of frames | Click the first, then shift-click the last; or hold <kbd>Shift</kbd> while moving with the arrow keys, <kbd>Home</kbd> or <kbd>End</kbd> |
+| Move between frames | <kbd>←</kbd> <kbd>→</kbd>, <kbd>↑</kbd> <kbd>↓</kbd> (one row up or down), <kbd>Home</kbd>, <kbd>End</kbd> |
+| Mark the start or the end frame | <kbd>s</kbd> or <kbd>e</kbd>, or **Mark start** / **Mark end**, marks the focused frame and also selects it; <kbd>x</kbd> clears both marks, as does **Clear marks** |
+| Draw a rectangle | Drag on the preview; <kbd>Esc</kbd> clears it, as does **Clear rectangle** |
+| Add a note to a frame | Type in the note field under the preview; <kbd>Enter</kbd> or <kbd>Esc</kbd> leaves the field. Notes of frames you did not select stay out of the block |
+| Deselect every frame | **Clear selection** |
+| Copy the block | **Copy**, or <kbd>c</kbd> |
+
+While the note field has the focus, the keys type into it. With <kbd>Ctrl</kbd>, <kbd>Cmd</kbd> or <kbd>Alt</kbd> held, the page ignores the keys above.
 
 **The copy block.** The page builds a plain-text block for the agent and copies it to the clipboard. Where the browser refuses, it selects the text for you to copy.
 
@@ -204,6 +219,8 @@ With `--open`, `pick` opens the page with `xdg-open` (Linux), `open` (macOS), or
 - **Pixel formats:** when the images decode to different pixel formats (gray and RGB, for example), they are converted to one format first, so change, freeze and black detection see one uninterrupted stream. The summary says when this happened.
 - **No audio:** there is no silence detection, and `--extract-audio` is refused.
 
+The line under the summary's title describes the folder; the Screen Recording Analysis reference lists the parts of [the summary's input line]({{< relref "/docs/development/screen-recording-analysis" >}}#image-folders-the-summarys-input-line).
+
 ## Output layout
 
 Every `bug`, `anim`, `frames`, `sheet` and `pick` run writes a directory and prints its summary path as the last line of stdout: `SUMMARY: <path>`.
@@ -241,6 +258,8 @@ The frames' `frames.tsv` rows give `time_source` `filename` or `fps`.
 
 `run.json` repeats the intervals under `intervals` (`start_s`, `end_s`, `end_observed`, `duration_s`, `frame_time_s`, `file`). Alongside them it records `detectors`, `video_end_s` / `video_end_proven` (the end of the analysed video span, from the video stream's own packets), `cap_hit` (`--max-frames` removed at least one pick), `black_images_omitted` and `manifest` (the path of `frames/frames.tsv`).
 
+The Screen Recording Analysis reference explains [how `bug` picks its frames]({{< relref "/docs/development/screen-recording-analysis" >}}#bug-mode-pick-reasons) and [how the freeze, black and silence detectors are set]({{< relref "/docs/development/screen-recording-analysis" >}}#bug-mode-freeze-black-and-silence-detection), with the summary lines they print.
+
 **`anim`:**
 
 ```
@@ -256,7 +275,7 @@ The frames' `frames.tsv` rows give `time_source` `filename` or `fps`.
     └── plot.png        # measured progress with the best fits (plot.svg without ImageMagick)
 ```
 
-`fit.json` gives the visible duration's uncertainty as `visible_duration_uncertainty_ms`: one frame interval for a recording, or wider for a folder of images with gaps at the motion's ends. `fits_reliable` is false, with `fits_unreliable_reason`, when the fitted durations cannot be trusted (see [Image folder input](#image-folder-input)).
+`fit.json` gives the visible duration's uncertainty as `visible_duration_uncertainty_ms`: one frame interval for a recording, or wider for a folder of images with gaps at the motion's ends. `fits_reliable` is false, with `fits_unreliable_reason`, when the fitted durations cannot be trusted (see [Image folder input](#image-folder-input)). The Screen Recording Analysis reference explains [how `anim` finds and measures a motion]({{< relref "/docs/development/screen-recording-analysis" >}}#anim-mode-how-a-motion-is-measured), including each `kind` and the two durations.
 
 `anim` frames show the analysed region (after `--roi` or the crop flags). `bug` frames always show the full screen, because the status bar can matter to a bug report even when it is excluded from change detection.
 
@@ -278,7 +297,7 @@ The summary names a thinned segment on its own line and gives that `frames` comm
     └── frames.tsv      # time, pts, geometry and SHA-256 of each frame
 ```
 
-A file name carries the frame's presentation time in integer milliseconds, rounded to the nearest one: `t00007040.png` is the frame presented at 7.040 s. With `--at`, `run.json` lists each requested time under `requested`: the `frame_t_s` it resolved to, the `file`, `on_screen_proven` and, when that is false, `unproven_because`. A frame is proven to be on screen at T when a later frame exists, or when T falls inside the frame's own duration; that duration's end is exclusive. A time at or past the end of the last frame is an error only when the video's packets prove that frame is the last one. When ffmpeg reports no frame durations (5.1 does not), the end comes from the video's packets, which give it to 6 decimals, so a time within 2 µs of it is left unproven rather than decided. When they cannot (a raw stream without timestamps, for example), the frame is written and labelled unproven instead. `cap_hit` is set when `--max-frames` left frames out; `omitted`, `omitted_from_s` and `omitted_to_s` say which.
+A file name carries the frame's presentation time in integer milliseconds, rounded to the nearest one: `t00007040.png` is the frame presented at 7.040 s. That time comes from the frame's own presentation timestamp, never from its position times the frame rate, so a variable-frame-rate recording is named correctly. With `--at`, `run.json` lists each requested time under `requested`: the `frame_t_s` it resolved to, the `file`, `on_screen_proven` and, when that is false, `unproven_because`. A frame is proven to be on screen at T when a later frame exists, or when T falls inside the frame's own duration; that duration's end is exclusive. A time at or past the end of the last frame is an error only when the video's packets prove that frame is the last one. When ffmpeg reports no frame durations (5.1 does not), the end comes from the video's packets, which give it to 6 decimals, so a time within 2 µs of it is left unproven rather than decided. When they cannot (a raw stream without timestamps, for example), the frame is written and labelled unproven instead. `cap_hit` is set when `--max-frames` left frames out; `omitted`, `omitted_from_s` and `omitted_to_s` say which.
 
 **`sheet`:**
 
@@ -305,7 +324,7 @@ The line before `SUMMARY:` on stdout gives the number of sheets and their approx
 
 Stdout ends with `pick: N frames, …`, then `OPEN: …` (`opened`, `not opened: <reason>` or `not requested`), then `PAGE: <path>`, then `SUMMARY: <path>`.
 
-A recording whose frame size changes partway through is refused by `frames` when any requested frame has a size other than the probed one: ffmpeg would rescale those frames to the first frame's size, so neither their pixels nor their geometry would be true. `bug` and `anim` still run on such a recording, but write no `frames.tsv` and say why (see [Warnings and limits](#warnings-and-limits)).
+A recording whose frame size changes partway through is refused by `frames` when any frame it would write (after the `--max-frames` cut) has a size other than the probed one: ffmpeg would rescale those frames to the first frame's size, so neither their pixels nor their geometry would be true. `bug` and `anim` still run on such a recording, but write no `frames.tsv` and say why (see [Warnings and limits](#warnings-and-limits)).
 
 ### `frames.tsv`
 
@@ -358,7 +377,7 @@ To map a point in the image back to the source: source x = `crop_x` + image x / 
 | The plot's time axis ("ms since fitted start (real time, /N)") | `curve.tsv`: both `time_s` and `t_rel_ms` |
 | | Frame file names (`f013_0.483s.png`), and the `--window` / `--range` values you pass |
 
-Implement the converted numbers; choose `--window` and `--range` spans from the recording-time ones. The [animation walkthrough]({{< relref "/docs/workflows/screen-recordings/animation" >}}#slowed-capture) has a worked example.
+Implement the converted numbers; choose `--window` and `--range` spans from the recording-time ones. The [worked example of `--time-scale`]({{< relref "/docs/development/screen-recording-analysis" >}}#anim-mode-a-worked-example-of---time-scale) applies this table to one recording.
 
 ## Warnings and limits
 
@@ -434,6 +453,7 @@ Each line below is printed in `summary.md` (anim warnings also appear in `fit.js
 Other known limits:
 
 - **Several video tracks in one file:** only one is analysed, the default-disposition track, or the first when none is marked default. The summary's video line names it (`video stream #N of M`).
+- **`creation_time` is a poor reference for aligning logs.** Depending on the recorder, the container's `creation_time` (in `info`'s output and the `bug` summary) marks the start or the end of the recording.
 - **Several elements animating at once** give a mixed curve. Run once per element with `--roi`.
 - **A fade combined with movement** — fit `--signal blend` for the opacity, and `--roi` with `--signal edge` for the motion, and report both.
 - **Image folders are timed to the millisecond** their names carry, or by an assumed `--fps`; they are never more precise than that, and a gap's position is only as good as the names around it.
@@ -442,7 +462,7 @@ Other known limits:
 - **A marked `--window` at very high frame rates.** The window's 0.5 ms margins keep the neighbouring frames out while frames are more than about 1.2 ms apart (below about 800 fps). Above that, a neighbour can fall inside the window.
 - **Edited images keep no geometry.** `pick` maps a rectangle to the recording only through an unedited frame's `frames.tsv` row; it accepts no corrected transform for an image you cropped or resized.
 - **Material 3 emphasized easing** is a path, not a cubic-bezier, so it cannot be fitted; expect it to land between M3 standard and the custom fit.
-- **Image budgets.** An image costs about ⌈width / 28⌉ × ⌈height / 28⌉ visual tokens. Claude models before Claude 4.7 downscale an image whose long edge is over 1568 px or whose cost is over 1568 tokens. Claude 4.7 and later models downscale above 2576 px or 4784 tokens. A request that carries more than 20 images rejects any image over 3000 px on a side. Contact sheets are sized to stay under the standard limits, and the summary estimates their token cost. A `bug` or `anim` frame costs about as much as a sheet. A full-resolution `frames` frame can cost far more: a 1080×2400 phone frame is about 3354 tokens, and the summary warns about each limit it crosses. Read frames selectively, and crop with `--roi`.
+- **Image budgets.** An image costs about ⌈width / 28⌉ × ⌈height / 28⌉ visual tokens. Claude models before Claude 4.7 downscale an image whose long edge is over 1568 px or whose cost is over 1568 tokens. Claude 4.7 and later models downscale above 2576 px or 4784 tokens. A request that carries more than 20 images rejects any image over 3000 px on a side. Contact sheets stay within 1600 px on a side, which can exceed the standard tier's limits, so models before Claude 4.7 may see a sheet downscaled; the `bug` and `sheet` summaries estimate their token cost, and an `anim` summary gives none. A frame `bug` or `anim` saves has a long edge of at most `--view-size` (1000 or 800 px by default), since larger frames are downscaled to it; whether it costs more or less than a sheet depends on the two images' sizes, which the formula above turns into tokens. A full-resolution `frames` frame can cost far more: a 1080×2400 phone frame is about 3354 tokens, and the summary warns about each limit it crosses. Read frames selectively, and crop with `--roi`.
 
 ## Requirements
 
@@ -462,7 +482,7 @@ Recordings often show personal data.
 
 ## Workflows
 
-- [Screen Recordings]({{< relref "/docs/workflows/screen-recordings" >}}) — overview: choosing a mode, reading order, privacy
+- [Screen Recordings]({{< relref "/docs/workflows/screen-recordings" >}}) — overview: choosing a walkthrough, reading order, privacy
 - [Bug Report from a Recording]({{< relref "/docs/workflows/screen-recordings/bug-report" >}})
 - [Spot a Hang, a Black Flash or a Silent Gap]({{< relref "/docs/workflows/screen-recordings/hang-black-silence" >}})
 - [Animation from a Prototype Recording]({{< relref "/docs/workflows/screen-recordings/animation" >}})

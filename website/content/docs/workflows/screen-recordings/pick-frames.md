@@ -6,7 +6,7 @@ description: "Choose the frames that matter on a page in your browser, mark a sp
 depth: [intermediate]
 ---
 
-An extraction often writes more frames than matter. You can usually tell at a glance which ones show the glitch, or where an animation really starts. `pick` turns a run's frames into a page in your browser. You click the frames that matter, optionally mark a start and an end frame or drag a rectangle, press **Copy**, and paste the text back to the agent. The agent then reads exactly those frames.
+Choose the frames the agent reads on a page in your browser, optionally mark a span or a region, and paste your selection back to the agent.
 
 ```
 bug / anim / frames run ──▶ pick --open ──▶ index.html in your browser
@@ -18,32 +18,25 @@ The page is a single file with no server behind it. Nothing is uploaded.
 
 ## 1. Extract, then let the agent ask
 
-After an extraction that wrote frames (`bug`, `anim` or `frames`), the agent asks whether you want to pick the frames yourself. It also asks when you say so first. Answer yes, and it runs:
+After an extraction that wrote frames (`bug`, `anim` or `frames`), the agent asks once whether you want to pick the frames yourself, unless you already told it which frames matter. You can also ask for the picker yourself. Answer yes, and it runs:
 
 ```bash
 ./.aitask-scripts/aitask_screen_recording.sh pick /tmp/video-prep/rec-anim --open --out /tmp/video-prep/rec-pick
 ```
 
-`pick` accepts a run directory, a `frames/` directory or any folder of images:
-
-- **`bug` and `frames` runs** give their `frames/`. A `bug` run's contact sheets are never taken for frames.
-- **`anim` runs** give each segment's `sNN/frames/`, or `w01/frames/` after `--window`, as a group of its own.
-
-Before anything else, every image is copied into the picker's own `src/` directory and hashed there. The page then shows exactly the bytes it checked, even if you go on editing the originals.
+`pick` takes a run directory, a `frames/` directory or any folder of images. It first copies every image into its own `src/` folder and hashes it there, so the page shows exactly the bytes it checked, even if you go on editing the originals. The skill page lists [what `pick` reads from each kind of run]({{< relref "/docs/skills/aitask-screen-recording" >}}#pick).
 
 ## 2. Choose on the page
 
-| To… | Do this |
-|-----|---------|
-| select a frame, or deselect it | click it, or press <kbd>Space</kbd> on the focused frame |
-| select a run of frames | click the first, then shift-click the last (or <kbd>Shift</kbd>+arrows) |
-| move between frames | <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd>, <kbd>Home</kbd>, <kbd>End</kbd> |
-| mark the start / end of a span | <kbd>s</kbd> / <kbd>e</kbd> on the focused frame; <kbd>x</kbd> clears both marks |
-| mark a region | drag on the large preview; <kbd>Esc</kbd> clears it |
-| say something about a frame | type in the note field under the preview |
-| copy the result | **Copy**, or <kbd>c</kbd> |
+Each thumbnail shows the time its file name carries and the step since the previous frame.
 
-Each thumbnail shows the time its file name carries and the step since the previous frame. The browser remembers your selection for these exact images: reopen the page and it is still there. A page rebuilt from changed images starts empty.
+1. Click the frames that matter. To select a run of frames, click the first and shift-click the last.
+2. To mark a span you want measured, press <kbd>s</kbd> on its start frame and <kbd>e</kbd> on its end frame.
+3. To mark a region, drag a rectangle on the large preview.
+4. To say something about a frame, type in the note field under the preview.
+5. Press **Copy**, or <kbd>c</kbd>.
+
+The browser remembers your selection for these exact images, so reopening the page brings it back. The skill page lists [every key on the page]({{< relref "/docs/skills/aitask-screen-recording" >}}#pick).
 
 ## 3. Paste the block
 
@@ -54,36 +47,27 @@ Each thumbnail shows the time its file name carries and the step since the previ
 # viewing range: 0.483-0.600 s (first to last selected frame; a viewing range, not a measurement window)
 /tmp/video-prep/rec-pick/src/s01/f013_0.483s.png	t=483 ms	first	note: button starts to move
 /tmp/video-prep/rec-pick/src/s01/f020_0.600s.png	t=600 ms	+117 ms
-# --window 0.4825-0.6005  (user-marked endpoints (unverified): start f013_0.483s.png at 483 ms, end f020_0.600s.png at 600 ms; check the anim run's own endpoint diagnostics before trusting it)
 # source: anim run of /home/me/rec.mp4
 ```
 
-Every frame line starts with an absolute path. That works with every agent: it reads the files it is given, whichever agent you use.
+Every frame line starts with an absolute path, so the agent reads exactly the files you picked, whichever agent you use.
 
-## A selection is a viewing range, not a measurement
+## Mark a span only when you mean to measure it
 
-The picker looks at no pixels. It never decides that a frame is still, or that a motion has settled: from pixels alone, a settled frame, the turning point of a spring, subpixel motion and a duplicated capture frame can look the same. So:
+The picker looks at no pixels. From pixels alone, a settled frame, the turning point of a spring, subpixel motion and a duplicated capture frame can look the same, so the first to last frame you select is only a viewing range: it shows the agent where to look.
 
-- **By default** the block calls your first to last frame a **viewing range**. It shows the agent where to look, and nothing more.
-- **Mark a start frame and an end frame** (<kbd>s</kbd>, <kbd>e</kbd>) when you mean a span to measure. Only then does the block add `--window A-B`, labelled **user-marked endpoints (unverified)**.
-  - The bounds sit half a millisecond outside the two frames' times, so `anim --window` starts at your start frame and ends at your end frame.
-  - "Unverified" means just that: the agent runs `anim` on that window and trusts it only if `anim`'s own endpoint diagnostics agree. The motion must not already be under way at the window's second frame, and it must settle before the window's last frame.
+When you mark a start frame and a later end frame (<kbd>s</kbd>, <kbd>e</kbd>), both with a time in their file names, the block adds a `--window` that starts at your start frame and ends at your end frame, labelled as unverified. With only one mark, both marks on the same frame, the end before the start, or a mark on a frame whose name carries no time, as in a folder of untimed images, the block adds no `--window` and says why instead. The agent runs `anim` on that window and trusts it only when `anim`'s own results agree that the window's first frame is still before the motion and its last frame still after it. The skill page explains [how the copy block sets `--window`]({{< relref "/docs/skills/aitask-screen-recording" >}}#pick).
 
 ## When the region stays in image pixels
 
-A rectangle you drag becomes `--roi X,Y,W,H` in the recording's own pixels only when the frame is unedited. That means its snapshot's SHA-256 equals the one its `frames.tsv` row recorded at extraction (see [`frames.tsv`]({{< relref "/docs/skills/aitask-screen-recording" >}}#framestsv)). The row then says exactly which part of the recording the image shows, and at what scale.
-
-The page shows the reason under the preview, and the block gives the rectangle in the image's own pixels, labelled as such, when:
-
-- the folder has **no `frames.tsv`**, or no row for the image: nothing records where it came from;
-- the image **was edited**. Any change alters the hash, even a crop resized back to the original size or a shift inside the same canvas, and an edited image's geometry is unknown. There is no way to supply a corrected transform. Draw the region on an unedited frame instead, or extract it with `frames --roi`.
+A rectangle you drag becomes a `--roi` in the recording's own pixels only when it is drawn on an unedited frame from a run's `frames/` folder. On an edited image, or one that no `frames.tsv` row describes, the block gives the rectangle in the image's own pixels, and the page shows the reason under the preview. Draw the region on an unedited frame instead, or extract it with `frames --roi`. The skill page explains [how the copy block maps a rectangle]({{< relref "/docs/skills/aitask-screen-recording" >}}#pick), and [the `pick` warnings]({{< relref "/docs/skills/aitask-screen-recording" >}}#warnings-and-limits) say what counts as an edit.
 
 ## No display
 
-`--open` opens the page with the system's opener: `xdg-open` on Linux, `open` on macOS, `wslview` (or `explorer.exe`) on WSL. It does not try in an SSH session, or on Linux without a graphical display. Then it prints `OPEN: not opened:` with the reason, still writes the page, and names it on the `PAGE:` line. The agent then chooses the frames itself. Open the page from a machine with a browser if you still want to pick.
+When there is no display to open the page on, as in an SSH session, `pick` still writes the page and names its path, and the agent chooses the frames itself. Open the page from a machine with a browser if you still want to pick. The skill page explains [how `pick` opens the page]({{< relref "/docs/skills/aitask-screen-recording" >}}#no-display).
 
 ## Related
 
-- [`pick` reference]({{< relref "/docs/skills/aitask-screen-recording" >}}#pick): what it reads, the copy block line by line, and the warnings
+- [`pick` reference]({{< relref "/docs/skills/aitask-screen-recording" >}}#pick): what it reads, every key, the copy block line by line, and the warnings
 - [Animation from a Prototype Recording]({{< relref "/docs/workflows/screen-recordings/animation" >}}): measuring the span you marked
 - [Extract Exact Frames for Close Inspection]({{< relref "/docs/workflows/screen-recordings/exact-frames" >}}): full-resolution frames of a span, to pick from

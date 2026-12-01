@@ -6,11 +6,11 @@ description: "Turn a bug-report screen recording into key screens, the glitch fr
 depth: [intermediate]
 ---
 
-Someone sends you `repro.mp4`: a minute of tapping through an app, with something going wrong somewhere in it. This walkthrough gets you from the clip to a numbered, frame-cited account of what happened, ready to become a task.
+Turn a bug-report recording such as `repro.mp4` into a numbered account of what happened, with each step citing its time and frame, ready to become a task.
 
 ## Before you start
 
-A good recording makes everything below easier. Ask for touches to be shown, the screen to be still for a moment around the problem, and Do Not Disturb to be on — see [Recording Tips]({{< relref "/docs/workflows/screen-recordings/recording-tips" >}}).
+Ask the person recording to show touches, to keep the screen still for a moment around the problem and to turn on Do Not Disturb; [Recording Tips]({{< relref "/docs/workflows/screen-recordings/recording-tips" >}}) has the commands.
 
 ## 1. Run bug mode
 
@@ -20,32 +20,20 @@ Mention or attach the recording and the agent runs the helper for you. To run it
 ./.aitask-scripts/aitask_screen_recording.sh bug repro.mp4 --out /tmp/video-prep/repro-bug
 ```
 
-Keep `--out` outside the repository. The last line of output is `SUMMARY: <path>`.
+Keep `--out` outside the repository. When the helper finishes, it prints the path of `summary.md`.
 
-## 2. Understand what was picked
+## 2. Read the results
 
-The helper keeps only the frames that visibly differ from the one before, then picks the ones worth looking at. Each pick carries a reason:
+The helper picks the frames worth reading and labels each one with why it was picked and how long it stayed on screen. Picks labelled `brief` show a change that was over within `--brief-max` (0.12 s): a flash, a glitch frame or a very quick transition. They are often the bug, so look at each of them. [How `bug` chooses its picks]({{< relref "/docs/development/screen-recording-analysis" >}}#bug-mode-pick-reasons) lists every reason and the option that sets it. The summary also lists every freeze, black interval and silent gap the helper found; [Spot a Hang, a Black Flash or a Silent Gap]({{< relref "/docs/workflows/screen-recordings/hang-black-silence" >}}) explains those rows.
 
-| Reason | Meaning |
-|--------|---------|
-| `start` / `end` | The first and last picture |
-| `state` | A screen that stayed up at least `--min-dwell` (0.4 s) — the screens the user actually saw |
-| `motion` | One frame per `--interval` (1 s) of continuous change, such as scrolling or a long animation. An ordinary 300 ms transition is not sampled; you see the screens before and after it |
-| `brief` | A change that was over within `--brief-max` (0.12 s): a flash, a glitch frame, a very quick transition. **These are often the bug — look at them** |
-| `black` | The first frame of a black interval found by ffmpeg's blackdetect — even a single black frame |
+Read the output in this order:
 
-Each pick also records how long it was "shown for": the time until the next visible change.
+1. `summary.md`: the video's properties, the pick counts, an index of the contact sheets and the full timeline.
+2. The contact sheets (`sheet_01.png`, …): up to eight frames each, every frame labelled with its number, time, reason and how long it stayed on screen.
+3. Single frames (`frames/04_2.533s.png`), only the ones you need in detail. Every image you open costs image tokens; the summary estimates what the sheets cost.
+4. `timeline.tsv`, the same timeline as tab-separated data, when you need exact values. Its columns are in the skill's [output layout for `bug`]({{< relref "/docs/skills/aitask-screen-recording" >}}#output-layout).
 
-Alongside the picks, the summary lists every freeze, black interval and silent gap the ffmpeg detectors found. See [Spot a Hang, a Black Flash or a Silent Gap]({{< relref "/docs/workflows/screen-recordings/hang-black-silence" >}}) for what those rows mean.
-
-## 3. Read the results
-
-1. **`summary.md`** — the video's properties, the pick counts, a sheet index, and the full timeline table
-2. **The contact sheets** (`sheet_01.png`, …) — eight labelled frames each, `#N <time>s` and `<reason> <shown for>s`
-3. **Individual frames** (`frames/04_5.500s.png`) — only the ones you need to see in detail; each costs about as much as a whole sheet
-4. **`timeline.tsv`** — the same timeline as tab-separated data: `idx`, `time_s`, `shown_for_s`, `why`, `file`, `kind`, `end_s`. Picked frames have `kind` `frame`; freeze, black and silence intervals have their own rows
-
-## 4. Write the report
+## 3. Write the report
 
 Reconstruct the flow as numbered steps, each citing the time and the frame:
 
@@ -56,38 +44,33 @@ Reconstruct the flow as numbered steps, each citing the time and the frame:
 4. #5 at 2.58 s, frames/05_2.583s.png: the notifications screen appears with the toggle off
 ```
 
-Keep **what is visible** separate from **what you infer** about the cause. A frame shows what was on screen, not why.
+Keep what the frames show separate from what you infer about the cause, because a frame shows only what was on screen.
 
-To turn the report into tracked work, use [`/aitask-explore`]({{< relref "/docs/skills/aitask-explore" >}}) to look for the cause in the code first, or [`/aitask-create`]({{< relref "/docs/skills/aitask-create" >}}) to file it directly. Paste the numbered steps into the task description; the frame files live in a scratch directory, so describe what they show rather than linking them.
+To turn the report into tracked work, use [`/aitask-explore`]({{< relref "/docs/skills/aitask-explore" >}}) to look for the cause in the code first, or [`/aitask-create`]({{< relref "/docs/skills/aitask-create" >}}) to file it directly. Paste the numbered steps into the task description. The frame files live in a scratch directory, so describe what they show rather than linking them.
 
-## 5. Narrow a noisy run
+## 4. Narrow a noisy run
 
-| Symptom | Fix |
-|---------|-----|
-| The clock, battery or notification icons create extra picks | `--crop-top <px>`; the Android status bar is about 3–4 % of the screen height. `--crop-bottom <px>` for the navigation bar. Saved frames still show the full screen |
-| Too many `motion` picks | `--interval 2`, or `--range START-END` around the interesting part |
-| Only part of the screen matters | `--roi X,Y,W,H` in source pixels; the summary gives the factor to convert from frame coordinates |
-| A small change (a toggle, a badge) is not detected | A more sensitive change detector: `--decimate hi=256:lo=128:frac=0.1` |
-| The summary says picks were dropped by `--max-frames` | Narrow with `--range` rather than raising the cap |
+The clock, battery and notification icons in the status bar change often and add picks. Leave them out of change detection with `--crop-top <px>`, and the navigation bar with `--crop-bottom <px>`; the saved frames still show the full screen. The skill's [options shared by `bug` and `anim`]({{< relref "/docs/skills/aitask-screen-recording" >}}#shared-by-bug-and-anim) say how to read the bar's height off a saved frame.
 
-## 6. Audio and logs
+When scrolling or a long animation fills the sheets with picks, sample it less often with `--interval 2`, or analyse only the interesting part with `--range START-END`. When only one area of the screen matters, give it as `--roi X,Y,W,H` in source pixels. When a small change, such as a toggle or a badge, gets no pick at all, make change detection more sensitive with `--decimate hi=256:lo=128:frac=0.1`. If the summary warns about something, [the skill's warnings table]({{< relref "/docs/skills/aitask-screen-recording" >}}#warnings-and-limits) says what to do.
 
-- **Audio** is detected and reported — none, silent, or present with its peak level — but not transcribed. `--extract-audio` writes a 16 kHz mono `audio.wav` when the track is not silent.
-- **The container's `creation_time`** is low-confidence for lining frames up with logs: depending on the recorder it marks the start or the end of the recording.
-- **Approximate log alignment on Android.** Run `adb shell date +%s.%N` right before you start recording, and capture logs with epoch timestamps:
+## 5. Audio and logs
 
-  ```bash
-  adb logcat -c && adb logcat -v threadtime,epoch,usec > log.txt &
-  ```
+The summary reports the audio track (none, silent, or present with its peak level), but nothing transcribes it. With `--extract-audio`, a track that is not silent is also written as a 16 kHz mono `audio.wav`.
 
-  The clock reading is *not* the first frame's wall-clock time: the command and the recorder's start-up add an offset that nothing measures. Treat any log-to-frame match made this way as approximate, and anchor it on an event that is both visible in the video and written to the log, such as a tap (shown by `show_touches`) that the app logs, before you rely on it.
-- **Exact alignment** needs a timing reference shared by the video and the log that has been verified as such. The helper does not provide one.
+On Android you can line frames up with log lines approximately. Run `adb shell date +%s.%N` right before you start recording, and capture the log with epoch timestamps:
 
-## 7. A bug inside an animation
+```bash
+adb logcat -c && adb logcat -v threadtime,epoch,usec > log.txt &
+```
 
-When the glitch is part of a transition — a stutter, a wrong curve, an element jumping — use the bug report to find the moment, then measure that span with `anim --window START-END`. See [Animation from a Prototype Recording]({{< relref "/docs/workflows/screen-recordings/animation" >}}).
+The clock reading is not the first frame's wall-clock time: the command and the recorder's start-up add an offset that nothing measures. Treat any log-to-frame match made this way as approximate. Before you rely on it, anchor it on an event that is both visible in the video and written to the log, such as a tap (drawn by `show_touches`) that the app logs. The container's `creation_time` is [no reliable reference for this either]({{< relref "/docs/skills/aitask-screen-recording" >}}#warnings-and-limits). The helper provides no timing reference that the video and the log share, so exact alignment needs one you have verified.
+
+## 6. A bug inside an animation
+
+When the glitch is part of a transition, such as a stutter, a wrong curve or an element jumping, use the bug report to find the moment, then measure that span with `anim --window START-END`. See [Animation from a Prototype Recording]({{< relref "/docs/workflows/screen-recordings/animation" >}}).
 
 ## See also
 
-- [`/aitask-screen-recording`]({{< relref "/docs/skills/aitask-screen-recording" >}}) — every option, the output layout, and what each warning means
-- [Screen Recordings]({{< relref "/docs/workflows/screen-recordings" >}}) — overview
+- [`/aitask-screen-recording`]({{< relref "/docs/skills/aitask-screen-recording" >}}): every option, the output layout, and what each warning means
+- [Screen Recordings]({{< relref "/docs/workflows/screen-recordings" >}}): overview

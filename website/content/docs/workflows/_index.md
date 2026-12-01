@@ -54,15 +54,15 @@ Keeping the codebase correct and understandable — structured code review, test
 
 Hand your agent a screen recording instead of describing it: reproduce a bug from a clip, or implement an animation from a prototype.
 
-- [Screen Recordings](screen-recordings/) — Overview: choosing a mode, reading order, privacy.
-- [Bug Report from a Recording](screen-recordings/bug-report/) — Key screens, brief glitch frames and a cited step-by-step report.
+- [Screen Recordings]({{< relref "/docs/workflows/screen-recordings" >}}) — Overview: choosing a walkthrough, reading order, privacy.
+- [Bug Report from a Recording]({{< relref "/docs/workflows/screen-recordings/bug-report" >}}) — Key screens, brief glitch frames and a cited step-by-step report.
 - [Spot a Hang, a Black Flash or a Silent Gap]({{< relref "/docs/workflows/screen-recordings/hang-black-silence" >}}) — Freeze, black and silence rows from ffmpeg's detectors.
-- [Animation from a Prototype Recording](screen-recordings/animation/) — Measured duration, easing and spring fits, translated to code.
+- [Animation from a Prototype Recording]({{< relref "/docs/workflows/screen-recordings/animation" >}}) — Measured duration, easing and spring fits, translated to code.
 - [Extract Exact Frames for Close Inspection]({{< relref "/docs/workflows/screen-recordings/exact-frames" >}}) — Full-resolution native frames at an exact time or over a span, with a geometry manifest.
 - [Prepare Images by Hand, Then Feed Them to the Agent]({{< relref "/docs/workflows/screen-recordings/hand-edited-images" >}}) — Edit extracted frames in any tool and hand the folder back as labelled contact sheets.
 - [Pick Frames Visually and Hand Them to the Agent]({{< relref "/docs/workflows/screen-recordings/pick-frames" >}}) — Choose frames on a page in your browser and paste the selection back to the agent.
 - [Review or Measure a Curated Image Sequence]({{< relref "/docs/workflows/screen-recordings/image-sequences" >}}) — Run the bug review or the animation measurement on a folder of images.
-- [Recording Tips](screen-recordings/recording-tips/) — Capture a recording that analyses well on Android, iOS and desktop.
+- [Recording Tips]({{< relref "/docs/workflows/screen-recordings/recording-tips" >}}) — Capture a recording that analyses well on Android, iOS and desktop.
 
 ## Git
 

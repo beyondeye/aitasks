@@ -6,7 +6,7 @@ description: "Capture a screen recording that analyses well, on Android, iOS and
 depth: [intermediate]
 ---
 
-A good recording beats any amount of analysis. Hand the person recording the part that fits their situation.
+Capture a recording that the helper can analyse well. Hand the person recording the section for their device.
 
 ## For any recording
 
@@ -43,7 +43,7 @@ adb shell settings put system show_touches 0
   adb logcat -c && adb logcat -v threadtime,epoch,usec > log.txt &
   ```
 
-  Running `adb shell date +%s.%N` right before you start recording gives an *approximate* start time for lining frames up with log lines — see [Audio and logs]({{< relref "/docs/workflows/screen-recordings/bug-report" >}}#6-audio-and-logs) for why it is approximate.
+  Running `adb shell date +%s.%N` right before you start recording gives an approximate start time for lining frames up with log lines. [Audio and logs]({{< relref "/docs/workflows/screen-recordings/bug-report" >}}#5-audio-and-logs) explains why it is approximate and how to anchor it.
 - **Jank or design?** Stutter can be dropped frames rather than the intended motion. A Perfetto trace with the `android.surfaceflinger.frametimeline` data source (Android 12 and later) shows expected against actual frame timing.
 
 ## iOS
