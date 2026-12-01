@@ -287,3 +287,73 @@ deferred by name by the user with its follow-up task created).
 
 ### Planned mitigations
 - timing: post-phase | name: nested_skill_rule_pin | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: code-health (shared mapping rule drift) and goal-achievement (nested-call route) | desc: contract-test pin that both tool-mapping files carry the nested skill-command rule and the sitrep skill still names the calls it serves
+
+## Final Implementation Notes
+
+- **Actual work done:** Steps 1-5 and the post-phase 7 as planned.
+  `aitask_codeagent.sh`: sitrep gate removed; codex `$aitask-sitrep` composer
+  arm; opencode `--prompt /aitask-sitrep` arm; help text. Tests: op-wiring
+  exemption dropped; Test 11d5 rewritten (all three agents compose, no argv
+  carried). Tool-mapping files: "Skill commands inside a skill" rule (three
+  cases: nested call with continuation / handoff or restart keeps the caller's
+  control flow / named-only is not run) plus a table row in each. Docs:
+  codeagent.md row, workflows/sitrep.md, skills/aitask-sitrep.md,
+  aidocs/framework/sitrep.md "Code agents", settings_app.py description.
+  Contract test gains check `n` (both mapping rules, the sitrep calls they
+  serve, the task-workflow restart) with three red mutants.
+- **Step 6 evidence ledger** (golden seeded repo, fresh `cp -a` per agent;
+  codex/gpt6_2_sol, opencode/openai_gpt_6_2_sol; private `-L t2199` server):
+
+  | check | codex | opencode |
+  |---|---|---|
+  | 6b model/binary, profile, render, no global shadow, permissions | pass | pass |
+  | 6b questions server (tools/list has aitask_question_ask) | pass | n/a |
+  | greeting (Step 0 reads incl. `case list --pending`, Recommended next) | pass | pass |
+  | `>t`: one confirmation (MCP form / `ask`), trail watch c3 with `trail:` source | pass | pass |
+  | `>q c3`: Q&A logged in `read qa` | pass | pass |
+  | `>tr c3` (after t15 Ready→Postponed, `drift STALE (1)`): nested `/aitask-trail --refresh` entered via the stub (read stub → resolve → render → variant), own confirmation answered "Write new version", control returned to sitrep | pass | pass |
+  | `>p`: nested `/aitask-backlog-roadmap --show` via the stub, roadmap versions unchanged (one, fca5027d), `/aitask-pick` only named | pass | pass |
+  | `>d`: snapshot + recheck heredocs, one confirmation with the whole proposal, `directions` shows summary + rank | pass | pass |
+  | `>n`: ranked entries, `todo.md` sha256 unchanged | pass | pass |
+  | no permission prompt for any sitrep helper call | pass | pass (68 bash calls; one prompt for the trail skill's own `date … && printenv AITASK_AGENT_STRING`, not a sitrep helper) |
+  | 6e window smoke (`ait sitrep open` + TUI `n`) — non-blocking | pass (`>n` submitted) | **fail**: `refused:not_ready:dialog` |
+
+- **Deviations from plan:** none in the code. 6e's first attempt left
+  `AITASKS_TMUX_SOCKET` unset, so the framework's gateway spawned the
+  agent-sitrep window on the live `-L ait` server (session `aitasks`, window
+  @115); it was identified by its scratch cwd and killed, and the smoke re-run
+  with `AITASKS_TMUX_SOCKET=t2199`.
+- **Issues encountered:** (1) OpenCode request delivery: `_OPENCODE_STATUS_ROW_RE`
+  (monitor/review_loop.py) requires three `·` fields, but OpenCode 1.18.34 with
+  openai/gpt-6.2-sol renders `Build · GPT-6.2 Sol OpenAI` (two), so the box check
+  returns DIALOG for an idle agent and the sitrep TUI never sends a request →
+  follow-up task. (2) Codex ignores the seed `.codex/config.toml`'s
+  `[[rules.prefix_rules]]` table ("`rules` is ignored") → follow-up task.
+  (3) Pre-existing failure outside this change:
+  tests/test_metadata_writer_inventory.py flags lib/doc_review_record.py
+  (t2369), untouched here.
+- **Key decisions:** the nested-call route lives only in the tool-mapping files;
+  the sitrep template stays agent-invariant (Test 1b).
+- **Documentation review:** commands/codeagent.md, skills/aitask-sitrep.md,
+  workflows/sitrep.md, tuis/sitrep/reference.md, tuis/sitrep/how-to.md:
+  level=ok prose=ok reader=not-run(not-beginner) claims=ok.
+  aidocs/framework/sitrep.md: level=findings:1 prose=ok reader=not-run(untagged)
+  claims=ok; finding "the page sets no depth field" left as is (aidocs/ design
+  docs are outside the site's reader-level model). No page deleted or renamed.
+- **Upstream defects identified:**
+  - .aitask-scripts/monitor/review_loop.py:634-635 — `_OPENCODE_STATUS_ROW_RE` requires three `·` fields; OpenCode 1.18.34 with openai/gpt-6.2-sol renders a two-field status row (`Build · GPT-6.2 Sol OpenAI`), so an idle agent classifies as a dialog and every sitrep TUI request (and likely shadow readiness) is refused `not_ready:dialog`
+  - seed/codex_config.seed.toml:36-49 — Codex 0.172.0 warns "`rules` is ignored" for the project config's `[[rules.prefix_rules]]` tables, so the protective prompt rules (rm -rf, push --force, reset --hard) do not apply
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-01 09:00)
+- **Requested by user:** (1) the mapping rule's introduction ("only the first runs anything") contradicted case 2, which runs the handoff target (task-workflow's "Start first child"); state the three outcomes plainly and make the contract test refuse the contradictory introduction. (2) The sitrep walkthrough presented the TUI request keys as working on every agent, but the OpenCode smoke run was refused with `not_ready:dialog`; qualify it and give the verified workaround (type the shortcode into the agent pane).
+- **Changes made:** both tool-mapping intros now read "a nested call runs the named skill and returns to the caller; a handoff runs it and ends the caller; a command named for the user stays a suggestion and is not run", and case 2 says "run the named skill exactly as in case 1". Contract check `n` requires that intro and the case-2 sentence and refuses "only the first runs anything" (new red mutant restores the old intro). Docs: tuis/sitrep/reference.md states the OpenCode refusal and when it happens (status line with no effort level, e.g. `Build · GPT-6.2 Sol OpenAI`) and the workaround; tuis/sitrep/how-to.md "Not sent" bullet and workflows/sitrep.md step 2 give the workaround and link the reference.
+- **Files affected:** .agents/skills/codex_tool_mapping.md, .opencode/skills/opencode_tool_mapping.md, tests/test_sitrep_skill_contract.sh, website/content/docs/tuis/sitrep/reference.md, website/content/docs/tuis/sitrep/how-to.md, website/content/docs/workflows/sitrep.md
+- **Concern resolutions:** (1) fixed in both mapping files + contract test. (2) fixed: behaviour rule on the TUI reference page (its owner), workaround in the TUI how-to and the workflow page, both linking the reference; the readiness parser fix stays a follow-up task.
+
+### Change Request 2 (2026-12-01 09:20)
+- **Requested by user:** the walkthrough and TUI how-to link to `#request-results`, but the OpenCode exception sat just above that heading, so the link skipped it.
+- **Changes made:** moved the OpenCode refusal paragraph under `## Request results` in tuis/sitrep/reference.md, right after the refusal-reasons table (where `not_ready:dialog` is listed). Text unchanged.
+- **Files affected:** website/content/docs/tuis/sitrep/reference.md
+- **Concern resolutions:** fixed (moved under the linked heading); done now instead of a follow-up since it was a paragraph move.
