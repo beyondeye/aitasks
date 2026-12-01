@@ -198,7 +198,13 @@ workflow link to them.
 A skill's own rules, such as its shortcodes, the tiers of a review it runs
 and the format of what it reports, go on that skill's page in `skills/`.
 Create the page when the skill has none, rather than leaving the rules on a
-workflow page. When two TUIs share one screen, such as a picker both of them
+workflow page. The skill page's level still holds: when it is
+`intermediate`, the exact lines its helper prints, the tokens it labels
+output with and its outcome tables go to a focused `advanced` page in
+`development/`, and the skill page links that page from the section that
+owns the subject. A worked example of a rule goes beside the rule it
+illustrates, on the reference page; the how-to keeps only the number the
+reader acts on and links the example. When two TUIs share one screen, such as a picker both of them
 open, its rules go on the one reference page that owns the screen, and the
 how-to pages of both TUIs link there.
 
@@ -311,7 +317,8 @@ These rules adapt published work. Keep the credits when you edit them.
 
 The sidebar/navigation auto-builds from the files, but the **body** of
 `website/content/docs/workflows/_index.md` is a hand-curated grouped list
-(Tasks / Parallel / Review & Quality / Git). Adding a new workflows page
+(Tasks / Parallel / Review & Quality / Screen Recordings / Git / Reporting /
+Maintenance). Adding a new workflows page
 requires **manually** adding its bullet to the correct group in that index
 body. This is easy to miss because the sidebar looks complete without it.
 
