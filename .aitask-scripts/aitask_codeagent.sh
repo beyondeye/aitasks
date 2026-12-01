@@ -533,12 +533,6 @@ build_invoke_command() {
     if [[ "$operation" == "explore-relay" && "$PARSED_AGENT" != "claudecode" ]]; then
         die "explore-relay is not yet supported for $PARSED_AGENT (Claude Code only; port tracked as a follow-up task)"
     fi
-    # sitrep (t2175_4): the skill renders for every agent, but only its Claude
-    # Code run has been verified (nested skill calls, tool use); the codex and
-    # opencode ports lift this gate.
-    if [[ "$operation" == "sitrep" && "$PARSED_AGENT" != "claudecode" ]]; then
-        die "sitrep is not yet supported for $PARSED_AGENT (Claude Code only; port tracked as a follow-up task)"
-    fi
     # relations / obsolescence (t1981_3): Claude Code only until another agent
     # has a verified read-only headless branch. Machine-readable token (exit 2),
     # the RESUME_UNSUPPORTED pattern, so the worker can tell it from a failure.
@@ -720,7 +714,8 @@ build_invoke_command() {
                         explain) prompt=$(build_skill_prompt "\$aitask-explain" "${args[@]}") ;;
                         qa)      prompt=$(build_skill_prompt "\$aitask-qa" "${args[@]}") ;;
                         explore) prompt=$(build_skill_prompt "\$aitask-explore") ;;
-                        shadow)  prompt=$(build_skill_prompt "\$aitask-shadow" "${args[@]}") ;;
+                        sitrep)  prompt=$(build_skill_prompt "\$aitask-sitrep") ;;
+                        shadow) prompt=$(build_skill_prompt "\$aitask-shadow" "${args[@]}") ;;
                         learn)   prompt=$(build_skill_prompt "\$aitask-learn-skill" "${args[@]}") ;;
                         work-report) prompt=$(build_skill_prompt "\$aitask-work-report" "${args[@]}") ;;
                         trail)   prompt=$(build_skill_prompt "\$aitask-trail" "${args[@]}") ;;
@@ -744,6 +739,10 @@ build_invoke_command() {
                     ;;
                 explore)
                     CMD+=("--prompt" "/aitask-explore")
+                    ;;
+                sitrep)
+                    # opencode --prompt "/aitask-sitrep" (no arguments)
+                    CMD+=("--prompt" "/aitask-sitrep")
                     ;;
                 shadow)
                     CMD+=("--prompt" "/aitask-shadow ${args[*]}")
@@ -889,7 +888,7 @@ Operations: pick, explain, batch-review, qa, explore, explore-relay, raw,
   `invoke relations <prompt_file> <input_dir>` requires --headless; the prompt
   goes on stdin, and the session is read-only by construction (Read, Glob and
   Grep only; no MCP servers, settings or hooks).
-  sitrep: the repository's sitrep steward (claudecode only); `ait sitrep`
+  sitrep: the repository's sitrep steward (no arguments); `ait sitrep`
   opens it in its own tmux window.
   explore-relay: chat-native explore spawned by the chatlink gateway
   (claudecode only). Requires --headless plus CHATLINK_RELAY_DIR and

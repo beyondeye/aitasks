@@ -9,6 +9,7 @@ Only non-trivial differences are shown:
 | `AskUserQuestion` | `ask` | Uses `follow_up` array with `options`, `header`, `multiple`. No option limit. |
 | `Agent(...)` | `task` | Uses `subagent_type` ("general" or "explore"), `prompt`, `description` |
 | `Skill(name)` | `skill` | Uses `name` parameter — invokes `.opencode/skills/<name>/SKILL.md` |
+| `/aitask-<name> <args>` run inside a skill | Read `.opencode/skills/aitask-<name>/SKILL.md`, follow it with `<args>` | Only for a nested call whose caller continues — see "Skill commands inside a skill" |
 | `EnterPlanMode` | _(not available)_ | Plan inline within the conversation |
 | `ExitPlanMode` | _(not available)_ | Plan inline within the conversation |
 
@@ -47,6 +48,32 @@ the conversation output before executing.
 When the source skill says "read and follow `.claude/skills/<name>/SKILL.md`",
 read that file directly and follow its instructions. You can also use the
 `skill` tool to load `.opencode/skills/<name>/SKILL.md`.
+
+**Skill commands inside a skill.** A skill line that names an
+`/aitask-<name>` command is one of three cases: a nested call runs the
+named skill and returns to the caller; a handoff runs it and ends the
+caller; a command named for the user stays a suggestion and is not run.
+
+1. **A nested call whose caller continues afterwards** — the step tells you
+   to run `/aitask-<name> [<args>]` and then goes on (e.g. "run
+   `/aitask-trail --refresh <handle>` … that skill asks again before it
+   writes"). Read `.opencode/skills/aitask-<name>/SKILL.md` (and the files it
+   `@`-references) and follow it with `<args>` as its `$ARGUMENTS` (the stub
+   resolves the profile and renders the variant). The `skill` tool takes no
+   arguments, so it is not the route for an argument-bearing call. Its
+   questions go through `ask` like any other. When it ends, return to the
+   calling step and carry on from there.
+2. **A handoff or restart** — the skill says to *restart with*, *hand off
+   to* or *start* another skill invocation, or says the workflow ends there
+   (e.g. "restart with `/aitask-pick <parent>_1` (do NOT proceed to
+   Step 7)"). The handoff and restart keep the calling skill's own control
+   flow: run the named skill exactly as in case 1, and the calling skill
+   does **not** resume afterwards.
+3. **A command only named for the user** to run elsewhere (e.g. "name
+   `/aitask-pick <id>` for the user") — it stays a suggestion: do not run it
+   at all.
+
+Never type a skill command into the composer or start a new session for it.
 
 ### Agent String
 

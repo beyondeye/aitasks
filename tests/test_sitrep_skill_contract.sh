@@ -35,7 +35,15 @@
 #      a rank refusal after it; why the rev `direction-assign` prints must be
 #      verified; the picker's listing the eligibility rule reads; the bounds of
 #      the `ait trails` command the skill names; the guarded `situation` write
-#   m  each of a, b, c (trail source), d and r is red against a broken copy
+#   n  nested skill commands (t2199): both agents' tool-mapping files carry the
+#      "Skill commands inside a skill" rule, naming their own stub path and
+#      its three cases (a nested call whose caller continues; a handoff or
+#      restart that keeps the caller's control flow; a command only named for
+#      the user is not run; an introduction that says only the first case runs
+#      anything is refused); the sitrep skill still makes the nested calls the
+#      rule serves, and task-workflow still carries the restart it must not
+#      override
+#   m  each of a, b, c (trail source), d, n and r is red against a broken copy
 #
 # Bodies run in the main shell, so the plain counters are enough.
 # Run: bash tests/test_sitrep_skill_contract.sh
@@ -58,6 +66,9 @@ WR="$SCRIPTS/aitask_sitrep_todo.sh"
 RF="$SCRIPTS/aitask_sitrep_refresh.sh"
 SR="$SCRIPTS/aitask_sitrep.sh"
 TEMPLATE="$PROJECT_DIR/.claude/skills/aitask-sitrep/SKILL.md.j2"
+CODEX_MAPPING="$PROJECT_DIR/.agents/skills/codex_tool_mapping.md"
+OPENCODE_MAPPING="$PROJECT_DIR/.opencode/skills/opencode_tool_mapping.md"
+TASK_WORKFLOW="$PROJECT_DIR/.claude/skills/task-workflow/SKILL.md"
 PERMISSION_FILES=(
     "$PROJECT_DIR/.claude/settings.local.json"
     "$PROJECT_DIR/.codex/rules/default.rules"
@@ -194,6 +205,41 @@ for code in sorted(documented - set(codes)):
 PY
 }
 
+# n: the nested-skill-command rule of one tool-mapping file. Whitespace is
+# normalized, so re-wrapping the prose does not break the pin; removing a case
+# (or rewording it into an unconditional "continue the calling skill") does.
+check_nested_rule() {   # check_nested_rule <mapping file> <stub dir, e.g. .agents/skills>
+    "$AIT_PYTHON" - "$1" "$2" <<'PY'
+import re, sys
+path, stub_dir = sys.argv[1], sys.argv[2]
+text = " ".join(open(path).read().split())
+required = {
+    "RULE_HEADING": "**Skill commands inside a skill.**",
+    "STUB_PATH": f"`{stub_dir}/aitask-<name>/SKILL.md`",
+    "CASE_NESTED": "A nested call whose caller continues afterwards",
+    "RETURN_TO_CALLER": "return to the calling step",
+    "INTRO_CASES": ("a nested call runs the named skill and returns to the caller; "
+                    "a handoff runs it and ends the caller; a command named for the "
+                    "user stays a suggestion and is not run"),
+    "CASE_HANDOFF": "A handoff or restart",
+    "HANDOFF_RUNS": "run the named skill exactly as in case 1",
+    "HANDOFF_KEEPS_FLOW": "keep the calling skill's own control flow",
+    "HANDOFF_NO_RESUME": "the calling skill does **not** resume afterwards",
+    "CASE_NAMED_ONLY": "A command only named for the user",
+    "NAMED_NOT_RUN": "do not run it at all",
+    "TABLE_ROW": f"| `/aitask-<name> <args>` run inside a skill | Read `{stub_dir}/aitask-<name>/SKILL.md`",
+}
+for tag, needle in required.items():
+    if needle not in text:
+        print(f"NESTED_RULE:{tag}")
+# An introduction saying only the nested call runs anything contradicts case 2,
+# which runs the handoff target (task-workflow's "Start first child").
+for tag, needle in {"CONTRADICTORY_INTRO": "only the first runs anything"}.items():
+    if needle in text:
+        print(f"NESTED_RULE:{tag}")
+PY
+}
+
 # Fill one example block of the rendered skill: placeholders from the
 # environment (SX_<NAME>), helpers by absolute path. Prints the command, or a
 # PLACEHOLDER_LEFT line when a placeholder has no value.
@@ -281,6 +327,19 @@ assert_eq "every AGENT_REQUESTS code is documented, with its capability" "" \
 echo "=== d: advisory prose ==="
 assert_eq "advisory sentences present, writing actions only as prohibitions" "" \
     "$(check_advisory "$SKILL")"
+
+# =============================================================================
+echo "=== n: nested skill commands resolve through the tool-mapping files ==="
+assert_eq "the codex mapping carries the nested-command rule" "" \
+    "$(check_nested_rule "$CODEX_MAPPING" .agents/skills)"
+assert_eq "the opencode mapping carries the nested-command rule" "" \
+    "$(check_nested_rule "$OPENCODE_MAPPING" .opencode/skills)"
+assert_contains "the skill makes the nested trail refresh the rule serves" \
+    "run \`/aitask-trail --refresh <handle>\`" "$(cat "$SKILL")"
+assert_contains "... and the nested backlog-roadmap read" \
+    "Run \`/aitask-backlog-roadmap --show\` (read-only)" "$(cat "$SKILL")"
+assert_contains "task-workflow still restarts into the first child (a handoff, not a nested call)" \
+    "restart with \`/aitask-pick <parent>_1\` (do NOT proceed to Step 7)" "$(cat "$TASK_WORKFLOW")"
 
 # =============================================================================
 echo "=== c: from a harvested triage item through refresh selection ==="
@@ -659,6 +718,44 @@ assert_not_contains "c: without its trail source the watch is not refreshed" \
     "REFRESH_ITEM:$WM|" "$OUT"
 assert_eq "c: ... and triage keeps reporting the handle unwatched" \
     "TRAIL_UNWATCHED:$HANDLE" "$(triage_of "$T1" | grep '^TRAIL_')"
+
+# n: the nested-command rule is red when removed, and when the handoff case is
+# reworded into the unconditional "always continue the calling skill" form.
+"$AIT_PYTHON" - "$CODEX_MAPPING" "$TMP/codex_map.md" <<'PY'
+import re, sys
+s = open(sys.argv[1]).read()
+s2 = re.sub(r"\*\*Skill commands inside a skill\.\*\*.*?(?=\n### )", "", s, count=1, flags=re.S)
+assert s2 != s
+open(sys.argv[2], "w").write(s2)
+PY
+assert_contains "n: a codex mapping without the rule is reported" "NESTED_RULE:RULE_HEADING" \
+    "$(check_nested_rule "$TMP/codex_map.md" .agents/skills)"
+"$AIT_PYTHON" - "$OPENCODE_MAPPING" "$TMP/opencode_map.md" <<'PY'
+import re, sys
+s = open(sys.argv[1]).read()
+s2 = re.sub(r"2\. \*\*A handoff or restart\*\*.*?(?=\n3\. )",
+            "2. When it ends, always continue the calling skill.", s, count=1, flags=re.S)
+assert s2 != s
+open(sys.argv[2], "w").write(s2)
+PY
+OUT="$(check_nested_rule "$TMP/opencode_map.md" .opencode/skills)"
+assert_contains "n: an unconditional continue (no handoff case) is reported" \
+    "NESTED_RULE:CASE_HANDOFF" "$OUT"
+assert_contains "n: ... and its lost no-resume clause" "NESTED_RULE:HANDOFF_NO_RESUME" "$OUT"
+assert_contains "n: the codex rule read against the opencode stub path is reported" \
+    "NESTED_RULE:STUB_PATH" "$(check_nested_rule "$CODEX_MAPPING" .opencode/skills)"
+"$AIT_PYTHON" - "$CODEX_MAPPING" "$TMP/codex_intro.md" <<'PY'
+import re, sys
+s = open(sys.argv[1]).read()
+s2, n = re.subn(r"is one of three cases: a nested call runs the\s+named skill and returns to the caller; a handoff runs it and ends the\s+caller; a command named for the user stays a suggestion and is not run\.",
+                "means one of three things, and only the first runs\nanything here:", s, count=1)
+assert n == 1
+open(sys.argv[2], "w").write(s2)
+PY
+OUT="$(check_nested_rule "$TMP/codex_intro.md" .agents/skills)"
+assert_contains "n: the contradictory 'only the first runs' introduction is reported" \
+    "NESTED_RULE:CONTRADICTORY_INTRO" "$OUT"
+assert_contains "n: ... and its missing three-case introduction" "NESTED_RULE:INTRO_CASES" "$OUT"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed, $TOTAL total"

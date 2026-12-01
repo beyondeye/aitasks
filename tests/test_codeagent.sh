@@ -425,20 +425,28 @@ for index in "${!codex_operations[@]}"; do
     assert_contains_ci "codex $operation keeps representative argv" "probe" "$output"
 done
 
-# Test 11d5: sitrep (t2175_4) composes the argument-less /aitask-sitrep prompt
-# for Claude Code and fails closed, before composing, for every other agent
-# until its ports land.
-echo "--- Test 11d5: sitrep is Claude Code only ---"
+# Test 11d5: sitrep composes the argument-less /aitask-sitrep prompt on every
+# agent (t2175_4 Claude Code, t2199 Codex and OpenCode). It takes no arguments,
+# so a stray argv element is never carried into the prompt.
+echo "--- Test 11d5: sitrep composes the argument-less prompt on every agent ---"
 output=$(cd "$TMPDIR_TEST" && bash "$CODEAGENT" --agent-string claudecode/opus5 --dry-run invoke sitrep 2>&1)
 assert_contains_ci "claudecode sitrep composes the skill prompt" "/aitask-sitrep" "$output"
 assert_contains_ci "claudecode sitrep is a dry run" "DRY_RUN:" "$output"
-for agent in codex/gpt5_4 opencode/openai_gpt_5_4; do
-    assert_exit_nonzero "${agent%%/*} sitrep refuses" \
-        bash -c "cd '$TMPDIR_TEST' && bash '$CODEAGENT' --agent-string '$agent' --dry-run invoke sitrep"
-    output=$( (cd "$TMPDIR_TEST" && bash "$CODEAGENT" --agent-string "$agent" --dry-run invoke sitrep) 2>&1 || true)
-    assert_contains_ci "${agent%%/*} sitrep refusal names the cause" "sitrep is not yet supported" "$output"
-    assert_not_contains_ci "${agent%%/*} sitrep refusal composes nothing" "DRY_RUN:" "$output"
-done
+
+assert_exit_zero "codex sitrep composes" \
+    bash -c "cd '$TMPDIR_TEST' && bash '$CODEAGENT' --agent-string codex/gpt5_4 --dry-run invoke sitrep probe"
+output=$(cd "$TMPDIR_TEST" && bash "$CODEAGENT" --agent-string codex/gpt5_4 --dry-run invoke sitrep probe 2>&1)
+assert_contains_ci "codex sitrep is a dry run" "DRY_RUN:" "$output"
+assert_contains_ci "codex sitrep emits the composer prompt" "\$aitask-sitrep" "$output"
+assert_not_contains_ci "codex sitrep carries no argument" "probe" "$output"
+assert_not_contains_ci "codex sitrep is no longer refused" "not yet supported" "$output"
+
+assert_exit_zero "opencode sitrep composes" \
+    bash -c "cd '$TMPDIR_TEST' && bash '$CODEAGENT' --agent-string opencode/openai_gpt_5_4 --dry-run invoke sitrep probe"
+output=$(cd "$TMPDIR_TEST" && bash "$CODEAGENT" --agent-string opencode/openai_gpt_5_4 --dry-run invoke sitrep probe 2>&1)
+assert_contains_ci "opencode sitrep is a dry run" "DRY_RUN:" "$output"
+assert_contains_ci "opencode sitrep passes the slash prompt" "--prompt /aitask-sitrep" "$output"
+assert_not_contains_ci "opencode sitrep carries no argument" "probe" "$output"
 
 # Test 11e: every Codex launch carries the shared TUI overrides — no composer
 # starfield (t1797) with animations otherwise ON so the Working timer ticks

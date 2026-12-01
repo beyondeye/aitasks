@@ -14,7 +14,7 @@ The steward of the repository's one persisted todo list. It turns finished agent
 /aitask-sitrep
 ```
 
-No arguments; text after the command is your first request. You normally do not type this: `ait sitrep` opens the sitrep agent in its own `agent-sitrep` window, with the sitrep TUI below it and a minimonitor column beside them, and takes you back to that window when it is already open (one per repository). The sitrep agent currently runs on Claude Code.
+No arguments; text after the command is your first request. You normally do not type this: `ait sitrep` opens the sitrep agent in its own `agent-sitrep` window, with the sitrep TUI below it and a minimonitor column beside them, and takes you back to that window when it is already open (one per repository). The sitrep agent runs on any supported code agent; its agent and model are the `sitrep` operation in [`ait codeagent`]({{< relref "/docs/commands/codeagent" >}}).
 
 > **Note:** Must be run from the project root directory (the main worktree). See [Skills overview](..) for details.
 

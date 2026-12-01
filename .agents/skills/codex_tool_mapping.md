@@ -17,6 +17,7 @@ When the source skill references Claude Code tools, use these Codex CLI equivale
 | `ExitPlanMode` | _(not available)_ | Plan inline within the conversation |
 | `Agent(...)` | _(not available)_ | Execute the sub-steps directly |
 | `Skill(name)` | Read the referenced SKILL.md file directly | No sub-skill invocation mechanism |
+| `/aitask-<name> <args>` run inside a skill | Read `.agents/skills/aitask-<name>/SKILL.md`, follow it with `<args>` | Only for a nested call whose caller continues — see "Skill commands inside a skill" |
 
 ## Codex CLI Adaptations
 
@@ -321,6 +322,31 @@ the conversation output before executing.
 When the source skill says "read and follow `.claude/skills/<name>/SKILL.md`",
 read that file directly and follow its instructions. There is no sub-agent
 or sub-skill invocation mechanism.
+
+**Skill commands inside a skill.** A skill line that names an
+`/aitask-<name>` command is one of three cases: a nested call runs the
+named skill and returns to the caller; a handoff runs it and ends the
+caller; a command named for the user stays a suggestion and is not run.
+
+1. **A nested call whose caller continues afterwards** — the step tells you
+   to run `/aitask-<name> [<args>]` and then goes on (e.g. "run
+   `/aitask-trail --refresh <handle>` … that skill asks again before it
+   writes"). No slash command is dispatched inside a Codex turn. Read
+   `.agents/skills/aitask-<name>/SKILL.md` and follow it with `<args>` as its
+   ARGUMENTS (the stub resolves the profile and renders the variant). Its
+   questions go through the question server like any other. When it ends,
+   return to the calling step and carry on from there.
+2. **A handoff or restart** — the skill says to *restart with*, *hand off
+   to* or *start* another skill invocation, or says the workflow ends there
+   (e.g. "restart with `/aitask-pick <parent>_1` (do NOT proceed to
+   Step 7)"). The handoff and restart keep the calling skill's own control
+   flow: run the named skill exactly as in case 1, and the calling skill
+   does **not** resume afterwards.
+3. **A command only named for the user** to run elsewhere (e.g. "name
+   `/aitask-pick <id>` for the user") — it stays a suggestion: do not run it
+   at all.
+
+Never type a skill command into the composer or launch a new agent for it.
 
 ### Agent String
 

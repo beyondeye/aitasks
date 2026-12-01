@@ -1445,13 +1445,35 @@ TUI's `R` and writes nothing until `list` reads again.
 
 ## Code agents
 
-The skill renders for every agent (the stubs exist in `.agents/` and
-`.opencode/`; the template has no agent gate), but the `sitrep` codeagent
-operation is **Claude Code only**: `aitask_codeagent.sh` refuses it for other
-agents before composing anything (the `explore-relay` precedent), and
-`tests/test_codeagent_op_wiring.sh` exempts it. The codex and opencode ports lift
-that gate after verifying the skill's tool use and nested skill calls there.
-Default model: `defaults.sitrep` in `codeagent_config.json`.
+The skill runs on every supported code agent. The template has no agent gate
+(Test 1b of `tests/test_skill_render_aitask_sitrep.sh` pins byte-identical
+renders), and the stubs live in `.agents/` and `.opencode/`. The `sitrep`
+codeagent operation takes no arguments and composes:
+
+| Agent | Launch |
+|---|---|
+| Claude Code | `claude --model <id> /aitask-sitrep` |
+| Codex CLI | the `$aitask-sitrep` composer prompt |
+| OpenCode | `opencode --model <id> --prompt /aitask-sitrep` |
+
+The only agent-specific parts of a run are resolved by each agent's tool-mapping
+file (`.agents/skills/codex_tool_mapping.md`,
+`.opencode/skills/opencode_tool_mapping.md`), never by the template:
+
+- the one confirmation of `>t` and `>d` goes through the `aitask_questions`
+  server on Codex and through `ask` on OpenCode;
+- the nested `/aitask-trail` (`>tr`, `>d`) and `/aitask-backlog-roadmap --show`
+  (`>p`) calls follow the "Skill commands inside a skill" rule: read the
+  target's stub and follow it with the arguments, then return to the calling
+  step. The rule covers only nested calls whose caller continues; a handoff or
+  restart keeps the caller's own control flow, and a command only named for
+  the user is not run. `tests/test_sitrep_skill_contract.sh` pins the rule in
+  both files.
+
+`tests/test_codeagent.sh` Test 11d5 pins the three launches, and
+`tests/test_codeagent_op_wiring.sh` checks the Claude Code and OpenCode arms
+with every other skill operation. Default model: `defaults.sitrep` in
+`codeagent_config.json`.
 
 ## Permissions
 
