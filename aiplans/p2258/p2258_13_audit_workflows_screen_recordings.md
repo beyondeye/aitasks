@@ -741,6 +741,216 @@ Use `./ait note --from 2258_13` (the `/aitask-note` skill):
 |---|---|---|---|---|
 | (none at planning) | | | | |
 
+**Close-out (Step 7):** ledger empty. Every unit's start evaluated clean and
+claimed all its files (U-N, U-S, U-L, U-A, U-B, U-D, U-G); no gate check
+failed; no unit fell back, so `retained.tsv` holds only the five U-L `link`
+rows (all `linked`) and no `passage` row. Another session edited unrelated
+files during the run (`.agents/…`, `aitask_codeagent.sh`, `aidocs/framework/sitrep.md`,
+`skills/aitask-sitrep.md`, `workflows/sitrep.md`, tests); none is in this
+task's pathspec.
+
+## Moved-fact table (condensed; the per-claim record is the survival ledger)
+
+Every move was checked in code by the agent that made it; `corrected` rows
+carry their evidence. Class A = already on the skill page (cited there),
+B = moved to the new `development/screen-recording-analysis.md`, C = added
+to the skill page.
+
+| source#section | fact | destination | outcome |
+|---|---|---|---|
+| bug-report #2 (pick-reason table) | `start`/`end`, `state`, `motion`, `brief`, `black` reasons, flags, "shown for" forms, label form | dev #bug-mode-pick-reasons (B) | moved; corrected: a transition longer than `--brief-max` and shorter than `--interval` gets no pick (vp_core.py:665-672), not "an ordinary 300 ms transition"; sheets hold up to eight frames (video_prep.py:616-621) |
+| bug-report #3, #5 | `timeline.tsv` columns, `SUMMARY:` line, crop/roi/decimate/range/max-frames rules | skill #output-layout, #shared-by-bug-and-anim, #warnings-and-limits (A) | already-stated; symptom table rewritten as prose |
+| bug-report #5, #6 | Android status bar ~3–4 %; `creation_time` start-or-end | skill #shared-by-bug-and-anim, #warnings-and-limits (C) | moved |
+| hang-black-silence #2–#5 | detector settings, `- triage:` line, `≥ <t> s (span ended)`, `end not observed`, analysed span, audio never stretches video, `black_images_omitted` count, warning is the summary's last line | dev #bug-mode-freeze-black-and-silence-detection (B); skill #output-layout, #warnings-and-limits (A) | moved / already-stated; `pix_th` printed `0.1`; image-folder end `end of the analysed span assumed (not proven)` added (video_prep.py:1548-1553) |
+| animation #2–#4 | segmentation, cuts, re-decode, progress, fits, geometry kinds, visible/fitted duration, vsync exactness | dev #anim-mode-how-a-motion-is-measured (B) | moved; corrected: cut = fewer than `--min-frames` changed frames (video_prep.py:1719-1729), overshoot >1 only for `p_edge` (vp_core.py:794-806), kinds carry an axis suffix, grow/shrink need no centring (vp_core.py:808-827), visible duration starts one frame interval before the first change (vp_core.py:1185), `still` kind added; dropped: "Exact for fades" (unsupported) |
+| animation #slowed-capture | worked example table, `curve.tsv` extent | dev #anim-mode-a-worked-example-of---time-scale (B); skill time-basis now links it (U-L) | moved |
+| animation #7, #precision | travel spread, fade+move, tiny motion, full-screen push, ±1 frame | skill #warnings-and-limits (A); kept as prose steps | already-stated |
+| exact-frames #2–#5, size change | `--at`/`--range` semantics, pts naming, tier table, `frames.tsv` columns, cap continuation | skill #frames, #framestsv, #warnings-and-limits, #output-layout (A) | already-stated; the 33 ms worked example moved beside its rule on skill #frames; naming-from-own-timestamp sentence added to skill #output-layout |
+| hand-edited-images #2–#4, warnings | suffix grammar, label anatomy, `tiles.tsv`, summary warnings | skill #sheet, #tilestsv, #warnings-and-limits (A) | already-stated; `first`/`no time in name` replacement and name-keyed `edited` lookup made explicit on skill #sheet (video_prep.py:2210-2225) |
+| image-sequences #timing, #gaps, #sizes | timing rules, gaps, uncertainty, mixed sizes, formats | skill #image-folder-input, #warnings-and-limits (A) | already-stated; input-line example → dev #image-folders-the-summarys-input-line (B), corrected: it is the line under the title (video_prep.py:1527-1529); gap-warning example string dropped (exact string; template on skill) |
+| pick-frames #2, #no-display, #region | key table; `OPEN:`/`PAGE:`; snapshot/hash; SHA-256 region rule | skill #pick "On the page" (C); skill #pick, #no-display, #warnings-and-limits (A) | moved / already-stated; corrected: the agent asks once unless you already said which frames matter (SKILL.md:306-308); no endpoint-diagnostics check exists (video_prep.py:1746-1770), the rule is still-before/still-after |
+| _index | duplicate Walkthroughs list, "More use cases", reading order | _index "Choose a walkthrough" table, skill #step-by-step | dropped (duplicate / writes about the page); already-stated |
+
+## Step results
+
+- **Step 1 (gate):** `gate.sh` extended with `probe`, `probe-new`, the
+  `written` marker, `refresh` and `release-unused` (self-tested on a scratch
+  repo; the test caught a `pipefail` exit in `release-unused`, fixed).
+  `check_citations.py` (shipping versions, quote inside the linked section)
+  and `check_retained.py` written and tested with negative controls. 13
+  files claimed, two-phase unit starts, no GATE_FAIL.
+- **Step 2a:** U-N created `development/screen-recording-analysis.md`
+  (`advanced`, 113 lines, five sections); U-S added the `pick` keys, the
+  status-bar hint and the `creation_time` limit; U-L added five links to the
+  new page and retargeted the time-basis sentence (`:361`) to its worked
+  example.
+- **Step 2b:** lines 755 → 583 across the group: animation 138 → 100,
+  bug-report 93 → 76, pick-frames 89 → 73, hand-edited-images 83 → 66,
+  image-sequences 81 → 61, exact-frames 72 → 55, hang-black-silence 71 → 42,
+  _index 64 → 46, recording-tips 64 → 64. 116 citation rows
+  (`check_citations.py`: failed=0).
+- **Step 2c (U-D):** four Screen Recordings bullets in `workflows/_index.md`
+  converted to relref; the overview bullet says "choosing a walkthrough".
+- **Step 3 (guide):** the footgun group list now names all seven groups; one
+  lesson added under "How a subject spans levels" (an `intermediate` skill
+  page's printed lines, output tokens and outcome tables go to a focused
+  `advanced` `development/` page; a worked example goes beside its rule on the
+  reference page). `test_docs_review_contract.sh` 87/87.
+- **Step 4 (review):** independent `/aitask-docs-review --caller audit
+  --budget 0` over the nine pages, the new page, the skill page's changed
+  regions and the index group: 22 findings, all fixed (pass 1); re-review: 9
+  new findings on fixed lines, all fixed (pass 2); re-review: 1 wording
+  finding, fixed (pass 3); final check in run 4. No beginner page, so no
+  fresh-reader run.
+- **Step 5 (depth):** every page of the group and the new page carry
+  `depth:`. Section-wide: all 41 leaf pages under `workflows/` have `depth:`,
+  and so do both content-bearing `_index.md` pages (`screen-recordings`,
+  `contribute-and-manage`); `workflows/_index.md` has none and is a list of
+  links, which the guide allows (t2258_7 owns it). No gap on an earlier
+  child's page.
+- **Step 6 (links):** `check_links.py --build` SWEEP PASSED after every
+  pass; `check_link_relevance.py` reports nothing in this task's files (9
+  pre-existing reports elsewhere); `test_website_doc_lists.sh` 64/64;
+  `test_docs_vocabulary_coverage.sh` 32/32.
+- **Post-phase (moved_fact_survival_check):** frozen-origin claim ids
+  (`base`, `pre1`, `pre2`, `pre3`); run 1: 526 claims over 257 removed blocks
+  (3 independent agents) → 14 weakened/missing, all restored in pass 1; run 2:
+  158 records (41 changed blocks + 26 open) → 0 weakened/missing; run 3: 61
+  records → 0; run 4: 8 records → 0; runs 5–7 (fix passes 4–6, after the
+  formal evidence rounds): 27, 20 and 18 records → 0 open; runs 8–12
+  (Change Requests 1–2, fix passes 7–11): 33, 15, 31, 23 and 43 records → 0
+  open.
+  Final ledger (newest record per claim): 883 claims, 776 preserved, 53
+  corrected (each with code evidence or a measured run), 54 dropped (headings, structural
+  table rows, rhetoric, the unsupported "Exact for fades", a contributor-only
+  optimizer detail, the exact gap-warning example string); integrity errors
+  0, reopened 0, unresolved 0; coverage 447 removed blocks (base +
+  pre1…pre11), 0 uncovered (112 by same-file hash equivalence). The recompute
+  after the last pass adds no unclassified block.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-01 09:00)
+- **Requested by user:** four concerns (verify, then address): (1) exact-frames "Past the cap" promised a continuation `--range` for any capped run; (2) pick-frames said any two marks add `--window`; (3) exact-frames said any request including a later frame is refused; (4) the dev page said a segment starting at the first frame is always measured.
+- **Verified:** all four confirmed in code. (1) `video_prep.py:1312-1329`: a capped `--at` run reports the latest requested times to request in a second run; a capped `--range` gets a continuation only when a boundary decimal exists, otherwise "raise `--max-frames`". (2) `vp_pick.py:215-234`: no window with one mark, the same frame, untimed marks or an end not later than the start; the block says why. (3) `video_prep.py:1254-1262`: the size check runs on the frames left after the `--max-frames` cut, against the stream's reported size. (4) `video_prep.py:1719` exempts the opening segment from the cut rule, but `:1757` still skips a window with fewer than 3 decoded frames.
+- **Changes made:** fix pass 7 (`pre7` snapshot). exact-frames §2 (size refusal in terms of the frames it would write) and §5 (separate `--range` and `--at` cap guidance); pick-frames (the window conditions and what the block does otherwise); dev page measurement step 1 (both conditions); skill page: the `frames --max-frames` option row, the size-change sentence in Output layout, and a warnings-table row for the `--at` cap warning (string checked at `video_prep.py:1326-1329`).
+- **Re-check of the pass:** the formal re-stamp found the skill page's Step-by-Step item 5 and "Image budgets" bullet still stating that a single frame costs about as much as a sheet and that sheets stay under the standard limits, contradicting the corrected walkthroughs (measurement `dr6/`; `video_prep.py:47`, `vp_core.py:26`). Fix pass 8 corrected both. Its re-stamp then found the new sentence too absolute: saved frames are only ever downscaled (`video_prep.py:434-436`, `min(1.0, …)`), so their long edge is at most 1000/800 px; fix pass 9 states that on the skill page and makes exact-frames' comparison conditional ("can cost several times", with the measured 3354 vs 612 tokens). The next re-stamp found that only the `bug` and `sheet` summaries print a sheet token estimate (`video_prep.py:1570,2323`; an `anim` summary prints none); fix pass 10 says so in the skill page's Step-by-Step items 4–5 and the Image budgets bullet. Survival runs 9–11 and re-stamps followed.
+- **Files affected:** website/content/docs/workflows/screen-recordings/exact-frames.md, website/content/docs/workflows/screen-recordings/pick-frames.md, website/content/docs/development/screen-recording-analysis.md, website/content/docs/skills/aitask-screen-recording.md.
+- **Concern resolutions:** (1) fixed: exact-frames#5-past-the-cap and skill #frames / #warnings-and-limits; (2) fixed: pick-frames#mark-a-span-only-when-you-mean-to-measure-it; (3) fixed: exact-frames#2-extract and skill #output-layout; (4) fixed: dev #anim-mode-how-a-motion-is-measured.
+
+### Change Request 2 (2026-12-01 11:00)
+- **Requested by user:** three concerns (verify, then address): (1) the `--at` cap counts distinct frames, and the omitted times are marked in the summary's requested-times table; (2) 1000/800 px are adjustable `--view-size` defaults, so the saved-frame vs sheet cost comparison must be conditional; (3) the verbatim `--at` cap warning row added to the skill page's warnings table is exact helper output on an `intermediate` page.
+- **Verified:** all three confirmed. (1) `video_prep.py:1251-1256` deduplicates `--at` times by frame pts before the cap; `:1338-1345` writes `not written: --max-frames N reached` per requested time. (2) `--view-size` is an option (Options tables); a `--view-size 1920 --per-sheet 1` run gives a saved frame costlier than its sheet. (3) guide `doc_update_guide.md:199-205`.
+- **Changes made:** fix pass 11 (`pre11` snapshot). Skill page: the `frames --max-frames` row explains the distinct-frame cap and the requested-times table; the verbatim `--at` warning row removed; the Image budgets bullet gives `--view-size` with its defaults and makes the cost comparison depend on the two images' sizes. exact-frames: §3 names `--view-size` and its defaults; §5's `--at` guidance matches the code.
+- **Files affected:** website/content/docs/skills/aitask-screen-recording.md, website/content/docs/workflows/screen-recordings/exact-frames.md.
+- **Concern resolutions:** (1) fixed: skill #frames, exact-frames#5-past-the-cap; (2) fixed: skill #warnings-and-limits (Image budgets), exact-frames#3-check-the-cost-before-reading; (3) fixed: row removed from skill #warnings-and-limits (its content is in the `--max-frames` option row).
+
+## Final Implementation Notes
+- **Actual work done:** Audited and restructured the nine Screen Recordings
+  workflow pages (755 → 583 lines) as `intermediate` how-tos: one goal
+  sentence, numbered procedures, the reader's decisions kept, behaviour
+  detail linked. A new `advanced` page,
+  `website/content/docs/development/screen-recording-analysis.md`, holds the
+  facts that existed only on the walkthroughs and are above `intermediate`
+  (pick reasons and label forms, the freeze/black/silence detectors and their
+  summary forms, how `anim` measures a motion with its `motion` kinds and the
+  two durations, the `--time-scale` worked example, the image-folder input
+  line). The skill page gained the `pick` keys, the status-bar hint, the
+  `creation_time` limit, the 33 ms selection example, label and naming
+  clarifications, and links to the new page; its time-basis sentence now
+  points to the worked example on the reference page instead of the
+  walkthrough. `workflows/_index.md`: relref for the group's four relative
+  links. Guide: footgun group list fixed (seven groups), one lesson added.
+- **Deviations from plan:** none in the unit design (every unit landed on
+  the first pass; no fallback, retained passage or deferral). Six fix passes
+  instead of one (three from the audit reviews, three from the formal
+  evidence rounds); one optional wording polish from the last check
+  ("gives it as" → "gives it with") was not applied. The plan's leaf-page
+  count for `workflows/` (43) was wrong; the correct count is 41.
+- **Issues encountered:** the walkthroughs carried several facts the code
+  contradicts (11 corrected claims: single-frame cuts, overshoot for every
+  signal, centred grow/shrink, the visible-duration start, kind tokens, the
+  300 ms sampling rule, the input-line position, the pick endpoint
+  diagnostics and offer, `pix_th`, the image-folder end condition; and,
+  found only by the formal evidence round with a reproduction run through
+  `tests/screen_recording_synth.py`, the worked example's best-fit name —
+  the custom cubic-bezier converges on CSS ease-out and sorts first — and a
+  stdout "total" that only `summary.md` prints; and, from a measured run,
+  two cost claims carried over from the original pages: a full-resolution
+  frame costs about 1.2 times a contact sheet, not "several times", and a
+  saved frame costs about a fifth of a sheet, not "about as much"). The
+  `gate.sh` extension had a `pipefail` bug in `release-unused`, caught by its
+  self-test before use. Another session edited unrelated files during the
+  run (sitrep, codeagent, tests); not in this task's pathspec.
+- **Key decisions:** `advanced` facts with no other home went to a new
+  `development/` page rather than the `intermediate` skill page (plan review
+  concern 1); facts the skill page already stated stay there as class-A
+  citations, with their level owed to t2258_6; every cut is backed by a
+  `check_citations.py` row that proves the walkthrough link lands in the
+  section holding the quote, in the version that ships.
+- **Documentation review:** independent `/aitask-docs-review --caller audit
+  --budget 0` over the nine pages, the new page, the skill page's changed
+  regions and the index group (22 findings, fixed), then re-reviews of each
+  fix pass (9 findings, then 1, then resolved). Then the formal Step 8
+  evidence rounds (doc-review.md, frozen guide and procedure, key
+  `3723a662…f3ee`, budget 0, no beginner page) over the 12-page set (the
+  nine group pages, `workflows/_index.md`, the development page and the skill
+  page; four pages edited by another session — `aidocs/framework/sitrep.md`,
+  `commands/codeagent.md`, `skills/aitask-sitrep.md`, `workflows/sitrep.md` —
+  excluded by user decision). Round 1 stamped 10 pages and held back two for
+  wrong claims (the worked example's best-fit cell, the frames stdout total);
+  fix pass 4 corrected them; round 2 stamped the three changed pages; fix
+  pass 5 tightened three exact-frames sentences (the size-change refusal, the
+  cost sentence, the hash in `frames.tsv`), re-stamped in round 3. Final:
+  every page `current`, `OPEN_FINDINGS:0`. Unresolved findings carry
+  dispositions: exact-frames, skill page and animation nits "left as is";
+  pre-existing skill-page findings (status lines, warnings table, json field
+  lists, implementation detail, em dashes, "two use cases") deferred to
+  t2258_6; pre-existing `workflows/_index.md` findings (no `depth`, `:8`
+  writes about the page, em dashes, stale "six groupings" comment) deferred
+  to t2258_7.
+- **Upstream defects identified:**
+  - `.claude/skills/aitask-screen-recording/SKILL.md:134-159` — still states
+    the facts the code contradicts: "Single-frame changes are listed as
+    cuts", "Overshoot reads above 1" for any signal, grow/shrink as "centred
+    scaling", fade/blend "Exact for fades", and visible duration "from the
+    first changed frame to the settled frame" (code: vp_core.py:794-827,1185;
+    video_prep.py:1719-1729). The Codex/OpenCode ports carry the same text.
+  - `.aitask-scripts/screen_recording/video_prep.py:47` — `SHEET_MAX_EDGE = 1600`
+    is commented "keeps a sheet under Claude's per-image downscale limit",
+    but the standard tier's limit is 1568 px / 1568 tokens
+    (`vp_core.py:26`): a measured `bug` sheet of a 1080×2400 recording was
+    1376×1600 ≈ 2900 tokens, so it is downscaled on the standard tier. The
+    skill page (`skills/aitask-screen-recording.md:40` "each costs about as
+    much as a whole sheet", `:465` "Contact sheets are sized to stay under the
+    standard limits" and "A `bug` or `anim` frame costs about as much as a
+    sheet") and the skill source repeat it; a saved `bug` frame measured
+    450×1000 ≈ 612 tokens (measurement in the session scratchpad, `dr6/`).
+    The two skill-page sentences were corrected in this task (Change
+    Request 1, fix pass 8); the skill source
+    (`.claude/skills/aitask-screen-recording/SKILL.md`, "sized to stay under
+    the image downscale limit", "Each costs roughly as much as a sheet", and a
+    sheet token estimate it attributes to every summary while `anim` prints
+    none) and the code comment remain.
+  - `website/content/docs/skills/aitask-screen-recording.md:137,432` (pre-existing) —
+    untimed images are "labelled by index only", while line two of their
+    label reads `no time in name` (video_prep.py:2221).
+- **Notes for sibling tasks:**
+  - t2258_6 (skills): the skill page is `intermediate` but still carries
+    status lines (`OPEN:`, `SUMMARY:`), `run.json`/`fit.json` field lists and
+    the warning-strings table; the new development page is a ready home.
+    Walkthrough links that cite those sections (class A, `cuts.tsv`) need
+    retargeting when they move. The `:137/:432` label mismatch.
+  - t2258_7 (entry pages, depth check): section-wide depth result (41/41
+    leaves, both content `_index` pages; `workflows/_index.md` is a link
+    list); the HTML comment at `workflows/_index.md:10` says "six groupings"
+    (seven exist); pre-existing review findings on `workflows/_index.md`
+    (`:6` writes about the page; other groups' relative links).
+  - t2258_8 (retrospective): method — fact classes with a shipping-version
+    citation check worked well; most survival losses were label/format
+    details, and each review fix pass reopened a handful of quotes.
+- **Ledger outcome:** ledger empty.
+
 ## Verification
 
 - This plan holds the inventory, the moved-fact table, the survival counts
