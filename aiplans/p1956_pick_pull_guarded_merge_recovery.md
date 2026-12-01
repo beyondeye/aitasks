@@ -1005,3 +1005,166 @@ scope at Step 8b/8e:
 ### Planned mitigations
 - timing: pre-phase | name: baseline_regression_sweep | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: indirect-test outcome changes + extraction regressions | desc: per-file pre-change baseline of the regression list, diffed per assertion after implementation
 - timing: post-phase | name: sync_token_inventory_parity | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: extraction changing a pinned sync token/message/seam | desc: static HEAD-vs-tree inventory diff of sync tokens, slugs, seams and message heads
+
+## Final Implementation Notes
+
+- **Actual work done:** New `.aitask-scripts/lib/guarded_merge.sh` (the guarded
+  merge machinery moved out of `aitask_sync.sh`, plus `gm_ff_check`,
+  `gm_ff_apply`, `gm_bound_apply`, `gm_boundary_check`, `gm_merge_build`,
+  `gm_apply_check`, `gm_publish_cas`, `gm_resolve_isolated`). `aitask_sync.sh`
+  sources it; `_converge_by_guarded_merge`, `_pull_ff_ignored_check` and the
+  behind-only fast-forward are thin wrappers with unchanged tokens/messages.
+  `lib/task_utils.sh::task_sync` gained the recovery pre-step
+  (`_task_sync_recover` + helpers, new `TASK_SYNC_ROUTE/DECLINED/
+  MERGE_PUBLISHED/BRANCH_REF/HEAD`, reason `history_unverified` + hint,
+  `_task_sync_emit_warning` dedupe over every message). `aitask_pick_own.sh`:
+  `history_unverified` stop before the lock, checkout recheck and
+  `_target_matches_head` in `verify_expected_status`, forced
+  `_report_blocking_files` record. Skill text: task-workflow Step 4 and
+  pickrem (+ goldens, pickrem headless renders). Docs: parallel-development,
+  sync.
+- **Deviations from plan:** (1) Seam names: the isolated resolver's seam is
+  `pre_resolved_check` (before the consistency proof, editing `tree` directly)
+  instead of `pre_resolved_apply`; no `AIT_GM_TEST_TREE`. (2) The
+  "result-consistency" cell uses a fixture with a local-only edit outside the
+  conflicted file: replacing the candidate with U's tree is indistinguishable
+  from a legitimate "upstream wins" resolution when the only local change is in
+  the conflicted file itself, so the proof (correctly) cannot reject that case.
+  (3) The driver keeps the LOCAL `boardcol` (today's pull + auto-merge does the
+  same, test_sync_branch_mode_automerge.sh:227); the resolve cells assert that,
+  plus a twin cell proving the isolated resolution is byte-identical to today's
+  pull + auto-merge (spike (g)). (4) The "cleanup failure" cell (immutable temp
+  dir) was not built: it needs chattr/root; the code path warns and returns
+  rc 2. (5) `unknown` stays silent at 0/0 (existing policy, pinned by Test 64
+  J4 control); `_task_sync_moved` therefore warns directly. (6) Test 64 J4 and
+  its control declare the recovery not applicable via a function stub, so they
+  keep pinning today's pull path (their fixture is behind-only and would now
+  fast-forward).
+- **Issues encountered:** `declare -A` in a lib sourced from inside a function
+  (the lazy loader) creates locals. A first fix used `declare -gA`, which the
+  post-review round replaced (Bash 4.0 floor, below): the sets are now plain
+  indexed globals plus a function-local `-A` for membership. `$( )` strips NULs — the resolver's oracle and conflict
+  scan go through files. `shellcheck -x` reports info-level SC2031 at sync's
+  `_AIT_DATA_WORKTREE` readers because the resolver subshell re-points it;
+  the project lint (`shellcheck .aitask-scripts/aitask_*.sh`) is unaffected.
+- **Spike transcript (step 2):** scratchpad `spike/spike.sh`; all probes as
+  designed: (a) no-arg fetch rc 0 / explicit-source fetch rc 128 "couldn't find
+  remote ref", tracking ref unchanged; (b)(c) explicit fetch tracks advance and
+  forced rewind; (d) ORIG_HEAD == start on a clean ff, != H after an ancestor
+  reset, same-SHA switch advances `other` and leaves main at H; (e) fork-point
+  == merge-base without rewrite, != after rewrite and after a rewind (behind 0,
+  ahead 2); pull --rebase drops the rewound S, `rebase U` keeps it; (f) merge
+  write set excludes the ignored path, `rebase U` deletes it (rc 0); (i) lease
+  rejects after a rewind, accepts at U and updates the tracking ref; (j)
+  verifySignatures: rc 128, no MERGE_HEAD, empty conflict list; (k)
+  merge-tree U H rc 0 for different lines, rc 1 + name for a conflict, isolated
+  merge agrees; (h) remove --force keeps an unrelated unavailable worktree's
+  admin entry; (l) staged identical content is cleared by a successful ff;
+  union order U-then-H = isolated merge.
+- **Live check:** `./.aitask-scripts/aitask_pick_own.sh --sync` on this
+  checkout with 4 other sessions' dirty task-data files → `SYNCED`.
+- **Sync token parity (post-phase):** HEAD vs tree inventory of batch_out
+  tokens, `_gm_refuse` slugs, `_sync_test_seam` points and message heads: no
+  token, slug, seam or message removed or renamed. Differences are only moved
+  text behind an identically-rendering variable ("HEAD is …" now in
+  GM_ERROR_DETAIL; `${c}` → `${GM_MERGED}`; the refusal line in
+  `_gm_report_refusal` with default prefix `sync`; `ERROR:guarded_merge_failed|
+  unverified` now `ERROR:${GM_ERROR}` with exactly those two values) and the
+  task_sync-only additions (slugs head_moved, boundary_unverified,
+  unresolved_conflict, resolver_unavailable, remote_moved; seams
+  pre_bound_apply, pre_resolved_check; the cleanup warning).
+- **Mutants** (each an isolated copy through `SRC=`, scratchpad
+  `mutants/mutate.py` + `run_mutants.sh`; red cells by label):
+  M-ff → ff, ff/ignored, ff/touches-dirty, bind/ff-*; M-merge → merge-route
+  cells only (merge, merge+uc, add-then-delete, publish/*, late-staged, race,
+  bind/merge-window, 10i); M-rc → ff/merge success cells (honesty check
+  reports `unknown`); M-pristine → every non-pristine diverged cell; M-boundary
+  → rewrite/dirty, rewind, rewind/ordinary; M-unbound (pre-check off) →
+  bind/ff-before, bind/ff-descendant, publish/exact; M-precheck-only (post-check
+  off) → bind/ff-window, bind/ff-switch, bind/merge-window; M-branch (branch
+  half of the pre-check off) → bind/ff-switch-before only; M-fetch →
+  deleted-upstream only; M-publish → publish/merge/resolve cells; M-lease →
+  publish/rewind, 10i only; M-merge-state → verifysig only; M-consistency →
+  consistency only; M-prune → cleanup-scope only; M-advance-classify →
+  publish/advance only; M-stale-protect → late-staged only; M-oracle-order →
+  union only; M-clean-rc → clean-overlap, union; M-pick-stop → 10i,
+  rewind/ordinary, 10g/dirty ordinary; M-target → 10c/target, 10e, 10f;
+  M-status-only → 10e, 10f; M-flag → 10f only; M-claim-recheck → 10h/after_sync
+  only. Survivors resolved: M-none-recheck survived because the `none`-route
+  recheck was redundant (the post-pin recheck already covers it, nothing runs
+  between) — the duplicate was removed. The branch half of gm_bound_apply's
+  POST-check is likewise covered by its commit half (a ff on another branch
+  leaves B ≠ T); it is kept as cheap defence, and the branch half of the
+  PRE-check is the load-bearing one (new cell bind/ff-switch-before).
+- **Regression sweep:** baseline (unmodified tree, throwaway worktree
+  aiwork/t1956_baseline) vs after: every file green both times. Count changes
+  all attributed: test_sync_guarded_merge 147→157 (+10: five new UNREACHABLE
+  slugs × two scan assertions); test_task_push 532→533 (+1: the guard-name
+  assertion in Test 18); test_pick_own_expect_status 185→302 (new cases 10a–10h
+  and the 9-series guard line); test_task_sync_recovery new (254).
+  test_skill_render_aitask_pickrem's Test 6 compares fresh renders to HEAD, so it
+  passes only once the regenerated renders are committed with the template.
+  After the review rounds below: test_task_sync_recovery 323, every other file
+  unchanged and green (second sweep identical to the first).
+- **Post-review change requests (Step 8, two rounds, every finding confirmed by
+  a mutant that restores the old code and turns exactly its new cells red):**
+  1. *Push retry bypassed the guards.* `commit_and_push` → `task_push` retried
+     through the unguarded `_task_pull_rebase` after task_sync had refused the
+     same update (an incoming force-added `userconfig.yaml` was overwritten and
+     republished). task_sync now sets `TASK_SYNC_GUARD_INCOMPLETE` on EVERY rc-2
+     outcome of the guarded recovery, declines and errors alike (round 2: a
+     fatal isolated resolution and a hook-refused publish left
+     `TASK_SYNC_DECLINED` empty, so a guard keyed on it still retried — the
+     retry overwrote `userconfig.yaml` / replayed an add-then-delete that deleted
+     the ignored file). task_push then pushes once, never retries through a pull,
+     and names the outcome. Cells: uc-pick, verifysig-pick, hook-pick (whole
+     ordinary pick, ignored file byte- and inode-identical). Mutants R-retry,
+     R-declined-only.
+  2. *Guarded claim committed a stale path.* `main()` resolved `task_file`
+     before the under-lock sync; a rename in between left the claim uncommitted
+     while `OWNED` printed. `verify_expected_status` now exports
+     `_VERIFIED_TASK_FILE`; the write, the scoped commit and the reclaim inputs
+     use it. Cell: rename (HEAD's renamed file committed as Implementing).
+     Mutant R-verified-path.
+  3. *Bash 4.0 floor.* `declare -gA` (4.2) and `local -n` (4.3) removed; every
+     new empty-array expansion guarded (pre-4.4 `set -u`). Verified in a real
+     bash 4.0.44 container (podman `bash:4.0` + git/python3): recovery 323,
+     pick_own 302, task_push 533, guarded_merge 157; control: `declare -gA` /
+     `local -n` are "invalid option" there.
+  4. *push.followTags.* `gm_publish_cas` now passes `--no-follow-tags
+     --no-recurse-submodules` (aitask_web_merge.sh's single-ref exclusions).
+     publish/exact gained an annotated-tag control. Mutant R-followtags.
+  5. *`--` sentinel.* `_gm_protected_collision` took `<written…> -- <protected…>`;
+     a tracked path named `--` split the lists wrongly. It now reads the written
+     set from `GM_WRITTEN` and takes only the protected paths. Cell: dashdash
+     (staged blob and HEAD survive). Mutant R-dashdash.
+  6. *Failed recheck fixture.* refetch-fail/{guarded,ordinary}: the lease
+     refuses the publish (remote advanced) and the refetch fails (fetch url cut,
+     pushurl kept) → `history_unverified`, no claim, lock free, nothing applied.
+     Mutant R-refetch.
+- **Key decisions:** (a) The isolated resolver works in the rebase orientation
+  (checkout U, merge H), so the existing driver's `--rebase` semantics apply
+  unchanged and its result matches today's pull + auto-merge byte for byte
+  (twin cell). (b) The merge is published (CAS lease on the pinned U) BEFORE it
+  is applied locally, so no local state ever holds a candidate the remote
+  refused; after a refusal only a refetch proving a normal advance lets the pick
+  continue. (c) No persistent push block (user decision): the pick stops on
+  `history_unverified`; manual pushes and `ait sync`'s own push stay out of
+  scope (follow-up). (d) The no-retry rule is carried in-process only
+  (`TASK_SYNC_GUARD_INCOMPLETE`, reset per sync); a later `./ait git push` in a
+  separate process keeps today's retry (t1984's exposure).
+- **Documentation review:** `website/content/docs/commands/sync.md` —
+  level=ok prose=ok reader=not-run(not-beginner) claims=ok;
+  `website/content/docs/workflows/parallel-development.md` — level=ok prose=ok
+  reader=not-run(not-beginner) claims=ok. Review edits: the pick-time pull facts
+  moved into sync.md's "Task-data pull before task selection" section (their
+  owner) instead of the auto-commit section; a "routes"/"ways" term clash fixed;
+  the rewind claim corrected (branch mode stops for any non-pristine checkout,
+  userconfig.yaml included; a pristine or legacy checkout falls back to
+  `git pull --rebase`); "unsaved" → "uncommitted"; parallel-development keeps one
+  bullet plus a link. Claims re-checked after each review round's code change.
+  Unresolved findings: none.
+- **Upstream defects identified:**
+  - `.aitask-scripts/lib/task_utils.sh:2069 — task_push's retry runs the unguarded _task_pull_rebase in every process that did not run the guarded recovery (e.g. a later ./ait git push), which can overwrite an ignored file or replay an add-then-delete over it (t1984's write-time exposure)`
+  - `.aitask-scripts/aitask_sync.sh — do_push republishes commits a rewound/rewritten remote dropped (no fork-point boundary check before pushing); the board's background sync inherits it`
+  - `.aitask-scripts/aitask_pick_own.sh:commit_and_push — an unguarded claim prints OWNED after a failed best-effort claim commit`
