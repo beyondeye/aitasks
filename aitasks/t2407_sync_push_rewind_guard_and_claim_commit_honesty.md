@@ -3,13 +3,14 @@ priority: high
 effort: medium
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [git, sync, concurrency, robustness]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 1599
 followup_kind: upstream_defect
 created_at: 2026-12-01 17:17
-updated_at: 2026-12-01 17:17
+updated_at: 2026-12-01 18:06
 ---
 
 ## Origin
