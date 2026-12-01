@@ -1,0 +1,45 @@
+---
+priority: medium
+effort: low
+depends: []
+issue_type: bug
+status: Ready
+labels: [codex, setup, codeagent]
+gates: [risk_evaluated]
+anchor: 2175
+followup_kind: upstream_defect
+created_at: 2026-12-01 12:10
+updated_at: 2026-12-01 12:10
+---
+
+## Origin
+
+Spawned from t2199 during Step 8b review.
+
+## Upstream defect
+
+- seed/codex_config.seed.toml:36-49 — Codex 0.172.0 warns "`rules` is ignored" for the project config's `[[rules.prefix_rules]]` tables, so the protective prompt rules (rm -rf, push --force, reset --hard) do not apply
+
+## Diagnostic context
+
+t2199 ran the sitrep agent under Codex CLI 0.172.0 in a scratch project whose
+`.codex/config.toml` was copied verbatim from `seed/codex_config.seed.toml`. The
+Codex startup warnings (F2) showed: "Codex is ignoring 1 unrecognized
+configuration setting. Check for typos or deprecated settings. project
+(<root>/.codex/config.toml): `rules` is ignored."
+
+The seed's three `[[rules.prefix_rules]]` tables (recursive rm, `git push
+--force`, `git reset --hard` → `decision = "prompt"`) are therefore inert in every
+project `ait setup` configures. The helper allow-rules live separately in
+`.codex/rules/default.rules` (Starlark `prefix_rule(...)`), which Codex did honour
+in the same run (no permission prompts for the aitask helpers).
+
+The repository's own `.codex/config.toml` carries the same tables.
+
+## Suggested fix
+
+Move the three protective rules into the `.codex/rules/default.rules` seed as
+`prefix_rule(pattern = [...], decision = "prompt", ...)` entries (and the merge
+in `aitask_setup.sh` `merge_codex_rules`), drop the `[[rules.prefix_rules]]`
+tables from the config seed, and check the current Codex rules documentation
+for the supported form first.
