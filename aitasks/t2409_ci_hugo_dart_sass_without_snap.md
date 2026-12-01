@@ -5,6 +5,10 @@ depends: []
 issue_type: chore
 status: Implementing
 labels: [website, release_scripts]
+active_gates: [risk_evaluated]
+active_gates_filtered: []
+active_gates_profile: fast
+active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 premise_baseline: 3617792bfe60693f1de1240bfa3e9434faf91638 @ 2026-12-01 22:16
 file_references: [.github/workflows/hugo.yml:53-54]
 assigned_to: dario-e@beyond-eye.com
