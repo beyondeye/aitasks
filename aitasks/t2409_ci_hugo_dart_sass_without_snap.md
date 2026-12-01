@@ -12,8 +12,9 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 premise_baseline: 3617792bfe60693f1de1240bfa3e9434faf91638 @ 2026-12-01 22:16
 file_references: [.github/workflows/hugo.yml:53-54]
 assigned_to: dario-e@beyond-eye.com
+implemented_with: codex/gpt6_2_sol
 created_at: 2026-12-01 22:16
-updated_at: 2026-12-01 22:19
+updated_at: 2026-12-01 23:52
 ---
 
 Make the website deploy workflow stop depending on the Snap Store for Dart Sass.
@@ -61,3 +62,10 @@ Replace the snap install with a pinned download of the official Dart Sass standa
 - The Pages workflow passes end to end (trigger via `workflow_dispatch` if available, or on the next release).
 - The build log shows the pinned Dart Sass version was used.
 - Also re-run the failed 0.43.0 deploy (`gh run rerun 46700959800 --failed`) or let the next deploy republish the site, so the website reflects 0.43.0.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-01T21:52:23Z status=pass attempt=1 type=human
+>
+> Note: approval:d9a21ecd68444037ac80eb2f8e195707:d07a8297035b639e
