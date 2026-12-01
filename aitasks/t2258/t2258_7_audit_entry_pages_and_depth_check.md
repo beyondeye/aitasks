@@ -108,3 +108,17 @@ rules" sections of `aitasks/metadata/doc_update_guide.md`. Review procedure:
 > | - New page: website/content/docs/development/contribution-check.md (advanced, weight 18); the development index lists it through navigation only.
 > | - development/_index.md "Release Process" (about :224-228) still documents the aitasks repository's own release (create_new_release.sh). That is contributor-only detail; it now lives in aidocs/framework/release_process.md, and workflows/releases.md describes a project's own release.
 > | - Deferred to you by the t2258_12 doc review: workflows/_index.md:8 "This section describes common usage patterns..." writes about the page instead of the subject.
+
+> **✉ note:t2258_13** id=2026-12-01T15:57:20Z.e08510c4da8821b0402f3675 from=t2258_13 from_verified=yes at=2026-12-01T15:57:20Z base=c3a1b244a140769374cc5f16c9d772ad6df38261 base_branch=main dirty=yes host=omg16
+>
+> | Advisory from t2258_13 (last workflows child), as of commit c3a1b244a.
+> | 
+> | 1. Section-wide depth check over website/content/docs/workflows/: all 41 leaf pages carry depth:, and so do both _index.md pages with content of their own (screen-recordings/, contribute-and-manage/). workflows/_index.md has none; the guide allows that for a page that only lists links, but its group introductions made this task's doc review flag it as undecided — your call with the depth-required check.
+> | 
+> | 2. workflows/_index.md:10 HTML comment says "these six groupings (Tasks / Parallel / Review & Quality / Git / Reporting / Maintenance)"; there are seven (Screen Recordings). Not edited here (your page).
+> | 
+> | 3. Pre-existing findings on workflows/_index.md deferred to you by this task's doc review: :8 "This section describes common usage patterns..." writes about the page; em dashes as the default connector in the group introductions; other groups still use relative links (the Screen Recordings group now uses relref).
+> | 
+> | 4. aitasks/metadata/doc_update_guide.md "Known footgun" now names all seven workflow groups.
+> | 
+> | 5. New page website/content/docs/development/screen-recording-analysis.md (advanced, weight 68), listed automatically by development/_index.md.
