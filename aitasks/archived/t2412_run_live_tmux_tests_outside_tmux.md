@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: test
-status: Implementing
+status: Done
 labels: [tests, tmux, frozen_agents, sitrep]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
@@ -14,7 +14,8 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-02 10:22
-updated_at: 2026-12-02 10:35
+updated_at: 2026-12-02 18:35
+completed_at: 2026-12-02 18:35
 ---
 
 Run the five live tmux tests tracked in sitrep item c256 (test-health). Earlier verification left them unrun:
@@ -80,3 +81,14 @@ and hangs in case C. Both are covered by t2413.
 > **✅ gate:plan_approved** run=2026-12-02T08:35:31Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-02T16:33:31Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-02T16:35:27Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:fe74b2c279fff3c7
+
+> **✅ gate:risk_evaluated** run=2026-12-02T16:35:27Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2412/risk_evaluated_2026-12-02T16:35:27Z-risk_evaluated-a1.log`
