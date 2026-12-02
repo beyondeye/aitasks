@@ -3,11 +3,12 @@ priority: medium
 effort: low
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [tui, sitrep]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-02 08:37
-updated_at: 2026-12-02 08:37
+updated_at: 2026-12-02 08:47
 ---
 
 ## Problem (user report)
