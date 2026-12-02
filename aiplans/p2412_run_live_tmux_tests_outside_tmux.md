@@ -82,3 +82,33 @@ None identified. No code changes, only test runs and a task-file update.
 ### Goal-achievement risk: low
 None identified. The guard precondition is already met. A failure or refusal
 is a valid outcome, and the plan records it and files a follow-up for it.
+
+## Final Implementation Notes
+
+- **Actual work done:** The five tests ran one at a time from a plain terminal
+  (`$TMUX` unset), with the `-L ait` server stopped at the user's request and
+  zero panes before and after each test. Four passed: freeze engine 110/110,
+  restore flows 100/100, frozen agents acceptance 160/160, cleanup rule parity
+  87/87. `test_sitrep_window_hook_live.sh` failed 4/8. The standin spike was not
+  needed because the first three passed. The results table is in the task file
+  (`## Results`).
+- **Deviations from plan:** Two diagnostic runs were added beyond the plan, and
+  neither changes the recorded verdict. (1) The hook test was rerun with
+  `TMPDIR=/tmp` and passed 8/8, which isolates the failure to the fixture's
+  socket path. (2) The sibling `tests/test_sitrep_window_live.sh`, which is not in
+  scope, was run to check whether it has the same defect. It does, and it hung
+  in case C. It was stopped after 37 minutes and left no processes or fixture
+  dirs behind.
+- **Issues encountered:** The macOS AF_UNIX `sun_path` limit (the t1729 / t2142
+  class). `mktemp -d "${TMPDIR:-/tmp}/…"` plus `pwd -P` (which adds `/private`)
+  produced a 110-byte socket path. The failure is vacuous-pass-prone: with no
+  server, empty compares to empty and passes.
+- **Key decisions:** The test fix was not applied here. This task only runs
+  tests, so the fix went to follow-up t2413 (`upstream_defect`), which also
+  suggests a fail-fast server-start check and a sweep of the other `*live*.sh`
+  tests.
+- **Upstream defects identified:** `tests/test_sitrep_window_hook_live.sh:51-55`
+  and `tests/test_sitrep_window_live.sh:80-83`: the TMUX_TMPDIR socket path
+  exceeds the macOS sun_path limit. Filed as t2413.
+- **Sitrep c256:** Not present in this checkout's `.aitask-sitrep/` (c1–c3 only).
+  Report these results on the machine that holds c256.
