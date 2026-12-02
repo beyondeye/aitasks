@@ -100,7 +100,7 @@ decides where it lives.
 ## Notes
 - Skill changes go to the Claude Code skill (`.claude/skills/aitask-sitrep/`)
   first. Regenerate goldens and run `aitask_skill_verify.sh`. Suggest
-  follow-up tasks for the Codex and OpenCode ports. Coordinate with t2199
-  (porting sitrep to Codex and OpenCode) if it is still open.
+  follow-up tasks to bring `>a` to the Codex and OpenCode sitrep skills, which
+  t2199 (archived) already ported.
 - Update the sitrep docs: the workflow page, the skill page and the TUI
   reference.
