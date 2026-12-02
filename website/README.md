@@ -79,6 +79,7 @@ Run these commands to verify everything is installed correctly:
 hugo version    # Should show "extended" in the output
 go version      # Should show >= 1.23
 sass --version  # Should show >= 1.97
+sass --embedded --version  # Should print JSON with a protocolVersion
 node --version  # Should show >= 18
 ```
 
@@ -411,7 +412,7 @@ The site is deployed to https://aitasks.io/
 
 If you see SCSS-related errors, verify that:
 1. You have the **extended** edition of Hugo (`hugo version` should include "extended")
-2. Dart Sass is installed and accessible (`sass --version`)
+2. Dart Sass is on `PATH` and `sass --embedded --version` prints JSON with a `protocolVersion`
 3. The placeholder files exist:
    - `website/assets/scss/_variables_project.scss`
    - `website/assets/scss/_styles_project.scss`

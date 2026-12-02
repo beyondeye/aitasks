@@ -51,7 +51,19 @@ jobs:
         working-directory: website
 
       - name: Install Dart Sass
-        run: sudo snap install dart-sass
+        env:
+          DART_SASS_VERSION: '1.108.2'
+          DART_SASS_SHA256: '32d2eb5b83cbc180fce9657ff3c57401a9006c59eccfe0bfdde0aa755a66d42f'
+        run: |
+          archive="dart-sass-${DART_SASS_VERSION}-linux-x64.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/sass/dart-sass/releases/download/${DART_SASS_VERSION}/$archive"
+          printf '%s  %s\n' "$DART_SASS_SHA256" "$RUNNER_TEMP/$archive" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/dart-sass" >> "$GITHUB_PATH"
+
+      - name: Verify Dart Sass
+        run: sass --embedded --version
 
       - name: Install Hugo
         uses: peaceiris/actions-hugo@v3
