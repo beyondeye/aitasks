@@ -11,8 +11,9 @@ active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-02 11:21
-updated_at: 2026-12-02 11:25
+updated_at: 2026-12-02 19:02
 ---
 
 ## Goal
@@ -123,3 +124,8 @@ agent suggestion is available.
 
 - t2182 (harvest other agents' captures): adding a banner field widens the
   grammar its heuristics must cover. Send it a note once this lands.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-02T17:02:32Z status=pass attempt=1 type=human
