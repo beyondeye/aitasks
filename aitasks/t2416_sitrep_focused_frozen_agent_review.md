@@ -5,11 +5,15 @@ depends: []
 issue_type: feature
 status: Implementing
 labels: [sitrep]
+active_gates: [risk_evaluated]
+active_gates_filtered: []
+active_gates_profile: fast
+active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 premise_baseline: 7a8cc524f28000f308337d95f94e3e8e1c6332e7 @ 2026-12-02 14:26
 file_references: [.claude/skills/aitask-sitrep/SKILL.md.j2, .aitask-scripts/lib/frozen_sitrep.py, .aitask-scripts/aitask_sitrep_harvest.sh]
 assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-02 14:26
-updated_at: 2026-12-02 14:37
+updated_at: 2026-12-02 14:38
 ---
 
 ## Goal
