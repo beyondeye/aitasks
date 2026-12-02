@@ -12,8 +12,9 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 premise_baseline: 7a8cc524f28000f308337d95f94e3e8e1c6332e7 @ 2026-12-02 14:18
 file_references: [.aitask-scripts/monitor/sitrep_close.py:393-444, .aitask-scripts/monitor/sitrep_close.py:577-614]
 assigned_to: dario-e@beyond-eye.com
+implemented_with: codex/gpt6_2_sol
 created_at: 2026-12-02 14:18
-updated_at: 2026-12-02 23:12
+updated_at: 2026-12-02 23:41
 ---
 
 # Show the error in the Harvest result dialog
@@ -43,3 +44,10 @@ Preserve the existing toast text and Harvest behavior.
   Check that the dialog retains the failure reason and confirms only that
   Harvest stopped before closing. Verify that the short toast is unchanged
   and that the failure flow makes no close or drop call.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-02T21:41:30Z status=pass attempt=1 type=human
+>
+> Note: approval:a552dff3eaa14b55ae1535fc68b85b2e:029bd798d3cca978
