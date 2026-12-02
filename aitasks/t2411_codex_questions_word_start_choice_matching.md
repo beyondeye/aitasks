@@ -67,7 +67,8 @@ cannot be skipped.
 | `start`, `s`, `start impl`, `st i` | Start implementation |
 | `approve`, `approve and`, `approve stop`, `app s h` | Approve and stop here |
 | `r`, `rev` | Revise plan |
-| `a`, `ab`? | `a` is ambiguous (Approve…/Abort…). `ab` picks Abort task |
+| `a` | refused: ambiguous (Approve and stop here / Abort task) |
+| `ab` | Abort task |
 | `strat implementaion` | refused (typos no longer match) |
 | `approve here` | refused (`stop` is not filler and cannot be skipped) |
 | `stop implementation`, `plan` | refused (not anchored at the first label word) |
