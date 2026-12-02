@@ -5,6 +5,10 @@ depends: []
 issue_type: bug
 status: Implementing
 labels: [minimonitor, monitor, sitrep]
+active_gates: [risk_evaluated]
+active_gates_filtered: []
+active_gates_profile: fast
+active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 premise_baseline: 7a8cc524f28000f308337d95f94e3e8e1c6332e7 @ 2026-12-02 14:18
 file_references: [.aitask-scripts/monitor/sitrep_close.py:505-560, .aitask-scripts/monitor/status_client.py:101-114, .aitask-scripts/monitor/minimonitor_keys.py:140-160]
 assigned_to: dario-e@beyond-eye.com
