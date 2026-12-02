@@ -11,8 +11,9 @@ active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-02 17:17
-updated_at: 2026-12-02 17:17
+updated_at: 2026-12-02 18:20
 ---
 
 ## Goal
@@ -127,3 +128,8 @@ Semantics to pin down in the plan:
   (remove `P`, describe the new cycle and the shared filter). Run
   `python3 check_links.py --build` in `website/`. Check whether any minimonitor
   screenshot shows the `P` hint (`aidocs/framework/docs_screenshots.md`).
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-02T16:20:26Z status=pass attempt=1 type=human
