@@ -3,12 +3,13 @@ priority: medium
 effort: high
 depends: []
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [sitrep]
-file_references: [.claude/skills/aitask-sitrep/SKILL.md.j2, .aitask-scripts/lib/frozen_sitrep.py, .aitask-scripts/aitask_sitrep_harvest.sh]
 premise_baseline: 7a8cc524f28000f308337d95f94e3e8e1c6332e7 @ 2026-12-02 14:26
+file_references: [.claude/skills/aitask-sitrep/SKILL.md.j2, .aitask-scripts/lib/frozen_sitrep.py, .aitask-scripts/aitask_sitrep_harvest.sh]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-02 14:26
-updated_at: 2026-12-02 14:26
+updated_at: 2026-12-02 14:37
 ---
 
 ## Goal
