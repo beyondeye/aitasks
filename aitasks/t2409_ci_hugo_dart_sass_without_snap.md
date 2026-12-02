@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: chore
@@ -69,3 +71,7 @@ Replace the snap install with a pinned download of the official Dart Sass standa
 > **✅ gate:plan_approved** run=2026-12-01T21:52:23Z status=pass attempt=1 type=human
 >
 > Note: approval:d9a21ecd68444037ac80eb2f8e195707:d07a8297035b639e
+
+> **✅ gate:review_approved** run=2026-12-02T06:15:15Z status=pass attempt=1 type=human
+>
+> Note: approval:b35f29f3093b42e9b84eb138aa618e8a:81c9faddf274f535
