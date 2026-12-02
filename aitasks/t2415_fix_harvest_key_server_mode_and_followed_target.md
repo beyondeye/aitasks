@@ -13,7 +13,7 @@ premise_baseline: 7a8cc524f28000f308337d95f94e3e8e1c6332e7 @ 2026-12-02 14:18
 file_references: [.aitask-scripts/monitor/sitrep_close.py:393-444, .aitask-scripts/monitor/sitrep_close.py:577-614]
 assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-02 14:18
-updated_at: 2026-12-02 21:26
+updated_at: 2026-12-02 23:12
 ---
 
 # Show the error in the Harvest result dialog
@@ -22,21 +22,24 @@ updated_at: 2026-12-02 21:26
 
 When Harvest catches an exception, the result dialog shows only its type.
 For example, `HARVEST FAILED: internal:AttributeError` gives no detail about
-which operation failed. The dialog should show the exception message and
-explicitly confirm that the agent was left open.
+which operation failed. The pane may disappear or change before the identity
+recheck, so the dialog can only confirm that Harvest itself took no close
+action.
 
 ## Scope
 
 Update the shared Harvest result dialog used by Monitor and Minimonitor.
-Show the actual exception message as plain text when available, retain the
-reported reason for other failures, and make the agent's outcome explicit.
-The failure dialog should offer only dismissal. Preserve the existing toast
-text and the existing Harvest behavior.
+Show the actual exception message as plain text when available and retain
+the reported reason for other failures. State “Harvest stopped before
+closing the agent.” The failure dialog should offer only dismissal.
+Preserve the existing toast text and Harvest behavior.
 
 ## Verification
 
-- Simulate a Harvest exception with a diagnostic message. Check that the
-  result dialog displays the message literally, says the agent was left
-  open, and offers only dismissal.
-- Check that the toast still shows the original short reason and that
-  dismissing the failure dialog leaves the agent alone.
+- Render the result of a Harvest exception with a multiline message containing
+  markup-like square brackets at a narrow terminal size. Check that the text
+  appears literally, and dismiss the dialog by clicking its only button.
+- Exercise a failed identity recheck after the pane changes or disappears.
+  Check that the dialog retains the failure reason and confirms only that
+  Harvest stopped before closing. Verify that the short toast is unchanged
+  and that the failure flow makes no close or drop call.

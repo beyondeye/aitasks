@@ -7,11 +7,12 @@ Output branch: main
 ## Implementation plan
 
 - [ ] Capture the caught exception's message in `_harvest_close` and pass it to `HarvestResultDialog`. Keep the existing short verdict for the toast.
-- [ ] Render the error message as literal text in the scrolling dialog body. In the failure verdict, explicitly say the agent was left open. Use the existing short reason when the exception supplies no message or the failure comes from a Harvest report. Keep the failure button dismiss-only and preserve the existing close guard.
+- [ ] Render the error message as literal text in the scrolling dialog body. Use “Harvest stopped before closing the agent” in the failure verdict. The second identity read can return a different run or no pane, so this wording describes the action Harvest took. Use the existing short reason when the exception supplies no message or the failure comes from a Harvest report. Keep the failure button dismiss-only and preserve the close guard.
 
 ## Verification
 
-- [ ] Add a regression in `tests/test_monitor_sitrep_harvest_close.py` that raises an exception in the shared harvest flow. Check the unchanged toast, the literal message and left-open confirmation in the dialog, and the dismiss-only button. Run the focused Harvest suite.
+- [ ] In `tests/test_monitor_sitrep_harvest_close.py`, raise an exception with a multiline message containing markup-like square brackets in the shared harvest flow. Use the existing Textual dialog harness at 40×24. Check literal text in the rendered widget, including text reached by scrolling, and click the visible dismissal button. Check that the toast still shows only the short failure reason and that dismissal triggers no close or drop.
+- [ ] Extend the identity-change case to cover a missing pane on the second read. Check that the failure dialog preserves the reason and reports that Harvest stopped before closing. Run the focused Harvest suite.
 
 ## Risk
 
@@ -21,4 +22,4 @@ None identified. The dialog reuses its existing plain-text body and failure guar
 
 ### Goal-achievement risk: low
 
-None identified. The regression exercises the exception from the worker through the result dialog.
+None identified. The regressions cover the rendered diagnostic, dismissal in a narrow terminal, and the verdict when a pane changes or disappears.
