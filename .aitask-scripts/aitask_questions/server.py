@@ -240,11 +240,14 @@ def build_server(store, timeout, multi_mode="native"):
         Supply both question_id and exact prompt_answer only for a message clearly
         answering that question. Status requests/unrelated steering are not answers.
         Free-text intent is model-associated, not authenticated. Never fabricate it.
-        Pass the user's text unchanged; never rewrite it into a label. A choice
-        accepts an option's id or label in any case/spacing, or the label typed
-        word by word with each word shortened (3+ letters) or slightly mistyped,
-        as long as every word but a/an/the/and/to/of is there in order. It
-        refuses questions, negations, added or missing words and ambiguity.
+        Pass the user's text unchanged. Choice matching tries exact ids and
+        labels, then normalized ids and labels. Only if neither tier matches
+        does it try the beginning of a unique label. Start at its first word
+        and skip only a/an/the/and/to/of between matched words. Any abbreviated
+        word must contain at least one visible letter. The reply must contain
+        a visible letter or number. This tier refuses typos, extra words,
+        punctuation or symbols left after normalization, negations and hedges.
+        Ambiguity in any tier refuses the reply.
         An accepted choice returns resolved {id, label, match}: tell the user
         which option was recorded ("Recorded: <label>"). invalid_prompt_answer
         reason gives each choice's label and, when typing the label would pick

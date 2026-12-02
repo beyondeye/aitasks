@@ -80,15 +80,15 @@ question is still open:
    that depends on it (implementation, commit, gate record, archive).
 2. Tell the user in plain prose which question is waiting, what the choices
    are, and that they can answer right here at the prompt. Name each choice
-   by quoting its label exactly as written — never paraphrase it. Say they can
-   type a label in any case, and may shorten or slightly mistype each of its
-   words as long as every word is there in order (small joining words such as
-   "and" or "the" may be left out) — for example `start impl` for "Start
-   implementation", `approve stop here` for "Approve and stop here". Do not
-   suggest dropping a word or answering with only a first word: those are
-   refused. State the `session_id` in full, unbroken and unabbreviated — the
-   monitor finds the waiting pane by it. Plain sentences only — no numbered
-   menu of options.
+   by quoting its label exactly as written. The server first tries exact IDs
+   and labels, then normalized IDs and labels. It checks for the beginning of
+   a unique label only if neither tier found a match. Start at the label's
+   first word. The reply must contain a visible letter or number. Any
+   abbreviated word must contain a visible letter. Between matched words, only
+   `a`, `an`, `the`, `and`, `to`, and `of` may be skipped.
+   For example, `start` can select "Start implementation" and `approve st` can
+   select "Approve and stop here". State the full `session_id` so the monitor
+   can find the waiting pane. Give the options in plain sentences.
 3. **End your turn.** Do not poll `aitask_question_status` and do not re-ask
    in a loop.
 4. On the user's next message: if it clearly answers the pending question,

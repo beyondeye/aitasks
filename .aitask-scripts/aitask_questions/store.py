@@ -109,15 +109,14 @@ def validate_questions(questions):
 
 
 # Matching a choice typed at the chat prompt (codex_prompt_model_forwarded).
-# A fuzzy acceptance is consent read from heuristic evidence, so every rule
-# below errs towards refusing: the question then stays pending and the user is
-# shown the labels to answer with.
-MIN_PREFIX = 3                    # an abbreviated word keeps at least 3 letters
-TYPO_BUDGET = ((8, 2), (4, 1))    # (shorter word length >=, edits allowed)
+# A word-start reply must name the beginning of exactly one label. On
+# refusal, the question stays pending and the user is shown the choices.
 FILLER = frozenset({"a", "an", "the", "and", "to", "of"})  # may be left out of a label
 HEDGE_WORDS = frozenset({"not", "no", "never", "without", "instead", "but", "or", "nor",
                          "except", "unless", "neither", "maybe", "later", "dont", "cant",
                          "wont"})
+# These default-ignorable Hangul fillers are categorized as Unicode letters.
+HANGUL_FILLERS = frozenset("\u115f\u1160\u3164\uffa0")
 _QUOTES = "\"'`“”‘’"
 REASON_LABELS = 20                # labels listed in a refusal reason
 
@@ -143,86 +142,34 @@ def _normalize(text):
     return " ".join(text.casefold().replace("_", " ").replace("-", " ").split())
 
 
-def _osa(a, b, limit):
-    """Optimal string alignment distance (insert, delete, substitute, swap), or
-    limit + 1 once it exceeds limit. Only cells within `limit` of the diagonal
-    are computed, so the cost is linear in the word length."""
-    over = limit + 1
-    if abs(len(a) - len(b)) > limit:
-        return over
-    width = len(b) + 1
-    before = None                                   # row i - 2
-    prev = [j if j <= limit else over for j in range(width)]  # row 0
-    for i in range(1, len(a) + 1):
-        row = [over] * width
-        if i <= limit:
-            row[0] = i
-        for j in range(max(1, i - limit), min(len(b), i + limit) + 1):
-            cell = min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] != b[j - 1]))
-            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
-                cell = min(cell, before[j - 2] + 1)
-            row[j] = min(cell, over)
-        if min(row) > limit:
-            return over
-        before, prev = prev, row
-    return prev[-1]
+def _matches_label_word(reply_word, label_word):
+    return reply_word == label_word or (
+        label_word.startswith(reply_word)
+        and any(ch.isalpha() and ch not in HANGUL_FILLERS for ch in reply_word)
+    )
 
 
-def _word_match(reply, word):
-    """Edits needed for one reply word to stand for one label word, or None."""
-    if reply == word or (len(reply) >= MIN_PREFIX and word.startswith(reply)):
-        return 0
-    shorter = min(len(reply), len(word))
-    budget = next((edits for size, edits in TYPO_BUDGET if shorter >= size), 0)
-    # The distance is at least the length difference, so a word that cannot
-    # fit the budget never reaches the quadratic _osa (a long paste would
-    # otherwise stall the write transaction submit holds).
-    if budget and reply[0] == word[0] and abs(len(reply) - len(word)) <= budget:
-        edits = _osa(reply, word, budget)
-        if edits <= budget:
-            return edits
-    return None
-
-
-def _align(reply, label):
-    """Fewest edits mapping every reply word, in order and one-to-one, onto the
-    label's words, leaving out nothing but FILLER; None when there is no such
-    mapping. So a reply can neither add a qualifier nor drop a word that
-    decides the action ("approve and" is not "Approve and stop here", "do
-    delete branch" is not "Do not delete branch").
-    """
-    if not reply or len(reply) > len(label):
-        return None  # nothing typed, or more words than the label has
-    best = {}
-
-    def walk(i, j):
-        if (i, j) not in best:
-            if i == len(reply):
-                result = 0 if all(w in FILLER for w in label[j:]) else None
-            elif j == len(label):
-                result = None
-            else:
-                options = []
-                edits = _word_match(reply[i], label[j])
-                rest = walk(i + 1, j + 1) if edits is not None else None
-                if rest is not None:
-                    options.append(edits + rest)
-                if label[j] in FILLER and (skipped := walk(i, j + 1)) is not None:
-                    options.append(skipped)
-                result = min(options) if options else None
-            best[(i, j)] = result
-        return best[(i, j)]
-
-    return walk(0, 0)
+def _starts_label(reply, label):
+    """Match words in order, starting at the first label word."""
+    if not reply or len(reply) > len(label) or not _matches_label_word(reply[0], label[0]):
+        return False
+    # Each position counts matched reply words. A filler can itself match an
+    # abbreviation, so keep both the matching and skipping positions.
+    positions = {1}
+    for word in label[1:]:
+        if len(reply) in positions:
+            return True
+        matched = {pos + 1 for pos in positions if _matches_label_word(reply[pos], word)}
+        if word in FILLER:
+            matched.update(positions)
+        if not matched:
+            return False
+        positions = matched
+    return len(reply) in positions
 
 
 def _hedged(text):
-    """Not plain words, or a negation or hedge: never read as a fuzzy choice.
-
-    Any punctuation or symbol left after normalization refuses fuzzy matching
-    outright. A question mark in any script ("?", "？", "⁇", "‽", …) is
-    one of them, and a typo edit must never be what silently deletes it.
-    """
+    """Exclude punctuation, symbols, negations and hedges from word-start matching."""
     if any(unicodedata.category(ch)[0] in "PS" for ch in text):
         return True
     for word in text.split():
@@ -237,19 +184,19 @@ def _resolve(options, value, literal_only=()):
     candidates). option is None when the reply picks nothing; problem is then
     "ambiguous choice" (candidates = the options it matched) or
     "unknown choice". Options whose id is in literal_only (the server-added
-    Other) take part in the exact and normalized tiers only, never fuzzy.
+    Other) take part in the exact and normalized tiers only.
 
     Tiers, each consulted only when the one before found nothing, and each
     refusing when more than one option matches:
       exact       the id or label as written (today's rule, so it always wins);
       normalized  the id or label up to case, spacing, `_`/`-`, quotes and
                   trailing .!, ;
-      fuzzy       the LABEL (never the id — a prefix of an id could bypass a
-                  conflicting label), word by word: every reply word abbreviates
-                  (>= MIN_PREFIX letters) or slightly mistypes (same first
-                  letter, within TYPO_BUDGET) one label word, in order, and
-                  every label word except FILLER is covered. Never for a reply
-                  holding punctuation or a symbol, a negation or a hedge.
+      word_start  each reply word is a full label word or a prefix containing
+                  at least one letter. The match starts at the first label word
+                  and may skip only FILLER between matched words. It may end
+                  before the label does.
+                  The reply must contain a visible letter or number. Replies
+                  with punctuation, symbols, negation or hedges are excluded.
     """
     def tier(found, provenance):
         if len(found) > 1:
@@ -264,21 +211,19 @@ def _resolve(options, value, literal_only=()):
         return hit
     reply = _normalize(value)
     if not reply:
-        # Only punctuation/quotes ("!"): it would equal an empty normalized
-        # label and, in fuzzy, omit every word of a label like "A" (filler).
+        # Punctuation/quotes alone can match only a literal id or label.
         return None, None, "unknown choice", ()
     hit = tier([o for o in options if reply in (_normalize(o["id"]), _normalize(o["label"]))],
                {"match": "normalized"})
     if hit:
         return hit
-    if not _hedged(reply):
-        scored = [(o, _align(reply.split(), _normalize(o["label"]).split())) for o in options
-                  if o["id"] not in literal_only]
-        scored = [(o, edits) for o, edits in scored if edits is not None]
-        if scored:
-            edits = scored[0][1]
-            return tier([o for o, _ in scored],
-                        {"match": "fuzzy", "via": "typo" if edits else "prefix", "edits": edits})
+    if any(ch.isalnum() and ch not in HANGUL_FILLERS for ch in reply) and not _hedged(reply):
+        words = reply.split()
+        hit = tier([o for o in options if o["id"] not in literal_only
+                    and _starts_label(words, _normalize(o["label"]).split())],
+                   {"match": "word_start"})
+        if hit:
+            return hit
     return None, None, "unknown choice", ()
 
 
@@ -1019,6 +964,13 @@ class Store:
                 raise QuestionError("as_other and Other text require an allow_other choice question")
             if question["kind"] == "multi":
                 return self._submit_selection(body, question, value, source, attempt_id, page_id)
+            old = body["answers"].get(question_id)
+            # Replaying a stored fuzzy reply remains idempotent after the matcher changes.
+            if (old and old.get("match") == "fuzzy" and question["kind"] == "choice"
+                    and source == "codex_prompt_model_forwarded" and old.get("source") == source
+                    and not as_other and text is None and isinstance(value, str)
+                    and value == old.get("raw")):
+                return self.view(body, outcome="duplicate", **self._resolution(question, old))
             live = body["attempt"] if body["attempt"] and body["attempt"]["id"] == attempt_id else None
             # A form answer is judged by the form its attempt showed, never by
             # the current marker; a chat answer by the marker.
@@ -1037,7 +989,6 @@ class Store:
                 self._event(body, "other_text_missing", question_id=question_id, attempt=live["id"])
                 return self.view(body, outcome="other_text_requested",
                                  transport_outcome="other_text_missing")
-            old = body["answers"].get(question_id)
             if old:
                 if (old["value"], old.get("other_text")) != (answer, provenance.get("other_text")):
                     return self.view(body, outcome="conflict")

@@ -2,7 +2,6 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
-import random
 import sqlite3
 import sys
 import tempfile
@@ -790,7 +789,7 @@ NEGATIVE = opts(("delete", "Do not delete branch"), ("keep", "Keep branch"))
 
 
 class ChoiceMatchTests(unittest.TestCase):
-    """Prompt answers to a choice: exact, normalized, word-aligned fuzzy (t2330)."""
+    """Prompt answers to a choice: exact, normalized, and word-start matches."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -823,26 +822,56 @@ class ChoiceMatchTests(unittest.TestCase):
         self.assertEqual(self.matched(PLAN, "REVISE"), ("revise", "normalized"))
         self.assertEqual(self.matched(PLAN, "approve stop"), ("approve_stop", "normalized"))
 
-    def test_fuzzy_is_word_aligned_against_the_label(self):
-        option, provenance = match_choice(PLAN, "start impl")
-        self.assertEqual((option["id"], provenance), ("approve_start",
-                                                      {"match": "fuzzy", "via": "prefix", "edits": 0}))
-        # "and" is filler and may be left out; "stop" and "here" may not.
-        self.assertEqual(self.matched(PLAN, "approve stop here"), ("approve_stop", "fuzzy"))
-        option, provenance = match_choice(PLAN, "strat implementaion")
-        self.assertEqual((option["id"], provenance["via"], provenance["edits"]),
-                         ("approve_start", "typo", 2))
+    def test_word_starts_can_match_or_skip_filler_between_matched_words(self):
+        choices = opts(("build", "Build and audit logs today"))
+        for value in ["b a a", "b a l", "b aud l"]:
+            self.assertEqual(self.matched(choices, value), ("build", "word_start"), value)
+        leading_filler = opts(("build", "The build is ready"))
+        self.assertEqual(self.matched(leading_filler, "t b"), ("build", "word_start"))
+        self.refused(leading_filler, "b")
+
+    def test_word_start_refusals_leave_the_question_unanswered(self):
+        cases = [
+            ("\u200bStart implementation", "\u200b"),
+            ("\u200b Start implementation", "\u200b"),
+            ("\u200b \u034f Start implementation", "\u200b \u034f"),
+            ("\u3164 Start implementation", "\u3164"),
+            ("\u31642026 release", "\u31642"),
+            ("2026 release", "2"),
+            ("Release 2026 now", "release 2"),
+        ]
+        for index, (label, reply) in enumerate(cases):
+            with self.subTest(reply=reply):
+                sid = self.open(opts(("choice", label)), workflow=f"no-letter-{index}")
+                with self.assertRaisesRegex(QuestionError, "unknown choice"):
+                    self.store.submit(sid, "decision", reply, "codex_prompt_model_forwarded")
+                state = self.store.status(sid)
+                self.assertEqual((state["answers"], state["receipt"]), ({}, None))
+
+        numeric_word = opts(("release", "2026 release"))
+        self.assertEqual(self.matched(numeric_word, "2026"), ("release", "word_start"))
+        self.assertEqual(self.matched(opts(("review", "Évaluer la version")), "é"),
+                         ("review", "word_start"))
+        literal = opts(("choice", "\u200b"))
+        self.assertEqual(self.matched(literal, "\u200b"), ("choice", "exact"))
+        self.assertEqual(self.matched(literal, "\u200b."), ("choice", "normalized"))
+
+    def test_exact_and_normalized_ids_take_precedence_over_label_starts(self):
+        choices = opts(("restart", "Reboot service"), ("worker", "Restart worker"))
+        self.assertEqual(self.matched(choices, "restart"), ("restart", "exact"))
+        self.assertEqual(self.matched(choices, "RESTART"), ("restart", "normalized"))
+        self.assertEqual(self.matched(choices, "rest"), ("worker", "word_start"))
 
     def test_refusals_name_the_choices(self):
-        reason = self.refused(PLAN, "approve")
-        self.assertIn("question remains pending", reason)
-        for label in ["Start implementation", "Revise plan", "Approve and stop here", "Abort task"]:
-            self.assertIn(json.dumps(label), reason)
-        for value in ["approve and", "approve here", "don't start implementation",
-                      "do not start implementation", "not now", "no", "start implementation?",
-                      "st", "stop implementation", "start or revise",
-                      "I think we should start implementation now please"]:
-            self.refused(PLAN, value)
+        ambiguous = self.refused(PLAN, "a")
+        self.assertIn('ambiguous choice (matches "Approve and stop here" and "Abort task")', ambiguous)
+        unknown = self.refused(PLAN, "approve here")
+        self.assertIn("unknown choice", unknown)
+        for reason in [ambiguous, unknown]:
+            self.assertIn("question remains pending", reason)
+            self.assert_suggestions_select_their_choice(PLAN, reason)
+            for option in PLAN:
+                self.assertIn(json.dumps(option["label"]), reason)
 
     def test_no_is_an_answer_only_when_it_is_an_option(self):
         yes_no = opts(("yes", "Yes"), ("no", "No"))
@@ -862,8 +891,9 @@ class ChoiceMatchTests(unittest.TestCase):
         self.assertEqual(self.matched(go, "go"), ("go_b", "exact"))
         self.assertIn("ambiguous choice", self.refused(go, "GO"))
 
-    def test_ids_are_never_fuzzy(self):
-        self.refused(PLAN, "rev")
+    def test_ids_are_never_matched_by_word_start(self):
+        choices = opts(("revise", "Change plan"), ("abort", "Abort task"))
+        self.refused(choices, "rev")
         self.refused(PLAN, "approve sta")
         # A prefix of the id "delete" must not record the option labelled
         # "Do not delete branch". The id in full is accepted as it always was:
@@ -887,9 +917,9 @@ class ChoiceMatchTests(unittest.TestCase):
         self.assertEqual(accepted["outcome"], "accepted")
         self.assertEqual(accepted["answers"]["decision"], {
             "value": "approve_start", "raw": "start impl", "source": "codex_prompt_model_forwarded",
-            "label": "Start implementation", "match": "fuzzy", "via": "prefix", "edits": 0})
+            "label": "Start implementation", "match": "word_start"})
         want = {"question_id": "decision", "id": "approve_start", "label": "Start implementation",
-                "match": "fuzzy", "via": "prefix", "edits": 0}
+                "match": "word_start"}
         self.assertEqual(accepted["resolved"], want)
         again = self.store.submit(sid, "decision", "Start implementation", "codex_prompt_model_forwarded")
         self.assertEqual((again["outcome"], again["resolved"]), ("duplicate", want))
@@ -910,7 +940,33 @@ class ChoiceMatchTests(unittest.TestCase):
                                              "label": "Start implementation", "match": "exact"})
         self.assertEqual(self.store.status(sid)["answers"]["decision"], legacy)
 
-    def test_fuzzy_plan_approval_still_passes_the_approve_prefix_check(self):
+    def test_exact_replay_of_a_stored_fuzzy_reply_preserves_resolution_and_receipt(self):
+        source = "codex_prompt_model_forwarded"
+        typo = "strat implementaion"
+        sid = self.open(PLAN)
+        saved = self.store.submit(sid, "decision", "Start implementation", source)
+        legacy = {**saved["answers"]["decision"], "raw": typo,
+                  "match": "fuzzy", "via": "typo", "edits": 2}
+        with self.store.edit(sid) as body:
+            body["answers"]["decision"] = legacy
+
+        retry = self.store.submit(sid, "decision", typo, source)
+        self.assertEqual(retry["outcome"], "duplicate")
+        self.assertEqual(retry["resolved"], {
+            "question_id": "decision", "id": "approve_start", "label": "Start implementation",
+            "match": "fuzzy", "via": "typo", "edits": 2})
+        self.assertEqual(retry["receipt"], saved["receipt"])
+        self.assertEqual(self.store.status(sid)["answers"]["decision"], legacy)
+        with self.assertRaisesRegex(QuestionError, "unknown choice"):
+            self.store.submit(sid, "decision", typo.upper(), source)
+
+        fresh = self.open(PLAN, workflow="fresh-run")
+        with self.assertRaisesRegex(QuestionError, "unknown choice"):
+            self.store.submit(fresh, "decision", typo, source)
+        state = self.store.status(fresh)
+        self.assertEqual((state["answers"], state["receipt"]), ({}, None))
+
+    def test_word_start_plan_approval_still_passes_the_approve_prefix_check(self):
         from aitask_questions import approval
         tasks = self.root / "aitasks"
         tasks.mkdir()
@@ -918,60 +974,69 @@ class ChoiceMatchTests(unittest.TestCase):
         sid = self.open(PLAN, workflow="t42", checkpoint="plan_approved")
         done = self.store.submit(sid, "decision", "start impl", "codex_prompt_model_forwarded")
         self.assertEqual(done["state"], "complete")
+        self.assertEqual(done["resolved"]["match"], "word_start")
         reason, body = approval._eligible(self.store, 42, "plan_approved", sid)
         self.assertEqual(reason, "")
         self.assertEqual(body["answers"]["decision"]["value"], "approve_start")
         sid = self.store.open("t42", "plan_approved", "o2", [
             {"id": "decision", "text": "Proceed?", "kind": "choice", "options": PLAN}],
             ["plan.md"])["session_id"]
-        self.store.submit(sid, "decision", "abrot task", "codex_prompt_model_forwarded")
+        done = self.store.submit(sid, "decision", "ab", "codex_prompt_model_forwarded")
+        self.assertEqual(done["resolved"]["match"], "word_start")
         self.assertEqual(approval._eligible(self.store, 42, "plan_approved", sid)[0],
                          "answer_is_not_an_approval")
 
-    # [false_accept_table] Pinned against the real function. A row that stops
-    # holding is a rule change to justify, not a table to edit.
+    # Guard the boundaries of the word-start tier through match_choice.
     REFUSED = [
-        # A whole-string similarity would accept these (all scored >= 0.81).
         (PLAN, "stop implementation"), (DESTRUCTIVE, "undelete branch"),
         (DESTRUCTIVE, "maybe delete branch"), (DESTRUCTIVE, "delete branch later"),
-        # Free word skipping would accept these: the skipped word decides.
-        (PLAN, "approve and"), (PLAN, "approve here"), (PLAN, "approve and stop"),
-        (NEGATIVE, "do delete branch"), (NEGATIVE, "delete branch"), (NEGATIVE, "not delete"),
-        # A fuzzy id match would accept these against "Do not delete branch".
-        (NEGATIVE, "del"), (NEGATIVE, "dele"),
-        (PLAN, "rev"), (PLAN, "abrot"), (DESTRUCTIVE, "don't delete"),
+        (PLAN, "approve here"), (PLAN, "plan"), (PLAN, "start implementation now"),
+        (NEGATIVE, "do delete branch"), (NEGATIVE, "do delete"), (NEGATIVE, "delete branch"),
+        (NEGATIVE, "not delete"), (NEGATIVE, "del"), (NEGATIVE, "dele"),
+        (PLAN, "a"), (PLAN, "abrot task"), (DESTRUCTIVE, "don't delete"),
         (DESTRUCTIVE, "do NOT delete the branch"), (DESTRUCTIVE, "never delete"),
-        (DESTRUCTIVE, "delete?"), (DESTRUCTIVE, "de"), (DESTRUCTIVE, "branch"),
+        (DESTRUCTIVE, "delete?"), (DESTRUCTIVE, "branch"),
         (DESTRUCTIVE, "please delete the branch now"), (DESTRUCTIVE, "delete or keep"),
-        (PLAN, "abort?"), (PLAN, "ab"), (PLAN, "task"),
+        (PLAN, "abort?"), (PLAN, "task"), (PLAN, "no"), (PLAN, "not now"),
         (PLAN, "I don't want to start implementation"), (PLAN, "start and abort"),
-        (PLAN, "approve"), (PLAN, "apprvoe"), (PLAN, "unapprove"), (PLAN, "disapprove"),
-        (DESTRUCTIVE, "kep"), (PLAN, "start"),
-        # Only the question/hedge check refuses these: "branch?" is one edit
-        # from "branch", and "no merg" aligns word for word.
+        (PLAN, "apprvoe"), (PLAN, "unapprove"), (PLAN, "disapprove"),
+        (PLAN, "strat implementaion"), (PLAN, "reviese plan"),
+        (DESTRUCTIVE, "kep"), (DESTRUCTIVE, "delte branch"),
         (DESTRUCTIVE, "delete branch?"), (PLAN, "start impl?"),
         (opts(("no_merge", "No merge"), ("merge", "Merge")), "no merg"),
-        # Non-ASCII question marks are questions too ("implementation？" is
-        # one edit from "implementation").
+        (PLAN, "start implementation?"),
         (PLAN, "start implementation？"), (PLAN, "¿start impl"),
         (PLAN, "start impl؟"), (PLAN, "start implementation⁇"),
         (PLAN, "start implementation‽"),
-        # Punctuation alone normalizes to nothing; "A" is all filler.
+        # Punctuation alone normalizes to nothing.
         (opts(("a", "A"), ("b", "B")), "!"), (opts(("a", "A"), ("b", "B")), "``"),
     ]
     ACCEPTED = [
         (DESTRUCTIVE, "delete", "delete", "exact"),
         (DESTRUCTIVE, "Delete branch.", "delete", "normalized"),
         (DESTRUCTIVE, "keep", "keep", "exact"),
-        (DESTRUCTIVE, "del branch", "delete", "fuzzy"),
-        (DESTRUCTIVE, "delte branch", "delete", "fuzzy"),
+        (DESTRUCTIVE, "de", "delete", "word_start"),
+        (DESTRUCTIVE, "del branch", "delete", "word_start"),
+        (PLAN, "start", "approve_start", "word_start"),
+        (PLAN, "s", "approve_start", "word_start"),
+        (PLAN, "start impl", "approve_start", "word_start"),
+        (PLAN, "st i", "approve_start", "word_start"),
+        (PLAN, "r", "revise", "word_start"),
+        (PLAN, "rev", "revise", "word_start"),
         (PLAN, "Revise", "revise", "normalized"),
         (PLAN, "revise plan", "revise", "normalized"),
         (PLAN, "abort task", "abort", "normalized"),
-        (PLAN, "abrot task", "abort", "fuzzy"),
-        (PLAN, "approve stop here", "approve_stop", "fuzzy"),
+        (PLAN, "ab", "abort", "word_start"),
+        (PLAN, "approve", "approve_stop", "word_start"),
+        (PLAN, "approve and", "approve_stop", "word_start"),
+        (PLAN, "approve and stop", "approve_stop", "word_start"),
+        (PLAN, "approve stop", "approve_stop", "normalized"),
+        (PLAN, "approve st", "approve_stop", "word_start"),
+        (PLAN, "app s h", "approve_stop", "word_start"),
+        (PLAN, "approve stop here", "approve_stop", "word_start"),
         (PLAN, "Start implementation!", "approve_start", "normalized"),
-        (PLAN, "reviese plan", "revise", "fuzzy"),
+        (NEGATIVE, "do", "delete", "word_start"),
+        (NEGATIVE, "k", "keep", "word_start"),
         (NEGATIVE, "do not delete branch", "delete", "normalized"),
     ]
 
@@ -985,57 +1050,21 @@ class ChoiceMatchTests(unittest.TestCase):
             self.store.submit(sid, "decision", "!", "codex_prompt_model_forwarded")
         self.assertEqual(self.store.status(sid)["answers"], {})
 
-    def test_long_paste_never_runs_unbounded_edit_distance(self):
-        from aitask_questions import store as module
+    def test_long_paste_is_refused(self):
         big = opts(*[(f"o{i}", "x" + "y" * 199) for i in range(500)])
-        calls = []
-        real = module._osa
+        for paste in ["x" + "y" * 19999, " ".join(["xy"] * 5000), "x" + "y" * 198 + "z"]:
+            self.assertIn("unknown choice", self.refused(big, paste))
 
-        def counted(a, b, limit):
-            calls.append((len(a), len(b), limit))
-            return real(a, b, limit)
-        with patch("aitask_questions.store._osa", counted):
-            for paste in ["x" + "y" * 19999, " ".join(["xy"] * 5000)]:
-                self.refused(big, paste)
-            self.assertEqual(calls, [])  # lopsided words never reach _osa
-            # Equal-length long words do, but only inside the edit budget band.
-            self.assertIn("ambiguous choice", self.refused(big, "x" + "y" * 198 + "z"))
-        self.assertTrue(calls and all(limit == 2 for _, _, limit in calls))
-
-    def test_banded_edit_distance_matches_the_full_table(self):
-        from aitask_questions.store import _osa
-
-        def full(a, b):
-            d = [[i + j if not i * j else 0 for j in range(len(b) + 1)] for i in range(len(a) + 1)]
-            for i in range(1, len(a) + 1):
-                for j in range(1, len(b) + 1):
-                    d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1,
-                                  d[i - 1][j - 1] + (a[i - 1] != b[j - 1]))
-                    if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
-                        d[i][j] = min(d[i][j], d[i - 2][j - 2] + 1)
-            return d[-1][-1]
-        rng = random.Random(2330)
-        for _ in range(3000):
-            a, b = ("".join(rng.choice("abc") for _ in range(rng.randint(0, 9))) for _ in "ab")
-            for limit in (0, 1, 2, 3):
-                self.assertEqual(_osa(a, b, limit), min(full(a, b), limit + 1), (a, b, limit))
-
-    def test_no_punctuation_or_symbol_is_absorbed_by_a_typo_edit(self):
-        # Every punctuation/symbol character, appended to a label: the result
-        # is either the label up to normalization (trailing .!, and quotes
-        # are stripped) or refused — never a fuzzy match that edited it away.
-        fuzzy = []
+    def test_punctuation_and_symbols_exclude_word_start_matching(self):
+        # Inside a word, punctuation and symbols survive normalization apart
+        # from the two word separators. Each reply would match the prefix
+        # without the guard, since its label contains the same character.
         for code in range(sys.maxunicode + 1):
             ch = chr(code)
-            if unicodedata.category(ch)[0] not in "PS":
+            if ch in "_-" or unicodedata.category(ch)[0] not in "PS":
                 continue
-            try:
-                _, provenance = match_choice(PLAN, "start implementation" + ch)
-            except QuestionError:
-                continue
-            if provenance["match"] == "fuzzy":
-                fuzzy.append(f"U+{code:04X}")
-        self.assertEqual(fuzzy, [])
+            with self.subTest(character=f"U+{code:04X}"):
+                self.refused(opts(("start", f"Star{ch}t implementation")), f"star{ch}t imp")
 
     def test_question_marks_leave_the_question_open_without_a_receipt(self):
         for mark in ["⁇", "‽", "？", "?"]:
@@ -1089,7 +1118,7 @@ class ChoiceMatchTests(unittest.TestCase):
         reason = self.refused(go, "GO")
         self.assertIn('answer with one of: "Go", "go"', reason)
         self.assert_suggestions_select_their_choice(go, reason)
-        self.assert_suggestions_select_their_choice(PLAN, self.refused(PLAN, "approve"))
+        self.assert_suggestions_select_their_choice(PLAN, self.refused(PLAN, "approve here"))
 
     def test_reasons_name_ids_where_labels_collide_and_stay_bounded(self):
         same = opts(*[(f"s{i}", "Same") for i in range(25)]) + opts(("other", "Other"))
@@ -1106,7 +1135,7 @@ class ChoiceMatchTests(unittest.TestCase):
         self.assertEqual(self.matched(same, "s0"), ("s0", "exact"))
         # Distinct labels are named alone.
         self.assertIn('answer with one of: "Start implementation", "Revise plan"',
-                      self.refused(PLAN, "approve"))
+                      self.refused(PLAN, "approve here"))
 
     def test_false_accept_and_false_refuse_table(self):
         for options, value in self.REFUSED:
@@ -1259,7 +1288,7 @@ class OtherAnswerTests(unittest.TestCase):
         sid = self.open([other_choice(options=PLAN)])
         done = self.store.submit(sid, "q", "start impl", self.PROMPT)
         self.assertEqual((done["answers"]["q"]["value"], done["answers"]["q"]["match"]),
-                         ("approve_start", "fuzzy"))
+                         ("approve_start", "word_start"))
         for reply, want in [("Revise plan", "exact"), ("ABORT TASK", "normalized")]:
             sid = self.open([other_choice(options=PLAN)], opening=reply)
             self.assertEqual(self.store.submit(sid, "q", reply, self.PROMPT)["answers"]["q"]["match"], want)
