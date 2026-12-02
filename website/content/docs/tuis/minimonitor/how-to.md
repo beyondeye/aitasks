@@ -53,7 +53,7 @@ Any pane that is **not** an agent — a shell, a log, a window you renamed off t
 
 Each agent card in the list shows:
 
-- An agent mark: **★** when the agent is prioritized, **P** when it is parked, dim **☆** when neither. In the list this is **display only** — it shows marks set from [`ait monitor`]({{< relref "/docs/tuis/monitor" >}}) or from another project, and `Space` here marks the *followed* agent instead (see [How to Mark an Agent as Prioritized](#how-to-mark-an-agent-as-prioritized)). A parked card shows only the **P**, the name and a dim `parked`; a [frozen]({{< relref "/docs/tuis/frozenagent" >}}) card shows the mark plus a cyan **F**, the name and a dim `frozen`, or the sitrep state (`drop ok`, `unharvested`, …) in place of `frozen` once it has been read. Press **P** to hide parked and frozen agents from this list
+- An agent mark: **★** when the agent is prioritized, **P** when it is parked, dim **☆** when neither. In the list this is **display only** — it shows marks set from [`ait monitor`]({{< relref "/docs/tuis/monitor" >}}) or from another project, and `Space` here marks the *followed* agent instead (see [How to Mark an Agent as Prioritized](#how-to-mark-an-agent-as-prioritized)). A parked card shows only the **P**, the name and a dim `parked`; a [frozen]({{< relref "/docs/tuis/frozenagent" >}}) card shows the mark plus a cyan **F**, the name and a dim `frozen`, or the sitrep state (`drop ok`, `unharvested`, …) in place of `frozen` once it has been read. To hide parked and frozen agents from this list, switch the filter to `active` — see [How to Filter the List by Phase or State](#how-to-filter-the-list-by-phase-or-state)
 - A status dot: **green** when the agent has produced recent output, **magenta** when it is waiting for your input, **blue** when its task is finished, **yellow** when it is idle
 - The agent window name without the agent prefix — `agent-pick-42` shows as `pick-42`, since every card in this list carries that prefix. A name too long for the row is shortened at its end with `…`. The pinned card for the agent you follow, and cards in the **other** section, show the full window name
 - A matching label: `PROMPT <t>` when the agent is waiting for you, `ASKED? <t>` with a hollow dot **○** when a workflow question is waiting in this pane or in another Codex you started by hand in the same project, `DONE <t>` when its task is finished, or `IDLE <t>` when the pane has been quiet longer than `tmux.monitor.idle_threshold_seconds` (default 5 seconds). `<t>` is the time since the pane's output last changed — not how long it has been in that state — in at most four characters: seconds up to `999s`, then whole minutes up to `240m`, then whole hours up to `999h`, always rounded down. `DONE` reflects the pane's *task* — its status reads `Done`, or it has been archived — so an agent still printing output after its task landed reads `DONE`, while an agent waiting on you reads `PROMPT` even when its task is done
@@ -79,7 +79,7 @@ At narrow pane widths the line sheds detail in a fixed order, so the counts are 
 
 A card in the **other** section is deliberately much plainer — a dim `○`, the window name, and the pane's current command (`○ zsh  nvim`). It carries no mark, status dot, status label, task title or gate line, because none of those mean anything for a pane that is not an agent, and the ~40-column sidebar has no room to spare for them.
 
-The header bar at the top of the pane shows either `multi: 2s · 5a 1 awaiting 2d 1 idle` when the multi-session view is active, or `<session>  5 agents 2d 1 idle` when the view is restricted to the attached session. The three counters — waiting for input, done (shown compactly as `Nd`), and idle — each disappear when zero, and every agent still being watched falls into exactly one of them. Two further terms sit beside them for agents that are *not* being watched: `Np` parked and `Nf` frozen. Both are disjoint from the three above and from each other (an agent that is both frozen and marked parked is counted once, as frozen), and both are shown whether or not **P** is hiding those rows — they are the one place a hidden agent is still accounted for. See [How to Toggle the Multi-Session View](#how-to-toggle-the-multi-session-view) below.
+The header bar at the top of the pane shows either `multi: 2s · 5a 1 awaiting 2d 1 idle` when the multi-session view is active, or `<session>  5 agents 2d 1 idle` when the view is restricted to the attached session. The three counters — waiting for input, done (shown compactly as `Nd`), and idle — each disappear when zero, and every agent still being watched falls into exactly one of them. Two further terms sit beside them for agents that are *not* being watched: `Np` parked and `Nf` frozen. Both are disjoint from the three above and from each other (an agent that is both frozen and marked parked is counted once, as frozen), and both are shown whatever the list filter hides — they are the one place a hidden agent is still accounted for. See [How to Toggle the Multi-Session View](#how-to-toggle-the-multi-session-view) below.
 
 ### Mouse Support
 
@@ -103,7 +103,7 @@ All keyboard actions documented below remain available.
 
 - **Up** / **Down** — Move focus between agent cards within the list.
 - **Shift+Up** / **Shift+Down** — Jump to the previous / next project's agents — see [How to Jump Between Projects](#how-to-jump-between-projects).
-- **Shift+Left** / **Shift+Right** — Narrow the list to one workflow phase or to parked / frozen agents — see [How to Filter the List by Phase or State](#how-to-filter-the-list-by-phase-or-state).
+- **Shift+Left** / **Shift+Right** — Narrow the list to active agents, one workflow phase, or parked and frozen agents — see [How to Filter the List by Phase or State](#how-to-filter-the-list-by-phase-or-state).
 - The key-hint band at the bottom summarizes the navigation and action keys — see [How to Collapse the Key Hints or Open the Full Key Help](#how-to-collapse-the-key-hints-or-open-the-full-key-help).
 
 When minimonitor is shown as a side split next to an agent, it auto-selects the card for that agent whenever the minimonitor pane regains terminal focus — so the focused card always reflects the neighbor you are working with, unless you explicitly moved focus somewhere else.
@@ -328,7 +328,7 @@ When you are following many agents, some matter more than others. Press **Space*
 
 **Parking the followed agent does not stop this minimonitor watching it.** Parking is a signal to *other* monitors' lists — it takes the agent out of them and stops them checking it. This pane is bound to that one agent, so its pinned card keeps updating, and **L**, **c** and the shadow companion all keep working exactly as before. The pinned card simply shows **P** instead of ★ or ☆.
 
-Press **P** to hide parked **and frozen** agents from the scrollable list, and **P** again to show them — it is one filter over both kinds of set-aside agent, not two. With them hidden you cannot unpark from the list — reveal them first, then use `Space` in [`ait monitor`]({{< relref "/docs/tuis/monitor" >}}), where **Space** acts on the focused card.
+To hide parked **and frozen** agents from the scrollable list, switch the [filter](#how-to-filter-the-list-by-phase-or-state) to `active`; `inactive` lists only them. To unpark an agent other than the one you follow, use `Space` in [`ait monitor`]({{< relref "/docs/tuis/monitor" >}}), where **Space** acts on the focused card.
 
 The cards in the scrollable list show marks but cannot be toggled from here — to mark some *other* agent, use [`ait monitor`]({{< relref "/docs/tuis/monitor" >}}), where **Space** acts on the focused card.
 
@@ -338,7 +338,7 @@ The marks are stored **per user, outside every repository**, in `~/.config/aitas
 
 Each mark is keyed by the pair *(project root, tmux window name)*, so two projects that happen to run identically-named agent windows never share a mark.
 
-A **prioritized** mark is purely visual: it does not reorder the list or change any counter. A **parked** mark is not — it takes the agent out of the three watched counters and into the `Np` term, and **P** hides its row.
+A **prioritized** mark is purely visual: it does not reorder the list or change any counter. A **parked** mark is not — it takes the agent out of the three watched counters and into the `Np` term, and the `active` filter hides its row.
 
 **Automatic cleanup.** You never have to unmark stale entries by hand:
 
@@ -439,19 +439,22 @@ Each project's agents sit together under their own `── <session_name> ──
 
 Press **Shift+Right** to narrow the list to one kind of agent, and press it again to move on to the next kind:
 
-`all` → `PLAN` → `IMPLEMENT` → `POSTIMPL` → `parked` → `frozen` → back to `all`
+`all` → `active` → `PLAN` → `IMPLEMENT` → `POSTIMPL` → `inactive` → back to `all`
 
-**Shift+Left** walks the same cycle backwards, so from `all` it goes straight to `frozen`.
+**Shift+Left** walks the same cycle backwards, so from `all` it goes straight to `inactive`.
 
+- **`active`** shows every agent that is neither parked nor frozen, and keeps the **other** section.
 - **`PLAN` / `IMPLEMENT` / `POSTIMPL`** show only the live agents whose task is in that [workflow phase](#how-to-read-the-agent-list). An agent whose phase cannot be told (`unknown`), or that has no task, matches none of them, and neither do parked or frozen agents. The phase is **advisory**: the filter narrows what you see and never changes what any key does.
-- **`parked`** shows only parked agents and **`frozen`** only frozen ones. An agent that is both is shown under `frozen`, the same way its card reads `frozen`. These two show their agents even while **P** is hiding parked and frozen agents — the filter you picked wins.
-- Under any filter other than `all`, the **other** section is hidden, since those panes have no phase or state.
+- **`inactive`** shows parked **and** frozen agents together. Each card still reads `parked` or `frozen`; an agent that is both reads `frozen`.
+- Under the phase stops and `inactive`, the **other** section is hidden, since those panes have no phase or state.
 
-While a filter is active, a line just above the list names it together with the keys that change it — `filter: IMPLEMENT  ⇧←→`. At `all` the line disappears and the list gets its row back. Each change also shows a short notice.
+While a filter is active, a line just above the list names it together with the keys that change it — `filter: IMPLEMENT  ⇧←→`. At `all` the line disappears and the list gets its row back. A change you make with the keys also shows a short notice in that pane.
 
 Changing the filter selects the first agent of the new list and scrolls it into view, even if you were scrolled far down or pinned to the bottom before.
 
-The filter is in-memory only: a new minimonitor always starts at `all`, so a filter you forgot about can never hide agents after a restart. It is separate from **P**, which keeps its own on/off state.
+The filter is **shared by every minimonitor on the same tmux server**: change it in one pane and the others switch to it at their next refresh, selecting their first result the same way; they update the line above the list without a notice. A newly opened minimonitor starts on the shared filter, and a key pressed before it has read that filter steps from the shared one. The filter lasts until that tmux server exits, and the line above the list always names any filter other than `all`, so a forgotten filter cannot hide agents silently.
+
+If a change cannot be saved to tmux, a warning appears. The pane keeps showing your filter until it next reads the shared one, then switches to it; while tmux cannot be read either, it keeps yours. Pressing **q** while a change is still being saved waits a few seconds for it. Pressing a filter key during that wait cancels the quit. If the change is not saved in time, the minimonitor stays open with a warning, and **q** again quits. [`ait monitor`]({{< relref "/docs/tuis/monitor" >}}) does not take part: its own **P** key is separate.
 
 ### How to Collapse the Key Hints or Open the Full Key Help
 
@@ -519,8 +522,7 @@ All actions below are also available via mouse — see [Mouse Support](#mouse-su
 | `c` | Pick the shadow's concerns and copy the selected ones to the clipboard (inside the picker: `r` rejects a concern, `t` spins one off as its own draft task, `e` edits the outgoing payload before it is copied, `R` reviews the rejected list, `u` shows any lines that could not be parsed) |
 | `L` | Arm or disarm the [auto-recheck loop](#how-to-run-the-auto-recheck-loop) — minimonitor asks the shadow for a fresh review round once the followed agent settles |
 | `Space` | Cycle the mark on the **followed** agent (the one pinned at the top): unmarked → `★` prioritized → `P` parked → unmarked. Shared across all your projects |
-| `P` | Hide or show parked **and frozen** agents in the scrollable list |
-| `Shift+Left` / `Shift+Right` | [Filter the list](#how-to-filter-the-list-by-phase-or-state) by workflow phase (`PLAN`, `IMPLEMENT`, `POSTIMPL`) or to parked / frozen agents; cycles both ways and wraps |
+| `Shift+Left` / `Shift+Right` | [Filter the list](#how-to-filter-the-list-by-phase-or-state): `active`, a workflow phase (`PLAN`, `IMPLEMENT`, `POSTIMPL`), or `inactive` (parked and frozen); cycles both ways, wraps, and is shared by every minimonitor on the tmux server |
 | `f` | Freeze the **followed** agent — its process ends, its output is captured (confirms first) |
 | `Z` | Freeze every agent on this machine, across all projects (confirms, naming the count) |
 | `h` | Harvest the **followed** agent's wrap-up into the sitrep todo list, show what was captured, then offer to close the agent |

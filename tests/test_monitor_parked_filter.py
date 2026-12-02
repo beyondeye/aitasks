@@ -234,7 +234,9 @@ class MountedParkedRowTests(_Fixture):
 
 
 class ListFilterTests(_Fixture):
-    """AC3 — `P` hides and re-shows, in both apps, in memory."""
+    """AC3 — `P` hides and re-shows, in memory. Full monitor only since t2418:
+    the minimonitor folded it into its `active` / `inactive` filter stops
+    (tests/test_minimonitor_filter_and_jump.py)."""
 
     def _agents_in_list(self, app) -> list[str]:
         """Re-run the partition `_rebuild_pane_list` performs, without a DOM."""
@@ -246,7 +248,7 @@ class ListFilterTests(_Fixture):
         ]
 
     def test_the_filter_hides_and_reshows(self):
-        for cls in BOTH_APPS:
+        for cls in (MonitorApp,):
             with self.subTest(app=cls.__name__):
                 self.park("agent-p")
                 app = self.app(cls, [
@@ -275,23 +277,25 @@ class ListFilterTests(_Fixture):
         a._hide_inactive = True
         self.assertFalse(b._hide_inactive)
 
-    def test_p_is_bound_in_both_apps_and_free_of_a_collision(self):
-        for cls in BOTH_APPS:
-            with self.subTest(app=cls.__name__):
-                pairs = [(b.key, b.action) for b in cls.BINDINGS]
-                self.assertIn(("P", "toggle_parked_visibility"), pairs)
-                self.assertEqual(
-                    [k for k, _ in pairs].count("P"), 1,
-                    "P is bound twice — one of them is unreachable",
-                )
+    def test_p_is_bound_in_the_monitor_and_free_of_a_collision(self):
+        pairs = [(b.key, b.action) for b in MonitorApp.BINDINGS]
+        self.assertIn(("P", "toggle_parked_visibility"), pairs)
+        self.assertEqual(
+            [k for k, _ in pairs].count("P"), 1,
+            "P is bound twice — one of them is unreachable",
+        )
 
-    def test_the_minimonitor_hint_row_exists(self):
-        """Minimonitor renders no Footer, so its hints ARE its binding surface;
-        the parity audit in test_minimonitor_concern_action fails a binding
-        without one. Pinned here too so the reason travels with the feature."""
+    def test_the_minimonitor_has_no_P(self):
+        """t2418 merged `P` into the minimonitor's shift+arrow filter, so the
+        key, the action and its hint segment are all gone there. Its hints ARE
+        its binding surface (no Footer), so the hint is pinned too."""
         from monitor import minimonitor_app as mm
-        self.assertIn("P:", mm.KEY_HINTS_TEXT)
-        self.assertIn("parked", mm.KEY_HINTS_TEXT)
+        self.assertEqual([b for b in MiniMonitorApp.BINDINGS if b.key == "P"],
+                         [])
+        self.assertNotIn("toggle_parked_visibility",
+                         {b.action for b in MiniMonitorApp.BINDINGS})
+        self.assertNotIn("P:", mm.KEY_HINTS_TEXT)
+        self.assertNotIn("parked/frozen", mm.KEY_HINTS_TEXT)
 
 
 class FocusHandoffTests(_Fixture):
@@ -593,7 +597,7 @@ class AutoSwitchTests(_Fixture):
 
 class VisibilityActionTests(_Fixture):
     def test_the_action_flips_notifies_and_repaints(self):
-        for cls in BOTH_APPS:
+        for cls in (MonitorApp,):
             with self.subTest(app=cls.__name__):
                 app = self.app(cls, [snapshot("agent-p", parked=True)])
                 notes: list[str] = []

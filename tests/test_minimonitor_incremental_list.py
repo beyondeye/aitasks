@@ -296,11 +296,13 @@ class FullRebuildTests(unittest.TestCase):
             app.set_panes(list(reversed(CARD_IDS)))
         self._assert_rebuilt(*self._run_change(change))
 
-    def test_hide_inactive_toggle_rebuilds(self):
+    def test_active_filter_rebuilds(self):
+        """The minimonitor's parked/frozen hiding is the `active` filter stop
+        since t2418 (it no longer reads the mixin's `P` flag)."""
         async def change(app, container, pilot):
             app.parked_ids = {"%5"}
             await _tick(app, pilot)            # parked but shown: same set
-            app._hide_inactive = True
+            app._status_filter = "active"
         before, after = self._run_change(change)
         self._assert_rebuilt(before, after)
         self.assertNotIn("%5", after)

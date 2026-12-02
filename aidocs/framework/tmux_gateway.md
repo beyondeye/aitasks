@@ -492,6 +492,18 @@ helper session by the control client that creates it, in the same command list
 as `new-session`. It marks a helper this framework owns. Read it only with
 `tmux_exec.control_helper_owned` (see *Exec strategy*); it dies with the session.
 
+One **server** option belongs here as well: `@aitask_minimonitor_filter`, the
+list filter shared by every minimonitor on a tmux server (`all`, `active`,
+`PLAN`, `IMPLEMENT`, `POSTIMPL`, `inactive`). The minimonitor writes it with
+`set-option -s` when the user cycles the filter and reads it with
+`show-options -sqv`, both through its monitor's `tmux_run_async`, in workers its
+refresh never awaits. It is never cleared: it dies with the server, and an
+unset option reads rc 0 and empty, which means `all`. tmux stores any string, so
+the reader validates (`_validate_shared_filter`): an unknown value reads `all`,
+the value that hides nothing. The server table is separate from the global
+session table (`-g`), so no session option of the same name can shadow it.
+Pinned against a real server in `tests/test_minimonitor_shared_filter_live.py`.
+
 `respawn-pane` and `run-shell -b` are ordinary gateway calls like everything
 else here. Sent through a monitor's control client, `run-shell -b` carries an
 explicit `-t` so the job starts in the project session's cwd, not the helper's. `run-shell -b` in particular is how a TUI dispatches an operation that

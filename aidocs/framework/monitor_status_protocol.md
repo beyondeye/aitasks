@@ -589,6 +589,12 @@ a rule, and each rule has a consequence for this protocol.
   view goes through the same projection as the bulk path — including the
   monitor's fast preview route (`_project_snapshots`), whose `refresh` result is
   live whenever another subscriber pins that agent.
+- **The minimonitor's list filter is not a protocol setting.** Its shift+arrow
+  filter (`active`, a phase, `inactive`) is client view state applied by the
+  client, like `M`, and is shared between minimonitors through the tmux server
+  option `@aitask_minimonitor_filter` (see `tmux_gateway.md`), never through the
+  status server — so it works the same in in-process fallback mode. Adopting a
+  peer's change re-renders with a read-only refresh and requests no scan.
 - **Behaviour change of a shared compare mode.** `d` in one client, or applink's
   `cycle_compare_mode`, changes that pane's idle verdict for every client.
 - **applink's own pane.** applink never marks its own pane, so on every

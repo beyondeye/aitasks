@@ -7,7 +7,8 @@ Two features share this module because they share one fixture — the REAL
 the restore all run for real.
 
 * **shift+left / shift+right** cycle `_status_filter` through
-  `all → PLAN → IMPLEMENT → POSTIMPL → parked → frozen → all`. A filter change
+  `all → active → PLAN → IMPLEMENT → POSTIMPL → inactive → all` (t2418 merged
+  the old `P` toggle into `active` / `inactive`). A filter change
   is NAVIGATION, not a passive refresh: `FilterTransitionTests` drives two
   disjoint, overflowing result sets and pins that the first result is selected
   AND on screen. `test_the_passive_restore_alone_loses_the_selection` is the
@@ -206,8 +207,8 @@ class FilterCycleTests(unittest.TestCase):
 
         seen, back = _run(MIXED, scenario, phases=MIXED_PHASES)
         self.assertEqual(
-            seen, ["PLAN", "IMPLEMENT", "POSTIMPL", "parked", "frozen", "all"])
-        self.assertEqual(back, ["frozen"], "shift+left from `all` must wrap")
+            seen, ["active", "PLAN", "IMPLEMENT", "POSTIMPL", "inactive", "all"])
+        self.assertEqual(back, ["inactive"], "shift+left from `all` must wrap")
 
 
 class FilterSelectionTests(unittest.TestCase):
@@ -233,25 +234,51 @@ class FilterSelectionTests(unittest.TestCase):
             self.assertNotIn("%unk", listed)
             self.assertNotIn("%notask", listed)
 
-    def test_parked_and_frozen_stops_are_exclusive_frozen_wins(self):
-        self.assertEqual(self._listing("parked")[0], ["%parked"])
-        self.assertEqual(self._listing("frozen")[0], ["%frozen", "%both"])
+    def test_inactive_lists_parked_and_frozen_together(self):
+        """One stop for both states (t2418); a pane that is both is listed
+        once, and its card still renders `frozen`."""
+        listed, entries = self._listing("inactive")
+        self.assertEqual(listed, ["%parked", "%frozen", "%both"])
+        both = next(e for e in entries if e.kind == "card" and e.key == "%both")
+        self.assertIn("frozen", both.text.plain if hasattr(both.text, "plain")
+                      else str(both.text))
 
-    def test_explicit_parked_frozen_stops_override_P(self):
-        self.assertEqual(self._listing("parked", hide_inactive=True)[0],
-                         ["%parked"])
-        self.assertEqual(self._listing("frozen", hide_inactive=True)[0],
-                         ["%frozen", "%both"])
+    def test_active_lists_every_live_agent_and_the_other_section(self):
+        """`active` = neither parked nor frozen, and it keeps the OTHER
+        section, as the old `P`-hidden view did."""
+        listed, entries = self._listing("active")
+        # Agents sort by window name; the OTHER section always comes last.
+        self.assertEqual(sorted(listed[:-1]),
+                         sorted(["%plan", "%impl", "%post", "%unk", "%notask"]))
+        self.assertEqual(listed[-1], "%shell")
+        self.assertTrue(any(e.kind == "header" for e in entries),
+                        "the `other (N)` header vanished under `active`")
 
-    def test_all_keeps_P_semantics(self):
+    def test_phase_stops_hide_inactive_rows(self):
+        for status_filter in ("PLAN", "IMPLEMENT", "POSTIMPL"):
+            with self.subTest(status_filter=status_filter):
+                listed = self._listing(status_filter)[0]
+                for pane in ("%parked", "%frozen", "%both"):
+                    self.assertNotIn(pane, listed)
+
+    def test_the_mixins_P_state_is_ignored(self):
+        """The minimonitor has no `P` (t2418): a `_hide_inactive` left set
+        (e.g. by a stray action call) must not hide anything here."""
+        for status_filter in mm._STATUS_FILTERS:
+            with self.subTest(status_filter=status_filter):
+                self.assertEqual(
+                    self._listing(status_filter, hide_inactive=True)[0],
+                    self._listing(status_filter)[0])
         listed = self._listing("all", hide_inactive=True)[0]
-        self.assertNotIn("%parked", listed)
-        self.assertNotIn("%frozen", listed)
-        self.assertIn("%unk", listed)
+        self.assertIn("%parked", listed)
+        self.assertIn("%frozen", listed)
         self.assertIn("%shell", listed)   # OTHER section under `all`
 
-    def test_other_section_hidden_under_any_filter(self):
-        for status_filter in mm._STATUS_FILTERS[1:]:
+    def test_other_section_hidden_outside_all_and_active(self):
+        hiding = [f for f in mm._STATUS_FILTERS
+                  if f not in mm._OTHER_PANE_FILTERS]
+        self.assertEqual(hiding, ["PLAN", "IMPLEMENT", "POSTIMPL", "inactive"])
+        for status_filter in hiding:
             with self.subTest(status_filter=status_filter):
                 listed, entries = self._listing(status_filter)
                 self.assertNotIn("%shell", listed)
@@ -297,11 +324,11 @@ class FilterIndicatorTests(unittest.TestCase):
         async def scenario(app, pilot):
             line = app.query_one("#mini-filter-status")
             out = [(line.display, line.region.height)]
-            await pilot.press("shift+right", "shift+right")
+            await pilot.press("shift+right", "shift+right", "shift+right")
             await _settle(pilot)
             out.append((line.display, line.region.height,
                         str(app._filter_banner_text())))
-            await pilot.press("shift+left", "shift+left")
+            await pilot.press("shift+left", "shift+left", "shift+left")
             await _settle(pilot)
             out.append((line.display, line.region.height))
             return out
@@ -339,7 +366,7 @@ class FilterTransitionTests(unittest.TestCase):
     """A filter change selects the first result AND shows it (review finding)."""
 
     async def _to_plan_bottom(self, app, pilot, *, pin):
-        await pilot.press("shift+right")            # all -> PLAN
+        await pilot.press("shift+right", "shift+right")  # all -> active -> PLAN
         await app._refresh_data()
         await _settle(pilot)
         container = _container(app)
@@ -440,7 +467,10 @@ class FilterTransitionTests(unittest.TestCase):
     def test_a_missed_change_re_ticks_once(self):
         app = mm.MiniMonitorApp.__new__(mm.MiniMonitorApp)
         calls = []
-        app.call_later = lambda fn: calls.append(fn)
+        # Off-pump and read-only since t2418 — never `call_later`, whose
+        # `scan=True` default would put a peer's change on the input queue.
+        app.call_later = lambda fn: self.fail("the re-tick used call_later")
+        app._dispatch_filter_refresh = lambda: calls.append(1) or True
         app._filter_nav_target = "IMPLEMENT"
         app._entries_filter = "PLAN"
         app._maybe_retick_for_filter()

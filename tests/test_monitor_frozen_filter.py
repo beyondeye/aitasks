@@ -370,7 +370,13 @@ class FrozenRowRenderTests(_Fixture):
 
 
 class UnifiedFilterTests(_Fixture):
-    """One key, one list — `P` hides parked AND frozen."""
+    """One filter over both states — parked AND frozen hide together.
+
+    The full monitor's `P` toggles it; the minimonitor (t2418) reaches the same
+    two views through its shift+arrow cycle: `active` hides both kinds and
+    `inactive` lists only them. `hide=True` maps to `active` there and
+    `hide=False` to `all`.
+    """
 
     def _listed(self, cls, snaps, *, hide: bool) -> list[str]:
         """Pane ids the app's REAL rebuild mounts, in order.
@@ -392,7 +398,7 @@ class UnifiedFilterTests(_Fixture):
         app.query_one = lambda *a, **k: container
         app._own_window_index = None
         app._gate_cache = _FakeGateCache()
-        app._hide_inactive = hide
+        app._status_filter = "active" if hide else "all"
         asyncio.run(app._rebuild_pane_list())
         from monitor.minimonitor_app import MiniPaneCard
         return [w.pane_id for w in container.mounted
@@ -462,15 +468,35 @@ class UnifiedFilterTests(_Fixture):
                                                           parked=True)))
                 self.assertFalse(app._is_inactive(snapshot("agent-live")))
 
-    def test_p_is_bound_once_in_both_apps_and_keeps_its_action_id(self):
+    def test_the_minimonitor_inactive_stop_lists_exactly_both_states(self):
+        """The other half of the minimonitor's mapping: `inactive` shows the
+        parked AND the frozen row, and no live one."""
+        snaps = [snapshot("agent-live"),
+                 snapshot("agent-p", parked=True, pane_id="%2",
+                          window_index="2"),
+                 snapshot("agent-f", frozen=True, pane_id="%3",
+                          window_index="3")]
+        container = _FakeContainer()
+        app = self.app(MiniMonitorApp, snaps)
+        app.query_one = lambda *a, **k: container
+        app._own_window_index = None
+        app._gate_cache = _FakeGateCache()
+        app._status_filter = "inactive"
+        asyncio.run(app._rebuild_pane_list())
+        from monitor.minimonitor_app import MiniPaneCard
+        self.assertEqual(sorted(w.pane_id for w in container.mounted
+                                if isinstance(w, MiniPaneCard)), ["%2", "%3"])
+
+    def test_p_is_bound_once_in_the_monitor_and_keeps_its_action_id(self):
         """The action string is a PERSISTED key-override identifier
         (`keybinding_registry` resolves overrides by it), so it must not follow
-        the `_hide_inactive` rename. Only the label widened."""
-        for cls in BOTH_APPS:
-            with self.subTest(app=cls.__name__):
-                bound = [b for b in cls.BINDINGS if b.key == "P"]
-                self.assertEqual(len(bound), 1)
-                self.assertEqual(bound[0].action, "toggle_parked_visibility")
+        the `_hide_inactive` rename. Only the label widened. The minimonitor
+        has no `P` since t2418."""
+        bound = [b for b in MonitorApp.BINDINGS if b.key == "P"]
+        self.assertEqual(len(bound), 1)
+        self.assertEqual(bound[0].action, "toggle_parked_visibility")
+        self.assertEqual([b for b in MiniMonitorApp.BINDINGS if b.key == "P"],
+                         [])
 
     def test_no_separate_frozen_filter_key_exists(self):
         """The decision was ONE filter. An `F` binding would re-split it."""

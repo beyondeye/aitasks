@@ -266,16 +266,24 @@ class OutcomeTests(_ActionFixture):
     def test_parking_while_hidden_names_the_way_back(self):
         """With the filter on the row is about to vanish, and the only route to
         unparking it is `P` then `Space`. The toast is the one place the user is
-        guaranteed to be looking when that happens (t1685)."""
-        for cls in BOTH_APPS:
-            with self.subTest(app=cls.__name__):
-                app = self.app(cls, reply=(0, "PARKED:/r|agent-t1"))
-                app._hide_inactive = True
-                self.run_sink(app, app._snapshots["%1"])
-                msg = app.notes[0][0]
-                self.assertIn("P", msg)
-                self.assertIn("Space", msg)
-                self.assertIn("unpark", msg.lower())
+        guaranteed to be looking when that happens (t1685). Full monitor only:
+        see the minimonitor test below (t2418)."""
+        app = self.app(MonitorApp, reply=(0, "PARKED:/r|agent-t1"))
+        app._hide_inactive = True
+        self.run_sink(app, app._snapshots["%1"])
+        msg = app.notes[0][0]
+        self.assertIn("P", msg)
+        self.assertIn("Space", msg)
+        self.assertIn("unpark", msg.lower())
+
+    def test_minimonitor_park_toast_never_points_at_P(self):
+        """The minimonitor has no `P` (t2418), and Space parks only the agent
+        it follows, which stays in the docked panel under every filter — so
+        its toast is the plain one even with the mixin's flag left set."""
+        app = self.app(MiniMonitorApp, reply=(0, "PARKED:/r|agent-t1"))
+        app._hide_inactive = True
+        self.run_sink(app, app._snapshots["%1"])
+        self.assertEqual(app.notes[0][0], "Parked agent-t1")
 
     def test_parking_while_shown_says_only_that(self):
         """Negative control for the test above: the longer message must be

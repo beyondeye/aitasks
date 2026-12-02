@@ -20,7 +20,7 @@ An agent can be live, parked or frozen:
 | **Process** | running | running | ended |
 | **Output** | live in its pane | live in its pane | captured and replayed by the viewer |
 | **Costs you** | memory, context, a share of the machine | the same; parking does not touch the process | the agent process and its context are released; the viewer holds the pane, and the capture uses some disk |
-| **In the monitors** | a normal card | hidden by the `P` filter | hidden by the `P` filter |
+| **In the monitors** | a normal card | hidden by `P` in the monitor, or the `active` filter in the minimonitor | hidden by `P` in the monitor, or the `active` filter in the minimonitor |
 | **How you come back** | it is already there | press `Space` once | restore the session, or re-pick the task |
 
 Park an agent you are still waiting on, and freeze one that has delivered.

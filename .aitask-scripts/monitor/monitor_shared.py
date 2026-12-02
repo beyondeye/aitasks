@@ -769,7 +769,9 @@ class AgentMarksMixin:
     #: Whether INACTIVE agents — parked (t1685) or frozen (t1705_7) — are hidden
     #: from the pane list. Per-app-instance and in-memory by design: it is a view
     #: toggle, not a preference, and persisting it would let a forgotten `P` hide
-    #: agents across restarts.
+    #: agents across restarts. Only the FULL monitor binds `P` and reads this;
+    #: the minimonitor folded it into its `active` / `inactive` filter stops
+    #: (t2418) and its list builder ignores it.
     #:
     #: The field is named for what it hides; the ACTION it backs is still
     #: `toggle_parked_visibility` — see `action_toggle_parked_visibility` for why
@@ -1328,6 +1330,20 @@ class AgentMarksMixin:
             timeout=_FREEZE_ONE_TIMEOUT if timeout is None else timeout,
         )
 
+    def _parked_row_hidden_hint(self) -> str | None:
+        """The park toast's "how to get it back" tail, or ``None`` when the
+        parked agent stays visible (t2418).
+
+        The full monitor's default: with `P` hiding inactive agents the row is
+        about to vanish, and the only way back is `P` then Space. The
+        minimonitor overrides this — it has no `P`, and it only ever parks the
+        agent it follows, which lives in its docked panel under every filter.
+        """
+        if self._hide_inactive:
+            return ("hidden. Press P to show parked/frozen agents, then Space "
+                    "to unpark.")
+        return None
+
     async def _cycle_mark_for(self, snap: PaneSnapshot) -> None:
         """Advance ``snap``'s mark one step. The shared write path.
 
@@ -1365,15 +1381,14 @@ class AgentMarksMixin:
         if first.startswith("MARKED:"):
             self.notify(f"Prioritized {window}", timeout=3, markup=False)
         elif first.startswith("PARKED:"):
-            # With the filter on the row is about to vanish, and the only way
-            # back is P then space. Say so here rather than leaving the user to
-            # discover that the agent they just parked cannot be reached.
-            if self._hide_inactive:
-                self.notify(
-                    f"Parked {window} — hidden. Press P to show parked/frozen "
-                    "agents, then Space to unpark.",
-                    timeout=6, markup=False,
-                )
+            # When the host's filter is about to hide the row, say how to get it
+            # back rather than leaving the user to discover that the agent they
+            # just parked cannot be reached. Host-specific (t2418): see
+            # `_parked_row_hidden_hint`.
+            hint = self._parked_row_hidden_hint()
+            if hint:
+                self.notify(f"Parked {window} — {hint}", timeout=6,
+                            markup=False)
             else:
                 self.notify(f"Parked {window}", timeout=3, markup=False)
         elif first.startswith("UNMARKED:"):

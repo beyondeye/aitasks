@@ -18,6 +18,12 @@ the registry keys off the string in ``BINDINGS``, and Textual dispatches
 So the pin is deliberately about the ID, not the label: descriptions are stored
 as a *value* in ``_DEFAULTS`` and are free to change (this one did).
 
+t2418 then REMOVED the action from the minimonitor (its `P` became the `active`
+/ `inactive` stops of the shift+arrow filter). Dropping a binding is not a
+rename: the decision was to accept that a minimonitor-scope override of it is
+silently dropped, and `MinimonitorFilterRemovalTests` pins exactly that, while
+the id stays published — and override-survivable — in the `monitor` scope.
+
 Run: python3 tests/test_shortcut_overrides_survive.py
 """
 
@@ -41,6 +47,9 @@ FILTER_ACTION = "toggle_parked_visibility"
 #: Both apps register their own scope, so an orphaned override in one would be
 #: invisible from the other.
 SCOPES = ("monitor", "minimonitor")
+#: The scopes that still bind the `P` filter (t2418 removed it from the
+#: minimonitor).
+FILTER_SCOPES = ("monitor",)
 
 
 class _RegistryCase(unittest.TestCase):
@@ -98,8 +107,8 @@ class RealAppBindingsTests(_RegistryCase):
         from monitor.minimonitor_app import MiniMonitorApp
         return list(MiniMonitorApp.BINDINGS)
 
-    def test_a_customized_filter_key_survives_in_both_scopes(self):
-        for scope in SCOPES:
+    def test_a_customized_filter_key_survives_in_the_monitor_scope(self):
+        for scope in FILTER_SCOPES:
             with self.subTest(scope=scope):
                 self.setUp()
                 out = self.resolve(
@@ -115,7 +124,7 @@ class RealAppBindingsTests(_RegistryCase):
                 )
 
     def test_the_filter_action_id_is_still_the_published_one(self):
-        for scope in SCOPES:
+        for scope in FILTER_SCOPES:
             with self.subTest(scope=scope):
                 actions = {b.action for b in self._bindings(scope)}
                 self.assertIn(
@@ -145,6 +154,30 @@ class RealAppBindingsTests(_RegistryCase):
                 )
                 got = [b for b in out if b.action == "freeze_all"]
                 self.assertEqual(got[0].key, "ctrl+z")
+
+
+class MinimonitorFilterRemovalTests(_RegistryCase):
+    """The accepted consequence of t2418, pinned so it stays a decision."""
+
+    def _mini(self):
+        from monitor.minimonitor_app import MiniMonitorApp
+        return list(MiniMonitorApp.BINDINGS)
+
+    def test_a_minimonitor_override_of_the_removed_action_is_dropped(self):
+        """No binding resolves to the old id, nothing raises, and the key the
+        user had chosen is bound to nothing new."""
+        out = self.resolve("minimonitor", self._mini(),
+                           {"minimonitor": {FILTER_ACTION: "ctrl+p"}})
+        self.assertEqual([b for b in out if b.action == FILTER_ACTION], [])
+        self.assertEqual([b for b in out if b.key == "ctrl+p"], [])
+
+    def test_the_replacing_filter_actions_are_published(self):
+        """Their ids are the minimonitor's filter keys now, and rebindable."""
+        out = self.resolve("minimonitor", self._mini(),
+                           {"minimonitor": {"filter_next": "ctrl+n"}})
+        actions = {b.action: b.key for b in out}
+        self.assertIn("filter_prev", actions)
+        self.assertEqual(actions.get("filter_next"), "ctrl+n")
 
 
 if __name__ == "__main__":

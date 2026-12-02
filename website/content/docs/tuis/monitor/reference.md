@@ -146,8 +146,8 @@ Agents that are no longer being watched sit outside that partition, in two
 further terms: `N parked` and `N frozen` (`Np` and `Nf` in minimonitor's narrow
 bar). They are disjoint from the three above and from each other — an agent that
 is both frozen and carries a parked mark is counted once, as frozen — and both
-are shown whether or not `P` is hiding those rows, which makes them the one place
-a hidden agent is still accounted for.
+are shown whether or not `P` (or the minimonitor's list filter) is hiding those
+rows, which makes them the one place a hidden agent is still accounted for.
 
 The full monitor's bar also shows `sitrep N now` while the [sitrep]({{< relref "/docs/workflows/sitrep" >}})
 list of the monitor's own repository has open **Pick now** items. It is omitted

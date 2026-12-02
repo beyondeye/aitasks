@@ -82,6 +82,7 @@ HintLine = tuple[str, tuple[HintSeg, ...]]
 #     with ?:rebind 31  22   19   10   (over budget — `?` stays `?:keys`)
 #     t2217        29   23   21   10
 #     t2338        29   24   21   10
+#     t2418        27   23   20   10
 #
 # History the labels encode:
 # * `x`/`H` (t2212) sit on line 1 so they stay visible when short mode clips
@@ -95,8 +96,9 @@ HintLine = tuple[str, tuple[HintSeg, ...]]
 #   user hunting for "how do I show parked agents again?" has nowhere else to
 #   look. t2054 removed `R` again (restore/re-pick are the frozen-agent viewer's
 #   own keys, reached with `tab`).
-# * `P` shares a line with `p` deliberately (t1685): unrelated actions that
-#   differ only in case read correctly side by side.
+# * t2418 removed `P:parked/frozen` — parked/frozen visibility is now the
+#   `active` / `inactive` stops of `⇧←→:filter` — so its line keeps `c` and
+#   `p` only. A removal: width 15 drops to 27, giving back two of the 29 rows.
 # * `o` (t2073_4) sits beside `e/E`: both open a helper bound to the followed
 #   agent.
 # * t2217 added `⇧↑↓:project` and `⇧←→:filter` to the two lines with room at 40
@@ -142,7 +144,6 @@ FULL_HINT_LINES: tuple[HintLine, ...] = (
     ("  ", (
         HintSeg(("pick_concerns",), "concerns"),
         HintSeg(("pick_task_by_number",), "pick"),
-        HintSeg(("toggle_parked_visibility",), "parked/frozen"),
     )),
     ("  ", (
         HintSeg(("freeze_current",), "freeze"),
@@ -358,11 +359,12 @@ KEY_HELP: tuple[HelpEntry, ...] = (
               "exactly."),
     # Source: how-to.md — "How to Filter the List by Phase or State"
     HelpEntry(("filter_prev", "filter_next"), "Filter by phase or state",
-              "Cycles which agents the list shows: all, then only PLAN, "
-              "IMPLEMENT or POSTIMPL agents, then only parked, then only frozen "
-              "agents, and back to all — in either direction. A line above the "
-              "list names the active filter. The phase is advisory, and the "
-              "filter is not remembered when minimonitor restarts."),
+              "Cycles which agents the list shows: all, then only active "
+              "agents (not parked or frozen), then only PLAN, IMPLEMENT or "
+              "POSTIMPL agents, then only inactive (parked or frozen) agents, "
+              "and back to all — in either direction. A line above the list "
+              "names the filter. Every minimonitor on this tmux server shares "
+              "it until the server exits. The phase is advisory."),
     # Source: how-to.md — "How to Jump to Another TUI"
     HelpEntry(("tui_switcher",), "TUI switcher",
               "Opens the TUI switcher overlay to jump to board, monitor, "
@@ -413,10 +415,6 @@ KEY_HELP: tuple[HelpEntry, ...] = (
               "agent on it or moves it to a board column. A task that is not "
               "Ready, or still waits on a dependency, launches only through an "
               "explicit Launch anyway."),
-    # Source: how-to.md — "How to Mark an Agent as Prioritized"
-    HelpEntry(("toggle_parked_visibility",), "Hide / show parked and frozen",
-              "Hides parked and frozen agents from the list, and shows them "
-              "again on the next press — one filter over both kinds."),
     # Source: how-to.md — "How to Freeze the Agent You Are Done With"
     HelpEntry(("freeze_current",), "Freeze the followed agent",
               "Ends the followed agent's process and keeps its captured output, "
