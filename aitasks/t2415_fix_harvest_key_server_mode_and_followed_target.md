@@ -55,9 +55,6 @@ never the highlighted list row. The user had another agent's row in view,
 pressed `h`, and could not tell from the footer, the toast or the dialog that
 `h` had targeted a different agent:
 
-- The footer reads `h:harvest`. "(followed)" was cut to fit the footer's row
-  budget (see the history notes in `.aitask-scripts/monitor/minimonitor_keys.py`),
-  unlike `I:info (followed)` and `space:mark ★ (followed)`.
 - The dialog header reads `Harvest agent: <window>` with no "followed".
 - Only the `?` help entry says "Harvest the followed agent".
 
@@ -88,8 +85,8 @@ agent.
    - Decide at planning whether to proceed with a note (recommended, since
      harvesting is non-destructive and closing is confirmed in the dialog) or
      refuse before harvesting.
-   - Change the footer label only if the row budget in `minimonitor_keys.py`
-     allows it, and pay for any new row as earlier tasks did.
+   - Out of scope (user decision, 2026-12-02): the footer label `h:harvest`
+     stays as it is. The fix belongs in the dialog.
    - Consider the same note for `f` and `k`.
 4. Update the minimonitor docs wherever they describe `h`.
 
