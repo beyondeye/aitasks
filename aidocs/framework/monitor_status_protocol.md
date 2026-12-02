@@ -594,7 +594,9 @@ a rule, and each rule has a consequence for this protocol.
   client, like `M`, and is shared between minimonitors through the tmux server
   option `@aitask_minimonitor_filter` (see `tmux_gateway.md`), never through the
   status server — so it works the same in in-process fallback mode. Adopting a
-  peer's change re-renders with a read-only refresh and requests no scan.
+  peer's change re-renders with a read-only refresh (`scan=False`), so it never
+  asks the server for a scan; in in-process mode that refresh still captures
+  every pane (follow-up t2421).
 - **Behaviour change of a shared compare mode.** `d` in one client, or applink's
   `cycle_compare_mode`, changes that pane's idle verdict for every client.
 - **applink's own pane.** applink never marks its own pane, so on every

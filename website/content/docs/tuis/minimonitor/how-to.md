@@ -53,7 +53,7 @@ Any pane that is **not** an agent — a shell, a log, a window you renamed off t
 
 Each agent card in the list shows:
 
-- An agent mark: **★** when the agent is prioritized, **P** when it is parked, dim **☆** when neither. In the list this is **display only** — it shows marks set from [`ait monitor`]({{< relref "/docs/tuis/monitor" >}}) or from another project, and `Space` here marks the *followed* agent instead (see [How to Mark an Agent as Prioritized](#how-to-mark-an-agent-as-prioritized)). A parked card shows only the **P**, the name and a dim `parked`; a [frozen]({{< relref "/docs/tuis/frozenagent" >}}) card shows the mark plus a cyan **F**, the name and a dim `frozen`, or the sitrep state (`drop ok`, `unharvested`, …) in place of `frozen` once it has been read. To hide parked and frozen agents from this list, switch the filter to `active` — see [How to Filter the List by Phase or State](#how-to-filter-the-list-by-phase-or-state)
+- An agent mark: **★** when the agent is prioritized, **P** when it is parked, dim **☆** when neither. In the list this is **display only** — it shows marks set from [`ait monitor`]({{< relref "/docs/tuis/monitor" >}}) or from another project, and `Space` here marks the *followed* agent instead (see [How to Mark an Agent as Prioritized](#how-to-mark-an-agent-as-prioritized)). A parked card shows only the **P**, the name and a dim `parked`; a [frozen]({{< relref "/docs/tuis/frozenagent" >}}) card shows the mark plus a cyan **F**, the name and a dim `frozen`, or the sitrep state (`drop ok`, `unharvested`, …) in place of `frozen` once it has been read. To hide parked and frozen agents from this list, switch the filter to `active` (see [How to Filter the List by Phase or State](#how-to-filter-the-list-by-phase-or-state))
 - A status dot: **green** when the agent has produced recent output, **magenta** when it is waiting for your input, **blue** when its task is finished, **yellow** when it is idle
 - The agent window name without the agent prefix — `agent-pick-42` shows as `pick-42`, since every card in this list carries that prefix. A name too long for the row is shortened at its end with `…`. The pinned card for the agent you follow, and cards in the **other** section, show the full window name
 - A matching label: `PROMPT <t>` when the agent is waiting for you, `ASKED? <t>` with a hollow dot **○** when a workflow question is waiting in this pane or in another Codex you started by hand in the same project, `DONE <t>` when its task is finished, or `IDLE <t>` when the pane has been quiet longer than `tmux.monitor.idle_threshold_seconds` (default 5 seconds). `<t>` is the time since the pane's output last changed — not how long it has been in that state — in at most four characters: seconds up to `999s`, then whole minutes up to `240m`, then whole hours up to `999h`, always rounded down. `DONE` reflects the pane's *task* — its status reads `Done`, or it has been archived — so an agent still printing output after its task landed reads `DONE`, while an agent waiting on you reads `PROMPT` even when its task is done
@@ -328,7 +328,7 @@ When you are following many agents, some matter more than others. Press **Space*
 
 **Parking the followed agent does not stop this minimonitor watching it.** Parking is a signal to *other* monitors' lists — it takes the agent out of them and stops them checking it. This pane is bound to that one agent, so its pinned card keeps updating, and **L**, **c** and the shadow companion all keep working exactly as before. The pinned card simply shows **P** instead of ★ or ☆.
 
-To hide parked **and frozen** agents from the scrollable list, switch the [filter](#how-to-filter-the-list-by-phase-or-state) to `active`; `inactive` lists only them. To unpark an agent other than the one you follow, use `Space` in [`ait monitor`]({{< relref "/docs/tuis/monitor" >}}), where **Space** acts on the focused card.
+To hide parked and frozen agents from the scrollable list, switch the [filter](#how-to-filter-the-list-by-phase-or-state) to `active`; `inactive` lists only them. To unpark an agent other than the one you follow, use `Space` in [`ait monitor`]({{< relref "/docs/tuis/monitor" >}}), where **Space** acts on the focused card.
 
 The cards in the scrollable list show marks but cannot be toggled from here — to mark some *other* agent, use [`ait monitor`]({{< relref "/docs/tuis/monitor" >}}), where **Space** acts on the focused card.
 
@@ -445,14 +445,14 @@ Press **Shift+Right** to narrow the list to one kind of agent, and press it agai
 
 - **`active`** shows every agent that is neither parked nor frozen, and keeps the **other** section.
 - **`PLAN` / `IMPLEMENT` / `POSTIMPL`** show only the live agents whose task is in that [workflow phase](#how-to-read-the-agent-list). An agent whose phase cannot be told (`unknown`), or that has no task, matches none of them, and neither do parked or frozen agents. The phase is **advisory**: the filter narrows what you see and never changes what any key does.
-- **`inactive`** shows parked **and** frozen agents together. Each card still reads `parked` or `frozen`; an agent that is both reads `frozen`.
+- **`inactive`** shows parked and frozen agents together. Each card still reads `parked` or `frozen`; an agent that is both reads `frozen`.
 - Under the phase stops and `inactive`, the **other** section is hidden, since those panes have no phase or state.
 
 While a filter is active, a line just above the list names it together with the keys that change it — `filter: IMPLEMENT  ⇧←→`. At `all` the line disappears and the list gets its row back. A change you make with the keys also shows a short notice in that pane.
 
 Changing the filter selects the first agent of the new list and scrolls it into view, even if you were scrolled far down or pinned to the bottom before.
 
-The filter is **shared by every minimonitor on the same tmux server**: change it in one pane and the others switch to it at their next refresh, selecting their first result the same way; they update the line above the list without a notice. A newly opened minimonitor starts on the shared filter, and a key pressed before it has read that filter steps from the shared one. The filter lasts until that tmux server exits, and the line above the list always names any filter other than `all`, so a forgotten filter cannot hide agents silently.
+The filter is shared by every minimonitor on the same tmux server: change it in one pane and the others switch to it at their next refresh, selecting their first result the same way; they update the line above the list without a notice. A newly opened minimonitor starts on the shared filter. A filter key pressed before it has read the shared filter waits for that read, a few seconds at most, and moves on from the shared filter; if the read fails or takes longer, it moves on from `all`. The filter lasts until that tmux server exits, and the line above the list always names any filter other than `all`, so a forgotten filter cannot hide agents silently.
 
 If a change cannot be saved to tmux, a warning appears. The pane keeps showing your filter until it next reads the shared one, then switches to it; while tmux cannot be read either, it keeps yours. Pressing **q** while a change is still being saved waits a few seconds for it. Pressing a filter key during that wait cancels the quit. If the change is not saved in time, the minimonitor stays open with a warning, and **q** again quits. [`ait monitor`]({{< relref "/docs/tuis/monitor" >}}) does not take part: its own **P** key is separate.
 
@@ -470,7 +470,7 @@ When a pane is short and the advisory banners above the list need room, the full
 
 ### How to Quit
 
-Press **q** to quit minimonitor manually. The pane running minimonitor closes; the rest of your tmux session is unaffected. Because auto-despawn already closes minimonitor whenever its companion agent exits, manual quit is mainly useful when you want to reclaim the sidebar column while the agent is still running.
+Press **q** to quit minimonitor manually. The pane running minimonitor closes; the rest of your tmux session is unaffected. Because auto-despawn already closes minimonitor whenever its companion agent exits, manual quit is mainly useful when you want to reclaim the sidebar column while the agent is still running. If a [filter](#how-to-filter-the-list-by-phase-or-state) change is still being saved, **q** waits a few seconds for it first.
 
 Freezing the agent is not one of those exits. A frozen agent's pane is still occupied — by the [frozen-agent viewer]({{< relref "/docs/tuis/frozenagent" >}}) standing in for it — so minimonitor stays open beside it, which is what lets you restore or re-pick the agent from here.
 
