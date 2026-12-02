@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: chore
-status: Implementing
+status: Done
 labels: [website, release_scripts]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
@@ -16,7 +16,8 @@ file_references: [.github/workflows/hugo.yml:53-54]
 assigned_to: dario-e@beyond-eye.com
 implemented_with: codex/gpt6_2_sol
 created_at: 2026-12-01 22:16
-updated_at: 2026-12-01 23:52
+updated_at: 2026-12-02 09:34
+completed_at: 2026-12-02 09:34
 ---
 
 Make the website deploy workflow stop depending on the Snap Store for Dart Sass.
@@ -75,3 +76,14 @@ Replace the snap install with a pinned download of the official Dart Sass standa
 > **✅ gate:review_approved** run=2026-12-02T06:15:15Z status=pass attempt=1 type=human
 >
 > Note: approval:b35f29f3093b42e9b84eb138aa618e8a:81c9faddf274f535
+
+> **🔄 gate:risk_evaluated** run=2026-12-02T07:34:29Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:158a89a0f89839c7
+
+> **✅ gate:risk_evaluated** run=2026-12-02T07:34:29Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2409/risk_evaluated_2026-12-02T07:34:29Z-risk_evaluated-a1.log`
