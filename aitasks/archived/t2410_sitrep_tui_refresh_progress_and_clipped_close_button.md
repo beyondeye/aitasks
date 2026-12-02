@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [tui, sitrep]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -15,7 +15,8 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 implemented_with: codex/gpt6_2_sol
 created_at: 2026-12-02 08:37
-updated_at: 2026-12-02 11:26
+updated_at: 2026-12-02 14:39
+completed_at: 2026-12-02 14:39
 ---
 
 ## Problem (user report)
@@ -152,3 +153,14 @@ should read `OK` instead of `Close` for the result panel (small, optional).
 > **✅ gate:review_approved** run=2026-12-02T12:04:41Z status=pass attempt=1 type=human
 >
 > Note: approval:6f6594af8331498e89106727b428f3cf:de272ee18f1ab313
+
+> **🔄 gate:risk_evaluated** run=2026-12-02T12:39:45Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:e215a8080b0cfb23
+
+> **✅ gate:risk_evaluated** run=2026-12-02T12:39:45Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2410/risk_evaluated_2026-12-02T12:39:45Z-risk_evaluated-a1.log`
