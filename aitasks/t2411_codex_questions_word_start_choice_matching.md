@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: enhancement
@@ -122,3 +124,7 @@ Ids are never matched by word-start (`rev`, `del` must not match an id prefix).
 > **✅ gate:plan_approved** run=2026-12-02T08:35:19Z status=pass attempt=1 type=human
 >
 > Note: approval:3d6883dff1f04ddaa8adcf2b32cc2fad:13d73e1949e871ec
+
+> **✅ gate:review_approved** run=2026-12-02T11:35:53Z status=pass attempt=1 type=human
+>
+> Note: approval:fb506b204f5449eda0cd5c0ce8b69c82:abd5bb9c6f321881
