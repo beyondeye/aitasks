@@ -22,12 +22,16 @@ Output branch: main
 3. In the shared `_DIALOG_CSS`, dock the button row at the bottom of the
    bounded dialog box. Make the ordinary dialog box a `VerticalScroll`
    containing the title and body in its normal flow. Remove the Result
-   dialog's nested scroll and fixed 24-row body cap. Match the shared box
-   styling on `.dlg-box` and apply `ResultDialog.-failed > .dlg-box` to keep
-   the error border on the new scroll box. Keep short dialogs content-sized
+   dialog's nested scroll and fixed 24-row body cap. Use the selector list
+   `{cls} > Container, {cls} > .dlg-box` for the shared box styling. Assign
+   `.dlg-box` only to the new scroll boxes in Dismiss, Confirm, Result, and
+   Push Command. The compact Label Filter, Manual Request, and Ask Agent
+   roots stay unclassed `Container` widgets. Their later `> Container`
+   rules match at equal specificity and keep `max-height: 100%` and
+   `padding: 0 1`. Apply `ResultDialog.-failed > .dlg-box` to keep the
+   error border on the new scroll box. Keep short dialogs content-sized
    and give the scroll box a keyboard focus stop only when it can scroll.
-   Keep the specialized compact layouts of Label Filter, Manual Request, and
-   Ask Agent. Keep the result button label as Close.
+   Keep the result button label as Close.
 4. Add regressions in `tests/test_sitrep_tui_actions.py`.
    - Feed a long canned refresh result through `r` at 80×24 and 120×30.
      Verify that Close is inside the dialog and screen, the last line can
@@ -53,7 +57,12 @@ Output branch: main
   accent border to the replacement scroll box even on a failure.
 - Verify the reload case independently of runner latency. With the original
   worker and a blocked reload, a second invocation reaches the runner.
-- Run the sitrep action and app test suites with `~/.aitask/venv/bin/python -m pytest`.
+- Run `tests/test_sitrep_tui_actions.py`, `tests/test_sitrep_tui_app.py`, and
+  `tests/test_sitrep_tui_requests.py` with `~/.aitask/venv/bin/python -m pytest`.
+  Check the existing Label Filter geometry cases and the Manual Request and
+  Ask Agent short-pane cases. At 30×16, the Manual Request dialog must show
+  the full warning, keep Copy and Close clickable, and give its scroll area
+  the same seven rows as the original layout.
 - Follow task-workflow Step 9 for gates, archival, and cleanup.
 
 ## Risk
