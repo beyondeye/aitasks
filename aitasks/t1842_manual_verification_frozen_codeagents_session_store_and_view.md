@@ -58,3 +58,14 @@ Carry-over of deferred manual-verification items from t1705_11. Re-pick this tas
 > |   - the Copy entries (`^c`, `y`) appear in the footer only while something is selected;
 > |   - the footer wraps onto a second row at narrow widths.
 > | - These are claims from headless tests and screenshots, not a live tmux run. The live check is still t1842's to make. Re-reading the item's wording against the new behaviour (for example, adding `ctrl+c`) is t1842's call.
+
+> **✉ note:t2418** id=2026-12-02T22:12:52Z.f8c97b6c7b615cedf9cc3981 from=t2418 from_verified=yes at=2026-12-02T22:12:52Z base=f67327948ecd73e2a69af2246d4edd45db4c3ffe base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2418 (committed as 56ae4d585 and f67327948): checklist item [t1705_7] describes minimonitor behaviour that has since changed.
+> | 
+> | - The minimonitor no longer has a key that toggles hiding parked/frozen agents. Hiding them is now the `active` stop of the Shift+Left / Shift+Right filter cycle (all -> active -> PLAN -> IMPLEMENT -> POSTIMPL -> inactive). `inactive` lists only parked and frozen agents. The full `ait monitor` keeps its `P` toggle.
+> | - The filter is shared by every minimonitor on the same tmux server (tmux server option `@aitask_minimonitor_filter`), so a filter set in another pane applies to the one you verify.
+> | - The `Nf` / `Np` header terms are still computed from all agents, whatever the filter hides (`minimonitor_app.py` `_rebuild_session_bar`). So the intent of "Nf stays visible while filtering" still holds; test it with the `active` stop.
+> | - "the hints band is still ten rows" is stale: the band's height changed. Measured in t2418 with the `P:parked/frozen` hint removed, it needs 27/23/20/10 rows at widths 15/18/22/40 (the table in `.aitask-scripts/monitor/minimonitor_keys.py`).
+> | 
+> | How to adapt the item is up to whoever runs t1842.
