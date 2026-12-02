@@ -35,6 +35,7 @@ Run: python3 -m pytest tests/test_sitrep_tui_actions.py -q
 from __future__ import annotations
 
 import asyncio
+import gc
 import os
 import shutil
 import subprocess
@@ -42,8 +43,11 @@ import sys
 import tempfile
 import types
 import unittest
+import weakref
 from pathlib import Path
 from unittest import mock
+
+from textual.color import Color
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPTS = REPO / ".aitask-scripts"
@@ -452,6 +456,69 @@ _CRASH_OK = ("CRASH_ITEM:t42|c91|added|crashed\n"
 
 
 class HarvestRefreshTests(_Case):
+    def assert_progress(self, screen, label):
+        progress = screen.query_one("#refresh-progress")
+        self.assertTrue(progress.display)
+        self.assertEqual(progress.region.height, 1)
+        self.assertTrue(screen.region.contains_region(progress.region))
+        self.assertIs(screen.get_widget_at(*progress.region.center)[0], progress)
+        self.assertEqual(progress.render_line(0).text.strip(), label)
+
+    async def test_long_result_scrolls_and_close_is_clickable(self):
+        output = "".join(f"REFRESH_ITEM:c{i}|still pending\n" for i in range(1, 46))
+        output += "REFRESHED:checked=45|changed=0|stale=0|kept=45|unknown=0\n"
+        for size in ((80, 24), (120, 30)):
+            with self.subTest(size=size):
+                runner = Runner(self.root, {
+                    "aitask_sitrep_harvest.sh all": (0, _HARVEST_OK),
+                    "aitask_sitrep_harvest.sh crashed": (0, _CRASH_OK),
+                    "aitask_sitrep_refresh.sh": (0, output),
+                })
+                app = self.make_app(runner)
+                async with app.run_test(size=size) as pilot:
+                    await pilot.press("r")
+                    await self.until(pilot, lambda: isinstance(app.screen, actions.ResultDialog),
+                                     "the result")
+                    await pilot.pause()
+                    dialog = app.screen
+                    close = dialog.query_one("#rd-close")
+                    buttons = close.parent
+                    box = buttons.parent
+                    self.assertGreater(close.region.height, 0)
+                    self.assertTrue(box.content_region.contains_region(close.region),
+                                    (size, box.region, close.region))
+                    self.assertTrue(dialog.region.contains_region(close.region))
+                    self.assertGreater(box.max_scroll_y, 0)
+                    await pilot.press("shift+tab", "end")
+                    await self.until(pilot, lambda: box.scroll_offset.y == box.max_scroll_y,
+                                     "the bottom of the result")
+                    await pilot.pause()
+                    scroll_region = box.scrollable_content_region
+                    viewport = dialog._compositor.render_strips()
+                    painted = [
+                        row.crop(scroll_region.x, scroll_region.right).text.strip()
+                        for row in viewport[scroll_region.y:buttons.region.y]
+                    ]
+                    self.assertIn("refreshed c45: still pending", painted)
+                    self.assertTrue(await pilot.click("#rd-close"))
+                    await self.until(pilot, lambda: app.screen is not dialog, "the result closed")
+
+    async def test_confirm_dialog_grows_to_fit_and_keeps_buttons_visible(self):
+        app = self.make_app()
+        async with app.run_test(size=(80, 24)) as pilot:
+            heights = []
+            for question in ("Restore the store?", "Restore the store?\n" * 45):
+                dialog = actions.ConfirmDialog("Restore", question)
+                await app.push_screen(dialog)
+                await pilot.pause()
+                cancel = dialog.query_one("#cd-cancel")
+                box = cancel.parent.parent
+                self.assertTrue(box.content_region.contains_region(cancel.region))
+                heights.append(box.region.height)
+                self.assertTrue(await pilot.click("#cd-cancel"))
+                await self.until(pilot, lambda: app.screen is not dialog, "the confirm closed")
+            self.assertLess(heights[0], heights[1])
+
     async def test_a_key_run_shows_both_verdicts_and_the_lines(self):
         runner = Runner(self.root, {"aitask_sitrep_harvest.sh": (0, _HARVEST_OK),
                                     "aitask_sitrep_harvest.sh crashed": (0, _CRASH_OK),
@@ -479,7 +546,13 @@ class HarvestRefreshTests(_Case):
         self.assertEqual(runner.calls[2][1:], ["--root", self.root, "--budget", "60"])
 
     async def test_r_works_from_the_details_that_advertise_it(self):
-        runner = Runner(self.root, {"aitask_sitrep_harvest.sh": (0, _HARVEST_OK),
+        release = asyncio.Event()
+
+        async def slow(_argv):
+            await release.wait()
+            return 0, _HARVEST_OK
+
+        runner = Runner(self.root, {"aitask_sitrep_harvest.sh all": slow,
                                     "aitask_sitrep_harvest.sh crashed": (0, _CRASH_OK),
                                     "aitask_sitrep_refresh.sh": (0, _REFRESH_OK)})
         app = self.make_app(runner)
@@ -490,11 +563,25 @@ class HarvestRefreshTests(_Case):
                           screen.body_text(model.resolve_now()), "the advertised key")
             self.assertTrue(self.shown(app, "harvest_refresh"))
             await pilot.press("r")
+            try:
+                await pilot.pause()
+                self.assert_progress(screen, "1/3 Harvesting")
+                closed_progress = weakref.ref(screen.query_one("#refresh-progress"))
+                await pilot.press("escape")
+                await self.until(pilot, lambda: app._is_main_screen(app.screen),
+                                 "back to the list")
+                screen = await self.open_details(app, pilot, self.ids["trailwatch"])
+                self.assert_progress(screen, "1/3 Harvesting")
+                gc.collect()
+                self.assertIsNone(closed_progress(), "the closed detail widget was released")
+            finally:
+                release.set()
             await self.until(pilot, lambda: isinstance(app.screen, actions.ResultDialog),
                              "the panel over the details")
             await pilot.press("escape")
             await pilot.pause()
             self.assertIs(app.screen, screen, "back on the same details")
+            self.assertFalse(screen.query_one("#refresh-progress").display)
         self.assertEqual(runner.names(), ["aitask_sitrep_harvest.sh",
                                           "aitask_sitrep_harvest.sh",
                                           "aitask_sitrep_refresh.sh"])
@@ -516,40 +603,87 @@ class HarvestRefreshTests(_Case):
             self.assertIn("harvest failed: rec2|lock_busy", body)
             self.assertIn("Refresh failed: aitask_sitrep_refresh.sh timed out after 75s", body)
             self.assertTrue(app.screen.has_class("-failed"))
+            error_color = Color.parse(app.get_css_variables()["error"])
+            box = app.screen.query_one(".dlg-box")
+            self.assertEqual(box.styles.border.top, ("thick", error_color))
 
-    async def test_a_second_run_while_one_is_in_flight_is_refused(self):
-        release = asyncio.Event()
+    async def test_progress_and_duplicate_guard_last_through_store_reload(self):
+        releases = [asyncio.Event() for _ in range(3)]
+        reload_started = asyncio.Event()
+        reload_release = asyncio.Event()
 
-        async def slow(_argv):
-            await release.wait()
-            return (0, _HARVEST_OK)
+        def wait_for_release(release, output):
+            async def run(_argv):
+                await release.wait()
+                return 0, output
+            return run
 
-        runner = Runner(self.root, {"aitask_sitrep_harvest.sh all": slow,
-                                    "aitask_sitrep_harvest.sh crashed": (0, _CRASH_OK),
-                                    "aitask_sitrep_refresh.sh": (0, _REFRESH_OK)})
+        runner = Runner(self.root, {
+            "aitask_sitrep_harvest.sh all": wait_for_release(releases[0], _HARVEST_OK),
+            "aitask_sitrep_harvest.sh crashed": wait_for_release(releases[1], _CRASH_OK),
+            "aitask_sitrep_refresh.sh": wait_for_release(releases[2], _REFRESH_OK),
+        })
         app = self.make_app(runner)
-        async with app.run_test(size=SIZE) as pilot:
+        poll_store = app._poll_store
+
+        async def slow_reload():
+            reload_started.set()
+            await reload_release.wait()
+            await poll_store()
+
+        app._poll_store = slow_reload
+        async with app.run_test(size=(30, 16)) as pilot:
             await pilot.pause()
+            screen = app.screen
             await pilot.press("r")
-            await self.until(pilot, lambda: app._harvest_inflight, "the run started")
-            self.assertIsNone(app.check_action("harvest_refresh", ()), "shown disabled")
-            app.action_harvest_refresh()
-            self.assertTrue(self.toast_with("already running"))
-            release.set()
+            try:
+                labels = ("1/3 Harvesting", "2/3 Checking for crashes", "3/3 Refreshing items")
+                for step, (release, label) in enumerate(zip(releases, labels), 1):
+                    await self.until(pilot, lambda: len(runner.calls) == step, label)
+                    await pilot.pause()
+                    self.assert_progress(screen, label)
+                    release.set()
+                await self.until(pilot, reload_started.is_set, "store reload started")
+                self.assert_progress(screen, "3/3 Refreshing items")
+                self.assertIsNone(app.check_action("harvest_refresh", ()), "shown disabled")
+                await pilot.press("r")
+                app.action_harvest_refresh()
+                await pilot.pause()
+                self.assertTrue(self.toast_with("already running"))
+                self.assertEqual(len(runner.calls), 3)
+            finally:
+                for release in releases:
+                    release.set()
+                reload_release.set()
             await self.until(pilot, lambda: isinstance(app.screen, actions.ResultDialog),
                              "the panel")
+            self.assertFalse(screen.query_one("#refresh-progress").display)
         self.assertEqual([c[1] for c in runner.calls
                           if Path(c[0]).name == "aitask_sitrep_harvest.sh"],
                          ["all", "crashed"], "one harvest + one detector run")
 
     async def test_startup_runs_once_and_only_toasts(self):
-        runner = Runner(self.root, {"aitask_sitrep_harvest.sh all": (0, ""),
+        release = asyncio.Event()
+
+        async def slow(_argv):
+            await release.wait()
+            return 0, ""
+
+        runner = Runner(self.root, {"aitask_sitrep_harvest.sh all": slow,
                                     "aitask_sitrep_harvest.sh crashed":
                                         (0, "CRASH_NONE:nothing_inflight\n"),
                                     "aitask_sitrep_refresh.sh": (0, "REFRESH_NONE:no_targets\n")})
         app = self.make_app(runner, startup_harvest=True)
         async with app.run_test(size=SIZE) as pilot:
+            screen = app.screen
+            try:
+                await self.until(pilot, lambda: runner.calls, "startup harvest started")
+                await pilot.pause()
+                self.assert_progress(screen, "1/3 Harvesting")
+            finally:
+                release.set()
             await self.until(pilot, lambda: self.toast_with("Nothing new to harvest"), "toast")
+            self.assertFalse(screen.query_one("#refresh-progress").display)
             self.assertTrue(self.toast_with("Nothing to refresh (no_targets)"))
             self.assertTrue(self.toast_with("Recovery: nothing in flight"))
             self.assertTrue(app._is_main_screen(app.screen), "no panel at startup")

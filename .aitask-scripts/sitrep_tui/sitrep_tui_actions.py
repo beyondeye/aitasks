@@ -279,17 +279,26 @@ def _tail(out: str, n: int = 4) -> str:
 
 _DIALOG_CSS = """
 {cls} {{ align: center middle; }}
-{cls} > Container {{
+{cls} > Container, {cls} > .dlg-box {{
     width: 90%; max-width: 90; min-width: 24; height: auto; max-height: 90%;
     background: $surface; border: thick $accent; padding: 1 2;
 }}
 {cls} .dlg-title {{ text-style: bold; color: $accent; margin: 0 0 1 0; }}
 {cls} .dlg-notice {{ color: $warning; margin: 0 0 1 0; height: auto; }}
 {cls} .dlg-notice.hidden {{ display: none; }}
-{cls} .dlg-body {{ height: auto; max-height: 24; margin: 0 0 1 0; }}
-{cls} .dlg-buttons {{ width: 100%; height: auto; layout: horizontal; align: center middle; }}
+{cls} .dlg-body {{ height: auto; margin: 0 0 1 0; }}
+{cls} .dlg-buttons {{
+    dock: bottom; width: 100%; height: 3; layout: horizontal; align: center middle;
+}}
 {cls} .dlg-buttons Button {{ width: auto; min-width: 10; margin: 0 1; }}
 """
+
+
+class _DialogScrollBox(VerticalScroll):
+    """Scroll long dialog content above the docked button row."""
+
+    def allow_focus(self) -> bool:
+        return self.max_scroll_y > 0
 
 
 class DismissDialog(GuardedModalScreen):
@@ -308,7 +317,7 @@ class DismissDialog(GuardedModalScreen):
         self._reason = reason
 
     def compose(self) -> ComposeResult:
-        with Container():
+        with _DialogScrollBox(classes="dlg-box"):
             yield Static(Content(f"Dismiss {self.item.cid} · {self.item.title}"),
                          classes="dlg-title")
             yield Static(Content(self._notice), id="dd-notice",
@@ -359,7 +368,7 @@ class ConfirmDialog(GuardedModalScreen):
         self._confirm = confirm
 
     def compose(self) -> ComposeResult:
-        with Container():
+        with _DialogScrollBox(classes="dlg-box"):
             yield Static(Content(self._title), classes="dlg-title")
             yield Static(Content(self._question), classes="dlg-body")
             with Container(classes="dlg-buttons"):
@@ -380,7 +389,7 @@ class ResultDialog(GuardedModalScreen):
     """What an action did: a verdict per step plus the detail lines."""
 
     DEFAULT_CSS = _DIALOG_CSS.format(cls="ResultDialog") + """
-    ResultDialog.-failed > Container { border: thick $error; }
+    ResultDialog.-failed > .dlg-box { border: thick $error; }
     """
     BINDINGS = [Binding("escape", "close", "Close", show=False)]
 
@@ -396,10 +405,9 @@ class ResultDialog(GuardedModalScreen):
         return "\n".join([*self.verdicts, *([""] if self.lines else []), *self.lines])
 
     def compose(self) -> ComposeResult:
-        with Container():
+        with _DialogScrollBox(classes="dlg-box"):
             yield Static(Content(self._title), classes="dlg-title")
-            with VerticalScroll(classes="dlg-body"):
-                yield Static(Content(self.body_text()), id="rd-body")
+            yield Static(Content(self.body_text()), classes="dlg-body", id="rd-body")
             with Container(classes="dlg-buttons"):
                 yield Button("Close", variant="default", id="rd-close")
 
@@ -430,7 +438,7 @@ class PushCommandDialog(GuardedModalScreen):
         self.note = note
 
     def compose(self) -> ComposeResult:
-        with Container():
+        with _DialogScrollBox(classes="dlg-box"):
             yield Static(Content(f"Push for {self.item.cid} · {self.item.title}"),
                          classes="dlg-title")
             yield Static(Content("Run this yourself (the TUI never pushes):"))
@@ -473,7 +481,6 @@ class ManualRequestDialog(GuardedModalScreen):
     ManualRequestDialog #mr-more { height: 1fr; min-height: 0; }
     ManualRequestDialog #mr-why { height: auto; margin: 0 0 1 0; }
     ManualRequestDialog #mr-text { background: $boost; padding: 0 1; height: auto; }
-    ManualRequestDialog .dlg-buttons { dock: bottom; height: 3; }
     """
     BINDINGS = [Binding("escape", "close", "Close", show=False)]
 
@@ -531,7 +538,6 @@ class LabelFilterDialog(GuardedModalScreen):
     LabelFilterDialog > Container { max-height: 100%; padding: 0 1; }
     LabelFilterDialog .dlg-title { margin: 0; }
     LabelFilterDialog #lf-help { height: 1; text-wrap: nowrap; text-overflow: ellipsis; }
-    LabelFilterDialog .dlg-buttons { dock: bottom; height: 3; }
     LabelFilterDialog #lf-list { height: auto; margin: 0; }
     """
     BINDINGS = [Binding("escape", "cancel", "Cancel", show=False)]
@@ -623,7 +629,6 @@ class AskAgentDialog(GuardedModalScreen):
                                 text-overflow: ellipsis; }
     AskAgentDialog #aq-help { height: 1; text-wrap: nowrap; text-overflow: ellipsis; }
     AskAgentDialog .dlg-notice { margin: 0; }
-    AskAgentDialog .dlg-buttons { dock: bottom; height: 3; }
     """
     BINDINGS = [Binding("escape", "cancel", "Cancel", show=False)]
 
@@ -713,7 +718,6 @@ class SitrepActionsMixin:
         #: sync () -> session name or None.
         self._own_session = own_session
         self._startup_harvest = startup_harvest
-        self._harvest_inflight = False
         self._agent_poll_busy = False
         #: unknown | running | absent
         self.agent_state = "unknown"
@@ -947,18 +951,18 @@ class SitrepActionsMixin:
         screen = self._top_screen()
         if not (self._is_main_screen(screen) or getattr(screen, "item_num", None) is not None):
             return
-        if self._harvest_inflight:
+        if self.harvest_progress:
             self.notify("A harvest + refresh is already running", severity="warning")
             return
         self.run_worker(self._harvest_refresh(show_panel=True), group="sitrep-harvest",
                         exit_on_error=False)
 
     async def _harvest_refresh(self, show_panel: bool) -> None:
-        if self._harvest_inflight:
+        if self.harvest_progress:
             return
-        self._harvest_inflight = True
-        self.refresh_bindings()
+        self.harvest_progress = "1/3 Harvesting"
         try:
+            self.refresh_bindings()
             rc, out = await self._runner([HARVEST_SH, "all", "--root", self.root],
                                          HARVEST_ALL_TIMEOUT)
             h_ok, h_verdict, h_lines = summarize_harvest_all(rc, out)
@@ -966,22 +970,24 @@ class SitrepActionsMixin:
             # recovery items it writes are re-checked by this same refresh.
             # Each step stands alone: a failed harvest or detector run never
             # stops the next one.
+            self.harvest_progress = "2/3 Checking for crashes"
             rc_c, out_c = await self._runner([HARVEST_SH, "crashed", "--root", self.root],
                                              HARVEST_CRASHED_TIMEOUT)
             c_ok, c_verdict, c_lines = summarize_crashed(rc_c, out_c)
             # Refresh runs even after a failed harvest: it re-checks the items
             # already in the store and needs nothing from this harvest.
+            self.harvest_progress = "3/3 Refreshing items"
             rc2, out2 = await self._runner(
                 [REFRESH_SH, "--root", self.root, "--budget", f"{model.REFRESH_BUDGET:g}"],
                 model.REFRESH_TIMEOUT)
             report = model.parse_refresh_output(rc2, out2)
+            ok = h_ok and c_ok and report.ok
+            self._last_refresh = (_dt.datetime.now().strftime("%H:%M"), ok)
+            await self._poll_store()
         finally:
-            self._harvest_inflight = False
-        ok = h_ok and c_ok and report.ok
-        self._last_refresh = (_dt.datetime.now().strftime("%H:%M"), ok)
-        await self._poll_store()
+            self.harvest_progress = ""
+            self.refresh_bindings()
         self._render_header()
-        self.refresh_bindings()
         verdicts = [h_verdict, c_verdict, report.verdict()]
         lines = h_lines + c_lines + refresh_lines(report)
         if show_panel:

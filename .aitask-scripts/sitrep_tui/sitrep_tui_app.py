@@ -71,6 +71,7 @@ from textual.app import App, ComposeResult, ScreenStackError  # noqa: E402
 from textual.binding import Binding  # noqa: E402
 from textual.containers import VerticalScroll  # noqa: E402
 from textual.content import Content  # noqa: E402
+from textual.reactive import reactive  # noqa: E402
 from textual.screen import Screen  # noqa: E402
 from textual.widgets import Markdown, OptionList, Static, TextArea  # noqa: E402
 from textual.widgets.option_list import Option  # noqa: E402
@@ -169,6 +170,23 @@ _SPLIT_CSS = """
 {cls} .sp-text:focus {{ background: $boost 40%; }}
 {cls} .sp-links {{ height: auto; max-height: 50%; }}
 """
+
+
+class _RefreshProgress(Static):
+    DEFAULT_CSS = """
+    #refresh-progress {
+        display: none; height: 1; padding: 0 1;
+        background: $boost; color: $accent; text-style: bold;
+        text-wrap: nowrap; text-overflow: ellipsis;
+    }
+    """
+
+    def on_mount(self) -> None:
+        self.show_progress(self.app.harvest_progress)
+
+    def show_progress(self, label: str) -> None:
+        self.update(_text(label))
+        self.display = bool(label)
 
 
 class _OpenLinkMixin:
@@ -279,6 +297,7 @@ class ItemDetailScreen(_OpenLinkMixin, ShortcutsMixin, GuardedDismissMixin, Scre
     def compose(self) -> ComposeResult:
         yield Static(_text(f"{self._item.cid} · {self._item.title}"),
                      classes="sp-title", id="sd-title")
+        yield _RefreshProgress(id="refresh-progress")
         with VerticalScroll(classes="sp-text", id="sd-text"):
             yield Static(self.body_content(model.resolve_now()), id="sd-body")
         yield SelectOnClickList(*self._link_options(), classes="sp-links", id="sd-links")
@@ -830,6 +849,7 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
 
     _shortcuts_scope = "sitrep_tui"
     TITLE = "ait sitrep tui"
+    harvest_progress = reactive("", init=False)
 
     CSS = """
     #st-header { background: $boost; padding: 0 1; height: auto; }
@@ -934,6 +954,7 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
 
     def compose(self) -> ComposeResult:
         yield Static("", id="st-header")
+        yield _RefreshProgress(id="refresh-progress")
         yield Static("", id="st-banner")
         with VerticalScroll(id="st-situation"):
             yield Static("", id="st-situation-text")
@@ -951,6 +972,11 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
         self.set_interval(self._reload_interval, self._poll_store)
         self.call_after_refresh(self._claim_startup_focus)
         self._start_actions()
+
+    def watch_harvest_progress(self, label: str) -> None:
+        for screen in self.screen_stack:
+            for progress in screen.query(_RefreshProgress):
+                progress.show_progress(label)
 
     def _claim_startup_focus(self) -> None:
         try:
@@ -1453,7 +1479,7 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
         if action in actions.LIST_OR_DETAIL_ACTIONS:
             if not isinstance(top, (_SitrepScreen, ItemDetailScreen)):
                 return False
-            if self._harvest_inflight:
+            if self.harvest_progress:
                 return None                  # shown, disabled while a run is in flight
         if action == "restore_store" and not (self.todo_error or self.qa_error):
             return False
