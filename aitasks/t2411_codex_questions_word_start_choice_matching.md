@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2281
+implemented_with: codex/gpt6_2_sol
 created_at: 2026-12-02 08:57
-updated_at: 2026-12-02 09:28
+updated_at: 2026-12-02 10:35
 ---
 
 ## Goal
@@ -114,3 +115,10 @@ Ids are never matched by word-start (`rev`, `del` must not match an id prefix).
 - The approval gate (`approval.py` `APPROVE_PREFIX`) checks the stored option
   **id**, so it is unaffected by the matcher change.
 - Form (`mcp_form`) answers still require the exact option id, unchanged.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-02T08:35:19Z status=pass attempt=1 type=human
+>
+> Note: approval:3d6883dff1f04ddaa8adcf2b32cc2fad:13d73e1949e871ec
