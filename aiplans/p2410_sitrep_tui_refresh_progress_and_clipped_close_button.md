@@ -74,3 +74,41 @@ None identified beyond the shared-layout and worker behavior covered by the plan
 ### Goal-achievement risk: low
 
 None identified. A headless Textual layout probe confirmed that the scroll container can fit short content, scroll to the last line of long content, and keep its docked buttons visible at both reported sizes.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-02 12:07)
+
+- **Requested by user:** Verify that the final result line is painted after
+  scrolling and that closed detail views are released between refresh stages.
+- **Changes made:** The scroll test checks rendered rows above Close. Restoring
+  the 24-row cap in memory hides the final line at both reported sizes. One app
+  watcher updates the progress widgets on the screen stack. A newly mounted
+  widget reads the current stage, and the detail test checks that the previous
+  widget is collected before the worker advances.
+- **Files affected:** `.aitask-scripts/sitrep_tui/sitrep_tui_app.py` and
+  `tests/test_sitrep_tui_actions.py`.
+
+## Final Implementation Notes
+
+- **Actual work done:** Added a three-stage refresh indicator to the main
+  list and item details for startup and manual refreshes. Duplicate refreshes
+  stay blocked through the store reload. Docked the button row so it remains
+  visible while long dialog content scrolls. Preserved the failed result
+  border and the short-pane layouts for specialized dialogs.
+- **Deviations from plan:** One app watcher updates currently mounted
+  progress widgets. Each newly mounted widget reads the active stage.
+- **Issues encountered:** The combined run exposed two request shortcut
+  failures after a previous test cleared the shared registry. The same
+  sequence failed on the original code. The action and app suites passed
+  203 tests, and the request suite passed 46 in a separate process. The
+  regression controls reproduced the clipped button with the old layout
+  and the missing final line with the 24-row body cap restored.
+- **Key decisions:** Keep Close clickable while keyboard and mouse scrolling
+  expose the full result. Clear refresh progress and restore the binding
+  in the worker's final cleanup.
+- **Documentation review:** No documentation changed.
+- **Upstream defects identified:**
+  - `tests/test_sitrep_tui_app.py:2191` — The tab remap test clears shared
+    keybinding registrations during cleanup. Two saved-switcher shortcut
+    tests fail if they run afterward in the same process.
