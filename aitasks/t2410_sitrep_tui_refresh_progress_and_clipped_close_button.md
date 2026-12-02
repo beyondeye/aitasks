@@ -148,3 +148,7 @@ should read `OK` instead of `Close` for the result panel (small, optional).
 > **✅ gate:plan_approved** run=2026-12-02T09:26:36Z status=pass attempt=1 type=human
 >
 > Note: approval:f4163a59697d4fd7a87df52240f1cade:13ffb0e909d238b3
+
+> **✅ gate:review_approved** run=2026-12-02T12:04:41Z status=pass attempt=1 type=human
+>
+> Note: approval:6f6594af8331498e89106727b428f3cf:de272ee18f1ab313
