@@ -3,10 +3,11 @@ priority: medium
 effort: low
 depends: []
 issue_type: test
-status: Ready
+status: Implementing
 labels: [tests, tmux, frozen_agents, sitrep]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-02 10:22
-updated_at: 2026-12-02 10:22
+updated_at: 2026-12-02 10:28
 ---
 
 Run the five live tmux tests tracked in sitrep item c256 (test-health). Earlier verification left them unrun:
