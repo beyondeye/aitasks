@@ -6,14 +6,53 @@ Output branch: main
 
 # Sitrep refresh progress and dialog layout
 
-1. In `.aitask-scripts/sitrep_tui/sitrep_tui_app.py`, expose the current refresh message as a reactive string on the app. Bind a small status widget to it beneath the main header and beneath the item detail title. Hide the widget when the message is empty, and give the active message one visible, non-focusable row.
-2. In `.aitask-scripts/sitrep_tui/sitrep_tui_actions.py`, set the message before each awaited step in `_harvest_refresh`: `Refreshing… (1/3) Harvesting`, `Refreshing… (2/3) Checking for crashes`, and `Refreshing… (3/3) Updating items`. Use the active message to guard against duplicate runs. Keep the third message visible through the store reload. Clear the message and refresh bindings in `finally` so errors and cancellation release the UI. Keep the existing last-refresh header, interactive result dialog, and startup toast.
-3. In the shared `_DIALOG_CSS`, dock the button row at the bottom of the bounded dialog box. Make the ordinary dialog box a `VerticalScroll` and place the title and content in its normal flow, with no nested scroll in the Result dialog or fixed 24-row body cap. This preserves content-sized short dialogs and lets long Result, Confirm, Dismiss, and Push content scroll past their pinned buttons. Keep the Label Filter, Manual Request, and Ask Agent compositions and their specialized compact layouts. Keep the result button label as Close. Avoid adding a keyboard focus stop for a dialog box whose content already fits.
-4. Add regressions in `tests/test_sitrep_tui_actions.py`. Feed a long canned refresh result through `r` at 80×24 and 120×30. Verify that Close is inside the dialog and screen, the last line can scroll above the button row, and a click dismisses the result. Check a second shared dialog with long content and verify short content still sizes naturally. Block the three runner calls with events and check that the current step is visible, advances, clears on completion, and preserves duplicate-run gating. Check the startup path and the item detail entry point.
+1. In `.aitask-scripts/sitrep_tui/sitrep_tui_app.py`, expose the current
+   refresh message as a reactive string on the app. Bind a status widget
+   beneath the main header and beneath the item detail title. Hide it when
+   the message is empty. Give the active message one non-focusable row
+   with enough content width for the longest label in a 30×16 pane.
+2. In `.aitask-scripts/sitrep_tui/sitrep_tui_actions.py`, set the message before
+   each awaited runner step in `_harvest_refresh`.
+   Use `1/3 Harvesting`, `2/3 Checking for crashes`, and
+   `3/3 Refreshing items`. Use the active message to guard against duplicate
+   runs and keep the third message active through the awaited store reload.
+   Clear the message and refresh bindings in `finally` so errors and
+   cancellation release the UI. Keep the existing last-refresh header,
+   interactive result dialog, and startup toast.
+3. In the shared `_DIALOG_CSS`, dock the button row at the bottom of the
+   bounded dialog box. Make the ordinary dialog box a `VerticalScroll`
+   containing the title and body in its normal flow. Remove the Result
+   dialog's nested scroll and fixed 24-row body cap. Match the shared box
+   styling on `.dlg-box` and apply `ResultDialog.-failed > .dlg-box` to keep
+   the error border on the new scroll box. Keep short dialogs content-sized
+   and give the scroll box a keyboard focus stop only when it can scroll.
+   Keep the specialized compact layouts of Label Filter, Manual Request, and
+   Ask Agent. Keep the result button label as Close.
+4. Add regressions in `tests/test_sitrep_tui_actions.py`.
+   - Feed a long canned refresh result through `r` at 80×24 and 120×30.
+     Verify that Close is inside the dialog and screen, the last line can
+     scroll above the button row, and a click dismisses the result. Check
+     another shared dialog with long content and verify short content sizes
+     naturally.
+   - Assert the failed Result dialog's computed border color matches the
+     active theme's error color.
+   - Block the three runner calls in turn. At 30×16, assert that each full
+     label is rendered in one visible terminal row. After releasing the
+     third runner call, block the store reload separately. Assert that
+     `3/3 Refreshing items` is still rendered, the refresh binding is disabled,
+     and a duplicate attempt makes no runner calls. Release the reload and
+     check that the indicator clears and the result is shown. Check the
+     startup path and item detail entry point as well.
 
 ## Verification
 
 - Run the long-result region assertion against the original layout to confirm it catches the clipped button.
+- Use the actual rendered line and computed border style in the narrow-pane
+  and failed-result assertions. The old label is truncated in a 30×16
+  Textual probe, and keeping the old `> Container` selector applies the
+  accent border to the replacement scroll box even on a failure.
+- Verify the reload case independently of runner latency. With the original
+  worker and a blocked reload, a second invocation reaches the runner.
 - Run the sitrep action and app test suites with `~/.aitask/venv/bin/python -m pytest`.
 - Follow task-workflow Step 9 for gates, archival, and cleanup.
 
