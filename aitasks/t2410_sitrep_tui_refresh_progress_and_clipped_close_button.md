@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
@@ -11,8 +13,9 @@ active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
+implemented_with: codex/gpt6_2_sol
 created_at: 2026-12-02 08:37
-updated_at: 2026-12-02 08:47
+updated_at: 2026-12-02 11:26
 ---
 
 ## Problem (user report)
@@ -138,3 +141,10 @@ should read `OK` instead of `Close` for the result panel (small, optional).
   canned runner is blocked and disappears after. Pre-fix control: the button
   assertion must fail against the current `_DIALOG_CSS`.
 - Read `aidocs/framework/tui_conventions.md` before editing.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-02T09:26:36Z status=pass attempt=1 type=human
+>
+> Note: approval:f4163a59697d4fd7a87df52240f1cade:13ffb0e909d238b3
