@@ -11,8 +11,9 @@ active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-11-30 15:38
-updated_at: 2026-11-30 15:56
+updated_at: 2026-12-03 09:54
 ---
 
 ## Origin
@@ -56,3 +57,8 @@ Decode leniently in the three `subprocess.run` calls (`errors="replace"` or
 undecodable name is "unresolved" like every other failure. Add a test with a stand-in
 `ps` that prints an invalid byte, at the `_own_command`, `_child_commands` and
 `_classify_batch` levels.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-03T07:54:34Z status=pass attempt=1 type=human
