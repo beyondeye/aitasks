@@ -11,7 +11,7 @@ active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-02 17:26
-updated_at: 2026-12-02 17:29
+updated_at: 2026-12-03 08:56
 ---
 
 ## Context
@@ -24,7 +24,7 @@ Add an advisory-only approval advice capability to aitask-shadow, proposed short
 
 Explain the current choice in plain words. When a reviewed command or subcommand supports a narrow reusable authorization, show a candidate Codex `prefix_rule`, say which arguments can vary, and explain its sandbox effect and where the user can put it. Check the candidate with `codex execpolicy check` against the intended command and a meaningful near miss when the local tool and exact arguments are available. Make clear when a check verifies matching only. For generic launchers, opaque shell payloads or prefixes that admit unrelated operations, recommend one-time approval when appropriate or a narrower direct invocation. A rule for `screenshot-tests.sh verify-active`, for example, should leave `promote-matrices` outside its scope.
 
-Keep the workflow read-only. The user decides whether to approve the command or install a rule. Use the canonical shadow skill source and support the existing wrapper/rendering workflow. Define a shared entry point that the OpenCode follow-up can extend. Claude Code is outside this work because auto mode handles the user's routine case in practice.
+Keep the shadow read-only: it never writes a rules file. The user decides whether to approve the command, and a rule is installed only by a command the user runs and confirms themselves (see the update below). Use the canonical shadow skill source and support the existing wrapper/rendering workflow. Define a shared entry point that the OpenCode follow-up can extend. Claude Code is outside this work because auto mode handles the user's routine case in practice.
 
 ## Acceptance
 
@@ -32,5 +32,18 @@ Keep the workflow read-only. The user decides whether to approve the command or 
 - The tmux and quoted-shell case yields one-time approval or reshaping advice without a generic launcher rule.
 - A resolved or truncated dialog and an unrelated workflow question cannot yield a persistent approval recommendation.
 - Document the shortcut and cover direct, wrapped, stale and clipped prompts with representative fixtures.
+
+## Update (planning): saving a reviewed rule
+
+Requested by the user during planning:
+
+- When a narrow rule is worth saving, `>ap` shows the exact rule and which arguments can vary, then offers **Save for this project (Recommended)**, **Save for my user** and **Don't save**.
+- The destination file is shown before confirmation, and the rule is written only after the user confirms.
+- The shadow itself never writes. On a Save choice it hands the user one exact command (`aitask_shadow_rule_apply.sh …`) to run in their own terminal. That command shows the rule, destination, source command and context, and the validator path, rechecks the live dialog, and writes only after the user's answer on a real TTY. Reason: every flow the shadow starts runs as the same OS user, so only a command the user runs proves a human confirmed it. The apply command is never allowlisted.
+- The existing checks stay: the intended command must match and a near miss must not; behaviour-changing suffixes that a prefix still admits are reviewed and disclosed.
+- No save is offered for generic launchers or for stale, clipped or ambiguous prompts.
+- "Save for my user" is withheld unless the rule pins the command's identity in every project: an absolute, non-interpreter program followed only by bare subcommand words.
+- The live approval stays for the user to answer in the followed pane.
+- After saving, `>ap` reports where the rule was written (from the command's `APPLIED:` line) and that it takes effect after restarting Codex.
 
 [Codex command rules](https://learn.chatgpt.com/docs/agent-configuration/rules)
