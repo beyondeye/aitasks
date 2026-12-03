@@ -207,7 +207,7 @@ class HarvestReport:
         return cls(final_kind="failed", reason=reason, rc=1)
 
     def verdict(self) -> str:
-        """One plain-text line naming the outcome (toast and dialog)."""
+        """One plain-text line naming the outcome for notifications."""
         if self.final_kind == "skipped":
             return "Sitrep agent — not harvested"
         if not self.ok:
@@ -374,27 +374,33 @@ class HarvestResultDialog(GuardedModalScreen):
         max-height: 90%;
         background: $surface; border: thick $accent; padding: 1 2;
     }
-    HarvestResultDialog.-failed #harvest-dialog { border: thick $error; }
+    HarvestResultDialog.-failed #harvest-dialog {
+        height: 90%; border: thick $error;
+    }
     #harvest-header { text-style: bold; color: $accent; margin: 0 0 1 0; }
     HarvestResultDialog.-failed #harvest-header { color: $error; }
     #harvest-body { height: auto; max-height: 45vh; margin: 0 0 1 0; }
+    /* Size the error body after the wrapped text and dismissal row. */
+    HarvestResultDialog.-failed #harvest-body { height: 1fr; max-height: 100%; }
     #harvest-verdict { text-style: bold; margin: 0 0 1 0; }
     #harvest-sitrep { margin: 1 0 0 0; }
     #harvest-buttons {
         width: 100%; height: auto; layout: horizontal; align: center middle;
     }
+    HarvestResultDialog.-failed #harvest-buttons { dock: bottom; }
     #harvest-buttons Button { width: auto; min-width: 10; margin: 0 1; }
     """
 
     def __init__(self, window: str, state: str, report: HarvestReport,
                  titles: "dict | None" = None, *, still_active: bool = False,
-                 sitrep_line: str = ""):
+                 sitrep_line: str = "", error_detail: str = ""):
         super().__init__()
         self._window = window
         self._state = state
         self._report = report
         self._titles = dict(titles or {})
         self._still_active = still_active
+        self._error_detail = error_detail
         #: The frozen agent's sitrep state after the harvest (t2337), advisory
         #: wording only: the buttons below depend on ``report.ok`` alone.
         self._sitrep_line = sitrep_line
@@ -404,6 +410,9 @@ class HarvestResultDialog(GuardedModalScreen):
     def body_text(self) -> str:
         """The plain-text body (items, warnings, notes). Public for tests."""
         lines = []
+        if not self._report.ok:
+            reason = self._error_detail or self._report.reason or "unknown"
+            lines.append(f"Error: {reason}")
         for it in self._report.items:
             title = self._titles.get(it.cid, "")
             ref = "" if it.ref in ("", "-") else f" {it.ref}"
@@ -423,6 +432,8 @@ class HarvestResultDialog(GuardedModalScreen):
 
     def compose(self) -> ComposeResult:
         kind = "frozen agent" if self._state == "frozen" else "agent"
+        verdict = (self._report.verdict() if self._report.ok else
+                   "Harvest stopped before closing the agent.")
         with Container(id="harvest-dialog"):
             yield Static(Content(f"Harvest {kind}: {self._window}"),
                          id="harvest-header")
@@ -433,7 +444,7 @@ class HarvestResultDialog(GuardedModalScreen):
                 if self._sitrep_line:
                     yield Static(Content(f"Sitrep: {self._sitrep_line}"),
                                  id="harvest-sitrep")
-            yield Static(Content(self._report.verdict()), id="harvest-verdict")
+            yield Static(Content(verdict), id="harvest-verdict")
             with Container(id="harvest-buttons"):
                 if self._report.ok:
                     yield Button(
@@ -576,6 +587,7 @@ class SitrepCloseMixin:
 
     async def _harvest_close(self, snap, state: str, root: str) -> None:
         try:
+            error_detail = ""
             try:
                 report, identity = await self._harvest_for_close(
                     snap, state, root)
@@ -584,6 +596,8 @@ class SitrepCloseMixin:
             except Exception as exc:  # noqa: BLE001 - report, never close
                 report, identity = HarvestReport.failed(
                     f"internal:{type(exc).__name__}"), None
+                with contextlib.suppress(Exception):
+                    error_detail = str(exc)
             titles = {}
             if report.items:
                 titles = await asyncio.to_thread(
@@ -609,7 +623,8 @@ class SitrepCloseMixin:
             self.push_screen(
                 HarvestResultDialog(snap.pane.window_name, state, report,
                                     titles, still_active=still_active,
-                                    sitrep_line=sitrep_line),
+                                    sitrep_line=sitrep_line,
+                                    error_detail=error_detail),
                 lambda yes: self._on_harvest_close_confirmed(
                     yes, report, identity, state),
             )

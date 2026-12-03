@@ -551,12 +551,15 @@ class HarvestFlowTests(unittest.TestCase):
                 self.assertFalse(dialog._report.ok)
                 self.assertEqual(dialog._report.reason, "capture_failed")
 
-    def test_a_process_change_during_the_harvest_fails_it(self):
-        h = _Host(snapshot(), identities=[ident_line(pid="4242"),
-                                          ident_line(pid="5555")])
-        dialog, _ = self.run_flow(h)
-        self.assertFalse(dialog._report.ok)
-        self.assertEqual(dialog._report.reason, "agent_changed_during_harvest")
+    def test_a_replaced_or_missing_pane_during_the_harvest_fails_it(self):
+        for after in (ident_line(pid="5555"), None):
+            with self.subTest(after=after):
+                h = _Host(snapshot(), identities=[ident_line(), after])
+                dialog, confirm = self.run_flow(h)
+                self.assertFalse(dialog._report.ok)
+                self.assertEqual(dialog._report.reason, "agent_changed_during_harvest")
+                confirm(True)
+                self.assertEqual((h.closed, h.dropped), ([], []))
 
     def test_a_frozen_record_that_is_not_the_snapshots_fails_it(self):
         snap = snapshot(frozen=True, record="abcd1234")
@@ -1035,9 +1038,12 @@ class _DialogApp(App):
 
 
 class HarvestResultDialogTests(unittest.TestCase):
-    def _run(self, dialog, press=None, click=None, size=(60, 30)):
+    def _run(self, dialog, press=None, click=None, size=(60, 30), *, scroll=False):
         app = _DialogApp(dialog)
         seen = {}
+
+        def rendered_text():
+            return "\n".join(strip.text for strip in app.screen._compositor.render_strips())
 
         async def go():
             async with app.run_test(size=size) as pilot:
@@ -1046,6 +1052,11 @@ class HarvestResultDialogTests(unittest.TestCase):
                 seen["labels"] = [str(b.label) for b in dialog.query("Button")]
                 seen["sitrep"] = [str(w.render())
                                   for w in dialog.query("#harvest-sitrep")]
+                seen["rendered"] = rendered_text()
+                if scroll:
+                    dialog.query_one("#harvest-body").scroll_end(animate=False, immediate=True)
+                    await pilot.pause()
+                    seen["scrolled"] = rendered_text()
                 if press:
                     await pilot.press(press)
                 if click:
@@ -1056,10 +1067,45 @@ class HarvestResultDialogTests(unittest.TestCase):
 
     def test_a_failed_report_offers_no_confirm(self):
         d = sc.HarvestResultDialog("agent-x", "live",
-                                   sc.HarvestReport.failed("capture_failed"))
+                                   sc.HarvestReport.failed("agent_changed_during_harvest"))
         seen, results = self._run(d, click="btn-cancel")
+        self.assertIn("agent_changed_during_harvest", seen["rendered"])
+        self.assertIn("Harvest stopped before closing the agent.", seen["rendered"])
         self.assertEqual(seen["buttons"], ["btn-cancel"])
         self.assertEqual(results, [False])
+
+    def test_multiline_exception_renders_literally_and_can_be_dismissed(self):
+        message = "[red]Capture error[/]\n" + "capture context\n" * 15 + "[end of error]"
+
+        async def failed_harvest(*args, **kwargs):
+            raise AttributeError(message)
+
+        record = "abcd1234"
+        hosts = (
+            (_Host(snapshot()), (40, 24)),
+            (_Host(snapshot(window="agent-pick-2179_2", frozen=True, record=record),
+                   state="frozen", identities=[ident_line(frozen=record)]), (40, 20)),
+        )
+        for host, size in hosts:
+            with self.subTest(state=host.state, size=size):
+                host._run_sitrep_harvest = failed_harvest
+                asyncio.run(host._harvest_close(host.snap, host.state, host.root))
+                [(dialog, confirm)] = host.pushed
+                self.assertEqual(host.notes, [
+                    ("HARVEST FAILED: internal:AttributeError — the agent is kept", "error"),
+                ])
+
+                seen, results = self._run(dialog, click="btn-cancel", size=size, scroll=True)
+                self.assertIn("[red]Capture error[/]", seen["rendered"])
+                self.assertIn("capture context", seen["rendered"])
+                self.assertNotIn("[end of error]", seen["rendered"])
+                self.assertIn("[end of error]", seen["scrolled"])
+                self.assertIn("Harvest stopped before closing", seen["rendered"])
+                self.assertIn("the agent.", seen["rendered"])
+                self.assertEqual(seen["buttons"], ["btn-cancel"])
+                self.assertEqual(results, [False])
+                confirm(results[0])
+                self.assertEqual((host.closed, host.dropped), ([], []))
 
     def test_an_ok_frozen_report_offers_drop(self):
         report = sc.parse_harvest_output(0, "HARVEST_NONE:ab|nothing_found")
