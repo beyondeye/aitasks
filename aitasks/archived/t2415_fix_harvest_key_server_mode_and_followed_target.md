@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [minimonitor, monitor, sitrep]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
@@ -16,7 +16,8 @@ file_references: [.aitask-scripts/monitor/sitrep_close.py:393-444, .aitask-scrip
 assigned_to: dario-e@beyond-eye.com
 implemented_with: codex/gpt6_2_sol
 created_at: 2026-12-02 14:18
-updated_at: 2026-12-02 23:41
+updated_at: 2026-12-03 09:31
+completed_at: 2026-12-03 09:31
 ---
 
 # Show the error in the Harvest result dialog
@@ -57,3 +58,14 @@ Preserve the existing toast text and Harvest behavior.
 > **✅ gate:review_approved** run=2026-12-03T07:28:30Z status=pass attempt=1 type=human
 >
 > Note: approval:982348d10d2c41c898b1643c704703d1:c71d044a4c91177e
+
+> **🔄 gate:risk_evaluated** run=2026-12-03T07:28:52Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:2a2d58d5ae2974c2
+
+> **✅ gate:risk_evaluated** run=2026-12-03T07:28:52Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2415/risk_evaluated_2026-12-03T07:28:52Z-risk_evaluated-a1.log`
