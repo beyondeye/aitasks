@@ -831,6 +831,7 @@ _CAPTURE_LABELS = {
     "case": "Review case: origin record",
     "analysis": "Review case: parser analysis",
     "review": "Review case: review record",
+    "evidence": "Next-sibling evaluation",
 }
 _TASK_FILE_RE = re.compile(r"^t([0-9]+(?:_[0-9]+)?)_")
 _PLAN_FILE_RE = re.compile(r"^p([0-9]+(?:_[0-9]+)?)_")

@@ -2003,7 +2003,10 @@ def _expect(item: Item, expect_rev) -> bool:
     return True
 
 
-def op_update(args, _text):
+def op_update(args, text):
+    """Rewrite an item's title / group / ref / kind and, with `--input`, its
+    context entry -- all in ONE rev-guarded write with ONE fresh item rev
+    (t2414), so a title can never disagree with the context it summarizes."""
     num = parse_id(args.id)
     title = None
     if args.title is not None:
@@ -2017,6 +2020,7 @@ def op_update(args, _text):
         raise RequestError(f"invalid kind {args.kind!r}")
     if args.group is not None and args.group not in GROUPS:
         raise RequestError(f"invalid group {args.group!r}")
+    entry = validate_context_input(text, None) if getattr(args, "input", "") else None
     if args.check_only:
         return
     store = load_todo(args.store)
@@ -2028,12 +2032,27 @@ def op_update(args, _text):
             raise RequestError(f"c{num} is a recovery item: its ref {item.ref} is fixed")
         if args.kind is not None and args.kind != "task":
             raise RequestError(f"c{num} is a recovery item: its kind stays task")
+        if entry is not None:
+            raise RequestError(f"c{num} is a recovery item: its context is written "
+                               "by recovery-apply, not update")
     if ref:
         owner = _ref_owner(store, ref)
         if owner is not None and owner != num:
             raise RequestError(f"ref {ref} is already used by c{owner}")
+    context_changed = False
+    if entry is not None:
+        _check_context_values(entry, args.store)
+        _check_related(entry, alloc_id(args.store), num)
+        old = store.contexts.get(num)
+        context_changed = old is None or old.body_lines() != entry.body_lines()
     revs = Revs(args.store)
-    if _apply(item, revs, title=title, ref=ref, kind=args.kind, group=args.group):
+    changed = _apply(item, revs, title=title, ref=ref, kind=args.kind, group=args.group)
+    if context_changed:
+        store.contexts[num] = entry
+        if not changed:
+            item.rev = revs.take()
+        changed = True
+    if changed:
         _commit_todo(args, store, revs)
     print(f"UPDATED:c{num}|{item.rev}")
 
@@ -3044,7 +3063,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--state", default="open")
     sp.add_argument("--derived", default="script")
     sp.add_argument("--checked-at", default="never")
-    sp = mk("update", op_update, True)
+    sp = mk("update", op_update, True, True)
     sp.add_argument("id")
     for flag in ("--title", "--group", "--ref", "--kind"):
         sp.add_argument(flag, default=None)

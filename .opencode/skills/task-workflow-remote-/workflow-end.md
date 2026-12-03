@@ -22,7 +22,8 @@ gate or TUI reads it, and the monitor's COMPLETED badge is derived from the task
 file, so the badge's timing is unaffected by the banner. The one reader is the
 sitrep harvest (`aitask_sitrep_harvest.sh`, see **Sitrep harvest** below), which
 turns the closing message and banner into todo items so the agent's window can
-be closed. Its grammar is pinned to the two templates below by
+be closed. For a child task that includes the parent's next-sibling record,
+seeded from the optional `next sibling:` line (see **Next sibling** below). Its grammar is pinned to the two templates below by
 `tests/test_sitrep_harvest.py`, so changing a banner line means changing that
 test too.
 
@@ -87,6 +88,7 @@ the last thing you output.
 | `commit` | The archival commit hash, from the archive script's `COMMITTED:<hash>` line. |
 | `pushed` | `yes` when the push after archival succeeded, otherwise `no`. |
 | `follow_ups` | Task ids this run created: the Step 8b upstream-defect, Step 8c manual-verification and Step 8d risk-mitigation follow-ups. `none` when there are none. |
+| `next_sibling` | Child tasks only, see **Next sibling** below: `t<P>_<M> — <one-line reason>`, or `none`. Omit the line when the rule below says so. |
 
 Display:
 
@@ -94,10 +96,29 @@ Display:
 ✔ aitask workflow complete — t<task_id> <task_name>
   outcome: archived (commit <commit>) · pushed: <pushed>
   follow-ups created: <follow_ups>
+  next sibling: <next_sibling>
 ```
 
 When the archive script also printed `PARENT_ARCHIVED:`, append
 ` · parent archived` to the `outcome:` line.
+
+**Next sibling.** Add the `next sibling:` line only when the task is a **child**
+(`<task_id>` is `<P>_<N>`) and the archive printed **no** `PARENT_ARCHIVED:`.
+Omit it for a parent task, when the parent was archived, and in pickweb's
+alternate outcome. To fill it, list the remaining siblings:
+
+```bash
+./.aitask-scripts/aitask_ls.sh -v --children <P> 99
+```
+
+Name the `Ready`, unblocked sibling that this run's work best sets up, using
+what you just learned: your plan's notes for sibling tasks, the shared code you
+created, the sibling your work unblocks. Write it as `t<P>_<M> — <one-line
+reason>`. When no sibling is a sensible next pick, write `none` (optionally
+`none — <reason>`). The sitrep harvest records the pick on the parent's
+next-sibling record. It checks the pick against the task files and the picker's
+dependency rules, and falls back to a mechanical pick when the line is missing
+or the pick is not pickable.
 
 **`aitask-pickweb` alternate outcome.** pickweb never archives. Its final step
 writes a completion marker for `aitask-web-merge` to apply later, so its

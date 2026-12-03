@@ -132,6 +132,20 @@ and suggest the user check the holder (on that host, for `other_host`).
 For a recovery item, `checked_at` is when its evidence last changed, not when
 it was last checked: the detector and refresh write it only on a change.
 
+**Next-sibling records** are `kind=task` items whose ref is a parent `t<P>`,
+one per parent with pending children: the harvest writes one when a child's
+wrap-up arrives, and `>ns` re-evaluates it. Its title is the current
+recommendation after ` ⟶ next: `: a child `t<P>_<M>` with its source (`agent`,
+`agent, re-checked` or `mechanical`), `none available`, or `unverified`,
+followed by the evaluation time. A `check incomplete:` note names lower-numbered
+children whose checks did not finish. When the record was attached to an
+existing `t<P>` item, the text before ` ⟶ next: ` is that item's own title and
+stays its meaning. Its context points at `capture:` passages whose first line is
+`sitrep next sibling v1`: the first one is the initial recommendation, with the
+wrap-up it came from, and the last one is the latest evaluation (source, reason,
+eligibility of each pending child). Report a recommendation with its time, as a
+suggestion: it is advisory, and never evidence for `>p`.
+
 ## Writing (load-bearing rules)
 
 - Use only these verbs of `./.aitask-scripts/aitask_sitrep_todo.sh`: `add`,
@@ -171,6 +185,10 @@ it was last checked: the detector and refresh write it only on a change.
   the TUI). A dismissed recovery item stays dismissed for that claim of the
   task; it reopens only when the task is claimed again and the detector finds
   that new claim abandoned too.
+- **Next-sibling records are written only by the harvest and by `>ns`** (the
+  `next-sibling` helper). Never run `upsert-context` on an item whose context
+  carries a `sitrep next sibling v1` passage, and never rewrite its title
+  yourself: `>ns` is how it changes.
 
 ## Capabilities
 
@@ -891,15 +909,49 @@ refs of all ranked directions in one call (each call scans every trail of the
 project), and reuse its lines as you walk; run `critical-path` per direction
 only as far as the walk gets. A blocked reading wins, and every candidate — a
 `NEXT:` one included — needs `Status: Ready` in the `aitask_ls.sh` read; a
-`Has children` parent yields its Ready children. Neither the Pick now group nor
-the saved next step makes a task eligible. Name the eligible task and
-`/aitask-pick <id>` for the user. Name the saved next step only when this
+`Has children` parent yields its Ready children. Neither the Pick now group,
+the saved next step nor a next-sibling record makes a task eligible. Name the
+eligible task and `/aitask-pick <id>` for the user. Name the saved next step only when this
 reading agrees with it; when it does not, say so and name `>d <direction>`.
 Give one line per higher-ranked direction you passed over, saying what it waits
 on, from the blocker lines. Call out a direction that reads `stale` or
 `unknown`. With no ranked direction, say so and name `>d`. The order is the one
 the user confirmed, not one of your own. Then relate the result to the backlog
 roadmap, as above.
+
+### `>ns <t<N>|c<N>>` — refresh a parent's next-sibling record
+
+`>ns` is its own code, not `>n` with an argument. Plain-word requests such as
+"refresh next sibling for t123" mean `>ns t123`. Resolve the parent first:
+`t<P>` is used as given (a child id `t<P>_<M>` is refused — name its parent
+instead); for `c<N>`, read `./.aitask-scripts/aitask_sitrep_todo.sh list` and
+use the item's ref when it is a parent `t<P>` (anything else: say so and write
+nothing). Then run:
+```bash
+./.aitask-scripts/aitask_sitrep.sh next-sibling <P>
+```
+It reads the parent's current children and their blockers, under the picker's
+dependency rules, and updates the same record with a fresh time. Report its one
+line in words:
+- `NEXT_SIBLING:t<P>|c<N>|added|updated|<rec>|<eligibility>|<source>|<time>|<incomplete>` —
+  the recommendation, its source and time; for `none`, read the record's title
+  or latest passage and name the pending children and what each waits on. When
+  `<incomplete>` is not `-`, it lists lower-numbered children whose checks did
+  not finish: say so, because one of them might have been the better pick;
+- `NEXT_SIBLING_UNVERIFIED:t<P>|c<N>|<reasons>` — no sibling could be confirmed
+  pickable and some checks did not finish (an unreadable child file, a
+  cross-repo status that did not answer in time). An existing record keeps its
+  earlier recommendation and time; say which checks failed;
+- `NEXT_SIBLING_KEPT:t<P>|c<N>|dismissed|done` — the record is dismissed or done,
+  and nothing was written;
+- `NEXT_SIBLING_KEPT:t<P>|c<N>|kind:<kind>` — the parent's ref belongs to an
+  action, question or watch item, which is left as it is: nothing was written;
+- `NEXT_SIBLING_NONE:t<P>|no_children|not_found` — nothing pending, or no such
+  parent; nothing was written;
+- `NEXT_SIBLING_FAILED:<reason>` — report it.
+
+Never pick the task: name `/aitask-pick <id>` for the user to run in another
+agent window, as `>p` does.
 
 ### `>n` — what to do now
 
@@ -1093,6 +1145,8 @@ by default). When the user asks you for one of them, name the key; do not run
 the harvest, the refresh, `dismiss` or `restore` yourself. The freshness of a
 direction is written by that refresh too: after `>d` has saved, name `r`. The
 `snapshot` and `recheck` calls of `>d` are proposal reads, not the refresh.
+Re-evaluating one parent's next-sibling record is the exception: you run it
+yourself, through `>ns`.
 
 ## Guardrail — advisory only (load-bearing)
 

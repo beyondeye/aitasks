@@ -511,9 +511,10 @@ below). **Never self-signal** a human gate.
 **Workflow end.** Execute the **Workflow End Banner Procedure** (see
 `task-workflow/workflow-end.md`) section `## Complete` with `task_id`,
 `task_name`, `commit` (the `COMMITTED:` hash), `pushed` (`yes` if the push
-succeeded, else `no`) and `follow_ups` (`none` — remote mode creates no
-follow-ups). It replaces the former "completed and archived" line and is the
-last output of the run.
+succeeded, else `no`), `follow_ups` (`none` — remote mode creates no
+follow-ups) and, for a child task whose archive printed no `PARENT_ARCHIVED:`,
+`next_sibling` (see that procedure's **Next sibling** rule). It replaces the
+former "completed and archived" line and is the last output of the run.
 
 ### Abort Procedure
 

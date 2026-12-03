@@ -31,6 +31,15 @@
 #  21  a certified legacy receipt (no link lines): a plain `record` short-
 #      circuits even with the harvest mutex held; `all` backfills its links
 #      with the store byte-identical
+#  22  next-sibling records (t2414): agent pick, invalid picks (not found,
+#      blocked by a non-sibling), `none`, all blocked, parent archived /
+#      parent task / pickweb (no record), attaching to an existing `t<P>`
+#      item, a matched capture, a not-newer wrap-up after a refresh, one
+#      capture with several wrap-ups sharing one probe budget, an unreadable
+#      sole child
+#  23  the `next-sibling` verb: create, update, re-checked agent pick,
+#      UNVERIFIED (prior record kept; an undecodable child file), KEPT, NONE,
+#      exit 2, `ait sitrep` route
 #
 # Bodies run in the main shell (no subshell asserts), so the plain counters
 # are enough.
@@ -669,6 +678,220 @@ harvest all --root "$R21"
 assert_contains "21 all again: a linked receipt short-circuits" "HARVEST_NONE:$ID21|already_harvested" "$OUT"
 RC=0; OUT="$("$SESS" drop "$ID21" 2>&1)" || RC=$?
 assert_eq "21 the linked receipt passes the store drop gate" "0" "$RC"
+
+# --- 22. next-sibling records (t2414) ----------------------------------------------
+echo "--- 22. next-sibling records"
+ns_task() {   # ns_task <path> <status> [extra frontmatter lines] [title]
+    mkdir -p "$(dirname "$1")"
+    printf -- '---\nstatus: %s\n%b---\n\n# %s\n' "$2" "${3:-}" "${4:-Kid}" > "$1"
+}
+ns_repo() {   # ns_repo <name> -> repo with parent t50, archived t50_1, Ready t50_2/t50_3
+    local d
+    d="$(new_repo "$1")"
+    ns_task "$d/aitasks/t50_parent_thing.md" Ready "" Parent
+    ns_task "$d/aitasks/t60_other.md" Ready "" Other
+    ns_task "$d/aitasks/archived/t50/t50_1_first.md" Done "" First
+    ns_task "$d/aitasks/t50/t50_2_second.md" Ready "" Second
+    ns_task "$d/aitasks/t50/t50_3_third.md" Ready "" Third
+    git -C "$d" add -A && git -C "$d" commit -q -m fixture
+    printf '%s' "$d"
+}
+ns_commit() {   # ns_commit <repo> -> the short sha of a new archival commit
+    git -C "$1" commit -q --allow-empty -m "archive" && git -C "$1" rev-parse --short=12 HEAD
+}
+ns_banner() {   # ns_banner <task> <sha> [next sibling value] [outcome suffix] [prose]
+    printf '%s\n\n✔ aitask workflow complete — t%s kid\n  outcome: archived (commit %s)%s · pushed: yes\n  follow-ups created: none\n' \
+        "${5:-Wrapped up t$1.}" "$1" "$2" "${4:-}"
+    [[ -n "${3:-}" ]] && printf '  next sibling: %s\n' "$3"
+    return 0
+}
+ns_pipe() {   # ns_pipe <repo> <task> <banner text>  -> OUT, RC
+    RC=0
+    OUT="$(cd "$1" && printf '%s' "$3" | "$HV" banner --task "$2" --skill pick 2>"$TMP/err")" || RC=$?
+}
+rec_line() { items "$1" | grep '|t50|'; }
+rec_id() { rec_line "$1" | sed -n 's/^ITEM:\(c[0-9]*\)|.*/\1/p'; }
+latest_ev() {   # latest_ev <repo> -> the record's newest evidence passage
+    local hex f last=""
+    for hex in $(ctx "$1" "$(rec_id "$1")" | sed -n 's|.*capture: sources/\([0-9a-f]*\)\.txt#.*|\1|p'); do
+        f="$(store_of "$1")/sources/$hex.txt"
+        [[ "$(head -1 "$f")" == "sitrep next sibling v1" ]] && last="$f"
+    done
+    [[ -n "$last" ]] && cat "$last"
+}
+
+R22="$(ns_repo r22)"
+ns_pipe "$R22" 50_1 "$(ns_banner 50_1 "$(ns_commit "$R22")" 't50_3 — reuses the parser')"
+assert_eq "22 agent pick: exit 0" "0" "$RC"
+assert_contains "22 the record is added on the parent" "|added|task|t50" "$OUT"
+assert_contains "22 group now for an eligible agent pick" "|task|open|now|" "$(rec_line "$R22")"
+assert_contains "22 title names the pick and its source" \
+    "t50 parent_thing ⟶ next: t50_3 Third (agent; 2026-11-02 10:00Z)" "$(rec_line "$R22")"
+assert_contains "22 evidence: source=agent" "source=agent" "$(latest_ev "$R22")"
+assert_contains "22 evidence: the agent's reason" "agent_reason=reuses the parser" "$(latest_ev "$R22")"
+
+ns_pipe "$R22" 50_9 "$(ns_banner 50_9 "$(ns_commit "$R22")" 't50_7')"
+assert_contains "22 a missing pick warns" "next_sibling_invalid:t50_7:not_found" "$OUT"
+assert_contains "22 ... and the mechanical pick decides" "⟶ next: t50_2 Second (mechanical;" "$(rec_line "$R22")"
+assert_eq "22 still one record" "1" "$(items "$R22" | grep -c '|t50|')"
+
+ns_task "$R22/aitasks/t50/t50_4_fourth.md" Ready 'depends: [t60]\n' Fourth
+ns_pipe "$R22" 50_8 "$(ns_banner 50_8 "$(ns_commit "$R22")" 't50_4')"
+assert_contains "22 a pick blocked by a non-sibling is invalid" "next_sibling_invalid:t50_4:blocked" "$OUT"
+
+ns_pipe "$R22" 50_7 "$(ns_banner 50_7 "$(ns_commit "$R22")" 'none — the rest needs a design pass')"
+assert_contains "22 an explicit none is respected" "⟶ next: none available (agent;" "$(rec_line "$R22")"
+
+R22B="$(ns_repo r22b)"
+ns_task "$R22B/aitasks/t50/t50_2_second.md" Ready 'depends: [t60]\n' Second
+ns_task "$R22B/aitasks/t50/t50_3_third.md" Implementing "" Third
+ns_pipe "$R22B" 50_1 "$(ns_banner 50_1 "$(ns_commit "$R22B")")"
+assert_contains "22 all Ready blocked: none available, blockers named" \
+    "⟶ next: none available (Ready but waiting: t50_2 on t60;" "$(rec_line "$R22B")"
+assert_contains "22 ... group waiting" "|task|open|waiting|" "$(rec_line "$R22B")"
+
+R22C="$(ns_repo r22c)"
+ns_pipe "$R22C" 50_1 "$(ns_banner 50_1 "$(ns_commit "$R22C")" t50_2 ' · parent archived')"
+assert_eq "22 parent archived: no record" "" "$(rec_line "$R22C")"
+ns_pipe "$R22C" 50 "$(ns_banner 50 "$(ns_commit "$R22C")")"
+assert_eq "22 a parent task's wrap-up: no record" "" "$(rec_line "$R22C")"
+ns_pipe "$R22C" 50_1 "$(printf 'Done on the web.\n\n✔ aitask workflow complete — t50_1 kid\n  outcome: implemented on branch b1 · archive pending (run aitask-web-merge)\n  follow-ups created: none\n')"
+assert_eq "22 pickweb: no record" "" "$(rec_line "$R22C")"
+
+R22D="$(ns_repo r22d)"
+printf -- '- background: Split into children; pick them in order.\n- origin: date=2026-11-01\n- sources:\n  - file: docs/design.md\n' \
+    | wr "$R22D" add --kind task --title "t50 parent_thing: run stopped (split)" --ref t50 \
+        --group next --context-file - >/dev/null
+ns_pipe "$R22D" 50_1 "$(ns_banner 50_1 "$(ns_commit "$R22D")" t50_2)"
+assert_contains "22 an existing t50 item is attached to (first wrap-up)" "|exists|task|t50" "$OUT"
+assert_contains "22 ... its title kept as the base" \
+    "|t50 parent_thing: run stopped (split) ⟶ next: t50_2 Second (agent;" "$(rec_line "$R22D")"
+assert_contains "22 ... its group kept" "|task|open|next|" "$(rec_line "$R22D")"
+assert_contains "22 ... its background kept" "Split into children; pick them in order." "$(ctx "$R22D" "$(rec_id "$R22D")")"
+assert_contains "22 ... its sources kept" "file: docs/design.md" "$(ctx "$R22D" "$(rec_id "$R22D")")"
+wr "$R22D" dismiss "$(rec_id "$R22D")" >/dev/null
+ns_pipe "$R22D" 50_2 "$(ns_banner 50_2 "$(ns_commit "$R22D")" t50_3)"
+assert_contains "22 a dismissed record is untouched" "|dismissed|next|" "$(rec_line "$R22D")"
+assert_contains "22 ... title unchanged" "⟶ next: t50_2 Second" "$(rec_line "$R22D")"
+
+# A capture of an already piped wrap-up (matched) never rewrites the record.
+R22E="$(ns_repo r22e)"
+C22E="$(ns_commit "$R22E")"
+ns_banner 50_1 "$C22E" t50_3 > "$TMP/cap22e.txt"
+ns_pipe "$R22E" 50_1 "$(cat "$TMP/cap22e.txt")"
+REC22E="$(rec_line "$R22E")"
+ID22E="$(make_record "$R22E" agent-pick-50_1 50_1 pick "$TMP/cap22e.txt")"
+AITASK_SITREP_NOW=2026-11-03T10:00:00Z harvest record "$ID22E"
+assert_contains "22 the capture matches the pipe" "|exists|question|-" "$OUT"
+assert_eq "22 ... and the record is not rewritten" "$REC22E" "$(rec_line "$R22E")"
+
+# An older archive arriving after a newer run and a refresh is not newer.
+C_OLD="$(ns_commit "$R22E")"
+C_NEW="$(ns_commit "$R22E")"
+ns_pipe "$R22E" 50_2 "$(ns_banner 50_2 "$C_NEW" t50_3 "" "Second wrap-up.")"
+AITASK_SITREP_NOW=2026-11-04T10:00:00Z "$HV" next-sibling --parent 50 --root "$R22E" >/dev/null
+REC22E="$(rec_line "$R22E")"
+ns_pipe "$R22E" 50_4 "$(ns_banner 50_4 "$C_OLD" t50_2 "" "An old wrap-up.")"
+assert_contains "22 an older archive after a refresh warns" "next_sibling_not_newer:t50" "$OUT"
+assert_eq "22 ... recommendation and time unchanged" "$REC22E" "$(rec_line "$R22E")"
+
+# One capture, several wrap-ups, slow cross-repo projects: one shared budget.
+SLOW="$TMP/slowp"
+mkdir -p "$SLOW/aitasks/metadata" "$SLOW/.aitask-scripts"
+printf 'project:\n  name: slowp\n' > "$SLOW/aitasks/metadata/project_config.yaml"
+printf '#!/usr/bin/env bash\nsleep 30\necho STATUS:Done\n' > "$SLOW/.aitask-scripts/aitask_query_files.sh"
+chmod +x "$SLOW/.aitask-scripts/aitask_query_files.sh"
+"$PROJECT_DIR/.aitask-scripts/aitask_projects.sh" add "$SLOW" >/dev/null 2>&1
+ns_multi() {   # ns_multi <name> -> a repo with parents t51..t53, each with one slow-xdep child
+    local d p
+    d="$(new_repo "$1")"
+    for p in 51 52 53; do
+        ns_task "$d/aitasks/t${p}_par.md" Ready "" "P$p"
+        ns_task "$d/aitasks/t$p/t${p}_2_kid.md" Ready 'xdeprepo: slowp\nxdeps: [4]\n' Kid
+    done
+    git -C "$d" add -A && git -C "$d" commit -q -m fixture
+    printf '%s' "$d"
+}
+ns_multi_harvest() {   # ns_multi_harvest <repo> <budget> -> OUT, RC, T_SPENT
+    local c id t0
+    c="$(ns_commit "$1")"
+    { ns_banner 51_1 "$c"; ns_banner 52_1 "$c"; ns_banner 53_1 "$c"; } > "$1.cap"
+    id="$(make_record "$1" agent-pick-51_1 51_1 pick "$1.cap")"
+    t0=$SECONDS
+    NEXT_SIBLING_PROBE_BUDGET="$2" harvest record "$id"
+    T_SPENT=$((SECONDS - t0))
+}
+# The control spends no probe time at all (budget 0); the run under test may
+# spend at most its ONE shared 2 s budget on top. Three evaluations with a
+# budget each would spend 6 s.
+R22F0="$(ns_multi r22f0)"
+ns_multi_harvest "$R22F0" 0
+T_CONTROL=$T_SPENT
+R22F="$(ns_multi r22f)"
+ns_multi_harvest "$R22F" 2
+assert_eq "22 several wrap-ups, slow probes: exit 0" "0" "$RC"
+assert_eq "22 ... one triage item per wrap-up" "3" \
+    "$(items "$R22F" | grep -c '|question|open|now|.*|Triage wrap-up of t5[123]_1')"
+assert_eq "22 ... one record per parent" "3" "$(items "$R22F" | grep -c '|t5[123]|')"
+assert_eq "22 ... every record unverified" "3" "$(items "$R22F" | grep -c '⟶ next: unverified')"
+if [[ $((T_SPENT - T_CONTROL)) -le 4 ]]; then
+    assert_eq "22 ... one shared budget (${T_SPENT}s vs ${T_CONTROL}s)" ok ok
+else
+    assert_eq "22 ... one shared budget" "<= control+4s (${T_CONTROL}s)" "${T_SPENT}s"
+fi
+
+if [[ "$(id -u)" -ne 0 ]]; then
+    R22G="$(ns_repo r22g)"
+    rm "$R22G/aitasks/t50/t50_3_third.md"
+    chmod 000 "$R22G/aitasks/t50/t50_2_second.md"
+    ns_pipe "$R22G" 50_1 "$(ns_banner 50_1 "$(ns_commit "$R22G")")"
+    assert_contains "22 the sole child unreadable: unverified record" "⟶ next: unverified (" "$(rec_line "$R22G")"
+    assert_contains "22 ... and a warning naming it" "next_sibling_unverified:skipped:t50_2:unreadable" "$OUT"
+    REC22G="$(rec_line "$R22G")"
+    ns_pipe "$R22G" 50_4 "$(ns_banner 50_4 "$(ns_commit "$R22G")")"
+    assert_eq "22 ... a later wrap-up keeps the record" "$REC22G" "$(rec_line "$R22G")"
+    chmod 644 "$R22G/aitasks/t50/t50_2_second.md"
+fi
+
+# --- 23. the next-sibling verb ---------------------------------------------------------
+echo "--- 23. next-sibling verb"
+R23="$(ns_repo r23)"
+NS() { RC=0; OUT="$("$HV" next-sibling "$@" 2>"$TMP/err")" || RC=$?; }
+NS --parent 50 --root "$R23"
+assert_eq "23 no record yet: created" "NEXT_SIBLING:t50|c1|added|t50_2|eligible|mechanical|2026-11-02T10:00:00Z|-" "$OUT"
+AITASK_SITREP_NOW=2026-11-05T09:00:00Z NS --parent t50 --root "$R23"
+assert_eq "23 a refresh updates the same record, fresh time" \
+    "NEXT_SIBLING:t50|c1|updated|t50_2|eligible|mechanical|2026-11-05T09:00:00Z|-" "$OUT"
+ns_pipe "$R23" 50_4 "$(ns_banner 50_4 "$(ns_commit "$R23")" t50_3)"
+NS --parent 50 --root "$R23"
+assert_contains "23 the agent pick is carried and re-checked" "|t50_3|eligible|agent, re-checked|" "$OUT"
+ns_task "$R23/aitasks/t50/t50_2_second.md" Ready 'xdeprepo: slowp\nxdeps: [4]\n' Second
+ns_task "$R23/aitasks/t50/t50_3_third.md" Implementing "" Third
+REC23="$(rec_line "$R23")"
+NEXT_SIBLING_PROBE_BUDGET=1 NS --parent 50 --root "$R23"
+assert_eq "23 sole Ready child unchecked: UNVERIFIED, checks named" \
+    "NEXT_SIBLING_UNVERIFIED:t50|c1|unchecked:t50_2:slowp#4" "$OUT"
+assert_eq "23 ... prior record unchanged" "$REC23" "$(rec_line "$R23")"
+wr "$R23" dismiss c1 >/dev/null
+NS --parent 50 --root "$R23"
+assert_eq "23 dismissed: KEPT" "NEXT_SIBLING_KEPT:t50|c1|dismissed" "$OUT"
+R23B="$(new_repo r23b)"
+NS --parent 50 --root "$R23B"
+assert_eq "23 no parent file: NONE not_found" "NEXT_SIBLING_NONE:t50|not_found" "$OUT"
+ns_task "$R23B/aitasks/t50_p.md" Ready "" P
+NS --parent 50 --root "$R23B"
+assert_eq "23 no children: NONE no_children" "NEXT_SIBLING_NONE:t50|no_children" "$OUT"
+assert_eq "23 ... nothing written" "0" "$(items "$R23B" | grep -c '^ITEM:')"
+R23C="$(ns_repo r23c)"
+rm "$R23C/aitasks/t50/t50_3_third.md"
+printf -- '---\nstatus: Ready\n---\n# \377\376\n' > "$R23C/aitasks/t50/t50_2_second.md"
+NS --parent 50 --root "$R23C"
+assert_eq "23 an undecodable sole child: UNVERIFIED, exit 0, no traceback" \
+    "0|NEXT_SIBLING_UNVERIFIED:t50|c1|skipped:t50_2:undecodable|" "$RC|$OUT|$(cat "$TMP/err")"
+NS --parent 50_2 --root "$R23B"
+assert_eq "23 a child id is exit 2" "2" "$RC"
+RC=0; OUT="$("$PROJECT_DIR/.aitask-scripts/aitask_sitrep.sh" next-sibling 50 --root "$R23B" 2>&1)" || RC=$?
+assert_eq "23 ait sitrep next-sibling routes to the verb" "NEXT_SIBLING_NONE:t50|no_children" "$OUT"
 
 echo ""
 echo "==============================="

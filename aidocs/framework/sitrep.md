@@ -21,6 +21,7 @@ User-facing pages: `website/content/docs/workflows/sitrep.md`,
 | store + writer | `.aitask-scripts/aitask_sitrep_todo.sh` | `lib/sitrep_todo.py` | the ONLY writer of `.aitask-sitrep/` (mutex, atomic writes, rolling backup, CAS by store-wide rev) |
 | harvest | `.aitask-scripts/aitask_sitrep_harvest.sh` | `lib/sitrep_harvest.py` | finished agents' wrap-ups → triage, task and trail items + retained passages; the confidence check; receipts gate `drop` / `purge` |
 | review corpus | `aitask_sitrep_harvest.sh case` (= `ait sitrep case`) | `lib/sitrep_corpus.py` | uncertain output kept verbatim with diagnostics and one review item; list / show / read / review / replay / export |
+| next-sibling records | the harvest's hook; `aitask_sitrep_harvest.sh next-sibling --parent <P>` (= `ait sitrep next-sibling <P>`, the skill's `>ns`) | `lib/sitrep_next_sibling.py`, `lib/task_siblings.py` (shared with the monitor) | one record per parent with pending children: which child to pick next, its source, reason and evaluation time, with the initial recommendation kept as history |
 | crash detector | `aitask_sitrep_harvest.sh crashed` | `lib/sitrep_crash.py` | one `recover:t<N>` recovery item per task whose agent is gone (crashed / orphan / stale lock), with a retained evidence survey; written only through `recovery-apply` |
 | refresh | `.aitask-scripts/aitask_sitrep_refresh.sh` | `lib/sitrep_refresh.py`, `lib/sitrep_direction.py` | deterministic re-check of task, push, trail and recovery items, then the freshness of every direction (Part 1 only); `snapshot` and `recheck` for a direction proposal |
 | window + facts | `ait sitrep` → `.aitask-scripts/aitask_sitrep.sh` | `open`: `monitor/sitrep_open.py` → `monitor/monitor_core.py` `spawn_sitrep`; `root` / `triage`: `lib/sitrep_cli.py` (stdlib; lib/ never imports the monitor package) | opens the sitrep agent in its own window; read-only facts for the skill |
@@ -903,6 +904,7 @@ success, never by "any success in scope":
 |---|---|
 | `banner_incomplete` | a recognised banner first line whose fields are missing or invalid |
 | `bad_followup` | a follow-ups token outside the grammar (an *unresolved* cross-repo token is valid) |
+| `bad_next_sibling` | a Complete banner's `next sibling:` value outside `t<P>_<M> [— reason]` / `none [— reason]` |
 | `passage_truncated` | a closing passage clipped to the retain cap |
 | `banner_unparsed` | a banner first line no parsed banner starts on (also one quoted inside a field) |
 | `created_unparsed` | a `Created: aitasks/…` reference with no grammar match at its offset (drafts under `aitasks/new/` excepted) |
@@ -999,9 +1001,100 @@ change fixed. `--apply` (under the harvest mutex) writes the items and a new
 input, then commit it under `tests/fixtures/sitrep_harvest/corpus/`.
 `tests/test_sitrep_corpus_fixtures.py` runs `check-fixture` over every committed
 fixture. The first one is the **joined banner** (displayed without its fence,
-fields inline; `ACCEPT_JOINED_BANNER`, `PARSER_REV` 2). It is synthetic, built
+fields inline; `ACCEPT_JOINED_BANNER`, since `PARSER_REV` 2; the optional
+`next sibling:` field made it 3). It is synthetic, built
 from workflow-end.md's fence rule. `tests/test_sitrep_corpus.sh` case 8 proves
 the fixture fails against a copy with the flag off.
+
+## Next-sibling records
+
+When a child task `t<P>_<N>` finishes, the monitor's "next sibling" suggestion is
+computed live from the followed pane, so closing the finished agent's window
+loses it. Sitrep keeps it instead: **one record per parent** with pending
+children, written by the harvest and refreshed on demand.
+
+**The agent's pick.** The Complete banner gains an optional line
+`next sibling: t<P>_<M> — <reason>` (or `none [— <reason>]`), written by the
+implementing agent for a child task whose archive printed no `PARENT_ARCHIVED:`
+(workflow-end.md, **Next sibling**; pickweb omits it). It is parsed as a banner
+field. A banner without it keeps its canonical form, so already-harvested runs
+still match.
+
+**The record** is the store item whose ref is the parent `t<P>` (`kind=task`),
+so refresh already closes it when the parent is archived, and `p` in the TUI
+opens the child picker. An existing `t<P>` item (a split parent's stopped item,
+a reminder) is **attached to, never taken over**: its background, group, origin
+and sources stay, its title becomes the *base* and the recommendation is
+appended after ` ⟶ next: `. On first attachment the whole title is the base,
+even one that already contains ` ⟶ next: `. Each write records the base and the
+exact title it set. A title still byte-equal to that one keeps the recorded
+base; an edited title that still ends with the suffix the record last generated
+keeps what precedes it (a renamed base); any other edit makes the whole title
+the base. The suffix is recorded by length (`suffix_chars=`) and removed as a
+unit, because a child heading may itself contain ` ⟶ next: `. A
+dismissed or done `t<P>` item is never touched, and neither is one of another
+kind (an action, question or watch holding the ref): its intent is not a
+pickable task, and refresh and the TUI's pick route serve only `kind=task`. The
+harvest then warns `next_sibling_ref_taken:t<P>:c<N>:<kind>`. The title holds the current
+recommendation, its source (`agent`, `agent, re-checked`, `mechanical`) and the
+evaluation time, and fits `MAX_TITLE`: the detail list shrinks first, then the
+child's name, then the base. Title, group and context change in one rev-guarded
+write: the writer's `update` takes `--context-file -` for that.
+
+**The evidence.** Every evaluation retains one immutable passage whose first line
+is `sitrep next sibling v1` (`key=value` lines: trigger, archival commit or
+observed task-data HEAD, wrap-up pointer, triage id, base and title, scan
+completeness, skipped files, recommendation, eligibility, source, reason, the
+agent's pick and its check, one `child=` line per pending child). The passage is
+bounded far inside the writer's retain limit: each value, each list and the
+whole passage have caps, and whatever is left out is counted in the passage
+(`skipped_omitted=`, `child_omitted=`, `abbreviated=yes`), while the
+recommendation and its time are always kept. The context is
+a map, so it points at the **first** evidence (the initial recommendation, with
+its wrap-up and commit) and the **latest**, never the ones in between. Its
+`related` list keeps every link the record does not own, plus the initial and
+latest evidence's triage items.
+
+**The rules** (`sitrep_next_sibling.py`'s header has them in full):
+
+- *Eligibility* is the picker's dependency rule (`task_siblings.eligibility`):
+  every `depends:` entry through `lib/dep_resolution`, and every cross-repo
+  `xdeps` entry probed `Done`. A dependency that is verifiably unfinished makes
+  the child `blocked`. `UNRESOLVABLE`, malformed or unreachable makes it
+  `unverified`, which the picker blocks too. A probe the budget did not let
+  finish makes it `unchecked`. The monitor keeps its sibling-only blocker hint
+  (`blocking_siblings`).
+- *The agent's pick* must be a sibling, not the finished task, an active Ready
+  file and eligible. Otherwise `HARVEST_WARN:<src>|next_sibling_invalid:t<id>:<why>`
+  and the mechanical pick decides. `none` is respected on a complete scan; over
+  an incomplete one the mechanical pick decides, because a file the scan could
+  not use may be what remains.
+- *The mechanical pick* is the lowest-numbered eligible Ready child. For it and
+  for a valid agent pick, a skipped file (unreadable, not UTF-8, unparseable) or
+  an unchecked child numbered below it adds a `check incomplete` note and never
+  withholds it.
+- *Undetermined*: no confirmed candidate while a skipped file or an unchecked
+  child could change that. It never replaces an existing record. With no record
+  yet it creates an `unverified` one, so the parent is never omitted.
+- *Order*: a wrap-up replaces an initialized record only when its archival
+  commit strictly descends, in task-data git history (`.aitask-data` in branch
+  mode), from the record's latest order key: a wrap-up's commit, or a refresh's
+  observed HEAD. An unprovable order keeps the record and warns
+  `next_sibling_not_newer`. A refresh is always authorized; it carries only the
+  latest evidence's agent pick and re-checks it.
+- *Budget*: one `ProbeBudget` per locked apply (`NEXT_SIBLING_PROBE_BUDGET`,
+  default 3 s), shared by every evaluation in it, each probe capped at 3 s.
+- *Once per run*: only a new, unmatched Complete wrap-up evaluates. A matched
+  capture of a piped run writes nothing.
+
+**The refresh**, `aitask_sitrep_harvest.sh next-sibling --parent <P>`, runs a
+lock-free plan, then the evaluation and write under the harvest mutex. It
+prints one line: `NEXT_SIBLING:`, `NEXT_SIBLING_KEPT:`,
+`NEXT_SIBLING_UNVERIFIED:`, `NEXT_SIBLING_NONE:` or `NEXT_SIBLING_FAILED:`
+(exit 1). The grammar is in that script's header. A replay (`case replay`)
+reads the evidence it retained in memory, so its next-sibling outcome matches
+an apply of the same input. The hook in the harvest is
+optional: any failure is `next_sibling_failed`, and the harvest goes on.
 
 ## Crash recovery items
 
@@ -1491,7 +1584,8 @@ that set, and that rule, against the rendered skill.
 | Test | Covers |
 |---|---|
 | `tests/test_sitrep_todo.sh`, `tests/test_sitrep_todo_format.py` | writer, format, recovery; directions (the record grammar, each verb, baselines, the membership stamp, the upgrade from formats 1 to 3 and the mixed-version guards); Tests 18p and 18s of the `.sh`: the paired `direction-set --with-situation` (one write or none, with the old form pinned by a control) and the guarded `situation --expect-rev` (incl. the interleaving with another session's pair, and the unguarded control) |
-| `tests/test_sitrep_harvest.sh`, `tests/test_sitrep_harvest.py` | harvest, receipts (incl. the link lines and the legacy lock-free short-circuit / backfill), the drop/purge gates, the self-harvest skip |
+| `tests/test_sitrep_harvest.sh`, `tests/test_sitrep_harvest.py` | harvest, receipts (incl. the link lines and the legacy lock-free short-circuit / backfill), the drop/purge gates, the self-harvest skip; cases 22 and 23 of the `.sh`: next-sibling records end to end and the `next-sibling` verb |
+| `tests/test_sitrep_next_sibling.py`, `tests/test_task_siblings.py`, `tests/test_monitor_sibling_characterization.py` | next-sibling records: the evaluation rules, evidence, title fit, the git-order rule (incl. future-dated and diverged commits), the shared budget, attaching and renames, `related` ownership; the shared child scan and the picker-rule eligibility; the monitor's sibling values pinned byte for byte |
 | `tests/test_frozen_sitrep.py`, `tests/test_monitor_frozen_sitrep_badge.py`, `tests/test_agent_freeze.py` (`DropLegacyReceiptRealHarvestTests`) | the frozen-agent badge: receipt shapes vs `capture_harvested`, every state, the publish gate's races, the coalesced off-refresh pass, instance binding; the real Drop of a certified legacy receipt under a held harvest mutex |
 | `tests/test_sitrep_corpus.sh`, `tests/test_sitrep_corpus.py`, `tests/test_sitrep_corpus_fixtures.py` | the confidence check (every reason, per-occurrence pairing, negatives), legacy receipts, case files and provenance, faults, the replay / export loop, committed fixtures |
 | `tests/test_sitrep_crash.py`, `tests/test_sitrep_crash.sh` | the crash detector: the decision table per row (incl. the "unknown is not crashed" and other-host negative controls), the episode key, evidence extraction (phase, plan freshness, shared-tree attribution, overlaps), idempotence, the read-vs-dismiss race, end to end with real lock refs and real dead and live PIDs |

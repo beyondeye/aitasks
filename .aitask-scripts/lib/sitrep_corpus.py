@@ -531,6 +531,7 @@ class DryStore(sh.Store):
         super().__init__(root, store_dir or "")
         self._next = DRY_BASE
         self._refs = {}
+        self._retained = {}     # hex -> text: what retain() would have written
 
     def load(self) -> None:
         if self.dir and os.path.isdir(self.dir):
@@ -540,7 +541,15 @@ class DryStore(sh.Store):
         raise sh.HarvestFailure("dry:write_attempted")
 
     def retain(self, data: bytes) -> str:
-        return f"sources/{sh.hex16(data)}.txt#L1-L{max(1, sh._lines_of(data))}"
+        hexname = sh.hex16(data)
+        self._retained[hexname] = data.decode("utf-8", "replace")
+        return f"sources/{hexname}.txt#L1-L{max(1, sh._lines_of(data))}"
+
+    def read_retained(self, ptr: str) -> str:
+        m = st.CAPTURE_RE.match(ptr or "")
+        if m and m.group(1) in self._retained:
+            return self._retained[m.group(1)]
+        return super().read_retained(ptr)
 
     def ref_owner(self, ref: str) -> int:
         return super().ref_owner(ref) or self._refs.get(st.normalize_ref(ref), 0)
@@ -572,6 +581,21 @@ class DryStore(sh.Store):
                                          st.normalize_ref(ref or ""), "script", "", title)
         self.contexts[self._next] = entry
         return self._next, True
+
+    def update(self, num, *, title, group, context, expect_rev) -> str:
+        """The record update of t2414, simulated in memory."""
+        item = self.items.get(num)
+        if item is None or item.rev != expect_rev:
+            return "stale"
+        try:
+            entry = st.validate_context_input(context, None)
+        except st.RequestError:
+            entry = st.ContextEntry()
+        self.items[num] = st.Item(num, item.rev + 1, item.kind, item.state,
+                                  group or item.group, item.checked_at, item.ref,
+                                  item.derived, item.outcome, title)
+        self.contexts[num] = entry
+        return "updated"
 
 
 def source_from_origin(first: dict, data: bytes, root: str):

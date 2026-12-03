@@ -9,6 +9,7 @@
 #   ait sitrep triage <id> [--root <path>]
 #   ait sitrep triage --open [--root <path>]
 #   ait sitrep case <verb> ...      (the review-case corpus; t2175_6)
+#   ait sitrep next-sibling <P> [--root <abs>]  (a parent's next-sibling record; t2414)
 #   ait sitrep tui [--root <path>]  (the sitrep TUI; t2211_1)
 #
 # open (the default verb) focuses the repository's sitrep agent, or launches it
@@ -54,14 +55,19 @@
 # review, replay [--apply], export, check-fixture. Its contract is in
 # lib/sitrep_corpus.py.
 #
+# next-sibling <P> [--root <abs>] is `aitask_sitrep_harvest.sh next-sibling
+# --parent <P>`: re-evaluate parent t<P>'s next-sibling record now (t2414; the
+# sitrep skill's `>ns`). Its wire lines are in that script's header.
+#
 # tui is `aitask_sitrep_tui.sh`: the read-only sitrep TUI over the same store
 # (grouped items, details with the context map, pointer following, Q&A log).
 #
 # Exit codes: 0 ok, 1 refused, 2 usage (incl. a `..` path; nothing read),
 # 4 store unusable.
 #
-# Callers: users (`ait sitrep`), the sitrep skill (`root`, `triage`, `case`; hence the
-# code-agent allow-list entries, aidocs/framework/aitasks_extension_points.md),
+# Callers: users (`ait sitrep`), the sitrep skill (`root`, `triage`, `case`,
+# `next-sibling`; hence the code-agent allow-list entries,
+# aidocs/framework/aitasks_extension_points.md),
 # and t2175_5's TUI keys (`S` in monitor / minimonitor / TUI switcher), which
 # run `open --root <r> --session <s>`. All tmux goes through the gateways
 # (lib/tmux_exec.py). See aidocs/framework/sitrep.md.
@@ -87,6 +93,7 @@ usage() {
     echo "       ait sitrep root [--root <path>]" >&2
     echo "       ait sitrep triage <id>|--open [--root <path>]" >&2
     echo "       ait sitrep case list|show|read|review|replay|export|check-fixture ..." >&2
+    echo "       ait sitrep next-sibling <P> [--root <abs>]" >&2
     echo "       ait sitrep tui [--root <path>]" >&2
     exit 2
 }
@@ -95,6 +102,11 @@ verb="open"
 case "${1:-}" in
     open|root|triage) verb="$1"; shift ;;
     case) shift; exec "$SCRIPT_DIR/aitask_sitrep_harvest.sh" case "$@" ;;
+    next-sibling)
+        shift
+        [[ $# -ge 1 && "$1" != --* ]] || { echo "Error: next-sibling needs a parent task id" >&2; usage; }
+        parent="$1"; shift
+        exec "$SCRIPT_DIR/aitask_sitrep_harvest.sh" next-sibling --parent "$parent" "$@" ;;
     tui) shift; exec "$SCRIPT_DIR/aitask_sitrep_tui.sh" "$@" ;;
     -h|--help) usage ;;
     ""|--*) ;;

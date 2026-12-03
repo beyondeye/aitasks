@@ -233,6 +233,36 @@ assert_eq "unknown id -> NOT_FOUND on stdout" "NOT_FOUND:c99" "$OUT"
 run "" situation alpha
 assert_eq "empty situation removes the block" "SITUATION:alpha|removed" "$OUT"
 
+echo "=== Test 3b: update --context-file rewrites fields and context in one write (t2414) ==="
+c2_rev="$(item_line c2 | sed -n 's/^- c2 | rev=\([0-9]*\) .*/\1/p')"
+next_before="$(cat "$S/next_rev")"
+run "$(ctx "Second item, third background.")" update c2 --title "two again" --group waiting --context-file - --expect-rev "$c2_rev"
+new_rev="$(item_line c2 | sed -n 's/^- c2 | rev=\([0-9]*\) .*/\1/p')"
+assert_eq "title + group + context -> UPDATED with ONE fresh rev" "UPDATED:c2|$new_rev" "$OUT"
+assert_eq "... the fresh rev is the store's next one" "$next_before" "$new_rev"
+assert_eq "... exactly one rev was taken" "$((next_before + 1))" "$(cat "$S/next_rev")"
+assert_contains "... the title changed" "two again" "$(item_line c2)"
+assert_contains "... the group changed" "group=waiting" "$(item_line c2)"
+run - context c2
+assert_contains "... the context changed in the same write" "third background" "$OUT"
+assert_eq "... c1 is untouched" "$c1_line" "$(item_line c1)"
+before="$(cat "$S/todo.md")"
+run "$(ctx "Second item, fourth background.")" update c2 --title "stale" --context-file - --expect-rev "$c2_rev"
+assert_eq "a stale --expect-rev -> STALE" "STALE:c2|$new_rev" "$OUT"
+assert_eq "... and writes nothing" "$before" "$(cat "$S/todo.md")"
+run "$(ctx "Second item, third background.")" update c2 --title "two again" --context-file -
+assert_eq "an identical title + context keeps the rev" "UPDATED:c2|$new_rev" "$OUT"
+assert_eq "... and writes nothing" "$before" "$(cat "$S/todo.md")"
+next_before="$(cat "$S/next_rev")"
+run "$(ctx "Second item, only the context.")" update c2 --context-file -
+assert_eq "a context-only change takes one fresh rev" "UPDATED:c2|$next_before" "$OUT"
+run "$(ctx "Bad related." "- related: c99")" update c2 --context-file -
+assert_eq "a related id that never existed -> exit 2" "2" "$RC"
+run "not a context" update c2 --context-file -
+assert_eq "a malformed context -> exit 2" "2" "$RC"
+run - update c2 --context-file x
+assert_eq "--context-file takes only '-'" "2" "$RC"
+
 echo "=== Test 4: a hand edit makes the file unreadable, nothing is written ==="
 cp "$S/todo.md" "$TMP/good.md"
 tail -n +2 "$TMP/good.md" > "$S/todo.md"
@@ -1137,6 +1167,7 @@ guard_case "update c2 --ref recover:t61" refuse - update c2 --ref recover:t61
 guard_case "update c1 --ref t60" refuse - update c1 --ref t60
 guard_case "update c1 --kind watch" refuse - update c1 --kind watch
 guard_case "update c1 --title" keep - update c1 --title "t60 crashed (renamed)"
+guard_case "update c1 --context-file - (a recover item's context)" refuse "$(rctx t60 $A "richer map")" update c1 --context-file -
 guard_case "upsert-context c1 with another incarnation" refuse "$(rctx t60 $C)" upsert-context c1
 guard_case "upsert-context c1 with no incarnation" refuse "$(ctx "no key")" upsert-context c1
 guard_case "upsert-context c1 keeping the incarnation" keep "$(rctx t60 $A "richer map")" upsert-context c1

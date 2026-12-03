@@ -125,8 +125,12 @@
 #                                   already present in ANY state: nothing written);
 #                                   a recover: ref is exit 2
 #   update <id> [--title T] [--group G] [--ref R] [--kind K] [--expect-rev N]
-#                                   UPDATED:c<N>|<rev> | STALE:c<N>|<rev>; setting,
-#                                   changing or re-kinding a recover: ref is exit 2
+#       [--context-file -]          UPDATED:c<N>|<rev> | STALE:c<N>|<rev>; the item
+#                                   fields and the context change in ONE write with
+#                                   ONE fresh rev (nothing changed: same rev, no
+#                                   write); setting, changing or re-kinding a
+#                                   recover: ref, or a context on a recover: item,
+#                                   is exit 2
 #   recovery-apply --ref recover:t<N>[_<M>] --expect-rev absent|<rev>
 #       --incarnation <12 hex> --state open|unknown|done --outcome T
 #       --checked-at TS|now [--title T] [--group G] [--context-file -]
@@ -333,6 +337,7 @@ usage() {
 Usage: aitask_sitrep_todo.sh add --kind K --title T [--ref R] [--group G] [--state S]
                                  [--derived D] [--checked-at TS] [--context-file -]
        aitask_sitrep_todo.sh update <id> [--title T] [--group G] [--ref R] [--kind K] [--expect-rev N]
+                                 [--context-file -]
        aitask_sitrep_todo.sh recovery-apply --ref recover:t<N> --expect-rev absent|<rev>
                                  --incarnation <12hex> --state S --outcome T --checked-at TS
                                  [--title T] [--group G] [--context-file -]
@@ -654,16 +659,24 @@ cmd_add() {
 
 cmd_update() {
     [ $# -ge 1 ] || usage
-    local args=("$1")
+    local args=("$1") ctx=false
     shift
     while [ $# -gt 0 ]; do
         case "$1" in
             --title|--group|--ref|--kind|--expect-rev)
                 [ $# -ge 2 ] || err_usage "$1 requires a value"
                 args+=("$1" "$2"); shift 2 ;;
+            --context-file)
+                [ $# -ge 2 ] || err_usage "--context-file requires a value"
+                [[ "$2" == "-" ]] || err_usage "--context-file takes '-' (the entry on stdin)"
+                ctx=true; shift 2 ;;
             *) usage ;;
         esac
     done
+    if [[ "$ctx" == true ]]; then
+        read_stdin
+        args+=(--input -)
+    fi
     precheck update "${args[@]}"
     mutate todo update "${args[@]}"
 }

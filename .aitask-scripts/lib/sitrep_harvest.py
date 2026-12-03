@@ -54,6 +54,16 @@ without it (from before the check) is never trusted, so that text is
 re-harvested. JOINED banners (no text fence, fields inline) are parsed since
 PARSER_REV 2 -- the corpus's first resolved gap.
 
+NEXT-SIBLING RECORDS (t2414). A Complete banner of a child task may carry an
+optional `next sibling: t<P>_<M> — <reason>` (or `none`) line; a present but
+unparseable value is the `bad_next_sibling` review reason. A banner without the
+line renders the same canonical banner as before (PARSER_REV 3). For each NEW
+(unmatched) Complete wrap-up of a child whose parent was not archived,
+`Harvest.next_sibling` writes the parent's one next-sibling record through
+lib/sitrep_next_sibling.py: the agent's pick when it is valid, else the
+mechanical pick. Every evaluation of one apply shares one cross-repo probe
+budget. The hook is optional: any failure is a `next_sibling_failed` warning.
+
 THE RECEIPT'S LINK LINES (t2337). After its three certification lines
 (`sha256= / store= / cert=`) a receipt records `links=RECEIPT_LINKS`, one
 `triage=c<N>` per wrap-up triage question the harvest added or matched, and
@@ -132,7 +142,7 @@ COMPLETE_KIND = "complete"
 STOPPED_KIND = "stopped"
 #: Label vocabulary of the banner field lines. The contract test asserts this
 #: equals the label set of the workflow-end.md templates.
-FIELD_LABELS = ("outcome", "follow-ups created", "reason", "next")
+FIELD_LABELS = ("outcome", "follow-ups created", "next sibling", "reason", "next")
 STOPPED_OUTCOMES = ("in-flight", "ready", "aborted", "split", "unchanged", "postponed")
 #: The stopped outcomes that leave the task with work pending (an in-flight
 #: task, a Ready task, a split parent), so the harvest files a stopped-self
@@ -146,7 +156,7 @@ FIRST_RE = re.compile(
     r"(?P<kind>complete|stopped) — t(?P<task>" + TASK_ID + r")"
     r"(?: (?P<name>\S+))?[ \t]*$")
 FIELD_RE = re.compile(
-    r"^(?P<ind>[ \t]*)(?P<label>outcome|follow-ups created|reason|next):"
+    r"^(?P<ind>[ \t]*)(?P<label>outcome|follow-ups created|next sibling|reason|next):"
     r"(?: (?P<val>.*?))?[ \t]*$")
 FENCE_RE = re.compile(r"^[ \t]*```")
 COMPLETE_OUTCOME_RE = re.compile(
@@ -164,13 +174,22 @@ PUSHED_SPLIT = " · pushed: "
 #: to False) and prove a corpus case the old grammar missed; PARSER_REV names
 #: the grammar a harvest analysis was produced with.
 ACCEPT_JOINED_BANNER = True
-PARSER_REV = 2
+#: 3 (t2414): the Complete banner's optional `next sibling:` line.
+PARSER_REV = 3
 JOINED_RE = re.compile(
     r"^(?P<ind>[ \t]*)(?:[●⏺][ \t]+)?(?P<glyph>[✔■]) aitask workflow "
     r"(?P<kind>complete|stopped) — t(?P<task>" + TASK_ID + r")"
     r"(?: (?P<name>(?!outcome:)\S+))? (?P<rest>outcome: .*?)[ \t]*$")
-JOINED_LABELS = {COMPLETE_KIND: ("outcome", "follow-ups created"),
+JOINED_LABELS = {COMPLETE_KIND: ("outcome", "follow-ups created", "next sibling"),
                  STOPPED_KIND: ("outcome", "reason", "next")}
+
+#: The Complete banner's optional `next sibling:` value (t2414): the implementing
+#: agent's pick `t<P>_<M> — <reason>`, or `none` (optionally with a reason).
+#: The grammar accepts any task id; whether it names a pickable SIBLING is
+#: decided by lib/sitrep_next_sibling.py, not here.
+NEXT_SIBLING_RE = re.compile(
+    r"^(?:(?P<none>none)|t?(?P<task>" + TASK_ID + r"))"
+    r"(?:\s+[—–-]+\s+(?P<reason>\S.*))?$")
 
 MSG_RE = re.compile(r"^[●⏺] ")
 PROMPT_RE = re.compile(r"^(?:❯|>) ")
@@ -191,7 +210,7 @@ NEAR_CREATED_RE = re.compile(r"Created:\s*aitasks/(?!new/)")
 TOOL_MARKER_RE = re.compile(r"^\s*⎿\s+HARVEST_RUN:([0-9a-f]{16})\s*$")
 REASON_CODES = ("banner_incomplete", "bad_followup", "passage_truncated",
                 "banner_unparsed", "created_unparsed", "marker_without_banner",
-                "pipe_without_banner")
+                "pipe_without_banner", "bad_next_sibling")
 CREATED_RE = re.compile(
     r"Created: (?P<path>aitasks/(?:t(?P<p1>[1-9][0-9]*(?:_[1-9][0-9]*)?)_[^\s/]+\.md"
     r"|t(?P<par>[1-9][0-9]*)/t(?P<p2>[1-9][0-9]*_[1-9][0-9]*)_[^\s/]+\.md))(?=\s|$)")
@@ -212,6 +231,9 @@ KEY_PASSAGE_HEADER = "sitrep wrap-up passage v1"
 KEY_CASE_HEADER = st.CASE_KEY_HEADER
 KEY_FILE_HEADERS = (KEY_RUN_HEADER, KEY_COMPLETE_HEADER, KEY_PASSAGE_HEADER,
                     KEY_CASE_HEADER)
+#: Line 1 of a next-sibling evaluation (t2414, lib/sitrep_next_sibling.py):
+#: one immutable passage per evaluation of a parent's next-sibling record.
+NEXT_SIBLING_HEADER = "sitrep next sibling v1"
 #: The other retained files of a review case (t2175_6, lib/sitrep_corpus.py).
 CASE_ORIGIN_HEADER = st.CASE_ORIGIN_HEADER
 CASE_ANALYSIS_HEADER = st.CASE_ANALYSIS_HEADER
@@ -220,7 +242,7 @@ CASE_REVIEW_HEADER = st.CASE_REVIEW_HEADER
 
 def capture_file_kind(first_line: str) -> str:
     """``banner`` | ``key`` | ``case`` | ``analysis`` | ``review`` |
-    ``passage`` for a retained file's first line.
+    ``evidence`` | ``passage`` for a retained file's first line.
 
     Anything that is not a harvest-written header is passage text (a closing
     message, a Created-line window, a review case's excerpt) -- the content a
@@ -237,6 +259,8 @@ def capture_file_kind(first_line: str) -> str:
         return "analysis"
     if line == CASE_REVIEW_HEADER:
         return "review"
+    if line == NEXT_SIBLING_HEADER:
+        return "evidence"
     return "passage"
 
 #: The sitrep agent's own window (t2175_4): `monitor_core.spawn_sitrep` names it
@@ -293,6 +317,14 @@ class Banner:
     followups: list = field(default_factory=list)
     bad_followups: list = field(default_factory=list)
     complete_fields: bool = True
+    #: Complete only (t2414): the agent's next-sibling pick -- a bare task id,
+    #: "none", or "" when the line is absent or malformed.
+    next_sibling: str = ""
+    next_sibling_reason: str = ""
+    #: The raw value of a present but malformed `next sibling:` line.
+    bad_next_sibling: str = ""
+    #: The outcome carried ` · parent archived`.
+    parent_archived: bool = False
 
     def canonical(self) -> str:
         """Fields re-rendered with whitespace collapsed. For LINKING and the
@@ -437,6 +469,15 @@ def _interpret(b: Banner) -> None:
         b.complete_fields = ("outcome" in b.fields
                              and "follow-ups created" in b.fields
                              and bool(cm or PICKWEB_OUTCOME_RE.match(b.outcome)))
+        b.parent_archived = bool(cm and cm.group("parent"))
+        if "next sibling" in b.fields:
+            ns = re.sub(r"\s+", " ", b.fields["next sibling"]).strip()
+            nm = NEXT_SIBLING_RE.match(ns)
+            if nm:
+                b.next_sibling = "none" if nm.group("none") else nm.group("task")
+                b.next_sibling_reason = (nm.group("reason") or "").strip()
+            else:
+                b.bad_next_sibling = ns or "(empty)"
         raw = b.fields.get("follow-ups created", "").strip()
         if raw and raw != "none":
             for tok in [t for t in re.split(r"[,\s]+", raw) if t]:
@@ -544,6 +585,9 @@ def assess(lines: list, banners: list, piped: bool) -> list:
             out.append(Reason("banner_incomplete", f"t{b.task}", b.start + 1, b.end))
         for tok in b.bad_followups:
             out.append(Reason("bad_followup", _one_line(tok), b.start + 1, b.end))
+        if b.bad_next_sibling:
+            out.append(Reason("bad_next_sibling", _one_line(b.bad_next_sibling)[:80],
+                              b.start + 1, b.end))
         if passage_bytes(lines, p)[1]:
             out.append(Reason("passage_truncated", f"t{b.task}", p.start + 1, b.end))
     starts = {b.start for b in banners}
@@ -787,6 +831,19 @@ class Store:
             raise HarvestFailure(f"writer:request:{detail}")
         raise HarvestFailure(f"writer:exit{p.returncode}:{detail}")
 
+    def read_retained(self, ptr: str) -> str:
+        """The text of a retained ``sources/<hex>.txt#L..`` passage ("" when
+        absent or unreadable)."""
+        m = st.CAPTURE_RE.match(ptr or "")
+        if not m or not self.dir:
+            return ""
+        try:
+            with open(os.path.join(self.dir, "sources", f"{m.group(1)}.txt"),
+                      encoding="utf-8") as fh:
+                return fh.read(st.MAX_RETAIN_BYTES + 1)
+        except (OSError, UnicodeDecodeError):
+            return ""
+
     def retain(self, data: bytes) -> str:
         out = self.run(["retain"], data)
         for line in out:
@@ -812,6 +869,22 @@ class Store:
             if line.startswith("EXISTS:c"):
                 return int(line[len("EXISTS:c"):]), False
         raise HarvestFailure("writer:add_no_result")
+
+    def update(self, num: int, *, title: str, group, context: str,
+               expect_rev: int) -> str:
+        """One rev-guarded write of an item's title (and group, when given)
+        together with its context (t2414). ``updated`` or ``stale``."""
+        args = ["update", f"c{num}", "--title", title, "--context-file", "-",
+                "--expect-rev", str(expect_rev)]
+        if group:
+            args += ["--group", group]
+        for line in self.run(args, context.encode("utf-8")):
+            if line.startswith("UPDATED:c"):
+                self.load()
+                return "updated"
+            if line.startswith("STALE:c"):
+                return "stale"
+        raise HarvestFailure("writer:update_no_result")
 
 
 def _one_line(s: str) -> str:
@@ -882,6 +955,9 @@ class Harvest:
         self.triage_ids = []
         self.new_ids = set()
         self.reasons = []
+        #: One cross-repo probe budget for every next-sibling evaluation of
+        #: this apply (t2414), created on first use.
+        self.ns_budget = None
 
     # wire output
     def emit(self, line: str) -> None:
@@ -922,6 +998,9 @@ class Harvest:
             b, start = p.banner, p.start
             for tok in b.bad_followups:
                 self.emit(f"HARVEST_WARN:{self.src.label}|bad_followup:{_one_line(tok)}")
+            if b.bad_next_sibling:
+                self.emit(f"HARVEST_WARN:{self.src.label}|bad_next_sibling:"
+                          f"{_one_line(b.bad_next_sibling)[:80]}")
             if not b.complete_fields:
                 self.emit(f"HARVEST_WARN:{self.src.label}|banner_incomplete:t{b.task}")
             passage, truncated = passage_bytes(lines, p)
@@ -1005,6 +1084,9 @@ class Harvest:
                 self.followup(b, tok, triage, passage, banner_lines)
         if b.kind == STOPPED_KIND and b.outcome in ACTIONABLE_STOPPED_OUTCOMES:
             self.stopped_self(b, triage, passage, banner_lines)
+        if (b.kind == COMPLETE_KIND and b.complete_fields and b.commit
+                and not matched and "_" in b.task and not b.parent_archived):
+            self.next_sibling(b, triage, passage, banner_lines)
 
     def _banner_ptr_range(self, passage: bytes, b: Banner, start: int) -> tuple:
         n = _lines_of(passage)
@@ -1061,6 +1143,30 @@ class Harvest:
         num, new = self.store.add("task", _title(title), ref=ref, group="next",
                                   state=state, checked_now=True, context=ctx)
         self.item(num, new, "task", ref)
+
+    def next_sibling(self, b: Banner, triage: int, passage: bytes, rng: tuple) -> None:
+        """The parent's next-sibling record (t2414, lib/sitrep_next_sibling.py).
+        Optional: any failure is a warning and the harvest goes on."""
+        label = self.src.label
+        try:
+            import sitrep_next_sibling as ns  # noqa: E402 - lazy: it imports this module
+            if self.ns_budget is None:
+                self.ns_budget = ns.budget_from_env()
+            res = ns.record_wrapup(self.store, self.src.root, b, triage=triage,
+                                   wrapup=self._passage_ptr(passage, rng),
+                                   origin=self.origin(b.task, b.commit),
+                                   budget=self.ns_budget)
+        except HarvestFailure as e:
+            self.emit(f"HARVEST_WARN:{label}|next_sibling_failed:{_one_line(str(e))}")
+            return
+        except Exception as e:  # noqa: BLE001 - optional feature, never fatal
+            self.emit(f"HARVEST_WARN:{label}|next_sibling_failed:{type(e).__name__}")
+            return
+        for w in res.warns:
+            self.emit(f"HARVEST_WARN:{label}|{w}")
+        if res.num and res.action not in ("none", "kept_other_kind"):
+            self.item(res.num, res.action == "added", "task",
+                      f"t{b.task.split('_', 1)[0]}")
 
     def stopped_self(self, b: Banner, triage: int, passage: bytes, rng: tuple) -> None:
         ref = f"t{b.task}"

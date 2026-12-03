@@ -38,6 +38,16 @@ def classify_xdep_status(ref: str, status: str) -> tuple:
     return f"{ref} [{status}]", True
 
 
+def _status_from(result) -> str:
+    if result.returncode != 0:
+        return ""
+    for line in result.stdout.splitlines():
+        line = line.strip()
+        if line.startswith("STATUS:"):
+            return line[len("STATUS:"):].strip()
+    return ""
+
+
 def probe_xdep_status(repo: str, task_id: str) -> str:
     """Live status of one cross-repo task — a blocking subprocess, no cache.
 
@@ -55,10 +65,27 @@ def probe_xdep_status(repo: str, task_id: str) -> str:
         )
     except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
         return ""
-    if result.returncode != 0:
+    return _status_from(result)
+
+
+def probe_xdep_status_bounded(repo: str, task_id: str, *, timeout: float,
+                              script: str = "./.aitask-scripts/aitask_query_files.sh",
+                              cwd=None):
+    """:func:`probe_xdep_status` for a caller with a time budget (t2414).
+
+    Same answers, plus one: ``None`` when the probe did not finish within
+    ``timeout`` seconds. A caller that must tell "the project answered nothing"
+    (``""``, which fails closed as UNREACHABLE) from "we did not wait for the
+    answer" needs that distinction; :func:`probe_xdep_status` folds both into
+    ``""``. ``script`` and ``cwd`` let the caller run the probe independently of
+    its working directory."""
+    try:
+        result = subprocess.run(
+            [script, "--project", repo, "task-status", task_id],
+            capture_output=True, text=True, timeout=timeout, cwd=cwd
+        )
+    except subprocess.TimeoutExpired:
+        return None
+    except (FileNotFoundError, OSError):
         return ""
-    for line in result.stdout.splitlines():
-        line = line.strip()
-        if line.startswith("STATUS:"):
-            return line[len("STATUS:"):].strip()
-    return ""
+    return _status_from(result)

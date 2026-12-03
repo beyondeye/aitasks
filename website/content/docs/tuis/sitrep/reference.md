@@ -240,6 +240,21 @@ row. That happens when its task's lock is now held on another host (outcome
 `other_host · …`) or by a holder whose liveness cannot be checked (`unknown ·
 …`). Its title and survey still describe the earlier crash.
 
+A parent task's next-sibling item uses the **Open task of this repository** row:
+`p` launches `/aitask-pick <P>`, which offers the parent's children. Its title
+ends with ` ⟶ next: ` and the recommendation, followed in brackets by where it
+came from (`agent`, `agent, re-checked` or `mechanical`) and when it was
+evaluated. The recommendation is a child, `none available` (the brackets then
+name the pending children with their status or blockers, or the agent's reason
+for naming none), or `unverified`: no child could be
+confirmed pickable and a check did not finish, such as an unreadable child file
+or a cross-repo status that did not answer in time. A `check incomplete:` note
+names lower-numbered children whose checks did not finish. A task item that
+existed before the record keeps its own title in front of ` ⟶ next: `. An
+action, question or watch about the parent is left as it is, with no
+recommendation. Type `>ns t<P>`
+to the agent to evaluate it again.
+
 The **How** lines name the request keys even while the agent is not running;
 the keys themselves appear only once it runs.
 
@@ -542,6 +557,7 @@ The harvest keeps a case when it finds any of these in the output:
 | `banner_incomplete` | A closing banner whose fields are cut off or missing |
 | `banner_unparsed` | A line that starts like a banner (`✔ aitask workflow complete` or `■ aitask workflow stopped`) but is not in a form the harvest recognizes |
 | `bad_followup` | A malformed follow-up task id in a banner |
+| `bad_next_sibling` | A malformed `next sibling:` value in a banner |
 | `passage_truncated` | A closing message too long to keep whole |
 | `created_unparsed` | A created-task reference (`Created: aitasks/…`) that cannot be read |
 | `marker_without_banner` | The line showing that a run's workflow sent its wrap-up to the harvest, with no banner after it |

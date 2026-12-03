@@ -315,7 +315,8 @@ class WorkflowEndContractTests(unittest.TestCase):
     SUBST = {"<task_id>": "42", "<task_name>": "example_task",
              "<commit>": "abc1234", "<pushed>": "yes", "<follow_ups>": "t43, t44",
              "<outcome>": "ready", "<reason>": "plan approved", "<next>": "/aitask-pick 42",
-             "<branch>": "claude/x-1"}
+             "<branch>": "claude/x-1",
+             "<next_sibling>": "t42_3 — reuses the parser this run added"}
 
     def fill(self, lines):
         out = []
@@ -333,7 +334,14 @@ class WorkflowEndContractTests(unittest.TestCase):
         self.assertEqual((b.kind, b.task, b.name, b.commit, b.pushed),
                          ("complete", "42", "example_task", "abc1234", "yes"))
         self.assertEqual(b.followups, ["t43", "t44"])
+        self.assertEqual((b.next_sibling, b.next_sibling_reason, b.bad_next_sibling),
+                         ("42_3", "reuses the parser this run added", ""))
         self.assertTrue(b.complete_fields)
+
+    def test_next_sibling_rule_is_in_the_doc(self):
+        _, body = _template_blocks()["Complete"]
+        self.assertIn("**Next sibling.**", body)
+        self.assertIn("PARENT_ARCHIVED:", body.split("**Next sibling.**", 1)[1])
 
     def test_stopped_template_round_trips(self):
         lines, _ = _template_blocks()["Stopped"]
@@ -383,6 +391,87 @@ class WorkflowEndContractTests(unittest.TestCase):
         _, body = _template_blocks()["Complete"]
         self.assertIn("` · parent archived`", body)
         self.assertIn(" · parent archived", H.COMPLETE_OUTCOME_RE.pattern)
+
+
+class NextSiblingGrammarTests(unittest.TestCase):
+    """The Complete banner's optional `next sibling:` line (t2414)."""
+
+    HEAD = "✔ aitask workflow complete — t5_2 add_thing"
+    OUT = "  outcome: archived (commit abc1234) · pushed: yes"
+    FU = "  follow-ups created: none"
+
+    def parse(self, *extra):
+        bs = H.parse_banners([self.HEAD, self.OUT, self.FU, *extra])
+        self.assertEqual(len(bs), 1)
+        return bs[0]
+
+    def test_pick_with_reason(self):
+        b = self.parse("  next sibling: t5_3 — builds on the new helper")
+        self.assertEqual((b.next_sibling, b.next_sibling_reason), ("5_3", "builds on the new helper"))
+        self.assertTrue(b.complete_fields)
+
+    def test_pick_without_reason_and_without_t(self):
+        self.assertEqual(self.parse("  next sibling: 5_3").next_sibling, "5_3")
+
+    def test_none_with_and_without_reason(self):
+        self.assertEqual(self.parse("  next sibling: none").next_sibling, "none")
+        b = self.parse("  next sibling: none — every other child is blocked")
+        self.assertEqual((b.next_sibling, b.next_sibling_reason),
+                         ("none", "every other child is blocked"))
+
+    def test_parent_form_token_parses_validation_is_elsewhere(self):
+        self.assertEqual(self.parse("  next sibling: t5").next_sibling, "5")
+
+    def test_reason_wraps_onto_continuation_lines(self):
+        b = self.parse("  next sibling: t5_3 — builds on the new",
+                       "    helper this run added")
+        self.assertEqual(b.next_sibling_reason, "builds on the new helper this run added")
+
+    def test_absent_line_is_not_a_reason(self):
+        b = self.parse()
+        self.assertEqual((b.next_sibling, b.bad_next_sibling), ("", ""))
+        self.assertEqual(H.assess([self.HEAD, self.OUT, self.FU], [b], True), [])
+
+    def test_garbage_is_a_review_reason(self):
+        lines = [self.HEAD, self.OUT, self.FU, "  next sibling: whichever looks easiest"]
+        b = H.parse_banners(lines)[0]
+        self.assertEqual(b.next_sibling, "")
+        self.assertEqual(b.bad_next_sibling, "whichever looks easiest")
+        codes = [r.code for r in H.assess(lines, [b], True)]
+        self.assertEqual(codes, ["bad_next_sibling"])
+        self.assertIn("bad_next_sibling", H.REASON_CODES)
+
+    def test_joined_banner_carries_it(self):
+        line = (f"{self.HEAD} outcome: archived (commit abc1234) · pushed: yes "
+                "follow-ups created: t9 next sibling: t5_3 — shares the parser")
+        b = H.parse_banners([line])[0]
+        self.assertEqual(b.followups, ["t9"])
+        self.assertEqual((b.next_sibling, b.next_sibling_reason), ("5_3", "shares the parser"))
+        self.assertTrue(b.complete_fields)
+
+    def test_parent_archived_flag(self):
+        bs = H.parse_banners([self.HEAD,
+                              "  outcome: archived (commit abc1234) · parent archived · pushed: yes",
+                              self.FU])
+        self.assertTrue(bs[0].parent_archived)
+        self.assertFalse(self.parse().parent_archived)
+
+    def test_stopped_banner_ignores_it(self):
+        b = H.parse_banners(["■ aitask workflow stopped — t5_2 add_thing",
+                             "  outcome: ready", "  reason: r", "  next: n",
+                             "  next sibling: garbage here"])[0]
+        self.assertEqual((b.next_sibling, b.bad_next_sibling), ("", ""))
+
+    def test_canonical_without_the_line_is_unchanged(self):
+        # The canonical banner links related triage items: a banner without the
+        # new line must render exactly as it did before t2414.
+        self.assertEqual(self.parse().canonical(),
+                         "sitrep banner v1\nkind=complete\ntask=t5_2\nname=add_thing\n"
+                         "outcome=archived (commit abc1234) · pushed: yes\n"
+                         "follow-ups created=none\n")
+
+    def test_evidence_header_has_its_own_file_kind(self):
+        self.assertEqual(H.capture_file_kind(H.NEXT_SIBLING_HEADER + "\n"), "evidence")
 
 
 class MonitorKillPathGateTests(unittest.TestCase):

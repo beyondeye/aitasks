@@ -41,6 +41,12 @@
 #                             gone, written only through the writer's atomic
 #                             `recovery-apply`. --root defaults to $PWD;
 #                             --dry-run takes no lock and writes nothing.
+#   next-sibling --parent <P> [--root <abs>]
+#                             re-evaluate parent t<P>'s next-sibling record now
+#                             (lib/sitrep_next_sibling.py, t2414): the current
+#                             children and blockers, a fresh evaluation time,
+#                             the same record updated (or created). A child id
+#                             is exit 2. --root defaults to $PWD.
 #
 # Wire lines (stdout, one per event):
 #   HARVEST_RUN:<16 hex>                       banner only, first line
@@ -65,7 +71,30 @@
 #   final:  CRASHED:crashed=<a>|orphans=<o>|stale_locks=<s>|skipped=<k>|added=<n>|reopened=<r>|warned=<w>
 #         | CRASH_NONE:nothing_inflight
 #         | CRASH_FAILED:<reason>              nothing (more) written; exit 1
-# The same exit codes apply. AITASK_SITREP_CRASH_FAULT=<point> (before_apply,
+# The same exit codes apply.
+#
+# Wire lines of `next-sibling` (one final line; read lib/sitrep_next_sibling.py's
+# header for the record and its rules):
+#   NEXT_SIBLING:t<P>|c<N>|added|updated|<t<P>_<M>|none>|<eligibility>|<source>|<evaluated_at>|<incomplete>
+#                                              <incomplete>: comma-separated
+#                                              lower-numbered children whose
+#                                              checks did not finish, or `-`
+#   NEXT_SIBLING_KEPT:t<P>|c<N>|dismissed|done|kind:<kind>
+#                                              nothing written; kind:<kind> =
+#                                              the t<P> ref belongs to an
+#                                              action / question / watch
+#   NEXT_SIBLING_UNVERIFIED:t<P>|c<N>|<reasons>       no sibling could be confirmed
+#                                              and a check did not finish: an
+#                                              existing record keeps its
+#                                              recommendation and time; with no
+#                                              record an `unverified` one is created
+#   NEXT_SIBLING_NONE:t<P>|no_children|not_found      no record, nothing pending
+#                                              (complete scan) / no parent file
+#   NEXT_SIBLING_FAILED:<reason>                      exit 1
+# NEXT_SIBLING_PROBE_BUDGET (seconds, default 3) bounds its cross-repo
+# dependency probes, and the harvest's, per locked apply.
+#
+# AITASK_SITREP_CRASH_FAULT=<point> (before_apply,
 # after_retain) and AITASK_SITREP_CRASH_PAUSE_FIFO (at before_apply) are its
 # test seams; AITASK_SITREP_NOW pins its clock.
 #
@@ -148,6 +177,7 @@ source "$SCRIPT_DIR/lib/python_resolve.sh"
 CORE="$SCRIPT_DIR/lib/sitrep_harvest.py"
 CORPUS="$SCRIPT_DIR/lib/sitrep_corpus.py"
 CRASH="$SCRIPT_DIR/lib/sitrep_crash.py"
+NEXT_SIBLING="$SCRIPT_DIR/lib/sitrep_next_sibling.py"
 LOCK_TIMEOUT="${AITASK_SITREP_HARVEST_LOCK_TIMEOUT:-20}"
 EXCLUDE_RULE=".aitask-sitrep/"
 
@@ -165,6 +195,7 @@ Usage: aitask_sitrep_harvest.sh record <id> [--force]
        aitask_sitrep_harvest.sh capture --root <path> [--agent W] [--task T] [--operation op]
        aitask_sitrep_harvest.sh case list|show|read|review|replay|export|check-fixture ...
        aitask_sitrep_harvest.sh crashed [--root <abs>] [--dry-run]
+       aitask_sitrep_harvest.sh next-sibling --parent <P> [--root <abs>]
 EOF
     exit 2
 }
@@ -227,6 +258,8 @@ ensure_ignored() {
 lock_failed() {   # lock_failed <src> <reason>
     if [[ "$LOCK_FAIL_STYLE" == crash ]]; then
         echo "CRASH_FAILED:$2"
+    elif [[ "$LOCK_FAIL_STYLE" == next_sibling ]]; then
+        echo "NEXT_SIBLING_FAILED:$2"
     else
         echo "HARVEST_FAILED:$1|$2"
     fi
@@ -472,6 +505,39 @@ cmd_crashed() {
     with_harvest_lock crash "$work" "$PY" "$CRASH" apply --root-canonical "$work" </dev/null
 }
 
+cmd_next_sibling() {
+    local root="" parent="" out rc=0 work=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --root) root="${2:-}"; [[ -n "$root" ]] || err_usage "--root needs a path"; shift ;;
+            --parent) parent="${2:-}"; [[ -n "$parent" ]] || err_usage "--parent needs a task id"; shift ;;
+            *) err_usage "unknown argument: $1" ;;
+        esac
+        shift
+    done
+    [[ -n "$parent" ]] || err_usage "next-sibling needs --parent <P>"
+    [[ "$parent" =~ ^t?[1-9][0-9]*$ ]] \
+        || err_usage "--parent '$parent' is not a parent task id (t<P> or <P>; a child id is not a parent)"
+    [[ -n "$root" ]] || root="$PWD"
+    no_dotdot "$root"
+    [[ "$root" == /* ]] || err_usage "--root must be an absolute path"
+    PY="$(resolve_python)"
+    if [[ -z "$PY" ]]; then
+        echo "NEXT_SIBLING_FAILED:no_python"
+        return 1
+    fi
+    out="$("$PY" "$NEXT_SIBLING" plan --root "$root" </dev/null)" || rc=$?
+    if [[ "$rc" -ne 0 ]]; then
+        if [[ -n "$out" ]]; then printf '%s\n' "$out"; else echo "NEXT_SIBLING_FAILED:plan_exit_$rc"; fi
+        return 1
+    fi
+    work="${out#WORK:}"
+    [[ "$out" == WORK:* && -n "$work" ]] || { echo "NEXT_SIBLING_FAILED:plan_no_root"; return 1; }
+    LOCK_FAIL_STYLE=next_sibling
+    with_harvest_lock next-sibling "$work" \
+        "$PY" "$NEXT_SIBLING" apply --root-canonical "$work" --parent "$parent" </dev/null
+}
+
 main() {
     [[ $# -ge 1 ]] || usage
     [[ "$LOCK_TIMEOUT" =~ ^[0-9]+$ ]] \
@@ -484,6 +550,7 @@ main() {
         capture) cmd_capture "$@" ;;
         case)    cmd_case "$@" ;;
         crashed) cmd_crashed "$@" ;;
+        next-sibling) cmd_next_sibling "$@" ;;
         -h|--help) usage ;;
         *) err_usage "unknown verb: $verb" ;;
     esac

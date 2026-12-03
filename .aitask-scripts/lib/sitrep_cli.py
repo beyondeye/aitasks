@@ -154,7 +154,8 @@ def _trusted_text(store_dir: str, pointer: str):
 
 
 _KIND_LABEL = {"banner": "BANNER", "key": "KEY", "passage": "CAPTURE",
-               "case": "CASE", "analysis": "ANALYSIS", "review": "REVIEW"}
+               "case": "CASE", "analysis": "ANALYSIS", "review": "REVIEW",
+               "evidence": "EVIDENCE"}
 
 
 def _review_case(store_dir: str, pointers: list) -> str:

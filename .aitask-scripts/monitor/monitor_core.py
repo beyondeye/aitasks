@@ -80,7 +80,6 @@ from agent_launch_utils import (  # noqa: E402
     # sitrep spawn lock rather than re-implemented (t2175_4).
     _flock_until,
 )
-from followup_kinds import normalize_followup_kind  # noqa: E402
 # The companion pane marker + its liveness rule (t1451). Imported from the
 # module that OWNS the rule, not via agent_launch_utils' re-export: it is
 # stdlib-only, and discovery must consult the same single implementation the
@@ -109,6 +108,7 @@ from helper_panes import (  # noqa: E402,F401  (re-export)
 from task_yaml import parse_frontmatter  # noqa: E402
 import gate_ledger  # noqa: E402  (shared gate-ledger parser; single derivation path)
 import dep_resolution  # noqa: E402  (shared local-`depends:` decision core, t1527)
+import task_siblings  # noqa: E402  (shared child-task scan, t2414)
 import workflow_phase  # noqa: E402  (advisory phase seam, t1420 — never a gate)
 
 try:
@@ -6983,57 +6983,19 @@ class TaskInfoCache:
         an unrecognised value rides through verbatim so the render boundary
         (``followup_kinds.marker_for``) can show it as unrecognised rather than
         as "not a follow-up" (t1468_5).
+
+        The scan itself lives in ``lib/task_siblings.py`` (t2414), shared with
+        sitrep's next-sibling record; ``ready_siblings`` keeps this method's
+        semantics (numeric order, heading-or-stem title, unreadable and
+        frontmatter-less files skipped).
         """
-        if "_" in task_id:
-            parent, _child = task_id.split("_", 1)
-            exclude_id: str | None = task_id
-        else:
-            parent = task_id
-            exclude_id = None
-
         root = self._root_for_session(session_name)
-        search_dir = root / "aitasks" / f"t{parent}"
-        if not search_dir.is_dir():
+        rows = task_siblings.ready_siblings(root / "aitasks", task_id,
+                                            exclude_before_read=True)
+        if not rows:
             return None
-
-        candidates = []
-        child_re = re.compile(rf'^t{re.escape(parent)}_(\d+)_')
-        for path in sorted(search_dir.glob(f"t{parent}_*_*.md")):
-            m = child_re.match(path.stem)
-            if not m:
-                continue
-            sib_child = m.group(1)
-            sib_id = f"{parent}_{sib_child}"
-            if exclude_id is not None and sib_id == exclude_id:
-                continue
-            try:
-                raw = path.read_text(encoding="utf-8")
-            except OSError:
-                continue
-            parsed = parse_frontmatter(raw)
-            if parsed is None:
-                continue
-            metadata, body, _ = parsed
-            if str(metadata.get("status", "")).strip() != "Ready":
-                continue
-            title = None
-            for line in body.splitlines():
-                ls = line.strip()
-                if ls.startswith("# "):
-                    title = ls[2:].strip()
-                    break
-            if not title:
-                parts = path.stem.split("_", 2)
-                title = parts[2].replace("_", " ") if len(parts) > 2 else path.stem
-            candidates.append((int(sib_child), sib_id, title,
-                               normalize_followup_kind(
-                                   metadata.get("followup_kind"))))
-
-        if not candidates:
-            return None
-        candidates.sort(key=lambda x: x[0])
-        _, sib_id, title, followup_kind = candidates[0]
-        return (sib_id, title, followup_kind)
+        first = rows[0]
+        return (first.task_id, first.title, first.followup_kind)
 
     def find_ready_siblings(
         self, task_id: str, session_name: str = ""
@@ -7051,92 +7013,28 @@ class TaskInfoCache:
         Same parent/exclude rules as ``find_next_sibling``: when ``task_id``
         is a child, the current sibling is excluded; when ``task_id`` is a
         parent, all Ready children are returned.
+
+        A blocker is a sibling dep the shared decision core (t1527) does not
+        call satisfied — so gate release and archived (Done) siblings count.
+        The sibling SCOPING is deliberately unchanged: a cross-parent dep is
+        still not surfaced here. This is a "blocked by sibling" hint next to a
+        pickable row, not a gate — widening it is not a fix (sitrep's
+        next-sibling record uses the picker rules instead,
+        ``task_siblings.eligibility``).
         """
-        if "_" in task_id:
-            parent, _child = task_id.split("_", 1)
-            exclude_id: str | None = task_id
-        else:
-            parent = task_id
-            exclude_id = None
-
         root = self._root_for_session(session_name)
-        search_dir = root / "aitasks" / f"t{parent}"
-        if not search_dir.is_dir():
+        siblings = task_siblings.ready_siblings(root / "aitasks", task_id)
+        if not siblings:
             return []
-
-        # First pass: collect the Ready siblings' rows. The per-sibling STATUS
-        # map this used to build alongside them is gone (t1527) — the second pass
-        # asks the shared decision core instead, which knows about gate release
-        # and about archived siblings, neither of which a status map built from
-        # the active child dir can answer.
-        parsed_rows: list[tuple[int, str, str, list[str], str]] = []
-        child_re = re.compile(rf'^t{re.escape(parent)}_(\d+)_')
-        for path in sorted(search_dir.glob(f"t{parent}_*_*.md")):
-            m = child_re.match(path.stem)
-            if not m:
-                continue
-            sib_child = m.group(1)
-            sib_id = f"{parent}_{sib_child}"
-            try:
-                raw = path.read_text(encoding="utf-8")
-            except OSError:
-                continue
-            parsed = parse_frontmatter(raw)
-            if parsed is None:
-                continue
-            metadata, body, _ = parsed
-            status = str(metadata.get("status", "")).strip()
-            if status != "Ready":
-                continue
-            if exclude_id is not None and sib_id == exclude_id:
-                continue
-            title = None
-            for line in body.splitlines():
-                ls = line.strip()
-                if ls.startswith("# "):
-                    title = ls[2:].strip()
-                    break
-            if not title:
-                parts = path.stem.split("_", 2)
-                title = parts[2].replace("_", " ") if len(parts) > 2 else path.stem
-            # Shared reader (t1527): a non-list field yields no tokens rather
-            # than a TypeError or a per-character explosion. A malformed field
-            # names no SIBLING, so it contributes nothing to this hint — which
-            # is the sibling-only scope, not a fail-open: `blocking_dependencies`
-            # is the surface that reports it, on the same task.
-            _tokens, _ = dep_resolution.read_depends(metadata.get("depends"))
-            # Normalize "t42" / "42" / 42 to bare numeric strings.
-            depends_norm = [str(d).lstrip("t") for d in _tokens]
-            parsed_rows.append((
-                int(sib_child), sib_id, title, depends_norm,
-                normalize_followup_kind(metadata.get("followup_kind")),
-            ))
-
-        if not parsed_rows:
-            return []
-
-        # Second pass: a blocker is a sibling dep the shared decision core does
-        # not call satisfied.
-        #
-        # The core (t1527) replaced a local `sib_status.get(dep) != "Done"` test,
-        # which ignored the t635_3 gate-release rule and so claimed a sibling at
-        # `Implementing` with every required gate passing was still holding the
-        # next task — the same defect `blocking_dependencies` carried. It also
-        # only ever saw the ACTIVE child dir, so an archived (Done) sibling read
-        # as a blocker; the core searches `aitasks/archived/` too.
-        #
-        # The sibling SCOPING is deliberately unchanged: a cross-parent dep is
-        # still not surfaced here. This is a "blocked by sibling" hint next to a
-        # pickable row, not a gate — widening it is not a fix.
+        parent = task_id.split("_", 1)[0]
         resolver = self.dep_resolver(session_name)
         resolver.invalidate_all()   # one cycle per call; see blocking_dependencies
-        rows: list[tuple[str, str, list[str], str]] = []
-        for (_child_num, sib_id, title, depends_norm,
-                followup_kind) in sorted(parsed_rows, key=lambda r: r[0]):
-            sibling_deps = [d for d in depends_norm if d.startswith(f"{parent}_")]
-            blocking = [v.raw for v in resolver.classify(sibling_deps) if v.blocking]
-            rows.append((sib_id, title, blocking, followup_kind))
-        return rows
+        return [
+            (row.task_id, row.title,
+             task_siblings.blocking_siblings(resolver, parent, row),
+             row.followup_kind)
+            for row in siblings
+        ]
 
     def _resolve(self, task_id: str, session_name: str = "") -> TaskInfo | None:
         """Look up task file and parse its content. Pure Python, no subprocess.
