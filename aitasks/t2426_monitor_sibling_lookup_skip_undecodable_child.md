@@ -3,12 +3,13 @@ priority: medium
 effort: low
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [monitor, task_workflow]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2414
 followup_kind: upstream_defect
 created_at: 2026-12-03 08:59
-updated_at: 2026-12-03 08:59
+updated_at: 2026-12-03 09:10
 ---
 
 ## Origin
