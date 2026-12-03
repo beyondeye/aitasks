@@ -143,3 +143,5 @@ rules" sections of `aitasks/metadata/doc_update_guide.md`. Review procedure:
 > | - tuis/monitor/reference.md L80, L99, L115, L119, L159: bold for emphasis in running text; L131-132, L147-148: em dash as the default connector.
 > | 
 > | Line numbers are as of 3f3727f75.
+
+> **👁 note:read** id=2026-12-03T07:03:33Z.5c1ae01ebf50f1f2d69f39e6 by=t2258_5 at=2026-12-03T07:03:33Z mode=explicit ids=2026-11-10T11:32:47Z.123367c54d05c64bc812cf78,2026-11-10T14:18:11Z.1e47804d828a9b32f6739df1,2026-11-12T06:51:12Z.ad293ccac908ec0bf306a220,2026-11-12T09:39:55Z.f427aacf9813d4ecafdea537,2026-11-12T13:41:12Z.652b8ff4bb8146d5ab722d7d,2026-11-12T21:20:21Z.00e0b929c95ce7637913b8a3,2026-11-26T22:58:51Z.dedc0b4d21c194938243e30b,2026-11-29T15:00:49Z.6a07e30c6b9b03cd313f3e8e
