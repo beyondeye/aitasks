@@ -1,5 +1,7 @@
 ---
 priority: high
+risk_code_health: low
+risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: bug
@@ -51,3 +53,7 @@ Preserve the existing toast text and Harvest behavior.
 > **✅ gate:plan_approved** run=2026-12-02T21:41:30Z status=pass attempt=1 type=human
 >
 > Note: approval:a552dff3eaa14b55ae1535fc68b85b2e:029bd798d3cca978
+
+> **✅ gate:review_approved** run=2026-12-03T07:28:30Z status=pass attempt=1 type=human
+>
+> Note: approval:982348d10d2c41c898b1643c704703d1:c71d044a4c91177e
