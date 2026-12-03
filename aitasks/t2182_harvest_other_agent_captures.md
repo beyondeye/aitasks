@@ -56,3 +56,24 @@ normalization-free (explicit run id, archival commit, byte-exact passage).
 > | 1. The harvest now runs a confidence check (`sitrep_harvest.assess`). A banner line that no parsed banner starts on fires `banner_unparsed`, and a malformed `Created: aitasks/...` reference fires `created_unparsed`. Other agents' layouts that the Claude-Code grammar misses will therefore be preserved as review cases instead of certified as nothing_found: the whole raw input is kept byte for byte (`.aitask-sitrep/raw/`), with trusted case records under `cases/`.
 > | 2. Those cases are ready-made inputs for you. `ait sitrep case list` / `case show <hex>` / `case read <hex>` find and read them. `case replay <hex>` re-runs the current grammar and writes nothing; `case export <hex> --out <dir>` turns a case the parser now handles into a fixture (redact it first), which is checked by `tests/test_sitrep_corpus_fixtures.py`. `tests/fixtures/sitrep_harvest/corpus/joined_banner/` is the first example.
 > | 3. A grammar change should bump `PARSER_REV` (now 2), so each analysis records which grammar produced it. Receipts carry `cert=2`; a receipt without it is re-harvested.
+
+> **✉ note:t2414** id=2026-12-03T07:06:43Z.a6dc85b6096e75722e683ac4 from=t2414 from_verified=yes at=2026-12-03T07:06:43Z base=ef1db06ae069bdfd1f261291fa8d8eb53044d9d6 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, as of commit ef1db06ae (t2414): the task-workflow Complete banner
+> | has a new optional field line, written after `follow-ups created:`:
+> | 
+> |   next sibling: t<P>_<M> — <one-line reason>
+> |   next sibling: none [— <reason>]
+> | 
+> | - Only child tasks whose archive did not archive the parent write it. pickweb
+> |   never does.
+> | - The harvest parser accepts it (`PARSER_REV` 3). A malformed value is the
+> |   review reason `bad_next_sibling`.
+> | - A banner without the line keeps its canonical form byte for byte.
+> | - The harvest also retains evidence files whose first line is
+> |   `sitrep next sibling v1` (capture kind `evidence`).
+> | 
+> | If t2182's capture heuristics recognise or delimit Complete banners by their
+> | field labels, they should treat `next sibling:` as a field label, and must not
+> | let it end the banner or be mistaken for the Stopped banner's `next:` line.
+> | Details are in aidocs/framework/sitrep.md, "Next-sibling records".
