@@ -111,6 +111,14 @@ def _own_command(pane_pid: int) -> str:
     ``-ww``: where ``comm`` is a full path (macOS), an inherited ``COLUMNS``
     must not cut the trailing agent name (t2311; BSD behaviour unmeasured).
 
+    Output is decoded as UTF-8 with replacement, never strictly: a process name
+    is arbitrary bytes, and a strict decode raised ``UnicodeDecodeError`` — a
+    ``ValueError`` the ``except`` below does not catch — out of every caller
+    (t2404). An undecodable byte can only stop the executable *basename* from
+    matching, never make it match (agent keys are ASCII); one confined to a
+    directory component of a full-path comm leaves the basename, and so the
+    match, intact.
+
     Module-level so tests can substitute it and count invocations.
     """
     if not pane_pid or pane_pid <= 0:
@@ -121,6 +129,7 @@ def _own_command(pane_pid: int) -> str:
     try:
         named = subprocess.run([ps, "-ww", "-o", "comm=", "-p", str(pane_pid)],
                                capture_output=True, text=True,
+                               encoding="utf-8", errors="replace",
                                timeout=_LOOKUP_TIMEOUT)
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -141,6 +150,13 @@ def _child_commands(pane_pid: int) -> list[str]:
     caller renders as "unresolved", i.e. the pre-t1467 answer. ``-ww`` as in
     :func:`_own_command` (t2311).
 
+    Both outputs are decoded as UTF-8 with replacement, as in
+    :func:`_own_command` (t2404), and the same executable-basename rule
+    applies: an undecodable byte in a child's basename stops that entry from
+    matching, one confined to a directory component of a full-path comm leaves
+    the match intact. The degradation is per line, so an undecodable child
+    never hides its siblings.
+
     Module-level so tests can substitute it and count invocations.
     """
     if not pane_pid or pane_pid <= 0:
@@ -152,6 +168,7 @@ def _child_commands(pane_pid: int) -> list[str]:
     try:
         found = subprocess.run([pgrep, "-P", str(pane_pid)],
                                capture_output=True, text=True,
+                               encoding="utf-8", errors="replace",
                                timeout=_LOOKUP_TIMEOUT)
     except (OSError, subprocess.SubprocessError):
         return []
@@ -165,6 +182,7 @@ def _child_commands(pane_pid: int) -> list[str]:
     try:
         named = subprocess.run([ps, "-ww", "-o", "comm=", "-p", ",".join(kids)],
                                capture_output=True, text=True,
+                               encoding="utf-8", errors="replace",
                                timeout=_LOOKUP_TIMEOUT)
     except (OSError, subprocess.SubprocessError):
         return []

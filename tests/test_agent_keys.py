@@ -17,6 +17,9 @@ Covers `lib/agent_keys.py`:
   8. NEGATIVE results are only provisional — the wrapper's child appears
      asynchronously, so a first empty lookup must not pin the pane to "" for
      its lifetime. Retried on a backoff, with a terminal interval forever.
+  9. An undecodable byte in a process name never raises (t2404). Matching is
+     decided on the decoded executable basename: a bad byte there leaves that
+     rung unresolved, one in a directory component does not affect the match.
 
 Run:
   python3 tests/test_agent_keys.py
@@ -357,6 +360,150 @@ class FullWidthCommTest(unittest.TestCase):
 
     def test_child_commands_keep_long_path(self):
         self.assertEqual(ak._child_commands(4242), [self.LONG])
+
+
+class UndecodableCommTest(unittest.TestCase):
+    """A process name that is not valid UTF-8 never raises (t2404).
+
+    A process name is arbitrary bytes on Linux (`prctl(PR_SET_NAME)`, a
+    non-UTF-8 executable file name), so `ps -o comm=` can print one. A strict
+    decode raised `UnicodeDecodeError` -- a `ValueError`, which the helpers'
+    `except (OSError, SubprocessError)` did not catch -- and it escaped
+    `agent_key_from_pane` into every caller, including
+    `monitor_core._classify_batch`, where it failed the whole tick.
+
+    The rule is decided on the decoded executable BASENAME: a bad byte in the
+    basename leaves that rung unresolved (the ladder goes on); one confined to
+    a directory component of a full-path comm (macOS shape) does not affect the
+    match.
+
+    Stubs: one `ps` that answers the own-comm call (`-p 4242`) from `own.out`
+    and any other `-p` (the children call) from `kids.out`, and a `pgrep` that
+    prints `pgrep.out` (exit 1 when it is empty, like a real childless pgrep).
+    The `.out` files are written as raw bytes.
+    """
+
+    PANE_PID = 4242
+
+    def setUp(self):
+        ak._PANE_KEY_CACHE.clear()
+        ak._PANE_MISS_CACHE.clear()
+        self.tmp = tempfile.mkdtemp(prefix="t2404-comm-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self._write_script("ps", (
+            '#!/bin/sh\n'
+            'dir=$(dirname "$0"); pids=""; prev=""\n'
+            'for a in "$@"; do\n'
+            '  [ "$prev" = "-p" ] && pids="$a"\n'
+            '  prev="$a"\n'
+            'done\n'
+            'printf "%s\\n" "$pids" >> "$dir/ps_pids.log"\n'
+            f'if [ "$pids" = "{self.PANE_PID}" ]; then cat "$dir/own.out"\n'
+            'else cat "$dir/kids.out"; fi\n'))
+        self._write_script("pgrep", (
+            '#!/bin/sh\n'
+            'f="$(dirname "$0")/pgrep.out"\n'
+            '[ -s "$f" ] || exit 1\n'
+            'cat "$f"\n'))
+        self._outputs(own=b"", kids=b"", pgrep=b"")
+        # Stub dir first so shutil.which finds the stubs; the real PATH after
+        # it so the stubs' own dirname/cat resolve.
+        env = patch.dict(os.environ, {
+            "PATH": self.tmp + os.pathsep + os.environ.get("PATH", "")})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def _write_script(self, name: str, body: str) -> None:
+        path = os.path.join(self.tmp, name)
+        with open(path, "w") as fh:
+            fh.write(body)
+        os.chmod(path, 0o755)
+
+    def _outputs(self, own: bytes | None = None, kids: bytes | None = None,
+                 pgrep: bytes | None = None) -> None:
+        for name, data in (("own.out", own), ("kids.out", kids),
+                           ("pgrep.out", pgrep)):
+            if data is not None:
+                with open(os.path.join(self.tmp, name), "wb") as fh:
+                    fh.write(data)
+
+    def test_stub_emits_invalid_utf8(self):
+        """Positive control: the stub really prints bytes that a strict UTF-8
+        decode rejects, so the tests below are not vacuous."""
+        self._outputs(own=b"\xff\n")
+        out = subprocess.run(
+            [os.path.join(self.tmp, "ps"), "-o", "comm=", "-p", str(self.PANE_PID)],
+            capture_output=True).stdout
+        self.assertIn(b"\xff", out)
+        with self.assertRaises(UnicodeDecodeError):
+            out.decode("utf-8")
+
+    def test_own_command_undecodable_basename_is_unresolved(self):
+        self._outputs(own=b"\xff\n")
+        comm = ak._own_command(self.PANE_PID)
+        self.assertIsInstance(comm, str)
+        self.assertEqual(ak.agent_key_from_command(comm), "")
+
+    def test_undecodable_directory_component_keeps_basename(self):
+        """Full-path comm (macOS shape): the bad byte sits in a directory, the
+        basename is intact, so the pane still resolves."""
+        self._outputs(own=b"/opt/\xff/codex\n")
+        self.assertEqual(ak.agent_key_from_command(ak._own_command(self.PANE_PID)),
+                         "codex")
+        self.assertEqual(ak.agent_key_from_pane("node", self.PANE_PID, "%1"),
+                         "codex")
+
+    def test_child_commands_undecodable_sibling_keeps_others(self):
+        """Degradation is per line: one bad sibling does not drop the rest."""
+        self._outputs(pgrep=b"4243\n4244\n", kids=b"\xff\ncodex\n")
+        kids = ak._child_commands(self.PANE_PID)
+        self.assertIn("codex", kids)
+        self.assertEqual(len(kids), 2)
+
+    def test_child_undecodable_directory_component_keeps_basename(self):
+        self._outputs(pgrep=b"4243\n", kids=b"/opt/\xff/codex\n")
+        kids = ak._child_commands(self.PANE_PID)
+        self.assertEqual([ak.agent_key_from_command(c) for c in kids], ["codex"])
+
+    def _ps_pid_args(self) -> list[str]:
+        """Every `-p` value the stub `ps` received, in call order."""
+        try:
+            with open(os.path.join(self.tmp, "ps_pids.log")) as fh:
+                return fh.read().splitlines()
+        except FileNotFoundError:
+            return []
+
+    def test_pgrep_undecodable_output_is_tolerated(self):
+        """The undecodable token is dropped by the digit filter, so `ps` is
+        asked about the valid pid ONLY -- the stub answers any pid list, so the
+        argv check is what pins the filtering."""
+        self._outputs(pgrep=b"\xff\n4243\n", kids=b"codex\n")
+        self.assertEqual(ak._child_commands(self.PANE_PID), ["codex"])
+        self.assertEqual(self._ps_pid_args(), ["4243"])
+
+    def test_agent_key_from_pane_undecodable_own_falls_to_children(self):
+        self._outputs(own=b"\xff\n", pgrep=b"4243\n", kids=b"codex\n")
+        self.assertEqual(ak.agent_key_from_pane("node", self.PANE_PID, "%1"),
+                         "codex")
+
+    def test_classify_batch_survives_undecodable_comm(self):
+        """The failure the task reported: `agent_key_from_pane` runs as an
+        argument of `_classify_one`, outside its per-pane `try`, so a raise
+        there failed the whole batch."""
+        scripts = str(Path(__file__).resolve().parents[1] / ".aitask-scripts")
+        if scripts not in sys.path:
+            sys.path.insert(0, scripts)
+        from monitor import monitor_core
+        from monitor.monitor_core import PaneCategory, TmuxPaneInfo
+
+        self._outputs(own=b"\xff\n", pgrep=b"4243\n", kids=b"\xff\n")
+        pane = TmuxPaneInfo(
+            window_index="1", window_name="w", pane_index="0", pane_id="%1",
+            pane_pid=self.PANE_PID, current_command="node", width=80,
+            height=24, category=PaneCategory.AGENT, session_name="demo")
+        out = monitor_core._classify_batch([(pane, "x", "stripped")], [])
+        self.assertEqual(len(out), 1)
+        self.assertIs(out[0][0], pane)
 
 
 class CacheTest(unittest.TestCase):
