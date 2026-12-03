@@ -174,3 +174,66 @@ None identified. The fix sits at the single source every caller goes through, so
 tests exercise the three levels the task requires, plus the full-path basename
 case, with a pre-fix control that is forced to UTF-8 and pinned to the checkout
 module.
+
+## Final Implementation Notes
+
+- **Actual work done:** All three `subprocess.run` calls in
+  `.aitask-scripts/lib/agent_keys.py` (`_own_command`'s `ps`, `_child_commands`'
+  `pgrep` and `ps`) now pass `encoding="utf-8", errors="replace"`. The docstrings
+  state the rule per executable basename. `tests/test_agent_keys.py` gains
+  `UndecodableCommTest` (7 tests) and docstring item 9.
+- **Deviations from plan:** The stubs `cat` raw-byte `.out` files that the tests
+  write from Python, rather than embedding octal `printf '\377'`. It is the same
+  bytes and the same POSIX-sh portability, and each test can set its own outputs.
+  `pgrep` exits 1 on an empty output file, like a real childless `pgrep`.
+- **Pre-fix control (step 3.ii), recorded verbatim:** `git diff --quiet --
+  .aitask-scripts/lib/agent_keys.py` exited 0 (`AGENT_KEYS_UNMODIFIED`).
+  `agent_keys.__file__` was `/home/ddt/Work/aitasks/.aitask-scripts/lib/agent_keys.py`.
+  `python3 -X utf8 tests/test_agent_keys.py UndecodableCommTest -v` gave
+  `Ran 7 tests`, `FAILED (errors=6)`:
+  - `test_stub_emits_invalid_utf8`: ok (positive control)
+  - `test_own_command_undecodable_basename_is_unresolved`: ERROR, UnicodeDecodeError
+  - `test_undecodable_directory_component_keeps_basename`: ERROR, UnicodeDecodeError (byte 0xff in position 5)
+  - `test_child_commands_undecodable_sibling_keeps_others`: ERROR, UnicodeDecodeError
+  - `test_pgrep_undecodable_output_is_tolerated`: ERROR, UnicodeDecodeError
+  - `test_agent_key_from_pane_undecodable_own_falls_to_children`: ERROR, UnicodeDecodeError
+  - `test_classify_batch_survives_undecodable_comm`: ERROR, UnicodeDecodeError
+
+  No case passed vacuously.
+- **Post-fix (before CR1):** `tests/test_agent_keys.py` gives 38 tests OK under `python3`,
+  `python3 -X utf8`, and `LC_ALL=C python3 -X utf8=0`; the last has locale
+  default `ANSI_X3.4-1968`. Regression: `test_monitor_parked_capture.py` (24 OK),
+  `test_monitor_frozen_capture.py` (22 OK), `test_pane_state_probe.py` OK and
+  `test_workflow_phase.py` OK. `pyflakes` is clean on both changed files.
+- **Issues encountered:** none in the code. During review, the doc commit check refused once
+  (`SCOPE:never_presented`) because the review round's `--mark-presented` step had been skipped.
+  It was run, and the approval was re-asked before committing.
+- **Key decisions:** lenient decoding at the source (`errors="replace"`, pinned `encoding="utf-8"`)
+  rather than a `ValueError` catch, because it degrades per line and keeps an intact basename
+  resolvable. The rule is stated per executable basename. After Change Request 1 there are
+  39 tests in `tests/test_agent_keys.py`; the stub `ps` logs its `-p` argv, so the pgrep filter
+  is pinned (mutant caught).
+- **Documentation review:** No documentation changed (doc set empty). Four UNKNOWN doc paths
+  from another session's shadow-agent work were excluded at the user's choice.
+- **Upstream defects identified:** None.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-03 08:05)
+- **Requested by user:** (1) The malformed-pgrep test's `ps` stub answered any
+  pid list, so it would still pass if the digit filter were removed. Check that
+  `ps` receives only `4243`. (2) The `_child_commands` docstring stated the rule
+  per name ("an undecodable name yields a non-matching entry"). State it per
+  executable basename, as `_own_command` does.
+- **Changes made:** The stub `ps` now appends each `-p` value to
+  `ps_pids.log`, and `test_pgrep_undecodable_output_is_tolerated` asserts the
+  log is exactly `["4243"]`. Mutant check: a scratch driver
+  (`mutant_pgrep_filter.py`, in-process, no change to the shared tree) removed
+  the `tok.isdigit()` filter. The test then failed with
+  `Lists differ: ['�,4243'] != ['4243']` (MUTANT_CAUGHT).
+  The `_child_commands` docstring now states the executable-basename rule. Added
+  `test_child_undecodable_directory_component_keeps_basename`: child comm
+  `/opt/<0xFF>/codex` resolves to `codex`.
+  Result: 39 tests OK under `python3`, `python3 -X utf8`, and
+  `LC_ALL=C python3 -X utf8=0`; pyflakes is clean.
+- **Files affected:** `.aitask-scripts/lib/agent_keys.py`, `tests/test_agent_keys.py`
