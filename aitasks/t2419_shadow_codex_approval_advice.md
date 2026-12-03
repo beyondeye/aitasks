@@ -10,8 +10,9 @@ active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-02 17:26
-updated_at: 2026-12-03 08:56
+updated_at: 2026-12-03 08:57
 ---
 
 ## Context
@@ -47,3 +48,8 @@ Requested by the user during planning:
 - After saving, `>ap` reports where the rule was written (from the command's `APPLIED:` line) and that it takes effect after restarting Codex.
 
 [Codex command rules](https://learn.chatgpt.com/docs/agent-configuration/rules)
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-03T06:57:02Z status=pass attempt=1 type=human
