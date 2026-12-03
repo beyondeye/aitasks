@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [monitor]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
@@ -15,7 +15,8 @@ assigned_to: dario-e@beyond-eye.com
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_5
 created_at: 2026-11-30 15:38
-updated_at: 2026-12-03 09:54
+updated_at: 2026-12-03 12:55
+completed_at: 2026-12-03 12:55
 ---
 
 ## Origin
@@ -66,3 +67,14 @@ undecodable name is "unresolved" like every other failure. Add a test with a sta
 > **✅ gate:plan_approved** run=2026-12-03T07:54:34Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-03T10:32:57Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-03T10:55:03Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:569ad59532d7dc23
+
+> **✅ gate:risk_evaluated** run=2026-12-03T10:55:03Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2404/risk_evaluated_2026-12-03T10:55:03Z-risk_evaluated-a1.log`
