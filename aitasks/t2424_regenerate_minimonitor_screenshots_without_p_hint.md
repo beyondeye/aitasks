@@ -3,12 +3,13 @@ priority: low
 effort: low
 depends: []
 issue_type: documentation
-status: Ready
+status: Implementing
 labels: [minimonitor, website]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2418
 followup_kind: carry_over
 created_at: 2026-12-02 23:40
-updated_at: 2026-12-02 23:40
+updated_at: 2026-12-03 08:24
 ---
 
 ## Context
