@@ -3,12 +3,13 @@ priority: medium
 effort: medium
 depends: [t2258_13]
 issue_type: documentation
-status: Ready
+status: Implementing
 labels: [documentation, web_site, doc_quality]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2258
 created_at: 2026-11-09 23:09
-updated_at: 2026-11-12 11:39
+updated_at: 2026-12-03 09:03
 ---
 
 ## Context
