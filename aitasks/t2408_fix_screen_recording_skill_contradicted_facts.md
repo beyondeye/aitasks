@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
@@ -40,3 +42,5 @@ Align the skill source (Claude Code first, then suggest port tasks for `.agents/
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-03T07:58:04Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-04T07:52:35Z status=pass attempt=1 type=human
