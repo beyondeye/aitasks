@@ -74,7 +74,7 @@ The review skill is **`aitask-docs-review`** (`/aitask-docs-review <page>...
    clean → audit it here (and re-run review, survival and link checks on the
    late change set); still dirty after the loop settles → create **one** child
    of t2258 with `--no-sibling-dep`, named `audit_deferred_pages_tuis_<group>`
-   (group below), listing pages, violations and reason, and reuse it if one
+   (here: `audit_deferred_pages_tuis_codebrowser_trails`), listing pages, violations and reason, and reuse it if one
    already exists. Final Implementation Notes record each entry's outcome
    (`audited` / `follow-up t2258_<n>`).
 3. Restructure: behaviour detail moves to the TUI's reference page, public
