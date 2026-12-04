@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2258
+implemented_with: claudecode/opus5_5
 created_at: 2026-11-09 23:09
-updated_at: 2026-12-03 09:03
+updated_at: 2026-12-04 09:59
 ---
 
 ## Context
@@ -150,3 +151,8 @@ rules" sections of `aitasks/metadata/doc_update_guide.md`. Review procedure:
 > | Line numbers are as of 3f3727f75.
 
 > **👁 note:read** id=2026-12-03T07:03:33Z.5c1ae01ebf50f1f2d69f39e6 by=t2258_5 at=2026-12-03T07:03:33Z mode=explicit ids=2026-11-10T11:32:47Z.123367c54d05c64bc812cf78,2026-11-10T14:18:11Z.1e47804d828a9b32f6739df1,2026-11-12T06:51:12Z.ad293ccac908ec0bf306a220,2026-11-12T09:39:55Z.f427aacf9813d4ecafdea537,2026-11-12T13:41:12Z.652b8ff4bb8146d5ab722d7d,2026-11-12T21:20:21Z.00e0b929c95ce7637913b8a3,2026-11-26T22:58:51Z.dedc0b4d21c194938243e30b,2026-11-29T15:00:49Z.6a07e30c6b9b03cd313f3e8e
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-04T07:59:12Z status=pass attempt=1 type=human
