@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [documentation, doc_quality]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -17,7 +17,8 @@ anchor: 2258
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-01 17:55
-updated_at: 2026-12-03 09:58
+updated_at: 2026-12-04 10:26
+completed_at: 2026-12-04 10:26
 ---
 
 ## Origin
@@ -44,3 +45,14 @@ Align the skill source (Claude Code first, then suggest port tasks for `.agents/
 > **✅ gate:plan_approved** run=2026-12-03T07:58:04Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-04T07:52:35Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-04T08:26:18Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:861ca8faa5cf31f0
+
+> **✅ gate:risk_evaluated** run=2026-12-04T08:26:18Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2408/risk_evaluated_2026-12-04T08:26:18Z-risk_evaluated-a1.log`
