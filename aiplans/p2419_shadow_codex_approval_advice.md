@@ -707,13 +707,13 @@ Manually:
 - The goldens and the shortcode surface change · severity: low · → mitigation: none (golden diff review, Tests 2s and 2ap)
 
 ### Goal-achievement risk: medium
-- The 0.173 dialog geometry for long and wrapped commands is unmeasured · severity: medium · → mitigation: inline pre-phase measure_codex_0173_approval_dialog; shadow_ap_live_manual_check
+- The 0.173 dialog geometry for long and wrapped commands is unmeasured · severity: medium · → mitigation: inline pre-phase measure_codex_0173_approval_dialog; t2429
 - The user-scope predicate is a semantic heuristic, but it now requires an absolute program and absolute path operands, so the remaining gap is an exotic interpreter form · severity: low · → mitigation: none (the apply display shows every token and the admitted examples; when in doubt the predicate withholds)
 - The admitted-argument judgement is written as prose for the agent to follow · severity: low · → mitigation: none (the apply display shows the admitted examples to the human, and the floor is enforced in code)
 
 ### Planned mitigations
 - timing: pre-phase | name: measure_codex_0173_approval_dialog | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: goal-achievement — unmeasured 0.173 dialog geometry | desc: live-capture direct, long-wrapped and tmux-wrapped Codex 0.173 exec-approval dialogs in an isolated tmux socket, derive the parser's wrap/ellipsis rules and fixtures, and verify that non-default rules filenames load
-- timing: after | name: shadow_ap_live_manual_check | type: manual_verification | priority: medium | effort: low | inline_risk: low | added_complexity: medium | addresses: goal-achievement — dialog geometry, handoff/apply flow and launcher judgement end to end | desc: manual check of >ap from a real shadow following a real Codex approval (direct, tmux-wrapped, resolved), including running the handed-off project-scope apply command, a restart, and the rule taking effect
+- timing: after | name: shadow_ap_live_manual_check | type: manual_verification | priority: medium | effort: low | inline_risk: low | added_complexity: medium | addresses: goal-achievement — dialog geometry, handoff/apply flow and launcher judgement end to end | desc: manual check of >ap from a real shadow following a real Codex approval (direct, tmux-wrapped, resolved), including running the handed-off project-scope apply command, a restart, and the rule taking effect | created: t2429
 
 ## Step 9 (Post-Implementation)
 
