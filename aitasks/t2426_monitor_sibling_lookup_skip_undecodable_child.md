@@ -12,8 +12,9 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2414
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-03 08:59
-updated_at: 2026-12-03 09:10
+updated_at: 2026-12-04 10:45
 ---
 
 ## Origin
@@ -54,3 +55,8 @@ Have the monitor path skip undecodable or unparseable files the way
 `scan_children` does, and exclude the caller before reading in both lookups.
 Update the characterization pin in the same change: it is the only test that
 asserts the old raising behaviour.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-04T08:46:01Z status=pass attempt=1 type=human
