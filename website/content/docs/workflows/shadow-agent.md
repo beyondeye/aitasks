@@ -24,6 +24,7 @@ The shadow starts by listing what it can do, then waits. Ask in your own words, 
 - `>t`: the task in plain words.
 - `>pd`, `>px`, `>pc`, `>ps`, `>pa`: the plan's design trade-offs, the plan explained for a non-expert, a challenge of the plan, Socratic questions about it, or the assumptions it rests on. Use these before you approve a plan.
 - `>i`: review the code the agent wrote (see [Review the implementation](#review-the-implementation)).
+- `>ap`: when a Codex agent asks you to approve a command, explain what the approval does and whether a narrow rule could approve it for good. A rule worth saving is shown and checked, and you save it by running the command the shadow prints. See [Command approvals]({{< relref "/docs/skills/aitask-shadow" >}}#command-approvals-ap).
 - `>d`: diagnose the errors or retries the agent is stuck on in a workflow skill or helper script. For the concerns you pick, it offers to start [`/aitask-explore`]({{< relref "/docs/skills/aitask-explore" >}}) so each bug becomes its own task.
 - `>l`: learn a reusable skill from what the agent just did. After you confirm, it opens a learner agent running [`/aitask-learn-skill`]({{< relref "/docs/skills/aitask-learn-skill" >}}) in a new window, and the shadow stays free for advice.
 - `>?`: show the list again.

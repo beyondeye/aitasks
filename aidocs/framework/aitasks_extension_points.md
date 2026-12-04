@@ -414,6 +414,50 @@ a `*/SKILL.md` closure, or inside a helper that such a skill invokes. Example:
 `aitask_skill_invalidate.sh` is run only by Python save-hooks (Settings TUI /
 AgentCommandScreen), so it needs zero whitelist entries.
 
+### Helpers that must never be allowlisted
+
+Some helpers are named in a skill only so the skill can hand them to the user;
+the workflow relies on a person running them in a terminal. An allow entry in
+any touchpoint would let an agent run them unattended, so they are
+listed in `NEVER_ALLOWLIST_HELPERS` in `aitask_audit_wrappers.sh`:
+
+| Helper | Why |
+|---|---|
+| `aitask_shadow_rule_apply.sh` | Saves a Codex approval rule the shadow's `>ap` proposed. It asks the user on the TTY before writing, and the shadow only prints the command (t2419). |
+
+For these, `discover-helpers` always lists them, `audit-helper-whitelist`
+reports `FORBIDDEN:<touchpoint>:<helper>` for any touchpoint that **effectively**
+allows them (never `MISSING:`), and `apply-helper-whitelist` refuses them.
+"Effectively" means each agent's own matching, via `lib/allowlist_effective.py`,
+to **every** way an entry could reach the helper, not a search for the
+canonical line. A multi-line Codex rule, a wildcard Claude entry, a grant
+scoped to some arguments (`--scope user`) and an entry naming the helper as
+another program's operand (`bash ./.aitask-scripts/<helper>`) all count. Any
+entry naming the helper counts, which errs on the safe side: `cat <helper>`
+would be reported too. Wildcard entries are probed with the helper's own path
+(relative, dot-less, absolute). A `forbidden` / `prompt` rule naming the
+helper does not count. Neither does an allow rule whose helper-naming part a
+non-allow rule covers: a union position such as `[[<helper>, "git"]]` is first
+narrowed to the helper alternative, so a helper-specific deny cancels it.
+Coverage is only ever established structurally, never inferred from sample
+commands. For Claude and OpenCode a deny suppresses an allow only when it is
+`Bash` / `Bash(*)`, a `:*` prefix reaching the command, or a literal followed by
+one trailing `*`; any other deny shape leaves the allow reported. OpenCode's
+last-match-wins order is followed per spelling of the helper's path, so a deny
+for `./.aitask-scripts/<helper>` alone leaves `.aitask-scripts/<helper>` and
+the absolute path allowed. A Codex rules file is
+analysed only when it holds top-level `prefix_rule()` calls with literal
+arguments; anything else (a `def`, an `if`, variables) could make a
+declaration active or inactive, so the file is reported as
+`FORBIDDEN:<n>:<helper>:unverified`, as is an unreadable file — unknown is
+never read as "not allowed". Out of scope: a generic interpreter grant that
+never names the helper, such as `Bash(bash:*)`, allows every script, this
+helper included. It is a project-wide permission choice, not a helper
+allowlist entry.
+`tests/test_shadow_rule_apply_not_allowlisted.sh` checks every touchpoint with
+each agent's own matching. Add a helper to the list, with a row here, whenever
+its only trusted caller is a person.
+
 ## Retiring or moving a file under `.aitask-scripts/`
 
 `install.sh` extracts the release tarball over the project, which is purely

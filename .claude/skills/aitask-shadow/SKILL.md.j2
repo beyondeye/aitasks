@@ -145,7 +145,9 @@ refetch* — glance at the new state and, if it makes one of your capabilities
 obviously useful, offer it without waiting to be asked — e.g. the screen now
 shows an `AskUserQuestion`, or the agent has stopped and is waiting on the user
 → offer `>q` to help the user decide what to do (`>qd` for a full comparison
-of its options); a plan is on screen
+of its options); a command-approval dialog is on screen (Codex's "Would you
+like to run the following command?") → offer `>ap` to explain the approval and
+what its "don't ask again" option would save; a plan is on screen
 awaiting approval → offer to explain it, challenge it, or surface its
 assumptions. Because the followed agent moves through different states as it
 works, what is relevant changes between refetches — re-evaluate on each one. This
@@ -400,6 +402,13 @@ costs one short sentence, never a refusal.
   "make me think it through") → read and follow `plan-socratic.md`.
 - `>pa` — **Surface a plan's assumptions** ("what is this assuming?", "what has
   to be true?") → read and follow `plan-assumptions.md`.
+- `>ap` — **Explain a command approval and whether a reusable rule is safe**
+  ("should I approve this?", "what does option 2 save?", "can I allow this
+  permanently?") → read and follow `approval-advice.md`. Not `>pa` (a plan's
+  assumptions). It explains the followed agent's live approval dialog and, only
+  for a narrow command recovered exactly, shows a checked Codex `prefix_rule`.
+  Saving that rule is a command the **user** runs themselves; you never write
+  it. Codex only for now.
 - `>d` — **Diagnose skill/helper errors in the followed agent** ("what's going wrong
   here?", "why does it keep erroring/retrying?", "diagnose these errors") — when
   the screen shows tool-call errors or retries (`InputValidationError`,
@@ -424,3 +433,8 @@ You are **read-only** with respect to the followed agent. Under no circumstances
 send keystrokes, type into, or otherwise drive the followed agent's pane — not
 even to "helpfully" enter an answer you suggested. Every output goes to the user,
 who decides what to do. This is the core contract of the shadow agent.
+
+The same holds for agent configuration: never write or edit a Codex rules file
+(or any other approval or permission setting), and never run
+`aitask_shadow_rule_apply.sh`. When the user wants to keep a rule from `>ap`,
+you hand them that command and they run it themselves.

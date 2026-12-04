@@ -160,7 +160,9 @@ while IFS= read -r loop_ids; do
 done < <(grep -oE 'for touchpoint in [0-9 ]+; do' "$AUDIT_SH" \
            | sed -e 's/^for touchpoint in //' -e 's/; do$//')
 
-assert_eq "both iteration loops were found in $AUDIT_SH" "2" "$loop_count"
+# Three loops: audit (MISSING), audit of never-allow-listed helpers (FORBIDDEN,
+# t2419) and apply.
+assert_eq "all three iteration loops were found in $AUDIT_SH" "3" "$loop_count"
 
 # --- Test 7: the helper-script section pointer names its real owner ---
 #

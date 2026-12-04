@@ -479,6 +479,54 @@ touchpoint_file() {
     esac
 }
 
+# Helpers that must NEVER be allow-listed in any touchpoint. The workflow
+# relies on a person running them in a terminal, so an allow entry would let an
+# agent run them unattended. `audit-helper-whitelist` reports such a
+# helper as FORBIDDEN:<touchpoint>:<helper> where it is present (never as
+# MISSING), `discover-helpers` always lists them so the audit looks, and
+# `apply-helper-whitelist` refuses them.
+#   aitask_shadow_rule_apply.sh  saves a Codex approval rule the shadow's >ap
+#                                proposed (t2419); the user runs it, never the agent
+NEVER_ALLOWLIST_HELPERS=(aitask_shadow_rule_apply.sh)
+
+is_never_allowlisted() {
+    local h
+    for h in "${NEVER_ALLOWLIST_HELPERS[@]}"; do
+        [[ "$h" == "$1" ]] && return 0
+    done
+    return 1
+}
+
+# helper_allowed_in_touchpoint <touchpoint> <helper> -> exit 0 when the file
+# could allow SOME invocation of the helper, 1 when it cannot, 2 when that is
+# unknown (unreadable, or constructs lib/allowlist_effective.py does not
+# evaluate). Unlike the literal helper_present_in_touchpoint (enough for
+# spotting a missing canonical entry), this applies each agent's own matching
+# to every argument list: a multi-line Codex rule, a wildcard Claude entry or a
+# grant scoped to some arguments (`--scope user`) counts; a forbidden/prompt
+# rule naming the helper does not. Any entry NAMING the helper counts, also as
+# another program's operand (`bash ./.aitask-scripts/<helper>`); wildcard
+# entries are probed with the helper's own path (relative, dot-less,
+# absolute). A generic interpreter grant that never names it, such as
+# `Bash(bash:*)`, allows every script and is outside a helper allowlist audit.
+helper_allowed_in_touchpoint() {
+    local touchpoint="$1" helper="$2"
+    local file kind out rc=0
+    file=$(touchpoint_file "$touchpoint") || return 1
+    [[ -f "$file" ]] || return 1
+    case "$touchpoint" in
+        1|4) kind=claude ;;
+        3|6) kind=codex ;;
+        7)   kind=opencode ;;
+        *)   return 1 ;;
+    esac
+    out="$("$(require_ait_python)" "$SCRIPT_DIR/lib/allowlist_effective.py" "$kind" "$file" "$helper" \
+        "./.aitask-scripts/${helper}" ".aitask-scripts/${helper}" \
+        "$(printf '%q' "$(pwd)/.aitask-scripts/${helper}")")" || rc=$?
+    [[ "$rc" -eq 0 ]] || return 2
+    [[ -n "$out" ]]
+}
+
 # Check if a helper is whitelisted in a given touchpoint. Returns 0 if present.
 helper_present_in_touchpoint() {
     local touchpoint="$1" helper="$2"
@@ -509,25 +557,43 @@ cmd_touchpoints() {
 
 # discover-helpers -> emit HELPER:<basename> for each .aitask-scripts/aitask_*.sh
 # referenced by any aitask-* skill or framework-internal procedure tree.
+# The never-allow-listed helpers are always included, so the audit checks them.
 cmd_discover_helpers() {
-    grep -hroE '\.aitask-scripts/aitask_[a-z_]+\.sh' \
-        .claude/skills/aitask-*/ \
-        .claude/skills/task-workflow/ \
-        .claude/skills/user-file-select/ \
-        .claude/skills/ait-git/ 2>/dev/null \
-      | sed 's|.*/||' \
+    {
+        grep -hroE '\.aitask-scripts/aitask_[a-z_]+\.sh' \
+            .claude/skills/aitask-*/ \
+            .claude/skills/task-workflow/ \
+            .claude/skills/user-file-select/ \
+            .claude/skills/ait-git/ 2>/dev/null \
+          | sed 's|.*/||'
+        printf '%s\n' "${NEVER_ALLOWLIST_HELPERS[@]}"
+    } \
       | sort -u \
       | while IFS= read -r helper; do
             [[ -f ".aitask-scripts/${helper}" ]] && printf 'HELPER:%s\n' "$helper"
         done
 }
 
-# audit-helper-whitelist <helper> -> emit MISSING:<touchpoint>:<helper> lines.
+# audit-helper-whitelist <helper> -> emit MISSING:<touchpoint>:<helper> lines,
+# or, for a never-allow-listed helper, FORBIDDEN:<touchpoint>:<helper> lines.
 cmd_audit_helper_whitelist() {
     local helper="${1:-}"
     [[ -n "$helper" ]] || die "Usage: audit-helper-whitelist <helper>"
 
     local touchpoint
+    if is_never_allowlisted "$helper"; then
+        local rc
+        for touchpoint in 1 3 4 6 7; do
+            rc=0
+            helper_allowed_in_touchpoint "$touchpoint" "$helper" || rc=$?
+            case "$rc" in
+                0) printf 'FORBIDDEN:%d:%s\n' "$touchpoint" "$helper" ;;
+                # Unknown is reported, never read as "not allowed".
+                2) printf 'FORBIDDEN:%d:%s:unverified\n' "$touchpoint" "$helper" ;;
+            esac
+        done
+        return 0
+    fi
     for touchpoint in 1 3 4 6 7; do
         if ! helper_present_in_touchpoint "$touchpoint" "$helper"; then
             printf 'MISSING:%d:%s\n' "$touchpoint" "$helper"
@@ -657,6 +723,9 @@ insert_codex_prefix_rule() {
 cmd_apply_helper_whitelist() {
     local helper="${1:-}"
     [[ -n "$helper" ]] || die "Usage: apply-helper-whitelist <helper> [--touchpoint N]"
+    if is_never_allowlisted "$helper"; then
+        die "$helper must never be allow-listed: the workflow relies on a person running it"
+    fi
 
     local single_touchpoint=""
     if [[ "${2:-}" == "--touchpoint" && -n "${3:-}" ]]; then
@@ -712,7 +781,8 @@ Phase 1 subcommands (skill wrapper audit + port):
 Phase 2 subcommands (helper-script whitelist audit):
   discover-helpers                      List HELPER:<basename> for each helper referenced by aitask-* skills or shared procedures.
   touchpoints                           List TOUCHPOINT:<id>:<file> for each live helper-permission touchpoint.
-  audit-helper-whitelist <helper>       Emit MISSING:<touchpoint>:<helper> for each helper touchpoint not covered.
+  audit-helper-whitelist <helper>       Emit MISSING:<touchpoint>:<helper> for each helper touchpoint not covered;
+                                        for a never-allow-listed helper, FORBIDDEN:<touchpoint>:<helper> where present.
   apply-helper-whitelist <helper> [--touchpoint N]
                                         Insert the helper into missing touchpoints (or just touchpoint N if specified).
 

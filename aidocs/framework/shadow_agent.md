@@ -200,14 +200,18 @@ free-form ask once it is running decides which capability applies:
     pick from, and offer to spin chosen ones into `/aitask-explore` fix-tasks.
     On-request only — never offered proactively. (Detailed signal list lives in
     the sub-procedure, not here.)
+  - `approval-advice.md` (`>ap`, t2419) — explain a followed Codex agent's
+    command-approval dialog and, for a narrow command recovered exactly, a
+    checked `prefix_rule`; the save is a command the user runs. Not a concern
+    producer. See "Approval advice and rule saves" below.
 
   **Shortcodes (t1771).** Every Step 3 capability opens with a `>`-prefixed
   code — `>e` explain the screen, `>q` help decide what to do now (short),
   `>qd` the same decision as a full comparison with pros and cons, `>t` the
   task in plain words, `>pd` the plan's design decisions with their pros and cons,
   `>px` / `>pc` / `>ps` / `>pa` explain / challenge / socratic /
-  assumptions on the plan, `>i` review the implementation, `>r` recheck, `>d`
-  diagnose, `>l` learn a skill — plus `>f` (refetch, Step 1) and `>?` (reprint
+  assumptions on the plan, `>i` review the implementation, `>r` recheck, `>ap`
+  command-approval advice (not `>pa`), `>d` diagnose, `>l` learn a skill — plus `>f` (refetch, Step 1) and `>?` (reprint
   the list). The rules, stated once in Step 3's "Shortcodes" subsection: the
   `>` is **always required** (a bare `t` is prose, never a code — there is no
   whole-message bare form); a code is recognised anywhere in a message when the
@@ -238,6 +242,131 @@ free-form ask once it is running decides which capability applies:
   the block that is not parsed").
 
   A broad ask ("review this plan") runs several sub-procedures in sequence.
+
+## Approval advice and rule saves
+
+`>ap` (`approval-advice.md`, t2419) is the shared entry point for advice about a
+followed agent's command-approval prompt. Codex is the only adapter; OpenCode
+parses as `UNSUPPORTED` (`AGENT:opencode`) until its adapter lands (t2420), and
+Claude Code is out of scope.
+
+**Two helpers, opposite trust.**
+
+| Helper | Who runs it | Allowlisted |
+|---|---|---|
+| `aitask_shadow_approval.sh` (`parse`, `check`, `scope-evidence`, `handoff`) | the shadow | yes, all 5 touchpoints |
+| `aitask_shadow_rule_apply.sh` (`lib/shadow_approval.py apply`) | the user, in a terminal | **never** (`NEVER_ALLOWLIST_HELPERS` in `aitask_audit_wrappers.sh`) |
+
+Both share `lib/shadow_approval.py`. The read-only helper writes nothing outside
+its own temp files; `handoff` prints an `APPLY_COMMAND:` line that the shadow
+shows and never runs.
+
+**Why the user runs the write.** Everything the shadow can start runs as the
+same OS user, so a staged request, a popup or a key read could all be completed
+by the agent itself; none proves a human confirmed. So the workflow puts the
+write in the user's hands: the shadow only prints the command, its skill
+forbids running it, and no agent allowlist names it. The apply command refuses
+unless stdin and stdout are both a TTY (`APPLY_REFUSED:not_interactive`), which
+rejects non-interactive use such as an agent's ordinary captured tool call. That
+check is `isatty()`, not proof of a person: a program driving a pseudo-terminal
+can answer it (`tests/test_shadow_rule_apply.py` does exactly that). Not
+claimed either: protection against an agent that ignores the skill and edits
+rules files with its own shell. The skill's guardrail forbids both.
+
+**`parse` (the dialog record).** Reads the bound pane (or stdin with `-`) and
+classifies the **last** dialog occurrence by structure, using the
+`codex_permission` / `codex_yes_proceed` patterns from
+`monitor/prompt_patterns.py`: `LIVE` (the footer is the last non-blank line —
+the dialog is modal and measured on 0.173 nothing is drawn below it — with
+header, `$` line and option 1 above it; any output below the footer is
+`RESOLVED`/`output_below_dialog`), `CLIPPED` (the `$` script spans several lines —
+Codex 0.173 hard-wraps it, sometimes mid-word —, contains `…`, option 2's
+backtick is unclosed, or the header is scrolled off), `RESOLVED` (followed by
+"You canceled/approved", or not at the bottom), `NONE`, `UNSUPPORTED`. The
+script splitter approximates Codex's documented `bash -lc` rule (plain words
+joined by `&& || ; |`) and reports `SPLIT:no` for anything else; it is evidence,
+not a certificate. For a compound script, option 2 offers the **first** command
+(measured on 0.173).
+
+**Rule safety lives in code, not only prose.**
+- *Launcher floor* — a pattern led by a generic launcher (`tmux`, `nohup`,
+  `env`, `sudo`, `ssh`, `docker`, `npx`…) is refused. For a shell or other
+  interpreter only a **recognised direct script invocation** passes: the token
+  right after it (after `run` for `deno`/`bun`) must be a script file carrying
+  that interpreter's source extension (`SCRIPT_EXTENSIONS`: `.sh` for shells,
+  `.py`, `.js`, `.ts`…). **Any** option there is refused (`interpreter_option`)
+  — `bash -s x.sh` reads the program from stdin and `x.sh` is only `$1`,
+  `python -m` runs a module — and so is a bare word (`interpreter_mode`),
+  which may be a mode rather than a script (`node inspect x.js` is the
+  debugger, `deno repl`, `bun x`). An interpreter alone is `interpreter_only`.
+  `bash script.sh check` passes.
+- *Required examples* — `handoff` and `apply` need a `--not-match` (the most
+  dangerous sibling) and an `--admitted` example. Every admitted example must
+  itself match the rule (`admitted_example_outside_pattern`; in `check` an
+  unmatched one is `MISMATCH` and fails the check), because apply lists them
+  as "would ALSO be allowed", and apply's validation requires `allow` for each.
+  Then `CHECK:PASS` from
+  `codex execpolicy check` (exit 0 with `"decision":"allow"` on a match; an
+  inline `not_match` violation fails the file to load).
+- *User-scope shape predicate* (`scope-evidence`) — eligible only for an
+  absolute, non-interpreter program followed by bare words matching
+  `^[A-Za-z][A-Za-z0-9._-]*$`, none naming an existing path under the project
+  or the pane cwd. Withheld reasons: `program_depends_on_path`,
+  `interpreter_program`, `option_or_path_in_pattern`, `names_existing_path`.
+  It is a precondition on shape rather than a list of known options because
+  operand semantics (`--git-dir=metadata`) cannot be established in general;
+  real-codex tests show the hazards (two `PATH`s, two repos) it refuses.
+
+**The apply sequence** (`--scope`, `--dest`, `--pattern`, examples, `--source
+live|user`, and for `live` the carried `--pane`, `--pane-socket`, `--pane-cwd`,
+`--environment`, `--script`, `--script-sha`):
+1. TTY gate.
+2. Recompute floor, examples, scope predicate and destination; a destination
+   different from `--dest` needs `use-current` first, which never writes by
+   itself (`APPLY_DECLINED:dest_mismatch` otherwise). The chosen path must also
+   be **physically** that scope's rules file (`dest_problem`): its directory's
+   `realpath` must be `<realpath(project)>/.codex/rules` (project) or
+   `<realpath(CODEX_HOME)>/rules` (user), the file must not be a symlink, and a
+   project rules directory that *is* the user one (`CODEX_HOME=<project>/.codex`)
+   is refused. Otherwise a symlinked `.codex/rules` could turn a project save
+   into a user-wide rule and skip the user-scope checks. `handoff` refuses the
+   same cases, and the write re-checks under the lock before `os.replace`.
+3. Evidence per source: `--command` must start with the pattern; `live` needs
+   `--pane`, `--script` and `--script-sha` non-empty and the context flags
+   (`--pane-socket`, `--pane-cwd`, `--environment`) passed — an empty value is
+   context `handoff` could not read and makes freshness `unverifiable`
+   (`confirm`), an omitted flag is missing evidence — plus
+   `sha256(--script)` = `--script-sha` and `--command` ∈ `split_script(--script)`; `user` must carry **no** pane evidence
+   (`APPLY_REFUSED:inconsistent_evidence`).
+4. Resolve `codex` with `shutil.which` and show it before running it.
+5. Freshness pass 1 (`live`): re-capture the pane and compare state,
+   `SCRIPT_SHA`, `Environment`, cwd and socket. Only `match` allows `y`;
+   `changed` / `gone` / `unverifiable` show original and current side by side
+   and require `confirm`. `user` always requires `confirm`.
+6. After a `y`, freshness pass 2; a change while the prompt waited re-asks on
+   the `confirm` path.
+7. Under `flock` on `<rules dir>/.aitask_shadow.rules.lock` (separate file,
+   because `os.replace` swaps the inode): `APPLY_NOOP` if the rule is present;
+   else append to a same-directory temp copy, validate the whole file with the
+   confirmed `codex`, `os.replace`, `APPLIED:<abs dest>`.
+
+The destination is a dedicated `aitask_shadow.rules` (project:
+`<project>/.codex/rules/`, loaded only when Codex trusts the project; user:
+`${CODEX_HOME:-~/.codex}/rules/`), never `default.rules`, which Codex writes
+for the user and which this repo tracks as its helper allowlist. Rules load at
+Codex startup, so a saved rule needs a restart, and saving never answers the
+live approval.
+
+**Tests.** `tests/test_shadow_approval.py` (parse fixtures measured on 0.173 in
+`tests/shadow_approval_fixtures.py`, split, scope, check, handoff, real-codex
+hazards), `tests/test_shadow_rule_apply.py` (a PTY drives the real wrapper;
+`tests/shadow_approval_stub.py` provides a stub `codex` and a private tmux
+pane), `tests/test_shadow_rule_apply_not_allowlisted.sh`, and Test 2ap in
+`tests/test_skill_render_aitask_shadow.sh`.
+
+**Adding an adapter (t2420).** Emit the same `parse` keys for the agent's
+prompt, then supply its own rule format, check and apply specifics, and move
+its row in the adapters table of `approval-advice.md`.
 
 ## Spawn path and binding
 

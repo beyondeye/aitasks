@@ -130,6 +130,8 @@ Each `MISSING:<touchpoint>:<helper>` indicates the helper is not whitelisted in 
 | 6 | `seed/codex_rules.default.rules` | mirror of #3 |
 | 7 | `seed/opencode_config.seed.json` | `"./.aitask-scripts/<helper> *": "allow"` |
 
+A helper on the audit script's never-allow-list (`NEVER_ALLOWLIST_HELPERS`, e.g. `aitask_shadow_rule_apply.sh`) is checked the other way round: it is reported as `FORBIDDEN:<touchpoint>:<helper>` wherever an allow entry exists. The workflow relies on a person running such a helper in a terminal. Show each `FORBIDDEN:` line to the user as an entry to **remove** by hand; a `FORBIDDEN:<touchpoint>:<helper>:unverified` line means the file could not be analysed (unreadable, or Codex rules beyond plain top-level `prefix_rule()` calls) and must be inspected by hand. Never apply it: `apply-helper-whitelist` refuses these helpers.
+
 Touchpoint IDs 2 and 5 are intentionally left vacant — numbering stays stable across additions and removals of touchpoints (see `aidocs/framework/adding_a_new_codeagent.md` §13).
 
 Build a per-helper × per-touchpoint matrix (rows = helpers with at least one missing touchpoint, columns = the live touchpoint IDs). Display it.

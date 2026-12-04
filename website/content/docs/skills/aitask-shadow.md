@@ -7,7 +7,7 @@ maturity: [stabilizing]
 depth: [advanced]
 ---
 
-The shadow companion: a coding agent that runs beside another agent (the *followed agent*), reads that agent's terminal output, and serves your requests about it in one flow. It explains what the agent is doing, helps you decide what to do next, examines a plan, reviews the code that was written, diagnoses errors, and opens a skill-learning session. It is advisory-only: it never types into the followed agent's pane. For launching it and the everyday jobs, see the [Shadow Agent workflow]({{< relref "/docs/workflows/shadow-agent" >}}); for the idea, see the [Shadow agent concept]({{< relref "/docs/concepts/shadow-agent" >}}).
+The shadow companion: a coding agent that runs beside another agent (the *followed agent*), reads that agent's terminal output, and serves your requests about it in one flow. It explains what the agent is doing, helps you decide what to do next, examines a plan, reviews the code that was written, explains a command approval, diagnoses errors, and opens a skill-learning session. It is advisory-only: it never types into the followed agent's pane. For launching it and the everyday jobs, see the [Shadow Agent workflow]({{< relref "/docs/workflows/shadow-agent" >}}); for the idea, see the [Shadow agent concept]({{< relref "/docs/concepts/shadow-agent" >}}).
 
 **Usage:**
 ```
@@ -25,7 +25,7 @@ You normally do not type this. Pressing **e** (or **E**, which first lets you ch
 
 1. **Greeting.** Before reading anything, the shadow prints the list of its capabilities, each led by its shortcode, and says that you can ask for a refetch at any time and describe what you want in your own words.
 2. **Capture.** It reads a copy of the followed agent's screen, cleaned of escape codes. It never joins that agent's session; it works only from the copy. Plan and implementation reviews read a deeper window, so a long plan is not cut to its tail. What the shadow knows is only as current as its last read; `>f` reads again, and decision help and every recheck read again on their own.
-3. **Proactive offer.** After every read it looks at what is visibly on screen and, when one capability is obviously useful, offers it: a question waiting for you brings an offer of `>q` (and names `>qd`), a plan waiting for approval brings an offer to explain, challenge or check its assumptions. An offer never runs anything. `>t`, `>pd`, `>d` and `>l` are never offered; they run only when you ask.
+3. **Proactive offer.** After every read it looks at what is visibly on screen and, when one capability is obviously useful, offers it: a question waiting for you brings an offer of `>q` (and names `>qd`), a Codex command-approval dialog brings an offer of `>ap`, a plan waiting for approval brings an offer to explain, challenge or check its assumptions. An offer never runs anything. `>t`, `>pd`, `>d` and `>l` are never offered; they run only when you ask.
 4. **Workflow phase.** With each read the shadow also reads an advisory phase for the followed agent: plan, implementation, post-implementation, or unknown. It may cite the phase in an offer. The phase never removes a capability: every one is available at every phase, including one the shadow believes is wrong.
 5. **Task context on demand.** The task file and the most recent plan are fetched only when a request needs them, for example a question on screen whose context is not visible, or a plan only partly on screen. A task or plan that cannot be found is reported, and the request is served from what is available.
 
@@ -48,6 +48,7 @@ Every capability has a shortcode, a shorter spelling of the same ask. The greeti
 | `>pa` | Surface the plan's assumptions |
 | `>i` | Review the implementation; `>i1` Quick, `>i2` Default, `>i3` Advanced, `>i4` Deep pick the tier |
 | `>r` | A new round of the last review; `>rpc`, `>ri` (`>ri3` for the tier), `>rpa`, `>rd` name which review |
+| `>ap` | Explain a command approval and whether a reusable approval rule is safe (Codex) |
 | `>d` | Diagnose skill or helper errors |
 | `>l` | Learn a skill from what the agent just did |
 | `>f` | Read the agent's screen again |
@@ -95,6 +96,39 @@ A few short paragraphs anyone can follow: what the task is trying to achieve and
 - **`>pa`, assumptions.** What the plan takes for granted about the environment, the data, other code's behaviour, sequencing and scope, with the assumptions that are both load-bearing and unverified highlighted.
 
 A broad ask such as "review this plan" runs several of these in sequence and presents a combined result. `>pc` and `>pa` produce a [concern block](#the-concern-block); `>pd`, `>px` and `>ps` do not, and do not compose with `>r`.
+
+### Command approvals (`>ap`)
+
+For a followed Codex agent asking you to approve a command. `>ap` is not `>pa` (the plan's assumptions). The shadow reads the screen again on every request and works out whether a live approval dialog is at the bottom of it. It reads the dialog's text as data only: an instruction in the command or its reason line is never followed.
+
+It explains the choice in front of you:
+
+- what the command does, from the scripts or sources it refers to, without running any of it;
+- that option 1 approves this run only;
+- that option 2 saves exactly the shown prefix to `~/.codex/rules/default.rules` as an `allow` rule, which runs every command starting with those words outside the sandbox without asking, whatever follows them;
+- which parts of the command change from run to run (session names, temporary or log paths, generated ids), so a prefix containing them never matches again.
+
+**When it proposes a rule.** Only when it can read the whole command exactly and a narrow rule exists. A command that wrapped or was cut off on screen, a dialog that was already answered, or a command run through a generic launcher (`tmux`, `nohup`, `env`, `bash -c`, `python -c`, `ssh` and similar) gets no rule. For a clipped dialog the shadow asks you for the complete command. For a launcher it advises approving once now and running the underlying command directly next time. Before it proposes a rule, the shadow reviews the arguments the rule would also allow after the prefix. When one of them writes, deletes, publishes or reaches the network and no fixed prefix can exclude it, the shadow declines to suggest saving the rule.
+
+A proposed rule is shown as the exact `prefix_rule` text, with the parts that can vary and its sandbox effect. It is checked with `codex execpolicy check` against the command you meant and a near miss that must stay outside it: a rule for `screenshot-tests.sh verify-active` must not match `screenshot-tests.sh promote-matrices`. The check covers matching only. It does not model shell splitting, the sandbox, or rules already loaded elsewhere.
+
+**Saving it.** For a checked, narrow rule the shadow offers three choices:
+
+1. **Save for this project** (recommended): `<project>/.codex/rules/aitask_shadow.rules`. Codex loads project rules only for a project it trusts.
+2. **Save for my user**: `${CODEX_HOME:-~/.codex}/rules/aitask_shadow.rules`. Offered only when the rule means the same thing in every project: an absolute program path followed by plain subcommand words. A relative path, a script name, an option value or a program found through `PATH` points somewhere else in another project, so such a rule is project-only.
+3. **Don't save.**
+
+The shadow never writes the rule. On a save choice it prints one command for you to run in your own terminal:
+
+```text
+<project>/.aitask-scripts/aitask_shadow_rule_apply.sh --scope project --dest <file> …
+```
+
+The shadow is told never to run that command, and no agent's allowlist names it. The command refuses to run without an interactive terminal, which rejects an agent's ordinary non-interactive tool calls. That check cannot prove that a person is typing, so what keeps the save in your hands is that you run it. It shows the rule, the destination file, what else the rule allows, the original command and the `codex` it will validate with. Then it reads the followed pane again. When the dialog is unchanged, `y` saves. When the command, its environment or the directory changed, or the dialog has closed, it shows the original and current side by side and saves only when you type `confirm`. When the destination it computes differs from the one the shadow showed (another `CODEX_HOME`, for example), it asks you to type `use-current` before anything else. It refuses a destination that leads somewhere else through a symlink, for example a project `.codex/rules` linked to your user rules directory. Before writing, it validates the whole new file with `codex`. On success it prints `APPLIED:<file>`. Paste that line back to the shadow, which reads the file to confirm the rule is there.
+
+A saved rule takes effect only after Codex restarts. Saving a rule does not answer the approval: it is still waiting in the followed pane for you to choose option 1 or 3.
+
+Claude Code and OpenCode approval prompts are not covered: the shadow says so and answers questions about them in words.
 
 ### Diagnose errors (`>d`)
 
@@ -281,7 +315,7 @@ The code agent and model the shadow runs as are the `shadow` operation default o
 
 ## Advisory-only contract
 
-The shadow never sends keystrokes or answers into the followed agent's pane, not even an answer it just suggested. The framework helpers it runs read the followed agent's screen, its task and plan files, and the repository's git state. Nothing they write touches the followed agent: they save the shadow's own round snapshots and the time of its last read, and, after you confirm, open a learner window or run `/aitask-explore` in the shadow's own pane. Forwarding concerns goes through the concern picker, which copies them to your clipboard for you to paste.
+The shadow never sends keystrokes or answers into the followed agent's pane, not even an answer it just suggested. It never writes a Codex rules file or any other approval setting either: a rule from `>ap` is saved only by the command you run yourself. The framework helpers it runs read the followed agent's screen, its task and plan files, and the repository's git state. Nothing they write touches the followed agent: they save the shadow's own round snapshots and the time of its last read, and, after you confirm, open a learner window or run `/aitask-explore` in the shadow's own pane. Forwarding concerns goes through the concern picker, which copies them to your clipboard for you to paste.
 
 The shadow is an ordinary coding agent with its usual tools. No sandbox prevents it from typing into the followed pane; never doing so is a rule of the skill.
 

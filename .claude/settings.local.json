@@ -55,6 +55,7 @@
       "Bash(./.aitask-scripts/aitask_sitrep.sh:*)",
       "Bash(./.aitask-scripts/aitask_shadow_context.sh:*)",
       "Bash(./.aitask-scripts/aitask_shadow_scope.sh:*)",
+      "Bash(./.aitask-scripts/aitask_shadow_approval.sh:*)",
       "Bash(./.aitask-scripts/aitask_shadow_rejected.sh:*)",
       "Bash(./.aitask-scripts/aitask_task_commit.sh:*)",
       "Bash(./.aitask-scripts/aitask_task_worktree.sh:*)",
