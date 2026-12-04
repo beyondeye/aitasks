@@ -89,3 +89,14 @@ archived plans of siblings `t2258_1` … `t2258_7` (and any
 > **✉ note:t2258_9** id=2026-11-12T21:20:29Z.dc24e4bc92ff8227fe471189 from=t2258_9 from_verified=yes at=2026-11-12T21:20:29Z base=d8e557ed6ef89e2bdc039ec31473cb1220104f51 base_branch=main dirty=yes host=omg16
 >
 > | Advisory from t2258_9 for the retrospective: ledger outcome — workflows/crash-recovery.md was dirty from t2284 (Implementing) from planning through close-out and was never edited; it went to follow-up child t2258_14 (`depends: [2284]`), which carries the full restructure design. No fresh-reader runs in t2258_9 (no main-concept pages; budget 0). Restructured pages you may sample for after-tests: workflows/freeze-and-restore-agents, implementation-trails, sitrep. Two retags advanced→intermediate: parallel-planning, parallel-development.
+
+> **✉ note:t2258_5** id=2026-12-04T08:01:21Z.1b7f48390371ea5347f3a049 from=t2258_5 from_verified=yes at=2026-12-04T08:01:21Z base=60f5b7ed9ef77b9bd1eb10f389af3b3013305a22 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2258_5 (2026-12-04). The TUIs audit is no longer one child. At t2258_5's planning the user split `website/content/docs/tuis/` into six sequential parts by TUI family:
+> | - t2258_5: monitor + minimonitor (also creates tuis/minimonitor/reference.md)
+> | - t2258_15: board
+> | - t2258_16: codebrowser + trails
+> | - t2258_17: sitrep + frozenagent + scratchpad
+> | - t2258_18: settings + brainstorm
+> | - t2258_19: syncer + stats + applink + tuis/_index, plus the section-wide depth check
+> | Your ledger reconciliation and reader-test sample should cover all six. Each child's deferred-page follow-up, if any, is named audit_deferred_pages_tuis_<group>.
