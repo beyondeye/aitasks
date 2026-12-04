@@ -276,11 +276,11 @@ rules files with its own shell. The skill's guardrail forbids both.
 **`parse` (the dialog record).** Reads the bound pane (or stdin with `-`) and
 classifies the **last** dialog occurrence by structure, using the
 `codex_permission` / `codex_yes_proceed` patterns from
-`monitor/prompt_patterns.py`: `LIVE` (the footer is the last non-blank line —
-the dialog is modal and measured on 0.173 nothing is drawn below it — with
-header, `$` line and option 1 above it; any output below the footer is
-`RESOLVED`/`output_below_dialog`), `CLIPPED` (the `$` script spans several lines —
-Codex 0.173 hard-wraps it, sometimes mid-word —, contains `…`, option 2's
+`monitor/prompt_patterns.py`: `LIVE` (the footer is the last non-blank line,
+with header, `$` line and option 1 above it; the dialog is modal, and on 0.173
+nothing is drawn below it, so any output below the footer is
+`RESOLVED`/`output_below_dialog`), `CLIPPED` (the `$` script spans several lines,
+because Codex 0.173 hard-wraps it, sometimes mid-word; or it contains `…`, option 2's
 backtick is unclosed, or the header is scrolled off), `RESOLVED` (followed by
 "You canceled/approved", or not at the bottom), `NONE`, `UNSUPPORTED`. The
 script splitter approximates Codex's documented `bash -lc` rule (plain words
@@ -294,9 +294,9 @@ not a certificate. For a compound script, option 2 offers the **first** command
   interpreter only a **recognised direct script invocation** passes: the token
   right after it (after `run` for `deno`/`bun`) must be a script file carrying
   that interpreter's source extension (`SCRIPT_EXTENSIONS`: `.sh` for shells,
-  `.py`, `.js`, `.ts`…). **Any** option there is refused (`interpreter_option`)
-  — `bash -s x.sh` reads the program from stdin and `x.sh` is only `$1`,
-  `python -m` runs a module — and so is a bare word (`interpreter_mode`),
+  `.py`, `.js`, `.ts`…). **Any** option there is refused (`interpreter_option`):
+  `bash -s x.sh` reads the program from stdin and `x.sh` is only `$1`, and
+  `python -m` runs a module. So is a bare word (`interpreter_mode`),
   which may be a mode rather than a script (`node inspect x.js` is the
   debugger, `deno repl`, `bun x`). An interpreter alone is `interpreter_only`.
   `bash script.sh check` passes.
