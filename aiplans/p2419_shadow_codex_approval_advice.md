@@ -720,3 +720,176 @@ Manually:
 Commit the code (`feature: … (t2419)`) and the task/plan data separately
 (`./ait git` / `aitask_task_commit.sh`). Archival, merge and cleanup follow
 task-workflow Step 9.
+
+## Final Implementation Notes
+
+- **Actual work done:**
+  - `lib/shadow_approval.py`, with verbs `parse`, `check`, `scope-evidence`,
+    `handoff` and `apply`.
+  - `aitask_shadow_approval.sh`, the allowlisted read-only helper.
+  - `aitask_shadow_rule_apply.sh`, the user-run apply command, never
+    allowlisted.
+  - `approval-advice.md`, plus three `SKILL.md.j2` edits: the `>ap` bullet,
+    the proactive offer, and the guardrail line.
+  - The approval helper is allowlisted in all 5 touchpoints.
+  - `NEVER_ALLOWLIST_HELPERS` added to `aitask_audit_wrappers.sh`:
+    `discover-helpers` always lists these helpers, the audit reports
+    `FORBIDDEN:`, and `apply-helper-whitelist` refuses them. It is documented
+    in `aitasks_extension_points.md` and in the audit-wrappers skill.
+  - Tests:
+    - `test_shadow_approval.py` (35 tests);
+    - `test_shadow_rule_apply.py` (20, PTY-driven);
+    - `test_shadow_rule_apply_not_allowlisted.sh` (19, with negative controls);
+    - render test: Test 2ap, and the goldens regenerated.
+  - Docs: the website skill page section "Command approvals (`>ap`)", a
+    workflow-page bullet, and the aidoc section "Approval advice and rule
+    saves".
+  - Note sent to t2420.
+- **Pre-phase findings** (Codex 0.173, isolated socket, scratch `CODEX_HOME`):
+  - `-a` accepts only `on-request|never`, so the probe used `on-request -s
+    read-only`.
+  - The `$` script and the option-2 prefix are hard-wrapped, sometimes
+    mid-word. A script spanning more than one line is therefore treated as
+    `CLIPPED`.
+  - A resolved dialog leaves `✗ You canceled the request to run …`.
+  - For a compound script, option 2 offers the **first** command.
+  - A non-default `aitask_shadow.rules` file loads.
+  - Captures were cut by content, and the scratch path is elided in the
+    fixtures.
+- **Deviations from plan:**
+  - The launcher floor was refined per interpreter: `bash script.sh check`
+    passes; inline-code flags and an interpreter alone are refused. Shells are
+    not in `LAUNCHERS`.
+  - Added a `PANE_SOCKET` parse field, which the freshness check compares
+    alongside cwd.
+  - The freshness tests use a private tmux server (`PrivateTmux`) and the
+    real capture helper, rather than a stubbed capture script.
+  - Validator resolution uses `shutil.which`.
+  - `tests/test_touchpoint_count_contract.sh` now expects 3 iteration loops,
+    because the new FORBIDDEN audit loop also covers exactly the live IDs.
+- **Issues encountered:**
+  - During the probe, keys landed in Codex's agents view. Recovered with Esc,
+    then switched to a scratch `CODEX_HOME`.
+  - The EOF outcome line was glued to the prompt; `Tty.ask` now prints a
+    newline.
+  - The control repo in the not-allowlisted test needed `git init`.
+- **Mutation check:** all 10 mutants were detected: tty_gate, pass2,
+  always_y, env_cmp, dest_bind, opt_shape, bare_prog, user_src, floor and
+  validate.
+- **Upstream defects identified:**
+  - `tests/test_shadow_disposition_surfaces.py:73 — anchors on a "### Review the implementation" heading in website/content/docs/workflows/shadow-agent.md that t2258_11 (3f3727f75) changed to "##"; 2 tests fail at HEAD, independent of t2419`
+- **Documentation review:** run after the code commit, so it was not in front of
+  the approval prompt. Doc scope: the 8 uncommitted monitor and minimonitor doc
+  paths of other sessions were excluded at the user's choice.
+  - `website/content/docs/skills/aitask-shadow.md` (advanced reference): level ok,
+    prose ok, reader not-run (not beginner), claims ok against
+    `shadow_approval.py`, `aitask_shadow_rule_apply.sh`, `approval-advice.md` and
+    `SKILL.md.j2`.
+  - `website/content/docs/workflows/shadow-agent.md` (intermediate how-to): level ok,
+    prose ok, reader not-run (not beginner), claims ok.
+  - `aidocs/framework/shadow_agent.md`: two em-dash asides in the parse paragraph
+    and the launcher-floor bullet rewritten as plain clauses (commit `1aff64932`).
+    One level finding ("no depth field") left as is, because aidocs/ design docs
+    are outside the site's level model.
+  - `aidocs/framework/aitasks_extension_points.md`: prose ok, claims ok against
+    `aitask_audit_wrappers.sh` and `allowlist_effective.py`. The same level
+    finding was left as is, for the same reason.
+- **Review round 1 (Step 8):** all six concerns were confirmed and fixed.
+  - **Interpreter floor:** only a direct script invocation passes now. Any
+    option right after the interpreter is refused (`interpreter_option`), such
+    as `bash -s x.sh` or `python -m`. After `deno run` / `bun run`, the next
+    token must be a script.
+  - **`parse`:** any non-blank line below the footer now gives
+    `RESOLVED` / `output_below_dialog`.
+  - **Admitted examples:** each one must match the rule.
+    - `_rule_refusal` reports `admitted_example_outside_pattern`.
+    - In `check`, an unmatched one is `MISMATCH` and fails the check.
+    - Apply's whole-file validation requires `allow` for the match example and
+      every admitted example.
+  - **Explicitly unknown context:** the context flags must be passed but may
+    be empty, so an unreadable Environment, cwd or socket from `handoff` leads
+    to the `confirm` path. This is tested end to end through the real handoff
+    → apply run.
+  - **Audit FORBIDDEN:** now judges effective allowance via the new
+    `lib/allowlist_effective.py`, using each agent's own matching: Codex rules
+    via an AST parse with most-restrictive-wins, Claude including
+    deny/ask/wildcards, OpenCode last-match-wins. Fail-closed:
+    `FORBIDDEN:<n>:<helper>:unreadable`. Controls cover a multi-line allow rule
+    (real codex agrees), a forbidden rule, a wildcard Claude entry and an
+    unreadable file.
+  - **TTY wording:** the docs and the wrapper header now say the check is
+    `isatty()` and rejects non-interactive use without proving a person is
+    typing; the workflow keeps the save in the user's hands.
+- **Review round 2 (Step 8):** both concerns were confirmed and fixed.
+  - **Interpreter floor:** the script operand must now carry the
+    interpreter's source extension (`SCRIPT_EXTENSIONS`). A bare word is
+    refused as `interpreter_mode`, for example `node inspect x.js`,
+    `deno repl` or `bun x`.
+  - **Audit:** `lib/allowlist_effective.py` now asks whether *any* invocation
+    of the helper's own path could be allowed.
+    - Codex: an allow rule counts when it agrees with the helper path on every
+      position the two share, so a grant scoped to `--scope user` or
+      `--scope project` counts. It doesn't count when a non-allow rule covers
+      it.
+    - Claude and OpenCode: a glob is judged by its literal prefix, which is
+      conservative.
+    - Codex files are analysed only when they hold top-level `prefix_rule()`
+      calls with literal arguments. Anything else, and any unreadable file,
+      gives `FORBIDDEN:<n>:<helper>:unverified`.
+    - Controls cover both scoped grants (with real Codex agreeing), a Claude
+      scoped grant, a covering forbidden rule, and an inactive declaration
+      inside a `def` (real Codex ignores it).
+    - Documented limit: a generic interpreter grant such as `Bash(bash:*)`,
+      present in `.claude/settings.local.json` since `ca74fe05f`, allows every
+      script. It is out of the helper-allowlist audit's scope.
+- **Review round 3 (Step 8):** both concerns were confirmed and fixed.
+  - **Interpreter operands:** the matcher now counts any allow entry that
+    names the writer, at any position, including as another program's operand
+    (`["bash", "./.aitask-scripts/<writer>"]`,
+    `Bash(bash ./.aitask-scripts/<writer>:*)`). This errs on the safe side.
+    Generic grants that don't name the writer (`Bash(bash:*)`) stay excluded,
+    and a control pins that.
+  - **Codex union patterns:** denial is now evaluated against the rule's
+    writer-naming part, with the union position narrowed to the writer
+    alternatives. A writer-specific deny therefore cancels
+    `[[<writer>, "git"]]`, and real Codex returns `forbidden` for it.
+  - **Test-helper bug found along the way:** the test's Codex check grepped
+    for `"decision":"allow"`, which also matches the per-rule decision inside
+    `matchedRules`. It now parses the top-level decision. The lib's
+    `execpolicy()` already did.
+- **Review round 4 (Step 8):** both concerns were confirmed and fixed.
+  - **Deny coverage:** the two-probe coverage test is gone. A deny now
+    suppresses an allow only when its coverage is established structurally,
+    using command sets W(P) (P itself, or P and its arguments), S(L) (a string
+    prefix) and X (an exact string). Covering shapes are `Bash` / `Bash(*)`, a
+    `:*` prefix that reaches the command, or a literal followed by one trailing
+    `*`. Any other deny leaves the allow reported. A control uses a glob that
+    matched both old probes but misses `--scope user`.
+  - **OpenCode spellings:** each spelling of the helper's path is now tracked
+    as its own (entry, set) pair, so a deny for one spelling leaves the others
+    allowed. Controls cover that case and the covering-deny case.
+  - **Also fixed:** an entry is judged as naming the writer on its full text,
+    not its literal prefix, so `Bash(bash *<writer>*)` counts.
+- **Review round 5 (Step 8):** both concerns were confirmed and fixed.
+  - **Physical destination (high):** a project `.codex/rules` symlinked to
+    `CODEX_HOME/rules` used to write a user-wide rule under a project path.
+    `dest_problem()` now refuses when the realpath'd rules directory is not
+    the scope's own (`dest_not_project_rules_dir` /
+    `dest_not_user_rules_dir`), when the rules file is a symlink
+    (`dest_is_symlink`), and when the project rules directory is the user one
+    (`project_rules_dir_is_user_rules_dir`).
+    - It runs in handoff, in apply before any prompt, and again inside the
+      write. The write checks once before `makedirs` and once under the lock
+      right before `os.replace`, which catches a symlink swapped in while the
+      user was answering.
+    - The lock file opens with `O_NOFOLLOW`.
+    - There are 5 tests, and a mutant (`dest_problem` always returning
+      `None`) fails all 5.
+  - **OpenCode exact grants (low):** the matcher now stores only the
+    intersection of a grant and the audited path (`_reach`). An exact grant
+    stays exact, so a deny covering it leaves nothing reported. Two controls
+    cover this.
+- **Review round 6 (Step 8):** confirmed and fixed. A symlinked lock file
+  (`O_NOFOLLOW` → `ELOOP`) is now a structured `APPLY_REFUSED:lock_is_symlink`
+  (exit 3, nothing written, symlink not followed) instead of a traceback. Other
+  lock-open errors give `APPLY_ERROR:lock_failed:<errno>`. Covered by a PTY test.
