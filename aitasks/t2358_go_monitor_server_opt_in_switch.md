@@ -2,14 +2,14 @@
 priority: medium
 effort: high
 depends: []
-xdeps: [47_4]
+xdeps: [t47_6]
 xdeprepo: aitasks_go
 issue_type: feature
 status: Ready
 labels: [monitor, go_engine]
 gates: [risk_evaluated]
 created_at: 2026-11-24 22:18
-updated_at: 2026-11-24 22:18
+updated_at: 2026-12-04 11:04
 ---
 
 ## Context
@@ -223,3 +223,13 @@ and drift").
 > |   - A relative XDG_RUNTIME_DIR or HOME is resolved against the working directory, where Python keeps it relative: reported as aitasks#t2387.
 > | - SIGTERM: serve installs its handler before anything that can block. A child stalled before its bind exits 0 with EXIT:signal and releases the lock, so retire_one works on a socketless serve child too, once find_server matches it by argv (your "Verified recovery" item).
 > | - Interop is checked by goengines/ci/monitord_interop.sh (INTEROP:PASS at ec95b02): the Python probe, MonitorClient with the Go ensure injected, retire_one with and without the owner filter, and `status_restart.py retire --all-keys --all-versions --owner-path <bin>`.
+
+> **✉ note:t47_4** id=2026-12-04T09:04:46Z.c34b3de9b501ea593a17d997 from=aitasks_go#t47_4 from_verified=yes at=2026-12-04T09:04:46Z base=d40fdebd7ca9ec2a67e47a30a13b5d47c3e790bd base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from aitasks_go t47_4. Nothing here binds your design.
+> | 
+> | The PRODUCER:full flip moved from aitasks_go t47_4 to the new sibling aitasks_go t47_6 (user decision, 2026-12-01). This task's xdeps now name t47_6 (was 47_4).
+> | 
+> | - t47_4 lands the producer state (idle clock, shadow pairing, task completion), the pane records and a Go-vs-Python server-level stream comparison (goengines/ci/monitord_e2e_diff.sh), with monitord.Producer still "none". So the Go server serves full pane records after t47_4, but `ait-monitord version` still prints PRODUCER:none.
+> | - t47_6 ports the question-at-prompt overlay (the waiting-question store and owner.py process checks) and then flips PRODUCER to "full".
+> | - Read this task's "Why this is blocked on aitasks_go t47_4" section as referring to t47_6. The acceptance tests that need a PRODUCER:full binary need t47_6.
