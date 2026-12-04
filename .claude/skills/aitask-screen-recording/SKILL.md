@@ -62,12 +62,16 @@ Run it from the repository root; `<mode> --help` lists every option.
 
 1. **`summary.md`.** Always first: what was found, which files to open, and
    warnings.
-2. **Contact sheets** (`sheet_*.png`). One Read each; they are sized to stay
-   under the image downscale limit, and the summary gives their approximate
-   token cost. Every label fits its cell, so a sheet may hold fewer than
-   `--per-sheet` frames; the summary lists the frames on each sheet.
-3. **Single frames**, only the ones you need in detail. Each costs roughly as
-   much as a sheet, so don't read them all.
+2. **Contact sheets** (`sheet_*.png`). One Read each. They stay within 1600 px
+   on a side, which can exceed the standard tier's limit, so models before
+   Claude 4.7 may see a sheet downscaled. The `bug` and `sheet` summaries
+   estimate their token cost; `anim` gives none. Every label fits its cell, so a
+   sheet may hold fewer than `--per-sheet` frames; the summary lists the frames
+   on each sheet.
+3. **Single frames**, only the ones you need in detail. Each image costs about
+   ⌈w/28⌉·⌈h/28⌉ tokens, so whether a frame costs more or less than a sheet
+   depends on the two images' sizes. Open frames selectively, and crop with
+   `--roi`.
 4. **Data:** `timeline.tsv` (bug), `curve.tsv` and `fit.json` (anim) when you
    need exact values.
 
@@ -132,11 +136,24 @@ ask for the recording's start time if precise alignment matters.
 `anim` does this in four steps:
 
 1. Finds **motion segments**: runs of change separated by a pause longer than
-   `--gap` (0.12 s). Single-frame changes are listed as cuts, not analysed.
+   `--gap` (0.12 s). Segments with fewer than `--min-frames` (2) changed frames
+   are listed as cuts, not analysed, on the summary's `single-frame changes`
+   line (that name is kept whatever the threshold). The exception is a segment
+   that begins at the start of the scanned span (the video, or the `--range`
+   start): it is never a cut. Any segment is measured only when its decoded span
+   holds at least 3 frames. A measured opening segment also gets the note `may
+   start mid-motion`, which means only that the first change came within
+   `--gap` of the span's first frame, not that the span provably started in
+   motion. A short one shows only `fewer than 3 frames in the window`, with no
+   note. If a `--range` cut off the still lead-in, widen it.
 2. Decodes every native frame of each segment plus `--pad` (0.25 s) on both
    sides.
-3. Measures each frame's **progress** from the still picture before the motion
-   (0) to the settled picture after it (1). Overshoot reads above 1.
+3. Measures each frame's **progress** from the first decoded frame (0) to the
+   settled picture after the motion (1). The first decoded frame is normally the
+   still picture before the motion; in a segment with the `may start
+   mid-motion` note it can already be partway through it, and only in that
+   case does progress cover just the rest of the motion. On the edge signal an overshoot
+   reads above 1; the blend signal never exceeds 1.
 4. Fits named easing curves, a free cubic-bezier and a spring to that progress.
 
 Work through a segment like this:
@@ -146,18 +163,33 @@ Work through a segment like this:
 2. **Check the geometry and signal lines** in the summary:
    - `edge+`/`edge-` along x or y: one edge leads, as in a slide, or a growth
      anchored on the opposite side. Exact, including overshoot.
-   - `grow`/`shrink`: centred scaling. Approximate near the ends.
-   - `fade/blend`: no geometry change, as in an opacity cross-fade. Exact for
-     fades. For a full-screen push or slide the *timing* is still right but the
-     curve shape is only a proxy.
+   - `grow`/`shrink`: both edges move, so the changed area grows or shrinks
+     along that axis. Approximate near the ends.
+   - `fade/blend`: the blend signal was fitted. That happens when `--signal
+     blend` was given, under `--signal auto` when no edge could be tracked or the
+     travel estimate varied by more than 25 %, or under `--signal edge` when no
+     edge could be tracked at all (warning `no edge motion found; falling back
+     to the blend signal`; otherwise `--signal edge` keeps the track). Exact only
+     when every frame is a linear mix of the start and end pictures (a plain
+     opacity fade or cross-fade). Otherwise it is the curve of the overall
+     picture change. For a full-screen push or slide the curve shape is only a
+     proxy. For the timing, use the visible duration with its reported ±, which
+     can still read short when a slow start or end changes too little to be
+     detected (see durations below); a gap or `unreliable (gap before the
+     motion)` warning takes precedence over the full-screen warning.
 3. **Act on warnings.**
    - A *travel spread* warning means more than one thing moves, or a fade is
      combined with the move. Rerun with `--roi` around the one element.
    - `--window START-END` analyses an exact span as a single motion. The first
      frame must be still before the motion and the last frame still after it.
 4. **Read durations correctly.**
-   - *Visible duration* runs from the first changed frame to the settled frame,
-     ± one frame. It reads short when the start or end is so slow that it moves
+   - *Visible duration* runs from one frame interval before the first changed
+     frame to the settled frame. The summary's `visible change` line shows the
+     first changed frame A, the settled frame B and the frame interval F in
+     recording time; the value after `->` is D = B − A + F divided by
+     `--time-scale`. Quote it with the ± the segment table reports: one frame
+     interval for a clean recording, wider around gaps in an image folder. It
+     reads short when the start or end is so slow that it moves
      less than a pixel.
    - The *fitted duration* models those tails, so implement the fitted value.
 5. **Choose the curve.** RMSE is in progress units (1.0 = the whole movement).

@@ -44,7 +44,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vp_core as core  # noqa: E402
 
-SHEET_MAX_EDGE = 1600      # keeps a sheet under Claude's per-image downscale limit
+SHEET_MAX_EDGE = 1600      # sheet long-edge cap; can exceed the standard tier's 1568 px /
+                           # 1568-token limit (core.READER_TIERS), so pre-4.7 models may
+                           # see a sheet downscaled
 # image token cost and reader limits: core.TOKEN_TILE / core.image_budget
 
 # bug-mode triage detectors (ffmpeg defaults except blackdetect's d, which we
@@ -1727,7 +1729,8 @@ def _cmd_anim(args, src, info) -> int:
             b = min(b, end_t)
             a = max(times[first] - args.pad, times[first - 1] if first > 0 else times[0])
             pre = kept[first - 1][0] if first > 0 else None
-            note = "" if first > 0 else "video starts mid-motion: progress is relative to frame 0"
+            note = "" if first > 0 else ("may start mid-motion: the first change is within --gap of "
+                                         "the span's first frame; progress is relative to frame 0")
             windows.append((None, pre, a, b, note, times[first]))
         if len(windows) > args.max_segments:
             extra = windows[args.max_segments:]
@@ -2298,7 +2301,7 @@ def cmd_sheet(args) -> int:
                      "times compare only if the images come from the same recording")
     if plan.untimed:
         lines.append(f"- Warning: {len(plan.untimed)} images carry no time in their names "
-                     "and come last, in name order, labelled by index only (a name carries a time "
+                     "and come last, in name order, labelled 'no time in name' (a name carries a time "
                      "when it starts with t<8+ digits>, NN_<s.mmm>s or fNNN_<s.mmm>s, optionally "
                      "followed by _ - . space or '(' and more): "
                      + ", ".join(plan.untimed[:5]) + (" ..." if len(plan.untimed) > 5 else ""))

@@ -699,7 +699,10 @@ def motion_segments(times: list[float], gap_max: float) -> list[tuple[int, int]]
     times[0] is the opening picture. A segment starts at the first kept frame
     after a pause longer than gap_max and ends at the last kept frame before the
     next such pause. Returns (first, last) index pairs; first == 0 means the
-    video started mid-motion, so there is no still picture before it.
+    first change lies within gap_max of times[0], so the opening frame is grouped
+    into the first segment and serves as its start (reference) picture. The span
+    may have started mid-motion, or after a still lead-in shorter than gap_max;
+    nothing here tells which.
     """
     segs = []
     n = len(times)
@@ -1170,8 +1173,10 @@ def analyze_frames(times, frames, w, h, *, signal="auto", nominal_dt=1 / 60,
         x0, y0, x1, y1 = se.bbox
         if (x1 - x0 + 1) * (y1 - y0 + 1) > 0.8 * w * h:
             out["warnings"].append(
-                "the change covers almost the whole region (full-screen transition?): timing "
-                "is reliable, the curve shape is only a proxy unless it is a cross-fade")
+                "the change covers almost the whole region (full-screen transition?): the curve "
+                "shape is only a proxy unless it is a cross-fade; use the visible duration and "
+                "its ±, which can read short when a slow start or end changes too little to be "
+                "detected; a gap or unreliable-fit warning takes precedence")
 
     lo, hi = max(0, fm - 6), min(n - 1, lm + 7)
     fits = fit_motion(times[lo:hi + 1], progress[lo:hi + 1],

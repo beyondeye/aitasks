@@ -16,7 +16,20 @@ Read this before trusting an unusual result, or when explaining one to the user.
 `mpdecimate` (ffmpeg) keeps a frame only when it differs visibly from the last
 kept frame. Kept frames closer than `--gap` (0.12 s) apart belong to the same
 motion segment, and a segment with fewer than `--min-frames` (2) kept frames is
-a *cut*: an instant change, a clock tick or a cursor blink.
+a *cut*: an instant change, a clock tick or a cursor blink. Cuts are listed on
+the summary's `single-frame changes` line, which keeps that name whatever the
+threshold.
+
+The exception is the opening segment. When the first kept change lies within
+`--gap` of the scanned span's first frame (the video's, or the `--range`
+start's), the opening frame is grouped into the first segment and serves as its
+start picture. That segment is never a cut, whatever its length. The grouping is
+a heuristic: the span may have started mid-motion, or after a still lead-in
+shorter than `--gap`. Like every segment, it is measured only when its decoded
+span holds at least 3 frames; otherwise the segment table says `fewer than 3
+frames in the window`. A measured one carries the note `may start mid-motion`
+in its detail section, and a short one gets no note. If a `--range` cut off the
+still lead-in, widen it.
 
 mpdecimate is only used to *find* segments. Its default thresholds
 (hi=64·12, lo=64·5, frac=0.33) drop the tiny per-frame changes at the slow end
@@ -30,7 +43,10 @@ the window. The tool fetches that exact frame by its timestamp and prepends it.
 
 ## 2. Start picture, end picture, threshold
 
-- **S** is the first frame of the window (still, before the motion).
+- **S** is the first frame of the window: normally the still picture before the
+  motion. In a segment with the `may start mid-motion` note it can already be
+  partway through the motion, and only in that case does progress cover just
+  the rest of it.
 - **E** is the last frame (settled).
 - Every frame is compared with both at the analysis resolution
   (`--analysis-pixels`, 160 k by default, area-downscaled).
@@ -43,8 +59,9 @@ the window. The tool fetches that exact frame by its timestamp and prepends it.
 **blend** = `1 − mad(frame, E) / mad(S, E)`, where *mad* is the mean absolute
 difference.
 
-- **Exact** for a cross-fade or opacity change, where the image is a linear mix
-  of S and E.
+- **Exact only when** every frame is a linear mix of S and E (a plain
+  cross-fade or opacity change). Nothing checks this, so a fade combined with
+  other change reads as a proxy.
 - **Not linear** for movement: the difference saturates once the old and new
   positions stop overlapping. For a slide it is only a proxy.
 - Can't exceed 1, so it hides overshoot.
@@ -71,9 +88,9 @@ The kinds the summary prints:
 | kind | edges that move | example | accuracy |
 |---|---|---|---|
 | `edge+` / `edge-` | one edge of `bS` | slide; bottom sheet entering; progress bar growing from one side | exact, including overshoot |
-| `grow` | both edges of `bS` | centred scale-up | anchored on the first moving frame (the start size is not observable), so slightly off near the start |
-| `shrink` | both edges of `bE` | centred scale-down | anchored on the last moving frame |
-| `fade/blend` | none | opacity, cross-fade, colour change | exact for fades |
+| `grow` | both edges of `bS` | scale-up (both edges move; no centring needed) | anchored on the first moving frame (the start size is not observable), so slightly off near the start |
+| `shrink` | both edges of `bE` | scale-down (both edges move; no centring needed) | anchored on the last moving frame |
+| `fade/blend` | none | opacity, cross-fade, colour change | exact only for a linear mix of S and E; otherwise the overall picture change |
 
 **Travel spread** is the 80th-percentile deviation of the per-frame travel
 estimate from D, relative to D.
@@ -81,7 +98,8 @@ estimate from D, relative to D.
 - About 0 means one rigid element.
 - Over 0.1 earns a warning: more than one thing moves, or a fade is combined with
   the move.
-- Over 0.25 makes `--signal auto` fall back to blend.
+- Over 0.25 makes `--signal auto` fall back to blend. `--signal edge` keeps the
+  track; with no track at all it falls back to blend with a warning.
 - The worst 20 % of frames are ignored because a frame within a pixel of E
   differs from it only by an anti-aliased sliver, which makes that frame's own
   estimate meaningless. Its progress still comes from the leading edge.
@@ -181,11 +199,11 @@ Everything that locates a moment in the recording stays in recording time:
 
 | Situation | What you get | What to do |
 |---|---|---|
-| Full-screen push/slide transition (the whole region changes) | correct timing; curve shape is only a blend proxy (warning printed) | `--roi` on a strip that only the incoming edge crosses, or read positions off the frames by eye for a rough curve |
+| Full-screen push/slide transition (the whole region changes) | the visible duration and its ±, which can read short when a slow start or end goes undetected; a gap or `unreliable` warning takes precedence; curve shape is only a blend proxy (warning printed) | `--roi` on a strip that only the incoming edge crosses, or read positions off the frames by eye for a rough curve |
 | Several elements animate at once | spread warning, mixed curve | `--roi` around one element; repeat per element |
 | Fade combined with movement | spread warning; early frames below the threshold | fit `--signal blend` for the opacity and `--roi` + `--signal edge` for the motion; report both |
 | Element moves and returns (press feedback, shake, ripple) | kind `returns`, no curve | read the sheet; visible duration is still given |
 | Low frame rate or dropped frames (large frame interval in the summary) | coarse timing | re-record (references/recording.md); slowed capture with `--time-scale` |
 | Image folder with frames deleted (`anim DIR`, gap warning) | widened ± at the motion's ends; fits marked unreliable when the gap before the motion exceeds the onset search | quote the visible duration with its ±; re-extract the span without deleting frames around the motion |
 | Tiny motion (a few px) | quantised progress | `--roi` tight around the element (raises analysis resolution); `--analysis-pixels 400000` |
-| Video starts mid-motion | note in the summary; progress relative to frame 0 | re-record with a still second before the animation |
+| First change within `--gap` of the span's first frame (the span may start mid-motion) | note `may start mid-motion` (measured segments only; a short opening segment shows just `fewer than 3 frames in the window`); progress relative to frame 0 | widen `--range` to include the still lead-in; if the recording itself starts in motion, re-record with a still second before the animation |
