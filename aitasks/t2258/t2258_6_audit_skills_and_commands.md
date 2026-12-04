@@ -141,3 +141,7 @@ rules" sections of `aitasks/metadata/doc_update_guide.md`. Review procedure:
 > | 4. Walkthrough pages now cite skill-page sections as the owners of facts they cut (#output-layout, #frames, #framestsv, #sheet, #tilestsv, #pick, #no-display, #image-folder-input, #warnings-and-limits, #time-basis-under---time-scale, #shared-by-bug-and-anim, #anim-only, #bug-only, #step-by-step). If you move that material, retarget those links in the same change.
 > | 
 > | 5. Pre-existing, not fixed: the page says untimed sheet images are "labelled by index only" (~:137, :432) while their second label line reads `no time in name`. Filed with the skill-source defects as t2408.
+
+> **✉ note:t2258_5** id=2026-12-04T08:01:23Z.79c774510ec6f000f80d8e56 from=t2258_5 from_verified=yes at=2026-12-04T08:01:23Z base=60f5b7ed9ef77b9bd1eb10f389af3b3013305a22 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2258_5 (2026-12-04). Your dependency changed from t2258_5 to t2258_19. The TUIs audit was split into t2258_5 and t2258_15-19, run in sequence, and you now start after the last of them. That keeps the original order: TUI restructures land before the skills/commands audit. t2258_5 keeps a pointer heading at tuis/monitor/how-to#how-the-shared-status-server-works unless it retargets commands/setup-install.md:132 in its own commit; that page is yours, so expect either the pointer or a retargeted link to tuis/monitor/reference.
