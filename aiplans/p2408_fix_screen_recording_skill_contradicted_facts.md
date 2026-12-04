@@ -271,3 +271,26 @@ user-facing message literals, with no logic change, and no test pins them.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-03 09:40)
+- **Requested by user:** (a) the new full-screen warning's "timing holds within the visible duration's ±" over-claims: a gap-free fade whose slow start stayed under the detection threshold reported 334 ms ±17 ms for a 517 ms motion; (b) progress 0 is the first decoded frame, which under `--range` can already be partway through the motion, not "the still picture before the motion".
+- **Changes made:** `vp_core.py` full-screen warning now reads "use the visible duration and its ±, which can read short when a slow start or end changes too little to be detected; a gap or unreliable-fit warning takes precedence"; the same wording replaces "timing holds within…" in SKILL.md (fade/blend bullet), `references/animation.md` §7, the skill page warnings row and the analysis page kinds table. SKILL.md step 3 and `references/animation.md` §2 define progress 0 as the first decoded frame, normally the still picture, possibly partway through the motion.
+- **Files affected:** `.aitask-scripts/screen_recording/vp_core.py`, `.claude/skills/aitask-screen-recording/SKILL.md`, `.claude/skills/aitask-screen-recording/references/animation.md`, `website/content/docs/skills/aitask-screen-recording.md`, `website/content/docs/development/screen-recording-analysis.md`
+- **Concern resolutions:** (a) fixed (code string + 4 doc mirrors); (b) fixed (SKILL.md step 3, animation.md §2; the analysis page step 3 already said "first decoded frame").
+
+### Change Request 2 (2026-12-04 08:10)
+- **Requested by user:** `references/animation.md` §2 said S is partway through the motion *whenever* the note is present; a clip with three identical opening frames gets the note too.
+- **Changes made:** §2 now says S *can* be partway through the motion with that note, and only then does progress cover just the rest; SKILL.md step 3 phrased the same way ("only in that case").
+- **Files affected:** `.claude/skills/aitask-screen-recording/references/animation.md`, `.claude/skills/aitask-screen-recording/SKILL.md`
+- **Concern resolutions:** fixed (skill and reference only; no site page touched).
+
+## Final Implementation Notes
+- **Actual work done:** All plan steps 1–6 implemented as written. Code (strings/comments only, no logic): `SHEET_MAX_EDGE` comment; sheet warning "labelled 'no time in name'"; opening-segment note "may start mid-motion: the first change is within --gap of the span's first frame; …"; full-screen warning rewritten (final wording per Change Request 1); `motion_segments` docstring. Skill source and `references/animation.md` aligned with the code for cuts, the opening-segment heuristic, overshoot, grow/shrink, fade/blend (incl. `--signal edge` fallback and linear-mix exactness), visible duration (A/B/F recording time, `->` ÷ `--time-scale`, reported ±), sheet sizing/cost, progress 0. Both site pages aligned (options table, untimed labels, warnings table rows, analysis-page step 1 and kinds table).
+- **Deviations from plan:** The sheet warning uses single quotes (`'no time in name'`) — the planned double quotes broke the surrounding Python literal. Added "widen `--range`" to `references/animation.md` §1 so every mid-motion mention carries it. Post-review timing and progress-0 wording replaced the planned "timing holds within the ±" (see Post-Review Changes).
+- **Issues encountered:** None beyond the quoting slip (caught by an `ast.parse` check).
+- **Key decisions:** `SHEET_MAX_EDGE` stays 1600 (1568 px would still exceed the 1568-token limit: 56×56 = 3136); the hard-coded `single-frame changes` summary label and the `--min-frames` help are retained and documented; `aidocs/screen_recording_skill_design_review.md:39` retained as historical. The Codex/OpenCode files are wrappers pointing at the Claude source, so no port tasks.
+- **Verification:** stale-claim greps clean (only the "centred grow" test-fixture line, by design); `tests/test_screen_recording_core.py` 123/123 OK; `tests/test_screen_recording_cli.py` 133/133 OK (before the final warning-wording change; no test references that warning); `check_links.py --build` SWEEP: PASSED; scratch fixtures: (A) full-screen fade with 12 frames deleted before the motion → new full-screen warning + gap warning + `unreliable (gap before the motion)` + ±217 ms; (B) 50 ms still lead-in → `note: may start mid-motion: …`. Fixture generator (session scratchpad, not kept): 60 fps `magick -size 180x320 xc:gray(V)` frames named `fNNN_<s.mmm>s.png`, V a linear 40→200 ramp over 18 frames; A = 30 still + ramp + 30 still with frames 18–29 removed; B = 3 still + ramp + 30 still; run `./.aitask-scripts/aitask_screen_recording.sh anim <dir> --out <out>`.
+- **Documentation review:** `website/content/docs/skills/aitask-screen-recording.md` — level=ok prose=ok reader=not-run(not-beginner) claims=ok, 0 unresolved; `website/content/docs/development/screen-recording-analysis.md` — level=ok prose=ok reader=not-run(not-beginner) claims=ok, 0 unresolved (round 2, after Change Request 1; unchanged by Change Request 2). No page deleted or renamed.
+- **Upstream defects identified:** None
