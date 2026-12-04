@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2392
+implemented_with: claudecode/opus5_5
 created_at: 2026-11-29 23:17
-updated_at: 2026-11-30 11:38
+updated_at: 2026-12-04 14:56
 ---
 
 ## Context
@@ -188,3 +189,8 @@ record, nonce, task and root. It never scans for "the latest" digest.
   `shellcheck .aitask-scripts/aitask_repick_context.sh`.
 - Tests must never touch a real `~/.config/aitasks`: point
   `AITASKS_REPICK_CONTEXT_DIR` at a scratch dir.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-04T12:56:49Z status=pass attempt=1 type=human
