@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 1599
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-01 17:17
-updated_at: 2026-12-01 18:06
+updated_at: 2026-12-05 22:19
 ---
 
 ## Origin
@@ -59,3 +60,8 @@ Out of t1956's scope, by that decision:
    non-OWNED status the task-workflow skill handles. Mind that the stdout
    grammar is parsed by the task-workflow and pickrem skills (Claude, Codex and
    OpenCode trees).
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-05T20:19:07Z status=pass attempt=1 type=human
