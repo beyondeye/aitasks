@@ -139,13 +139,19 @@ WRAPPED_FILES_INVARIANT=(
     # so Test 0 does not require the listing; the golden pins it anyway, since
     # every pick that hits ASK_STALE reads this file.
     "premise-staleness.md"
-    # The Step-8 documentation review (t2369). Profile-invariant by design:
-    # whether the documentation about to be committed is the revision that was
-    # reviewed must not depend on how chatty a profile is, so the procedure
-    # carries no profile conditional and ships no knob. No Jinja at all, so
-    # Test 0 does not require the listing; the golden pins it anyway, because
-    # the guarded commit block every task's code commit runs lives in this file
-    # and in SKILL.md, and tests/test_doc_review_step8_contract.sh reads both.
+    # The Step-8 documentation review (t2369). The procedure itself is still
+    # profile-invariant and has no Jinja, so Test 0 does not require the
+    # listing. Whether it RUNS is a profile choice since t2388. t2369 shipped
+    # it with no knob, reasoning that "is the committed documentation the
+    # reviewed revision" must not depend on how chatty a profile is. The user
+    # then made the review opt-in: each Step 8 pass costs a review round, and a
+    # profile without it gives up the documentation review and its freshness
+    # checks, not the commit route's own approval binding. The switch is
+    # `doc_review` (absent = off; the shipped `fast` sets true), and it lives
+    # in SKILL.md. A profile without it renders a Step 8 that never names this
+    # file, so the closure walker does not render it into that profile's tree.
+    # The golden still pins it, because the guarded commit block lives here and
+    # in SKILL.md, and tests/test_doc_review_step8_contract.sh reads both.
     "doc-review.md"
 )
 PROFILES=(default fast remote)

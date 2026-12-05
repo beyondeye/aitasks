@@ -7,6 +7,7 @@ and calling skills (aitask-pick, aitask-explore, etc.).
 
 - [Profile Schema Reference](#profile-schema-reference)
   - [Parallel admission](#parallel-admission)
+  - [Documentation review](#documentation-review)
 - [Gate Declaration Model](#gate-declaration-model)
 - [Customizing Execution Profiles](#customizing-execution-profiles)
 - [Default Profile Configuration](#default-profile-configuration)
@@ -40,6 +41,7 @@ Profiles are YAML files stored in `aitasks/metadata/profiles/`. They pre-answer 
 | `rendered_gates` | list | no | **Render ceiling (t635_33):** the gates whose workflow machinery is rendered into this profile's task-workflow variant, and the cap on every task's enforced set (`active_gates = resolve(gates:, default_gates) ∩ rendered set`). Key-presence semantics: present (even `[]` — an explicit render-nothing override) wins; omitted = defaults to `default_gates`, so existing profiles need no new key. A gate outside the ceiling is invisible everywhere — never rendered, never enforced, never blocks archival or dependents. | render time / Step 4 (materialize) |
 | `max_parallel_gates` | int | no | Max unlocked machine-gate verifiers the gate orchestrator (`aitask-run-gates` / `ait gates run`) dispatches concurrently, capped by core count; omit = `2` | `aitask_run_gates.sh` (gate orchestrator) |
 | `enableFeedbackQuestions` | bool | no | `false` = render the satisfaction rating prompt and the verified-score update away (skill usage is still recorded); omit or `true` = ask them. The shipped `fast` and `remote` profiles set `false` | Satisfaction Feedback Procedure |
+| `doc_review` | bool | no | `true` = run the Step 8 [documentation review](#documentation-review): the review round, the summary at the start of the approval prompt, the commit check and the final documentation guard in front of the code commit. `false` — **the default, and what an absent key means** — = render all of it away, so Step 8 commits by path with no documentation guard. Shipped: `fast` sets `true`; `default` and `remote` leave it out (off) | Step 8 |
 | `qa_mode` | string | no | `"ask"` = prompt; `"create_task"` = auto-create follow-up; `"implement"` = implement tests now; `"plan_only"` = export plan only; omit = ask | aitask-qa Step 5 |
 | `qa_run_tests` | bool | no | `true` = run discovered tests; `false` = skip test execution; omit or `true` = run | aitask-qa Step 4 |
 | `qa_tier` | string | no | `"quick"`, `"standard"` (default), `"exhaustive"` | aitask-qa Step 1c |
@@ -156,6 +158,34 @@ against task descriptions; `parallel_admission`'s preflight runs post-plan
 against plans. Both classify the checker's output through the same contract
 (`parallel-admission-checker.md`), so they cannot disagree about what a usable
 answer is.
+
+### Documentation review
+
+`doc_review` decides whether Step 8 runs the **Documentation Review Procedure**.
+It is **opt-in**: an absent key means off, and only the shipped
+`fast` profile sets `true`.
+
+| value | behaviour |
+|---|---|
+| `true` | Step 8 reviews the documentation pages the task changed before the approval prompt and after every "Need more changes" round, puts the review summary at the start of the prompt, checks after "Commit changes" that the documentation is still the revision the prompt showed, and runs the code commit behind the final documentation guard. The plan's Final Implementation Notes carry a **Documentation review:** line |
+| `false` / absent | none of the above is rendered. Step 8 commits the code by path, and its rendered Step 8 never references the procedure, so a render under this profile writes no new copy of it. A copy an earlier render left in the profile's tree stays on disk, unused |
+
+**What stays the same either way:** the Step 8 approval prompt itself (this key
+does not cover it), the `docs_updated` gate when a task declares it, and
+`/aitask-docs-review`, which can still be run by hand.
+
+**What a profile without it gives up** is the documentation-specific review and its
+freshness checks. The changed pages are not reviewed against the project's
+doc-update guide, the facts the task added to them are not checked against the code,
+and nothing checks that the documentation being committed is the revision that was
+reviewed. The commit route's own approval binding is unaffected: a plain
+`git commit` takes the files as they are when it runs, and `commit-approved` (the
+Codex route) still commits only the approved snapshot of the paths the review
+question bound.
+
+**Why it ships off.** Each pass through Step 8 costs a review round, plus
+fresh-reader tests for beginner-level pages. That cost is worth paying where
+documentation is part of the deliverable, which is why `fast` opts in.
 
 ## Gate Declaration Model
 
@@ -282,3 +312,4 @@ The argument is position-independent — it can appear anywhere in the argument 
 - Profiles are preserved during `install.sh --force` upgrades (existing files are not overwritten)
 - Plan approval (ExitPlanMode) is always mandatory and cannot be skipped by profiles
 - `enableFeedbackQuestions` defaults to `true` when omitted; set it to `false` to drop the rating prompt (and the verified-score update) from the rendered skills — skill usage is still recorded either way. The shipped `fast` and `remote` profiles set `false`
+- `doc_review` is off when omitted; set it to `true` to opt in to the Step 8 documentation review and its commit guard (the shipped `fast` profile does)

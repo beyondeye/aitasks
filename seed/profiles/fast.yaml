@@ -10,6 +10,11 @@ post_plan_action_for_child: ask
 # Usage is still recorded; only the rating prompt and the verified-score update
 # are rendered away from this profile's skills.
 enableFeedbackQuestions: false
+# Step 8 documentation review (opt-in). An ABSENT key -- or false -- renders the
+# review round, its prompt summary, the commit check and the final documentation
+# guard away from the task-workflow variant, and Step 8 commits by path. This
+# profile opts in.
+doc_review: true
 explore_auto_continue: false
 explore_label_confirm: ask
 manual_verification_followup_mode: never

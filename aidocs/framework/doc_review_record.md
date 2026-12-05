@@ -22,6 +22,15 @@ open. The record answers from content hashes.
 The helper reports evidence. Whether a page is accurate and well placed is
 decided by the review and the claim check, which the agent performs.
 
+The Step 8 review is opt-in per execution profile: `doc_review: true` renders it
+(the shipped `fast` profile sets it), and an absent key or `false` renders
+Step 8 without it. Under such a profile the workflow's own review writes no
+record, and the code commit runs by path with no guard. The `docs_updated`
+gate is separate: when a task declares it and Step 8 dispatches it,
+`aitask-gate-docs-updated` still runs `begin` and `stamp` on the same record,
+whatever the profile's `doc_review` says. Profile semantics:
+`.claude/skills/task-workflow/profiles.md`, "Documentation review".
+
 ## Where it lives
 
 `$AIT_DOC_REVIEW_DIR` (default `.aitask-gates`) `/<task_id>/doc_review/`,

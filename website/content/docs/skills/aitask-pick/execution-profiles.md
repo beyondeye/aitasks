@@ -34,6 +34,7 @@ Profiles are YAML files stored in `aitasks/metadata/profiles/`. They are loaded 
 | `post_plan_action` | string | `"start_implementation"` skips the post-plan checkpoint |
 | `post_plan_action_for_child` | string | Same values as `post_plan_action`, but only for child tasks |
 | `enableFeedbackQuestions` | bool | `false` disables satisfaction feedback prompts; `true` or omitted keeps them enabled. See [Verified Scores](../../verified-scores/) |
+| `doc_review` | bool | `true` turns on the [documentation review]({{< relref "/docs/skills/aitask-pick/documentation-review" >}}) of the review step: the changed pages are reviewed against your doc-update guide, and nothing is committed until the documentation is the revision that was reviewed. `false` or omitted turns it off. The shipped `fast` profile sets `true` |
 | `explore_auto_continue` | bool | Used by `/aitask-explore` to continue automatically after exploration |
 | `explore_label_confirm` | string | `"ask"` (default), `"auto"`, or `"existing_only"` — controls how [`/aitask-explore`](../../aitask-explore/) settles the labels of the task it creates. `ask` confirms them interactively, `auto` accepts them silently, `existing_only` never mints a new label. Headless profiles must set `auto` or `existing_only` |
 | `qa_mode` | string | `"ask"`, `"create_task"`, `"implement"`, or `"plan_only"` — used by [`/aitask-qa`](../../aitask-qa/) to control what happens with test proposals |
@@ -48,7 +49,7 @@ Profiles are YAML files stored in `aitasks/metadata/profiles/`. They are loaded 
 | `rendered_gates` | list | The gates this profile allows. A gate outside this list is not rendered into the profile's workflow and never runs. When the task is picked, the gate is left out of the enforced set, so it does not block archival even when the task's own `gates:` field declares it. Editing a picked task's `gates:` field makes enforcement fall back to that raw field, with no `rendered_gates` or manual-verification filter, so a declared gate can then block archival. The fallback lasts while the field differs from what it was when the enforced set was computed: picking the task again recomputes the set, and setting the field back restores it. Omit = the same list as `default_gates`; an explicit `[]` allows no gates and does not fall back to `default_gates`. The shipped `remote` profile sets `[]` |
 | `record_gates` | bool | `true` records approval checkpoints (plan/review/merge approval, plus build and risk evaluation when they run) as gate-run entries in the task's gate ledger — committed for cross-PC visibility and later resume; omit or `false` = disabled (opt-in, off by default) |
 
-Omitting a key means that question is asked interactively. `enableFeedbackQuestions` is enabled by default when the key is absent.
+Omitting a key means that question is asked interactively. `enableFeedbackQuestions` is enabled by default when the key is absent. `doc_review` is off when the key is absent.
 
 ## Remote-Mode Profile Fields
 

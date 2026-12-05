@@ -187,8 +187,10 @@ accepted:
   acknowledges the claim. Do not call `aitask_question_consume` for any of
   the three gates yourself.
 - **The review commit.** Do not run `git commit` for the reviewed change.
-  Write the commit message to a file and run `commit-approved` **behind the
-  workflow's final documentation guard**, as one command:
+  Write the commit message to a file and run `commit-approved`. **When the
+  profile sets `doc_review: true`** (the Step 8 you follow then has a
+  documentation review), run it **behind the workflow's final documentation
+  guard**, as one command:
 
   ```bash
   if ./.aitask-scripts/aitask_doc_review.sh guard <task_id> \
@@ -204,6 +206,14 @@ accepted:
     exit "$rc"
   fi
   ```
+
+  **Without `doc_review: true`** (the key is `false` or absent, which is the
+  default), the Step 8 you follow has no documentation review and no guard.
+  Run the `commit-approved` line from that block on its own, without the
+  `if`: there is no review evidence for a guard to check, and the guard would
+  block every change that touches a documentation page. The two guard
+  paragraphs below then do not apply. The result handling after them applies
+  in both modes.
 
   The guard's arguments come from the workflow's Documentation Review
   Procedure (`doc-review.md`, `## Final commit guard`, item 5): the
@@ -222,7 +232,12 @@ accepted:
   review question, with the content they had when you asked, onto the branch
   that was checked out then. `COMMIT:committed|<commit>` or
   `COMMIT:duplicate|<commit>` means the commit exists; then record the gate
-  as above with the same `approval=`. `COMMIT_REFUSED:<reason>` (exit 3)
+  as above with the same `approval=`.
+  `COMMIT:committed_index_not_refreshed|<commit>` means the same: the commit
+  landed on the branch, and only the index was not brought to it for the
+  committed paths, so `git status` may still list them as modified. Record the
+  gate as above with the same `approval=`, and do not commit those paths
+  again. `COMMIT_REFUSED:<reason>` (exit 3)
   means nothing was committed: a reviewed file changed
   (`stale_approval`), the branch changed under one (`target_changed`), or a
   `pre-commit` hook tried to change what is committed

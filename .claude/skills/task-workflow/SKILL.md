@@ -722,6 +722,8 @@ I guess", a comment that mentions any further change — is NOT acceptance;
 keep iterating. There is no upper bound on iterations.
 
 
+{#- doc_review (t2388): opt-in; absent or false renders the whole documentation review away. -#}
+{%- set doc_review_on = (profile.doc_review is defined and profile.doc_review) %}
 {%- if profile.record_gates is defined and profile.record_gates %}
 
 **Procedure-backed gates — run before review (their changes must be reviewed and committed with the code):**
@@ -741,14 +743,16 @@ Some gates verify *work an agent must do* (`kind: procedure` in `aitasks/metadat
   2. Resolve the gate's registry `verifier` (an `aitask-gate-<name>` value) to its `SKILL.md` **in your agent's skill tree** and **Read-and-follow that skill** with arguments `<task_id> <attempt> <run-id>`. The skill inspects the change, updates the docs **confirming with the user**, and appends the terminal result (`pass` / `skip` / `fail`) via `append --only-if-running <run-id>`. (Gate skills ship a wrapper surface in every supported agent tree, so the resolution succeeds wherever you are running. Selecting a specific code-agent/model per gate is a planned generalization — see t635_19's follow-up.)
   3. If the skill records `fail` (the user rejected needed doc work), surface it — the gate is unsatisfied and Step-9 archival will be blocked until it is resolved.
 
-  This dispatch is generic over `kind: procedure` gates (`docs_updated` is the first); a gate already `pass`/`skip` is done and is not re-dispatched. That skip is why the documentation review below does not depend on any gate: it runs on every pass through Step 8, so a documentation edit made after an old `docs_updated` pass is still reviewed.
+  This dispatch is generic over `kind: procedure` gates (`docs_updated` is the first); a gate already `pass`/`skip` is done and is not re-dispatched.{% if doc_review_on %} That skip is why the documentation review below does not depend on any gate: it runs on every pass through Step 8, so a documentation edit made after an old `docs_updated` pass is still reviewed.{% endif %}
 {%- endif %}
 
 After implementation is complete, the user MUST be given the opportunity to review and test changes before any commits are made.
 
 - **Related work during this implementation (display only):** execute the **Related-Work Check Procedure** (see `related-work-check.md`) section **`## Review-time re-check`** with `task_id` and `relations_check_at`. It shows relations whose other side landed after the pick and relations published after the pick-time check, marking any already covered by a note. It never prompts, never writes task data and never sends a note — continue below in every case.
+{%- if doc_review_on %}
 
 - **Documentation review (every pass through Step 8):** execute the **Documentation Review Procedure** (see `doc-review.md`) section **`## Review round`** with `task_id`. It derives the documentation pages this task owns, reviews the ones whose review evidence is missing or stale against the project's doc-update guide, checks the facts the task introduced on them, and returns a summary block for the prompt below. It runs before the first approval prompt and again after every "Need more changes" round. A task that changed no documentation gets no block and no extra prompt.
+{%- endif %}
 
 - **Show change summary:**
   ```bash
@@ -757,7 +761,7 @@ After implementation is complete, the user MUST be given the opportunity to revi
   ```
 
 - **Ask for user approval using `AskUserQuestion`:**
-  - Question: "Implementation complete. Please review and test the changes. When ready, select an option:" — when the documentation review returned a summary block (or its one-sentence guide notice), put it **at the start of the question text**, before that sentence, condensed to short lines: per page its `level=`, `prose=`, `reader=` and `claims=` results, each unresolved finding with its disposition, and each deleted or renamed page with where its facts went. The widget is the only surface the user is sure to read.
+  - Question: "Implementation complete. Please review and test the changes. When ready, select an option:"{% if doc_review_on %} — when the documentation review returned a summary block (or its one-sentence guide notice), put it **at the start of the question text**, before that sentence, condensed to short lines: per page its `level=`, `prose=`, `reader=` and `claims=` results, each unresolved finding with its disposition, and each deleted or renamed page with where its facts went. The widget is the only surface the user is sure to read.{% endif %}
   - Header: "Review"
   - Options:
     - "Commit changes" (description: "Changes reviewed and tested, ready to commit")
@@ -765,7 +769,9 @@ After implementation is complete, the user MUST be given the opportunity to revi
     - "Abort task" (description: "Discard changes and revert task status")
 
 - **If "Commit changes":**
+{%- if doc_review_on %}
   - **Documentation commit check (first, before anything is written):** execute the **Documentation Review Procedure** (see `doc-review.md`) section **`## Commit check`** with `task_id`. It compares the task's documentation now with what the approval prompt showed. If it does not come back clean — a page was edited, created, renamed or deleted while the prompt was open, the guide changed, or an implementation file a documented claim rests on changed — **commit nothing**: the procedure refreshes the affected review, and you return to the top of Step 8 and issue the approval prompt again. The approval just given was for a revision that no longer exists.
+{%- endif %}
   - **Verify the plan file exists externally (Claude Code only):** If running in Claude Code, execute the **Plan Externalization Procedure** (see `plan-externalization.md`) as a reactive safety fallback before touching the plan file. It is a no-op (`PLAN_EXISTS`) if the plan was already externalized in Step 6, and it recovers from `~/.claude/plans/` if Step 6 was skipped. If the procedure reports `NOT_FOUND:no_internal_files` / `no_internal_dir`, warn the user: "No plan file exists in `aiplans/` and no recent internal plan was found. The implementation will be committed without a plan file update." and skip the consolidation and plan-commit sub-steps below. Other code agents write plans directly to `aiplans/` and skip this check.
   - **Consolidate the plan file** before committing:
     - Read the current plan file from `aiplans/`
@@ -777,7 +783,9 @@ After implementation is complete, the user MUST be given the opportunity to revi
       - **Deviations from plan:** <any changes from the original approach and why>
       - **Issues encountered:** <problems found during implementation and how they were resolved>
       - **Key decisions:** <technical decisions made during implementation>
+{%- if doc_review_on %}
       - **Documentation review:** <per reviewed page: its level, prose, reader and claims results, each unresolved finding with its disposition, and where the facts of a deleted or renamed page went — or "No documentation changed". The review record under `.aitask-gates/` is not kept; this line is the durable copy>
+{%- endif %}
       - **Upstream defects identified:** Did diagnosis surface a separate, pre-existing bug in a different script/helper/module — whether or not it *caused* the current symptom? Anything you noticed about another piece of code that is broken or wrong belongs here, including defects that are out of scope for the current task or "possibly worth a separate issue". List each defect as a bullet of the form `path/to/file.ext:LINE — short summary` (e.g. `aitask_brainstorm_delete.sh:109-111 — worktree-prune ordering bug leaves stale crew-brainstorm-<N> branch`). Write `None` (verbatim) only if no related defect was identified — this subsection is read by Step 8b. Do not list style/lint cleanups, refactor opportunities, test gaps (those go through `/aitask-qa`), or unrelated TODOs.
 
         **All related defects go here, in this canonical bullet.** Do not record related defects under a separate side bullet (e.g. `- **Trailing-slash follow-up:**`, `- **Possibly worth a separate issue:**`), an "Out of scope" section, or free prose. Step 8b parses this single bullet by name; anything written elsewhere is invisible to the follow-up offer.
@@ -790,6 +798,7 @@ After implementation is complete, the user MUST be given the opportunity to revi
   - **Contributor attribution:** Execute the **Contributor Attribution Procedure** (see `contributor-attribution.md`) to determine whether the commit needs an imported-contributor block.
   - **Code-agent attribution:** Execute the **Code-Agent Commit Attribution Procedure** (see `code-agent-commit-attribution.md`) to resolve a `Co-Authored-By` trailer from `implemented_with`. If agent attribution fails, continue with the contributor-only or plain commit message as applicable.
   - **Commit code changes and plan file separately** (code uses regular `git`, plan uses `./ait git`):
+{%- if doc_review_on %}
     1. **Code commit** — commit the source code changes **by name**, **behind the final documentation guard**. `main` is
        shared by every session in this checkout, so a `git commit` with no `--`
        pathspec takes whatever a concurrent session has staged as well (see
@@ -822,9 +831,30 @@ After implementation is complete, the user MUST be given the opportunity to revi
        Then, only after a commit: `git show --stat <sha>` — `<sha>` from the commit's `[<branch> <sha>]` line, not `HEAD`.
 
        **The commit happened only when the command's exit status is 0, its output has `GUARD:clean`, and it has git's `[<branch> <sha>]` line.** A non-zero status, a `DOC_GUARD_FAILED:` line, `GUARD:blocked`, or no `GUARD:clean` line at all (a helper that crashed or is missing prints none) means **no code commit was made — and the plan file commit below is not run either**: follow the procedure's failed route (refresh the affected review, return to the top of Step 8, issue the approval prompt again). Never drop the guard or the `else` branch to get a commit through: a bare `if …; then …; fi` returns 0 on a failed guard. A task with no documentation passes the guard and commits as before. An agent whose tool mapping commits the reviewed change through `./.aitask-scripts/aitask_gate.sh commit-approved` instead of `git commit` uses item 5 of that section, which puts the same guard in front of that call.
+{%- else %}
+    1. **Code commit** — commit the source code changes **by name**. `main` is
+       shared by every session in this checkout, so a `git commit` with no `--`
+       pathspec takes whatever a concurrent session has staged as well (see
+       "Never instruct a bare `git commit` on `main`" in
+       `aidocs/framework/skill_authoring_conventions.md`):
+       ```bash
+       git add -- <changed_code_files_git_does_not_track_yet>    # skip if all are tracked
+       git commit -F - -- <changed_code_files> <<'EOF'
+       <issue_type>: <description> (t<task_id>)
+
+       <optional imported contributor block>
+       <optional code-agent trailer>
+       EOF
+       git show --stat <sha>    # <sha> from the commit's "[<branch> <sha>]" line — not HEAD
+       ```
+
+       **The commit happened only when the command's exit status is 0 and its output has git's `[<branch> <sha>]` line.** Anything else — a `pre-commit` hook that rejected it, for one — means **no code commit was made, and the plan file commit below is not run either**. Show the error. **When the fix leaves the approved change set as it was** — the same files with the same contents, e.g. a released `index.lock` or a tool the hook needed — run the commit again. **When the fix changes any file's contents or the set of files to commit**, a hook's own rewrite included, return to the top of Step 8 and issue the approval prompt again: the approval was for the change set as it stood. A failed commit is never followed by the later steps as if it had landed.
+
+       An agent whose tool mapping commits the reviewed change through `./.aitask-scripts/aitask_gate.sh commit-approved` instead of `git commit` runs that call without a documentation guard (this profile keeps no documentation review, so there is no evidence for one to check), and reads its result exactly as its tool mapping says, including when to record the review gate.
+{%- endif %}
 
        Only include implementation files — never include `aitasks/` or `aiplans/` paths. **Skip this commit entirely if there are no code changes** — never run it with nothing after `--`, which takes the whole shared index. Stage only files git does not track yet — `commit -- <paths>` takes a tracked file's worktree content with no `add`. The message goes in on stdin (`-F -`) so the pathspec stays on the command line. If neither attribution procedure returns content, the code commit can remain a single-line subject.
-    2. **Plan file commit** — only after the code commit above was made, or was legitimately skipped because there are no code changes; never after a failed guard. Stage and commit the updated plan file:
+    2. **Plan file commit** — only after the code commit above was made, or was legitimately skipped because there are no code changes{% if doc_review_on %}; never after a failed guard{% endif %}. Stage and commit the updated plan file:
        ```bash
        ./.aitask-scripts/aitask_task_commit.sh -m "ait: Update plan for t<task_id>" aiplans/<plan_file>
        ```
@@ -844,7 +874,7 @@ After implementation is complete, the user MUST be given the opportunity to revi
 
 - **If "Need more changes":**
   - Ask user what needs to change
-  - Make the requested changes. **When the feedback changes — or may change — a documentation page, or the behaviour a page this task changed describes**, follow the **Documentation Review Procedure** (see `doc-review.md`) section **`## Applying feedback to documentation`**. It holds for concerns forwarded from a shadow agent and for feedback typed here alike: each item is a finding to verify against the implementation, offered wording is advisory, a confirmed fix goes on the page that owns that kind of detail under the guide, and every item gets a stated resolution.
+  - Make the requested changes{% if doc_review_on %}. **When the feedback changes — or may change — a documentation page, or the behaviour a page this task changed describes**, follow the **Documentation Review Procedure** (see `doc-review.md`) section **`## Applying feedback to documentation`**. It holds for concerns forwarded from a shadow agent and for feedback typed here alike: each item is a finding to verify against the implementation, offered wording is advisory, a confirmed fix goes on the page that owns that kind of detail under the guide, and every item gets a stated resolution.{% endif %}
   - **Update the plan file** to log what was changed:
     - Append a "Post-Review Changes" section (if not already present) to the plan file in `aiplans/`
     - Add a numbered change request entry with timestamp:
@@ -855,7 +885,9 @@ After implementation is complete, the user MUST be given the opportunity to revi
       - **Requested by user:** <summary of what the user asked for>
       - **Changes made:** <summary of what was actually implemented>
       - **Files affected:** <list of modified files>
+{%- if doc_review_on %}
       - **Concern resolutions:** <one line per feedback item that touched documentation: fixed (where) / already addressed (evidence) / incorrect (evidence) / deferred (disposition) — omit when no item did>
+{%- endif %}
       ```
     - Increment the change request number for each review iteration
   - Return to the beginning of Step 8

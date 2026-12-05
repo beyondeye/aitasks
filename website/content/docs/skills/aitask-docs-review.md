@@ -27,7 +27,7 @@ The skill carries no rules of its own. It reads them from the guide that your pr
 
 The [`docs_updated` gate]({{< relref "/docs/skills/aitask-gate-docs-updated" >}}) runs it on every documentation change it proposes, before it asks you to confirm. The gate first writes each proposed page as a complete draft, and the review reads those drafts. What you approve is therefore the text that was reviewed. If you ask for changes, the changed pages are reviewed again before the gate asks you a second time.
 
-The review step of [`/aitask-pick`]({{< relref "/docs/skills/aitask-pick" >}}) runs it on the documentation pages a task changed, before each prompt that asks you to approve the commit. There it only reports. The agent applies the fixes and the changed pages are reviewed again. [Documentation Review]({{< relref "/docs/skills/aitask-pick/documentation-review" >}}) describes that step.
+When the [execution profile]({{< relref "/docs/concepts/execution-profiles" >}}) turns on the documentation review, the review step of [`/aitask-pick`]({{< relref "/docs/skills/aitask-pick" >}}) runs it on the documentation pages a task changed, before each prompt that asks you to approve the commit. There it only reports. The agent applies the fixes and the changed pages are reviewed again. [Documentation Review]({{< relref "/docs/skills/aitask-pick/documentation-review" >}}) describes that step.
 
 You can also run it yourself on any page. Run that way, it only reports; it edits a page only when you ask it to.
 

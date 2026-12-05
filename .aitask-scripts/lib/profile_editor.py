@@ -73,6 +73,7 @@ PROFILE_SCHEMA: dict[str, tuple[str, list[str] | None]] = {
     "rendered_gates": ("list", None),
     "max_parallel_gates": ("int", None),
     "enableFeedbackQuestions": ("bool", None),
+    "doc_review": ("bool", None),
     "manual_verification_followup_mode": ("enum", ["ask", "never"]),
     "manual_verification_mode": (
         "enum",
@@ -264,6 +265,21 @@ PROFILE_FIELD_INFO: dict[str, tuple[str, str]] = {
         "When true or unset, feedback questions remain enabled. "
         "Use false for unattended or non-interactive workflows such as remote profiles."
     ),
+    "doc_review": (
+        "Run the Step 8 documentation review before committing (opt-in)",
+        "Controls the task-workflow Step 8 documentation review.\n"
+        "  true  — review the documentation pages the task changed before the\n"
+        "          approval prompt and after every 'Need more changes' round, put\n"
+        "          the review summary in the prompt, check after 'Commit changes'\n"
+        "          that the pages are still the reviewed revision, and run the\n"
+        "          code commit behind the final documentation guard\n"
+        "  false — none of that; Step 8 commits the code by path\n"
+        "  (unset): same as false. The shipped 'fast' profile sets true.\n"
+        "Without it the pages are not reviewed against the doc-update guide,\n"
+        "their new facts are not checked against the code, and nothing checks\n"
+        "that the committed documentation is the reviewed revision. The approval\n"
+        "prompt and the commit route's own approval binding are unaffected.",
+    ),
     "manual_verification_followup_mode": (
         "Post-commit manual-verification follow-up prompt: ask or never",
         "Controls task-workflow Step 8c — whether to offer a manual-verification "
@@ -436,6 +452,7 @@ PROFILE_FIELD_GROUPS: list[tuple[str, list[str]]] = [
     ]),
     ("Gates", ["record_gates", "default_gates", "rendered_gates",
                "max_parallel_gates"]),
+    ("Documentation Review", ["doc_review"]),
     ("Feedback", ["enableFeedbackQuestions"]),
     ("Manual Verification", [
         "manual_verification_followup_mode",

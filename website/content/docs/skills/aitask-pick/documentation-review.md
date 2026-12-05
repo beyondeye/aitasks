@@ -6,7 +6,7 @@ description: "How the review step checks the documentation a task changed before
 depth: [advanced]
 ---
 
-When a task changes documentation pages, the review step of `/aitask-pick` reviews those pages before it asks you to approve the commit, and again after every round of changes you request. It reviews them against your project's doc-update guide, the file named by `doc_update.guide` in `aitasks/metadata/project_config.yaml` (by default `aitasks/metadata/doc_update_guide.md`). A page that changes after its review is reviewed again before anything is committed.
+When the execution profile turns it on, and a task changes documentation pages, the review step of `/aitask-pick` reviews those pages before it asks you to approve the commit, and again after every round of changes you request. The shipped `fast` profile turns it on; see [Turning the review on or off](#turning-the-review-on-or-off). It reviews them against your project's doc-update guide, the file named by `doc_update.guide` in `aitasks/metadata/project_config.yaml` (by default `aitasks/metadata/doc_update_guide.md`). A page that changes after its review is reviewed again before anything is committed.
 
 A task that changed no documentation sees none of this.
 
@@ -78,6 +78,19 @@ When the `docs_updated` gate reviewed a page and applied it, the review step reu
 If the project has no doc-update guide, the documentation review does not run, and the review prompt says so.
 
 If `aitasks/metadata/project_config.yaml` or the guide cannot be read, the agent asks whether to retry or to continue to the review prompt with the error shown. The commit stays blocked until the guide can be read.
+
+## Turning the review on or off
+
+The `doc_review` key of the [execution profile]({{< relref "/docs/skills/aitask-pick/execution-profiles" >}}) decides whether the review step runs this review. Set it to `true` to turn the review on. When the key is absent or `false`, the review is off. The shipped `fast` profile sets `true`; `default` and `remote` leave it out.
+
+With the review off, the changed pages are not reviewed against your guide, the facts the task added to them are not checked against the code, and nothing checks before the commit that the documentation is the revision that was reviewed. The review prompt shows no documentation summary, and the plan file records no documentation results.
+
+These stay the same either way:
+
+- Your approval at the review prompt is still what allows the commit.
+- The commit still includes only the task's own files. When a coding agent commits the approved change through its approval receipt, it still commits the files exactly as they were when you approved them.
+- Whether the [`docs_updated` gate]({{< relref "/docs/skills/aitask-gate-docs-updated" >}}) runs does not depend on this key.
+- You can still run [`/aitask-docs-review`]({{< relref "/docs/skills/aitask-docs-review" >}}) on any page yourself.
 
 ## Fresh-reader tests
 

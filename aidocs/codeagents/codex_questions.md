@@ -248,10 +248,12 @@ A `review_approved` pass is recordable only for a commit made this way
 from running `git commit` itself; what the guard ensures is that such a
 commit never acquires a recorded review approval.
 
-The task workflow puts its **final documentation guard**
+When the profile sets `doc_review: true`, the task workflow puts its **final
+documentation guard**
 (`aitask_doc_review.sh guard --receipt <session_id>:<receipt_id>`, see
-`aidocs/framework/doc_review_record.md`) in front of `commit-approved`. That
-guard checks the documentation pages among the bound paths against the
+`aidocs/framework/doc_review_record.md`) in front of `commit-approved`.
+Without it (absent or `false`), `commit-approved` runs unguarded and its
+result is read the same way. The guard checks the documentation pages among the bound paths against the
 documentation review the approval prompt showed. It must not block the retry of
 a run that already landed its commit, so it first asks
 `aitask_gate.sh commit-outcome <task> <session_id>:<receipt_id>`, a read-only

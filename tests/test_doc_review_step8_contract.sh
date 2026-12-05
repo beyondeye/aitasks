@@ -25,6 +25,14 @@
 # command shape tests/test_doc_review_record.sh executes and the one an agent
 # reads cannot drift apart unnoticed.
 #
+# The review is opt-in per execution profile (`doc_review`, t2388): SKILL.md is
+# a template whose Step 8 holds both the reviewed form and the plain one, so the
+# W_* checks read a RENDER of it under a profile that turns the review on (the
+# shipped `fast`), never the raw template. O_* checks read renders under the two
+# ways of having it off — the key absent (`default`) and `doc_review: false` —
+# and pin what the plain form must still keep: the commit-then-plan order, and
+# a retry that re-asks for approval when the fix changes the approved change set.
+#
 # Controls: every check is shown able to fail - against a missing file, and
 # the load-bearing ones against a targeted mutant of the real text.
 #
@@ -43,6 +51,17 @@ PASS=0; FAIL=0; TOTAL=0
 CLEANUP_DIRS=()
 cleanup() { local d; for d in "${CLEANUP_DIRS[@]+"${CLEANUP_DIRS[@]}"}"; do rm -rf "$d"; done; }
 trap cleanup EXIT
+
+# shellcheck source=.aitask-scripts/lib/python_resolve.sh
+source "$PROJECT_DIR/.aitask-scripts/lib/python_resolve.sh"
+PYTHON="$(require_ait_python)"
+if ! "$PYTHON" -c 'import minijinja' 2>/dev/null; then
+    echo "SKIP: minijinja not installed in framework venv ($PYTHON). Run 'ait setup' first."
+    exit 0
+fi
+RENDER_PY="$PROJECT_DIR/.aitask-scripts/lib/skill_template.py"
+PROFILE_ON="$PROJECT_DIR/aitasks/metadata/profiles/fast.yaml"
+PROFILE_ABSENT="$PROJECT_DIR/aitasks/metadata/profiles/default.yaml"
 
 SKILL="$PROJECT_DIR/.claude/skills/task-workflow/SKILL.md"
 GOLDEN="$PROJECT_DIR/tests/golden/procs/task-workflow/SKILL-fast.md"
@@ -221,6 +240,77 @@ check_map() {   # <codex_tool_mapping.md>
     else
         out_check M_guard_failure_delegated 0
     fi
+    # Both modes (t2388): the profile condition is stated BEFORE the guarded
+    # block, the unguarded route right after it, and the result handling both
+    # modes share covers committed_index_not_refreshed (the commit landed).
+    out_check M_disabled_route_stated "$(
+        if [[ "$(ordered "$bullet" 'profile sets `doc_review: true`**' 'if ./.aitask-scripts/aitask_doc_review.sh guard <task_id>' '**Without `doc_review: true`**' "The guard's arguments come from")" == 1 ]] \
+            && has "$bullet" 'Run the `commit-approved` line from that block on its own, without the `if`' \
+            && has "$bullet" 'The result handling after them applies in both modes.'; then echo 1; else echo 0; fi)"
+    local shared
+    shared="$(printf '%s\n' "$bullet" | awk '/^  `commit-approved` commits exactly/ { f = 1 } f && /^[[:space:]]*$/ { exit } f')"
+    out_check M_index_not_refreshed_shared "$(all_of "$shared" '`COMMIT:committed_index_not_refreshed|<commit>` means the same: the commit landed on the branch' 'Record the gate as above with the same `approval=`, and do not commit those paths again.')"
+}
+
+# --------------------------------------------------------------------------
+check_off() {   # <SKILL.md rendered with the review off>
+    local f="$1" whole s8 blk
+    whole="$(cat "$f" 2>/dev/null)"
+    s8="$(between "$f" '^### Step 8: User Review and Approval' '^### Step 8b: ')"
+    blk="$(block_with "$s8" 'git commit -F -')"
+
+    # Nothing of the review survives anywhere in the render.
+    local n hit=0
+    for n in 'doc-review.md' 'aitask_doc_review.sh' 'DOC_GUARD_FAILED' 'GUARD:clean' \
+             'Documentation review' 'Documentation commit check' 'Concern resolutions' \
+             'documentation review below' 'never after a failed guard'; do
+        has "$whole" "$n" && hit=1
+    done
+    if [[ -n "$whole" && "$hit" == 0 ]]; then out_check O_no_review_text 1; else out_check O_no_review_text 0; fi
+
+    # The plain by-name commit, and only one code commit in Step 8.
+    if [[ "$(all_of "$blk" 'git add -- <changed_code_files_git_does_not_track_yet>    # skip if all are tracked' "git commit -F - -- <changed_code_files> <<'EOF'" 'git show --stat <sha>')" == 1 \
+        && "$(printf '%s\n' "$s8" | grep -cF -- 'git commit -F -')" == "1" ]]; then
+        out_check O_plain_block 1
+    else
+        out_check O_plain_block 0
+    fi
+    # The approval prompt is the base question with nothing appended.
+    if printf '%s\n' "$s8" | grep -qxF -- '  - Question: "Implementation complete. Please review and test the changes. When ready, select an option:"' \
+        && [[ "$(all_of "$s8" '- "Commit changes" (description: "Changes reviewed and tested, ready to commit")' '- "Need more changes" (description: "Adjustments needed before committing")' '- "Abort task" (description: "Discard changes and revert task status")')" == 1 ]]; then
+        out_check O_prompt_unchanged 1
+    else
+        out_check O_prompt_unchanged 0
+    fi
+    out_check O_codex_route "$(all_of "$s8" '`./.aitask-scripts/aitask_gate.sh commit-approved` instead of `git commit` runs that call without a documentation guard' 'reads its result exactly as its tool mapping says, including when to record the review gate')"
+    # A failed code commit stops before the plan commit.
+    # The rule and its consequence share one paragraph line, so `ordered` (which
+    # compares first-line numbers) takes the rule; the consequence is checked on
+    # that same line.
+    local rule="**The commit happened only when the command's exit status is 0 and its output has git's \`[<branch> <sha>]\` line.**"
+    if [[ "$(ordered "$s8" 'git commit -F - -- <changed_code_files>' "$rule" '**Plan file commit** — only after the code commit above was made, or was legitimately skipped because there are no code changes. Stage and commit')" == 1 ]] \
+        && printf '%s\n' "$s8" | grep -F -- "$rule" | grep -qF -- '**no code commit was made, and the plan file commit below is not run either**'; then
+        out_check O_commit_then_plan_order 1
+    else
+        out_check O_commit_then_plan_order 0
+    fi
+    # A fix that changes the approved change set goes back to the prompt.
+    if [[ "$(all_of "$s8" '**When the fix leaves the approved change set as it was**' 'run the commit again' "**When the fix changes any file's contents or the set of files to commit**" 'return to the top of Step 8 and issue the approval prompt again: the approval was for the change set as it stood')" == 1 ]] \
+        && ! has "$s8" 'fix its cause, and run the commit again'; then
+        out_check O_retry_reapproves_changed_set 1
+    else
+        out_check O_retry_reapproves_changed_set 0
+    fi
+}
+
+# render_into <out> <template> <profile> <label> - render, and fail on a render
+# that errored or printed nothing, so a broken template is its own failure and
+# never a "caught" mutant. Not called in $( ): the counters must survive.
+render_into() {
+    local out="$1" rc=0
+    "$PYTHON" "$RENDER_PY" "$2" "$3" claude > "$out" 2>"$out.err" || rc=$?
+    assert_eq "render $4 exits 0" "0" "$rc"
+    if [[ -s "$out" ]]; then assert_eq "render $4 is non-empty" "1" "1"; else assert_eq "render $4 is non-empty" "1" "0"; fi
 }
 
 expect_all() {
@@ -244,17 +334,24 @@ assert_file_exists "workflow skill present" "$SKILL"
 assert_file_exists "rendered fast golden present" "$GOLDEN"
 assert_file_exists "doc-review procedure present" "$PROC"
 assert_file_exists "codex tool mapping present" "$MAP"
+assert_eq "the 'on' profile opts in (doc_review: true)" "1" "$(grep -cx 'doc_review: true' "$PROFILE_ON")"
+assert_eq "the 'absent' profile has no doc_review key" "0" "$(grep -c '^doc_review:' "$PROFILE_ABSENT")"
+
+fixture_root_init
+SKILL_ON="$FIXTURE_ROOT/skill_on.rendered.md"
+render_into "$SKILL_ON" "$SKILL" "$PROFILE_ON" "SKILL.md (doc_review: true)"
 
 # --- 1. real files: every check passes -------------------------------------
-expect_all "step 8:" ok "$(check_step8 "$SKILL")"
+expect_all "step 8:" ok "$(check_step8 "$SKILL_ON")"
 expect_all "step 8 (rendered fast golden):" ok "$(check_step8 "$GOLDEN")"
 expect_all "procedure:" ok "$(check_proc "$PROC")"
 expect_all "codex mapping:" ok "$(check_map "$MAP")"
+assert_eq "the fast golden is the current fast render" "$(cat "$GOLDEN")" "$(cat "$SKILL_ON")"
 
 # The block an agent reads in SKILL.md and the one in the procedure are the same
 # command (modulo the list indentation), so neither can be edited alone.
 norm_block() { sed 's/^[[:space:]]*//; s/[[:space:]]*#.*$//; /^$/d'; }
-sk_blk="$(block_with "$(between "$SKILL" '^### Step 8: User Review and Approval' '^### Step 8b: ')" 'git commit -F -' | norm_block)"
+sk_blk="$(block_with "$(between "$SKILL_ON" '^### Step 8: User Review and Approval' '^### Step 8b: ')" 'git commit -F -' | norm_block)"
 pr_blk="$(block_with "$(between "$PROC" '^## Final commit guard' '^## Notes')" 'git commit -F -' | norm_block)"
 assert_eq "SKILL.md and doc-review.md carry the same guarded git block" "$pr_blk" "$sk_blk"
 gd_blk="$(block_with "$(between "$GOLDEN" '^### Step 8: User Review and Approval' '^### Step 8b: ')" 'git commit -F -' | norm_block)"
@@ -263,35 +360,40 @@ mp_blk="$(block_with "$(between "$MAP" '^- [*][*]The review commit[.][*][*]' '^-
 pc_blk="$(block_with "$(between "$PROC" '^## Final commit guard' '^## Notes')" 'aitask_gate.sh commit-approved <task_id>' | norm_block)"
 assert_eq "the codex mapping and doc-review.md carry the same guarded commit-approved block" "$pc_blk" "$mp_blk"
 
-fixture_root_init
-
 # --- 2. control: a missing file fails every check ---------------------------
 expect_all "control (no skill):" fail "$(check_step8 "$FIXTURE_ROOT/missing.md")"
 expect_all "control (no procedure):" fail "$(check_proc "$FIXTURE_ROOT/missing.md")"
 expect_all "control (no mapping):" fail "$(check_map "$FIXTURE_ROOT/missing.md")"
+expect_all "control (no off render):" fail "$(check_off "$FIXTURE_ROOT/missing.md")"
 
 # --- 3. control: targeted mutants -------------------------------------------
 mut() { printf '%s' "$FIXTURE_ROOT/$1.md"; }
 
 # Step 8
 m="$(mut w_no_guard)"; grep -vF 'if ./.aitask-scripts/aitask_doc_review.sh guard <task_id>' "$SKILL" > "$m"
-expect_one "mutant: the guard line removed from the commit block" W_code_commit_is_guarded fail "$(check_step8 "$m")"
+render_into "$m.rendered.md" "$m" "$PROFILE_ON" "mutant $(basename "$m")"
+expect_one "mutant: the guard line removed from the commit block" W_code_commit_is_guarded fail "$(check_step8 "$m.rendered.md")"
 
 m="$(mut w_no_else)"; awk '/^       else$/ { skip = 1 } skip && /^       fi$/ { skip = 0 } !skip' "$SKILL" > "$m"
-expect_one "mutant: the else branch removed (a failed guard would read as 0)" W_code_commit_is_guarded fail "$(check_step8 "$m")"
+render_into "$m.rendered.md" "$m" "$PROFILE_ON" "mutant $(basename "$m")"
+expect_one "mutant: the else branch removed (a failed guard would read as 0)" W_code_commit_is_guarded fail "$(check_step8 "$m.rendered.md")"
 
 m="$(mut w_exit_zero)"; sed 's/^         exit "\$rc"$/         true/' "$SKILL" > "$m"
-expect_one "mutant: the else branch no longer exits with the guard's status" W_code_commit_is_guarded fail "$(check_step8 "$m")"
+render_into "$m.rendered.md" "$m" "$PROFILE_ON" "mutant $(basename "$m")"
+expect_one "mutant: the else branch no longer exits with the guard's status" W_code_commit_is_guarded fail "$(check_step8 "$m.rendered.md")"
 
 m="$(mut w_extra_commit)"
 awk '{ print } /^  - \*\*Note:\*\* For test coverage analysis/ { print "    git commit -F - -- <other_files>" }' "$SKILL" > "$m"
-expect_one "mutant: a second, unguarded code commit" W_no_unguarded_commit fail "$(check_step8 "$m")"
+render_into "$m.rendered.md" "$m" "$PROFILE_ON" "mutant $(basename "$m")"
+expect_one "mutant: a second, unguarded code commit" W_no_unguarded_commit fail "$(check_step8 "$m.rendered.md")"
 
 m="$(mut w_round_after_prompt)"; grep -vF 'section **`## Review round`**' "$SKILL" > "$m"
-expect_one "mutant: no review round before the prompt" W_round_before_prompt fail "$(check_step8 "$m")"
+render_into "$m.rendered.md" "$m" "$PROFILE_ON" "mutant $(basename "$m")"
+expect_one "mutant: no review round before the prompt" W_round_before_prompt fail "$(check_step8 "$m.rendered.md")"
 
 m="$(mut w_no_commit_check)"; grep -vF '**Documentation commit check (first' "$SKILL" > "$m"
-expect_one "mutant: Commit changes no longer starts with the commit check" W_commit_check_first fail "$(check_step8 "$m")"
+render_into "$m.rendered.md" "$m" "$PROFILE_ON" "mutant $(basename "$m")"
+expect_one "mutant: Commit changes no longer starts with the commit check" W_commit_check_first fail "$(check_step8 "$m.rendered.md")"
 
 m="$(mut w_guard_before_consolidation)"
 # Move the "Consolidate the plan file" bullet to after the guarded commit block.
@@ -307,13 +409,16 @@ awk '
             print lines[i]
         }
     }' "$SKILL" > "$m"
-expect_one "mutant: the guard runs before the plan consolidation" W_guard_after_plan_and_attribution fail "$(check_step8 "$m")"
+render_into "$m.rendered.md" "$m" "$PROFILE_ON" "mutant $(basename "$m")"
+expect_one "mutant: the guard runs before the plan consolidation" W_guard_after_plan_and_attribution fail "$(check_step8 "$m.rendered.md")"
 
 m="$(mut w_prompt_option_dropped)"; grep -vF '"Abort task" (description: "Discard changes and revert task status")' "$SKILL" > "$m"
-expect_one "mutant: an approval option removed" W_human_approval_unchanged fail "$(check_step8 "$m")"
+render_into "$m.rendered.md" "$m" "$PROFILE_ON" "mutant $(basename "$m")"
+expect_one "mutant: an approval option removed" W_human_approval_unchanged fail "$(check_step8 "$m.rendered.md")"
 
 m="$(mut w_plan_commit_after_failed_guard)"; sed 's/ — and the plan file commit below is not run either//' "$SKILL" > "$m"
-expect_one "mutant: the plan commit may run after a failed guard" W_failed_guard_no_code_no_plan fail "$(check_step8 "$m")"
+render_into "$m.rendered.md" "$m" "$PROFILE_ON" "mutant $(basename "$m")"
+expect_one "mutant: the plan commit may run after a failed guard" W_failed_guard_no_code_no_plan fail "$(check_step8 "$m.rendered.md")"
 
 # Procedure
 m="$(mut p_prepared_exempt)"; sed '/^   | `prepared\\|<commit>` |/ s/evaluates normally/`GUARD:clean\\|existing_commit`/' "$PROC" > "$m"
@@ -375,6 +480,50 @@ expect_one "mutant: the guard failure restated as 'nothing committed, receipt un
 
 m="$(mut m_refusal_dropped)"; sed 's/(`stale_approval`)/(changed)/' "$MAP" > "$m"
 expect_one "mutant: an existing refusal reason dropped from the mapping" M_existing_commit_handling_kept fail "$(check_map "$m")"
+
+m="$(mut m_no_condition)"; sed 's/profile sets `doc_review: true`\*\*/profile allows it**/' "$MAP" > "$m"
+expect_one "mutant: the guarded block no longer names the profile condition" M_disabled_route_stated fail "$(check_map "$m")"
+
+m="$(mut m_no_disabled_route)"
+awk '/^  \*\*Without `doc_review: true`\*\*/ { skip = 1 } skip && /^[[:space:]]*$/ { skip = 0; next } !skip' "$MAP" > "$m"
+expect_one "mutant: the unguarded route for an off profile dropped" M_disabled_route_stated fail "$(check_map "$m")"
+
+m="$(mut m_no_index_not_refreshed)"; grep -vF '`COMMIT:committed_index_not_refreshed|<commit>` means the same: the commit' "$MAP" > "$m"
+expect_one "mutant: committed_index_not_refreshed missing from the shared result handling" M_index_not_refreshed_shared fail "$(check_map "$m")"
+
+# --- 4. the review off: key absent, and doc_review: false ---------------------
+PROFILE_FALSE="$FIXTURE_ROOT/doc_review_false.yaml"
+{ grep -v '^doc_review:' "$PROFILE_ON"; echo 'doc_review: false'; } > "$PROFILE_FALSE"
+PROFILE_ABSENT_FALSE="$FIXTURE_ROOT/absent_plus_false.yaml"
+{ cat "$PROFILE_ABSENT"; echo 'doc_review: false'; } > "$PROFILE_ABSENT_FALSE"
+SKILL_ABSENT="$FIXTURE_ROOT/skill_absent.rendered.md"
+SKILL_FALSE="$FIXTURE_ROOT/skill_false.rendered.md"
+SKILL_ABSENT_FALSE="$FIXTURE_ROOT/skill_absent_false.rendered.md"
+render_into "$SKILL_ABSENT" "$SKILL" "$PROFILE_ABSENT" "SKILL.md (doc_review absent)"
+render_into "$SKILL_FALSE" "$SKILL" "$PROFILE_FALSE" "SKILL.md (doc_review: false)"
+render_into "$SKILL_ABSENT_FALSE" "$SKILL" "$PROFILE_ABSENT_FALSE" "SKILL.md (default + doc_review: false)"
+
+expect_all "review off (key absent):" ok "$(check_off "$SKILL_ABSENT")"
+expect_all "review off (doc_review: false):" ok "$(check_off "$SKILL_FALSE")"
+assert_eq "an absent key renders exactly like doc_review: false" "$(cat "$SKILL_ABSENT_FALSE")" "$(cat "$SKILL_ABSENT")"
+assert_eq "the default golden is the current key-absent render" "$(cat "$PROJECT_DIR/tests/golden/procs/task-workflow/SKILL-default.md")" "$(cat "$SKILL_ABSENT")"
+
+# Controls: every off check fails on the review-on render ...
+expect_all "control (on render under the off checks):" fail "$(check_off "$SKILL_ON")"
+# ... and on targeted mutants of the off render.
+m="$(mut o_plan_commit_unconditional)"
+sed 's/^    2\. \*\*Plan file commit\*\* — only after the code commit above was made, or was legitimately skipped because there are no code changes\. Stage/    2. **Plan file commit** — Stage/' "$SKILL_ABSENT" > "$m"
+expect_one "mutant: the plan commit no longer waits for the code commit" O_commit_then_plan_order fail "$(check_off "$m")"
+
+m="$(mut o_no_failure_rule)"; sed "s/\*\*The commit happened only when the command's exit status is 0 and its output has git's \`\[<branch> <sha>\]\` line\.\*\* //" "$SKILL_ABSENT" > "$m"
+expect_one "mutant: no rule for when the plain commit counts as made" O_commit_then_plan_order fail "$(check_off "$m")"
+
+m="$(mut o_blind_retry)"
+sed "s/ \*\*When the fix changes any file's contents or the set of files to commit\*\*, a hook's own rewrite included, return to the top of Step 8 and issue the approval prompt again: the approval was for the change set as it stood\.//" "$SKILL_ABSENT" > "$m"
+expect_one "mutant: a fix that changed the approved set is retried without re-approval" O_retry_reapproves_changed_set fail "$(check_off "$m")"
+
+m="$(mut o_review_leaks)"; sed 's/^- \*\*Show change summary:\*\*/- **Documentation review (every pass through Step 8):** see `doc-review.md`.\n\n&/' "$SKILL_ABSENT" > "$m"
+expect_one "mutant: a doc-review reference left in the off render" O_no_review_text fail "$(check_off "$m")"
 
 echo ""
 echo "Tests: $TOTAL, Passed: $PASS, Failed: $FAIL"
