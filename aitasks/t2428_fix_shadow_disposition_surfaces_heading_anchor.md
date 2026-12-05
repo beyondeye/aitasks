@@ -3,12 +3,13 @@ priority: medium
 effort: low
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [shadow, testing]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2419
 followup_kind: upstream_defect
 created_at: 2026-12-04 14:49
-updated_at: 2026-12-04 14:49
+updated_at: 2026-12-05 22:07
 ---
 
 ## Origin
