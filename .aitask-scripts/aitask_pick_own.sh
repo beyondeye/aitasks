@@ -15,6 +15,8 @@
 #
 # Output format (structured lines for LLM parsing):
 #   OWNED:<task_id>              Task successfully claimed
+#   CLAIM_UNCOMMITTED:<task_id>  Just BEFORE OWNED: the claim commit failed —
+#                                the status is written locally, not committed
 #   LOCK_FAILED:<owner>|<locked_at>|<hostname>   Lock held by another user (exit 1)
 #   LOCK_LIVE_HOLDER:<owner>|<locked_at>|<hostname>|<pid>
 #                                Lock held by ANOTHER LIVE SESSION of yours on
@@ -109,6 +111,11 @@ EMAILS_FILE="$AIT_EMAILS_FILE"
 # a foreign line someone else left on disk is never committed under this claim.
 EMAIL_STORED=false
 
+# t2407: true when the claim's own commit failed (commit_and_push). main then
+# prints CLAIM_UNCOMMITTED:<id> before OWNED:<id>, so the caller knows the
+# status it is about to rely on was written locally but never committed.
+CLAIM_COMMIT_FAILED=false
+
 # Seconds to wait for the contributor-list mutex before giving up on recording
 # the email. Overridable so tests can exercise the busy path without waiting out
 # the full budget; the default matches the other registry_lock callers.
@@ -155,6 +162,12 @@ Options:
 
 Output format (one structured line to stdout):
   OWNED:<task_id>              Task successfully claimed
+  CLAIM_UNCOMMITTED:<task_id>  Printed just BEFORE OWNED: when the claim's
+                               commit failed. The status was written locally
+                               but not committed, so other checkouts do not see
+                               it yet. Says nothing about the lock (a claim
+                               without an email takes none). The claim still
+                               stands; commit the task file to publish it.
   LOCK_FAILED:<owner>|<locked_at>|<hostname>
                                Lock held by another user (exit 1)
   LOCK_LIVE_HOLDER:<owner>|<locked_at>|<hostname>|<pid>
@@ -956,7 +969,8 @@ commit_and_push() {
         ${paths[@]+"${paths[@]}"} || rc=$?
     case $rc in
         2) info "No changes to commit (task may already be in Implementing status)" ;;
-        1) warn "could not commit the t${task_id} claim" ;;
+        1) warn "could not commit the t${task_id} claim"
+           CLAIM_COMMIT_FAILED=true ;;
     esac
 
     # Push is best-effort — network failure should not block the workflow
@@ -1125,7 +1139,9 @@ main() {
     [[ -f "$task_file" ]] && commit_paths+=( "$task_file" )
     commit_and_push "$TASK_ID" ${commit_paths[@]+"${commit_paths[@]}"}
 
-    # Output success
+    # Output success. A failed claim commit is made visible first (t2407): the
+    # claim stands locally, but the caller must not treat it as persisted.
+    [[ "$CLAIM_COMMIT_FAILED" == true ]] && echo "CLAIM_UNCOMMITTED:$TASK_ID"
     echo "OWNED:$TASK_ID"
 
     # Post-claim: emit a reclaim signal when the task was already

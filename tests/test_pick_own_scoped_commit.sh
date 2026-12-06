@@ -1013,6 +1013,46 @@ assert_not_contains "Test 13c: pre-fix reports no failed normalization either" \
     "normalizing the contributor list failed" "$out13c"
 rm -rf "$T13C"
 
+# --- Test 15: a failed claim commit is visible (t2407) ------------------------
+# A commit-msg hook rejects only the claim commit. The claim still stands
+# locally (OWNED:), but CLAIM_UNCOMMITTED: comes first so the caller knows the
+# status it relies on was never committed. Also without an email (no lock).
+for variant in email noemail; do
+    echo "--- Test 15 ($variant): the claim commit fails -> CLAIM_UNCOMMITTED before OWNED ---"
+    T15="$(setup_paired_repos)"
+    hookdir="$(git -C "$T15/local" rev-parse --git-path hooks)"
+    [[ "$hookdir" == /* ]] || hookdir="$T15/local/$hookdir"
+    mkdir -p "$hookdir"
+    printf '#!/usr/bin/env bash\ngrep -q "Start work on t" "$1" && exit 1\nexit 0\n' > "$hookdir/commit-msg"
+    chmod +x "$hookdir/commit-msg"
+    pre15="$(git -C "$T15/local" rev-parse HEAD)"
+    if [[ "$variant" == email ]]; then
+        out15=$(cd "$T15/local" && ./.aitask-scripts/aitask_pick_own.sh 1 --email "alice@test.com" 2>/dev/null)
+    else
+        out15=$(cd "$T15/local" && ./.aitask-scripts/aitask_pick_own.sh 1 2>/dev/null)
+    fi
+    assert_contains "Test 15 ($variant): the claim still stands" "OWNED:1" "$out15"
+    assert_contains "Test 15 ($variant): the failed commit is reported" "CLAIM_UNCOMMITTED:1" "$out15"
+    assert_eq "Test 15 ($variant): CLAIM_UNCOMMITTED immediately precedes OWNED" "CLAIM_UNCOMMITTED:1" \
+        "$(printf '%s\n' "$out15" | grep -B1 -x 'OWNED:1' | head -n1)"
+    assert_eq "Test 15 ($variant): no claim commit was made" "" \
+        "$(git -C "$T15/local" log --format=%s "$pre15..HEAD" | grep 'Start work on t1' || true)"
+    assert_contains "Test 15 ($variant): the status is written locally" "status: Implementing" \
+        "$(cat "$T15/local/aitasks/t1_test_task.md")"
+    assert_contains "Test 15 ($variant): the task file is left modified, not committed" \
+        "aitasks/t1_test_task.md" "$(git -C "$T15/local" status --porcelain aitasks/t1_test_task.md)"
+    rm -rf "$T15"
+done
+
+echo "--- Test 15c: control — no hook, no CLAIM_UNCOMMITTED ---"
+T15c="$(setup_paired_repos)"
+out15c=$(cd "$T15c/local" && ./.aitask-scripts/aitask_pick_own.sh 1 --email "alice@test.com" 2>/dev/null)
+assert_contains "Test 15c: claim succeeded" "OWNED:1" "$out15c"
+assert_not_contains "Test 15c: no CLAIM_UNCOMMITTED line" "CLAIM_UNCOMMITTED" "$out15c"
+assert_eq "Test 15c: the claim was committed" "ait: Start work on t1: set status to Implementing" \
+    "$(git -C "$T15c/local" log -1 --pretty=%s)"
+rm -rf "$T15c"
+
 # --- Test 14: syntax ---------------------------------------------------------
 echo "--- Test 14: syntax check ---"
 TOTAL=$((TOTAL + 1))

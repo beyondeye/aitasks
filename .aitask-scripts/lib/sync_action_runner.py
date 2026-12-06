@@ -94,8 +94,11 @@ DEFERRED_REASONS = frozenset({
     "worktree_wedged",       # the data worktree is stuck mid-rebase/merge
     "fetch_exclusion",       # the gitbranch store exclusion could not be
                              # confirmed, so the broad fetch was not run (t2099)
+    "history_unverified",    # local-only commits could not be verified as
+                             # local (a rewound/rewritten remote, or no
+                             # remote-tracking reflog): nothing published (t2407)
 })
-# Deliberately four, not six. `locks_unavailable` and `lock_contended` are
+# Deliberately five, not seven. `locks_unavailable` and `lock_contended` are
 # per-file SKIP reasons inside the sweep: they surface in the stderr report and
 # roll up into `protected_dirty` on the wire, so they are not wire reasons and
 # declaring them here would make this set untrue.

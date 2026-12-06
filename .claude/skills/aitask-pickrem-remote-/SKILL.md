@@ -175,6 +175,8 @@ If neither check triggers, proceed to Step 5.
   ./.aitask-scripts/aitask_pick_own.sh <task_num>
   ```
 
+- **Uncommitted claim (every `aitask_pick_own.sh` output carrying `OWNED:` in this skill — this claim, its `--force` re-run, and the Step 7 guard's claim):** when the output also carries `CLAIM_UNCOMMITTED:<task_id>` (printed just before `OWNED:`), the claim **commit** failed: the status was written to the task file locally but not committed. It says nothing about the lock (a claim without an email takes none). Display the warning "Claim not committed — other checkouts won't see t\<N\> as Implementing until the task file is committed (e.g. `./.aitask-scripts/aitask_task_commit.sh -m "ait: Start work on t<N>: set status to Implementing" <task_file>`)." and then **continue exactly as for `OWNED:`** — the local claim stands. No `AskUserQuestion` (remote mode).
+
 - **Parse the script output:**
   - `OWNED:<task_id>` — Success. Display: "Task t\<N\> claimed (email: \<email\>)". Proceed to Step 6.
   - `FORCE_UNLOCKED:<previous_owner>` + `OWNED:<task_id>` — Force-unlock succeeded. Display: "Force-unlocked stale lock held by \<previous_owner\>. Task t\<N\> claimed." Proceed to Step 6.
@@ -304,7 +306,7 @@ Before starting implementation, verify that ownership/lock was acquired (Step 5 
     ```bash
     ./.aitask-scripts/aitask_pick_own.sh <task_num> --email "<email>"
     ```
-  - Parse output: `OWNED` → proceed. Any failure (`LOCK_FAILED`, `LOCK_LIVE_HOLDER`, `LOCK_UNVERIFIABLE_HOLDER`, `LOCK_ERROR`, `LOCK_INFRA_MISSING`, or script error) → trigger the **Abort Procedure**.
+  - Parse output: `OWNED` → proceed (apply Step 5's **Uncommitted claim** rule first). Any failure (`LOCK_FAILED`, `LOCK_LIVE_HOLDER`, `LOCK_UNVERIFIABLE_HOLDER`, `LOCK_ERROR`, `LOCK_INFRA_MISSING`, or script error) → trigger the **Abort Procedure**.
   - No `AskUserQuestion` calls (remote mode constraint).
 
 **Record implementing agent:** Execute the **Agent Attribution Procedure** (see `.claude/skills/task-workflow-remote-/agent-attribution.md`) to record which code agent and model is implementing this task.

@@ -25,7 +25,14 @@
 #   DEFERRED:<reason>[:<detail>]  Sync deliberately did less than a full cycle
 #                              and this is NOT an error. Closed reason set:
 #                              publication_blocked, protected_dirty,
-#                              worktree_wedged. Split on the FIRST colon only;
+#                              worktree_wedged, fetch_exclusion,
+#                              history_unverified (t2407: local-only commits
+#                              could not be verified as local — a rewound or
+#                              rewritten remote, or no remote-tracking reflog to
+#                              check against; nothing pushed, and nothing
+#                              rebased or merged when the post-fetch check
+#                              refuses; the detail names the reason and
+#                              ./ait git log @{u}..HEAD). Split on the FIRST colon only;
 #                              <detail> is free text and may contain colons.
 #   ERROR:<message>            Unexpected error
 #
@@ -162,7 +169,20 @@ Batch output protocol (single line on stdout):
   NO_REMOTE                  No remote configured
   DEFERRED:<reason>[:<detail>]  Deliberately did less than a full cycle; not an
                              error. Reasons: publication_blocked,
-                             protected_dirty, worktree_wedged.
+                             protected_dirty, worktree_wedged, fetch_exclusion,
+                             history_unverified.
+
+  history_unverified: local commits that are not on the remote could not be
+  verified as this checkout's own work. Either the remote branch was rewound or
+  rewritten (the commits may be ones it dropped), or the remote-tracking ref has
+  no reflog, or an empty one, to check against (e.g. a fresh clone with unpushed
+  commits). Nothing is pushed; when the check right after the fetch refuses,
+  nothing is rebased or merged either, while a refusal at push time keeps the
+  rebase or merge this run already made locally. The detail names the reason.
+  Review ./ait git log @{u}..HEAD, then drop those commits or re-push them
+  deliberately with ./ait git push. The check sees only what the
+  remote-tracking reflog still holds: selective reflog expiry, or a reflog lost
+  and rebuilt by a later fetch, can erase the evidence of an older rewind.
   ERROR:<message>            Unexpected error
 
   A protected_dirty deferral is followed by one continuation line per file:
@@ -458,6 +478,15 @@ _note_skip() { SKIP_REPORT+=("$1"); }
 #   pre_pull           at the top of do_pull_rebase, BEFORE the pin (t1792): a
 #                      commit landing here turns a behind-only branch into a
 #                      diverged one   (proves the pull never autostashes)
+#   pre_bound_rebase   in do_pull_rebase, after _pull_pin's HEAD check and
+#                      BEFORE the rebase (t2407)   (proves _rebase_bound_check
+#                      catches a rebase that started from another commit, and
+#                      that the rebase never autostashes a file dirtied here)
+#   pre_push_bound     inside _push_bound, before the candidate's history check,
+#                      on EVERY push attempt (t2407)
+#   pre_retry_fetch    in do_push, after a rejected push and BEFORE the retry
+#                      fetch (t2407)   (proves the retry re-checks history even
+#                      when the commit ids it pins match the first check)
 #   pre_pull_apply     after the behind-only ignored-file check, BEFORE the
 #                      fast-forward (t1792)   (proves the fast-forward refuses an
 #                      ignored file created after the check and a moved HEAD,
@@ -1562,11 +1591,14 @@ _converge_by_guarded_merge() {
     for ((i = 0; i < ${#PROT_PATH[@]}; i++)); do
         [[ -n "${PROT_PATH[$i]}" ]] && paths+=("${PROT_PATH[$i]}")
     done
+    # t2407: built from the pinned, history-checked pair, never HEAD / @{u}
+    # read again.
     gm_merge_converge "$1" "$2" \
         "ait: Merge %U12% into aitask-data — rebase blocked by ${n} protected file(s)" \
-        "$unknown" HEAD '@{u}' ${paths[@]+"${paths[@]}"} || rc=$?
+        "$unknown" "$SYNC_H" "$SYNC_U" ${paths[@]+"${paths[@]}"} || rc=$?
     case $rc in
-        0)  echo "sync: guarded merge ${GM_MERGED:0:12} (${GM_U:0:12} into ${GM_H:0:12}); ${n} protected file(s) left uncommitted" >&2
+        0)  SYNC_PUB="$GM_MERGED"
+            echo "sync: guarded merge ${GM_MERGED:0:12} (${GM_U:0:12} into ${GM_H:0:12}); ${n} protected file(s) left uncommitted" >&2
             return 0 ;;
         1)  return 1 ;;
     esac
@@ -1788,13 +1820,177 @@ do_fetch() {
     fi
 }
 
-# --- Count commits ahead/behind ---
-count_local_ahead() {
-    task_git rev-list --count "@{u}..HEAD" 2>/dev/null || echo "0"
+# --- The checked inputs (t2407) -------------------------------------------
+#
+# After every fetch (main's and do_push's retry), the branch state is pinned
+# ONCE and everything downstream — both counts, the history check, every
+# converge and the push — reads these values instead of HEAD / @{u}:
+#
+#   SYNC_H     HEAD                         SYNC_U    @{u}^{commit}
+#   SYNC_TREF  @{u}'s full name             SYNC_MREF branch.<b>.merge (the
+#   SYNC_BRANCH, SYNC_UPREMOTE  the branch and its configured remote   push's
+#                                                                  destination)
+#   SYNC_LOCAL / SYNC_REMOTE  commits on each side of SYNC_H...SYNC_U
+#   SYNC_PUB   the exact commit to publish: SYNC_H, or what a converge produced
+#
+# No upstream (or a detached HEAD) leaves the counts at 0/0 — today's NOTHING.
+SYNC_H=""; SYNC_U=""; SYNC_TREF=""; SYNC_MREF=""; SYNC_BRANCH=""
+SYNC_UPREMOTE=""; SYNC_LOCAL=0; SYNC_REMOTE=0; SYNC_PUB=""; SYNC_PINNED=false
+SYNC_HIST_REASON=""
+SYNC_HIST_SHORT=""
+
+_sync_pin_pair() {
+    local counts=""
+    SYNC_H=""; SYNC_U=""; SYNC_TREF=""; SYNC_MREF=""; SYNC_BRANCH=""
+    SYNC_UPREMOTE=""; SYNC_LOCAL=0; SYNC_REMOTE=0; SYNC_PUB=""; SYNC_PINNED=false
+    SYNC_H="$(_ait_data_git rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null)" || SYNC_H=""
+    SYNC_U="$(_ait_data_git rev-parse --verify -q '@{u}^{commit}' 2>/dev/null)" || SYNC_U=""
+    [[ -n "$SYNC_H" && -n "$SYNC_U" ]] || return 0
+    SYNC_TREF="$(_ait_data_git rev-parse --symbolic-full-name '@{u}' 2>/dev/null)" || SYNC_TREF=""
+    # Full ref, never --short: beside a same-named tag --short answers
+    # "heads/<b>" and the config keys below would miss (t2132).
+    SYNC_BRANCH="$(_ait_data_git symbolic-ref -q HEAD 2>/dev/null)" || SYNC_BRANCH=""
+    case "$SYNC_BRANCH" in
+        refs/heads/?*) SYNC_BRANCH="${SYNC_BRANCH#refs/heads/}" ;;
+        *)             SYNC_BRANCH="" ;;
+    esac
+    if [[ -n "$SYNC_BRANCH" ]]; then
+        SYNC_MREF="$(_ait_data_git config --get "branch.${SYNC_BRANCH}.merge" 2>/dev/null)" || SYNC_MREF=""
+        SYNC_UPREMOTE="$(_ait_data_git config --get "branch.${SYNC_BRANCH}.remote" 2>/dev/null)" || SYNC_UPREMOTE=""
+    fi
+    counts="$(_ait_data_git rev-list --left-right --count "${SYNC_H}...${SYNC_U}" 2>/dev/null)" || counts=""
+    read -r SYNC_LOCAL SYNC_REMOTE <<<"$counts"
+    [[ "$SYNC_LOCAL" =~ ^[0-9]+$ ]] || SYNC_LOCAL=0
+    [[ "$SYNC_REMOTE" =~ ^[0-9]+$ ]] || SYNC_REMOTE=0
+    SYNC_PUB="$SYNC_H"
+    SYNC_PINNED=true
 }
 
-count_remote_ahead() {
-    task_git rev-list --count "HEAD..@{u}" 2>/dev/null || echo "0"
+# _sync_require_origin — sync fetches and pushes `origin` only, so the history
+# it checks must be origin's: a run with local-only commits refuses an upstream
+# on any other remote BEFORE checking, converging or pushing. 0 = ok; 1 =
+# ERROR:upstream_not_origin emitted.
+_sync_require_origin() {
+    if [[ "$SYNC_UPREMOTE" == origin && "$SYNC_MREF" == refs/heads/?* \
+          && "$SYNC_TREF" == "refs/remotes/origin/${SYNC_MREF#refs/heads/}" ]]; then
+        return 0
+    fi
+    batch_out "ERROR:upstream_not_origin"
+    _warn_verbatim "Sync refused: the upstream of ${SYNC_BRANCH:-the data branch} is ${SYNC_TREF:-unresolved} (remote ${SYNC_UPREMOTE:-none}), but sync fetches and pushes origin. Nothing was pushed. Point it at origin: ./ait git branch -u origin/${SYNC_BRANCH:-<branch>}"
+    return 1
+}
+
+# _sync_history_check <H> <U> — are H's local-only commits (U..H) really local?
+# 0 verified; 1 refused, SYNC_HIST_REASON (stderr text) and SYNC_HIST_SHORT (the
+# batch detail) set. Reads only.
+#
+# The only record of past upstream values is the remote-tracking ref's reflog.
+# Two rules:
+#   1. The evidence must exist — checked EXPLICITLY, because with no reflog
+#      entries `merge-base --fork-point` falls back to the ref's current tip,
+#      and after a rewind that is the rewound upstream: a plausible fork point
+#      equal to the merge base. A missing or empty reflog refuses: a fresh
+#      clone (clone writes remote-tracking refs without a reflog), and a reflog
+#      that was deleted or fully expired.
+#   2. No rewind: the existing fork-point check (t1956, gm_boundary_check).
+#
+# LIMITATION: the check sees only what the reflog still holds. gc expires
+# unreachable entries sooner than reachable ones, so selective expiry can erase
+# the evidence of an older rewind while newer entries remain. Likewise a reflog
+# lost and then rebuilt by a later fetch holds only post-rewind values, so a
+# rewind from before the rebuild is not detected.
+_sync_history_check() {
+    local h="$1" u="$2" entries=""
+    SYNC_HIST_REASON=""; SYNC_HIST_SHORT=""
+    if [[ -z "$SYNC_TREF" ]] || ! _ait_data_git reflog exists "$SYNC_TREF" 2>/dev/null; then
+        SYNC_HIST_REASON="the remote-tracking ref ${SYNC_TREF:-(unresolved)} has no reflog, so there is no upstream history to verify the local commits against"
+        SYNC_HIST_SHORT="no upstream history recorded (fresh clone or deleted reflog)"
+        return 1
+    fi
+    # Captured whole, never piped into head: under pipefail a SIGPIPE would
+    # fail the substitution and read a non-empty reflog as empty.
+    entries="$(_ait_data_git reflog show --format=%H "$SYNC_TREF" 2>/dev/null)" || entries=""
+    if [[ -z "${entries//[[:space:]]/}" ]]; then
+        SYNC_HIST_REASON="the reflog of ${SYNC_TREF} is empty, so there is no upstream history to verify the local commits against"
+        SYNC_HIST_SHORT="upstream history is empty (expired reflog)"
+        return 1
+    fi
+    if ! gm_boundary_check "$SYNC_TREF" "$h" "$u"; then
+        SYNC_HIST_REASON="$GM_REFUSAL"
+        case "$GM_REFUSAL" in
+            *"rewound or rewritten"*) SYNC_HIST_SHORT="the remote branch was rewound or rewritten" ;;
+            *) SYNC_HIST_SHORT="the fork point from the upstream could not be established" ;;
+        esac
+        return 1
+    fi
+    return 0
+}
+
+# _sync_history_defer <H> <U> — the deferral for a refused check: one status
+# line whose detail carries the short reason and the inspection command (the
+# board and syncer show only that detail), and the full reason plus the way out
+# on stderr (in batch mode too). Nothing is published; a convergence this run
+# already made locally (a rebase or guarded merge before the push's own check)
+# is kept.
+_sync_history_defer() {
+    local n=""
+    n="$(_ait_data_git rev-list --count "$2..$1" 2>/dev/null)" || n="?"
+    batch_out "DEFERRED:history_unverified:${n} local commit(s) not verified as local: ${SYNC_HIST_SHORT:-history check refused}; review ./ait git log @{u}..HEAD"
+    _warn_verbatim "Sync withheld: ${SYNC_HIST_REASON}."
+    _warn_verbatim "Nothing was pushed. Review ./ait git log @{u}..HEAD, then drop those commits or re-push them deliberately with ./ait git push."
+}
+
+# _history_gate — the check on the pinned pair, before anything rebases, merges
+# or pushes local-only commits. 0 = clear; 1 = deferred (token emitted).
+_history_gate() {
+    (( SYNC_LOCAL > 0 )) || return 0
+    _sync_history_check "$SYNC_H" "$SYNC_U" && return 0
+    _sync_history_defer "$SYNC_H" "$SYNC_U"
+    return 1
+}
+
+# _push_bound <pub> <u> <mref> — publish exactly <pub>, and only over the
+# checked upstream <u>, to origin's <mref> (all three pinned by the caller).
+#   0   published (or nothing to publish)
+#   3   the candidate's history check refused: DEFERRED:history_unverified
+#       already emitted, nothing sent
+#   124 timeout; anything else = not published (rejected, lease failed, not a
+#       descendant of <u>, network/auth)
+# A converge result (anything but the SYNC_H the gate checked against <u>) is
+# checked itself first. The lease is a compare-and-swap: <pub> descends from
+# <u>, so it never forces anything, it only refuses a remote that moved —
+# advanced or rewound. One ref only: a push is not atomic across refs, so a
+# followed tag could publish while the branch lease fails. git's output is
+# captured: nothing reaches stdout, where --batch's status line must stay first.
+_push_bound() {
+    local pub="$1" u="$2" mref="$3" out="" rc=0
+    _sync_test_seam pre_push_bound
+    if [[ -z "$pub" || -z "$u" || "$mref" != refs/heads/?* ]]; then
+        _warn_verbatim "Push refused: the commit, upstream or destination to publish is unresolved; nothing was sent."
+        return 1
+    fi
+    # Nothing outgoing (the candidate is the upstream or already inside it, e.g.
+    # a retry that only fast-forwarded): nothing to check, nothing to send.
+    if [[ "$pub" == "$u" ]] || _ait_data_git merge-base --is-ancestor "$pub" "$u" 2>/dev/null; then
+        return 0
+    fi
+    if [[ "$pub" != "$SYNC_H" || "$u" != "$SYNC_U" ]]; then
+        if ! _sync_history_check "$pub" "$u"; then
+            _sync_history_defer "$pub" "$u"
+            return 3
+        fi
+    fi
+    if ! _ait_data_git merge-base --is-ancestor "$u" "$pub" 2>/dev/null; then
+        _warn_verbatim "Push refused: ${pub:0:12} does not descend from the checked upstream ${u:0:12}; nothing was sent."
+        return 1
+    fi
+    out="$(_git_with_timeout push --no-follow-tags --no-recurse-submodules \
+        "--force-with-lease=${mref}:${u}" origin "${pub}:${mref}" 2>&1)" || rc=$?
+    if (( rc != 0 )); then
+        [[ -n "$out" ]] && _warn_verbatim "push (rc=$rc): $(_one_line "$out")"
+        (( rc == 3 )) && rc=1
+    fi
+    return $rc
 }
 
 # --- Converge with the remote: pinned fast-forward, or pull with rebase ---
@@ -1822,7 +2018,14 @@ count_remote_ahead() {
 #     default overwrite-ignore). A racing local commit just makes the next sync
 #     take the diverged route.
 #
-#   diverged -> `pull --rebase --no-autostash`. KNOWN EXPOSURE: a rebase has no
+#   Both routes consume the pair the history check ran on (t2407): _pull_pin
+#   takes PULL_H/PULL_U from SYNC_H/SYNC_U and refuses a HEAD that moved since
+#   (ERROR:head_moved), so nothing is applied or replayed that was not checked.
+#
+#   diverged -> `rebase --no-fork-point --no-autostash <PULL_U>` — never
+#     `pull --rebase`, which fetches again and can replay a dropped commit
+#     (t2407). _rebase_bound_check verifies the result before it can be
+#     published (ERROR:rebase_unbound). KNOWN EXPOSURE: a rebase has no
 #     --no-overwrite-ignore, so it can overwrite an ignored file that an incoming
 #     commit writes. A preflight check here would not be a guarantee — a rebase
 #     writes the worktree in several steps, and framework writers are only
@@ -1859,9 +2062,23 @@ _one_line() {
 # 0 = pinned; 1 = refused (token emitted). Reads through _ait_data_git, which
 # never die()s.
 _pull_pin() {
-    local rc=0
-    PULL_H="$(_ait_data_git rev-parse --verify --quiet 'HEAD^{commit}' 2>/dev/null)" || PULL_H=""
-    PULL_U="$(_ait_data_git rev-parse --verify --quiet '@{u}^{commit}' 2>/dev/null)" || PULL_U=""
+    local rc=0 live=""
+    # t2407: the converge consumes the pair the history check ran on, never a
+    # fresh read. A HEAD that moved since the check is refused here, before
+    # anything is fast-forwarded or replayed.
+    if [[ "$SYNC_PINNED" == true ]]; then
+        PULL_H="$SYNC_H"
+        PULL_U="$SYNC_U"
+        live="$(_ait_data_git rev-parse --verify --quiet 'HEAD^{commit}' 2>/dev/null)" || live=""
+        if [[ "$live" != "$PULL_H" ]]; then
+            batch_out "ERROR:head_moved"
+            _warn_verbatim "Pull refused: the branch moved after the history check (checked ${PULL_H:0:12}, now ${live:0:12}); nothing was rebased or pushed. Re-run sync."
+            return 1
+        fi
+    else
+        PULL_H="$(_ait_data_git rev-parse --verify --quiet 'HEAD^{commit}' 2>/dev/null)" || PULL_H=""
+        PULL_U="$(_ait_data_git rev-parse --verify --quiet '@{u}^{commit}' 2>/dev/null)" || PULL_U=""
+    fi
     if [[ ! "$PULL_H" =~ ^[0-9a-f]{40,64}$ || ! "$PULL_U" =~ ^[0-9a-f]{40,64}$ ]]; then
         _pull_refuse_unverified "HEAD or @{u} did not resolve to a commit"
         return 1
@@ -1909,19 +2126,29 @@ do_pull_rebase() {
             _warn_verbatim "Fast-forward to ${PULL_U:0:12} refused; nothing was changed: $(_one_line "$GM_FF_ERR")"
             return 1
         fi
+        SYNC_PUB="$PULL_U"
         return 0
     fi
 
-    iinfo "Pulling $remote_count new commits (rebase)..."
+    iinfo "Rebasing onto $remote_count new commits..."
 
     local pull_exit=0
     # Pinned against rerere and auto-maintenance (AIT_RECONCILE_GIT_OPTS,
     # lib/task_utils.sh — t1789). Every abort below carries it too, through
     # _ait_data_git: task_git's guard reads $1 and would refuse a leading -c.
     # --no-autostash (t1792): a user's rebase.autoStash would stash and re-apply
-    # the files the sweep left protected. Without it the pull refuses on a dirty
-    # tracked file, which is the outcome the sweep's protection relies on.
-    task_git "${AIT_RECONCILE_GIT_OPTS[@]}" pull --rebase --no-autostash --quiet &>/dev/null || pull_exit=$?
+    # the files the sweep left protected. Without it the rebase refuses on a
+    # dirty tracked file, which is the outcome the sweep's protection relies on.
+    #
+    # t2407: a plain rebase onto the PINNED upstream, never `pull --rebase`.
+    # pull fetches again by itself, so it could rebase onto an upstream the
+    # history check never saw, and without a fork-point it replays a commit the
+    # remote dropped. --no-fork-point makes the replay set exactly
+    # PULL_U..PULL_H — the commits the history check verified (_pull_pin
+    # refused a HEAD that moved since). A seam between that check and the
+    # rebase proves the post-check below catches a start that moved anyway.
+    _sync_test_seam pre_bound_rebase
+    task_git "${AIT_RECONCILE_GIT_OPTS[@]}" rebase --no-fork-point --no-autostash --quiet "$PULL_U" &>/dev/null || pull_exit=$?
 
     if [[ $pull_exit -ne 0 ]]; then
         # Check if it's a conflict. A probe that cannot be read is neither answer:
@@ -1939,11 +2166,11 @@ do_pull_rebase() {
             wstate="$(_worktree_wedged)" || w_rc=$?
             case $w_rc in
                 1)  batch_out "ERROR:pull_conflict_unverified"
-                    warn "Pull --rebase stopped, but whether it stopped on a conflict could not be read (git diff rc=${c_rc}). The data worktree was verified clean afterwards (rebase --abort rc=${a_rc}) — your local commits are intact. Re-run sync." ;;
+                    warn "The rebase stopped, but whether it stopped on a conflict could not be read (git diff rc=${c_rc}). The data worktree was verified clean afterwards (rebase --abort rc=${a_rc}) — your local commits are intact. Re-run sync." ;;
                 0)  batch_out "ERROR:rebase_abort_failed"
-                    warn "Pull --rebase stopped, and whether it stopped on a conflict could not be read (git diff rc=${c_rc}). The recovery FAILED: rebase --abort rc=${a_rc}, and the data worktree is still mid-${wstate}. Every task write is blocked until it is resolved: ./ait git rebase --abort (or resolve it, then ./ait git rebase --continue); ./ait git status shows where it stopped." ;;
+                    warn "The rebase stopped, and whether it stopped on a conflict could not be read (git diff rc=${c_rc}). The recovery FAILED: rebase --abort rc=${a_rc}, and the data worktree is still mid-${wstate}. Every task write is blocked until it is resolved: ./ait git rebase --abort (or resolve it, then ./ait git rebase --continue); ./ait git status shows where it stopped." ;;
                 *)  batch_out "ERROR:rebase_abort_unverified"
-                    warn "Pull --rebase stopped, and whether it stopped on a conflict could not be read (git diff rc=${c_rc}). rebase --abort rc=${a_rc}, and the data worktree's state could not be inspected, so the recovery is UNVERIFIED — your local commits may still be mid-rebase. Check ./ait git status; if it is mid-rebase: ./ait git rebase --abort." ;;
+                    warn "The rebase stopped, and whether it stopped on a conflict could not be read (git diff rc=${c_rc}). rebase --abort rc=${a_rc}, and the data worktree's state could not be inspected, so the recovery is UNVERIFIED — your local commits may still be mid-rebase. Check ./ait git status; if it is mid-rebase: ./ait git rebase --abort." ;;
             esac
             return 1
         fi
@@ -1967,6 +2194,7 @@ do_pull_rebase() {
                 0)
                     _PULL_AUTOMERGED=true
                     isuccess "All conflicts auto-merged successfully"
+                    _rebase_bound_check || return 1
                     return 0 ;;
                 2)
                     # Advance failed for a non-conflict reason.
@@ -2045,15 +2273,42 @@ do_pull_rebase() {
             _ait_data_git "${AIT_RECONCILE_GIT_OPTS[@]}" rebase --abort 2>/dev/null || true
             batch_out "ERROR:pull_rebase_failed"
             if [[ "$BATCH_MODE" == false ]]; then
-                warn "Pull --rebase failed (non-conflict error)"
+                warn "Rebase failed (non-conflict error)"
             fi
             return 1
         fi
     fi
+    _rebase_bound_check || return 1
     return 0
 }
 
+# _rebase_bound_check — after a rebase finished (cleanly, auto-merged, or
+# resolved interactively), and BEFORE its result can be published: did it start
+# from the checked PULL_H and land on top of the checked PULL_U? git records the
+# commit a rebase really started from in ORIG_HEAD, so a HEAD that moved between
+# _pull_pin's check and the rebase is caught here. On success SYNC_PUB is the
+# rebased commit; on a mismatch ERROR:rebase_unbound is emitted and nothing is
+# pushed (what git did is not undone).
+_rebase_bound_check() {
+    local now="" orig=""
+    now="$(_ait_data_git rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null)" || now=""
+    orig="$(_ait_data_git rev-parse --verify -q 'ORIG_HEAD^{commit}' 2>/dev/null)" || orig=""
+    if [[ -n "$now" && "$orig" == "$PULL_H" ]] \
+        && _ait_data_git merge-base --is-ancestor "$PULL_U" "$now" 2>/dev/null; then
+        SYNC_PUB="$now"
+        return 0
+    fi
+    batch_out "ERROR:rebase_unbound"
+    _warn_verbatim "Rebase not bound to the checked commits: it started from ${orig:-?} (checked ${PULL_H:0:12}) and produced ${now:-?} on top of upstream ${PULL_U:0:12}. Nothing was pushed, and what git did is not undone — inspect with ./ait git log, then re-run sync."
+    return 1
+}
+
 # --- Push with retry ---
+#
+# t2407: both pushes go through _push_bound with the pinned checked inputs —
+# SYNC_PUB (the exact commit to publish), SYNC_U (the lease) and SYNC_MREF (the
+# destination) — never HEAD, @{u} or the branch config read again. Returns:
+# 0 published; 1 failed (token emitted); 2 deferred (token emitted).
 do_push() {
     local local_count="$1"
     iinfo "Pushing $local_count commits to remote..."
@@ -2061,9 +2316,13 @@ do_push() {
     _sync_test_seam pre_push
 
     local push_exit=0
-    _git_with_timeout push origin 2>/dev/null || push_exit=$?
+    _push_bound "$SYNC_PUB" "$SYNC_U" "$SYNC_MREF" || push_exit=$?
 
-    if [[ $push_exit -eq 124 ]]; then
+    if [[ $push_exit -eq 3 ]]; then
+        # The candidate's history check refused; its DEFERRED: line is the
+        # run's one status line. Never retried, never ERROR:push_failed.
+        return 2
+    elif [[ $push_exit -eq 124 ]]; then
         batch_out "NO_NETWORK"
         if [[ "$BATCH_MODE" == false ]]; then
             warn "Network timeout during push"
@@ -2099,6 +2358,7 @@ do_push() {
         # generic push/rebase error instead of the true outcome. Same contract as
         # do_fetch: report the network, stop the run.
         local refetch_exit=0 guard_rc=0
+        _sync_test_seam pre_retry_fetch
         # t2099: guard this broad fetch too — the rejection proves the remote
         # moved, and what moved may be a migration record naming a new store.
         _sync_fetch_exclusion_guard || guard_rc=$?
@@ -2121,9 +2381,19 @@ do_push() {
             exit 0
         fi
 
+        # t2407: pin the retry's inputs once and ALWAYS check them again —
+        # never skipped because the commit ids and ref names match the first
+        # check: those do not capture what the tracking reflog recorded in
+        # between (the remote advancing through a commit and returning before
+        # this fetch leaves identical ids and a reflog that now refuses).
         local retry_local retry_remote retry_merged=false
-        retry_local=$(count_local_ahead)
-        retry_remote=$(count_remote_ahead)
+        _sync_pin_pair
+        retry_local=$SYNC_LOCAL
+        retry_remote=$SYNC_REMOTE
+        if (( retry_local > 0 )); then
+            _sync_require_origin || return 1
+            _history_gate || return 2
+        fi
         if ! _load_incoming; then
             local _ri
             for ((_ri = 0; _ri < ${#PROT_STATE[@]}; _ri++)); do PROT_STATE[_ri]="unknown"; done
@@ -2143,7 +2413,7 @@ do_push() {
             local gm_rc=0
             _converge_by_guarded_merge "$retry_local" "$retry_remote" || gm_rc=$?
             case $gm_rc in
-                0) retry_merged=true ;;
+                0) retry_merged=true; SYNC_PUB="$GM_MERGED" ;;
                 1)
                     _gm_report_refusal
                     _emit_protected_deferral
@@ -2157,7 +2427,10 @@ do_push() {
         # one left `rebase-merge` behind for the next ./ait git write to trip
         # over (t1725_1). do_pull_rebase aborts, and reports CONFLICT: / ERROR:
         # itself. Skipped when the guarded merge above already converged.
-        if [[ "$retry_merged" == false ]] && ! do_pull_rebase "$retry_remote"; then
+        # Nothing to converge when the remote holds nothing new: SYNC_PUB stays
+        # the checked SYNC_H (a no-op rebase would not record its start).
+        if [[ "$retry_merged" == false ]] && (( retry_remote > 0 )) \
+            && ! do_pull_rebase "$retry_remote"; then
             batch_out "ERROR:push_rebase_failed"
             if [[ "$BATCH_MODE" == false ]]; then
                 warn "Push rejected and the follow-up rebase failed"
@@ -2168,9 +2441,11 @@ do_push() {
         # retry push, so it happens whatever that push's outcome (t2099).
         _sync_reconcile_after_converge
         local retry_exit=0
-        _git_with_timeout push origin 2>/dev/null || retry_exit=$?
+        _push_bound "$SYNC_PUB" "$SYNC_U" "$SYNC_MREF" || retry_exit=$?
 
-        if [[ $retry_exit -ne 0 ]]; then
+        if [[ $retry_exit -eq 3 ]]; then
+            return 2
+        elif [[ $retry_exit -ne 0 ]]; then
             batch_out "ERROR:push_failed"
             if [[ "$BATCH_MODE" == false ]]; then
                 warn "Push failed after retry"
@@ -2214,9 +2489,9 @@ main() {
     # Step 3: Auto-commit uncommitted changes (per owning task; see auto_commit)
     auto_commit
 
-    # Step 4: Count local-ahead commits
-    local local_ahead
-    local_ahead=$(count_local_ahead)
+    # Step 4 (t2407): local-ahead is counted AFTER the fetch, from the same
+    # pinned pair as remote-ahead (Step 6) — a count taken before the fetch
+    # judged "local-only" on a world the fetch then changed.
 
     # Step 5: Fetch with timeout
     do_fetch
@@ -2225,9 +2500,11 @@ main() {
     # or exit code (t1912_1).
     ait_model_stats_refresh
 
-    # Step 6: Count remote-ahead commits
-    local remote_ahead
-    remote_ahead=$(count_remote_ahead)
+    # Step 6: Pin the checked inputs and count both sides from them (t2407).
+    local local_ahead remote_ahead
+    _sync_pin_pair
+    local_ahead=$SYNC_LOCAL
+    remote_ahead=$SYNC_REMOTE
 
     report_skipped
 
@@ -2258,6 +2535,15 @@ main() {
         batch_out "DEFERRED:publication_blocked:${#PUBLICATION_BLOCKED[@]} path(s) withheld"
         iwarn "Sync deferred: ${#PUBLICATION_BLOCKED[@]} path(s) under publication quarantine — nothing pushed."
         exit 0
+    fi
+    #
+    # t2407: before anything rebases, merges or pushes local-only commits, they
+    # must be verifiably local — not commits a rewound or rewritten remote
+    # dropped. The upstream must be origin's (the only remote sync fetches and
+    # pushes), and the history check runs on the pinned pair.
+    if (( local_ahead > 0 )); then
+        _sync_require_origin || exit 1
+        _history_gate || exit 0
     fi
     #
     # A blocked rebase is not yet a deferral. On a DIVERGED branch the guarded
@@ -2302,9 +2588,12 @@ main() {
     # (fingerprint fast path) when nothing relevant changed.
     _sync_reconcile_after_converge
 
-    # Step 8: Push if local has commits (recount after possible rebase)
+    # Step 8: Push if the commit to publish has anything the checked upstream
+    # lacks. SYNC_PUB is the checked SYNC_H, or exactly what a converge above
+    # produced — never HEAD read again (t2407).
     local did_push=false
-    local_ahead=$(count_local_ahead)
+    local_ahead="$(_ait_data_git rev-list --count "${SYNC_U}..${SYNC_PUB}" 2>/dev/null)" || local_ahead=0
+    [[ -n "$SYNC_U" && -n "$SYNC_PUB" && "$local_ahead" =~ ^[0-9]+$ ]] || local_ahead=0
     if [[ "$local_ahead" -gt 0 ]]; then
         local push_rc=0
         do_push "$local_ahead" || push_rc=$?

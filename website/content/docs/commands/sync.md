@@ -56,6 +56,7 @@ A `DEFERRED:` line splits on its **first** colon only; `<detail>` is free text a
 | `publication_blocked` | A commit whose content could not be vouched for is being withheld from the remote |
 | `protected_dirty` | Files another session owns are still dirty, which blocks the rebase |
 | `worktree_wedged` | The data worktree is stuck mid-rebase or mid-merge |
+| `history_unverified` | Local commits that are not on the remote could not be verified as this checkout's own work, so nothing was pushed (see [Rewound remote history](#rewound-remote-history)) |
 
 Per-file skip reasons — an unreadable lock branch, a contended data-index lock, an ownerless file — are reported on stderr rather than in this token; when they block the rebase they surface here as `protected_dirty`.
 
@@ -74,7 +75,7 @@ Anything it cannot vouch for is **skipped and reported on stderr**, and simply s
 - the file changed after it was classified;
 - the lock branch could not be read at all, in which case nothing is committed.
 
-Skipped files can block the later rebase, since `git pull --rebase` refuses to run while a tracked file is modified. Sync then tries two other ways to catch up, neither of which touches a skipped file:
+Skipped files can block the later rebase, since a rebase refuses to run while a tracked file is modified. Sync then tries two other ways to catch up, neither of which touches a skipped file:
 
 - If the local branch has no commits of its own, it fast-forwards (see [Stashing and ignored files](#stashing-and-ignored-files)).
 - If local and remote both have new commits, it joins them with a merge commit and pushes, and the run reports `MERGED`. This happens only when the two sides changed different files, git merges them cleanly, and the merge writes none of the skipped files and no ignored file. The skipped files stay exactly as they were, uncommitted.
@@ -112,7 +113,7 @@ Sync never stashes. It passes `--no-autostash` to every fast-forward and rebase,
 It also protects **ignored files**: files your ignore rules keep out of git, such as `aitasks/metadata/userconfig.yaml`.
 
 - **No local commits.** Sync fast-forwards to exactly the commit the fetch brought in. Git refuses to write over an ignored file at that point, so sync stops and changes nothing.
-- **Local commits to replay.** Sync rebases them with `git pull --rebase`, and a rebase has no such protection: it overwrites an ignored file that an incoming commit writes.
+- **Local commits to replay.** Sync rebases them onto exactly the commit the fetch brought in, and a rebase has no such protection: it overwrites an ignored file that an incoming commit writes.
 
 An incoming commit can write a path that your checkout ignores:
 
@@ -141,6 +142,35 @@ ait sync
 mv aitasks/metadata/userconfig.yaml.mine aitasks/metadata/userconfig.yaml
 ```
 
+### Rewound remote history
+
+Someone can rewind or rewrite the remote task-data branch, for example with a force-push that drops a bad commit. A checkout that still holds the dropped commits would push them straight back. So before sync rebases, merges or pushes any local commit that the remote does not have, it checks that the commit really is this checkout's own work.
+
+The check reads the history of the remote-tracking branch (`origin/aitask-data`, or your branch's upstream on `origin`), which git keeps in its reflog. Sync reports `DEFERRED:history_unverified` and pushes nothing when either of these is true:
+
+- **The remote was rewound or rewritten.** The local commits branch off a version of the remote branch that the remote no longer has.
+- **There is no history to check against.** The remote-tracking branch has no reflog, or its reflog is empty. A fresh `git clone` is in this state until its first push or a fetch that brings in new commits. So is a checkout whose reflog was deleted or expired.
+
+The check runs right after the fetch, before anything is rebased or merged, and that run changes nothing. If the remote moves while sync is pushing, sync checks the commit it is about to push again. When that later check refuses, the rebase or merge sync already made locally in that run is kept, but nothing is pushed.
+
+The deferral says which case applies and how to inspect it, for example `DEFERRED:history_unverified:1 local commit(s) not verified as local: the remote branch was rewound or rewritten; review ./ait git log @{u}..HEAD`. stderr gives the full reason. To resolve it, look at the commits in question:
+
+```bash
+./ait git log @{u}..HEAD
+```
+
+Then drop the ones you do not want, or re-push them deliberately with `./ait git push`. Sync works normally again once the local commits are on the remote or gone.
+
+The check only sees what the reflog still holds. Git expires reflog entries for commits that are no longer on the branch sooner than other entries, so the evidence of an older rewind can disappear while newer entries remain. Likewise, a reflog that was deleted or expired and then recreated by a later fetch only records what the remote held from then on. Sync cannot detect a rewind whose evidence is gone in either way.
+
+Sync also refuses, without changing anything, when:
+
+| Output | Meaning | What to do |
+|--------|---------|------------|
+| `ERROR:upstream_not_origin` | The data branch has local commits and its upstream is on a remote other than `origin`. Sync fetches and pushes only `origin` | Point the branch at `origin`: `./ait git branch -u origin/aitask-data` |
+| `ERROR:head_moved` | The branch moved after sync checked it, for example because another session committed in the meantime | Run `ait sync` again |
+| `ERROR:rebase_unbound` | The rebase did not start from the commit sync checked. Nothing was pushed, but what the rebase did is kept | Inspect with `./ait git log`, then run `ait sync` again |
+
 ### How It Works
 
 The sync flow follows these steps:
@@ -149,13 +179,14 @@ The sync flow follows these steps:
 2. **Remote check** — Verifies a git remote exists; outputs `NO_REMOTE` if not. If git cannot read the repository's configuration when this check runs, it cannot tell whether a remote exists: sync outputs `ERROR:remote_probe_failed`, prints git's message on stderr, and syncs nothing. The check is reached with an unreadable configuration only from the primary checkout of a project that keeps task data on the `aitask-data` branch. From a linked checkout, or when task data lives on the current branch, sync stops before this step, while locating the data worktree's git directory: it outputs `ERROR:data_gitdir_unresolved` and syncs nothing. Its stderr does not carry git's message; run any git command in the checkout, such as `git status`, to see it
 3. **Auto-commit** — If there are uncommitted changes to `aitasks/` or `aiplans/`, commits them **grouped by owning task** (see [Auto-commit policy](#auto-commit-policy))
 4. **Fetch** — Fetches from the remote with a 10-second network timeout; outputs `NO_NETWORK` on failure
-5. **Pull** — If the remote has new commits and the local branch has none of its own, fast-forwards to exactly the commit the fetch brought in. It does not fetch again and does not fall back to a rebase. Otherwise it pulls with `git pull --rebase` to maintain linear history. If conflicts occur in task files, the auto-merge system attempts to resolve them automatically (see below). Neither path stashes, and the fast-forward never overwrites an ignored file (see [Stashing and ignored files](#stashing-and-ignored-files))
-6. **Push** — If there are local commits to push, pushes them to the remote (retries once on rejection, in case the remote advanced during rebase)
-7. **Output result** — Reports the final status
+5. **History check** — If the local branch has commits the remote does not, checks that they are this checkout's own work and not commits a rewound remote dropped; otherwise outputs `DEFERRED:history_unverified` and changes nothing (see [Rewound remote history](#rewound-remote-history))
+6. **Pull** — If the remote has new commits and the local branch has none of its own, fast-forwards to exactly the commit the fetch brought in. It does not fetch again and does not fall back to a rebase. Otherwise it rebases the checked local commits onto exactly that commit, without fetching again, to maintain linear history. If conflicts occur in task files, the auto-merge system attempts to resolve them automatically (see below). Neither path stashes, and the fast-forward never overwrites an ignored file (see [Stashing and ignored files](#stashing-and-ignored-files))
+7. **Push** — If there are local commits to push, pushes exactly the checked (or rebased) commit, and only over the remote commit the fetch brought in. If the remote moved in the meantime, the push is rejected, and sync fetches again, repeats the history check and retries once. It pushes the data branch only, never tags
+8. **Output result** — Reports the final status
 
 ### Auto-Merge Conflict Resolution
 
-When `git pull --rebase` encounters conflicts in task files, `ait sync` automatically invokes a Python merge script (`aitask_merge.py`) to resolve frontmatter conflicts using deterministic rules. This avoids manual resolution for the most common multi-machine editing scenarios (e.g., one PC moves a task on the board while another changes labels).
+When the rebase encounters conflicts in task files, `ait sync` automatically invokes a Python merge script (`aitask_merge.py`) to resolve frontmatter conflicts using deterministic rules. This avoids manual resolution for the most common multi-machine editing scenarios (e.g., one PC moves a task on the board while another changes labels).
 
 The same resolver runs on the task-data pull that happens when you pick a task and on the pull `ait git push` retries with, so a frontmatter-only collision is cleared automatically wherever it appears rather than only under `ait sync` — see [Task-data pull before task selection](#task-data-pull-before-task-selection).
 

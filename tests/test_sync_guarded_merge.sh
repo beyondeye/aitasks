@@ -364,6 +364,13 @@ expect_deferred "moving refs" "$T" "$OUT" ff_refused "$(cat "$T/seam_sha" 2>/dev
 # a1 (local) and b1 (pc2) from the same base; local merges b1 -> a2, pc2 merges a1
 # -> b2. merge-base(a2, b2) = {a1, b1}: a single-base side diff is not what the
 # merge would actually do.
+#
+# Since t2407 the run is refused one step EARLIER, by sync's history gate: with
+# two merge bases the fork-point (one base) and `merge-base` (the other) differ,
+# so the local side cannot be verified as local and nothing is merged. The
+# guarded merge's own multiple_merge_bases guard is therefore no longer reached
+# through ait sync (see UNREACHABLE below); the outcome — deferred, HEAD
+# unchanged, nothing merged or pushed — is pinned here.
 echo "--- criss-cross: two merge bases -> defers ---"
 T="$(setup_repo)"
 local_commit "$T" 'printf "a1\n" >> aitasks/t20_beta.md && git add aitasks/t20_beta.md'
@@ -383,8 +390,13 @@ assert_eq "criss-cross: fixture — two merge bases" "2" \
     "$(dgit "$T" merge-base --all HEAD '@{u}' 2>/dev/null | wc -l | tr -d ' ')"
 protect_t10 "$T"
 PRE_HEAD="$(dhead "$T")"
+PRE_REMOTE="$(remote_sha "$T")"
 OUT="$(run_sync "$T")"
-expect_deferred "criss-cross" "$T" "$OUT" multiple_merge_bases "$PRE_HEAD"
+assert_eq "criss-cross: (b) the run defers on history_unverified" \
+    "DEFERRED:history_unverified" "$(first_line "$OUT" | cut -d: -f1-2)"
+assert_eq "criss-cross: (b) HEAD is unchanged" "$PRE_HEAD" "$(dhead "$T")"
+assert_eq "criss-cross: (b) the remote is unchanged" "$PRE_REMOTE" "$(remote_sha "$T")"
+assert_not_contains "criss-cross: (b) no MERGED verdict" "MERGED" "$OUT"
 
 # --- hostile path: a newline in the protected path --------------------------
 echo "--- hostile path: protected path with a newline, created by pc2 -> defers ---"
@@ -430,9 +442,16 @@ declare -A UNREACHABLE=(
     # HEAD or @{u} unresolvable. Without an upstream remote_ahead reads 0, and
     # rule 1 means the guarded path is never entered at all.
     [rev_unresolved]=1
+    # Through ait sync a criss-cross history is refused earlier, by the history
+    # gate (t2407: fork-point and merge-base disagree), so the guarded merge's
+    # own check is not reached. task_sync's resolver still drives it
+    # (tests/test_task_sync_recovery.sh).
+    [multiple_merge_bases]=1
     # task_sync only (t1956): ait sync uses neither the start-bound apply, the
-    # history boundary, the isolated resolver nor the CAS publish. Each is driven
-    # by tests/test_task_sync_recovery.sh.
+    # isolated resolver nor the CAS publish. Each is driven by
+    # tests/test_task_sync_recovery.sh. ait sync DOES run the history boundary
+    # (t2407), but reports it as DEFERRED:history_unverified rather than this
+    # slug; tests/test_sync_history_boundary.sh drives it.
     [head_moved]=1
     [boundary_unverified]=1
     [unresolved_conflict]=1

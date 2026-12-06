@@ -23,7 +23,8 @@
 # incoming commit writes; that is a documented limitation, not covered here.
 #
 # Seams (marker-gated, aitask_sync.sh's seam list): pre_pull runs before the
-# pin, pre_pull_apply between the ignored-file check and the fast-forward.
+# pin, pre_bound_rebase right before the rebase, pre_pull_apply between the
+# ignored-file check and the fast-forward.
 
 set -uo pipefail
 
@@ -138,28 +139,56 @@ for cfg in on off; do
 done
 
 # --- C2 / C2c: the rebase ignores rebase.autoStash -------------------------
-# The pre_pull seam commits a t20 edit after main's gate saw a behind-only
-# branch — a holder committing its own work mid-run — so the run reaches the
-# rebase with t10 still dirty. Without --no-autostash, rebase.autoStash would
-# stash t10, rebase, re-apply it and report SYNCED.
+# The diverged route reaches the rebase with a clean tree (no protected file,
+# so main routes it to the rebase, not the guarded merge); the
+# pre_bound_rebase seam then dirties t10 — a holder editing mid-run — after the
+# history check and _pull_pin's HEAD check, right before the rebase. Without
+# --no-autostash, rebase.autoStash would stash t10, rebase, re-apply it and
+# report SYNCED. (t2407 moved this off pre_pull: a commit landing THERE is now
+# refused before any rebase as a moved HEAD — C2h below.)
 for cfg in on off; do
     label="C2"; [[ "$cfg" == off ]] && label="C2c"
-    echo "--- $label: holder commits mid-run, rebase.autoStash=$cfg -> pull refuses, t10 never rewritten ---"
+    echo "--- $label: tracked file dirtied mid-run, rebase.autoStash=$cfg -> rebase refuses, nothing stashed ---"
     T="$(setup_repo)"
-    pc2 "$T" "$label" 'printf "from pc2\n" >> aitasks/t30_gamma.md'
-    protect_t10 "$T"
-    [[ "$cfg" == on ]] && dgit "$T" config rebase.autoStash true
-    F="$T/local/.aitask-data/aitasks/t10_alpha.md"
-    PRE_SHA="$(sha_of "$F")"; PRE_ID="$(file_ident "$F")"
     D="$T/local/.aitask-data"
-    OUT="$(run_sync_with_seam "$T" pre_pull \
-        "printf 'holder\n' >> '$D/aitasks/t20_beta.md' && git -C '$D' add aitasks/t20_beta.md && git -C '$D' commit -q -m 'holder: commit' -- aitasks/t20_beta.md")"
-    seam_fired "$label" "$T" pre_pull
+    ( cd "$D" && printf 'mine\n' >> aitasks/t20_beta.md && git add aitasks/t20_beta.md \
+        && git commit -q -m 'local: commit' -- aitasks/t20_beta.md ) >/dev/null 2>&1
+    pc2 "$T" "$label" 'printf "from pc2\n" >> aitasks/t30_gamma.md'
+    [[ "$cfg" == on ]] && dgit "$T" config rebase.autoStash true
+    F="$D/aitasks/t10_alpha.md"
+    PRE_HEAD="$(dgit "$T" rev-parse HEAD)"
+    OUT="$(run_sync_with_seam "$T" pre_bound_rebase "printf 'holder\n' >> '$F'")"
+    seam_fired "$label" "$T" pre_bound_rebase
     assert_eq "$label: verdict" "ERROR:pull_rebase_failed" "$(first_line "$OUT")"
-    assert_eq "$label: HEAD is still the holder's commit" "holder: commit" "$(dsubject "$T")"
-    assert_eq "$label: protected t10 bytes unchanged" "$PRE_SHA" "$(sha_of "$F")"
-    assert_eq "$label: protected t10 never rewritten (inode+ctime)" "$PRE_ID" "$(file_ident "$F")"
+    assert_eq "$label: HEAD is still the local commit" "$PRE_HEAD" "$(dgit "$T" rev-parse HEAD)"
+    assert_eq "$label: no stash was made" "" "$(dgit "$T" stash list 2>/dev/null)"
+    assert_eq "$label: the holder's edit is still in the worktree" "holder" "$(tail -n1 "$F")"
+    assert_eq "$label: t10 still dirty" " M" "$(st_of "$T" aitasks/t10_alpha.md)"
+    if git -C "$T/remote.git" merge-base --is-ancestor "$PRE_HEAD" refs/heads/aitask-data 2>/dev/null; then
+        assert_eq "$label: the remote did not receive the local commit" "absent" "published"
+    else
+        assert_eq "$label: the remote did not receive the local commit" "absent" "absent"
+    fi
 done
+
+# --- C2h: a commit landing after the history check is refused -------------
+# pre_pull fires after main's checks: a holder committing there moves HEAD off
+# the commit the history check verified, so the converge refuses it before any
+# fast-forward or rebase (t2407).
+echo "--- C2h: holder commits after the history check -> ERROR:head_moved, nothing rebased ---"
+T="$(setup_repo)"
+pc2 "$T" "C2h" 'printf "from pc2\n" >> aitasks/t30_gamma.md'
+protect_t10 "$T"
+F="$T/local/.aitask-data/aitasks/t10_alpha.md"
+PRE_SHA="$(sha_of "$F")"; PRE_ID="$(file_ident "$F")"
+D="$T/local/.aitask-data"
+OUT="$(run_sync_with_seam "$T" pre_pull \
+    "printf 'holder\n' >> '$D/aitasks/t20_beta.md' && git -C '$D' add aitasks/t20_beta.md && git -C '$D' commit -q -m 'holder: commit' -- aitasks/t20_beta.md")"
+seam_fired "C2h" "$T" pre_pull
+assert_eq "C2h: verdict" "ERROR:head_moved" "$(first_line "$OUT")"
+assert_eq "C2h: HEAD is still the holder's commit" "holder: commit" "$(dsubject "$T")"
+assert_eq "C2h: protected t10 bytes unchanged" "$PRE_SHA" "$(sha_of "$F")"
+assert_eq "C2h: protected t10 never rewritten (inode+ctime)" "$PRE_ID" "$(file_ident "$F")"
 
 # --- C3 / C4: the ignored-file check names the file before the fast-forward --
 for prot in yes no; do

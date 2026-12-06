@@ -1321,7 +1321,8 @@ run_sync "$TMP16" "$TMP16/shimbin"
 assert_eq_trim "16: the conflict still auto-merges" "AUTOMERGED" "$SYNC_OUT"
 assert_contains "16: do_fetch ran through the shim" "fetch origin" \
     "$(cat "$TMP16/shimbin/git.log" 2>/dev/null)"
-assert_contains "16: the pull ran through the shim" "pull --rebase" \
+# t2407: the diverged route is a rebase onto the pinned upstream, not `pull`.
+assert_contains "16: the rebase ran through the shim" "rebase --no-fork-point --no-autostash" \
     "$(cat "$TMP16/shimbin/git.log" 2>/dev/null)"
 assert_not_contains "16: nothing in the window spawned maintenance" \
     "$MAINT_SPAWN" "$(cat "$TMP16/shimbin/trace.log" 2>/dev/null)"
