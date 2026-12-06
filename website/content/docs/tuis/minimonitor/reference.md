@@ -1,0 +1,234 @@
+---
+title: "Feature Reference"
+linkTitle: "Reference"
+weight: 20
+description: "Keyboard shortcuts, card layout, lifecycle, configuration and command-line options of ait minimonitor"
+maturity: [stable]
+depth: [advanced]
+---
+
+Minimonitor shares most of its behaviour with [`ait monitor`]({{< relref "/docs/tuis/monitor/reference" >}}).
+
+### Keyboard shortcuts
+
+The **followed agent** is the pane minimonitor follows in its own tmux window, normally the agent there; its card is pinned at the top of minimonitor's pane, and [The pinned card](#the-pinned-card) gives the rule. The **selected card** is the card focused in the list below it. Keys that act on the followed agent ignore which card is selected. When the pane gains focus with nothing in it focused, the first card of the list is selected; otherwise the focus stays where it was, or on the card you clicked.
+
+| Key | Action | Acts on |
+|-----|--------|---------|
+| `Up` / `Down` | Move focus between the cards of the list | List |
+| `Tab` | Move tmux focus to the followed pane (see [The pinned card](#the-pinned-card)), which can be a shell rather than the agent. A shadow, scratchpad, other companion or the [sitrep TUI]({{< relref "/docs/tuis/sitrep" >}}) is never chosen; with no such pane it warns `No agent pane in this window` | Followed agent (or another pane) |
+| `Enter` | Send an `Enter` keystroke to the followed agent's pane, with the same choice of pane as `Tab` | Followed agent (or another pane) |
+| `s` | Switch tmux focus to the selected card's window, landing on that window's minimonitor when it has one. A card from another session lands on the agent's own pane | Selected card |
+| `i` | Show the task detail dialog for the selected card. Refused on a card that is not an agent | Selected card |
+| `I` | Show the task detail dialog for the followed agent | Followed agent |
+| `d` | Cycle the selected card's idle-detection mode, as `d` does in [monitor]({{< relref "/docs/tuis/monitor/reference" >}}#pane-interaction). Refused on a card that is not an agent | Selected card |
+| `k` | Kill the followed agent after confirmation, with the same rule as monitor's [`k`]({{< relref "/docs/tuis/monitor/reference" >}}#pane-interaction): when no other pane is left in the window apart from monitors, minimonitors, shadows and scratchpads, the whole window closes, this minimonitor included. On a frozen agent, `k` drops its record and capture instead | Followed agent |
+| `n` | Suggest the lowest-numbered Ready sibling of the followed task (for a parent task, its first Ready child) or choose another from the same set, then launch it | Followed agent |
+| `p` | Pick any task by typing its number, then launch it or move it to a board column. The confirmation offers to kill the followed agent, except when it is frozen | Followed agent |
+| `e` | Launch a [shadow agent]({{< relref "/docs/workflows/shadow-agent" >}}) beside the followed agent | Followed agent |
+| `E` | Launch a shadow agent, choosing the code agent and model first | Followed agent |
+| `o` | Open a [scratchpad]({{< relref "/docs/tuis/scratchpad/reference" >}}) beside the followed agent. A task agent gets the task's saved pad, any other agent an unsaved one | Followed agent |
+| `c` | Open the [shadow concern picker](#shadow-concern-picker-in-minimonitor) for the followed agent | Followed agent |
+| `L` | Arm or disarm the [auto-recheck loop](#auto-recheck-loop) | Followed agent |
+| `Space` | Cycle the followed agent's [mark](#agent-marks): unmarked → prioritized (`★`) → parked (`P`) → unmarked | Followed agent |
+| `f` | Freeze the followed agent: its process ends, its output is captured and kept (confirms first) | Followed agent |
+| `Z` | Freeze every agent on this machine, across all projects and including parked ones (confirms, naming the count) | All agents |
+| `h` | Harvest the followed agent into the repository's [sitrep]({{< relref "/docs/workflows/sitrep" >}}) list, show what was captured, then offer to close it, as monitor's [Harvest (h)]({{< relref "/docs/tuis/monitor/reference" >}}#harvest-h) does | Followed agent |
+| `S` | Open the [sitrep]({{< relref "/docs/workflows/sitrep" >}}) window of the followed agent's repository, or switch to it if it is already open | Followed agent |
+| `Shift+Left` / `Shift+Right` | Step the [list filter](#list-filter) back or forward | List |
+| `Shift+Up` / `Shift+Down` | Jump to the previous or next project's agents in the multi-session view; wraps | List |
+| `M` | Toggle the [multi-session view]({{< relref "/docs/tuis/monitor/reference" >}}#multi-session-view) for this minimonitor | List |
+| `m` | Switch to the full monitor window, with the followed agent's card focused | Followed agent |
+| `j` | Open the TUI switcher | Global |
+| `x` | Collapse the [key hints](#key-hints) to one line, or expand them | Global |
+| `H` | Open the full key help: every key with a short explanation | Global |
+| `?` | Open the shortcut editor to rebind keys | Global |
+| `q` | Quit minimonitor | Global |
+
+Minimonitor has no `P` key. Parked and frozen agents are shown or hidden with the [list filter](#list-filter).
+
+### Agent list
+
+From top to bottom the pane shows an optional session bar, the followed agent's pinned card, an optional shadow staleness banner, the auto-recheck loop line while the loop is armed, an optional filter line, the list, and the key hints.
+
+#### Session bar
+
+The session bar is hidden unless `tmux.minimonitor.session_bar` is `true`. When shown, it carries the same counters as monitor's session bar, in their narrow form; see [Multi-session view]({{< relref "/docs/tuis/monitor/reference" >}}#multi-session-view). `Not inside tmux` is shown whatever the setting.
+
+#### The pinned card
+
+The followed agent's card is pinned above the list and is not repeated in it. The followed pane is the first pane in minimonitor's window, in tmux's pane order, that is not minimonitor itself, a shadow, a scratchpad, another companion or the sitrep TUI. Beyond those exclusions it does not check what runs in a pane, so the followed pane is normally the agent, but a shell placed before the agent's pane is followed instead, and `Tab`, `Enter` and the keys that act on the followed agent act on it. The card's header reads `── this agent · <session> ──`, or `── this window · <session> ──` when the window was not classified as an agent window when the card was built. The header and the window name on the card are not redrawn when the window is renamed later. While the window is not classified as an agent window, the card shows no mark, and the keys that act on the followed agent, such as `k`, `n`, `e` and `c`, warn instead of acting. When the session is named `aitasks`, the name of the project directory is shown instead, because many projects use that session name. A narrow pane drops the session first, then the rule glyphs.
+
+The pinned card shows the window name with its agent prefix, the mark and the workflow phase. Under the name it shows the task title, dimmed, when the window name carries a task ID and the task file can be read. The name and the title take up to two lines each, and the second line ends in `…` when the text is longer. It shows no state dot, idle-detection glyph, shadow marker or gate summary. When the phase does not fit the pane's width, its word is shortened with `…` and its glyph stays; in a pane too narrow for that, only the glyph is shown. A frozen followed agent shows `frozen MM-DD HH:MMZ` (the freeze time, in UTC) followed by its sitrep state when it has one. A narrow pane drops the time first, then the word `frozen`, then shortens the sitrep state with `…`. In a pane only a few columns wide, the sitrep state can disappear as well.
+
+#### List cards
+
+The list holds every other agent, then an `other (N)` section for other panes, in the [pane order]({{< relref "/docs/tuis/monitor/reference" >}}#pane-order) monitor uses. Only the `other` section has a header; the agents above it have none. In the multi-session view each session's agents follow a `── <session_name> ──` divider, and inside the `other` section each session's panes follow one too. Status badges, dot colours, the `<t>` time and the shadow marker mean what they mean on monitor's [agent cards]({{< relref "/docs/tuis/monitor/reference" >}}#agent-cards). Minimonitor's shadow marker is `◆` only: it never shows `!`.
+
+A live agent's card has up to three lines:
+
+1. `<mark> <dot> [◆] <≈ or => <name>  <status>`. The name is the window name without the agent prefix that classified it, shortened with `…` when it does not fit.
+2. The task title, dimmed, when the window name carries a task ID and the task file can be read.
+3. The workflow phase and gate summary, merged onto one line without labels.
+
+Parked, frozen and other cards:
+
+- **Parked**: `P <name>  parked`.
+- **Frozen**: the mark, a bold cyan `F`, the name, then `frozen` or the agent's sitrep state, and the title line when the task has one.
+- **Other**: `○ <window name>  <current command>`, with no prefix removed from the window name; a name too long for the pane is shortened with `…`.
+
+#### The phase and gate line
+
+The phase is shown as a glyph and a word:
+
+| Phase | Glyph |
+|-------|-------|
+| `PLAN` | `◔`, dim |
+| `IMPLEMENT` | `◕`, green |
+| `POSTIMPL` | `◉`, blue |
+| `unknown (rec off)`, `unknown (ledger)`, `unknown ⏸`, `unknown?` | `◌`, dim |
+
+The unknown forms are the narrow spellings of monitor's `unknown (gate recording off)`, `unknown (ledger only)`, `unknown ⏸` and `unknown (agent unresolved)`; see [Agent Card Status Row]({{< relref "/docs/tuis/monitor/reference" >}}#agent-card-status-row). A trailing `⏸` means the agent is waiting for input. A trailing `?` means the code agent in the pane could not be identified, and `~` that the framework has no prompt markers for that code agent, so the phase comes only from the gate runs recorded in the task; monitor spells these `(agent unresolved)` and `(no prompt markers)`.
+
+The phase comes first, then ` · ` and the gate summary, for example `◕ IMPLEMENT ⏸ · 1/4 1p`. Either half can be empty: a task that declares no gates shows only the phase, and a task whose phase does not resolve shows only the gate summary. The line is left out only when both are empty.
+
+When the line does not fit, it gives way in this order:
+
+1. The gate summary is abbreviated, for example `1/4 pass, 1 pending, 1 failed` becomes `1/4 1p 1f`.
+2. The phase word is shortened; the glyph stays.
+3. The phase is dropped.
+4. The abbreviated gate summary is shortened.
+
+#### Scrolling
+
+The list opens at the top. Once it is scrolled to its end, by the wheel, the scrollbar or a key, it stays at the bottom as cards appear, disappear or grow a line. Scrolling up releases that pin and keeps the position; reaching the end again sets it again. A [filter](#list-filter) step and a project jump with `Shift+Up` / `Shift+Down` release it too.
+
+### Lifecycle
+
+A minimonitor opens when a framework launch adds it beside a new agent, or when you start it yourself. It usually closes with the agent beside it, and otherwise once it is alone in its window.
+
+#### When one opens
+
+Framework routes that open an agent window add a minimonitor beside the agent: launches from the board, `ait trails`, the code browser, brainstorm, the syncer, the sitrep TUI and the TUI switcher, monitor's `n` and `R`, minimonitor's own `n` and `p`, restoring or re-picking a [frozen]({{< relref "/docs/tuis/frozenagent" >}}) agent, agent crews, and `ait ide`, when it recreates a frozen agent's viewer or gives a viewer that lost its minimonitor a new one. The git TUI window opened from the TUI switcher gets one too.
+
+Such a launch adds no minimonitor when:
+
+- `tmux.minimonitor.auto_spawn` is `false`;
+- the window name starts with none of `tmux.minimonitor.companion_window_prefixes` (default `agent-` and `create-`);
+- the window is a TUI window: a framework TUI, a name in `tmux.monitor.tui_window_names`, or a `brainstorm-` window;
+- the window already has a monitor or minimonitor, running or still starting;
+- the window already holds 3 or more panes other than monitors, minimonitors, shadows and scratchpads;
+- another minimonitor is being added on the same tmux server and does not finish within 2 seconds.
+
+The git TUI window skips the prefix and TUI-window checks but still follows `auto_spawn`. **Shift+M** in the TUI switcher, which adds a minimonitor beside any TUI, skips those checks as well, and ignores `auto_spawn`. The sitrep window gets one whatever `auto_spawn` and its window name say. Opening a shadow or a scratchpad never adds one.
+
+Started by hand, `ait minimonitor` refuses to run in a window that already has a monitor or minimonitor, printing `A monitor is already running in this window. Exiting.` When it cannot tell whether the other monitor is still running, it prints `Could not classify the monitor marker on <pane> … Exiting.` and also exits.
+
+#### Closing when its agent exits
+
+When a framework route adds a minimonitor, shadow or scratchpad beside an agent, it sets up a cleanup on the agent's pane for the moment the agent's process exits. It can do so only when it identified the agent's pane. Because the cleanup belongs to that pane, a minimonitor you start by hand beside such an agent closes with it too. Beside an agent that never got one, such as an agent you started yourself and gave no shadow or scratchpad, the minimonitor closes only as described in [Closing when it is alone](#closing-when-it-is-alone). When the agent exits:
+
+1. Every shadow and scratchpad pane bound to the agent is closed, in any window of the session.
+2. If no other pane is left in the window apart from monitors, minimonitors, shadows and scratchpads, the window's monitors and minimonitors are closed. A shell, another agent or a frozen agent's viewer pane keeps them open.
+3. The agent's own pane is closed.
+
+The cleanup does nothing when the pane that exits is a frozen agent's viewer. It runs when the agent's process exits, however it ends. It does not run when the pane itself is closed, as `k` and harvest's **Close agent** do. Both close the agent's shadows and scratchpads themselves, and `k` closes the whole window under the rule in its [key row](#keyboard-shortcuts). A minimonitor either of them leaves behind closes as described in [Closing when it is alone](#closing-when-it-is-alone).
+
+#### Closing when it is alone
+
+A minimonitor also closes itself when it finds itself alone in its window, for instance after the last other pane was killed. It checks on its refreshes, which come every `tmux.monitor.refresh_seconds` (3 seconds by default, or the `--interval` value), and on the refreshes a key triggers, starting 5 seconds after it opens. It closes when two consecutive checks find no other pane in the window. Any other pane, of any kind, resets the count, and so does a check that could not list the window completely. A pane tmux keeps open after its process exited counts as another pane, so an exited agent's pane that stays open keeps the minimonitor open. A minimonitor whose window cannot be read stays open.
+
+This applies to a minimonitor started by hand too, including one in a window with no other pane, so a long `--interval` or checks that fail keep it open longer.
+
+### Auto-recheck loop
+
+`L` arms the loop for the followed agent. While armed, the loop types a one-line request starting `refetch and recheck round N:` into the shadow's input and submits it each time the followed agent has finished a round of work that the shadow has not read yet, so the shadow reviews the new output. The `round N` part is left out when the round is not known.
+
+- **Agents.** The followed agent and its shadow must both be Claude Code, Codex CLI or OpenCode.
+- **When it fires.** The followed agent must be waiting for input with output the shadow has not read, on 3 consecutive refreshes. At least 45 seconds pass between two rechecks. The loop never fires while the [shadow concern picker](#shadow-concern-picker-in-minimonitor) is open.
+- **Arming.** `Auto-recheck loop armed — press 'L' again to disarm` confirms it. When the loop cannot be armed, a message starting `Auto-recheck unavailable` says why, for example `Auto-recheck unavailable: no shadow pane — press 'e' to launch one`. For a followed agent the loop does not support, the message names the supported agents: `Auto-recheck unavailable for '<agent>' — the recheck loop supports claude, codex, opencode`. `L` again disarms it with `Auto-recheck loop disarmed`.
+
+While armed, a line above the list shows the loop's state:
+
+| Line | Meaning |
+|------|---------|
+| `⟳ auto-recheck ARMED` | Watching the followed agent |
+| `⟳ waiting for shadow to settle` | A recheck is due, but the shadow is still busy |
+| `⟳ auto-recheck: delivering…` | Sending the recheck |
+| `⟳ recheck #N sent — waiting for shadow` | Sent; waiting for the shadow to read the new output before the next round |
+
+When the loop holds a recheck, the line shows one of these, and a notification `Auto-recheck loop holding: <message>` gives the full reason:
+
+| Line | Meaning |
+|------|---------|
+| `⟳ holding: shadow scrolled back — scroll it down or press q there` | The shadow pane is in tmux scroll-back. Nothing was typed. Scroll to the bottom or press `q` in it and the recheck goes out |
+| `⟳ holding: shadow pane mode unreadable — will retry` | Whether the shadow pane is scrolled back could not be read. Nothing was typed. The loop tries again on a later refresh |
+| `⟳ holding: shadow frozen — restore it to resume` | The shadow is frozen. Nothing was typed |
+| `⟳ holding: shadow run unreadable — will retry` | Which agent process runs in the shadow pane could not be confirmed. Nothing was typed. The loop tries again on a later refresh |
+| `⟳ holding: shadow showed a dialog — will retry` | The text was typed, but the shadow showed a dialog before the Enter, which the Enter would have answered. No Enter was sent. If the text is still in the shadow's input, submit or clear it there: the loop sends no new recheck while the shadow's input holds text |
+| `⟳ holding: shadow pane unreadable — will retry` | The text was typed, but the shadow pane could not be read before the Enter. No Enter was sent. If the text is still in the shadow's input, submit or clear it there, as for the dialog hold |
+| `⟳ holding: Enter withheld (shadow in tmux mode) — check its composer` | The shadow pane was scrolled back between the text and the Enter. The text waits in the shadow's input: submit or clear it there |
+| `⟳ holding: Enter withheld (shadow mode unreadable) — check its composer` | Whether the pane was scrolled back could not be read before the Enter. Submit or clear the text in the shadow |
+| `⟳ holding: Enter withheld (shadow composer changed) — check its composer` | The shadow's input held more than the recheck text, for instance text you typed there. Nothing was submitted |
+| `⟳ holding: Enter withheld (composer unprovable) — check its composer` | Minimonitor could not confirm the shadow's input holds exactly the recheck text. Nothing was submitted |
+
+The loop disarms itself, with `Auto-recheck loop disarmed: <message>`, when the followed agent's pane or the shadow pane is gone, when the shadow's agent has no readiness detection, when the recheck text could not be written or submitted, when the text is not in the shadow's input, when the shadow's agent process changed before the Enter, or when it cannot confirm the Enter reached the shadow. When the Enter could not be sent, or every Enter left the text where it was, the message reads `recheck text left in the shadow composer — submit or clear it there manually`: the text waits in the shadow's input, so submit or clear it there. When the Enter's arrival could not be confirmed, the message says the recheck may or may not have been submitted; check the shadow's input. A message ending `(not recorded)` means the event could not be written to the loop log.
+
+#### The loop log
+
+Each disarm the loop makes by itself, and each new hold reason, is recorded in `~/.config/aitasks/review_loop_events/`, or the directory named by `AITASKS_REVIEW_LOOP_LOG_DIR`, one file per minimonitor. Disarming with `L` is not recorded. The 20 newest files are kept. Each line is a JSON record of the event: its time, kind, reason code, the followed and shadow agents, the shadow pane, session, window, loop state, rounds sent, project root and the delivery's pane-mode and Enter readings. `--loop-log` prints each as the time, `HOLD` or `DISARM`, the message, then those fields.
+
+`ait minimonitor --loop-log [N] [--dir DIR]` prints the newest N events (default 20) and exits, from any shell. It prints `(no review-loop events recorded)` when there are none.
+
+### List filter
+
+`Shift+Right` steps the filter forward through these stops and `Shift+Left` steps back; both wrap:
+
+| Stop | Agents shown | Other section |
+|------|--------------|---------------|
+| `all` | Every agent | Shown |
+| `active` | Agents that are neither parked nor frozen | Shown |
+| `PLAN`, `IMPLEMENT`, `POSTIMPL` | Live agents whose workflow phase is that phase; agents with no task or no resolved phase are hidden | Hidden |
+| `inactive` | Parked and frozen agents | Hidden |
+
+The pinned card is never filtered. Each step shows `Filter: <stop>`, and while the filter is not `all` a line above the list reads `filter: <stop>` followed by the two filter keys. The session bar's counters are not filtered.
+
+The filter is shared by every minimonitor on the tmux server: a step in one moves them all, and each minimonitor reads the shared value on every refresh, so one that opens later picks it up. The other minimonitors change their filter line without a notification. The filter is kept on the tmux server and is lost when that server exits. When a step cannot be written to the tmux server, `Filter could not be shared — following the shared filter` warns, and the pane takes the shared value at its next read; while tmux cannot be read either, the pane keeps the filter it shows. A minimonitor that has not read the shared value yet waits up to 5 seconds before applying a step, then steps from its own value. Pressing `q` right after a step waits up to 5 seconds for the step to be shared before quitting, or up to 10 seconds when the step was itself still waiting for the shared value; a filter key pressed during that wait cancels the quit with `Quit cancelled — the filter changed`. When the wait runs out or the step fails to be shared while it waits, minimonitor stays open and warns `Filter not shared with the other minimonitors — press q again to quit anyway`; pressing `q` again, during the wait or after it, quits.
+
+### Key hints
+
+The key hints at the bottom of the pane list the keys and their actions. `x` collapses them to one line, `x:keys H:help`, or only the keys when that does not fit, and expands them again. The choice is saved per user as `minimonitor_key_hints: collapsed` or `full` in `aitasks/metadata/userconfig.yaml`, and new minimonitors open in it. A missing, unreadable or unknown value means `full`.
+
+`H` opens the full key help, whatever the hints show.
+
+### Shadow concern picker in minimonitor
+
+`c` opens the same picker as monitor's, for the followed agent: see [The shadow concern picker]({{< relref "/docs/tuis/monitor/reference" >}}#the-shadow-concern-picker). Minimonitor always lays its rows out in the multi-line form, keeps a staleness banner in its own pane, offers each fresh concern block of the followed agent with a toast, and pauses the auto-recheck loop while the picker is open; the differences are listed in [Monitor and minimonitor]({{< relref "/docs/tuis/monitor/reference" >}}#monitor-and-minimonitor).
+
+### Agent marks
+
+`Space` marks the followed agent. The store, its key, expiry and what a parked mark changes are described in [Agent marks]({{< relref "/docs/tuis/monitor/reference" >}}#agent-marks). In minimonitor a parked agent stays in the list as a parked card under the `all` filter, and a followed agent that is parked is still captured, so its pinned card stays live.
+
+### Configuration
+
+Minimonitor reads `aitasks/metadata/project_config.yaml`:
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `tmux.minimonitor.auto_spawn` | bool | `true` | Whether framework launches add a minimonitor beside a new agent window ([When one opens](#when-one-opens)). |
+| `tmux.minimonitor.width` | int | `40` | Width of the minimonitor pane, in columns. |
+| `tmux.minimonitor.companion_window_prefixes` | list | `["agent-", "create-"]` | Window-name prefixes that get a minimonitor on launch. |
+| `tmux.minimonitor.session_bar` | bool | `false` | Show the session bar at the top of the pane. |
+| `tmux.monitor.*` | | | The agent prefixes, TUI names, idle threshold, idle-detection default and refresh interval, as in [monitor's configuration]({{< relref "/docs/tuis/monitor/reference" >}}#configuration). |
+
+The key-hint mode is a per-user setting; see [Key hints](#key-hints).
+
+### Command-line options
+
+| Option | Purpose |
+|--------|---------|
+| `--session NAME`, `-s NAME` | tmux session to watch. Without it, the current tmux session, or `tmux.default_session` outside tmux |
+| `--interval SECS`, `-i SECS` | Refresh interval in whole seconds, instead of `tmux.monitor.refresh_seconds`. That instance then scans the panes by itself instead of reading the [shared status server]({{< relref "/docs/tuis/monitor/reference" >}}#the-shared-status-server) |
+| `--loop-log [N] [--dir DIR]` | Print the newest N [auto-recheck loop](#the-loop-log) events and exit |
+
+The environment variables `AITASKS_MONITOR_SERVER`, `AITASKS_AGENT_MARKS_FILE` and `AITASKS_AGENT_MARK_TTL_DAYS` apply as in [monitor]({{< relref "/docs/tuis/monitor/reference" >}}#environment-variables), and `AITASKS_REVIEW_LOOP_LOG_DIR` moves the [loop log](#the-loop-log).

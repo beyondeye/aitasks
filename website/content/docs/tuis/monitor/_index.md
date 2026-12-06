@@ -2,12 +2,12 @@
 title: "Monitor"
 linkTitle: "Monitor"
 weight: 15
-description: "tmux pane monitor and orchestrator TUI — the dashboard of the ait tmux IDE"
+description: "tmux pane monitor TUI: the dashboard of the aitasks tmux environment"
 maturity: [stable]
 depth: [intermediate]
 ---
 
-The `ait monitor` command launches an interactive TUI that shows every pane in the current tmux session, categorized as code agents, TUIs, or other panes, with a live preview of the focused pane and keystroke forwarding. It is the dashboard of the ait tmux-based development environment: from a single window you can watch agents work, jump to any other TUI, and interact with running processes without leaving the monitor.
+`ait monitor` is the dashboard of the aitasks tmux environment. It lists the code agents and other panes of your aitasks tmux sessions and shows a live preview of the selected pane. From that one window you can see which agents need you, type into any pane, and jump to another TUI.
 
 {{< static-img src="imgs/home/monitor.svg" alt="Monitor TUI showing the pane list and live preview" caption="The ait monitor dashboard with categorized panes and live preview." >}}
 
@@ -15,78 +15,34 @@ The `ait monitor` command launches an interactive TUI that shows every pane in t
 > TUI for the in-place editor, or open
 > [Settings → Shortcuts]({{< relref "/docs/tuis/settings#shortcuts-s" >}}).
 
-## Tutorial
+## Where it runs
 
-### Launching the Monitor
+[`ait ide`]({{< relref "/docs/installation/terminal-setup" >}}) opens monitor in the `monitor` window of the tmux session named by `tmux.default_session`. Inside a tmux session you already have, run `ait monitor`. [How to Start the Monitor]({{< relref "/docs/tuis/monitor/how-to" >}}#how-to-start-the-monitor) has both, and [How to Handle a Session-Name Mismatch]({{< relref "/docs/tuis/monitor/how-to" >}}#how-to-handle-a-session-name-mismatch) covers a session with another name.
 
-The recommended way to start monitor is via [`ait ide`]({{< relref "/docs/installation/terminal-setup" >}}):
+## Layout
 
-```bash
-ait ide
-```
+The monitor window has five areas, from top to bottom:
 
-`ait ide` creates (or attaches to) the tmux session whose name is configured in `tmux.default_session` and opens a monitor window in one step. Because it always passes an explicit session name, it bypasses the [Session Rename Dialog](reference/#session-name-fallback-dialog).
-
-To launch the monitor standalone from inside an existing tmux session:
-
-```bash
-ait monitor
-```
-
-If the current tmux session's name does not match the configured `tmux.default_session` and the configured session does not already exist, monitor offers to rename the current session. See [How to handle a session-name mismatch](how-to/#how-to-handle-a-session-name-mismatch) for details.
-
-### Understanding the Layout
-
-The monitor window has five stacked areas from top to bottom:
-
-1. **Header** — application title bar
-2. **Session bar** — shows the tmux session name monitor is watching, how many agents are awaiting input / done / idle, and the current auto-switch state
-3. **Pane list zone** — scrollable list of tmux panes grouped by category (agents, TUIs, others)
-4. **Preview area** — live rendering of the focused pane plus a content-header label; forwards keystrokes directly to tmux when focused. When the selected agent has a shadow companion, this area splits into two side-by-side columns: the **preview zone** on the left and the **shadow zone** on the right
-5. **Footer** — dynamic keybinding help
+1. **Header**: the title bar.
+2. **Session bar**: the session being watched, how many agents are waiting for input, done or idle, whether auto-switch is on, and a desync note such as `· desync: aitask-data 3↓` when `aitask-data` or `main` is behind its remote. The [Syncer]({{< relref "/docs/tuis/syncer" >}}) pulls and pushes those branches.
+3. **Pane list**: one card per pane, agents first. TUI windows are not listed; [Pane Classification]({{< relref "/docs/tuis/monitor/reference" >}}#pane-classification) says which windows count as agents. An agent's card says whether it is working, waiting for you, idle or done ([How to Read the Pane List]({{< relref "/docs/tuis/monitor/how-to" >}}#how-to-read-the-pane-list)).
+4. **Preview**: the selected pane's live output. When the selected agent has a [shadow agent]({{< relref "/docs/concepts/shadow-agent" >}}) and the terminal is wide enough, this area splits into the agent's preview on the left and the shadow's on the right.
+5. **Footer**: the keys you can press now.
 
 {{< static-img src="imgs/aitasks_monitor_layout_annotated.svg" alt="Monitor with numbered callouts on the header, session bar, pane list, preview and shadow columns, and footer" caption="The parts of the monitor layout, numbered as in the list above." >}}
 
-The **pane list** classifies each tmux window in the session:
+Monitor normally reads pane status from a background status server shared by the monitors and minimonitors on the same tmux server and framework version, and scans the panes by itself when it cannot use one ([The shared status server]({{< relref "/docs/tuis/monitor/reference" >}}#the-shared-status-server)).
 
-- **Agents** — windows whose names start with a configured agent prefix (default `agent-`). These are running code agents invoked via `ait codeagent`.
-- **TUIs** — windows whose names are in the configured TUI list (board, codebrowser, settings, monitor, minimonitor, brainstorm, stats, syncer) or start with `brainstorm-`.
-- **Others** — shells, logs, and any other tmux window.
+## Zones
 
-Each card in the pane list shows the window name, a category badge, a status badge with a matching colored dot (`Active`, `PROMPT`, `DONE`, or `IDLE` — see [How to Read the Pane List](how-to/#how-to-read-the-pane-list)), and, for agent panes carrying a task ID in the window name, the task number.
+Your keys reach one of three zones: the pane list, the preview, or the shadow column when there is one. **Tab** and **Shift+Tab** move between them. In the pane list, **Up** and **Down** select a card, and monitor's own [keyboard shortcuts]({{< relref "/docs/tuis/monitor/reference" >}}#keyboard-shortcuts) act on it. In the preview and the shadow column, the keys you type go to that pane, except **Tab**, **Shift+Tab** and a few combinations monitor cannot pass on, so you can answer an agent or run a command without switching windows; the column that receives your keys shows a green `LIVE` badge, or a yellow `PAUSED` one while it is scrolled back. [Zone Model]({{< relref "/docs/tuis/monitor/reference" >}}#zone-model) has the rules.
 
-Monitor does not scan the panes itself: it reads their status from a background
-status server that it shares with every other monitor and minimonitor on the
-same tmux server. See [How the Shared Status Server Works]({{< relref "/docs/tuis/monitor/how-to" >}}#how-the-shared-status-server-works).
+## Other TUIs
 
-The **preview zone** shows the content of the focused pane in real time. When you focus it, every keystroke you type is forwarded directly to the underlying tmux pane, so you can interactively control whatever is running there — answer an agent's question, run a shell command, scroll a log — without switching tmux windows.
-
-### Navigating the Monitor
-
-All navigation is keyboard-driven. Monitor uses a **zone model**: focus lives in the pane list zone, the preview zone, or the shadow zone, and `Tab` cycles between them. The shadow zone is only part of the cycle when the selected agent has a shadow companion and the terminal is wide enough to show both columns — otherwise `Tab` moves between the pane list and the preview exactly as before.
-
-- **Tab** / **Shift+Tab** — Cycle focus between the pane list zone, the preview zone, and (when available) the shadow zone
-- **Up** / **Down** — Move focus between cards in the pane list zone
-- **Enter** (pane list zone) — Send an `Enter` keystroke to the focused tmux pane (useful to unblock an agent waiting for input without switching away)
-- **Enter** (preview zone) — Send an `Enter` keystroke to the focused tmux pane, same as above
-- Any other key in the **preview zone** — Forwarded to the tmux pane (characters, Ctrl-combinations, arrow keys, Escape, etc.)
-- Any other key in the **shadow zone** — Forwarded to the *shadow* pane instead, so you can talk to the shadow without leaving the monitor
-- **q** — Quit the monitor
-
-The zone that currently has focus is the one your keystrokes reach. It is marked by a highlighted border and a green `LIVE` badge in that column's header, so the target is never ambiguous.
-
-### Jumping to Another TUI
-
-Press **j** from any zone to open the TUI switcher overlay. The overlay lists the TUIs that are integrated with the tmux workflow (board, trails, codebrowser, settings, stats, syncer and more — see [Navigating between TUIs]({{< relref "/docs/tuis" >}}#navigating-between-tuis) for the full list). Select one and monitor either focuses the existing tmux window running that TUI or creates a new window and launches it. This is the fastest way to move between the ait dashboard and any other TUI without leaving tmux.
-
-Opened from any other TUI, the switcher also offers **Shift+M** (`M`), which adds a minimonitor beside that TUI — see [How to Add a Minimonitor Beside Any TUI]({{< relref "/docs/tuis/minimonitor/how-to" >}}#how-to-add-a-minimonitor-beside-any-tui). It is not offered here, since monitor is the dashboard itself.
-
-When `aitask-data` or `main` falls behind origin, the monitor's session bar appends a compact desync summary (e.g., `· desync: aitask-data 3↓`). For an interactive surface that pulls/pushes/syncs the same refs, see the [Syncer]({{< relref "/docs/tuis/syncer" >}}).
+In the pane list, **j** opens the TUI switcher, which focuses or opens any other aitasks TUI ([How to Jump to Another TUI]({{< relref "/docs/tuis/monitor/how-to" >}}#how-to-jump-to-another-tui)). [Minimonitor]({{< relref "/docs/tuis/minimonitor" >}}) is the narrow companion that sits beside each agent; the switcher's **Shift+M**, which adds one beside a TUI, is not offered from monitor.
 
 {{< static-img src="imgs/aitasks_tui_switcher_from_monitor.svg" alt="TUI switcher dialog opened from monitor" caption="The TUI switcher opened from monitor, where Shift+M is not offered." >}}
 
-For the complete list of keybindings and configuration options, see the [Reference](reference/).
-
 ---
 
-**Next:** [How-To Guides](how-to/) — step-by-step flows. Or go straight to the [Reference](reference/) for keybindings and configuration.
+**Next:** [How-To Guides]({{< relref "/docs/tuis/monitor/how-to" >}}) for step-by-step jobs, or the [Reference]({{< relref "/docs/tuis/monitor/reference" >}}) for every key, setting and rule.

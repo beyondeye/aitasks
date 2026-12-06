@@ -9,6 +9,8 @@ depth: [advanced]
 
 ### Keyboard Shortcuts
 
+Each key works in the zone named in its Context column ([Zone Model](#zone-model)). These are the default bindings; `?` opens the editor that rebinds them.
+
 #### Zone Navigation
 
 | Key | Action | Context |
@@ -17,44 +19,46 @@ depth: [advanced]
 | `Shift+Tab` | Cycle focus to the previous zone | Global |
 | `Up` | Focus the previous card in the pane list | Pane list zone |
 | `Down` | Focus the next card in the pane list | Pane list zone |
-| `q` | Quit monitor | Global |
+| `q` | Quit monitor | Pane list zone |
 
 #### Pane Interaction
 
 | Key | Action | Context |
 |-----|--------|---------|
 | `Enter` | Send an `Enter` keystroke to the focused tmux pane | Pane list zone |
-| `Enter` | Send an `Enter` keystroke to the focused tmux pane | Preview zone |
-| Any other key | Forwarded to the focused tmux pane (characters, Ctrl-combos, arrows, Escape) | Preview zone |
+| `Enter` | Send an `Enter` keystroke to the pane the zone shows: the focused pane in the preview, its shadow in the shadow zone | Preview and shadow zones |
+| Any other key except `Tab` and `Shift+Tab` | Forwarded to the pane the zone shows when monitor can translate it: characters, Ctrl combinations, Escape, Backspace, Space, the arrows, Home, End, Page Up, Page Down, Insert, Delete and F1–F12. Any other key, such as Shift with an arrow, is not sent | Preview and shadow zones |
 | `s` | Switch tmux focus to the focused pane (`tmux switch-client`) | Pane list zone |
 | `i` | Show the task detail dialog for the focused agent pane (requires a task ID in the window name) | Pane list zone |
-| `k` | Kill the focused pane after confirmation (`tmux kill-pane`) — or, when it is a [frozen]({{< relref "/docs/tuis/frozenagent" >}}) agent, drop its record and capture | Pane list zone |
+| `k` | Kill the focused pane after confirmation. When no other pane is left in its window apart from monitors, minimonitors, shadows and scratchpads, the whole window closes, its monitor and minimonitor companions included; otherwise only the pane closes. The agent's bound shadow and scratchpad panes close too, wherever they are. On a [frozen]({{< relref "/docs/tuis/frozenagent" >}}) agent, `k` instead drops its record and capture | Pane list zone |
 | `n` | Pick the next ready sibling task for the focused agent pane | Pane list zone |
 | `R` | Restart the task running in the focused agent pane. On a [frozen]({{< relref "/docs/tuis/frozenagent" >}}) agent it only says where restore and re-pick are: press `s` to switch to its viewer, then `R` or `P` there | Pane list zone |
 | `L` | Open the log for the focused pane in a separate viewer | Pane list zone |
+| `d` | Cycle the focused pane's idle-detection mode: from the default to strict (`=`), then ANSI-stripped (`≈`), then back to the default. The card's glyph is yellow while the pane has its own mode | Pane list zone |
 | `c` | Pick the shadow's concerns for the focused agent and copy the selected ones to the clipboard (inside the picker: `r` rejects a concern, `t` spins one off as its own draft task, `e` edits the outgoing payload before it is copied, `R` reviews the rejected list, `u` shows any lines that could not be parsed) | Pane list zone |
 | `e` | Launch a shadow companion agent for the focused agent pane | Pane list zone |
 | `E` | Launch a shadow companion agent, choosing the code agent and model first | Pane list zone |
-| `Space` | Cycle the mark on the focused agent: unmarked → prioritized (`★`) → parked (`P`) → unmarked. Stored per user and shared across all your projects | Pane list zone |
-| `P` | Hide or show parked **and frozen** agents in the pane list — one filter over both (in-memory, per monitor instance) | Pane list zone |
+| `Space` | Cycle the mark on the focused agent: unmarked → prioritized (`★`) → parked (`P`) → unmarked. See [Agent marks](#agent-marks) | Pane list zone |
+| `P` | Hide or show parked and frozen agents in the pane list. One filter covers both. It lasts until this monitor quits and affects no other monitor | Pane list zone |
 | `f` | Freeze the focused agent: its process ends, its output is captured and kept (confirms first) | Pane list zone |
 | `Z` | Freeze every agent on this machine, across all projects and including parked ones (confirms, naming the count) | Pane list zone |
-| `h` | Harvest the focused agent into the repository's [sitrep]({{< relref "/docs/workflows/sitrep" >}}) list, show what was captured, then offer to close it — **Close agent** for a live agent, **Drop** for a frozen one (which also deletes its capture), or **Keep**. The dialog names the outcome: `Harvested: N added, M existing`, `Nothing to harvest (<reason>)`, `Harvested: N added, M existing — output kept for sitrep review (<items>)` or `Nothing new to harvest (<reason>) — output kept for sitrep review (<items>)` when part of the output could not be read, or `HARVEST FAILED: <reason> — the agent is kept`, which offers no close. **Close agent** closes only the agent's pane and its shadow and scratchpad panes; when the agent was frozen, restored or restarted after the harvest, nothing is closed and `h` must be pressed again. A live `agent-sitrep` window is not harvested (`Sitrep agent — not harvested`); the dialog only offers to close it | Pane list zone |
+| `h` | Harvest the focused agent into the repository's [sitrep]({{< relref "/docs/workflows/sitrep" >}}) list, show what was captured, then offer to close it. See [Harvest (h)](#harvest-h) | Pane list zone |
 | `S` | Open the [sitrep]({{< relref "/docs/workflows/sitrep" >}}) window of the focused agent's repository, or switch to it if it is already open | Pane list zone |
 
 #### Monitor Controls
 
 | Key | Action | Context |
 |-----|--------|---------|
-| `j` | Open the TUI switcher overlay | Global |
-| `r` | Refresh the pane list and preview immediately | Global |
-| `F5` | Refresh the pane list and preview immediately (alias for `r`, hidden in footer) | Global |
-| `z` | Cycle the preview size through S / M / L presets | Global |
-| `t` | Scroll the last-focused preview column (agent or shadow) to its tail (newest output) | Global |
-| `a` | Toggle auto-switch mode (focus agents needing attention; prompts first, completed agents skipped) | Global |
-| `M` | Toggle the multi-session view ON/OFF (see [Multi-session view](#multi-session-view)) | Global |
+| `j` | Open the TUI switcher overlay | Pane list zone |
+| `r` | Refresh the pane list and preview immediately | Pane list zone |
+| `F5` | Refresh the pane list and preview immediately (alias for `r`, hidden in footer) | Pane list zone |
+| `z` | Cycle the preview size through the six [presets](#preview-size-presets) | Pane list zone |
+| `t` | Scroll the last-focused preview column (agent or shadow) to its tail (newest output) | Pane list zone |
+| `A` | Toggle auto-switch mode: move the focus to agents that need you, prompts first, then the agent idle longest. Parked and frozen agents and idle agents whose task is done are skipped; a done agent waiting at a prompt is not | Pane list zone |
+| `M` | Toggle the multi-session view ON/OFF (see [Multi-session view](#multi-session-view)) | Pane list zone |
+| `?` | Open the shortcut editor to rebind keys | Pane list zone |
 
-> **Note:** In the preview zone, every keystroke that is not handled by a global binding is forwarded to the tmux pane via `tmux send-keys`. Special keys (Enter, Escape, Backspace, arrows, Space, Delete, Home, End, PageUp/Down) and Ctrl-combinations are translated; regular characters are sent literally.
+> **Note:** In the preview and shadow zones, the keys you type go to the tmux pane, except `Tab`, `Shift+Tab` and the keys monitor cannot translate, such as Shift with an arrow, so the monitor's own keys work only in the pane list. Regular characters are sent literally; Ctrl combinations and the special keys (Enter, Escape, Backspace, Space, the arrows, Home, End, Page Up, Page Down, Insert, Delete, F1–F12) are translated.
 
 #### Mouse Interactions
 
@@ -65,41 +69,105 @@ depth: [advanced]
 | Scroll wheel | Scroll the focused zone |
 | Click dialog buttons | Activate the action (Confirm/Cancel on kill, next-sibling, task-info dialogs) |
 
+### Harvest (h)
+
+`h` works on agent cards only. It saves the focused agent's output into the [sitrep]({{< relref "/docs/workflows/sitrep" >}}) list of the agent's repository, then opens a dialog headed `Harvest agent: <window>`, or `Harvest frozen agent: <window>`.
+
+A notification names the outcome:
+
+- `Harvested: N added, M existing`
+- `Nothing to harvest (<reason>)`
+- `Harvested: N added, M existing — output kept for sitrep review (<items>)` or `Nothing new to harvest (<reason>) — output kept for sitrep review (<items>)`, when part of the output could not be read and was saved for review
+- `HARVEST FAILED: <reason> — the agent is kept`
+- `Sitrep agent — not harvested`, for a live `agent-sitrep` or `agent-sitrep-<n>` window, which is never harvested
+
+The dialog lists the items it saved, any warnings and review items, or `No new items.` For a live agent that still looks active it adds `The agent still looks active: output after this capture is not kept.` For a frozen agent whose harvest succeeded it adds a `Sitrep:` line with the agent's sitrep state, when that state can be read within 3 seconds.
+
+After a successful harvest the dialog offers **Close agent** for a live agent, **Drop** for a frozen one (which also deletes its capture), and **Keep**. For a live `agent-sitrep` or `agent-sitrep-<n>` window it saves nothing and offers the same **Close agent** and **Keep**. **Close agent** closes only the agent's own pane and its bound shadow and scratchpad panes. It never closes the window itself, but tmux closes a window that is left with no panes. A minimonitor left alone in the window then closes itself, as [Closing when it is alone]({{< relref "/docs/tuis/minimonitor/reference" >}}#closing-when-it-is-alone) describes. When the agent was restored or restarted after the harvest, nothing is closed and the warning reads `The agent in <window> changed since the harvest — not closed; press h again`. When it was frozen after the harvest, nothing is closed either, and the warning usually reads `<window> is no longer a live agent — not closed` (a freeze monitor has not seen yet gets the restore warning instead). A **Drop** whose frozen record changed after the harvest is refused with `<window> changed since the harvest — not dropped; press h again`.
+
+When the harvest fails, the dialog shows `Error: <reason>` and `Harvest stopped before closing the agent.`, and its only button, **Close**, closes the dialog and keeps the agent.
+
 ### Zone Model
 
 Monitor uses a three-zone model. Focus lives in one of:
 
-| Zone | Widget | Behavior |
-|------|--------|----------|
-| `PANE_LIST` | `VerticalScroll` of `PaneCard` widgets | Up/Down navigate between cards; Enter sends an `Enter` keystroke to the focused pane |
-| `PREVIEW` | `PreviewPanel` inside a `ScrollableContainer` | All non-bound keys are forwarded to the focused pane; a fast-refresh timer (300 ms) updates the preview while this zone is active |
-| `SHADOW` | A second `PreviewPanel` in the right-hand column | All non-bound keys are forwarded to the selected agent's **shadow** pane; the same 300 ms fast-refresh timer follows this column while it is active |
+| Zone | Area | Behavior |
+|------|------|----------|
+| Pane list | The scrollable list of pane cards | Up/Down navigate between cards; Enter sends an `Enter` keystroke to the focused pane |
+| Preview | The preview column | Every key except `Tab` and `Shift+Tab` is forwarded to the focused pane, within the keys listed under [Pane Interaction](#pane-interaction); a fast-refresh timer (300 ms) updates the preview while this zone is active |
+| Shadow | A second preview column on the right | Every key except `Tab` and `Shift+Tab` is forwarded to the selected agent's shadow pane, within the same keys; the same 300 ms fast-refresh timer follows this column while it is active |
 
-`Tab` and `Shift+Tab` cycle between these zones. The active zone is reflected in the widget borders and in the header label above each preview column, which shows a green `LIVE` badge for the zone that currently receives keystrokes.
+`Tab` and `Shift+Tab` cycle between these zones. The active zone is reflected in the borders and in the header label above each preview column, which shows a green `LIVE` badge for the zone that currently receives keystrokes. A column scrolled back from its newest output shows a yellow `PAUSED` badge instead, whichever zone is active.
 
-The `SHADOW` zone is **skipped** by `Tab` unless the selected agent has a bound shadow companion *and* the side-by-side split fits: the shadow column is sized to the real shadow pane's width so its content renders unwrapped, and the split is suppressed when it would leave the agent column narrower than 40 columns. If the shadow disappears while the zone is focused, the column holds for a short grace window (2 refreshes) showing a `(shadow unavailable)` placeholder before falling back to `PREVIEW`; keystrokes are dropped — never redirected to the agent — while it is absent.
+`Tab` skips the shadow zone unless the selected agent has a bound shadow companion and the side-by-side split fits. The shadow column is sized to the real shadow pane's width so its content renders unwrapped, and the split is suppressed when it would leave the agent column narrower than 40 columns. If the shadow disappears while the zone is focused, the column holds for a short grace window (2 refreshes) showing a `(shadow unavailable)` placeholder before falling back to the preview zone. While the shadow is absent, keystrokes are dropped and never redirected to the agent.
 
 ### Pane Classification
 
-`discover_panes()` in `tmux_monitor.py` categorizes every window in the monitored tmux session:
+Monitor sorts every window of the sessions it watches into one of three categories:
 
 | Category | Rule |
 |----------|------|
 | **Agent** | Window name starts with any prefix listed in `tmux.monitor.agent_window_prefixes` (default `agent-`) |
-| **TUI** | Window name is one of the framework TUIs (board, codebrowser, settings, brainstorm, monitor, minimonitor, stats, syncer), a custom name listed in `tmux.monitor.tui_window_names`, OR starts with `brainstorm-` |
+| **TUI** | Window name is one of the framework's own TUI windows, such as `board`, `trails`, `monitor`, `minimonitor`, `codebrowser`, `settings`, `brainstorm`, `stats`, `syncer`, `applink`, `chatlink`, `frozenagent`, `scratchpad` and the git TUI's `git` window, a custom name listed in `tmux.monitor.tui_window_names`, OR starts with `brainstorm-` |
 | **Other** | Anything that does not match the rules above (shells, logs, ad-hoc windows) |
 
-Agent panes whose window name contains a task ID (e.g., `agent-t42-claudecode`) are linked to the corresponding task file — that is what powers the `i` (Task Info) and `n` (Next Sibling) shortcuts.
+An agent pane is linked to a task file when its window name is `agent-pick-<id>`, `agent-qa-<id>` or `agent-resume-<id>`, where `<id>` is a task number or a child task's number, such as `agent-pick-42` or `agent-pick-42_1`. That link is what powers the `i` (Task Info) and `n` (Next Sibling) shortcuts.
 
 ### Pane Order
 
 The pane list is ordered by, in this precedence:
 
-1. **tmux session** — panes are always grouped by session first, so a pane in a later session never rises above an earlier session's panes, however its name sorts. In the [multi-session view](#multi-session-view) this is what the `── <session_name> ──` divider rows follow.
-2. **tmux window name**, compared **naturally** — runs of digits compare as numbers, not as text. So `agent-pick-2` precedes `agent-pick-9`, `agent-pick-10` and `agent-pick-20`, and a child task's window follows its parent's (`agent-pick-100`, `agent-pick-100_1`, `agent-pick-101`). The window *index* is deliberately not used here: it only records the order the windows were created in, whereas the name is what the cards display and what carries the task ID.
-3. **window index, then pane index** — the tiebreak when two windows share a name, so the order is total and stable across refreshes. These also compare numerically.
+1. **tmux session.** Panes are always grouped by session first, so a pane in a later session never rises above an earlier session's panes, however its name sorts. In the [multi-session view](#multi-session-view) this is what the `── <session_name> ──` divider rows follow.
+2. **tmux window name**, compared naturally: runs of digits compare as numbers, not as text. So `agent-pick-2` precedes `agent-pick-9`, `agent-pick-10` and `agent-pick-20`, and a child task's window follows its parent's (`agent-pick-100`, `agent-pick-100_1`, `agent-pick-101`). The window index is not used here, because it only records the order the windows were created in, while the name is what the cards display and what carries the task ID.
+3. **window index, then pane index.** These break the tie when two windows share a name, so the order is total and stable across refreshes. They also compare numerically.
 
 Both `ait monitor` and [`ait minimonitor`]({{< relref "/docs/tuis/minimonitor" >}}) sort with the same key, so their lists cannot disagree. The order is not configurable.
+
+### Agent cards
+
+Each card in the pane list stands for one tmux pane. The list has two sections, each shown only when it holds a card: `CODE AGENTS (N)` for agent panes and `OTHER (N)` for every other listed pane ([Pane Classification](#pane-classification)). Windows classified as TUIs are not listed, and neither are companion and helper panes: a monitor or minimonitor, a shadow agent, a scratchpad and the sitrep TUI.
+
+#### A live agent's card
+
+The first row reads, from the left:
+
+| Part | Form | Meaning |
+|------|------|---------|
+| Mark | `★`, `P` or dim `☆` | Prioritized, parked, or neither ([Agent marks](#agent-marks)). The column is always present, so rows never shift when a mark changes |
+| State dot | `●`, or a hollow `○` beside `ASKED?` | Coloured like the status badge |
+| Shadow marker | `◆` or `◆!` | Shown only when a shadow agent is bound to the pane, coloured by the shadow's own status with the badge colours below. `◆!` means the shadow's newest concern block has not been opened with `c` yet ([The shadow concern picker](#the-shadow-concern-picker)). Opening the picker clears it, whether or not you confirm. A clean round clears it once that agent is selected, and so does a `c` that reports a complete block it cannot parse |
+| Idle-detection glyph | `≈` or `=` | How the pane's output is compared to tell whether it changed: `≈` ignores colour and other terminal escape codes, `=` compares it exactly. Dim when the pane follows `tmux.monitor.compare_mode_default`, yellow when `d` gave it its own mode |
+| Window | `<window index>:<window name> (<pane index>)` | |
+| Status badge | see below | |
+| Gate summary and phase | `gates: …  phase: …` | Only when the window name carries a task ID ([Agent Card Status Row](#agent-card-status-row)) |
+
+When the window name carries a task ID and the task file can be read, a second row shows `t<id>: <title>`.
+
+The status badge and the dot show one of five states:
+
+| Badge | Colour | Means |
+|-------|--------|-------|
+| `Active` | green | The pane's output changed within the idle threshold |
+| `PROMPT <t>` | bold magenta | The agent is waiting for your input |
+| `ASKED? <t>` | magenta, with the hollow dot `○` | A question from this pane's project is waiting in a Codex pane started by hand, and this pane is one that could hold it; the monitor cannot tell which pane it is in |
+| `DONE <t>` | blue | The pane's task is finished |
+| `IDLE <t>` | yellow | The output has not changed for longer than `tmux.monitor.idle_threshold_seconds` (default 5 seconds) |
+
+`<t>` is the time since the monitor last saw the pane's output change, not how long the pane has been in its current state, so a quiet pane whose task was just archived can already read `DONE 83m`. It takes at most four characters: seconds up to `999s`, then whole minutes up to `240m`, then whole hours, capped at `999h`, always rounded down.
+
+When more than one state applies, `PROMPT` and `ASKED?` win over `DONE`, and `DONE` wins over `IDLE`. A pane waiting on you therefore reads `PROMPT` even when its task is finished. `DONE` comes from the task, not from the pane: the task's status reads `Done`, or its file has moved into `aitasks/archived/`. An agent still printing output after its task was archived reads `DONE`, a stuck agent whose task is still open reads `IDLE`, and only a pane whose window name carries a task ID can read `DONE`. While the task file cannot be found, for instance during a slow or interrupted archive, monitor keeps looking for it, with checks 5, 15 and 60 seconds apart and then every 5 minutes, so the card turns `DONE` at the first check after the archived file appears, within about 5 minutes, without a restart.
+
+The `CODE AGENTS (N)` header repeats the dot colours as a legend, and shows `⟳ AUTO` while auto-switch is on:
+
+```text
+CODE AGENTS (5)  ⟳ AUTO  (● active ● prompt ● idle ● done)
+```
+
+#### Parked, frozen and other cards
+
+- **Parked**: `P <window index>:<window name> (<pane index>)  parked`, with `parked` dimmed, and nothing else: no state dot, no status, no gate summary, no title. Monitor does not capture a parked pane at all, so it has no current status to show.
+- **Frozen**: the mark followed by a bold cyan `F`, the window, then a dim `frozen`, and the title row when the task has one. There is no state dot, status, gate summary or phase. Once [sitrep]({{< relref "/docs/workflows/sitrep" >}}) has read what was kept of the agent's output, its state replaces the word `frozen`: `unharvested`, `drop ok`, `drop ok, triage`, `drop ok, triaged`, `drop ok, closed`, `drop ok, review`, `drop ok, ?` or `sitrep ?`. [Freeze and restore agents]({{< relref "/docs/workflows/freeze-and-restore-agents" >}}#freeze-an-agent-and-bring-it-back) says what each one means. An agent that is both frozen and parked shows the frozen card.
+- **Other**: a dim `○`, the window, and the pane's current command, such as `○ 3:logs (0)  tail`.
 
 ### Agent Card Status Row
 
@@ -110,42 +178,74 @@ For a linked agent pane, the status row ends with two task-derived fields, in th
 | Gate summary | `gates: 1/4 pass, 1 pending` | Omitted when the task declares no gates |
 | Workflow phase | `phase: IMPLEMENT` | Omitted when no phase resolves |
 
-Phase values are `PLAN`, `IMPLEMENT`, `POSTIMPL`, or an `unknown (…)` variant that names why the phase could not be determined (gate recording off, ledger-only, or waiting). A trailing `⏸` means the agent is waiting for input; it can appear on any phase, including an unknown one.
+Phase values are `PLAN`, `IMPLEMENT`, `POSTIMPL`, or an `unknown` form that says why the phase could not be determined:
 
-Both fields are **advisory** — nothing in the monitor is gated on them. Monitor renders the phase in its labelled form; [minimonitor]({{< relref "/docs/tuis/minimonitor/how-to" >}}#how-to-read-the-agent-list) merges the same two fields onto one label-free line to fit its narrower pane.
+| Phase | Means |
+|-------|-------|
+| `PLAN` | The task is in planning: its plan is not approved yet |
+| `IMPLEMENT` | The plan is approved and the task is being implemented; the implementation has not passed review yet |
+| `POSTIMPL` | The implementation passed review; the task is at merge or archival |
+| `unknown (gate recording off)` | The task's execution profile records no gate runs, so there is nothing to read the phase from |
+| `unknown (ledger only)` | The framework has no prompt markers for the pane's code agent, so only the gate runs recorded in the task can give the phase, and they give none |
+| `unknown ⏸` | The agent is waiting for input, and the phase cannot be told |
+| `unknown (agent unresolved)` | The phase cannot be told, and the code agent in the pane could not be identified |
+
+A trailing `⏸` means the agent is waiting for input; it follows a known phase, and an unknown phase shows it only as `unknown ⏸`. After a known phase or `unknown (gate recording off)`, ` (agent unresolved)` means the code agent in the pane could not be identified, and ` (no prompt markers)` that the framework has no prompt markers for that code agent, so the phase comes only from the gate runs recorded in the task. ` (agent unresolved)` can also follow `unknown ⏸`.
+
+Both fields are advisory: nothing in the monitor is gated on them. Monitor renders the phase in its labelled form; [minimonitor]({{< relref "/docs/tuis/minimonitor/reference" >}}#agent-list) merges the same two fields onto one label-free line to fit its narrower pane.
+
+### Agent marks
+
+A mark is a note you leave on an agent: `Space` cycles it through unmarked, prioritized (`★`) and parked (`P`). In monitor `Space` marks the focused card; in [minimonitor]({{< relref "/docs/tuis/minimonitor/reference" >}}#agent-marks) it always marks the agent that minimonitor follows. An agent is prioritized or parked, never both.
+
+- **Store.** Marks are kept per user, outside every repository, in `~/.config/aitasks/agent_marks.json`. Set `AITASKS_AGENT_MARKS_FILE` to use another file.
+- **Key.** Each mark belongs to one pair of project root and tmux window name. The project root is compared after resolving symlinks, and the tmux session name is not part of the key, so two projects that run agent windows with the same name never share a mark.
+- **Visibility.** Every monitor and minimonitor of every project reads the same store and reads it again when it changes, so a mark set in one shows in the others without a restart. Marks survive restarting the TUIs.
+- **Age.** A prioritized mark older than 2 days is dropped. `AITASKS_AGENT_MARK_TTL_DAYS` sets another number of days; a missing, non-numeric, zero or negative value means 2. Parked marks never expire on age.
+- **Departed agents.** Open monitors and minimonitors also drop the marks, of both kinds, of agent windows that are gone from their project's tmux session (closed, or renamed so they are no longer agent windows). A project's marks are checked only when at least one of its sessions on this tmux server was listed, and no marks are checked while an agent on the server cannot be matched to a project. A project with no listed session keeps every mark, whether its sessions are not running, are on another tmux server or could not be read. This cleanup runs in the background, the first time no sooner than one minute after a TUI starts, then no more often than every 10 minutes.
+
+A prioritized mark only changes how the card looks: it does not reorder the list or change any counter. A parked mark changes what the monitors do with the agent:
+
+- Monitor stops capturing and classifying its pane, and shows the [parked card](#parked-frozen-and-other-cards). Its preview reads `This agent is parked — press Space to unpark it.`
+- It leaves the `awaiting` / `done` / `idle` counters and is counted as `N parked` instead (`Np` in minimonitor); see [Multi-session view](#multi-session-view).
+- Auto-switch never selects it.
+- `P` in monitor hides it, together with frozen agents. Parking an agent while `P` hides them shows `Parked <window> — hidden. Press P to show parked/frozen agents, then Space to unpark.` Minimonitor's `active` filter hides it, and its `inactive` filter shows it.
+- Monitor offers no shadow concerns for it.
+- A minimonitor that follows a parked agent still captures it, so its pinned card stays live.
 
 ### Multi-session view
 
-By default both `ait monitor` and [`ait minimonitor`]({{< relref "/docs/tuis/minimonitor" >}}) aggregate every active code agent across every aitasks tmux session on this tmux server into a **single unified list**. Each session is attributed to a project in this order:
+By default both `ait monitor` and [`ait minimonitor`]({{< relref "/docs/tuis/minimonitor" >}}) aggregate every code agent across every aitasks tmux session on this tmux server into one unified list. Each session is attributed to a project in this order:
 
 1. **Session ownership.** `ait ide` records which project owns the session it starts or attaches to. That record lives on the session itself and disappears with it. When present, it decides the project outright, so a pane that has `cd`'d into another repository does not move the session.
-2. **Pane vote.** For a session with no ownership record, the project that most of its panes' working directories sit inside (a directory with an ancestor containing `aitasks/metadata/project_config.yaml`). A tie goes to the alphabetically first project path, so the order in which tmux lists the panes never matters.
+2. **Pane vote.** For a session with no ownership record, the project whose directory (the one holding `aitasks/metadata/project_config.yaml`) contains most of its panes' working directories. A tie goes to the alphabetically first project path, so the order in which tmux lists the panes never matters.
 3. **Legacy variable.** If no pane is inside a project, the `AITASKS_PROJECT_<session>` tmux global environment variable.
 
 `ait ide` never takes over a session that belongs to another project. If the configured session name is already in use by a different project, it stops without changing that session and tells you to start this project in its own session with `ait ide --session NAME`.
 
-Press `M` inside either TUI to toggle the multi-session view ON/OFF for that TUI instance. The toggle is in-memory only and applies to the current TUI process; it is not persisted to configuration and is not shared with the other TUI (toggling `M` in the main monitor does not affect a running minimonitor, and vice versa).
+Press `M` inside either TUI to toggle the multi-session view ON/OFF for that TUI instance. The toggle lasts until the TUI quits and is not saved. It is not shared with the other TUI: toggling `M` in the main monitor does not affect a running minimonitor, and the reverse holds too.
 
-**How each TUI renders the unified list:**
+How each TUI renders the unified list:
 
-- **`ait monitor`** — groups agents belonging to the same session under a thin `── <session_name> ──` divider row, and prefixes each agent row with a short magenta `[project]` tag derived from the project-root basename. Title bar example: `tmux Monitor — 2 sessions · 5 panes · multi (attached: aitasks)  1 awaiting  2 done  1 idle`. Single-session title: `tmux Monitor — session: aitasks (5 panes)  1 idle`.
-- **`ait minimonitor`** — groups agents belonging to the same session under a `── <session_name> ──` divider row; rows themselves stay in default color with no inline tag prefix (the narrow sidebar layout favors vertical scanning of window names). Title bar example: `multi: 2s · 5a 1 awaiting 2d 1 idle`. Single-session title: `aitasks  5 agents 2d 1 idle`.
+- **`ait monitor`** groups agents belonging to the same session under a thin `── <session_name> ──` divider row. The rows carry no project tag. Session bar example: `tmux Monitor — 2 sessions · 5 panes · multi (attached: aitasks)  1 awaiting  2 done  1 idle`. Single-session bar: `tmux Monitor — session: aitasks (5 panes)  1 idle`.
+- **`ait minimonitor`** groups agents belonging to the same session under a `── <session_name> ──` divider row. The rows themselves stay in the default colour with no inline tag, so the narrow sidebar reads as a column of window names. Its session bar is hidden unless `tmux.minimonitor.session_bar` is `true` ([minimonitor reference]({{< relref "/docs/tuis/minimonitor/reference" >}}#agent-list)). Session bar example: `multi: 2s · 5a 1 awaiting 2d 1 idle`. Single-session bar: `aitasks  5 agents 2d 1 idle`.
 
-**Status counters.** Both title bars carry up to three counters — `awaiting`,
+**Status counters.** Both session bars carry up to three counters: `awaiting`,
 `done` (compressed to `Nd` in minimonitor's narrow bar), and `idle`. Each is
-omitted entirely when it is zero. The three partition the agents on the same
-precedence the card badges use — waiting for input, then done, then idle — so
-every agent is counted exactly once. An agent whose task is finished but which is
+omitted entirely when it is zero. The three never overlap: they follow the same
+precedence the card badges use (waiting for input, then done, then idle). They can add up to less than the agent count: an
+agent that is still working, or a pane with an `ASKED?` badge, is in none of
+them. An agent whose task is finished but which is
 sitting on a prompt counts as `awaiting`, matching its `PROMPT` badge.
 
 Panes with an `ASKED?` badge are not counted as `awaiting`. They get their own
 term, `N asked?`: the number of panes that might hold a waiting question, not
 the number of questions.
 
-Agents that are no longer being watched sit outside that partition, in two
+Agents that are no longer being watched sit outside those three counters, in two
 further terms: `N parked` and `N frozen` (`Np` and `Nf` in minimonitor's narrow
-bar). They are disjoint from the three above and from each other — an agent that
-is both frozen and carries a parked mark is counted once, as frozen — and both
+bar). They are disjoint from the three above and from each other: an agent that
+is both frozen and carries a parked mark is counted once, as frozen. Both
 are shown whether or not `P` (or the minimonitor's list filter) is hiding those
 rows, which makes them the one place a hidden agent is still accounted for.
 
@@ -154,9 +254,9 @@ list of the monitor's own repository has open **Pick now** items. It is omitted
 when there are none, when the repository has no sitrep list, and when the list
 cannot be read.
 
-**Cross-session focus from the main monitor:** pressing `Enter` on a pane that belongs to another session teleports the attached tmux client to that pane via `switch-client` + `select-window` + `select-pane`.
+**Cross-session focus from the main monitor:** pressing `s` on a pane that belongs to another session moves the attached tmux client to that session, window and pane. `Enter` only sends an Enter keystroke to the pane.
 
-**Handoff between the two TUIs:** pressing `m` (lowercase) inside a minimonitor switches tmux focus to the main monitor window but does **not** alter the main monitor's multi-session flag. Each TUI's `M` toggle is independent — if you want both TUIs in the same mode, toggle each one.
+**Handoff between the two TUIs:** pressing `m` (lowercase) inside a minimonitor switches tmux focus to the main monitor window and leaves the main monitor's multi-session flag as it is.
 
 If no second aitasks session exists on the tmux server, both TUIs' multi-session view is visually identical to the single-session view (one project, one session's worth of agents).
 
@@ -174,6 +274,79 @@ What you may notice:
 - If you already have a session of your own called `_ait_control`, the framework does not touch it. Monitors then attach to the project session as a fallback, and agents in that project may get black as their default colours again. Rename your session to avoid this.
 
 An agent reads the terminal's colours once, when it starts. An agent started while no terminal was attached to its session uses its own built-in colours, and keeps them until you restart it.
+
+### The shared status server
+
+Monitor and minimonitor normally do not scan the tmux panes themselves. One background process, the status server, lists the panes, captures their output and decides each agent's status, and every open monitor and minimonitor reads its results. However many of them are open, the panes are scanned once per tick. The [App Linker]({{< relref "/docs/tuis/applink/reference" >}}) reads from the same server while a paired device is streaming.
+
+- **One per tmux server and framework version.** The sessions of all your projects on one tmux server share it. For each session it applies that project's own `tmux.monitor` settings from `project_config.yaml`: the agent prefixes, TUI names, capture lines, idle threshold and idle-detection default. Projects on a different framework version get a server of their own.
+- **Tick.** The server scans only while something is connected to it. Its interval is the shortest `tmux.monitor.refresh_seconds` among the projects it serves, kept between 1 and 60 seconds, and 3 seconds when it serves none.
+- **Started on demand.** Whichever monitor, minimonitor or App Linker connects first starts it, from that project's framework files.
+- **Exit.** It exits by itself 30 seconds after the last client disconnects, or 30 seconds after it starts when no client connects. It also exits when its connection to tmux reports that the tmux server went away, and when its socket file is removed or replaced.
+- **Fallback.** When the server cannot be started or reached, each client scans the panes by itself, keeps trying to reconnect, and switches back to the server once it answers. Set `AITASKS_MONITOR_SERVER=0` to make monitor, minimonitor and the App Linker always scan by themselves.
+- **Per-instance overrides.** Starting `ait monitor` with `--interval` or `--lines`, or `ait minimonitor` with `--interval`, makes that one instance scan on its own, because the server uses the values in `project_config.yaml` for every client.
+- **Files.** The server's socket, lock and log are in the `aitasks` subdirectory of `$XDG_RUNTIME_DIR` when `XDG_RUNTIME_DIR` is set to an existing directory, otherwise in `~/.aitask/run/`. The directory is created with mode 0700 when it is missing. The files are named `monitor-<key>-<version>.sock`, `.lock` and `.log`. `<key>` identifies the tmux server. `<version>` is the framework version, or `v` followed by 12 hexadecimal characters when the version string holds characters other than letters, digits and `._+-`, or is longer than 64 characters. The log holds the server's error output and is emptied at each start.
+
+The server keeps running the code it was started with for as long as anything is connected to it. Editing or pulling framework code in a checkout therefore leaves it running the old code, and nothing detects that. [`ait upgrade`]({{< relref "/docs/commands/setup-install" >}}#ait-upgrade) stops the servers that were started from the project it upgrades, on every tmux server and at every version, and prints a `MONITOR_SERVER:` line for each server it stopped or failed to stop. `AIT_MONITOR_RESTART=0` turns that off. Open clients then start a fresh server from the new files when they reconnect. After any other code change, run `ait monitor --restart-server`.
+
+#### Listing the servers: `--server-status`
+
+`ait monitor --server-status` lists every status server of the current tmux server, at any version, and exits with status 0. It prints one line per server socket:
+
+```text
+SERVER:<socket>|pid=<pid>|started=<start time>|version=<version>|script=<path>
+```
+
+- `pid=` is the server process. More than one pid, separated by commas, means several processes claim the socket.
+- `started=` is when the process started. A server started before a framework change runs the old code.
+- `script=` is the copy of the framework the server was started from. Projects on the same framework version share one server, so this can be another checkout.
+- `-` in a field means that detail could not be read.
+
+`NO_SERVER` means no server socket was found. The next monitor or minimonitor you open starts a fresh server.
+
+#### Restarting a server: `--restart-server`
+
+`ait monitor --restart-server` stops the status server of the current tmux server for this project's framework version, then makes sure a fresh one is running. Servers of other tmux servers are never touched. Open monitors and minimonitors reconnect to the new server by themselves. Add `--wait SECS` to change how long it waits for the old server to stop (default 5 seconds).
+
+It prints one line for each step, in this order:
+
+1. **Stopping the old server**:
+   - `RETIRED:<socket>|pid=<old pid>`: the server was asked to stop and is gone.
+   - `STALE:<socket>`: a socket was left behind with no server process; there is nothing to stop.
+   - `NO_SERVER:<socket>`: there is no socket; there is nothing to stop.
+   - `RETIRE_FAILED:<socket>|<reason>`: the server was not stopped. Nothing is started, and the command exits with status 1, because a fresh start would only find the old server again. `pid=<pid>|still_running` means the server was asked to stop and was still running after the wait. Any other reason names what prevented the stop, such as `unverified` (something answers on the socket, but no server process could be identified) or `pid=<pid>|not_permitted`.
+2. **Starting the new one**:
+   - `STARTED:<socket>|<new pid>`: it started a fresh server.
+   - `RUNNING:<socket>|<pid>`: another client started one first.
+   - `UNAVAILABLE:<reason>`: no server could be started; the command exits with status 1.
+3. **Checking it**:
+   - `REPLACEMENT:<socket>|pid=<new pid>|version=<version>`: a new server answers. The command exits with status 0.
+   - `REPLACEMENT_FAILED:<socket>|no_new_server`: no new server answers; the command exits with status 1.
+
+The replacement is normally started from this project's files, but a client in another checkout on the same framework version can start it first. If the behaviour still looks stale, run `--server-status` and check `script=`.
+
+`--version <version>` stops the server of another framework version. That server is stopped but not restarted, because a server started from this project would run this project's code for clients of another version. The stop is followed by:
+
+```text
+RETIRE_ONLY:<socket>|version=<version>|installed=<this project's version>
+```
+
+and the command exits with status 0. Clients of that version start a fresh server from their own framework files when they reconnect. To start it at once, run `ait monitor --restart-server` from a project on that version.
+
+When no tmux server answers, both commands find nothing to work on: `--restart-server` prints `UNAVAILABLE:no_tmux_server` and exits with status 1, and `--server-status` prints `NO_SERVER`.
+
+#### When a server does not stop
+
+After `RETIRE_FAILED:<socket>|pid=<pid>|still_running`, end that process by hand, then restart again:
+
+```bash
+kill <pid>
+ait monitor --server-status   # still listed with that pid a few seconds later? then:
+kill -9 <pid>
+ait monitor --restart-server
+```
+
+A server that hangs but stays alive is never replaced on its own. Until it is ended, monitors and minimonitors scan the panes by themselves.
 
 ### Preview Size Presets
 
@@ -193,7 +366,7 @@ rendering blank: a parked agent shows `This agent is parked — press Space to
 unpark it.`, and a [frozen]({{< relref "/docs/tuis/frozenagent" >}}) one shows
 `This agent is frozen — press s to switch to its viewer, then R to restore or P to re-pick.`
 
-The `XL_N` presets are **terminal-aware**: they compute the section height from the current terminal height so the pane-list always has room for N agent cards (2 lines each). Resizing the terminal while in an `XL_N` preset re-applies the sizing. A notification shows the new size label when you cycle.
+The `XL_N` presets follow the terminal: they compute the section height from the current terminal height so the pane-list always has room for N agent cards (2 lines each). Resizing the terminal while in an `XL_N` preset re-applies the sizing. A notification shows the new size label when you cycle.
 
 ### The shadow concern picker
 
@@ -257,7 +430,7 @@ For a block with at least one priced concern, a picker at least 80 columns wide 
 fwd: obligation or pure win · spin: net-positive or costly · rej: worsens ≥ improves
 ```
 
-Forward a concern whose improve side touches something the change is obliged to deliver, or that is a pure win at low effort. Spin it off when it is real and net-positive but obliges nothing, or costs medium effort or more. Reject it when the worsen side is at least as large as the improve side. Below that size the key hints and the list keep the room.
+The line is a reminder for your own judgement, and the picker enforces none of it: forward a concern whose improve side touches something the change is obliged to deliver, or that is a pure win; spin it off when it is real and net-positive but obliges nothing, or when addressing it is costly; reject it when the worsen side is at least as large as the improve side. Below that size the key hints and the list keep the room.
 
 #### Keys
 
@@ -269,7 +442,7 @@ Forward a concern whose improve side touches something the change is obliged to 
 | `t` | Mark it to spin off as its own draft task (`»`); press again to clear |
 | `e` | Edit the clipboard payload of the concerns marked to forward. Refused when nothing is marked. In the editor, `ctrl+s` saves (an empty text is refused) and `Esc` returns without keeping the edit |
 | `R` | Open the rejected list |
-| `u` | Show the lines of the block that could not be parsed, with the raw block; `q` or `Esc` returns. With nothing unparsed it says so |
+| `u` | Show the lines of the block that could not be parsed, with the raw block; `q` or `Esc` returns to the checklist with its marks as they were. With nothing unparsed it says so |
 | `Enter` / **OK** | Confirm |
 | `Esc` / **Cancel** | Cancel: nothing is copied or saved |
 
@@ -287,24 +460,26 @@ Inside the picker these keys belong to the picker: monitor's own `r` (refresh), 
 
 Nothing is copied or saved until you confirm. Cancelling discards every mark, every un-rejection and any edit.
 
-- **Forwarded concerns** go to the system clipboard: the line `I have some concerns: please verify them and if valid please address them`, a blank line, then each marked concern as `- [priority | region] body`, trailer included, in the block's order. The toast says `Concerns copied to clipboard.`, or `Edited payload copied to clipboard.` when your edit was used. When the forward marks changed after you saved an edit, the regenerated payload is copied and a warning says your edit was discarded. Nothing is typed into any pane.
+- **Forwarded concerns** go to the system clipboard: the line `I have some concerns: please verify them and if valid please address them`, a blank line, then each marked concern as `- [priority | region] body`, trailer included, in the block's order. The toast says `Concerns copied to clipboard.`, or `Edited payload copied to clipboard.` when your edit was used. When the forward marks changed after you saved an edit, the regenerated payload is copied and a warning says your edit was discarded. The check compares the concerns marked to forward with the ones you edited, so toggling a row off and straight back on keeps the edit. Nothing is typed into any pane.
 - **Rejections** are added to the task's rejection store (`N concern(s) rejected — suppressed next round`), and un-rejections removed from it (`N concern(s) un-rejected`). The store always receives the concern's original text, never an edited payload.
-- **Spin-offs** become draft tasks in `aitasks/new/`, each with the concern's priority, the `shadow-concern` label, and a follow-up link to the task under review (`followup_kind: review_finding`). Drafts claim no task number and commit nothing; finalize them with `ait create`. The toast lists the draft paths and a selector for the batch. Spun-off concerns are also recorded in the rejection store, so the shadow stops raising them. A concern already spun off for this task is skipped with a count. When the drafts are created but the store write fails, the warning says so: the concern will come back next round, and spinning it off again would duplicate the draft.
+- **Spin-offs** become draft tasks in `aitasks/new/`, each with the concern's priority, the `shadow-concern` label, and a follow-up link to the task under review (`followup_kind: review_finding`). Drafts claim no task number and commit nothing; finalize them with `ait create`. The toast lists the draft paths and a selector for the batch. It reads `N concern(s) parked as drafts — finalize with 'ait create':`, then up to four draft paths (`… and N more` beyond that), then `(this batch: ls aitasks/new/*<nonce>*)`, which lists exactly the drafts of this confirmation. Spun-off concerns are also recorded in the rejection store, so the shadow stops raising them. A concern already spun off for this task is skipped with a count. When the drafts are created but the store write fails, the warning says so: the concern will come back next round, and spinning it off again would duplicate the draft.
 - **No task id.** When the agent's window has no task id, nothing is saved, and a warning names what was skipped (`Rejections not persisted`, `spin-off skipped`).
 - **Store errors** are reported: `Rejection store busy — try again` when another writer holds it, and `Rejection store unusable — not retrying (…)` when it cannot be written at all.
 - A second confirmation for the same task is refused while the first one's saving and drafts are still running.
 
 #### Monitor and minimonitor
 
+The rest of [minimonitor]({{< relref "/docs/tuis/minimonitor/reference" >}}#shadow-concern-picker-in-minimonitor)'s behaviour is on its own reference page. The picker differs between the two TUIs in these points:
+
 - **Row layout.** Minimonitor always uses the multi-line row form, because its companion pane is narrow. Monitor uses the one-line form and switches to the multi-line form only where the measured row is too narrow.
 - **Staleness.** Both show the staleness warning inside the picker. Minimonitor also keeps a staleness banner in its own pane; monitor has none, so the picker is where monitor shows it.
-- **Offers.** Minimonitor shows a toast for each fresh block of the agent it follows. Monitor marks every agent whose shadow has an unpicked block with `◆!` on its card, and shows the toast only for the selected agent.
+- **Offers.** Minimonitor shows a toast for each fresh block of the agent it follows. Monitor puts `◆!` on the card of every agent whose shadow's newest concern block you have not opened with `c`, and shows the toast only for the selected agent.
   - The toast reads `Shadow raised N concern(s) — press 'c' to pick`. N counts the concerns that need addressing; informational ones are counted separately, as `(+M informational)` after `concern(s)`.
   - Minimonitor appends `(round N)` when the block carries a round header. Monitor's toast names no round; the picker's context line shows it.
   - Both append `(⚠ STALE — agent moved on)` when the agent has produced output since the shadow last read it, and `(⚠ freshness unknown)` when that cannot be told.
   - Each block is offered once. A new round is a new block, so it is offered again even when its concerns repeat the last round's.
-  - A clean round raises no toast. A block whose concern lines cannot be parsed raises no toast either: minimonitor shows a warning once per shadow pane, and monitor keeps the `◆!` badge until **c** reports what went wrong. Monitor offers nothing for a parked or frozen agent.
-- **Auto-recheck.** Minimonitor's auto-recheck loop pauses while the picker is open.
+  - A clean round raises no toast; **c** reports it with its round number, as `Clean review (round N) — no concerns`. A block whose concern lines cannot be parsed raises no toast either: minimonitor shows a warning once per shadow pane until a block with readable concerns arrives, and monitor keeps the `◆!` badge until **c** reports what went wrong. Monitor offers nothing for a parked or frozen agent.
+- **Auto-recheck.** Minimonitor's [auto-recheck loop]({{< relref "/docs/tuis/minimonitor/reference" >}}#auto-recheck-loop) pauses while the picker is open.
 
 ### Configuration
 
@@ -322,9 +497,9 @@ tmux:
     capture_lines: 200
     agent_window_prefixes:
       - agent-
-    # Optional — additional window names to classify as TUIs. The framework
-    # TUIs (board, codebrowser, settings, brainstorm, monitor, minimonitor,
-    # stats, syncer) are always classified regardless of this setting.
+    # Optional: additional window names to classify as TUIs. The framework's
+    # own TUI windows (see Pane Classification) are always classified,
+    # whatever this setting says.
     tui_window_names:
       - my_custom_tui
   # Optional — auto-launch the syncer TUI alongside monitor when `ait ide`
@@ -335,78 +510,65 @@ tmux:
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `tmux.default_session` | string | `aitasks` | Expected tmux session name. Monitor matches the current session against this and offers to rename if they differ. Write it as a single-line plain or quoted value. Other YAML forms (block scalars, flow mappings, or unquoted values YAML reads as a bool, number or date, such as `yes` or `0123`) make `ait ide` and the TUI switcher warn and use `aitasks`, and a frozen-agent restore that would have to create the session stops with that reason instead. |
+| `tmux.default_session` | string | `aitasks` | The aitasks tmux session's name: `ait ide` creates or attaches to the session with this name. Monitor does not compare it with the session it watches ([Session Selection](#session-name-fallback-dialog)). Write it as a single-line plain or quoted value. Plain decimal integers such as `42` and the words `True` and `False` are kept as written. Other YAML forms (block scalars, flow sequences or mappings, or other unquoted values YAML reads as a bool, number or date, such as `yes` or `0123`) make `ait ide` and the TUI switcher warn and use `aitasks`, and a frozen-agent restore that would have to create the session stops with that reason instead. |
 | `tmux.default_split` | string | `horizontal` | How new panes are split when TUIs are launched from the switcher. |
-| `tmux.prefer_tmux` | bool | `true` | Whether tmux-based workflows are the default for related commands. |
-| `tmux.git_tui` | string | `lazygit` | Which git TUI the switcher targets for git windows. |
+| `tmux.prefer_tmux` | bool | `false` | When `true`, agent launch dialogs open with their tmux tab selected; inside tmux they always do. |
+| `tmux.git_tui` | string | *(unset)* | Which git TUI the switcher offers as its git entry (`lazygit`, `gitui` or `tig`). Unset or `none` offers no git entry. |
 | `tmux.syncer.autostart` | bool | `false` | When `true`, [`ait ide`]({{< relref "/docs/installation/terminal-setup" >}}) opens a singleton [`syncer`]({{< relref "/docs/tuis/syncer" >}}) window inside the project session. |
-| `tmux.scratchpad_position` | string | `bottom` | Where minimonitor's `o` opens the [scratchpad]({{< relref "/docs/tuis/scratchpad/reference" >}}#configuration): `top` or `bottom` of the followed agent's pane. Any other value means `bottom`. |
-| `tmux.scratchpad_height` | int | `12` | Initial height of the scratchpad pane, in rows. A value that is not a whole number of at least 1 means `12`. |
 | `tmux.monitor.refresh_seconds` | int | `3` | Pane list refresh cadence in seconds. |
 | `tmux.monitor.idle_threshold_seconds` | int | `5` | Threshold for marking a pane as idle in the card view. |
-| `tmux.monitor.capture_lines` | int | `200` (in the shipped config; `30` if the key is absent) | Number of lines of pane output the preview captures per refresh. |
+| `tmux.monitor.capture_lines` | int | `200` | Number of lines of pane output the preview captures per refresh. |
+| `tmux.monitor.compare_mode_default` | string | `stripped` | How a pane's output is compared to tell whether it changed: `stripped` ignores colour and other terminal escape codes (`≈` on the card), `raw` compares it exactly (`=`). Any other value means `stripped`. `d` overrides it for one pane. |
 | `tmux.monitor.agent_window_prefixes` | list | `["agent-"]` | Window-name prefixes that classify a pane as an agent. |
-| `tmux.monitor.tui_window_names` | list | *(empty)* | Additional window names classified as TUIs, beyond the framework defaults (board, codebrowser, settings, brainstorm, monitor, minimonitor, stats, syncer) which are always classified. `brainstorm-*` prefix matches are also always included. |
+| `tmux.monitor.tui_window_names` | list | *(empty)* | Additional window names classified as TUIs, added to the framework's own TUI windows listed under [Pane Classification](#pane-classification), which are always classified. `brainstorm-*` prefix matches are also always included. |
 
-All of these can be edited interactively via [`ait settings`]({{< relref "/docs/tuis/settings" >}}) → Tmux tab, which writes the same keys in `project_config.yaml`.
+The `tmux.scratchpad_position` and `tmux.scratchpad_height` keys, which place the scratchpad that minimonitor's `o` opens, are in the scratchpad reference's [Configuration]({{< relref "/docs/tuis/scratchpad/reference" >}}#configuration).
+
+The [`ait settings`]({{< relref "/docs/tuis/settings" >}}) Tmux tab edits the top-level `tmux` keys of this table (`default_session`, `default_split`, `prefer_tmux` and `git_tui`), together with `tmux.shadow_same_window`, `tmux.shadow_pane_width`, `tmux.scratchpad_position` and `tmux.scratchpad_height`, and writes them to `project_config.yaml`. Edit the `tmux.monitor` and `tmux.syncer` keys in `project_config.yaml` itself.
 
 ### Command-line Options
 
-`ait monitor` is a thin wrapper around `monitor_app.py`. The underlying script accepts:
+`ait monitor` accepts:
 
 | Option | Default | Purpose |
 |--------|---------|---------|
 | `--session NAME` | Current tmux session | Explicit tmux session name to watch (bypasses auto-detection) |
 | `--interval SECS` | `tmux.monitor.refresh_seconds` | Override the pane list refresh cadence |
 | `--lines N` | `tmux.monitor.capture_lines` | Override the number of lines captured for previews |
-| `--server-status` | — | List this tmux server's background status servers (pid, start time, version, the script each was started from) and exit |
-| `--restart-server` | — | Stop this tmux server's background status server and make sure a fresh one is running, then exit. Add `--version V` to stop the server of another framework version: it is not restarted from this project, because its clients start a fresh one from their own framework files when they reconnect |
+| `--server-status` | — | List this tmux server's background status servers and exit ([Listing the servers](#listing-the-servers---server-status)) |
+| `--restart-server` | — | Stop this tmux server's background status server and make sure a fresh one is running, then exit. `--version V` stops the server of another framework version without restarting it ([Restarting a server](#restarting-a-server---restart-server)) |
 
-`ait ide` always passes `--session` with the configured default, which is why it never triggers the Session Rename Dialog.
+`ait ide` starts monitor without `--session`, in the `monitor` window of the session it created or attached to. That session has the name set in `tmux.default_session`. With `ait ide --session NAME` it is the session `NAME`, when that session already exists or you run the command from inside it. Run from inside a tmux session with another name, `ait ide` refuses and suggests passing `--session` with the current session's name.
 
-Monitor and minimonitor normally share one background status server per tmux server and framework version, which scans every agent pane once per tick for all of them. Passing `--interval` or `--lines` makes that one instance scan on its own instead, because the shared server uses each project's `project_config.yaml` settings. See [How the Shared Status Server Works]({{< relref "/docs/tuis/monitor/how-to" >}}#how-the-shared-status-server-works).
+Passing `--interval` or `--lines` makes that one instance scan the panes on its own instead of reading the [shared status server](#the-shared-status-server).
 
-The status server keeps running the code it started with. After changing the framework's monitor code in a checkout, run `ait monitor --restart-server`: open monitors and minimonitors reconnect to the fresh server automatically. `ait upgrade` does this by itself for the servers started from the project it upgrades. If a server does not stop, `--restart-server` reports its pid and starts nothing; end that process by hand, as described in [How to Restart the Shared Status Server]({{< relref "/docs/tuis/monitor/how-to" >}}#how-to-restart-the-shared-status-server).
+### Session Selection {#session-name-fallback-dialog}
 
-### Session-Name Fallback Dialog
+When monitor starts, it picks the tmux session to watch: the one passed with `--session NAME`, otherwise the current session, whose name it asks tmux for (this needs `$TMUX`). When that query fails inside tmux, it uses `tmux.default_session`. It does not compare the session's name with `tmux.default_session`, and never offers to rename it. With the [multi-session view](#multi-session-view) on, which is the default, the list also holds the agents of every other aitasks session on the tmux server.
 
-When monitor starts, it resolves which tmux session to watch using this decision logic:
-
-1. If `--session NAME` was passed on the command line, use that name.
-2. Otherwise, detect the current tmux session name from `$TMUX`.
-3. Compare the detected name against `tmux.default_session` from `project_config.yaml`.
-4. If the names match, proceed normally.
-5. If they differ **and** the configured session does not already exist, open the `SessionRenameDialog` offering to rename the current session to the configured name.
-6. If they differ **and** the configured session exists, proceed watching the current session without prompting.
-
-**When the dialog fires:** inside a tmux session whose name does not match the configured default (typical when you ran `tmux` without `-s NAME`).
-
-**What the dialog does:** offers a one-click rename of the current session to the configured name; you can also dismiss the dialog to keep the current name.
-
-**How to avoid it:**
-
-- Launch monitor via [`ait ide`]({{< relref "/docs/installation/terminal-setup" >}}), which always passes an explicit session name.
-- Manually rename the session before launching monitor: `tmux rename-session -t "$OLD" "$NEW"`.
+To use `ait ide` from a session with another name, see [How to Handle a Session-Name Mismatch]({{< relref "/docs/tuis/monitor/how-to" >}}#how-to-handle-a-session-name-mismatch).
 
 ### Environment Variables
 
 | Variable | Purpose |
 |----------|---------|
-| `TMUX` | Set by tmux when inside a session. Monitor reads it to detect the current session name. Without it, monitor refuses to launch outside of a tmux context. |
+| `TMUX` | Set by tmux when inside a session. Monitor reads it to detect the current session name. Without it, monitor opens with a `Not inside tmux` warning and watches nothing, even with `--session`. |
 | `PYTHON` | Optional override for the Python interpreter used by the launcher (defaults to the shared `ait setup` venv). |
 | `AITASKS_MONITOR_SERVER` | Set to `0` to make monitor, minimonitor and the App Linker scan the panes themselves instead of sharing the background status server. If that server cannot be reached, they scan themselves anyway. |
 | `AIT_MONITOR_RESTART` | Set to `0` to stop `ait upgrade` from restarting the background status servers started from the upgraded project. |
+| `AITASKS_AGENT_MARKS_FILE` | Path of the [agent marks](#agent-marks) store, instead of `~/.config/aitasks/agent_marks.json`. |
+| `AITASKS_AGENT_MARK_TTL_DAYS` | Days after which a prioritized mark is dropped (default 2). |
 
 ### Related Commands and TUIs
 
 | Command / TUI | Purpose | Reference |
 |---------------|---------|-----------|
 | `ait ide` | One-command launcher that starts/attaches to the configured tmux session and opens monitor | [Terminal Setup]({{< relref "/docs/installation/terminal-setup" >}}) |
-| `ait board` | Kanban board for task management — target of the TUI switcher | [Board]({{< relref "/docs/tuis/board" >}}) |
-| `ait codebrowser` | Code browser TUI — target of the TUI switcher | [Code Browser]({{< relref "/docs/tuis/codebrowser" >}}) |
-| `ait settings` | Settings TUI — target of the TUI switcher; also hosts the Tmux tab for editing the configuration above | [Settings]({{< relref "/docs/tuis/settings" >}}) |
-| `ait syncer` | Remote desync tracker for `main` and `aitask-data` — feeds the desync summary surfaced in the monitor session bar | [Syncer]({{< relref "/docs/tuis/syncer" >}}) |
+| `ait board` | Kanban board for task management, a target of the TUI switcher | [Board]({{< relref "/docs/tuis/board" >}}) |
+| `ait codebrowser` | Code browser TUI, a target of the TUI switcher | [Code Browser]({{< relref "/docs/tuis/codebrowser" >}}) |
+| `ait settings` | Settings TUI, a target of the TUI switcher; its Tmux tab edits the top-level `tmux` keys above, not the `tmux.monitor` or `tmux.syncer` keys | [Settings]({{< relref "/docs/tuis/settings" >}}) |
+| `ait syncer` | Remote desync tracker for `main` and `aitask-data`; feeds the desync summary in the monitor session bar | [Syncer]({{< relref "/docs/tuis/syncer" >}}) |
 
 ---
 
-**Next:** [Minimonitor](../../minimonitor/) — the narrow sidebar variant of monitor.
+**Next:** [Minimonitor]({{< relref "/docs/tuis/minimonitor" >}}), the narrow sidebar variant of monitor.

@@ -294,9 +294,10 @@ class HelpEntry(NamedTuple):
     literal_keys: str = ""
 
 
-# Source: website/content/docs/tuis/minimonitor/how-to.md — the "Key Bindings
-# Quick Reference" table and the how-to section named on each entry. Condensed
-# to one paragraph per key; re-derive from those sections when either changes.
+# Source: website/content/docs/tuis/minimonitor/reference.md — the "Keyboard
+# shortcuts" table — and the minimonitor how-to.md section named on each entry.
+# Condensed to one paragraph per key; re-derive from those sections when either
+# changes.
 # Every MiniMonitorApp binding action has exactly one entry here (test-pinned),
 # in the order the full band lists them.
 KEY_HELP: tuple[HelpEntry, ...] = (
@@ -316,7 +317,7 @@ KEY_HELP: tuple[HelpEntry, ...] = (
               "Closes minimonitor and its pane; the rest of the tmux session is "
               "unaffected. Minimonitor already closes itself when its agent "
               "exits, so this is mainly for reclaiming the column early."),
-    # Source: how-to.md — "How to Focus the Sibling Agent Pane"
+    # Source: how-to.md — "How to Move Between Minimonitor and the Agents"
     HelpEntry(("focus_sibling_pane",), "Focus the agent pane",
               "Moves tmux focus to the agent pane beside minimonitor, so your "
               "next keystrokes go to the agent. To come back, use tmux's own "
@@ -330,16 +331,16 @@ KEY_HELP: tuple[HelpEntry, ...] = (
               "Opens the task detail dialog for the agent this minimonitor "
               "follows — the one pinned at the top, which the list never "
               "selects — whichever card is highlighted."),
-    # Source: how-to.md — "How to Navigate the Agent List"
+    # Source: how-to.md — "How to Move Between Minimonitor and the Agents"
     HelpEntry((), "Move between cards",
               "Moves focus between the agent cards in the list. A click on a "
               "card does the same, and the wheel scrolls the list.",
               literal_keys="↑/↓"),
-    # Source: how-to.md — "How to Switch to the Selected Agent"
+    # Source: how-to.md — "How to Move Between Minimonitor and the Agents"
     HelpEntry(("switch_to",), "Switch to the selected agent",
               "Switches tmux focus to the highlighted card's agent window, "
               "which may be in another window or session."),
-    # Source: how-to.md — "How to Send Enter to the Sibling Agent"
+    # Source: how-to.md — "How to Move Between Minimonitor and the Agents"
     HelpEntry(("send_enter_to_sibling",), "Send Enter to the agent",
               "Sends one Enter keystroke to the agent pane beside minimonitor, "
               "unblocking an agent that waits for it, while tmux focus stays "
@@ -352,7 +353,7 @@ KEY_HELP: tuple[HelpEntry, ...] = (
               "at either end. Needs the multi-session view (more than one "
               "project) and a list taller than the pane; otherwise it does "
               "nothing."),
-    # Source: how-to.md — "Key Bindings Quick Reference" (`d` row)
+    # Source: reference.md — "Keyboard shortcuts" (`d` row)
     HelpEntry(("cycle_compare_mode",), "Idle-detection mode",
               "Cycles how minimonitor decides an agent is idle: ≈ compares "
               "the pane output with colour codes stripped, = compares it "
@@ -370,21 +371,21 @@ KEY_HELP: tuple[HelpEntry, ...] = (
               "Opens the TUI switcher overlay to jump to board, monitor, "
               "codebrowser, settings, brainstorm or sitrep, focusing the window "
               "that runs it or launching it."),
-    # Source: how-to.md — "Key Bindings Quick Reference" (`m` row)
+    # Source: reference.md — "Keyboard shortcuts" (`m` row)
     HelpEntry(("switch_to_monitor",), "Full monitor",
               "Switches to the full monitor with this agent focused."),
-    # Source: _index.md — "Relationship to monitor" (Sitrep row);
+    # Source: reference.md — "Keyboard shortcuts" (`S` row);
     # sitrep_close.action_open_sitrep
     HelpEntry(("open_sitrep",), "Sitrep window",
               "Opens, or switches to, the sitrep window of the followed agent's "
               "repository."),
-    # Source: how-to.md — "Key Bindings Quick Reference" (`k` row) and "How to
+    # Source: reference.md — "Keyboard shortcuts" (`k` row) and "How to
     # Freeze the Agent You Are Done With"
     HelpEntry(("kill_own_agent",), "Kill the followed agent",
               "Kills the followed agent after a confirmation. When it is "
               "frozen, this drops its record and its captured output instead "
               "(confirmed with a red Drop button)."),
-    # Source: how-to.md — "Key Bindings Quick Reference" (`n` row)
+    # Source: reference.md — "Keyboard shortcuts" (`n` row)
     HelpEntry(("pick_next_for_own",), "Next sibling task",
               "Launches an agent on the followed task's next ready sibling "
               "task."),
@@ -394,7 +395,7 @@ KEY_HELP: tuple[HelpEntry, ...] = (
               "reads that agent's output to explain it, help answer its "
               "prompts or challenge its plan, and never types into it. One "
               "shadow per agent."),
-    # Source: how-to.md — "Key Bindings Quick Reference" (`E` row)
+    # Source: reference.md — "Keyboard shortcuts" (`E` row)
     HelpEntry(("launch_shadow_pick",), "Shadow agent (choose agent)",
               "Same as the shadow key, but first lets you choose the code agent "
               "and model the shadow runs on."),
@@ -423,8 +424,8 @@ KEY_HELP: tuple[HelpEntry, ...] = (
     HelpEntry(("freeze_all",), "Freeze every agent",
               "Freezes every agent on this machine, across all projects and "
               "including parked ones; the confirmation names the real count."),
-    # Source: website/content/docs/tuis/minimonitor/_index.md — "Relationship to
-    # monitor" (Sitrep row); sitrep_close.action_harvest_close
+    # Source: website/content/docs/tuis/minimonitor/reference.md — "Keyboard
+    # shortcuts" (`h` row); sitrep_close.action_harvest_close
     HelpEntry(("harvest_close",), "Harvest the followed agent",
               "Harvests the followed agent's wrap-up into the sitrep todo list, "
               "shows what was captured, then offers to close the agent."),
@@ -433,7 +434,7 @@ KEY_HELP: tuple[HelpEntry, ...] = (
               "Arms or disarms the loop: once the followed agent settles after "
               "real work, minimonitor asks the shadow for a fresh review round. "
               "A status line shows the loop's state while it is armed."),
-    # Source: how-to.md — "Key Bindings Quick Reference" (`?` row)
+    # Source: reference.md — "Keyboard shortcuts" (`?` row)
     HelpEntry(("open_shortcuts_editor",), "Rebind keys",
               "Opens the shortcut editor to rebind any key listed here. New "
               "keys take effect the next time minimonitor starts."),
@@ -446,7 +447,7 @@ KEY_HELP: tuple[HelpEntry, ...] = (
               "Cycles the followed agent's mark: ★ prioritized, P parked, "
               "unmarked. Marks are per user and visible in every project's "
               "monitors."),
-    # Source: how-to.md — "Mouse Support"
+    # Source: how-to.md — "How to Use the Mouse"; reference.md — "Scrolling"
     HelpEntry((), "Mouse",
               "Click a card to focus it, scroll or drag the scrollbar to move "
               "through the list, and click dialog buttons. Scrolling to the "

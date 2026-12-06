@@ -850,11 +850,10 @@ How to apply:
 4. Do NOT use `tmux kill-window`.
 5. Do NOT use a global "kill companion on any pane-exit" approach.
 
-Every companion spawn path now arms the hook from that one helper:
+Every companion spawn path arms the hook from that one helper:
 `maybe_spawn_minimonitor` (board / codebrowser / crew / syncer / monitor picks),
-`spawn_shadow`, and `tui_switcher`'s git-TUI branch. Before t1451 the first of
-those armed nothing at all, so board- and codebrowser-launched windows carried a
-companion with no hook.
+`spawn_shadow`, `spawn_scratchpad`, `spawn_sitrep` and `tui_switcher`'s git-TUI
+branch.
 
 **Cleanup discovers companions by MARKER, not from the hook payload.** One
 `pane-died` hook carries exactly one `companion_pane`, and the helper never
@@ -871,6 +870,113 @@ rule" below). Both orderings are pinned by
 Canonical helper lives at `.aitask-scripts/aitask_companion_cleanup.sh` (shell
 script, called via `tmux run-shell`, not from a code-agent skill — no
 whitelisting touchpoints).
+
+### Minimonitor: when one spawns, and the self-close backstop
+
+The user-facing statement of these rules is
+`website/content/docs/tuis/minimonitor/reference.md` § "Lifecycle". It names no
+hook, script or counter; the code-level facts live here.
+
+**Spawn gates.** Every automatic or requested minimonitor split goes through
+`maybe_spawn_minimonitor` (`.aitask-scripts/lib/agent_launch_utils.py:3117`).
+In order, it returns without splitting when:
+1. `tmux.minimonitor.auto_spawn` is false and the caller did not pass
+   `explicit=True` (`lib/agent_launch_utils.py:3207`). Callers passing it: the TUI switcher's
+   **Shift+M** (`TuiSwitcherOverlay.action_spawn_minimonitor`,
+   `lib/tui_switcher.py:1714-1717`) and `spawn_sitrep`
+   (`monitor/monitor_core.py:6162-6164` fresh spawn, `:6188-6191` repair);
+2. unless `force_companion=True`, the window name starts with none of
+   `tmux.minimonitor.companion_window_prefixes` (default `["agent-",
+   "create-"]`, `lib/agent_launch_utils.py:3179`), or it is a TUI window name (registry defaults merged
+   with `tmux.monitor.tui_window_names`) or starts with `brainstorm-`
+   (`:3210-3217`). Callers passing `force_companion=True`: **Shift+M**
+   (`lib/tui_switcher.py:1714-1717`), the git-TUI path
+   (`_launch_git_with_companion`, `lib/tui_switcher.py:1812-1815`, which does not pass
+   `explicit`, so it still honours `auto_spawn`) and `spawn_sitrep` (both
+   calls above);
+3. the window index cannot be resolved (`lib/agent_launch_utils.py:3220-3234`);
+4. `_companion_spawn_lock` (`lib/agent_launch_utils.py:2851`, one `flock` per tmux server, fail-closed)
+   is not acquired (`:3239-3241`);
+5. `_companion_check_and_split` (`lib/agent_launch_utils.py:3040`, the only eligibility read, run under
+   the lock) refuses: the pane list fails while an agent pane was supplied, a
+   live or booting companion is present (`scan.present`), three or more
+   non-helper panes already exist (`:3079`), or the agent pane is not in this
+   window.
+
+After a split it arms the `pane-died` cleanup hook only when both the agent
+pane and the companion pane ids are known
+(`lib/agent_launch_utils.py:3255-3256`; `:3247-3254` is the comment); the return
+value is ignored. The hook goes on the agent's pane, not on the minimonitor's. Other `attach_companion_cleanup_hook` call sites:
+`spawn_shadow` and `spawn_scratchpad` (hook calls at
+`monitor/monitor_core.py:5209` and `:5542`; the functions start at `:5071` and
+`:5442`), `tui_switcher._launch_git_with_companion` (`lib/tui_switcher.py:1830`),
+and `spawn_sitrep` (`monitor/monitor_core.py:6201`). `spawn_sitrep` calls the hook directly only when
+it repairs a respawned agent beside a companion that survived (the companion's
+hook was armed on the old agent pane); its fresh spawn arms the hook through
+`maybe_spawn_minimonitor` (`monitor/monitor_core.py:6162`).
+
+Callers of `maybe_spawn_minimonitor` (grep `maybe_spawn_minimonitor(`):
+`board/aitask_board.py` (7), `board/trails_app.py`, `board/board_trail_screen.py`,
+`codebrowser/codebrowser_app.py` (3), `codebrowser/history_screen.py`,
+`brainstorm/brainstorm_app.py`, `syncer/syncer_app.py`,
+`monitor/monitor_app.py` (2), `monitor/minimonitor_app.py`,
+`monitor/monitor_core.py` (2), `sitrep_tui/sitrep_tui_actions.py`,
+`lib/tui_switcher.py` (6), `lib/agent_restore.py` (frozen-agent restore,
+also reached from `lib/agent_reopen.py`) and `agentcrew/agentcrew_runner.py`.
+
+**The two close routes count panes differently.**
+- Route 1, the hook (above): `aitask_companion_cleanup.sh` abstains when the
+  dying pane carries `@aitask_frozen` (`:67`); kills bound helpers
+  session-wide (`:82-90`); then counts siblings, skipping companions
+  (`@aitask_monitor_kind`, or the argument as a fallback) and bound helpers
+  but counting a frozen stand-in and every other pane (`:116-133`). With zero
+  it kills every companion (`:135-139`). Every run that reaches the count kills
+  the primary (`:140`, outside the `if`). A run that cannot read the primary's
+  window exits 0 before that and kills nothing (`:59-61`). The hook belongs to the agent pane, and the
+  script finds companions by their `@aitask_monitor_kind` marker (`:125`),
+  which every running monitor stamps on its own pane
+  (`mark_monitor_pane`, `lib/agent_launch_utils.py:2678`). So a minimonitor
+  started by hand beside an agent whose pane already carries the hook (a
+  framework launch, or an `e` / `o` that armed it through `spawn_shadow` /
+  `spawn_scratchpad`) closes with that agent too.
+- Route 2, the backstop: `_check_auto_close` (`monitor/minimonitor_app.py:2449-2486`)
+  runs in every minimonitor, hook or not. It is called from `_refresh_data`
+  (`:2340-2341`) only when `_own_window_id` is known and more than 5 s have
+  passed since mount, and not at all on a tick whose capture was superseded
+  (`snaps is None` returns first, `:2328-2329`). Timer ticks
+  (`tmux.monitor.refresh_seconds` or `--interval`) and the key-triggered
+  `call_later(self._refresh_data)` refreshes both reach it. It lists its own
+  window with `discover_window_panes_async` (`monitor/monitor_core.py:3734`),
+  which filters nothing (`_parse_window_panes`, `:3659-3703`, no `pane_dead`
+  filter). A failed or incomplete listing, a missing `$TMUX_PANE`, a listing
+  without its own pane, or any other pane resets `_empty_window_streak`;
+  `AUTO_CLOSE_CONFIRMATIONS = 2` (`monitor/minimonitor_app.py:194`) consecutive solitary sightings call
+  `self.exit()`. A shadow, scratchpad or other companion therefore keeps the
+  minimonitor open here, while route 1 would close it.
+
+  Route 2 is the only close path when route 1 never ran:
+  (a) no hook was armed: a minimonitor beside an agent nothing armed (an agent
+  started by hand and given no shadow or scratchpad), or an unknown agent pane
+  at spawn time;
+  (b) the pane was closed rather than its process exiting, because
+  `kill-pane` / `kill-window` fire no `pane-died`: harvest's **Close agent**
+  (`kill_agent_run_guarded`, `monitor/monitor_core.py:4755`, called from
+  `monitor/sitrep_close.py:687`; pane only, never the window, docstring
+  `monitor/monitor_core.py:4767-4776`), `k`'s plain-pane fallback when
+  `_collapse_window_for` (`monitor/monitor_core.py:4721`) returns `None`
+  (`_kill_agent_pane`, `monitor/monitor_core.py:4822-4828`),
+  `kill_agent_pane_smart(cache_miss=True)` (applink's route for its own pane,
+  `applink/router.py:618-619`; `monitor/monitor_core.py:4703-4704`), and a
+  user's own `kill-pane`. The framework kills sweep the bound helpers themselves
+  (`kill_agent_pane_smart`, `monitor/monitor_core.py:4680`, sweep at `:4707-4708`;
+  the guarded sweep in `kill_agent_run_guarded`), so the minimonitor is the pane
+  left for route 2;
+  (c) the hook read was `"unverified"` (`show-hooks` failed,
+  `attach_companion_cleanup_hook`, `lib/agent_launch_utils.py:2739`):
+  `remain-on-exit on` was already set (`:2783-2789`) but this call installed
+  no hook (a failed `show-hooks` cannot rule out an earlier one). When no
+  earlier hook is armed either, the exited agent stays as a dead pane. `_parse_window_panes`
+  counts it, and the backstop does not fire until that dead pane is closed.
 
 ### The shadow agent is a second companion-pane case
 
@@ -934,10 +1040,24 @@ fails while either of the cleanup script's `-F` formats lacks one;
 `tests/test_cleanup_rule_parity.sh` drives the verdicts through bash and Python
 together.
 
-**Known gap, documented not fixed:** the direct `kill-pane` paths fire no
-`pane-died` (`kill_agent_pane_smart`'s pane branch, `agent_freeze.drop_record`),
-so bound helpers survive those kills. Freeze and restore use `respawn-pane -k` on
-the same pane id, so a binding survives them.
+**Direct kills sweep the helpers themselves.** `kill-pane` / `kill-window` fire
+no `pane-died`, so cleanup job 1 never runs for them. Three kill paths
+therefore run the guarded sweep `helper_panes.kill_bound_helpers` after a
+successful kill: `kill_agent_pane_smart`, on its pane and window branches alike
+(`monitor/monitor_core.py:4707-4708`), `kill_agent_run_guarded` (`:4805`) and
+`agent_freeze.drop_record` (`lib/agent_freeze.py:1772`). Other direct kills run
+none:
+- applink's `kill_window` verb (`applink/router.py:661-674` →
+  `TmuxMonitor.kill_window`, `monitor/monitor_core.py:4670-4678`), so helpers
+  bound to an agent in that window but placed in another window survive it;
+- the rollback kills that restore and reopen make of a window they just
+  created, and restore's kill of a dead earlier survivor
+  (`lib/agent_restore.py`, `lib/agent_reopen.py`, through
+  `lib/agent_frozen_ops.py`);
+- a user's own `kill-pane`, whose bound helpers survive.
+
+Freeze and restore use `respawn-pane -k` on the same pane id, so a binding
+survives them.
 
 ### `@aitask_monitor_kind` — the monitor's own pane marker
 
@@ -1059,6 +1179,44 @@ compete with the real shadow for the agent's shadow slot.
 same pane but is **not** a helper marker — it keys the one-pad-per-store
 duplicate lookup only, and is deliberately absent from
 `BOUND_HELPER_TARGET_OPTIONS`.
+
+## Monitor code map
+
+Names the site pages deliberately omit.
+`website/content/docs/tuis/monitor/reference.md` describes these in plain
+words; the code names are:
+- `ait monitor` execs `.aitask-scripts/monitor/monitor_app.py`
+  (`aitask_monitor.sh:70`).
+- Pane discovery: `TmuxMonitor.discover_panes()` in `monitor/monitor_core.py:3605`
+  (`monitor/tmux_monitor.py` is a re-export shim, `:18`).
+- Zones: `Zone.PANE_LIST` / `PREVIEW` / `SHADOW` and `ZONE_ORDER`
+  (`monitor/monitor_app.py`; symbol names only). The pane list is a
+  `VerticalScroll#pane-list` (in `MonitorApp.compose`) of `PaneCard`s; the
+  preview is a `PreviewPanel`
+  inside a `PreviewScrollContainer` (a `ScrollableContainer`). The shadow
+  column is a second `PreviewPanel`, `id="shadow-preview"`.
+- Key forwarding from the preview and shadow zones goes through
+  `MonitorApp._forward_key_to_tmux`, which sends the key through
+  `TmuxMonitor.forward_key`; that method
+  translates it with `monitor_core.translate_key` and sends it with
+  `tmux send-keys`.
+- `s` on a pane of another session: `TmuxMonitor.switch_to_pane`
+  (`monitor/monitor_core.py:4575`) hands it to `switch_to_pane_anywhere`
+  (`lib/agent_launch_utils.py:2176`).
+- `n` resolves the next sibling through the task cache:
+  `MonitorApp.action_pick_next_sibling` calls `TaskInfoCache.find_next_sibling`,
+  and **Choose sibling** calls `TaskInfoCache.find_ready_siblings` (both in
+  `monitor/monitor_core.py`; symbol names only).
+- The session-name fallback dialog is `SessionRenameDialog`. Its check runs in
+  `MonitorApp.on_mount` only while `self._multi_session` is false, and
+  `main()` never passes `multi_session`, so with the constructor default `True`
+  the dialog never opens (`on_mount` is its only call site). The dead path
+  compares only an auto-detected session (no `--session`; `main()` sets
+  `expected_session=None` otherwise) with `tmux.default_session`: when they
+  differ and `has-session` finds the configured session it only warns, and
+  when `has-session` fails (session absent or query error) it opens the
+  dialog, whose **Rename** renames the current session to the configured name
+  and **Continue anyway** keeps it.
 
 ## TUI footer must surface every operation on the affected tab/screen
 
