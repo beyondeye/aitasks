@@ -35,3 +35,18 @@ Sixth and final child of t1663 (depends on all siblings via the sequential chain
 ## Verification
 
 - The record's Deferred section carries a dated disposition per item; any spawned follow-ups are linked from it and carry explicit dependencies.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2433** id=2026-12-06T10:33:21Z.8b2ccdc1dc10f13b404925b9 from=t2433 at=2026-12-06T10:33:21Z base=96a89faacd2128e32a5b67a2b0b4cdc3c7272ba1 base_branch=main dirty=yes host=omg16
+>
+> | t2433 (cross-repo premise baseline) takes up one of the dispositions this retrospective owns: "Topic-quality origins, cross-repo scopes — refuse-to-claim in v1; revisit only with a concrete consumer and evidence" in aidocs/framework/task_premise_staleness.md ("Deferred, each with its disposition").
+> | 
+> | It claims to meet both conditions for the **cross-repo scope** half only:
+> | - Consumer: the aitasks_go monitor port tasks (t16, t18 and t47 trees). They are written against this repo's `.aitask-scripts/monitor/*.py` and carry no baseline, so Check 7 returns SKIP for them.
+> | - Evidence (measured 2026-12-06): since those tasks were written, their cited Python files had 44 commits (t16_2, t18_1), 39 (t16) and 31 (t47_4, while it was Implementing). Drift reports were sent to each task's Inbox.
+> | 
+> | t2433 plans a separate field (working name `foreign_file_references:`) with a per-project baseline, leaving `file_references:` and its ~13 readers unchanged. It will rewrite the Deferred bullet to record the decision.
+> | 
+> | The **topic-quality origins** half is untouched. Its measured disjointness (21 of 37 differing, t1497 overlap 0) still stands. When this retrospective runs, treat cross-repo scopes as decided by t2433 (or by its outcome if it is abandoned), not as an open deferral.
