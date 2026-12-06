@@ -19,8 +19,16 @@ when those files have changed, exactly as it does today for same-repo `file_refe
 The motivating case is the Go port in `aitasks_go`. Its monitor tasks (t16, t18 and t47 trees) are
 written against Python sources in this repo (`.aitask-scripts/monitor/*.py`), while those sources
 keep changing. On 2026-12-06, the Python files cited by t16_2 and t18_1 had 44 commits each since
-the tasks were written (2026-10-16), and t47_4 had 31 commits while it was Implementing. Nothing in
-the workflow surfaced this.
+the tasks were written (2026-10-16). Nothing in the workflow surfaces this.
+
+The t47 tree shows what works today and what it costs. Its plans pin aitasks at one commit
+(`72bdd15db`) and run a hand-written "verified unchanged `<pin>..HEAD`" check over the ported
+symbols. t47_4 had 31 commits on its cited files, and that manual check correctly showed none of
+them touched the code it ports (see "Upstream drift check" in aitasks_go
+`aiplans/archived/p47/p47_4_monitord_state_and_e2e.md`). That plan-level practice (a pin plus a
+reviewed `<pin>..HEAD` diff) is what this task should make automatic at pick time. Raw commit
+counts overstate drift, so the evidence rows must name the commits and paths for the reviewer to
+judge, as the same-repo check already does.
 
 ## Why the existing mechanisms don't catch it
 
