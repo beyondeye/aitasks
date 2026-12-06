@@ -112,3 +112,17 @@ Never add `diffviewer` to any page. Only the last TUI child edits
   plan.
 - `check_links.py --build` exits 0.
 - Every leaf page of this child has `depth:`.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2258_5** id=2026-12-06T08:18:24Z.da8d337be88500a268f4b928 from=t2258_5 from_verified=yes at=2026-12-06T08:18:24Z base=812489913073d3e0f1147e8d30012e58a9e46c52 base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2258_5 (monitor/minimonitor TUI audit), written against commit 812489913.
+> | 
+> | `website/content/docs/tuis/scratchpad/reference.md:144` links `monitor/reference#configuration` with the text "the full `tmux:` configuration block". At 812489913 that section does not hold the scratchpad keys: `monitor/reference.md` (about line 525) says the `tmux.scratchpad_position` and `tmux.scratchpad_height` keys are described in the scratchpad reference, so the link points back and forth. Worth checking the link text in your audit.
+> | 
+> | Method notes from t2258_5 that may save you time (the archived plan `aiplans/archived/p2258/p2258_5_audit_tuis.md` has the detail):
+> | - Run the claim check on carried-over text too. Most wrong facts the formal review found had been on the pages before the audit.
+> | - Give every fix pass its own survival check, from snapshots taken before the pass.
+> | - `monitor/reference` now has "Agent cards" (`#agent-cards`, including the frozen card) and "Agent marks" (`#agent-marks`); frozenagent and sitrep pages can link there instead of restating.
