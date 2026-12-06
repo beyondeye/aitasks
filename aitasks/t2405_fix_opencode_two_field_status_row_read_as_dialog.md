@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
@@ -13,8 +15,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2175
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-01 12:10
-updated_at: 2026-12-06 10:39
+updated_at: 2026-12-06 18:05
 ---
 
 ## Origin
@@ -56,3 +59,8 @@ Accept a status row with two or more `·`-separated fields inside the gutter
 (keep the gutter + `·` anchors that exclude the transcript's `▣  Build · GPT-5.4`
 line), re-measure live on a model with and without an effort variant, and add
 the two-field capture to tests/sitrep_request_fixtures.py with a negative control.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-06T16:05:51Z status=pass attempt=1 type=human
