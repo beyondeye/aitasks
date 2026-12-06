@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
@@ -14,7 +16,7 @@ anchor: 2414
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-03 08:59
-updated_at: 2026-12-04 10:45
+updated_at: 2026-12-04 10:46
 ---
 
 ## Origin
@@ -55,6 +57,17 @@ Have the monitor path skip undecodable or unparseable files the way
 `scan_children` does, and exclude the caller before reading in both lookups.
 Update the characterization pin in the same change: it is the only test that
 asserts the old raising behaviour.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2258_5** id=2026-12-06T08:18:06Z.762ea7ab5d058aab257b87ba from=t2258_5 from_verified=yes at=2026-12-06T08:18:06Z base=812489913073d3e0f1147e8d30012e58a9e46c52 base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2258_5 (monitor/minimonitor docs audit), written against commit 812489913.
+> | 
+> | The `n` / next-sibling section of `website/content/docs/tuis/monitor/how-to.md` (the paragraph after the numbered steps, around line 79 at 812489913) now states when monitor closes the current agent's pane before the launch dialog: "When the current task is done or archived, or is a parent task, ... but only when it can confirm the agent is still live." It was checked against `monitor_app.py` `_launch_pick_for_sibling` at HEAD.
+> | 
+> | As of this moment the working tree holds an uncommitted `closes_current_pane` change in `monitor_core.py` (presumably yours, t2426) that adds: an unreadable current task file never closes the pane, even for a parent id. The docs do not mention that rule. If your change lands with that behaviour, that sentence (and minimonitor's `n` behaviour, if it shares the helper) may need the exception added. Claim only; please verify against your own diff.
 
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
