@@ -654,3 +654,82 @@ Archive through the standard Step 9 of task-workflow.
 
 ### Planned mitigations
 - timing: pre-phase | name: real_transcript_fixtures | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: Claude JSONL format drift | desc: pin observed transcript record types and build synthetic parser fixtures from them (carried from the parent's approved plan)
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-06 10:00)
+- **Requested by user:** seven review concerns, all verified as valid before fixing:
+  (1) the shared test `setUp` skipped every case when the scratch store was refused; (2) source opens lacked `O_NOFOLLOW`;
+  (3) a publisher spawn error after the claim bypassed the discard; (4) `prepare_context` overwrote the record id with the requested id;
+  (5) typed messages starting with `<` were dropped; (6) the byte pre-filter hid broken lines, and an unexpected `questions` type raised `TypeError`;
+  (7) the sweep deleted by name after inspecting a different fd.
+- **Changes made:**
+  1. Parser, formatter and bounded-reading tests moved to a store-free `PureBase`. Store tests pick a scratch base with no `.git` in itself or any ancestor (`TMPDIR`, the default temp dir, `/dev/shm`, `/var/tmp`) and fail visibly when none qualifies. The CLI test does the same. Both were proven with `TMPDIR` inside a fake checkout.
+  2. `_SOURCE_FLAGS` now includes `O_NOFOLLOW`. `_open_source(follow=True)` is used only by `leak-check`, for the agent's own files.
+  3. `prepare_context` tracks `claimed`, and a `finally` schedules the token-bound discard on every path after the claim. It passes `--published-too` whenever the publish outcome is unknown (timeout, error, no result line); the discard still removes a handoff only when its token matches.
+  4. `record.get("id") != record_id` returns `record_mismatch` before anything is spawned.
+  5. Only the known injected wrappers are dropped. `<bash-input>` becomes `! <cmd>`, and any other leading `<` (e.g. `<pasted_content>`, 26 typed records in the survey) is kept as user-typed.
+  6. No byte pre-filter (measured 27 ms for the 16 MiB window). Consumed containers are validated with `_list_of`, and a per-record `try` counts `malformed:<n>`.
+  7. New `_clear_dir_fd` / `_remove_dir_fd` / `_newest_mtime_fd`. The sweep judges and removes through one held fd, and the final `rmdir` by name runs only while the name is still the judged inode. `_rmtree_at` opens first and removes through that fd. `_remove_attempt` removes through its verified fd.
+  Added `spawn_sweep_detached()` / `spawn_discard_detached()` named wrappers.
+- **Tests added (7, each with a pre-fix control that fails on the old code):** angle-bracket typed messages, malformed records around useful turns, symlinked sources, record mismatch before spawn, publish spawn error after claim, sweep replacement during removal, scratch-base selection.
+- **Files affected:** `.aitask-scripts/lib/repick_context.py`, `tests/test_repick_context.py`, `tests/test_repick_context_cli.sh`, `tests/data/repick_context/README.md`
+
+### Change Request 2 (2026-12-06 11:00)
+- **Requested by user:** (1) `_remove_dir_fd` cleared the judged directory through its fd before checking where it now lived, so a directory relocated out of the store was emptied. The sweep test even asserted that deletion. (2) `_remove_attempt` ignored the removal result and reported `removed` unconditionally.
+- **Changes made:** `_remove_dir_fd` was replaced by `_remove_judged(parent_fd, name, ident)`. It renames the name to a private `.releasing-<8hex>-<rand>` entry **inside the same record dir**, opens that entry with no-follow, and deletes only when it is the judged (dev, inode). Otherwise it moves the entry back and reports `changed`. A clear or rmdir failure reports `incomplete`, leaving the trash entry for the sweep's age rule. The sweep, `_rmtree_at` (and so `discard`) and `_remove_attempt` all go through it. `release` propagates the outcome as `NOOP:<changed|incomplete>`, and `discard` reports `staging_<outcome>`.
+- **Tests:** the sweep replacement test now asserts that the directory relocated outside the store **and** the replacement both survive, with no `.releasing-*` left behind. A control test shows that an uninterfered sweep still removes the judged entries. The release swap test also checks that the relocated attempt is untouched. New `test_release_reports_a_failed_removal` covers the library return and the CLI line `NOOP:incomplete`. Pre-fix controls (the old clear-through-fd, no identity check, and the result assumed `removed`) each fail.
+- **Files affected:** `.aitask-scripts/lib/repick_context.py`, `tests/test_repick_context.py`
+
+### Change Request 3 (2026-12-06 12:00)
+- **Requested by user:** (1) `_remove_judged` renamed the current entry to a sweep-eligible `.releasing-*` name *before* verifying its identity, so an interruption or a failed rollback could leave a different live handoff eligible for the age sweep. (2) `_rmtree_at` returned `removed` for an existing directory it could not open.
+- **Changes made:** (1) The first move now goes to a **quarantine** name, `.verifying-<12hex>-<original name>`, which no sweep rule ever deletes. Only after the quarantined entry matches the judged (dev, inode) through a no-follow fd does it move on to an eligible `.releasing-*` name. That name is re-confirmed by inode (a mismatch is moved back into quarantine), and the entry is then cleared through the verified fd. On a mismatch the entry is restored to its name when free, or else left in quarantine. The sweep restores a quarantined entry to its original name once the name is free and never deletes it; the ordinary rules judge it on a later pass. (2) `_rmtree_at` returns `incomplete` for a directory that exists but cannot be opened, and for an unlink that fails, so `discard` reports `staging_incomplete`.
+- **Tests:** `test_failed_rollback_leaves_the_entry_ineligible` (a live handoff stuck in quarantine survives an aged sweep while its name is taken, and is restored once the name frees), `test_interruption_before_verification_is_safe` (a crash between move-aside and verification: restored, not deleted, then removed by a later sweep only because it is expired), and `test_unopenable_directory_is_incomplete`. Pre-fix controls fail: moving to the eligible name first; quarantine made sweepable (a two-site mutant, since the one-site version was masked by the quarantine branch); `removed` returned for an unopenable directory.
+- **Files affected:** `.aitask-scripts/lib/repick_context.py`, `tests/test_repick_context.py`
+
+### Change Request 4 (2026-12-06 13:00)
+- **Requested by user:** sweep recovery restored any `.verifying-*` entry whose original name was free, including one that a concurrent `release` / `discard` was still processing (between its move-aside and its identity check).
+- **Changes made:** quarantine names now record their owner: `.verifying-<owner pid>-<epoch>-<rand>-<original>`. The sweep (`_sweep_quarantined`) leaves an entry alone while the owner pid is alive **and** the entry is younger than `QUARANTINE_GRACE` (= `STAGING_MAX_AGE`, 10 min). It restores, and never deletes, an entry whose owner is gone, whose grace has passed, or which carries owner `0`. An owner that cannot put a mismatched or unrenamable entry back (`_abandon_quarantined`) re-labels it owner `0`, so the sweep recovers it as soon as the name frees up. The re-quarantine after an eligible-name mismatch also uses owner `0`. `sweep()` now disarms its `SIGALRM` timer on return, because an armed timer left behind would kill an in-process caller such as the test runner.
+- **Tests:** `test_concurrent_sweep_leaves_an_in_progress_move_alone` (a real sweep runs inside the window; the entry is untouched and the release completes), `test_recovery_after_the_owner_died` (a subprocess sweep `os._exit`s in the window; the next sweep restores, and a later one removes by the expiry rule), `test_recovery_after_the_grace_with_a_live_owner` (a stale entry is recovered and a fresh one left alone). The failed-rollback test now covers the owner-0 hand-off. Pre-fix controls fail: restore ignoring the owner, never recovering a live owner, a dead owner waiting for the grace, no abandon re-label.
+- **Files affected:** `.aitask-scripts/lib/repick_context.py`, `tests/test_repick_context.py`
+
+## Final Implementation Notes
+- **Actual work done:** the approved plan as written, plus four review rounds of hardening (see Post-Review Changes 1-4).
+  - New `.aitask-scripts/lib/repick_context.py`, containing:
+    - the store: the root is refused inside a checkout (`store_in_repo`); a no-alias walk with `O_NOFOLLOW|O_DIRECTORY|O_NONBLOCK` dir fds; regular-file opens checked with `fstat`; 0700/0600 permissions;
+    - the staged builder (capture tail, then the whitelisted Claude JSONL parse in the 16 MiB window); each stage commits a complete `digest.md` + `meta.json` pair with one directory rename, and only when it has usable content;
+    - trust formatting (fixed header, `> | ` prefix, origin tags, structured `- ` lists, a 16 KiB budget with "… N more omitted" lines) and `leak_check`;
+    - token-scoped exclusive staging `.staging-<nonce>-<token>/`, an O(1) rename-only `publish`, and `prepare_context` (build and publish children under one shared deadline, with the record on a capped stdin pipe and a `CLAIMED:` proof gating publish and discard);
+    - a detached token-bound `discard`, and a detached `sweep` (alarm armed before any filesystem access, disarmed on return; non-blocking lock);
+    - identity-checked removal through quarantine: `.verifying-<owner>-<epoch>-<rand>-<orig>` (never deleted, restored once its owner is gone or the grace has passed), then the verified `.releasing-*` name, then a clear through the verified fd.
+  - New `.aitask-scripts/aitask_repick_context.sh`: a builtins-only allowlist of the verbs `status`, `show`, `leak-check`, `release` and `sweep`, with a not-requested short-circuit before any sourcing.
+  - Five whitelist lines, `tests/test_repick_context.py` (57 tests), `tests/test_repick_context_cli.sh` (36 asserts), and `tests/data/repick_context/` (the pinned survey table plus synthetic fixtures).
+- **Deviations from plan:**
+  - The coordinator API is `prepare_context(record, record_id, nonce, *, budget, token=None) -> (ok, reason, token)`. It replaces parent §3 steps 5-6: t2392_2 does not drive the build child or write `meta.json`.
+  - Source opens are `O_NOFOLLOW`; only `leak-check` follows links, for the agent's own files.
+  - The test timing bound is `budget + 0.6 s` (the plan said 0.3) to absorb interpreter start-up on a loaded host.
+  - Extra public names: `spawn_sweep_detached()`, `spawn_discard_detached()`, `QUARANTINE_GRACE`.
+  - No byte pre-filter in the parser: parsing every line of the 16 MiB window costs about 27 ms.
+- **Issues encountered:**
+  - On the first full run, 37 tests failed with `store_in_repo`. That is consistent with a transient `.git` marker above `/tmp` from another session, though it was never reproduced. Fix: store tests choose a scratch base with no `.git` ancestor, or fail visibly; parser tests need no store.
+  - The collision test originally mutated the process environment while a worker thread relied on it. It now prepares the foreign handoff up front.
+  - The full Python suite was cut off at 60% by my 20-minute timeout on a loaded box. Its three failures were in sitrep and monitor modules being edited by other sessions, and they pass on re-run. No full-suite verdict was obtained.
+  - `spawn_detached` deliberately never waits for its child, which triggers expected `ResourceWarning: subprocess still running` messages in tests (the same shape as `agent_freeze._spawn_harvest_detached`).
+- **Key decisions:**
+  - Helpers report evidence (`LEAK:` / `UNREADABLE:` / `CLEAN`, `NO_PRIOR_CONTEXT:<reason>`). Nothing is ever acted on because the digest says so.
+  - Destructive paths never act on a name alone. Every removal is bound to an inspected (dev, inode) and to an attempt token.
+  - Unverified moves are never deletable. Recovery restores; it never deletes.
+- **Documentation review:** no documentation changed (the set is empty). Fourteen UNKNOWN pages from other sessions were excluded by the user.
+- **Upstream defects identified:** None
+- **Notes for sibling tasks:**
+  - **t2392_2:** after `restore-begin` and `_reread`, call `repick_context.prepare_context(record, record_id, nonce, budget=agent_frozen_ops.CONTEXT_BUILD_BUDGET)`. `record["id"]` must equal `record_id` (otherwise `record_mismatch`, before anything is spawned). Set `AITASK_RESTORE_CONTEXT=1` only on `ok`, and keep the returned `token`.
+    - Cleanup when the replacement is known not to be running (`replacement` is `none` or `removed`): `repick_context.spawn_discard_detached(record_id, nonce, token, published_too=True)`. It removes the handoff only if its `meta.json` carries that token.
+    - As the last action of `restore` / `drop`, call `repick_context.spawn_sweep_detached()`.
+    - Test seams, honoured only with `AITASKS_TEST_MODE=1`: `AITASKS_REPICK_CONTEXT_BUILD_DELAY=<input|capture|transcript>:<s>`, `AITASKS_REPICK_CONTEXT_BUILD_EXIT=<capture|transcript>:<after_digest|after_meta|after_commit>`, `AITASKS_REPICK_CONTEXT_PUBLISH_DELAY=<before_rename|after_rename>:<s>`, `AITASKS_REPICK_CONTEXT_PUBLISH_MARK`, `AITASKS_REPICK_CONTEXT_PIPE_SIZE`, `AITASKS_REPICK_CONTEXT_SWEEP_{DELAY,DEADLINE,STARTUP_DELAY,MARK}`.
+    - Possible `prepare_context` reasons: `invalid_args`, `record_mismatch`, `record_too_large`, `not_claimed`, `staging_exists`, `bad_input`, `store_in_repo`, `store_unusable`, `io:<errno>`, `no_content`, `exists`, `rename_failed`, `missing`, `publish_timeout`, `publish_failed`, `error:<Exc>`.
+  - **t2392_3** (agent helper grammar):
+    - `status <task>` prints `PRIOR_CONTEXT:<record>|<nonce>|<sources csv>|<created_at>|<bytes>|<truncation csv or none>`, or `NO_PRIOR_CONTEXT:<not_requested|invalid_env|missing|task_mismatch|root_mismatch|expired|store_in_repo|store_unusable>`; exit 0.
+    - `show <task>` prints the digest with exit 0, or `NO_PRIOR_CONTEXT:<reason>` with exit 1 (also when not requested).
+    - `leak-check <task> <file>…|--stdin` prints `LEAK:<file>|<line>` (stdin is `-`) and `UNREADABLE:<file>` lines, or `CLEAN`, or `NO_PRIOR_CONTEXT:<reason>`; exit 0.
+    - `release <task>` prints `RELEASED:<record>|<nonce>` or `NOOP:<not_requested|invalid_env|missing|…|changed|incomplete>`; exit 0.
+    - Any other verb exits 2. A root from a linked worktree (`aiwork/…`) matches the main checkout.
