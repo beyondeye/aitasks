@@ -87,18 +87,32 @@ Example at `intermediate`. Before: "On every refresh cycle it checks the panes i
 its own tmux window; the first refresh after the agent pane has gone … triggers
 an `exit()` and the minimonitor pane closes. A 5-second grace period after
 startup prevents premature exit on cold launch. … a new one will spawn with the
-next agent you launch." After: "minimonitor closes itself after it is left alone
-in its window, and a new one opens with the next agent you launch." Each cut
-fact moves to the page that owns its kind of detail. Behaviour detail goes to
-the TUI's reference page: the agent list refreshes every
-`tmux.monitor.refresh_seconds` (3 seconds by default); minimonitor closes only
-after two refreshes in a row each find it alone in its window; a check that
-fails or still sees another pane starts the count again, and repeated failures
-never close it; it makes no check in its first 5 seconds, so a slow start
-cannot close it. Contributor-only detail (the tmux query, the counter, the
-`exit()` call) goes to `aidocs/`. The Before also gets the timing wrong: one refresh is never
-enough. State timing only as far as the code guarantees it; this code gives no
-deadline.
+next agent you launch." After: "When the agent it sits beside exits, minimonitor
+usually closes with it. A pane you opened yourself in that window, such as a
+shell, keeps it open. Beside an agent that was not started by a framework
+launch, minimonitor closes once it is the last pane in its window. Your next
+agent gets a new one when its launch adds one." Each cut fact moves to the page
+that owns its kind of detail. Behaviour detail goes to the TUI's reference page,
+one rule per close route, each saying when it applies and which panes it counts:
+- when the agent exits, its shadow and scratchpad panes close, and so does the
+  minimonitor unless a pane that counts is left: a shell, another agent or a
+  frozen stand-in counts, other companions and helpers do not. The cleanup is
+  set on the agent's pane, so it also closes a minimonitor started by hand
+  beside that agent;
+- beside an agent that has no such cleanup, a minimonitor closes only after two
+  refreshes in a row each find no other pane at all in its window (refreshes
+  come every `tmux.monitor.refresh_seconds`, 3 seconds by default); a check
+  that fails or sees another pane starts the count again, repeated failures
+  never close it, and it makes no check in its first 5 seconds;
+- a new one opens only when the launch passes every spawn condition: automatic
+  spawning on, an eligible window name, no companion yet, room in the window.
+
+Contributor-only detail (the exit hook and cleanup script, the tmux query, the
+counter and the `exit()` call, the spawn lock) goes to `aidocs/`. The Before
+gets two things wrong: one refresh is never enough, and the refresh check is
+only the fallback, not the usual way minimonitor closes. A behaviour can have
+more than one code path; trace each one before stating it. State timing only as
+far as the code guarantees it; this code gives no deadline.
 
 ## Page types
 
