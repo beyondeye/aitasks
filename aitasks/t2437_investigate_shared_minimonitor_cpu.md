@@ -3,11 +3,12 @@ priority: medium
 effort: medium
 depends: []
 issue_type: performance
-status: Ready
+status: Implementing
 labels: [monitor, minimonitor, performance]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2034
 created_at: 2026-12-06 18:56
-updated_at: 2026-12-06 18:56
+updated_at: 2026-12-06 18:57
 ---
 
 ## Goal
