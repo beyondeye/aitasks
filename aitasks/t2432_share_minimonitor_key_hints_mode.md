@@ -3,12 +3,13 @@ priority: medium
 effort: medium
 depends: []
 issue_type: enhancement
-status: Ready
+status: Implementing
 labels: [minimonitor, tmux, ui]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2418
 created_at: 2026-12-06 10:32
-updated_at: 2026-12-06 10:32
+updated_at: 2026-12-06 10:38
 ---
 
 ## Goal
