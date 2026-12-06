@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2388
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-05 22:16
-updated_at: 2026-12-06 09:33
+updated_at: 2026-12-06 17:44
 ---
 
 ## Origin
@@ -36,3 +37,8 @@ Two gaps compound it:
 ## Suggested fix
 
 Remove the three orphaned `related-task-discovery.md` prerenders, after confirming no consumer still reads them. Consider adding an orphan check to `aitask_skill_verify.sh`: tracked files in the headless prerender dirs that are not walk-closure targets should fail. Then a closure that shrinks can no longer ship stale files silently.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-06T15:44:02Z status=pass attempt=1 type=human
