@@ -732,12 +732,26 @@ for U-L.
 
 ## Moved-fact table
 
-Filled during implementation (condensed; the per-claim record is the survival
-ledger in the scratchpad).
+Condensed; the per-claim record is the survival ledger
+(`scratchpad/tools/survival/verdicts*.jsonl`, 1,220 base claims + fix-pass
+claims).
+
+| Source | Lines (HEAD → now) | Moved to |
+|---|---|---|
+| `monitor/how-to` | 460 → 200 | `monitor/reference` (#agent-cards, #agent-marks, #the-shared-status-server, #harvest-h, #the-shadow-concern-picker), `aidocs/framework/tui_conventions.md` (code map) |
+| `monitor/_index` | 92 → 48 | `monitor/how-to`, `monitor/reference` (#pane-classification, #zone-model) |
+| `minimonitor/how-to` | 544 → 240 | new `minimonitor/reference` (234 lines: keys, agent list, lifecycle, auto-recheck loop, list filter, key hints, configuration), `monitor/reference` (marks, picker), `aidocs/framework/shadow_agent.md` (loop-log fields, already there) |
+| `minimonitor/_index` | 96 → 50 | `minimonitor/how-to`, `minimonitor/reference` |
+| `monitor/reference` (contributor names) | 412 → 583 | `aidocs/framework/tui_conventions.md` § "Monitor code map" |
+
+244 class-A/B cut citations in `cuts.tsv`, all verified against the shipping
+versions (`check_citations.py` failed=0).
 
 ## Skipped-page ledger
 
-Empty at planning (all pages clean). Entries are added when a probe fails.
+Empty at planning and at close-out: every unit's probe passed, no page was
+deferred, so no `audit_deferred_pages_tuis_monitor` child was created. The
+Step 6 reopen loop had nothing to reopen.
 
 ## Verification
 
@@ -803,3 +817,260 @@ archival of t2258_5 (children of t2258 remain open, so the parent stays).
 
 ### Planned mitigations
 - timing: post-phase | name: moved_fact_survival_check | type: test | priority: medium | effort: medium | inline_risk: low | added_complexity: low | addresses: code-health fact loss in the cuts and fix passes; goal-achievement stale moved facts | desc: claim-level comparison of every removed block with the shipping file set by an independent sub-agent, before commit
+
+## Step results (implementation, 2026-12-04)
+
+### Step 0 (done)
+- Created t2258_15 `audit_tuis_board` (deps t2258_5), t2258_16
+  `audit_tuis_codebrowser_trails` (t2258_15), t2258_17
+  `audit_tuis_sitrep_frozenagent_scratchpad` (t2258_16), t2258_18
+  `audit_tuis_settings_brainstorm` (t2258_17), t2258_19
+  `audit_tuis_syncer_stats_applink_index` (t2258_18), each with its plan
+  (`aiplans/p2258/p2258_1[5-9]_*.md`), committed by path.
+- t2258_6 rewired to `depends: [t2258_19]`, committed by path. Verified from
+  `./ait git show HEAD:` for all six files; parent `children_to_implement`
+  lists t2258_15–19.
+- Notes sent: t2258_8 (ledger/sample now covers six TUI children), t2258_6
+  (new dependency, setup-install pointer).
+- Parent plan row "15–19" added and committed.
+- **Deviation:** the plan's "push the task data together with the sibling
+  commits" was not run mid-workflow; the task-data push happens once at
+  Step 9.
+
+### Step 1 (done)
+- Tools copied from the t2258_13 scratchpad; new: `make_pathspec.sh`,
+  `iso_check.sh`, `check_anchors.py` (with a `kept` outcome added: a heading
+  that stays a full section must keep its id).
+- `make_pathspec.sh` self-test (throwaway repo): empty → 0 entries;
+  edited-unrecorded → refuse; written → listed; written but diverged → refuse;
+  `removed` anchor with an unshipped source → refuse; both shipped → pass.
+- Positive control: plain-HEAD isolated build, `check_links.py` 0 broken,
+  SWEEP PASSED.
+- Cases on `monitor/how-to#how-the-shared-status-server-works`: P (pointer
+  kept) PASS; P′ (heading deleted) FAIL in both checkers; R (heading removed,
+  every source retargeted) PASS; R′ (setup-install not retargeted) FAIL in
+  both checkers. The first R fixture missed a link in `monitor/reference.md`
+  written in a different source form; the rendered-HTML scan found it.
+- `anchors.tsv`: 30 externally linked anchors from the rendered HTML
+  (shortcode output included); outcome `kept` for all but
+  `monitor/how-to#how-the-shared-status-server-works` (`pointer`).
+- Gate: all unit files probed clean and claimed at 60f5b7ed9 (no commits to
+  these pages or the lifecycle code since planning).
+
+### Step 2c (U-X, done; deviation)
+- **Deviation:** the facts went into `aidocs/framework/tui_conventions.md`
+  § "Companion pane auto-despawn" as the new subsection "Minimonitor: when one
+  spawns, and the self-close backstop", not into a new `tmux_gateway.md`
+  section. That section already documents the hook and the cleanup script; a
+  second section in `tmux_gateway.md` would have duplicated it.
+  `tmux_gateway.md` stays claimed but unwritten.
+
+### Step 5 (U-G, guide example corrected)
+- "Reader levels" example: the After now keeps both close routes apart and
+  qualifies the respawn; the behaviour list is one rule per route plus the
+  spawn conditions; the contributor list names the hook, script, counter,
+  `exit()` and spawn lock; added "a behaviour can have more than one code
+  path; trace each one before stating it".
+
+### Steps 2a, 2b, 3 (done)
+- Agent S: `monitor/reference` gained "Harvest (h)", "Agent cards", "Agent
+  marks" and "The shared status server"; contributor names removed. New
+  `minimonitor/reference.md` (`depth: [advanced]`, weight 20).
+- Agents A and B rewrote both how-tos and both `_index` pages (104 + 140
+  class-A cuts). `monitor/how-to#how-the-shared-status-server-works` kept as a
+  pointer section (inbound link from `commands/setup-install.md:132`).
+- Wrong facts found and fixed in code: auto-close needs two solitary checks;
+  companion prefixes `agent-`/`create-`; only prioritized marks expire;
+  auto-switch is `A`; `k` is a smart kill; the status bar is hidden by
+  default; `capture_lines` default 200; `s`, not Enter, jumps across
+  sessions; preview/shadow zones forward every key but Tab/Shift+Tab; the exit
+  cleanup belongs to the agent's pane (it also closes a hand-started
+  minimonitor); the session-rename dialog is unreachable (MonitorApp
+  `multi_session=True` default, `main()` never passes it); `ait ide` never
+  passes `--session` to monitor.
+
+### Step 4 and post-phase (done)
+- Review rounds: round 1 (~45 findings) → fix pass 1; round 2 + base
+  survival → fix pass 2; round 3 → fix pass 3; then each fix pass got its
+  own independent survival + re-review agent (passes 3–6), with findings
+  shrinking to one low item (fix pass 7: a one-sentence move inside
+  monitor/how-to's session-name section, its survival verdicts written by
+  the orchestrator with a mechanical quote check). Fix passes 3–7 settled the
+  session-name passages: monitor never compares session names (dialog
+  unreachable), `ait ide` refusal and `--session` behaviour, the `TMUX` row,
+  the missing-task retry gaps (5/15/60 s, then 5 min), the phase-suffix
+  rules, and the picker's 24-column rationale (removed from the site: it was
+  wrong there; the contributor fact is the `_SENTINEL_SAFE_COLS` row in
+  `tui_conventions.md`).
+- Survival (`moved_fact_survival_check`, three independent agents over the
+  base removals + one per fix pass): base 1,220 claims (moved 950,
+  already-stated 58, corrected 65, dropped 104, lost 43). All 43 lost claims
+  were restored in fix pass 2 or deliberately not restored (timing hedges the
+  code does not guarantee, the Freeze button's styling, the inaccurate
+  "agent windows are started via `ait codeagent`", four mechanism details).
+  Fix pass 2: 150 claims, lost 0; it found one unbacked new sentence (the
+  picker's 24-column rationale), removed in fix pass 3. Passes 3–7: 64/49/30/
+  22/3 claims, lost 1/6/0/0/0 — the pass-3 loss (a `monitor_core.py` line
+  pointer) restored as the exact symbol `TaskInfoCache.find_next_sibling`
+  without a line number (that file's numbers differ between HEAD and another
+  session's uncommitted copy); the six pass-4 losses (the unreachable dialog's
+  decision steps and buttons) restored in aidocs' "Monitor code map".
+- Totals: 1,538 claim records; `coverage.py` 714 removed blocks, 666 covered
+  directly, 48 by equivalence, 0 uncovered; `check_citations.py` 244 rows,
+  failed 0; `check_retained.py` no ledger rows.
+- Tooling bug found at close-out: `gate.sh status` and `make_pathspec.sh`
+  globbed `gate/*/`, which skips the dot-named record of
+  `.aitask-scripts/monitor/minimonitor_keys.py`, so the scoped list missed
+  that file. Fixed with `shopt -s dotglob`; self-test with a mutant control
+  (old code lists 0 entries, fixed code lists the dot-path).
+- Links: `check_links.py --build` SWEEP PASSED; isolated shipping site
+  (HEAD + the 9 listed files, runs 2–6) 0 broken, `check_anchors.py` 30 rows
+  failed=0 (the renamed heading `Session Selection {#session-name-fallback-dialog}`
+  keeps its id, confirmed in the rendered HTML);
+  `check_link_relevance.py` reports one link into these pages
+  (`skills/aitask-shadow.md:20` → `monitor/how-to#how-to-launch-a-shadow-agent`),
+  target opened, relevant (label names the TUI).
+- Tests: `test_docs_review_contract.sh` 87/87,
+  `test_docs_vocabulary_coverage.sh` 32/32,
+  `test_check_link_relevance.py` 78 passed,
+  `test_minimonitor_key_hints_modes.py` 28 passed.
+
+### Step 6 (prepared)
+- `depth:` present on all six leaf pages.
+- `tmux_gateway.md`: claimed, never written; not in the list.
+- Follow-ups to file after the commit: the unreachable session-rename dialog
+  (bug); `ait ide --session NAME` for a session that does not exist creates
+  the default-named session and then fails to attach (bug,
+  `aitask_ide.sh:229`/`:235`, `tmux_bootstrap.sh:913-929`); stale claims
+  that `ait ide` passes an explicit session name (`aitask_ide.sh:37-39`,
+  `installation/terminal-setup.md:37`).
+
+
+### Step 8 formal review (done)
+- Documentation Review Procedure, one review key (`30c6022d…`), frozen guide
+  and procedure copies. Rounds 1–6 before the first approval prompt: each
+  fix pass got a fresh snapshot, a review of the whole page, a claim check
+  of the changed claims (implementation digests taken before verifying) and
+  an independent survival check of that pass's removals. Wrong facts fixed
+  after round 1: about 25. Among them: the loop log records only the loop's
+  own disarms (not `L`); the filter-quit warning also comes when a share fails
+  during the wait; `n` suggests the lowest-numbered Ready sibling (a parent's
+  first Ready child) and offers Choose sibling over the same set;
+  `prefer_tmux` (inside tmux the tmux tab is always preselected); the harvest
+  freeze warning depends on whether monitor has seen the freeze; applink's
+  `kill_window` and the restore/reopen rollback kills run no helper sweep
+  (aidocs claim narrowed to the three sweeping paths).
+- Survival: passes P8–P19, every pass lost 0 or had its losses restored in
+  the next pass (P11's two "first Ready child" losses restored on the
+  reference `n` row).
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-05)
+- **Requested by user:** five review concerns (minimonitor Tab/Enter target;
+  hand-started minimonitor close time; monitor `n` closing the old pane; key
+  forwarding in the preview/shadow zones; session counters).
+- **Changes made:** all five verified in code and fixed, then re-reviewed
+  (rounds 7–9) with survival P13–P15.
+- **Files affected:** monitor/{_index,how-to,reference}.md,
+  minimonitor/{how-to,reference}.md.
+- **Concern resolutions:**
+  - Tab/Enter: fixed (both minimonitor pages), then superseded by CR2.
+  - Close time: fixed (minimonitor/reference Lifecycle). The "a few seconds"
+    estimate is removed; it depends on `--interval` and successful checks.
+  - `n` old pane: fixed (monitor/how-to). It is killed only when
+    `_kill_target_state` proves it live. A frozen or unconfirmed pane gets a
+    warning, a failed kill gets an error, and the dialog always opens.
+  - Key forwarding: fixed (monitor _index, how-to, reference key table, Note
+    and zone table). Only keys `translate_key` maps are sent.
+  - Counters: fixed (monitor/reference). They never overlap and can sum to
+    less than the agent count (working agents, `ASKED?` panes). The user marked
+    this one follow-up; it was a one-sentence fix on an in-scope page, so it
+    was done here.
+
+### Change Request 2 (2026-12-06)
+- **Requested by user:** Tab/Enter can pick a shell even when an agent is
+  present; describe the condition.
+- **Changes made:** the first fix (a confirmed-vs-unconfirmed window
+  distinction) was found WRONG by the round-10 claim check. Both lookup rungs
+  pick the same pane, because pane category comes from the window name
+  (`monitor_core.py` `classify_pane`), so in an `agent-*` window a shell is an
+  AGENT pane too. Rewritten as the positional rule: the followed pane is the
+  first pane in the window, in tmux's pane order, that is not minimonitor, a
+  shadow, a scratchpad, another companion or the sitrep TUI. It is stated once
+  on minimonitor/reference § The pinned card; the Tab row links to it, the
+  how-to has the short form, and both "followed agent" definitions say
+  "normally the agent there". Rounds 10–13, survival P16–P19.
+- **Files affected:** minimonitor/{how-to,reference}.md.
+- **Concern resolutions:** fixed (both minimonitor pages).
+
+## Final Implementation Notes
+- **Actual work done:** The monitor and minimonitor TUI pages were audited
+  against the doc guide's level model and restructured:
+  - both how-tos cut to jobs and steps;
+  - both `_index` pages condensed to overviews;
+  - behaviour detail moved to `monitor/reference` (Harvest, Agent cards,
+    Agent marks, The shared status server) and to the new
+    `minimonitor/reference.md` (`advanced`: key table, agent list, pinned
+    card, lifecycle with both close routes, auto-recheck loop, filter, key
+    hints, configuration);
+  - contributor detail moved to `aidocs/framework/tui_conventions.md`
+    (minimonitor spawn and self-close backstop, Monitor code map, bound-helper
+    sweep scope).
+
+  The task was split into five sibling children (A–E) by TUI family, and
+  t2258_6 was rewired after E. The guide's "Reader levels" example was
+  corrected. `minimonitor_keys.py` gained source comments only.
+- **Deviations from plan:** contributor facts went into `tui_conventions.md`,
+  not `tmux_gateway.md` (avoids duplicating its despawn section). The formal
+  Step 8 review ran 13 rounds, because the claim check kept finding wrong facts
+  in pre-existing text the restructure carried over.
+- **Issues encountered:** the dotglob gap in the scratch `gate.sh` /
+  `make_pathspec.sh` (fixed, mutant-controlled). The follow-up text for a user
+  concern was itself wrong once (CR2) and was caught by the independent claim
+  check before the prompt.
+- **Key decisions:**
+  - pointer sections keep every inbound anchor (30 rows, all pass);
+  - `monitor_core.py` line numbers kept in aidocs only where they match at
+    both HEAD and the working copy;
+  - accepted simplifications are recorded as findings with dispositions;
+  - no deferred-page follow-up child (the ledger stayed empty).
+- **Documentation review:** all 7 pages level=ok, reader=not-run(not-beginner).
+  - `monitor/_index`: prose=ok, claims=findings:1, left as is (LIVE/PAUSED
+    simplification; `reference#zone-model` has the full rule).
+  - `monitor/how-to`: prose=ok, claims=findings:2. The same LIVE/PAUSED item
+    is left as is; the CR1 fixes are corrected.
+  - `monitor/reference`: prose=ok, claims=findings:4. Corrected: prefer_tmux,
+    the harvest freeze warning, and the CR1 key forwarding and counters.
+    Accepted: the ◆! clean-round case.
+  - `minimonitor/_index`: prose=ok, claims=ok.
+  - `minimonitor/how-to`: prose=ok, claims=findings:2. Accepted: the short `n`
+    clause. Corrected: Tab/Enter target.
+  - `minimonitor/reference`: prose=findings:1, accepted ("gives the rule" after
+    the pinning clause). claims=findings:4, all corrected.
+  - `aidocs/framework/tui_conventions.md`: prose=ok, claims=findings:2. The
+    sweep claim is scoped. Line numbers are kept (all correct).
+  - No page deleted or renamed. Heading "Status bar" became "Session bar" (no
+    inbound links).
+  - Final totals: survival 1,434 removed blocks, 0 uncovered, 0 unresolved
+    losses; citations 244 rows, 0 failed; isolated shipping site `ISO:PASS`
+    (30 anchors); `check_links.py --build` SWEEP PASSED; tests 87/87 and 32/32.
+- **Upstream defects identified:**
+  - `.aitask-scripts/monitor/monitor_app.py:807` — the session-rename dialog is unreachable: `MonitorApp` defaults `multi_session=True` (`:588`) and `main()` never passes it, so the name check never runs.
+  - `.aitask-scripts/aitask_ide.sh:229` — `ait ide --session NAME` for a session that does not exist creates the default-named session (`tmux_bootstrap.sh:913-929` `spawn_session_detached`) and then fails to `attach -t =NAME` (`:229`/`:235`).
+  - `.aitask-scripts/aitask_ide.sh:37-39` — help text claims `ait ide` passes an explicit session name to monitor; it does not (same stale claim in `website/content/docs/installation/terminal-setup.md:37`).
+  - `.aitask-scripts/applink/router.py:661-674` — applink's `kill_window` verb calls `TmuxMonitor.kill_window` (`monitor_core.py:4670-4678`) with no `kill_bound_helpers` sweep, so shadows/scratchpads bound to an agent in that window but placed in another window survive.
+  - `.aitask-scripts/monitor/minimonitor_app.py:2622-2654` — the followed pane is positional: pane category comes from the window name (`monitor_core.py` `classify_pane`), so a shell placed before the agent's pane in an `agent-*` window becomes the followed agent, and Tab/Enter/`k`/`n`/`e`/`c` act on the shell.
+  - `.aitask-scripts/monitor/monitor_shared.py:4981` — the `_PICKER_MIN_COLS` comment says it is "the floor the docs quote"; the site no longer quotes it.
+- **Notes for sibling tasks:**
+  - Run the claim check on carried-over text, not only on new text: most wrong
+    facts were pre-existing.
+  - Trace a key's target through the classifier before describing it (window
+    name decides category).
+  - Give every fix pass its own survival check, from snapshots taken before the
+    pass.
+  - The scratch tool set (`gate.sh` with dotglob, `make_pathspec.sh`,
+    `iso_check.sh`, `check_citations.py`, `removed_blocks.py`, `coverage.py`)
+    is in this session's scratchpad. Rebuild it from Steps 1/4 if it is gone.
+  - Children B–E inherit this method; link-target facts for them are sent as
+    task notes at Step 8e.
