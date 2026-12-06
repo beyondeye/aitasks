@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2258
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-04 10:00
-updated_at: 2026-12-06 10:49
+updated_at: 2026-12-06 13:16
 ---
 
 ## Context
@@ -113,3 +114,8 @@ Never add `diffviewer` to any page. Only the last TUI child edits
   plan.
 - `check_links.py --build` exits 0.
 - Every leaf page of this child has `depth:`.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-06T11:16:06Z status=pass attempt=1 type=human
