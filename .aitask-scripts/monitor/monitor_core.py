@@ -20,6 +20,7 @@ import collections
 import contextlib
 import enum
 import hashlib
+import fnmatch
 import os
 import re
 import secrets
@@ -105,7 +106,7 @@ from helper_panes import (  # noqa: E402,F401  (re-export)
     readback_state,
     run_identity_condition,
 )
-from task_yaml import parse_frontmatter  # noqa: E402
+
 import gate_ledger  # noqa: E402  (shared gate-ledger parser; single derivation path)
 import dep_resolution  # noqa: E402  (shared local-`depends:` decision core, t1527)
 import task_siblings  # noqa: E402  (shared child-task scan, t2414)
@@ -3198,6 +3199,29 @@ class TmuxMonitor:
             return (False, "")
         return (True, "")
 
+    def get_pane_window_name_sync(
+        self, pane_id: str, timeout: float = 2.0
+    ) -> tuple[bool, str]:
+        """``(True, name)`` of the window ``pane_id`` is in NOW, else ``(False, "")``.
+
+        For a kill-time identity re-check in a sync ``push_screen`` callback:
+        the minimonitor's ``n`` route closes the outgoing pane only after its
+        launch dialog is confirmed, and the window may have been renamed to
+        another task while that dialog was open (t2426). A snapshot is up to a
+        tick stale, so this asks tmux. The pane id is echoed back with the name:
+        a pane that no longer exists is ``(False, "")``, never a name.
+        """
+        rc, out = self.tmux_run(
+            ["display-message", "-p", "-t", pane_id, "#{pane_id}\t#{window_name}"],
+            timeout=timeout,
+        )
+        if rc != 0:
+            return (False, "")
+        got_id, sep, name = out.rstrip("\n").partition("\t")
+        if not sep or got_id != pane_id:
+            return (False, "")
+        return (True, name)
+
     def get_last_change_wall(self, pane_id: str) -> float | None:
         """Wall-clock epoch (approx) when ``pane_id``'s content last changed.
 
@@ -6235,6 +6259,67 @@ def is_task_completed(info) -> bool:
     return "/archived/" in abs_path.replace(os.sep, "/")
 
 
+def _rel_to(path: Path, root: Path) -> str:
+    """``path`` relative to ``root`` when it is inside it, else as given."""
+    try:
+        return str(path.relative_to(root))
+    except ValueError:
+        return str(path)
+
+
+def _list_task_matches(directory: Path, pattern: str) -> list[Path]:
+    """The entries of ``directory`` matching ``pattern``, sorted by name.
+
+    ``[]`` when the directory does not exist. Raises ``OSError`` when it exists
+    but cannot be listed (permissions, I/O): that is not evidence the task is
+    absent. ``Path.is_dir`` and ``Path.glob`` both swallow the error and report
+    nothing, which ``TaskInfoCache._resolve`` used to read as "no such task"
+    (t2426).
+    """
+    try:
+        names = os.listdir(directory)
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    return [directory / name for name in sorted(names)
+            if fnmatch.fnmatchcase(name, pattern)]
+
+
+#: ``TaskInfo.status`` of a task whose file exists but whose metadata cannot be
+#: used — unreadable, not UTF-8, or no usable frontmatter (t2426). It is not a
+#: real task status, so it matches no workflow rule: such a task is never
+#: completed, never Ready and never a pane to close.
+UNREADABLE_TASK_STATUS = "Unreadable"
+
+
+def closes_current_pane(task_id: str, status: str | None) -> bool:
+    """Whether picking a sibling closes the current agent's pane.
+
+    ``status`` is the current task's status, ``None`` when its file is absent
+    (archived). A parent id closes the pane (it was split into children), and
+    so does an absent or ``Done`` child. **Unreadable wins over every rule**: a
+    corrupt task file proves nothing about the task being finished, and closing
+    a live agent's pane on that evidence would lose its work (t2426).
+
+    The one rule shared by ``NextSiblingDialog`` (the "will close" warning) and
+    both launch paths (``monitor_app._launch_pick_for_sibling``,
+    ``minimonitor_app._launch_pick_for_own``), so the warning and the act agree.
+    """
+    if status == UNREADABLE_TASK_STATUS:
+        return False
+    return "_" not in task_id or status is None or status == "Done"
+
+
+def pane_still_holds_task(pane, task_id: str) -> bool:
+    """Whether ``pane`` still runs ``task_id``, read from its window name NOW.
+
+    Deliberately not ``TaskInfoCache.get_task_id_for_pane``: that caches by
+    pane id for the pane's lifetime, so it cannot see a window renamed to
+    another task. A choice made in a dialog closes the pane it was made for
+    only while that pane still holds the dialog's task (t2426).
+    """
+    return task_id_from_window_name(getattr(pane, "window_name", "") or "") == task_id
+
+
 def task_id_from_window_name(window_name: str) -> str | None:
     """Pure pane→task mapping: extract the task id from an agent window name.
 
@@ -6515,6 +6600,14 @@ class TaskInfo:
     # alongside ``depends`` — a caller that reads one without the other turns an
     # unreadable field back into "no dependencies".
     depends_malformed: bool = False
+    # ``True`` for the sentinel ``_resolve`` returns when the task file exists
+    # but its metadata cannot be used (status ``UNREADABLE_TASK_STATUS``, empty
+    # body, ``depends_malformed``). Never ``None`` and never ``Done`` for such a
+    # file: either would read as "finished" and close a live pane (t2426).
+    unreadable: bool = False
+    # Why the task is unreadable (empty otherwise). A diagnostic only, never a
+    # path: an unlistable directory is named here, not in ``task_file_abs``.
+    unreadable_detail: str = ""
     # File identity ``(st_mtime_ns, st_size)`` of ``task_file_abs``, sampled
     # BEFORE the content read in ``_resolve`` — never after (t1322). The archive
     # script's rewrites are rename-based (``sed -i``, ``awk > tmp && mv`` in
@@ -6986,12 +7079,12 @@ class TaskInfoCache:
 
         The scan itself lives in ``lib/task_siblings.py`` (t2414), shared with
         sitrep's next-sibling record; ``ready_siblings`` keeps this method's
-        semantics (numeric order, heading-or-stem title, unreadable and
-        frontmatter-less files skipped).
+        semantics (numeric order, heading-or-stem title). A sibling file that is
+        unreadable, not UTF-8, or has no usable frontmatter is skipped, and the
+        calling child's own file is never opened (t2426).
         """
         root = self._root_for_session(session_name)
-        rows = task_siblings.ready_siblings(root / "aitasks", task_id,
-                                            exclude_before_read=True)
+        rows = task_siblings.ready_siblings(root / "aitasks", task_id)
         if not rows:
             return None
         first = rows[0]
@@ -7036,6 +7129,51 @@ class TaskInfoCache:
             for row in siblings
         ]
 
+    @staticmethod
+    def _unreadable_info(task_id: str, root: Path, *,
+                         task_path: Path | None = None,
+                         title: str | None = None,
+                         detail: str = "") -> TaskInfo:
+        """The sentinel for a task file that exists but cannot be used (t2426).
+
+        ``file_identity`` is deliberately ``None``: :meth:`get_task_info` never
+        serves such an entry from cache, so every lookup re-reads the file. A
+        repair that changes neither mtime nor size (a ``chmod``, a transient
+        I/O error clearing) is therefore seen on the next call, at the cost of
+        one glob and read per lookup, for corrupt files only.
+
+        ``depends_malformed`` is set so the pick-by-number blocker check fails
+        closed; the empty body keeps the gate-summary cache from re-reading
+        the file.
+
+        ``task_path`` is the resolved task file, or ``None`` when no file could
+        be looked for at all (an unlistable directory; ``title`` is then
+        given). Only a resolved file fills ``task_file`` / ``task_file_abs``:
+        ``is_task_completed`` reads an ``/archived/`` path as finished, which
+        is true of an archived file and not of a directory that hides one.
+        ``detail`` says why the task is unreadable.
+        """
+        if title is None and task_path is not None:
+            parts = task_path.stem.split("_", 1)
+            title = parts[1].replace("_", " ") if len(parts) > 1 else task_path.stem
+        return TaskInfo(
+            task_id=task_id,
+            task_file=_rel_to(task_path, root) if task_path is not None else "",
+            title=title,
+            priority="",
+            effort="",
+            issue_type="",
+            status=UNREADABLE_TASK_STATUS,
+            body="",
+            plan_content=None,
+            task_file_abs=str(task_path) if task_path is not None else "",
+            depends=[],
+            depends_malformed=True,
+            unreadable=True,
+            unreadable_detail=detail,
+            file_identity=None,
+        )
+
     def _resolve(self, task_id: str, session_name: str = "") -> TaskInfo | None:
         """Look up task file and parse its content. Pure Python, no subprocess.
 
@@ -7046,6 +7184,12 @@ class TaskInfoCache:
         Tasks bundled into ``aitasks/archived/_b0/old<N>.tar.zst`` are not
         extracted — those agents are old enough that lookup misses are
         acceptable.
+
+        Returns ``None`` only when no task file exists, which needs every
+        directory searched before a match to have been listed. A file that
+        exists but is unreadable, not UTF-8, or has no usable frontmatter, and a
+        searched directory that cannot be listed, yield the
+        :meth:`_unreadable_info` sentinel (t2426).
         """
         root = self._root_for_session(session_name)
         tasks_dir = root / "aitasks"
@@ -7066,9 +7210,18 @@ class TaskInfoCache:
 
         task_path = None
         for d in search_dirs:
-            if not d.is_dir():
-                continue
-            matches = list(d.glob(pattern))
+            try:
+                matches = _list_task_matches(d, pattern)
+            except OSError as exc:
+                # The directory exists but could not be listed, so absence is
+                # NOT confirmed. None would read as "archived" and let a
+                # sibling pick close a live pane (t2426). No task path is
+                # resolved, so the sentinel carries none: a directory under
+                # archived/ must not read as an archived task.
+                return self._unreadable_info(
+                    task_id, root, title="(task directory unreadable)",
+                    detail=f"cannot list {_rel_to(d, root)}: "
+                           f"{exc.strerror or exc}")
             if matches:
                 task_path = matches[0]
                 break
@@ -7082,14 +7235,28 @@ class TaskInfoCache:
         # file and would pin that stale content in the cache permanently.
         identity = _file_identity(str(task_path))
 
+        # Only ABSENCE is None. A file that exists but cannot be used returns the
+        # Unreadable sentinel instead: None and "Done" both read as "finished"
+        # to the completion check and the pane-closing rule (t2426).
         try:
             raw = task_path.read_text(encoding="utf-8")
-        except OSError:
+        except FileNotFoundError:
+            # Moved between the glob and the read: the archive-move race. The
+            # negative-entry retry finds the archived copy on a later call.
             return None
+        except (OSError, UnicodeDecodeError) as exc:
+            return self._unreadable_info(task_id, root, task_path=task_path,
+                                         detail=f"cannot read: {exc}")
 
-        parsed = parse_frontmatter(raw)
+        try:
+            parsed = dep_resolution.parse_frontmatter_checked(raw)
+        except dep_resolution.FrontmatterError as exc:
+            return self._unreadable_info(task_id, root, task_path=task_path,
+                                         detail=str(exc))
         if parsed is None:
-            return None
+            # No frontmatter, or an opening `---` with no closing one.
+            return self._unreadable_info(task_id, root, task_path=task_path,
+                                         detail="no usable frontmatter block")
         metadata, body, _ = parsed
 
         # Extract title: first markdown heading or derive from filename

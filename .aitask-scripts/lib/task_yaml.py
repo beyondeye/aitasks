@@ -158,8 +158,21 @@ def file_reference_entries(metadata):
             for item in refs]
 
 
-def parse_frontmatter(raw_text: str):
+def _is_empty_yaml_block(block: str) -> bool:
+    """True when a frontmatter block holds nothing but blank and comment lines."""
+    return all(not line.strip() or line.lstrip().startswith("#")
+               for line in block.splitlines())
+
+
+def parse_frontmatter(raw_text: str, *, require_mapping: bool = False):
     """Parse YAML frontmatter from raw task file text.
+
+    ``require_mapping=True`` raises ``ValueError`` when the block holds a value
+    that is not a mapping, checked BEFORE the empty-block default below: that
+    default turns a falsey list or scalar (``[]``, ``false``, ``0``, ``''``,
+    an explicit ``null`` / ``~``) into ``{}``, which would read as a task with
+    no fields at all (t2426). A block that is empty or holds only comments is
+    still ``{}``.
 
     Returns:
         tuple[dict, str, list]: (metadata, body, original_key_order) if
@@ -170,7 +183,15 @@ def parse_frontmatter(raw_text: str):
     if not m:
         return None
 
-    metadata = yaml.load(m.group(1), Loader=_TaskSafeLoader) or {}
+    loaded = yaml.load(m.group(1), Loader=_TaskSafeLoader)
+    if require_mapping and not isinstance(loaded, dict):
+        # YAML loads an empty or comment-only block as None, and that is an
+        # empty mapping. An explicit null (`null`, `~`) loads as None too, but
+        # it is a scalar block, not a mapping.
+        if loaded is not None or not _is_empty_yaml_block(m.group(1)):
+            kind = "null" if loaded is None else type(loaded).__name__
+            raise ValueError(f"frontmatter is a {kind}, not a mapping")
+    metadata = loaded or {}
     original_key_order = list(metadata.keys())
     body = m.group(2)
 

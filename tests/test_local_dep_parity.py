@@ -807,6 +807,108 @@ class InvalidUtf8Tests(_TreeCase):
         self.assertIn(target, err)
 
 
+class MalformedFrontmatterTests(_TreeCase):
+    """Unusable YAML frontmatter is per-file and fails closed (t2426).
+
+    The YAML twin of :class:`InvalidUtf8Tests`. A malformed DEPENDENCY target
+    used to raise ``ParserError`` out of ``facts()`` / ``lookup()``. A malformed
+    or truncated task file that itself carries a ``depends:`` line raised out
+    of ``classify_text``, which killed the scan before ``SCAN_OK`` and marked
+    every task ``[unverified]``. The scope is narrow on purpose: a malformed file
+    with NO ``depends:`` line is not parsed by the scan at all (see
+    ``scan()``'s docstring).
+    """
+
+    def setUp(self):
+        super().setUp()
+        t = self.tasks
+        # (a) malformed dependency target, no depends of its own
+        self.target_bad = t / "t430_x.md"
+        self.target_bad.write_text("---\nstatus: [unclosed\n---\n\n# body\n",
+                                   encoding="utf-8")
+        write_task(t, "431", "Ready", depends=["430"])
+        # (b) malformed file that carries its own depends
+        self.self_bad = t / "t432_x.md"
+        self.self_bad.write_text(
+            "---\nstatus: [unclosed\ndepends: [433]\n---\n\n# body\n",
+            encoding="utf-8")
+        write_task(t, "433", "Ready")
+        write_task(t, "434", "Ready", depends=["433"])     # unrelated, decided
+        # truncated block (no closing delimiter) with a depends line
+        self.truncated = t / "t435_x.md"
+        self.truncated.write_text("---\nstatus: Ready\ndepends: [433]\n",
+                                  encoding="utf-8")
+        # (c) malformed, no depends at all: outside the scan's guarantee
+        self.no_deps_bad = t / "t436_x.md"
+        self.no_deps_bad.write_text("---\nstatus: Ready\nlabels: [x\n---\n\n# body\n",
+                                    encoding="utf-8")
+
+    def resolver(self):
+        r = dep_resolution.LocalDepResolver(
+            str(self.tasks), str(self.tasks / "metadata" / "gates.yaml"))
+        r.begin_cycle()
+        return r
+
+    def _scan(self):
+        buf, err = io.StringIO(), io.StringIO()
+        with patch.object(sys, "stderr", err):
+            dep_resolution.scan(str(self.tasks),
+                                str(self.tasks / "metadata" / "gates.yaml"), buf)
+        return buf.getvalue().splitlines(), err.getvalue()
+
+    def test_malformed_dependency_is_unresolvable(self):
+        r = self.resolver()
+        self.assertIsNone(r.facts("430"))
+        [v] = r.classify(["t430"])
+        self.assertEqual(v.verdict, dep_resolution.UNRESOLVABLE)
+        self.assertTrue(v.blocking)
+        found = r.lookup("430")
+        self.assertEqual(found.kind, dep_resolution.UNREADABLE)
+        self.assertIn("unparseable frontmatter", found.detail)
+        self.assertEqual(r.lookup("435").kind, dep_resolution.UNREADABLE)
+
+    def test_falsey_non_mapping_is_unparseable_empty_block_is_not(self):
+        """A plain parse turns ``[]`` / ``false`` / ``0`` / ``''`` / ``null`` /
+        ``~`` into ``{}``;
+        the checked path refuses them, and still reads an empty block as an
+        empty mapping (t2426)."""
+        for block in ("[]", "false", "0", "''", "[1]", "x", "null", "~",
+                      "# note\nnull"):
+            with self.subTest(block=block):
+                with self.assertRaises(dep_resolution.FrontmatterError):
+                    dep_resolution.parse_frontmatter_checked(f"---\n{block}\n---\nbody\n")
+        for block in ("", "{}", "# only a comment"):
+            with self.subTest(block=block):
+                parsed = dep_resolution.parse_frontmatter_checked(f"---\n{block}\n---\nbody\n")
+                self.assertEqual(parsed[0], {})
+
+    def test_classify_text_raises_for_unusable_selected_frontmatter(self):
+        r = self.resolver()
+        for path in (self.self_bad, self.truncated):
+            with self.subTest(path=path.name):
+                with self.assertRaises(dep_resolution.FrontmatterError):
+                    r.classify_text(path.read_text(encoding="utf-8"))
+        # Not selected by the pre-filter: never parsed, so no error.
+        self.assertEqual(r.classify_text(self.no_deps_bad.read_text(encoding="utf-8")), [])
+
+    def test_scan_isolates_each_file_and_still_ends_ok(self):
+        lines, err = self._scan()
+        self.assertEqual(lines[-1], "SCAN_OK")
+        self.assertIn(f"UNVERIFIED\t{self.self_bad}", lines)
+        self.assertIn(f"UNVERIFIED\t{self.truncated}", lines)
+        unverified = [ln for ln in lines if ln.startswith("UNVERIFIED\t")]
+        self.assertNotIn(f"UNVERIFIED\t{self.target_bad}", unverified)   # no depends line
+        self.assertNotIn(f"UNVERIFIED\t{self.no_deps_bad}", unverified)  # narrow scope
+        rows = dict(ln.split("\t", 1) for ln in lines[:-1]
+                    if not ln.startswith("UNVERIFIED\t"))
+        self.assertEqual(rows[str(self.tasks / "t431_x.md")], "430 (UNRESOLVED)")
+        self.assertEqual(rows[str(self.tasks / "t434_x.md")], "433")
+        # The rest of the tree was decided exactly as before.
+        self.assertEqual(rows[str(self.tasks / "t203_x.md")], "999 (UNRESOLVED)")
+        self.assertIn(str(self.self_bad), err)
+        self.assertIn(str(self.truncated), err)
+
+
 class MalformedDependsTests(_TreeCase):
     """A `depends:` field that is not a list must fail CLOSED on every surface.
 

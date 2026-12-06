@@ -152,6 +152,12 @@ class _FakeMonitor:
         #: What the smart kill reports (t2078). The default is a kill that
         #: succeeded.
         self.kill_ok = True
+        #: Scripted `get_pane_window_name_sync` answers, per pane (t2426).
+        self.window_names: dict = {}
+        self.window_name_reads: list[str] = []
+        #: Set by `_mk_app`, so the window-name read can default to the
+        #: app's snapshot.
+        self.app = None
 
     def get_session_to_project_mapping(self):
         return {"s1": _ROOT}
@@ -178,6 +184,15 @@ class _FakeMonitor:
     def get_pane(self, pane_id):
         return self.cached.get(pane_id)
 
+    def get_pane_window_name_sync(self, pane_id, timeout=2.0):
+        """`n`'s kill-time identity read (t2426). Unless a test scripts
+        `window_names`, tmux agrees with the app's snapshot of the pane."""
+        self.window_name_reads.append(pane_id)
+        if pane_id in self.window_names:
+            return self.window_names[pane_id]
+        snap = self.app._snapshots.get(pane_id) if self.app else None
+        return (True, snap.pane.window_name) if snap else (False, "")
+
 
 def _mk_app(infos, snapshots=(), pane_to_task=None, monitor=True):
     app = mm.MiniMonitorApp.__new__(mm.MiniMonitorApp)
@@ -192,6 +207,8 @@ def _mk_app(infos, snapshots=(), pane_to_task=None, monitor=True):
     app._project_root = Path("/proj/fallback")
     app._focused_pane_id = None
     app._monitor = _FakeMonitor() if monitor else None
+    if monitor:
+        app._monitor.app = app
     # Publish this 'tick's' session→root map the way `_refresh_data` does
     # (t1598): `_root_for_snap` reads the published map instead of making a
     # sync tmux round-trip from the render path.
@@ -852,6 +869,16 @@ class KillTimeFrozenRecheckTests(unittest.TestCase):
         self.assertEqual(app._monitor.option_reads,
                          [("%own", "@aitask_frozen")])
         self.assertIsNone(app._focused_pane_id)
+
+    def test_p_kill_is_the_ticked_box_not_ns_task_recheck(self):
+        """`p` passes no close check (t2426): the box the user ticked decides,
+        so a window tmux now names another task is still killed, and the
+        window name is never read."""
+        app = self._app(followed_status="Implementing")
+        app._monitor.window_names["%own"] = (True, "agent-pick-9")
+        self._p_with_kill_ticked(app)
+        self.assertEqual(app._monitor.killed, ["%own"])
+        self.assertEqual(app._monitor.window_name_reads, [])
 
     # -- t2078: a kill that fails ------------------------------------------
 

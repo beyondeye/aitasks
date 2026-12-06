@@ -60,6 +60,10 @@ from monitor.monitor_core import (  # noqa: E402,F401
     parked_capture_skip,
     # Moved to monitor_core (t2037_1) so the headless status server shares it.
     is_task_completed,
+    # The shared "picking a sibling closes this pane" rule (t2426).
+    closes_current_pane,
+    pane_still_holds_task,
+    UNREADABLE_TASK_STATUS,
     QUESTION_UNASSOCIATED_KIND,
 )
 # The subscription-backed `TmuxMonitor` stand-in both TUIs read through
@@ -3477,8 +3481,10 @@ class NextSiblingDialog(ModalScreen):
     def compose(self) -> ComposeResult:
         if self._narrow:
             self.add_class("narrow")
+        # The launch paths' own rule, so the warning and the act agree; an
+        # Unreadable current task never closes (t2426).
         is_parent_with_children = "_" not in self._current_task_id
-        will_kill = self._current_status == "Done" or is_parent_with_children
+        will_kill = closes_current_pane(self._current_task_id, self._current_status)
         with Container(id="next-sib-dialog"):
             yield Static("[bold yellow]Pick Next Sibling[/]", id="next-sib-header")
             # Task titles and status are `$variables` (t2017), the
@@ -3502,6 +3508,8 @@ class NextSiblingDialog(ModalScreen):
                     lines.append("\n[yellow]Parent agent pane will be killed (parent is split into children)[/]")
                 else:
                     lines.append("\n[yellow]Current agent pane will be killed (task is Done)[/]")
+            elif self._current_status == UNREADABLE_TASK_STATUS:
+                lines.append("\n[yellow]Current agent pane will be kept (its task file is unreadable)[/]")
             yield Static(Content.from_markup("\n".join(lines), **variables),
                          id="next-sib-details")
             with Container(id="next-sib-buttons"):

@@ -55,7 +55,8 @@ from monitor.monitor_shared import (  # noqa: E402
     format_frozen_state,
     format_pane_status, format_awaiting_terms, is_maybe_awaiting,
     format_session_divider, format_shadow_glyph, format_state_dot,
-    is_task_completed, uncertified_round_block_msg, unparsed_concerns_msg,
+    is_task_completed, closes_current_pane, pane_still_holds_task,
+    uncertified_round_block_msg, unparsed_concerns_msg,
     format_staleness_detail, markup_literal,
     MonitorClient, build_monitor_client,
 )
@@ -3920,6 +3921,10 @@ class MonitorApp(
             return
         suggested_id, suggested_title, suggested_kind = result
         parent_id = self._task_cache.get_parent_id(task_id) or task_id
+        # The dialog's close warning is a promise: a pane it says is kept stays
+        # open whatever a later re-read finds (t2426).
+        may_close = closes_current_pane(
+            task_id, current_info.status if current_info else None)
 
         self.push_screen(
             NextSiblingDialog(
@@ -3927,25 +3932,40 @@ class MonitorApp(
                 suggested_id, suggested_title, parent_id,
                 suggested_followup_kind=suggested_kind,
             ),
-            callback=self._on_next_sibling_result,
+            callback=lambda r: self._on_next_sibling_result(
+                r, may_close=may_close, pane_id=pane_id, task_id=task_id),
         )
 
-    def _on_next_sibling_result(self, result: tuple[str, str] | None) -> None:
-        """Callback after next-sibling dialog."""
+    def _on_next_sibling_result(self, result: tuple[str, str] | None,
+                                *, may_close: bool = True,
+                                pane_id: str | None = None,
+                                task_id: str | None = None) -> None:
+        """Callback after next-sibling dialog.
+
+        ``pane_id`` / ``task_id`` are the pane and task the dialog was opened
+        for, and ``may_close`` its own close decision. All three are carried to
+        both the direct pick and the chooser route: focus can move while the
+        dialog is open (auto-switch, a click), and the choice belongs to the
+        pane the dialog described, never to whichever card is focused now
+        (t2426). ``None`` falls back to the focused pane.
+        """
         if result is None:
             return
         action, payload = result
         if action == "pick":
-            self._launch_pick_for_sibling(payload)
+            self._launch_pick_for_sibling(payload, may_close=may_close,
+                                          pane_id=pane_id, task_id=task_id)
             return
         # action == "choose": payload is parent_id; open the sibling picker.
-        pane_id = self._focused_pane_id
+        if pane_id is None:
+            pane_id = self._focused_pane_id
         if pane_id is None or self._monitor is None:
             return
         snap = self._snapshots.get(pane_id)
         if not snap:
             return
-        task_id = self._task_cache.get_task_id_for_pane(snap.pane)
+        if task_id is None:
+            task_id = self._task_cache.get_task_id_for_pane(snap.pane)
         if not task_id:
             return
         sess = snap.pane.session_name
@@ -3956,27 +3976,44 @@ class MonitorApp(
 
         def _on_picked(sib_id: str | None) -> None:
             if sib_id:
-                self._launch_pick_for_sibling(sib_id)
+                self._launch_pick_for_sibling(sib_id, may_close=may_close,
+                                              pane_id=pane_id, task_id=task_id)
 
         self.push_screen(ChooseSiblingModal(payload, siblings), callback=_on_picked)
 
-    def _launch_pick_for_sibling(self, target_id: str) -> None:
+    def _launch_pick_for_sibling(self, target_id: str, *,
+                                 may_close: bool = True,
+                                 pane_id: str | None = None,
+                                 task_id: str | None = None) -> None:
         """Launch `/aitask-pick <target_id>` for the focused pane's session.
 
         Kills the current pane first if the current task is a parent split
         into children, was archived, or is Done — matching the heuristic
         used by the immediate "Pick t<N>" path. A failed kill is reported as
         an error and keeps the pane focused; the dialog opens either way.
+
+        ``may_close=False`` (the dialog said the pane is kept) keeps it even
+        when the task re-read here would close it: the file may have been
+        repaired while the dialog was open (t2426).
+
+        ``pane_id`` / ``task_id`` bind the call to the pane and task the dialog
+        was opened for; without them it acts on the focused pane. The bound
+        pane is revalidated: if it is gone nothing launches, and if it no
+        longer holds ``task_id`` it is not closed.
         """
-        pane_id = self._focused_pane_id
+        if pane_id is None:
+            pane_id = self._focused_pane_id
         if pane_id is None or self._monitor is None:
             return
         snap = self._snapshots.get(pane_id)
         if not snap:
             return
-        task_id = self._task_cache.get_task_id_for_pane(snap.pane)
-        if not task_id:
-            return
+        if task_id is None:
+            task_id = self._task_cache.get_task_id_for_pane(snap.pane)
+            if not task_id:
+                return
+        elif not pane_still_holds_task(snap.pane, task_id):
+            may_close = False       # the pane now holds another task
         sess = snap.pane.session_name
         current_info = self._task_cache.get_task_info(task_id, sess)
 
@@ -3988,8 +4025,10 @@ class MonitorApp(
             self.notify(f"Failed to resolve pick command for t{target_id}", severity="error")
             return
 
-        is_parent_with_children = "_" not in task_id
-        if is_parent_with_children or not current_info or current_info.status == "Done":
+        # Shared with NextSiblingDialog's warning; an Unreadable current task
+        # (corrupt file) never closes the pane, even for a parent id (t2426).
+        if may_close and closes_current_pane(
+                task_id, current_info.status if current_info else None):
             old_name = snap.pane.window_name
             # Only a pane proven LIVE right now is killed: a frozen stand-in
             # would take `kill_agent_pane_smart`'s unleased kill-then-drop path
@@ -4001,7 +4040,8 @@ class MonitorApp(
                 # focus rather than reporting a kill that never happened (t2078).
                 ok, _ = self._monitor.kill_agent_pane_smart(pane_id)
                 if ok:
-                    self._focused_pane_id = None
+                    if self._focused_pane_id == pane_id:
+                        self._focused_pane_id = None
                     self.notify(f"Killed {old_name}", markup=False)
                 else:
                     self.notify(f"Failed to kill {old_name}", severity="error",

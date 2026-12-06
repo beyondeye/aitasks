@@ -172,6 +172,48 @@ class NextSiblingDialogRenderTests(unittest.TestCase):
         self.assertNotIn("…", line, f"line was ellipsised: {line!r}")
 
 
+class _StatusDialogHost(App):
+    def __init__(self, cur_id: str, status: str) -> None:
+        super().__init__()
+        self._cur_id = cur_id
+        self._status = status
+
+    def on_mount(self) -> None:
+        self.push_screen(NextSiblingDialog(
+            self._cur_id, "Current title", self._status,
+            "42_3", "Suggested title", "42"))
+
+
+class NextSiblingDialogKillWarningTests(unittest.TestCase):
+    """The warning is the launch paths' own rule (``closes_current_pane``): an
+    Unreadable current task is never announced as closing, even for a parent
+    id, which the old warning announced whatever the status (t2426)."""
+
+    def _text(self, cur_id: str, status: str) -> str:
+        async def run():
+            host = _StatusDialogHost(cur_id, status)
+            async with host.run_test(size=(120, 24)):
+                await host.workers.wait_for_complete()
+                return "\n".join(strip.text.rstrip()
+                                 for strip in host.screen._compositor.render_strips())
+
+        return asyncio.run(run())
+
+    def test_unreadable_parent_and_child_are_kept(self) -> None:
+        for cur_id in ("42", "42_1"):
+            with self.subTest(cur_id=cur_id):
+                text = self._text(cur_id, "Unreadable")
+                self.assertNotIn("will be killed", text)
+                self.assertIn("will be kept (its task file is unreadable)", text)
+
+    def test_readable_rules_unchanged(self) -> None:
+        self.assertIn("Parent agent pane will be killed", self._text("42", "Implementing"))
+        self.assertIn("Current agent pane will be killed", self._text("42_1", "Done"))
+        text = self._text("42_1", "Implementing")
+        self.assertNotIn("will be killed", text)
+        self.assertNotIn("will be kept", text)
+
+
 def _strip_markup(text: str) -> str:
     """Drop rich `[...]` tags, leaving the cells that actually paint."""
     out, depth = [], 0

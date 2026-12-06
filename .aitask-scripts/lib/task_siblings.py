@@ -6,14 +6,19 @@ Two consumers, two questions, one scan:
 * the **monitor** (``TaskInfoCache.find_next_sibling`` / ``find_ready_siblings``
   in ``monitor/monitor_core.py``) asks "which Ready siblings can I offer?" and
   shows a *sibling-only* blocker hint next to each row — see
-  :func:`ready_siblings` and :func:`blocking_siblings`. That behaviour is pinned
-  byte-for-byte by ``tests/test_monitor_sibling_characterization.py``;
+  :func:`ready_siblings` and :func:`blocking_siblings`. Its values are pinned
+  by ``tests/test_monitor_sibling_characterization.py``;
 * **sitrep** (``lib/sitrep_next_sibling.py``) asks "which sibling should be
   picked next, and can I prove it?" — see :func:`scan_children` and
   :func:`eligibility`. It needs two things the monitor never did: the files the
   scan could **not** use (so a partial listing is never mistaken for an empty
   one), and the **picker's** dependency rules (every ``depends:`` entry through
   ``lib/dep_resolution`` plus the cross-repo ``xdeps``), not the sibling hint.
+
+Both read one tolerant scan (t2426). A child file that is unreadable, not UTF-8,
+or has no usable frontmatter (``dep_resolution.parse_frontmatter_checked``) is
+left out of the rows and named in ``Scan.skipped``. Sitrep reports those; the
+monitor ignores them. Nothing in the scan raises because of one bad file.
 
 Base-layer module: it imports only other ``lib/`` modules
 (``tests/test_no_lib_to_tui_import.sh``).
@@ -33,7 +38,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cross_repo_deps  # noqa: E402
 import dep_resolution  # noqa: E402
 from followup_kinds import normalize_followup_kind  # noqa: E402
-from task_yaml import parse_frontmatter  # noqa: E402
 
 #: The framework's own query helper, used for cross-repo status probes. Taken
 #: from this module's location rather than the cwd, so a probe made from any
@@ -71,7 +75,8 @@ class Scan:
     """Result of :func:`scan_children`.
 
     ``complete`` is False when the directory could not be listed or any child
-    file was skipped (unreadable, not UTF-8, or unparseable frontmatter); ``skipped`` names each ``(path, reason)``. An absent
+    file was skipped (unreadable, not UTF-8, or no usable frontmatter);
+    ``skipped`` names each ``(path, reason)``. An absent
     directory is a complete, empty scan — the parent has no children.
     """
     rows: tuple
@@ -115,7 +120,7 @@ def _row(num: int, task_id: str, path: Path, metadata: dict, body: str) -> Sibli
     )
 
 
-def _scan(tasks_dir, parent: str, *, tolerant: bool, exclude: str | None = None) -> Scan:
+def _scan(tasks_dir, parent: str, *, exclude: str | None = None) -> Scan:
     parent = str(parent)
     search_dir = Path(tasks_dir) / f"t{parent}"
     if not search_dir.exists():
@@ -134,26 +139,19 @@ def _scan(tasks_dir, parent: str, *, tolerant: bool, exclude: str | None = None)
             continue
         task_id = f"{parent}_{m.group(1)}"
         if task_id == exclude:
-            continue                # never opened (the monitor's order)
+            continue                # never opened
         try:
             raw = path.read_text(encoding="utf-8")
         except OSError:
             skipped.append((str(path), "unreadable"))
             continue
         except UnicodeDecodeError:
-            if not tolerant:
-                raise               # the monitor's behaviour, unchanged
             skipped.append((str(path), "undecodable"))
             continue
-        if tolerant:
-            try:
-                parsed = parse_frontmatter(raw)
-                if parsed is not None and not isinstance(parsed[0], dict):
-                    parsed = None
-            except Exception:  # noqa: BLE001 — any YAML failure is "unparseable"
-                parsed = None
-        else:
-            parsed = parse_frontmatter(raw)
+        try:
+            parsed = dep_resolution.parse_frontmatter_checked(raw)
+        except dep_resolution.FrontmatterError:
+            parsed = None
         if parsed is None:
             skipped.append((str(path), "unparseable"))
             continue
@@ -165,29 +163,25 @@ def _scan(tasks_dir, parent: str, *, tolerant: bool, exclude: str | None = None)
 
 def scan_children(tasks_dir, parent) -> Scan:
     """Every usable child file of ``t<parent>``, plus what could not be used."""
-    return _scan(tasks_dir, parent, tolerant=True)
+    return _scan(tasks_dir, parent)
 
 
-def ready_siblings(tasks_dir, task_id: str, *, exclude_before_read: bool = False
-                   ) -> list[SiblingRow]:
+def ready_siblings(tasks_dir, task_id: str) -> list[SiblingRow]:
     """Ready children of ``task_id``'s parent — the monitor's semantics.
 
-    For a child id the child itself is excluded; for a parent id every Ready
-    child is returned. Skipped files are ignored (the monitor never reported
-    them), and a file that raises while decoding or parsing still raises here,
-    as it always did in the monitor. The two monitor lookups differ in WHEN the
-    caller is excluded, and each keeps its order: ``find_next_sibling`` never
-    opens the calling child (``exclude_before_read=True``);
-    ``find_ready_siblings`` reads it and drops it afterwards.
+    For a child id the child itself is excluded, and its file is never opened;
+    for a parent id every Ready child is returned. The scan is the same tolerant
+    one sitrep uses: a child file that is unreadable, not UTF-8, or has no
+    usable frontmatter is left out rather than raising (t2426), and the monitor
+    ignores the ``skipped`` list, as it always ignored those files.
     """
     if "_" in task_id:
         parent = task_id.split("_", 1)[0]
         exclude: str | None = task_id
     else:
         parent, exclude = task_id, None
-    scan = _scan(tasks_dir, parent, tolerant=False,
-                 exclude=exclude if exclude_before_read else None)
-    return [r for r in scan.rows if r.status == "Ready" and r.task_id != exclude]
+    scan = _scan(tasks_dir, parent, exclude=exclude)
+    return [r for r in scan.rows if r.status == "Ready"]
 
 
 def make_resolver(tasks_dir) -> dep_resolution.LocalDepResolver:

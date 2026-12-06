@@ -97,6 +97,45 @@ _TERMINAL = "SCAN_OK"
 _UNVERIFIED = "UNVERIFIED"
 
 
+class FrontmatterError(ValueError):
+    """A task file's frontmatter exists but cannot be used (t2426).
+
+    Raised by :func:`parse_frontmatter_checked` when the YAML does not parse or
+    does not describe a mapping. A ``ValueError``, like the
+    ``UnicodeDecodeError`` an undecodable file raises, so the two "the file is
+    there but unusable" failures can share one handler.
+    """
+
+
+def parse_frontmatter_checked(text: str):
+    """``parse_frontmatter(text)``, with every parse failure made one type.
+
+    Returns the ``(metadata, body, key_order)`` triple, or ``None`` when the
+    text has no frontmatter block at all (or an opening ``---`` with no closing
+    one — the delimiter regex cannot tell those apart). Raises
+    :class:`FrontmatterError` when the block is there but is not usable: any
+    exception from the YAML load, or metadata that is not a mapping (a list or
+    scalar block would otherwise raise ``AttributeError`` at the first
+    ``metadata.get``, and a FALSEY one, such as ``[]`` or ``false``, would read
+    as an empty task with a blank status). An empty block is an empty mapping.
+
+    The one definition of "unparseable" shared by this module, the sibling scan
+    (``task_siblings``) and the monitor's task resolver, so the three cannot
+    disagree about which files are usable.
+    """
+    try:
+        parsed = parse_frontmatter(text, require_mapping=True)
+    except Exception as exc:  # noqa: BLE001 — any YAML failure is "unparseable"
+        # One line: PyYAML's message spans several (a caret diagram), and this
+        # text lands in single-line diagnostics such as the scan's stderr.
+        raise FrontmatterError(
+            "unparseable frontmatter: " + " ".join(str(exc).split())) from exc
+    if parsed is not None and not isinstance(parsed[0], dict):
+        raise FrontmatterError(
+            f"frontmatter is a {type(parsed[0]).__name__}, not a mapping")
+    return parsed
+
+
 def canonical_dep_id(raw) -> str | None:
     """``"t423_6"`` / ``"423_6"`` / ``"423"`` / ``423`` -> ``"423_6"`` / ``"423"``.
 
@@ -566,7 +605,10 @@ class LocalDepResolver:
                 return Lookup(UNREADABLE, path=path, detail=f"{path}: {exc}")
             except (OSError, UnicodeDecodeError) as exc:
                 return Lookup(UNREADABLE, path=path, detail=f"{path}: {exc}")
-            parsed = parse_frontmatter(text)
+            try:
+                parsed = parse_frontmatter_checked(text)
+            except FrontmatterError as exc:
+                return Lookup(UNREADABLE, path=path, detail=f"{path}: {exc}")
             if parsed is None:
                 return Lookup(UNREADABLE, path=path,
                               detail=f"{path}: unparseable frontmatter")
@@ -621,7 +663,12 @@ class LocalDepResolver:
 
     def _facts_from_text(self, text: str, path: str) -> DepFacts | None:
         canonical = _canonical_from_path(path)
-        parsed = parse_frontmatter(text)
+        try:
+            parsed = parse_frontmatter_checked(text)
+        except FrontmatterError:
+            # Malformed YAML is unresolvable in the same sense as invalid UTF-8
+            # (t2379): the dependency still blocks, nothing raises (t2426).
+            return None
         if parsed is None:
             return None
         metadata = parsed[0]
@@ -665,12 +712,19 @@ class LocalDepResolver:
 
         Skips the (comparatively expensive) YAML parse for a file whose
         frontmatter cannot carry a dependency — see :func:`may_have_depends`.
+
+        Once the pre-filter has selected the file, frontmatter that cannot be
+        used raises :class:`FrontmatterError` — malformed YAML, a non-mapping
+        block, and also NO usable block (missing, or an opening ``---`` with no
+        closing one): the pre-filter saw a ``depends:`` line, so "no
+        dependencies" would be a guess (t2426). The scan turns the error into
+        that file's ``UNVERIFIED`` row.
         """
         if not may_have_depends(text):
             return []
-        parsed = parse_frontmatter(text)
+        parsed = parse_frontmatter_checked(text)
         if parsed is None:
-            return []
+            raise FrontmatterError("no usable frontmatter block")
         return self.classify(parsed[0].get("depends"))
 
 
@@ -716,6 +770,15 @@ def scan(tasks_dir: str, registry_file: str | None, out) -> int:
     propagates: the scan dies without its trailer, which the consumer already
     treats as "nothing could be verified", rather than dropping one task's row
     under a trailer that claims the rest was decided.
+
+    Unusable frontmatter is isolated the same way, within a deliberately
+    narrow scope (t2426). A file the :func:`may_have_depends` pre-filter
+    selects (it has a ``depends:`` line anywhere) whose frontmatter is
+    malformed, truncated or missing gets its own ``UNVERIFIED`` row, and the
+    scan goes on to ``SCAN_OK``. A malformed file that is some other task's
+    dependency is UNRESOLVABLE for that task, so it still blocks. A malformed
+    file with no ``depends:`` line is still never parsed, which is the t1472
+    cost the pre-filter exists to avoid, so this scan does not notice it.
     """
     resolver = LocalDepResolver(tasks_dir, registry_file)
     resolver.begin_cycle()
@@ -742,9 +805,10 @@ def scan(tasks_dir: str, registry_file: str | None, out) -> int:
             if may_have_depends(text):
                 resolver.prime(path, _canonical_from_path(path), text)
             verdicts = resolver.classify_text(text)
-        except OSError as exc:
+        except (OSError, FrontmatterError) as exc:
             # Deliberately NOT UnicodeDecodeError: the file itself was read, so
             # a decode failure here comes from evaluation (see the docstring).
+            # FrontmatterError is this file's own state (t2426).
             unverified(path, exc)
             continue
         blocking = [v for v in verdicts if v.blocking]

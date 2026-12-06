@@ -16,7 +16,10 @@ to hit every edge the old inline code handled:
   the root run expects it in the rows (see ``_ready``);
 * a sibling blocker hint that ignores the archived (Done) sibling and keeps the
   unfinished one;
-* ``followup_kind`` carried through.
+* ``followup_kind`` carried through;
+* undecodable / unparseable child files skipped, a malformed dependency kept
+  as a blocker hint, and a corrupt current task reported as Unreadable rather
+  than missing (t2426 — the old code raised).
 
 The literals were captured against the unmodified code and must stay green
 through the extraction.
@@ -35,7 +38,12 @@ from pathlib import Path
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / ".aitask-scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from monitor.monitor_core import TaskInfoCache  # noqa: E402
+from monitor.monitor_core import (  # noqa: E402
+    UNREADABLE_TASK_STATUS,
+    TaskInfoCache,
+    closes_current_pane,
+    is_task_completed,
+)
 
 IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
 
@@ -108,17 +116,86 @@ class MonitorSiblingCharacterization(unittest.TestCase):
         self.assertEqual(self.cache.find_ready_siblings("77_1"), [])
 
     def test_the_calling_child_is_never_opened(self) -> None:
-        # find_next_sibling skipped the calling child before reading it, so a
-        # file it could not decode never reached read_text.
-        # find_ready_siblings reads first and excludes after, so the same file
-        # raises there.
+        # Both lookups exclude the calling child before reading it, so a file
+        # it could not decode never reaches read_text (t2426: find_ready_siblings
+        # used to read first and raise here).
         kids = self.root / "aitasks" / "t7"
         kids.mkdir()
         (kids / "t7_1_caller.md").write_bytes(b"---\nstatus: Ready\n---\n# \xff\xfe\n")
         _write(kids / "t7_2_next.md", _front("Ready"), "\n# Next\n")
         self.assertEqual(self.cache.find_next_sibling("7_1"), ("7_2", "Next", ""))
-        with self.assertRaises(UnicodeDecodeError):
-            self.cache.find_ready_siblings("7_1")
+        self.assertEqual(self.cache.find_ready_siblings("7_1"),
+                         [("7_2", "Next", [], "")])
+
+    def test_bad_sibling_files_are_skipped(self) -> None:
+        # One undecodable and one malformed-YAML Ready sibling: both are left
+        # out, and a good sibling that depends on them keeps them as blockers
+        # (a malformed dependency is unresolved, never a ParserError).
+        kids = self.root / "aitasks" / "t7"
+        _write(kids / "t7_1_caller.md", _front("Implementing"), "\n# One\n")
+        (kids / "t7_2_bin.md").write_bytes(b"---\nstatus: Ready\n---\n# \xff\xfe\n")
+        (kids / "t7_3_yaml.md").write_text("---\nstatus: [unclosed\n---\n# Three\n",
+                                          encoding="utf-8")
+        _write(kids / "t7_4_four.md", _front("Ready"), "\n# Four\n")
+        _write(kids / "t7_5_five.md", _front("Ready", "depends: [t7_3, t7_2]"),
+               "\n# Five\n")
+        self.assertEqual(self.cache.find_next_sibling("7_1"), ("7_4", "Four", ""))
+        self.assertEqual(self.cache.find_ready_siblings("7_1"), [
+            ("7_4", "Four", [], ""),
+            ("7_5", "Five", ["7_3", "7_2"], ""),
+        ])
+        self.assertEqual([r[0] for r in self.cache.find_ready_siblings("7")],
+                         ["7_4", "7_5"])
+
+    def test_corrupt_current_task_is_unreadable_not_missing(self) -> None:
+        kids = self.root / "aitasks" / "t7"
+        kids.mkdir()
+        good = "---\nstatus: Ready\n---\n# Caller\n"
+        shapes = {
+            "undecodable": b"---\nstatus: Ready\n---\n# \xff\xfe\n",
+            "malformed": b"---\nstatus: [unclosed\n---\n# Caller\n",
+            "truncated": b"---\nstatus: Ready\n",
+            "no_frontmatter": b"# Caller\n\nstatus: Ready\n",
+            "list_block": b"---\n- a\n- b\n---\n# Caller\n",
+        }
+        path = kids / "t7_1_caller.md"
+        for name, data in shapes.items():
+            with self.subTest(shape=name):
+                path.write_bytes(data)
+                info = self.cache.get_task_info("7_1")
+                self.assertIsNotNone(info)
+                self.assertEqual(info.status, UNREADABLE_TASK_STATUS)
+                self.assertTrue(info.unreadable)
+                self.assertTrue(info.depends_malformed)
+                self.assertFalse(is_task_completed(info))
+                self.assertFalse(closes_current_pane("7_1", info.status))
+                path.write_text(good, encoding="utf-8")
+                self.assertEqual(self.cache.get_task_info("7_1").status, "Ready")
+        self.assertIsNone(self.cache.get_task_info("7_9"))      # absent: still None
+
+    @unittest.skipIf(IS_ROOT, "root reads mode-000 files")
+    def test_unreadable_recovers_without_a_rewrite(self) -> None:
+        kids = self.root / "aitasks" / "t7"
+        _write(kids / "t7_1_caller.md", _front("Ready"), "\n# Caller\n")
+        path = kids / "t7_1_caller.md"
+        os.chmod(path, 0)
+        try:
+            before = os.stat(path)
+            self.assertEqual(self.cache.get_task_info("7_1").status,
+                             UNREADABLE_TASK_STATUS)
+        finally:
+            os.chmod(path, 0o644)
+        after = os.stat(path)
+        self.assertEqual((before.st_mtime_ns, before.st_size),
+                         (after.st_mtime_ns, after.st_size))
+        self.assertEqual(self.cache.get_task_info("7_1").status, "Ready")
+
+    def test_closes_current_pane_table(self) -> None:
+        for task_id, expected in (("7_1", (False, True, True, False)),
+                                  ("7", (True, True, True, False))):
+            got = tuple(closes_current_pane(task_id, s)
+                        for s in ("Ready", "Done", None, UNREADABLE_TASK_STATUS))
+            self.assertEqual(got, expected, task_id)
 
     def test_find_ready_siblings_from_child(self) -> None:
         self.assertEqual(self.cache.find_ready_siblings("5_1"), self._ready([

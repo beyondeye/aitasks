@@ -105,6 +105,7 @@ GATEWAY_NAMES = frozenset({
     "kill_pane", "kill_window", "kill_agent_pane_smart", "kill_agent_run_guarded",
     "spawn_tui", "get_running_tuis", "get_missing_tuis",
     "resize_pane", "get_pane_option", "get_pane_option_sync",
+    "get_pane_window_name_sync",
     "capture_pane", "capture_pane_async", "capture_pane_content_async",
     "capture_cursor_async",
     "discover_window_panes", "discover_window_panes_async",

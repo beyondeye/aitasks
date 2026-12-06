@@ -19,7 +19,7 @@ import sys
 import textwrap
 import time
 from datetime import datetime
-from typing import NamedTuple
+from typing import Callable, NamedTuple
 from pathlib import Path
 
 # Set up import paths before any local imports
@@ -89,7 +89,8 @@ from monitor.monitor_shared import (  # noqa: E402
     format_pane_status, PANE_STATUS_MAX_CELLS, format_awaiting_terms,
     awaiting_evidence,
     format_section_header, format_session_divider, format_shadow_glyph,
-    format_state_dot, is_task_completed,
+    format_state_dot, is_task_completed, closes_current_pane,
+    pane_still_holds_task, UNREADABLE_TASK_STATUS,
     format_shadow_stale_banner, format_staleness_detail, markup_literal,
     phase_mark,
     uncertified_round_block_msg, unparsed_concerns_msg,
@@ -4751,6 +4752,10 @@ class MiniMonitorApp(
         parent_id = self._task_cache.get_parent_id(task_id) or task_id
 
         pane_id = snap.pane.pane_id
+        # The dialog's close warning is a promise: a pane it says is kept stays
+        # open whatever a later re-read finds (t2426).
+        may_close = closes_current_pane(
+            task_id, current_info.status if current_info else None)
         self.push_screen(
             NextSiblingDialog(
                 task_id, current_title, current_status,
@@ -4758,17 +4763,20 @@ class MiniMonitorApp(
                 narrow=True,
                 suggested_followup_kind=suggested_kind,
             ),
-            callback=lambda r: self._on_own_next_result(r, pane_id, task_id, sess),
+            callback=lambda r: self._on_own_next_result(
+                r, pane_id, task_id, sess, may_close=may_close),
         )
 
     def _on_own_next_result(
-        self, result: tuple[str, str] | None, pane_id: str, task_id: str, sess: str
+        self, result: tuple[str, str] | None, pane_id: str, task_id: str, sess: str,
+        *, may_close: bool = True,
     ) -> None:
         if result is None:
             return
         action, payload = result
         if action == "pick":
-            self._launch_pick_for_own(payload, pane_id, task_id, sess)
+            self._launch_pick_for_own(payload, pane_id, task_id, sess,
+                                      may_close=may_close)
             return
         # action == "choose": payload is parent_id; open the sibling picker.
         siblings = self._task_cache.find_ready_siblings(task_id, sess)
@@ -4778,14 +4786,16 @@ class MiniMonitorApp(
 
         def _on_picked(sib_id: str | None) -> None:
             if sib_id:
-                self._launch_pick_for_own(sib_id, pane_id, task_id, sess)
+                self._launch_pick_for_own(sib_id, pane_id, task_id, sess,
+                                          may_close=may_close)
 
         self.push_screen(
             ChooseSiblingModal(payload, siblings, narrow=True), callback=_on_picked
         )
 
     def _launch_pick_for_own(
-        self, target_id: str, pane_id: str, task_id: str, sess: str
+        self, target_id: str, pane_id: str, task_id: str, sess: str,
+        *, may_close: bool = True,
     ) -> None:
         """Launch ``/aitask-pick <target_id>`` for the followed agent's session.
 
@@ -4804,20 +4814,60 @@ class MiniMonitorApp(
         # Read the status BEFORE the dialog opens: a task completing while
         # AgentCommandScreen is up must not flip the kill decision.
         current_info = self._task_cache.get_task_info(task_id, sess)
-        is_parent_with_children = "_" not in task_id
+        # Shared with NextSiblingDialog's warning; an Unreadable current task
+        # (corrupt file) never closes the pane, even for a parent id (t2426).
+        # ``may_close=False``: the dialog said the pane is kept, so a file
+        # repaired while it was open cannot reverse that. A pane that no longer
+        # holds ``task_id`` is not the agent the dialog described (t2426).
         should_kill = (
-            is_parent_with_children
-            or not current_info
-            or current_info.status == "Done"
-        )
+            may_close
+            and pane_still_holds_task(snap.pane, task_id)
+            and closes_current_pane(
+                task_id, current_info.status if current_info else None))
+        # ``should_kill`` is a veto: a pane kept here stays kept. A pane it
+        # would close is re-checked when the launch dialog is confirmed, since
+        # the window can be renamed or the file damaged while it is open.
         self._launch_pick(
             target_id,
             self._root_for_snap(snap),
             pane_id if should_kill else None,
+            close_check=(
+                (lambda: self._sibling_close_veto(pane_id, task_id, sess))
+                if should_kill else None),
         )
 
+    def _sibling_close_veto(
+        self, pane_id: str, task_id: str, sess: str
+    ) -> str | None:
+        """Why ``n`` must not close ``pane_id`` now, or ``None`` to go on.
+
+        Read at kill time, after the launch dialog was confirmed (t2426). The
+        same two conditions :meth:`_launch_pick_for_own` checked before the
+        dialog opened: the pane's window still names ``task_id`` (read from
+        tmux, not a snapshot), and :func:`closes_current_pane` still holds for
+        the task's file as it reads now, so a file that became unreadable keeps
+        the pane. Anything unproven keeps the pane: the kill is irreversible.
+        """
+        ok, name = self._monitor.get_pane_window_name_sync(pane_id)
+        if not ok:
+            return (f"Could not confirm the followed agent still runs "
+                    f"t{task_id} — launched without kill")
+        if monitor_core.task_id_from_window_name(name) != task_id:
+            return (f"The followed pane no longer runs t{task_id} — "
+                    f"launched without kill")
+        self._task_cache.invalidate(task_id, sess)
+        info = self._task_cache.get_task_info(task_id, sess)
+        status = info.status if info else None
+        if not closes_current_pane(task_id, status):
+            if status == UNREADABLE_TASK_STATUS:
+                return (f"t{task_id}'s task file is unreadable — "
+                        f"launched without kill")
+            return f"t{task_id} is {status} — launched without kill"
+        return None
+
     def _launch_pick(
-        self, target_id: str, target_root: Path, kill_pane_id: str | None
+        self, target_id: str, target_root: Path, kill_pane_id: str | None,
+        *, close_check: Callable[[], str | None] | None = None,
     ) -> None:
         """Open the launch dialog for ``/aitask-pick <target_id>`` and run it.
 
@@ -4833,6 +4883,11 @@ class MiniMonitorApp(
         :meth:`_kill_target_state` proves it live at that moment; a frozen or
         unverifiable target is left alone with a warning (t2057). A kill that
         fails is reported as an error and leaves focus where it was (t2078).
+
+        ``close_check`` is the caller's own close condition, re-read at that
+        same moment, before the liveness check: it returns a warning to show
+        instead of killing, or ``None``. Only ``n`` passes one (t2426); ``p``'s
+        kill is the box the user ticked in the dialog itself.
         """
         if self._monitor is None:
             return
@@ -4863,7 +4918,13 @@ class MiniMonitorApp(
                 #    and only if it is still a LIVE agent. Re-read here, not
                 #    when the dialogs opened: it may have been frozen since
                 #    (t2059), and `n` never checked at all (t2058).
-                if kill_pane_id and self._monitor is not None:
+                veto = (close_check() if kill_pane_id and close_check
+                        and self._monitor is not None else None)
+                if veto:
+                    # Task ids and statuses come from task files and window
+                    # names: unstyled.
+                    self.notify(veto, severity="warning", markup=False)
+                elif kill_pane_id and self._monitor is not None:
                     state = self._kill_target_state(kill_pane_id)
                     if state == "live":
                         ok, _ = self._monitor.kill_agent_pane_smart(

@@ -78,6 +78,8 @@ When an agent has finished a child task, start the next one from its card.
 
 When the current task is done or archived, or is a parent task, monitor closes the current agent's pane as soon as you choose in step 2, before the launch dialog opens, but only when it can confirm the agent is still live. A frozen agent stays, with a warning to drop it with **k**, and so does one monitor cannot confirm; a kill that fails leaves the pane open and shows an error. The launch dialog opens in every case, and cancelling it does not bring a closed pane back.
 
+The dialog in step 2 warns when the pane will close, and monitor never closes a pane the dialog did not warn about. When monitor cannot read the current task's file, for example because the file is damaged or a folder it is in cannot be listed, the dialog says the pane will be kept, also for a parent task. Your choice applies to the agent you opened the dialog for, even if monitor moves its focus to another agent while the dialog is open.
+
 ### How to Launch a Shadow Agent
 
 Start a [shadow agent]({{< relref "/docs/concepts/shadow-agent" >}}#what-it-is) beside an agent you are watching, to explain its output, help you answer its prompts or review its plan.

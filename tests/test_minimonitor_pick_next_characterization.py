@@ -62,13 +62,14 @@ def _task_info(task_id: str, status: str = "Implementing") -> TaskInfo:
     )
 
 
-def _snap(pane_id: str, window_index: str = "1", session: str = "s1"):
+def _snap(pane_id: str, window_index: str = "1", session: str = "s1",
+          window_name: str | None = None):
     return SimpleNamespace(
         pane=SimpleNamespace(
             pane_id=pane_id,
             session_name=session,
             window_index=window_index,
-            window_name=f"agent-pick-{window_index}",
+            window_name=window_name or f"agent-pick-{window_index}",
             category=PaneCategory.AGENT,
         ),
         # Completed for `_is_frozen`'s strict `snap.frozen` read, which the
@@ -98,6 +99,7 @@ class _FakeMonitor:
     def __init__(self, log: list[str]) -> None:
         self._log = log
         self.killed: list[str] = []
+        self.window_names: dict[str, str] = {}
 
     def get_session_to_project_mapping(self):
         return {"s1": _ROOT}
@@ -114,6 +116,15 @@ class _FakeMonitor:
     def get_pane(self, pane_id):
         # Unknown to the discovery cache: no cached frozen record (t2065).
         return None
+
+    #: The kill-time live window-name read (t2426), per pane. The harness
+    #: sets it to the window the pane was launched in, so tmux agrees with
+    #: the snapshot; absent means the pane is gone.
+    window_names: dict
+
+    def get_pane_window_name_sync(self, pane_id, timeout=2.0):
+        name = self.window_names.get(pane_id)
+        return (True, name) if name is not None else (False, "")
 
 
 class _FakeScreen:
@@ -163,7 +174,13 @@ class _Harness:
         self.task_id = task_id
         self.target_id = target_id
         self.pane_id = "%own"
-        self.app._snapshots[self.pane_id] = _snap(self.pane_id)
+        # The pane runs the task it is launched for: in the app, `task_id` is
+        # derived from this window name, and the kill rule re-checks that the
+        # pane still holds it (t2426).
+        self.app._snapshots[self.pane_id] = _snap(
+            self.pane_id, window_name=f"agent-pick-{task_id}")
+        if monitor:
+            self.app._monitor.window_names[self.pane_id] = f"agent-pick-{task_id}"
         self.dry_run = dry_run
         self.launch_result: tuple[int | None, str | None] = (1234, None)
         self.launched: list[tuple[str, object]] = []

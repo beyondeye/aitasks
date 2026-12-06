@@ -75,6 +75,7 @@ class ScanTests(Base):
         self.assertEqual([r.task_id for r in s.rows], ["5_1"])
         self.assertEqual([(os.path.basename(p), why) for p, why in s.skipped],
                          [("t5_2_b.md", "unparseable"), ("t5_3_c.md", "unparseable")])
+        self.assertEqual([r.task_id for r in ts.ready_siblings(self.tasks, "5")], ["5_1"])
 
     def test_undecodable_file_is_skipped(self) -> None:
         _task(self.kids / "t5_1_a.md", "Ready")
@@ -83,10 +84,9 @@ class ScanTests(Base):
         self.assertFalse(s.complete)
         self.assertEqual([(os.path.basename(p), why) for p, why in s.skipped],
                          [("t5_2_b.md", "undecodable")])
-        with self.assertRaises(UnicodeDecodeError):
-            ts.ready_siblings(self.tasks, "5")          # the monitor's behaviour
-        self.assertEqual([r.task_id for r in ts.ready_siblings(
-            self.tasks, "5_2", exclude_before_read=True)], ["5_1"])
+        # The monitor reads the same tolerant scan (t2426): left out, no raise.
+        self.assertEqual([r.task_id for r in ts.ready_siblings(self.tasks, "5")], ["5_1"])
+        self.assertEqual([r.task_id for r in ts.ready_siblings(self.tasks, "5_2")], ["5_1"])
 
     @unittest.skipIf(IS_ROOT, "root reads mode-000 files")
     def test_unreadable_file_is_skipped(self) -> None:

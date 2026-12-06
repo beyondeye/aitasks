@@ -372,6 +372,31 @@ r = rt.handle(req("pick_next_sibling", {"pane_id": "%7"}, auth=full.bearer), Con
 check("pick_next_sibling no task id -> BAD_PAYLOAD no_task",
       r["payload"]["code"] == "BAD_PAYLOAD" and r["payload"]["detail"]["reason"] == "no_task")
 
+# A corrupt CURRENT task file, through the real TaskInfoCache (t2426): the
+# suggest phase still answers, with current.status "Unreadable" (never "Done",
+# which a client would read as finished), and a corrupt sibling is left out.
+import tempfile
+from monitor.monitor_core import TaskInfoCache
+with tempfile.TemporaryDirectory(prefix="t2426_router_") as _d:
+    _root = Path(_d)
+    _kids = _root / "aitasks" / "t7"
+    _kids.mkdir(parents=True)
+    (_root / "aiplans").mkdir()
+    (_kids / "t7_1_one.md").write_bytes(b"---\nstatus: [unclosed\n---\n# One\n")
+    (_kids / "t7_2_two.md").write_text("---\nstatus: Ready\n---\n\n# Two\n")
+    (_kids / "t7_3_bin.md").write_bytes(b"---\nstatus: Ready\n---\n# \xff\n")
+    mon.panes["%6"] = ("agent-pick-7_1", "")
+    rt_real = FrameRouter(st, gate, mon, pair_profile="monitor_control",
+                          task_resolver=TaskInfoCache(_root))
+    r = rt_real.handle(req("pick_next_sibling", {"pane_id": "%6"}, auth=full.bearer), ConnState())
+    del mon.panes["%6"]
+    check("pick_next_sibling corrupt current task -> res", r["kind"] == "res")
+    check("pick_next_sibling corrupt current task -> status Unreadable",
+          r["payload"]["current"]["status"] == "Unreadable")
+    check("pick_next_sibling corrupt current task -> suggestion kept",
+          r["payload"]["suggested"]["id"] == "7_2"
+          and [s["id"] for s in r["payload"]["ready_siblings"]] == ["7_2"])
+
 # gating: pick_next_sibling/restart_task are full-only
 mc = st.issue_bearer("monitor_control")
 r = rt.handle(req("restart_task", {"pane_id": "%9"}, auth=mc.bearer), ConnState())
