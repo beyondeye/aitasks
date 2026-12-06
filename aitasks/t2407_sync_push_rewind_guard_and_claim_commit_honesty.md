@@ -1,5 +1,7 @@
 ---
 priority: high
+risk_code_health: medium
+risk_goal_achievement: medium
 effort: medium
 depends: []
 issue_type: bug
@@ -65,3 +67,5 @@ Out of t1956's scope, by that decision:
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-05T20:19:07Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-06T10:33:40Z status=pass attempt=1 type=human
