@@ -158,3 +158,5 @@ rules" sections of `aitasks/metadata/doc_update_guide.md`. Review procedure:
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-04T07:59:12Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-06T08:09:45Z status=pass attempt=1 type=human
