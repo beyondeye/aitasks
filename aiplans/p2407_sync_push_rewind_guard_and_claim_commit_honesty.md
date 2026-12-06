@@ -312,3 +312,42 @@ scratch copy via `git show HEAD:`).
 ### Planned mitigations
 - timing: pre-phase | name: characterize_sync_rebase_route | type: test | priority: high | effort: low | inline_risk: low | added_complexity: low | addresses: code-health risk of swapping pull --rebase for a rebase onto the checked upstream | desc: Pin the CONFLICT / AUTOMERGED / pull_rebase_failed outcomes against the unchanged script, fill a missing batch-conflict cell, rerun after the swap
 - timing: post-phase | name: boundary_reflog_gap_cell | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: code-health risk of the explicit missing-evidence deferral | desc: Quiet branch with a fully expired tracking reflog and a local commit: pin the deferral, its hint and the ./ait git push recovery
+
+## Final Implementation Notes
+
+- **Actual work done:**
+  - `aitask_sync.sh` pins the checked inputs once after every fetch (`_sync_pin_pair`: `SYNC_H/U/TREF/MREF/BRANCH/UPREMOTE`, and both counts from one `H...U` pair). Before any converge it runs `_sync_require_origin` (`ERROR:upstream_not_origin`) and `_history_gate` (`DEFERRED:history_unverified`) when there are local-only commits, in `main` and, unconditionally, after every retry refetch.
+  - `_pull_pin` consumes the pinned pair (a moved HEAD gives `ERROR:head_moved`). The rebase route is `rebase --no-fork-point --no-autostash <SYNC_U>`, never `pull --rebase`. `_rebase_bound_check` (`ORIG_HEAD == SYNC_H`, `U` ancestor of the result) gates publication (`ERROR:rebase_unbound`).
+  - The guarded merge is built from `SYNC_H`/`SYNC_U`.
+  - Both pushes go through `_push_bound <pub> <u> <mref>`: a candidate history check when the commit is a converge result (rc 3 → deferral, one status line), an ancestry check, then `push --no-follow-tags --no-recurse-submodules --force-with-lease=<mref>:<u> origin <pub>:<mref>` with git's output captured off stdout.
+  - Dead `count_local_ahead` / `count_remote_ahead` were removed.
+  - `sync_action_runner.DEFERRED_REASONS` gains `history_unverified`.
+  - `aitask_pick_own.sh` prints `CLAIM_UNCOMMITTED:<id>` before `OWNED:<id>` when the claim commit fails.
+  - Skills: an "Uncommitted claim" rule in task-workflow Step 4, referenced at both Step 7 guard calls, plus the same rule in pickrem; the stale "`./ait sync` would republish" sentence is fixed. Goldens and the committed remote renders are regenerated. Docs: sync.md gains a "Rewound remote history" section, the new reason, and updated flow steps.
+- **Deviations from plan:**
+  - A timestamp "coverage" rule (refuse unless the reflog holds an entry older than the oldest local-only commit) was tried during implementation and **removed at review**. It deferred legitimate divergence after a rebuilt, non-empty reflog (git had found the true fork point), and it did not even close the case it was added for when the timestamps were equal. The approved rule stands: refuse a missing or empty reflog, then the fork-point check. A reflog lost and then rebuilt by a later fetch that only saw post-rewind values is documented as a limitation next to selective expiry (cell M-rebuilt pins the legitimate-divergence case as SYNCED).
+  - The pinned-pair HEAD check applies to the fast-forward route too (it lives in `_pull_pin`). The retry skips `do_pull_rebase` when the remote has nothing new (a no-op rebase records no `ORIG_HEAD`).
+- **Review fixes (Step 8):**
+  - `_push_bound` returns 0 for an empty outgoing range (the candidate equals, or is inside, the upstream) before any history check. A retry that only fast-forwarded used to defer with `DEFERRED:history_unverified:0 …` (cell O5).
+  - The `history_unverified` detail now carries a short reason and `review ./ait git log @{u}..HEAD`. The board and syncer show only the detail, never stderr. `expect_hist_defer` asserts this through the parser.
+  - Docs and help: nothing is pushed on a deferral. A refusal at push time keeps the rebase or merge this run already made locally (B6 asserts it).
+- **Issues encountered:**
+  - A `reflog show | head -n1` under `pipefail` read a non-empty reflog as empty (SIGPIPE). Fixed by capturing whole / using `-n1`, with a comment.
+  - Existing tests adjusted:
+    - `test_sync_autostash_ignored.sh` C2/C2c now dirty t10 at the new `pre_bound_rebase` seam, which still proves the rebase never autostashes; new C2h pins `pre_pull` → `ERROR:head_moved`.
+    - `test_sync_guarded_merge.sh`: the criss-cross cell now defers on `history_unverified` (fork-point and merge-base disagree with two bases), and `multiple_merge_bases` is listed as unreachable through `ait sync` (task_sync still drives it).
+    - `test_sync_branch_mode_automerge.sh` Test 16's shim string is now `rebase --no-fork-point --no-autostash`.
+- **Key decisions:**
+  - Refuse, don't reconcile. A fresh clone with unpushed commits defers once; `./ait git push` clears it (cell M-clone).
+  - Selective reflog expiry is documented as a limitation; durable history is separate work.
+  - `gm_bound_apply` was not adopted in sync's guarded merge (scope; `gm_merge_converge` already verifies HEAD == candidate after the apply).
+- **Verification:**
+  - `tests/test_sync_history_boundary.sh`: 250/250 pass. Against the pre-review version: 36 failures (O5 and every detail assertion). With the timestamp rule re-added: only M-rebuilt fails (4).
+  - Pre-fix control (`SRC=` with HEAD's `aitask_sync.sh` and `lib/guarded_merge.sh`): 102 failures, every defect cell red. The dropped commit is actually republished in R1, R2, M-deleted, M-expired, B1, B2, B7 and U1. The ordinary and conflict cells stay green (expected).
+  - Existing sync and pick suites green: test_sync, autostash, guarded_merge (157), rebase_gate, branch_mode_automerge (171), failopen, deferral_and_quarantine, fetch_exclusion, protect_paths, auto_commit_scoping, task_sync_recovery, pick_own_expect_status, pick_own_scoped_commit (118, including the new Test 15), lock_reclaim, lock_force, holder_pane_live, no_unscoped_task_commit. Plus test_sync_action_runner.py (102), `aitask_skill_verify.sh`, the render tests (pickrem freshness only lags HEAD until the commit), and `check_links.py --build`. The full Python suite hung at teardown after its last test, so the run was stopped. 3 failures reproduce in isolation, all outside this task: `test_metadata_writer_inventory` (doc_review_record.py, t2369), `test_shadow_disposition_surfaces` (shadow-agent.md headings, t2419), and `test_control_routed_explicit_targets` (another session's uncommitted minimonitor_app.py edit). 2 others passed when rerun alone.
+- **Documentation review:** `website/content/docs/commands/sync.md` (commands/ reference, `depth: intermediate`): level=findings:1, prose=ok, reader=not-run(not-beginner), claims=ok (basis: aitask_sync.sh, lib/guarded_merge.sh, lib/sync_action_runner.py, tests/test_sync_history_boundary.sh). The review made 4 fixes. (1) "Sync also refuses, without changing anything" contradicted the `rebase_unbound` row and became "Sync also stops without pushing". (2) "The check runs right after the fetch … and that run changes nothing" was ambiguous and was reworded. (3) The push step now names the merge result as well as the rebase result. (4) The "closed set" DEFERRED reasons table was missing `fetch_exclusion`; a row was added, linked to `ait artifact` fetch-exclusion. Unresolved finding (left as is): the new section carries status lines and an outcome table at intermediate. The page already documents the whole sync status vocabulary at this level, and moving it to an advanced Details section is a page-wide restructure outside this bug fix. The Step 8 review round ran after the code commit (an ordering miss), so its fixes land in a follow-up commit.
+- **Upstream defects identified:**
+  - `.aitask-scripts/lib/task_utils.sh:1606-1611` — the pick-time `task_sync` clean-tree fallback to `pull --rebase` can replay a patch a rewound remote dropped when no fork-point exists, and its `gm_boundary_check` has no explicit missing-evidence rule (an empty or missing tracking reflog yields a plausible fork point).
+- **Follow-ups (Step 8b/8e):**
+  - Durable upstream history across reflog expiry (separate work, at the user's direction).
+  - The pick-time `task_sync` clean-tree fallback to `pull --rebase` can replay a dropped patch, and `gm_boundary_check` there has no missing-evidence rule.
