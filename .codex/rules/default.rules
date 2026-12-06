@@ -44,6 +44,7 @@ prefix_rule(pattern = ["./.aitask-scripts/aitask_gate_tests_pass.sh"], decision 
 prefix_rule(pattern = ["./.aitask-scripts/aitask_parallel_admission.sh"], decision = "allow", justification = "Aitasks helper script")
 prefix_rule(pattern = ["./.aitask-scripts/aitask_premise_stale.sh"], decision = "allow", justification = "Aitasks helper script")
 prefix_rule(pattern = ["./.aitask-scripts/aitask_relations.sh"], decision = "allow", justification = "Aitasks helper script")
+prefix_rule(pattern = ["./.aitask-scripts/aitask_repick_context.sh"], decision = "allow", justification = "Aitasks helper script")
 prefix_rule(pattern = ["./.aitask-scripts/aitask_resource_admission.sh"], decision = "allow", justification = "Aitasks helper script")
 prefix_rule(pattern = ["./.aitask-scripts/aitask_run_project_command.sh"], decision = "allow", justification = "Aitasks helper script")
 prefix_rule(pattern = ["./.aitask-scripts/aitask_learn_wrappers.sh"], decision = "allow", justification = "Aitasks helper script")

@@ -1,0 +1,4 @@
+{"type": "api-request-blob", "message": {"role": "user", "content": [{"type": "text", "text": "BLOB"}]}}
+{"type": "permission-mode", "permissionMode": "default"}
+{"type": "attachment", "attachment": {"type": "file"}}
+{"type":"user", "message": {broken

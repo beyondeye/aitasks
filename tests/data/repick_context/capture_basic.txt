@@ -1,0 +1,5 @@
+$ demo build
+building widget counter...
+ok: 3 files
+$ demo test
+2 passed, 0 failed
