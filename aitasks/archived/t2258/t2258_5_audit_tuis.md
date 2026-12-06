@@ -5,7 +5,7 @@ risk_goal_achievement: medium
 effort: medium
 depends: [t2258_13]
 issue_type: documentation
-status: Implementing
+status: Done
 labels: [documentation, web_site, doc_quality]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -16,7 +16,8 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2258
 implemented_with: claudecode/opus5_5
 created_at: 2026-11-09 23:09
-updated_at: 2026-12-04 09:59
+updated_at: 2026-12-06 10:22
+completed_at: 2026-12-06 10:22
 ---
 
 ## Context
@@ -160,3 +161,14 @@ rules" sections of `aitasks/metadata/doc_update_guide.md`. Review procedure:
 > **✅ gate:plan_approved** run=2026-12-04T07:59:12Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-06T08:09:45Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-06T08:22:09Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:52186e49a55c9544
+
+> **✅ gate:risk_evaluated** run=2026-12-06T08:22:09Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2258_5/risk_evaluated_2026-12-06T08:22:09Z-risk_evaluated-a1.log`
