@@ -1348,18 +1348,18 @@
         },
         "explore": {
           "all_time": {
-            "runs": 9
+            "runs": 10
           },
           "prev_month": {
-            "period": "2026-10",
-            "runs": 7
-          },
-          "month": {
             "period": "2026-11",
             "runs": 2
           },
+          "month": {
+            "period": "2026-12",
+            "runs": 1
+          },
           "week": {
-            "period": "2026-W46",
+            "period": "2026-W49",
             "runs": 1
           }
         }
