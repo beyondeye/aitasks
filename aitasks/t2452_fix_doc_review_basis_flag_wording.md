@@ -1,0 +1,29 @@
+---
+priority: low
+effort: low
+depends: []
+issue_type: bug
+status: Ready
+labels: [doc_review, task_workflow]
+followup_kind: upstream_defect
+created_at: 2026-12-07 18:25
+updated_at: 2026-12-07 18:25
+---
+
+## Origin
+
+Found in thinking_app#t629 at Step 8 (Documentation Review Procedure, review round), 2026-12-07.
+
+## Upstream defect
+
+- `.claude/skills/task-workflow/doc-review.md` (`## Review round`, step 6 "Stamp", and step 3's `stamp-claims` example) — writes the basis argument as `--basis <sha>:<file>...`, which reads as ONE flag taking several values. `aitask_doc_review.sh stamp` accepts exactly one value per `--basis` and treats the extras as page paths, refusing with `doc_review: stamp takes exactly one path`.
+
+## Diagnostic context
+
+- Following the procedure literally, `stamp <task> --review-key <k> --snapshot <sha> ... --basis <sha1>:<f1> <sha2>:<f2> ... -- <page>` failed with `doc_review: stamp takes exactly one path`; repeating the flag (`--basis <sha1>:<f1> --basis <sha2>:<f2> ...`) stamped correctly.
+- The helper's own header already documents the right form: `[--basis <sha>:<path>]...` (and the same for `stamp-claims`), so only the workflow prose is wrong.
+- Every rendered profile variant (`task-workflow-<profile>-/doc-review.md`) and the codex/opencode copies inherit the same wording.
+
+## Suggested fix
+
+Write the repeatable form in doc-review.md everywhere `--basis` appears, e.g. `--basis <sha>:<file> [--basis <sha>:<file>]...`, matching the helper header; re-render the profile variants.
