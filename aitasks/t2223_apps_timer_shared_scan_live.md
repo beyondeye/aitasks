@@ -31,3 +31,12 @@ Add a live test that mounts several REAL `ait monitor` / `ait minimonitor` apps 
 - Reuse the isolation of `tests/test_monitor_status_server_live.py` `LiveCase` (scratch `-L` socket, `TMUX_TMPDIR`, `XDG_RUNTIME_DIR`, `HOME`, marks file) and the cleanup rules of `tests/test_monitor_apps_subscribe_live.py`.
 - Existing coverage it extends: `tests/test_monitor_apps_subscribe.py::AppTimerTests` (unit level, fake producer) and `tests/test_monitor_apps_subscribe_live.py` (live, clients only, counts client-side `capture-pane`).
 - If it is timing-sensitive under the xdist lane, add it to the runner's serial carve-out and to the CLAUDE.md list in the same commit.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2437** id=2026-12-07T16:01:23Z.07a4db3ac642a6b375fe868c from=t2437 from_verified=yes at=2026-12-07T16:01:23Z base=759817547fd887c411d075d863d4b3270311b48e base_branch=main dirty=yes host=omg16
+>
+> | Finding from t2437 for this task: in the counters-on arms the status server ran one full scan and one commit per 3 s tick, and clients applied 0.98 deltas per tick. A counter site that needs no new code path is StatusServer._tick_locked and _commit, as aidocs/benchmarks/monitor_cpu/srv_probe.py wraps them. Server tick thread CPU was 13-14 ms on 12 quiet panes against 7 ms on 12 changing panes. The status server cost did not move between 1 and 8 subscribers.
+> | 
+> | Source: aidocs/benchmarks/monitor_cpu/results_t2437.md (commit bff3a03ef). Figures are percent of one core on a synthetic workload (12 fake agents, shared mode, Python status server, one Linux host) and are upper bounds from remove-the-work switches. Advisory context from the t2437 investigation, not an instruction. New tasks from it: t2449 (stop per-tick tmux forks in a subscribed minimonitor), t2450 (coarser idle badge).
