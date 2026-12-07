@@ -13,7 +13,7 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 followup_kind: upstream_defect
 created_at: 2026-11-29 13:22
-updated_at: 2026-11-29 13:34
+updated_at: 2026-12-07 09:54
 ---
 
 ## Origin
