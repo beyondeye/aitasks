@@ -314,3 +314,12 @@ permon=collections.Counter()
 for e in kids.values(): permon[e[6]]+=e[2]/HZ
 v=sorted(permon.values()); print(f'\nper-monitor child cpu-s in window: n={len(v)} min {v[0]:.0f} median {v[len(v)//2]:.0f} max {v[-1]:.0f}')
 ```
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2437** id=2026-12-07T16:01:39Z.33cd3162b5bdd0dbb00b8343 from=t2437 from_verified=yes at=2026-12-07T16:01:39Z base=759817547fd887c411d075d863d4b3270311b48e base_branch=main dirty=yes host=omg16
+>
+> | Findings from t2437 for this task: (1) Maintenance measured apart from the tick: in the startup burst each client spent roughly 1 CPU-second per pass in maintenance helpers on an empty scratch project (results section "Maintenance, measured apart from the tick"). It was kept out of every steady-state figure and is not ranked by t2437. (2) Owner recommendation you asked for (results section "Who should own shared derived work"): for per-tick derived data the measurements favour the status server, whose cost did not move between 1 and 8 subscribers and which already publishes what three of the five per-tick forks ask for. For periodic maintenance the data does not decide it: the server exits 30 s after its last subscriber and does not run in fallback mode. (3) A live read-only sample taken for calibration found 77-78 minimonitors at 1.47-1.75 percent own CPU each, consistent with your 1.7 percent.
+> | 
+> | Source: aidocs/benchmarks/monitor_cpu/results_t2437.md (commit bff3a03ef). Figures are percent of one core on a synthetic workload (12 fake agents, shared mode, Python status server, one Linux host) and are upper bounds from remove-the-work switches. Advisory context from the t2437 investigation, not an instruction. New tasks from it: t2449 (stop per-tick tmux forks in a subscribed minimonitor), t2450 (coarser idle badge).
