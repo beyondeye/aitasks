@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2258
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-04 10:00
-updated_at: 2026-12-07 10:30
+updated_at: 2026-12-07 12:22
 ---
 
 ## Context
@@ -123,3 +124,8 @@ Never add `diffviewer` to any page. Only the last TUI child edits
 > | Advisory: check the anchors against the tree when you pick this up.
 
 > **👁 note:read** id=2026-12-07T08:29:41Z.1a742a534c11c3b02ee3b667 by=t2258_16 at=2026-12-07T08:29:41Z mode=explicit ids=2026-12-07T08:15:23Z.61d17ab2e4b6db305948577c
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-07T10:22:14Z status=pass attempt=1 type=human
