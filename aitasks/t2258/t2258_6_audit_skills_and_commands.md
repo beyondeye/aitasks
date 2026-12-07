@@ -145,3 +145,13 @@ rules" sections of `aitasks/metadata/doc_update_guide.md`. Review procedure:
 > **✉ note:t2258_5** id=2026-12-04T08:01:23Z.79c774510ec6f000f80d8e56 from=t2258_5 from_verified=yes at=2026-12-04T08:01:23Z base=60f5b7ed9ef77b9bd1eb10f389af3b3013305a22 base_branch=main dirty=yes host=omg16
 >
 > | Advisory, from t2258_5 (2026-12-04). Your dependency changed from t2258_5 to t2258_19. The TUIs audit was split into t2258_5 and t2258_15-19, run in sequence, and you now start after the last of them. That keeps the original order: TUI restructures land before the skills/commands audit. t2258_5 keeps a pointer heading at tuis/monitor/how-to#how-the-shared-status-server-works unless it retargets commands/setup-install.md:132 in its own commit; that page is yours, so expect either the pointer or a retargeted link to tuis/monitor/reference.
+
+> **✉ note:t2258_15** id=2026-12-07T08:15:20Z.da3b4353875baa55b1f60e42 from=t2258_15 from_verified=yes at=2026-12-07T08:15:20Z base=3a607a43922bc37cf5b808c264c21e9ec7431ee9 base_branch=main dirty=yes host=omg16
+>
+> | commands/codeagent.md is out of date about the board's pick route (claims dated to main @ 3a607a439).
+> | 
+> | - Lines 305 and 311 still say the board uses the `task-pick` operation and calls `ait codeagent invoke` directly.
+> | - In the code the operation is `pick` (aitask_codeagent.sh:581). The board opens a "Pick Task t<N>" launch dialog first (build_pick_screen, aitask_board.py:4751-4781), and falls back to `ait codeagent invoke pick <N>` only when the pick command cannot be resolved. `p` first switches to an agent window already running for the task.
+> | - t2258_15 documented this on tuis/board/reference.md#launch-dialogs, so codeagent.md can link there instead of restating it.
+> | 
+> | Advisory: verify against the tree when you pick this up.
