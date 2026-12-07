@@ -329,3 +329,103 @@ handled by the gate above, not a code risk.)
 
 ### Goal-achievement risk: low
 None identified.
+
+## Implementation notes
+
+- Handover gate passed at Step 7: t2432 landed as `622ec2c2d` (HEAD then
+  `4aa311b8a`). All nine paths were clean vs HEAD and every marker was present.
+  Note `note:t2432` was acknowledged.
+- Baseline on t2432's commit, before any edit: shared_filter 36 OK,
+  shared_filter_live 4 OK, shared_key_hints 16 OK, filter_and_jump 26 OK,
+  key_hints_modes 28 OK, shortcut_overrides_survive 9 OK.
+- Implemented as planned. `agent_marks` was already a module-level import in
+  `minimonitor_app.py`. The phase is computed for `not s.frozen` rows, since
+  parked rows never reach that line.
+- Deviation in tests: the `_refresh_marks`-no-op negative control is its own
+  test (`test_control_without_the_tick_reread_the_list_never_changes`). The
+  case-3 control is the same stale snapshot listed under `all`, rendering
+  `parked`, plus a check that the mark already reads ★. This replaces the
+  planned "give it parked=False" control, which would not have discriminated.
+- Test bug found and fixed while implementing: the store-change subtests
+  share one temp store, so each run now resets both marks first.
+- Mutation check (isolated scratch copy of `.aitask-scripts`): removing the
+  `s.parked and not s.frozen` guard fails
+  `test_a_stale_parked_snapshot_waits_for_its_live_capture`. The unmutated
+  copy passes all 10 `StarredFilterTests`.
+- After: filter_and_jump 36 OK, shared_filter 38 OK, all 28 non-live
+  `tests/test_minimonitor*.py` modules OK, `check_links.py --build` PASSED.
+- Monitor pages (`monitor/how-to.md` l.116, `monitor/reference.md` l.207)
+  still say a prioritized mark "only changes how the card looks". Left
+  unchanged per the plan: they describe the monitor, which has no `starred`
+  stop.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-07 15:40)
+- **Requested by user:** four review concerns (all verified CONFIRMED against the code).
+- **Changes made:**
+  1. how-to.md (marking section): Space marks the *followed* agent, which the
+     list builder excludes (`own_pane_id`) and the pinned card shows. The text
+     now says the other minimonitors list it under `starred`, while this one
+     keeps it in the pinned card, which no filter hides. reference.md: the
+     capture-delay sentence is limited to live agents; a frozen one is listed
+     at once (frozen snapshots never need a capture).
+  2. freeze-and-restore-agents.md: the anchor moved outside the relref
+     shortcode (`documentation_conventions.md` l.71, `website/README.md`
+     l.131).
+  3. minimonitor_app.py: the parked-placeholder guard now runs before
+     `_mark_kind`, so a hidden row costs no project-path resolution. New
+     test `test_a_parked_placeholder_costs_no_mark_lookup`; an isolated
+     mutation restoring the old order fails it.
+  4. minimonitor_app.py: the `inactive` comment bullet is qualified, since
+     `starred` also lists a frozen agent whose mark is prioritized.
+- **Files affected:** .aitask-scripts/monitor/minimonitor_app.py,
+  tests/test_minimonitor_filter_and_jump.py,
+  website/content/docs/tuis/minimonitor/how-to.md,
+  website/content/docs/tuis/minimonitor/reference.md,
+  website/content/docs/workflows/freeze-and-restore-agents.md
+- **Concern resolutions:** (1) fixed: how-to.md marking paragraph +
+  reference.md List filter paragraph; (2) fixed: freeze-and-restore-agents.md
+  l.23; (3) fixed in code plus a test; (4) fixed in the code comment.
+  Noticed, not changed: `minimonitor/_index.md` l.18 has a pre-existing
+  anchor inside a relref shortcode (`settings#shortcuts-s`), owned by
+  t2258_5's text.
+
+## Final Implementation Notes
+- **Actual work done:** A `starred` stop sits last in minimonitor's list
+  filter (`_STATUS_FILTERS`), so `shift+left` from `all` reaches it in one
+  press. Its `_build_list_entries` arm skips a parked, unfrozen snapshot
+  first, then lists only rows whose total, fail-closed `_mark_kind` is
+  `KIND_PRIORITY`. Frozen starred agents are listed and render frozen. Live
+  ones get their phase. OTHER panes are hidden (`_OTHER_PANE_FILTERS` is
+  unchanged). The shared server option accepts the new value through
+  `_validate_shared_filter` with no code change, and an older minimonitor
+  reads it as `all`. The help entry, how-to (heading renamed to "How to
+  Filter the List", with every inbound anchor redirected), reference table,
+  marking prose and the aidocs option list are updated. Tests: 11
+  `StarredFilterTests` (real temp marks store, real `MarksView` and
+  `_refresh_marks`, mounted card ids asserted) plus 3 shared-filter cases in
+  t2432's harness.
+- **Deviations from plan:** The parked guard runs *before* the mark lookup
+  (review finding: no project-path resolution for a hidden row). The planned
+  case-3 negative control was replaced by an `all`-filter control (see
+  Implementation notes).
+- **Issues encountered:** A test-isolation bug (a shared temp store between
+  subtests) was fixed by resetting marks per run. Review found the how-to
+  claim wrong for the followed agent (it lives in the pinned card, never the
+  list) and the reference capture-delay sentence too broad (frozen rows need
+  no capture). Both were corrected.
+- **Key decisions:** The stop is named `starred`, not `marked`, because a
+  parked mark is also a mark. `_mark_kind` is used rather than `_is_marked`,
+  so stubs of the latter cannot mask the arm. Monitor pages keep "only
+  changes how the card looks", since the monitor has no such stop.
+- **Documentation review:** minimonitor/how-to.md, minimonitor/reference.md
+  and workflows/freeze-and-restore-agents.md: level=ok prose=ok
+  reader=not-run(not-beginner) claims=ok (round 2). minimonitor/_index.md:
+  level=ok prose=ok reader=not-run(not-beginner), claims=ok (claims re-checked
+  in round 2). aidocs/framework/tmux_gateway.md: level=findings:1 prose=ok
+  reader=not-run(untagged) claims=ok. Its finding ("no `depth` field") was
+  left as is: aidocs design docs are outside the site's reader-level model.
+  The other sessions' dirty doc pages were excluded by the user (Doc scope:
+  Exclude all). No pages were deleted or renamed.
+- **Upstream defects identified:** None
