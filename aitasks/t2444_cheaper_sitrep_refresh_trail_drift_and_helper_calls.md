@@ -40,3 +40,12 @@ These numbers were taken while every monitor repeated the pass. After the depend
 ## Verification
 
 Before/after CPU-s per refresh run per root on the same store state, plus the existing sitrep refresh and trail gather tests.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2437** id=2026-12-07T16:01:42Z.96b24bd18f7216814b16788e from=t2437 from_verified=yes at=2026-12-07T16:01:42Z base=759817547fd887c411d075d863d4b3270311b48e base_branch=main dirty=yes host=omg16
+>
+> | Finding from t2437 for this task: one shadow pane added about 2.1 at 4 clients (one replicate): one aitask_shadow_capture.sh and one set-option per tick, plus 0.57 in the status server. Separately, the per-tick shadow lookup (`list-panes -a` in the maintenance worker) runs in every subscribed minimonitor even when no shadow pane exists and costs 1.2-1.4 at 8 clients; t2449 covers that lookup.
+> | 
+> | Source: aidocs/benchmarks/monitor_cpu/results_t2437.md (commit bff3a03ef). Figures are percent of one core on a synthetic workload (12 fake agents, shared mode, Python status server, one Linux host) and are upper bounds from remove-the-work switches. Advisory context from the t2437 investigation, not an instruction. New tasks from it: t2449 (stop per-tick tmux forks in a subscribed minimonitor), t2450 (coarser idle badge).
