@@ -36,3 +36,12 @@ A minimonitor whose own window holds only a frozen agent does much less periodic
 ## Verification
 
 Per-instance CPU for a minimonitor beside a frozen pane before and after, on an isolated tmux server with a fixed set of frozen and live agents; restore latency unchanged; existing minimonitor live tests pass.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2437** id=2026-12-07T16:01:45Z.ef264f372107a1fe4a59fb93 from=t2437 from_verified=yes at=2026-12-07T16:01:45Z base=759817547fd887c411d075d863d4b3270311b48e base_branch=main dirty=yes host=omg16
+>
+> | From t2437: the arms with frozen placeholders allow no conclusion, because no unfrozen arm ran in the same round and drift between rounds (up to 1.0) exceeds the difference seen. The live sample was not grouped by frozen neighbour either. You deferred to the t2437 ranking: it ranks t2449 (per-tick forks, 45-61% at 8 clients) first and t2450 (idle badge, 26% on idle panes) second; both apply beside frozen agents too, and neither replaces a slower tick there. Halving the tick saved 36-39% in general.
+> | 
+> | Source: aidocs/benchmarks/monitor_cpu/results_t2437.md (commit bff3a03ef). Figures are percent of one core on a synthetic workload (12 fake agents, shared mode, Python status server, one Linux host) and are upper bounds from remove-the-work switches. Advisory context from the t2437 investigation, not an instruction. New tasks from it: t2449 (stop per-tick tmux forks in a subscribed minimonitor), t2450 (coarser idle badge).
