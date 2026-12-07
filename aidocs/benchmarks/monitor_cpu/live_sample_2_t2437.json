@@ -1,0 +1,574 @@
+{
+"at": "2026-12-07T17:28:09+0200",
+"seconds": 120.0,
+"instances": 78,
+"loadavg": [
+[
+"24.85",
+"27.16",
+"24.35"
+],
+[
+"17.37",
+"24.07",
+"23.59"
+]
+],
+"own_pct_mean": 1.469,
+"own_pct_median": 1.458,
+"own_pct_min_max": [
+1.25,
+1.717
+],
+"own_pct_total": 114.59,
+"child_pct_total": 415.93,
+"with_control_child": 0,
+"rows": [
+{
+"own_pct": 1.458,
+"child_pct": 1.267,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.608,
+"child_pct": 0.217,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.375,
+"child_pct": 0.225,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.475,
+"child_pct": 0.225,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.367,
+"child_pct": 0.225,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.383,
+"child_pct": 0.233,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.358,
+"child_pct": 0.233,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.383,
+"child_pct": 0.217,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.35,
+"child_pct": 0.225,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.467,
+"child_pct": 1.275,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.35,
+"child_pct": 0.225,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.333,
+"child_pct": 0.208,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.317,
+"child_pct": 0.225,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.558,
+"child_pct": 0.217,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.567,
+"child_pct": 0.217,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.558,
+"child_pct": 0.217,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.533,
+"child_pct": 0.225,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.542,
+"child_pct": 0.217,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.558,
+"child_pct": 0.217,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.575,
+"child_pct": 0.217,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.583,
+"child_pct": 0.217,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.558,
+"child_pct": 37.673,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": "boundary-spanning child had live descendants"
+},
+{
+"own_pct": 1.5,
+"child_pct": 23.399,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": "boundary-spanning child had live descendants"
+},
+{
+"own_pct": 1.55,
+"child_pct": 43.897,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.583,
+"child_pct": 0.225,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.7,
+"child_pct": 0.225,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.525,
+"child_pct": 45.239,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.675,
+"child_pct": 0.217,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.592,
+"child_pct": 40.772,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.642,
+"child_pct": 7.158,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": "boundary-spanning child had live descendants"
+},
+{
+"own_pct": 1.692,
+"child_pct": 0.225,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.625,
+"child_pct": 0.217,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.567,
+"child_pct": 0.217,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.567,
+"child_pct": 28.19,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": "boundary-spanning child had live descendants"
+},
+{
+"own_pct": 1.417,
+"child_pct": 1.367,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": "boundary-spanning child had live descendants"
+},
+{
+"own_pct": 1.717,
+"child_pct": 1.25,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.625,
+"child_pct": 0.225,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.433,
+"child_pct": 0.283,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.442,
+"child_pct": 1.267,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.25,
+"child_pct": 0.225,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.425,
+"child_pct": 38.914,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": "boundary-spanning child had live descendants"
+},
+{
+"own_pct": 1.492,
+"child_pct": 1.408,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.4,
+"child_pct": 1.258,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.65,
+"child_pct": 6.175,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": "boundary-spanning child had live descendants"
+},
+{
+"own_pct": 1.392,
+"child_pct": 0.417,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": "boundary-spanning child had live descendants"
+},
+{
+"own_pct": 1.325,
+"child_pct": 44.206,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.4,
+"child_pct": 0.225,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.475,
+"child_pct": 1.35,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.408,
+"child_pct": 1.325,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.317,
+"child_pct": 0.225,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.433,
+"child_pct": 1.25,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.408,
+"child_pct": 1.433,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.692,
+"child_pct": 1.258,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.425,
+"child_pct": 1.25,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.25,
+"child_pct": 0.217,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.425,
+"child_pct": 1.258,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.608,
+"child_pct": 1.242,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.683,
+"child_pct": 1.342,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.533,
+"child_pct": 1.408,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.383,
+"child_pct": 7.733,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": "boundary-spanning child had live descendants"
+},
+{
+"own_pct": 1.3,
+"child_pct": 15.141,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.458,
+"child_pct": 1.492,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.392,
+"child_pct": 1.325,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.283,
+"child_pct": 0.208,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.5,
+"child_pct": 1.342,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.358,
+"child_pct": 0.225,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.358,
+"child_pct": 0.217,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.425,
+"child_pct": 1.25,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.342,
+"child_pct": 28.857,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.292,
+"child_pct": 0.225,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.642,
+"child_pct": 0.225,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.492,
+"child_pct": 1.233,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.375,
+"child_pct": 7.758,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": "boundary-spanning child had live descendants"
+},
+{
+"own_pct": 1.408,
+"child_pct": 1.325,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.342,
+"child_pct": 1.258,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.475,
+"child_pct": 0.217,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.358,
+"child_pct": 0.358,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+},
+{
+"own_pct": 1.308,
+"child_pct": 0.367,
+"persistent_pct": 0.0,
+"control_child": false,
+"contaminated": ""
+}
+]
+}

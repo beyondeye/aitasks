@@ -1,0 +1,425 @@
+#!/usr/bin/env python3
+"""Tables from the arm files of the monitor CPU benchmark (t2437).
+
+    summarize.py --out B/out            markdown tables on stdout
+    summarize.py --selftest             check the arithmetic and the verdict rule
+
+All CPU figures are percent of one core. An arm's figure is the mean of its
+VALID windows; an arm with none is listed as discarded and used nowhere.
+
+Verdict rule (fixed before any data, plan step 5), per workload:
+  recommended            saving > 2 x A/A spread AND saving >= 10% of baseline
+  not worth it           saving > 2 x A/A spread, below 10%
+  insufficient evidence  saving inside 2 x spread, or the two bracketing
+                         baselines differ by more than the spread, or the
+                         switch was barely active (< 20% of ticks)
+A switch run in two replicates is "recommended" only if both replicates say so.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import statistics as st
+import sys
+from pathlib import Path
+
+PARTS = ("clients_own", "clients_child", "control_clients", "status_server", "tmux")
+
+
+def arm_cpu(r: dict) -> dict | None:
+    """Mean over valid windows of each bucket, plus 'total' and 'windows'."""
+    rows = []
+    for w in r.get("windows", []):
+        if not w.get("valid"):
+            continue
+        cl = w["clients"].values()
+        inproc = r["mode"] == "inproc"
+        rows.append({
+            "clients_own": sum(c["own_pct"] for c in cl),
+            "clients_child": sum(c["child_pct"] for c in cl),
+            # shared: a client's persistent child is the status server itself,
+            # which is counted from its own stat below, not here
+            "control_clients": sum(c["persistent_pct"] for c in cl) if inproc else 0.0,
+            "status_server": w["others"].get("status_server", 0.0)
+                             + w["others"].get("status_server_children", 0.0),
+            "tmux": w["others"].get("tmux", 0.0),
+        })
+    if not rows:
+        return None
+    out = {k: st.fmean(x[k] for x in rows) for k in PARTS}
+    out["total"] = sum(out.values())
+    out["windows"] = len(rows)
+    return out
+
+
+def verdict(saving: float, base: float, spread: float, base_gap: float,
+            active_share: float | None = None) -> str:
+    if active_share is not None and active_share < 0.20:
+        return "insufficient evidence (switch barely active)"
+    if base_gap > spread:
+        return "insufficient evidence (baselines disagree)"
+    if saving <= 2 * spread:
+        return "insufficient evidence (inside noise)"
+    if saving >= 0.10 * base:
+        return "recommended"
+    return "not worth it"
+
+
+def combine(verdicts: list[str]) -> str:
+    if not verdicts:
+        return "unmeasured"
+    if all(v == "recommended" for v in verdicts):
+        return "recommended"
+    if all(v == "not worth it" for v in verdicts):
+        return "not worth it"
+    if "recommended" in verdicts:
+        return "insufficient evidence (replicates disagree)"
+    return sorted(verdicts, key=lambda v: v.startswith("not"))[0]
+
+
+def load(out: Path) -> dict[str, dict]:
+    arms = {}
+    for f in sorted(out.glob("*.json")):
+        if f.name.startswith("_") or ".partial-round" in f.name:
+            continue
+        arms[f.stem] = json.loads(f.read_text())
+    return arms
+
+
+def f2(x: float | None) -> str:
+    return "–" if x is None else f"{x:.2f}"
+
+
+def table(head: list[str], rows: list[list]) -> str:
+    out = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    out += ["| " + " | ".join(str(c) for c in r) + " |" for r in rows]
+    return "\n".join(out) + "\n"
+
+
+def probe_last(r: dict, server: bool = False) -> list[dict]:
+    return [v[-1] for k, v in r.get("probes", {}).items() if v and k.startswith("server") == server]
+
+
+def probe_window(r: dict, server: bool = False) -> list[tuple[dict, dict]]:
+    """(first, last) cumulative records inside the arm's steady windows."""
+    ws = [w for w in r.get("windows", []) if w.get("valid")]
+    if not ws:
+        return []
+    t0, t1 = ws[0]["t0"], ws[-1]["t1"]
+    out = []
+    for k, v in r.get("probes", {}).items():
+        if k.startswith("server") != server:
+            continue
+        inside = [x for x in v if t0 <= x["t"] <= t1]
+        if len(inside) >= 2:
+            out.append((inside[0], inside[-1]))
+    return out
+
+
+def report(out_dir: Path) -> str:
+    arms = load(out_dir)
+    cpu = {n: arm_cpu(r) for n, r in arms.items()}
+    md: list[str] = []
+    env = out_dir / "_environment.json"
+    if env.exists():
+        md.append("Environment: `" + json.dumps(json.loads(env.read_text())) + "`\n")
+
+    def row(n: str) -> list:
+        c = cpu.get(n)
+        if c is None:
+            return [n] + ["discarded"] + [""] * (len(PARTS) + 1)
+        return [n, f2(c["total"])] + [f2(c[p]) for p in PARTS] + [c["windows"]]
+    head = ["arm", "total"] + list(PARTS) + ["valid windows"]
+
+    # ---- controls ---------------------------------------------------------
+    spread: dict[str, float] = {}
+    pooled: dict[str, float] = {}
+    base_mean: dict[str, float] = {}
+    for w, wl in (("q", "quiet"), ("c", "changing")):
+        names = sorted(n for n in arms if n.startswith(f"ctl_{w}_"))
+        if not names:
+            continue
+        md.append(f"### Controls, K=8 N=12 shared, {wl}\n")
+        md.append(table(head, [row(n) for n in names]))
+        groups = {k: [cpu[n]["total"] for n in names if f"_{k}_" in n and cpu[n]] for k in ("plain", "probe0", "probe1")}
+        p0 = groups["probe0"]
+        tot = lambda k, ids: [cpu[n]["total"] for i in ids for n in [f"ctl_{w}_{k}_{i}"] if cpu.get(n)]
+        r1, r2 = tot("probe0", (1, 2, 3)), tot("probe0", (4, 5, 6))
+        pl, p1 = tot("plain", (1, 2, 3)), tot("probe1", (1, 2, 3))
+        same = [max(v) - min(v) for v in (r1, r2, pl, p1) if len(v) >= 2]
+        pair_gaps = [abs(cpu[n]["total"] - cpu[n[:-1] + "B"]["total"]) for n in arms
+                     if n.startswith(f"abl_{w}_") and n.endswith("_baseA") and cpu.get(n) and cpu.get(n[:-1] + "B")]
+        pair_gaps = sorted(pair_gaps)
+        if same:
+            spread[w] = max(same + pair_gaps)
+            pooled[w] = max(p0) - min(p0) if len(p0) >= 2 else spread[w]
+            base_mean[w] = st.fmean(p0)
+        rows = []
+        for k, v in groups.items():
+            if v:
+                rows.append([k, len(v), f2(st.fmean(v)), f2(min(v)), f2(max(v)), f2(max(v) - min(v)),
+                             f2(st.stdev(v)) if len(v) > 1 else "–"])
+        md.append(table(["launch", "arms", "mean total", "min", "max", "max − min", "stdev"], rows))
+        if w in spread:
+            md.append(f"Same-round A/A spread ({wl}) = **{spread[w]:.2f}**: the largest max − min among identical "
+                      f"arms that ran side by side ({', '.join(f2(x) for x in same)} in the control rounds; "
+                      f"{len(pair_gaps)} baseline pairs in the ablation rounds, largest {f2(max(pair_gaps)) if pair_gaps else '–'}). "
+                      f"Across the two control rounds the counters-off arms span {pooled[w]:.2f} "
+                      f"(round means {f2(st.fmean(r1)) if r1 else '–'} and {f2(st.fmean(r2)) if r2 else '–'}): "
+                      "ambient load moves every arm of a round together, so only same-round comparisons are used.\n")
+            md.append(f"Wrapper cost (counters off − plain, same round) = {f2(st.fmean(r1) - st.fmean(pl)) if r1 and pl else '–'}; "
+                      f"enabled counters cost (counters on − off, same round) = {f2(st.fmean(p1) - st.fmean(r2)) if p1 and r2 else '–'}.\n")
+        for part in PARTS:
+            vals = {k: [cpu[n][part] for n in names if f"_{k}_" in n and cpu[n]] for k in groups}
+            md.append(f"- {part}: " + ", ".join(f"{k} {f2(st.fmean(v))}" for k, v in vals.items() if v))
+        md.append("")
+
+    # ---- ablations --------------------------------------------------------
+    def ablation_tables(prefix: str, title: str, w: str, noise: float | None) -> None:
+        rounds = sorted({n.rsplit("_", 1)[0] for n in arms if n.startswith(prefix)})
+        if not rounds:
+            return
+        bases = {rd: [cpu[n] for n in sorted(arms) if n.startswith(rd + "_base") and cpu.get(n)] for rd in rounds}
+        gaps = [max(x["total"] for x in v) - min(x["total"] for x in v) for v in bases.values() if len(v) >= 2]
+        if noise is None:           # a series with its own controls: its baselines
+            if not gaps:
+                return
+            noise = max(gaps)
+        md.append(f"### {title} (same-round A/A spread {noise:.2f})\n")
+        rows, per_switch = [], {}
+        for rd in rounds:
+            bs = bases[rd]
+            if len(bs) < 2:
+                rows.append([rd, "baselines discarded"] + [""] * 8)
+                continue
+            base = st.fmean(x["total"] for x in bs)
+            gap = max(x["total"] for x in bs) - min(x["total"] for x in bs)
+            for n in sorted(arms):
+                if not n.startswith(rd + "_") or "_base" in n[len(rd):]:
+                    continue
+                sw = n.rsplit("_", 1)[1]
+                c = cpu[n]
+                if c is None:
+                    rows.append([sw, rd, "discarded: " + str(arms[n].get("error", "no valid window"))[:60]] + [""] * 7)
+                    continue
+                saving = base - c["total"]
+                act = activity(arms[n], sw)
+                v = verdict(saving, base, noise, gap, act[0])
+                per_switch.setdefault(sw, []).append((saving, base, v))
+                parts = ", ".join(f"{lab} {(st.fmean(x[p] for x in bs) - c[p]):+.2f}" for p, lab in
+                                  (("clients_own", "own"), ("clients_child", "child"),
+                                   ("status_server", "server"), ("tmux", "tmux")))
+                rows.append([sw, rd, " / ".join(f2(x["total"]) for x in bs), f2(gap), f2(c["total"]),
+                             f"{saving:+.2f}", f"{saving / base * 100:+.0f}%", parts, act[1], v])
+        md.append(table(["switch", "round", "baselines", "baseline max − min", "ablated", "saving",
+                         "% of baseline", "saving by bucket", "activation", "verdict"], rows))
+        md.append(table(["switch", "replicates", "mean saving", "mean % of baseline", "combined verdict"],
+                        [[sw, len(v), f"{st.fmean(x[0] for x in v):+.2f}",
+                          f"{st.fmean(x[0] / x[1] for x in v) * 100:+.0f}%", combine([x[2] for x in v])]
+                         for sw, v in sorted(per_switch.items())]))
+
+    for w, wl in (("q", "quiet"), ("c", "changing")):
+        if w in spread:
+            ablation_tables(f"abl_{w}_", f"Ablations, K=8 N=12 shared, {wl}", w, spread[w])
+        ablation_tables(f"g4_{w}_", f"Ablations at K=4 (growth check), N=12 shared, {wl}", w, None)
+
+    # ---- scaling ----------------------------------------------------------
+    for w, wl in (("q", "quiet"), ("c", "changing")):
+        names = sorted(n for n in arms if n.startswith(f"scale_{w}_"))
+        if not names:
+            continue
+        md.append(f"### Client scaling, N=12, plain launches, {wl}\n")
+        md.append(table(head, [row(n) for n in names]))
+        rows = []
+        for mode in ("shared", "inproc"):
+            by_k = {}
+            for k in (1, 4, 8):
+                v = [cpu[n] for n in names if f"_{mode}_k{k}_" in n and cpu[n]]
+                if v:
+                    by_k[k] = {p: st.fmean(x[p] for x in v) for p in PARTS + ("total",)}
+            k0 = [cpu[n]["total"] for n in names if "_k0_" in n and cpu[n]]
+            if 1 in by_k and 8 in by_k:
+                for p in ("total",) + PARTS:
+                    rows.append([mode, p, f2(st.fmean(k0)) if k0 and p in ("total", "tmux") else "–"]
+                                + [f2(by_k[k][p]) if k in by_k else "–" for k in (1, 4, 8)]
+                                + [f"{(by_k[8][p] - by_k[1][p]) / 7:.3f}"])
+        md.append(table(["mode", "bucket", "K=0", "K=1", "K=4", "K=8", "per added client (K8−K1)/7"], rows))
+
+    # ---- other series -----------------------------------------------------
+    names = sorted(n for n in arms if n.startswith(("agents_", "shadow_", "noshadow_", "frozen_", "a5chk_")))
+    if names:
+        md.append("### Agent scaling, shadow, frozen, checks\n")
+        md.append(table(head, [row(n) for n in names]))
+
+    # ---- probe counters ---------------------------------------------------
+    for n in sorted(arms):
+        r = arms[n]
+        if r.get("launch") != "probe1" or not cpu.get(n):
+            continue
+        pw = probe_window(r)
+        if not pw:
+            continue
+        md.append(f"### Counters: {n} (K={r['clients']}, N={r['agents']}, {r['panes']}"
+                  f"{', shadow' if r.get('shadow') else ''}{', ' + r['ablations'] if r.get('ablations') else ''})\n")
+        ticks = sum(b["timers"]["_refresh_data"][0] - a["timers"]["_refresh_data"][0] for a, b in pw)
+        secs = sum(b["t"] - a["t"] for a, b in pw)
+        labels = sorted(pw[0][1]["timers"], key=lambda k: -sum(b["timers"][k][2] - a["timers"].get(k, [0, 0, 0])[2] for a, b in pw))
+        rows = []
+        for k in labels:
+            calls = sum(b["timers"][k][0] - a["timers"].get(k, [0, 0, 0])[0] for a, b in pw)
+            cpu_s = sum(b["timers"][k][2] - a["timers"].get(k, [0, 0, 0])[2] for a, b in pw)
+            if calls:
+                rows.append([k, f"{calls / max(1, ticks):.2f}", f"{cpu_s / max(1, ticks) * 1000:.3f}",
+                             f"{cpu_s / secs * 100:.4f}"])
+        md.append(f"{len(pw)} clients, {ticks} ticks in {secs:.0f} client-seconds "
+                  f"(one tick per {secs / max(1, ticks):.2f} s).\n")
+        md.append(table(["site", "calls per tick", "thread CPU ms per tick", "% of a core per client"], rows))
+        forks: dict[str, int] = {}
+        counts: dict[str, float] = {}
+        for a, b in pw:
+            for k, v in b["forks"].items():
+                forks[k] = forks.get(k, 0) + v - a["forks"].get(k, 0)
+            for k, v in b["counts"].items():
+                counts[k] = counts.get(k, 0) + v - a["counts"].get(k, 0)
+        md.append("Forks per tick per client: " + ", ".join(
+            f"`{k}` {v / max(1, ticks):.2f}" for k, v in sorted(forks.items(), key=lambda x: -x[1]) if v) + "\n")
+        md.append("Counts per tick per client: " + ", ".join(
+            f"{k} {v / max(1, ticks):.3g}" for k, v in sorted(counts.items())) + "\n")
+        last = probe_last(r)
+        ks: dict[str, int] = {}
+        for x in last:
+            for k, v in x["delta_keysets"].items():
+                ks[k] = ks.get(k, 0) + v
+        md.append("Delta key-sets (whole run, all clients): " + ", ".join(f"`{k}` {v}" for k, v in sorted(ks.items(), key=lambda x: -x[1])) + "\n")
+        la = [x["lat_apply"] for x in last if x["lat_apply"]["n"]]
+        lr = [x["lat_render"] for x in last if x["lat_render"]["n"]]
+        if la:
+            md.append(f"Latency, emission → delta applied: mean {st.fmean(x['mean'] for x in la):.2f} s, max {max(x['max'] for x in la):.2f} s; "
+                      f"emission → end of the tick that shows it: mean {st.fmean(x['mean'] for x in lr):.2f} s, "
+                      f"max {max(x['max'] for x in lr):.2f} s.\n")
+        modes: dict[str, int] = {}
+        for x in last:
+            for k, v in x["modes"].items():
+                modes[k] = modes.get(k, 0) + v
+        md.append(f"Client mode at each tick (whole run): {modes}\n")
+        sw = probe_window(r, server=True)
+        if sw:
+            a, b = sw[0]
+            commits = b["timers"]["_commit"][0] - a["timers"]["_commit"][0]
+            rows = [[k, f"{(b['timers'][k][0] - a['timers'].get(k, [0, 0, 0])[0]) / max(1, commits):.2f}",
+                     f"{(b['timers'][k][2] - a['timers'].get(k, [0, 0, 0])[2]) / max(1, commits) * 1000:.3f}"]
+                    for k in b["timers"]]
+            md.append(table(["server site", "calls per commit", "thread CPU ms per commit"], rows))
+            md.append("Server counts per commit: " + ", ".join(
+                f"{k} {(v - a['counts'].get(k, 0)) / max(1, commits):.4g}" for k, v in sorted(b["counts"].items())
+                if k not in ("subscribers", "full_view_subscribers")) +
+                f"; subscribers {b['counts'].get('subscribers')}, full-view {b['counts'].get('full_view_subscribers')}\n")
+
+    # ---- startup burst ----------------------------------------------------
+    rows = []
+    for n in sorted(arms):
+        sb = arms[n].get("startup_burst", {}).get("clients") or {}
+        if not n.startswith("ctl_") or not sb:
+            continue
+        v = list(sb.values())
+        rows.append([n, len(v), f2(st.fmean(x["seconds"] for x in v)), f2(sum(x["own_s"] for x in v)),
+                     f2(sum(x["child_s"] for x in v)), f2(sum(x["polled_maintenance_s"] for x in v)),
+                     json.dumps(arms[n]["readiness"]["maintenance_children_seen"])])
+    if rows:
+        md.append("### Startup window (launch → ready), control arms: CPU seconds, all clients\n")
+        md.append(table(["arm", "clients", "seconds", "own CPU s", "child CPU s", "of which polled maintenance s",
+                         "maintenance children seen"], rows))
+
+    # ---- discarded --------------------------------------------------------
+    rows = []
+    for n, r in sorted(arms.items()):
+        if r.get("error"):
+            rows.append([n, "arm", r["error"]])
+        for d in r.get("discarded", []):
+            rows.append([n, d["window"], d["reason"]])
+    md.append("### Discarded windows and arms\n")
+    md.append(table(["arm", "window", "reason"], rows) if rows else "None.\n")
+    retr = [x for r in arms.values() for w in r.get("windows", []) for c in w["clients"].values() for x in c["retries"]]
+    if retr:
+        md.append(f"Boundary reads: {len(retr)}, retried {sum(1 for x in retr if x)} "
+                  f"(max {max(retr)} retries for one read).\n")
+    corr = [(c["minus_pre_window"], c["plus_alive_at_end"]) for r in arms.values() for w in r.get("windows", [])
+            if w.get("valid") for c in w["clients"].values()]
+    if corr:
+        md.append(f"Boundary corrections in valid windows (clock ticks, per client-window): "
+                  f"pre-window subtracted mean {st.fmean(x[0] for x in corr):.2f}, max {max(x[0] for x in corr)}; "
+                  f"alive-at-end added (incl. persistent children) mean {st.fmean(x[1] for x in corr):.2f}.\n")
+    return "\n".join(md)
+
+
+def activity(r: dict, sw: str) -> tuple[float | None, str]:
+    """(share of ticks on which the switch acted or None, text)."""
+    last = probe_last(r)
+    if not last:
+        return None, "no probe file"
+    tot: dict[str, float] = {}
+    for x in last:
+        for k, v in x["counts"].items():
+            tot[k] = tot.get(k, 0) + v
+    ticks = tot.get("ticks_timer") or tot.get("ticks") or 0
+    keys = {"a5a": "ticks_skipped_redraw", "a5b": "ticks_skipped_whole", "a1": "a1_server_set_used",
+            "a2": "a2_clear_skipped", "a3f": "a3f_skipped", "a3k": "a3k_skipped", "a3w": "a3w_skipped",
+            "a3c": "a3c_skipped", "a3s": "a3s_skipped", "a3": "a3w_skipped"}
+    if sw == "a4":
+        run, skip = tot.get("a4_seed_run", 0), tot.get("a4_seed_skipped", 0)
+        share = skip / (run + skip) if run + skip else 0.0
+        return share, f"{skip:.0f} of {run + skip:.0f} reseeds skipped"
+    if sw in keys and ticks:
+        n = tot.get(keys[sw], 0)
+        text = f"{n:.0f} of {ticks:.0f} ticks"
+        if sw in ("a5a", "a5b"):
+            text += f" ({tot.get('ticks_eligible', 0):.0f} eligible)"
+        return n / ticks, text
+    return None, "always on" if sw in ("a8", "a9", "a10") else "?"
+
+
+def selftest() -> int:
+    def arm(mode, own, child, pers, srv, tmux, valid=(True, True)):
+        return {"mode": mode, "windows": [{"valid": v, "clients": {
+            "1": {"own_pct": own, "child_pct": child, "persistent_pct": pers},
+            "2": {"own_pct": own, "child_pct": child, "persistent_pct": pers}},
+            "others": {"status_server": srv, "status_server_children": 0.1, "tmux": tmux}} for v in valid]}
+    checks = []
+    c = arm_cpu(arm("shared", 0.3, 0.4, 0.5, 0.6, 0.7))
+    checks.append(("shared total ignores the client's persistent child (the server itself)",
+                   abs(c["total"] - (0.6 + 0.8 + 0.7 + 0.7)) < 1e-9))
+    c = arm_cpu(arm("inproc", 0.3, 0.4, 0.5, 0.0, 0.7))
+    checks.append(("in-process total counts each control client", abs(c["control_clients"] - 1.0) < 1e-9))
+    checks.append(("an arm with no valid window has no figure", arm_cpu(arm("shared", 1, 1, 1, 1, 1, (False,))) is None))
+    c = arm_cpu({"mode": "shared", "windows": arm("shared", 1, 0, 0, 0, 0, (True,))["windows"]
+                 + arm("shared", 9, 0, 0, 0, 0, (False,))["windows"]})
+    checks.append(("invalid windows are not averaged in", abs(c["clients_own"] - 2.0) < 1e-9 and c["windows"] == 1))
+    checks.append(("recommended", verdict(1.0, 8.0, 0.3, 0.1) == "recommended"))
+    checks.append(("below 10% is not worth it", verdict(0.7, 8.0, 0.3, 0.1) == "not worth it"))
+    checks.append(("inside 2x spread", verdict(0.5, 8.0, 0.3, 0.1).startswith("insufficient")))
+    checks.append(("baselines disagree", "baselines" in verdict(3.0, 8.0, 0.3, 0.4)))
+    checks.append(("barely active", "barely" in verdict(3.0, 8.0, 0.3, 0.1, 0.1)))
+    checks.append(("replicates must agree", combine(["recommended", "not worth it"]).startswith("insufficient")))
+    checks.append(("both recommended", combine(["recommended", "recommended"]) == "recommended"))
+    for name, ok in checks:
+        print(f"  {'PASS' if ok else 'FAIL'}  {name}")
+    bad = sum(1 for _, ok in checks if not ok)
+    print(f"RESULT: {'FAIL' if bad else 'PASS'} ({len(checks)} checks, {bad} failed)")
+    return 1 if bad else 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--out", help="directory of arm files")
+    ap.add_argument("--selftest", action="store_true")
+    a = ap.parse_args()
+    if a.selftest:
+        return selftest()
+    if not a.out:
+        ap.error("--out or --selftest")
+    print(report(Path(a.out)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
