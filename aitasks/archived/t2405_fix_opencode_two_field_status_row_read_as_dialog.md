@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [sitrep, monitor, opencode]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -17,7 +17,8 @@ anchor: 2175
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-01 12:10
-updated_at: 2026-12-06 18:05
+updated_at: 2026-12-07 14:55
+completed_at: 2026-12-07 14:55
 ---
 
 ## Origin
@@ -66,3 +67,14 @@ the two-field capture to tests/sitrep_request_fixtures.py with a negative contro
 > **✅ gate:plan_approved** run=2026-12-06T16:05:51Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-07T10:23:26Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-07T12:55:20Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:ffb195e30a64bd51
+
+> **✅ gate:risk_evaluated** run=2026-12-07T12:55:20Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2405/risk_evaluated_2026-12-07T12:55:20Z-risk_evaluated-a1.log`
