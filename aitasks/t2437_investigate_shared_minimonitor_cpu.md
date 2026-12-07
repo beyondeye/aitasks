@@ -58,3 +58,5 @@ Record a reproducible workload and CPU breakdown, identify what still scales per
 > | 2. t2443 leaves open whether the single maintenance run lives in the status server or behind a cross-process claim. If this task's plan picks the status server as the owner of shared derived work, t2443 intends to follow the same owner.
 > | 
 > | Hedge: the figures come from one host over about 8 minutes; maintenance varied between 4.9 and 7.7 cores across two windows. Monitor counts and load are as of that moment.
+
+> **👁 note:read** id=2026-12-07T13:24:32Z.95203799f54e4ab6733242f0 by=t2437 at=2026-12-07T13:24:32Z mode=explicit ids=2026-12-07T10:36:46Z.2f1e18224e30bfcbc5d36d19
