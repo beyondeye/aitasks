@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2258
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-07 09:52
-updated_at: 2026-12-07 10:24
+updated_at: 2026-12-07 11:46
 ---
 
 ## Origin
@@ -55,3 +56,8 @@ updated with any fix:
 - Status scan: add `-uall` (or `--untracked-files=all`) to the porcelain call.
 - Comment and message: correct the comment; drop the internal id from the
   user-facing messages and update the reference quote with it.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-07T09:46:36Z status=pass attempt=1 type=human
