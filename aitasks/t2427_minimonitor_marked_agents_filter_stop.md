@@ -112,3 +112,5 @@ shows **only starred agents**, meaning agents with a priority mark (`★`,
 > | - Tests that read `app._shared_filter_seen` / `app._filter_publishing` / `app._filter_read_inflight` now read `app._filter_share.seen` / `.publishing` / `.read_inflight` (tests/test_minimonitor_shared_filter.py already updated).
 > | - A filter read lands in `_on_shared_filter_read(value)`; `_adopt_shared_filter`, `_STATUS_FILTERS`, `_build_list_entries` and the first-read gate / q wait are unchanged in behaviour. Line numbers in minimonitor_app.py shifted.
 > | - minimonitor reference.md / how-to.md "Key hints" sections changed; the "List filter" sections did not.
+
+> **👁 note:read** id=2026-12-07T12:51:56Z.815a452e34ec35ba21303b40 by=t2427 at=2026-12-07T12:51:56Z mode=explicit ids=2026-12-07T08:34:25Z.4d521ec6c60b017dd47bf4e7
