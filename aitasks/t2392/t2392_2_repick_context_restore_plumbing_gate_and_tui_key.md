@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2392
+implemented_with: claudecode/opus5_5
 created_at: 2026-11-29 23:18
-updated_at: 2026-12-07 10:32
+updated_at: 2026-12-07 15:10
 ---
 
 ## Context
@@ -252,3 +253,8 @@ engine never waits for it and never scans the handoff store in-process.
 > | The full list is under "Notes for sibling tasks" in aiplans/p2392/p2392_1_*.md (archived with the task).
 
 > **👁 note:read** id=2026-12-07T08:32:36Z.aeedd74ba2c75b225c9d4760 by=t2392_2 at=2026-12-07T08:32:36Z mode=explicit ids=2026-12-07T07:02:45Z.1ded979fcfcd3c5f064ebacd
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-07T13:10:32Z status=pass attempt=1 type=human
