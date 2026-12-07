@@ -3,11 +3,12 @@ priority: low
 effort: low
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [doc_review, task_workflow]
+assigned_to: dario-e@beyond-eye.com
 followup_kind: upstream_defect
 created_at: 2026-12-07 18:25
-updated_at: 2026-12-07 18:25
+updated_at: 2026-12-07 21:33
 ---
 
 ## Origin
