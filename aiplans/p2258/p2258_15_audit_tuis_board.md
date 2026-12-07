@@ -621,3 +621,219 @@ the existing text covers.
 Step 8 of the shared workflow (gates, documentation review round, user review,
 commit check, commit behind the final guard, plan and guide commit, Step 8e
 notes). Step 9: archival of t2258_15; the parent t2258 stays open.
+
+## Step results (implementation, 2026-12-06)
+
+- **Step 1.** The tools are copied to this session's scratchpad
+  (`/tmp/claude-1000/s/514714518804/scratchpad/tools`).
+  - `gate.sh` gained two verbs, `begin` and `release-unwritten`.
+  - `check_retained.py` now reads shipping versions.
+  - The self-test (`selftest.sh`, throwaway repo) passes 25/25. It covers the
+    `make_pathspec.sh` cases, `begin`, the four `release-unwritten` cases and
+    the `check_retained.py` row-format and shipping-version cases.
+  - The probe was clean for all five files at HEAD 31e52a260. 31e52a260 only
+    touched `commands/sync.md`.
+  - `anchors.tsv` was built from the rendered HTML of a HEAD-only isolated
+    build: 19 board anchors with an inbound link from another page, all
+    `kept`. The positive control `iso_check.sh control --head-only` passes,
+    and `check_anchors.py` passes 19/19 on it.
+- **Step 2a (U-R, agent S).** `reference.md` went from 840 to 990 lines.
+  - New sections:
+    - `#column-management`, with `#merging-columns`
+    - `#marking-and-moving-tasks`
+    - `#launch-dialogs`
+    - `#task-relationships`
+    - `#sync-results`
+  - Group storage, by membership, is in `#group-header-anatomy`.
+  - The add-on filters moved up.
+  - The settings split is fixed: `board_config.json` holds the columns and
+    their order; `board_config.local.json` holds every `settings` key.
+  - Further corrections:
+    - The command palette key is Ctrl+P, and its entry is named "Settings".
+    - Only the mark glyph is coloured.
+    - Empty columns are focus stops.
+    - Child tasks can be deleted, and Delete commits only the listed files
+      (scoped commit).
+    - Archived dependencies open read-only.
+    - The environment variables are `AIT_PYTHON` and `AIT_USE_PYPY`.
+    - The terminal search order is corrected.
+    - The two sync limits are kept apart.
+  - `test_board_reference_doc_literals.py`: 10 passed.
+  - No heading was renamed or removed.
+- **Step 2b (U-X).** Added `### Board code map: git, locks, settings layers`
+  to `aidocs/framework/tui_conventions.md`, at the end of the board package
+  section. Each item carries file:line:
+  - `_task_git_cmd`, the porcelain status scan, the scoped commit seam;
+  - Revert `checkout --`, Delete by `os.remove` plus a scoped commit, and
+    archive `git rm -f`;
+  - `refresh_lock_map` / `aitask_lock.sh --list`, lock/unlock calls;
+  - `PROJECT_KEYS` / `USER_KEYS`, `CycleField`.
+- **Out-of-scope finding (agent S):** `website/content/docs/commands/codeagent.md`
+  L305 and L311 still say `task-pick` for the board, and that the board goes
+  straight to `ait codeagent invoke`. That is not this child's page. It goes
+  to its owner at close-out.
+- **Step 3 (U-H agent A, U-I agent B).** `how-to.md` 510 → 286 lines, every
+  heading kept; `_index.md` 93 → 59 lines with `## Layout`, `## Reading a
+  card`, `## Working with tasks`. Create and Pick are separate how-to
+  sections; only `p` switches to a running agent window; both pick routes
+  fall back to a direct launch.
+- **Step 4 / post-phase.**
+  - `/aitask-docs-review --caller audit` (review1: 38 findings; all applied
+    except 1 and 8 (site-wide customizable-keys callout), 20 (the
+    `### tmux integration` heading stays) and 22 (the By-Trail drift HTML
+    comment stays, deliberate from t2258_9)).
+  - moved_fact_survival_check: groups G1-G4 for the restructure, then one
+    run per fix pass (P1, P2, P3, P4). Losses found and restored: 16 in
+    G1-G4 (the cycle-field highlight, the no-ledger Implementing lane,
+    child-card lines, `Locked t<N>`, the conflict agent's separate worktree,
+    the 8-colour palette, the git-status refresh after a commit, when
+    `board_config.local.json` is written, …) and 1 in P1 (the leaf-level
+    limit on Locked/Free). P2, P3 and P4 lost nothing. `coverage.py`:
+    681 removed blocks, 0 uncovered.
+  - claim_check_carried_text: four slices over the final pages and the U-X
+    section (R1, R2, R3, H) found 39 wrong claims, most carried over from
+    before this audit (column navigation, match count, trail detail order
+    and withholding, `z` re-entry, Needs-your-action membership, status
+    cycle, double-click on a parent, collapsed detail sections,
+    read-only Done/Folded, "edits are never committed", tab order, unlock
+    conditions, …). Fix pass 2 fixed them; its re-check (F2) found 6 more,
+    fix pass 3 fixed those; its re-check (F3) found 3, fixed directly
+    (P4). Prose re-reviews after each pass: 17, 19 and 5 findings, all
+    applied. The last round found no wrong claim it had not been given.
+  - Checks on the final set: `check_citations.py` 74/74,
+    `check_moves_x.py` 11/11, `check_retained.py` 0 rows,
+    `iso_check.sh` PASS with `check_anchors.py` 19/19 kept,
+    `check_links.py --build` SWEEP PASSED, link relevance: two flagged
+    links opened (`commands/codeagent#operations`,
+    `commands/sync#batch-output-protocol`), both relevant.
+    `test_board_reference_doc_literals.py` 10 passed,
+    `test_docs_vocabulary_coverage.sh` 32/32,
+    `test_docs_review_contract.sh` 87/87.
+- **Step 5 (U-G and aidocs).** The guide's timing example is extended with
+  the batch-move guarantee ("not all-or-nothing"). Two contributor notes in
+  `aidocs/framework/documentation_conventions.md`: the overview's relative
+  "How to Mark Tasks" link is the `check_links.py` extractor control, and a
+  bare `<N>` outside code spans disappears from the site
+  (`unsafe = true`).
+- **Step 6.** `depth:` is set on all three pages (`main-concept`,
+  `intermediate`, `advanced`). Skipped-page ledger: empty (no page was
+  dirty from another session at any write); `retained.tsv`: 0 rows; so no
+  `audit_deferred_pages_tuis_board` child was created.
+  `commit_pathspec.txt` sha 5e786fae794cc1af, 6 entries.
+
+## Change request 1 (user review, 2026-12-06)
+
+Five concerns, each verified in code before editing; all fixed:
+1. how-to Auto-Refresh said **r** refreshes at any time; inside Task Detail
+   `r` is Revert (`board_detail_screen.py:1482-1483`). Fixed: close the
+   dialog and press **r** on the board.
+2. Overview said **s** syncs with no view qualifier; `s` signs off a gate on
+   a focused In-Flight card and picks a trail in By-Trail. Fixed: the bare
+   key is removed; the bullet points to How to Sync with Remote for the key
+   in each view.
+3. Revert restores from git's index (`git checkout --`,
+   `board_detail_screen.py:1970`), not necessarily the last commit. Fixed on
+   the how-to and the reference; the notification text stays quoted.
+4. The reload-before-save guarantee (how-to Edit metadata, reference Board
+   Data Fields) is now limited to changes on disk before the reload; a write
+   between reload and save can still be lost.
+5. Reference Launch Dialogs opening now says the dialog opens except in the
+   cases listed below the table (running agent/brainstorm window, direct
+   pick fallback); the `p` row already said so.
+
+Review round after change request 1 found three more, all confirmed and fixed:
+- the palette's **Sync with Remote** runs `action_sync_remote`, so on a
+  focused In-Flight card it signs off a gate too (`aitask_board.py:1939`,
+  `:5150-5152`; Textual dismisses the palette before running the command).
+  Stated in how-to Sync step 1 and the reference's sign-off paragraph. The
+  behaviour itself is offered as a Step 8b follow-up;
+- Revert (how-to and reference): `git checkout --` keeps staged changes, so
+  both pages say it discards unstaged changes.
+- the reference's Revert paragraph now gives the failure case: `Revert
+  failed: <reason>` when git does not track the file yet but the board
+  counts it as changed (checked in a scratch repo; a staged new file
+  reverts cleanly).
+
+## Change request 2 (user review, 2026-12-06)
+
+Two concerns, both confirmed in code and fixed on the reference:
+1. Board Data Fields: the reload-before-save keeps other fields already on
+   disk, but re-applies the fields the operation changed over the disk value
+   (`reload_and_save_board_fields`, `board_task_model.py:145-161`); stated,
+   with the same-card move example.
+2. The `p` row now includes the direct-launch fallback when the pick command
+   cannot be resolved (`action_pick_task`, `aitask_board.py:4765-4781`).
+
+## Moved facts
+
+- how-to → reference (class A/B, 74 rows in `cuts.tsv`, all verified):
+  column operations → `#column-management` / `#merging-columns`; marking
+  rules and messages → `#marking-and-moving-tasks`; relationship outcomes →
+  `#task-relationships`; sync results and limits → `#sync-results`; group
+  storage → `#group-header-anatomy`; launch dialogs → `#launch-dialogs`;
+  In-Flight lane rules and By-Trail costs → existing reference sections.
+- overview → how-to / reference: launch, navigation keys, card field list,
+  priority colours, base-view key list (22 rows).
+- reference / how-to → `aidocs/framework/tui_conventions.md`
+  `### Board code map: git, locks, settings layers` (class X, 11 rows in
+  `moves_x.tsv`, all verified): `_task_git_cmd`, the porcelain scan, the
+  scoped commit seam, `checkout --`, `os.remove` delete, archive
+  `git rm -f`, `refresh_lock_map` / `aitask_lock.sh`, `PROJECT_KEYS` /
+  `USER_KEYS`, `CycleField`.
+
+## Final Implementation Notes
+
+- **Actual work done:** the three board pages are restructured to their
+  levels (overview 59, how-to 286, reference ~1050 lines), the reference
+  receives the how-to's behaviour detail and five new sections plus a
+  Color Palette section and a Task Detail keys paragraph, contributor-only
+  detail moved to a board code map in `aidocs/framework/tui_conventions.md`,
+  and about 60 wrong facts (planning, survival and claim checks) corrected.
+- **Deviations from plan:** the overview's "How to Mark Tasks" link stays
+  relative (link-checker control, documented in
+  `documentation_conventions.md`), instead of the relref conversion the
+  plan asked for on every link.
+- **Issues encountered:** fix pass 1 added two bare `t<N>` placeholders that
+  the site would have swallowed; caught by the re-review and recorded as a
+  convention. The reference's Verifies removal had to be narrowed because
+  of a code bug (below).
+- **Key decisions:** review findings 1, 8, 20 and 22 kept as they were; the
+  palette-sync sign-off was traced, not run, so the how-to only says to
+  switch views before syncing on an In-Flight row.
+- **Documentation review:** Step 8 round (key aa8b30df…, six passes on
+  the frozen procedure and guide, then three more after change request 1 and one after change request 2; each pass's findings applied, then the
+  edited pages re-reviewed, until a pass changed nothing but the one
+  sentence it found wrong):
+  - `tuis/board/_index.md`: level=ok, prose=ok, reader=not-run(cap)
+    (fresh-reader runs on passes 1-3 used the budget of 3), claims=ok,
+    unresolved 0.
+  - `tuis/board/how-to.md`: level=ok, prose=ok, reader=not-run(not-beginner),
+    claims=ok, unresolved 0.
+  - `tuis/board/reference.md`: level=ok, prose=ok,
+    reader=not-run(not-beginner), claims=ok, unresolved 0.
+  - `aidocs/framework/tui_conventions.md`, `documentation_conventions.md`:
+    prose=ok, claims=ok; one level finding each (no frontmatter `depth`),
+    left as is: aidocs/ is the contributor surface and this task changed
+    only the added sections.
+  - No page was deleted or renamed. Excluded from the set by the user:
+    `tuis/monitor/how-to.md` and `aidocs/applink/monitor_port_design.md`
+    (another session's edits).
+  - Late facts the review rounds added: the overview defines status and
+    says locks are advisory; a sync commits task changes first but leaves
+    some uncommitted, including the files of a task you locked from the
+    board (its lock is anchored to the board's live tmux pane); the
+    reference lists the In-Flight lane border colours and the lock reads on
+    entering In-Flight; new files in an untracked directory get no
+    modified marker.
+- **Upstream defects identified:**
+  - `.aitask-scripts/board/board_detail_screen.py:280-288` — with several Verifies entries the picker reuses DependencyPickerScreen, whose remove action on a not-found entry calls `_remove_dep_from_task` (`:1083-1088`) and edits `depends`, not `verifies`
+  - `.aitask-scripts/board/aitask_board.py:2731-2735` — comment says `r` is the By-Trail refresh launch; it is `R`
+  - `.aitask-scripts/board/aitask_board.py:4384` — on-screen move-refusal messages (also `:5688`) carry an internal task id, `(t1243_11)`
+  - `website/content/docs/commands/codeagent.md:305` — still says `task-pick` (also L311) and that the board calls `ait codeagent invoke` directly; the operation is `pick` and the board opens a launch dialog (owner: t2258_6)
+  - `.aitask-scripts/board/board_task_manager.py:779` — `git status --porcelain -- aitasks/` runs without `-uall`, so a new task file in an untracked directory (`?? aitasks/t130/`) is skipped: a parent's first uncommitted child gets no modified marker and cannot be committed with `c`
+  - `.aitask-scripts/board/aitask_board.py:5150-5152` — the command palette's "Sync with Remote" (`:1939`) runs `action_sync_remote`, which on a focused In-Flight card records a human-gate sign-off (`_record_focused_human_gate("pass")`) with no confirmation instead of syncing; the palette dismisses before running the command, so focus is back on the card
+- **Notes for sibling tasks:** t2258_16 (codebrowser + trails) can link the
+  new board reference anchors (`#by-trail`, `#launch-dialogs`,
+  `#task-relationships`, `#sync-results`) instead of restating board
+  detail. Every fix pass needs its own claim re-check: each of the three
+  passes here introduced a few new edge-case errors while fixing others.
