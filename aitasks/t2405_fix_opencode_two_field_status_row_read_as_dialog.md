@@ -64,3 +64,5 @@ the two-field capture to tests/sitrep_request_fixtures.py with a negative contro
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-06T16:05:51Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-07T10:23:26Z status=pass attempt=1 type=human
