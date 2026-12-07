@@ -91,3 +91,23 @@ into a private temporary directory rather than reading `website/public/`, which
 is gitignored and may hold whatever anyone last built. The same check runs in
 `.github/workflows/hugo.yml` after the release build, so a dead link blocks the
 deploy. See `website/README.md` for the flags.
+
+**One link stays relative on purpose.** In
+`website/content/docs/tuis/board/_index.md`, the "How to Mark Tasks" link is
+written `how-to/#how-to-mark-tasks`. `check_links.py` uses exactly that href as
+its extractor control, a known link it must find in the built page to prove
+its link extraction works (`CTL_EXTRACT_PAGE` / `CTL_EXTRACT_HREF`): the sweep
+fails unless the built overview carries it unquoted, as `--minify` writes it
+(`href=how-to/#how-to-mark-tasks`). An HTML comment above
+the link says so. Leave it relative when converting the page's other links;
+moving the control is a change to `check_links.py`, not to the page.
+
+## Placeholders in website prose: escape them outside code spans
+
+`website/hugo.toml` sets
+`markup.goldmark.renderer.unsafe = true`, so raw HTML passes through. A
+placeholder such as `<N>` written in plain prose or bold text is read as an
+HTML tag and disappears from the page: **Rename Task t<N>** renders as
+"Rename Task t". Write `t\<N\>` outside backticks; inside a code span
+(`` `t<N>` ``) it is safe. Neither `hugo build` nor `check_links.py` reports
+the loss.

@@ -7,7 +7,7 @@ maturity: [stable]
 depth: [main-concept]
 ---
 
-The `ait board` command launches an interactive terminal-based kanban board for managing your tasks visually. Built with [Textual](https://textual.textualize.io/), it provides a full-featured TUI with columns, task cards, inline metadata editing, git integration, and keyboard-driven navigation.
+The board shows your project's tasks as cards in columns, so you can see what is planned, what is under way, and which tasks are blocked by unfinished work. A [task]({{< relref "/docs/concepts/tasks" >}}#what-it-is) is one piece of work, written down as a markdown file in your git repository. On the board each task is a **card**, a small box with the task's number, title and a few facts about it, and you arrange the cards in **columns**, for example by when you mean to do the work. The board is part of [aitasks]({{< relref "/docs/overview" >}}) and is one of its [TUIs]({{< relref "/docs/tuis" >}}), full-screen apps that run in your terminal. Start it with `ait board` in a repository set up for aitasks (see [Getting Started]({{< relref "/docs/getting-started" >}})); the reference lists its [command-line options]({{< relref "/docs/tuis/board/reference" >}}#command-line-options).
 
 {{< static-img src="imgs/aitasks_board_main_view.svg" alt="Board overview showing kanban columns with task cards" caption="The ait board kanban view with task cards organized into columns" >}}
 
@@ -15,79 +15,46 @@ The `ait board` command launches an interactive terminal-based kanban board for 
 > TUI for the in-place editor, or open
 > [Settings → Shortcuts]({{< relref "/docs/tuis/settings#shortcuts-s" >}}).
 
-## Tutorial
+## Layout
 
-### Launching the Board
+The board has four areas, from top to bottom:
 
-```bash
-ait board
-```
-
-To open the board with one task's card already selected, pass its id: `ait board --focus 42` (`42`, `t42` and a child id such as `42_3` all work). See [Command-Line Options]({{< relref "/docs/tuis/board/reference" >}}#command-line-options).
-
-The board reads all task files from `aitasks/*.md` and displays them as cards organized into kanban columns. On first launch, it creates a default configuration with three columns: **Now**, **Next Week**, and **Backlog**.
-
-### Understanding the Layout
-
-The board has four main areas from top to bottom:
-
-1. **Header** — Application title bar
-2. **Filter area** — Contains a **View Selector** on the left (showing base views such as `a All`, `l Locked`, `f Free`, `i In-Flight`, `y By-Topic`, and `z By-Trail`) and a **Search box** on the right. The view selector switches between task view modes; the search box filters tasks by text. Both start unfocused.
-3. **Board area** — Horizontally scrollable columns, each containing vertically stacked task cards
-4. **Footer** — Dynamic keybinding help that changes based on context. It wraps onto up to three rows on narrower terminals so shortcuts stay visible instead of running off the edge; see [How many footer rows]({{< relref "/docs/tuis#how-many-footer-rows" >}}) to change the limit.
+1. **Header**: the title bar.
+2. **Filter area**: on the left, the view selector chooses which tasks the board shows and how it groups them ([view filters]({{< relref "/docs/tuis/board/reference" >}}#view-filters)); on the right, the search box narrows them by text.
+3. **Board area**: the columns side by side, scrolling sideways when they do not fit. Each column has a coloured header with its title and number of tasks, and its cards stacked below.
+4. **Footer**: the keys you can press now, which change with what you have selected ([How many footer rows]({{< relref "/docs/tuis" >}}#how-many-footer-rows)).
 
 {{< static-img src="imgs/aitasks_board_layout_annotated.svg" alt="Board with numbered callouts on the header, filter area, board area and footer" caption="The parts of the board layout, numbered as in the list above." >}}
 
-**Columns** are displayed left to right. Each column has:
-- A colored header showing the column title and task count (e.g., "Now (5)")
-- Task cards stacked vertically below the header
+A new project starts with three columns: Now, Next Week and Backlog. A task that is in no column yet appears in an extra column on the far left, **Unsorted / Inbox**.
 
-An **Unsorted / Inbox** column appears automatically on the left when there are tasks that haven't been assigned to any column.
+When the board opens, the keys act on the cards; **Tab** moves between the cards and the search box. The selected card has a double cyan border, and the board scrolls to keep it in view. The arrow keys move between cards and columns, **Enter** opens the selected task, and **q** quits. The reference lists all the [keys for moving around the board]({{< relref "/docs/tuis/board/reference" >}}#board-navigation).
 
-### Navigating the Board
-
-All navigation is keyboard-driven:
-
-- **Arrow Up / Down** — Move between task cards within a column
-- **Arrow Left / Right** — Jump to the adjacent column (skips empty columns, tries to preserve your vertical position)
-- **a / l / f / i / y / z** — Switch base view modes: All, Locked, Free, In-Flight, By-Topic, or By-Trail (see [How to Filter by View Mode](how-to/#how-to-filter-by-view-mode))
-- **g / t** — Toggle Git-linked and issue-type add-on filters
-- **Tab** — Toggle focus to the search box
-- **Escape** — Return focus from the search box to the board, or dismiss an open dialog
-- **q** — Quit the application
-
-When you focus a card, it receives a double cyan border to indicate selection. The card also scrolls into view automatically.
-
-### Reading a Task Card
-
-Each task card displays a summary of the task information:
+## Reading a card
 
 {{< static-img src="imgs/aitasks_board_card_annotated.svg" alt="A single task card with callouts on each of its fields" caption="The parts of a task card." >}}
 
-From top to bottom, a card shows:
+A card starts with the task's number and title. Its border colour shows the task's priority: red for high, yellow for medium and gray for low. In the In-Flight view, which shows work already under way, the colour means something else (see [In-Flight cards]({{< relref "/docs/tuis/board/reference" >}}#in-flight-lanes-and-workflow-phases)). The lines below appear only when they apply, for example:
 
-- **Mark** — `✓` when the task is marked, `□` when it is not. The glyph is always present on parent cards, so rows never shift when you toggle one; a marked card is drawn in bold Dracula yellow (`#F1FA8C`). See [How to Mark Tasks](how-to/#how-to-mark-tasks).
-- **Task number and title** — e.g., "t47 playlists support". The number appears in cyan. If the file has uncommitted git changes, an orange asterisk (*) appears after the number.
-- **Info line** — Shows effort level (e.g., "💪 medium"), labels (e.g., "🏷️ ui,backend"), and issue platform indicator ("GH" for GitHub, "GL" for GitLab, "BB" for Bitbucket).
-- **Status line** — Shows either "🚫 blocked" (if the task has unresolved dependencies) or "📋 Ready" (or other status). A task whose plan was approved with implementation deliberately deferred adds a qualifier — "📋 Ready · Planned" — and gets its own lane in the In-Flight view (see [In-Flight Lanes and Workflow Phases](reference/#in-flight-lanes-and-workflow-phases)). If assigned, shows "👤 name".
-- **Dependency links** — If blocked, shows "🔗 t12, t15" linking to blocking tasks.
-- **Folded indicator** — Shows "📎 folded into t42" if this task was merged into another.
-- **Children count** — Shows "👶 3 children" for parent tasks with subtasks.
-- **Lock indicator** — Shows "🔒 user@example.com" if the task is currently locked by someone (see [How to Lock and Unlock Tasks](how-to/#how-to-lock-and-unlock-tasks)).
+- the task's **status**, such as Ready or Implementing, which says how far the work has got.
+- a lock line with the email the lock was taken under. A [lock]({{< relref "/docs/concepts/locks" >}}#what-it-is) marks a task as taken by one person or one coding agent (an AI program that runs in your terminal and writes code), so others leave it alone. Locks are advisory: anyone can remove someone else's lock, and the board asks them to confirm first.
+- `blocked` when the task waits for other tasks that are not finished, and a line with their numbers.
+- the number of **child tasks**, the smaller tasks a large task was split into, each a task file of its own ([parent and child tasks]({{< relref "/docs/concepts/parent-child" >}}#what-it-is)).
 
-The card's **border color** indicates priority:
-- **Red** — High priority
-- **Yellow** — Medium priority
-- **Gray** — Low or normal priority
+[Task Card Anatomy]({{< relref "/docs/tuis/board/reference" >}}#task-card-anatomy) explains every line a card can show.
 
-### Opening Task Details
+## Working with tasks
 
-Press **Enter** on any focused card to open the task detail dialog. This modal shows the full task metadata, lock status, and markdown content. From here you can edit metadata, lock or unlock the task, pick it for implementation, and more. See [How to Edit Task Metadata](how-to/#how-to-edit-task-metadata) and [How to Lock and Unlock Tasks](how-to/#how-to-lock-and-unlock-tasks) for details.
+**Enter** on a card opens the task's details dialog: its **fields** (the facts written at the top of the task file, such as its priority and status), its lock and the text of the task. You choose the column a card sits in; the board saves it in the task file, separately from the task's status. From the board and from the details dialog you can:
 
-### Syncing Across Machines
-
-If you work on tasks from multiple machines, the board can sync task data with a remote repository. Press **s** to sync manually, or enable automatic sync in the options dialog (**O**) so the board syncs on each auto-refresh. See [How to Sync with Remote](how-to/#how-to-sync-with-remote) for details.
+<!-- Keep the "How to Mark Tasks" link below relative (how-to/#how-to-mark-tasks): website/check_links.py uses it as its extractor control (CTL_EXTRACT_HREF). -->
+- arrange cards in columns and move them between columns ([How to Organize Tasks into Columns]({{< relref "/docs/tuis/board/how-to" >}}#how-to-organize-tasks-into-columns)), or select (mark) several cards and move them together ([How to Mark Tasks](how-to/#how-to-mark-tasks), [Marking and Moving Tasks]({{< relref "/docs/tuis/board/reference" >}}#marking-and-moving-tasks)); add, rename or reorder the columns themselves ([How to Customize Columns]({{< relref "/docs/tuis/board/how-to" >}}#how-to-customize-columns));
+- change a task's priority, status and other fields ([How to Edit Task Metadata]({{< relref "/docs/tuis/board/how-to" >}}#how-to-edit-task-metadata));
+- commit your changes to git: the board saves field edits and card moves to the task files without committing them, **c** commits the selected task and **C** commits every modified task ([How to Commit Changes from the Board]({{< relref "/docs/tuis/board/how-to" >}}#how-to-commit-changes-from-the-board));
+- create a task ([How to Create a New Task]({{< relref "/docs/tuis/board/how-to" >}}#how-to-create-a-new-task)), or **pick** one, which starts a coding agent working on it ([How to Pick a Task for Implementation]({{< relref "/docs/tuis/board/how-to" >}}#how-to-pick-a-task-for-implementation));
+- lock or unlock a task ([How to Lock and Unlock Tasks]({{< relref "/docs/tuis/board/how-to" >}}#how-to-lock-and-unlock-tasks));
+- **sync**: send your task changes to the remote repository and bring in changes made elsewhere, when you work on several machines or with other people. A sync first commits your uncommitted task changes, though it leaves some uncommitted; How to Sync with Remote says which, and which key syncs in each view ([How to Sync with Remote]({{< relref "/docs/tuis/board/how-to" >}}#how-to-sync-with-remote), [Sync Results]({{< relref "/docs/tuis/board/reference" >}}#sync-results)).
 
 ---
 
-**Next:** [How-To Guides](how-to/) — common operations (columns, tasks, locks, sync). Or skip ahead to the [Reference](reference/) for keybindings and configuration.
+**Next:** [How-To Guides]({{< relref "/docs/tuis/board/how-to" >}}) for step-by-step jobs, or the [Reference]({{< relref "/docs/tuis/board/reference" >}}) for every key, setting and rule.

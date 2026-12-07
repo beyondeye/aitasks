@@ -787,6 +787,61 @@ Never give a module outside `lib/` a `lib/` module's basename, and never give
 a `lib/` module a stdlib name; `tests/test_lib_shadow_guard.py` enforces both
 and pins the four call sites. A new own-dir-first TUI joins that list.
 
+### Board code map: git, locks, settings layers
+
+Below, each board operation that the user reference
+(`website/content/docs/tuis/board/reference.md`) describes in plain words is
+paired with the call that performs it. Paths are relative to `.aitask-scripts/`.
+
+- **Task-data git prefix.** `_task_git_cmd()`
+  (`board/board_task_manager.py:66`) returns `git -C .aitask-data` when the
+  data worktree exists (branch mode) and plain `git` otherwise (legacy mode).
+  The board's own git calls below (status, revert, the archive's `git rm`)
+  go through it, resolved at call time; the commit and lock helpers resolve
+  the task-data repository themselves.
+- **Modified-file markers.** `TaskManager.refresh_git_status()`
+  (`board/board_task_manager.py:774`) runs `git status --porcelain -- aitasks/` and
+  keeps every listed `.md` path in `modified_files`. It runs on each board
+  refresh, and again after a commit from the board
+  (`board/aitask_board.py:7036-7037`).
+- **Commit (`c` / `C`).** `_do_git_commit_tasks` (`board/aitask_board.py:7009`)
+  calls `commit_task_paths` (`lib/task_commit.py:67`), which runs
+  `aitask_task_commit.sh -m <message> -- <paths>`. It is scoped to the
+  listed task files, and the helper stages only an untracked path.
+- **Revert.** The detail dialog's Revert button runs
+  `git checkout -- <task file>` (`board/board_detail_screen.py:1970`), then
+  reloads the task.
+- **Delete.** The delete worker unlinks the task and plan files with
+  `os.remove`, deliberately not `git rm`, removes the child directories when
+  they are empty, and commits `ait: Delete task t<N> and associated files`
+  through `commit_task_paths` (`_do_delete`,
+  `board/aitask_board.py:6783-6881`). The reason (no
+  staged deletions in the shared `.aitask-data` index) is in the comment
+  there (t1702).
+- **Archive as superseded.** The archive worker first takes each disposable
+  child off the parent's children list
+  (`aitask_update.sh --batch <parent> --remove-child <child> --silent`), then
+  removes each one with `git rm -f`, falling back to `os.remove` when that fails, removes empty
+  child directories, then runs `aitask_archive.sh --superseded`
+  (`_do_archive`, `board/aitask_board.py:6623-6695`).
+- **Lock data.** `TaskManager.refresh_lock_map()`
+  (`board/board_task_manager.py:796`) runs `aitask_lock.sh --list` and parses each
+  `t<id>: locked by <email> on <host> since <time>` line into the in-memory
+  `lock_map`. It runs when `refresh_board` is called with
+  `refresh_locks=True`: at startup, on a manual or automatic refresh through
+  `_refresh_board_data` (`board/aitask_board.py:2900-2910`), after a sync,
+  and on entering the In-Flight view (`:3763-3796`). A lock or unlock in the
+  detail dialog calls `refresh_lock_map()` directly (`:4681`).
+  The detail dialog's Lock and Unlock buttons run
+  `aitask_lock.sh --lock <id> --email <email>` and
+  `aitask_lock.sh --unlock <id>` (`board/board_detail_screen.py:2135-2208`).
+- **Settings layers.** `PROJECT_KEYS = {"columns", "column_order"}` and
+  `USER_KEYS = {"settings"}` (`lib/board_columns.py:144-145`) split the board
+  config: the project keys go to the committed `board_config.json`, and the
+  whole `settings` block to the per-user `board_config.local.json`.
+- **Cycle fields.** The detail dialog's Left/Right fields (priority, effort,
+  status, type) are `CycleField` widgets (`board/board_detail_screen.py:66`).
+
 ## Single tmux session per project
 
 The aitasks framework is designed to use exactly ONE tmux session per project.
