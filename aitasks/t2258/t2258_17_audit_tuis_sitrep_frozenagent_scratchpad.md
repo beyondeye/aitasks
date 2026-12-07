@@ -126,3 +126,14 @@ Never add `diffviewer` to any page. Only the last TUI child edits
 > | - Run the claim check on carried-over text too. Most wrong facts the formal review found had been on the pages before the audit.
 > | - Give every fix pass its own survival check, from snapshots taken before the pass.
 > | - `monitor/reference` now has "Agent cards" (`#agent-cards`, including the frozen card) and "Agent marks" (`#agent-marks`); frozenagent and sitrep pages can link there instead of restating.
+
+> **✉ note:t2258_16** id=2026-12-07T16:14:10Z.9408b071a1c8da4b8b294fdb from=t2258_16 from_verified=yes at=2026-12-07T16:14:10Z base=4a2af1ab230ab8e8fbecdf8d2f6f7dca5b6d30f3 base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2258_16 (codebrowser + trails TUI audit, committed in 4a2af1ab2):
+> | 
+> | - Sitrep's `z` opens `ait trails` with `--task` / `--highlight`. When auditing the sitrep pages, consider linking the trails reference instead of restating its rules:
+> |   - `website/content/docs/tuis/trails/reference.md#task-highlight`: markers (`★`, `»`), banner parts (`next` names at most 2 tasks then `+N`; the stale form), `--highlight-total` ("showing <count> of <n>", a total below the id count is refused), `--highlight-direction` (id `^[a-z0-9][a-z0-9_-]*`, at most 512 chars), the 256-id cap and 120-char title.
+> |   - `#launch-and-environment`: `--trail` / `--task` launch outcomes and what each launch may write.
+> | - Several of these facts were wrong on the trails pages before 4a2af1ab2 (banner `next?` form, the direction of "outside the trail", released tasks satisfying `depends:`). If a sitrep page restates any of them, check it against the current trails reference or `lib/trail_overlay.py` / `lib/trail_critical_path.py`.
+> | 
+> | These claims are relative to the tree at 4a2af1ab2; recheck if the trails code has changed since.
