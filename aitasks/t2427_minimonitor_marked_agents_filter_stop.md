@@ -11,8 +11,9 @@ active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-04 11:00
-updated_at: 2026-12-04 12:43
+updated_at: 2026-12-07 14:52
 ---
 
 ## Goal
@@ -114,3 +115,8 @@ shows **only starred agents**, meaning agents with a priority mark (`★`,
 > | - minimonitor reference.md / how-to.md "Key hints" sections changed; the "List filter" sections did not.
 
 > **👁 note:read** id=2026-12-07T12:51:56Z.815a452e34ec35ba21303b40 by=t2427 at=2026-12-07T12:51:56Z mode=explicit ids=2026-12-07T08:34:25Z.4d521ec6c60b017dd47bf4e7
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-07T12:52:16Z status=pass attempt=1 type=human
