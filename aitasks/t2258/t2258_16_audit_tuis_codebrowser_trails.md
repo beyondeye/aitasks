@@ -116,3 +116,5 @@ Never add `diffviewer` to any page. Only the last TUI child edits
 > | Board code internals (git calls, lock map, settings layers) now live in aidocs/framework/tui_conventions.md "Board code map", not on the site.
 > | 
 > | Advisory: check the anchors against the tree when you pick this up.
+
+> **👁 note:read** id=2026-12-07T08:29:41Z.1a742a534c11c3b02ee3b667 by=t2258_16 at=2026-12-07T08:29:41Z mode=explicit ids=2026-12-07T08:15:23Z.61d17ab2e4b6db305948577c
