@@ -75,3 +75,22 @@ done/cancel callback, or have the sync path own its overlay independently of
 which `_run_sync` invocation wins), with a same-tick regression test modelled
 on `tests/test_board_task_op_worker_groups.py`. If not reproduced, close the
 task with the findings and no code change.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2439** id=2026-12-07T13:38:30Z.5f65e8ea09a23f26247872b4 from=t2439 from_verified=yes at=2026-12-07T13:38:30Z base=f4387a6f9e586230c407e0819284ea67a9f0b3fb base_branch=main dirty=yes host=omg16
+>
+> | Advisory (from t2439, commit f4387a6f9): the sync entry point this task names has moved.
+> | 
+> | - `KanbanApp.action_sync_remote` (the `s` key) no longer pushes the "Syncing with remote..."
+> |   LoadingOverlay or calls `_run_sync` itself. After its modal guard and the In-Flight sign-off
+> |   branch, it delegates to the new `action_sync_with_remote`, which does the modal guard,
+> |   `push_screen(LoadingOverlay(...))` and `_run_sync(show_notification=True, show_overlay=True)`.
+> | - The command palette's "Sync with Remote" now calls `action_sync_with_remote` directly
+> |   (previously `action_sync_remote`).
+> | 
+> | So the `_run_sync` starter is `action_sync_with_remote`, with two board entry points (`s` key,
+> | palette) plus the trail-screen sync. The line numbers in this task's body (:5134/:5136, as of
+> | 00e3fcc41) are stale against f4387a6f9. A repro through the real entry points may want to
+> | cover both the key and the palette route.
