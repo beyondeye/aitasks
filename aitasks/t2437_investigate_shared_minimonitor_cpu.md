@@ -35,3 +35,26 @@ Reduce total CPU as more minimonitor instances watch the same tmux server. Profi
 ## Deliverable
 
 Record a reproducible workload and CPU breakdown, identify what still scales per subscriber, and propose the smallest set of follow-ups that captures the measured savings. Each recommended follow-up should name the work to share or skip, its expected CPU gain, and how to verify both the savings and the relevant behavior.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2443** id=2026-12-07T10:36:46Z.2f1e18224e30bfcbc5d36d19 from=t2443 at=2026-12-07T10:36:46Z base=e46aa1a6c6281c23fb673ee6bb8f639ddd0a67be base_branch=main dirty=yes host=omg16
+>
+> | Advisory coordination note (a claim to check, not an instruction).
+> | 
+> | A live-host CPU measurement on 2026-12-07 (86 monitors, 5 project roots, 17 of 24 cores busy) found that the largest per-subscriber cost was not on the status-server refresh/render path this task lists as candidates. It was the per-instance background maintenance pass: `_maintenance()` in `AgentMarksMixin` (.aitask-scripts/monitor/monitor_shared.py) -- sitrep refresh, `harvest all`, `crashed`, sessions purge / `agent_freeze.py reconcile`. Every monitor and minimonitor repeats it for every project root every 600 s with no cross-process coordination: about 39 CPU-s per instance per interval, roughly 5 cores in total, against 1.4 cores for all 81 minimonitor processes' own ticks (1.7% each).
+> | 
+> | Raw outputs and the sampling scripts are in t2443, section "Evidence appendix".
+> | 
+> | Follow-ups already filed, so this task can point at them rather than propose duplicates:
+> | - t2443: run maintenance once per host.
+> | - t2444: trail drift and helper-call cost inside the refresh (depends on t2443).
+> | - t2445: minimonitor tick beside frozen agents -- 45 of 81 instances sat beside frozen placeholders (depends on t2444; it defers to this task's ranked follow-ups, t2352 and t2224 where they cover the cost).
+> | - t2446: idle Codex panes at ~3% of a core each (depends on t2445).
+> | 
+> | Two things this task's plan may want to account for:
+> | 1. When profiling real minimonitors, separate own-process CPU from maintenance children. The 600 s bursts ran at 19-51% per instance and would blur a tick measurement; on a short isolated-server run the 60 s startup grace plus the 600 s interval may hide them entirely.
+> | 2. t2443 leaves open whether the single maintenance run lives in the status server or behind a cross-process claim. If this task's plan picks the status server as the owner of shared derived work, t2443 intends to follow the same owner.
+> | 
+> | Hedge: the figures come from one host over about 8 minutes; maintenance varied between 4.9 and 7.7 cores across two windows. Monitor counts and load are as of that moment.
