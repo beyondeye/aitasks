@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: high
 depends: [t2258_15]
 issue_type: documentation
-status: Implementing
+status: Done
 labels: [documentation, web_site, doc_quality]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -17,7 +17,8 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2258
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-04 10:00
-updated_at: 2026-12-07 17:19
+updated_at: 2026-12-07 18:14
+completed_at: 2026-12-07 18:14
 ---
 
 ## Context
@@ -186,3 +187,14 @@ The following existing tasks have been folded into this task. Their requirements
 > **✅ gate:plan_approved** run=2026-12-07T10:22:14Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-07T16:09:42Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-07T16:14:32Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:ecc7512a65843add
+
+> **✅ gate:risk_evaluated** run=2026-12-07T16:14:32Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2258_16/risk_evaluated_2026-12-07T16:14:32Z-risk_evaluated-a1.log`
