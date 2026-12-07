@@ -15,7 +15,10 @@
 #   P_*  .claude/skills/task-workflow/doc-review.md - the procedure: attributed
 #        set, frozen guide, claim check scoped to the task's changes, deletion
 #        outcome, no open finding, both feedback paths, the commit check, both
-#        guarded commit forms and what each receipt outcome means.
+#        guarded commit forms and what each receipt outcome means. The
+#        `stamp` / `stamp-claims` blocks show `--basis` as optional and
+#        repeatable, `[--basis <sha>:<file>]...`, matching the helper's one
+#        value per flag (t2452).
 #   M_*  .agents/skills/codex_tool_mapping.md - attended Codex commits through
 #        `commit-approved` behind the same guard, keeps that helper's own
 #        success and refusal handling, and delegates the guard-failure case to
@@ -161,6 +164,21 @@ check_step8() {   # <skill file>
     out_check W_evidence_outlives_record "$(all_of "$commit" '- **Documentation review:**' 'this line is the durable copy')"
 }
 
+# basis_ok <round> - both stamp blocks show `--basis` as zero-or-more, one value
+# per flag: each holds `[--basis <sha>:<file>]...`, and no `--basis` is left once
+# those bracketed occurrences are removed (that rejects the one-flag-many-values
+# form and a mandatory-first `--basis X [--basis X]...`). The prose must say how
+# to build the value from `digest` and when to leave the flag out (t2452).
+basis_ok() {
+    local round="$1" marker blk
+    for marker in 'aitask_doc_review.sh stamp <task_id>' 'aitask_doc_review.sh stamp-claims <task_id>'; do
+        blk="$(block_with "$round" "$marker")"
+        has "$blk" '[--basis <sha>:<file>]...' || { echo 0; return; }
+        if printf '%s' "${blk//\[--basis <sha>:<file>\]/}" | grep -qF -- '--basis'; then echo 0; return; fi
+    done
+    all_of "$round" 'one flag per value' 'joined with a colon (`<sha>:<file>`)' 'Never pass the `SHA:` line itself' 'Leave it out when no claim rests on an implementation file' 'Give `digest` each implementation file as a path relative to the repository root'
+}
+
 # --------------------------------------------------------------------------
 check_proc() {   # <doc-review.md>
     local f="$1" body round fb cc fg gitblk cdxblk
@@ -176,7 +194,8 @@ check_proc() {   # <doc-review.md>
     out_check P_begin_opens_review_and_deletion_rounds "$(all_of "$round" '**Open the round with `begin` exactly when at least one page needs a full review or a deletion outcome**' './.aitask-scripts/aitask_doc_review.sh begin <task_id>' '**read the guide from `GUIDE_COPY`, never from its live path**' 'A round whose only work is `claims_pending` pages or dispositions runs no `begin`')"
     out_check P_full_review_through_frozen_procedure "$(all_of "$round" '**through the frozen copy `begin` printed as `PROCEDURE_COPY`**' '--caller audit --evidence <task_id> --review-key <k> --budget <BUDGET_LEFT>')"
     out_check P_claim_check_scoped_to_task "$(all_of "$round" '**this task introduced or changed** and no others' 'A claim found wrong is **corrected or dropped with the reason**' 'never recorded as a finding to defer' 'take its hash **before** verifying')"
-    out_check P_claims_pending_without_key "$(all_of "$round" 'aitask_doc_review.sh stamp-claims <task_id> \ --claims <ok|findings:N> --basis <sha>:<file>... \ [--claim-findings-file <file>] -- <page>' 'is accepted only with exactly `<n>` entries there' '`stamp-claims` takes no key and needs no `begin`' 'works in a session that never saw the original review')"
+    out_check P_claims_pending_without_key "$(all_of "$round" 'aitask_doc_review.sh stamp-claims <task_id> \ --claims <ok|findings:N> [--basis <sha>:<file>]... \ [--claim-findings-file <file>] -- <page>' 'is accepted only with exactly `<n>` entries there' '`stamp-claims` takes no key and needs no `begin`' 'works in a session that never saw the original review')"
+    out_check P_basis_optional_repeatable "$(basis_ok "$round")"
     out_check P_deletion_outcome "$(all_of "$round" './.aitask-scripts/aitask_doc_review.sh prior <task_id> -- <page>' '`PRIOR:commit_parent|<sha>^:<path>`' 'aitask_doc_review.sh stamp-deleted <task_id> \ --review-key <k> --prior <PRIOR_SPEC> --facts-file <file> -- <page>' 'it is never silently deleted' 'names the **content** you read')"
     out_check P_gate_result_reused_only_when_identical "$(all_of "$round" 'byte-identical to the text the gate' 'An old gate pass is never evidence by itself')"
     out_check P_no_finding_stays_open "$(all_of "$round" '**No finding may stay `open`.**' './.aitask-scripts/aitask_doc_review.sh dispose <task_id>' 'It must end `SET:current` (or `SET:empty`) with `OPEN_FINDINGS:0`' '--mark-presented')"
@@ -444,6 +463,24 @@ expect_one "mutant: a COMMITTED label trusted for newer working-tree edits" P_se
 
 m="$(mut p_count_without_findings)"; grep -vF -- '[--claim-findings-file <file>] -- <page>' "$PROC" > "$m"
 expect_one "mutant: a claim finding count with no findings passed" P_claims_pending_without_key fail "$(check_proc "$m")"
+
+m="$(mut p_basis_one_flag_many)"; sed 's/--claims <ok|findings:N> \[--basis <sha>:<file>\]\.\.\. \\$/--claims <ok|findings:N> --basis <sha>:<file>... \\/' "$PROC" > "$m"
+expect_one "mutant: both stamp blocks back to one --basis taking many values" P_basis_optional_repeatable fail "$(check_proc "$m")"
+
+m="$(mut p_basis_stamp_only_old)"; sed '/aitask_doc_review\.sh stamp <task_id>/,/^   ```$/ s/\[--basis <sha>:<file>\]\.\.\./--basis <sha>:<file>.../' "$PROC" > "$m"
+expect_one "mutant: only the stamp block back to the one-flag form" P_basis_optional_repeatable fail "$(check_proc "$m")"
+
+m="$(mut p_basis_mandatory)"; sed '/aitask_doc_review\.sh stamp-claims <task_id>/,/^     ```$/ s/\[--basis <sha>:<file>\]\.\.\./--basis <sha>:<file> [--basis <sha>:<file>].../' "$PROC" > "$m"
+expect_one "mutant: stamp-claims makes one --basis mandatory" P_basis_optional_repeatable fail "$(check_proc "$m")"
+
+m="$(mut p_basis_no_omit)"; sed 's/Leave it$/Pass it/' "$PROC" > "$m"
+expect_one "mutant: the prose no longer says when to leave --basis out" P_basis_optional_repeatable fail "$(check_proc "$m")"
+
+m="$(mut p_basis_digest_verbatim)"; sed 's/joined with a colon (`<sha>:<file>`)/copied from the `digest` line/' "$PROC" > "$m"
+expect_one "mutant: the prose passes digest's line through as the value" P_basis_optional_repeatable fail "$(check_proc "$m")"
+
+m="$(mut p_digest_absolute_ok)"; sed 's/Give `digest` each implementation file as$/Give `digest` each implementation file in any form, not/' "$PROC" > "$m"
+expect_one "mutant: digest paths no longer required repo-relative" P_basis_optional_repeatable fail "$(check_proc "$m")"
 
 m="$(mut p_no_claim_scope)"; sed 's/\*\*this task introduced or changed\*\* and no others/on the page/' "$PROC" > "$m"
 expect_one "mutant: the claim check loses its scope" P_claim_check_scoped_to_task fail "$(check_proc "$m")"

@@ -190,7 +190,10 @@ Runs before every Step 8 approval prompt — the first one and every one after
    - For each claim, find the implementation file it rests on, take its hash
      **before** verifying — `./.aitask-scripts/aitask_doc_review.sh digest -- <file>...` —
      then verify the claim against that file (read the code; run a read-only
-     command where that settles it).
+     command where that settles it). Give `digest` each implementation file as
+     a path relative to the repository root, with no leading `/` and no `..`:
+     step 6's `--basis` reuses that same path and refuses any other form
+     (`invalid_basis`), even though `digest` itself accepts an absolute path.
    - A claim found wrong is **corrected or dropped with the reason**. It is
      never recorded as a finding to defer. Correcting it edits the page, so the
      page is a full-review page from then on (step 5).
@@ -207,7 +210,7 @@ Runs before every Step 8 approval prompt — the first one and every one after
 
      ```bash
      ./.aitask-scripts/aitask_doc_review.sh stamp-claims <task_id> \
-         --claims <ok|findings:N> --basis <sha>:<file>... \
+         --claims <ok|findings:N> [--basis <sha>:<file>]... \
          [--claim-findings-file <file>] -- <page>
      ```
 
@@ -216,6 +219,7 @@ Runs before every Step 8 approval prompt — the first one and every one after
      the original review. `stamp-claims` takes no key and needs no `begin`. Its
      `STAMP_REFUSED:guide_changed` means the page became `rekeyed` meanwhile, and
      `page_changed` that it was edited: either way it is now a full-review page.
+     `--basis` takes the same zero-or-more form as in step 6.
 4. **Deletion outcome** (`deleted_unreviewed`), under this round's `begin`. A
    fact cut from the documentation moves; it is never silently deleted.
    - Find the removed page's last version:
@@ -257,11 +261,21 @@ Runs before every Step 8 approval prompt — the first one and every one after
    ```bash
    ./.aitask-scripts/aitask_doc_review.sh stamp <task_id> --review-key <k> \
        --snapshot <evidence sha> --level <…> --prose <…> --reader <…> \
-       --claims <ok|findings:N> --basis <sha>:<file>... \
+       --claims <ok|findings:N> [--basis <sha>:<file>]... \
        [--unresolved-file <file>] [--claim-findings-file <file>] -- <page>
    ```
 
    `--unresolved-file` is a JSON list of `{"finding": …, "disposition": …}`.
+   `--basis` is optional and repeatable, one flag per value: pass one for each
+   implementation file a checked claim rests on. Its value is the hash from
+   that file's `SHA:<sha>|<file>` line in step 3's `digest` output and the
+   file's original path, joined with a colon (`<sha>:<file>`). Never pass the
+   `SHA:` line itself, which is refused as `invalid_basis`, and take the path
+   as you gave it to `digest`, not the line's percent-encoded field. Leave it
+   out when no claim rests on an implementation file: the page has no claims
+   of this task to check, or its claims are design statements recorded with
+   their source (step 3). Values listed after a single `--basis` are read as
+   page paths, and the stamp is refused (`takes exactly one path`).
    `STAMP_REFUSED:` is never worked around:
    - `guide_changed`, `key_copy_missing`, `key_copy_tampered`, `unknown_key` —
      this round's guide evidence is gone. Start the round again from `begin`.
