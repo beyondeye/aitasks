@@ -1,5 +1,7 @@
 ---
 priority: low
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
@@ -38,3 +40,5 @@ Write the repeatable form in doc-review.md everywhere `--basis` appears, e.g. `-
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-07T21:12:34Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-07T21:43:37Z status=pass attempt=1 type=human
