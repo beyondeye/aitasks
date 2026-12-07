@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2418
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-07 12:18
-updated_at: 2026-12-07 12:58
+updated_at: 2026-12-07 23:14
 ---
 
 ## Origin
@@ -43,3 +44,8 @@ Note: the shared checkout had uncommitted work from other sessions at the time (
 ## Suggested fix
 
 Each is independent: fix or re-baseline the repick sweep rollback test (or the sweep it pins); update the shadow-disposition SITES anchor to the current heading; classify the two metadata writers; make the `-t` check position-aware (flags before `--`/first operand) with self-controls like t2432's server-option subtests.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-07T21:14:34Z status=pass attempt=1 type=human
