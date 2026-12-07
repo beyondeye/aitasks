@@ -660,3 +660,206 @@ Step 8 of the shared workflow: gates, the documentation review round, user
 review, the commit check, the commit behind the final guard, the plan and
 guide commit, and the Step 8e notes. Step 9 archives t2258_16; the parent
 t2258 stays open.
+
+## Step results (implementation, 2026-12-07)
+
+- **Rewrites:** codebrowser `_index` 126 → 61 lines (Tutorial removed,
+  including `### Creating Tasks from Code`; its inbound link retargeted in
+  `workflows/create-tasks-from-code.md`); codebrowser how-to 217 → 135 lines,
+  every heading kept; codebrowser reference rewritten (Keyboard Shortcuts
+  with nine subsections, new Layout, Launching agents, History Screen); trails
+  `_index`, how-to and reference fixed in place.
+- **U-X:** `aidocs/framework/tui_conventions.md` § Codebrowser code map
+  (contributor facts moved out of the reference; 4 `moves_x.tsv` rows).
+- **U-G:** `doc_update_guide.md` gained the scoped read-only / per-launch
+  write-claim rule.
+- **U-X2:** `model_reference_locations.md` row → how-to line 122, quoting
+  `sonnet5_5`; verified against the shipping how-to.
+- **Escape probe:** confirmed. The app's priority Escape binding
+  (`codebrowser_app.py:416`) shadows the viewer's clear-selection
+  (`code_viewer.py:87`); pages say "click a line to clear the selection".
+- **Checks, Step 4:** docs review (2 prose findings, fixed); survival over
+  372 removed blocks, 1 lost fact (the no-file detail-pane placeholder),
+  restored; claim checks: 24 wrong in the first round, then 7, 5 on the fix
+  passes, all fixed (three fix passes, each re-checked under the late-change
+  rule).
+- **Ledger:** `tuis/board/reference.md` was dirty from another session at
+  claim and at close-out; its one-line change (name `#`, `b`, `n`, `c` as
+  board-only By-Trail keys) went to the new child t2258_20. After t2439
+  (f4387a6f9) committed that session's edits, the page was reopened per the
+  ledger rule and both t2258_20 changes landed here (Change Request 3);
+  t2258_20 was merged into t2258_16.
+
+### Deviations from the plan
+
+- The codebrowser search box sits at the top of the code pane, not in the
+  sidebar; the reference states the code's layout.
+- There is no per-generation `aitask_explain_cleanup.sh` call; cleanup runs
+  only at startup. The code map omits it.
+- U-L's `board/reference.md` edit was deferred, then made in this task once
+  the page became editable (Change Request 3).
+- The trails reference no longer mentions the `Trail not loaded — nothing to
+  search from` notice: no key, remap or palette entry reaches it
+  (`check_action` hides `L`; no palette command), so it is a defensive guard.
+- A few edge cases were narrowed rather than spelled out after review rounds
+  kept widening them (history `Tab` with an empty Recently Opened; `V` with
+  a hidden pane).
+
+### Upstream defects (Step 8b)
+
+- `codebrowser_app.py:416` — the app's priority Escape binding shadows
+  `code_viewer.py:87`, so Escape never clears a line selection.
+- `board_trail_screen.py:1321-1322` — the comment says the palette and a
+  remap reach `action_trail_linked` directly; neither does (`check_action`
+  gates both, and no palette command exists), so the notice it guards is
+  unreachable.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-07 13:40)
+- **Requested by user:** verify four review concerns and fix the valid ones:
+  trails task-file reads by `d` / `R`; scan-cache savings stated as
+  unconditional; the code map's Escape description; the codebrowser "does not
+  use PyPy" claim.
+- **Changes made:** trails reference refresh table (`d`, `R`, `s`, `Ctrl+R`
+  rows) and a new sentence separating the three kinds of task-file read (cards
+  by `r`, the freshness check, highlight states); scan paragraph states the
+  default cache directory, `AIT_TRAIL_CACHE_DIR`, `AIT_TRAIL_CACHE=0` and when
+  work is done again; trails `_index` and how-to qualifiers; codebrowser
+  reference Python line; aidocs code map Escape description. t2258_20 gained
+  the matching board By-Trail `s` row.
+- **Files affected:** `website/content/docs/tuis/trails/{reference,_index,how-to}.md`,
+  `website/content/docs/tuis/codebrowser/reference.md`,
+  `aidocs/framework/tui_conventions.md`; task file t2258_20.
+- **Concern resolutions:**
+  - Trails refresh reads — fixed (trails/reference.md `#what-each-refresh-reads`):
+    the drift check runs `aitask_trail_gather.sh drift`
+    (`board_trail_view.py:501-502`), started by `_start_session_drift`
+    (`board_trail_screen.py:1779-1787`), which reloads the task trees.
+  - Trails scan cache — fixed (trails/reference.md, `_index`, how-to):
+    `trail_discovery_cache.py` docstring and `:103`, `:180-184`.
+  - Codebrowser Escape — fixed (aidocs/framework/tui_conventions.md code map):
+    `codebrowser_app.py:749-764` has no main-screen branch.
+  - Codebrowser Python — fixed (codebrowser/reference.md environment
+    variables): `aitask_codebrowser.sh:12` calls `require_ait_python`, not
+    `require_ait_python_fast` (`python_resolve.sh:197-209`).
+- **Follow-up checks on the fixes (late-change rule):** the re-checks of the
+  change-request edits found the new wording itself too broad, fixed in two
+  more passes: the freshness check redraws the cards (adds the freshness
+  marks) but does not change their statuses; the "three purposes" sentence was
+  narrowed to the freshness check's own read, with "When the checks run" as the
+  trigger list (now also naming the fetch after a started `T` launch); the `R`
+  fetch follows a started launch only; the reload happens within about 30
+  minutes under the watch rules in Tabs; "every trail fetched" applies to any
+  checkout the cache cannot place, such as a linked worktree without its own
+  `.aitask-data`; a scan's only write is in the working tree, while a trail on
+  the git-branch artifact backend can be fetched from `origin` into the
+  repository; in a highlight tab `r` starts the cross-repo check, not the
+  freshness check; loading a file also resets a codebrowser selection. Final
+  survival: 463 removed blocks, 0 uncovered, 0 lost; final claim check: 0
+  wrong.
+
+### Change Request 2 (2026-12-07 15:30)
+- **Requested by user:** verify that the trails `R` row overstates "no
+  re-fetch when the launch fails".
+- **Changes made:** the `R` row now gives the reload timing per launch route
+  (**Run in terminal**: as soon as the command is handed over, before it is
+  known whether the agent starts; **Run in tmux**: once its window is created;
+  a tmux launch that fails at once fetches nothing); the two trigger lists say
+  "the fetch that follows an `R` / `T` launch" instead of "a started launch".
+- **Files affected:** `website/content/docs/tuis/trails/reference.md`.
+- **Concern resolutions:** Trails R launch failure — fixed (trails/reference.md
+  `#what-each-refresh-reads`): `_finish_trail_launch`
+  (`board_trail_screen.py:2121-2138`) skips the re-fetch only when `launch()`
+  returns `False`, which only an immediate tmux error does (`:2072-2078`); a
+  Direct launch returns a Worker and counts as launched.
+
+### Change Request 3 (2026-12-07 15:45)
+- **Requested by user:** after t2439 (f4387a6f9) committed the other session's
+  board-page edits, `tuis/board/reference.md` became editable; the user chose
+  to make the two deferred lines in t2258_16 (ledger reopen rule) instead of
+  leaving them to t2258_20.
+- **Changes made:** `board/reference.md` By-Trail intro names `#`, `b`, `n`,
+  `c` and the search box as board-only keys (links
+  `trails/reference#not-available-here`) and says "In `ait trails`" where the
+  old "There" was ambiguous; the By-Trail `s` cost row qualifies the cache
+  saving (default location, usable entries, which checkouts fetch every
+  trail; links `trails/reference#what-each-refresh-reads`). t2258_20 was
+  merged into t2258_16 (`aitask_fold_mark.sh`, commit a9c2c32c3); its file is
+  deleted at archival.
+- **Files affected:** `website/content/docs/tuis/board/reference.md`; task
+  files t2258_16, t2258_20.
+- **Concern resolutions:** none (a scope decision, not a concern).
+
+## Final Implementation Notes
+- **Actual work done:** the six codebrowser and trails pages were audited
+  against the doc-update guide. Codebrowser `_index` and how-to were
+  restructured: the overview tutorial was removed and the how-to now has goal
+  sentences and numbered steps. The codebrowser reference was rewritten (full
+  key tables, Layout, Launching agents, History Screen, environment and
+  requirements fixed). The trails pages were fixed in place (refresh table,
+  scan cache, `T` / `L` contexts, highlight banner, released tasks, Not
+  available here). Contributor-only facts moved to the
+  `aidocs/framework/tui_conventions.md` codebrowser code map. Also changed:
+  - the inbound link in `workflows/create-tasks-from-code.md`, retargeted;
+  - the `model_reference_locations.md` row, now at how-to line 122;
+  - two board reference lines (board-only By-Trail keys, `s` cache
+    condition);
+  - one guide rule on scoped read-only and write claims.
+- **Deviations from plan:** see "Deviations from the plan" above. The board
+  lines were deferred, then done here. The unreachable `L` notice was dropped.
+- **Issues encountered:**
+  - Claim checks kept finding wrong facts, in carried-over text and in fixes
+    alike: 24 in the first round, then 7, 5, and later small ones. Every fix
+    pass was re-checked under the late-change rule.
+  - Review rounds kept widening edge-case wording. It was narrowed instead,
+    for example the rebinding paragraph names the `?` editor as the authority.
+  - Another session's edits held `board/reference.md` until t2439 landed.
+  - HEAD advanced four times. Each time the commit check passed, and when
+    `website/` had changed the final validation was re-run.
+- **Key decisions:**
+  - One launch-dialog description, owned by `board/reference#launch-dialogs`
+    and linked from both TUIs.
+  - The Escape behaviour was settled by a `run_test` probe: click to clear a
+    selection.
+  - t2258_20 was merged into t2258_16 instead of being left open (user
+    choice).
+- **Documentation review:** 10 pages in the set, all `SET:current`, 0 open
+  findings at commit.
+  - codebrowser `_index` / how-to / reference, trails `_index` / how-to /
+    reference, `tuis/board/reference.md` (only this task's two edits were
+    judged), `workflows/create-tasks-from-code.md`, `tui_conventions.md` and
+    `model_reference_locations.md`.
+  - Every page: level=ok, prose=ok, reader=not-run(not-beginner) (no
+    beginner-level page), claims=ok.
+  - Unresolved findings: none.
+  - Deleted or renamed pages: none. The one removed heading,
+    `codebrowser#creating-tasks-from-code`, has its only inbound link
+    retargeted.
+  - Final checks:
+    - survival: 470 removed blocks, 0 uncovered, 0 lost;
+    - claim check: 0 wrong;
+    - final validation on base 759817547 with overlay ca599b73…: 11/11 PASS
+      (citations, moves, retained, coverage, isolated anchors, check_links,
+      four doc tests, QA citation).
+- **Upstream defects identified:**
+  - `.aitask-scripts/codebrowser/codebrowser_app.py:416` — the priority
+    Escape binding takes the key before `CodeViewer`'s own `escape` →
+    `clear_selection` binding (`code_viewer.py:87`), which is therefore dead;
+    Escape never clears a line selection.
+  - `.aitask-scripts/board/board_trail_screen.py:1321-1322` — the comment
+    claims the palette and a remap reach `action_trail_linked` directly.
+    Neither does (`check_action` hides `L`, and no palette command exists),
+    so the `Trail not loaded` notice it guards is unreachable.
+- **Notes for sibling tasks:**
+  - Claim-check carried-over text as well as new text: most wrong facts came
+    from older pages.
+  - Narrow wording when review rounds widen an edge case, and link the
+    reference section that owns it.
+  - A shared screen (the agent-launch dialog) is described once, on
+    `board/reference#launch-dialogs`.
+  - For t2258_17 (sitrep): sitrep's `z` opens trails with `--task` /
+    `--highlight`. Link `trails/reference#task-highlight` and
+    `#launch-and-environment` instead of restating them.
+  - A page held by another session goes in the ledger; reopen it as soon as
+    it is clean (here after t2439).
