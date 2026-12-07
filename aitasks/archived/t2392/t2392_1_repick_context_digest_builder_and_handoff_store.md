@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: high
 depends: []
 issue_type: feature
-status: Implementing
+status: Done
 labels: [frozen_agents, session_persistence]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -16,7 +16,8 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2392
 implemented_with: claudecode/opus5_5
 created_at: 2026-11-29 23:17
-updated_at: 2026-12-04 14:56
+updated_at: 2026-12-07 09:03
+completed_at: 2026-12-07 09:03
 ---
 
 ## Context
@@ -198,3 +199,14 @@ record, nonce, task and root. It never scans for "the latest" digest.
 > **✅ gate:plan_approved** run=2026-12-04T12:56:49Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-06T16:59:18Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-07T07:03:04Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:2f74c5a9e852549f
+
+> **✅ gate:risk_evaluated** run=2026-12-07T07:03:04Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2392_1/risk_evaluated_2026-12-07T07:03:04Z-risk_evaluated-a1.log`
