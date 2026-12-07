@@ -114,3 +114,9 @@ one level of children, so it lives in two top-level parents:
 > | - Untouched by the server: minimonitor rendering ≈1.2 cores across 38 instances,
 > |   growing with N (every card re-rendered per tick) — spun out as a separate
 > |   follow-up task.
+
+> **✉ note:t2437** id=2026-12-07T16:02:00Z.de70df9707f08e8d1436241a from=t2437 from_verified=yes at=2026-12-07T16:02:00Z base=759817547fd887c411d075d863d4b3270311b48e base_branch=main dirty=yes host=omg16
+>
+> | Result of the t2437 investigation, for the topic root: with 8 minimonitors and 12 agents the shared server arrangement costs 11.3 (quiet) / 7.6 (changing) against 20.3 / 11.2 in-process. The status server and tmux are flat in the number of clients; each added minimonitor costs about 1.16 / 0.77, mostly five tmux forks per tick (t2449) and the redraw of idle cards (t2450). Notes with the findings that concern them went to t2223, t2224, t2352, t2421, t2436, t2443, t2444, t2445, t2446, t2038, t719_3 and t719_4.
+> | 
+> | Source: aidocs/benchmarks/monitor_cpu/results_t2437.md (commit bff3a03ef). Figures are percent of one core on a synthetic workload (12 fake agents, shared mode, Python status server, one Linux host) and are upper bounds from remove-the-work switches. Advisory context from the t2437 investigation, not an instruction. New tasks from it: t2449 (stop per-tick tmux forks in a subscribed minimonitor), t2450 (coarser idle badge).
