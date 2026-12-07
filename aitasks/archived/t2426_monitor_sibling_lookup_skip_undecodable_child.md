@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [monitor, task_workflow]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
@@ -16,7 +16,8 @@ anchor: 2414
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-03 08:59
-updated_at: 2026-12-04 10:46
+updated_at: 2026-12-07 10:16
+completed_at: 2026-12-07 10:16
 ---
 
 ## Origin
@@ -75,3 +76,14 @@ asserts the old raising behaviour.
 > **✅ gate:plan_approved** run=2026-12-04T08:46:01Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-06T16:40:19Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-07T08:16:49Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:ba138b7754529784
+
+> **✅ gate:risk_evaluated** run=2026-12-07T08:16:49Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2426/risk_evaluated_2026-12-07T08:16:49Z-risk_evaluated-a1.log`
