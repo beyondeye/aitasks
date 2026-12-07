@@ -1,0 +1,762 @@
+{
+ "schema_version": "1.1.0",
+ "trail_id": "trail-monitor-status-server",
+ "title": "Shared monitor status server (aitasks)",
+ "owner": "aitasks#2034",
+ "scope": {
+  "kind": "ad_hoc",
+  "topics": [
+   "aitasks#2034",
+   "aitasks#2201"
+  ],
+  "selection_note": "Ad-hoc set chosen for the monitor/minimonitor port: the t2034 topic with its split-out parents t2037/t2038, cross-repo prerequisites named in the narrative instead of included as members. The pre-port bug t1689 has landed; its entry stays in W1, and its topic is no longer tracked. Widened on the 2026-11-04 refresh with the topic-2034 follow-ups t2183, t2189, t2195 and t2196 (user-confirmed). Widened on the 2026-11-07 refresh with t2201 (deferred minimonitor bug, depends on t2037_3 + t2183) and the topic-2034 follow-ups t2223 and t2224 (user-confirmed). The sitrep children t2211_2/3/4, which depend on t2037_2 as MonitorClient consumers, stay out (topic 2175). Refresh 2026-11-25: t2037, t2037_4 and t2189 landed (carried as Done). The topic-2034 tasks t2253, t2257 and t2260 were not added. aitasks#2358 and #2360, created from aitasks_go#47_1 and not anchored to topic 2034, are named in the overview only (user decision). Widened on the 2026-12-07 refresh with a per-subscriber CPU wave (user-confirmed): the topic-2034 tasks t2437, t2443, t2444, t2445 and t2446, plus t2352 (own topic) and t2421 (topic 2418), which t2437 coordinates with. t2253, t2257 and t2260 were again not added. The tracked topics stay 2034 and 2201: t2352 and t2421 are members by id, and the rest of topic 2418 (the minimonitor filter work) is not tracked here. Refresh 2026-12-07 (second): t2437 landed (carried as Done); widened with its two follow-ups t2449 and t2450, both in topic 2034 (user-confirmed). t2253, t2257 and t2260 were again not added."
+ },
+ "generation": {
+  "generated_at": "2026-12-07T16:10:22Z",
+  "generator": {
+   "agent_string": "claudecode/fable5_2",
+   "skill": "aitask-trail"
+  },
+  "input_digest": "71768eeab43fcd00",
+  "inputs": [
+   {
+    "kind": "task_file",
+    "ref": "aitasks#2034"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#2034_6"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#2038"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#2038_1"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#2038_2"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#2038_3"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#2038_4"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#2196"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#2201"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#2223"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#2224"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#2352"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#2421"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#2443"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#2444"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#2445"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#2446"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#2449"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#2450"
+   }
+  ]
+ },
+ "freshness": {
+  "state": "current",
+  "checked_at": "2026-12-07T16:10:22Z"
+ },
+ "narrative": {
+  "problem_statement": "In what order should the shared monitor status server work (t2034 and its split-out parents t2037/t2038) and the work on per-monitor CPU cost that followed it land, given the cross-repo dependencies on the Go port in aitasks_go?",
+  "recommendation_summary": "t2437 has landed and ranked two follow-ups, now members: t2449 (stop per-tick tmux forks) and t2450 (coarser idle badge). t2449 is already in flight. Pick t2443 next: Ready, high priority, no recorded dependency. t2421 should be settled with t2449, so hold it until t2449 has decided the filter read. t2444, t2445 and t2446 follow t2443 by recorded depends. t2223, t2224, t2450 and t2196 remain independent picks. t2201 is Postponed. t2034_6 and the topic root wait on the Go server aitasks_go#47.",
+  "overview": "Changed in this version (2026-12-07, second refresh): t2437 landed, and its two follow-ups t2449 and t2450 joined the wave \"Per-subscriber CPU cost\".\n\nWhat t2437 found (synthetic workload: 12 fake agents, 8 minimonitors, Python status server, one host; savings are upper bounds from remove-the-work switches; results in aidocs/benchmarks/monitor_cpu/results_t2437.md): the status server and tmux cost the same for 1 or 8 subscribers; each added minimonitor costs about 1.2% of a core on idle panes and 0.8% on changing ones. The two largest removable parts are five tmux forks per tick per minimonitor (45-61% of the set's CPU) and the redraw of idle cards forced by a badge that counts seconds (26% on idle panes). Halving the tick saved 36-39%.\n\nIn flight: t2449 (stop per-tick tmux forks, the largest measured saving on the tick path), picked up right after it was created, and t2352 (frozen sitrep badge derived once in the status server). Neither is a pick.\n\nPick next: t2443 (maintenance once per host), high priority, Ready, no recorded dependency. It was the largest cost on the live host (measurement in its own appendix). t2437 recommends the status server as owner of per-tick derived data but found that its data does not decide who should own periodic maintenance; that note is in t2443's inbox. Whether t2443 edits the same functions as the in-flight t2449 or t2352 was not checked, so running it beside them is not vouched for here.\n\nHold for t2449: t2421 (filter adoption). Two of t2449's five forks are the shared filter and key-hint reads, and t2421 owns the filter's refresh, so t2421 should wait until t2449 has decided what happens to that read. Both tasks carry this cross-reference.\n\nAfter those: t2450 (coarser idle badge) is independent and low effort, but changes what the user sees. It is also what makes t2224 (render on push) pay off on idle panes: t2437 found that skipping unchanged refreshes only works once the badge stops changing every tick and upkeep has moved off the tick.\n\nBy recorded depends after t2443: t2444 (trail drift and helper calls in the refresh), then t2445 (tick beside frozen agents), then t2446 (idle Codex panes). Each re-measures first and may close without code. t2445 defers to t2437's ranking: the frozen arms of t2437 allowed no conclusion, so t2449 and t2450 are the cover to check.\n\nIndependent small picks, unchanged: t2223 (live test counting the shared server's scans; t2437's note names a counter site) and t2196 (CLAUDE.md pointer, blocker as last recorded). t2201 stays Postponed.\n\nGo server, cross-repo, as last recorded on 2026-11-25 and not re-read for this version: aitasks_go#47_1 had landed; the remaining chain there was #134 -> #47_5 -> #47_2 -> #47_3 -> #47_4. t2034_6 and the topic root t2034 wait on it. t2437's figures are for the Python server only; its note on t2038 says the server share is small and flat on that workload. aitasks#2358 and aitasks#2360 belong to this subject but are not members.\n\nNot added, reported by the drift check as new in topic 2034: t2253, t2257 and t2260, as before.\n\nOut of scope, as before: t1628 (tmux gateway cancellation), t1554 and t1798 (prompt patterns). t719_3 and t719_4 (adaptive polling, pipe-pane push) received notes from t2437 and are not members.",
+  "method_note": "Lite refresh, built from one gatherer snapshot over the trail's still-active recorded members plus t2449 and t2450. Landed entries keep their waves with status Done; archived tasks are not snapshot inputs, so their other snapshot fields are as last recorded. Inside the CPU wave the recorded depends edges are t2443 -> t2444 -> t2445 -> t2446; every other position is advisory. The t2437 figures quoted come from its committed results (one host, synthetic workload, upper bounds) and the live-host figures from t2443's appendix; neither was re-measured here. NOT verified: in-flight work and file-level conflicts (no --with-inflight run), including whether t2443, t2449, t2352 and t2421 touch the same code; the current state of aitasks_go#47, aitasks#2358 and aitasks#2360 (carried from the 2026-11-25 version); t2196's blocker; why t2201 is postponed; how far t2352 and t2449 have progressed (only their status was read); t2253, t2257 and t2260 were not evaluated for membership."
+ },
+ "waves": [
+  {
+   "wave_id": "w1",
+   "ordinal": 1,
+   "title": "Pre-port fix and baseline measurement",
+   "purpose": "Land the one open high-priority monitor/minimonitor bug before any port work, and measure the cost the server is meant to remove. Landed: t1689 and t2034_1 are archived.",
+   "why_now": "t1689's fix changes the tmux gateway's spawn PATH handling — the exact code the Go tmux package (aitasks_go#17) ports — so landing it first means the Go side ports the fixed behaviour once.",
+   "entries": [
+    {
+     "entry_id": "e1689",
+     "task": "aitasks#1689",
+     "topic": "aitasks#1689",
+     "position": 1,
+     "classification": "hard_prerequisite",
+     "snapshot": {
+      "status": "Done",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "priority": "high",
+      "effort": "medium"
+     },
+     "rationale": "Only open high-priority bug touching the monitor family: agent panes spawned through tmux inherit the spawning client's PATH. Its primary fix lands in lib/tmux_exec.py, which aitasks_go#17 (Go tmux package) ports — aitasks_go#17 and #17_1 carry an xdep on it. Its declared risk_evaluated gate is still pending.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "e2034-1",
+     "task": "aitasks#2034_1",
+     "topic": "aitasks#2034",
+     "position": 2,
+     "classification": "core",
+     "snapshot": {
+      "status": "Done",
+      "depends": [],
+      "gates_pending": [],
+      "priority": "medium",
+      "effort": "low"
+     },
+     "rationale": "Measures how much minimonitor/monitor CPU is scanning vs Textual rendering. Independent of t1689, so it can run alongside it; its numbers decide how much the Go server (t2038) is worth.",
+     "confidence": "high"
+    }
+   ]
+  },
+  {
+   "wave_id": "w2",
+   "ordinal": 2,
+   "title": "Client-agnostic producer and protocol",
+   "purpose": "Make one TmuxMonitor producer able to serve many clients, then fix the wire protocol and recorded-stream format. Landed: t2034_2 (client-agnostic producer) and t2034_3 (spec aidocs/framework/monitor_status_protocol.md, codec, recorder/replayer, synthetic fixture) are archived.",
+   "why_now": "The protocol is the seam both repositories build against: aitasks_go#16_2 (Go monitor shell) xdeps on t2034_3, and its recorded stream is the parity fixture format.",
+   "entries": [
+    {
+     "entry_id": "e2034-2",
+     "task": "aitasks#2034_2",
+     "topic": "aitasks#2034",
+     "position": 1,
+     "classification": "core",
+     "snapshot": {
+      "status": "Done",
+      "depends": [
+       "aitasks#2034_1"
+      ],
+      "gates_pending": [],
+      "priority": "medium",
+      "effort": "medium"
+     },
+     "rationale": "Moves the four per-instance settings (exclude_pane, multi-session, parked agents, compare-mode) out of the producer; two semantics are open decisions for the user, so planning needs them settled before the protocol is frozen.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e2034-3",
+     "task": "aitasks#2034_3",
+     "topic": "aitasks#2034",
+     "position": 2,
+     "classification": "core",
+     "snapshot": {
+      "status": "Done",
+      "depends": [
+       "aitasks#2034_2"
+      ],
+      "gates_pending": [],
+      "priority": "medium",
+      "effort": "medium"
+     },
+     "rationale": "Spec + codec + recorder/replayer. Unblocks both t2037 here and the Go monitor shell in aitasks_go, which is why it should land as early as the chain allows.",
+     "confidence": "high"
+    }
+   ]
+  },
+  {
+   "wave_id": "w2b",
+   "ordinal": 3,
+   "title": "Small follow-ups (any time, in parallel)",
+   "purpose": "Low-effort follow-ups spawned by the landed producer and protocol work. Landed: t2189 and t2195 are archived; t2196 remains.",
+   "entries": [
+    {
+     "entry_id": "e2189",
+     "task": "aitasks#2189",
+     "topic": "aitasks#2034",
+     "position": 1,
+     "classification": "preferred_predecessor",
+     "snapshot": {
+      "status": "Done",
+      "depends": [],
+      "priority": "medium",
+      "effort": "low",
+      "followup_kind": "upstream_defect"
+     },
+     "rationale": "Landed: the applink pusher test's FakePane got current_command and pane_pid (c6d0c7aa3), so the test runs to its end.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "e2195",
+     "task": "aitasks#2195",
+     "topic": "aitasks#2034",
+     "position": 2,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Done",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "priority": "medium",
+      "effort": "low",
+      "followup_kind": "upstream_defect"
+     },
+     "rationale": "Five older test files lacked their own sys.path bootstrap, which kept test_python_bootstrap_isolation.sh red. Landed (archived).",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "e2196",
+     "task": "aitasks#2196",
+     "topic": "aitasks#2034",
+     "position": 3,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "priority": "low",
+      "effort": "low",
+      "followup_kind": "carry_over"
+     },
+     "rationale": "Adds the CLAUDE.md pointer to the protocol doc that t2034_3 skipped. It waits only on another session committing its own CLAUDE.md edit; its body carries the shared-file gate.",
+     "confidence": "high"
+    }
+   ]
+  },
+  {
+   "wave_id": "w3",
+   "ordinal": 4,
+   "title": "Python status server",
+   "purpose": "Ship the shared server in Python, reusing monitor_core unchanged, and move every scanner onto it. Landed: t2037 and all four children, and t2183, are archived.",
+   "why_now": "Complete. monitor, minimonitor and applink all read through the shared server.",
+   "entries": [
+    {
+     "entry_id": "e2037-1",
+     "task": "aitasks#2037_1",
+     "topic": "aitasks#2034",
+     "position": 1,
+     "classification": "core",
+     "snapshot": {
+      "status": "Done",
+      "depends": [
+       "aitasks#2034_3"
+      ],
+      "gates_pending": [],
+      "priority": "medium",
+      "effort": "high"
+     },
+     "rationale": "Server process and lifecycle (per tmux socket + VERSION, ensure under lock, idle exit, stale-socket recovery). Everything else in t2037 talks to it. Unblocked now that t2034_3 landed. It also writes the spec's 'Lifecycle and socket path' section, which the Go twin aitasks_go#47_1 mirrors.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "e2037-2",
+     "task": "aitasks#2037_2",
+     "topic": "aitasks#2034",
+     "position": 2,
+     "classification": "core",
+     "snapshot": {
+      "status": "Done",
+      "depends": [
+       "aitasks#2037_1"
+      ],
+      "gates_pending": [],
+      "priority": "medium",
+      "effort": "medium"
+     },
+     "rationale": "MonitorClient with in-process fallback and a replay mode; the replay mode is the cross-repo prerequisite of aitasks_go#16_5 (parity demo).",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "e2037-3",
+     "task": "aitasks#2037_3",
+     "topic": "aitasks#2034",
+     "position": 3,
+     "classification": "core",
+     "snapshot": {
+      "status": "Done",
+      "depends": [
+       "aitasks#2037_2"
+      ],
+      "gates_pending": [],
+      "priority": "medium",
+      "effort": "medium"
+     },
+     "rationale": "Switched monitor and minimonitor to the client. Landed (archived). Re-measured at N=12 agents and 4 minimonitors: tmux-server CPU 0.67 % of a core shared vs 2.2 % in-process (its archived plan's Final Implementation Notes).",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e2183",
+     "task": "aitasks#2183",
+     "topic": "aitasks#2034",
+     "position": 4,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Done",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "priority": "medium",
+      "effort": "medium"
+     },
+     "rationale": "Minimonitor re-renders every card on every tick. t2034_1 measured that rendering, not scanning, is the largest remaining per-client cost, and the server does not remove it. Independent of the server, but it edits minimonitor_app.py like t2037_3: sequence the two, never run them in parallel. Placed after t2037_3 so it can use the stream's per-pane change sets.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e2037-4",
+     "task": "aitasks#2037_4",
+     "topic": "aitasks#2034",
+     "position": 5,
+     "classification": "core",
+     "snapshot": {
+      "status": "Done",
+      "depends": [
+       "aitasks#2037_3"
+      ],
+      "priority": "medium",
+      "effort": "medium"
+     },
+     "rationale": "Landed: applink subscribes to the monitor status server (fff7e0564). It was the last TmuxMonitor scanner.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e2037",
+     "task": "aitasks#2037",
+     "topic": "aitasks#2034",
+     "position": 6,
+     "classification": "core",
+     "snapshot": {
+      "status": "Done",
+      "depends": [
+       "aitasks#2034_3"
+      ],
+      "priority": "medium",
+      "effort": "high"
+     },
+     "rationale": "Landed: parent of the four server children, all archived.",
+     "confidence": "high"
+    }
+   ]
+  },
+  {
+   "wave_id": "w-post-migration",
+   "ordinal": 5,
+   "title": "Post-migration follow-ups",
+   "purpose": "Work that the monitor/minimonitor migration (t2037_3) unblocked or spawned. Independent of t2037_4, which edits applink, not the TUIs.",
+   "why_now": "t2201 is Postponed. t2223 and t2224 are Ready and independent of each other.",
+   "entries": [
+    {
+     "entry_id": "e2201",
+     "task": "aitasks#2201",
+     "position": 1,
+     "classification": "core",
+     "snapshot": {
+      "status": "Postponed",
+      "depends": [
+       "aitasks#2037_3",
+       "aitasks#2183"
+      ],
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "priority": "high",
+      "effort": "medium"
+     },
+     "confidence": "high",
+     "rationale": "Minimonitor click selection reverted by a refresh. Its prerequisites t2183 and t2037_3 have landed, but its status is now Postponed, so it is not a pick until it is reopened.",
+     "topic": "aitasks#2201"
+    },
+    {
+     "entry_id": "e2223",
+     "task": "aitasks#2223",
+     "topic": "aitasks#2034",
+     "position": 2,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "priority": "medium",
+      "effort": "medium",
+      "followup_kind": "risk_mitigation"
+     },
+     "confidence": "medium",
+     "rationale": "Risk-mitigation follow-up of t2037_3: a live test mounting several real apps and counting the shared server's full scans, the end-to-end proof that an app timer never requests one scan per client. Needs a scan counter the server exposes. t2437's note names a counter site for full scans (StatusServer._tick_locked and _commit) and its harness's server probe."
+    },
+    {
+     "entry_id": "e2224",
+     "task": "aitasks#2224",
+     "topic": "aitasks#2034",
+     "position": 3,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "priority": "low",
+      "effort": "medium",
+      "followup_kind": "risk_mitigation"
+     },
+     "confidence": "medium",
+     "rationale": "Risk-mitigation follow-up of t2037_3: re-render on subscription updates to remove up to one server tick of staleness. Edits monitor_app.py / minimonitor_app.py like t2201; with t2201 postponed, nothing recorded holds it. t2437 measured the timer's share: halving the tick saved 36-39% at 8 clients, and skipping unchanged refreshes saves more on idle panes only after t2450 (idle badge) and with upkeep moved off the tick (t2449 covers part)."
+    }
+   ]
+  },
+  {
+   "wave_id": "w-cpu",
+   "ordinal": 6,
+   "title": "Per-subscriber CPU cost",
+   "purpose": "Reduce what each extra monitor or minimonitor costs on a shared tmux server: stop repeating the maintenance pass per instance, stop the per-tick tmux forks and idle-card redraws that t2437 measured, then re-measure the smaller items before touching them.",
+   "why_now": "t2437 has landed with a ranking. t2449 and t2352 are in flight. t2443 is Ready, high priority and without recorded dependencies. The chain t2444, t2445, t2446 is recorded as depends edges behind t2443.",
+   "entries": [
+    {
+     "entry_id": "e2437",
+     "task": "aitasks#2437",
+     "topic": "aitasks#2034",
+     "position": 1,
+     "classification": "core",
+     "snapshot": {
+      "status": "Done",
+      "depends": [],
+      "gates_pending": [],
+      "priority": "medium",
+      "effort": "medium"
+     },
+     "rationale": "Landed (archived; results in aidocs/benchmarks/monitor_cpu/results_t2437.md, commit bff3a03ef). It measured what each subscribed minimonitor repeats and ranked two follow-ups, t2449 and t2450. Its owner recommendation: the status server for per-tick derived data; for periodic maintenance the data does not decide. It sent advisory notes to t2223, t2224, t2352, t2421, t2443, t2444, t2445 and t2446.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "e2443",
+     "task": "aitasks#2443",
+     "topic": "aitasks#2034",
+     "position": 2,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "depends": [],
+      "gates_pending": [],
+      "priority": "high",
+      "effort": "medium"
+     },
+     "rationale": "Run the monitors' background maintenance pass once per host instead of once per monitor. Measured on a live host with 86 monitors: about 39 CPU-s per instance per 600 s, roughly 5 cores, the largest framework cost found (evidence in the task's appendix). No recorded dependency. Its open design question (status server or cross-process claim) was left undecided for maintenance by t2437, whose note is in this task's inbox.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "e2449",
+     "task": "aitasks#2449",
+     "topic": "aitasks#2034",
+     "position": 3,
+     "classification": "core",
+     "snapshot": {
+      "status": "Implementing",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "priority": "high",
+      "effort": "medium"
+     },
+     "rationale": "Follow-up 1 of t2437: a subscribed minimonitor forks tmux five times per tick (three list-panes, two show-options). Removing all five saved 45% of the set's CPU on idle panes and 61% on changing panes at 8 clients on t2437's synthetic workload, an upper bound. In flight as of this version. No recorded dependency. Two of the five forks are the shared filter and key-hint reads, which overlap t2421, so the two tasks should not both edit the filter read.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "e2421",
+     "task": "aitasks#2421",
+     "topic": "aitasks#2418",
+     "position": 4,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "depends": [],
+      "gates_pending": [],
+      "priority": "medium",
+      "effort": "medium",
+      "followup_kind": "review_finding"
+     },
+     "rationale": "Filter adoption re-renders from held snapshots instead of capturing again in fallback mode. Independent of the chain and outside topic 2034; listed here because t2437 names it as work to reuse. Can be picked at any time. t2437 measured the per-tick shared filter read at one tmux fork per client per tick; t2449 leaves the decision on that read to this task or to a fold of the two.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e2352",
+     "task": "aitasks#2352",
+     "topic": "aitasks#2352",
+     "position": 5,
+     "classification": "coordination_only",
+     "snapshot": {
+      "status": "Implementing",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "priority": "medium",
+      "effort": "high"
+     },
+     "rationale": "In flight, outside topic 2034: moves the frozen sitrep badge derivation from every monitor into the status server. Same one-derivation-per-producer shape as t2443, and it removes part of what a minimonitor beside a frozen agent does, so t2445 should be measured after it.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e2450",
+     "task": "aitasks#2450",
+     "topic": "aitasks#2034",
+     "position": 6,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "priority": "medium",
+      "effort": "low"
+     },
+     "rationale": "Follow-up 2 of t2437: the idle badge counts seconds, so every idle card is rebuilt and laid out on each tick. Showing whole minutes after 60 s saved 26% on idle panes at 8 clients and nothing on changing panes (synthetic workload, upper bound). It changes what the user sees, so the wording needs a user decision at planning. t2437 found that t2224's larger saving is only reachable once this badge stops changing every tick.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e2444",
+     "task": "aitasks#2444",
+     "topic": "aitasks#2034",
+     "position": 7,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "depends": [
+       "aitasks#2443"
+      ],
+      "gates_pending": [],
+      "priority": "medium",
+      "effort": "medium"
+     },
+     "rationale": "Trail drift and per-item helper calls inside the sitrep refresh (about 1.1 CPU-s per drift call when measured). Depends on t2443 and re-measures first: once the pass runs once per interval this cost may be too small to chase, in which case it closes with the measurement.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e2445",
+     "task": "aitasks#2445",
+     "topic": "aitasks#2034",
+     "position": 8,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "depends": [
+       "aitasks#2444"
+      ],
+      "gates_pending": [],
+      "priority": "medium",
+      "effort": "medium"
+     },
+     "rationale": "Minimonitors beside frozen agents kept their normal tick (45 of 81 when measured). Depends on t2444. It verifies first and closes without code if t2437's follow-ups, t2352 or t2224 already cover the cost. t2437's frozen arms allowed no conclusion, so its two follow-ups (t2449, t2450) are what this task should check as possible cover.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e2446",
+     "task": "aitasks#2446",
+     "topic": "aitasks#2034",
+     "position": 9,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "depends": [
+       "aitasks#2445"
+      ],
+      "gates_pending": [],
+      "priority": "low",
+      "effort": "medium"
+     },
+     "rationale": "Idle Codex panes at about 3% of a core each. Depends on t2445. The cause is not established and the animation setting was chosen on purpose for idle detection (t1944), so this is an investigation that may end with no change.",
+     "confidence": "low"
+    }
+   ]
+  },
+  {
+   "wave_id": "w4",
+   "ordinal": 7,
+   "title": "Go status server — re-homed to aitasks_go#47",
+   "purpose": "Kept as Postponed placeholders. The Go server is developed in aitasks_go as #47 behind the same protocol; the Python server stays the default. Its first child, aitasks_go#47_1 (the codec), has landed there.",
+   "why_now": "Nothing to pick here: progress on the Go server is tracked by the aitasks_go trail, and the gate in the next wave waits on aitasks_go#47 directly.",
+   "entries": [
+    {
+     "entry_id": "e2038-1",
+     "task": "aitasks#2038_1",
+     "topic": "aitasks#2034",
+     "position": 1,
+     "classification": "coordination_only",
+     "snapshot": {
+      "status": "Postponed",
+      "depends": [
+       "aitasks#2037"
+      ],
+      "gates_pending": [],
+      "priority": "medium",
+      "effort": "medium"
+     },
+     "rationale": "Postponed: re-homed to aitasks_go#47_1, which has landed there as the protocol codec and a version-only binary. Lifecycle moved to aitasks_go#47_5. Do not pick here.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "e2038-2",
+     "task": "aitasks#2038_2",
+     "topic": "aitasks#2034",
+     "position": 2,
+     "classification": "coordination_only",
+     "snapshot": {
+      "status": "Postponed",
+      "depends": [
+       "aitasks#2038_1"
+      ],
+      "gates_pending": [],
+      "priority": "medium",
+      "effort": "medium"
+     },
+     "rationale": "Postponed: re-homed to aitasks_go#47_2 (discovery + capture). Do not pick here.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "e2038-3",
+     "task": "aitasks#2038_3",
+     "topic": "aitasks#2034",
+     "position": 3,
+     "classification": "coordination_only",
+     "snapshot": {
+      "status": "Postponed",
+      "depends": [
+       "aitasks#2038_2"
+      ],
+      "gates_pending": [],
+      "priority": "medium",
+      "effort": "high"
+     },
+     "rationale": "Postponed: re-homed to aitasks_go#47_3 (classifier port, the RE2 vs Python re risk). Do not pick here.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "e2038-4",
+     "task": "aitasks#2038_4",
+     "topic": "aitasks#2034",
+     "position": 4,
+     "classification": "coordination_only",
+     "snapshot": {
+      "status": "Postponed",
+      "depends": [
+       "aitasks#2038_3"
+      ],
+      "gates_pending": [],
+      "priority": "medium",
+      "effort": "medium"
+     },
+     "rationale": "Postponed: re-homed to aitasks_go#47_4 (state + end-to-end stream comparison). Do not pick here.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "e2038",
+     "task": "aitasks#2038",
+     "topic": "aitasks#2034",
+     "position": 5,
+     "classification": "coordination_only",
+     "snapshot": {
+      "status": "Postponed",
+      "depends": [
+       "aitasks#2037"
+      ],
+      "gates_pending": [],
+      "priority": "medium",
+      "effort": "high"
+     },
+     "rationale": "Postponed parent of the four placeholders above; the live work is aitasks_go#47.",
+     "confidence": "high"
+    }
+   ]
+  },
+  {
+   "wave_id": "w5",
+   "ordinal": 8,
+   "title": "Default switch gate and close",
+   "purpose": "Prove the two classifiers agree before the Go server becomes the default, then close the topic.",
+   "entries": [
+    {
+     "entry_id": "e2034-6",
+     "task": "aitasks#2034_6",
+     "topic": "aitasks#2034",
+     "position": 1,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "depends": [],
+      "gates_pending": [],
+      "priority": "medium",
+      "effort": "medium"
+     },
+     "rationale": "Python-vs-Go classifier differential; only when it passes does the default switch to Go. It has no local depends and xdeps on aitasks_go#47, so it waits cross-repo. The opt-in switch itself is aitasks#2358, outside this trail.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "e2034",
+     "task": "aitasks#2034",
+     "topic": "aitasks#2034",
+     "position": 2,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "depends": [],
+      "gates_pending": [],
+      "priority": "medium",
+      "effort": "high"
+     },
+     "rationale": "Topic root; closes with its last child, t2034_6, once the follow-ups in this topic have landed.",
+     "confidence": "high"
+    }
+   ]
+  }
+ ],
+ "evidence": [
+  {
+   "evidence_id": "ev-snapshot",
+   "source_type": "command_output",
+   "ref": "./.aitask-scripts/aitask_trail_gather.sh snapshot --scope task --owner aitasks#2034 --allow-archived-owner 2034 2034_6 2038 2038_1 2038_2 2038_3 2038_4 2196 2201 2223 2224 2352 2421 2443 2444 2445 2446 2449 2450",
+   "observed_at": "2026-12-07T16:10:22Z",
+   "summary": "19 live members; 13 landed members archived and carried as Done; DIGEST 71768eeab43fcd00; owner aitasks#2034."
+  }
+ ],
+ "rendering_hints": {
+  "depth": "lite"
+ }
+}
