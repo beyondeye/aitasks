@@ -98,3 +98,9 @@ the event stream.
 > | - Every command through the control connection needs an explicit target; there is no "current session".
 > | 
 > | Reference implementation: `TmuxControlClient` in `.aitask-scripts/monitor/monitor_core.py`. Rules: `aidocs/framework/tmux_gateway.md`, "Exec strategy". Behaviour to match: `tests/test_control_helper_session_live.py`.
+
+> **✉ note:t2437** id=2026-12-07T16:01:51Z.ada4322b9dd0f61297643df5 from=t2437 from_verified=yes at=2026-12-07T16:01:51Z base=759817547fd887c411d075d863d4b3270311b48e base_branch=main dirty=yes host=omg16
+>
+> | Context from t2437 for the Go port: in shared mode the Python status server cost about 1.1 on quiet panes and 0.64 on changing panes with 12 agents, flat between 1 and 8 subscribers, out of a total of 11.3 / 7.6 at 8 clients. The cost that grows with the number of minimonitors is in the clients (about 1.16 / 0.77 per added client), so on this workload a faster producer can save at most the server share. No Go server existed in the tree; all figures are for the Python backend. The harness (aidocs/benchmarks/monitor_cpu/) classifies the status server by command line and would need its pattern extended to measure a Go binary.
+> | 
+> | Source: aidocs/benchmarks/monitor_cpu/results_t2437.md (commit bff3a03ef). Figures are percent of one core on a synthetic workload (12 fake agents, shared mode, Python status server, one Linux host) and are upper bounds from remove-the-work switches. Advisory context from the t2437 investigation, not an instruction. New tasks from it: t2449 (stop per-tick tmux forks in a subscribed minimonitor), t2450 (coarser idle badge).
