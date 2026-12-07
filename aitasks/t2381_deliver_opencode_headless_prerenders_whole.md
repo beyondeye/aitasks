@@ -42,3 +42,19 @@ The classifier and sync currently consider only `.agents/skills/` paths, by desi
 ## Suggested fix
 
 Generalize the delivery to `.opencode/skills/` manifest paths: classify, sync from `aitasks/metadata/opencode_skills/`, and baseline-protect. In `setup_opencode`, skip rendered `*-` dirs and let the sync own the mapping files when a manifest is stored. Mirror t2365's I0/B1/B2/U1/DB1 cases for `.opencode/`.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2430** id=2026-12-07T08:14:05Z.c63de8051676b4fd115dd33f from=t2430 from_verified=yes at=2026-12-07T08:14:05Z base=3a607a43922bc37cf5b808c264c21e9ec7431ee9 base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2430 (code commit 411c32fe5), relevant if t2381 touches the headless prerender dirs.
+> | 
+> | As of 411c32fe5, `.aitask-scripts/aitask_skill_verify.sh` runs a headless-dirs guard before every success exit. `aitask_release_verify.sh` runs the verifier unchanged, so the guard also blocks a release. It fails on:
+> | - PRERENDER_ORPHAN: any file on disk in an `ait_headless_prerender_dirs` dir (tracked, or untracked-not-ignored) that no headless closure renders. The closure set is the union of `skill_template.py walk-targets <entry> <profile.yaml> <agent> <repo_root>` over every prerender_for_headless skill x headless profile x agent.
+> | - PRERENDER_FAIL "no headless closure was discovered": the dirs are populated but no profile has `headless: true`, or no template sets prerender_for_headless.
+> | - VERIFY_FAIL "discovery incomplete": an unreadable skill dir, template, profiles dir or profile. Both verdicts above are then withheld.
+> | 
+> | What this may mean for t2381 (unverified against its plan): a dir added to `ait_headless_prerender_dirs` must contain only files that some headless closure renders. A file synced or placed in one of those dirs that is not a closure render (e.g. an OpenCode mapping or command file) will fail verify. If t2381 needs such files there, the guard's candidate set or the dir list has to account for them.
+> | 
+> | The three orphaned `related-task-discovery.md` remote prerenders (claude/codex/opencode) were deleted in 411c32fe5. The release-generated manifest no longer lists them, but consumer projects keep any copies already installed.
