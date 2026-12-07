@@ -497,7 +497,7 @@ on a tmux server through one transport, `monitor/shared_server_option.py`
 (`SharedServerOption`):
 
 - `@aitask_minimonitor_filter`, the list filter (`all`, `active`, `PLAN`,
-  `IMPLEMENT`, `POSTIMPL`, `inactive`). An unset option reads `all`, and so does
+  `IMPLEMENT`, `POSTIMPL`, `inactive`, `starred`). An unset option reads `all`, and so does
   any unknown value (`_validate_shared_filter`), the value that hides nothing.
 - `@aitask_minimonitor_key_hints`, the key-hint band mode (`collapsed`,
   `full`). An unset, empty or unknown value is "not set"

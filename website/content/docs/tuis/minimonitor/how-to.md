@@ -41,7 +41,7 @@ Click a card to select it, scroll the list with the wheel or by dragging the scr
 
 ### How to Move Between Minimonitor and the Agents
 
-- **Up** / **Down** select a card in the list. **Shift+Up** / **Shift+Down** [jump between projects](#how-to-jump-between-projects), and **Shift+Left** / **Shift+Right** [filter the list](#how-to-filter-the-list-by-phase-or-state).
+- **Up** / **Down** select a card in the list. **Shift+Up** / **Shift+Down** [jump between projects](#how-to-jump-between-projects), and **Shift+Left** / **Shift+Right** [filter the list](#how-to-filter-the-list).
 - **Tab** moves tmux focus to the followed agent's pane, so your next keystrokes go to the agent. The followed pane is the first pane in the window, in tmux's pane order, that is not minimonitor, a shadow, a scratchpad, another companion or the [sitrep TUI]({{< relref "/docs/tuis/sitrep" >}}). That is normally the agent, but a shell placed before the agent's pane is followed instead, and Tab goes to the shell. With no such pane, Tab warns.
 - **Enter** sends one Enter keystroke to that same pane while focus stays on minimonitor, which unblocks an agent waiting for Enter.
 - **s** switches tmux to the selected card's window and confirms with a notification.
@@ -151,7 +151,7 @@ Flag the agent you are watching so that it stands out in every monitor and minim
 
 Press **Space**. It cycles the followed agent's mark from unmarked (dim **☆**) to prioritized (**★**), then parked (**P**), then back to unmarked, whichever card in the list is selected.
 
-The mark shows in every other monitor and minimonitor without a restart, and survives restarting them. A prioritized mark only changes how the card looks. Parking says you do not need to watch the agent: elsewhere it shows as a plain parked card that is no longer checked, and monitor's **P** or minimonitor's `active` filter hides it. Parking the followed agent does not stop this minimonitor watching it: its pinned card stays live, and **L** and **c** keep working.
+The mark shows in every other monitor and minimonitor without a restart, and survives restarting them. A prioritized mark puts a **★** on the agent's card, and the other minimonitors list the agent under their [`starred` filter](#how-to-filter-the-list). In this minimonitor it stays in the pinned card, which no filter hides. The mark changes nothing else about the agent. Parking says you do not need to watch the agent: elsewhere it shows as a plain parked card that is no longer checked, and monitor's **P** or minimonitor's `active` filter hides it. Parking the followed agent does not stop this minimonitor watching it: its pinned card stays live, and **L** and **c** keep working.
 
 The cards in the list show their marks but cannot be changed from here. To mark or unpark another agent, press **Space** on its card in [`ait monitor`]({{< relref "/docs/tuis/monitor" >}}). Prioritized marks expire after two days and parked marks never do; where marks are stored and when they are cleaned up is in [Agent marks]({{< relref "/docs/tuis/monitor/reference" >}}#agent-marks).
 
@@ -187,14 +187,14 @@ By default the list holds the agents of every aitasks session on this tmux serve
 
 In the multi-session view, when the list is longer than the pane, press **Shift+Down** to scroll the next project's divider to the top and select its first agent, and **Shift+Up** for the previous project. The current project is the one whose card is selected, or the one at the top of the list when no card is. The jump wraps around, skips the `other` section, and releases the bottom pin described under [Scrolling]({{< relref "/docs/tuis/minimonitor/reference" >}}#scrolling). When the whole list fits the pane, or in the single-session view, the keys do nothing.
 
-### How to Filter the List by Phase or State
+### How to Filter the List
 
-Narrow the list to one kind of agent, for example to the agents still implementing or to the ones you parked or froze.
+Narrow the list to one kind of agent, for example to the agents still implementing, to the ones you parked or froze, or to the ones you marked as prioritized.
 
-1. Press **Shift+Right** to step forward through `all` → `active` → `PLAN` → `IMPLEMENT` → `POSTIMPL` → `inactive` → `all`, or **Shift+Left** to step back.
+1. Press **Shift+Right** to step forward through `all` → `active` → `PLAN` → `IMPLEMENT` → `POSTIMPL` → `inactive` → `starred` → `all`, or **Shift+Left** to step back.
 2. Read the line above the list, such as `filter: IMPLEMENT  ⇧←→`. It names any filter other than `all`, so a forgotten filter cannot hide agents without your noticing.
 
-`active` hides parked and frozen agents, the phase stops show only live agents in that [workflow phase](#how-to-read-the-agent-list), and `inactive` shows only parked and frozen ones; the [List filter]({{< relref "/docs/tuis/minimonitor/reference" >}}#list-filter) reference lists what each stop shows. Each change selects the first agent of the new list and scrolls it into view.
+`active` hides parked and frozen agents, the phase stops show only live agents in that [workflow phase](#how-to-read-the-agent-list), `inactive` shows only parked and frozen ones, and `starred` shows only the agents [marked as prioritized](#how-to-mark-an-agent-as-prioritized), frozen ones included; the [List filter]({{< relref "/docs/tuis/minimonitor/reference" >}}#list-filter) reference lists what each stop shows. Each change selects the first agent of the new list and scrolls it into view.
 
 The filter is shared by every minimonitor on the tmux server: change it in one pane and the others follow at their next refresh, and a minimonitor you open later starts with it. If a change cannot be shared, a warning says so and the pane goes back to the shared filter. If you press **q** before a change has been shared, minimonitor waits a few seconds; when the change is still not shared it stays open with a warning, and **q** again quits. Monitor's own **P** filter is separate.
 
@@ -209,7 +209,7 @@ If the choice cannot be saved or shared, the hints still collapse in this minimo
 
 ### How to Quit
 
-Press **q** to close minimonitor, for example to get the sidebar column back while the agent keeps running. The rest of the window is unaffected. If a [filter](#how-to-filter-the-list-by-phase-or-state) change is still being shared, **q** waits for it first.
+Press **q** to close minimonitor, for example to get the sidebar column back while the agent keeps running. The rest of the window is unaffected. If a [filter](#how-to-filter-the-list) change is still being shared, **q** waits for it first.
 
 ### Pairing Minimonitor with Monitor
 

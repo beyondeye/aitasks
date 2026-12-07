@@ -30,7 +30,7 @@ Both TUIs list the agents of every aitasks session on the tmux server by default
 | Where it runs | Its own tmux window | A side split in an agent window, 40 columns wide by default |
 | Preview of the agent's output, and typing into it | Yes | No: **Tab** moves to the agent beside it and **Enter** sends it an Enter |
 | What agent keys act on | The focused card | The followed agent, whichever card is selected |
-| Hiding parked and frozen agents | **P** | The [list filter]({{< relref "/docs/tuis/minimonitor/how-to" >}}#how-to-filter-the-list-by-phase-or-state), **Shift+Left** / **Shift+Right**, shared by every minimonitor on the server |
+| Hiding parked and frozen agents | **P** | The [list filter]({{< relref "/docs/tuis/minimonitor/how-to" >}}#how-to-filter-the-list), **Shift+Left** / **Shift+Right**, shared by every minimonitor on the server |
 
 A typical layout runs monitor in its own window as a dashboard and a minimonitor beside each agent; see [Pairing Minimonitor with Monitor]({{< relref "/docs/tuis/minimonitor/how-to" >}}#pairing-minimonitor-with-monitor). Every key, with what it acts on, is in [Keyboard shortcuts]({{< relref "/docs/tuis/minimonitor/reference" >}}#keyboard-shortcuts). The cards each TUI draws are described in monitor's [agent cards]({{< relref "/docs/tuis/monitor/reference" >}}#agent-cards) and minimonitor's [Agent list]({{< relref "/docs/tuis/minimonitor/reference" >}}#agent-list), and how the two show several sessions in [Multi-session view]({{< relref "/docs/tuis/monitor/reference" >}}#multi-session-view).
 

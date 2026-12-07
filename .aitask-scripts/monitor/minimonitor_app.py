@@ -1196,9 +1196,19 @@ _MAX_CHROME_ROWS = (
 #   phase does not resolve matches no phase stop.
 # * `inactive` — parked OR frozen, in one stop. Those are marks/states, not
 #   phases: their rows are never captured, so they never compute a phase and
-#   only `all` and this stop show them. Each row still renders its own state,
-#   and frozen wins on a row that is both.
-_STATUS_FILTERS = ("all", "active", "PLAN", "IMPLEMENT", "POSTIMPL", "inactive")
+#   only `all` and this stop show them — plus `starred`, for a frozen agent
+#   whose mark is prioritized. Each row still renders its own state, and frozen
+#   wins on a row that is both.
+# * `starred` — agents whose mark is prioritized (★), read through the total,
+#   fail-closed `_mark_kind` (no resolvable project root reads unmarked). A
+#   frozen starred agent is listed and renders frozen. A mark is one kind, so a
+#   parked agent is never starred; a still-parked SNAPSHOT of an agent whose
+#   mark already reads ★ waits for its first live capture (see
+#   `_build_list_entries`). Placed last so `shift+left` from `all` reaches it in
+#   one press (t2427).
+_STATUS_FILTERS = (
+    "all", "active", "PLAN", "IMPLEMENT", "POSTIMPL", "inactive", "starred",
+)
 _PHASE_FILTERS = frozenset({"PLAN", "IMPLEMENT", "POSTIMPL"})
 # The stops that keep the OTHER (non-agent) section.
 _OTHER_PANE_FILTERS = frozenset({"all", "active"})
@@ -3838,6 +3848,28 @@ class MiniMonitorApp(
                 continue
             if s.pane.category == PaneCategory.AGENT:
                 inactive = s.parked or s.frozen
+                if status_filter == "starred":
+                    # Prioritized (★) agents only (t2427).
+                    #
+                    # A PARKED snapshot stays out even when the mark now reads
+                    # ★: the marks store is re-read every tick, but the
+                    # projection (`client_view_snapshots`) passes an already
+                    # parked placeholder through until the producer captures
+                    # the agent live again, and that card would print `P` /
+                    # parked under a filter named `starred`. It joins on the
+                    # tick its live snapshot arrives. Checked first: it needs
+                    # no mark lookup (which resolves project paths).
+                    if s.parked and not s.frozen:
+                        continue
+                    # `_mark_kind` is total and fail-closed: an unresolvable
+                    # root reads KIND_NONE and is hidden. A frozen starred
+                    # agent is listed and renders frozen.
+                    if self._mark_kind(s) != agent_marks.KIND_PRIORITY:
+                        continue
+                    if not s.frozen:
+                        phases[s.pane.pane_id] = self._live_task_phase(s)
+                    agents.append(s)
+                    continue
                 if status_filter == "inactive":
                     # Parked and frozen together (t2418); each card still
                     # renders its own state, frozen winning on a pane that is

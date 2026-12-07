@@ -219,6 +219,41 @@ class AdoptionTests(unittest.TestCase):
             self.assertEqual(mm._validate_shared_filter(f" {stop}\n"), stop)
         self.assertEqual(mm._validate_shared_filter("plan"), "all")
         self.assertEqual(mm._validate_shared_filter(None), "all")
+        # The starred stop (t2427) is a known stop; the name it was planned
+        # under is not, and still fails safe.
+        self.assertEqual(mm._validate_shared_filter("starred"), "starred")
+        self.assertEqual(mm._validate_shared_filter("marked"), "all")
+
+    def test_a_peers_starred_stop_is_adopted(self):
+        """A peer's `starred` (t2427) is adopted like any stop: filter,
+        banner and the built list all follow, with no toast."""
+        store = OptionStore()
+
+        async def scenario(app, pilot, notes):
+            store.value = "starred"
+            await _tick(app, pilot)
+            return (app._status_filter, _banner(app), app._entries_filter,
+                    app._filter_share.seen, list(notes))
+
+        now, banner, built, seen, notes = _boot(store, scenario)
+        self.assertEqual(now, "starred")
+        self.assertTrue(banner.startswith("filter: starred"), banner)
+        self.assertEqual(built, "starred")
+        self.assertEqual(seen, "starred")
+        self.assertEqual(notes, [])
+
+    def test_shift_left_from_all_shares_starred(self):
+        """`starred` is the last stop, so one shift+left from `all` reaches
+        it, and the step is published like any other."""
+        store = OptionStore()
+
+        async def scenario(app, pilot, notes):
+            await pilot.press("shift+left")
+            await _drain(app, pilot)
+            return app._status_filter, app._filter_share.seen
+
+        self.assertEqual(_boot(store, scenario), ("starred", "starred"))
+        self.assertEqual(store.writes, ["starred"])
 
 
 class PublishTests(unittest.TestCase):

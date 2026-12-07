@@ -358,12 +358,13 @@ KEY_HELP: tuple[HelpEntry, ...] = (
               "Cycles how minimonitor decides an agent is idle: ≈ compares "
               "the pane output with colour codes stripped, = compares it "
               "exactly."),
-    # Source: how-to.md — "How to Filter the List by Phase or State"
-    HelpEntry(("filter_prev", "filter_next"), "Filter by phase or state",
+    # Source: how-to.md — "How to Filter the List"
+    HelpEntry(("filter_prev", "filter_next"), "Filter the list",
               "Cycles which agents the list shows: all, then only active "
               "agents (not parked or frozen), then only PLAN, IMPLEMENT or "
               "POSTIMPL agents, then only inactive (parked or frozen) agents, "
-              "and back to all — in either direction. A line above the list "
+              "then only starred (★ prioritized) agents, and back to all — in "
+              "either direction. A line above the list "
               "names the filter. Every minimonitor on this tmux server shares "
               "it until the server exits. The phase is advisory."),
     # Source: how-to.md — "How to Jump to Another TUI"

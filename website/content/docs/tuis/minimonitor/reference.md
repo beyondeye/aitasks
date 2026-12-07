@@ -190,8 +190,9 @@ Each disarm the loop makes by itself, and each new hold reason, is recorded in `
 | `active` | Agents that are neither parked nor frozen | Shown |
 | `PLAN`, `IMPLEMENT`, `POSTIMPL` | Live agents whose workflow phase is that phase; agents with no task or no resolved phase are hidden | Hidden |
 | `inactive` | Parked and frozen agents | Hidden |
+| `starred` | Agents with a prioritized mark (`★`), frozen ones included | Hidden |
 
-The pinned card is never filtered. Each step shows `Filter: <stop>`, and while the filter is not `all` a line above the list reads `filter: <stop>` followed by the two filter keys. The session bar's counters are not filtered.
+A live agent whose mark changes from parked to prioritized is listed under `starred` from the first refresh that captures it again, never as a parked card; a frozen one is listed at once. The pinned card is never filtered. Each step shows `Filter: <stop>`, and while the filter is not `all` a line above the list reads `filter: <stop>` followed by the two filter keys. The session bar's counters are not filtered.
 
 The filter is shared by every minimonitor on the tmux server: a step in one moves them all, and each minimonitor reads the shared value on every refresh, so one that opens later picks it up. The other minimonitors change their filter line without a notification. The filter is kept on the tmux server and is lost when that server exits. When a step cannot be written to the tmux server, `Filter could not be shared — following the shared filter` warns, and the pane takes the shared value at its next read; while tmux cannot be read either, the pane keeps the filter it shows. A minimonitor that has not read the shared value yet waits up to 5 seconds before applying a step, then steps from its own value. Pressing `q` right after a step waits up to 5 seconds for the step to be shared before quitting, or up to 10 seconds when the step was itself still waiting for the shared value; a filter key pressed during that wait cancels the quit with `Quit cancelled — the filter changed`. When the wait runs out or the step fails to be shared while it waits, minimonitor stays open and warns `Filter not shared with the other minimonitors — press q again to quit anyway`; pressing `q` again, during the wait or after it, quits.
 
@@ -211,7 +212,7 @@ The mode is shared by every minimonitor on the tmux server: `x` in one moves the
 
 ### Agent marks
 
-`Space` marks the followed agent. The store, its key, expiry and what a parked mark changes are described in [Agent marks]({{< relref "/docs/tuis/monitor/reference" >}}#agent-marks). In minimonitor a parked agent stays in the list as a parked card under the `all` filter, and a followed agent that is parked is still captured, so its pinned card stays live.
+`Space` marks the followed agent. The store, its key, expiry and what a parked mark changes are described in [Agent marks]({{< relref "/docs/tuis/monitor/reference" >}}#agent-marks). In minimonitor a prioritized agent is also listed under the `starred` [filter](#list-filter), a parked agent stays in the list as a parked card under the `all` filter, and a followed agent that is parked is still captured, so its pinned card stays live.
 
 ### Configuration
 

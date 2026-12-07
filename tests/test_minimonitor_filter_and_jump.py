@@ -7,8 +7,9 @@ Two features share this module because they share one fixture — the REAL
 the restore all run for real.
 
 * **shift+left / shift+right** cycle `_status_filter` through
-  `all → active → PLAN → IMPLEMENT → POSTIMPL → inactive → all` (t2418 merged
-  the old `P` toggle into `active` / `inactive`). A filter change
+  `all → active → PLAN → IMPLEMENT → POSTIMPL → inactive → starred → all`
+  (t2418 merged the old `P` toggle into `active` / `inactive`; t2427 added
+  `starred`, exercised against a real marks store in `StarredFilterTests`). A filter change
   is NAVIGATION, not a passive refresh: `FilterTransitionTests` drives two
   disjoint, overflowing result sets and pins that the first result is selected
   AND on screen. `test_the_passive_restore_alone_loses_the_selection` is the
@@ -30,6 +31,7 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -207,8 +209,9 @@ class FilterCycleTests(unittest.TestCase):
 
         seen, back = _run(MIXED, scenario, phases=MIXED_PHASES)
         self.assertEqual(
-            seen, ["active", "PLAN", "IMPLEMENT", "POSTIMPL", "inactive", "all"])
-        self.assertEqual(back, ["inactive"], "shift+left from `all` must wrap")
+            seen, ["active", "PLAN", "IMPLEMENT", "POSTIMPL", "inactive",
+                   "starred", "all"])
+        self.assertEqual(back, ["starred"], "shift+left from `all` must wrap")
 
 
 class FilterSelectionTests(unittest.TestCase):
@@ -277,7 +280,8 @@ class FilterSelectionTests(unittest.TestCase):
     def test_other_section_hidden_outside_all_and_active(self):
         hiding = [f for f in mm._STATUS_FILTERS
                   if f not in mm._OTHER_PANE_FILTERS]
-        self.assertEqual(hiding, ["PLAN", "IMPLEMENT", "POSTIMPL", "inactive"])
+        self.assertEqual(hiding,
+                         ["PLAN", "IMPLEMENT", "POSTIMPL", "inactive", "starred"])
         for status_filter in hiding:
             with self.subTest(status_filter=status_filter):
                 listed, entries = self._listing(status_filter)
@@ -317,6 +321,290 @@ class FilterSelectionTests(unittest.TestCase):
         self.assertEqual(calls, 4 + 2)
         self.assertIn("task 12", texts["%impl"], "the reused info lost the title")
         self.assertIn("IMPLEMENT", texts["%impl"], "the reused phase was lost")
+
+
+# ---------------------------------------------------------------------------
+# The `starred` stop (t2427), against a REAL marks store
+# ---------------------------------------------------------------------------
+
+agent_marks = mm.agent_marks
+
+
+def _set_mark(store: Path, root: Path, window: str, kind: str) -> None:
+    """Write ``kind`` for ``(root, window)`` in ONE `dump` (atomic replace).
+
+    Walks the store's own cycle (unmarked → ★ → P → unmarked) in memory, so
+    un-starring never leaves a transient parked mark on disk.
+    """
+    mf = agent_marks.load(store)
+    key = agent_marks.mark_key(root, window)
+    for _ in range(3):
+        if agent_marks.visible_marks(mf).get(key, agent_marks.KIND_NONE) == kind:
+            break
+        agent_marks.cycle(mf, root, window)
+    assert agent_marks.visible_marks(mf).get(key, agent_marks.KIND_NONE) == kind
+    agent_marks.dump(mf, store)
+
+
+class _MarkHost(_Host):
+    """`_Host` with the marks side made real (review of the t2427 plan).
+
+    `_Host` stubs `_mark_kind` / `_is_marked` / `_refresh_marks`; here they are
+    the production methods over a real `MarksView` on a temp store, and the
+    session→root map comes through the real `_set_session_root_map` call in
+    `_refresh_data`. Session `s1` maps to ``root``; any other session has no
+    root, so its marks must read as unmarked (fail-closed).
+    """
+
+    def __init__(self, snaps, phases=None, *, store: Path, root: Path) -> None:
+        super().__init__(snaps, phases)
+        self._marks_view = agent_marks.MarksView(store)
+
+        async def mapping():
+            return {"s1": str(root)}
+
+        self._monitor.get_session_to_project_mapping_async = mapping
+
+    def _refresh_marks(self):
+        return mm.MiniMonitorApp._refresh_marks(self)
+
+    def _mark_kind(self, snap):
+        return mm.MiniMonitorApp._mark_kind(self, snap)
+
+    def _is_marked(self, snap):
+        return mm.MiniMonitorApp._is_marked(self, snap)
+
+
+def _win(task):
+    return f"agent-pick-{task}"
+
+
+def _text(entry) -> str:
+    return entry.text.plain if hasattr(entry.text, "plain") else str(entry.text)
+
+
+def _mounted(app) -> list[str]:
+    return [c.pane_id for c in _container(app).query(mm.MiniPaneCard)]
+
+
+class StarredFilterTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.store = self.tmp / "marks.json"
+        self.root = self.tmp / "proj"
+        self.root.mkdir()
+
+    def star(self, task, kind=agent_marks.KIND_PRIORITY):
+        _set_mark(self.store, self.root, _win(task), kind)
+
+    def run_app(self, snaps, scenario, *, phases=None, in_place=False):
+        async def go():
+            app = _MarkHost(snaps, phases, store=self.store, root=self.root)
+            app._multi_session = True
+            if in_place:
+                app._IN_PLACE_LIST_UPDATES = True
+            async with app.run_test(size=(40, 30)) as pilot:
+                await app._refresh_data()
+                await _settle(pilot)
+                app._status_filter = "starred"
+                await app._refresh_data()
+                await _settle(pilot)
+                return await scenario(app, pilot)
+        return asyncio.run(go())
+
+    def listing(self, snaps, *, phases=None):
+        async def scenario(app, pilot):
+            entries = app._build_list_entries()
+            return ([e.key for e in entries if e.kind == "card"], entries)
+        return self.run_app(snaps, scenario, phases=phases)
+
+    def test_a_starred_live_agent_is_listed_with_its_phase(self):
+        self.star("12")
+        listed, entries = self.listing(
+            [_snap("%impl", index="3", task="12"),
+             _snap("%plain", index="4", task="13")],
+            phases={"12": "IMPLEMENT", "13": "IMPLEMENT"})
+        self.assertEqual(listed, ["%impl"])
+        card = next(e for e in entries if e.key == "%impl")
+        self.assertIn("IMPLEMENT", _text(card), "the live row lost its phase")
+
+    def test_frozen_starred_agents_are_listed_and_render_frozen(self):
+        """Frozen wins, as everywhere: a frozen snapshot — with or without a
+        parked flag — stays listed under `starred`."""
+        self.star("16")
+        self.star("17")
+        listed, entries = self.listing(
+            [_snap("%frozen", index="8", task="16", frozen=True),
+             _snap("%both", index="9", task="17", parked=True, frozen=True)])
+        self.assertEqual(listed, ["%frozen", "%both"])
+        for key in listed:
+            card = next(e for e in entries if e.key == key)
+            self.assertIn("frozen", _text(card))
+
+    def test_parked_and_unmarked_agents_are_hidden(self):
+        self.star("15", agent_marks.KIND_PARKED)
+        self.star("12")
+        snaps = [_snap("%parked", index="7", task="15"),
+                 _snap("%plain", index="4", task="13"),
+                 _snap("%impl", index="3", task="12")]
+        self.assertEqual(self.listing(snaps)[0], ["%impl"])
+
+        # Negative control: with every pane reading ★ the same two panes are
+        # listed, so the assertion above is the mark check doing the hiding.
+        with mock.patch.object(_MarkHost, "_mark_kind",
+                               lambda self, snap: agent_marks.KIND_PRIORITY):
+            listed = self.listing(snaps)[0]
+        self.assertIn("%plain", listed)
+
+    def test_a_stale_parked_snapshot_waits_for_its_live_capture(self):
+        """Review finding (t2427 plan): the mark reads ★ but the projection
+        still holds the parked placeholder. It must not be listed as a parked
+        card; it joins on the tick its live snapshot arrives."""
+        self.star("15")
+        stale = _snap("%stale", index="7", task="15", parked=True)
+
+        async def scenario(app, pilot):
+            snap = app._snapshots["%stale"]
+            kind = app._mark_kind(snap)
+            hidden = [e.key for e in app._build_list_entries()
+                      if e.kind == "card"]
+            # Control: the very same snapshot IS in the list under `all`, and
+            # renders as a parked card — so only the starred guard hides it.
+            app._status_filter = "all"
+            under_all = {e.key: _text(e) for e in app._build_list_entries()
+                         if e.kind == "card"}
+            app._status_filter = "starred"
+            # The live capture arrives.
+            app.snaps = [_snap("%stale", index="7", task="15")]
+            await app._refresh_data()
+            await _settle(pilot)
+            fresh = {e.key: _text(e) for e in app._build_list_entries()
+                     if e.kind == "card"}
+            return kind, hidden, under_all, fresh, _mounted(app)
+
+        kind, hidden, under_all, fresh, mounted = self.run_app(
+            [stale], scenario, phases={"15": "PLAN"})
+        self.assertEqual(kind, agent_marks.KIND_PRIORITY,
+                         "the scenario needs the mark to already read ★")
+        self.assertEqual(hidden, [])
+        self.assertIn("parked", under_all["%stale"])
+        self.assertEqual(list(fresh), ["%stale"])
+        self.assertNotIn("parked", fresh["%stale"])
+        self.assertIn("PLAN", fresh["%stale"])
+        self.assertEqual(mounted, ["%stale"])
+
+    def test_a_parked_placeholder_costs_no_mark_lookup(self):
+        """Review finding: the parked guard runs before `_mark_kind` (which
+        resolves project paths), so a hidden placeholder is never looked up."""
+        self.star("15")
+        self.star("12")
+
+        async def scenario(app, pilot):
+            seen = []
+            real = app._mark_kind
+
+            def counting(snap):
+                seen.append(snap.pane.pane_id)
+                return real(snap)
+
+            app._mark_kind = counting
+            listed = [e.key for e in app._build_list_entries()
+                      if e.kind == "card"]
+            return listed, seen
+
+        listed, seen = self.run_app(
+            [_snap("%stale", index="7", task="15", parked=True),
+             _snap("%impl", index="3", task="12")], scenario)
+        self.assertEqual(listed, ["%impl"])
+        self.assertNotIn("%stale", seen)
+        self.assertIn("%impl", seen)
+
+    def test_other_panes_are_hidden_even_when_their_window_is_starred(self):
+        self.star("x")
+        self.star("12")
+        listed, entries = self.listing(
+            [_snap("%shell", index="10", task="x", category=PaneCategory.OTHER),
+             _snap("%impl", index="3", task="12")])
+        self.assertEqual(listed, ["%impl"])
+        self.assertFalse(any(e.kind == "header" for e in entries))
+
+    def test_an_unresolvable_root_reads_unmarked(self):
+        """Fail-closed: a starred window name in a session with no project
+        root is not starred here."""
+        self.star("12")
+        listed = self.listing(
+            [_snap("%elsewhere", session="s9", index="3", task="12"),
+             _snap("%impl", index="3", task="12")])[0]
+        self.assertEqual(listed, ["%impl"])
+
+    def test_the_phase_is_computed_only_for_live_starred_rows(self):
+        self.star("12")
+        self.star("16")
+
+        async def scenario(app, pilot):
+            app.phase_calls = 0
+            app._build_list_entries()
+            return app.phase_calls
+
+        calls = self.run_app(
+            [_snap("%impl", index="3", task="12"),
+             _snap("%frozen", index="8", task="16", frozen=True),
+             _snap("%plain", index="4", task="13")],
+            scenario, phases={"12": "IMPLEMENT", "13": "PLAN"})
+        self.assertEqual(calls, 1)
+
+    def test_the_banner_names_the_stop(self):
+        async def scenario(app, pilot):
+            return str(app._filter_banner_text())
+        banner = self.run_app([_snap("%impl", index="3", task="12")], scenario)
+        self.assertTrue(banner.startswith("filter: starred"), banner)
+
+    def _store_change_through_ticks(self, *, in_place=False, stub_refresh=False):
+        """Mounted card ids across store writes, each read by a real tick.
+
+        Sets BOTH marks first: subtests share one store, and a previous run
+        leaves %b starred and %a not.
+        """
+        self.star("12")
+        self.star("13", agent_marks.KIND_NONE)
+        snaps = [_snap("%a", index="3", task="12"),
+                 _snap("%b", index="4", task="13")]
+
+        async def scenario(app, pilot):
+            if stub_refresh:
+                app._refresh_marks = lambda: None
+            out = [_mounted(app)]
+            stamp = agent_marks.MarksView(self.store)._stat_stamp()
+            self.star("13")                       # another monitor stars %b
+            self.assertNotEqual(
+                agent_marks.MarksView(self.store)._stat_stamp(), stamp,
+                "the store write must change the reader's stat stamp")
+            await app._refresh_data()
+            await _settle(pilot)
+            out.append(_mounted(app))
+            self.star("12", agent_marks.KIND_NONE)  # and un-stars %a
+            await app._refresh_data()
+            await _settle(pilot)
+            out.append(_mounted(app))
+            return out
+
+        return self.run_app(snaps, scenario, in_place=in_place)
+
+    def test_a_store_change_reaches_the_mounted_list_on_the_next_tick(self):
+        for in_place in (False, True):
+            with self.subTest(in_place=in_place):
+                self.assertEqual(
+                    self._store_change_through_ticks(in_place=in_place),
+                    [["%a"], ["%a", "%b"], ["%b"]])
+
+    def test_control_without_the_tick_reread_the_list_never_changes(self):
+        """Negative control: with `_refresh_marks` a no-op the store writes
+        never reach the list, so the test above proves the tick re-reads."""
+        self.assertEqual(
+            self._store_change_through_ticks(stub_refresh=True),
+            [["%a"], ["%a"], ["%a"]])
 
 
 class FilterIndicatorTests(unittest.TestCase):
