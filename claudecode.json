@@ -1470,19 +1470,19 @@
       "usagestats": {
         "pick": {
           "all_time": {
-            "runs": 11
+            "runs": 12
           },
           "prev_month": {
-            "period": "",
-            "runs": 0
-          },
-          "month": {
             "period": "2026-11",
             "runs": 11
           },
+          "month": {
+            "period": "2026-12",
+            "runs": 1
+          },
           "week": {
-            "period": "2026-W48",
-            "runs": 7
+            "period": "2026-W50",
+            "runs": 1
           }
         }
       },
