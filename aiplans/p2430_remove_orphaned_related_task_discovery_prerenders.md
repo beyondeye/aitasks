@@ -218,3 +218,58 @@ no merge.
 - A release with no discovered headless closure (`headless: true` dropped from the seed profile) would skip every prerender check while the manifest still ships the dirs (raised in plan review) · severity: high before revision · → mitigation: addressed in the plan (explicit zero-closure PRERENDER_FAIL + the RV1 zero-closure case with a pre-fix control)
 - The same bypass via the no-template early `exit 0`, which runs before the loop (raised in the second review round) · severity: medium before revision · → mitigation: addressed in the plan (`_headless_dirs_guard` runs on that path too + the RV1 no-templates case with a pre-fix control)
 - Consumer projects keep their already-installed copies, because install is additive. These files are unreferenced and harmless, and this matches t2388's precedent. This is a stated limit, not a gap in the task's goal · severity: low · → mitigation: none
+
+## Implementation progress
+
+- [x] 1. Orphans deleted (plain `rm`; committed by pathspec in Step 8 so the shared index is never touched).
+- [x] 2. `skill_template.py walk-targets` added.
+- [x] 3. `aitask_skill_verify.sh` guard (`_headless_dirs_guard`) on both success exits; targets collected before the missing-entry `continue`.
+- [x] 4. Tests: RV1 orphan/missing-entry (one clone), RV1 no-headless, RV1 no-templates; test_skill_verify Test 8 negative + Test 9 walk-targets.
+- [x] 5. Docs: `aidocs/framework/skill_authoring_conventions.md`.
+
+### Deviation
+
+- **Candidates are filtered to paths that exist on disk.** `git ls-files -c` keeps
+  listing an index entry whose file was deleted from the worktree (a pending
+  `git rm`), so the first post-deletion run still flagged the three deleted
+  files. The guard now judges the tree on disk, as walk-verify does. A clean
+  release checkout has no such entries, so the release gate is unaffected.
+
+### Controls recorded
+
+- Pre-fix (old code, isolated release clones): dropping `headless: true` from
+  `seed/profiles/remote.yaml` → `aitask_release_verify.sh` rc=0 and a 136-file
+  manifest. Removing every `SKILL.md.j2` → rc=0 ("nothing to verify") and a
+  136-file manifest that still listed the 3 orphans.
+- Pre-deletion (new code, real repo): verify rc=1 with exactly three
+  `PRERENDER_ORPHAN:` lines naming the three `related-task-discovery.md` copies.
+  Post-deletion: `aitask_skill_verify.sh: OK`, rc=0.
+- Mutant (isolated clone, walk-targets moved after the missing-entry guard,
+  pickrem claude `SKILL.md` removed): reports
+  `PRERENDER_ORPHAN: .claude/skills/aitask-pickrem-remote-/materialize-active.md`.
+  The RV1 `assert_not_contains` would therefore catch that regression.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-06 18:10)
+- **Requested by user:** four review concerns: (1) git C-quotes names with `"`/`\` even under `core.quotepath=off`, so the existence filter dropped a real orphan; (2) the `comm`/`sort` comparison ran in a process substitution whose exit statuses never reached the guard; (3) the combined RV1 fixture let the exit/no-manifest assertions pass even if a tracked orphan alone did not block; (4) walk-verify and walk-targets duplicated their setup.
+- **Changes made:**
+  - (1) the guard reads `git ls-files -z` raw (NUL-delimited) from a file and tests existence on the exact name. Pre-fix control on the old guard: a committed `zz-orphan"q\b".md` passed release verify (rc 0) and was written into the manifest.
+  - (2) no external command takes part in the comparison any more: the dir list and the git listing are written to files with their exit statuses checked (an empty dir list fails closed, since `git ls-files --` would list the whole repository), and membership is a bash associative-array lookup. A failing redirect aborts under `set -e`. `[[ … ]] && …` loop tails became `if` so errexit cannot fire on them.
+  - (3) RV1 split: the missing-entry + companion assertions moved into the existing `rv_gap` fixture (plus "no PRERENDER_ORPHAN at all"); `rv_orph` holds only two committed orphans (a plain and a C-quotable name) in an otherwise healthy clone, asserting rc 1, both raw names, no manifest; `rv_untr` holds only an untracked leftover.
+  - (4) `_readonly_walk_plan(mode, argv)` holds the shared validation, profile/provenance loading and in-memory `walk_closure`; both commands keep their own output and exit codes (usage 2, walk error 1).
+- **Files affected:** `.aitask-scripts/aitask_skill_verify.sh`, `.aitask-scripts/lib/skill_template.py`, `tests/test_headless_prerender_delivery.sh`
+
+### Change Request 2 (2026-12-06 19:05)
+- **Requested by user:** template discovery still read a `find … 2>/dev/null | sort` process substitution, so an unreadable skill dir silently dropped its template, shrinking the closure set and producing false PRERENDER_ORPHAN deletion advice for that closure's valid files.
+- **Changes made:** every discovery input of the closure set records its failure in `DISCOVERY_ERRORS`: the template scan (find → file, exit status and stderr checked; sort status checked), each template's readability (an unreadable `.j2` yields no `prerender_for_headless` marker), the profiles dir's readability (an unreadable dir makes the glob match nothing) and each profile's readability. Any entry is reported as `VERIFY_FAIL: discovery incomplete — …`, counted as a failure, and sets `targets_complete=0`; on the no-template path a failed scan exits 1 instead of the all-clear. In the guard, the incomplete-set check now precedes the zero-closure verdict, so a failed discovery yields neither orphan advice nor a "no closure" claim. A missing `.claude/skills/` stays "no template". Two new RV1 cases (non-root): `rv_disc` (only the pickrem skill dir unreadable — the reported scenario) → rc 1, failed template scan named, no PRERENDER_ORPHAN, no manifest; `rv_disc2` (pickrem dir + pickweb template unreadable) → rc 1, unreadable template named, no no-closure verdict, no orphan advice, no manifest. Pre-fix controls on fresh clones of the pre-round-3 release checkout: pickrem-only → rc 1 with six false PRERENDER_ORPHAN lines (pickrem's SKILL.md + materialize-active.md × claude/codex/opencode); both unreadable → rc 1 with the false `no headless closure was discovered` verdict (132 files). Doc page gained one sentence on this.
+- **Files affected:** `.aitask-scripts/aitask_skill_verify.sh`, `tests/test_headless_prerender_delivery.sh`, `aidocs/framework/skill_authoring_conventions.md`
+- **Concern resolutions:** doc page — fixed (`aidocs/framework/skill_authoring_conventions.md`, discovery-failure sentence added in the verifier section).
+
+## Final Implementation Notes
+- **Actual work done:** Deleted the three orphaned `related-task-discovery.md` remote prerenders (claude / codex / opencode). Added the read-only `skill_template.py walk-targets` mode, which shares `_readonly_walk_plan` with `walk-verify`. `aitask_skill_verify.sh` now has a headless-dirs guard that runs before both success exits. It reports `PRERENDER_ORPHAN` for any file on disk in the `ait_headless_prerender_dirs` that no headless closure renders, whether tracked or untracked-not-ignored. It reports `PRERENDER_FAIL` when the dirs are populated but no headless closure was discovered, including on the no-template early exit. Any incomplete input (a failed discovery step, a failed `walk-targets` call, a failed dir or git listing) is reported as a `VERIFY_FAIL` and withholds both verdicts. Closure targets are collected before the missing-committed-entry guard. `aitask_release_verify.sh` runs the verifier unchanged, so all of this also blocks a release.
+- **Deviations from plan:** (1) Candidates are limited to paths that exist on disk, so a pending `git rm` does not count as an orphan. (2) After review, the comparison changed from `comm`/`sort` over process substitutions to NUL-delimited `ls-files -z` names and a bash associative-array lookup. The `comm`/`sort` version lost exit statuses and mismatched names that git C-quotes. (3) After review, template and profile discovery are checked step by step. (4) RV1 is split into single-cause fixtures: rv_gap (missing entry point + companion), rv_orph (committed orphans only), rv_untr (untracked only), and rv_disc / rv_disc2 (unreadable discovery inputs).
+- **Issues encountered:** `git ls-files -c` still lists index entries for files already deleted from the worktree, which the on-disk filter handles. Git C-quotes names containing `"` or `\` even with `core.quotepath=off`; the pre-fix control showed such an orphan passing release verify and landing in the manifest. A silent `find 2>/dev/null` discovery led to six false orphan advisories (pre-fix control) or a false no-closure verdict. A reused clone had already been provisioned by an earlier run and was refused by release verify, so each control needs a fresh clone.
+- **Key decisions:** The check fails closed on every incomplete input. Detection is a separate `walk-targets` mode, so `walk-verify`'s silent-on-success contract is unchanged. Untracked leftovers are included because they are the release fixture's input set. There is no retired-manifest entry for the deleted files: install is additive, and this follows t2388's precedent. The `chmod 000` discovery cases skip only under root.
+- **Documentation review:** `aidocs/framework/skill_authoring_conventions.md`: level=findings:1, prose=ok, reader=not-run(untagged), claims=ok (re-reviewed after each review round). Unresolved: "the page sets no `depth` field" → left as is, because aidocs contributor pages carry no depth frontmatter and the reader-level model governs the website pages.
+- **Upstream defects identified:** None
