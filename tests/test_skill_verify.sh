@@ -304,9 +304,32 @@ RC=$?
 set -e
 assert_exit_nonzero_rc "test 8: prerender marker + missing committed prerender → exit non-zero" "$RC"
 assert_contains_ci "test 8: PRERENDER_FAIL names the scratch skill" "PRERENDER_FAIL: .claude/skills/$SK_PRERENDER-remote-" "$OUT"
+# t2430: a missing committed entry point is a freshness failure, never a reason
+# to call the real committed prerenders orphans.
+assert_not_contains "test 8: no PRERENDER_ORPHAN alongside a missing entry point" "PRERENDER_ORPHAN" "$OUT"
 
 cleanup
 mkdir -p ".claude/skills" ".agents/skills" ".opencode/commands"
+
+# --- Test 9 (t2430): skill_template.py walk-targets — read-only closure target
+#     list, repo-relative, the input of the verifier's orphan guard. ---
+
+TPL_PY="$PROJECT_DIR/.aitask-scripts/lib/skill_template.py"
+set +e
+OUT="$("$PYTHON" "$TPL_PY" walk-targets .claude/skills/aitask-pickrem/SKILL.md.j2 \
+    aitasks/metadata/profiles/remote.yaml claude "$PROJECT_DIR" 2>&1)"
+RC=$?
+set -e
+assert_exit_zero_rc "test 9: walk-targets on the real pickrem closure → exit 0" "$RC"
+assert_contains "test 9: lists the entry target" ".claude/skills/aitask-pickrem-remote-/SKILL.md" "$OUT"
+assert_contains "test 9: lists a transitive closure target" ".claude/skills/task-workflow-remote-/SKILL.md" "$OUT"
+assert_not_contains_re "test 9: paths are repo-relative" "^/" "$OUT"
+set +e
+"$PYTHON" "$TPL_PY" walk-targets .claude/skills/aitask-pickrem/SKILL.md.j2 \
+    aitasks/metadata/profiles/remote.yaml no_such_agent "$PROJECT_DIR" >/dev/null 2>&1
+RC=$?
+set -e
+assert_eq "test 9: unknown agent → exit 2" "2" "$RC"
 
 # --- Test 10: helper whitelist touchpoints — exactly one entry per file ---
 

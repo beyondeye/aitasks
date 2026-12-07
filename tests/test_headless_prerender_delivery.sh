@@ -19,8 +19,9 @@
 #   R1  the refresh never touches shipped dirs
 #   DB1 flow 3: upgrade in a real task-data worktree, linked task checkout,
 #       data-root negative controls
-#   RV1 aitask_release_verify.sh on a clean clone (skipped without minijinja)
-#   W1  wiring order in install.sh / setup / release.yml
+#   RV1 aitask_release_verify.sh on a clean clone (skipped without minijinja),
+#       incl. orphaned prerenders and populated dirs with no headless closure
+#   W1 wiring order in install.sh / setup / release.yml
 #
 # Run: bash tests/test_headless_prerender_delivery.sh
 
@@ -711,11 +712,99 @@ else
     assert_eq "RV1 an existing aitasks/ is refused" "1" "$rc"
     git clone -q "$RC_DIR" "$TMP/rv_gap"
     git -C "$TMP/rv_gap" rm -q .agents/skills/ait-git-remote-codex-/SKILL.md
-    gc "$TMP/rv_gap" -m "drop a closure file"
+    # t2430: also drop a committed entry point. The file only that closure
+    # renders (materialize-active.md) must NOT be called an orphan, because
+    # closure targets are collected before the missing-entry guard.
+    git -C "$TMP/rv_gap" rm -q .claude/skills/aitask-pickrem-remote-/SKILL.md
+    gc "$TMP/rv_gap" -m "drop a closure file and an entry point"
     rc=0; out="$(AIT_PYTHON="$PY" "$TMP/rv_gap/.aitask-scripts/aitask_release_verify.sh" "$TMP/rv_gap" --manifest "$TMP/rv_gap_m.txt" 2>&1)" || rc=$?
     assert_eq "RV1 a commit missing a closure file fails" "1" "$rc"
     assert_contains "RV1 ... as (missing)" "ait-git-remote-codex-/SKILL.md (missing)" "$out"
     assert_eq "RV1 ... and writes no manifest" "no" "$(yn test -e "$TMP/rv_gap_m.txt")"
+    assert_contains "RV1 ... the missing entry point fails as missing" \
+        "PRERENDER_FAIL: .claude/skills/aitask-pickrem-remote-/SKILL.md: missing committed" "$out"
+    assert_not_contains "RV1 ... its closure's own file is never an orphan" \
+        "PRERENDER_ORPHAN: .claude/skills/aitask-pickrem-remote-/materialize-active.md" "$out"
+    assert_not_contains "RV1 ... and nothing is called an orphan" "PRERENDER_ORPHAN" "$out"
+
+    # t2430: a committed file in a prerender dir that no headless closure renders
+    # is an orphan the manifest would ship. The clone is otherwise healthy, so
+    # the exit status and the missing manifest are the orphans' doing. One name
+    # holds `"` and `\`, which git C-quotes in its default listing.
+    git clone -q "$RC_DIR" "$TMP/rv_orph"
+    ORPH_PLAIN='.claude/skills/task-workflow-remote-/zz-orphan-probe.md'
+    ORPH_QUOTED='.claude/skills/task-workflow-remote-/zz-orphan"q\b".md'
+    printf 'stale\n' > "$TMP/rv_orph/$ORPH_PLAIN"
+    printf 'stale\n' > "$TMP/rv_orph/$ORPH_QUOTED"
+    git -C "$TMP/rv_orph" add -- "$ORPH_PLAIN" "$ORPH_QUOTED"
+    gc "$TMP/rv_orph" -m "add committed orphans"
+    rc=0; out="$(AIT_PYTHON="$PY" "$TMP/rv_orph/.aitask-scripts/aitask_release_verify.sh" "$TMP/rv_orph" --manifest "$TMP/rv_orph_m.txt" 2>&1)" || rc=$?
+    assert_eq "RV1 committed orphans alone fail the release" "1" "$rc"
+    assert_contains "RV1 ... a plain name is named" "PRERENDER_ORPHAN: $ORPH_PLAIN:" "$out"
+    assert_contains "RV1 ... a name git would C-quote is named raw" "PRERENDER_ORPHAN: $ORPH_QUOTED:" "$out"
+    assert_eq "RV1 ... and writes no manifest" "no" "$(yn test -e "$TMP/rv_orph_m.txt")"
+
+    # t2430: a discovery step that silently misses a template would shrink the
+    # closure set. With only the pickrem skill dir unreadable, the pickweb
+    # closures still exist, so the old verifier told the maintainer to delete
+    # pickrem's valid generated files as orphans. With both skills unreadable
+    # (dir + template), it claimed no headless closure exists. Each must fail
+    # as a discovery failure with neither verdict and no manifest. Root ignores
+    # the mode bits, so these cases need a non-root run.
+    if [[ "$(id -u)" != 0 ]]; then
+        git clone -q "$RC_DIR" "$TMP/rv_disc"
+        chmod 000 "$TMP/rv_disc/.claude/skills/aitask-pickrem"
+        rc=0; out="$(AIT_PYTHON="$PY" "$TMP/rv_disc/.aitask-scripts/aitask_release_verify.sh" "$TMP/rv_disc" --manifest "$TMP/rv_disc_m.txt" 2>&1)" || rc=$?
+        chmod 755 "$TMP/rv_disc/.claude/skills/aitask-pickrem"
+        assert_eq "RV1 an unreadable skill dir fails the release" "1" "$rc"
+        assert_contains "RV1 ... as a failed template scan" "template scan of .claude/skills failed" "$out"
+        assert_not_contains "RV1 ... with no orphan advice for its valid files" "PRERENDER_ORPHAN" "$out"
+        assert_eq "RV1 ... and writes no manifest" "no" "$(yn test -e "$TMP/rv_disc_m.txt")"
+
+        git clone -q "$RC_DIR" "$TMP/rv_disc2"
+        chmod 000 "$TMP/rv_disc2/.claude/skills/aitask-pickrem" "$TMP/rv_disc2/.claude/skills/aitask-pickweb/SKILL.md.j2"
+        rc=0; out="$(AIT_PYTHON="$PY" "$TMP/rv_disc2/.aitask-scripts/aitask_release_verify.sh" "$TMP/rv_disc2" --manifest "$TMP/rv_disc2_m.txt" 2>&1)" || rc=$?
+        chmod 755 "$TMP/rv_disc2/.claude/skills/aitask-pickrem"
+        chmod 644 "$TMP/rv_disc2/.claude/skills/aitask-pickweb/SKILL.md.j2"
+        assert_eq "RV1 every prerender skill undiscoverable fails the release" "1" "$rc"
+        assert_contains "RV1 ... naming the unreadable template" \
+            "template unreadable: .claude/skills/aitask-pickweb/SKILL.md.j2" "$out"
+        assert_not_contains "RV1 ... with no no-closure verdict" "no headless closure was discovered" "$out"
+        assert_not_contains "RV1 ... and no orphan advice" "PRERENDER_ORPHAN" "$out"
+        assert_eq "RV1 ... and writes no manifest" "no" "$(yn test -e "$TMP/rv_disc2_m.txt")"
+    else
+        echo "SKIP RV1 discovery case: running as root (mode bits are not enforced)"
+    fi
+
+    # t2430: an untracked leftover render is caught before anyone commits it.
+    git clone -q "$RC_DIR" "$TMP/rv_untr"
+    printf 'stale\n' > "$TMP/rv_untr/.agents/skills/task-workflow-remote-codex-/zz-untracked-probe.md"
+    rc=0; out="$(AIT_PYTHON="$PY" "$TMP/rv_untr/.aitask-scripts/aitask_release_verify.sh" "$TMP/rv_untr" 2>&1)" || rc=$?
+    assert_eq "RV1 an untracked leftover alone fails" "1" "$rc"
+    assert_contains "RV1 ... and is named" \
+        "PRERENDER_ORPHAN: .agents/skills/task-workflow-remote-codex-/zz-untracked-probe.md" "$out"
+
+    # t2430: with no headless closure discovered, nothing verifies the files the
+    # manifest still ships from the fixed prerender dirs. Both routes to "no
+    # closure" must fail: the seed profile losing `headless: true`, and no
+    # template at all (the verifier's early "nothing to verify" exit).
+    git clone -q "$RC_DIR" "$TMP/rv_nohl"
+    sed -i.bak '/^headless: true$/d' "$TMP/rv_nohl/seed/profiles/remote.yaml"
+    rm -f "$TMP/rv_nohl/seed/profiles/remote.yaml.bak"
+    gc "$TMP/rv_nohl" -am "drop headless: true from the seed profile"
+    rc=0; out="$(AIT_PYTHON="$PY" "$TMP/rv_nohl/.aitask-scripts/aitask_release_verify.sh" "$TMP/rv_nohl" --manifest "$TMP/rv_nohl_m.txt" 2>&1)" || rc=$?
+    assert_eq "RV1 populated dirs with no headless profile fail" "1" "$rc"
+    assert_contains "RV1 ... naming the reason" "no headless closure was discovered" "$out"
+    assert_eq "RV1 ... and writes no manifest" "no" "$(yn test -e "$TMP/rv_nohl_m.txt")"
+    git clone -q "$RC_DIR" "$TMP/rv_notpl"
+    git -C "$TMP/rv_notpl" ls-files -z -- '.claude/skills/*/SKILL.md.j2' \
+        | xargs -0 git -C "$TMP/rv_notpl" rm -q --
+    gc "$TMP/rv_notpl" -m "drop every template"
+    rc=0; out="$(AIT_PYTHON="$PY" "$TMP/rv_notpl/.aitask-scripts/aitask_release_verify.sh" "$TMP/rv_notpl" --manifest "$TMP/rv_notpl_m.txt" 2>&1)" || rc=$?
+    assert_eq "RV1 populated dirs with no template fail" "1" "$rc"
+    assert_contains "RV1 ... naming the reason" "no headless closure was discovered" "$out"
+    assert_not_contains "RV1 ... instead of the early all-clear" "nothing to verify" "$out"
+    assert_eq "RV1 ... and writes no manifest" "no" "$(yn test -e "$TMP/rv_notpl_m.txt")"
 fi
 
 # ==============================================================================

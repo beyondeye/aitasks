@@ -8,10 +8,13 @@
 #   aitask_skill_verify.sh
 #
 # Exit codes:
-#   0  - all checks pass (or no .j2 templates found yet)
+#   0  - all checks pass (or no .j2 templates found yet AND the committed
+#        headless prerender dirs are empty)
 #   1  - one or more failures (render error, empty output, missing/bad stub,
-#        broken transitive reference, render error in any closure leaf, or a
-#        wrapper-set parity gap across the ported agent trees)
+#        broken transitive reference, render error in any closure leaf, a
+#        wrapper-set parity gap across the ported agent trees, a stale or
+#        orphaned headless prerender, or populated headless prerender dirs
+#        with no headless closure to verify them against)
 #
 # Render check uses lib/skill_template.py directly (writes to stdout) instead
 # of aitask_skill_render.sh — verification is purely functional, no disk
@@ -29,16 +32,148 @@ source "$SCRIPT_DIR/lib/python_resolve.sh"
 source "$SCRIPT_DIR/lib/agent_skills_paths.sh"
 # shellcheck source=.aitask-scripts/lib/yaml_utils.sh
 source "$SCRIPT_DIR/lib/yaml_utils.sh"  # read_yaml_field (headless / prerender markers)
+# shellcheck source=.aitask-scripts/lib/headless_prerenders.sh
+source "$SCRIPT_DIR/lib/headless_prerenders.sh"  # ait_headless_prerender_dirs
 
 cd "$REPO_ROOT"
 
+VERIFY_TMP="$(mktemp -d)"
+trap 'rm -rf "$VERIFY_TMP"' EXIT
+
+# --- Headless prerender dir guard (t2430) ---
+# walk-verify compares each headless closure's own targets with what is
+# committed, so it never sees a file in a committed prerender dir that no
+# closure renders any more — and aitask_skill_rerender.sh overwrites without
+# deleting, so a closure that shrinks leaves its old files behind. The release
+# manifest (aitask_headless_manifest.sh) ships every tracked file in those dirs,
+# so an orphan ships silently. This guard lists the dirs' files (tracked, plus
+# untracked-not-ignored: the release fixture's input set, so a leftover render
+# is caught before it is committed) and fails on:
+#   - any file when no headless closure was discovered at all (no profile with
+#     `headless: true`, or no `prerender_for_headless` template): nothing would
+#     verify the files the release still ships;
+#   - otherwise, each file outside the union of the closures' targets.
+# It runs before EVERY success exit — including the no-template early exit.
+# Args: <closures discovered> <targets complete 1|0> <targets file>.
+# Sets HD_GUARD_FAILURES to the number of failures it printed.
+#
+# Every step whose failure could hide a file is checked, and no step's status is
+# lost in a pipeline or process substitution: the dir list and the git listing
+# go through files whose producers' exit statuses are tested, the paths are read
+# raw (NUL-delimited — git C-quotes a name holding `"` or `\` even with
+# core.quotepath=off, and the quoted string would fail the existence test), and
+# membership is a bash associative-array lookup, which has no exit status to
+# lose. A redirect that fails aborts the script under `set -e` (fail closed).
+# walk-targets prints one target per line, so a name containing a newline can
+# never match a target and is reported as an orphan (fail closed).
+HD_GUARD_FAILURES=0
+_headless_dirs_guard() {
+    local discovered="$1" targets_ok="$2" targets_file="$3"
+    local dirs=() d rc=0 p t
+    local -a cands=()
+    local -A target_set=()
+    HD_GUARD_FAILURES=0
+    ait_headless_prerender_dirs > "$VERIFY_TMP/dirs" || rc=$?
+    while IFS= read -r d; do
+        if [[ -n "$d" ]]; then dirs+=("$d"); fi
+    done < "$VERIFY_TMP/dirs"
+    if (( rc != 0 || ${#dirs[@]} == 0 )); then
+        # An empty list would make `git ls-files --` list the whole repository.
+        printf 'VERIFY_FAIL: headless prerender guard got no prerender dir list (exit %d)\n' "$rc" >&2
+        HD_GUARD_FAILURES=1
+        return 0
+    fi
+    git --literal-pathspecs ls-files -z -co --exclude-standard -- "${dirs[@]}" \
+        > "$VERIFY_TMP/cands" 2> "$VERIFY_TMP/ls.err" || rc=$?
+    if (( rc != 0 )); then
+        printf 'VERIFY_FAIL: headless prerender guard could not list the committed prerender dirs (git exit %d):\n%s\n' \
+            "$rc" "$(cat "$VERIFY_TMP/ls.err")" >&2
+        HD_GUARD_FAILURES=1
+        return 0
+    fi
+    # Judge the tree as it stands on disk, as walk-verify does: a tracked file
+    # already deleted from the worktree (a pending `git rm`) is not shipped by
+    # the commit being prepared. A clean release checkout has no such entry.
+    while IFS= read -r -d '' p; do
+        [[ -n "$p" ]] || continue
+        if [[ -e "$p" || -L "$p" ]]; then cands+=("$p"); fi
+    done < "$VERIFY_TMP/cands"
+    (( ${#cands[@]} > 0 )) || return 0
+    # An incomplete closure set (a failed discovery step or walk-targets call,
+    # already counted as a VERIFY_FAIL) supports neither verdict below: it would
+    # call valid files orphans, or claim no closure exists when one was missed.
+    (( targets_ok == 1 )) || return 0
+    if (( discovered == 0 )); then
+        printf 'PRERENDER_FAIL: headless prerender dirs hold %d file(s) but no headless closure was discovered (no profile with headless: true, or no prerender_for_headless template) — the release would ship them unverified\n' \
+            "${#cands[@]}" >&2
+        HD_GUARD_FAILURES=1
+        return 0
+    fi
+    while IFS= read -r t; do
+        if [[ -n "$t" ]]; then target_set["$t"]=1; fi
+    done < "$targets_file"
+    for p in "${cands[@]}"; do
+        if [[ -n "${target_set["$p"]+x}" ]]; then continue; fi
+        printf 'PRERENDER_ORPHAN: %s: in a headless prerender dir but rendered by no headless closure — delete it (aitask_skill_rerender.sh never deletes stale closure files)\n' \
+            "$p" >&2
+        HD_GUARD_FAILURES=$((HD_GUARD_FAILURES + 1))
+    done
+    return 0
+}
+
 # --- Find all authoring templates ---
 
-mapfile -t templates < <(
-    find ".claude/skills" -mindepth 2 -maxdepth 3 -name 'SKILL.md.j2' -type f 2>/dev/null | sort
-)
+# Discovery feeds the headless closure set the orphan guard compares against,
+# so a scan that silently misses a template (an unreadable skill dir) or reads
+# no marker from it (an unreadable .j2) would turn that closure's valid files
+# into PRERENDER_ORPHAN deletion advice. Every discovery step therefore records
+# its failure in DISCOVERY_ERRORS; any entry fails the run and withholds the
+# orphan advice (t2430). A missing .claude/skills/ is genuinely "no template".
+DISCOVERY_ERRORS=()
+templates=()
+if [[ -e ".claude/skills" ]]; then
+    find_rc=0
+    find ".claude/skills" -mindepth 2 -maxdepth 3 -name 'SKILL.md.j2' -type f \
+        > "$VERIFY_TMP/templates.raw" 2> "$VERIFY_TMP/find.err" || find_rc=$?
+    if (( find_rc != 0 )) || [[ -s "$VERIFY_TMP/find.err" ]]; then
+        DISCOVERY_ERRORS+=("template scan of .claude/skills failed (find exit $find_rc): $(tr '\n' ' ' < "$VERIFY_TMP/find.err")")
+    fi
+    sort_rc=0
+    sort "$VERIFY_TMP/templates.raw" > "$VERIFY_TMP/templates" || sort_rc=$?
+    if (( sort_rc != 0 )); then
+        DISCOVERY_ERRORS+=("template list could not be sorted (sort exit $sort_rc)")
+    fi
+    mapfile -t templates < "$VERIFY_TMP/templates"
+    for _tpl in "${templates[@]}"; do
+        if [[ ! -r "$_tpl" ]]; then
+            DISCOVERY_ERRORS+=("template unreadable: $_tpl")
+        fi
+    done
+fi
+
+_report_discovery_errors() {
+    local e
+    for e in "${DISCOVERY_ERRORS[@]}"; do
+        printf 'VERIFY_FAIL: discovery incomplete — %s (headless orphan check withheld: an incomplete closure set would call valid files orphans)\n' "$e" >&2
+    done
+}
 
 if [[ ${#templates[@]} -eq 0 ]]; then
+    if (( ${#DISCOVERY_ERRORS[@]} > 0 )); then
+        # A failed scan is not "no template": neither the all-clear nor the
+        # no-closure verdict may be given.
+        _report_discovery_errors
+        echo "aitask_skill_verify.sh: ${#DISCOVERY_ERRORS[@]} failure(s)" >&2
+        exit 1
+    fi
+    # No template means no headless closure: populated prerender dirs would
+    # otherwise pass here unverified and ship in the release manifest.
+    : > "$VERIFY_TMP/targets"
+    _headless_dirs_guard 0 1 "$VERIFY_TMP/targets"
+    if (( HD_GUARD_FAILURES > 0 )); then
+        echo "aitask_skill_verify.sh: $HD_GUARD_FAILURES failure(s)" >&2
+        exit 1
+    fi
     echo "aitask_skill_verify.sh: no .j2 templates found — nothing to verify."
     exit 0
 fi
@@ -103,8 +238,17 @@ _resolver_key_for() {
 # profile needs no edit here. Top-level profiles only — `local/` profiles are
 # per-user and ship no committed prerenders.
 headless_profiles=()
+# An unreadable profiles dir makes the glob match nothing, and an unreadable
+# profile reads no `headless:` — either would silently drop a headless closure.
+if [[ -d aitasks/metadata/profiles && ! ( -r aitasks/metadata/profiles && -x aitasks/metadata/profiles ) ]]; then
+    DISCOVERY_ERRORS+=("profiles dir unreadable: aitasks/metadata/profiles")
+fi
 for _pf in aitasks/metadata/profiles/*.yaml; do
     [[ -f "$_pf" ]] || continue
+    if [[ ! -r "$_pf" ]]; then
+        DISCOVERY_ERRORS+=("profile unreadable: $_pf")
+        continue
+    fi
     if [[ "$(read_yaml_field "$_pf" headless)" == "true" ]]; then
         headless_profiles+=("$(basename "$_pf" .yaml)")
     fi
@@ -113,6 +257,15 @@ done
 # --- Verification loop ---
 
 failures=0
+closures_discovered=0   # headless (prerender skill, profile, agent) walks attempted
+targets_complete=1      # 0 once a discovery step or any walk-targets call failed
+TARGETS_FILE="$VERIFY_TMP/targets"
+: > "$TARGETS_FILE"
+if (( ${#DISCOVERY_ERRORS[@]} > 0 )); then
+    _report_discovery_errors
+    failures=$((failures + ${#DISCOVERY_ERRORS[@]}))
+    targets_complete=0
+fi
 agents=(claude codex opencode)
 surfaces=(claude codex opencode-cmd opencode-skill)
 
@@ -188,10 +341,27 @@ for tpl in "${templates[@]}"; do
     # remote`, which left the committed task-workflow-remote- closure stale
     # with nothing failing (t888). task-workflow-remote- is committed only as
     # a transitive closure dependency of the headless pickrem/pickweb renders,
-    # so verifying those two transitively covers every committed file in it.
+    # so verifying those two covers every file their closures render. It does NOT
+    # cover a committed file no closure renders any more: walk-verify compares
+    # only the closure's own targets. Those orphans are caught by the headless
+    # prerender dir guard after this loop, from the target union collected here.
     if [[ "$(read_yaml_field "$tpl" prerender_for_headless)" == "true" ]]; then
         for hprofile in "${headless_profiles[@]}"; do
             for agent in "${agents[@]}"; do
+                # Collect this closure's targets FIRST, before the missing-entry
+                # `continue` below: walk-targets renders in memory and needs no
+                # committed file. Collecting after the guard would drop the whole
+                # closure from the union, and a file only it renders (e.g. the
+                # Claude pickrem closure's materialize-active.md) would then be
+                # reported as an orphan to delete (t2430).
+                closures_discovered=$((closures_discovered + 1))
+                if ! "$PYTHON" "$SKILL_TEMPLATE_PY" walk-targets "$tpl" "aitasks/metadata/profiles/${hprofile}.yaml" "$agent" "$REPO_ROOT" \
+                        >>"$TARGETS_FILE" 2>"$VERIFY_TMP/wt.err"; then
+                    printf 'VERIFY_FAIL: %s agent=%s profile=%s closure targets unavailable — orphan check skipped:\n%s\n' \
+                        "$skill" "$agent" "$hprofile" "$(cat "$VERIFY_TMP/wt.err")" >&2
+                    failures=$((failures + 1))
+                    targets_complete=0
+                fi
                 committed="$(agent_skill_dir "$agent" "$skill" "$hprofile")/SKILL.md"
                 if [[ ! -f "$committed" ]]; then
                     printf 'PRERENDER_FAIL: %s: missing committed %s prerender (run aitask_skill_render.sh %s --profile %s --agent %s and commit)\n' \
@@ -242,6 +412,10 @@ else
         esac
     done <<< "$PARITY_OUT"
 fi
+
+# --- Headless prerender dir guard (t2430): orphans, or files with no closure ---
+_headless_dirs_guard "$closures_discovered" "$targets_complete" "$TARGETS_FILE"
+failures=$((failures + HD_GUARD_FAILURES))
 
 if (( failures > 0 )); then
     echo "aitask_skill_verify.sh: $failures failure(s)" >&2

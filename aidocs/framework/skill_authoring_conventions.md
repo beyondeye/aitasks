@@ -37,6 +37,22 @@ mirror. Before releasing, run the same check locally on a `git clone` of the
 commit (never a `git archive` export: the wrapper-parity stage needs git
 metadata) with `AIT_PYTHON=~/.aitask/venv/bin/python`.
 
+walk-verify compares only the files a closure renders, and
+`aitask_skill_rerender.sh` overwrites without deleting. So when a closure stops
+referencing a file, the old prerender stays behind, and the manifest ships every
+tracked file in those dirs. The verifier therefore also lists the files in the
+`lib/headless_prerenders.sh` dirs that exist on disk, tracked or
+untracked-not-ignored. Each one that no headless closure renders fails as
+`PRERENDER_ORPHAN:`. Delete it when a closure shrinks; nothing deletes it for
+you. Populated prerender dirs with no headless closure to check them against
+fail too, as `PRERENDER_FAIL: … no headless closure was discovered`. That
+happens when no profile has `headless: true` or no template sets
+`prerender_for_headless`. A skill dir, template or profile the verifier cannot
+read fails the run as an incomplete discovery, and the verifier then gives
+neither verdict: a closure set missing one closure would call that closure's
+valid files orphans. The closure target list comes from the read-only
+`skill_template.py walk-targets <entry> <profile.yaml> <agent> <repo_root>`.
+
 The verifier also walks each authoring template's dep closure
 to verify every transitive `.md` reference resolves and renders cleanly, and
 asserts each stub surface contains the canonical markers from
@@ -44,10 +60,12 @@ asserts each stub surface contains the canonical markers from
 Read path). The script exits non-zero on any render error, broken closure
 reference, or stub-pattern violation; address every failure before committing.
 
-If no `.j2` templates exist yet, the command prints
+If no `.j2` templates exist yet and the headless prerender dirs are empty, the
+command prints
 `aitask_skill_verify.sh: no .j2 templates found — nothing to verify.` and
-exits 0. `aitask_skill_verify.sh` writes
-nothing to disk; it is safe to run anytime.
+exits 0. With populated prerender dirs it fails instead, as above.
+`aitask_skill_verify.sh` writes nothing in the repository (only a temporary
+directory, removed on exit); it is safe to run anytime.
 
 ## Extract new procedures to their own file
 
