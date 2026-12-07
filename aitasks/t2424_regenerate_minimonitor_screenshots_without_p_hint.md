@@ -12,8 +12,9 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2418
 followup_kind: carry_over
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-02 23:40
-updated_at: 2026-12-03 08:25
+updated_at: 2026-12-07 11:05
 ---
 
 ## Context
@@ -24,3 +25,8 @@ Regenerate both through the `aitask-docs-screenshots` review/apply flow (real TU
 
 ## Verification
 Neither SVG contains `parked/frozen`. `cd website && python3 check_screenshots.py` and `python3 check_links.py --build` pass.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-07T09:06:00Z status=pass attempt=1 type=human
