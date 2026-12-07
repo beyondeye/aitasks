@@ -57,3 +57,8 @@ The switches that produced these numbers removed the work outright. A real chang
 - t2443 — maintenance once per host; t2437's owner recommendation (status server for per-tick derived data) is in the results file.
 - t2444 — sitrep refresh helper cost; a shadow pane adds one `aitask_shadow_capture.sh` per tick, measured in t2437.
 - t2445 — tick beside frozen agents.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-07T21:16:22Z status=pass attempt=1 type=human
