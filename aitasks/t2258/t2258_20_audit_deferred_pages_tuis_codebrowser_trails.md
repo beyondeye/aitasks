@@ -3,11 +3,12 @@ priority: medium
 effort: low
 depends: []
 issue_type: documentation
-status: Ready
+status: Folded
 labels: [documentation, web_site, doc_quality]
+folded_into: 2258_16
 anchor: 2258
 created_at: 2026-12-07 12:55
-updated_at: 2026-12-07 12:55
+updated_at: 2026-12-07 17:19
 ---
 
 ## Context

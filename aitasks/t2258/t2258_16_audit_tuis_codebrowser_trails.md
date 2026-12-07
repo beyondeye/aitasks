@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: medium
+risk_goal_achievement: low
 effort: high
 depends: [t2258_15]
 issue_type: documentation
@@ -10,11 +12,12 @@ active_gates: [risk_evaluated]
 active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
+folded_tasks: [2258_20]
 assigned_to: dario-e@beyond-eye.com
 anchor: 2258
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-04 10:00
-updated_at: 2026-12-07 12:22
+updated_at: 2026-12-07 17:19
 ---
 
 ## Context
@@ -106,6 +109,58 @@ Never add `diffviewer` to any page. Only the last TUI child edits
   plan.
 - `check_links.py --build` exits 0.
 - Every leaf page of this child has `depth:`.
+
+## Merged from t2258_20: audit deferred pages tuis codebrowser trails
+
+
+## Context
+
+Deferred from t2258_16 (TUIs audit: codebrowser + trails). One line on
+`website/content/docs/tuis/board/reference.md` was in that task's plan (unit
+U-L) but could not be edited: the file had uncommitted edits from another
+session at claim time and still had them at the ledger close-out.
+
+## Change
+
+In the `#### By-Trail` section (around line 308 at t2258_16's commit), the
+sentence
+
+> It uses these same trail keys; `m`, `M` and `S` exist only on the board.
+
+is incomplete. The board's By-Trail view also has `#`, `b`, `n`, `c` and the
+search box, and `ait trails` has none of them (code: `aitask_board.py`
+By-Trail bindings around 2315-2327 and 2506-2510; `trails_app.py` binds none).
+Name them too, and link
+`{{< relref "/docs/tuis/trails/reference" >}}#not-available-here`, which lists
+every board-only key with its reason.
+
+## Second change (same page, By-Trail cost table)
+
+The `s` row says the last scan is kept in `.aitask-cache/`, "so only changed
+task files are parsed again and, in most checkouts, only changed trails" are
+fetched. The saving holds only for usable cache entries: a missing or invalid
+entry, an entry for a file or trail the scan could not read cleanly, or a
+cache turned off with `AIT_TRAIL_CACHE=0` means the work is done again, and
+failures are never cached (`lib/trail_discovery_cache.py` module docstring;
+the default directory is `.aitask-cache/trail_discovery/`, moved by
+`AIT_TRAIL_CACHE_DIR`). Qualify the row the way
+`website/content/docs/tuis/trails/reference.md#what-each-refresh-reads` does
+after t2258_16.
+
+## Before editing
+
+- Confirm the file is clean against HEAD (`git status --short` on it). If it
+  is still dirty, do not edit it; find which task owns the uncommitted edits
+  and hand this change to that task with `./ait note`.
+- Re-check the key list in code (the board may have changed).
+- Run `python3 check_links.py --build` in `website/` and
+  `python3 -m pytest tests/test_board_reference_doc_literals.py`.
+
+## Folded Tasks
+
+The following existing tasks have been folded into this task. Their requirements are incorporated in the description above. These references exist only for post-implementation cleanup.
+
+- **t2258_20** (`t2258_20_audit_deferred_pages_tuis_codebrowser_trails.md`)
 
 ## Inbox
 <!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
