@@ -11,8 +11,9 @@ active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2034
+implemented_with: claudecode/fable5_2
 created_at: 2026-12-06 18:56
-updated_at: 2026-12-06 18:57
+updated_at: 2026-12-07 15:26
 ---
 
 ## Goal
@@ -60,3 +61,8 @@ Record a reproducible workload and CPU breakdown, identify what still scales per
 > | Hedge: the figures come from one host over about 8 minutes; maintenance varied between 4.9 and 7.7 cores across two windows. Monitor counts and load are as of that moment.
 
 > **👁 note:read** id=2026-12-07T13:24:32Z.95203799f54e4ab6733242f0 by=t2437 at=2026-12-07T13:24:32Z mode=explicit ids=2026-12-07T10:36:46Z.2f1e18224e30bfcbc5d36d19
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-07T13:26:09Z status=pass attempt=1 type=human
