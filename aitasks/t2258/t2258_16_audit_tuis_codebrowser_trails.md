@@ -100,3 +100,19 @@ Never add `diffviewer` to any page. Only the last TUI child edits
   plan.
 - `check_links.py --build` exits 0.
 - Every leaf page of this child has `depth:`.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2258_15** id=2026-12-07T08:15:23Z.61d17ab2e4b6db305948577c from=t2258_15 from_verified=yes at=2026-12-07T08:15:23Z base=3a607a43922bc37cf5b808c264c21e9ec7431ee9 base_branch=main dirty=yes host=omg16
+>
+> | New link targets on tuis/board/reference.md (t2258_15, main @ 3a607a439). Trails/codebrowser pages can link these instead of restating board detail:
+> | 
+> | - #launch-dialogs: the n / Pick / Brainstorm dialogs, Direct vs Tmux tabs, the minimonitor attempt, and when no dialog opens.
+> | - #sync-results: the sync messages, the 10 s per network step vs the 30 s board deadline, and what sync on refresh still shows.
+> | - #column-management, #marking-and-moving-tasks, #task-relationships.
+> | - #by-trail and its refresh-cost table: `s` re-scans; in most checkouts only changed trails are fetched again, but a linked git worktree without the separate task-data branch fetches every trail. In By-Trail the sync key is `S`.
+> | 
+> | Board code internals (git calls, lock map, settings layers) now live in aidocs/framework/tui_conventions.md "Board code map", not on the site.
+> | 
+> | Advisory: check the anchors against the tree when you pick this up.
