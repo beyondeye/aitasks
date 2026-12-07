@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2258
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-07 18:12
-updated_at: 2026-12-07 22:07
+updated_at: 2026-12-08 00:20
 ---
 
 ## Origin
@@ -60,3 +61,8 @@ t2258_16 audited the codebrowser and trails doc pages against the code.
   tui_conventions code map.
 - Comment: correct it to say the guard is defensive (no current route reaches
   it), or drop the guard.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-07T22:20:36Z status=pass attempt=1 type=human
