@@ -226,6 +226,12 @@ reader acts on and links the example. When two TUIs share one screen, such as a 
 open, its rules go on the one reference page that owns the screen, and the
 how-to pages of both TUIs link there.
 
+A claim that a TUI is read-only, or never writes something, names exactly what
+it never writes and states what it does write, such as a cache. Each workflow a
+key launches gets its own sentence about what it changes, because launched
+workflows differ: one that authors a file may confirm before writing, while a
+pick claims the task at once under a profile that skips the confirmation.
+
 Outside `concepts/`, a short page may end with one section headed "Details",
 written one level above the rest; the page's `depth` is the level of everything
 before that section. Split the page once the details section is longer than the
