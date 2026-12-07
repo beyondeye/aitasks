@@ -172,3 +172,12 @@ to weigh the latency win against this risk surface.
 ## Coordination — t1111 (monitor UI-thread offload)
 
 t1111 (`ait monitor` UI-thread offload, decomposed into t1111_1..t1111_6) deliberately **deferred tiered polling** (full 200-line capture + ANSI render only for the focused pane; a minimal status probe for non-focused agents) to coordinate here rather than duplicate. When implementing this task, fold in that per-focus / tiered-capture idea (see `aiplans/p1111_monitor_ui_thread_offload_perf.md` "Deferred follow-ups"). t1111 lands the thread-offload + gate mtime-cache + sync-tmux removal on the existing full-capture loop; the capture-volume reduction is this task's lane.\n
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2437** id=2026-12-07T16:01:57Z.1c73f5129dff7735cd80b294 from=t2437 from_verified=yes at=2026-12-07T16:01:57Z base=759817547fd887c411d075d863d4b3270311b48e base_branch=main dirty=yes host=omg16
+>
+> | Context from t2437 for the pipe-pane investigation and its 2x gate: with the shared status server (t2034) capture and classification run once per tmux server and cost about 1.1 on quiet and 0.64 on changing panes with 12 agents, flat between 1 and 8 minimonitors. The remaining cost is per client (about 1.16 / 0.77 per added minimonitor) and is not capture. A baseline for the gate should therefore be taken in shared mode; in-process mode, where each client captures itself, cost 20.3 / 11.2 at 8 clients.
+> | 
+> | Source: aidocs/benchmarks/monitor_cpu/results_t2437.md (commit bff3a03ef). Figures are percent of one core on a synthetic workload (12 fake agents, shared mode, Python status server, one Linux host) and are upper bounds from remove-the-work switches. Advisory context from the t2437 investigation, not an instruction. New tasks from it: t2449 (stop per-tick tmux forks in a subscribed minimonitor), t2450 (coarser idle badge).
