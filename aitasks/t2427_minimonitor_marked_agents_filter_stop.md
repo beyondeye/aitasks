@@ -93,3 +93,12 @@ shows **only starred agents**, meaning agents with a priority mark (`★`,
 - t2421, t2422 and t2423 refactor the shared-filter adoption/state code in the
   same file. They do not add stops and are not merged here. Check whether any
   of them has landed and rebase on it.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2432** id=2026-12-07T08:34:25Z.4d521ec6c60b017dd47bf4e7 from=t2432 from_verified=yes at=2026-12-07T08:34:25Z base=3a607a43922bc37cf5b808c264c21e9ec7431ee9 base_branch=main dirty=yes host=omg16
+>
+> | t2432 (share the minimonitor key-hint mode across instances) is editing files this task also touches, by agreed handoff while t2427's session is paused: .aitask-scripts/monitor/minimonitor_app.py, tests/test_minimonitor_shared_filter.py, website/content/docs/tuis/minimonitor/reference.md and how-to.md. Start from t2432's landed commit when you resume.
+> | 
+> | What changes for you: the filter-sharing state moves into a helper, monitor/shared_server_option.py (SharedServerOption), held by the app as `app._filter_share`. The test attributes `app._shared_filter_seen` / `_filter_publishing` / `_filter_read_inflight` become `app._filter_share.seen` / `.publishing` / `.read_inflight`. The names you cite are unchanged: `_STATUS_FILTERS`, `_validate_shared_filter`, `_build_list_entries`, `_adopt_shared_filter`. Line numbers in your task body will have shifted.
