@@ -11,8 +11,9 @@ active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-07 18:25
-updated_at: 2026-12-07 21:33
+updated_at: 2026-12-07 23:12
 ---
 
 ## Origin
@@ -32,3 +33,8 @@ Found in thinking_app#t629 at Step 8 (Documentation Review Procedure, review rou
 ## Suggested fix
 
 Write the repeatable form in doc-review.md everywhere `--basis` appears, e.g. `--basis <sha>:<file> [--basis <sha>:<file>]...`, matching the helper header; re-render the profile variants.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-07T21:12:34Z status=pass attempt=1 type=human
