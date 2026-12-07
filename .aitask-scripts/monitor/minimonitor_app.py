@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import functools
 import os
 import re
 import subprocess
@@ -76,6 +77,7 @@ from monitor import review_loop_log  # noqa: E402  (durable disarm/hold record, 
 from monitor.tmux_control import TmuxControlState  # noqa: E402
 import agent_marks  # noqa: E402
 from monitor.sitrep_close import SitrepCloseMixin  # noqa: E402
+from monitor.shared_server_option import SharedServerOption  # noqa: E402  (t2432)
 from monitor.monitor_shared import (  # noqa: E402
     _TASK_ID_RE, GateSummaryCache, TaskInfoCache, TaskDetailDialog,
     workflow_phase,
@@ -1203,12 +1205,22 @@ _OTHER_PANE_FILTERS = frozenset({"all", "active"})
 
 #: The filter every minimonitor on this tmux server shares (t2418): a
 #: SERVER-scoped user option, written on a filter keypress and read by each
-#: instance off the input path (see `_kick_shared_filter_read`). It is reached
-#: through the monitor's own gateway client, so it lives on the server the
-#: minimonitor lists agents from (`AITASKS_TMUX_SOCKET` / `-L ait`), and it dies
-#: with that server. tmux stores it verbatim, tabs and all — every read goes
-#: through `_validate_shared_filter`.
+#: instance off the input path (see `_kick_shared_filter_read`; the transport is
+#: `SharedServerOption`, t2432). It is reached through the monitor's own gateway
+#: client, so it lives on the server the minimonitor lists agents from
+#: (`AITASKS_TMUX_SOCKET` / `-L ait`), and it dies with that server. tmux stores
+#: it verbatim, tabs and all — every read goes through `_validate_shared_filter`.
 MINIMONITOR_FILTER_OPTION = "@aitask_minimonitor_filter"
+#: The key-hint band mode every minimonitor on this tmux server shares (t2432),
+#: `collapsed` or `full`, on the same transport as the filter. Precedence: the
+#: server option is the LIVE value whenever it is set; `userconfig.yaml`
+#: (`minimonitor_key_hints`, per repo) is only the default a minimonitor starts
+#: with, and keeps when the server holds no value. `x` writes both — the server
+#: so the change is live, userconfig so it is remembered across restarts.
+#: Adopting a peer's value never writes userconfig: a pane from repo B must not
+#: rewrite repo A's saved default, and N panes must not all write the file.
+MINIMONITOR_KEY_HINTS_OPTION = "@aitask_minimonitor_key_hints"
+_KEY_HINT_MODES = ("collapsed", "full")
 #: How long a filter keypress made before this instance's first shared read
 #: waits for that read before it steps from the local value instead (seconds).
 #: Above the gateway's worst case for one read (a control timeout plus a
@@ -1228,6 +1240,17 @@ def _validate_shared_filter(raw: str) -> str:
     """
     value = (raw or "").strip()
     return value if value in _STATUS_FILTERS else "all"
+
+
+def _validate_shared_key_hints(raw: str | None) -> str | None:
+    """The shared option's value as a key-hint mode, or `None` = not set.
+
+    Unlike the filter there is no safe default to fall back to: an unset,
+    empty or unknown value (garbage, another version's mode) leaves the local
+    mode alone — the band only changes layout and can never hide agents.
+    """
+    value = (raw or "").strip()
+    return value if value in _KEY_HINT_MODES else None
 
 # "No precomputed phase" inside `_agent_card_text` (t2217): `None` is a real
 # phase value there (it renders no phase half of the row).
@@ -1340,40 +1363,23 @@ class MiniMonitorApp(
     # filter is never invisible. CLASS defaults for the `__new__`-built-test
     # reason above.
     #
-    # The sharing state (t2418):
-    # * `_shared_filter_seen` — the last shared value this instance read or
-    #   successfully wrote; `None` = unknown, so the next fresh successful read
-    #   is authoritative (startup, and after a failed publish).
-    # * `_filter_share_gen` — bumped on every local filter change and every
-    #   publish completion; a read whose gen moved while it was out is stale.
-    # * `_filter_publishing` / `_filter_publish_want` — the one publisher worker
-    #   and the newest value it must write; `_filter_read_inflight` — the one
-    #   reader worker.
+    # The sharing state (t2418): the transport — the last value seen, the
+    # staleness generation, the one publisher and the one reader, and the
+    # change/accepted numbering quit relies on — lives in `_filter_share`, a
+    # `SharedServerOption` (t2432; see that module). What stays here is what
+    # is specific to the filter:
     # * `_filter_synced` — the first shared read has answered (or failed, or
     #   timed out at `FILTER_SYNC_DEADLINE`). Until then a keypress only queues
     #   its step in `_filter_pending_steps`: stepping from the local default
     #   would publish a value derived from `all` over whatever the server holds.
-    # * `_filter_change_seq` — numbers every local filter change; the publisher
-    #   tags each write with it (`_filter_publish_want_seq`) and records the
-    #   newest one tmux ACCEPTED in `_filter_shared_seq`. That is the write's
-    #   real outcome: `seen == status` cannot tell a write that landed from a
-    #   failed one followed by a reconciling read.
     # * `_filter_request_seq` — numbers every filter KEYPRESS, queued or not.
     #   A pending quit is bound to the value at the moment Quit was pressed
     #   (`_quit_confirm_request`): any later keypress cancels that quit and
     #   voids its "Quit again quits at once" confirmation, so a quit can never
     #   act on a filter request the user made after it.
-    _shared_filter_seen: str | None = None
-    _filter_share_gen: int = 0
-    _filter_publishing: bool = False
-    _filter_publish_want: str | None = None
-    _filter_read_inflight: bool = False
     _filter_synced: bool = False
     _filter_pending_steps: int = 0
     _filter_sync_timer = None
-    _filter_change_seq: int = 0
-    _filter_publish_want_seq: int = 0
-    _filter_shared_seq: int = 0
     _filter_request_seq: int = 0
     _quit_confirm_request: int | None = None
     _quit_wait_active: bool = False
@@ -1390,6 +1396,31 @@ class MiniMonitorApp(
     # `{pane_id: (task info, phase)}` for the build in progress only — see
     # `_agent_card_text`.
     _build_phases: dict = {}
+
+    # The two server options this instance shares (t2432). Built lazily, on
+    # first use, so an App a test builds with `__new__` still gets one. The
+    # callbacks look the app method up at call time, so a test that patches
+    # one on the instance is honoured.
+    @functools.cached_property
+    def _filter_share(self) -> SharedServerOption:
+        return SharedServerOption(
+            self, MINIMONITOR_FILTER_OPTION, _validate_shared_filter,
+            read_group="mini-filter-read", publish_group="mini-filter-share",
+            on_value=lambda value: self._on_shared_filter_read(value),
+            on_publish_failed=lambda reason: self._on_filter_publish_failed(reason),
+            on_answered=lambda: self._resolve_filter_sync(),
+        )
+
+    @functools.cached_property
+    def _key_hints_share(self) -> SharedServerOption:
+        # No first-read gate and no quit wait (unlike the filter): the band
+        # only changes layout and can never hide agents.
+        return SharedServerOption(
+            self, MINIMONITOR_KEY_HINTS_OPTION, _validate_shared_key_hints,
+            read_group="mini-hints-read", publish_group="mini-hints-share",
+            on_value=lambda value: self._on_shared_key_hints_read(value),
+            on_publish_failed=lambda reason: self._on_key_hints_publish_failed(reason),
+        )
 
     CSS = """
     /* Top chrome. NEVER re-add `dock:` to any of these four (t1499). Textual
@@ -2064,11 +2095,25 @@ class MiniMonitorApp(
             return str(hints.content).count("\n") + 1
 
     def action_toggle_key_hints(self) -> None:
-        """``x`` — collapse the band to one line, or expand it again."""
+        """``x`` — collapse the band to one line, or expand it again.
+
+        Shared with every minimonitor on the tmux server (t2432): the new mode
+        is published as an ABSOLUTE value, and also saved to userconfig as the
+        default for minimonitors started later (see
+        `MINIMONITOR_KEY_HINTS_OPTION` for the precedence). The publish is
+        asynchronous: a peer adopts the mode when a read issued after the
+        write has reached tmux is answered; a refresh issues no read while its
+        previous one is still out. With no monitor (not
+        running under tmux) there is no server to share with, so nothing is
+        published and nothing warns.
+        """
         self._key_hints_collapsed = not self._hints_collapsed()
         with contextlib.suppress(NoMatches):
             self._sync_key_hints_text()
         self._schedule_short_mode_refresh()
+        if getattr(self, "_monitor", None) is not None:
+            self._key_hints_share.publish(
+                "collapsed" if self._key_hints_collapsed else "full")
         try:
             userconfig_persist.set_minimonitor_key_hints_collapsed(
                 self._key_hints_collapsed
@@ -2078,6 +2123,41 @@ class MiniMonitorApp(
             # for the next minimonitor is lost. A malformed userconfig raises
             # here BEFORE anything is written, so it is never overwritten.
             self.notify(f"Key-hint mode not saved: {exc}", severity="warning")
+
+    # -- Shared key-hint mode (t2432) ------------------------------------------
+    #
+    # The transport is `_key_hints_share` (a `SharedServerOption`, kicked from
+    # every refresh). A new minimonitor composes with its userconfig default
+    # and switches to the server's mode when a read returns a valid one (a
+    # failed read, or an unset/unknown value, changes nothing) — there is
+    # deliberately no first-read gate, so that default can show briefly.
+
+    def _on_shared_key_hints_read(self, value: str) -> None:
+        """A valid mode another minimonitor set (or one set before start)."""
+        collapsed = value == "collapsed"
+        if collapsed != self._hints_collapsed():
+            self._adopt_shared_key_hints(collapsed)
+
+    def _adopt_shared_key_hints(self, collapsed: bool) -> None:
+        """Apply a peer's mode: band text, ``collapsed`` class and short mode.
+
+        Layout only — no list refresh and no toast (one per pane would be
+        noise), and never a userconfig write (see
+        `MINIMONITOR_KEY_HINTS_OPTION`).
+        """
+        self._key_hints_collapsed = collapsed
+        with contextlib.suppress(NoMatches):
+            self._sync_key_hints_text()
+        self._schedule_short_mode_refresh()
+
+    def _on_key_hints_publish_failed(self, reason: str) -> None:
+        """The mode could not be written to the server. The local mode stays;
+        the next read reconciles it with the server's value, if it holds one."""
+        with contextlib.suppress(Exception):
+            self.log(f"minimonitor key-hint mode share failed: {reason}")
+        with contextlib.suppress(Exception):
+            self.notify("Key-hint mode could not be shared with the other "
+                        "minimonitors", severity="warning", timeout=5)
 
     def action_show_key_help(self) -> None:
         """``H`` — every key with a paragraph each, in a scrollable modal."""
@@ -2276,6 +2356,9 @@ class MiniMonitorApp(
             # The shared filter (t2418): a sync kick of one read worker, never
             # awaited — an adopted value arrives through its own refresh.
             self._kick_shared_filter_read()
+            # The shared key-hint mode (t2432), the same way; an adopted mode
+            # re-lays out the band itself.
+            self._key_hints_share.kick_read()
 
             # No focus snapshot here (t2183): the selection is read when it is
             # restored, after every await below. A click during the capture
@@ -4024,91 +4107,27 @@ class MiniMonitorApp(
         # The newest press wins: a second press before the tick lands simply
         # retargets the navigation.
         self._filter_nav_target = new
-        # Share it (t2418). The gen bump makes any read already out stale, so
-        # it cannot adopt the pre-press value and revert this press.
-        self._filter_share_gen += 1
-        self._filter_change_seq += 1
-        self._filter_publish_want = new
-        self._filter_publish_want_seq = self._filter_change_seq
-        self._kick_filter_publish()
+        # Share it (t2418). The publish bumps the share's generation, so a
+        # read already out is stale and cannot adopt the pre-press value and
+        # revert this press.
+        self._filter_share.publish(new)
         self.notify(f"Filter: {new}", timeout=3)
         self._set_filter_banner()
         self.call_later(self._refresh_data)
 
     # -- Shared filter (t2418) -------------------------------------------------
     #
-    # Both tmux calls run in their OWN workers and nothing awaits them on the
-    # input path: in FALLBACK mode a keypress's `call_later(self._refresh_data)`
-    # runs inline on the App message pump, and the gateway can spend a control
+    # The transport is `_filter_share` (a `SharedServerOption`, t2432). Both
+    # tmux calls run in their OWN workers and nothing awaits them on the input
+    # path: in FALLBACK mode a keypress's `call_later(self._refresh_data)` runs
+    # inline on the App message pump, and the gateway can spend a control
     # timeout plus a subprocess timeout on one call.
 
-    def _kick_filter_publish(self) -> None:
-        """Start the one publisher worker unless it is already running (it
-        picks up `_filter_publish_want` itself). Sync; never awaits."""
-        if self._filter_publishing:
-            return
-        self._filter_publishing = True
-        coro = self._publish_filter_loop()
-        try:
-            self.run_worker(coro, group="mini-filter-share",
-                            exclusive=False, exit_on_error=False)
-        except Exception:
-            # Never strand the flag, and treat "could not even start" exactly
-            # like a failed write: the local filter is not what the server
-            # holds, so the next fresh read decides.
-            coro.close()
-            self._filter_publishing = False
-            self._on_filter_publish_failed("could not start the share")
-
-    async def _publish_filter_loop(self) -> None:
-        """Write the newest wanted filter until nothing newer is wanted.
-
-        One writer, in press order, so rapid presses never land in tmux out
-        of order; only the LAST attempt's outcome decides `seen`.
-        """
-        attempted: str | None = None
-        attempted_seq = 0
-        ok = False
-        reason = ""
-        try:
-            # By change number, not value: a cycle that wraps back to the value
-            # already being written is still a change to write and report.
-            while (self._filter_publish_want is not None
-                   and self._filter_publish_want_seq != attempted_seq):
-                value = attempted = self._filter_publish_want
-                attempted_seq = self._filter_publish_want_seq
-                monitor = self._monitor
-                if monitor is None:
-                    ok, reason = False, "no monitor"
-                    continue
-                try:
-                    rc, _out = await monitor.tmux_run_async(
-                        ["set-option", "-s", MINIMONITOR_FILTER_OPTION, value],
-                        timeout=2,
-                    )
-                except Exception as exc:  # noqa: BLE001 - a failed share, not a crash
-                    ok, reason = False, repr(exc)
-                    continue
-                ok, reason = rc == 0, f"tmux rc {rc}"
-            if attempted is not None:
-                if ok:
-                    self._shared_filter_seen = attempted
-                    # A newer write covers every older change.
-                    self._filter_shared_seq = max(self._filter_shared_seq,
-                                                  attempted_seq)
-                else:
-                    self._on_filter_publish_failed(reason)
-        finally:
-            self._filter_publishing = False
-            self._filter_share_gen += 1
-
     def _on_filter_publish_failed(self, reason: str) -> None:
-        """The one reconciliation for "the server does not hold the filter
-        this pane shows": forget what was seen, so the next read issued after
-        this point adopts the server's value even if it never changed —
-        otherwise change detection would leave this pane diverged forever."""
-        self._shared_filter_seen = None
-        self._filter_share_gen += 1
+        """A filter write did not reach tmux. The share has already forgotten
+        what it saw (its one reconciliation), so the next read issued after
+        this point adopts the server's filter even if it never changed; this
+        only reports it."""
         with contextlib.suppress(Exception):
             self.log(f"minimonitor filter share failed: {reason}")
         with contextlib.suppress(Exception):
@@ -4119,64 +4138,25 @@ class MiniMonitorApp(
         """Start one read of the shared filter, off the input path (t2418).
 
         Called synchronously from every refresh; the refresh never waits for
-        it. Skipped while a read is out or a publish is in flight (a read
-        racing our own write could only be stale).
+        it. Any answer from tmux — the value, a refusal, an exception —
+        resolves the first-read wait (`_resolve_filter_sync`); a read that
+        never reached tmux (no monitor yet) leaves it to the deadline timer.
         """
-        if self._filter_read_inflight or self._filter_publishing:
+        self._filter_share.kick_read()
+
+    def _on_shared_filter_read(self, value: str) -> None:
+        """A fresh, current shared filter that differs from the one last seen
+        (the share already dropped stale and unchanged reads)."""
+        if value == self._status_filter:
             return
-        self._filter_read_inflight = True
-        coro = self._read_shared_filter()
-        try:
-            self.run_worker(coro, group="mini-filter-read",
-                            exclusive=False, exit_on_error=False)
-        except Exception:
-            coro.close()
-            self._filter_read_inflight = False
-
-    async def _read_shared_filter(self) -> None:
-        """Read the shared option and adopt it when it changed elsewhere.
-
-        Any answer from tmux — the value, a refusal, an exception — resolves
-        the first-read wait (`_resolve_filter_sync`); a read that never reached
-        tmux (no monitor yet) leaves it to the deadline timer.
-        """
-        answered = False
-        try:
-            gen = self._filter_share_gen
-            monitor = self._monitor
-            if monitor is None:
-                return
-            try:
-                rc, out = await monitor.tmux_run_async(
-                    ["show-options", "-sqv", MINIMONITOR_FILTER_OPTION],
-                    timeout=2,
-                )
-            except Exception:  # noqa: BLE001 - no information, not an error
-                answered = True
-                return
-            answered = True
-            if rc != 0:
-                return
-            if gen != self._filter_share_gen or self._filter_publishing:
-                # Issued before a keypress, or raced a publish: stale.
-                return
-            value = _validate_shared_filter(out)
-            if value == self._shared_filter_seen:
-                return
-            self._shared_filter_seen = value
-            if value == self._status_filter:
-                return
-            if not self._filter_synced and (
-                    self._filter_pending_steps % len(_STATUS_FILTERS)):
-                # A queued keypress steps from this value at once (in the
-                # `finally`); rendering it first would only flash it.
-                self._status_filter = value
-            else:
-                self._adopt_shared_filter(value)
-        finally:
-            self._filter_read_inflight = False
-            if answered:
-                self._resolve_filter_sync()
+        if not self._filter_synced and (
+                self._filter_pending_steps % len(_STATUS_FILTERS)):
+            # A queued keypress steps from this value at once (the share's
+            # `on_answered` resolves the sync); rendering it first would only
+            # flash it.
+            self._status_filter = value
+        else:
+            self._adopt_shared_filter(value)
 
     def _filter_step_queued(self) -> bool:
         """A keypress is waiting for the first shared read (no write yet)."""
@@ -4186,7 +4166,7 @@ class MiniMonitorApp(
     def _filter_share_outstanding(self) -> bool:
         """A local filter change has not reached tmux yet: a write is in
         flight, or a step is still queued behind the first read."""
-        return self._filter_publishing or self._filter_step_queued()
+        return self._filter_share.publishing or self._filter_step_queued()
 
     def action_quit(self) -> None:
         """Quit — but give a filter change not yet shared a bounded chance to
@@ -4233,7 +4213,7 @@ class MiniMonitorApp(
         # Shared means the NEWEST change reached tmux — not merely some write
         # this quit saw land.
         if (not self._filter_share_outstanding()
-                and self._filter_shared_seq == self._filter_change_seq):
+                and self._filter_share.newest_shared()):
             self.exit()
             return
         # Not shared — timed out, or tmux refused it. Stay open so the user

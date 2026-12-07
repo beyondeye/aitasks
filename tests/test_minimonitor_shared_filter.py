@@ -109,7 +109,7 @@ async def _drain(app, pilot, frames=80):
     """Let every filter worker and the refresh it dispatched finish."""
     for _ in range(frames):
         await pilot.pause()
-        if not (app._filter_read_inflight or app._filter_publishing
+        if not (app._filter_share.read_inflight or app._filter_share.publishing
                 or app._refresh_inflight or _filter_workers(app)):
             break
     await F._settle(pilot)
@@ -152,7 +152,7 @@ class AdoptionTests(unittest.TestCase):
         async def scenario(app, pilot, notes):
             await pilot.press("shift+right")
             await _drain(app, pilot)
-            return app._shared_filter_seen
+            return app._filter_share.seen
 
         seen = _boot(store, scenario)
         self.assertEqual(store.value, "active")
@@ -189,7 +189,7 @@ class AdoptionTests(unittest.TestCase):
 
     def test_an_unset_option_means_all(self):
         async def scenario(app, pilot, notes):
-            return app._status_filter, app._shared_filter_seen
+            return app._status_filter, app._filter_share.seen
 
         self.assertEqual(_boot(OptionStore(None), scenario), ("all", "all"))
 
@@ -232,7 +232,7 @@ class PublishTests(unittest.TestCase):
             pressed = app._status_filter
             store.set_gate.set()
             await _drain(app, pilot)
-            return pressed, app._shared_filter_seen
+            return pressed, app._filter_share.seen
 
         pressed, seen = _boot(store, scenario)
         self.assertEqual(pressed, "IMPLEMENT")
@@ -252,7 +252,7 @@ class PublishTests(unittest.TestCase):
             store.set_rc = 1
             await pilot.press("shift+right")
             await _drain(app, pilot)
-            after_press = (app._status_filter, app._shared_filter_seen,
+            after_press = (app._status_filter, app._filter_share.seen,
                            [n for n in notes if n[1] == "warning"])
             await _tick(app, pilot)
             return after_press, app._status_filter, _banner(app)
@@ -280,7 +280,7 @@ class PublishTests(unittest.TestCase):
             await F._settle(pilot)
             store.show_gate.set()
             await _drain(app, pilot)
-            return app._status_filter, app._shared_filter_seen
+            return app._status_filter, app._filter_share.seen
 
         now, seen = _boot(store, scenario)
         self.assertEqual(now, "active", "a pre-failure read was applied")
@@ -334,7 +334,7 @@ class SchedulingFailureTests(unittest.TestCase):
             raised = self._fail_group_once(app, "mini-filter-read")
             calls = store.show_calls
             app._kick_shared_filter_read()
-            stranded = app._filter_read_inflight
+            stranded = app._filter_share.read_inflight
             store.value = "POSTIMPL"
             app._kick_shared_filter_read()
             await _drain(app, pilot)
@@ -359,8 +359,8 @@ class SchedulingFailureTests(unittest.TestCase):
 
             def failed(reason):
                 real(reason)
-                at_failure.append((app._status_filter, app._filter_publishing,
-                                   app._shared_filter_seen))
+                at_failure.append((app._status_filter, app._filter_share.publishing,
+                                   app._filter_share.seen))
 
             app._on_filter_publish_failed = failed
             await pilot.press("shift+right")
@@ -368,7 +368,7 @@ class SchedulingFailureTests(unittest.TestCase):
             # issues the fresh read that reconciles; one more tick is a no-op.
             await _tick(app, pilot)
             return (at_failure, [n for n in notes if n[1] == "warning"],
-                    app._status_filter, app._filter_publishing)
+                    app._status_filter, app._filter_share.publishing)
 
         at_failure, warns, now, publishing = self._no_unawaited_coroutines(
             lambda: _boot(store, scenario))
@@ -388,7 +388,7 @@ class OffInputPathTests(unittest.TestCase):
             store.value = "IMPLEMENT"
             store.show_gate = asyncio.Event()
             await asyncio.wait_for(app._refresh_data(scan=False), timeout=5)
-            pending = app._filter_read_inflight
+            pending = app._filter_share.read_inflight
             store.show_gate.set()
             await _drain(app, pilot)
             return pending, app._status_filter
@@ -456,22 +456,24 @@ async def _drain_reader(app, pilot, frames=80):
     """Wait for the reader alone (a refresh is held off by the test)."""
     for _ in range(frames):
         await pilot.pause()
-        if not app._filter_read_inflight and not any(
+        if not app._filter_share.read_inflight and not any(
                 w.group == "mini-filter-read" for w in _filter_workers(app)):
             return
+
+
+class _UnguardedShare(mm.SharedServerOption):
+    """The share with its generation pinned: it never moves."""
+
+    gen = property(lambda self: 0, lambda self, value: None)
 
 
 class _UnguardedHost(F._Host):
     """NEGATIVE CONTROL: the stale-read discard patched out — the generation
     never moves, so a read issued before a keypress looks current."""
 
-    @property
-    def _filter_share_gen(self):
-        return 0
-
-    @_filter_share_gen.setter
-    def _filter_share_gen(self, value):
-        pass
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._filter_share.__class__ = _UnguardedShare
 
 
 class StaleReadRaceTests(unittest.TestCase):
@@ -499,7 +501,7 @@ class StaleReadRaceTests(unittest.TestCase):
             await pilot.press("shift+right")
             await F._settle(pilot)
             during = (app._status_filter, _banner(app),
-                      app._filter_read_inflight)
+                      app._filter_share.read_inflight)
             await _drain_publish(app, pilot)
             written = store.value
             store.show_gate.set()
@@ -535,7 +537,7 @@ class StaleReadRaceTests(unittest.TestCase):
 async def _drain_publish(app, pilot, frames=80):
     for _ in range(frames):
         await pilot.pause()
-        if not app._filter_publishing:
+        if not app._filter_share.publishing:
             return
 
 
@@ -652,7 +654,7 @@ class QuitTests(unittest.TestCase):
             else:
                 for _ in range(100):
                     await asyncio.sleep(0.02)
-                    if not app._filter_publishing and not _filter_workers(app):
+                    if not app._filter_share.publishing and not _filter_workers(app):
                         break
                     if any("press q again" in n[0] for n in notes):
                         break
@@ -736,7 +738,7 @@ class QuitTests(unittest.TestCase):
             def failed_then_reconciled(reason):
                 real(reason)
                 # The reconciling read, landing before quit's next poll.
-                app._shared_filter_seen = "PLAN"
+                app._filter_share.seen = "PLAN"
                 app._status_filter = "PLAN"
 
             app._on_filter_publish_failed = failed_then_reconciled
@@ -749,7 +751,7 @@ class QuitTests(unittest.TestCase):
             for _ in range(20):
                 await asyncio.sleep(0.02)
             return (list(exits), list(store.writes),
-                    app._shared_filter_seen == app._status_filter,
+                    app._filter_share.seen == app._status_filter,
                     [n for n in notes if "quit anyway" in n[0]])
 
         exits, writes, old_check, warns = _boot(store, scenario)
@@ -811,9 +813,9 @@ class QuitTests(unittest.TestCase):
                     store.set_rc = 1
                     await pilot.press("shift+right")
                     store.set_gate = asyncio.Event()
-                    app._filter_publishing = True      # a write "in flight"
+                    app._filter_share.publishing = True      # a write "in flight"
                     app.action_quit()
-                    app._filter_publishing = False
+                    app._filter_share.publishing = False
                     await _drain(app, pilot)
                     for _ in range(20):
                         await asyncio.sleep(0.02)

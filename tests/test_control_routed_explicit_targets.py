@@ -60,6 +60,18 @@ TARGET_FREE = {
     "delete-buffer": ("-b", "names a paste buffer, which belongs to the server"),
 }
 
+#: Server-option forms: ``verb -> the flag word that must come right after the
+#: verb``. A server option (`-s`) lives in the server's own table, so the helper
+#: session the control client sits in is irrelevant and there is no session to
+#: name. Only these exact positions count: tmux stops reading flags at `--` or
+#: at the first operand, so a `-s` anywhere later is an option name or a value
+#: (``['set-option', '--', '@x', '-s']`` writes ``-s`` to a SESSION option).
+#: The minimonitor's shared filter and key-hint mode (t2418, t2432).
+SERVER_OPTION_FORMS = {
+    "set-option": "-s",
+    "show-options": "-sqv",
+}
+
 #: Functions whose target-free commands are deliberate: they ask the control
 #: client about the session IT is in. ``(file, function) -> reason``.
 SELF_QUERIES = {
@@ -115,6 +127,12 @@ def _literal_problem(node: ast.List) -> str | None:
     if "-t" in consts:
         return None
     verb = consts[0] if consts else ""
+    elts = node.elts
+    if (verb in SERVER_OPTION_FORMS and len(elts) > 1
+            and isinstance(elts[0], ast.Constant) and elts[0].value == verb
+            and isinstance(elts[1], ast.Constant)
+            and elts[1].value == SERVER_OPTION_FORMS[verb]):
+        return None
     if verb in TARGET_FREE:
         flag, _reason = TARGET_FREE[verb]
         if flag is None or flag in consts:
@@ -301,6 +319,30 @@ class ScannerSelfControlTest(unittest.TestCase):
             "    m.tmux_run(['delete-buffer', '-b', 'x'])\n"
             "    m.request_sync(['list-sessions', '-F', '#S'])\n")
         self.assertEqual(found, [])
+
+    def test_server_options_pass_and_session_options_are_flagged(self):
+        found = self.run_on(
+            "def f(m, v):\n"
+            "    m.tmux_run(['set-option', '-s', '@x', v])\n"
+            "    m.tmux_run(['show-options', '-sqv', '@x'])\n")
+        self.assertEqual(found, [])
+        found = self.run_on(
+            "def f(m, v):\n"
+            "    m.tmux_run(['set-option', '-g', '@x', v])\n"
+            "    m.tmux_run(['show-options', '-gqv', '@x'])\n")
+        self.assertEqual([k for k, _ in found], ["untargeted", "untargeted"])
+
+    def test_a_server_flag_outside_the_flag_position_is_flagged(self):
+        """`-s` after `--` or after an operand is a name or a value, not the
+        server flag: each of these acts on a session option."""
+        for argv in ("['set-option', '--', '@x', '-s']",
+                     "['set-option', '@x', '-s']",
+                     "['set-option', '-g', '@x', '-s']",
+                     "['show-options', '-q', '@x', '-sqv']",
+                     "['show-options', '--', '-sqv']"):
+            with self.subTest(argv=argv):
+                found = self.run_on(f"def f(m):\n    m.tmux_run({argv})\n")
+                self.assertEqual([k for k, _ in found], ["untargeted"])
 
     def test_list_panes_without_dash_a_is_flagged(self):
         found = self.run_on("def f(m):\n    m.tmux_run(['list-panes', '-F', 'x'])\n")

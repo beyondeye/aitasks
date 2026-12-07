@@ -202,10 +202,10 @@ The filter is shared by every minimonitor on the tmux server: change it in one p
 
 The key hints at the bottom of the pane take about ten rows of a short minimonitor pane.
 
-1. Press **x** to collapse them to one line, `x:keys H:help`, and give the rows to the agent list. Press **x** again to bring them back. Every minimonitor you open afterwards starts the same way; the [Key hints]({{< relref "/docs/tuis/minimonitor/reference" >}}#key-hints) reference says where the choice is saved.
+1. Press **x** to collapse them to one line, `x:keys H:help`, and give the rows to the agent list. Press **x** again to bring them back. Every other minimonitor on the tmux server follows when one of its refreshes reads the new mode from the server, and every minimonitor you open afterwards starts the same way; the [Key hints]({{< relref "/docs/tuis/minimonitor/reference" >}}#key-hints) reference says where the choice is kept.
 2. Press **H** (Shift+h) to open the full key help, every key with a short explanation. Scroll it with the arrow keys or Page Up / Page Down, and close it with **Esc**, **q** or **H**.
 
-If the choice cannot be saved, the hints still collapse in this minimonitor and a warning says so. The hints and the help always show the keys you bound with **?**, the shortcut editor, and a long binding such as `ctrl+y` is shown as `^y`. In a short pane with banners above the list, the full hints shrink to their first two rows, which with the default keys still show `x` and `H`.
+If the choice cannot be saved or shared, the hints still collapse in this minimonitor and a warning says so. The hints and the help always show the keys you bound with **?**, the shortcut editor, and a long binding such as `ctrl+y` is shown as `^y`. In a short pane with banners above the list, the full hints shrink to their first two rows, which with the default keys still show `x` and `H`.
 
 ### How to Quit
 

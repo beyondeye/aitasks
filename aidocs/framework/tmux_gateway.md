@@ -492,17 +492,27 @@ helper session by the control client that creates it, in the same command list
 as `new-session`. It marks a helper this framework owns. Read it only with
 `tmux_exec.control_helper_owned` (see *Exec strategy*); it dies with the session.
 
-One **server** option belongs here as well: `@aitask_minimonitor_filter`, the
-list filter shared by every minimonitor on a tmux server (`all`, `active`,
-`PLAN`, `IMPLEMENT`, `POSTIMPL`, `inactive`). The minimonitor writes it with
-`set-option -s` when the user cycles the filter and reads it with
-`show-options -sqv`, both through its monitor's `tmux_run_async`, in workers its
-refresh never awaits. It is never cleared: it dies with the server, and an
-unset option reads rc 0 and empty, which means `all`. tmux stores any string, so
-the reader validates (`_validate_shared_filter`): an unknown value reads `all`,
-the value that hides nothing. The server table is separate from the global
-session table (`-g`), so no session option of the same name can shadow it.
-Pinned against a real server in `tests/test_minimonitor_shared_filter_live.py`.
+Two **server** options belong here as well, both shared by every minimonitor
+on a tmux server through one transport, `monitor/shared_server_option.py`
+(`SharedServerOption`):
+
+- `@aitask_minimonitor_filter`, the list filter (`all`, `active`, `PLAN`,
+  `IMPLEMENT`, `POSTIMPL`, `inactive`). An unset option reads `all`, and so does
+  any unknown value (`_validate_shared_filter`), the value that hides nothing.
+- `@aitask_minimonitor_key_hints`, the key-hint band mode (`collapsed`,
+  `full`). An unset, empty or unknown value is "not set"
+  (`_validate_shared_key_hints`): the instance keeps its own mode, which starts
+  as the per-user `minimonitor_key_hints` value in `userconfig.yaml`.
+
+The minimonitor writes each one with `set-option -s` when the user changes it
+(the filter keys, `x`) and reads it with `show-options -sqv`, both through its
+monitor's `tmux_run_async`, in workers its refresh never awaits. Neither is ever
+cleared: they die with the server, and an unset option reads rc 0 and empty.
+tmux stores any string, so every read is validated. The server table is separate
+from the global session table (`-g`), so no session option of the same name can
+shadow them. Pinned against a real server in
+`tests/test_minimonitor_shared_filter_live.py` and
+`tests/test_minimonitor_shared_key_hints_live.py`.
 
 `respawn-pane` and `run-shell -b` are ordinary gateway calls like everything
 else here. Sent through a monitor's control client, `run-shell -b` carries an

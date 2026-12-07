@@ -197,7 +197,11 @@ The filter is shared by every minimonitor on the tmux server: a step in one move
 
 ### Key hints
 
-The key hints at the bottom of the pane list the keys and their actions. `x` collapses them to one line, `x:keys H:help`, or only the keys when that does not fit, and expands them again. The choice is saved per user as `minimonitor_key_hints: collapsed` or `full` in `aitasks/metadata/userconfig.yaml`, and new minimonitors open in it. A missing, unreadable or unknown value means `full`.
+The key hints at the bottom of the pane list the keys and their actions. `x` collapses them to one line, `x:keys H:help`, or only the keys when that does not fit, and expands them again.
+
+The mode is shared by every minimonitor on the tmux server: `x` in one moves them all. The change is written to the tmux server, and each other minimonitor takes it when one of its refreshes reads the new value there. A refresh reads the server only when its previous read has been answered, so a minimonitor whose read is still waiting on tmux takes the change at a later refresh. The other minimonitors change their band without a notification. The shared mode is kept on the tmux server and is lost when that server exits. When `x` cannot write it there, `Key-hint mode could not be shared with the other minimonitors` warns; the pane keeps its new mode until a read of the server returns a valid shared mode, which it then takes.
+
+`x` also saves the mode per user as `minimonitor_key_hints: collapsed` or `full` in `aitasks/metadata/userconfig.yaml`. That saved value is the mode a minimonitor starts with, and keeps while the tmux server holds no shared mode. A minimonitor that starts while the server does hold one shows its saved mode until a read of the server returns a valid shared mode, then switches to that mode. A read that fails, or finds no valid mode, leaves the shown mode as it is. Following another minimonitor's change never rewrites the saved value. A missing, unreadable or unknown saved value means `full`.
 
 `H` opens the full key help, whatever the hints show.
 

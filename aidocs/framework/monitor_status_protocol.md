@@ -596,7 +596,11 @@ a rule, and each rule has a consequence for this protocol.
   status server — so it works the same in in-process fallback mode. Adopting a
   peer's change re-renders with a read-only refresh (`scan=False`), so it never
   asks the server for a scan; in in-process mode that refresh still captures
-  every pane (follow-up t2421).
+  every pane (follow-up t2421). The minimonitor's key-hint band mode (`x`) is
+  client view state of the same kind, shared through the server option
+  `@aitask_minimonitor_key_hints`; adopting a peer's mode only re-lays out the
+  band. It starts no data refresh, so it neither asks for a scan nor captures a
+  pane.
 - **Behaviour change of a shared compare mode.** `d` in one client, or applink's
   `cycle_compare_mode`, changes that pane's idle verdict for every client.
 - **applink's own pane.** applink never marks its own pane, so on every
