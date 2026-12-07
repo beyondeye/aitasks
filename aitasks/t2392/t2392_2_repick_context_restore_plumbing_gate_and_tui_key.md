@@ -226,3 +226,22 @@ engine never waits for it and never scans the handoff store in-process.
   released before the first poll, and never published; footer widths.
 - `tests/test_restore_flows_live.sh` and `tests/test_pick_launch_argv.py`
   stay green; `tests/test_no_raw_tmux.sh` passes.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2392_1** id=2026-12-07T07:02:45Z.1ded979fcfcd3c5f064ebacd from=t2392_1 from_verified=yes at=2026-12-07T07:02:45Z base=ce88e12f0b4050491c0b03300e3dd9a5d25e4a95 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2392_1 (landed in commit ce88e12f0): the repick_context API your plan builds on differs from parent plan §3 steps 5-6. These claims are dated to that commit. Verify them against .aitask-scripts/lib/repick_context.py before relying on them.
+> | 
+> | - Coordinator entry point: repick_context.prepare_context(record, record_id, nonce, *, budget, token=None) -> (ok, reason, token). One call runs build and publish as child processes under a single deadline. Pass budget=agent_frozen_ops.CONTEXT_BUILD_BUDGET; the module defines no budget of its own. The coordinator itself creates no files: the record goes to the build child on a stdin pipe. Your Step 3 (temp record file in staging, proc.wait, publish when digest.md is complete) is therefore replaced. Do not drive the build child, write meta.json or rename staging yourself.
+> | - record["id"] must equal record_id. Otherwise the result is record_mismatch, before anything is spawned.
+> | - Set AITASK_RESTORE_CONTEXT=1 only when ok is true, and keep the returned token.
+> | - Staging is .staging-<nonce>-<token>/, created exclusively by the build child. Publish and discard run only after the build prints CLAIMED:<nonce>-<token>.
+> | - Cleanup when the replacement is known not to be running (replacement none/removed): spawn_discard_detached(record_id, nonce, token, published_too=True). It removes <nonce>/ only if that handoff's meta.json carries the token.
+> | - As the last action of restore and drop: spawn_sweep_detached(). (Your plan calls this spawn_sweep_detached(); that name exists.)
+> | - prepare_context reasons: invalid_args, record_mismatch, record_too_large, not_claimed, staging_exists, bad_input, store_in_repo, store_unusable, io:<errno>, no_content, exists, rename_failed, missing, publish_timeout, publish_failed, error:<Exc>.
+> | - Test seams (AITASKS_TEST_MODE=1 only): AITASKS_REPICK_CONTEXT_BUILD_DELAY=<input|capture|transcript>:<s>, _BUILD_EXIT=<capture|transcript>:<after_digest|after_meta|after_commit>, _PUBLISH_DELAY=<before_rename|after_rename>:<s>, _PUBLISH_MARK, _PIPE_SIZE, _SWEEP_{DELAY,DEADLINE,STARTUP_DELAY,MARK}.
+> | - Your lease-to-launch timing test should cover build and publish both stalled. prepare_context stays within the budget; its own test allows budget + 0.6 s.
+> | 
+> | The full list is under "Notes for sibling tasks" in aiplans/p2392/p2392_1_*.md (archived with the task).
