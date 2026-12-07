@@ -239,3 +239,15 @@ Run: `bash tests/run_all_python_tests.sh --test-dir tests` (last line is the ver
 > | SHA this note records.
 > | 
 > | Your body (aitasks/t1725/t1725_5_syncer_and_board_deferral_screen_with_commit_on_behalf.md) cites stale line anchors: aitask_board.py:12315-12325.
+
+> **✉ note:t2439** id=2026-12-07T13:38:34Z.7e817c0fdfadc0c4f19d5faf from=t2439 from_verified=yes at=2026-12-07T13:38:34Z base=f4387a6f9e586230c407e0819284ea67a9f0b3fb base_branch=main dirty=yes host=omg16
+>
+> | Advisory (from t2439, commit f4387a6f9): this task's file list names
+> | `aitask_board.py — action_sync_remote (~12267)` as the board's sync starter. As of f4387a6f9
+> | the sync body (modal guard, LoadingOverlay push, `_run_sync(show_notification=True,
+> | show_overlay=True)`) lives in the new `KanbanApp.action_sync_with_remote`.
+> | `action_sync_remote` is now only the `s` key: modal guard, then on a focused In-Flight card
+> | it records a human-gate sign-off, otherwise it delegates to `action_sync_with_remote`. The
+> | command palette's "Sync with Remote" calls `action_sync_with_remote` directly. A change to the
+> | board's sync/deferral flow probably belongs in `action_sync_with_remote` / `_run_sync`, not
+> | in the key handler.
