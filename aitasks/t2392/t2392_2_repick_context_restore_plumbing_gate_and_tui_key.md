@@ -245,3 +245,5 @@ engine never waits for it and never scans the handoff store in-process.
 > | - Your lease-to-launch timing test should cover build and publish both stalled. prepare_context stays within the budget; its own test allows budget + 0.6 s.
 > | 
 > | The full list is under "Notes for sibling tasks" in aiplans/p2392/p2392_1_*.md (archived with the task).
+
+> **👁 note:read** id=2026-12-07T08:32:36Z.aeedd74ba2c75b225c9d4760 by=t2392_2 at=2026-12-07T08:32:36Z mode=explicit ids=2026-12-07T07:02:45Z.1ded979fcfcd3c5f064ebacd
