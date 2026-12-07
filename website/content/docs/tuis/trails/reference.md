@@ -9,7 +9,7 @@ depth: [advanced]
 
 ## Keybindings
 
-Every key below can be rebound — press **?** for the in-place editor, or open
+Every key below can be rebound. Press **?** for the in-place editor, or open
 [Settings → Shortcuts]({{< relref "/docs/tuis/settings#shortcuts-s" >}}). See
 [Shortcut scope](#shortcut-scope) for how a rebind here relates to the board.
 
@@ -24,10 +24,10 @@ Every key below can be rebound — press **?** for the in-place editor, or open
 | `R` | Open the agent workflow that re-authors the active trail | Trail selected; not while a launch is already starting |
 | `v` | Open the trail's summary in a scrollable dialog | The trail has a summary |
 | `h` | Remove the tab's [task highlight](#task-highlight) | The tab has a highlight |
-| `L` | Search the other projects for trails linked to the active one, and jump to one — see [Linked trails and the jump](#linked-trails-and-the-jump) | The trail has loaded (hidden while it loads or after it failed to load) |
-| `T` | Open the `/aitask-trail` creation workflow for the focused task — the workflow confirms before it writes | Focused live local card (a ghost card, or no focus, gives a warning) |
-| `p` | Open the `/aitask-pick` launch dialog for the focused task — the same dialog as the board's `p`. If an agent window for that task is already running, switch to it instead | Focused live local card (hidden on a ghost card or with nothing focused) |
-| `Enter` | Open the focused member's detail screen | Focused card |
+| `L` | Search the other projects for trails linked to the active one, and jump to one. See [Linked trails and the jump](#linked-trails-and-the-jump) | The trail has loaded (hidden while it loads or after it failed to load) |
+| `T` | Open the `/aitask-trail` creation workflow for the focused task; the workflow confirms before it writes | Focused live local card. On a ghost card it warns `T needs a live local task under focus`; with nothing focused it is hidden |
+| `p` | Open the `/aitask-pick` launch dialog for the focused task, the same dialog as the board's `p`. If an agent window for that task is already running, switch to it instead | Focused live local card (hidden on a ghost card or with nothing focused) |
+| `Enter` | Open the focused member's detail screen; a double-click on a card does the same | Focused card |
 | `Up` / `Down` / `Left` / `Right` | Move between cards and waves | |
 | `j` | TUI switcher | |
 | `?` | Shortcut editor | |
@@ -41,7 +41,7 @@ The selector has two panes. On the left, a search box above the list of trail ti
 |-----|--------|
 | Typing | Filter the list by trail title. The letters only have to appear in order, so `bcw` finds `Beta crew` |
 | `Up` / `Down` | Move between trails |
-| `Enter`, or a click on a title | Open the trail in a new tab — or, on a row marked `● open`, switch to its tab |
+| `Enter`, or a click on a title | Open the trail in a new tab, or, on a row marked `● open`, switch to its tab |
 | `PgUp` / `PgDn` | Scroll the details pane |
 | `Tab` / `Shift+Tab` | Move between the search box and the Cancel button |
 | `Ctrl+R` | Re-scan the project for trails and reopen the selector with the new list |
@@ -51,20 +51,21 @@ The selector has two panes. On the left, a search box above the list of trail ti
 
 | Key | Action |
 |-----|--------|
-| `a` | Reveal the whole trail document, or return to the focused member's own material |
-| `Escape` | Close the detail screen |
+| `a` | Reveal the whole trail document, or return to the focused member's own material. Shown only when part of the document is held back from the member's view, or after it was revealed |
+| `o`, or the **Description (o)** button | Open the task's description in a viewer. Shown when the task has a description |
+| `Escape`, or the **Close** button | Close the detail screen |
 
 ### In the linked-trails dialog
 
 | Key | Action |
 |-----|--------|
 | `Up` / `Down` | Move between linked trails |
-| `Enter` | Jump to the trail: open it in its project's `ait trails` and switch to that project's tmux session |
-| `Escape` | Close the dialog |
+| `Enter`, or a click on a trail | Jump to the trail: open it in its project's `ait trails` and switch to that project's tmux session |
+| `Escape`, or the **Cancel** button | Close the dialog |
 
 ### In the jump confirmation
 
-Shown before the switch when the jump has something to tell you — the other project runs an older aitasks, or its session was started under a fallback name (see [The jump](#the-jump)).
+Shown before the switch when the jump has something to tell you: the other project runs an older aitasks, or its session was started under a fallback name (see [The jump](#the-jump)).
 
 | Button | Action |
 |--------|--------|
@@ -75,16 +76,16 @@ Shown before the switch when the jump has something to tell you — the other pr
 
 | Key | Task files | Stored trail | List of trails |
 |-----|------------|--------------|----------------|
-| `r` | Re-read | Not read — the loaded copy is redrawn | Not read |
-| `d` | — | Fetched again, then freshness re-checked | Not read |
-| `s` | — | Fetched only for trails whose stored version changed since the last scan | Re-scanned |
-| `Ctrl+R` in the selector | — | Fetched only for trails whose stored version changed since the last scan | Re-scanned |
-| `[` / `]` / `1`–`9` | — | — | — (the tab is redrawn from memory) |
-| `R` | — | A new version is written by the agent after you confirm; the view reloads it when it lands | — |
+| `r` | Re-read | Not read: the loaded copy is redrawn | Not read |
+| `d` | Read by the freshness check; the cards keep the statuses from the last read. In a tab with a task highlight, the highlighted tasks' states are also re-read (see below) | Fetched again, then freshness re-checked | Not read |
+| `s` | Every file read; a file with a usable cache entry is parsed again only when it changed | A trail with a usable cache entry is fetched only when its stored version changed; a checkout the cache cannot place, such as a linked git worktree without its own `.aitask-data`, fetches every trail | Re-scanned |
+| `Ctrl+R` in the selector | Every file read; a file with a usable cache entry is parsed again only when it changed | A trail with a usable cache entry is fetched only when its stored version changed; a checkout the cache cannot place, such as a linked git worktree without its own `.aitask-data`, fetches every trail | Re-scanned |
+| `[` / `]` / `1`–`9` | Not read | Not read | Not read; the tab is redrawn from memory |
+| `R` | Read by the freshness check after the fetch that follows the launch; in a tab with a task highlight, the highlighted tasks' states are also re-read (see below). Re-read for the cards when the agent ran in this TUI's own terminal and exits | Fetched again right after the launch: for **Run in terminal** as soon as the command is handed over, before it is known whether the agent starts, and for **Run in tmux** once tmux has created its window or pane. A tmux launch that fails at once fetches nothing. The agent writes a new version after you confirm its proposal, and the view reloads it if it lands within about 30 minutes, subject to the watch rules in [Tabs](#tabs) | Not read |
 
-In a tab with a [task highlight](#task-highlight), `r` also starts the cross-repo check when the files it re-read name a cross-repo task that was never checked.
+The freshness check also reads the task files, to reach its verdict; that read does not change the statuses on the cards. [When the checks run](#when-the-checks-run) lists what starts it. In a tab with a [task highlight](#task-highlight), `r` also starts the cross-repo check when the files it re-read name a cross-repo task that was never checked. In such a tab, every reload of the trail (`d`, the fetch that follows an `R` or `T` launch, a scan that brings a changed version, or the version an `R` refresh was waiting for) also re-reads the states of the tasks the highlight follows from the task files.
 
-None of `r`, `d`, `s` and the tab keys writes anything to the task data or the trails. A scan keeps what it found in `.aitask-cache/` in the project and checks it against the content of the task files, archive bundles and stored trails every time, so a repeat scan re-reads only what changed and is quick. The cache belongs to this checkout and is safe to delete. `r` re-reads the task files for every tab, not only the active one: the other tabs show the new statuses when you switch to them. The statuses of [cross-repo entries](#cross-repo-entries) are checked together with the freshness check; [When the checks run](#when-the-checks-run) lists when. For the costs of each key and the drift reasons a card can show, see [By-Trail]({{< relref "/docs/tuis/board/reference" >}}#by-trail) in the board reference — the view is the same.
+None of `r`, `d`, `s` and the tab keys writes anything to the task data or the trails. In the working tree, a scan writes one thing, its cache, by default in `.aitask-cache/trail_discovery/`. `AIT_TRAIL_CACHE_DIR` moves it, and `AIT_TRAIL_CACHE=0` turns it off. A trail kept on the git-branch artifact backend can also be fetched from `origin` into the repository. Every scan reads all task files and archive bundles and checks their content against the cache. A file with a usable cache entry is parsed again only when it changed, and in most checkouts a trail with a usable entry is fetched only when its stored version changed; a checkout the cache cannot place, such as a linked git worktree without its own `.aitask-data`, fetches every trail. A file or trail without a usable entry (none yet, an invalid one, or a cache that is turned off) is parsed or fetched again. A file or trail the scan could not read cleanly is never cached. The cache belongs to this checkout and is safe to delete. Opening a trail that has no tab yet also re-reads the task files. `r` re-reads the task files for every tab, not only the active one: the other tabs show the new statuses when you switch to them. The statuses of [cross-repo entries](#cross-repo-entries) are checked together with the freshness check; [When the checks run](#when-the-checks-run) lists when. For the costs of each key and the drift reasons a card can show, see [By-Trail]({{< relref "/docs/tuis/board/reference" >}}#by-trail) in the board reference: the view is the same.
 
 ## Tabs
 
@@ -93,12 +94,12 @@ Every trail you open from the selector gets its own tab, in the row under the ti
 | Mark | Meaning |
 |------|---------|
 | `★` | After the title: the tab has a [task highlight](#task-highlight) |
-| `✓` | Current — the freshness check found no drift |
-| `⚠` | Stale — the freshness check found drift |
+| `✓` | Current: the freshness check found no drift |
+| `⚠` | Stale: the freshness check found drift |
 | `⟳` | The freshness check is still running |
 | `?` | The freshness check could not run |
 | `✗` | The trail could not be loaded |
-| `•` | The trail changed while its tab was in the background — a freshness result, a reload or a newer stored version arrived. Cleared when you switch to the tab |
+| `•` | The trail changed while its tab was in the background: a freshness result, a reload or a newer stored version arrived. Cleared when you switch to the tab |
 
 Switching tabs reads nothing: no task files, no stored trail, no freshness check. Each tab keeps its last freshness result and the card you last focused in it. Click a tab to switch to it.
 
@@ -106,7 +107,7 @@ Closing the active tab shows the tab to its right, or to its left when it was th
 
 When a scan (`s`, or `Ctrl+R` in the selector) finds a newer stored version of a trail that is open in a tab, that tab is updated and its freshness is re-checked.
 
-`R` keeps watching for the new version after you switch to another tab, and reloads that trail's tab when the version lands. Only one `R` refresh is watched at a time: starting `R` for a second trail stops watching the first, so press `d` on the first trail once its refresh has finished. Closing a trail's tab stops the watch for that trail.
+`R` keeps watching for the new version after you switch to another tab, and reloads that trail's tab when the version lands within about 30 minutes; after that, press `d`. No watch starts when the trail's stored versions could not be listed at launch. Only one `R` refresh is watched at a time: starting `R` for a second trail stops watching the first (unless the second trail's versions could not be listed, so no new watch starts), so press `d` on the first trail once its refresh has finished. Closing a trail's tab stops the watch for that trail.
 
 ## Cross-repo entries
 
@@ -126,10 +127,10 @@ A live local member whose task has `xdeprepo` and `xdeps` carries a `↗` line w
 | `backend#42` | Checked: the linked task is `Done` |
 | `backend#42 [Implementing]` | Checked: the linked task has another status, shown in brackets |
 | `backend#42 (UNREACHABLE)` | Checked: the project does not resolve, the task does not exist there, or the check got no answer within 10 seconds |
-| `backend#42 (checking…)` | A check for it is running |
+| `backend#42 (checking…)` | The first check for it is running. A later check keeps showing the last result until the new one arrives |
 | `backend#42 (not checked)` | No check has covered it yet, such as an `xdeps` entry added on disk and picked up with `r` |
 
-`🌐 blocked (cross-repo)` appears only when a finished check finds a linked task that is not `Done`. An unreachable task counts as not done. An entry that is still being checked, or was never checked, never marks the member blocked.
+`🌐 blocked (cross-repo)` appears only when a finished check finds a linked task that is not `Done`. An unreachable task counts as not done. An entry that was never checked, or whose first check is still running, never marks the member blocked.
 
 ### Members from another project
 
@@ -139,14 +140,14 @@ A trail member written as `backend#42` is a cross-repo member. It shows as a rea
 |------|---------|
 | `📋 <Status>` | The task's current status in `backend` |
 | `🌐 (UNREACHABLE)` | The project does not resolve, the task does not exist there, or the check got no answer within 10 seconds |
-| `🌐 (checking…)` | A check is running |
+| `🌐 (checking…)` | The first check is running. A later check keeps showing the last result until the new one arrives |
 | `🌐 (not checked)` | No check has covered it yet |
 
 The ghost is marked landed (`✔` and struck through) only when its own project reports it `Done`.
 
 ### When the checks run
 
-Opening a trail in a tab starts them, as do `d` and a scan that brings a changed version of an open trail. In the board, entering the By-Trail view and a sync start them too. They run in the background, together with the trail's freshness check. `r` and switching tabs start no check and reuse the last results, so an entry added since then reads `(not checked)` until the next check. A tab with a [task highlight](#task-highlight) is the exception: there `r` starts the check when it finds an entry that was never checked. Such a tab also checks the tasks in other projects that the trail recorded as dependencies of its members. Those tasks have no card, and only the highlight's advice reads their status, so putting a highlight on an open tab starts a check for them. Leaving the board's By-Trail view while a check runs discards it, and its entries read `(not checked)`.
+Opening a trail in a tab starts them, as do `d`, the fetch that follows an `R` launch, the fetch of the active trail that follows a `T` launch, a scan that brings a changed version of an open trail, and the new version an `R` refresh was waiting for (the tab reloads with `Trail artifact updated — reloading`). In the board, entering the By-Trail view and a sync start them too. They run in the background, together with the trail's freshness check. `r` and switching tabs start no check and reuse the last results, so an entry added since then reads `(not checked)` until the next check. A tab with a [task highlight](#task-highlight) is the exception: there `r` starts the cross-repo check, not the freshness check, when it finds an entry that was never checked. Such a tab also checks the tasks in other projects that the trail recorded as dependencies of its members. Those tasks have no card, and only the highlight's advice reads their status, so putting a highlight on an open tab starts a check for them. Leaving the board's By-Trail view while a check runs discards its result; returning to the view starts a new check.
 
 ## Task highlight
 
@@ -180,17 +181,17 @@ The rest of a `★` or `»` line says where the task stands:
 
 A task waits for:
 
-- every task in its `depends:` list, as the task file has it now. A dependency the trail recorded and the file no longer lists does not count;
+- every task in its `depends:` list, as the task file has it now. A dependency the trail recorded and the file no longer lists does not count. When the task file cannot be read, the dependencies the trail recorded count instead;
 - every entry classified `hard_prerequisite` in an earlier wave. Entries with another classification in an earlier wave are shown as `›` at most;
 - every cross-repo task it names (see [Blocked members](#blocked-members)). One that was not checked yet counts as not done.
 
 A task that lists itself in `depends:` waits on itself and is shown as blocked, as `ait ls` shows it; correct the task file.
 
-Only a task that is read as `Done` stops being waited for. A task that depends on a highlighted or `»` task, but has no entry in this trail, is counted in the banner as outside the trail. Such a task and a cross-repo task are not followed: the tasks they wait on in turn are not looked up.
+A task stops being waited for when it is read as `Done`. A task whose required gates have passed (`cleared for dependents`) also satisfies a `depends:` entry, but not a `hard_prerequisite` entry of an earlier wave. A task that a highlighted or `»` task waits for, but that has no entry in this trail, is counted in the banner as outside the trail. Such a task and a cross-repo task are not followed: the tasks they wait on in turn are not looked up.
 
 ### Qualified `next`
 
-`next` is written `next? (…)` when what it relies on may be out of date:
+On a card, `next` is written `next? (…)` when what it relies on may be out of date. Several reasons are joined with `;`:
 
 | Text | Meaning |
 |------|---------|
@@ -210,14 +211,14 @@ The row under the tabs names the highlight, for example:
 | Part | Meaning |
 |------|---------|
 | `direction: <title>` | The direction the highlight belongs to: its title, or its id when no title came with it. `★ highlight` when neither did |
-| `<n> highlighted` | Highlighted tasks. `(showing 256 of 300)` follows when the set was larger than the 256 tasks one highlight carries |
+| `<n> highlighted` | Highlighted tasks. `(showing <n> of <total>)` follows when the sender listed only part of a larger set (`--highlight-total`); one highlight carries at most 256 tasks |
 | `» <n> on the critical path`, `› <n> advisory` | Cards with that marker |
 | `<n> outside the trail (not followed)` | Tasks that are waited for and have no entry in this trail |
-| `<n> cross-repo blocker (not followed)` | Cross-repo tasks that are waited for and are not `Done` |
+| `<n> cross-repo blocker(s) (not followed)` | Cross-repo tasks that are waited for and are not `Done` |
 | `<n> not in trail` | Highlighted tasks with no entry in this trail. They have no card |
 | `<n> unresolved` | Tasks whose state could not be read |
-| `checking <n> cross-repo prerequisite…`, `rechecking …` | Cross-repo tasks whose check is running |
-| `next t12` | The tasks that can be picked, with the same qualifiers as on the cards |
+| `checking <n> cross-repo prerequisite(s)…`, `rechecking …` | Cross-repo tasks whose check is running |
+| `next t12` | The tasks that can be picked: up to two, then `+<n>` for the rest. When the trail is stale it reads `next t12 (trail stale — R refreshes)`; with another [qualifier](#qualified-next) it reads `next? t12 (<qualifier>)` |
 | `resolving task states…` | The task files are being read. Until that finishes, only the `★` markers are shown |
 
 When the row is too narrow, the title is shortened first and then parts are dropped from the right. The highlighted count always stays.
@@ -239,13 +240,13 @@ Trail B in project `backend` is linked to trail A in project `frontend` when any
 | `rev-xdeps` | A member of B has `xdeprepo: frontend` and an `xdeps` entry that is a member of A |
 | `rev-member` | B has a cross-repo member `frontend#<id>` that is a member of A |
 
-`fwd-` rules come from the trail you started from (A), `rev-` rules from the other one (B). A member may name its project by any name that resolves to the same checkout, such as the project's `project.name`, its registry name or a tmux session name, and the trails still link. A task in a third project that both trails mention does not link them.
+`fwd-` rules come from the trail you started from (A), `rev-` rules from the other one (B). A member may name its project by any name the project resolver maps to the same checkout (its registry name, its directory name or a tmux session name), and the trails still link. A trail's own members may also use their project's `project.name`. A task in a third project that both trails mention does not link them.
 
 The search covers every project in the [project registry]({{< relref "/docs/workflows/multi_project" >}}#the-project-registry), plus each project the trail's members name directly, through a cross-repo member or an `xdeprepo`. A registered project whose path is missing or not an aitasks project is reported in the dialog, never skipped, and so is a named project that does not resolve.
 
 ### The search
 
-`L` needs a loaded trail. On a trail that is still loading or failed to load it shows `Trail not loaded — nothing to search from`. The search runs in the background and announces itself with `Searching for linked trails in other projects…`. Each project is searched in its own checkout, up to four at a time, with 30 seconds per project.
+`L` needs a loaded trail, so it is hidden while the trail loads or after it failed to load. The search runs in the background and announces itself with `Searching for linked trails in other projects…`. Each project is searched in its own checkout, up to four at a time, with 30 seconds per project.
 
 When every project was searched and none holds a linked trail, the result is the notice `No linked trails in other projects`. Otherwise the **Linked trails** dialog lists each linked trail as `<project> · <handle> · <name>`, sorted by project and handle, with up to three lines saying why it is linked and a `(+N more)` line for the rest:
 
@@ -301,17 +302,23 @@ A jump that stops leaves you in this session with one of these notices:
 | `Could not open <handle> in <project>: <error>` | Opening the trail in that session failed |
 | `Could not switch to tmux session '<session>' — ait projects exec …` | Your terminal could not switch; the notice gives the command to run instead |
 | `A jump is already in progress` | You chose a trail while another jump was still running |
+| `Jump to <handle> failed: <error>` | An unexpected error while preparing or finishing the jump |
 | `Jump to <handle> paused — a dialog was open. Press L to try again` | Another dialog was open when the confirmation was due. The fallback-name notice is shown again on the retry |
 
 ## Not available here
 
-These keys belong to the board's By-Trail view and do nothing in `ait trails`:
+These keys and controls belong to the board's By-Trail view and do nothing in `ait trails`:
 
-| Key | Board action | Why not here |
-|-----|--------------|--------------|
-| `m` | Move the focused entry's task to a column | There are no board columns in this TUI |
-| `M` | Move the focused wave's tasks to a column | Same — use the board ([how-to](../how-to/#how-to-move-a-wave-onto-the-board)) |
-| `S` | Sync task data with the remote, then redraw | Sync from the board or with `ait sync`, then refresh here |
+| Key | Board action | Where to do it instead |
+|-----|--------------|------------------------|
+| `m` | Move the focused entry's task to a column | On the board; there are no columns here |
+| `M` | Move the focused wave's tasks to a column | On the board ([how-to]({{< relref "/docs/tuis/trails/how-to" >}}#how-to-move-a-wave-onto-the-board)) |
+| `S` | Sync task data with the remote, then redraw | On the board or with `ait sync`, then press `r` here |
+| `#` | Open a cross-repo reference in a read-only popup | On the board; here the card shows the other project's status |
+| `b` | Brainstorm the focused task | On the board |
+| `n` | Create a task | On the board, or with `ait create` |
+| `c` | Commit the focused task's changes | On the board, or with `./ait git` |
+| Search box | Filter the cards by text | On the board; `ait trails` has no search box |
 
 ## Shortcut scope
 
@@ -325,7 +332,7 @@ shortcuts:
 
 in `aitasks/metadata/userconfig.yaml` rebinds the key in both `ait trails` and the board's By-Trail view. `p` works the same way: `shortcuts.board.pick_task` rebinds pick in `ait trails` and everywhere in the board.
 
-The `?` editor inside `ait trails` lists the `board` rows this TUI uses — the trail keys, `p` (pick), navigation and quit — plus the shared actions. To rebind a key that only the Kanban board uses, open the editor from `ait board` or use [Settings → Shortcuts]({{< relref "/docs/tuis/settings#shortcuts-s" >}}).
+The `?` editor inside `ait trails` lists the `board` rows this TUI uses (the trail keys, `p`, navigation and quit) plus the shared actions. To rebind a key that only the Kanban board uses, open the editor from `ait board` or use [Settings → Shortcuts]({{< relref "/docs/tuis/settings#shortcuts-s" >}}).
 
 ## Launch and environment
 
@@ -333,14 +340,14 @@ The `?` editor inside `ait trails` lists the `board` rows this TUI uses — the 
 |--------|-------|
 | `ait trails` | From a shell in the project |
 | `ait trails --trail <handle>` | Opens that trail in a tab at launch instead of the selector. A value that is not an `art:<id>` handle is refused before the TUI starts; a handle the scan does not find opens the selector with `Trail <handle> not found in this project` |
-| `ait trails --trail <handle> --task <id>` | Opens that trail and focuses the member card of task `<id>` (`12`, `t12` or `12_3`). `--task` without `--trail`, or a malformed id, is refused before the TUI starts. A task that is not in the trail leaves the trail open with `t<id> is not in trail <handle> (any more) — trail opened`; a member whose card cannot be shown gives `t<id> is in trail <handle> but its card is not visible`. The [sitrep TUI]({{< relref "/docs/tuis/sitrep" >}})'s **`z`** opens a trail this way, or sends the same request to a running `ait trails` |
+| `ait trails --trail <handle> --task <id>` | Opens that trail and focuses the member card of task `<id>` (`12`, `t12` or `12_3`). `--task` without `--trail`, or a malformed id, is refused before the TUI starts. A task that is not in the trail leaves the trail open with `t<id> is not in trail <handle> (any more) — trail opened`; a member whose card cannot be shown gives `t<id> is in trail <handle> but its card is not visible`, and a trail that fails to load gives `t<id> not shown: trail <handle> did not load`. The [sitrep TUI]({{< relref "/docs/tuis/sitrep" >}})'s **`z`** opens a trail this way, or sends the same request to a running `ait trails` |
 | `ait trails --trail <handle> --highlight <ids>` | Opens that trail with a [task highlight](#task-highlight) on the listed tasks: ids separated by commas, each `12`, `t12`, `12_3` or `<project>#12`, at most 256. It can be combined with `--task`. `--highlight` without `--trail`, or a malformed id, is refused before the TUI starts |
 | `--highlight-title=<title>` | With `--highlight`: the name shown in the banner. One line, at most 120 characters. Write it with `=`, so that a title starting with `-` is read as the title |
-| `--highlight-direction=<id>` | With `--highlight`: the id of the direction the tasks belong to (lowercase letters, digits, `_` and `-`). The banner shows it when no title is given |
-| `--highlight-total=<n>` | With `--highlight`: the size of the whole set when the listed ids are only its first part. The banner then reads `(showing <ids> of <n>)` |
+| `--highlight-direction=<id>` | With `--highlight`: the id of the direction the tasks belong to. It starts with a lowercase letter or a digit, continues with lowercase letters, digits, `_` and `-`, and has at most 512 characters. The banner shows it when no title is given |
+| `--highlight-total=<n>` | With `--highlight`: the size of the whole set when the listed ids are only its first part. The banner then reads `(showing <count> of <n>)`, where `<count>` is the number of listed ids. A total below that number is refused before the TUI starts |
 | `j` → `i` | From any TUI, through the [TUI switcher]({{< relref "/docs/tuis" >}}#navigating-between-tuis); `i` is not shown on the switcher's hint row, but the entry is listed |
 
-- **Task directory** — read from `TASK_DIR` (default `aitasks`).
-- **Read-only** — the TUI never writes a trail, a task, or `board_config.json`; a project without a board configuration file is left without one. `T`, `R` and `p` launch code-agent workflows, and those workflows write only after their own confirmations. `L` may start a tmux session for another project and open a trail in its `ait trails`, but writes nothing.
-- **Jump target** — inside the aitasks tmux server, a running `ait trails` accepts a trail sent by an `L` jump from another project and switches to it, opening a tab when the trail is not open yet. A trail can be sent with a task to focus and with a [task highlight](#task-highlight). A request without a highlight leaves the highlight a tab already has; one with a highlight replaces it. When several run in that session, only one of them — the first in window order — receives it. If a dialog is open at that moment, the trail opens when the dialog closes (`Trail <handle> opens when this dialog closes`); an open trail selector is closed instead.
-- **Separate selection** — the open tabs are independent of the trail the board's By-Trail view shows; switching TUIs does not carry them across, and they are not kept when you quit.
+- **Task directory.** Read from `TASK_DIR` (default `aitasks`).
+- **Read-only.** The TUI never writes a task, a stored trail, `board_config.json` or `board_config.local.json`; a project without a board configuration file is left without one. In the working tree, a scan writes only its cache (by default in `.aitask-cache/`); a trail on the git-branch artifact backend can also be fetched into the repository. `T` and `R` launch the `/aitask-trail` workflow, which writes a trail only after you confirm its proposal. `p` launches `/aitask-pick`, which claims the task and sets it to `Implementing`; with an execution profile that skips the confirmation, that happens without a further prompt. `L` may start a tmux session for another project and open a trail in its `ait trails`, but writes nothing.
+- **Jump target.** Inside the aitasks tmux server, a running `ait trails` accepts a trail sent by an `L` jump from another project and switches to it, opening a tab when the trail is not open yet. A trail can be sent with a task to focus and with a [task highlight](#task-highlight). A request without a highlight leaves the highlight a tab already has; one with a highlight replaces it. When several run in that session, only one of them, the first in window order, receives it. If a dialog is open at that moment, the trail opens when the dialog closes (`Trail <handle> opens when this dialog closes`); an open trail selector is closed instead.
+- **Separate selection.** The open tabs are independent of the trail the board's By-Trail view shows; switching TUIs does not carry them across, and they are not kept when you quit.

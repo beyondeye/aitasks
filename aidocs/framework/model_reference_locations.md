@@ -92,7 +92,7 @@ rule.)
 | `website/content/docs/commands/codeagent.md` | 16, 28, 36, 54, 55, 56, 57, 89, 105, 107, 108, 118, 119, 167, 176, 177, 178, 179, 208, 209, 248 | Examples, operational defaults table, and hardcoded-default list | Line 167 ("Hardcoded default: `claudecode/opus4_6`"), lines 54–57 (defaults table): `needed_for_promote`; rest: `informational_only` |
 | `website/content/docs/tuis/settings/_index.md` | 26 | "The current value (e.g., `claudecode/opus4_6`)" — example | `informational_only` |
 | `website/content/docs/tuis/settings/reference.md` | 156, 157 | Example JSON showing `"name": "opus4_6"`, `"cli_id": "claude-opus-4-6"` | `informational_only` |
-| `website/content/docs/tuis/codebrowser/how-to.md` | 197 | "By default, this is `claudecode/sonnet4_6`" (qa default) | `needed_for_promote` (only when sonnet is bumped, not applicable to opus4_7) |
+| `website/content/docs/tuis/codebrowser/how-to.md` | 122 | "By default, this is `claudecode/sonnet5_5`." (qa default) | `needed_for_promote` (only when sonnet is bumped, not applicable to opus4_7) |
 | `website/content/docs/tuis/board/reference.md` | 189 | Example in `implemented_with` column | `informational_only` |
 | `website/content/docs/skills/aitask-refresh-code-models.md` | 39 | "e.g., Opus 4.6 → `opus4_6`" naming-convention example | `informational_only` |
 | `aidocs/codeagents/claudecode_tools.md` | 5 | `**Model:** Claude Opus 4.6 (claude-opus-4-6)` — stale asof-today statement | `needed_for_promote` |

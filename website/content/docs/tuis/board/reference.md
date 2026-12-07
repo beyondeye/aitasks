@@ -305,9 +305,10 @@ rather than the focused card. The By-Trail view is a read-only projection of a s
 trail: it never writes the trail itself.
 
 The same view also runs on its own as [`ait trails`]({{< relref "/docs/tuis/trails" >}}),
-reached from here with `j` then `i`. It uses these same trail keys; `m`, `M` and `S`
-exist only on the board. There, several trails can be open at once in tabs; here
-one trail is shown. In both, `s` re-scans for trails every time. The two TUIs keep separate trail selections:
+reached from here with `j` then `i`. It uses these same trail keys; `m`, `M`, `S`, `#`,
+`b`, `n`, `c` and the search box exist only on the board (see
+[Not available here]({{< relref "/docs/tuis/trails/reference" >}}#not-available-here)). In `ait trails`, several trails can be open at once in tabs;
+here one trail is shown. In both, `s` re-scans for trails every time. The two TUIs keep separate trail selections:
 switching between them carries neither the selected trail nor the focused card across.
 
 Press `z` to enter the view and `s` to choose which trail it shows. The
@@ -378,7 +379,7 @@ different costs:
 | Key | Refreshes | Cost |
 |-----|-----------|------|
 | `r` | Re-reads task files from disk and redraws the stored trail | Instant, no subprocess |
-| `s` | Re-scans task files for trails, including any created since the board started | Quick once the project has been scanned: the last scan is kept in `.aitask-cache/`, so only changed task files are parsed again and, in most checkouts, only changed trails are fetched again (a linked git worktree without the separate task-data branch fetches every trail). Every task file is still read to find the changes. The first scan reads every task file and every trail |
+| `s` | Re-scans task files for trails, including any created since the board started | Quick once the project has been scanned: the last scan is kept in `.aitask-cache/` by default, so, while its entries are usable, only changed task files are parsed again and, in most checkouts, only changed trails are fetched again (a checkout the cache cannot place, such as a linked git worktree without its own `.aitask-data`, fetches every trail; see [What each refresh reads]({{< relref "/docs/tuis/trails/reference" >}}#what-each-refresh-reads)). Every task file is still read to find the changes. The first scan reads every task file and every trail |
 | `d` | Re-checks the stored trail against live task state (freshness), and the members' cross-repo statuses | A few subprocesses: the stored trail is fetched again, and each cross-repo member is checked in its own project |
 | `S` | Runs `ait sync`, then redraws | A full remote sync |
 | `R` | Launches an agent to re-author the trail itself | The slowest by far: an agent run |

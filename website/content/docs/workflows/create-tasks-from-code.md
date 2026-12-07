@@ -61,7 +61,7 @@ To see which pending tasks already reference a file before you create one, run t
 ## See also
 
 - [Task Format]({{< relref "/docs/development/task-format" >}}#frontmatter-fields): the `file_references` syntax and the rest of the frontmatter schema
-- [Code Browser]({{< relref "/docs/tuis/codebrowser" >}}): the **n** key in context; the overview's [Creating Tasks from Code]({{< relref "/docs/tuis/codebrowser#creating-tasks-from-code" >}}) section walks through it
+- [Code Browser]({{< relref "/docs/tuis/codebrowser" >}}): the **n** key in context; the how-to [How to Create a Task from a Selection]({{< relref "/docs/tuis/codebrowser/how-to#how-to-create-a-task-from-a-selection" >}}) walks through it
 - [Board How-To]({{< relref "/docs/tuis/board/how-to#how-to-navigate-task-relationships" >}}): the File Refs row among the other relationship fields
 - [`/aitask-create`]({{< relref "/docs/skills/aitask-create" >}}): the skill that drives the interactive create flow
 - [Follow-Up Tasks]({{< relref "/docs/workflows/follow-up-tasks" >}}): capturing tasks during implementation

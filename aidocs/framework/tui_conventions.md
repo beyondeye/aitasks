@@ -1273,6 +1273,40 @@ words; the code names are:
   dialog, whose **Rename** renames the current session to the configured name
   and **Continue anyway** keeps it.
 
+## Codebrowser code map
+
+Names the site pages deliberately omit.
+`website/content/docs/tuis/codebrowser/reference.md` describes these in plain
+words; the code names are:
+- `ait codebrowser` execs `.aitask-scripts/codebrowser/codebrowser_app.py`
+  after `require_ait_python` and an import check of `textual` / `yaml`
+  (`aitask_codebrowser.sh:12-24`).
+- Project root and tree: `get_project_root()` runs
+  `git rev-parse --show-toplevel` (`codebrowser/file_tree.py:23`; a failure
+  raises `RuntimeError`, which `CodeBrowserApp.compose` turns into the
+  `Error: not inside a git repository` sidebar), and `compute_tracked_sets()`
+  runs `git ls-files` (`file_tree.py:35`) for the tree filter and the search
+  box's file list.
+- Annotation data: `ExplainManager` (`codebrowser/explain_manager.py:27`).
+  `generate_explain_data()` runs
+  `aitask_explain_extract_raw_data.sh --no-recurse --gather --source-key <dir_key> --max-commits 30 <dir>`
+  with `AITASK_EXPLAIN_DIR=.aitask-explain/codebrowser` (`:75-104`);
+  `refresh_data()` (`r`) deletes the directory's run first (`:213`);
+  `cleanup_stale_runs()` runs once, from the constructor (`:40`, `:116`).
+  Staleness (`(outdated - r to refresh)`) compares the run directory's
+  timestamp with `git log -1 --format=%ct -- <dir>` (`:272-310`).
+- Escape: the app binds `escape` with `priority=True`
+  (`codebrowser_app.py:416`), so `action_handle_escape_key` (`:749`) always
+  runs first. It clears a focused, non-empty search box; otherwise it calls
+  the screen's `handle_escape`, dismisses a modal, or calls
+  `action_dismiss_screen` (`:749-764`). On the main screen none of those
+  applies, so with the code viewer focused Escape does nothing: the screen
+  stays open and the selection is kept. It never reaches `CodeViewer`'s own
+  `escape` → `clear_selection` binding (`code_viewer.py:87`), which is
+  therefore dead: within a loaded file, a click is the only way to clear a
+  selection (loading a file resets it, `code_viewer.py:127-133`, `:205`). Measured with a Textual `run_test` probe at e46aa1a6c
+  (selection 2-5 unchanged after `escape` with the viewer focused).
+
 ## TUI footer must surface every operation on the affected tab/screen
 
 When a plan adds keybindings to a Textual TUI tab/screen, the same plan must

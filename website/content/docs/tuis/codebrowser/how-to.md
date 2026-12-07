@@ -9,209 +9,127 @@ depth: [intermediate]
 
 ### How to Navigate Files in the Tree
 
-1. Press **Tab** to focus the file tree (if not already focused)
-2. Use **Up / Down** arrows to move between files and directories
-3. Press **Enter** or click a file to open it in the code viewer
-4. Directories expand and collapse as you navigate into them
+Open a file from the left sidebar.
 
-The tree shows only git-tracked files, automatically excluding `__pycache__`, `node_modules`, and `.git` directories. Dotfiles (like `.gitignore`) are included.
+1. Press **Tab** until the file tree has focus, or click it.
+2. Move with **Up** / **Down**. Press **Enter** or click a directory to expand or collapse it.
+3. Press **Enter** or click a file to open it in the code viewer.
+
+**Recent Files**, above the tree, lists the files you opened lately and opens them the same way. To find a file by name, type part of its path in the **Search files...** box and press **Enter** on the match. The reference says [which files the tree shows]({{< relref "/docs/tuis/codebrowser/reference" >}}#layout) and gives the [tree keys]({{< relref "/docs/tuis/codebrowser/reference" >}}#file-tree-and-recent-files) and the [search box keys]({{< relref "/docs/tuis/codebrowser/reference" >}}#search-box).
 
 ### How to Navigate Code
 
-Once a file is open in the code viewer:
+Move through the open file.
 
-- **Up / Down** arrows move the cursor one line at a time
-- **PageUp / PageDown** moves the cursor by one screen height
-- **g** opens the go-to-line dialog: type a line number and press **Enter** (or **Escape** to cancel). The dialog shows the valid range (e.g., "Go to line (1-342):")
-- **Mouse click** positions the cursor on the clicked line
-- **Tab** cycles focus between the file tree, code viewer, and detail pane
+1. Move the cursor with **Up** / **Down** and **PageUp** / **PageDown**, or click a line.
+2. To jump to a line, press **g**, type its number and press **Enter**.
+
+The [code viewer keys]({{< relref "/docs/tuis/codebrowser/reference" >}}#code-viewer) and the [go-to-line dialog]({{< relref "/docs/tuis/codebrowser/reference" >}}#dialogs) are on the reference, with the [Tab order]({{< relref "/docs/tuis/codebrowser/reference" >}}#application) between panes.
 
 ### How to Select Lines
 
-Line selection lets you highlight a range of code, which is also used as context when launching Explain (**e**).
+Select a range of lines to explain it with **e** or to create a task for it with **n**.
 
-**Keyboard selection:**
+1. Put the cursor on the first line of the range.
+2. Hold **Shift** and press **Up** or **Down**, or drag with the mouse from the first line to the last.
+3. Check the range in the info bar.
 
-1. Navigate to the start of the range
-2. Hold **Shift** and press **Up** or **Down** to extend the selection
-3. The selected range is highlighted and shown in the info bar (e.g., "Sel 10-25")
-
-**Mouse selection:**
-
-1. Click on the starting line
-2. Drag up or down to extend the selection
-3. Edge scrolling activates when dragging near the top or bottom of the viewer
-
-**Clearing selection:**
-
-- Press **Escape** to clear the selection
+To clear the selection, click a line. **Escape** does not clear it (see the [code viewer keys]({{< relref "/docs/tuis/codebrowser/reference" >}}#code-viewer)).
 
 ### How to View Task Annotations
 
-Annotations show which aitasks contributed to each section of a file. They are generated automatically from git history when you open a file.
+See which task last changed each block of lines in a file.
 
-**Viewing annotations:**
+1. Open the file. The code browser loads the saved annotation data for the file's directory, or builds it when there is none; the info bar shows the generation running, then when the data was generated.
+2. Read the task IDs in the gutter beside the code. Each ID is shown in one of 8 colours, which repeat when the file has more than 8 tasks.
+3. Press **t** to hide or show the gutter.
+4. When the info bar marks the annotations as outdated, press **r** to build them again.
 
-1. Open any file — the codebrowser checks for cached explain data for the file's directory
-2. If no cache exists, data is generated automatically (the info bar shows "(generating...)")
-3. Once ready, the annotation gutter appears in the code viewer showing color-coded task IDs per line range
-
-**Toggling annotations:**
-
-- Press **t** to show or hide the annotation gutter
-
-**Refreshing annotations:**
-
-- Press **r** to regenerate explain data for the current file's directory. This is useful after new commits have been made that change the file
-
-**How it works:**
-
-The annotation data comes from the same [explain pipeline]({{< relref "/docs/skills/aitask-explain" >}}) used by `/aitask-explain`. It runs `git blame` and `git log` to map lines to commits, then resolves commits to aitask IDs. Cached data is stored under `.aitask-explain/codebrowser/` and reused across sessions.
+The data comes from the [explain pipeline]({{< relref "/docs/skills/aitask-explain" >}}), which reads `git blame` and `git log` to map lines to commits and commits to tasks. The reference gives the [info bar texts]({{< relref "/docs/tuis/codebrowser/reference" >}}#layout) and [where the data is saved]({{< relref "/docs/tuis/codebrowser/reference" >}}#annotation-data-pipeline).
 
 ### How to Use the Detail Pane
 
-The detail pane shows the plan or task content for the annotation at your cursor position, giving you immediate context about why that code exists.
+Read the plan behind the code you are looking at.
 
-**Showing the detail pane:**
+{{< static-img src="imgs/aitasks_codebrowser_w_annotations_w_details.svg" alt="Code browser with detail pane showing task content" caption="Full layout with the detail pane showing plan content for the annotated task at cursor" >}}
 
-1. Press **d** to toggle the detail pane on the right side of the screen
-2. Press **D** to toggle between default width (30 columns) and expanded (half screen)
+1. Press **d** to show the detail pane.
+2. Move the cursor to an annotated line. The pane shows the task's plan, or its description when the task has no plan.
+3. To see every task in a range, select it: the pane lists the IDs of the tasks it covers.
+4. Press **D** to widen the pane, and **D** again to return to its default width.
 
-**Reading task context:**
-
-1. Navigate to a line that has an annotation in the gutter
-2. The detail pane automatically shows:
-   - **Plan content** (if the task has an associated plan file) — header shows "Plan for t\<ID\>"
-   - **Task description** (fallback if no plan exists) — header shows "Task t\<ID\>"
-3. Move the cursor to a different annotated line to update the pane
-
-**Multi-task selections:**
-
-When your selection spans lines annotated by different tasks, the detail pane shows a summary listing all task IDs in the range instead of a single task's content.
-
-**Placeholder state:**
-
-When no file is selected or the cursor is on a non-annotated line, the pane shows: "Move cursor to an annotated line to see task/plan details."
+The pane's [headings, widths and placeholder text]({{< relref "/docs/tuis/codebrowser/reference" >}}#layout) are on the reference.
 
 ### How to Launch Explain from the Browser
 
-The codebrowser integrates directly with the [`/aitask-explain`]({{< relref "/docs/skills/aitask-explain" >}}) workflow for deeper analysis.
+Ask your code agent to explain a file or a range with [`/aitask-explain`]({{< relref "/docs/skills/aitask-explain" >}}).
 
-1. Open a file and optionally select a line range (using **Shift+Up/Down** or mouse drag)
-2. Press **e**
-3. The configured code agent launches the explain action for the current file (or the selected line range if lines are selected)
-4. A terminal emulator opens automatically. If none is found, the codebrowser suspends and runs in the current terminal
-5. After the explain session, return to the codebrowser to continue browsing
+1. Open the file. To narrow the explanation, [select the lines]({{< relref "/docs/tuis/codebrowser/how-to" >}}#how-to-select-lines).
+2. Press **e**. A launch dialog titled `Explain <path>` opens, with the line range in the title when lines are selected.
+3. Edit the command if you want to, then choose **Run in terminal** on the **Direct** tab, or **Run in tmux** on the **Tmux** tab.
 
-This is the recommended workflow for going deeper: use the codebrowser's visual annotations to identify interesting code sections, then press **e** to get a full narrative explanation from your configured agent.
+The agent configured for the `explain` operation starts the explanation in a terminal emulator or a tmux window. What the dialog offers, and what happens when no terminal emulator is found, are in [Launching agents]({{< relref "/docs/tuis/codebrowser/reference" >}}#launching-agents) and the board's [Launch Dialogs]({{< relref "/docs/tuis/board/reference" >}}#launch-dialogs).
 
 ### How to Create a Task from a Selection
 
-Capture a task whose `file_references` frontmatter points at exactly the lines you're looking at:
+Create a task whose `file_references` frontmatter points at exactly the lines you are looking at.
 
-1. Open a file in the code viewer
-2. Optionally select a range (**Shift+Up / Shift+Down** or mouse drag). Without a selection of two or more lines, the task references the whole file
-3. Press **n**
-4. A command dialog appears with the title `Create task — <relpath> (lines N-M)` (or `Create task — <relpath> (full file)` without such a selection) and a pre-filled command `aitask_create.sh --file-ref <relpath>:N-M`
-5. Choose **Run in terminal** on the **Direct** tab, or **Run in tmux** on the **Tmux** tab. You can also edit the command before running — for example, append `--auto-merge` to fold pending tasks that already reference this file
-6. Walk through the interactive create flow as usual. At the top you will see a `Pre-populated file references: <relpath>:N-M` banner
+1. Open a file in the code viewer.
+2. Select the range, two or more lines. Without such a selection, the task references the whole file.
+3. Press **n**. A dialog opens with the command `aitask_create.sh --file-ref <relpath>:N-M` filled in.
+4. To fold pending tasks that already reference this file into the new one, append `--auto-merge` to the command.
+5. Choose **Run in terminal** on the **Direct** tab, or **Run in tmux** on the **Tmux** tab.
+6. Answer the create flow's questions as usual. Your file reference is already filled in.
 
-The finalized task file contains `file_references: [<relpath>:N-M]` in its frontmatter. For the full story — including how auto-merge detects and folds overlapping pending tasks — see [Creating Tasks from Code]({{< relref "/docs/workflows/create-tasks-from-code" >}}).
+The new task file contains `file_references: [<relpath>:N-M]`. The reference lists the [dialog titles and the reference each selection gives]({{< relref "/docs/tuis/codebrowser/reference" >}}#creating-a-task-from-the-viewer). [Creating Tasks from Code]({{< relref "/docs/workflows/create-tasks-from-code" >}}) covers the whole flow, including how auto-merge finds and folds overlapping pending tasks.
 
 ### How to Navigate from Code to Task History
 
-When viewing annotated code, you can jump directly to a specific task in the history screen:
+Open the full history of the task behind a line.
 
-1. Navigate to a line annotated with a task ID
-2. Press **H** (capital H) to open the history screen, pre-navigated to that task
-3. The history detail pane shows the full task info: commits, affected files, child tasks, etc.
-4. Press **h** or **Escape** to return to the code browser
+1. Put the cursor on a line annotated with a task ID.
+2. Press **H** (capital H). The history screen opens at that task, with its commits, affected files and child tasks.
+3. Press **h** or **Escape** to return to the code browser.
 
-If the detail pane is open, **H** uses its current task. Otherwise, it resolves the task from the annotation at the cursor line. This is the reverse of the existing flow where you press **Enter** on an affected file in history to open it in the browser.
+When the detail pane is open, **H** uses the pane's task instead of the cursor line's.
 
 ### How to Browse Completed Tasks
 
-The history screen lets you explore all archived tasks that have been completed in the project.
+Look through the archived tasks of the project and open what they changed.
 
-**Opening the history screen:**
+1. Press **h**. The first time, a loading indicator shows while the history is read from git; later, the screen opens where you left it.
+2. Scroll the task list on the left, newest first. **Recently Opened**, above it, holds the tasks you viewed before. At the end of the list, select **Load more** for older tasks.
+3. Click a task or press **Enter** on it to show its details on the right. Press **v** to switch between its description and its plan.
+4. Press **Right** to move into the details, move to a field with **Up** / **Down**, and press **Enter**:
+   - on a commit, issue or pull request, to open it in your web browser;
+   - on an affected file, to open it in the code browser (**h** takes you back to the same place in the history);
+   - on the **Siblings** field of a child task, to pick a sibling (**s** does the same while that field has focus).
+5. To show only the tasks with some labels, press **l**. The search box has focus when the dialog opens, so press **Down** to reach the labels, press **Enter** or **Space** on each one you want, then press **o** to apply. **r** shows all tasks again.
+6. Press **h** or **Escape** to return to the code browser.
 
-1. Press **h** to open the history view
-2. The first time, data is loaded from git history (a loading indicator appears briefly)
-3. Subsequent opens are instant — data is cached and your previous view state is restored
-
-**Browsing the task list:**
-
-1. The left pane shows completed tasks in reverse-chronological order (most recent first)
-2. The **Recently Opened** section at the top shows tasks you've previously viewed (persistent across sessions)
-3. Scroll down through the task list to browse
-4. At the bottom of each chunk, a "Load more" button fetches the next batch of older tasks
-5. Use **Left** arrow to cycle focus between the full task list and the recently opened list
-
-**Viewing task details:**
-
-1. Select a task in the list (click or press **Enter**) to see its full details in the right pane
-2. The detail pane shows: issue type, priority, effort, labels, completion date, commits, affected files, and linked issues/PRs
-3. Press **v** to toggle between the task description and its implementation plan
-4. Use **Up** / **Down** arrows to navigate between focusable fields in the detail pane
-
-**Opening commits, issues, and PRs in the browser:**
-
-1. Use **Right** arrow or **Tab** to focus the detail pane
-2. Navigate to a commit link, issue link, or PR link field using **Up** / **Down**
-3. Press **Enter** to open it in your default browser
-
-**Navigating to affected files:**
-
-1. In the detail pane, navigate to an affected file field
-2. Press **Enter** — the history screen closes and the codebrowser opens that file
-3. Press **h** to return to history — your previous position is preserved
-
-**Browsing sibling tasks:**
-
-When viewing a child task (e.g., t448_3), you can browse its sibling tasks:
-
-1. Focus the sibling count field in the detail pane
-2. Press **Enter** or **s** to open the sibling picker modal
-3. Select a sibling to view its details
-4. Press **Escape** to close the picker
-
-**Filtering by labels:**
-
-1. Press **l** to open the label filter dialog
-2. Select one or more labels to filter the task list
-3. Press **o** to confirm, or **r** to reset (show all tasks)
-4. Press **Escape** to cancel without changing the filter
-
-**Returning to the code browser:**
-
-- Press **h** or **Escape** to close the history screen and return to browsing code
+The reference describes the [history screen]({{< relref "/docs/tuis/codebrowser/reference" >}}#history-screen), what **Enter** does on each field, and the [history screen keys]({{< relref "/docs/tuis/codebrowser/reference" >}}#history-screen-keys), including the [label filter]({{< relref "/docs/tuis/codebrowser/reference" >}}#label-filter-dialog) and [sibling picker]({{< relref "/docs/tuis/codebrowser/reference" >}}#sibling-picker-dialog) dialogs.
 
 ### How to Launch QA from the History Screen
 
-You can run QA analysis on any completed task directly from the history screen:
+Run the [`/aitask-qa`]({{< relref "/docs/skills/aitask-qa" >}}) analysis on a completed task.
 
-1. Press **h** to open the history screen
-2. Select a completed task from the list
-3. Press **a** to launch the configured QA agent for that task
-4. A terminal opens with the `/aitask-qa` skill pre-loaded for the selected task
-5. If no terminal is detected, the codebrowser suspends and runs QA in the current terminal
+1. In the history screen, show the task's details.
+2. Press **a**. A launch dialog titled `QA for t<N>` opens.
+3. Edit the command if you want to, then choose **Run in terminal** on the **Direct** tab, or **Run in tmux** on the **Tmux** tab.
+
+The QA agent starts in a terminal emulator or a tmux window, the same way as an explain session (see [Launching agents]({{< relref "/docs/tuis/codebrowser/reference" >}}#launching-agents)).
 
 The QA agent uses the model configured for the `qa` operation in `ait settings` (Agent Defaults tab). By default, this is `claudecode/sonnet5_5`.
 
 ### tmux integration
 
-When you run `ait codebrowser` inside tmux, you can jump to any other integrated TUI with a single keystroke via the **TUI switcher**:
+Move from the code browser to another TUI or a code agent window without leaving tmux.
 
-1. Press **`j`** to open the TUI switcher dialog.
-2. Select the target TUI — Monitor, Minimonitor, Board, Settings, or Brainstorm — or one of the running code agent windows.
-3. The switcher either focuses the existing tmux window running that TUI or creates a new window and launches it.
+1. Press **`j`** to open the TUI switcher.
+2. Select a TUI or a running code agent window. The switcher focuses its window, or opens a new window when that TUI is not running.
 
-A typical flow is: pick a task on the board, let a code agent implement it, then press **`j`** in the codebrowser to hop to **monitor** and watch the agent, or back to **board** to move the task to the next column once the review is complete.
-
-{{< static-img src="imgs/aitasks_tui_switcher_dialog.svg" alt="TUI switcher dialog listing the integrated TUIs and their shortcut keys" caption="The TUI switcher, opened with j from any main TUI." >}}
-
-The TUI switcher requires a tmux session. If you are not running inside tmux yet, see [Terminal Setup]({{< relref "/docs/installation/terminal-setup" >}}) for how to launch one with `ait ide`.
+The [TUI switcher]({{< relref "/docs/tuis" >}}#navigating-between-tuis) section lists what it offers. The switcher needs a tmux session; [Terminal Setup]({{< relref "/docs/installation/terminal-setup" >}}) shows how to start one with `ait ide`.
 
 ---
 
-**Next:** [Reference](../reference/) — keybindings, annotation pipeline, and configuration.
+**Next:** [Reference]({{< relref "/docs/tuis/codebrowser/reference" >}}): keybindings, layout, history screen and the annotation pipeline.
