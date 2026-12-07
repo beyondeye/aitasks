@@ -76,3 +76,12 @@ owns) and the "Frozen-agent badge (t2337)" section of `aidocs/framework/sitrep.m
 Confirm how much a minimonitor's snapshot set covers (own session vs. every project's
 frozen agents) to size the current duplication, and whether applink / the Go monitor
 should render the badge in this task or a follow-up.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2437** id=2026-12-07T16:01:30Z.8a616440020005a935763fb9 from=t2437 from_verified=yes at=2026-12-07T16:01:30Z base=759817547fd887c411d075d863d4b3270311b48e base_branch=main dirty=yes host=omg16
+>
+> | From t2437: the cost of the frozen sitrep badge was not measured. _kick_frozen_sitrep cost 0.007 ms per tick with no frozen pane, and the arms with frozen placeholders carried no counters and allow no conclusion. Do not wait on t2437 for a figure.
+> | 
+> | Source: aidocs/benchmarks/monitor_cpu/results_t2437.md (commit bff3a03ef). Figures are percent of one core on a synthetic workload (12 fake agents, shared mode, Python status server, one Linux host) and are upper bounds from remove-the-work switches. Advisory context from the t2437 investigation, not an instruction. New tasks from it: t2449 (stop per-tick tmux forks in a subscribed minimonitor), t2450 (coarser idle badge).
