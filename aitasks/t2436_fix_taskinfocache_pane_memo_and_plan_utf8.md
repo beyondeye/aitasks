@@ -3,16 +3,16 @@ priority: medium
 effort: low
 depends: []
 issue_type: bug
-status: Implementing
+status: Ready
 labels: [monitor]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
-assigned_to: dario-e@beyond-eye.com
+plan_approved_at: 2026-12-07 11:19
 followup_kind: upstream_defect
 created_at: 2026-12-06 17:56
-updated_at: 2026-12-06 18:10
+updated_at: 2026-12-07 11:19
 ---
 
 ## Origin
