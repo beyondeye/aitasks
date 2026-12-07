@@ -3,13 +3,14 @@ priority: medium
 effort: low
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [codebrowser, trails, keybindings]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2258
 followup_kind: upstream_defect
 created_at: 2026-12-07 18:12
-updated_at: 2026-12-07 18:12
+updated_at: 2026-12-07 22:07
 ---
 
 ## Origin
