@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2418
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-06 10:32
-updated_at: 2026-12-06 10:38
+updated_at: 2026-12-07 10:31
 ---
 
 ## Goal
@@ -102,3 +103,8 @@ later starts in the shared mode.
   value, and the server's value is lost when that server exits.
 - `aidocs/framework/monitor_status_protocol.md` and `aidocs/framework/tmux_gateway.md` mention
   `@aitask_minimonitor_filter`. Add the new option wherever that one is listed.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-07T08:32:04Z status=pass attempt=1 type=human
