@@ -437,12 +437,6 @@ Refusal reasons:
 | `invalid_request` | the request is not a single plain line |
 | `stale_target` | the direction changed since the key was pressed — nothing typed. Look at its new state, then press `D` again |
 
-On OpenCode, a request can be refused with `not_ready:dialog` while the agent
-is idle and shows no dialog. This happens when the status line inside its input
-box shows only the mode and the model, with no effort level, for example
-`Build · GPT-6.2 Sol OpenAI`. Pressing the key again is refused the same way:
-type the shortcode, such as `>n`, into the agent's pane yourself.
-
 ### Recovering from a result
 
 The [how-to]({{< relref "/docs/tuis/sitrep/how-to" >}}#how-to-hand-work-to-the-sitrep-agent)

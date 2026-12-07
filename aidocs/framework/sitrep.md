@@ -875,6 +875,30 @@ three observed phases:
    Enter (retry). Anything else → `unknown`, because the request may have gone
    and "not submitted" would invite a duplicate.
 
+   **OpenCode's box edge (t2405).** At wide panes, the sitrep pane among them,
+   OpenCode draws its right-hand column (the project path) on the composer
+   box's own lines, past the box's right edge. The reader cuts every box row
+   at that edge (`review_loop._clip_box_row`), and it cuts only where it can
+   place the edge exactly:
+   - A row is cut only when every character before the edge takes exactly one
+     cell by measurement (`_ESTABLISHED_ONE_CELL`). That set is printable
+     ASCII plus OpenCode's own glyphs: the gutter, the border, the status
+     row's middle dot and the placeholder's ellipsis. The cut is then the
+     string index of the edge.
+   - Any other character before the edge leaves the row uncut. Whatever lies
+     past the box stays in the row and can only fail the match or read as
+     typed text. Per-character width tables failed three review rounds on
+     tmux 3.8: U+FE0E and U+FFA0 take no cell, VS16 widens the character
+     before it, and a skin-toned emoji is one 2-cell glyph.
+   - A non-blank character in the box's 2-cell right padding makes the row
+     untrustworthy. The payload is unprovable and the state is busy.
+   - The gray placeholder is blanked one space per character, so the cut
+     decided on the row still applies to the blanked row.
+
+   `tests/sitrep_composer_replay.py` rebuilds the tmux-laid-out captures these
+   rules are tested against. `display_width` stays an estimate, and the wrap
+   checks in `payload_matches` use it.
+
 Results (`DeliveryResult`; user wording from `.message()`):
 
 | Code | Returned when | Typed / submitted |

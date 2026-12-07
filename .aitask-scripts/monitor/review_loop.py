@@ -47,6 +47,7 @@ practice (t1474).
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -625,14 +626,130 @@ _OPENCODE_GUTTER_RE = re.compile("^\\s*┃(.*)$")
 # emptied).
 _OPENCODE_BOX_BOTTOM_RE = re.compile("^\\s*╹▀{3,}")
 
-# The composer status row -- the LAST gutter row of the box, `<mode> · <model>
-# · <effort>`. Deliberately generic over the mode token (it is user-switchable:
-# build/plan) but NOT permissive: three `·`-separated fields INSIDE the gutter.
-# The transcript renders `▣  Build · GPT-5.4` -- same mode word, same
-# separator, no gutter and one field fewer -- so both the gutter and the second
-# `·` are load-bearing against that near miss.
-_OPENCODE_STATUS_ROW_RE = re.compile(
-    "^\\s*┃\\s+\\S+\\s+·\\s+.+\\s+·\\s+\\S+\\s*$")
+
+# Characters whose cell width the reader ESTABLISHES (t2405, three review
+# rounds): printable ASCII, and the OpenCode chrome glyphs the box rows are
+# drawn with -- the gutter U+2503, the border U+2579 / U+2580, the status
+# row's U+00B7 and the placeholder hint's U+2026 -- each measured at one cell
+# in tmux 3.8. Only these may sit
+# before a cut. Any other character's width is an estimate: tmux 3.8 draws
+# U+FE0E, U+FFA0 and U+3164 in no cell, U+115F in two, widens the character
+# before a VS16 and folds a ZWJ family, a flag pair, a keycap or a skin-toned
+# emoji into one 2-cell glyph, and other tmux versions and builds differ
+# again. A per-character table was found wrong three times over; an allowlist
+# cannot be.
+_ESTABLISHED_ONE_CELL = frozenset(
+    [chr(c) for c in range(0x20, 0x7F)]
+    + [chr(0x2503), chr(0x2579), chr(0x2580), chr(0x00B7), chr(0x2026)])
+
+# Letters tmux 3.8 draws in no cell (measured): the Hangul fillers U+FFA0 and
+# U+3164. Only for the ESTIMATE below; the cut never relies on them.
+_ZERO_WIDTH_LETTERS = frozenset([chr(0xFFA0), chr(0x3164)])
+
+
+def _cell_width(ch: str) -> int:
+    """ESTIMATED terminal cells for one character (measured against tmux 3.8).
+
+    Nonspacing and enclosing marks and format characters take no cell, except
+    the soft hyphen, which takes one; so do the two Hangul fillers in
+    ``_ZERO_WIDTH_LETTERS``; East-Asian wide and fullwidth take two; everything
+    else one. An estimate: neighbour-dependent sequences and other tmux builds
+    can differ, which is why the box-edge cut uses only
+    ``_ESTABLISHED_ONE_CELL`` (see :func:`_clip_box_row`).
+    """
+    if ch in _ZERO_WIDTH_LETTERS:
+        return 0
+    if unicodedata.category(ch) in ("Mn", "Me", "Cf") and ch != chr(0x00AD):
+        return 0
+    return 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+
+
+def display_width(text: str) -> int:
+    """ESTIMATED terminal cells ``text`` occupies. The one width estimate: the
+    composer matcher (``agent_submit.display_width``) delegates here. Exact
+    where :func:`width_certain` is True."""
+    return sum(_cell_width(ch) for ch in text)
+
+
+def width_certain(text: str) -> bool:
+    """True iff every character of ``text`` is one the reader knows to take
+    exactly one cell (``_ESTABLISHED_ONE_CELL``)."""
+    return all(ch in _ESTABLISHED_ONE_CELL for ch in text)
+
+
+def _clip_box_row(row: str, edge: int, pad: int = 0) -> "str | None":
+    """``row`` cut at terminal cell ``edge`` (exclusive), discarding only what
+    the reader can place past the box.
+
+    A screen column and a string index part ways at any character whose width
+    the reader cannot establish, and slicing there drops visible text (t2405
+    review). So:
+
+    - Any character outside ``_ESTABLISHED_ONE_CELL`` before the edge: nothing
+      is cut, the whole row is returned. Whatever lies past the box then stays
+      in the row, where it can only make the row fail to match or read as
+      typed text.
+    - Otherwise every cell before the edge is one character, and the cut is
+      the index ``edge``. A non-blank character in the last ``pad`` cells
+      before it: None. Box text never reaches the box's right padding
+      (measured), so such a row is not read the way it was measured.
+
+    The checks run on the WHOLE row, before anything is dropped.
+    """
+    head = row[:edge]
+    if not width_certain(head):
+        return row
+    if pad and head[edge - pad:].strip():
+        return None
+    return head
+
+
+def _opencode_box_edge(border_line: str) -> "int | None":
+    """The box's right edge, in terminal CELLS (exclusive) -- one past the
+    border's LAST `▀`. None when the border line holds, before it, a character
+    whose width the reader cannot establish (an overlay drawn across the
+    border), so the edge cannot be placed.
+
+    Gutter rows are only box content up to here. At wide panes OpenCode draws
+    its right-hand column (the project path, wrapped over several rows) on the
+    box's own physical lines, OUTSIDE its edge (measured live, opencode 1.18.34,
+    159-column sitrep agent pane, t2405: the box ends at column 115, the path
+    starts at 119). Read unclipped, that text fills the padding row below a
+    typed draft (so the payload is unprovable) and, in any colour but the
+    hint's gray, reads as typed text (so an idle box reads busy).
+
+    The LAST `▀`, not the end of the first run: the compact command palette
+    overwrites the middle of the border with its search row (fixture
+    ``OPENCODE_PALETTE_COMPACT_RAW``), and stopping at the first run would cut
+    the box short. Measured in cells, and applied with :func:`_clip_box_row`.
+    """
+    prefix = border_line[:border_line.rfind("▀") + 1]
+    return len(prefix) if width_certain(prefix) else None    # one cell each
+
+
+# The box's right padding: blank cells between its content and its edge
+# (measured: content `len(border) - 5` wide, ending 2 cells before the edge).
+_OPENCODE_RIGHT_PAD = 2
+
+# The composer status row -- the LAST gutter row of the box,
+# `<mode> · <model> [· <variant>]`. Deliberately generic over the mode token (it
+# is user-switchable: build/plan): a mode token, a `·`, then a non-blank field,
+# all INSIDE the gutter.
+#
+# The variant field is optional (measured live, opencode 1.18.34, 2026-12-06,
+# t2405): it is the reasoning variant picked with ctrl+t (low … max), and with
+# none picked -- the default for openai/gpt-6.2-sol -- the row is
+# `┃  Build · GPT-6.2 Sol OpenAI`. GPT-5.4 (t1520) only showed three fields
+# because a variant was selected. A rule demanding the third field read every
+# such idle composer as a dialog.
+#
+# The GUTTER is the load-bearing anchor against the transcript's near misses
+# (`▣  Build · GPT-5.4`, `▣  Build · GPT-6.2 Sol · 2.7s`): same mode word, same
+# separator, no gutter. The field count never was one -- it is a user toggle.
+# The row only corroborates the structural anchor, the `╹▀▀▀` border plus the
+# contiguous gutter run above it. No `$` anchor on the content: OpenCode wraps
+# its right-hand column (the project path) into the same physical line.
+_OPENCODE_STATUS_ROW_RE = re.compile("^\\s*┃\\s+\\S+\\s+·\\s+\\S.*$")
 
 # The animated working footer, rendered one row BELOW the border:
 # `⬝⬝⬝⬝■■■■  esc interrupt`. The glyph run ROTATES between the two block
@@ -855,6 +972,17 @@ def _opencode_box_state(raw_text: str, plain: str, *,
     if (len(plain_lines) - 1 - border) < min_below:
         return SHADOW_UNKNOWN
 
+    # Every row below is read only up to the box's right edge: what lies past
+    # it is OpenCode's right-hand column, never box content (t2405). An edge
+    # that cannot be placed, or a row whose cut is not to be trusted, is not
+    # an empty box: BUSY (never ready, never injected into).
+    edge = _opencode_box_edge(plain_lines[border])
+    if edge is None:
+        return SHADOW_BUSY
+
+    def clip(line: str) -> "str | None":
+        return _clip_box_row(line, edge, _OPENCODE_RIGHT_PAD)
+
     # 3. The gutter rows are the contiguous `┃` run immediately ABOVE the
     #    border, so the dialog's blank gutter rows are never even reached.
     rows = []
@@ -868,7 +996,8 @@ def _opencode_box_state(raw_text: str, plain: str, *,
 
     # 4. The LAST gutter row is the status row (measured). It corroborates the
     #    border, so a stray border alone cannot produce a false `ready`.
-    if not status_re.match(plain_lines[rows[-1]].rstrip()):
+    status = clip(plain_lines[rows[-1]])
+    if status is None or not status_re.match(status.rstrip()):
         return SHADOW_DIALOG
     content = rows[:-1]
     if not content:
@@ -877,12 +1006,21 @@ def _opencode_box_state(raw_text: str, plain: str, *,
     # 5. An empty box is ready. Visible content is either the gray placeholder
     #    hint or genuine typed text; decide from the RAW styling, since
     #    ANSI-stripping erases the difference. After the first turn the hint is
-    #    gone entirely, so that case never reaches the subtraction at all.
+    #    gone entirely, so that case never reaches the subtraction at all. The
+    #    hint is BLANKED character for character, never deleted, so the row's
+    #    own cut still applies.
     for idx in content:
-        if not gutter_re.match(plain_lines[idx]).group(1).strip():
+        clipped = clip(plain_lines[idx])
+        if clipped is None:
+            return SHADOW_BUSY
+        if not gutter_re.match(clipped).group(1).strip():
             continue
         raw_line = raw_lines[idx] if idx < len(raw_lines) else ""
-        without_hint = strip_ansi(hint_span_re.sub("", raw_line))
+        # One space per hint CHARACTER keeps every string index of the row, so
+        # the cut decided on the row above (`len(clipped)`) applies unchanged;
+        # no width is involved.
+        without_hint = strip_ansi(hint_span_re.sub(
+            lambda m: " " * len(strip_ansi(m.group(0))), raw_line))[:len(clipped)]
         match = gutter_re.match(without_hint)
         if match is None or match.group(1).strip():
             return SHADOW_BUSY
@@ -1235,10 +1373,21 @@ def _opencode_payload(plain_lines: list) -> "ComposerPayload | None":
                    if _OPENCODE_BOX_BOTTOM_RE.match(plain_lines[i].rstrip())), None)
     if border is None:
         return None
+    # Clipped to the box, in cells: past its edge is the right-hand column
+    # (t2405). A row whose cut cannot be trusted (text in the box's right
+    # padding, or straddling the edge) makes the payload unprovable -- never
+    # a shortened match. A row with a character of uncertain width is kept
+    # whole, so anything past the box stays in it and fails the match.
+    edge = _opencode_box_edge(plain_lines[border])
+    if edge is None:
+        return None
     rows = []
     i = border - 1
     while i >= 0 and _OPENCODE_GUTTER_RE.match(plain_lines[i]):
-        rows.append(plain_lines[i])
+        row = _clip_box_row(plain_lines[i], edge, _OPENCODE_RIGHT_PAD)
+        if row is None:
+            return None
+        rows.append(row)
         i -= 1
     rows.reverse()
     if len(rows) < 2 or not _OPENCODE_STATUS_ROW_RE.match(rows[-1]):

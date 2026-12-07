@@ -916,8 +916,9 @@ latch, the bounded-capture residual), not the full list:
      could be clipped on a short split, and the negative half would then miss a
      live modal. Measured for OpenCode across heights 7–30 and widths 40–100
      (t1520): it cannot be, because the palette is drawn *centred over* the
-     composer box at compact sizes rather than above it — and overwriting the
-     box disrupts the status row too, so the structural half refuses as well.
+     composer box at compact sizes rather than above it — and the overlay's
+     text lands inside the box as content that is not the placeholder hint, so
+     the structural half refuses as well (busy).
      Pinned by a fixture captured at the minimum ready-eligible geometry.
 
    **Historical dialog text (Codex, t1900).** The negative half sweeps the

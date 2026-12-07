@@ -34,6 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import review_loop as rl  # noqa: E402
 import review_loop_fixtures as fx  # noqa: E402
+import sitrep_request_fixtures as srf  # noqa: E402
 import prompt_patterns as pp  # noqa: E402
 # t1540: the Claude permission-dialog tests assert which KIND production
 # reports, not just how a given kind classifies — the two boundary rows are
@@ -1311,9 +1312,11 @@ class OpenCodeDetectorNegativeControlTests(unittest.TestCase):
            sizes rather than above it, so the header cannot scroll off -- it
            lands inside the box region. This is the assertion that carries the
            test: drop `opencode_palette` and it fails.
-        2. Overwriting the box also disrupts it -- the status row loses a
-           `·`-separated field and a content row gains the overlay's text -- so
-           the structural half refuses too, with the pattern list disabled.
+        2. Overwriting the box also disrupts it -- a content row gains the
+           overlay's text, which is not the placeholder hint -- so the
+           structural half refuses too (BUSY), with the pattern list disabled.
+           The truncated status row (`┃  Build · GPT-5.4`) still passes the
+           row rule, which accepts a row without a variant field (t2405).
 
         Like the permission dialog, the compact palette is therefore
         OVER-DETERMINED: no single mutation flips it to ready, and the isolated
@@ -1372,8 +1375,9 @@ class OpenCodeDetectorNegativeControlTests(unittest.TestCase):
         """The status-row grammar control, on a REAL captured row.
 
         The transcript renders `▣  Build · GPT-5.4` -- same mode word, same
-        separator, but no gutter and one field fewer. A permissive rule would
-        accept it and let an unrelated row corroborate a stray border.
+        separator, but no gutter. The gutter is the load-bearing anchor (the
+        field count is a user toggle, t2405); a rule without it would accept
+        the row and let an unrelated line corroborate a stray border.
         """
         near = [l for l in rl.strip_ansi(fx.OPENCODE_PERMISSION_RAW).splitlines()
                 if "·" in l and "┃" not in l]
@@ -1406,6 +1410,268 @@ class OpenCodeDetectorNegativeControlTests(unittest.TestCase):
         for (name, agent), want in expected.items():
             self.assertEqual(rl.shadow_state(getattr(fx, name), agent), want,
                              name)
+
+
+# The status-row rule as it stood before t2405, byte for byte. It demanded a
+# third `·` field (the reasoning variant), so an idle composer with no variant
+# picked read as a dialog. Compiled, because `_opencode_box_state` calls
+# `status_re.match`.
+_PRE_T2405_STATUS_ROW_RE = re.compile(
+    "^\\s*┃\\s+\\S+\\s+·\\s+.+\\s+·\\s+\\S+\\s*$")
+
+
+class OpenCodeTwoFieldStatusRowTests(unittest.TestCase):
+    """t2405: a status row of `<mode> · <model>` with no variant is a composer.
+
+    Live captures from opencode 1.18.34 on openai/gpt-6.2-sol
+    (`sitrep_request_fixtures`): idle and typed, on a fresh session and after a
+    turn, the real sitrep agent pane, and the same model with a variant picked.
+    """
+
+    NOVARIANT_REST = ("opencode_novariant_conv_rest",
+                      "opencode_novariant_fresh_rest",
+                      "opencode_novariant_sitrep_rest")
+    NOVARIANT_TYPED = ("opencode_novariant_conv_short",
+                       "opencode_novariant_fresh_short",
+                       "opencode_novariant_sitrep_short")
+    VARIANT_REST = "opencode_variant_low_fresh_rest"
+
+    @staticmethod
+    def _rest(name):
+        return srf.STATUS_ROW_FIXTURES[name]
+
+    def test_an_idle_composer_without_a_variant_is_ready(self):
+        for name in self.NOVARIANT_REST + (self.VARIANT_REST,):
+            _agent, _width, state, _req, raw = self._rest(name)
+            with self.subTest(name):
+                self.assertEqual(state, "ready")
+                self.assertEqual(rl._opencode_state(raw), rl.SHADOW_READY)
+                self.assertIs(rl.shadow_prompt_ready(raw, "opencode", True),
+                              True)
+
+    def test_a_typed_draft_without_a_variant_is_busy_and_provable(self):
+        for name in self.NOVARIANT_TYPED:
+            _agent, width, _state, request, raw = srf.FIXTURES[name]
+            with self.subTest(name):
+                self.assertEqual(rl._opencode_state(raw), rl.SHADOW_BUSY)
+                payload = rl.composer_payload(raw, "opencode", width)
+                self.assertIsNotNone(payload)
+                self.assertEqual(payload.lines, (request,))
+
+    def test_pre_fix_control_the_three_field_rule_reads_a_dialog(self):
+        """The fixtures exercise the change: the same captures through the
+        same function read DIALOG with only the old status-row rule substituted
+        (and READY with the shipped one -- `test_an_idle_composer_…`). Passes
+        on the old code too, so it is a control, not a regression check."""
+        for name in self.NOVARIANT_REST:
+            _agent, _width, _state, _req, raw = self._rest(name)
+            plain = rl.strip_ansi(raw)
+            with self.subTest(name):
+                self.assertEqual(
+                    rl._opencode_box_state(raw, plain,
+                                           status_re=_PRE_T2405_STATUS_ROW_RE),
+                    rl.SHADOW_DIALOG)
+        # Premise: the old rule did accept a row WITH a variant, so the bug is
+        # the missing third field and not some other drift in the capture.
+        _a, _w, _s, _r, raw = self._rest(self.VARIANT_REST)
+        rows = [l.rstrip() for l in rl.strip_ansi(raw).splitlines()
+                if _PRE_T2405_STATUS_ROW_RE.match(l.rstrip())]
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0].endswith("· low"), rows[0])
+
+    def test_exactly_one_status_row_per_capture(self):
+        names = [(srf.STATUS_ROW_FIXTURES, n)
+                 for n in self.NOVARIANT_REST + (self.VARIANT_REST,)]
+        names += [(srf.FIXTURES, n) for n in self.NOVARIANT_TYPED]
+        for table, name in names:
+            raw = table[name][4]
+            with self.subTest(name):
+                rows = [l for l in rl.strip_ansi(raw).splitlines()
+                        if rl._OPENCODE_STATUS_ROW_RE.match(l.rstrip())]
+                self.assertEqual(len(rows), 1, rows)
+                self.assertIn("Build · GPT-6.2 Sol OpenAI", rows[0])
+
+    def test_the_widened_rule_still_rejects_the_near_misses(self):
+        # The real transcript rows of the new model: same mode word, same
+        # separator, no gutter.
+        _a, _w, _s, _r, raw = self._rest("opencode_novariant_conv_rest")
+        near = [l for l in rl.strip_ansi(raw).splitlines()
+                if "·" in l and "┃" not in l]
+        self.assertTrue(any("▣" in l for l in near),
+                        "expected the real `▣  Build · …` transcript row")
+        for line in near:
+            self.assertIsNone(rl._OPENCODE_STATUS_ROW_RE.match(line.rstrip()),
+                              f"near miss accepted: {line!r}")
+        # Gutter rows that are not a status row: no separator, an empty field
+        # after it, and a separator with no mode token before it.
+        for line in ("  ┃  Build", "  ┃  Build · ", "  ┃  · GPT-6.2 Sol",
+                     "  ┃", "  ┃  Build GPT-6.2 Sol OpenAI"):
+            with self.subTest(line=line):
+                self.assertIsNone(rl._OPENCODE_STATUS_ROW_RE.match(line))
+
+
+class OpenCodeRightHandColumnTests(unittest.TestCase):
+    """t2405: past the box's right edge is OpenCode's right-hand column.
+
+    The real 159-column sitrep agent pane draws the project path on the box's
+    own physical lines, outside its edge. Read unclipped, it fills the padding
+    row under a typed draft (payload unprovable -> the request reads
+    `unknown`, the request typed but never submitted) and, in any colour but
+    the hint's gray, makes an idle box read busy.
+    """
+
+    REST = srf.STATUS_ROW_FIXTURES["opencode_novariant_sitrep_rest"][4]
+    TYPED = srf.FIXTURES["opencode_novariant_sitrep_short"][4]
+    GRAY_PATH = "\x1b[38;2;128;128;128m/tmp/claude"
+    WHITE_PATH = "\x1b[38;2;255;255;255m/tmp/claude"
+
+    @staticmethod
+    def _box(raw):
+        lines = rl.strip_ansi(raw).splitlines()
+        border = next(i for i in range(len(lines) - 1, -1, -1)
+                      if rl._OPENCODE_BOX_BOTTOM_RE.match(lines[i].rstrip()))
+        rows = []
+        i = border - 1
+        while i >= 0 and rl._OPENCODE_GUTTER_RE.match(lines[i]):
+            rows.append(lines[i])
+            i -= 1
+        return lines[border], rows
+
+    def test_premise_the_captures_carry_text_past_the_edge(self):
+        """Without this the tests below could pass on a capture that never
+        had a right-hand column at all."""
+        for name, raw in (("rest", self.REST), ("typed", self.TYPED)):
+            border, rows = self._box(raw)
+            edge = rl._opencode_box_edge(border)
+            with self.subTest(name):
+                self.assertTrue(any(r[edge:].strip() for r in rows),
+                                "no text past the box edge")
+                # ...and none of it inside the box's own padding rows.
+                self.assertTrue(all("/tmp" not in r[:edge] for r in rows))
+        self.assertIn(self.GRAY_PATH, self.REST)
+
+    def test_the_typed_draft_is_provable(self):
+        payload = rl.composer_payload(self.TYPED, "opencode", 159)
+        self.assertIsNotNone(payload)
+        self.assertEqual(payload.lines, (">n",))
+        # The box's own geometry, not the pane's, sets the wrap width.
+        self.assertEqual(payload.content_width,
+                         len(self._box(self.TYPED)[0].strip()) - 5)
+
+    def test_an_idle_box_is_ready_whatever_colour_the_column_is(self):
+        """The live column happens to share the hint's gray, which masked the
+        defect on the readiness side. Recoloured, only the clip keeps the
+        idle box ready."""
+        white = self.REST.replace(self.GRAY_PATH, self.WHITE_PATH)
+        self.assertNotEqual(white, self.REST)
+        for name, raw in (("gray", self.REST), ("white", white)):
+            with self.subTest(name):
+                self.assertEqual(rl._opencode_state(raw), rl.SHADOW_READY)
+
+    def test_text_inside_the_edge_still_reads_busy(self):
+        """Negative control on the clip: white text placed INSIDE the box is
+        still typed text."""
+        border, _rows = self._box(self.REST)
+        edge = rl._opencode_box_edge(border)
+        plain = rl.strip_ansi(self.REST).splitlines()
+        idx = max(i for i, l in enumerate(plain)
+                  if rl._OPENCODE_GUTTER_RE.match(l) and "Build" not in l
+                  and i < plain.index(border))
+        lines = self.REST.splitlines(keepends=True)
+        raw_idx = [i for i, l in enumerate(lines)
+                   if rl.strip_ansi(l).rstrip("\n") == plain[idx]]
+        self.assertEqual(len(raw_idx), 1)
+        cut = edge - 4
+        self.assertTrue(plain[idx][:edge].strip("┃ ") == "",
+                        "expected an empty content row to inject into")
+        lines[raw_idx[0]] = plain[idx][:cut] + "xy" + plain[idx][cut + 2:] + "\n"
+        self.assertEqual(rl._opencode_state("".join(lines)), rl.SHADOW_BUSY)
+
+    def test_the_edge_is_the_last_border_cell_under_an_overlay(self):
+        """The compact palette overwrites the middle of the border; the edge
+        must still be the box's full width, not the end of the first run."""
+        border, _rows = self._box(fx.OPENCODE_PALETTE_COMPACT_RAW)
+        self.assertIn("Search", border)
+        self.assertEqual(rl._opencode_box_edge(border), len(border.rstrip()))
+
+    def test_the_clip_cuts_only_rows_whose_widths_it_establishes(self):
+        """t2405 review: a column is a string index only while every character
+        before it is one the reader knows takes one cell -- printable ASCII and
+        OpenCode's measured chrome glyphs. Then the cut is exact."""
+        clip = rl._clip_box_row
+        chrome = chr(0x2503) + chr(0x2579) + chr(0x2580) + chr(0x00B7) + chr(0x2026)
+        self.assertTrue(rl.width_certain(chrome + "Build ~/x 1.0"))
+        self.assertEqual(clip("abcdef", 3), "abc")
+        self.assertEqual(clip("  " + chrome + "  ab   path", 9, 2), "  " + chrome + "  ")
+        self.assertEqual(clip("ab", 6, 2), "ab")                  # shorter than the box
+
+    def test_the_clip_never_discards_text_it_cannot_place(self):
+        """t2405 review rounds 1-3: any other character before the edge means
+        nothing is cut -- whatever lies past the box stays in the row, where it
+        can only fail the match. Each of these broke a per-character table."""
+        clip = rl._clip_box_row
+        cases = {
+            "combining acute": "e" + chr(0x0301),
+            "text presentation (U+FE0E)": chr(0x263A) + chr(0xFE0E),
+            "emoji presentation (U+FE0F)": chr(0x263A) + chr(0xFE0F),
+            "wide": chr(0x6F22),
+            "halfwidth Hangul filler (U+FFA0)": "a" + chr(0xFFA0),
+            "Hangul filler (U+3164)": chr(0x3164),
+            "skin tone": chr(0x1F44D) + chr(0x1F3FB),
+            "ZWJ family": chr(0x1F468) + chr(0x200D) + chr(0x1F469),
+            "flag": chr(0x1F1EB) + chr(0x1F1F7),
+            "precomposed Latin-1": chr(0x00E9),
+        }
+        for label, seq in cases.items():
+            with self.subTest(label):
+                self.assertFalse(rl.width_certain(seq))
+                row = "ab" + seq + "      path"
+                self.assertEqual(clip(row, 6, 2), row)
+        # ...but one past the edge (in the right-hand column) does not matter.
+        self.assertEqual(clip("ab    p" + chr(0x6F22), 6, 2), "ab    ")
+        # Text in the right padding: refused, checked before anything is dropped.
+        self.assertIsNone(clip("abcde path", 6, 2))
+        self.assertIsNone(clip("abcd" + chr(0x2503) + " path", 6, 2))
+        self.assertEqual(clip("abcd  path", 6, 2), "abcd  ")
+
+    def test_the_width_estimate_follows_tmux_where_measured(self):
+        """The ESTIMATE (wrap checks) after the three rounds' tmux 3.8
+        measurements; the cut never relies on it."""
+        zero = [chr(0x0301), chr(0xFE0E), chr(0x200B), chr(0x200D), chr(0xFFA0), chr(0x3164),
+                chr(0x2060), chr(0xFEFF)]
+        for ch in zero:
+            with self.subTest(f"U+{ord(ch):04X}"):
+                self.assertEqual(rl.display_width(ch), 0)
+        self.assertEqual(rl.display_width(chr(0x00AD) + chr(0x00B7) + chr(0x2026)), 3)
+        self.assertEqual(rl.display_width(chr(0x6F22) + chr(0x115F) + chr(0xFF21)), 6)
+
+    def test_a_hint_the_clip_cannot_size_still_reads_ready(self):
+        """The hint is blanked one space per character, so a placeholder with a
+        character outside the established set (a typographic quote) still
+        leaves an idle box ready -- and the same text in the typed colour is
+        still typed text (negative control)."""
+        rest = srf.STATUS_ROW_FIXTURES["opencode_novariant_fresh_rest"][4]
+        quoted = rest.replace('"Fix a TODO', chr(0x201C) + "Fix a TODO")
+        self.assertNotEqual(quoted, rest)
+        self.assertEqual(rl._opencode_state(quoted), rl.SHADOW_READY)
+        typed = quoted.replace(chr(0x201C), "\x1b[38;2;238;238;238m" + chr(0x201C))
+        self.assertNotEqual(typed, quoted)
+        self.assertEqual(rl._opencode_state(typed), rl.SHADOW_BUSY)
+
+    def test_text_in_the_right_padding_is_unprovable(self):
+        """Fail closed on a width disagreement: OpenCode never puts text in the
+        box's 2-cell right padding, so a row that reaches it was measured
+        narrower than tmux drew it and the clip may have cut real text."""
+        border, _rows = self._box(self.TYPED)
+        content = len(border.strip()) - 5
+        for pad, provable in ((2, True), (1, False), (0, False)):
+            text = ">n " + "a" * (content - 3 + 2 - pad)
+            with self.subTest(pad=pad):
+                raw = srf.opencode_sitrep_composer_with(text, len(text), min_pad=pad)
+                payload = rl.composer_payload(raw, "opencode", 159)
+                self.assertEqual(payload is not None, provable)
+                if provable:
+                    self.assertEqual(payload.lines, (text,))
 
 
 class ClassifyFollowedChangeTests(unittest.TestCase):

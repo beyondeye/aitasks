@@ -49,6 +49,7 @@ for _p in (str(Path(__file__).resolve().parent), str(SCRIPTS), str(SCRIPTS / "li
         sys.path.insert(0, _p)
 
 import review_loop_fixtures as rlf  # noqa: E402
+import sitrep_request_fixtures as srf  # noqa: E402
 from sitrep_request_fixtures import FIXTURES  # noqa: E402
 
 from monitor import agent_request_delivery as d  # noqa: E402
@@ -769,6 +770,116 @@ class OrchestratorTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.run_(mon)).code, d.SUBMITTED)
             self.assertEqual(mon.events.count("identity"), 1)
         self.assertEqual(self.roles_calls, 2)
+
+
+class OpenCodeBoxEdgeClipDeliveryTests(unittest.IsolatedAsyncioTestCase):
+    """The box-edge clip is in terminal CELLS, never string index (t2405 review).
+
+    The 159-column sitrep pane draws its right-hand column on the composer's own
+    lines, so the composer rows are clipped at the box edge. A row whose text
+    holds combining marks has more code points than cells: an index clip cut
+    a visible suffix off (so the shortened draft "matched" and the Enter went
+    out) and cut an unmodified longer request short (so it was refused).
+    """
+
+    E = "e\u0301"                               # 2 code points, 1 cell
+    REQ = ">q c1 " + E * 52                     # 110 code points, 58 cells
+    LONG = ">q c1 " + E * 60                    # 126 code points, 66 cells
+    WIDE = ">q c1 " + "\u6f22" * 40             # 46 code points, 86 cells
+
+    async def deliver(self, typed, request, composer=None):
+        rest = srf.STATUS_ROW_FIXTURES["opencode_novariant_sitrep_rest"][4]
+        if composer is None:
+            composer = srf.opencode_sitrep_composer_with(typed, rl.display_width(typed))
+        mon = FakeMon([rest, rest, composer, rest], modes=[False, False],
+                      acks=["sent", "sent"], width=159)
+        counter = iter(range(1, 100))
+
+        async def pause(_phase):
+            return None
+        res = await d.deliver_sitrep_request(
+            mon, ROOT, request, roles=lambda m, r: (True, PANE, None),
+            resolve_agent=lambda t: "opencode", pause=pause, sleep=_nosleep,
+            nonce=lambda: f"{next(counter):016x}")
+        return res, mon
+
+    async def test_exact_requests_past_the_index_cut_are_delivered(self):
+        for request in (self.REQ, self.LONG, self.WIDE):
+            with self.subTest(cells=rl.display_width(request), chars=len(request)):
+                res, mon = await self.deliver(request, request)
+                self.assertEqual((res.code, res.request), (d.SUBMITTED, request))
+                self.assertEqual(mon.stdin, [request])
+                self.assertEqual(mon.events.count("enter"), 1)
+
+    async def test_a_visible_suffix_withholds_the_enter(self):
+        for request in (self.REQ, self.WIDE):
+            with self.subTest(cells=rl.display_width(request), chars=len(request)):
+                res, mon = await self.deliver(request + " zz", request)
+                self.assertEqual((res.code, res.detail), (d.TYPED, "composer_changed"))
+                self.assertNotIn("enter", mon.events)
+
+    async def test_tmux_laid_out_captures_deliver_exactly_what_was_typed(self):
+        """Widths from tmux, not from the code under test (review rounds 2-3):
+        each capture is the live composer replayed through tmux with the text
+        typed in, so a width model that disagrees with tmux shows up here. The
+        `*_space_wide` cases put the suffix where a wrong per-character model
+        cuts it off (see the premise test below)."""
+        self.assertEqual(len(srf.TMUX_REPLAY_FIXTURES), 10)
+        for name, (_a, _w, expect, request, typed, raw) in srf.TMUX_REPLAY_FIXTURES.items():
+            with self.subTest(name):
+                self.assertEqual(strip_ansi(raw).count(typed), 1)   # tmux kept the text whole
+                res, mon = await self.deliver(typed, request, composer=raw)
+                if expect == "submitted":
+                    self.assertEqual((res.code, res.request), (d.SUBMITTED, request))
+                    self.assertEqual(mon.events.count("enter"), 1)
+                else:
+                    self.assertNotEqual(typed, request)
+                    self.assertEqual((res.code, res.detail), (d.TYPED, "composer_changed"))
+                    self.assertNotIn("enter", mon.events)
+
+    def test_the_tmux_cases_sit_where_a_wrong_model_cuts(self):
+        """Premise for the test above: each `*_space_wide` case defeats one
+        per-character width table. Under that table the request ends inside
+        the box and the suffix's last character starts across the edge
+        (straddling it) or wholly past it (a clean-looking cut). Only a cut
+        restricted to widths the reader establishes refuses all three."""
+        estimate = rl._cell_width
+        wrong_models = {
+            # the round-1 table counted U+FE0E as a cell
+            "vs15_space_wide": (lambda ch: 1 if ch == chr(0xFE0E) else estimate(ch), -1),
+            # any per-character table: a skin-toned emoji is 2 + 2 cells
+            "tone_space_wide": (estimate, 0),
+            # the round-2 table counted U+FFA0 as a cell
+            "hfiller_space_wide": (lambda ch: 1 if ch == chr(0xFFA0) else estimate(ch), 0),
+        }
+        for name, (width, past) in wrong_models.items():
+            _a, _w, _e, request, typed, raw = srf.TMUX_REPLAY_FIXTURES[name]
+            plain = strip_ansi(raw).splitlines()
+            border = max(i for i, line in enumerate(plain)
+                         if rl._OPENCODE_BOX_BOTTOM_RE.match(line.rstrip()))
+            edge = rl._opencode_box_edge(plain[border])
+            row = next(line for line in plain if typed in line)
+            before = sum(map(width, row[:row.index(typed)]))
+            with self.subTest(name):
+                self.assertEqual(before + sum(map(width, request)),
+                                 edge - rl._OPENCODE_RIGHT_PAD)
+                self.assertEqual(before + sum(map(width, typed[:-1])), edge + past)
+                self.assertFalse(rl.width_certain(request))
+
+    def test_the_premise_the_index_cut_falls_inside_the_text(self):
+        # Without this the two tests above could pass on an index clip too.
+        typed = self.REQ + " zz"
+        raw = srf.opencode_sitrep_composer_with(typed, rl.display_width(typed))
+        plain = strip_ansi(raw).splitlines()
+        border = max(i for i, line in enumerate(plain)
+                     if rl._OPENCODE_BOX_BOTTOM_RE.match(line.rstrip()))
+        edge = rl._opencode_box_edge(plain[border])
+        row = next(line for line in plain if self.REQ in line)
+        self.assertNotIn(" zz", row[:edge])        # an index cut drops the suffix
+        self.assertIn(" zz", rl._clip_box_row(row, edge, rl._OPENCODE_RIGHT_PAD))
+        long_plain = strip_ansi(srf.opencode_sitrep_composer_with(
+            self.LONG, rl.display_width(self.LONG)))
+        self.assertNotIn(self.LONG, "\n".join(r[:edge] for r in long_plain.splitlines()))
 
 
 class ResultMessageTests(unittest.TestCase):

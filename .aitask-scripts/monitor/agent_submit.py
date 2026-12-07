@@ -61,7 +61,6 @@ import inspect
 import os
 import re
 import sys
-import unicodedata
 from dataclasses import dataclass
 
 _SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -76,13 +75,12 @@ from monitor import review_loop  # noqa: E402
 
 
 def display_width(text: str) -> int:
-    """Terminal columns ``text`` occupies (East-Asian wide/full = 2, combining = 0)."""
-    width = 0
-    for ch in text:
-        if unicodedata.combining(ch):
-            continue
-        width += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
-    return width
+    """Terminal columns ``text`` occupies (East-Asian wide/full = 2, combining = 0).
+
+    Delegates to ``review_loop.display_width``, the one width ESTIMATE (measured
+    against tmux 3.8). The wrap checks below use it; they discard no text.
+    """
+    return review_loop.display_width(text)
 
 
 _WORD_RE = re.compile(r"\S+")
