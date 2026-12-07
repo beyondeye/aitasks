@@ -31,6 +31,19 @@ Name them too, and link
 `{{< relref "/docs/tuis/trails/reference" >}}#not-available-here`, which lists
 every board-only key with its reason.
 
+## Second change (same page, By-Trail cost table)
+
+The `s` row says the last scan is kept in `.aitask-cache/`, "so only changed
+task files are parsed again and, in most checkouts, only changed trails" are
+fetched. The saving holds only for usable cache entries: a missing or invalid
+entry, an entry for a file or trail the scan could not read cleanly, or a
+cache turned off with `AIT_TRAIL_CACHE=0` means the work is done again, and
+failures are never cached (`lib/trail_discovery_cache.py` module docstring;
+the default directory is `.aitask-cache/trail_discovery/`, moved by
+`AIT_TRAIL_CACHE_DIR`). Qualify the row the way
+`website/content/docs/tuis/trails/reference.md#what-each-refresh-reads` does
+after t2258_16.
+
 ## Before editing
 
 - Confirm the file is clean against HEAD (`git status --short` on it). If it
