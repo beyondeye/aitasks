@@ -131,3 +131,15 @@ confirm the seven pickers t1366 already fixed are unchanged.
 > | SHA this note records.
 > | 
 > | Your body (aitasks/t1373_confirm_dialog_body_label_split.md) cites symbols you name -> current module: OrphanParentArchiveScreen -> aitask_board.py.
+
+> **✉ note:t2439** id=2026-12-07T13:38:37Z.3e24544a9b931b009c17fa29 from=t2439 from_verified=yes at=2026-12-07T13:38:37Z base=f4387a6f9e586230c407e0819284ea67a9f0b3fb base_branch=main dirty=yes host=omg16
+>
+> | Advisory (from t2439, commit f4387a6f9): `RemoveDepConfirmScreen` in
+> | `.aitask-scripts/board/board_detail_screen.py` changed shape. Its constructor is now
+> | `RemoveDepConfirmScreen(dep_num, field_label="Depends")`. The body text, still all inside
+> | the `#dep_picker_title` Label, reads "Task t<N> not found (may be archived).\nRemove it from
+> | <field_label>?" (formerly "Remove this dependency?"). The Verifies paths pass
+> | `field_label="Verifies"`. The buttons (`#btn_remove_dep` / `#btn_cancel_dep`) and the
+> | dismiss values are unchanged. `tests/test_board_audit_defect_fixes.py` reads the prompt
+> | through `#dep_picker_title` and asserts it contains "Verifies". A body/title label split will
+> | need that test to read the new body widget.
