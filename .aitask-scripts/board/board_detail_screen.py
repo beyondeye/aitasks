@@ -173,11 +173,13 @@ class DependsField(Static):
 
     can_focus = True
 
-    def __init__(self, deps: list, manager: "TaskManager", owner_task: "Task", **kwargs):
+    def __init__(self, deps: list, manager: "TaskManager", owner_task: "Task",
+                 read_only: bool = False, **kwargs):
         super().__init__(**kwargs)
         self.deps = deps
         self.manager = manager
         self.owner_task = owner_task
+        self.read_only = read_only
 
     def render(self) -> str:
         dep_str = ", ".join(str(d) for d in self.deps)
@@ -212,18 +214,16 @@ class DependsField(Static):
                 else:
                     dep_items.append((dep_num, None, f"{dep_label} (not found)"))
             self.app.push_screen(
-                DependencyPickerScreen(dep_items, self.manager, self.owner_task),
+                DependencyPickerScreen(dep_items, self.manager, self.owner_task,
+                                       read_only=self.read_only,
+                                       detail_screen=self.screen),
             )
 
     def _ask_remove_dep(self, dep_num):
-        def on_result(remove):
-            if remove:
-                _remove_dep_from_task(self.owner_task, dep_num)
-                _reload_detail_screen(self.app, self.owner_task, self.manager)
-        self.app.push_screen(
-            RemoveDepConfirmScreen(dep_num),
-            on_result,
-        )
+        _offer_ref_removal(
+            self.app, dep_num, self.owner_task, self.manager,
+            remove_fn=_remove_dep_from_task, field_label="Depends",
+            read_only=self.read_only, detail_screen=self.screen)
 
     def on_focus(self):
         self.add_class("ro-focused")
@@ -241,16 +241,85 @@ def _remove_dep_from_task(task, dep_num):
     task.save_with_timestamp()
 
 
+def _removal_blocked(app, detail_screen) -> bool:
+    """True (and the user is told why) while Task Detail has unsaved form edits.
+
+    A removal writes the task file immediately and `_reload_detail_screen`
+    replaces the detail screen with a fresh one seeded from disk, which would
+    silently drop pending priority / effort / status / type edits — the exposure
+    `TaskDetailScreen.has_unsaved_edits()` exists for. The advice deliberately
+    does not say "revert": Task Detail's Revert runs `git checkout` on the file,
+    which would also discard unrelated unstaged changes (t2439).
+    """
+    has_unsaved = getattr(detail_screen, "has_unsaved_edits", None)
+    if has_unsaved is None or not has_unsaved():
+        return False
+    app.notify(
+        "Save your pending changes first, or close and reopen Task Detail to "
+        "discard them — removing an entry writes immediately and reloads this "
+        "screen.",
+        severity="warning")
+    return True
+
+
+def _offer_ref_removal(app, ref_num, owner_task, manager, *, remove_fn,
+                       field_label, read_only, detail_screen, on_done=None):
+    """Offer to remove a not-found Depends / Verifies entry from `owner_task`.
+
+    `remove_fn` edits the right field (`_remove_dep_from_task` or
+    `_remove_verify_from_task`); `field_label` names that field in the prompt.
+    A read-only detail (an archived task) never writes: `Task.load()` +
+    `save_with_timestamp()` on an archived task could rewrite its metadata or
+    create a loose file, so it only reports the entry as not found (t2439).
+
+    The "not found" verdict is from when the field or picker was built, and the
+    archived lookup caches misses, so the confirmed write re-checks the disk
+    first (`TaskManager.resolve_task_fresh`) and writes only on ``absent``: a
+    task restored while the prompt was open keeps its link, and so does one the
+    check could not rule out (an unreadable file or archive).
+
+    `on_done` runs after a confirmed answer, before the detail screen reloads
+    (the picker uses it to close itself).
+    """
+    label = str(ref_num) if str(ref_num).startswith('t') else f"t{ref_num}"
+    if read_only:
+        app.notify(f"{label} not found.", severity="warning")
+        return
+    if _removal_blocked(app, detail_screen):
+        return
+
+    def on_result(remove):
+        if not remove:
+            return
+        verdict = manager.resolve_task_fresh(ref_num) if manager is not None else "absent"
+        if verdict == "found":
+            app.notify(f"{label} exists now, so it was kept in {field_label}.",
+                       severity="information")
+        elif verdict == "unknown":
+            app.notify(f"Could not check whether {label} exists (a task file or "
+                       f"archive could not be read), so it was kept in "
+                       f"{field_label}.", severity="warning")
+        else:
+            remove_fn(owner_task, ref_num)
+        if on_done is not None:
+            on_done()
+        _reload_detail_screen(app, owner_task, manager)
+    app.push_screen(RemoveDepConfirmScreen(ref_num, field_label=field_label),
+                    on_result)
+
+
 class VerifiesField(Static):
     """Focusable verifies field. Enter opens verified-task detail."""
 
     can_focus = True
 
-    def __init__(self, verifies: list, manager: "TaskManager", owner_task: "Task", **kwargs):
+    def __init__(self, verifies: list, manager: "TaskManager", owner_task: "Task",
+                 read_only: bool = False, **kwargs):
         super().__init__(**kwargs)
         self.verifies = verifies
         self.manager = manager
         self.owner_task = owner_task
+        self.read_only = read_only
 
     def render(self) -> str:
         v_str = ", ".join(str(v) for v in self.verifies)
@@ -284,19 +353,22 @@ class VerifiesField(Static):
                     items.append((v_num, task, f"{v_label} {name}"))
                 else:
                     items.append((v_num, None, f"{v_label} (not found)"))
+            # The dependency picker is reused, so tell it which field a removal
+            # edits — its default edits `depends` (t2439).
             self.app.push_screen(
-                DependencyPickerScreen(items, self.manager, self.owner_task),
+                DependencyPickerScreen(items, self.manager, self.owner_task,
+                                       remove_fn=_remove_verify_from_task,
+                                       field_label="Verifies",
+                                       title="Select verified task to open:",
+                                       read_only=self.read_only,
+                                       detail_screen=self.screen),
             )
 
     def _ask_remove_verify(self, v_num):
-        def on_result(remove):
-            if remove:
-                _remove_verify_from_task(self.owner_task, v_num)
-                _reload_detail_screen(self.app, self.owner_task, self.manager)
-        self.app.push_screen(
-            RemoveDepConfirmScreen(v_num),
-            on_result,
-        )
+        _offer_ref_removal(
+            self.app, v_num, self.owner_task, self.manager,
+            remove_fn=_remove_verify_from_task, field_label="Verifies",
+            read_only=self.read_only, detail_screen=self.screen)
 
     def on_focus(self):
         self.add_class("ro-focused")
@@ -1024,22 +1096,27 @@ class PullRequestField(Static):
 
 
 class RemoveDepConfirmScreen(ModalScreen):
-    """Confirmation dialog to remove a missing dependency."""
+    """Confirmation dialog to remove a missing Depends or Verifies entry.
+
+    `field_label` names the field the entry is removed from, so the prompt says
+    which link goes when the same id is in both fields (t2439).
+    """
 
     BINDINGS = [
         Binding("escape", "cancel", "Cancel", show=False),
     ]
 
-    def __init__(self, dep_num):
+    def __init__(self, dep_num, field_label="Depends"):
         super().__init__()
         self.dep_num = dep_num
+        self.field_label = field_label
 
     def compose(self):
         dep_label = str(self.dep_num) if str(self.dep_num).startswith('t') else f"t{self.dep_num}"
         with Container(id="dep_picker_dialog"):
             yield Label(
                 f"Task {dep_label} not found (may be archived).\n"
-                f"Remove this dependency?",
+                f"Remove it from {self.field_label}?",
                 id="dep_picker_title",
             )
             with Horizontal(id="detail_buttons"):
@@ -1061,13 +1138,20 @@ class RemoveDepConfirmScreen(ModalScreen):
 class DepPickerItem(PickerItem):
     """A selectable dependency item in the picker."""
 
-    def __init__(self, dep_num, task, display_name, manager, owner_task, **kwargs):
+    def __init__(self, dep_num, task, display_name, manager, owner_task,
+                 remove_fn=None, field_label="Depends", read_only=False,
+                 detail_screen=None, **kwargs):
         super().__init__(**kwargs)
         self.dep_num = dep_num
         self.dep_task = task
         self.display_name = display_name
         self.manager = manager
         self.owner_task = owner_task
+        # None → `_remove_dep_from_task`, resolved at call time.
+        self.remove_fn = remove_fn
+        self.field_label = field_label
+        self.read_only = read_only
+        self.detail_screen = detail_screen
 
     def render(self) -> str:
         return f"  {self.display_name}"
@@ -1082,36 +1166,52 @@ class DepPickerItem(PickerItem):
             event.stop()
 
     def _ask_remove_dep(self):
-        def on_result(remove):
-            if remove:
-                _remove_dep_from_task(self.owner_task, self.dep_num)
-                # Close picker, then reload the detail screen
-                self.screen.dismiss()
-                _reload_detail_screen(self.app, self.owner_task, self.manager)
-        self.app.push_screen(
-            RemoveDepConfirmScreen(self.dep_num),
-            on_result,
-        )
+        picker = self.screen
+        _offer_ref_removal(
+            self.app, self.dep_num, self.owner_task, self.manager,
+            remove_fn=self.remove_fn or _remove_dep_from_task,
+            field_label=self.field_label,
+            read_only=self.read_only, detail_screen=self.detail_screen,
+            # Close the picker, then the detail screen is reloaded.
+            on_done=picker.dismiss)
 
 
 class DependencyPickerScreen(ModalScreen):
-    """Popup to select which dependency to open."""
+    """Popup to select which dependency (or verified task) to open.
+
+    `remove_fn` is what a not-found entry's removal edits — `depends` by default;
+    the Verifies field passes `_remove_verify_from_task`, and `field_label` names
+    that field in the confirmation. `read_only` and
+    `detail_screen` (the Task Detail the picker was opened from) gate that
+    removal the same way the fields' single-entry path does.
+    """
 
     BINDINGS = [
         Binding("escape", "close_picker", "Close", show=False),
     ]
 
-    def __init__(self, dep_items, manager, owner_task):
+    def __init__(self, dep_items, manager, owner_task, *, remove_fn=None,
+                 field_label="Depends", title="Select dependency to open:",
+                 read_only=False, detail_screen=None):
         super().__init__()
         self.dep_items = dep_items
         self.manager = manager
         self.owner_task = owner_task
+        self.remove_fn = remove_fn
+        self.field_label = field_label
+        self.title_text = title
+        self.read_only = read_only
+        self.detail_screen = detail_screen
 
     def compose(self):
         with Container(id="dep_picker_dialog", classes="picker-dialog"):
-            yield Label("Select dependency to open:", id="dep_picker_title")
+            yield Label(self.title_text, id="dep_picker_title")
             for dep_num, task, display_name in self.dep_items:
-                yield DepPickerItem(dep_num, task, display_name, self.manager, self.owner_task)
+                yield DepPickerItem(dep_num, task, display_name, self.manager,
+                                    self.owner_task, remove_fn=self.remove_fn,
+                                    field_label=self.field_label,
+                                    read_only=self.read_only,
+                                    detail_screen=self.detail_screen)
             yield Button("Cancel", variant="default", id="btn_dep_cancel")
 
     @on(Button.Pressed, "#btn_dep_cancel")
@@ -1644,7 +1744,8 @@ class TaskDetailScreen(ShortcutsMixin, ModalScreen):
         if meta.get("depends"):
             deps = meta["depends"]
             if deps and self.manager:
-                out.append(DependsField(deps, self.manager, self.task_data, classes="meta-ro"))
+                out.append(DependsField(deps, self.manager, self.task_data,
+                                        read_only=self.read_only, classes="meta-ro"))
             elif deps:
                 dep_str = ", ".join(str(d) for d in deps)
                 out.append(ReadOnlyField(f"[b]Depends:[/b] {dep_str}", classes="meta-ro"))
@@ -1663,7 +1764,8 @@ class TaskDetailScreen(ShortcutsMixin, ModalScreen):
         if meta.get("verifies"):
             verifies = meta["verifies"]
             if verifies and self.manager:
-                out.append(VerifiesField(verifies, self.manager, self.task_data, classes="meta-ro"))
+                out.append(VerifiesField(verifies, self.manager, self.task_data,
+                                         read_only=self.read_only, classes="meta-ro"))
             elif verifies:
                 v_str = ", ".join(str(v) for v in verifies)
                 out.append(ReadOnlyField(f"[b]Verifies:[/b] {v_str}", classes="meta-ro"))

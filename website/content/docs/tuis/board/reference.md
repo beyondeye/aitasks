@@ -551,7 +551,7 @@ In render order, with the card operations a typical card in each lane offers:
   passing the planning checkpoint and its remote drift check, and signing off would approve a
   review of code that was never written.
 
-`s` and `f` record a sign-off or a failure for the task's pending human gate, including a gate whose sign-off went stale and needs re-signing. The command palette's **Sync with Remote** runs the same action as `s`, so on a focused In-Flight card it records a sign-off too, not a sync.
+`s` and `f` record a sign-off or a failure for the task's pending human gate, including a gate whose sign-off went stale and needs re-signing. Run from the board, the command palette's **Sync with Remote** always syncs, also on a focused In-Flight card. Run over an open dialog, such as Task Detail, it does nothing.
 With several pending human gates, a picker asks `Select human gate to sign off for <task>:` (or `to fail`) first. A task with none shows `No pending human gate for this task.`
 The board then reports `Recorded <pass|fail> for <gate> on <task>`, or `Gate update failed: <reason>`.
 
@@ -770,7 +770,7 @@ Marking selects parent tasks for a bulk move. `Space` marks or unmarks the focus
 | Nothing marked, a parent card focused | that card | skipped |
 | Nothing marked, a column placeholder focused | every task in that column, including tasks the active filter hides; an empty column shows `No tasks in <column>` | always |
 | Nothing marked, a child card focused | nothing: `m` is hidden; the command palette's "Move Tasks to Column" shows `Child tasks move with their parent — move the parent instead.` | — |
-| Nothing marked, a group header focused | nothing: `m` is hidden; the command palette's "Move Tasks to Column" shows `Select tasks, or a column, to move — moving a whole group as a block is not implemented yet (t1243_11).` | — |
+| Nothing marked, a group header focused | nothing: `m` is hidden; the command palette's "Move Tasks to Column" shows `Select tasks, or a column, to move — moving a whole group as a block is not implemented yet.` | — |
 
 The review dialog, **Move tasks to column**, lists each task as `[<column>] t<N> <title>` in board order: Unsorted / Inbox first, then the columns from left to right, and each column from top to bottom. Every row starts checked; `Space` unchecks one, `Enter` confirms, `Esc` cancels. Confirming with no row checked shows `No tasks selected`.
 
@@ -903,8 +903,8 @@ The task detail dialog shows each relationship as a focusable field. The fields 
 
 | Field | `Enter` |
 |-------|---------|
-| **Depends** | Opens the dependency's detail dialog; an archived dependency opens read-only. With several dependencies, the Dependency Picker lists them first. A dependency that cannot be found, active or archived, is listed as `t<N> (not found)`, and `Enter` on it offers to remove the stale reference. |
-| **Verifies** | Opens the verified task's detail dialog; an archived one opens read-only. With several entries, a picker lists them first. When the field holds a single entry that cannot be found, `Enter` offers to remove it from `verifies`. |
+| **Depends** | Opens the dependency's detail dialog; an archived dependency opens read-only. With several dependencies, the Dependency Picker lists them first. A dependency that cannot be found, active or archived, is listed as `t<N> (not found)`, and `Enter` on it offers to remove the stale reference. When you confirm, the board checks again: the reference is kept when the task exists by then, or when a task file or archive it needs cannot be read. In a read-only detail, such as an archived task's, it only reports `t<N> not found.` While the dialog has unsaved changes, removal waits: save them first, or close and reopen the dialog to discard them. |
+| **Verifies** | Opens the verified task's detail dialog; an archived one opens read-only. With several entries, a picker lists them first. An entry that cannot be found is listed as `t<N> (not found)`, and `Enter` on it, or on the field when it holds only that entry, offers to remove it from `verifies`. When you confirm, the board checks again: the entry is kept when the task exists by then, or when a task file or archive it needs cannot be read. In a read-only detail, such as an archived task's, it only reports `t<N> not found.` While the dialog has unsaved changes, removal waits: save them first, or close and reopen the dialog to discard them. |
 | **Cross-repo deps** | Opens the linked task in another project in a read-only popup, as `#` does; with several, a picker lists them first. |
 | **Children** | Opens the child task's detail dialog. With several children, the Child Picker lists them first. |
 | **Parent** | Opens the parent task's detail dialog. |
@@ -948,11 +948,11 @@ places the cursor and selection for a range is in the
 
 The board detects whether task data lives on a separate `aitask-data` branch (in the `.aitask-data/` worktree) or on the current branch (legacy mode), and works the same way in both. In branch mode, every commit the board makes goes to the `aitask-data` branch, never to the code branch.
 
-**Modified tasks.** On startup and after each refresh, the board finds the task files (`.md` under `aitasks/`) with uncommitted changes, and shows their task number in orange, followed by an orange asterisk (*). New files count too, except a new task file inside a directory git does not track yet, such as the first child task of a parent.
+**Modified tasks.** On startup and after each refresh, the board finds the task files (`.md` under `aitasks/`) with uncommitted changes, and shows their task number in orange, followed by an orange asterisk (*). New files count too, including the first child task of a parent, whose directory git does not track yet.
 
 **Commit.** `c` and `C` open the Commit Message dialog, which lists the task files and offers an editable message: `ait: Update t<N>: <title>` for one task, `ait: Update tasks: t<N>, t<M>` for several. The commit contains only the listed task files, never their plan files. The board reports `Committed <n> file(s)`, or `Changes NOT committed` followed by the reason. Afterwards it re-reads which task files have uncommitted changes, so the asterisks update.
 
-**Revert.** **Revert** discards the task file's unstaged changes and restores the version in git's index, which is the last committed version unless a newer one was staged. It reports `Reverted to last committed version` in both cases. It is enabled only while the file has uncommitted changes, and never for Done, Folded or read-only tasks. When git cannot restore the file, it reports `Revert failed: <reason>`. This happens, for example, when git does not track the task file yet but the board counts it as changed (see **Modified tasks** above), which leaves **Revert** enabled.
+**Revert.** **Revert** discards the task file's unstaged changes and restores the version in git's index, which is the last committed version unless a newer one was staged. It reports `Reverted to last committed version` in both cases. It is enabled only while the file has uncommitted changes, and never for Done, Folded or read-only tasks. When git cannot restore the file, it reports `Revert failed: <reason>`. This happens, for example, for a new task file git does not track yet: the board counts it as changed (see **Modified tasks** above), so **Revert** is enabled, but git has no version of it to restore.
 
 **Delete.** **Delete** in the Delete or Archive dialog removes the files that dialog lists (the task file, its plan, and for a parent its child tasks and their plans), removes child task and plan directories left empty, and commits the deletion as `ait: Delete task t<N> and associated files`. The board reports `Deleted task t<N>`, or `Task t<N> deleted but NOT committed` when the commit fails.
 

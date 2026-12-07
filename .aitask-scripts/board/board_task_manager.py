@@ -26,7 +26,7 @@ from pathlib import Path
 import board_ordering
 import dep_resolution
 import gate_ledger
-from archive_iter import find_archived_markdown_by_id
+from archive_iter import checked_glob, find_archived_markdown_by_id
 from board_columns import (
     DEFAULT_COLUMNS, DEFAULT_ORDER, UNORDERED_ID, project_columns_at,
 )
@@ -720,10 +720,60 @@ class TaskManager:
             self.archived_task_cache[normalized] = self._load_archived_task(normalized)
         return self.archived_task_cache[normalized]
 
-    def _load_archived_task(self, normalized_task_id: str):
+    def resolve_task_fresh(self, task_id) -> str:
+        """Re-resolve `task_id` from disk now: ``found``, ``absent`` or ``unknown``.
+
+        Unlike `find_task_including_archived`, this trusts neither the loaded
+        task maps nor the archived-lookup cache (which keeps misses), so a task
+        restored after the last load is found. A write that relies on "this task
+        does not exist" re-checks here first and writes only on ``absent``
+        (t2439).
+
+        The rules are the normal loading ones: an active file is a task only
+        when it loads and is not a phantom stub (board layout keys only), and a
+        found active task is registered, so later lookups navigate to it. An
+        archived answer refreshes the cache entry. ``unknown`` means the lookup
+        could not rule the task out — an active file that fails to load, a
+        directory that cannot be listed, or an archive read error (the reader's
+        ``errors`` contract); it is never cached as a miss.
+        """
+        normalized = str(task_id).lstrip("t")
+        if not re.fullmatch(r"\d+(?:_\d+)?", normalized):
+            return "absent"
+        errors: list = []
+        is_child = "_" in normalized
+        if is_child:
+            parent = normalized.split("_", 1)[0]
+            paths = checked_glob(self.tasks_dir / f"t{parent}",
+                                 f"t{normalized}_*.md", errors)
+        else:
+            paths = checked_glob(self.tasks_dir, f"t{normalized}_*.md", errors)
+        for path in paths:
+            task = Task(path)
+            if not task.load_ok:
+                errors.append(f"{path}: unreadable")
+                continue
+            if self._is_phantom_stub(task):
+                continue
+            self.topic_lane_cache = None
+            target = self.child_task_datas if is_child else self.task_datas
+            target[path.name] = task
+            return "found"
+        archived = self._load_archived_task(normalized, errors=errors)
+        if archived is not None:
+            self.archived_task_cache[normalized] = archived
+            return "found"
+        if errors:
+            self.archived_task_cache.pop(normalized, None)
+            return "unknown"
+        self.archived_task_cache[normalized] = None
+        return "absent"
+
+    def _load_archived_task(self, normalized_task_id: str, errors: list | None = None):
         archived = find_archived_markdown_by_id(
             normalized_task_id,
             self.tasks_dir / "archived",
+            errors=errors,
         )
         if not archived:
             return None
@@ -776,7 +826,11 @@ class TaskManager:
         self.modified_files.clear()
         try:
             result = subprocess.run(
-                [*_task_git_cmd(), "status", "--porcelain", "--", "aitasks/"],
+                # --untracked-files=all: without it git collapses a new
+                # directory to `?? aitasks/t130/` (no `.md`, so skipped), and a
+                # parent's first uncommitted child is never marked (t2439).
+                [*_task_git_cmd(), "status", "--porcelain",
+                 "--untracked-files=all", "--", "aitasks/"],
                 capture_output=True, text=True, timeout=5
             )
             if result.returncode == 0:

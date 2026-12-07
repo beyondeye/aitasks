@@ -262,7 +262,7 @@ The new interval applies as soon as you save. It is saved in your local board se
 
 When you work on several machines, `ait sync` pushes your task changes and pulls everyone else's. It first commits your uncommitted task changes, but leaves some files uncommitted, among them the files of a task you locked from this board; [Auto-commit policy]({{< relref "/docs/commands/sync" >}}#auto-commit-policy) lists them all.
 
-1. Press **s**, or choose **Sync with Remote** in the command palette (**Ctrl+P**). In the By-Trail view the key is **S**, because **s** picks the trail there; on a focused In-Flight card, both **s** and the palette's **Sync with Remote** sign off a gate instead, so switch to another view (for example **a**) before syncing.
+1. Press **s**, or choose **Sync with Remote** in the command palette (**Ctrl+P**). In the By-Trail view the key is **S**, because **s** picks the trail there; on a focused In-Flight card **s** signs off a gate instead, so choose **Sync with Remote** in the command palette, which always syncs when you run it from the board.
 2. Read the result notification.
 
 To sync on every auto-refresh, open the settings dialog (**O**), set **Sync on refresh** to `yes` and press **Save**. While auto-refresh is on, the subtitle ends in `+ sync`, except in By-Trail with a trail open, where it shows the trail instead. This works only when the task data is on its own [data branch]({{< relref "/docs/tuis/board/reference" >}}#git-integration-details); otherwise each auto-refresh only reloads the task files. The results, the time limits and what sync on refresh reports are in [Sync Results]({{< relref "/docs/tuis/board/reference" >}}#sync-results).

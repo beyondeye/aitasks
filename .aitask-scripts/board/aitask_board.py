@@ -1936,7 +1936,10 @@ class KanbanCommandProvider(Provider):
          "Merge one or more columns into another"),
         ("Settings", "action_open_settings",
          "Configure board settings (auto-refresh interval)"),
-        ("Sync with Remote", "action_sync_remote",
+        # Not `action_sync_remote`: that is the `s` key, which signs off a gate
+        # on a focused In-Flight card — and the palette returns focus to the
+        # card before running its command (t2439).
+        ("Sync with Remote", "action_sync_with_remote",
          "Push local changes and pull remote changes"),
     )
 
@@ -2732,7 +2735,7 @@ class KanbanApp(BoardFocusMailboxMixin, TuiSwitcherMixin, ShortcutsMixin,
             # Trail create/refresh launch: needs a focused task card in a view
             # where the card identifies a scope (normal views: the task itself;
             # By-Topic: the focused card's lane root). Hidden in In-Flight and
-            # in By-Trail itself (there `r` is the refresh launch).
+            # in By-Trail itself (there `R` is the agent refresh launch).
             if self.base_filter in ("inflight", "bytrail"):
                 return False
             if not self._focused_card():
@@ -4381,7 +4384,7 @@ class KanbanApp(BoardFocusMailboxMixin, TuiSwitcherMixin, ShortcutsMixin,
             # method), so the guard has to live in the action body.
             if isinstance(self._focused_unit(), GroupHeader):
                 self.notify("Select tasks, or a column, to move — moving a whole "
-                            "group as a block is not implemented yet (t1243_11).",
+                            "group as a block is not implemented yet.",
                             severity="warning")
                 return
             col_id = self._get_focused_col_id()
@@ -5144,14 +5147,29 @@ class KanbanApp(BoardFocusMailboxMixin, TuiSwitcherMixin, ShortcutsMixin,
         self.refresh_board(refocus_filename=filename)
 
     def action_sync_remote(self):
-        """Manually trigger a sync with remote."""
+        """The `s` key: sign off on a focused In-Flight card, otherwise sync.
+
+        The modal guard comes first, before the focused card is looked at, so a
+        dialog on top rejects the key outright (t2439)."""
         if self._modal_is_active():
             return
         if self.base_filter == "inflight" and isinstance(self._focused_card(), InFlightTaskCard):
             self._record_focused_human_gate("pass")
             return
+        self.action_sync_with_remote()
+
+    def action_sync_with_remote(self):
+        """Sync with remote, whatever is focused.
+
+        The command palette's "Sync with Remote" runs this, not the `s` action:
+        the palette dismisses before running its command, so focus is back on
+        the card, and on an In-Flight card the `s` action would record a gate
+        sign-off with no confirmation (t2439).
+        """
+        if self._modal_is_active():
+            return
         # By-Trail has its own `s` (action_trail_select) and `S`
-        # (action_trail_sync); this action is hidden there by check_action.
+        # (action_trail_sync); the `s` binding is hidden there by check_action.
         self.push_screen(LoadingOverlay("Syncing with remote..."))
         self._run_sync(show_notification=True, show_overlay=True)
 
@@ -5685,7 +5703,7 @@ class KanbanApp(BoardFocusMailboxMixin, TuiSwitcherMixin, ShortcutsMixin,
         """
         self.notify(
             f"Moving the group '{group_display_title(header.slug)}' as a block "
-            f"is not implemented yet (t1243_11).", severity="information")
+            "is not implemented yet.", severity="information")
         return None
 
     async def action_move_task_right(self):
