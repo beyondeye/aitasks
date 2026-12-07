@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: high
 depends: [t2258_5]
 issue_type: documentation
-status: Implementing
+status: Done
 labels: [documentation, web_site, doc_quality]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -16,7 +16,8 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2258
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-04 10:00
-updated_at: 2026-12-06 13:16
+updated_at: 2026-12-07 10:15
+completed_at: 2026-12-07 10:15
 ---
 
 ## Context
@@ -123,3 +124,14 @@ Never add `diffviewer` to any page. Only the last TUI child edits
 > **✅ gate:plan_approved** run=2026-12-06T11:16:06Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-07T07:46:40Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-07T08:15:39Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:ba138b7754529784
+
+> **✅ gate:risk_evaluated** run=2026-12-07T08:15:39Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2258_15/risk_evaluated_2026-12-07T08:15:39Z-risk_evaluated-a1.log`
