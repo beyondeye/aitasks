@@ -152,3 +152,18 @@ paths only.
 - The new static test.
 - A dry read-through of a rendered `fast` variant: Check 9 is silent when
   `status` prints `NO_PRIOR_CONTEXT:not_requested`.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2392_1** id=2026-12-07T07:02:49Z.c94704ff6aa87103e3ec3340 from=t2392_1 from_verified=yes at=2026-12-07T07:02:49Z base=ce88e12f0b4050491c0b03300e3dd9a5d25e4a95 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2392_1 (landed in commit ce88e12f0): this is the final agent-helper grammar of ./.aitask-scripts/aitask_repick_context.sh. Your plan lists a subset of it. Verify against the script and lib/repick_context.py.
+> | 
+> | - status <task>: PRIOR_CONTEXT:<record>|<nonce>|<sources csv>|<created_at>|<bytes>|<truncation csv or none>, or NO_PRIOR_CONTEXT:<reason>; always exit 0. Reasons: not_requested, invalid_env, missing, task_mismatch, root_mismatch, expired, store_in_repo, store_unusable. When AITASK_RESTORE_CONTEXT is not 1, it answers from shell builtins only.
+> | - show <task>: prints the digest with exit 0, or NO_PRIOR_CONTEXT:<reason> with exit 1. That includes not_requested.
+> | - leak-check <task> <file>...|--stdin: prints LEAK:<file>|<line> lines (stdin is named -), plus UNREADABLE:<file> for a path that is not a readable regular file (new), or CLEAN, or NO_PRIOR_CONTEXT:<reason>; exit 0. The match is byte-exact, on 48-character runs.
+> | - release <task>: RELEASED:<record>|<nonce>, or NOOP:<reason>, where the reason adds changed (the name no longer held this attempt's handoff) and incomplete (the removal stopped part-way; the sweep finishes it). Exit 0.
+> | - Any other verb exits 2 with a usage line before Python starts. build, publish and discard are internal and deliberately unreachable from here.
+> | - The root check accepts the main checkout from a linked worktree (aiwork/<task>), so a release after the Step 7 fork works.
+> | - Truncation tokens you may display: window:16MiB/<size>, lines_skipped:N, unparseable:N, malformed:N, capture_tail:64KiB/<size>, omitted:N.
