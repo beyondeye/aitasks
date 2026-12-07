@@ -220,3 +220,134 @@ None identified.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Final Implementation Notes
+
+- **Actual work done:** All seven plan steps, plus two review rounds (see
+  Post-Review Changes).
+  - Palette: new `KanbanApp.action_sync_with_remote` (sync only, own modal guard);
+    `action_sync_remote` (`s`) keeps its modal guard first, then the In-Flight
+    sign-off, then delegates. `_COMMANDS` points "Sync with Remote" at the new action.
+  - Detail screen: shared `_offer_ref_removal()` used by `DependsField`,
+    `VerifiesField` and `DepPickerItem`: read-only → `t<N> not found.` notice;
+    pending form edits → `_removal_blocked()` warning; else a confirmation naming
+    the field (`RemoveDepConfirmScreen(field_label=)`, "Remove it from
+    Verifies?"); on confirm `TaskManager.resolve_task_fresh()` re-checks the disk
+    and the write happens only on `absent` (`found` keeps the link and registers
+    the task; `unknown` — unreadable file, unlistable dir, archive read error via
+    the reader's `errors` contract — keeps it with a warning and is never cached
+    as a miss). `DependencyPickerScreen` takes keyword-only `remove_fn`,
+    `field_label`, `title`, `read_only`, `detail_screen`.
+    `TaskDetailScreen._build_relations_fields` passes `read_only=self.read_only`.
+  - `refresh_git_status`: `--untracked-files=all`.
+  - Comment (`R` is the agent refresh launch) and the two group-move messages
+    without `(t1243_11)`.
+  - Docs: how-to "How to Sync with Remote" step 1 (palette always syncs when run
+    from the board); reference In-Flight sign-off paragraph (does nothing over a
+    dialog), group-move quote, Depends/Verifies rows (not-found listing,
+    read-only, pending edits, re-check on confirm), Modified tasks, Revert example.
+  - New `tests/test_board_audit_defect_fixes.py` (14 tests).
+- **Deviations from plan:** The Depends row also gained the read-only and
+  pending-edit notes (same mechanism now applies to both fields). The
+  confirm-time re-check and the field-naming confirmation were added in review
+  (not in the original plan). The Verifies wording assertions run after the
+  persisted-field checks, so the wrong-field write itself is what fails.
+- **Issues encountered:** Red proof: 8 of the first 10 tests failed on the
+  unmodified code for the defect itself (two controls passed). Review-round
+  negative controls (in-process monkeypatch): Verifies remover swapped for the
+  depends remover → the multi-entry test fails on `verifies`; re-check disabled
+  → restored-task tests fail; the first-round glob check swapped in → exactly
+  the navigable-restore, layout-only-stub and unreadable-archive tests fail.
+  14/14 new tests, 164 passed + 2 skipped across the affected board and
+  archive_iter suites; `check_links.py --build` passes. The earlier full-suite
+  run's 6 failures are all outside this task's files (metadata_writer_inventory,
+  shadow_disposition_surfaces ×2, sitrep_tui_requests ×2, repick_context).
+  A doc-review round was first closed without `--mark-presented`, so the commit
+  check returned `SCOPE:never_presented`; the scope was recorded and the
+  approval prompt re-issued before committing.
+- **Key decisions:** Parameterized the existing picker instead of a second
+  picker class. Pending-edit advice says "save … or close and reopen Task
+  Detail", never "revert" (Revert runs `git checkout` on the file). The modal
+  guard stays on the palette action (documented rather than removed). The
+  re-check is three-way so an inconclusive lookup never removes a link.
+- **Documentation review:** `website/content/docs/tuis/board/how-to.md`
+  level=ok prose=ok reader=not-run(not-beginner) claims=ok;
+  `website/content/docs/tuis/board/reference.md` level=ok prose=ok
+  reader=not-run(not-beginner) claims=ok; 0 unresolved findings; no page deleted
+  or renamed.
+- **Upstream defects identified:**
+  - `.aitask-scripts/board/board_detail_screen.py` (`FollowupKindField` blocked
+    message) — "Save or revert your pending changes first" advises Revert, which
+    runs `git checkout` on the file (discarding unrelated unstaged changes) and
+    is disabled when the only changes are pending in the form; pinned by
+    `tests/test_board_detail_followup_kind.py:378`.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-07 13:05)
+- **Requested by user:** (1) the confirmed removal wrote from the picker's stale
+  not-found verdict — a task restored while the prompt was open lost its link;
+  (2) the docs said the palette's Sync with Remote "always syncs", but it does
+  nothing when run over a dialog (the modal guard is kept on purpose); (3) the
+  confirmation said "Remove this dependency?" for a Verifies entry; (4) the
+  Verifies regression test asserted the picker title before the write, so the
+  red run never demonstrated the wrong-field write.
+- **Changes made:** `TaskManager.task_exists_fresh()` checks the active files on
+  disk and the archive with no cache (and refreshes the archived cache entry);
+  `_offer_ref_removal` re-checks before writing and keeps the link with a
+  "`t<N>` exists now, so it was kept in <field>." notice. `RemoveDepConfirmScreen`
+  takes `field_label` ("Remove it from Depends?" / "…from Verifies?"), threaded
+  through the picker and items. Docs scope the palette claim to running it from
+  the board (over a dialog such as Task Detail it does nothing) and say a task
+  that exists again by the time you confirm keeps its link. Tests: title and
+  prompt wording asserted after the persisted-field checks; new restored-task
+  tests (active and archived — the archived lookup caches misses).
+  Negative controls (in-process monkeypatch, no source edits): Verifies remover
+  swapped for the depends remover → the multi-entry test fails on
+  `verifies [9001, 99999] != [9001]`; `task_exists_fresh` forced False → both
+  restored-task tests fail. 12/12 new tests and 237 tests across the affected
+  board suites pass; `check_links.py --build` passes.
+- **Files affected:** `.aitask-scripts/board/board_detail_screen.py`,
+  `.aitask-scripts/board/board_task_manager.py`,
+  `website/content/docs/tuis/board/how-to.md`,
+  `website/content/docs/tuis/board/reference.md`,
+  `tests/test_board_audit_defect_fixes.py`.
+- **Concern resolutions:** sync-scope docs — fixed (how-to step 1, reference
+  In-Flight paragraph); restored-task behaviour — documented on the Depends and
+  Verifies rows. Doc review re-run under the changed guide (new rule on
+  read-only/never-writes claims; not applicable to these sentences): both pages
+  level=ok prose=ok reader=not-run(not-beginner) claims=ok.
+
+### Change Request 2 (2026-12-07 13:40)
+- **Requested by user:** (1) the confirm-time re-check treated an archive read
+  failure as absence (no `errors` collector) and removed the link; keep it and
+  notify when the check is inconclusive, without caching the failure as a miss;
+  (2) the active-file re-check matched a bare glob: a restored task said "kept"
+  but still showed as not found on reopening (never registered), and a
+  layout-only stub file counted as a task.
+- **Changes made:** `task_exists_fresh` replaced by
+  `TaskManager.resolve_task_fresh() -> found | absent | unknown`. Active files
+  are listed with `archive_iter.checked_glob` (reports unlistable directories),
+  loaded with `Task`, skipped when a phantom stub, `unknown` when they fail to
+  load; a found active task is registered in `task_datas` /
+  `child_task_datas`. The archive lookup passes the reader's `errors` list
+  (`_load_archived_task(..., errors=)`): a hit is cached, a clean miss caches
+  `None`, an error returns `unknown` and drops the cache entry. The removal
+  writes only on `absent`; `unknown` keeps the link with a warning ("Could not
+  check whether t<N> exists … so it was kept in <field>."). Reference
+  Depends/Verifies rows: the board checks again on confirm and keeps the entry
+  when the task exists by then or a file/archive it needs cannot be read.
+  Tests: restored active and archived tasks resolve when the picker reopens; a
+  layout-only stub does not keep the link; a mode-000 archived file keeps it.
+  Negative control (previous round's check swapped in via monkeypatch): exactly
+  the three new cases fail (navigable restore, stub, unreadable archive).
+  14/14 new tests; 164 passed + 2 skipped across affected suites (incl.
+  archive_iter); check_links passes.
+- **Files affected:** `.aitask-scripts/board/board_task_manager.py`,
+  `.aitask-scripts/board/board_detail_screen.py`,
+  `website/content/docs/tuis/board/reference.md`,
+  `tests/test_board_audit_defect_fixes.py`.
+- **Concern resolutions:** reference Depends/Verifies rows — fixed (re-check
+  and inconclusive-keep stated). Doc review: reference full review
+  level=ok prose=ok reader=not-run(not-beginner) claims=ok; how-to claims
+  re-checked against the new basis (claims=ok).
