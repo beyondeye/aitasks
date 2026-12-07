@@ -5,290 +5,675 @@ Sibling Tasks: aitasks/t2392/t2392_1_*.md, aitasks/t2392/t2392_3_*.md, aitasks/t
 Archived Sibling Plans: aiplans/archived/p2392/p2392_*_*.md
 Base branch: main
 Output branch: main
+plan_verified:
+  - claudecode/opus5_5 @ 2026-12-07 15:09
 ---
 
 # t2392_2 — Restore plumbing, support gate, `ait frozenagent` key
 
 ## Context
 
-Wires t2392_1's digest builder and handoff store into the restore engine and
-adds the `C` key. Plain Restore (`R`) and plain Re-pick (`P`) must behave
-exactly as today.
+This task wires t2392_1's digest builder and handoff store
+(`.aitask-scripts/lib/repick_context.py`) into the restore engine and adds the
+`C` key ("Re-pick with context") to `ait frozenagent`. Plain Restore (`R`) and
+plain Re-pick (`P`) must behave exactly as they do today.
 
 Shared design: `aiplans/p2392_repick_with_prior_session_context.md`,
-Architecture §1 (gate), §2 (sweep placement), §3 (build under the lease), §3b
-(cleanup). Read the archived plan of t2392_1 first for the real `build` CLI,
-staging file names and seam names. Where this plan and the parent plan
-disagree, the parent plan wins.
+Architecture §1 (gate), §2 (sweep placement), §3 (build under the lease) and
+§3b (cleanup). **§3 steps 5–6 are superseded by t2392_1's API**: the archived
+plan `aiplans/archived/p2392/p2392_1_*.md` ("Final Implementation Notes" →
+t2392_2) and the acknowledged inbox note both apply.
 
 Read first: `aidocs/framework/tmux_gateway.md`,
-`aidocs/framework/tui_conventions.md`, `aidocs/framework/testing_conventions.md`.
+`aidocs/framework/tui_conventions.md` and
+`aidocs/framework/testing_conventions.md`. The last one matters because a
+Textual `@work`/thread worker still running when a `run_test` block exits fails
+the enclosing test.
+
+## Verification of this plan (2026-12-07)
+
+The plan was checked against `main` at `3a607a439`:
+
+- `agent_restore.py`:
+  - `build_repick_argv`, `repick_blocker`, `_restore_env`, `_rollback`,
+    `_launch_into_new_window`, `_Attempt`, `_restore_attempt` and `main` match
+    the task description.
+  - The dry-run command still starts with `env AITASK_AGENT_STRING=<v>`
+    (`agent_launch_utils.resolve_dry_run_command`, `--with-agent-env`, t1850).
+- `repick_context.py` (landed in t2392_1) exposes:
+  - `prepare_context(record, record_id, nonce, *, budget, token=None) ->
+    (ok, reason, token)`. It never raises, runs build and publish as child
+    processes under one deadline and creates no file in the coordinator.
+  - It requires `record["id"] == record_id` (otherwise `record_mismatch`), and
+    it schedules its own token-bound staging discard on every path after the
+    claim.
+  - `spawn_sweep_detached()` and `spawn_discard_detached(record_id, nonce,
+    token, published_too=…)`.
+  - `ENV_CONTEXT = "AITASK_RESTORE_CONTEXT"`.
+  - It defines no build budget of its own; this task defines it.
+- The consumer marker `.claude/skills/task-workflow/prior-session-context.md`
+  does not exist yet; t2392_3 creates it. Until it lands, the gate correctly
+  refuses `C` in this repo with `context_unsupported:destination`. Tests use
+  fixture roots that hold both markers.
+- `respawn_if_stamped` has no explicit `ValueError` raise site.
+  - A `ValueError` reaching `_restore_attempt` comes from the `subprocess`
+    layer inside `frozen_ops.run` (e.g. an embedded NUL).
+  - That can happen at the `if-shell` dispatch or at the later
+    `display-message`, so it cannot be placed before or after the dispatch.
+  - Decision: `ValueError` leaves `replacement` as `unknown`.
+- `respawn_if_stamped` returns `"pane-gone"` both from a `_pre_read` miss
+  (nothing dispatched) and from a failed or malformed after-read (dispatched).
+  It returns `"server-restarted"` only after a dispatch. Its reason therefore
+  cannot prove that nothing launched, which is why Step 4 adds a `dispatched`
+  out-parameter.
+- `frozen_ops.store` defaults to `timeout=20.0`, and `store_show` passes none,
+  which is why Step 3 bounds the re-read inside the build budget.
+- Textual `run_worker(exclusive=True)` cancels the other workers in the same
+  group, which is why Step 6 uses one worker group per record.
+- `prepare_context`'s `finally` schedules the staging discard whenever the
+  coordinator survives. A build-child exit seam therefore never leaves an
+  orphan, so the coordinator-death case needs the coordinator itself killed
+  (post-phase).
+- `agent_freeze.main` `drop` branch prints one line and returns. That is where
+  the sweep spawn goes. `agent_freeze` must not import `agent_restore`;
+  importing `repick_context` there is fine because it is standalone.
+- `frozenagent_app._start_restore(repick=…)` runs the `resume_blocker`
+  preflight synchronously.
+  - `_poll_restore` recomputes the settle timeout only when it is `None`, and
+    `_start_restore` always passes it, so a widened value reaches the poll.
+  - `check_action` greys `("restore", "repick", "drop")`.
 
 ## Files
 
 | File | Change |
 |---|---|
-| `.aitask-scripts/lib/agent_restore.py` | `repick_launch`, `context_blocker`, `--with-context`, build/publish steps, `replacement` fact, cleanup, sweep spawn |
-| `.aitask-scripts/lib/agent_frozen_ops.py` | `CONTEXT_BUILD_DEADLINE`, `CONTEXT_BUILD_BUDGET` |
-| `.aitask-scripts/lib/agent_freeze.py` | `drop` run spawns the detached sweep as its last action |
-| `.aitask-scripts/aitask_frozen.sh` | usage text only |
-| `.aitask-scripts/frozenagent/frozenagent_app.py` | `C` binding, preflight worker, settle timeout |
-| `tests/test_agent_restore.py`, `tests/test_frozenagent_app.py`, `tests/test_frozen_restore_verdict.py`, `tests/test_frozen_reopen_live.sh` | new and extended tests |
+| `.aitask-scripts/lib/agent_frozen_ops.py` | `CONTEXT_BUILD_DEADLINE`, `CONTEXT_BUILD_REAP`, `CONTEXT_BUILD_BUDGET`; optional `timeout` on `store_show`; optional `dispatched` out-parameter on `respawn_if_stamped` (both backward-compatible) |
+| `.aitask-scripts/lib/agent_restore.py` | `repick_launch`, `context_blocker`, `--with-context`, `prepare_context` call, `replacement` fact, disposal, sweep spawn |
+| `.aitask-scripts/lib/agent_freeze.py` | `drop` CLI branch spawns the detached sweep as its last action |
+| `.aitask-scripts/aitask_frozen.sh` | usage text and header comment only |
+| `.aitask-scripts/frozenagent/frozenagent_app.py` | `C` binding, off-thread preflight, `--with-context` dispatch, widened settle timeout |
+| `tests/test_agent_restore.py`, `tests/test_frozenagent_app.py`, `tests/test_frozen_restore_verdict.py`, `tests/test_frozen_reopen_live.sh`, `tests/test_agent_freeze*.py` (drop CLI) | new and extended tests |
 
-## Step 1 — Pin the plain contract (parent mitigation `pin_plain_repick_contract`)
+### Pre-phase (risk mitigations)
 
-Before touching any source file, add characterization tests that pass on the
-unmodified tree, and commit-order them first:
+1. [pin_plain_repick_contract] Before touching any source file, add
+   characterization tests that pass on the **unmodified** tree. Run them and see
+   them pass; they must still pass, unchanged, at the end.
+   - `tests/test_agent_restore.py` (class `TestPlainRepickContract`, using the
+     existing `_SwapMixin` / `_RecordingStore` / `_FakeTmux`):
+     - With `restore(<id>, repick=True)` on a same-pane record, the `-e` env
+       set reaching `respawn_if_stamped` is exactly `AITASK_RESTORE_RECORD`,
+       `AITASK_RESTORE_NONCE`, `AITASK_RESTORE_MODE` and
+       `AITASK_RESTORE_EXPECT_SESSION`, plus `AITASK_AGENT_STRING` when the
+       record's string is well formed. `AITASK_RESTORE_CONTEXT` is absent.
+     - The dispatched `if-shell` branch has exactly 5 `" -e "` occurrences, or
+       4 without an agent string.
+     - `build_repick_argv(rec)` returns exactly what the patched
+       `pick_launch_argv` returns, and calls it once with `agent_string=` the
+       record's string or `None`.
+     - `main(["restore", "x", "--repick", "--all"])`-style usage errors keep
+       their current exit codes.
+   - `tests/test_frozenagent_app.py`:
+     - `P` dispatches `aitask_frozen.sh restore <id> --repick` with no further
+       argument, and `R` dispatches `restore <id>`.
+     - `DISPATCH_GRACE == 10.0`.
+     - The `settle_timeout` captured for `P` and `R` equals
+       `restore_settle_timeout(root, dispatch_grace=DISPATCH_GRACE)`.
+       Capture it by patching `set_interval` and calling the lambda, or by
+       patching `_poll_restore`.
 
-- `tests/test_agent_restore.py`: for `mode` `repick`, the env dict is exactly
-  `AITASK_RESTORE_RECORD`, `AITASK_RESTORE_NONCE`, `AITASK_RESTORE_MODE`,
-  `AITASK_RESTORE_EXPECT_SESSION` (+ `AITASK_AGENT_STRING` when well formed)
-  and has no `AITASK_RESTORE_CONTEXT`; the same-pane `if-shell` branch has
-  exactly 5 `" -e "` occurrences (4 without an agent string);
-  `build_repick_argv(rec)` returns the `pick_launch_argv` command unchanged.
-- `tests/test_frozenagent_app.py`: `P` dispatches
-  `aitask_frozen.sh restore <id> --repick` with no further argument;
-  `DISPATCH_GRACE == 10.0`; the settle timeout for `P` and `R` equals
-  `restore_settle_timeout(root, dispatch_grace=DISPATCH_GRACE)`.
+## Step 1 — Constants
 
-Run them, see them pass, then start Step 2. They must pass unchanged at the
-end.
-
-## Step 2 — Gate on the launch agent
-
-In `agent_restore.py`:
-
-```python
-CONTEXT_CONSUMER_KINDS = ("claudecode",)
-_CONSUMER_MARKERS = (
-    ".aitask-scripts/aitask_repick_context.sh",
-    ".claude/skills/task-workflow/prior-session-context.md",
-)
-
-def repick_launch(rec: dict) -> tuple[str | None, str]:
-    """(command, agent string that command launches)."""
-    # body of today's build_repick_argv, then:
-    #   tokens = shlex.split(cmd)[:2]
-    #   tokens == ["env", "AITASK_AGENT_STRING=<v>"]  ->  return cmd, v
-    #   anything else                                 ->  return cmd, ""
-
-def build_repick_argv(rec: dict) -> str | None:
-    return repick_launch(rec)[0]
-
-def context_blocker(rec: dict, cmd: str | None, launch_agent: str) -> str:
-    """"" or a reason. Read-only."""
-```
-
-`context_blocker` order: `repick_blocker(rec)` → `cmd is None` → `"binary"` →
-empty `launch_agent` → `context_unsupported:unknown_launch_agent` →
-`agent_sessions.agent_kind_of(launch_agent)` not in `CONTEXT_CONSUMER_KINDS` →
-`context_unsupported:<kind>` → a missing marker under `rec["root"]` →
-`context_unsupported:destination`.
-
-`main`: `with_context = "--with-context" in args` (filter it out like
-`--repick`). Exit 2 unless `repick` is set and a single id is given (`--all`
-with `--with-context` is a usage error). Update the usage text in
-`aitask_frozen.sh` and the module docstring.
-
-`_restore_attempt(…, with_context=False)`: where the command is built today
-(the step that fails with `binary`), call `repick_launch` once for a re-pick.
-With `with_context`, run `context_blocker` right there and return
-`RestoreResult(record_id, False, "context_unsupported",
-f"RESTORE_FAILED:{record_id}|{reason}")` — before `restore-begin`, nothing
-written. Launch the same `cmd` string later; do not rebuild it.
-
-## Step 3 — Build and publish under the lease
-
-In `agent_frozen_ops.py`:
+`agent_frozen_ops.py`, next to `restore_settle_timeout`:
 
 ```python
+#: Re-pick with context (t2392): the build+publish budget inside the restore
+#: lease. `repick_context.prepare_context` enforces it as one deadline; the
+#: TUI adds it to a with-context dispatch's settle timeout only.
 CONTEXT_BUILD_DEADLINE = 4.0
 CONTEXT_BUILD_REAP = 1.0
 CONTEXT_BUILD_BUDGET = CONTEXT_BUILD_DEADLINE + CONTEXT_BUILD_REAP
 ```
 
-New `agent_restore._prepare_context(record_id, nonce) -> tuple[bool, str]`
-called after the under-lease `_survivor_refusal` passes and before
-`_restore_env`:
+## Step 2 — Gate on the agent the launch will run
 
-1. `current = _reread(record_id)`; `None`, or a record whose `op_nonce` is not
-   this `nonce` → `(False, "record_changed")`.
-2. Validate the nonce and create the staging dir through `repick_context`
-   (0700). Any `OSError` / invalid token → `(False, "staging:<why>")`.
-3. Write `current` as JSON to a 0600 file inside staging;
-   `subprocess.Popen([python, repick_context.py, "build", …],
-   start_new_session=True, stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL)`.
-4. `proc.wait(timeout=CONTEXT_BUILD_DEADLINE)`; on `TimeoutExpired`:
-   `proc.kill()`, then `proc.wait(timeout=CONTEXT_BUILD_REAP)` inside a
-   `try` that swallows a second `TimeoutExpired` — never an unbounded wait.
-5. If staging holds a complete `digest.md` (the builder only ever
-   `os.replace`s complete files in), `repick_context.publish(...)` with the
-   meta fields (`record_id`, `nonce`, `task_id`, `root`, `agent_kind`,
-   `prior_session_id` = `current["codeagent_session_id"]`, the builder's
-   `sources` / `truncation`, `created_at`, `expires_at`, `bytes`).
-6. On any failure: remove staging best-effort, return `(False, reason)`.
+In `agent_restore.py`:
 
-Caller: `published, why = _prepare_context(...)` only when `with_context`;
-on `False` print `WARNING:{record_id}|context: none ({why})` to stderr and
-continue. `_restore_env(..., with_context=published)` adds
-`ENV_CONTEXT = "AITASK_RESTORE_CONTEXT"` with the literal `"1"` — a fixed
-token, safe for the unquoted `-e` splice in `respawn_if_stamped`.
+```python
+CONTEXT_CONSUMER_KINDS = ("claudecode",)
+CONTEXT_CONSUMER_MARKERS = (
+    ".aitask-scripts/aitask_repick_context.sh",
+    ".claude/skills/task-workflow/prior-session-context.md",
+)
 
-`_prepare_context` never raises and never returns a `RestoreResult`: no
-outcome of it can become `RESTORE_FAILED`.
+def repick_launch(rec: dict) -> tuple[str | None, str]:
+    """(command, agent string that command launches) — one resolver call."""
+    task_id = rec.get("task_id", "")
+    if not frozen_ops.usable_identifier(task_id):
+        return None, ""
+    cmd, _window = pick_launch_argv(
+        Path(rec["root"]), task_id, agent_string=rec.get("agent_string") or None)
+    if not cmd:
+        return None, ""
+    try:
+        head = shlex.split(cmd)[:2]
+    except ValueError:
+        return cmd, ""
+    if (len(head) == 2 and head[0] == "env"
+            and head[1].startswith("AITASK_AGENT_STRING=")):
+        return cmd, head[1].split("=", 1)[1]
+    return cmd, ""
 
-## Step 4 — The `replacement` fact and cleanup
+def build_repick_argv(rec: dict) -> str | None:
+    return repick_launch(rec)[0]
 
-- The attempt object that carries `reused_pane` gains
-  `replacement: str = "unknown"` and `context_published: bool = False`.
-- `_launch_into_new_window(..., disposal: dict | None = None)`: set
-  `disposal["replacement"] = "none"` at the two returns that prove nothing
-  started (`target is None`; `_find_attempt_pane` verdict `"none"`), and
-  `"removed"` at the failed-stamp return **only when** `_kill_if_named`
-  returned `"gone"`. Leave it untouched at `launch_uncertain`, at a cleanup
-  verdict other than `gone`, and at `abandon`. The return tuple is unchanged
-  (existing tests compare it by equality).
-- The `except` around the launch step: a `_StageFailure` from
-  `_fail_at("respawn")` sets `replacement = "none"` (it is raised before any
-  tmux call). An `OSError(error)` raised from the launch's own error keeps
-  whatever the out-parameter says. A `ValueError`: trace each raise site
-  inside `respawn_if_stamped` and set `"none"` only for one that is raised
-  before the dispatch; otherwise leave `unknown`. Record the trace in Final
-  Implementation Notes.
-- `_rollback(...)` gains a way to report that its guarded respawn fired — an
-  optional `disposal` out-parameter set to `"removed"` when `fired` is true.
-  Its string return and every existing caller stay as they are.
-- One function decides: `_dispose_context(attempt, record_id, nonce)`, called
-  on every return path of `_restore_attempt` after the publish — remove the
-  handoff dir when `attempt.context_published` and `attempt.replacement in
-  ("none", "removed")`; otherwise do nothing. Wrap the returns in a
-  `try/finally` (or route them through one exit helper) so a future return
-  path cannot skip it.
+def context_blocker(rec: dict, cmd: str | None, launch_agent: str) -> str:
+    """"" or why a with-context re-pick of ``rec`` must be refused. Read-only."""
+```
 
-No code derives `replacement` from an error string.
+`context_blocker` checks, in order:
+
+1. `repick_blocker(rec)`;
+2. `cmd is None` → `binary`;
+3. an empty `launch_agent` → `context_unsupported:unknown_launch_agent`;
+4. `agent_sessions.agent_kind_of(launch_agent)`: an empty result, or one not in
+   `CONTEXT_CONSUMER_KINDS`, gives `context_unsupported:<kind or unknown>`;
+5. any marker missing as a regular file under `rec.get("root")` →
+   `context_unsupported:destination`.
+
+Add `context_refusal_note(reason, repick_key)` beside `resume_refusal_note`. It
+returns the TUI text:
+
+- `context_unsupported:destination` → "Re-pick with context is not available:
+  this project has no consumer — use P" (the active re-pick key);
+- `context_unsupported:<kind>` → "Re-pick with context is not available: this
+  record would relaunch as <kind> — use P";
+- `context_unsupported:unknown_launch_agent` → "… the agent the re-pick would
+  launch is unknown — use P";
+- `no_task_id` / `binary` → the existing re-pick wording.
+
+`main`:
+
+- Set `with_context = "--with-context" in args` and filter the flag out like
+  `--repick`.
+- Exit 2, with a usage line, when `with_context` is given without `--repick`,
+  or with `--all`.
+- Thread `with_context` through `restore(...)`, `_restore_attempt(...)` and
+  `restore_all` (unchanged: never with context).
+- Update the module docstring and the `aitask_frozen.sh` usage and header lines:
+  `restore <id> --repick --with-context [--session NAME]`.
+
+`_restore_attempt(..., with_context=False)`:
+
+- For a re-pick, the command step becomes `command, launch_agent =
+  repick_launch(rec)`, called exactly once. A resume calls `build_resume_argv`
+  as before.
+- With `with_context`, run `reason = context_blocker(rec, command,
+  launch_agent)` before the existing `if not command` check. A reason returns
+  `RestoreResult(record_id, False, "context_unsupported",
+  f"RESTORE_FAILED:{record_id}|{reason}")`. Map `binary` and `no_task_id` to
+  their existing outcomes.
+- Nothing is written and `restore-begin` is never reached.
+- The launch later uses the same `command` object; it is never rebuilt.
+
+## Step 3 — Build and publish under the lease
+
+The call goes in `_restore_attempt` after the **under-lease**
+`_survivor_refusal` passes and before `_restore_env`:
+
+```python
+context_token = ""
+published = False
+if with_context:
+    published, why, context_token = _prepare_context(record_id, nonce)
+    if not published:
+        print(f"WARNING:{record_id}|context: none ({why})", file=sys.stderr)
+if published:
+    # The exact handoff identity, saved BEFORE the launch: `nonce` is a local
+    # of `_restore_attempt`, and `restore()`'s finally must be able to dispose
+    # of this handoff even when the attempt raised (review concern).
+    attempt.context_nonce = nonce
+    attempt.context_token = context_token
+env = _restore_env(record_id, nonce, mode, session_id,
+                   agent_string=rec.get("agent_string", ""),
+                   with_context=published)
+```
+
+To make that possible, the `env = _restore_env(...)` line moves from just after
+`restore-begin` to just after this block. It is not used in between: the
+survivor-refusal rollback does not take `env`.
+
+`_prepare_context(record_id, nonce) -> tuple[bool, str, str]`. **One budget
+covers the re-read, the import, the build and the publish.** The
+`CONTEXT_BUILD_BUDGET` clock starts before the re-read, so a slow store read
+cannot add to the lease-to-launch time or eat the viewer's widened settle
+timeout. (Review concern: `frozen_ops.store` defaults to a 20 s timeout.)
+
+1. `t_end = time.monotonic() + frozen_ops.CONTEXT_BUILD_BUDGET`.
+2. `current = _reread(record_id, timeout=min(CONTEXT_REREAD_MAX,
+   t_end - time.monotonic()))`, with `CONTEXT_REREAD_MAX = 1.5` in
+   `agent_restore`.
+   - `_reread` gains an optional `timeout`, passed to a new optional `timeout`
+     keyword on `frozen_ops.store_show` (default 20.0, so every existing caller
+     is unchanged), which passes it on to `store(..., timeout=…)`.
+   - A timed-out `store` already returns `(1, "ERROR:…")`, so `store_show`
+     returns `{}`.
+   - An empty result → `(False, "record_unreadable", "")`.
+   - `current.get("op_nonce") != nonce` → `(False, "record_changed", "")`.
+   - **This re-read, never the pre-lease `rec`, is the build input.**
+3. Import `repick_context` lazily. An `Exception` → `(False,
+   "module:<ExcName>", "")`.
+4. `remaining = t_end - time.monotonic()`. If `remaining <
+   CONTEXT_MIN_BUILD`, return `(False, "budget_exhausted", "")`, falling back
+   promptly. Here `CONTEXT_MIN_BUILD = repick_context.PUBLISH_RESERVE +
+   repick_context.REAP_SLICE + 0.25`, computed after the import: below it,
+   `prepare_context` cannot even start a build.
+5. `return repick_context.prepare_context(current, record_id, nonce,
+   budget=remaining)`, wrapped in `try/except Exception` → `(False,
+   "error:<ExcName>", "")`.
+
+Do not drive the build child, write `meta.json` or touch staging. On every path
+after the claim, `prepare_context` itself schedules the token-bound discard of
+staging.
+
+The TUI's extra settle time stays exactly `CONTEXT_BUILD_BUDGET`, because the
+re-read now runs inside it.
+
+`_restore_env(..., with_context=False)` adds `ENV_CONTEXT =
+"AITASK_RESTORE_CONTEXT"` with the literal `"1"` only when `with_context` is
+true. A fixed token is safe for the unquoted `-e` splice in
+`respawn_if_stamped`.
+
+No outcome of `_prepare_context` can become `RESTORE_FAILED`.
+
+## Step 4 — Per-launch `replacement` facts and disposal
+
+**One attempt can dispatch two launches.**
+
+- The same-pane `respawn_if_stamped` can **dispatch** the respawn and still
+  return `(False, "", 0, "pane-gone")` or `"server-restarted"`, when its
+  after-read fails, is malformed, or sees another server (review concern,
+  verified in `agent_frozen_ops.respawn_if_stamped`). `"pane-gone"` is also its
+  answer when `_pre_read` finds no pane, before any dispatch, so the reason
+  string alone cannot tell the two apart.
+- `_restore_attempt` then falls back to a new window.
+
+So the attempt tracks **one fact per launch candidate**, and the handoff is
+discarded only when *every* candidate has positive evidence.
+
+- `_Attempt` gains `launches: list[dict]` (one `{"replacement": …}` slot per
+  launch dispatched or attempted, appended in order), plus `context_nonce: str
+  = ""` and `context_token: str = ""`. The last two are set together, only on a
+  successful publish and before any launch, and together they are the
+  handoff's identity. `disposable()` returns `bool(launches) and
+  all(slot["replacement"] in ("none", "removed") for slot in launches)`. No
+  slots means retain.
+- `frozen_ops.respawn_if_stamped(..., dispatched: dict | None = None)` is a new
+  optional out-parameter. It sets `dispatched["sent"] = True` immediately before
+  the `if-shell` `run(...)`, so a `_pre_read` miss leaves it unset. Its return
+  value and its other callers (`agent_freeze` ×2, `_rollback`) are unchanged.
+- **Same-pane slot**, appended before the call with `"unknown"`, after the
+  call:
+  - `fired` → stays `"unknown"`. The replacement runs there until a later
+    rollback proves otherwise.
+  - not fired and **not** `dispatched["sent"]` → `"none"`.
+  - not fired, dispatched, and `why in ("stamp-mismatch", "respawn-failed")`
+    → `"none"`. In both, the same server's after-read positively shows the
+    branch did not respawn: no token, and the stamp is someone else's or still
+    ours. `respawn-failed` means the respawn command failed and the sequence
+    aborted.
+  - not fired, dispatched, any other `why` (`pane-gone` after dispatch,
+    `server-restarted`) → `"unknown"`. A replacement may be running in the old
+    pane, which this attempt no longer tracks, so the handoff is retained.
+- **New-window slot**, appended with `"unknown"` before calling
+  `_launch_into_new_window(..., disposal=slot)`. That function sets
+  `slot["replacement"]`:
+  - `"none"` at the `target is None` return and at the `_find_attempt_pane`
+    verdict `"none"` (`launch:rc=…`);
+  - `"removed"` at the failed-stamp return **only when** `_kill_if_named`
+    returned `"gone"`;
+  - nothing at `launch_uncertain`, at a non-`gone` cleanup verdict, or at
+    `abandon`.
+
+  The `(pane_id, pane_pid, error)` return is unchanged, so existing equality
+  tests keep passing.
+- **`_fail_at("respawn")`** raises before any tmux call. In the `except`,
+  `isinstance(exc, _StageFailure)` with `attempt.launches` empty appends a
+  `"none"` slot. `ValueError` and `OSError` leave the slots as they are (see
+  the verification section above).
+- **Rollback:** `_rollback(..., disposal: dict | None = None)` sets
+  `disposal["replacement"] = "removed"` when its guarded `respawn_if_stamped`
+  **fired**. The string return and every existing call stay as they are.
+  - Every `_rollback` / `_settle` call after the launch passes the slot that
+    owns the `pane_id` being rolled back. That is always the **last** slot:
+    `pane_id` is the fired same-pane or the new window. It is never an earlier
+    uncertain same-pane slot, whose pane this attempt no longer addresses.
+  - `_settle` gains an optional `disposal` parameter.
+- **One decider**, `_dispose_context(record_id, attempt)`:
+  - When `attempt.context_nonce` and `attempt.context_token` are both set and
+    `attempt.disposable()`, it calls
+    `repick_context.spawn_discard_detached(record_id, attempt.context_nonce,
+    attempt.context_token, published_too=True)` (lazy import, `try/except
+    Exception: pass`). Otherwise it does nothing.
+  - `record_id` is `restore()`'s own argument. Nothing is re-read from the
+    store to dispose: the identity is the pair saved at publish time.
+  - It is called once, from a `try/finally` in `restore()` around
+    `_restore_attempt`, so every return path and an escaping exception are
+    covered.
+  - No code derives `replacement` from an error string.
 
 ## Step 5 — Sweep as the last action
 
-- `agent_restore.main`: after the result lines are printed and just before it
-  returns its exit status, call `repick_context.spawn_sweep_detached()` — for
-  every `restore` run, with or without `--repick` / `--with-context`.
-- `drop`: find the engine function that prints the final `DROPPED:` /
-  `DROP_REFUSED:` line (`agent_freeze.drop_record` and its `main` branch) and
-  spawn the sweep after that line, outside the observe window.
-- Import `repick_context` lazily inside those two call sites, in a
-  `try/except Exception: pass`, so a missing or broken module can never affect
-  a restore or drop.
-- Nothing else in the engine imports the handoff store before the gate
-  (Step 2) or the publish (Step 3).
+- `agent_restore.main`: after the final result line (single, or the `--all`
+  summary) is printed and `sys.stdout.flush()`, call `_spawn_sweep()` just
+  before `return`. This applies to every `restore` run, with or without
+  `--repick` / `--with-context`. It does not apply to usage errors (exit 2).
+  `_spawn_sweep` lazily imports `repick_context` and calls
+  `spawn_sweep_detached()` inside `try/except Exception: pass`.
+- `agent_freeze.main` `drop` branch: `print(line)`, `sys.stdout.flush()`, then
+  the same lazy-import spawn, then `return`. It runs after `drop_record` has
+  returned, so it is outside the observe window and after the final store verb.
+- The engine never waits for the sweep and never scans the handoff store
+  in-process.
 
 ## Step 6 — TUI
 
 In `frozenagent_app.py`:
 
-- `Binding("C", "repick_context", "Re-pick+ctx")` after the `P` binding. Run
-  `test_every_key_stays_visible_and_clickable_at_split_pane_widths`; if the
-  footer overflows at 80 or 95 columns, set `show=False` (the key stays in the
-  `?` shortcuts editor and the docs table).
-- `action_repick_context`: same guards as `action_repick` (pending action, no
-  task id), then run the preflight in a thread worker
-  (`self.run_worker(..., thread=True, exclusive=True, group="ctx-preflight")`):
-  `cmd, agent = agent_restore.repick_launch(rec_dict)`;
-  `reason = agent_restore.context_blocker(rec_dict, cmd, agent)`. Back on the
-  UI thread (`call_from_thread`): a reason → `notify` with
-  - `context_unsupported:destination` → "Re-pick with context is not
-    available: this project has no consumer — use P";
-  - `context_unsupported:<kind>` → "Re-pick with context is not available:
-    this record would relaunch as <kind> — use P";
-  - anything else → the existing re-pick refusal text;
-  and dispatch nothing. No reason → `_start_restore(repick=True,
-  with_context=True)`.
-- `_start_restore(..., with_context=False)`: argv gains `--with-context`;
-  `settle_timeout = self._settle_timeout_for(rec) +
-  (agent_frozen_ops.CONTEXT_BUILD_BUDGET if with_context else 0)`. The
-  with-context flag must reach `_poll_restore`'s own recomputation of the
-  timeout too (it recomputes when `settle_timeout is None`).
-  `DISPATCH_GRACE` is not changed.
-- `check_action`: add `"repick_context"` to the in-flight tuple.
-- No handoff-store import in the app. The final message is whatever
+- Add `Binding("C", "repick_context", "Re-pick+ctx")` after `P`. Run
+  `test_every_key_stays_visible_and_clickable_at_split_pane_widths`. If it
+  overflows at 80 or 95 columns, use `show=False`; the key stays in the `?`
+  shortcuts editor. Run `tests/test_shortcuts_registry_coverage.sh` either way.
+- `action_repick_context()`:
+  - Apply the same guards as `_start_restore(repick=True)`: a selected record,
+    `_refuse_if_pending`, the record exists, and it has a `task_id`.
+  - Set `self._pending[rid] = "re-pick+ctx"` so the keys grey out
+    (`check_action`) and a second press **on this record** is refused while
+    the preflight runs.
+  - Mint `token = secrets.token_hex(8)` and store `self._ctx_tokens[rid] =
+    token`. `self._ctx_tokens: dict[str, str] = {}` is initialised in
+    `__init__`.
+  - **Naming:** the token map (`_ctx_tokens`) and the worker callable
+    (`_run_ctx_preflight`) have distinct names, so the instance attribute
+    cannot shadow the method (review concern).
+  - Start a thread worker **per record, never exclusive**:
+    `self.run_worker(partial(self._run_ctx_preflight, rid, rec_dict, token),
+    thread=True, group=f"ctx-preflight-{rid}", exit_on_error=False)`. A
+    shared exclusive group would let a `C` on another row cancel this row's
+    worker, stranding its pending marker, or let an already-running thread
+    report after it was cancelled (review concern). `_pending` already
+    prevents a second worker for the same record.
+- `_run_ctx_preflight(rid, rec_dict, token)` runs on the worker thread:
+  `cmd, agent = agent_restore.repick_launch(rec_dict)` and `reason =
+  agent_restore.context_blocker(rec_dict, cmd, agent)`, inside `try/except
+  BaseException`, where an exception becomes the reason
+  `preflight:<ExcName>`. Every path ends in
+  `self.call_from_thread(self._ctx_preflight_done, rid, token, reason)`,
+  wrapped in `try/except Exception` for an app that is already shutting down.
+- `_ctx_preflight_done(rid, token, reason)` runs on the UI thread:
+  - If `self._ctx_tokens.get(rid) != token`, return. This is a stale or
+    superseded completion, so nothing is touched.
+  - Otherwise pop `_ctx_tokens[rid]`, and pop `_pending[rid]` **only if** it
+    is still `"re-pick+ctx"`.
+  - A reason → note it with `_set_note` and `notify(context_refusal_note(reason,
+    self._active_key("repick")), severity="warning", markup=False)`. Nothing is
+    dispatched.
+  - Otherwise → `self._start_restore(repick=True, with_context=True, rid=rid)`.
+    `_start_restore` gains an optional `rid` (default: the selected record), so
+    the dispatch targets the record that was preflighted even if the selection
+    moved.
+- `on_unmount` / app exit needs no cleanup. The worker's thread finishes
+  within the dry-run's own 10 s timeout, and a completion after unmount fails
+  silently in its `try`.
+- `_start_restore(..., with_context=False)`:
+  - The argv gains `--with-context`.
+  - `settle_timeout = self._settle_timeout_for(rec) +
+    (agent_frozen_ops.CONTEXT_BUILD_BUDGET if with_context else 0.0)`.
+  - The pending label becomes `"re-pick+ctx"`.
+  - `DISPATCH_GRACE` does not change.
+- `check_action`: the in-flight tuple gains `"repick_context"`.
+- The app does not import `repick_context`. The final notify is whatever
   `restore_verdict` returns.
 
 ## Step 7 — Tests
 
-`tests/test_agent_restore.py`:
-- gate: persisted `claudecode/<model>` record passes; blank `agent_string` +
-  kind `claudecode` with `pick_launch_argv` patched to return
-  `env AITASK_AGENT_STRING=codex/<m> codex …` → `context_unsupported:codex`;
-  blank string resolving to `claudecode` passes; a command without the prefix
-  → `unknown_launch_agent`; stored `codex/…` and `opencode/…` refused; a root
-  without each marker → `destination`; every refusal: no `restore-begin` in
-  the recorded store calls, store root empty; `repick_launch` called once and
-  the launched command `is` the gated string; plain `--repick` on each record
-  unchanged.
-- build: env has the var only when published; recorded order is
-  `restore-begin` → survivor scan → build → publish → launch; `_reread`
-  patched to return a different `transcript_path` → the record JSON given to
-  the builder carries the re-read value.
-- deadline (builder seams from t2392_1): transcript delayed → launch happens,
-  `sources == ["capture"]`; capture delayed → launch happens, no env var, a
-  `WARNING`; elapsed from `restore-begin` to the launch call is at most
-  `CONTEXT_BUILD_BUDGET` plus slack.
-- leftover: pre-create `<id>/<oldnonce>/` and `<id>/.staging-<oldnonce>/` →
-  publish and launch succeed; `show` under the new env prints the new digest;
-  the old dirs are untouched.
-- publication failure, four cases (file in place of `<id>/`, store root
-  `chmod 0500`, `os.replace` patched to raise, nonce patched to `"../x"`) →
-  launch happens, no env var, `WARNING`, result is not `RESTORE_FAILED`.
-- retain: `AITASKS_RESTORE_FAIL_AT=ack` → `RESTORE_FAILED:<id>|ack:…`, handoff
-  present, and `aitask_repick_context.sh show <task>` run in a subprocess with
-  the launch env prints the digest; same for a refused `restore-confirm`, an
-  `abort_refused` rollback, and a rollback whose respawn did not fire.
-- uncertain launch: extend `test_an_unanswerable_lookup_names_the_attempt`
-  (seams `identify,lookup`) to pass a `disposal` dict and assert it is still
-  empty; add the `cleanup` and `abandon` seam cases the same way.
-- definite: `AITASKS_RESTORE_FAIL_AT=respawn`; no target session; extend
-  `test_an_uncertain_rc_with_nothing_created_is_a_plain_failure` (disposal
-  `none`); failed stamp with kill `gone` (disposal `removed`); a rollback
-  whose respawn fired → handoff dir gone in each.
-- unknown failure: patch the launch to return a never-seen error string →
-  `replacement` stays `unknown`, handoff kept.
-- sweep: patch `spawn_sweep_detached` to record its position in the store-call
-  log → it is the last entry for plain `restore`, plain `--repick`,
-  `--with-context` and `drop`; with the real spawn and the sweep delay seam
-  set to 60 s, each run returns in normal time and the child is not waited on.
+`tests/test_agent_restore.py`. The store-backed cases point
+`AITASKS_REPICK_CONTEXT_DIR` at a scratch base with no `.git` ancestor, reusing
+the `scratch_base()` logic from `tests/test_repick_context.py` (import it, or
+copy the small helper). Fixture roots hold both consumer markers.
 
-`tests/test_frozen_reopen_live.sh`: section `m5` gains a `--with-context`
-variant — after `launch_uncertain:aitask-restore-<id>-…`, assert the handoff
-dir exists and `show` under the survivor's env prints the digest; section `m4`
-gains one asserting the handoff dir is gone.
+- **Gate:**
+  - A persisted `claudecode/<model>` record passes.
+  - A blank `agent_string` with kind `claudecode` and `pick_launch_argv`
+    patched to `env AITASK_AGENT_STRING=codex/<m> codex …` →
+    `context_unsupported:codex`. The reverse (resolving to claudecode) passes.
+  - A command without the prefix → `unknown_launch_agent`.
+  - Stored `codex/…` and `opencode/…` strings are refused.
+  - A root missing either marker → `destination`.
+  - For every refusal: no `restore-begin` in the `_RecordingStore` log and an
+    empty store root.
+  - `pick_launch_argv` is called exactly once per attempt, and the command
+    reaching the launch is the gated string.
+  - Plain `--repick` on each of these records behaves as before.
+- **CLI:**
+  - `--with-context` without `--repick` → 2.
+  - `--all --repick --with-context` → 2.
+  - `restore <id> --repick --with-context` on a blocked record prints
+    `RESTORE_FAILED:<id>|context_unsupported:…` and exits 1.
+- **Build:**
+  - The env carries `AITASK_RESTORE_CONTEXT=1` only when published.
+  - Patch `prepare_context` to record call order. The order is `restore-begin`
+    → under-lease survivor scan → `_reread` → `prepare_context` → launch.
+  - With `_reread` patched to return a different `transcript_path` the second
+    time, the record handed to `prepare_context` carries the re-read value.
+  - A re-read whose `op_nonce` differs → no call, a `WARNING`, the launch still
+    happens.
+- **Real `prepare_context`, deadline** (seams under `AITASKS_TEST_MODE=1`):
+  - `BUILD_DELAY=transcript:<long>` → the launch happens with context
+    (capture stage).
+  - `BUILD_DELAY=capture:<long>` → the launch happens with no env var and a
+    `WARNING`.
+  - The time from `restore-begin` to the launch call is at most
+    `CONTEXT_BUILD_BUDGET + 0.6` in each of these cases:
+    - build and publish both stalled (`BUILD_DELAY=transcript:…` plus
+      `PUBLISH_DELAY=before_rename:…`);
+    - **a stalled re-read**: the recording store's `show` sleeps
+      `min(30, timeout)` and returns `(1, "ERROR:timeout")`, honouring the
+      `timeout` kwarg like the real wrapper. The launch then happens with no
+      env var and a `WARNING` naming `record_unreadable`;
+    - **a slow re-read (1.2 s) plus a stalled build**, which proves the build
+      got only the remaining budget;
+    - a re-read that leaves less than `CONTEXT_MIN_BUILD` → `budget_exhausted`,
+      with `prepare_context` never called.
+  - `store_show(id)` without `timeout` still passes `timeout=20.0`, so existing
+    callers are unchanged.
+- **Leftovers:** pre-create `<id>/<oldnonce>/` and stale staging → the new
+  attempt publishes and launches, and `aitask_repick_context.sh show <task>`,
+  run as a subprocess with the launch env, prints the new digest.
+- **Publication failure:** a file in place of `<id>/`, a store root `chmod
+  0500`, and `os.replace` failing via the publish seam or a read-only record
+  dir → the launch happens, no env var, a `WARNING`, never `RESTORE_FAILED`.
+- **What "retained" asserts.** With real preparation, `prepare_context` itself
+  always spawns a **staging-only** `spawn_discard_detached(...,
+  published_too=False)` after a confirmed publish. That is normal housekeeping,
+  and the engine must not suppress it. "Retained" and "no discard" in the cases
+  below therefore mean:
+  - the recorder of `spawn_discard_detached` (patched on the `repick_context`
+    module) shows **no call with `published_too=True`** for this attempt's
+    `(record_id, nonce, token)`;
+  - the published `<record_id>/<nonce>/` handoff is still present after the
+    staging-only discard child has run, by running the recorded staging-only
+    discards synchronously, or a bounded poll.
+
+  "Discarded" means exactly one `published_too=True` call carrying the
+  attempt's token.
+- **Retained:**
+  - `AITASKS_RESTORE_FAIL_AT=ack` → `RESTORE_FAILED:<id>|ack:…`, no
+    `published_too=True` discard, and the handoff is present.
+  - Same for a refused `restore-confirm`, an `abort_refused` rollback, a
+    rollback whose respawn did not fire, and `nonce_mismatch`.
+- **Uncertain launch:**
+  - Extend `test_an_unanswerable_lookup_names_the_attempt` to pass `disposal={}`
+    and assert it stays empty.
+  - Add `cleanup` and `abandon` seam cases the same way.
+  - Add `test_frozen_reopen_live.sh` section `m5`: a `--with-context` variant
+    where the handoff dir exists after `launch_uncertain:…`.
+- **Definite:** each of these spawns a discard with `published_too=True`:
+  - `AITASKS_RESTORE_FAIL_AT=respawn` (`none`);
+  - no target session (`none`);
+  - extend `test_an_uncertain_rc_with_nothing_created_is_a_plain_failure`
+    (`none`);
+  - a failed stamp with kill `gone` (`removed`, plus live section `m4`);
+  - a rollback whose respawn fired (`removed`).
+- **Disposal identity** (review concern):
+  - For a definite failure (`AITASKS_RESTORE_FAIL_AT=respawn`), the recorded
+    `published_too=True` call carries exactly `(record_id, <the nonce
+    restore-begin minted>, <the token prepare_context returned>)`.
+  - The number of store `show` calls is the same as in the same run with
+    disposal stubbed out, so disposal re-reads nothing.
+  - The same assertion holds when `_restore_attempt` is made to **raise**
+    after the publish (patch `frozen_ops.pause_at("respawn")` to raise
+    `RuntimeError`). `restore()`'s `finally` still has the pair, and with
+    `launches` showing a dispatched launch whose slot is `unknown` it retains.
+  - **An exception escaping after definitive evidence:**
+    - `AITASKS_RESTORE_FAIL_AT=respawn` makes the existing `except` catch the
+      `_StageFailure` and append the `"none"` slot. It does not propagate.
+    - Patch `agent_restore._rollback` to raise `RuntimeError`, the next call
+      in that handler.
+    - Assert that `restore()` **propagates** the `RuntimeError`, with no change
+      to restore's error handling, and that its `finally` still made exactly
+      one `published_too=True` discard with the original `(record_id, nonce,
+      token)`.
+- **Unknown:** a launch patched to return a never-seen error string →
+  `replacement` stays `unknown` and no `published_too=True` discard (see "What retained asserts").
+- **Same-pane dispatched but unverified, then a fallback that starts nothing**
+  (review concern):
+  - A scripted `_FakeTmux` answers the same-pane `_pre_read` normally, accepts
+    the `if-shell` dispatch, and fails the after-read `display-message` (rc 1).
+    `respawn_if_stamped` therefore returns `(False, "", 0, "pane-gone")` with
+    `dispatched["sent"]`.
+  - The new-window fallback then finds no target session (`target is None`).
+  - Expected: `RESTORE_FAILED`, `launches == [{"replacement": "unknown"},
+    {"replacement": "none"}]`, **no `published_too=True` discard**, handoff present.
+  - The same with a `server-restarted` after-read.
+  - Controls:
+    - the same-pane `_pre_read` miss (no dispatch) plus a no-target fallback →
+      `published_too=True` discard spawned;
+    - a `stamp-mismatch` after-read plus a no-target fallback → `published_too=True` discard spawned.
+- `respawn_if_stamped`'s new `dispatched` out-parameter: unset on a
+  `_pre_read` miss, set on every dispatched path. The `agent_freeze` callers'
+  tests stay green, since they do not pass it.
+- **Sweep:**
+  - Patch `_spawn_sweep` (and the `agent_freeze` counterpart) to append to the
+    recorded store-call log. It is the last entry for plain `restore`, plain
+    `--repick`, `--with-context`, `--all` and `drop`, and absent for exit 2.
+  - With the real spawn and `AITASKS_REPICK_CONTEXT_SWEEP_STARTUP_DELAY=60`, a
+    plain `restore` CLI run returns in normal time.
 
 `tests/test_frozenagent_app.py` / `tests/test_frozen_restore_verdict.py`:
-- `C` dispatches `restore <id> --repick --with-context`; refused without a
-  task id; greyed while in flight;
-- the legacy-record-relaunching-as-Codex preflight → the notify text, no
-  `run-shell`;
-- await the preflight worker before the `run_test` block exits
-  (`await app.workers.wait_for_complete()`), per `testing_conventions.md`;
-- `restore_verdict` with `elapsed` between the plain settle timeout and the
-  extended one, record `restoring` → not done;
-- notification: with the handoff present, released before the first poll, and
-  never published, the notify is the same `restore_verdict` message and
-  `repick_context` is not imported by the app module;
-- footer widths.
 
-**Last (parent mitigation `handoff_privacy_audit`):** perms of handoff and
-staging dirs and files; an expired handoff (including one retained after an
-`ack` failure) is removed by the sweep that the next `restore`, `drop`,
-`release` or requested `status` spawns — wait with a bounded poll; no
-returning attempt leaves staging, and a killed build leaves none; the
-`AITASKS_REPICK_CONTEXT_BUILD_EXIT` seam leaves a 0700 / 0600 staging dir that
-the next sweep removes once aged with `os.utime`; a table-driven test over
-every outcome asserting present / absent per §3b; with the store pointed at a
-scratch dir, `git status --porcelain` of the project is unchanged.
+- **Dispatch:**
+  - `C` dispatches `restore <id> --repick --with-context`, with only
+    `agent_restore.repick_launch` / `context_blocker` and `_TMUX` patched.
+    The test drives the **real** `action_repick_context` → `run_worker` →
+    `_run_ctx_preflight` → `_ctx_preflight_done` path by pressing the key,
+    with no patched app methods, so a shadowed or miswired worker callable
+    fails it.
+  - It is refused without a task id.
+  - It is greyed (`check_action` False) while pending, including while the
+    preflight is in flight.
+- **Preflight:**
+  - The legacy record that relaunches as Codex gets the "would relaunch as
+    codex" notify, and no `run-shell` is dispatched.
+  - `destination` gets the consumer text.
+  - `await app.workers.wait_for_complete()` before every `run_test` block exits.
+- **Two rows, first lookup held** (review concern):
+  - Setup: `repick_launch` is patched to block on a per-record
+    `threading.Event` for row A and return immediately for row B. In list mode,
+    press `C` on A, move to B, press `C` on B.
+  - Expect:
+    - B dispatches while A is still held, and A stays greyed;
+    - after A's event is released, A dispatches exactly once, for A's record
+      id, even though B is selected;
+    - both preflight tokens are gone from `_ctx_tokens`, and each record
+      dispatched exactly once;
+    - each record's `_pending` entry is now the **restore** entry that
+      `_start_restore` set, not the preflight one;
+    - no worker is cancelled (`worker.state` is `SUCCESS` for both).
+  - Then drive both restore verdicts: update the view's records to `live`
+    with a bumped `restore_attempts` and tick `_poll_restore`. Assert that
+    `_finish` ran for each and that both `_pending` entries are cleared.
+  - A completion delivered with a stale token, simulating a superseded run,
+    touches neither `_pending` nor dispatch.
+  - A preflight raising an exception clears the pending marker and notifies,
+    and nothing is dispatched.
+- **Settle and notify:**
+  - The captured settle timeout for `C` is the plain value plus
+    `CONTEXT_BUILD_BUDGET`. `restore_verdict` with `elapsed` between the plain
+    and the widened timeout, on a `restoring` record, is not done.
+  - `frozenagent_app` does not import `repick_context` (`sys.modules` check
+    after app import).
+- **Footer:** the 80/95-column footer test passes.
+
+### Post-phase (risk mitigations)
+
+1. [handoff_privacy_audit] Last, add these tests (`tests/test_agent_restore.py`
+   class `TestHandoffPrivacyAudit`, scratch store):
+   - Handoff and staging dirs are 0700 and files 0600 after a real
+     with-context restore.
+   - An expired handoff, including one retained after an `ack` failure, is
+     removed by the sweep that the next `restore` or `drop` spawns, and by the
+     helper's `release` and requested `status`. Check it with a bounded poll
+     (≤10 s), aging the handoff with `meta` `expires_at` / `os.utime`.
+   - No returning attempt leaves a staging dir after its discard child
+     finishes (bounded poll), and a killed build leaves none.
+   - **Child exit (normal discard coverage):**
+     `AITASKS_REPICK_CONTEXT_BUILD_EXIT=capture:after_digest`. The
+     coordinator survives, so `prepare_context`'s `finally` schedules the
+     token-bound discard, and the staging dir is gone within a bounded poll.
+   - **Coordinator death (orphaned staging)** (review concern: the child-exit
+     seam cannot cover this, because the surviving coordinator discards first):
+     - Run the coordinator as its own process: a small driver run with
+       `python -I` that imports `agent_restore`, points `frozen_ops.store` at
+       a stub that answers `show` with the fixture record, and calls
+       `_prepare_context(record_id, nonce)`.
+     - Set `AITASKS_REPICK_CONTEXT_BUILD_DELAY=transcript:3`, so the build
+       child commits the capture stage into private staging and then stalls.
+     - **Child identity at spawn:** before calling `_prepare_context`, the
+       driver wraps `repick_context.subprocess.Popen` in a subclass that
+       prints `CHILD_PID:<pid>` (flushed) to the driver's stdout right after
+       the spawn. The test reads it. The child runs with
+       `start_new_session=True`, so its process group id is that pid. The test
+       always `os.killpg(pid, SIGKILL)` in a `finally` (ignoring
+       `ProcessLookupError`), which bounds the cleanup without a `pgrep`.
+     - **Trigger on the committed path:** poll (bounded, ≤5 s) for
+       `<record_id>/.staging-<nonce>-<token>/capture/digest.md`.
+       `_commit_stage` renames the completed `.tmp-capture-*` dir to
+       `capture/`, so this path proves a committed private write. Find the
+       staging name by globbing `.staging-<nonce>-*`. Fail the test, not hang,
+       if it never appears. Then `SIGKILL` the driver, which lands after a
+       private staged write and before any `finally` can schedule the discard.
+     - Kill the child's group, using the pid captured above, so nothing writes
+       into staging afterwards, and wait for it to exit (bounded).
+     - **Assert the orphan exists** before any sweep: the staging dir and
+       `capture/` are 0700, and `capture/digest.md` and `capture/meta.json`
+       are 0600.
+     - **Age the whole staged tree:** the sweep judges by the newest mtime of
+       any descendant (`_newest_mtime_fd`), so `os.utime` every file and dir
+       under the staging dir, deepest first, then the staging dir itself, to
+       `now - STAGING_MAX_AGE - 60`.
+     - Run `repick_context.py sweep` and assert the staging dir is removed.
+     - Control: the same run without the `SIGKILL` leaves no staging.
+   - A table-driven test over every outcome in §3b asserts the handoff is
+     present or absent.
+   - With the store at a scratch dir, `git status --porcelain` of the project
+     is unchanged by a full run.
 
 ## Verification
 
 ```bash
-bash tests/run_all_python_tests.sh --test-dir tests
+python3 -m pytest -q tests/test_agent_restore.py tests/test_frozenagent_app.py tests/test_frozen_restore_verdict.py tests/test_repick_context.py tests/test_pick_launch_argv.py
+bash tests/run_all_python_tests.sh --test-dir tests   # verdict = last line
 bash tests/test_frozen_reopen_live.sh
 bash tests/test_restore_flows_live.sh
 bash tests/test_no_raw_tmux.sh
@@ -296,15 +681,68 @@ bash tests/test_shortcuts_registry_coverage.sh
 shellcheck .aitask-scripts/aitask_frozen.sh
 ```
 
-The live tests need tmux; run them from a shell that is not inside the tmux
-server the user is working in if the test header says so. Manual check:
-`ait frozenagent`, press `C` on a frozen Claude record, and on a record that
-would relaunch as another agent.
+The live tests need tmux on an isolated socket, per their headers. Manual
+check: in `ait frozenagent`, press `C` on a frozen Claude record. Here it
+refuses with "this project has no consumer" until t2392_3 lands. Then press it
+on a record that would relaunch as another agent.
 
 ## Notes for sibling tasks (fill in at Step 8)
-- The final env var name and the refusal reason strings — t2392_3 and t2392_4
-  quote them.
-- Whether `C` ended up `show=False` — t2392_4's key table and screenshot.
+
+- The env var `AITASK_RESTORE_CONTEXT=1`, and the refusal reasons
+  `context_unsupported:<codex|opencode|unknown|unknown_launch_agent|destination>`.
+  t2392_3 and t2392_4 quote them.
+- Whether `C` ended up `show=False`, for t2392_4's key table and screenshot.
+- `CONTEXT_CONSUMER_KINDS` and `CONTEXT_CONSUMER_MARKERS` live in
+  `agent_restore.py`. t2392_5 adds `codex` there.
 
 ## Step 9 (Post-Implementation)
+
 Archive through the standard Step 9 of task-workflow.
+
+## Risk
+
+### Code-health risk: medium
+- The change edits the restore engine's hot path (`_restore_attempt`,
+  `_launch_into_new_window`, `_rollback`, `_settle`, `main`) and the `drop`
+  CLI, which every plain `R` / `P` / drop also runs. A slip (the moved
+  `_restore_env`, a changed argv or env, a new `-e`) would regress plain
+  restores · severity: low (residual — addressed by inline pre-phase
+  pin_plain_repick_contract; the blast radius itself remains, so the level
+  stays medium) · → mitigation: inline pre-phase pin_plain_repick_contract
+- Disposal routing could remove a handoff that a running replacement is
+  reading (data loss for the consumer), or leave one past every cleanup
+  (privacy) · severity: low (residual — addressed by inline post-phase
+  handoff_privacy_audit) · → mitigation: inline post-phase
+  handoff_privacy_audit
+- The sweep or discard spawns could block or delay a restore or drop, or fail
+  it · severity: low (designed in: detached `Popen` with
+  `start_new_session`, lazy import inside `try/except`, spawned after the final
+  line; timing test with a 60 s sweep delay) · → mitigation: none
+- The off-thread TUI preflight can outlive a test block, race a second key
+  press, or be cancelled by a press on another row · severity: low (designed
+  in: per-record pending marker, per-record non-exclusive worker group,
+  token-checked completion, a two-row held-lookup test, `wait_for_complete` in
+  tests) · → mitigation: none
+- New optional parameters on the shared `respawn_if_stamped` and `store_show`
+  could change behaviour for the freeze engine or reconcile · severity: low
+  (keyword-only, default preserves today's behaviour; the existing
+  `agent_freeze` / reconcile tests run unchanged) · → mitigation: none
+- A same-pane respawn that was dispatched but not verified, followed by a
+  fallback, could be misread as "nothing started" and discard a handoff in
+  use · severity: low (designed in: per-launch slots, discard only when every
+  slot has positive evidence, `dispatched` out-parameter, a dispatched-then-
+  unverified test with controls) · → mitigation: none
+
+### Goal-achievement risk: low
+- The support gate depends on the dry-run's `env AITASK_AGENT_STRING=` prefix
+  (t1850). If that shape changes, every record reads
+  `unknown_launch_agent` and `C` refuses (fails closed, never a wrong
+  launch) · severity: low (pinned by
+  `tests/test_launch_agent_string_env.py`) · → mitigation: none
+- `C` refuses in this repo until t2392_3 ships the consumer procedure. That is
+  by design, and the manual end-to-end check belongs to t2392_6 ·
+  severity: low · → mitigation: none
+
+### Planned mitigations
+- timing: pre-phase | name: pin_plain_repick_contract | type: test | priority: high | effort: low | inline_risk: low | added_complexity: low | addresses: hot-path edits regressing plain R / P / drop | desc: characterization tests of the plain re-pick env, -e count, argv builder, TUI dispatch argv and graces, on the unmodified tree first
+- timing: post-phase | name: handoff_privacy_audit | type: test | priority: high | effort: medium | inline_risk: low | added_complexity: low | addresses: disposal routing deleting an in-use handoff or leaking one | desc: perms, sweep-removes-expired, no leftover staging, per-outcome present/absent table, nothing under the project root
