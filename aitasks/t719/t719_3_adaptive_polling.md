@@ -132,3 +132,12 @@ Skip if `tmux` is unavailable only if the test path also invokes capture (it doe
 ## Coordination — t1111 (monitor UI-thread offload)
 
 t1111 (`ait monitor` UI-thread offload, decomposed into t1111_1..t1111_6) deliberately **deferred tiered polling** (full 200-line capture + ANSI render only for the focused pane; a minimal status probe for non-focused agents) to coordinate here rather than duplicate. When implementing this task, fold in that per-focus / tiered-capture idea (see `aiplans/p1111_monitor_ui_thread_offload_perf.md` "Deferred follow-ups"). t1111 lands the thread-offload + gate mtime-cache + sync-tmux removal on the existing full-capture loop; the capture-volume reduction is this task's lane.\n
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2437** id=2026-12-07T16:01:54Z.797f4ae34a2b784409bc3ea3 from=t2437 from_verified=yes at=2026-12-07T16:01:54Z base=759817547fd887c411d075d863d4b3270311b48e base_branch=main dirty=yes host=omg16
+>
+> | Context from t2437 for adaptive polling: with the shared status server, doubling the client tick (3 s to 6 s) saved 36-39% at 8 clients; update latency under the longer tick was not measured. Two things defeat an "anything changed since the last tick" test today: the server sends a delta on every tick even on quiet panes (growing idle time), and the idle badge counts seconds, so every idle card changes text each tick (t2450). In shared mode the scan itself is done once by the server (about 1.1 with 12 agents, flat in the number of clients), so slowing the scan saves little there; the per-client tick is where the cost is.
+> | 
+> | Source: aidocs/benchmarks/monitor_cpu/results_t2437.md (commit bff3a03ef). Figures are percent of one core on a synthetic workload (12 fake agents, shared mode, Python status server, one Linux host) and are upper bounds from remove-the-work switches. Advisory context from the t2437 investigation, not an instruction. New tasks from it: t2449 (stop per-tick tmux forks in a subscribed minimonitor), t2450 (coarser idle badge).
