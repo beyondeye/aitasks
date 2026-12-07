@@ -40,3 +40,12 @@ Idle Codex panes cost about as little as idle Claude Code panes, and `ait monito
 ## Verification
 
 Idle CPU per Codex pane before and after on the isolated server; a live check that the monitor flags an idle and an awaiting-input Codex pane under the new configuration.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2437** id=2026-12-07T16:01:48Z.657ed92d09f1622017591f60 from=t2437 from_verified=yes at=2026-12-07T16:01:48Z base=759817547fd887c411d075d863d4b3270311b48e base_branch=main dirty=yes host=omg16
+>
+> | Context from t2437 (which measured the minimonitor side, not the agent process): idle panes cost more in the minimonitors than changing ones (11.3 against 7.6 at 8 clients), because the idle badge counts seconds and forces a redraw of each idle card on every tick (t2450). Fake agents were used, so t2437 says nothing about what an idle Codex process itself costs. The harness in aidocs/benchmarks/monitor_cpu/ (procstat.py: own and child CPU from /proc with boundary accounting; bench.py live: a read-only sample of live processes) may be reusable for your measurement.
+> | 
+> | Source: aidocs/benchmarks/monitor_cpu/results_t2437.md (commit bff3a03ef). Figures are percent of one core on a synthetic workload (12 fake agents, shared mode, Python status server, one Linux host) and are upper bounds from remove-the-work switches. Advisory context from the t2437 investigation, not an instruction. New tasks from it: t2449 (stop per-tick tmux forks in a subscribed minimonitor), t2450 (coarser idle badge).
