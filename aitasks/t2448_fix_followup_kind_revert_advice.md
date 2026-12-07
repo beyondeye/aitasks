@@ -3,12 +3,13 @@ priority: medium
 effort: low
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [board, tui]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2258
 followup_kind: upstream_defect
 created_at: 2026-12-07 15:27
-updated_at: 2026-12-07 15:27
+updated_at: 2026-12-07 17:20
 ---
 
 ## Origin
