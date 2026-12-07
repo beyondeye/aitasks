@@ -112,7 +112,11 @@ counter and the `exit()` call, the spawn lock) goes to `aidocs/`. The Before
 gets two things wrong: one refresh is never enough, and the refresh check is
 only the fallback, not the usual way minimonitor closes. A behaviour can have
 more than one code path; trace each one before stating it. State timing only as
-far as the code guarantees it; this code gives no deadline.
+far as the code guarantees it; this code gives no deadline. The same holds for
+any other guarantee. A batch move that checks every task before it writes, then
+saves them one at a time with no rollback, is not "all-or-nothing": say that
+nothing is written when the check fails, and that a save failing partway leaves
+the earlier tasks moved.
 
 ## Page types
 
