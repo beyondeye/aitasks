@@ -50,3 +50,10 @@ The Go port reproduces both on purpose, so it stays byte-compatible.
 Coordinate with aitasks_go: its Go twin (`goengines/internal/monitord/taskstate`) pins both behaviours in its
 reference (`tasks_reference.json`; regenerate with `ci/monitord_tasks_refgen.sh`). Send `./ait note` to the
 aitasks_go monitord task that owns the port when this lands.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-07T09:19:08Z status=pass attempt=1 type=human
+>
+> Note: deferred
