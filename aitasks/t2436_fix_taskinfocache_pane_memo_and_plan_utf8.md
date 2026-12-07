@@ -51,6 +51,15 @@ Coordinate with aitasks_go: its Go twin (`goengines/internal/monitord/taskstate`
 reference (`tasks_reference.json`; regenerate with `ci/monitord_tasks_refgen.sh`). Send `./ait note` to the
 aitasks_go monitord task that owns the port when this lands.
 
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2437** id=2026-12-07T16:01:36Z.94183fb715765f78ab6bb819 from=t2437 from_verified=yes at=2026-12-07T16:01:36Z base=759817547fd887c411d075d863d4b3270311b48e base_branch=main dirty=yes host=omg16
+>
+> | Finding from t2437 for this task: on the benchmark workload TaskInfoCache cost almost nothing per tick. 24 get_task_info calls per tick took 0.11 ms in total and _resolve ran 0.01 times per tick. There is no CPU to save there on this workload, so a change to the memo should be judged on correctness, not on tick cost.
+> | 
+> | Source: aidocs/benchmarks/monitor_cpu/results_t2437.md (commit bff3a03ef). Figures are percent of one core on a synthetic workload (12 fake agents, shared mode, Python status server, one Linux host) and are upper bounds from remove-the-work switches. Advisory context from the t2437 investigation, not an instruction. New tasks from it: t2449 (stop per-tick tmux forks in a subscribed minimonitor), t2450 (coarser idle badge).
+
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
