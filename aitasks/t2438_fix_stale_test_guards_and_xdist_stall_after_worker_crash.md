@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2414
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-07 09:17
-updated_at: 2026-12-07 10:22
+updated_at: 2026-12-07 21:53
 ---
 
 ## Origin
@@ -44,3 +45,8 @@ t2426's full Python suite (`bash tests/run_all_python_tests.sh`, after its Chang
 - Give `_publish_filter_loop`'s `set-option -s` an explicit target, or allowlist it in the routed-targets test with a reason (`-s` is server-scoped).
 - Classify `doc_review_record.py` (and `aitask_skill_verify.sh`, once its owner lands) in the metadata writer inventory.
 - For the stall: reproduce with a worker crash under `-n 4 --dist loadfile`. Consider a per-test timeout, or a runner watchdog that fails the lane instead of hanging.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-07T19:53:18Z status=pass attempt=1 type=human
