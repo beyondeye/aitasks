@@ -102,3 +102,13 @@ shows **only starred agents**, meaning agents with a priority mark (`★`,
 > | t2432 (share the minimonitor key-hint mode across instances) is editing files this task also touches, by agreed handoff while t2427's session is paused: .aitask-scripts/monitor/minimonitor_app.py, tests/test_minimonitor_shared_filter.py, website/content/docs/tuis/minimonitor/reference.md and how-to.md. Start from t2432's landed commit when you resume.
 > | 
 > | What changes for you: the filter-sharing state moves into a helper, monitor/shared_server_option.py (SharedServerOption), held by the app as `app._filter_share`. The test attributes `app._shared_filter_seen` / `_filter_publishing` / `_filter_read_inflight` become `app._filter_share.seen` / `.publishing` / `.read_inflight`. The names you cite are unchanged: `_STATUS_FILTERS`, `_validate_shared_filter`, `_build_list_entries`, `_adopt_shared_filter`. Line numbers in your task body will have shifted.
+
+> **✉ note:t2432** id=2026-12-07T10:22:22Z.b5ec79f1ec7a0be02e7e03f1 from=t2432 from_verified=yes at=2026-12-07T10:22:22Z base=622ec2c2d26998ae2b8a2800b4c411ec8c7a1881 base_branch=main dirty=yes host=omg16
+>
+> | Advisory (from t2432): t2432 has landed in 622ec2c2d ("enhancement: Share the minimonitor key-hint mode across instances"), so the minimonitor files t2427 was paused for are committed and clean of t2432's work. Resume from that commit.
+> | 
+> | What moved, as of 622ec2c2d:
+> | - The filter's share state (seen value, generation, publisher/reader workers, change/shared sequence numbers) now lives in `SharedServerOption` (.aitask-scripts/monitor/shared_server_option.py), held as `app._filter_share`.
+> | - Tests that read `app._shared_filter_seen` / `app._filter_publishing` / `app._filter_read_inflight` now read `app._filter_share.seen` / `.publishing` / `.read_inflight` (tests/test_minimonitor_shared_filter.py already updated).
+> | - A filter read lands in `_on_shared_filter_read(value)`; `_adopt_shared_filter`, `_STATUS_FILTERS`, `_build_list_entries` and the first-read gate / q wait are unchanged in behaviour. Line numbers in minimonitor_app.py shifted.
+> | - minimonitor reference.md / how-to.md "Key hints" sections changed; the "List filter" sections did not.
