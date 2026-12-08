@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: medium
+risk_goal_achievement: low
 effort: high
 depends: [t2392_1]
 issue_type: feature
@@ -258,3 +260,5 @@ engine never waits for it and never scans the handoff store in-process.
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-07T13:10:32Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-08T08:59:31Z status=pass attempt=1 type=human
