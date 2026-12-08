@@ -243,7 +243,7 @@ four at HEAD 3a607a439 and all four still occur:
 - After a crash, test files still queued are not run in that lane. The verdict is already FAILED, but how many tests went unrun shows only in xdist's pass/fail counts. · severity: low · → mitigation: none
 
 ### Planned mitigations
-- timing: after | name: lane_hang_watchdog | type: enhancement | priority: low | effort: medium | inline_risk: medium | added_complexity: medium | addresses: goal-achievement — a self-hanging test still stalls the parallel lane | desc: Bound non-crash hangs in tests/run_all_python_tests.sh's parallel lane (idle-output watchdog, a wall-clock cap, or pytest-timeout in the dev tier) so the lane fails with a named reason and the serial carve-out still runs
+- timing: after | name: lane_hang_watchdog | type: enhancement | priority: low | effort: medium | inline_risk: medium | added_complexity: medium | addresses: goal-achievement — a self-hanging test still stalls the parallel lane | desc: Bound non-crash hangs in tests/run_all_python_tests.sh's parallel lane (idle-output watchdog, a wall-clock cap, or pytest-timeout in the dev tier) so the lane fails with a named reason and the serial carve-out still runs | created: t2459
 
 ## Step 9 (Post-Implementation)
 
