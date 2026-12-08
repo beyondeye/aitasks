@@ -151,6 +151,9 @@ AIT="$SCRATCH/ait"
 # The store and the capture tree, redirected into the scratch project.
 export AITASKS_AGENT_SESSIONS_FILE="$SCRATCH/.sessions.json"
 export AITASKS_FROZEN_DIR="$SCRATCH/.frozen"
+# restore / drop end by spawning the re-pick-context sweep (t2392); keep it off
+# the user's real handoff store.
+export AITASKS_REPICK_CONTEXT_DIR="$SCRATCH/repick_context"
 # Two more side effects of a restore that has to CREATE its project's tmux
 # session (cases 6c/6d, t1784), redirected here — before the server starts, so
 # it captures them too. `tmux_bootstrap.sh` registers the project through

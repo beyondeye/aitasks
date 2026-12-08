@@ -37,6 +37,13 @@
 #   FAKE_AGENT_ROLLOUT_SESSION=<id> the rollout's session (default: the session
 #                                   the agent runs as — see the hook section)
 #
+# Re-pick-with-context knob (t2392_2):
+#   FAKE_AGENT_CONTEXT_SHOW=<file>  when this replacement was launched WITH a
+#     context handoff (AITASK_RESTORE_CONTEXT=1), read it the way the workflow
+#     does — `aitask_repick_context.sh show $FAKE_AGENT_CONTEXT_TASK` from the
+#     pane's cwd — and write the output to <file> (atomically: <file>.tmp, then
+#     a rename), before settling. Off by default.
+#
 # Acceptance-fixture knob (t1705_8):
 #   FAKE_AGENT_OUTPUT_LINES=<n>  emit <n> numbered lines before settling.
 #     DEFAULT 0 — off. This fixture is shared by several live suites whose
@@ -139,6 +146,12 @@ if [ -n "$report_env" ]; then
         printf 'TMUX_PANE=%s\n' "${TMUX_PANE:-}"
         printf 'resume_id=%s\n' "$resume_id"
     } > "$report_env"
+fi
+
+if [ -n "${FAKE_AGENT_CONTEXT_SHOW:-}" ] && [ "${AITASK_RESTORE_CONTEXT:-}" = "1" ]; then
+    ./.aitask-scripts/aitask_repick_context.sh show "${FAKE_AGENT_CONTEXT_TASK:-}" \
+        > "$FAKE_AGENT_CONTEXT_SHOW.tmp" 2>&1
+    mv -f "$FAKE_AGENT_CONTEXT_SHOW.tmp" "$FAKE_AGENT_CONTEXT_SHOW"
 fi
 
 # --- SessionStart hook (t1705_5) -------------------------------------------

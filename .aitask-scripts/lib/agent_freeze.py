@@ -1632,6 +1632,21 @@ def _spawn_harvest_detached(record_id: str) -> bool:
     return True
 
 
+def _spawn_context_sweep() -> None:
+    """Start the detached re-pick-context store sweep (t2392); never waited for.
+
+    The `drop` CLI's last action, after its result line: a dropped record can
+    leave a retained handoff behind, and this is one of the two triggers (with
+    `restore`) that age such leftovers out. `repick_context` is standalone, so
+    importing it here does not couple this engine to the restore coordinator.
+    """
+    try:
+        import repick_context
+        repick_context.spawn_sweep_detached()
+    except Exception:  # noqa: BLE001 — housekeeping must never fail a drop
+        pass
+
+
 def drop_record(record_id: str, *, skip_harvest: bool = False) -> str:
     """Remove a frozen record, its capture, and its stand-in pane.
 
@@ -1986,6 +2001,8 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         line = drop_record(rest[0], skip_harvest=skip)
         print(line)
+        sys.stdout.flush()
+        _spawn_context_sweep()          # the last action, never waited for
         return 0 if line.startswith("DROPPED:") else 1
 
     if verb == "reconcile":

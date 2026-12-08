@@ -82,6 +82,9 @@ trap cleanup EXIT
 # pane does not inherit the environment of whoever asks for the respawn.
 export AITASKS_AGENT_SESSIONS_FILE="$FIXTURE_DIR/agent_sessions.json"
 export AITASKS_FROZEN_DIR="$FIXTURE_DIR/frozen"
+# restore / drop end by spawning the re-pick-context sweep (t2392); keep it off
+# the user's real handoff store.
+export AITASKS_REPICK_CONTEXT_DIR="$FIXTURE_DIR/repick_context"
 # `ait` must resolve on the respawned pane's PATH — assumption (b). Putting the
 # repo root on PATH is exactly what a real installation does; if this line were
 # what made the test pass in a way production does not, (b) would be untested,

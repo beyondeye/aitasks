@@ -39,8 +39,10 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import secrets
 import shlex
 import sys
+from functools import partial
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
@@ -242,6 +244,7 @@ class FrozenAgentApp(TuiSwitcherMixin, ShortcutsMixin, App):
         Binding("G", "scroll_bottom", "", show=False),
         Binding("R", "restore", "Restore"),
         Binding("P", "repick", "Re-pick"),
+        Binding("C", "repick_context", "Re-pick+ctx"),
         Binding("k", "drop", "Drop"),
         Binding("enter", "open", "Open", show=False),
     ]
@@ -289,6 +292,11 @@ class FrozenAgentApp(TuiSwitcherMixin, ShortcutsMixin, App):
         # so list mode can legitimately have several running at once (which is
         # exactly what `restore --all` does). Cleared on every terminal outcome.
         self._pending: dict[str, str] = {}
+        # `C`'s off-thread preflight (t2392): one token per record whose
+        # preflight is in flight. A completion whose token no longer matches is
+        # stale and touches nothing. Named apart from the worker method
+        # (`_run_ctx_preflight`) so the attribute can never shadow it.
+        self._ctx_tokens: dict[str, str] = {}
         # NOT `_timers`: `MessagePump._timers` is a set Textual owns, and
         # shadowing it makes every `set_interval` raise.
         self._op_timers: dict[str, object] = {}
@@ -642,6 +650,13 @@ class FrozenAgentApp(TuiSwitcherMixin, ShortcutsMixin, App):
             return None
         return self._rows[table.cursor_row].id
 
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        """`check_action` answers for the HIGHLIGHTED row, so a footer rendered
+        for the previous row (dimmed by its in-flight operation, or not) is
+        stale the moment the cursor moves; re-read it."""
+        if event.data_table.id == "fa-list":
+            self.refresh_bindings()
+
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         """`enter` on a row. DataTable owns that key, so the App binding never
         fires — the message is the only hook."""
@@ -960,11 +975,16 @@ class FrozenAgentApp(TuiSwitcherMixin, ShortcutsMixin, App):
         Silently swallowing the press would be worse than refusing it: the user
         would see nothing happen and press again. The guard is per RECORD, so an
         action on a *different* row in list mode stays available.
+
+        ``None`` (not ``False``): Textual shows the key DIMMED and runs nothing,
+        where ``False`` would drop it from the footer whenever the bindings are
+        refreshed mid-flight (as the `C` preflight does) — and every caller that
+        tests the answer's truthiness reads both the same.
         """
-        if action in ("restore", "repick", "drop"):
+        if action in ("restore", "repick", "repick_context", "drop"):
             rid = self._selected_record_id()
             if rid is not None and rid in self._pending:
-                return False
+                return None
         return True
 
     def _run_frozen(self, argv: list[str]) -> None:
@@ -1004,8 +1024,72 @@ class FrozenAgentApp(TuiSwitcherMixin, ShortcutsMixin, App):
     def action_repick(self) -> None:
         self._start_restore(repick=True)
 
-    def _start_restore(self, *, repick: bool) -> None:
+    def action_repick_context(self) -> None:
+        """`C`: re-pick WITH a digest of the frozen session (t2392).
+
+        The support gate resolves the agent the re-pick would launch through the
+        wrapper's `--dry-run` — a subprocess — so it runs on a worker thread,
+        never the UI thread. The record is marked pending for the whole
+        preflight, which greys its keys and refuses a second press on it; other
+        rows stay usable, each with its own worker group (never exclusive: an
+        exclusive group would let a press on another row cancel this one).
+        """
         rid = self._selected_record_id()
+        if rid is None:
+            return
+        if self._refuse_if_pending(rid, "re-pick+ctx"):
+            return
+        rec = self._view.by_id(rid)
+        if rec is None:
+            self.notify("Record is gone", severity="warning")
+            return
+        if not rec.task_id:
+            self.notify("This record has no task id — restore instead",
+                        severity="warning")
+            return
+        self._pending[rid] = "re-pick+ctx"
+        token = secrets.token_hex(8)
+        self._ctx_tokens[rid] = token
+        self._set_note(rid, "checking context support…")
+        # The footer re-reads `check_action` only on a refresh: show the keys
+        # disabled for as long as the preflight runs.
+        self.refresh_bindings()
+        self.run_worker(
+            partial(self._run_ctx_preflight, rid, dataclasses.asdict(rec), token),
+            thread=True, group=f"ctx-preflight-{rid}", exit_on_error=False)
+
+    def _run_ctx_preflight(self, rid: str, rec_dict: dict, token: str) -> None:
+        """Worker thread: the read-only support gate, then hand back to the UI."""
+        try:
+            cmd, agent = agent_restore.repick_launch(rec_dict)
+            reason = agent_restore.context_blocker(rec_dict, cmd, agent)
+        except BaseException as exc:  # noqa: BLE001 — always report back
+            reason = f"preflight:{type(exc).__name__}"
+        try:
+            self.call_from_thread(self._ctx_preflight_done, rid, token, reason)
+        except Exception:  # noqa: BLE001 — the app is already shutting down
+            pass
+
+    def _ctx_preflight_done(self, rid: str, token: str, reason: str) -> None:
+        """UI thread: dispatch, or say why not. A stale token touches nothing."""
+        if self._ctx_tokens.get(rid) != token:
+            return
+        self._ctx_tokens.pop(rid, None)
+        if self._pending.get(rid) == "re-pick+ctx":
+            self._pending.pop(rid, None)
+        self.refresh_bindings()
+        if reason:
+            note = agent_restore.context_refusal_note(
+                reason, self._active_key("repick"))
+            self._set_note(rid, note)
+            self.notify(note, severity="warning", markup=False)
+            return
+        self._start_restore(repick=True, with_context=True, rid=rid)
+
+    def _start_restore(self, *, repick: bool, with_context: bool = False,
+                       rid: str | None = None) -> None:
+        if rid is None:
+            rid = self._selected_record_id()
         if rid is None:
             return
         if self._refuse_if_pending(rid, "restore"):
@@ -1041,8 +1125,17 @@ class FrozenAgentApp(TuiSwitcherMixin, ShortcutsMixin, App):
         # dispatch on — `rec` is known non-None at this point, and mid-restore
         # the record can be transiently unreadable.
         settle_timeout = self._settle_timeout_for(rec)
-        self._pending[rid] = "re-pick" if repick else "restore"
+        if with_context:
+            # The coordinator may spend up to this long, under its lease,
+            # building the digest before anything launches. Only `C` waits
+            # longer; `R` / `P` and the dispatch grace are unchanged.
+            settle_timeout += agent_frozen_ops.CONTEXT_BUILD_BUDGET
+            self._pending[rid] = "re-pick+ctx"
+        else:
+            self._pending[rid] = "re-pick" if repick else "restore"
         argv = ["restore", rid] + (["--repick"] if repick else [])
+        if with_context:
+            argv.append("--with-context")
         self._run_frozen(argv)
         self._set_note(rid, "dispatching…")
         # Now, not at the outcome: a successful restore replaces this viewer.

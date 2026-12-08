@@ -44,6 +44,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -3938,8 +3939,28 @@ class FreezeMainHarvestTests(_FreezeTestCase):
         self.assertEqual(rc, 2)
 
     def test_drop_verb_grammar(self):
-        rc, _ = self._main(["drop", self.rid, "--bogus"])
+        with unittest.mock.patch.object(agent_freeze, "_spawn_context_sweep") as sweep:
+            rc, _ = self._main(["drop", self.rid, "--bogus"])
         self.assertEqual(rc, 2)
+        self.assertFalse(sweep.called, "no sweep on a usage error (t2392)")
+
+    def test_drop_spawns_the_context_sweep_after_its_line(self):
+        """t2392: the detached re-pick-context sweep is the drop CLI's LAST
+        action — after the result line, whatever the result."""
+        for result in (f"DROPPED:{self.rid}", f"DROP_REFUSED:{self.rid}|harvest:x"):
+            with self.subTest(result=result):
+                log: list[str] = []
+                buf = io.StringIO()
+                real_write = buf.write
+                buf.write = lambda text: (log.append("print") if text.strip() else None,
+                                          real_write(text))[1]
+                with unittest.mock.patch.object(agent_freeze, "drop_record",
+                                                return_value=result), \
+                     unittest.mock.patch.object(agent_freeze, "_spawn_context_sweep",
+                                                lambda: log.append("sweep")), \
+                     contextlib.redirect_stdout(buf):
+                    agent_freeze.main(["drop", self.rid])
+                self.assertEqual(["print", "sweep"], log)
 
 
 _CALLER_CHILD = r'''

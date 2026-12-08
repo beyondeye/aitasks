@@ -84,6 +84,35 @@ whole-server scan, before the recorded-pane probe and again under the lease),
 as do `agent_reopen` and `agent_freeze.drop_record`: acting past a survivor
 would either start a second agent on its session or mistake it for a viewer.
 
+RE-PICK WITH CONTEXT (t2392_2). ``restore <id> --repick --with-context`` relaunches
+a fresh `/aitask-pick` that can read a quoted digest of the frozen session:
+
+* **Support gate, read-only, before anything is written** (:func:`context_blocker`):
+  the agent the re-pick will ACTUALLY launch — read off the command's own
+  ``env AITASK_AGENT_STRING=<v>`` prefix by :func:`repick_launch`, never the
+  record's kind — must be a consumer (`CONTEXT_CONSUMER_KINDS`), and the
+  record's root must ship the consumer (`CONTEXT_CONSUMER_MARKERS`). A refusal
+  is ``RESTORE_FAILED:<id>|context_unsupported:<…>``; it never silently
+  downgrades to a plain re-pick.
+* **Build + publish under the lease** (:func:`_prepare_context`): after the
+  under-lease survivor scan, from a bounded RE-READ of the record, through
+  `repick_context.prepare_context`, all within one
+  `agent_frozen_ops.CONTEXT_BUILD_BUDGET`. Any failure continues the re-pick
+  without context (a ``WARNING`` on stderr); only a published digest sets
+  ``AITASK_RESTORE_CONTEXT=1``.
+* **Disposal follows positive evidence** (:class:`_Attempt`): one
+  ``replacement`` fact per launch candidate, changed only where a call site
+  KNOWS nothing started (``none``) or a started replacement was removed
+  (``removed``). The handoff is discarded only when every candidate has such
+  evidence; anything uncertain keeps it for the replacement that may be reading
+  it, and expiry or the workflow's own release removes it later.
+* **The detached sweep is the CLI's last action** (:func:`_spawn_sweep`): after
+  the final result line, never waited for.
+
+Plain ``R`` / ``--repick`` are untouched: the context path adds keyword
+arguments only when context was asked for, so a plain restore makes exactly
+the calls it always made.
+
 Test seams, honoured **only** under ``AITASKS_TEST_MODE=1``:
 
 * ``AITASKS_RESTORE_FAIL_AT=begin|respawn|ack`` — raise at that stage. Bound from
@@ -196,6 +225,36 @@ ENV_EXPECT_SESSION = "AITASK_RESTORE_EXPECT_SESSION"
 #: (t1802). Delivered only for a well-formed value; see `_restore_env`.
 ENV_AGENT_STRING = "AITASK_AGENT_STRING"
 
+#: Set to ``1`` only when this attempt published a digest (t2392). A FIXED token:
+#: `respawn_if_stamped` splices every ``-e NAME=value`` unquoted into tmux's
+#: ``if-shell`` branch, so nothing variable may ride here. The agent-side helper
+#: (`aitask_repick_context.sh`) finds the handoff from RECORD + NONCE.
+ENV_CONTEXT = "AITASK_RESTORE_CONTEXT"
+
+#: The agents whose workflow consumes a prior-session digest. Claude Code only
+#: for now; t2392_5 decides Codex / OpenCode. Gated on the LAUNCH agent.
+CONTEXT_CONSUMER_KINDS = ("claudecode",)
+
+#: What the record's own root must ship for a with-context re-pick to be
+#: useful: the agent-side helper and the workflow procedure that reads it. A
+#: root on an older framework has neither, and a digest nobody reads is only a
+#: privacy cost.
+CONTEXT_CONSUMER_MARKERS = (
+    ".aitask-scripts/aitask_repick_context.sh",
+    ".claude/skills/task-workflow/prior-session-context.md",
+)
+
+#: The handoff store's location variable (`repick_context.STORE_ENV`). A
+#: published handoff is readable only from the store it was written to, and the
+#: replacement runs in the TMUX SERVER's environment, not this coordinator's —
+#: so the store this coordinator used is pinned onto the launch command.
+ENV_STORE = "AITASKS_REPICK_CONTEXT_DIR"
+
+#: Upper bound on the under-lease re-read that feeds the build. It runs INSIDE
+#: `CONTEXT_BUILD_BUDGET` (the store wrapper's own default is 20 s, which alone
+#: would outlast a viewer's widened settle timeout).
+CONTEXT_REREAD_MAX = 1.5
+
 
 @dataclass
 class RestoreResult:
@@ -282,19 +341,93 @@ def build_resume_argv(rec: dict) -> str | None:
     )
 
 
+def repick_launch(rec: dict) -> tuple[str | None, str]:
+    """``(command, agent string that command launches)`` for a re-pick (t2392).
+
+    ONE resolver call: the command is today's `build_repick_argv` command, and
+    the agent string is read off that command's own leading ``env
+    AITASK_AGENT_STRING=<v>`` token (`resolve_dry_run_command`, t1850), which the
+    wrapper prints from the same value it built the command with. So the string
+    names what will really launch — with no stored string, the destination
+    project's `pick` default, which need not be the recorded kind.
+
+    ``""`` for the agent string when the command has no parseable prefix.
+    """
+    task_id = rec.get("task_id", "")
+    if not frozen_ops.usable_identifier(task_id):
+        return None, ""
+    cmd, _window = pick_launch_argv(
+        Path(rec["root"]), task_id, agent_string=rec.get("agent_string") or None)
+    if not cmd:
+        return None, ""
+    try:
+        head = shlex.split(cmd)[:2]
+    except ValueError:
+        return cmd, ""
+    prefix = f"{ENV_AGENT_STRING}="
+    if len(head) == 2 and head[0] == "env" and head[1].startswith(prefix):
+        return cmd, head[1][len(prefix):]
+    return cmd, ""
+
+
 def build_repick_argv(rec: dict) -> str | None:
     """`/aitask-pick <task_id>` for this record's agent.
 
     Shares `pick_launch_argv` with both TUIs rather than forking the shape. It is
     called WITH the record's agent string so a restored agent comes back as the
     agent it was, which is exactly the case the helper's parameter exists for.
+    The plain re-pick's builder; :func:`repick_launch` is the same call plus the
+    launch agent it reads back.
     """
-    task_id = rec.get("task_id", "")
-    if not frozen_ops.usable_identifier(task_id):
-        return None
-    cmd, _window = pick_launch_argv(
-        Path(rec["root"]), task_id, agent_string=rec.get("agent_string") or None)
-    return cmd
+    return repick_launch(rec)[0]
+
+
+def context_blocker(rec: dict, cmd: str | None, launch_agent: str) -> str:
+    """Why a WITH-CONTEXT re-pick of ``rec`` must be refused; ``""`` when it can run.
+
+    Read-only, and checked before `restore-begin`, so a refusal writes nothing.
+    ``cmd`` / ``launch_agent`` are :func:`repick_launch`'s answer for ``rec`` —
+    the caller launches that same ``cmd``, so the gate judges the agent that
+    really starts. Shared with `ait frozenagent`'s `C` preflight.
+    """
+    blocker = repick_blocker(rec)
+    if blocker:
+        return blocker
+    if not cmd:
+        return "binary"
+    if not launch_agent:
+        return "context_unsupported:unknown_launch_agent"
+    kind = agent_sessions.agent_kind_of(launch_agent)
+    if kind not in CONTEXT_CONSUMER_KINDS:
+        return f"context_unsupported:{kind or 'unknown'}"
+    root = rec.get("root", "")
+    if not root or not all(os.path.isfile(os.path.join(root, marker))
+                           for marker in CONTEXT_CONSUMER_MARKERS):
+        return "context_unsupported:destination"
+    return ""
+
+
+def context_refusal_note(blocker: str, repick_key: str = "") -> str:
+    """What a viewer tells the user when :func:`context_blocker` refuses.
+
+    ``repick_key`` is the viewer's ACTIVE plain re-pick binding (the fallback the
+    note offers); without one the sentence names no key.
+    """
+    use = f" — use {repick_key}" if repick_key else " — re-pick without context"
+    reason, _, detail = blocker.partition(":")
+    if reason == "no_task_id":
+        return "This record has no task id — restore instead"
+    if reason == "binary":
+        return "cannot re-pick: the agent command could not be resolved"
+    if reason == "context_unsupported":
+        if detail == "destination":
+            why = "this project has no consumer"
+        elif detail == "unknown_launch_agent":
+            why = "the agent the re-pick would launch is unknown"
+        else:
+            why = f"this record would relaunch as {detail}"
+        return f"Re-pick with context is not available: {why}{use}"
+    return f"Re-pick with context is not available: {blocker}{use}"
 
 
 def resume_blocker(rec: dict) -> str:
@@ -405,7 +538,7 @@ def take_session_arg(args: list[str]) -> tuple[list[str], str | None, str]:
 
 
 def _restore_env(record_id: str, nonce: str, mode: str, expect_session: str,
-                 agent_string: str = "") -> dict:
+                 agent_string: str = "", with_context: bool = False) -> dict:
     env = {
         ENV_RECORD: record_id,
         ENV_NONCE: nonce,
@@ -419,6 +552,9 @@ def _restore_env(record_id: str, nonce: str, mode: str, expect_session: str,
     # empty record has nothing to deliver, and a blank is a no-op in the store.
     if agent_sessions.agent_kind_of(agent_string):
         env[ENV_AGENT_STRING] = agent_string
+    if with_context:
+        # Only when THIS attempt published a digest; a fixed, splice-safe token.
+        env[ENV_CONTEXT] = "1"
     return env
 
 
@@ -439,8 +575,10 @@ def _env_prefixed(command: str, env: dict) -> str:
 # --- the transaction --------------------------------------------------------
 
 
-def _reread(record_id: str) -> dict:
-    return frozen_ops.store_show(record_id)
+def _reread(record_id: str, timeout: float | None = None) -> dict:
+    if timeout is None:
+        return frozen_ops.store_show(record_id)
+    return frozen_ops.store_show(record_id, timeout=timeout)
 
 
 def _clear_frozen_stamp(pane_id: str, record_id: str, nonce: str,
@@ -460,8 +598,23 @@ def _clear_frozen_stamp(pane_id: str, record_id: str, nonce: str,
     return f"|{detail}" if detail else ""
 
 
-def _rollback(record_id: str, nonce: str, pane_id: str, reason: str = "") -> str:
+def _slot_kw(slot: dict | None) -> dict:
+    """``{"disposal": slot}`` when a launch slot is being tracked, else ``{}``.
+
+    A plain restore tracks nothing (only a published handoff has anything to
+    dispose of), so its calls keep exactly their pre-t2392 arguments.
+    """
+    return {} if slot is None else {"disposal": slot}
+
+
+def _rollback(record_id: str, nonce: str, pane_id: str, reason: str = "",
+              disposal: dict | None = None) -> str:
     """Abort the attempt and put the stand-in back. Returns a detail suffix.
+
+    ``disposal`` (optional, t2392): the launch slot that owns ``pane_id``. Its
+    ``replacement`` becomes ``removed`` only when the guarded stand-in respawn
+    FIRED — positive evidence the replacement in that pane is gone. The return
+    value is ``""`` whether or not it fired, so this is the only way to know.
 
     ``reason`` is PERSISTED on the record by `restore-abort` (t1705_6). This
     coordinator's own wire line goes to a detached `run-shell` job that nobody
@@ -508,6 +661,8 @@ def _rollback(record_id: str, nonce: str, pane_id: str, reason: str = "") -> str
                 option=FROZEN_OPTION, expect=record_id,
                 unset=STANDIN_READY_OPTION)
             if fired:
+                if disposal is not None:
+                    disposal["replacement"] = "removed"
                 # A gone-pane attempt's mark (t1875) goes only NOW, after the
                 # branch token proved the stand-in replaced the agent — never in
                 # the pre-respawn `unset`, which runs even when the respawn then
@@ -524,7 +679,7 @@ def _rollback(record_id: str, nonce: str, pane_id: str, reason: str = "") -> str
 
 
 def _settle(decided: "RestoreResult", record_id: str, nonce: str,
-            pane_id: str) -> "RestoreResult":
+            pane_id: str, disposal: dict | None = None) -> "RestoreResult":
     """Apply the rollback a failing verdict owes, then return it.
 
     Every failing outcome this coordinator can still act on is settled HERE, so
@@ -538,7 +693,8 @@ def _settle(decided: "RestoreResult", record_id: str, nonce: str,
     """
     if decided.ok or decided.outcome not in ("session_mismatch", "agent_exited"):
         return decided
-    detail = _rollback(record_id, nonce, pane_id, decided.outcome)
+    detail = _rollback(record_id, nonce, pane_id, decided.outcome,
+                       **_slot_kw(disposal))
     if detail:
         return RestoreResult(record_id, False, decided.outcome,
                              f"{decided.line}|{detail}")
@@ -811,8 +967,17 @@ def _survivor_refusal(record_id: str) -> str:
 
 
 def _launch_into_new_window(rec: dict, command: str, env: dict,
-                            session: str | None = None) -> tuple[str, int, str]:
+                            session: str | None = None,
+                            disposal: dict | None = None) -> tuple[str, int, str]:
     """Gone-pane branch: start the replacement in a NEW window.
+
+    ``disposal`` (optional out-parameter, t2392): this launch's slot. Its
+    ``replacement`` is set only where the call KNOWS the outcome — ``none``
+    when no target session exists (`new-window` never ran) or tmux answered
+    that it holds no window of this attempt, ``removed`` when a failed stamp's
+    guarded kill verifiably landed. Every uncertain return (``launch_uncertain``,
+    a cleanup that did not land, ``abandon``) leaves it untouched. The pinned
+    ``(pane_id, pane_pid, error)`` return is unchanged.
 
     Returns ``(pane_id, pane_pid, error)``. The record keeps its identity, so the
     acknowledgement still selects the *old* record rather than creating a second
@@ -836,6 +1001,8 @@ def _launch_into_new_window(rec: dict, command: str, env: dict,
     """
     target, error = _resolve_target_session(rec.get("root", ""), session)
     if target is None:
+        if disposal is not None:
+            disposal["replacement"] = "none"
         return "", 0, error
 
     record_id = env.get(ENV_RECORD) or rec.get("id", "")
@@ -877,6 +1044,8 @@ def _launch_into_new_window(rec: dict, command: str, env: dict,
         verdict, pane_id, pane_pid = _find_attempt_pane(target.session, attempt)
         if verdict == "none":
             # tmux answered and holds no window of this attempt.
+            if disposal is not None:
+                disposal["replacement"] = "none"
             return "", 0, f"launch:rc={rc}"
         if verdict != "found":
             # Whether a window exists cannot be known. If one does, it carries
@@ -892,6 +1061,8 @@ def _launch_into_new_window(rec: dict, command: str, env: dict,
     facts = frozen_ops.window_facts(pane_id)
     if not facts or facts.get("frozen") != record_id or facts.get("mark") != mark:
         verdict, reason = _kill_if_named(pane_id, attempt)
+        if verdict == "gone" and disposal is not None:
+            disposal["replacement"] = "removed"
         return "", 0, "stamp" + _cleanup_suffix(verdict, reason, pane_id)
 
     # --- 4. rename to the recorded name (cosmetic on failure) --------------
@@ -917,10 +1088,134 @@ class _Attempt:
 
     reused_pane: str = ""
     root: str = ""
+    #: The published handoff's identity (t2392), set together, only after a
+    #: successful publish and before any launch. `restore()`'s `finally`
+    #: disposes of exactly this pair — never of anything re-read later.
+    context_nonce: str = ""
+    context_token: str = ""
+    #: One ``{"replacement": "unknown" | "none" | "removed"}`` slot per launch
+    #: candidate, in dispatch order; tracked only once a handoff is published.
+    launches: list = None  # type: ignore[assignment]
+
+    def __post_init__(self) -> None:
+        if self.launches is None:
+            self.launches = []
+
+    def track(self) -> dict | None:
+        """A new ``unknown`` launch slot, or ``None`` when nothing is published."""
+        if not self.context_token:
+            return None
+        slot = {"replacement": "unknown"}
+        self.launches.append(slot)
+        return slot
+
+    def last_slot(self) -> dict | None:
+        return self.launches[-1] if self.launches else None
+
+    def disposable(self) -> bool:
+        """Every launch candidate has POSITIVE evidence no replacement runs.
+
+        No candidates at all means retain: an attempt that published and then
+        never recorded a launch has proved nothing.
+        """
+        return bool(self.launches) and all(
+            slot.get("replacement") in ("none", "removed") for slot in self.launches)
+
+
+def _dispose_context(record_id: str, attempt: _Attempt) -> None:
+    """Discard this attempt's published handoff iff :meth:`_Attempt.disposable`.
+
+    The ONE disposal decider (t2392). It reads nothing back from the store: the
+    identity is the ``(nonce, token)`` pair saved at publish time. Anything
+    uncertain keeps the handoff — expiry and the workflow's own release remove
+    it later. Detached and best-effort: a restore never fails here.
+    """
+    if not (attempt.context_nonce and attempt.context_token):
+        return
+    if not attempt.disposable():
+        return
+    try:
+        import repick_context
+        repick_context.spawn_discard_detached(
+            record_id, attempt.context_nonce, attempt.context_token,
+            published_too=True)
+    except Exception:  # noqa: BLE001 — cleanup must never fail a restore
+        pass
+
+
+def _spawn_sweep() -> None:
+    """Start the detached handoff-store sweep (t2392); never waited for."""
+    try:
+        import repick_context
+        repick_context.spawn_sweep_detached()
+    except Exception:  # noqa: BLE001 — the sweep is housekeeping only
+        pass
+
+
+def _pin_context_store(command: str, store: str) -> str:
+    """``command`` run with ``ENV_STORE`` set to ``store`` (t2392).
+
+    A shell-level prefix, shell-quoted, so it rides the launch command itself:
+    both launch paths already carry that string safely (`tmux_quote` for the
+    same-pane respawn, `_env_prefixed` for a new window). It never goes on a
+    ``-e`` flag, which `respawn_if_stamped` splices into its branch unquoted.
+    """
+    return f"env {ENV_STORE}={shlex.quote(store)} {command}"
+
+
+def _prepare_context(record_id: str, nonce: str) -> tuple[bool, str, str, str]:
+    """Build + publish this attempt's digest, all inside ONE budget (t2392).
+
+    ``(published, reason, token, store)`` — ``store`` is the handoff store the
+    digest was published to (``""`` unless published). Runs under the lease, after the under-lease
+    survivor scan. The budget clock starts BEFORE the re-read, so a slow store
+    cannot stretch lease-to-launch past `CONTEXT_BUILD_BUDGET`; the re-read —
+    never the pre-lease record — is the build input. Never raises: every
+    failure is a reason, and the caller continues the re-pick without context.
+    """
+    t_end = time.monotonic() + frozen_ops.CONTEXT_BUILD_BUDGET
+    try:
+        current = _reread(record_id, timeout=max(
+            0.1, min(CONTEXT_REREAD_MAX, t_end - time.monotonic())))
+    except Exception as exc:  # noqa: BLE001
+        return False, f"error:{type(exc).__name__}", "", ""
+    if not current:
+        return False, "record_unreadable", "", ""
+    if current.get("op_nonce", "") != nonce:
+        return False, "record_changed", "", ""
+    try:
+        import repick_context
+        min_build = (repick_context.PUBLISH_RESERVE + repick_context.REAP_SLICE
+                     + 0.25)
+        # Read BEFORE the build, from the same environment AND working
+        # directory the build children inherit, so it names exactly the store
+        # they write. Anchored here: a relative override would otherwise be
+        # re-resolved against the replacement's cwd (the frozen project), which
+        # is not where the digest went. JOINED, never normalized: the store
+        # resolves with `realpath`, which follows a symlink BEFORE applying a
+        # later `..`; `abspath` would drop `link/..` lexically and name another
+        # directory.
+        store = repick_context.store_root()
+        if not os.path.isabs(store):
+            store = os.path.join(os.getcwd(), store)
+    except Exception as exc:  # noqa: BLE001
+        return False, f"module:{type(exc).__name__}", "", ""
+    remaining = t_end - time.monotonic()
+    if remaining < min_build:
+        return False, "budget_exhausted", "", ""
+    try:
+        ok, reason, token = repick_context.prepare_context(
+            current, record_id, nonce, budget=remaining)
+    except Exception as exc:  # noqa: BLE001 — documented never to raise; belt
+        return False, f"error:{type(exc).__name__}", "", ""
+    if ok and token and store:
+        return True, reason, token, store
+    return False, reason or "not_published", "", ""
 
 
 def restore(record_id: str, *, repick: bool = False,
-            session: str | None = None) -> RestoreResult:
+            session: str | None = None,
+            with_context: bool = False) -> RestoreResult:
     """Restore one frozen record. Implements §D 1-5 in order.
 
     ``session`` pins a gone-pane restore to that tmux session (see
@@ -932,15 +1227,24 @@ def restore(record_id: str, *, repick: bool = False,
     the stand-in back, which keeps whatever companion its viewer had.
     """
     attempt = _Attempt()
-    result = _restore_attempt(record_id, repick=repick, session=session,
-                              attempt=attempt)
+    try:
+        if with_context:
+            result = _restore_attempt(record_id, repick=repick, session=session,
+                                      attempt=attempt, with_context=True)
+        else:
+            result = _restore_attempt(record_id, repick=repick, session=session,
+                                      attempt=attempt)
+    finally:
+        # Every return path AND an escaping exception (t2392). A plain restore
+        # never publishes, so this is a no-op for it.
+        _dispose_context(record_id, attempt)
     if result.ok and attempt.reused_pane:
         _companion_for_pane(attempt.reused_pane, attempt.root)
     return result
 
 
 def _restore_attempt(record_id: str, *, repick: bool, session: str | None,
-                     attempt: _Attempt) -> RestoreResult:
+                     attempt: _Attempt, with_context: bool = False) -> RestoreResult:
     """The body of :func:`restore`; records the reused pane on ``attempt``."""
     mode = "repick" if repick else "resume"
 
@@ -963,7 +1267,17 @@ def _restore_attempt(record_id: str, *, repick: bool, session: str | None,
         return RestoreResult(record_id, False, outcome,
                              f"RESTORE_FAILED:{record_id}|{blocker}")
 
-    command = build_repick_argv(rec) if repick else build_resume_argv(rec)
+    if with_context:
+        # ONE resolver call: the gate judges the agent this very command starts,
+        # and the launch below uses this same string — never a rebuilt one.
+        command, launch_agent = repick_launch(rec)
+        reason = context_blocker(rec, command, launch_agent)
+        if reason:
+            outcome = reason.split(":", 1)[0]
+            return RestoreResult(record_id, False, outcome,
+                                 f"RESTORE_FAILED:{record_id}|{reason}")
+    else:
+        command = build_repick_argv(rec) if repick else build_resume_argv(rec)
     if not command:
         # A failed `--dry-run` probe IS the binary check: the wrapper resolves
         # the binary and the model, so there is no second `shutil.which` path to
@@ -1035,8 +1349,6 @@ def _restore_attempt(record_id: str, *, repick: bool, session: str | None,
         return RestoreResult(record_id, False, "begin",
                              f"RESTORE_FAILED:{record_id}|{out.strip()}")
     nonce = frozen_ops.nonce_from(out.splitlines()[-1])
-    env = _restore_env(record_id, nonce, mode, session_id,
-                       agent_string=rec.get("agent_string", ""))
 
     # The same scan again, now UNDER THE LEASE. Only a restore of this record
     # can create its survivor, and that needs this lease — so between here and
@@ -1052,6 +1364,29 @@ def _restore_attempt(record_id: str, *, repick: bool, session: str | None,
         return RestoreResult(record_id, False, outcome,
                              f"RESTORE_FAILED:{record_id}|{refusal}{suffix}")
 
+    # --- 1b. re-pick with context: build + publish under the lease (t2392) --
+    # After the under-lease survivor scan, before anything launches. Nothing
+    # here can fail the restore: without a published digest the re-pick goes
+    # ahead plain, and says so.
+    published = False
+    if with_context:
+        published, why, token, store = _prepare_context(record_id, nonce)
+        if published:
+            attempt.context_nonce = nonce
+            attempt.context_token = token
+            # The replacement must read the store this attempt wrote, whatever
+            # the tmux server's own environment says.
+            command = _pin_context_store(command, store)
+        else:
+            print(f"WARNING:{record_id}|context: none ({why})", file=sys.stderr)
+    if published:
+        env = _restore_env(record_id, nonce, mode, session_id,
+                           agent_string=rec.get("agent_string", ""),
+                           with_context=True)
+    else:
+        env = _restore_env(record_id, nonce, mode, session_id,
+                           agent_string=rec.get("agent_string", ""))
+
     # --- 2. clear the ready mark, then respawn ------------------------------
     try:
         _fail_at("respawn")
@@ -1059,9 +1394,23 @@ def _restore_attempt(record_id: str, *, repick: bool, session: str | None,
             # ONE dispatch: the stamp check and the respawn cannot be separated,
             # so a server restart cannot slip between them and hand the kill an
             # unrelated pane. A miss touches nothing and yields no location.
-            fired, new_pane, new_pid, why = frozen_ops.respawn_if_stamped(
-                pane_id, command, option=FROZEN_OPTION, expect=record_id,
-                env=env, unset=STANDIN_READY_OPTION)
+            slot = attempt.track()
+            if slot is None:
+                fired, new_pane, new_pid, why = frozen_ops.respawn_if_stamped(
+                    pane_id, command, option=FROZEN_OPTION, expect=record_id,
+                    env=env, unset=STANDIN_READY_OPTION)
+            else:
+                sent: dict = {}
+                fired, new_pane, new_pid, why = frozen_ops.respawn_if_stamped(
+                    pane_id, command, option=FROZEN_OPTION, expect=record_id,
+                    env=env, unset=STANDIN_READY_OPTION, dispatched=sent)
+                # Positive evidence only: nothing dispatched, or the SAME
+                # server's after-read shows the branch did not respawn. A
+                # `pane-gone` / `server-restarted` after a dispatch proves
+                # nothing — a replacement may run in a pane no longer tracked.
+                if not fired and (not sent.get("sent")
+                                  or why in ("stamp-mismatch", "respawn-failed")):
+                    slot["replacement"] = "none"
             if not fired:
                 print(f"WARNING:{record_id}|recorded pane {pane_id} not reused"
                       f" ({why}); restoring into a new window", file=sys.stderr)
@@ -1069,8 +1418,13 @@ def _restore_attempt(record_id: str, *, repick: bool, session: str | None,
             else:
                 attempt.reused_pane = pane_id
         if not pane_id:
-            new_pane, new_pid, error = _launch_into_new_window(
-                rec, command, env, session=session)
+            slot = attempt.track()
+            if slot is None:
+                new_pane, new_pid, error = _launch_into_new_window(
+                    rec, command, env, session=session)
+            else:
+                new_pane, new_pid, error = _launch_into_new_window(
+                    rec, command, env, session=session, disposal=slot)
             if error:
                 raise OSError(error)
             # From here the NEW window is this attempt's pane (t1875): every
@@ -1081,9 +1435,14 @@ def _restore_attempt(record_id: str, *, repick: bool, session: str | None,
             # back into it exactly as it would on the same-pane branch.
             pane_id = new_pane
     except (_StageFailure, OSError, ValueError) as exc:
+        if (isinstance(exc, _StageFailure) and attempt.context_token
+                and not attempt.launches):
+            # `_fail_at("respawn")` raises before any tmux call: nothing ran.
+            attempt.launches.append({"replacement": "none"})
         # The reason is PERSISTED as `last_error` — the only channel back to the
         # user — so it carries the failure itself, not just the stage (t1784).
-        detail = _rollback(record_id, nonce, pane_id, f"respawn:{exc}")
+        detail = _rollback(record_id, nonce, pane_id, f"respawn:{exc}",
+                           **_slot_kw(attempt.last_slot()))
         suffix = f"|{detail}" if detail else ""
         return RestoreResult(record_id, False, "respawn",
                              f"RESTORE_FAILED:{record_id}|respawn:{exc}{suffix}")
@@ -1102,8 +1461,10 @@ def _restore_attempt(record_id: str, *, repick: bool, session: str | None,
         current = _reread(record_id)
         decided = _decide_from_record(record_id, current, nonce, agent_kind)
         if decided is not None:
-            return _settle(decided, record_id, nonce, pane_id)
-        detail = _rollback(record_id, nonce, pane_id, "launch_refused")
+            return _settle(decided, record_id, nonce, pane_id,
+                           **_slot_kw(attempt.last_slot()))
+        detail = _rollback(record_id, nonce, pane_id, "launch_refused",
+                           **_slot_kw(attempt.last_slot()))
         suffix = f"|{detail}" if detail else ""
         return RestoreResult(
             record_id, False, "launch_refused",
@@ -1134,7 +1495,8 @@ def _restore_attempt(record_id: str, *, repick: bool, session: str | None,
         if decided is None:
             decided = _rollout_confirm(record_id, current, nonce, agent_kind)
         if decided is not None:
-            return _settle(decided, record_id, nonce, pane_id)
+            return _settle(decided, record_id, nonce, pane_id,
+                           **_slot_kw(attempt.last_slot()))
         if time.time() >= deadline:
             break
         time.sleep(POLL_INTERVAL)
@@ -1154,7 +1516,8 @@ def _restore_attempt(record_id: str, *, repick: bool, session: str | None,
         # and because those stale values still equal `launch_pid`, the store
         # would accept it. Confirming on evidence that has expired is exactly
         # what the liveness path must not do.
-        detail = _rollback(record_id, nonce, pane_id, "agent_exited")
+        detail = _rollback(record_id, nonce, pane_id, "agent_exited",
+                           **_slot_kw(attempt.last_slot()))
         suffix = f"|{detail}" if detail else ""
         return RestoreResult(record_id, False, "agent_exited",
                              f"RESTORE_FAILED:{record_id}|agent_exited{suffix}")
@@ -1171,7 +1534,8 @@ def _restore_attempt(record_id: str, *, repick: bool, session: str | None,
         current = _reread(record_id)
         decided = _decide_from_record(record_id, current, nonce, agent_kind)
         if decided is not None:
-            return _settle(decided, record_id, nonce, pane_id)
+            return _settle(decided, record_id, nonce, pane_id,
+                           **_slot_kw(attempt.last_slot()))
         return RestoreResult(record_id, False, "confirm_refused",
                              f"RESTORE_FAILED:{record_id}|restore-confirm:{out.strip()}")
     retained = _clear_frozen_stamp(pane_id, record_id, nonce, observed_pid)
@@ -1320,7 +1684,7 @@ def restore_all(*, repick: bool = False,
 
 
 def main(argv: list[str]) -> int:
-    """`restore <id> [--repick] [--session S]` / `restore --all [--repick] [--session S]`.
+    """`restore <id> [--repick [--with-context]] [--session S]` / `restore --all [--repick] [--session S]`.
 
     Exit codes match `aitask_frozen.sh`'s documented contract: 0 all-ok,
     1 some-failed, 2 usage.
@@ -1336,7 +1700,13 @@ def main(argv: list[str]) -> int:
         print(f"ERROR:{err}", file=sys.stderr)
         return 2
     repick = "--repick" in args
-    args = [a for a in args if a != "--repick"]
+    with_context = "--with-context" in args
+    args = [a for a in args if a not in ("--repick", "--with-context")]
+    if with_context and (not repick or "--all" in args):
+        print("Usage: aitask_frozen.sh restore <id> --repick --with-context"
+              " [--session NAME]  (--with-context needs --repick, never --all)",
+              file=sys.stderr)
+        return 2
 
     if args and args[0] == "--all":
         if len(args) != 1:
@@ -1348,15 +1718,23 @@ def main(argv: list[str]) -> int:
             print(result.line)
         ok = sum(1 for r in results if r.ok)
         print(f"RESTORE_ALL:{ok}/{len(results)}")
+        sys.stdout.flush()
+        _spawn_sweep()                  # the last action, never waited for
         return 0 if ok == len(results) else 1
 
     if len(args) != 1 or not args[0] or args[0].startswith("-"):
-        print("Usage: aitask_frozen.sh restore <id> [--repick] [--session NAME]"
-              " | restore --all", file=sys.stderr)
+        print("Usage: aitask_frozen.sh restore <id> [--repick [--with-context]]"
+              " [--session NAME] | restore --all", file=sys.stderr)
         return 2
 
-    result = restore(args[0], repick=repick, session=session)
+    if with_context:
+        result = restore(args[0], repick=repick, session=session,
+                         with_context=True)
+    else:
+        result = restore(args[0], repick=repick, session=session)
     print(result.line)
+    sys.stdout.flush()
+    _spawn_sweep()                      # the last action, never waited for
     return 0 if result.ok else 1
 
 

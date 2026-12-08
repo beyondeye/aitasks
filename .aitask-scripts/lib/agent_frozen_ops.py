@@ -184,6 +184,17 @@ def restore_ack_grace(root: "str | os.PathLike | None" = None) -> float:
 #: the coordinator's waiting — that part is :func:`restore_ack_grace`.
 RESTORE_SETTLE_SLACK = 10.0
 
+#: Re-pick with context (t2392): how long a `--with-context` restore may spend,
+#: inside its lease, re-reading the record and building + publishing the digest
+#: (`agent_restore._prepare_context` → `repick_context.prepare_context`). ONE
+#: budget, the single constant every party reads: the coordinator enforces it as
+#: one deadline, and a viewer adds it to a with-context dispatch's settle timeout
+#: only — `R`, `P` and the dispatch grace are untouched. Like `BOOTSTRAP_TIMEOUT`
+#: it runs inside the lease, far below the stale-op grace, with the owner alive.
+CONTEXT_BUILD_DEADLINE = 4.0
+CONTEXT_BUILD_REAP = 1.0
+CONTEXT_BUILD_BUDGET = CONTEXT_BUILD_DEADLINE + CONTEXT_BUILD_REAP
+
 
 def restore_settle_timeout(root: "str | os.PathLike | None" = None, *,
                            dispatch_grace: float) -> float:
@@ -279,15 +290,23 @@ def store(*argv: str, timeout: float = 20.0) -> tuple[int, str]:
     return proc.returncode, out.strip()
 
 
-def store_show(record_id: str) -> dict[str, str]:
+def store_show(record_id: str, *, timeout: float | None = None) -> dict[str, str]:
     """``show <id> --json`` as a dict; ``{}`` when the record is gone or unreadable.
 
     Every value is the stored one, verbatim (t2067): the ``--json`` form is one
     ``RECORD:<json>`` line, so a value with surrounding whitespace or a line
     break in it reaches the action as stored. Anything but exactly one decodable
     record is ``{}`` — the same answer as a refusal, never a partial record.
+
+    ``timeout`` bounds the wrapper call; without one the call is exactly the
+    pre-t2392 one (`store`'s own default). A caller with a tighter budget (the
+    with-context re-read) passes one, and a read that runs out is ``{}`` like
+    any other unreadable record.
     """
-    rc, out = store("show", record_id, "--json")
+    if timeout is None:
+        rc, out = store("show", record_id, "--json")
+    else:
+        rc, out = store("show", record_id, "--json", timeout=timeout)
     if rc != 0:
         return {}
     records = [_decode_record(line) for line in out.splitlines()
@@ -921,6 +940,7 @@ def respawn_if_stamped(
     expect: str,
     env: dict[str, str] | None = None,
     unset: str | None = None,
+    dispatched: dict | None = None,
 ) -> tuple[bool, str, int, str]:
     """`respawn-pane -k`, but ONLY if the pane still carries ``option == expect``.
 
@@ -965,6 +985,14 @@ def respawn_if_stamped(
     ``unset`` clears one pane option inside the same branch, ahead of the
     respawn (the stand-in-ready mark, which survives `respawn-pane` and would
     otherwise read as "this cycle's viewer is already up").
+
+    ``dispatched`` (optional out-parameter, t2392): set to ``{"sent": True}``
+    immediately before the `if-shell` goes out, and left untouched when the
+    pre-read finds no pane. A non-firing result does NOT prove nothing ran:
+    ``pane-gone`` is returned both before any dispatch and after one whose
+    after-read failed, and ``server-restarted`` only after one. A caller that
+    must know whether a replacement could have started reads this, never the
+    reason string alone.
     """
     pre_pane, server_before = _pre_read(pane_id)
     if not pre_pane:
@@ -983,6 +1011,8 @@ def respawn_if_stamped(
     inner.append(f"set-option -p -t {pane_id} {RESPAWN_TOKEN_OPTION} {token}")
 
     pause_at("respawn_dispatch")
+    if dispatched is not None:
+        dispatched["sent"] = True
     run(["if-shell", "-F", "-t", pane_id,
          f"#{{==:#{{{option}}},{expect}}}", " ; ".join(inner)])
 

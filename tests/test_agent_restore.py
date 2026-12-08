@@ -718,6 +718,69 @@ class TestRestoreEnvDelivery(_SwapMixin, unittest.TestCase):
         self.assertNotIn("bad value;x", branch)
 
 
+class TestPlainRepickContract(_SwapMixin, unittest.TestCase):
+    """The plain `restore <id> --repick` contract (t2392_2 pre-phase
+    `pin_plain_repick_contract`).
+
+    Written against the engine BEFORE "re-pick with context" was added, and
+    required to pass unchanged after it: a with-context restore is opt-in, so a
+    plain re-pick must deliver exactly the variables it always did, build its
+    command the same way, and parse the same CLI.
+    """
+
+    # Borrowed, not inherited: inheriting would re-run that class's tests.
+    _STORE = TestRestoreEnvDelivery._STORE
+    _restore = TestRestoreEnvDelivery._restore
+    _respawn_branch = TestRestoreEnvDelivery._respawn_branch
+
+    _IDENTITY = {"AITASK_RESTORE_RECORD", "AITASK_RESTORE_NONCE",
+                 "AITASK_RESTORE_MODE", "AITASK_RESTORE_EXPECT_SESSION"}
+
+    @staticmethod
+    def _e_names(branch: str) -> set[str]:
+        return set(re.findall(r" -e ([A-Z_]+)=", branch))
+
+    def test_plain_repick_delivers_exactly_the_identity_set_and_the_agent_string(self):
+        branch = self._respawn_branch(_rec(), repick=True)
+        self.assertEqual(self._IDENTITY | {"AITASK_AGENT_STRING"},
+                         self._e_names(branch))
+        self.assertNotIn("AITASK_RESTORE_CONTEXT", branch)
+        self.assertEqual(5, branch.count(" -e "))
+
+    def test_plain_repick_without_an_agent_string_delivers_only_the_four(self):
+        branch = self._respawn_branch(_rec(agent_string="", agent_kind="claudecode"),
+                                      repick=True)
+        self.assertEqual(self._IDENTITY, self._e_names(branch))
+        self.assertNotIn("AITASK_RESTORE_CONTEXT", branch)
+        self.assertEqual(4, branch.count(" -e "))
+
+    def test_plain_repick_new_window_env_has_no_context_variable(self):
+        gone = {3: (1, ""), 10: _FACTS_10, 2: _LOCATION_NEW, 7: _WINDOW_FACTS_NEW}
+        _, launched = self._restore(_rec(), gone, repick=True)
+        env = launched.call_args.args[2]
+        self.assertEqual(self._IDENTITY | {"AITASK_AGENT_STRING"}, set(env))
+
+    def test_build_repick_argv_is_the_pick_helpers_command_unchanged(self):
+        for stored, passed in (("claudecode/opus5", "claudecode/opus5"), ("", None)):
+            with self.subTest(agent_string=stored):
+                with unittest.mock.patch.object(
+                        agent_restore, "pick_launch_argv",
+                        return_value=("CMD 'x'", "agent-pick-1705")) as helper:
+                    cmd = agent_restore.build_repick_argv(_rec(agent_string=stored))
+                self.assertEqual("CMD 'x'", cmd)
+                helper.assert_called_once_with(
+                    Path(str(REPO_ROOT)), "1705", agent_string=passed)
+
+    def test_plain_cli_grammar_keeps_its_exit_codes(self):
+        with unittest.mock.patch.object(agent_restore, "restore_all", return_value=[]), \
+             unittest.mock.patch("sys.stdout"), unittest.mock.patch("sys.stderr"):
+            self.assertEqual(0, agent_restore.main(["restore", "--all", "--repick"]))
+            self.assertEqual(2, agent_restore.main(["restore", "--all", "x"]))
+            self.assertEqual(2, agent_restore.main(["restore"]))
+            self.assertEqual(2, agent_restore.main(["restore", "a", "b", "--repick"]))
+            self.assertEqual(2, agent_restore.main(["restore", "--session"]))
+
+
 class TestHookWinsTheLaunchRace(_SwapMixin, unittest.TestCase):
     """The V12 regression guard, at unit level.
 
@@ -2148,6 +2211,1051 @@ class TestRolloutEvidence(_SwapMixin, unittest.TestCase):
         self.assertTrue(decided.ok)
         self.assertEqual("rollout", decided.outcome)
         self.assertEqual("RESTORED:7f3a2c1d|rollout", decided.line)
+
+
+
+# ═════════════════════ re-pick with context (t2392_2) ═══════════════════════
+
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+import time  # noqa: E402
+
+sys.path.insert(0, str(REPO_ROOT / "tests"))
+import test_repick_context as trc  # noqa: E402  (module only: no names re-collected)
+import repick_context  # noqa: E402
+
+#: The interpreter resolver behind the shell helper reads the real HOME; the
+#: store tests scratch HOME, so the one helper run gets this one back.
+_REAL_HOME = os.environ.get("HOME", "")
+
+_PICK_CMD = "env AITASK_AGENT_STRING=claudecode/opus5 claude '/aitask-pick 1705'"
+_TOKEN = "c" * 32
+
+
+def setUpModule():
+    """No test in this file may start a REAL detached sweep of the user's store.
+
+    `main()` now spawns one as its last action; the tests that pin that spawn
+    patch it themselves, and the one timing test runs the CLI as a subprocess
+    against a scratch store.
+    """
+    global _REAL_SPAWN_SWEEP
+    _REAL_SPAWN_SWEEP = agent_restore._spawn_sweep
+    agent_restore._spawn_sweep = lambda: None
+
+
+def tearDownModule():
+    agent_restore._spawn_sweep = _REAL_SPAWN_SWEEP
+
+
+def _consumer_root(tmp: str, *, markers=agent_restore.CONTEXT_CONSUMER_MARKERS) -> str:
+    """A project root shipping the context consumer (both markers, or ``markers``)."""
+    for rel in markers:
+        path = Path(tmp) / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x\n", encoding="utf-8")
+    return tmp
+
+
+class TestContextGate(unittest.TestCase):
+    """`repick_launch` / `context_blocker`: gate on the agent that LAUNCHES."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = _consumer_root(tmp.name)
+
+    def _gate(self, rec, cmd):
+        with unittest.mock.patch.object(agent_restore, "pick_launch_argv",
+                                        return_value=(cmd, "agent-pick-1705")) as helper:
+            got_cmd, agent = agent_restore.repick_launch(rec)
+            reason = agent_restore.context_blocker(rec, got_cmd, agent)
+        return got_cmd, agent, reason, helper
+
+    def test_a_claudecode_record_passes_and_the_command_is_unchanged(self):
+        cmd, agent, reason, helper = self._gate(_rec(root=self.root), _PICK_CMD)
+        self.assertEqual(("", "claudecode/opus5", _PICK_CMD), (reason, agent, cmd))
+        helper.assert_called_once()
+
+    def test_a_blank_string_is_judged_by_what_the_default_launches(self):
+        rec = _rec(root=self.root, agent_string="", agent_kind="claudecode")
+        _, _, reason, _ = self._gate(
+            rec, "env AITASK_AGENT_STRING=codex/gpt5 codex '/aitask-pick 1705'")
+        self.assertEqual("context_unsupported:codex", reason)
+        _, _, reason, _ = self._gate(rec, _PICK_CMD)
+        self.assertEqual("", reason, "a default that resolves to claudecode passes")
+
+    def test_a_command_without_the_prefix_is_an_unknown_launch_agent(self):
+        _, agent, reason, _ = self._gate(_rec(root=self.root), "claude '/aitask-pick 1705'")
+        self.assertEqual(("", "context_unsupported:unknown_launch_agent"), (agent, reason))
+
+    def test_codex_and_opencode_launches_are_refused(self):
+        for string in ("codex/gpt5", "opencode/glm"):
+            with self.subTest(string=string):
+                _, _, reason, _ = self._gate(
+                    _rec(root=self.root, agent_string=string),
+                    f"env AITASK_AGENT_STRING={string} x '/aitask-pick 1705'")
+                self.assertEqual(f"context_unsupported:{string.split('/')[0]}", reason)
+
+    def test_a_root_missing_either_marker_is_refused_as_destination(self):
+        for keep in agent_restore.CONTEXT_CONSUMER_MARKERS:
+            with self.subTest(keep=keep), tempfile.TemporaryDirectory() as tmp:
+                root = _consumer_root(tmp, markers=(keep,))
+                _, _, reason, _ = self._gate(_rec(root=root), _PICK_CMD)
+                self.assertEqual("context_unsupported:destination", reason)
+
+    def test_no_task_id_and_no_command(self):
+        self.assertEqual("no_task_id", agent_restore.context_blocker(
+            _rec(root=self.root, task_id=""), None, ""))
+        self.assertEqual("binary", agent_restore.context_blocker(
+            _rec(root=self.root), None, ""))
+
+    def test_refusal_notes_name_the_reason_and_the_plain_key(self):
+        note = agent_restore.context_refusal_note
+        self.assertIn("this project has no consumer — use P",
+                      note("context_unsupported:destination", "P"))
+        self.assertIn("would relaunch as codex — use P",
+                      note("context_unsupported:codex", "P"))
+        self.assertIn("is unknown", note("context_unsupported:unknown_launch_agent", "P"))
+        self.assertNotIn("use ", note("context_unsupported:codex", ""))
+
+
+class _CtxStore(_RecordingStore):
+    """`_RecordingStore` that also logs each verb into a shared event list."""
+
+    def __init__(self, events, answers):
+        super().__init__(answers=answers)
+        self.events = events
+
+    def __call__(self, *argv, timeout: float = 20.0):
+        self.events.append(argv[0] if argv else "")
+        return super().__call__(*argv, timeout=timeout)
+
+
+class _CtxRestoreHarness(_SwapMixin):
+    """`restore(..., repick=True, with_context=True)` against a `_Server`.
+
+    `prepare_context` and `spawn_discard_detached` are patched ON THE
+    `repick_context` MODULE (the engine imports it lazily, so the patch reaches
+    it); every other seam is the real one unless a test overrides it.
+    """
+
+    STORE = dict(TestRestoreSurvivorGuard.STORE)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = _consumer_root(tmp.name)
+        self.events: list[str] = []
+        self.discards = unittest.mock.Mock(side_effect=lambda *a, **k: self.events.append(
+            "discard") or True)
+        self.prepared: list[dict] = []
+
+    def ctx_rec(self, **over):
+        base = dict(root=self.root, op_nonce=_NONCE)
+        base.update(over)
+        return _rec(**base)
+
+    def prepare_ok(self, record, record_id, nonce, *, budget, token=None):
+        self.events.append("prepare")
+        self.prepared.append(dict(record))
+        return True, "transcript", _TOKEN
+
+    def run_ctx(self, server, *, rec=None, reread=None, store=None, fail_at=None,
+            prepare=None, discover=None, boot=("", "stale_path"), extra=()):
+        self.store = self.swap_store(_CtxStore(self.events, dict(store or self.STORE)))
+        self.swap_tmux(server)
+        rec = rec or self.ctx_rec()
+
+        def default_reread(_id, timeout=None):
+            self.events.append("reread" if timeout is None else "reread:ctx")
+            return rec
+
+        real_survivor = agent_restore._survivor_refusal
+
+        def survivor(record_id):
+            self.events.append("survivor")
+            return real_survivor(record_id)
+
+        with contextlib.ExitStack() as stack:
+            for target, name, value in (
+                (agent_restore, "_reread", reread or default_reread),
+                (agent_restore, "pick_launch_argv", lambda *a, **k: (_PICK_CMD, "w")),
+                (agent_restore, "_survivor_refusal", survivor),
+                (agent_restore, "discover_aitasks_sessions",
+                 discover or unittest.mock.Mock(
+                     return_value=[_session(root=rec.get("root") or self.root)])),
+                (agent_restore, "_bootstrap_project_session",
+                 unittest.mock.Mock(return_value=boot)),
+                (agent_restore, "maybe_spawn_minimonitor", lambda *a, **k: "%999"),
+                (ops, "restore_ack_grace", lambda *a, **k: 0),
+                (agent_sessions_mod(), "standin_command", lambda *a, **k: "standin x"),
+                (repick_context, "prepare_context", prepare or self.prepare_ok),
+                (repick_context, "spawn_discard_detached", self.discards),
+                *extra,
+            ):
+                stack.enter_context(unittest.mock.patch.object(target, name, value))
+            stack.enter_context(_EnvGuard(AITASKS_TEST_MODE="1",
+                                          AITASKS_RESTORE_FAIL_AT=fail_at))
+            self.stderr = stack.enter_context(
+                unittest.mock.patch("sys.stderr", new_callable=io.StringIO))
+            return agent_restore.restore(_RID, repick=True, with_context=True)
+
+    # -- readers ---------------------------------------------------------------
+    def full_discards(self):
+        return [c for c in self.discards.call_args_list
+                if c.kwargs.get("published_too") is True]
+
+    def assert_discarded(self):
+        calls = self.full_discards()
+        self.assertEqual(1, len(calls), "exactly one full discard of this handoff")
+        (call,) = calls
+        self.assertEqual((_RID, _NONCE, _TOKEN), tuple(call.args))
+
+    def assert_retained(self):
+        self.assertEqual([], self.full_discards(),
+                         "an uncertain replacement may be reading the handoff")
+
+    def respawn_branches(self, server):
+        return [c[-1] for c in server.calls
+                if c[0] == "if-shell" and "respawn-pane" in c[-1]]
+
+
+import contextlib  # noqa: E402
+import io  # noqa: E402
+
+
+def _same_pane_server():
+    server = _Server()
+    _survivor(server, pane_id="%104", ready=_RID, mark="")
+    return server
+
+
+class TestContextRestoreGateAndCli(_CtxRestoreHarness, unittest.TestCase):
+
+    def test_every_refusal_writes_nothing(self):
+        for rec, why in (
+            (self.ctx_rec(agent_string="codex/gpt5"), "context_unsupported:codex"),
+            (self.ctx_rec(root=tempfile.gettempdir()), "context_unsupported:destination"),
+        ):
+            with self.subTest(why=why):
+                cmd = (f"env AITASK_AGENT_STRING={rec['agent_string']} x "
+                       "'/aitask-pick 1705'")
+                server = _same_pane_server()
+                result = self.run_ctx(server, rec=rec, extra=(
+                    (agent_restore, "pick_launch_argv", lambda *a, _c=cmd, **k: (_c, "w")),))
+                self.assertEqual(f"RESTORE_FAILED:{_RID}|{why}", result.line)
+                self.assertEqual("context_unsupported", result.outcome)
+                self.assertNotIn("restore-begin", self.store.verbs())
+                self.assertEqual([], self.respawn_branches(server))
+
+    def test_the_resolver_runs_once_and_its_command_is_launched(self):
+        helper = unittest.mock.Mock(return_value=(_PICK_CMD, "w"))
+        server = _same_pane_server()
+        self.run_ctx(server, extra=((agent_restore, "pick_launch_argv", helper),))
+        self.assertEqual(1, helper.call_count)
+        (branch,) = self.respawn_branches(server)
+        self.assertIn("aitask-pick 1705", branch)
+
+    def test_cli_grammar(self):
+        with unittest.mock.patch("sys.stderr"), unittest.mock.patch("sys.stdout"), \
+             unittest.mock.patch.object(agent_restore, "restore") as restore:
+            self.assertEqual(2, agent_restore.main(["restore", "x", "--with-context"]))
+            self.assertEqual(2, agent_restore.main(
+                ["restore", "--all", "--repick", "--with-context"]))
+            self.assertFalse(restore.called)
+            restore.return_value = agent_restore.RestoreResult(
+                _RID, False, "context_unsupported",
+                f"RESTORE_FAILED:{_RID}|context_unsupported:codex")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = agent_restore.main(["restore", _RID, "--repick", "--with-context"])
+        self.assertEqual(1, rc)
+        restore.assert_called_once_with(_RID, repick=True, session=None, with_context=True)
+        self.assertEqual(f"RESTORE_FAILED:{_RID}|context_unsupported:codex\n", buf.getvalue())
+
+
+class TestContextBuildUnderTheLease(_CtxRestoreHarness, unittest.TestCase):
+
+    def test_order_begin_survivor_reread_prepare_launch(self):
+        server = _same_pane_server()
+        server.after = lambda srv, args: (self.events.append("launch")
+                                          if args[0] == "if-shell" and "respawn-pane" in args[-1]
+                                          else None)
+        result = self.run_ctx(server)
+        self.assertTrue(result.ok, result.line)
+        ev = self.events
+        begin = ev.index("restore-begin")
+        survivor = ev.index("survivor", begin)
+        reread = ev.index("reread:ctx", survivor)
+        prepare = ev.index("prepare", reread)
+        self.assertLess(prepare, ev.index("launch"))
+
+    def test_the_env_carries_the_context_flag_only_when_published(self):
+        server = _same_pane_server()
+        self.run_ctx(server)
+        (branch,) = self.respawn_branches(server)
+        self.assertIn("-e AITASK_RESTORE_CONTEXT=1", branch)
+        self.assertEqual(6, branch.count(" -e "))
+
+        server = _same_pane_server()
+        self.run_ctx(server, prepare=lambda *a, **k: (False, "no_content", _TOKEN))
+        (branch,) = self.respawn_branches(server)
+        self.assertNotIn("AITASK_RESTORE_CONTEXT", branch)
+        self.assertIn("context: none (no_content)", self.stderr.getvalue())
+
+    def test_the_build_input_is_the_under_lease_reread(self):
+        reads = iter([self.ctx_rec(transcript_path="/first")])
+
+        def reread(_id, timeout=None):
+            return next(reads, self.ctx_rec(transcript_path="/second"))
+        self.run_ctx(_same_pane_server(), reread=reread)
+        self.assertEqual("/second", self.prepared[0]["transcript_path"])
+
+    def test_a_changed_lease_builds_nothing_and_still_launches(self):
+        def reread(_id, timeout=None):
+            return self.ctx_rec(op_nonce="0badf00d" if timeout else _NONCE)
+        server = _same_pane_server()
+        result = self.run_ctx(server, reread=reread)
+        self.assertEqual([], self.prepared)
+        self.assertIn("context: none (record_changed)", self.stderr.getvalue())
+        self.assertEqual(1, len(self.respawn_branches(server)))
+        self.assertNotIn("RESTORE_FAILED", result.line.split("|")[0])
+
+    _ODD_STORE = "/tmp/a store/with 'quotes' and $dollar;semi"
+
+    def _launched_commands(self, server, rec, *, prepare=None):
+        seen: list[str] = []
+        real_respawn = ops.respawn_if_stamped
+        real_launch = agent_restore._launch_into_new_window
+
+        def respawn(pane_id, command, **kw):
+            seen.append(command)
+            return real_respawn(pane_id, command, **kw)
+
+        def launch(rec_, command, env, **kw):
+            seen.append(agent_restore._env_prefixed(command, env))
+            return real_launch(rec_, command, env, **kw)
+        with _EnvGuard(AITASKS_REPICK_CONTEXT_DIR=self._ODD_STORE):
+            self.run_ctx(server, rec=rec, prepare=prepare, extra=(
+                (ops, "respawn_if_stamped", respawn),
+                (agent_restore, "_launch_into_new_window", launch)))
+        return seen
+
+    def test_a_caller_only_store_override_rides_the_launch_command(self):
+        """The replacement runs in the tmux SERVER's environment: a store chosen
+        only in the coordinator's must travel on the command, quoted."""
+        for label, server, rec in (
+                ("same pane", _same_pane_server(), self.ctx_rec()),
+                ("new window", _Server(), self.ctx_rec(pane_id=""))):
+            with self.subTest(label):
+                (cmd,) = self._launched_commands(server, rec)
+                words = shlex.split(cmd)
+                self.assertIn(f"AITASKS_REPICK_CONTEXT_DIR={self._ODD_STORE}", words)
+                self.assertEqual("/aitask-pick 1705", words[-1])
+                if label == "same pane":
+                    (branch,) = self.respawn_branches(server)
+                    self.assertIn(ops.tmux_quote(cmd), branch,
+                                  "the pinned command reaches tmux tmux-quoted")
+                    self.assertNotIn("-e AITASKS_REPICK_CONTEXT_DIR", branch)
+
+    def test_no_store_is_pinned_without_a_published_digest(self):
+        (cmd,) = self._launched_commands(
+            _same_pane_server(), self.ctx_rec(),
+            prepare=lambda *a, **k: (False, "no_content", _TOKEN))
+        self.assertNotIn("AITASKS_REPICK_CONTEXT_DIR", cmd)
+        self.assertEqual(_PICK_CMD, cmd)
+
+    def test_no_build_failure_becomes_restore_failed(self):
+        for prep in (lambda *a, **k: (False, "publish_timeout", _TOKEN),
+                     unittest.mock.Mock(side_effect=RuntimeError("boom"))):
+            with self.subTest(prep=prep):
+                result = self.run_ctx(_same_pane_server(), prepare=prep)
+                self.assertTrue(result.ok, result.line)
+
+
+class TestContextDisposal(_CtxRestoreHarness, unittest.TestCase):
+    """Discard only on positive evidence that no replacement is running."""
+
+    # -- retained ----------------------------------------------------------------
+    def test_success_retains(self):
+        self.assertTrue(self.run_ctx(_same_pane_server()).ok)
+        self.assert_retained()
+
+    def test_an_ack_failure_retains(self):
+        result = self.run_ctx(_same_pane_server(), fail_at="ack")
+        self.assertEqual("ack", result.outcome)
+        self.assert_retained()
+
+    def test_a_refused_confirm_retains(self):
+        store = dict(self.STORE, **{"restore-confirm": (1, "REFUSED")})
+        result = self.run_ctx(_same_pane_server(), store=store)
+        self.assertEqual("confirm_refused", result.outcome)
+        self.assert_retained()
+
+    def test_a_nonce_mismatch_retains(self):
+        store = dict(self.STORE, **{"restore-launched": (ops.EXIT_NONCE_MISMATCH, "NONCE")})
+        result = self.run_ctx(_same_pane_server(), store=store)
+        self.assertEqual("nonce_mismatch", result.outcome)
+        self.assert_retained()
+
+    def _mismatch(self, server, store=None):
+        first = {"n": 0}
+
+        def reread(_id, timeout=None):
+            first["n"] += 1
+            if first["n"] <= 2:
+                return self.ctx_rec(pane_id="")
+            return self.ctx_rec(pane_id="", state="restoring",
+                                last_error=f"{_NONCE}:session_mismatch")
+        return self.run_ctx(server, rec=self.ctx_rec(pane_id=""), reread=reread, store=store)
+
+    def test_a_rollback_whose_respawn_fired_discards(self):
+        result = self._mismatch(_Server())
+        self.assertEqual("session_mismatch", result.outcome)
+        self.assert_discarded()
+
+    def test_a_rollback_whose_respawn_did_not_fire_retains(self):
+        server = _Server()
+        server.respawn_fails = True
+        self.assertEqual("session_mismatch", self._mismatch(server).outcome)
+        self.assert_retained()
+
+    def test_an_abort_refused_rollback_retains(self):
+        store = dict(self.STORE, **{"restore-abort": (1, "TRANSITION_REFUSED:x")})
+        self._mismatch(_Server(), store=store)
+        self.assert_retained()
+
+    # -- definite ----------------------------------------------------------------
+    def test_a_respawn_stage_failure_discards_with_the_attempts_identity(self):
+        result = self.run_ctx(_same_pane_server(), fail_at="respawn")
+        self.assertEqual("respawn", result.outcome)
+        self.assert_discarded()
+
+    def test_no_target_session_discards(self):
+        result = self.run_ctx(_Server(), rec=self.ctx_rec(pane_id=""),
+                          discover=unittest.mock.Mock(return_value=[]))
+        self.assertEqual("respawn", result.outcome)
+        self.assert_discarded()
+
+    def test_a_launch_that_created_nothing_discards(self):
+        server = _Server()
+        server.new_window_creates = False
+        self.run_ctx(server, rec=self.ctx_rec(pane_id=""))
+        self.assert_discarded()
+
+    def test_a_failed_stamp_whose_kill_landed_discards(self):
+        result = self.run_ctx(_Server(), rec=self.ctx_rec(pane_id=""), fail_at="stamp")
+        self.assertIn("respawn:stamp", result.line)
+        self.assert_discarded()
+
+    # -- uncertain / unknown -------------------------------------------------------
+    def test_uncertain_new_window_shapes_retain(self):
+        for stages in ("identify,lookup", "stamp,cleanup", "abandon"):
+            with self.subTest(stages=stages):
+                self.discards.reset_mock()
+                self.run_ctx(_Server(), rec=self.ctx_rec(pane_id=""), fail_at=stages)
+                self.assert_retained()
+
+    def test_an_unrecognised_launch_error_retains(self):
+        launch = unittest.mock.Mock(return_value=("", 0, "never-seen-before"))
+        self.run_ctx(_Server(), rec=self.ctx_rec(pane_id=""),
+                 extra=((agent_restore, "_launch_into_new_window", launch),))
+        self.assertIn("disposal", launch.call_args.kwargs)
+        self.assertEqual({"replacement": "unknown"}, launch.call_args.kwargs["disposal"])
+        self.assert_retained()
+
+    # -- same pane dispatched but unverified, then a fallback that starts nothing --
+    def _same_pane_then_no_target(self, *, sent: bool, why: str):
+        def respawn(pane_id, command, *, dispatched=None, **kw):
+            if sent and dispatched is not None:
+                dispatched["sent"] = True
+            return False, "", 0, why
+        return self.run_ctx(_same_pane_server(),
+                        discover=unittest.mock.Mock(return_value=[]),
+                        extra=((ops, "respawn_if_stamped", respawn),))
+
+    def test_dispatched_but_unverified_then_no_target_retains(self):
+        for why in ("pane-gone", "server-restarted"):
+            with self.subTest(why=why):
+                self.discards.reset_mock()
+                result = self._same_pane_then_no_target(sent=True, why=why)
+                self.assertFalse(result.ok)
+                self.assert_retained()
+
+    def test_controls_nothing_dispatched_or_a_same_server_miss_discards(self):
+        for sent, why in ((False, "pane-gone"), (True, "stamp-mismatch"),
+                          (True, "respawn-failed")):
+            with self.subTest(sent=sent, why=why):
+                self.discards.reset_mock()
+                self._same_pane_then_no_target(sent=sent, why=why)
+                self.assert_discarded()
+
+    # -- identity and exceptions ---------------------------------------------------
+    def test_disposal_reads_nothing_back(self):
+        counts = []
+        for dispose in (True, False):
+            n = {"reads": 0}
+
+            def reread(_id, timeout=None):
+                n["reads"] += 1
+                return self.ctx_rec()
+            extra = () if dispose else (
+                (agent_restore, "_dispose_context", lambda *a, **k: None),)
+            self.run_ctx(_same_pane_server(), reread=reread, fail_at="respawn", extra=extra)
+            counts.append(n["reads"])
+        self.assertEqual(counts[0], counts[1])
+
+    def test_an_exception_after_a_fired_launch_propagates_and_retains(self):
+        def boom(stage):
+            if stage == "respawn":
+                raise RuntimeError("after the launch")
+        with self.assertRaises(RuntimeError):
+            self.run_ctx(_same_pane_server(), extra=((ops, "pause_at", boom),))
+        self.assert_retained()
+
+    def test_an_exception_after_definite_evidence_still_discards(self):
+        with self.assertRaises(RuntimeError):
+            self.run_ctx(_same_pane_server(), fail_at="respawn", extra=(
+                (agent_restore, "_rollback",
+                 unittest.mock.Mock(side_effect=RuntimeError("rollback broke"))),))
+        self.assert_discarded()
+
+    def test_a_plain_repick_never_disposes(self):
+        self.swap_store(_CtxStore(self.events, dict(self.STORE)))
+        self.swap_tmux(_same_pane_server())
+        with unittest.mock.patch.object(agent_restore, "_reread",
+                                        return_value=self.ctx_rec()), \
+             unittest.mock.patch.object(agent_restore, "build_repick_argv",
+                                        return_value="claude x"), \
+             unittest.mock.patch.object(ops, "restore_ack_grace", return_value=0), \
+             unittest.mock.patch.object(repick_context, "prepare_context") as prep, \
+             unittest.mock.patch.object(repick_context, "spawn_discard_detached",
+                                        self.discards), \
+             _EnvGuard(AITASKS_TEST_MODE="1", AITASKS_RESTORE_FAIL_AT="respawn"):
+            agent_restore.restore(_RID, repick=True)
+        self.assertFalse(prep.called)
+        self.assertFalse(self.discards.called)
+
+
+class TestLaunchDisposalFacts(_LaunchHarness, unittest.TestCase):
+    """`_launch_into_new_window(..., disposal=slot)` sets only KNOWN facts."""
+
+    def _slot(self, stages=None, server=None, **kw):
+        slot: dict = {}
+        server = server or _Server()
+        self.swap_tmux(server)
+        with unittest.mock.patch.object(agent_restore, "discover_aitasks_sessions",
+                                        kw.get("discover") or unittest.mock.Mock(
+                                            return_value=[_session()])), \
+             unittest.mock.patch.object(agent_restore, "_bootstrap_project_session",
+                                        return_value=("", "stale_path")), \
+             unittest.mock.patch.object(agent_restore, "maybe_spawn_minimonitor",
+                                        return_value="%999"), \
+             _EnvGuard(AITASKS_TEST_MODE="1", AITASKS_RESTORE_FAIL_AT=stages):
+            result = agent_restore._launch_into_new_window(
+                _rec(), "claude x", dict(_ENV), disposal=slot)
+        return result, slot
+
+    def test_uncertain_returns_leave_the_slot_untouched(self):
+        for stages in ("identify,lookup", "stamp,cleanup", "abandon"):
+            with self.subTest(stages=stages):
+                _, slot = self._slot(stages)
+                self.assertEqual({}, slot)
+
+    def test_a_clean_launch_leaves_the_slot_untouched(self):
+        (_, _, err), slot = self._slot()
+        self.assertEqual(("", {}), (err, slot))
+
+    def test_definite_shapes(self):
+        server = _Server()
+        server.new_window_creates = False
+        self.assertEqual("none", self._slot(server=server)[1]["replacement"])
+        self.assertEqual("none", self._slot(
+            discover=unittest.mock.Mock(return_value=[]))[1]["replacement"])
+        self.assertEqual("removed", self._slot("stamp")[1]["replacement"])
+
+
+class TestRespawnDispatchedOutParameter(_SwapMixin, unittest.TestCase):
+
+    def _respawn(self, answers):
+        self.swap_tmux(_ScriptedTmux(answers))
+        sent: dict = {}
+        result = ops.respawn_if_stamped("%104", "claude x", option="@aitask_frozen",
+                                        expect=_RID, dispatched=sent)
+        return result, sent
+
+    def test_a_pre_read_miss_dispatches_nothing(self):
+        (fired, _, _, why), sent = self._respawn({2: (1, ""), 5: (1, "")})
+        self.assertEqual((False, "pane-gone", {}), (fired, why, sent))
+
+    def test_a_failed_after_read_is_dispatched_pane_gone(self):
+        (fired, _, _, why), sent = self._respawn({2: (0, "%104\t9999"), 5: (1, "")})
+        self.assertEqual((False, "pane-gone", {"sent": True}), (fired, why, sent))
+
+    def test_a_fired_respawn_is_dispatched(self):
+        (fired, *_), sent = self._respawn(_TMUX_OURS_AND_FIRES)
+        self.assertEqual((True, {"sent": True}), (fired, sent))
+
+
+class TestStoreShowTimeout(_SwapMixin, unittest.TestCase):
+
+    def test_timeout_is_passed_only_when_given(self):
+        seen = []
+
+        def store(*argv, **kw):
+            seen.append(kw)
+            return 1, ""
+        self.swap_store(store)
+        ops.store_show(_RID)
+        ops.store_show(_RID, timeout=1.5)
+        self.assertEqual([{}, {"timeout": 1.5}], seen)
+
+
+class TestContextBuildDeadline(trc.Base, _SwapMixin):
+    """The REAL `prepare_context` under the engine's one budget."""
+
+    BOUND = ops.CONTEXT_BUILD_BUDGET + 0.6
+
+    def setUp(self):
+        super().setUp()
+        _consumer_root(str(self.proj))
+        self.discards = unittest.mock.Mock(return_value=True)
+
+    def _rec(self):
+        built = self.record(rid=_RID, task="1705")
+        return _rec(**dict(built, op_nonce=_NONCE, pane_id="%104"))
+
+    def _timed(self, *, env=None, reread=None):
+        times: dict = {}
+        rec = self._rec()
+        store = _RecordingStore(answers=dict(TestRestoreSurvivorGuard.STORE))
+
+        def timed_store(*argv, timeout=20.0):
+            if argv and argv[0] == "restore-begin":
+                times["begin"] = time.monotonic()
+            return store(*argv, timeout=timeout)
+        self.swap_store(timed_store)
+        tmux = self.swap_tmux(_ScriptedTmux(dict(_TMUX_OURS_AND_FIRES)))
+        real_run = tmux.run
+
+        def run(args, timeout=None):
+            if args and args[0] == "if-shell" and "respawn-pane" in args[-1]:
+                times["launch"] = time.monotonic()
+            return real_run(args, timeout=timeout)
+        tmux.run = run
+
+        def default_reread(_id, timeout=None):
+            return rec
+        err = io.StringIO()
+        with unittest.mock.patch.object(agent_restore, "_reread",
+                                        side_effect=reread or default_reread), \
+             unittest.mock.patch.object(agent_restore, "pick_launch_argv",
+                                        return_value=(_PICK_CMD, "w")), \
+             unittest.mock.patch.object(ops, "restore_ack_grace", return_value=0), \
+             unittest.mock.patch.object(repick_context, "spawn_discard_detached",
+                                        self.discards), \
+             unittest.mock.patch.dict(os.environ, env or {}), \
+             unittest.mock.patch("sys.stderr", err):
+            result = agent_restore.restore(_RID, repick=True, with_context=True)
+        branch = _dispatch_argv(tmux)[-1]
+        return result, times["launch"] - times["begin"], branch, err.getvalue()
+
+    def test_a_stalled_transcript_still_launches_with_the_capture(self):
+        _, elapsed, branch, _ = self._timed(
+            env={"AITASKS_REPICK_CONTEXT_BUILD_DELAY": "transcript:30"})
+        self.assertIn("AITASK_RESTORE_CONTEXT=1", branch)
+        self.assertLessEqual(elapsed, self.BOUND)
+
+    def test_a_stalled_capture_launches_without_context(self):
+        _, elapsed, branch, err = self._timed(
+            env={"AITASKS_REPICK_CONTEXT_BUILD_DELAY": "capture:30"})
+        self.assertNotIn("AITASK_RESTORE_CONTEXT", branch)
+        self.assertIn("context: none", err)
+        self.assertLessEqual(elapsed, self.BOUND)
+
+    def test_stalled_build_and_publish_stay_within_the_budget(self):
+        _, elapsed, _, _ = self._timed(env={
+            "AITASKS_REPICK_CONTEXT_BUILD_DELAY": "transcript:30",
+            "AITASKS_REPICK_CONTEXT_PUBLISH_DELAY": "before_rename:30"})
+        self.assertLessEqual(elapsed, self.BOUND)
+
+    def test_a_stalled_reread_is_bounded_and_falls_back(self):
+        rec = self._rec()
+
+        def reread(_id, timeout=None):
+            if timeout is None:
+                return rec
+            time.sleep(min(30, timeout))
+            return {}
+        _, elapsed, branch, err = self._timed(reread=reread)
+        self.assertNotIn("AITASK_RESTORE_CONTEXT", branch)
+        self.assertIn("context: none (record_unreadable)", err)
+        self.assertLessEqual(elapsed, self.BOUND)
+
+    def test_a_slow_reread_leaves_the_build_only_the_remainder(self):
+        rec = self._rec()
+
+        def reread(_id, timeout=None):
+            if timeout is not None:
+                time.sleep(1.2)
+            return rec
+        _, elapsed, _, _ = self._timed(
+            reread=reread, env={"AITASKS_REPICK_CONTEXT_BUILD_DELAY": "transcript:30"})
+        self.assertLessEqual(elapsed, self.BOUND)
+
+    def test_too_little_budget_left_never_starts_a_build(self):
+        rec = self._rec()
+        with unittest.mock.patch.object(ops, "CONTEXT_BUILD_BUDGET", 1.0), \
+             unittest.mock.patch.object(repick_context, "prepare_context") as prep:
+            _, _, branch, err = self._timed(reread=lambda _id, timeout=None: rec)
+        self.assertFalse(prep.called)
+        self.assertIn("context: none (budget_exhausted)", err)
+        self.assertNotIn("AITASK_RESTORE_CONTEXT", branch)
+
+    def test_leftovers_do_not_block_and_the_helper_shows_the_new_digest(self):
+        rec_dir = self.store / _RID
+        (rec_dir / "0ldn0nce").mkdir(parents=True)
+        (rec_dir / f".staging-0ldn0nce-{'d' * 32}").mkdir()
+        result, _, branch, _ = self._timed()
+        self.assertIn("AITASK_RESTORE_CONTEXT=1", branch)
+        self.assertTrue((rec_dir / _NONCE / "digest.md").is_file())
+        env = dict(os.environ, HOME=_REAL_HOME, AITASK_RESTORE_CONTEXT="1",
+                   AITASK_RESTORE_RECORD=_RID, AITASK_RESTORE_NONCE=_NONCE)
+        out = subprocess.run(
+            [str(REPO_ROOT / ".aitask-scripts" / "aitask_repick_context.sh"), "show", "1705"],
+            cwd=str(self.proj), env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(
+            (rec_dir / _NONCE / "digest.md").read_text(encoding="utf-8").strip(),
+            out.stdout.strip(), out.stderr)
+
+    def test_a_relative_store_override_is_anchored_where_it_was_published(self):
+        """The build resolves a relative store against the COORDINATOR's cwd
+        (with `realpath`, symlinks before `..`); the replacement starts in the
+        frozen PROJECT. The pinned store must name the directory the digest
+        went to — including `link/..`, which a lexical normalization would
+        point somewhere else."""
+        caller = self.tmp / "caller"
+        caller.mkdir()
+        deep = self.tmp / "elsewhere" / "deep"
+        deep.mkdir(parents=True)
+        (caller / "link").symlink_to(deep, target_is_directory=True)
+        old_cwd = os.getcwd()
+        os.chdir(caller)
+        self.addCleanup(os.chdir, old_cwd)
+
+        def show(store):
+            env = dict(os.environ, HOME=_REAL_HOME, AITASK_RESTORE_CONTEXT="1",
+                       AITASK_RESTORE_RECORD=_RID, AITASK_RESTORE_NONCE=_NONCE,
+                       AITASKS_REPICK_CONTEXT_DIR=store)
+            return subprocess.run(
+                [str(REPO_ROOT / ".aitask-scripts" / "aitask_repick_context.sh"),
+                 "show", "1705"], cwd=str(self.proj), env=env,
+                capture_output=True, text=True, timeout=30).stdout
+
+        for override, actual in (
+                ("rel/store", caller / "rel" / "store"),
+                ("link/../handoffs", self.tmp / "elsewhere" / "handoffs")):
+            with self.subTest(override=override):
+                with unittest.mock.patch.dict(os.environ,
+                                              {"AITASKS_REPICK_CONTEXT_DIR": override}):
+                    _, _, branch, err = self._timed()
+                self.assertIn("AITASK_RESTORE_CONTEXT=1", branch, err)
+                pinned = re.search(r"AITASKS_REPICK_CONTEXT_DIR=([^ \\\"]+)",
+                                   branch).group(1)
+                self.assertEqual(os.path.join(str(caller), override), pinned,
+                                 "anchored to the caller, components kept")
+                digest = actual / _RID / _NONCE / "digest.md"
+                self.assertTrue(digest.is_file(), f"the build wrote to {actual}")
+                self.assertEqual(digest.read_text(encoding="utf-8").strip(),
+                                 show(pinned).strip())
+                # Control: the raw relative value, read from the project, finds nothing.
+                self.assertIn("NO_PRIOR_CONTEXT", show(override))
+
+    def test_publication_failures_launch_without_context(self):
+        rec_dir = self.store / _RID
+        self.store.mkdir(parents=True, exist_ok=True)
+        rec_dir.write_text("not a dir")
+        result, _, branch, err = self._timed()
+        self.assertNotIn("AITASK_RESTORE_CONTEXT", branch)
+        self.assertIn("context: none", err)
+        self.assertNotIn("RESTORE_FAILED", result.line)
+
+
+class TestSweepIsTheLastAction(unittest.TestCase):
+
+    def _main(self, argv, restore_result=None, results=None):
+        log: list[str] = []
+        ok = agent_restore.RestoreResult(_RID, True, "hook", f"RESTORED:{_RID}|hook")
+
+        def fake_restore(*a, **k):
+            log.append("restore")
+            return restore_result or ok
+
+        def fake_all(*a, **k):
+            log.append("restore_all")
+            return results if results is not None else [ok]
+        out = io.StringIO()
+        real_write = out.write
+        out.write = lambda text: (log.append(f"print:{text.strip()}") if text.strip()
+                                  else None, real_write(text))[1]
+        with unittest.mock.patch.object(agent_restore, "restore", fake_restore), \
+             unittest.mock.patch.object(agent_restore, "restore_all", fake_all), \
+             unittest.mock.patch.object(agent_restore, "_spawn_sweep",
+                                        lambda: log.append("sweep")), \
+             unittest.mock.patch("sys.stdout", out), unittest.mock.patch("sys.stderr"):
+            rc = agent_restore.main(argv)
+        return rc, log
+
+    def test_the_sweep_follows_the_final_line(self):
+        for argv in (["restore", _RID], ["restore", _RID, "--repick"],
+                     ["restore", _RID, "--repick", "--with-context"],
+                     ["restore", "--all"]):
+            with self.subTest(argv=argv):
+                _, log = self._main(argv)
+                self.assertEqual("sweep", log[-1])
+                self.assertTrue(log[-2].startswith("print:"), log)
+
+    def test_no_sweep_on_a_usage_error(self):
+        _, log = self._main(["restore", "x", "--with-context"])
+        self.assertNotIn("sweep", log)
+
+    def test_a_real_spawn_does_not_delay_the_cli(self):
+        base = trc.scratch_base()
+        self.assertIsNotNone(base)
+        tmp = tempfile.mkdtemp(prefix="ctx_sweep_", dir=base)
+        self.addCleanup(shutil.rmtree, tmp, True)
+        env = dict(os.environ, AITASKS_TEST_MODE="1",
+                   AITASKS_REPICK_CONTEXT_DIR=os.path.join(tmp, "store"),
+                   AITASKS_REPICK_CONTEXT_SWEEP_STARTUP_DELAY="5",
+                   AITASKS_AGENT_SESSIONS_FILE=os.path.join(tmp, "sessions.json"),
+                   AITASKS_FROZEN_DIR=os.path.join(tmp, "frozen"))
+        start = time.monotonic()
+        proc = subprocess.run(
+            [sys.executable, str(REPO_ROOT / ".aitask-scripts" / "lib" / "agent_restore.py"),
+             "restore", _RID], env=env, capture_output=True, text=True, timeout=30)
+        self.assertLess(time.monotonic() - start, 4.5, proc.stderr)
+        self.assertIn(f"RESTORE_FAILED:{_RID}|no_record", proc.stdout)
+
+
+
+_DEATH_DRIVER = r"""
+import json, os, subprocess, sys
+sys.path[:0] = [sys.argv[1], os.path.join(sys.argv[1], "lib")]
+import agent_frozen_ops as ops
+import agent_restore
+import repick_context
+
+rec = json.loads(sys.argv[2])
+
+
+class Announcing(subprocess.Popen):
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        print(f"CHILD_PID:{self.pid}", flush=True)
+
+
+repick_context.subprocess.Popen = Announcing
+ops.store = lambda *argv, **kw: ((0, "RECORD:" + json.dumps(rec))
+                                 if argv and argv[0] == "show" else (1, ""))
+print("RESULT:%r" % (agent_restore._prepare_context(rec["id"], rec["op_nonce"]),),
+      flush=True)
+"""
+
+
+class TestHandoffPrivacyAudit(trc.Base, _SwapMixin):
+    """Post-phase `handoff_privacy_audit` (t2392_2): what a with-context restore
+    leaves on disk, for how long, and with which permissions — against the REAL
+    store, discard and sweep."""
+
+    _rec = TestContextBuildDeadline._rec
+    _timed = TestContextBuildDeadline._timed
+
+    def setUp(self):
+        super().setUp()
+        _consumer_root(str(self.proj))
+        self.full_discards: list[tuple] = []
+
+        def discard(record_id, nonce, token, *, published_too=False):
+            if published_too:
+                self.full_discards.append((record_id, nonce, token))
+            return _REAL_DISCARD(record_id, nonce, token, published_too=published_too)
+        self.discards = discard
+
+    # -- helpers -------------------------------------------------------------
+    def rec_dir(self) -> Path:
+        return self.store / _RID
+
+    def staging(self) -> list[Path]:
+        return sorted(self.rec_dir().glob(".staging-*")) if self.rec_dir().is_dir() else []
+
+    def handoff(self) -> Path:
+        return self.rec_dir() / _NONCE
+
+    def mode(self, path: Path) -> int:
+        return os.stat(path, follow_symlinks=False).st_mode & 0o777
+
+    def expire(self, handoff: Path) -> None:
+        meta_path = handoff / "meta.json"
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        meta["expires_at"] = "2000-01-01T00:00:00Z"
+        meta_path.write_text(json.dumps(meta), encoding="utf-8")
+        os.chmod(meta_path, 0o600)
+
+    def run_with(self, fail_at=None):
+        with _EnvGuard(AITASKS_RESTORE_FAIL_AT=fail_at):
+            result, _, branch, _ = self._timed()
+        self.assertTrue(trc.wait_for(lambda: not self.staging(), 10),
+                        f"staging left behind: {self.staging()}")
+        return result, branch
+
+    # -- permissions and leftovers ---------------------------------------------
+    def test_permissions_and_no_staging_after_a_real_restore(self):
+        result, branch = self.run_with()
+        self.assertTrue(result.ok, result.line)
+        self.assertIn("AITASK_RESTORE_CONTEXT=1", branch)
+        h = self.handoff()
+        for d in (self.store, self.rec_dir(), h):
+            self.assertEqual(0o700, self.mode(d), d)
+        for f in h.iterdir():
+            self.assertEqual(0o600, self.mode(f), f)
+
+    def test_outcome_table(self):
+        """Present after an uncertain replacement, absent after a definite none."""
+        for fail_at, present in ((None, True), ("ack", True), ("respawn", False)):
+            with self.subTest(fail_at=fail_at):
+                shutil.rmtree(self.store, ignore_errors=True)
+                self.full_discards.clear()
+                self.run_with(fail_at)
+                if present:
+                    self.assertTrue(self.handoff().is_dir())
+                    self.assertEqual([], self.full_discards)
+                else:
+                    self.assertTrue(trc.wait_for(lambda: not self.handoff().exists(), 10))
+                    self.assertEqual(1, len(self.full_discards))
+
+    def test_a_retained_handoff_is_swept_once_expired(self):
+        self.run_with("ack")
+        self.assertTrue(self.handoff().is_dir(), "retained after an ack failure")
+        _REAL_SPAWN_SWEEP()
+        time.sleep(0.5)
+        self.assertTrue(self.handoff().is_dir(), "an unexpired handoff is kept")
+        self.expire(self.handoff())
+        _REAL_SPAWN_SWEEP()
+        self.assertTrue(trc.wait_for(lambda: not self.handoff().exists(), 10),
+                        "the spawned sweep removes an expired handoff")
+
+    def test_the_helper_release_removes_the_handoff(self):
+        self.run_with("ack")
+        env = dict(os.environ, HOME=_REAL_HOME, AITASK_RESTORE_CONTEXT="1",
+                   AITASK_RESTORE_RECORD=_RID, AITASK_RESTORE_NONCE=_NONCE)
+        out = subprocess.run(
+            [str(REPO_ROOT / ".aitask-scripts" / "aitask_repick_context.sh"),
+             "release", "1705"], cwd=str(self.proj), env=env,
+            capture_output=True, text=True, timeout=30)
+        self.assertIn(f"RELEASED:{_RID}|{_NONCE}", out.stdout, out.stderr)
+        self.assertFalse(self.handoff().exists())
+
+    def test_a_build_child_that_exits_mid_stage_leaves_no_staging(self):
+        with unittest.mock.patch.dict(os.environ, {
+                "AITASKS_REPICK_CONTEXT_BUILD_EXIT": "capture:after_digest"}):
+            _, branch = self.run_with()
+        self.assertNotIn("AITASK_RESTORE_CONTEXT", branch)
+
+    def test_nothing_is_written_under_the_project(self):
+        before = subprocess.run(["git", "status", "--porcelain"], cwd=str(REPO_ROOT),
+                                capture_output=True, text=True).stdout
+        self.run_with()
+        after = subprocess.run(["git", "status", "--porcelain"], cwd=str(REPO_ROOT),
+                               capture_output=True, text=True).stdout
+        self.assertEqual(before, after)
+
+    # -- coordinator death -----------------------------------------------------
+    def _driver(self):
+        rec = self._rec()
+        env = dict(os.environ, AITASKS_REPICK_CONTEXT_BUILD_DELAY="transcript:3")
+        return subprocess.Popen(
+            [sys.executable, "-I", "-c", _DEATH_DRIVER,
+             str(REPO_ROOT / ".aitask-scripts"), json.dumps(rec)],
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def _child_pid(self, proc) -> int:
+        """The build child's pid, read with a bound and WITHOUT draining stderr:
+        a stderr read waits for EOF, i.e. for the coordinator to finish — which
+        would let it publish and schedule its cleanup before the crash."""
+        import select
+        ready, _, _ = select.select([proc.stdout], [], [], 10)
+        self.assertTrue(ready, "the driver announced no build child within 10s")
+        line = proc.stdout.readline()
+        if not line.startswith("CHILD_PID:"):
+            proc.kill()
+            self.fail(f"unexpected driver output {line!r}: {proc.communicate()[1]}")
+        return int(line.split(":", 1)[1])
+
+    def test_a_killed_coordinator_orphans_private_staging_that_the_sweep_removes(self):
+        import signal
+        proc = self._driver()
+        child = 0
+        try:
+            child = self._child_pid(proc)
+            found = trc.wait_for(
+                lambda: any((d / "capture" / "digest.md").is_file() for d in self.staging()),
+                5)
+            self.assertTrue(found, "the build never committed its capture stage")
+            self.assertIsNone(proc.poll(), "the coordinator must still be running at "
+                                           "the crash point, or this is no crash")
+            proc.kill()
+            proc.wait(10)
+            self.assertEqual(-signal.SIGKILL, proc.returncode,
+                             "the coordinator ended by the SIGKILL, not on its own")
+            self.assertNotIn("RESULT:", proc.stdout.read(),
+                             "the coordinator returned before the crash")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(10)
+            if child:
+                try:
+                    os.killpg(child, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+        self.assertTrue(trc.wait_for(lambda: not _alive(child), 5), "child still running")
+        (orphan,) = self.staging()
+        self.assertEqual(0o700, self.mode(orphan))
+        self.assertEqual(0o700, self.mode(orphan / "capture"))
+        for name in ("digest.md", "meta.json"):
+            self.assertEqual(0o600, self.mode(orphan / "capture" / name))
+        trc.age_tree(orphan, repick_context.STAGING_MAX_AGE + 60)
+        subprocess.run([sys.executable, trc.LIB, "sweep"], env=dict(os.environ),
+                       capture_output=True, timeout=30)
+        self.assertFalse(orphan.exists(), "the sweep removes orphaned staging")
+
+    def test_control_a_surviving_coordinator_leaves_no_staging(self):
+        proc = self._driver()
+        out, err = proc.communicate(timeout=30)
+        self.assertIn("RESULT:(True", out, err)
+        self.assertTrue(trc.wait_for(lambda: not self.staging(), 10))
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as handle:
+            return handle.read().split(")")[-1].split()[0] != "Z"
+    except OSError:
+        return False
+
+
+import json  # noqa: E402
+
+_REAL_DISCARD = repick_context.spawn_discard_detached
+
+import shlex  # noqa: E402
 
 
 if __name__ == "__main__":

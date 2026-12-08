@@ -85,6 +85,9 @@ FIXTURE_DIR="$(cd "$FIXTURE_DIR" && pwd -P)"
 export TMUX_TMPDIR="$FIXTURE_DIR"
 export AITASKS_AGENT_SESSIONS_FILE="$FIXTURE_DIR/agent_sessions.json"
 export AITASKS_FROZEN_DIR="$FIXTURE_DIR/frozen"
+# restore / drop end by spawning the re-pick-context sweep (t2392); keep it off
+# the user's real handoff store.
+export AITASKS_REPICK_CONTEXT_DIR="$FIXTURE_DIR/repick_context"
 export AITASKS_FROZEN_STANDIN_CMD="$PROJECT_DIR/tests/lib/fake_standin.sh"
 export AITASKS_TEST_MODE=1
 unset AITASKS_REOPEN_FAIL_AT
@@ -123,7 +126,9 @@ FIXTURE_AGENT_KIND="claudecode"
 fixture_model="$(codeagent_active_model "$PROJ/aitasks/metadata/models_$FIXTURE_AGENT_KIND.json")" \
     || { echo "FAIL: no launchable model in models_$FIXTURE_AGENT_KIND.json" >&2; exit 1; }
 FIXTURE_RAW_AGENT="$FIXTURE_AGENT_KIND/$fixture_model"
-jq --arg raw "$FIXTURE_RAW_AGENT" '.defaults.raw = $raw' \
+# `pick` too: a re-pick launches the `pick` default, and the with-context cases
+# (m4c / m5c) need it to be this same claudecode fake.
+jq --arg raw "$FIXTURE_RAW_AGENT" '.defaults.raw = $raw | .defaults.pick = $raw' \
     "$PROJECT_DIR/aitasks/metadata/codeagent_config.json" \
     > "$PROJ/aitasks/metadata/codeagent_config.json" \
     || { echo "FAIL: could not pin the fixture's raw default" >&2; exit 1; }
@@ -137,6 +142,31 @@ export PATH="$FIXTURE_DIR/bin:$PATH"
 export AITASKS_FAKE_AGENT_HOOK="$PROJECT_DIR/.aitask-scripts/aitask_session_hook.sh"
 export FAKE_AGENT_HOOK_LOG="$FIXTURE_DIR/hook.log"
 export AITASKS_RESTORE_ACK_GRACE=3
+
+# Re-pick with context (t2392): the consumer marker the support gate looks for
+# (test-only; the helper itself arrives through the .aitask-scripts symlink).
+mkdir -p "$PROJ/.claude/skills/task-workflow"
+printf 'test-only consumer marker\n' > "$PROJ/.claude/skills/task-workflow/prior-session-context.md"
+# The handoff store refuses any path with a `.git` at or above it, so the
+# caller-only store of m4c / m5c lives on a scratch base that has none.
+has_git_ancestor() {
+    local p
+    p="$(cd "$1" 2>/dev/null && pwd -P)" || return 0
+    while :; do
+        [[ -e "$p/.git" || -L "$p/.git" ]] && return 0
+        [[ "$p" == "/" ]] && return 1
+        p="$(dirname "$p")"
+    done
+}
+CTX_BASE=""
+for cand in "${TMPDIR:-}" /tmp /dev/shm /var/tmp; do
+    [[ -n "$cand" && -d "$cand" && -w "$cand" ]] || continue
+    if ! has_git_ancestor "$cand"; then CTX_BASE="$cand"; break; fi
+done
+CTX_DIR=""
+[ -n "$CTX_BASE" ] && CTX_DIR="$(mktemp -d "$CTX_BASE/ait_reopen_ctx_XXXXXX")"
+cleanup_ctx() { [ -n "$CTX_DIR" ] && rm -rf "$CTX_DIR"; cleanup; }
+trap cleanup_ctx EXIT
 
 tm new-session -d -s A -c "$PROJ" -n home
 tm new-session -d -s B -c "$PROJ" -n home
@@ -534,6 +564,74 @@ assert_contains "m5: once it is closed, the retry restores" "RESTORED:$id|" "$ou
 pane="$(record_field "$id" pane_id)"
 forget "$id"; kill_pane_window "$pane"
 agent_env_g FAKE_AGENT_NO_HOOK 1
+
+# --- m4c / m5c: the same two shapes, re-picked WITH context (t2392_2) --------
+# The store is set on the CALLER only — the tmux server (and so every launched
+# replacement) still carries the suite-wide AITASKS_REPICK_CONTEXT_DIR — so the
+# survivor can read its digest only if the coordinator pins the store it
+# published to onto the launch command.
+ctx_capture() {
+    printf 'fake agent: planning\nprior decision: keep plan B\n' \
+        > "$AITASKS_FROZEN_DIR/$1/c.txt"
+}
+ctx_handoffs() {   # the published (non-dot) attempt dirs of record $1
+    local d
+    for d in "$CTX_STORE/$1"/*/; do
+        [ -d "$d" ] && basename "$d"
+    done
+    return 0
+}
+wait_until() {     # wait_until <seconds> <cmd...>
+    local end=$((SECONDS + $1)); shift
+    until "$@"; do [ "$SECONDS" -ge "$end" ] && return 1; sleep 0.2; done
+}
+no_handoff() { [ -z "$(ctx_handoffs "$1")" ]; }
+
+if [ -z "$CTX_DIR" ]; then
+    assert_eq "m4c/m5c: a scratch base with no .git ancestor exists" "found" "none"
+else
+    CTX_STORE="$CTX_DIR/caller_store"
+    assert_not_contains "m5c: precondition — the server's store is another one" \
+        "$CTX_STORE" "$(tm show-environment -g AITASKS_REPICK_CONTEXT_DIR 2>&1)"
+
+    section "m4c: with context, a stamp that does not take discards the handoff"
+    id="$(seed agent-m4c)"; ctx_capture "$id"
+    before="$(all_windows)"
+    out="$(AITASKS_REPICK_CONTEXT_DIR="$CTX_STORE" rseam identify,stamp \
+        restore_ "$id" --repick --with-context --session A)"
+    assert_contains "m4c: reported" "RESTORE_FAILED:$id|respawn:stamp" "$out"
+    assert_not_contains "m4c: a digest was published" "context: none" "$out"
+    assert_eq "m4c: no window survives" "$before" "$(all_windows)"
+    assert_eq "m4c: the verified kill discards the handoff" "0" \
+        "$(wait_until 10 no_handoff "$id"; echo $?)"
+    forget "$id"
+
+    section "m5c: with context, an uncertain launch keeps the handoff its survivor reads"
+    id="$(seed agent-m5c)"; ctx_capture "$id"
+    show="$FIXTURE_DIR/m5c.show"
+    agent_env_g FAKE_AGENT_CONTEXT_SHOW "$show"
+    agent_env_g FAKE_AGENT_CONTEXT_TASK 12
+    out="$(AITASKS_REPICK_CONTEXT_DIR="$CTX_STORE" rseam identify,lookup \
+        restore_ "$id" --repick --with-context --session A)"
+    assert_contains "m5c: the failure names the attempt window" \
+        "launch_uncertain:aitask-restore-$id-" "$out"
+    assert_not_contains "m5c: a digest was published" "context: none" "$out"
+    nonce="$(ctx_handoffs "$id")"
+    assert_contains_re "m5c: exactly one handoff is published" '^[0-9a-f]{8}$' "$nonce"
+    assert_eq "m5c: the survivor ran the helper" "0" \
+        "$(wait_until 15 test -f "$show"; echo $?)"
+    assert_eq "m5c: the survivor read THIS attempt's digest" \
+        "$(cat "$CTX_STORE/$id/$nonce/digest.md" 2>/dev/null)" "$(cat "$show" 2>/dev/null)"
+    assert_contains "m5c: ...which quotes the frozen capture" "keep plan B" "$(cat "$show" 2>/dev/null)"
+    sleep 1
+    assert_eq "m5c: the handoff is retained for the uncertain survivor" "$nonce" \
+        "$(ctx_handoffs "$id")"
+    agent_env_gu FAKE_AGENT_CONTEXT_SHOW
+    agent_env_gu FAKE_AGENT_CONTEXT_TASK
+    surv="$(tm list-panes -a -F '#{window_name} #{pane_id}' | awk -v n="aitask-restore-$id-" 'index($1, n) == 1 {print $2}')"
+    [ -n "$surv" ] && kill_pane_window "$surv"
+    forget "$id"
+fi
 
 section "m6: the crash end state — a stamped, marked, renamed survivor"
 id="$(seed agent-m6)"

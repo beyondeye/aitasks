@@ -19,6 +19,10 @@
 #   restore <id> [--repick] [--session NAME]
 #                             relaunch one frozen agent in its stand-in's pane
 #                             (a gone pane: a new window, in NAME when given)
+#   restore <id> --repick --with-context [--session NAME]
+#                             re-pick with a quoted digest of the frozen session
+#                             (refused with RESTORE_FAILED:<id>|context_unsupported:…
+#                             when the relaunched agent or project cannot read it)
 #   restore --all [--repick]  relaunch every frozen agent, sequentially
 #   drop <id> [--skip-harvest]
 #                             harvest the capture into the sitrep store, then
@@ -89,7 +93,7 @@ usage() {
     cat >&2 <<'EOF'
 Usage: aitask_frozen.sh freeze <pane_id>
        aitask_frozen.sh freeze --all [--dry-run]
-       aitask_frozen.sh restore <id> [--repick] [--session NAME]
+       aitask_frozen.sh restore <id> [--repick [--with-context]] [--session NAME]
        aitask_frozen.sh restore --all [--repick] [--session NAME]
        aitask_frozen.sh drop <id> [--skip-harvest]
        aitask_frozen.sh reconcile

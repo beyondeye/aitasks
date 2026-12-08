@@ -87,6 +87,9 @@ done
 # capture tree, and the stand-in command.
 export AITASKS_AGENT_SESSIONS_FILE="$FIXTURE_DIR/agent_sessions.json"
 export AITASKS_FROZEN_DIR="$FIXTURE_DIR/frozen"
+# restore / drop end by spawning the re-pick-context sweep (t2392); keep it off
+# the user's real handoff store.
+export AITASKS_REPICK_CONTEXT_DIR="$FIXTURE_DIR/repick_context"
 export AITASKS_FROZEN_STANDIN_CMD="$PROJECT_DIR/tests/lib/fake_standin.sh"
 # `respawn-pane` runs its command in the TMUX SERVER's environment, not this
 # shell's, so a plain `FAKE_STANDIN_NO_STAMP=1` export would never reach the

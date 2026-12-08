@@ -925,7 +925,7 @@ class FooterCopyKeysTests(_AppCase):
         from textual.geometry import Offset
         from textual.selection import Selection
         from textual.widgets._footer import FooterKey
-        must_show = self.COPY | {"restore", "repick", "drop", "quit"}
+        must_show = self.COPY | {"restore", "repick", "repick_context", "drop", "quit"}
         with patch.object(multirow_footer, "_resolve_max_rows",
                           return_value=multirow_footer.DEFAULT_MAX_ROWS):
             for width in (80, 95):
@@ -1931,6 +1931,372 @@ class RestorePollDeadlineTests(_AppCase):
             await pilot.pause()
             self.assertIn("reconcile", app._header_note)
             self.assertNotIn(self.RECORD_ID, app._pending)
+
+
+class PlainKeysContractTests(_AppCase):
+    """`R` / `P` stay exactly as they were (t2392_2 pre-phase
+    `pin_plain_repick_contract`): argv, dispatch grace and settle timeout.
+
+    Written before `C` ("re-pick with context") existed and required to pass
+    unchanged after it — the context build only ever widens a `C` dispatch.
+    """
+
+    # Borrowed, not inherited: inheriting would re-run that class's tests.
+    _project = RestorePollDeadlineTests._project
+    _mount_on = RestorePollDeadlineTests._mount_on
+
+    async def _dispatch(self, key: str) -> tuple[list[list[str]], list[float]]:
+        seen: list[float] = []
+
+        def spy(rec, prev, elapsed, *, dispatch_grace, settle_timeout):
+            seen.append(settle_timeout)
+            return False, "", False
+
+        app = self._mount_on(self._project(None))
+        async with app.run_test(size=(80, 20)) as pilot:
+            ticks: list = []
+            app.set_interval = lambda interval, fn: ticks.append(fn) or _FakeTimer()
+            await pilot.press(key)
+            await pilot.pause()
+            with patch.object(self.app_mod.agent_sessions, "restore_verdict", spy):
+                self.assertTrue(ticks, "no poll timer was started")
+                ticks[0]()
+        return self.tmux.run_shell_argvs(), seen
+
+    def test_the_dispatch_grace_is_unchanged(self):
+        self.assertEqual(10.0, self.app_mod.DISPATCH_GRACE)
+
+    async def test_plain_repick_argv_and_settle_timeout(self):
+        import agent_frozen_ops
+        argvs, seen = await self._dispatch("P")
+        self.assertEqual(1, len(argvs))
+        self.assertTrue(argvs[0][2].endswith(
+            f"aitask_frozen.sh restore {self.RECORD_ID} --repick"), argvs[0][2])
+        self.assertEqual(agent_frozen_ops.restore_settle_timeout(
+            None, dispatch_grace=self.app_mod.DISPATCH_GRACE), seen[0])
+
+    async def test_plain_restore_argv_and_settle_timeout(self):
+        import agent_frozen_ops
+        argvs, seen = await self._dispatch("R")
+        self.assertEqual(1, len(argvs))
+        self.assertTrue(argvs[0][2].endswith(
+            f"aitask_frozen.sh restore {self.RECORD_ID}"), argvs[0][2])
+        self.assertEqual(agent_frozen_ops.restore_settle_timeout(
+            None, dispatch_grace=self.app_mod.DISPATCH_GRACE), seen[0])
+
+
+class RepickContextKeyTests(_AppCase):
+    """`C`: re-pick with context (t2392_2) — off-thread preflight, then dispatch."""
+
+    CMD = "env AITASK_AGENT_STRING=claudecode/opus5 claude '/aitask-pick 1705'"
+
+    def _patch_gate(self, *, launch=None, blocker=None):
+        ar = self.app_mod.agent_restore
+        p1 = patch.object(ar, "repick_launch",
+                          launch or (lambda rec: (self.CMD, "claudecode/opus5")))
+        p2 = patch.object(ar, "context_blocker", blocker or (lambda rec, cmd, agent: ""))
+        p1.start(), p2.start()
+        self.addCleanup(p1.stop)
+        self.addCleanup(p2.stop)
+
+    def _spy_notes(self, app) -> list[str]:
+        seen: list[str] = []
+        original = app.notify
+
+        def spy(message, **kwargs):
+            seen.append(str(message))
+            return original(message, **kwargs)
+        app.notify = spy
+        return seen
+
+    async def _settle(self, app, pilot):
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+    async def test_C_drives_the_real_worker_path_and_dispatches_with_context(self):
+        self._patch_gate()
+        app = self.make_app()
+        async with app.run_test(size=(80, 20)) as pilot:
+            await pilot.press("C")
+            await self._settle(app, pilot)
+            self.assertEqual({}, app._ctx_tokens)
+            self.assertEqual("re-pick+ctx", app._pending.get(self.RECORD_ID))
+        argvs = self.tmux.run_shell_argvs()
+        self.assertEqual(1, len(argvs))
+        self.assertTrue(argvs[0][2].endswith(
+            f"aitask_frozen.sh restore {self.RECORD_ID} --repick --with-context"),
+            argvs[0][2])
+
+    async def test_C_is_refused_without_a_task_id(self):
+        self._patch_gate()
+        self.fx.write([_record(
+            self.RECORD_ID, task_id="",
+            capture_ansi=str(self.fx.frozen / self.RECORD_ID / "capture.ansi"),
+            capture_txt=str(self.fx.frozen / self.RECORD_ID / "capture.txt"))])
+        app = self.make_app()
+        seen = self._spy_notes(app)
+        async with app.run_test(size=(80, 20)) as pilot:
+            await pilot.press("C")
+            await self._settle(app, pilot)
+        self.assertEqual([], self.tmux.run_shell_argvs())
+        self.assertTrue(any("no task id" in m for m in seen), seen)
+
+    async def test_keys_are_greyed_while_the_preflight_runs(self):
+        import threading
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+
+        def held(rec):
+            gate.wait(10)
+            return self.CMD, "claudecode/opus5"
+        self._patch_gate(launch=held)
+        app = self.make_app()
+        async with app.run_test(size=(80, 20)) as pilot:
+            await pilot.press("C")
+            await pilot.pause()
+            for action in ("restore", "repick", "repick_context", "drop"):
+                self.assertFalse(app.check_action(action, ()), action)
+            await pilot.press("C")
+            await pilot.press("P")
+            await pilot.pause()
+            self.assertEqual([], self.tmux.run_shell_argvs())
+            gate.set()
+            await self._settle(app, pilot)
+        self.assertEqual(1, len(self.tmux.run_shell_argvs()))
+
+    async def test_the_rendered_footer_follows_a_held_then_refused_preflight(self):
+        """The footer re-reads `check_action` only on a refresh: the four keys
+        render enabled, then visible-but-DISABLED while the preflight is held,
+        then enabled again after the refusal."""
+        import threading
+        from textual.widgets._footer import FooterKey
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+
+        def held(rec):
+            gate.wait(10)
+            return self.CMD, "claudecode/opus5"
+        self._patch_gate(launch=held,
+                         blocker=lambda *a: "context_unsupported:destination")
+        actions = ("restore", "repick", "repick_context", "drop")
+
+        def rendered(app) -> dict:
+            keys = {k.action: k for k in app.query(FooterKey)}
+            self.assertLessEqual(set(actions), set(keys), "a key vanished")
+            # `FooterKey` renders a disabled binding through its `-disabled`
+            # class; its `disabled` attribute stays False.
+            return {a: keys[a].has_class("-disabled") for a in actions}
+        app = self.make_app()
+        async with app.run_test(size=(120, 20)) as pilot:
+            await pilot.pause()
+            self.assertEqual(dict.fromkeys(actions, False), rendered(app))
+            await pilot.press("C")
+            await pilot.pause()
+            await pilot.pause()
+            self.assertEqual(dict.fromkeys(actions, True), rendered(app))
+            gate.set()
+            await self._settle(app, pilot)
+            await pilot.pause()
+            self.assertEqual(dict.fromkeys(actions, False), rendered(app))
+        self.assertEqual([], self.tmux.run_shell_argvs())
+
+    async def test_refusals_notify_and_dispatch_nothing(self):
+        """The REAL gate: a record that would relaunch as Codex, and a project
+        (the fixture's /tmp/proj) that ships no consumer."""
+        cases = (
+            ("env AITASK_AGENT_STRING=codex/gpt5 codex '/aitask-pick 1705'",
+             "would relaunch as codex — use P"),
+            (self.CMD, "this project has no consumer — use P"),
+        )
+        for cmd, text in cases:
+            with self.subTest(text=text):
+                self.tmux.calls.clear()
+                ar = self.app_mod.agent_restore
+                with patch.object(ar, "pick_launch_argv", return_value=(cmd, "w")):
+                    app = self.make_app()
+                    seen = self._spy_notes(app)
+                    async with app.run_test(size=(80, 20)) as pilot:
+                        await pilot.press("C")
+                        await self._settle(app, pilot)
+                        self.assertNotIn(self.RECORD_ID, app._pending)
+                self.assertEqual([], self.tmux.run_shell_argvs())
+                self.assertTrue(any(text in m for m in seen), seen)
+
+    async def test_a_raising_preflight_clears_pending_and_notifies(self):
+        def boom(rec):
+            raise RuntimeError("dry-run exploded")
+        self._patch_gate(launch=boom)
+        app = self.make_app()
+        seen = self._spy_notes(app)
+        async with app.run_test(size=(80, 20)) as pilot:
+            await pilot.press("C")
+            await self._settle(app, pilot)
+            self.assertNotIn(self.RECORD_ID, app._pending)
+            self.assertEqual({}, app._ctx_tokens)
+        self.assertEqual([], self.tmux.run_shell_argvs())
+        self.assertTrue(any("preflight:RuntimeError" in m for m in seen), seen)
+
+    async def test_a_stale_completion_touches_nothing(self):
+        app = self.make_app()
+        async with app.run_test(size=(80, 20)) as pilot:
+            app._pending[self.RECORD_ID] = "re-pick+ctx"
+            app._ctx_tokens[self.RECORD_ID] = "current"
+            app._ctx_preflight_done(self.RECORD_ID, "superseded", "")
+            await pilot.pause()
+            self.assertEqual("re-pick+ctx", app._pending[self.RECORD_ID])
+            self.assertEqual("current", app._ctx_tokens[self.RECORD_ID])
+        self.assertEqual([], self.tmux.run_shell_argvs())
+
+    async def test_the_settle_timeout_is_widened_by_the_build_budget_only(self):
+        import agent_frozen_ops
+        self._patch_gate()
+        seen: list[float] = []
+
+        def spy(rec, prev, elapsed, *, dispatch_grace, settle_timeout):
+            seen.append(settle_timeout)
+            return False, "", False
+        app = self.make_app()
+        async with app.run_test(size=(80, 20)) as pilot:
+            ticks: list = []
+            app.set_interval = lambda interval, fn: ticks.append(fn) or _FakeTimer()
+            await pilot.press("C")
+            await self._settle(app, pilot)
+            with patch.object(self.app_mod.agent_sessions, "restore_verdict", spy):
+                ticks[0]()
+        plain = agent_frozen_ops.restore_settle_timeout(
+            "/tmp/proj", dispatch_grace=self.app_mod.DISPATCH_GRACE)
+        self.assertEqual(plain + agent_frozen_ops.CONTEXT_BUILD_BUDGET, seen[0])
+
+    def test_a_restoring_record_inside_the_widened_window_is_not_done(self):
+        import agent_frozen_ops
+        import agent_sessions
+        plain = agent_frozen_ops.restore_settle_timeout(
+            None, dispatch_grace=self.app_mod.DISPATCH_GRACE)
+        widened = plain + agent_frozen_ops.CONTEXT_BUILD_BUDGET
+        rec = agent_sessions.SessionRecord(**_record(
+            self.RECORD_ID, state="restoring", restore_attempts=1, op_nonce="bbbbbbbb"))
+        done, _, _ = agent_sessions.restore_verdict(
+            rec, 0, plain + 1.0, dispatch_grace=self.app_mod.DISPATCH_GRACE,
+            settle_timeout=widened)
+        self.assertFalse(done)
+
+    def test_the_app_does_not_import_repick_context(self):
+        code = ("import sys; sys.path[:0]=[%r,%r]; import frozenagent.frozenagent_app; "
+                "print('repick_context' in sys.modules)") % (
+            str(PROJECT_DIR / ".aitask-scripts"), str(PROJECT_DIR / ".aitask-scripts" / "lib"))
+        import subprocess
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True,
+                             text=True, timeout=60)
+        self.assertEqual("False", out.stdout.strip(), out.stderr)
+
+
+class RepickContextTwoRowTests(_AppCase):
+    """Two rows, the first preflight held: nothing is cancelled or misrouted."""
+
+    OTHER = "aaaaaaaa"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ansi, self.txt = self.fx.capture(self.OTHER)
+        self.mine = (str(self.fx.frozen / self.RECORD_ID / "capture.ansi"),
+                     str(self.fx.frozen / self.RECORD_ID / "capture.txt"))
+        self.fx.write(self._records())
+
+    def _records(self, **over) -> list[dict]:
+        return [
+            _record(self.RECORD_ID, capture_ansi=self.mine[0], capture_txt=self.mine[1],
+                    **over),
+            _record(self.OTHER, window="agent-qa-99", task_id="99", pane_id="%11",
+                    capture_ansi=self.ansi, capture_txt=self.txt, **over),
+        ]
+
+    async def test_a_held_first_lookup_does_not_block_or_misroute_the_second(self):
+        import threading
+        from textual.widgets import DataTable
+        held = threading.Event()
+        self.addCleanup(held.set)
+        cmd = "env AITASK_AGENT_STRING=claudecode/opus5 claude x"
+
+        def launch(rec):
+            if rec["id"] == self.RECORD_ID:
+                held.wait(10)
+            return cmd, "claudecode/opus5"
+        ar = self.app_mod.agent_restore
+        with patch.object(ar, "repick_launch", launch), \
+             patch.object(ar, "context_blocker", lambda *a: ""):
+            app = self.make_app(None)
+            async with app.run_test(size=(120, 20)) as pilot:
+                ticks: dict = {}
+                real_set_interval = app.set_interval
+
+                def capture(interval, fn):
+                    ticks[len(ticks)] = fn
+                    return _FakeTimer()
+                await pilot.pause()
+                app.set_interval = capture
+                started: list = []
+                real_run_worker = app.run_worker
+
+                def run_worker(*a, **k):
+                    worker = real_run_worker(*a, **k)
+                    started.append(worker)
+                    return worker
+                app.run_worker = run_worker
+                table = app.query_one("#fa-list", DataTable)
+                ids = [r.id for r in app._rows]
+                from textual.widgets._footer import FooterKey
+                actions = ("restore", "repick", "repick_context", "drop")
+
+                async def dimmed() -> dict:
+                    await pilot.pause()
+                    await pilot.pause()
+                    keys = {k.action: k for k in app.query(FooterKey)}
+                    return {a: keys[a].has_class("-disabled") for a in actions}
+                table.move_cursor(row=ids.index(self.RECORD_ID))
+                await pilot.press("C")
+                await pilot.pause()
+                self.assertEqual(dict.fromkeys(actions, True), await dimmed(),
+                                 "A's held preflight dims A's keys")
+                table.move_cursor(row=ids.index(self.OTHER))
+                self.assertEqual(dict.fromkeys(actions, False), await dimmed(),
+                                 "idle B's keys render enabled while A is held")
+                table.move_cursor(row=ids.index(self.RECORD_ID))
+                self.assertEqual(dict.fromkeys(actions, True), await dimmed(),
+                                 "back on A: dimmed again")
+                table.move_cursor(row=ids.index(self.OTHER))
+                await pilot.pause()
+                await pilot.press("C")
+                for _ in range(50):
+                    await pilot.pause(0.05)
+                    if len(self.tmux.run_shell_argvs()) == 1:
+                        break
+                argvs = self.tmux.run_shell_argvs()
+                self.assertEqual(1, len(argvs), "B dispatches while A is held")
+                self.assertIn(f"restore {self.OTHER} --repick --with-context", argvs[0][2])
+                self.assertIn(self.RECORD_ID, app._pending, "A stays greyed")
+
+                held.set()
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+                argvs = self.tmux.run_shell_argvs()
+                self.assertEqual(2, len(argvs))
+                self.assertIn(f"restore {self.RECORD_ID} --repick --with-context",
+                              argvs[1][2], "A's dispatch is for A, though B is selected")
+                self.assertEqual({}, app._ctx_tokens)
+                self.assertEqual({self.RECORD_ID: "re-pick+ctx", self.OTHER: "re-pick+ctx"},
+                                 app._pending)
+                self.assertEqual(["SUCCESS", "SUCCESS"],
+                                 [w.state.name for w in started], "no worker was cancelled")
+
+                # Drive both verdicts to a terminal outcome.
+                self.fx.write(self._records(state="frozen", restore_attempts=1,
+                                            op_nonce="bbbbbbbb",
+                                            last_error="bbbbbbbb:agent_exited"))
+                for fn in list(ticks.values()):
+                    fn()
+                await pilot.pause()
+                self.assertEqual({}, app._pending)
+                app.set_interval = real_set_interval
 
 
 class DropOutcomeTests(_AppCase):
