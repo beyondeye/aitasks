@@ -686,14 +686,113 @@ check: in `ait frozenagent`, press `C` on a frozen Claude record. Here it
 refuses with "this project has no consumer" until t2392_3 lands. Then press it
 on a record that would relaunch as another agent.
 
-## Notes for sibling tasks (fill in at Step 8)
+## Notes for sibling tasks
 
-- The env var `AITASK_RESTORE_CONTEXT=1`, and the refusal reasons
-  `context_unsupported:<codex|opencode|unknown|unknown_launch_agent|destination>`.
-  t2392_3 and t2392_4 quote them.
-- Whether `C` ended up `show=False`, for t2392_4's key table and screenshot.
+- The replacement gets `AITASK_RESTORE_CONTEXT=1` only when this attempt
+  published a digest, beside `AITASK_RESTORE_RECORD` / `AITASK_RESTORE_NONCE`.
+  Refusals are `RESTORE_FAILED:<id>|context_unsupported:<codex|opencode|unknown|unknown_launch_agent|destination>`,
+  outcome `context_unsupported`, and nothing is written. Build failures are
+  never a refusal: the re-pick goes ahead plain with
+  `WARNING:<id>|context: none (<reason>)` on stderr (reasons include
+  `record_unreadable`, `record_changed`, `budget_exhausted`, `module:<Exc>`,
+  `error:<Exc>` and every `prepare_context` reason). t2392_3 and t2392_4 quote
+  these.
+- `C` is **visible** in the footer ("Re-pick+ctx"); it fits at 80 and 95
+  columns, so there is no `show=False`. For t2392_4's key table and screenshot:
+  while the preflight runs the header says "checking context support…", and a
+  refusal names the active plain re-pick key ("— use P").
 - `CONTEXT_CONSUMER_KINDS` and `CONTEXT_CONSUMER_MARKERS` live in
-  `agent_restore.py`. t2392_5 adds `codex` there.
+  `agent_restore.py`. t2392_5 adds `codex` there. The `destination` gate looks for
+  `.claude/skills/task-workflow/prior-session-context.md`, which t2392_3 must
+  create under exactly that path, or `C` keeps refusing in every project.
+- The budget is `agent_frozen_ops.CONTEXT_BUILD_BUDGET` (5.0 s). It covers the
+  bounded re-read too, and it is the only extra settle time a viewer adds.
+- The launch command of a published attempt is prefixed with
+  `env AITASKS_REPICK_CONTEXT_DIR=<the store it published to>` (shell-quoted).
+  The replacement and its workflow helper therefore read the coordinator's
+  store, whatever the tmux server's environment says. t2392_3's procedure needs
+  nothing extra: it simply inherits the variable.
+
+## Final Implementation Notes
+
+- **Actual work done:** Steps 1–6 as planned, plus the Step 7 tests and both
+  risk-mitigation phases.
+  - New tests in `tests/test_agent_restore.py`: `TestPlainRepickContract`,
+    `TestContextGate`, `TestContextRestoreGateAndCli`,
+    `TestContextBuildUnderTheLease`, `TestContextDisposal`,
+    `TestLaunchDisposalFacts`, `TestRespawnDispatchedOutParameter`,
+    `TestStoreShowTimeout`, `TestContextBuildDeadline`,
+    `TestSweepIsTheLastAction` and `TestHandoffPrivacyAudit`.
+  - New tests in `tests/test_frozenagent_app.py`: `PlainKeysContractTests`,
+    `RepickContextKeyTests` and `RepickContextTwoRowTests`.
+  - Two `drop`-sweep tests in `tests/test_agent_freeze.py`.
+- **Deviations from plan:**
+  - A plain re-pick still calls `build_repick_argv`. Only `--with-context`
+    calls `repick_launch` directly, which is the same single resolver call. The
+    plain path's calls are therefore byte-identical, and existing tests that
+    patch `build_repick_argv` keep their meaning.
+  - `store_show(timeout=None)`: the kwarg reaches `store` only when it is given,
+    so every existing caller and every test stub of `store` sees the pre-change
+    call.
+  - Launch slots are tracked only once a handoff is published. A plain or
+    unpublished restore passes no new keyword argument to
+    `respawn_if_stamped`, `_launch_into_new_window`, `_rollback` or `_settle`
+    (`_slot_kw`). `restore()` forwards `with_context=True` only when it is set.
+  - The engine test for "same pane dispatched but unverified" drives the slot
+    logic through a fake `respawn_if_stamped`. The out-parameter itself is
+    pinned against `_ScriptedTmux` in `TestRespawnDispatchedOutParameter`
+    (pre-read miss: unset; failed after-read: set and `pane-gone`; fired: set).
+  - The live with-context cases landed as new sections `m4c`/`m5c` of
+    `test_frozen_reopen_live.sh` beside the plain `m4`/`m5` (Change Request 1).
+  - Not planned: seven live shell tests that run `restore`/`drop`
+    (`test_freeze_engine_live`, `test_frozenagent_standin_stamp`,
+    `test_frozen_reopen_live`, `test_ide_frozen_all_projects_live`,
+    `test_restore_flows_live`, `test_scratchpad_spawn_live`,
+    `test_frozen_agents_acceptance`) now export `AITASKS_REPICK_CONTEXT_DIR`
+    into their fixture dir, so the sweep those CLIs now spawn never touches the
+    user's real handoff store. `tests/test_agent_restore.py` stubs
+    `_spawn_sweep` in `setUpModule` for the same reason.
+  - The "a restoring record inside the widened window is not done" check lives
+    in `tests/test_frozenagent_app.py`; `test_frozen_restore_verdict.py` did not
+    need changes.
+- **Issues encountered:**
+  - A test helper named `run` shadowed `TestCase.run` and was renamed
+    `run_ctx`.
+  - `test_repick_context.py::SweepTests::test_failed_rollback_leaves_the_entry_ineligible`
+    failed only in this checkout. The cause was a **stale
+    `.aitask-scripts/lib/__pycache__/repick_context.cpython-314.pyc`**, written
+    in the same second as t2392_1's last source edit. The pyc's
+    seconds-resolution mtime check accepted it, so the old code ran. Deleting
+    the cache fixed it, and it now passes 57/57.
+  - `tests/test_restore_flows_live.sh` refuses to run inside tmux by design, so
+    it was not run here.
+  - Under the 4-worker lane, two of t2392_1's wall-clock tests in
+    `tests/test_repick_context.py` failed intermittently:
+    `CleanupTokenTests::test_collision_during_publish_stall` and
+    `SweepTests::test_failed_rollback_leaves_the_entry_ineligible`. Both wait a
+    few seconds for a build or publish stage. Neither the file nor
+    `repick_context.py` is modified here, and the file passes 57/57 in five
+    isolated runs.
+- **Key decisions:**
+  - Disposal routes only on positive evidence per launch candidate (`none` /
+    `removed`), never on error strings. `_rollback` reports `removed` only
+    when its guarded respawn fired.
+  - The `C` preflight runs on a per-record, non-exclusive thread worker, and a
+    token guards its completion. While a record is pending, `check_action`
+    returns `None`, so the keys stay visible but dimmed. Bindings refresh on
+    preflight start and end, and on every list-row highlight.
+  - A published attempt pins its store onto the launch command,
+    `env AITASKS_REPICK_CONTEXT_DIR=<store>`, shell-quoted inside the command
+    and never as a `-e` flag. A relative store is joined to the coordinator's
+    cwd without normalizing, so the `realpath` resolution matches the build's.
+- **Documentation review:** No documentation changed. The documentation set
+  was empty. Three UNKNOWN website pages belong to another session's work
+  (`website/content/docs/development/_index.md`,
+  `website/content/docs/tuis/codebrowser/how-to.md` and
+  `website/content/docs/tuis/codebrowser/reference.md`); the user chose to
+  exclude them.
+- **Upstream defects identified:** None.
+- **Notes for sibling tasks:** see the section above.
 
 ## Step 9 (Post-Implementation)
 
@@ -746,3 +845,112 @@ Archive through the standard Step 9 of task-workflow.
 ### Planned mitigations
 - timing: pre-phase | name: pin_plain_repick_contract | type: test | priority: high | effort: low | inline_risk: low | added_complexity: low | addresses: hot-path edits regressing plain R / P / drop | desc: characterization tests of the plain re-pick env, -e count, argv builder, TUI dispatch argv and graces, on the unmodified tree first
 - timing: post-phase | name: handoff_privacy_audit | type: test | priority: high | effort: medium | inline_risk: low | added_complexity: low | addresses: disposal routing deleting an in-use handoff or leaking one | desc: perms, sweep-removes-expired, no leftover staging, per-outcome present/absent table, nothing under the project root
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-07 16:40)
+- **Requested by user:** four review concerns.
+  1. A store override set only on the coordinator never reached the
+     replacement.
+  2. The coordinator-death test drained stderr eagerly, so the coordinator
+     could finish before the SIGKILL.
+  3. The live with-context `m4`/`m5` variants were missing.
+  4. The footer did not refresh on `C` preflight transitions.
+- **Changes made:**
+  1. `_prepare_context` now returns the store it published to (read
+     before the build, from the environment the build children inherit). The
+     published attempt's command becomes
+     `env AITASKS_REPICK_CONTEXT_DIR=<shlex-quoted store> <command>`
+     (`_pin_context_store`). Both launch paths already carry the command
+     quoted, and nothing new goes on a `-e` flag. Plain and unpublished
+     restores are unchanged.
+     - Tests: `test_a_caller_only_store_override_rides_the_launch_command`
+       (same pane and new window, a store path containing spaces, quotes, `$`
+       and `;`) and `test_no_store_is_pinned_without_a_published_digest`.
+     - Live: `m5c` with a caller-only store. Negative control: with the pin
+       removed, `m5c` fails 2 assertions (`NO_PRIOR_CONTEXT:store_in_repo`).
+  2. `_child_pid` now does a bounded `select` + `readline`, with no stderr
+     drain. The test asserts that the driver is still running at the crash
+     point, that it exits by `-SIGKILL`, and that it printed no `RESULT:`.
+  3. Changes to `test_frozen_reopen_live.sh`:
+     - a test-only consumer marker in the fixture project;
+     - `.defaults.pick` pinned alongside `raw`;
+     - a caller-only store on a scratch base with no `.git` ancestor (removed
+       on exit);
+     - `m4c`: failed stamp with the verified kill → the handoff is discarded;
+     - `m5c`: launch uncertain → the handoff is retained, and the surviving
+       fake agent's `aitask_repick_context.sh show 12` output equals this
+       attempt's `digest.md`.
+
+     The new `FAKE_AGENT_CONTEXT_SHOW` / `FAKE_AGENT_CONTEXT_TASK` knobs in
+     `tests/lib/fake_agent.sh` make that read happen.
+  4. `check_action` returns `None` (shown dimmed, not run) instead of
+     `False` for a pending record, so the keys stay visible on a refresh.
+     `action_repick_context` and `_ctx_preflight_done` call
+     `refresh_bindings()`; plain R/P call sites are unchanged.
+     - Test: the rendered footer is enabled → dimmed while held → enabled
+       after the refusal. Textual marks a disabled `FooterKey` with the
+       `-disabled` class.
+     - Negative control: dropping the preflight refresh fails the test.
+     - The split-pane footer test now requires `repick_context` too.
+- **Files affected:** `.aitask-scripts/lib/agent_restore.py`,
+  `.aitask-scripts/frozenagent/frozenagent_app.py`,
+  `tests/test_agent_restore.py`, `tests/test_frozenagent_app.py`,
+  `tests/test_frozen_reopen_live.sh`, `tests/lib/fake_agent.sh`
+
+### Change Request 2 (2026-12-08)
+- **Requested by user:** two review concerns.
+  1. A relative `AITASKS_REPICK_CONTEXT_DIR` was pinned unchanged. The build
+     resolves it against the coordinator's cwd, but the replacement resolves it
+     against the frozen project's, which is a different directory.
+  2. The footer was refreshed only on preflight transitions, while
+     `check_action` follows the highlighted row, so moving to an idle row left
+     its keys dimmed.
+- **Changes made:**
+  1. `_prepare_context` pins `os.path.abspath(repick_context.store_root())`,
+     taken in the coordinator, whose cwd the build children inherit.
+     - Test `test_a_relative_store_override_is_anchored_where_it_was_published`:
+       real build in a separate caller directory, then the real helper `show`
+       from the project directory returns the digest. Control: the raw
+       relative value gives `NO_PRIOR_CONTEXT`.
+     - Negative control: without `abspath`, the test fails.
+  2. New `on_data_table_row_highlighted` calls `refresh_bindings()` for
+     `#fa-list`.
+     - The two-row test now checks the rendered footer: dimmed on A while its
+       preflight is held, enabled on idle B, dimmed again back on A.
+     - Negative control: without the handler, the test fails.
+- **Verification:** affected Python suites ran 4 times. Three runs passed 866
+  of 866. One earlier run had a single unnamed failure (not captured) that did
+  not recur in the three later runs. The live reopen suite passes.
+- **Files affected:** `.aitask-scripts/lib/agent_restore.py`,
+  `.aitask-scripts/frozenagent/frozenagent_app.py`,
+  `tests/test_agent_restore.py`, `tests/test_frozenagent_app.py`
+
+### Change Request 3 (2026-12-08)
+- **Requested by user:** `os.path.abspath` collapses `..` lexically, but
+  the store resolves with `realpath`, which follows a symlink before applying
+  a later `..`. With `link/../handoffs` the build wrote to
+  `<link target's parent>/handoffs`, while the pinned path named
+  `<caller>/handoffs`.
+- **Changes made:**
+  - A relative store is now joined to the coordinator's cwd with
+    `os.path.join(os.getcwd(), store)`, never normalized, so every original
+    component (`link/..` included) reaches the replacement unchanged.
+  - The regression is now table-driven: `rel/store` and `link/../handoffs`,
+    with a symlink to a sibling tree. For each, it checks that the pinned
+    path equals `<caller>/<override>` verbatim, that the build wrote under
+    the realpath-resolved directory, and that the real `show` from the
+    project directory returns that digest. A control checks that the raw
+    relative value finds nothing.
+  - Negative control: with `abspath` restored, the test fails.
+- **Verification:**
+  - The live reopen suite passes.
+  - The affected Python suites gave 865/866: the one failure was
+    `test_repick_context.py::CleanupTokenTests::test_collision_during_publish_stall`.
+    `test_repick_context.py` passes 57/57 in five isolated runs. That failure,
+    and the earlier `SweepTests::test_failed_rollback_leaves_the_entry_ineligible`
+    one, come from t2392_1's wall-clock waits (e.g. ≤4 s for the build to
+    reach a stall) under 4-worker load. Neither `repick_context.py` nor its
+    test file is modified by this task.
+- **Files affected:** `.aitask-scripts/lib/agent_restore.py`,
+  `tests/test_agent_restore.py`
