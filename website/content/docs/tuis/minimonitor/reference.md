@@ -235,5 +235,22 @@ The key-hint mode is a per-user setting; see [Key hints](#key-hints).
 | `--session NAME`, `-s NAME` | tmux session to watch. Without it, the current tmux session, or `tmux.default_session` outside tmux |
 | `--interval SECS`, `-i SECS` | Refresh interval in whole seconds, instead of `tmux.monitor.refresh_seconds`. That instance then scans the panes by itself instead of reading the [shared status server]({{< relref "/docs/tuis/monitor/reference" >}}#the-shared-status-server) |
 | `--loop-log [N] [--dir DIR]` | Print the newest N [auto-recheck loop](#the-loop-log) events and exit |
+| `--despawn-all [--dry-run]` | Stop every minimonitor on the tmux server and exit, wherever it runs: beside a code agent, beside another TUI, or started by hand in a shell |
+| `--respawn-all [--existing-only] [--dry-run] [--stagger SECS] [--wait SECS]` | In code-agent windows only, restart every minimonitor in its own pane, then add one to each agent window that has none, and exit |
+
+Both act on every session of the tmux server, and neither touches an agent, a frozen agent's viewer, a shadow, a scratchpad or a full monitor. A code-agent window is one whose name starts with `agent-`, or one that holds a frozen agent.
+
+`--despawn-all` closes the pane of a minimonitor that was started as a companion. For one started by hand in a shell it ends only the minimonitor and leaves the shell.
+
+`--respawn-all` restarts a minimonitor inside its own pane, so the pane keeps its place, its size and the window's focus. It leaves a minimonitor beside another TUI running as it is, and skips one started by hand. Adding to a window without one follows the same rules as a launch: `tmux.minimonitor.auto_spawn`, `tmux.minimonitor.companion_window_prefixes` and the three-pane limit of the project the session belongs to. A session that belongs to no project is skipped.
+
+| Option | Purpose |
+|--------|---------|
+| `--existing-only` | Restart the minimonitors that are running and add none |
+| `--dry-run` | Print what would happen and change nothing. The count of windows to add to is an upper bound, because the launch rules are applied only on a real run |
+| `--stagger SECS` | Pause between starts. Default 0.5 |
+| `--wait SECS` | How long to wait for the restarted minimonitors to come up. Default 60 |
+
+Each line of output names one pane and its `session:window`: `DESPAWNED`, `RESTARTED`, `SPAWNED`, `SKIPPED` with a reason, or `UNVERIFIED` for a restart that did not come up within the wait. The last line is a `SUMMARY` of the counts. The exit status is 1 when tmux cannot be read or a restart is unverified.
 
 The environment variables `AITASKS_MONITOR_SERVER`, `AITASKS_AGENT_MARKS_FILE` and `AITASKS_AGENT_MARK_TTL_DAYS` apply as in [monitor]({{< relref "/docs/tuis/monitor/reference" >}}#environment-variables), and `AITASKS_REVIEW_LOOP_LOG_DIR` moves the [loop log](#the-loop-log).

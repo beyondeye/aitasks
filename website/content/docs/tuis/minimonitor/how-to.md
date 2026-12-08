@@ -207,6 +207,19 @@ The key hints at the bottom of the pane take about ten rows of a short minimonit
 
 If the choice cannot be saved or shared, the hints still collapse in this minimonitor and a warning says so. The hints and the help always show the keys you bound with **?**, the shortcut editor, and a long binding such as `ctrl+y` is shown as `^y`. In a short pane with banners above the list, the full hints shrink to their first two rows, which with the default keys still show `x` and `H`.
 
+### How to Restart Every Minimonitor
+
+A running minimonitor keeps the code it started with. After `ait upgrade`, restart them all from any shell:
+
+```bash
+ait minimonitor --respawn-all --dry-run   # list what would change
+ait minimonitor --respawn-all
+```
+
+This restarts the minimonitor in every code-agent window of every tmux session, each in its own pane, and adds one to each agent window that has none, frozen agents included. Add `--existing-only` to restart without adding any. An armed [auto-recheck loop](#how-to-run-the-auto-recheck-loop) does not survive the restart; arm it again with `L`.
+
+To close them all instead, including any beside another TUI, run `ait minimonitor --despawn-all`. The options and the output lines are in the [command-line options]({{< relref "/docs/tuis/minimonitor/reference" >}}#command-line-options) reference.
+
 ### How to Quit
 
 Press **q** to close minimonitor, for example to get the sidebar column back while the agent keeps running. The rest of the window is unaffected. If a [filter](#how-to-filter-the-list) change is still being shared, **q** waits for it first.

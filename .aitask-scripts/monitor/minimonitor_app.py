@@ -7600,7 +7600,28 @@ def _detect_tmux_session() -> str | None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Compact tmux agent monitor TUI")
+    parser = argparse.ArgumentParser(
+        prog="ait minimonitor",
+        description="Compact tmux agent monitor TUI",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        # These verbs are dispatched by aitask_minimonitor.sh before this parser
+        # runs; they are listed here so `--help` shows the whole command.
+        epilog=(
+            "other commands (each prints and exits, starting no TUI):\n"
+            "  --loop-log [N] [--dir DIR]\n"
+            "                    print the newest N auto-recheck loop events\n"
+            "  --despawn-all [--dry-run]\n"
+            "                    stop every minimonitor on this tmux server,\n"
+            "                    wherever it runs\n"
+            "  --respawn-all [--existing-only] [--dry-run] [--stagger SECS]\n"
+            "                [--wait SECS]\n"
+            "                    in code-agent windows (live or frozen) only:\n"
+            "                    restart every minimonitor in its own pane, then\n"
+            "                    add one to every agent window that has none\n"
+            "                    (--existing-only: restart only)\n"
+            "  --despawn-all --help / --respawn-all --help for their options"
+        ),
+    )
     parser.add_argument("--session", "-s", default=None, help="tmux session name")
     parser.add_argument("--interval", "-i", type=int, default=None, help="refresh interval in seconds")
     args = parser.parse_args()

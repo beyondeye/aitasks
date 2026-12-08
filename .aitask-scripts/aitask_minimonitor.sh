@@ -24,6 +24,13 @@ if [[ "${1:-}" == "--loop-log" ]]; then
     exec "$PYTHON" "$SCRIPT_DIR/monitor/review_loop_log.py" "$@"
 fi
 
+# Fleet verbs: close / restart every companion minimonitor on the tmux server.
+# Dispatched before the single-instance guard for the same reason as --loop-log:
+# they start no TUI, and are normally run from a window that already has one.
+if [[ "${1:-}" == "--despawn-all" || "${1:-}" == "--respawn-all" ]]; then
+    exec "$PYTHON" "$SCRIPT_DIR/lib/minimonitor_fleet.py" "$@"
+fi
+
 # Catch the "venv exists but lacks deps" case (framework upgraded but setup not re-run).
 missing=()
 "$PYTHON" -c "import textual" 2>/dev/null || missing+=(textual)
