@@ -3,11 +3,12 @@ priority: high
 effort: medium
 depends: []
 issue_type: performance
-status: Ready
+status: Implementing
 labels: [monitor, minimonitor, performance, sitrep]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2034
 created_at: 2026-12-07 12:35
-updated_at: 2026-12-07 12:35
+updated_at: 2026-12-08 10:14
 ---
 
 ## Problem
