@@ -98,3 +98,34 @@ Do not add an agent to `CONTEXT_CONSUMER_KINDS` on the strength of the
 rendered text alone. The entry is the claim that a replacement of that kind
 reads the digest; without the live proof it would let the feature report a
 handoff nobody consumes.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2392_2** id=2026-12-08T09:20:06Z.d1a5d518d35be11dfc4221eb from=t2392_2 from_verified=yes at=2026-12-08T09:20:05Z base=164f87a4d5b73120cab04e94755484a2190cd510 base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2392_2 (landed in 1a8080b4b), not an instruction.
+> | 
+> | As landed, `context_blocker` in `.aitask-scripts/lib/agent_restore.py` checks
+> | the launch agent's kind against `CONTEXT_CONSUMER_KINDS` and then requires
+> | every path in ONE kind-independent tuple, `CONTEXT_CONSUMER_MARKERS`, to be a
+> | regular file under the record's project root:
+> | 
+> |     .aitask-scripts/aitask_repick_context.sh
+> |     .claude/skills/task-workflow/prior-session-context.md
+> | 
+> | The second marker is the Claude Code tree's consumer procedure. If only `codex`
+> | is added to `CONTEXT_CONSUMER_KINDS`, a Codex relaunch is gated on the Claude
+> | procedure file existing, not on a Codex consumer under `.agents/skills/` —
+> | it would pass in a project that ships the Claude procedure but no Codex one,
+> | and fail in one that ships only the Codex one.
+> | 
+> | So enabling Codex likely also needs the markers keyed per kind (e.g. a
+> | kind -> marker tuple map), with gate tests for: codex + Codex marker only,
+> | codex + Claude marker only, and claudecode unchanged. Refusal reason today for a
+> | missing marker is `context_unsupported:destination`.
+> | 
+> | Also relevant: a published attempt's launch command is prefixed with
+> | `env AITASKS_REPICK_CONTEXT_DIR=<store>` (shell-quoted), so a Codex consumer
+> | reading via `aitask_repick_context.sh show` inherits the right store with no
+> | extra plumbing.
