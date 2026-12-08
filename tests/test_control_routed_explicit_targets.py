@@ -11,8 +11,16 @@ It walks the AST of every Python file under `.aitask-scripts/` for calls that
 hand an argv to the control route, and fails on:
 
 - **untargeted** — an argv written as a list literal (directly, or assigned to a
-  local name in the same function) that carries no ``"-t"`` and is not one of
-  the target-free commands allowlisted below, each with its reason;
+  local name in the same function) that names no target tmux would parse, and
+  is not one of the target-free commands allowlisted below, each with its
+  reason. "Names a target" means: the verb's flag grammar is in
+  ``VALUE_FLAGS``, no starred expansion sits in flag position, and the **last**
+  ``t`` flag (``-t`` alone, or ending/inside a combined word such as
+  ``-pt%3``) read before ``--`` and the first operand carries a non-empty
+  value. Membership is not enough: ``['send-keys', '--', '-t', p]`` sends the
+  key ``-t`` to the current pane, ``display -p -F -t --`` uses ``-t`` as the
+  format, and ``-t ''`` resolves like no target at all (all checked on tmux
+  3.8, t2442);
 - **unreviewed** — an argv built some other way (a helper call, a parameter)
   at a site that is not in the reviewed list. A static scan cannot see inside
   those, so each one is pinned by file, function and expression after a human
@@ -66,10 +74,44 @@ TARGET_FREE = {
 #: name. Only these exact positions count: tmux stops reading flags at `--` or
 #: at the first operand, so a `-s` anywhere later is an option name or a value
 #: (``['set-option', '--', '@x', '-s']`` writes ``-s`` to a SESSION option).
-#: The minimonitor's shared filter and key-hint mode (t2418, t2432).
+#: The minimonitor's shared filter and key-hint mode (t2418, t2432). The same
+#: position rule governs `-t` and the `TARGET_FREE` flags (`_flag_letters`).
 SERVER_OPTION_FORMS = {
     "set-option": "-s",
     "show-options": "-sqv",
+}
+
+#: Flag grammar: ``verb -> the letters of its flags that take a value`` (``t``
+#: always does, so it is implied). Taken from the ``[-x value]`` forms in
+#: ``tmux list-commands`` (tmux 3.8) for every verb the routed sites use. A verb
+#: NOT listed here — an alias such as ``display`` included — gets no flag credit
+#: at all: without its grammar the scanner cannot tell a flag from a flag's
+#: value (``display -p -F -t --`` uses ``-t`` as the format). Add a verb, with
+#: its value letters from ``tmux list-commands``, when a routed site needs it.
+#: Residual: a letter wrongly omitted here reads that flag's value as flags.
+VALUE_FLAGS = {
+    "capture-pane": "bES",
+    "delete-buffer": "b",
+    "display-message": "cdF",
+    "has-session": "",
+    "if-shell": "",
+    "join-pane": "ls",
+    "kill-pane": "f",
+    "kill-window": "f",
+    "list-clients": "FfO",
+    "list-panes": "FfO",
+    "list-sessions": "FfO",
+    "list-windows": "FfO",
+    "new-window": "ceFn",
+    "resize-pane": "DLRUxy",
+    "run-shell": "cd",
+    "select-pane": "T",
+    "select-window": "",
+    "send-keys": "cN",
+    "set-environment": "",
+    "set-option": "",
+    "show-environment": "",
+    "show-options": "F",
 }
 
 #: Functions whose target-free commands are deliberate: they ask the control
@@ -116,18 +158,88 @@ REVIEWED = {
 }
 
 
-def _constants(node: ast.List) -> list[str]:
-    return [e.value for e in node.elts
-            if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+def _is_str(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) and isinstance(node.value, str)
+
+
+class _Unverifiable(Exception):
+    """A starred expansion sits where tmux may still be reading flags."""
+
+
+def _flag_letters(node: ast.List) -> set[str] | None:
+    """The flag letters tmux would credit for this argv, or None when the verb's
+    grammar is unknown.
+
+    Walks the elements after the verb the way tmux's argument parser does: flags
+    end at ``--``, a bare ``-``, the first operand (a string not starting with
+    ``-``) or any computed element in flag position. Letters are read one by one,
+    so a combined word (``-pt%3``, ``-as``) counts. A value-taking letter is
+    credited only when its value is present and is not the literal ``''`` (tmux
+    resolves ``-t ''`` like no target), and its LAST occurrence decides (tmux
+    keeps the last ``-t``). Raises ``_Unverifiable`` on a starred expansion in
+    flag or value position: it can supply any number of elements, including a
+    later ``-t ''``, so no credit — earlier or later — can be trusted.
+
+    Static boundary: a computed element (a name, call or f-string) in flag
+    position is read as the first operand, so the walk stops there and earlier
+    credit stands. If that element evaluates to a flag at run time, tmux keeps
+    reading flags: ``['display-message', '-p', '-t', pane, flag, '', fmt]``
+    passes this audit, yet with ``flag == '-t'`` tmux takes the later empty
+    target and falls back to the helper session. Real callers put computed
+    operands there (``option``, a format), so treating every computed element
+    as a possible flag would flag them all; the residual is accepted and is
+    the reviewer's to catch.
+    """
+    elts = node.elts
+    if not elts or not _is_str(elts[0]) or elts[0].value not in VALUE_FLAGS:
+        return None
+    takes_value = set(VALUE_FLAGS[elts[0].value]) | {"t"}
+    plain: set[str] = set()
+    valued: dict[str, bool] = {}
+    i = 1
+    while i < len(elts):
+        e = elts[i]
+        if isinstance(e, ast.Starred):
+            raise _Unverifiable
+        if not _is_str(e):
+            break
+        word = e.value
+        if word in ("--", "-") or not word.startswith("-"):
+            break
+        for j, letter in enumerate(word[1:], start=1):
+            if letter not in takes_value:
+                plain.add(letter)
+                continue
+            if j < len(word) - 1:                 # value attached: -t%3, -pt%3
+                valued[letter] = True
+            elif i + 1 < len(elts):               # value is the next element
+                value = elts[i + 1]
+                if isinstance(value, ast.Starred):
+                    raise _Unverifiable
+                valued[letter] = not (_is_str(value) and value.value == "")
+                i += 1
+            else:                                 # no value: tmux rejects it
+                valued[letter] = False
+            break
+        i += 1
+    return plain | {letter for letter, ok in valued.items() if ok}
 
 
 def _literal_problem(node: ast.List) -> str | None:
     """Why this argv literal is untargeted, or None when it is fine."""
-    consts = _constants(node)
-    if "-t" in consts:
-        return None
-    verb = consts[0] if consts else ""
     elts = node.elts
+    if not elts or not _is_str(elts[0]):
+        # The command is the FIRST element; never fall back to a later string.
+        return f"command is not a literal string in {ast.unparse(node)}"
+    verb = elts[0].value
+    try:
+        letters = _flag_letters(node)
+    except _Unverifiable:
+        return f"starred expansion in flag position in {ast.unparse(node)}"
+    if letters is None:
+        return f"no grammar for {verb!r} in VALUE_FLAGS: {ast.unparse(node)}"
+    if "t" in letters:
+        return None
     if (verb in SERVER_OPTION_FORMS and len(elts) > 1
             and isinstance(elts[0], ast.Constant) and elts[0].value == verb
             and isinstance(elts[1], ast.Constant)
@@ -135,7 +247,7 @@ def _literal_problem(node: ast.List) -> str | None:
         return None
     if verb in TARGET_FREE:
         flag, _reason = TARGET_FREE[verb]
-        if flag is None or flag in consts:
+        if flag is None or flag[1:] in letters:
             return None
     return f"no -t in {ast.unparse(node)}"
 
@@ -343,6 +455,65 @@ class ScannerSelfControlTest(unittest.TestCase):
             with self.subTest(argv=argv):
                 found = self.run_on(f"def f(m):\n    m.tmux_run({argv})\n")
                 self.assertEqual([k for k, _ in found], ["untargeted"])
+
+    def test_a_target_flag_tmux_would_not_credit_is_flagged(self):
+        """Each argv carries a `-t` word, yet tmux 3.8 resolves none of them to
+        an explicit target (t2442). The old `"-t" in consts` passed all but the
+        combined empty-value case."""
+        for argv in (
+            "['send-keys', '--', '-t', p]",                  # a key after --
+            "['set-option', '--', '@x', '-t']",              # an option value
+            "['display-message', '-p', '#S', '-t', p]",      # after an operand
+            "['kill-pane', '-t']",                           # no value
+            "['display-message', '-p', '-t', '', '#{session_name}']",  # empty
+            "['display-message', '-pt', '', '#S']",          # combined, empty
+            "['join-pane', '-s', '-t', p]",                  # -s's value
+            "['display-message', '-p', '-F', '-t', '--']",   # -F's value
+            "['display', '-p', '-F', '-t', '--']",           # alias: no grammar
+            "['frobnicate', '-t', p]",                       # unknown verb
+            "['display-message', '-p', '-t', p, '-t', '', '#S']",  # last wins
+            "['display-message', '-t', p, '-pt', '', '#S']",       # last wins
+            "['kill-pane', '-t', p, '-t']",                  # last has no value
+            "['send-keys', '-t', p, *keys]",                 # could add -t ''
+            "['kill-pane', *extra, '-t', p]",                # positions shift
+            "['join-pane', '-s', *src, '-t', p]",            # starred value
+            "['kill-pane', '-t', *tgt]",                     # starred target
+            "['list-panes', '--', '-a']",                    # TARGET_FREE flag
+        ):
+            with self.subTest(argv=argv):
+                found = self.run_on(f"def f(m, p, keys, extra, src, tgt):\n"
+                                    f"    m.tmux_run({argv})\n")
+                self.assertEqual([k for k, _ in found], ["untargeted"])
+
+    def test_target_flags_tmux_credits_pass(self):
+        for argv in (
+            "['display-message', '-pt%553', '#{pane_id}']",  # combined, attached
+            "['display-message', '-pt', p, '#S']",           # combined, next
+            "['join-pane', '-d', '-v', '-l', size, '-s', a, '-t', b]",
+            "['set-option', '-pu', '-t', p, '@x']",
+            "['list-panes', '-s', '-t', s, '-F', f]",
+            "['send-keys', '-t', p, '--', 'Enter']",
+            "['display-message', '-p', '-t', '', '-t', p, '#S']",  # last wins
+            "['send-keys', '-t', p, '--', *keys]",           # operands only
+            "['list-panes', '-F', 'x', '-a']",               # -a after a value
+            "['list-panes', '-as', '-F', 'x']",              # combined -a
+            "['capture-pane', '-p', '-J', '-t', p, '-S', f'-{n}']",
+        ):
+            with self.subTest(argv=argv):
+                found = self.run_on(f"def f(m, p, keys, size, a, b, s, f, n):\n"
+                                    f"    m.tmux_run({argv})\n")
+                self.assertEqual(found, [])
+
+    def test_a_computed_command_is_named_as_such(self):
+        # The command is the first element; a later '-t' is not a verb.
+        found = self.run_on("def f(m, verb, p):\n    m.tmux_run([verb, '-t', p])\n")
+        self.assertEqual([k for k, _ in found], ["untargeted"])
+        self.assertIn("command is not a literal string", found[0][1])
+
+    def test_every_exempt_verb_has_a_grammar(self):
+        # An exemption for a verb with no grammar could never be granted.
+        missing = (set(TARGET_FREE) | set(SERVER_OPTION_FORMS)) - set(VALUE_FLAGS)
+        self.assertEqual(missing, set())
 
     def test_list_panes_without_dash_a_is_flagged(self):
         found = self.run_on("def f(m):\n    m.tmux_run(['list-panes', '-F', 'x'])\n")
