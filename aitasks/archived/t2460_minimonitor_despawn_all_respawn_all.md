@@ -3,10 +3,12 @@ priority: medium
 effort: high
 depends: []
 issue_type: feature
-status: Ready
+status: Done
 labels: [minimonitor, tmux]
+implemented_with: claudecode/fable5_2
 created_at: 2026-12-08 23:21
-updated_at: 2026-12-08 23:21
+updated_at: 2026-12-08 23:22
+completed_at: 2026-12-08 23:22
 ---
 
 Add two fleet verbs to `ait minimonitor`, acting on every session of the tmux server:
