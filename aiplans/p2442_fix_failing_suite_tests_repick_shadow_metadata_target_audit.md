@@ -259,3 +259,58 @@ taking the table from tmux's own usage strings.
 None identified. Every failure was reproduced and root-caused against HEAD. The
 repick item resolves without a code change; the evidence is the bytecode
 disassembly, a green fresh-cache run and a repo-wide stale-cache scan.
+
+## Implementation progress
+
+- [x] Item 1: removed the stale `.aitask-scripts/lib/__pycache__/repick_context.cpython-314.pyc` (gitignored). `tests/test_repick_context.py` then passed 57/57 with the default cache.
+- [~] Items 2 and 3 were **yielded to t2438**. While t2442 was being planned, in-flight t2438 (`fix_stale_test_guards_and_xdist_stall_after_worker_crash`, status Implementing, live session pid 2524569) made the same two edits as uncommitted changes in the shared checkout: the SITES anchor and both `PINNED_FILES` entries. Its approved plan owns them (steps 1 and 3). t2442 does not edit, stage or commit `tests/test_shadow_disposition_surfaces.py` or `tests/test_metadata_writer_inventory.py`. Both pass in the working tree with t2438's edits.
+- [x] Item 4: `tests/test_control_routed_explicit_targets.py` now has `VALUE_FLAGS`, `_flag_letters` / `_Unverifiable`, the rewritten `_literal_problem`, three new tests and the docstring update. 16 passed, and the real-code scan is green with no allowlist change.
+- [!] Full suite (`bash tests/run_all_python_tests.sh`) is **inconclusive and not counted as a pass**:
+  - The run hung at 99% (gw1) with no output for 22 minutes and was stopped.
+  - That matches the xdist stall after a worker crash that t2438 is fixing.
+  - Before the hang it logged about 4,400 FAILED/ERROR lines. The load average was about 40, and another session's full-suite run was going at the same time.
+  - Sampled modules from the failure list (`test_gate_ledger_python_parser`, `test_switcher_ring_dedupe`, `test_discover_session_dedupe`) each pass when run alone.
+  - The four modules this task targets pass together: 92 passed.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-08 00:10)
+- **Requested by user:** three verified concerns. (1) Keep t2442 open until t2438 lands and rerun the full suite on the combined revision; the audit-only commit may proceed on its own. (2) Document the computed-element flag boundary. (3) Take the command diagnostic from the first element, with its own message when the command is computed.
+- **Changes made:**
+  - (2) The `_flag_letters` docstring now states the static boundary. A computed element in flag position ends the walk. So `['display-message', '-p', '-t', pane, flag, '', fmt]` passes even though `flag == '-t'` would take the later empty target. This is accepted because real callers put computed operands there.
+  - (3) `_literal_problem` reads the command from `elts[0]` only. A non-literal command reports "command is not a literal string", not "no grammar for '-t'". A new self-control covers this. The now-unused `_constants` helper is removed.
+  - (1) The audit is committed alone. t2442 stays open (archival deferred) until t2438 commits the SITES and metadata-inventory fixes. Then the full suite is rerun on the combined revision before closure.
+- **Files affected:** `tests/test_control_routed_explicit_targets.py` (17 passed; the pre-fix control is still ok).
+
+## Final Implementation Notes
+- **Actual work done:**
+  - Item 1 (repick): the root cause was stale local bytecode. The deleted `.aitask-scripts/lib/__pycache__/repick_context.cpython-314.pyc` was written 82.7 ms before the last edit of `repick_context.py`, which happened in the same second and at the same size. That edit swapped `_restore_quarantined` → `_abandon_quarantined`, two 20-char names. CPython's mtime+size validation accepted the stale cache. No source or test change; 57/57 after the cache repair.
+  - Item 4: `tests/test_control_routed_explicit_targets.py` credits a target only from flags tmux would parse, in a known grammar.
+    - `VALUE_FLAGS` comes from the tmux 3.8 `list-commands` usage strings.
+    - `_flag_letters` reads letters one by one, so combined words count (`-pt%3`).
+    - The last occurrence of a value flag decides, and `-t ''` gives no credit.
+    - A starred expansion in flag or value position makes the literal unverifiable.
+    - The `TARGET_FREE` flags follow the same rule.
+    - The command comes from the first element only.
+    - New tests: 21 position self-control cases, a computed-command diagnostic test, and a tripwire that every exempt verb has a grammar. 17 tests in the module, and the real-code scan is green with no allowlist change.
+- **Deviations from plan:** Items 2 and 3 (the shadow SITES anchor and the metadata-inventory pins) were yielded to in-flight t2438, which made identical uncommitted edits in the shared checkout under its own approved plan (steps 1 and 3). t2442 did not edit, stage or commit those files.
+- **Issues encountered:**
+  - Three review rounds on the plan tightened the `-t` rule. tmux 3.8 was probed on isolated throwaway servers to confirm each point:
+    - `display -p -F -t --` takes `-t` as the format.
+    - `-pt%0` targets the pane.
+    - `-t ''` resolves like no target.
+    - The last `-t` wins.
+  - The full-suite run was inconclusive. It hung at 99% (the xdist stall t2438 is fixing) at a load average of about 40, alongside another session's suite run. Sampled failures pass when run alone.
+- **Key decisions:**
+  - An unknown verb (including an alias) gets no credit; there is no boolean fallback.
+  - Computed elements in flag position are read as operands. This is a documented static boundary: real callers put computed operands there.
+  - t2442 is kept open after the audit commit. Archival is deferred until t2438 lands, and then the full suite is rerun on the combined revision.
+- **Pre-fix control (durable copy of `t2442_prefix_control.py`):** it loads HEAD's complete scanner (`git show HEAD:tests/test_control_routed_explicit_targets.py`) and the new one, and runs every self-control argv through both via `scan()` on a planted file. Result:
+  - 17 of the 18 new FLAGGED cases were `old=pass`, including `['list-panes', '--', '-a']` through the `TARGET_FREE` exemption.
+  - `['display-message', '-pt', '', '#S']` was `old=flagged`.
+  - PASS cases `-pt%553`, `-pt p` and `-as` were `old=flagged`; the other 8 were `old=pass`.
+  - Every case matched its expected new verdict: `RESULT: ok`.
+- **Documentation review:** No documentation changed.
+- **Upstream defects identified:**
+  - `tests/run_all_python_tests.sh — xdist (loadfile) run hangs at 99% after a worker crash; already owned by in-flight t2438.`
+  - `.aitask-scripts/lib/repick_context.py — the repo's .pyc validation is mtime+size only, so a same-second same-size edit (a rename of equal length) leaves a stale cache that silently runs old code in tests and in production TUIs alike.`
