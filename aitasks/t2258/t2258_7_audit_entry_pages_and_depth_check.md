@@ -122,3 +122,18 @@ rules" sections of `aitasks/metadata/doc_update_guide.md`. Review procedure:
 > | 4. aitasks/metadata/doc_update_guide.md "Known footgun" now names all seven workflow groups.
 > | 
 > | 5. New page website/content/docs/development/screen-recording-analysis.md (advanced, weight 68), listed automatically by development/_index.md.
+
+> **✉ note:t2438** id=2026-12-08T09:20:56Z.745820e56f04a8264f3e7d70 from=t2438 from_verified=yes at=2026-12-08T09:20:56Z base=164f87a4d5b73120cab04e94755484a2190cd510 base_branch=main dirty=yes host=omg16
+>
+> | Advisory level finding for the section _index.md audit (from t2438's doc review):
+> | 
+> | - `website/content/docs/development/_index.md` sets no `depth` field. It has
+> |   content of its own: the architecture, library scripts, testing and release
+> |   sections. The doc-update guide (`aitasks/metadata/doc_update_guide.md`)
+> |   therefore requires one.
+> | - Its 12 sibling pages under `docs/development/` are all `depth: [advanced]`,
+> |   which suggests `depth: [advanced]` for this page too. Please verify that
+> |   against the guide before applying it.
+> | - The finding predates t2438. That task only added two sentences about the
+> |   parallel lane's worker-crash behaviour, committed in 164f87a4d. It deferred
+> |   the finding to you because you audit every section `_index.md`.
