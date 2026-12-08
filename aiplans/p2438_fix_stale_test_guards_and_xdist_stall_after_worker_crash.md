@@ -239,7 +239,7 @@ four at HEAD 3a607a439 and all four still occur:
 - The new real-xdist test starts worker processes. It takes about 5 s, plus up to 20 s for the control while the hang exists. It skips without the dev tier, and its skip gate does not run the code under test. · severity: low · → mitigation: none
 
 ### Goal-achievement risk: medium
-- `--max-worker-restart 0` removes the hang that **a worker crash** causes, which is the one observed and reproduced. A test that hangs on its own (a deadlock, a wait with no timeout) still stalls the lane indefinitely, and nothing bounds the lane's wall-clock time. · severity: medium · → mitigation: lane_hang_watchdog
+- `--max-worker-restart 0` removes the hang that **a worker crash** causes, which is the one observed and reproduced. A test that hangs on its own (a deadlock, a wait with no timeout) still stalls the lane indefinitely, and nothing bounds the lane's wall-clock time. · severity: medium · → mitigation: t2459
 - After a crash, test files still queued are not run in that lane. The verdict is already FAILED, but how many tests went unrun shows only in xdist's pass/fail counts. · severity: low · → mitigation: none
 
 ### Planned mitigations
