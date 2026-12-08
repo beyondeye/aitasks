@@ -994,19 +994,25 @@ also reached from `lib/agent_reopen.py`) and `agentcrew/agentcrew_runner.py`.
   started by hand beside an agent whose pane already carries the hook (a
   framework launch, or an `e` / `o` that armed it through `spawn_shadow` /
   `spawn_scratchpad`) closes with that agent too.
-- Route 2, the backstop: `_check_auto_close` (`monitor/minimonitor_app.py:2449-2486`)
+- Route 2, the backstop: `_check_auto_close` (`monitor/minimonitor_app.py`)
   runs in every minimonitor, hook or not. It is called from `_refresh_data`
-  (`:2340-2341`) only when `_own_window_id` is known and more than 5 s have
-  passed since mount, and not at all on a tick whose capture was superseded
-  (`snaps is None` returns first, `:2328-2329`). Timer ticks
-  (`tmux.monitor.refresh_seconds` or `--interval`) and the key-triggered
-  `call_later(self._refresh_data)` refreshes both reach it. It lists its own
-  window with `discover_window_panes_async` (`monitor/monitor_core.py:3734`),
-  which filters nothing (`_parse_window_panes`, `:3659-3703`, no `pane_dead`
-  filter). A failed or incomplete listing, a missing `$TMUX_PANE`, a listing
-  without its own pane, or any other pane resets `_empty_window_streak`;
-  `AUTO_CLOSE_CONFIRMATIONS = 2` (`monitor/minimonitor_app.py:194`) consecutive solitary sightings call
-  `self.exit()`. A shadow, scratchpad or other companion therefore keeps the
+  only when `_own_window_id` is known and more than 5 s have passed since
+  mount, and not at all on a tick whose capture was superseded (`snaps is
+  None` returns first). Timer ticks (`tmux.monitor.refresh_seconds` or
+  `--interval`) and the key-triggered `call_later(self._refresh_data)`
+  refreshes both reach it. It reads the tick's own-window listing
+  (`_update_own_window_info`: `list-panes -t $TMUX_PANE`, validated whole by
+  `parse_own_window_listing`, which filters nothing) through
+  `_own_members(confirmed_only=True)`, so it costs no listing of its own. A
+  listing that failed or did not validate this tick, a missing `$TMUX_PANE`, a
+  listing without its own pane, or any other pane resets
+  `_empty_window_streak`. That listing is taken before the tick's awaited
+  scan and capture, so the tick that would exit first re-lists the window
+  (`_late_solitude_confirmed`: same format, same window id, exactly its own
+  pane) and resets the streak on anything else, a failure included. Only the
+  exit tick pays that extra `list-panes`. `AUTO_CLOSE_CONFIRMATIONS = 2`
+  consecutive solitary sightings call `self.exit()`. A shadow, scratchpad or
+  other companion therefore keeps the
   minimonitor open here, while route 1 would close it.
 
   Route 2 is the only close path when route 1 never ran:

@@ -1253,9 +1253,11 @@ class MonitorApp(
             # Flush the advisory phase stamps the card renderer queued
             # (t1598). Best-effort and never fatal, exactly as when the
             # write happened inline.
-            for _pane_id, _signal in self._pending_shadow_stamps:
+            for _pane_id, _followed, _signal in self._pending_shadow_stamps:
+                # Binding-guarded (t2449): the write lands only while the
+                # shadow still names the agent this card rendered for.
                 await refresh_shadow_phase_stamp_async(
-                    self._monitor, _pane_id, _signal)
+                    self._monitor, _pane_id, _followed, _signal)
             self._pending_shadow_stamps = []
             self._update_content_preview()
             self._update_shadow_preview()
@@ -2046,7 +2048,8 @@ class MonitorApp(
                     # too.
                     self.__dict__.setdefault(
                         "_pending_shadow_stamps", []
-                    ).append((shadow_snap.pane.pane_id, signal))
+                    ).append((shadow_snap.pane.pane_id,
+                              shadow_snap.pane.shadow_target, signal))
                 text += self._title_row(task_id, info)
         return text
 

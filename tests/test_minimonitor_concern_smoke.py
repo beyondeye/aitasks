@@ -1240,7 +1240,10 @@ class FollowedPaneClassificationSmokeTests(unittest.TestCase):
         # asking for a round), but it would make the positive test below fire
         # for a reason unrelated to the boundary, and it made the negative
         # control fire outright. Staleness is switched on AFTER arming.
-        app._shadow_read_recency = mm.ReadRecency(False, 100.0)
+        # Keyed to the real pair (t2449): arm reads a verdict only for the
+        # exact (followed, shadow) it resolves, and would otherwise measure.
+        app._shadow_read_recency = mm.ReadRecency(
+            False, 100.0, snap.pane.pane_id, self.shadows[key or agent])
         app._loop_shadow_settle_until = None
         app._loop_shadow_hash = None
         app._loop_shadow_hash_streak = 0
@@ -1305,7 +1308,8 @@ class FollowedPaneClassificationSmokeTests(unittest.TestCase):
         self.assertFalse(app._review_loop.work_seen,
                          "the latch must start CLOSED, so a fire below can "
                          "only come from classified work")
-        app._shadow_read_recency = mm.ReadRecency(True, 100.0)
+        app._shadow_read_recency = mm.ReadRecency(
+            True, 100.0, snap.pane.pane_id, shadow)
         self.assertTrue(
             app._review_loop.armed,
             f"real arming path refused: {app.spy_notify[-1][0] if app.spy_notify else None}")
@@ -1382,7 +1386,8 @@ class FollowedPaneClassificationSmokeTests(unittest.TestCase):
             app._review_loop.armed,
             f"real arming path refused: {app.spy_notify[-1][0] if app.spy_notify else None}")
         self.assertFalse(app._review_loop.work_seen)
-        app._shadow_read_recency = mm.ReadRecency(True, 100.0)
+        app._shadow_read_recency = mm.ReadRecency(
+            True, 100.0, snap.pane.pane_id, self.shadows[key])
         later_snap = self._paint(
             "codex", self.rlfx.CODEX_EXEC_APPROVAL_LATER_RAW, previous=snap,
             key=key)
@@ -1547,7 +1552,8 @@ class FollowedPaneClassificationSmokeTests(unittest.TestCase):
         asyncio.run(app.action_toggle_review_loop())
         self.assertTrue(app._review_loop.armed)
         self.assertFalse(app._review_loop.work_seen)
-        app._shadow_read_recency = mm.ReadRecency(True, 100.0)
+        app._shadow_read_recency = mm.ReadRecency(
+            True, 100.0, snap.pane.pane_id, shadow)
 
         sel2 = self._paint(agent, second, previous=snap)
         ok, shadow_pane, shadow_cmd, shadow_pid = asyncio.run(

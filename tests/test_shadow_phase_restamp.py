@@ -47,27 +47,84 @@ SIGNAL = wp.PhaseSignal(phase="IMPLEMENT", waiting="WAITING", source="ledger",
                         consulted=["ledger"], recording="on", detail="d")
 
 
+def _branch_value(branch: str) -> str:
+    """The value word of the guarded branch, un-quoted the way tmux's lexer
+    does for the escapes ``tmux_quote`` emits (the live file proves tmux
+    agrees: ``test_shadow_phase_stamp_guard_live.py``)."""
+    head, _, quoted = branch.partition(' "')
+    assert quoted.endswith('"'), branch
+    out, it = [], iter(quoted[:-1])
+    for ch in it:
+        out.append(next(it) if ch == "\\" else ch)
+    return "".join(out)
+
+
 class RefreshHelperTest(unittest.TestCase):
-    def test_writes_the_pane_option(self):
+    def test_writes_the_pane_option_guarded_by_the_binding(self):
+        """t2449: the write runs only while the shadow still names the
+        followed pane — a re-bound shadow never gets another agent's phase."""
         mon = FakeMonitor()
-        self.assertTrue(monitor_core.refresh_shadow_phase_stamp(mon, "%9", SIGNAL))
+        self.assertTrue(
+            monitor_core.refresh_shadow_phase_stamp(mon, "%9", "%1", SIGNAL))
         self.assertEqual(len(mon.calls), 1)
         args = mon.calls[0]
-        self.assertEqual(args[:4], ["set-option", "-p", "-t", "%9"])
-        self.assertEqual(args[4], monitor_core.SHADOW_PHASE_OPTION)
+        self.assertEqual(args[:4], ["if-shell", "-F", "-t", "%9"])
+        self.assertEqual(args[4], monitor_core.shadow_binding_condition("%1"))
+        cond = args[4]
+        self.assertTrue(cond.startswith("#{m/r:^("), cond)
+        self.assertTrue(cond.endswith(
+            f"$,#{{{monitor_core.SHADOW_TARGET_OPTION}}}}}"), cond)
+        self.assertIn(")*%1(", cond)
+        self.assertNotIn(",", cond[len("#{m/r:"):cond.rindex(",#{")],
+                         "a comma would split the m/r arguments")
+        branch = args[5]
+        self.assertTrue(branch.startswith(
+            f"set-option -p -t %9 {monitor_core.SHADOW_PHASE_OPTION} "), branch)
         # The value must be the wire format, round-trippable by the reader.
-        self.assertEqual(wp.parse_signal(args[5]), SIGNAL)
+        self.assertEqual(wp.parse_signal(_branch_value(branch)), SIGNAL)
+
+    def test_async_sibling_builds_the_same_guarded_argv(self):
+        import asyncio
+
+        class AsyncMon:
+            calls: list = []
+
+            async def tmux_run_async(self, args, timeout=5.0):
+                self.calls.append(list(args))
+                return 0, ""
+
+        sync_mon, async_mon = FakeMonitor(), AsyncMon()
+        monitor_core.refresh_shadow_phase_stamp(sync_mon, "%9", "%1", SIGNAL)
+        self.assertTrue(asyncio.run(monitor_core.refresh_shadow_phase_stamp_async(
+            async_mon, "%9", "%1", SIGNAL)))
+        self.assertEqual(async_mon.calls, sync_mon.calls)
+        self.assertFalse(asyncio.run(monitor_core.refresh_shadow_phase_stamp_async(
+            AsyncMon(), "%9", "", SIGNAL)), "no followed pane means no write")
+
+    def test_value_quoting_survives_lexer_specials(self):
+        line = """a ' " $HOME \\ ; # #{pane_id} ~/x ü"""
+        args = monitor_core._shadow_phase_stamp_args("%9", "%1", line)
+        self.assertEqual(_branch_value(args[5]), line)
 
     def test_best_effort_never_raises(self):
         """Unlike the @aitask_shadow_target stamp, which kills the pane on
         failure, an advisory hint must never disturb anything."""
         self.assertFalse(
-            monitor_core.refresh_shadow_phase_stamp(FakeMonitor(rc=1), "%9", SIGNAL))
+            monitor_core.refresh_shadow_phase_stamp(FakeMonitor(rc=1), "%9", "%1", SIGNAL))
         self.assertFalse(
             monitor_core.refresh_shadow_phase_stamp(
-                FakeMonitor(raises=True), "%9", SIGNAL))
-        self.assertFalse(monitor_core.refresh_shadow_phase_stamp(FakeMonitor(), "", SIGNAL))
-        self.assertFalse(monitor_core.refresh_shadow_phase_stamp(FakeMonitor(), "%9", None))
+                FakeMonitor(raises=True), "%9", "%1", SIGNAL))
+        self.assertFalse(monitor_core.refresh_shadow_phase_stamp(
+            FakeMonitor(), "", "%1", SIGNAL))
+        self.assertFalse(monitor_core.refresh_shadow_phase_stamp(
+            FakeMonitor(), "%9", "%1", None))
+        mon = FakeMonitor()
+        for followed in ("", " %1", "%1 ", "1", "%x", "%1.*", None):
+            with self.subTest(followed=followed):
+                self.assertFalse(
+                    monitor_core.refresh_shadow_phase_stamp(mon, "%9", followed, SIGNAL))
+        self.assertEqual(mon.calls, [],
+                         "a followed id that is not exactly a pane id means no write")
 
 
 class SpawnTimeStampTest(unittest.TestCase):
@@ -94,6 +151,12 @@ class SpawnTimeStampTest(unittest.TestCase):
             def tmux_run(self, args, timeout=5.0):
                 if args[0] == "set-option":
                     events.append(f"set-option:{args[4]}")
+                    return 0, ""
+                if args[0] == "if-shell":
+                    # The guarded phase stamp (t2449): record the option its
+                    # branch writes, and that the guard names the followed pane.
+                    events.append(f"set-option:{args[5].split()[4]}")
+                    events.append(f"guard:{args[4]}")
                     return 0, ""
                 if args[0] == "list-panes":
                     return 0, ""
@@ -139,6 +202,11 @@ class SpawnTimeStampTest(unittest.TestCase):
         self.assertIn("schedule_refresh", events)
         self.assertLess(events.index(stamp), events.index("schedule_refresh"),
                         "the phase stamp must precede schedule_refresh")
+
+    def test_spawn_stamp_is_guarded_on_the_followed_pane(self):
+        events = self._run_spawn(SIGNAL)
+        self.assertIn(
+            f"guard:{monitor_core.shadow_binding_condition('%1')}", events)
 
     def test_target_is_stamped_before_the_phase(self):
         """Ordering within the spawn: the binding that makes the pane a shadow

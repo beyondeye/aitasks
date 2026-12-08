@@ -1054,7 +1054,7 @@ class AutoOfferTests(unittest.TestCase):
 
     def test_no_shadow_clears_stale_banner(self):
         app = self._app(_CLOSED_BLOCK, async_list="%1\t\n%6\t%2")  # no shadow
-        app._shadow_read_recency = mm.ReadRecency(True, 1000.0)  # prior warning
+        app._shadow_read_recency = mm.ReadRecency(True, 1000.0, "%1", "%5")  # prior warning
         asyncio.run(app._maybe_offer_concerns())
         self.assertIsNone(app._shadow_feedback_stale)
         self.assertEqual(app._shadow_stale_banner_text, "")
@@ -1165,7 +1165,7 @@ class ShadowFreshnessTests(unittest.TestCase):
         # Followed pane not observed yet (last-change None) must NOT clear a
         # standing 'stale' warning.
         app = self._fresh_app(1000.0, None, capture=_CLOSED_BLOCK)
-        app._shadow_read_recency = mm.ReadRecency(True, 1000.0)
+        app._shadow_read_recency = mm.ReadRecency(True, 1000.0, "%1", "%5")
         app._shadow_stale_combined = True
         app._shadow_stale_banner_text = "PRIOR-WARNING"
         asyncio.run(app._maybe_offer_concerns())
@@ -1173,7 +1173,7 @@ class ShadowFreshnessTests(unittest.TestCase):
 
     def test_malformed_stamp_preserves_prior_stale(self):
         app = self._fresh_app("not-a-number", 1010.0, capture=_CLOSED_BLOCK)
-        app._shadow_read_recency = mm.ReadRecency(True, 1000.0)
+        app._shadow_read_recency = mm.ReadRecency(True, 1000.0, "%1", "%5")
         app._shadow_stale_combined = True
         app._shadow_stale_banner_text = "PRIOR-WARNING"
         asyncio.run(app._maybe_offer_concerns())
@@ -1192,7 +1192,7 @@ class ShadowFreshnessTests(unittest.TestCase):
         """
         app = self._fresh_app(None, 1010.0, option_ok=False,
                               capture=_CLOSED_BLOCK)
-        app._shadow_read_recency = mm.ReadRecency(True, 1000.0)
+        app._shadow_read_recency = mm.ReadRecency(True, 1000.0, "%1", "%5")
         app._shadow_stale_combined = True
         app._shadow_stale_banner_text = "PRIOR-WARNING"
         asyncio.run(app._maybe_offer_concerns())
@@ -2347,7 +2347,7 @@ def _loop_app(test, *, async_list=_SHADOW_LIST_CLAUDE,
     app = _mk_app(monitor=mon)
     snap = _snap("%1", content="agent output", awaiting_input=awaiting)
     app._find_own_agent_snapshot = lambda: snap
-    app._shadow_read_recency = mm.ReadRecency(stale, 100.0)
+    app._shadow_read_recency = mm.ReadRecency(stale, 100.0, "%1", "%5")
     _stub_capture(test, _async_return(tick_text))
     # Never let a fire test pay two real 0.5s sleeps (t1525). `record_drain`
     # only controls the `mon.sent` sentinel; the seam is always stubbed.
@@ -3464,7 +3464,8 @@ class ReviewLoopPresenceTests(unittest.TestCase):
         # The throttled window recorded False (writer latched it), then the
         # agent moved again: cache back to True before the committed tick.
         app._loop_stale_false_pending = True
-        app._shadow_read_recency = mm.ReadRecency(True, 100.0)
+        app._loop_stale_false_pair = ("%1", "%5")
+        app._shadow_read_recency = mm.ReadRecency(True, 100.0, "%1", "%5")
         _tick(app, 1)
         self.assertEqual(app._review_loop.state, mm.review_loop.WAITING)
         self.assertFalse(app._loop_stale_false_pending)
@@ -3481,7 +3482,8 @@ class ReviewLoopPresenceTests(unittest.TestCase):
         self.assertEqual(app._review_loop.state, mm.review_loop.FIRED)
         self.assertEqual(len(mon.sent), 2)
         app._loop_stale_false_pending = True
-        app._shadow_read_recency = mm.ReadRecency(True, 100.0)
+        app._loop_stale_false_pair = ("%1", "%5")
+        app._shadow_read_recency = mm.ReadRecency(True, 100.0, "%1", "%5")
         app._review_loop.fired_at = _time.monotonic() - 60  # cooldown spent
         # The new output lands while the agent is producing (not at a prompt).
         snap2 = _snap("%1", content="brand new output", awaiting_input=False)
@@ -3505,7 +3507,8 @@ class ReviewLoopPresenceTests(unittest.TestCase):
         _tick(app, 3)  # fire
         self.assertEqual(app._review_loop.state, mm.review_loop.FIRED)
         app._loop_stale_false_pending = True
-        app._shadow_read_recency = mm.ReadRecency(True, 100.0)
+        app._loop_stale_false_pair = ("%1", "%5")
+        app._shadow_read_recency = mm.ReadRecency(True, 100.0, "%1", "%5")
         mon.discovered = {("s", "agent-x")}
         app._find_own_agent_snapshot = lambda: None  # capture failed
         _tick(app, 1)

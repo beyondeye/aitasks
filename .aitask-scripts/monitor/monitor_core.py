@@ -59,6 +59,7 @@ from tmux_exec import (  # noqa: E402  (gateway: exec-strategy dispatch + socket
     session_id_by_name,
     session_target,
     tmux_os_path,
+    tmux_quote,
     tmux_socket_args,
 )
 from agent_launch_utils import (  # noqa: E402
@@ -604,6 +605,67 @@ def is_shadow_target(shadow_target: str) -> bool:
     unit-testable.
     """
     return bool(shadow_target.strip())
+
+
+#: Same shape as the status protocol's pane-id validator (``_v_pane_id``), so a
+#: marker that passes here is always publishable.
+_SHADOW_TARGET_RE = re.compile(r"%[0-9]{1,10}")
+
+#: The characters ``str.strip()`` removes beyond POSIX ``[[:space:]]``'s
+#: portable six (space, ``\t \n \v \f \r``), for the dispatch-time stamp
+#: guard (:func:`shadow_binding_condition`, t2449). The lookups strip a marker
+#: with ``str.strip()``, so the guard must accept exactly that padding: tmux's
+#: class alone misses the no-break spaces (U+00A0, U+2007, U+202F) under glibc,
+#: and every non-ASCII space in a C-locale server. Pinned against
+#: ``str.isspace()`` by ``test_minimonitor_tick_shadow_lookup``.
+_EXTRA_MARKER_WHITESPACE = (
+    "\x1c\x1d\x1e\x1f\x85\xa0\u1680"
+    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000"
+)
+
+
+def normalize_shadow_target(raw: str) -> str | None:
+    """The followed pane id a ``@aitask_shadow_target`` value names, or ``None``.
+
+    Strips whitespace (``str.strip()``, as the direct matcher does) and accepts
+    only a tmux pane id (``%N``). Anything else — blank, ``foo``, ``%``, ``%x``
+    — is ``None``. The direct matcher (:func:`match_shadow_pane_info`) compares
+    the stripped marker with a ``%N`` followed id, so a malformed marker can
+    never bind there either: rejecting it
+    keeps parity with the direct lookup, and keeps every published binding and
+    shadow key valid for the status protocol, where one malformed id would fail
+    the whole frame (t2449).
+    """
+    target = raw.strip()
+    return target if _SHADOW_TARGET_RE.fullmatch(target) else None
+
+
+class ShadowEvidence:
+    """Caller-owned accumulator for one discovery pass's shadow bindings (t2449).
+
+    Filled by :meth:`TmuxMonitor._parse_list_panes` BEFORE any pane is
+    classified, so it holds every marker the direct ``list-panes -a`` lookup
+    could match — including a frozen stand-in's retained marker and a shadow
+    whose capture later fails. ``complete`` is cleared by any listing row the
+    parse rejects (unexpected arity — e.g. a tab in a window name — or an
+    unparsable number): that row's marker is unknown, so the pass cannot prove a
+    shadow absent.
+    """
+
+    __slots__ = ("bindings", "complete", "scanned")
+
+    def __init__(self) -> None:
+        self.bindings: dict[str, str] = {}
+        self.complete: bool = True
+        self.scanned: set[str] = set()
+
+    def as_member(self) -> dict:
+        return {
+            "scanned": sorted(self.scanned),
+            "complete": self.complete,
+            "bindings": dict(self.bindings),
+        }
 
 
 def _pane_id_num(pane_id: str) -> int:
@@ -1559,14 +1621,15 @@ HELPER_MODE_LEGACY = "legacy:foreign-helper"
 def _quote_arg(arg: str) -> str:
     """Quote one tmux command argument for the control-mode wire format.
 
-    tmux's command parser tokenizes on whitespace outside quotes; inside
-    `"..."` it interprets `\\\\`, `\\"`, and a few other escapes. We escape
-    only `\\` → `\\\\` and `"` → `\\"`. Literal tab bytes (`0x09`) inside
-    the quoted string are preserved — tmux's lexer accepts them, and this
-    matches the byte-for-byte wire format the existing subprocess path
-    passes via argv (notably the format string for `list-panes -F`).
+    The control client sends command LINES, which tmux's command lexer parses,
+    so each argument is one lexer word: exactly the quoting the gateway's
+    :func:`tmux_exec.tmux_quote` owns (``\\``, ``"``, ``$`` and ``~``
+    escaped inside double quotes; t2449). Kept as a name because the wire
+    tests pin it. Literal tab bytes (``0x09``) pass through unchanged — tmux's
+    lexer accepts them, which keeps the ``list-panes -F`` format byte-identical
+    to the subprocess route's argv. Encoding stays in :func:`_control_line`.
     """
-    return '"' + arg.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return tmux_quote(arg)
 
 
 def _control_line(args: list[str]) -> bytes:
@@ -2729,7 +2792,10 @@ class TmuxMonitor:
         self._parked_agents: frozenset = frozenset()
         # Discovery-derived liveness facts (t1326), keyed by capture generation
         # until that generation's commit wins. See _record_discovery_facts.
-        self._discovery_facts: dict[int, tuple[frozenset, frozenset, dict]] = {}
+        self._discovery_facts: dict[int, tuple[frozenset, frozenset, dict, dict | None]] = {}
+        # Shadow-binding evidence from the same discovery (t2449); ``None``
+        # until a committed generation supplied it. See last_shadow_evidence.
+        self._shadow_evidence: dict | None = None
         self._enumerated_sessions: frozenset[str] = frozenset()
         self._discovered_agents: frozenset = frozenset()
         # Per-window pane inventory from the same discovery (t1705_4). See
@@ -2947,7 +3013,7 @@ class TmuxMonitor:
     # live mark.
 
     def _record_discovery_facts(
-        self, gen: int, panes, shadows, enumerated=None
+        self, gen: int, panes, shadows, enumerated=None, shadow_evidence=None,
     ) -> None:
         """Stash this generation's discovery facts until its commit wins.
 
@@ -2961,6 +3027,10 @@ class TmuxMonitor:
 
         ``None`` means the caller could not supply it (a stubbed discovery in
         tests); the pane-derived set is then the best available approximation.
+
+        ``shadow_evidence`` (t2449) is the pass's :class:`ShadowEvidence`, or
+        ``None`` when the caller could not supply it — published as "no
+        evidence", which a subscriber reads as "cannot prove", never as absent.
         """
         if enumerated is None:
             enumerated = frozenset(
@@ -2987,7 +3057,9 @@ class TmuxMonitor:
             pane_map.setdefault((p.session_name, p.window_name), []).append(
                 (p.pane_id, p.pane_pid, p.pane_dead)
             )
-        self._discovery_facts[gen] = (sessions, agents, pane_map)
+        evidence = (shadow_evidence.as_member()
+                    if shadow_evidence is not None else None)
+        self._discovery_facts[gen] = (sessions, agents, pane_map, evidence)
         # Prune anything older than the live reservation; those batches can no
         # longer commit, so their facts are unreachable.
         for stale in [g for g in self._discovery_facts if g < gen]:
@@ -3001,6 +3073,7 @@ class TmuxMonitor:
                 self._enumerated_sessions,
                 self._discovered_agents,
                 self._discovered_panes,
+                self._shadow_evidence,
             ) = facts
 
     def last_enumerated_sessions(self) -> frozenset[str]:
@@ -3035,6 +3108,18 @@ class TmuxMonitor:
         one-line change rather than a second discovery pass.
         """
         return self._discovered_panes
+
+    def last_shadow_evidence(self) -> dict | None:
+        """``{"scanned", "complete", "bindings"}`` from the last committed
+        discovery, or ``None`` when none supplied it (t2449).
+
+        ``bindings`` maps every pane carrying a well-formed
+        ``@aitask_shadow_target`` to the pane it names, read from the listing
+        BEFORE capture — so a shadow whose capture failed, or a frozen stand-in
+        with a retained marker, is still here. Published on the status stream
+        so a subscriber can prove a followed agent has no shadow without its own
+        ``list-panes -a``."""
+        return self._shadow_evidence
 
     @property
     def capture_generation(self) -> int:
@@ -3412,7 +3497,8 @@ class TmuxMonitor:
     _LIST_PANES_ARITIES = (9, 10, 11, 15, 16, 17)
 
     def _parse_list_panes(
-        self, stdout: str, session_name: str
+        self, stdout: str, session_name: str,
+        evidence: "ShadowEvidence | None" = None,
     ) -> tuple[list[TmuxPaneInfo], list[TmuxPaneInfo]]:
         """Parse ``list-panes`` output into ``(agent_facing_panes, shadow_panes)``.
 
@@ -3442,6 +3528,14 @@ class TmuxMonitor:
         respawn says otherwise. Dropping it here would hide the frozen session
         from every agent list and let the minimonitor's own-window resolution
         pick a LATER agent in the window as the one it follows.
+
+        **Shadow evidence (t2449).** When ``evidence`` is given, every row's
+        normalized ``@aitask_shadow_target`` is recorded in it BEFORE any branch
+        below runs — frozen stand-ins, scratchpads and the sitrep TUI included —
+        because the direct ``list-panes -a`` lookup sees all of them. A row the
+        parse rejects clears ``evidence.complete``. A non-frozen pane whose marker
+        is non-blank but malformed is dropped (it was a hidden helper before;
+        routed to ``shadows`` it would key a published record by an invalid id).
         """
         panes: list[TmuxPaneInfo] = []
         shadows: list[TmuxPaneInfo] = []
@@ -3452,6 +3546,8 @@ class TmuxMonitor:
         for line in stdout.splitlines():
             parts = line.split("\t")
             if len(parts) not in self._LIST_PANES_ARITIES:
+                if evidence is not None and line.strip():
+                    evidence.complete = False   # blank lines are not rows
                 continue
             pane_id = parts[3]
             try:
@@ -3459,7 +3555,12 @@ class TmuxMonitor:
                 width = int(parts[6])
                 height = int(parts[7])
             except ValueError:
+                if evidence is not None:
+                    evidence.complete = False
                 continue
+            bound_to = normalize_shadow_target(parts[8])
+            if evidence is not None and bound_to is not None:
+                evidence.bindings[pane_id] = bound_to
             history_size: int | None = None
             if len(parts) > 9:
                 try:
@@ -3490,7 +3591,9 @@ class TmuxMonitor:
                 continue    # the sitrep TUI: never an agent card (t2211_2)
             if not is_frozen and scratch_target:
                 continue    # scratchpad helper: dropped, NEVER routed to `shadows`
-            if not is_frozen and is_shadow_target(parts[8]):
+            if not is_frozen and is_shadow_target(parts[8]) and bound_to is None:
+                continue    # malformed marker: hidden helper, never published (t2449)
+            if not is_frozen and bound_to is not None:
                 self._pane_sessions[pane_id] = session_name
                 # Category forced to AGENT: a shadow IS a coding-agent CLI, so
                 # the prompt scan + idle bookkeeping must apply regardless of
@@ -3506,7 +3609,7 @@ class TmuxMonitor:
                     height=height,
                     category=PaneCategory.AGENT,
                     session_name=session_name,
-                    shadow_target=parts[8].strip(),
+                    shadow_target=bound_to,
                     history_size=history_size,
                     # The shadow branch populates these too. Easy to miss, and
                     # missing them would make a shadow pane read as never-frozen
@@ -3594,10 +3697,12 @@ class TmuxMonitor:
         return panes, shadows, frozenset(ok_sessions)
 
     async def _discover_panes_multi_async(
-        self,
+        self, evidence: "ShadowEvidence | None" = None,
     ) -> tuple[list[TmuxPaneInfo], list[TmuxPaneInfo], frozenset[str]]:
         """``(panes, shadows, successfully_enumerated_sessions)``."""
         sessions = await self._target_sessions_async()
+        if evidence is not None:
+            evidence.scanned.update(sessions)
         if not sessions:
             return [], [], frozenset()
         results = await asyncio.gather(*[
@@ -3619,7 +3724,7 @@ class TmuxMonitor:
             if rc != 0:
                 continue
             ok_sessions.add(sess)
-            sess_panes, sess_shadows = self._parse_list_panes(stdout, sess)
+            sess_panes, sess_shadows = self._parse_list_panes(stdout, sess, evidence)
             panes.extend(sess_panes)
             shadows.extend(sess_shadows)
         panes.sort(key=self._PANE_SORT_KEY)
@@ -3648,10 +3753,20 @@ class TmuxMonitor:
     ) -> tuple[list[TmuxPaneInfo], list[TmuxPaneInfo]]:
         """Discovery for the live capture pipeline (t1133): returns
         ``(agent_facing_panes, shadow_panes)`` from the SAME ``list-panes``
-        output — shadow discovery costs zero extra tmux round-trips."""
+        output — shadow discovery costs zero extra tmux round-trips.
+
+        ``enum_sink`` receives the enumerated-session set and then (t2449) this
+        pass's :class:`ShadowEvidence`. The evidence rides the same caller-owned
+        sink rather than a new keyword so the many ``enum_sink``-only test stubs
+        of this seam keep working: a stub appends only the session set, and the
+        caller then publishes no evidence ("cannot prove", never "absent")."""
+        shadow_sink = ShadowEvidence() if enum_sink is not None else None
         if self.all_sessions:
-            panes, shadows, ok_sessions = await self._discover_panes_multi_async()
+            panes, shadows, ok_sessions = await self._discover_panes_multi_async(
+                shadow_sink)
         else:
+            if shadow_sink is not None:
+                shadow_sink.scanned.add(self.session)
             rc, stdout = await self._tmux_async(
                 ["list-panes", "-s", "-t", tmux_session_scope_target(self.session),
                  "-F", self._LIST_PANES_FORMAT],
@@ -3659,7 +3774,8 @@ class TmuxMonitor:
             if rc != 0:
                 panes, shadows, ok_sessions = [], [], frozenset()
             else:
-                panes, shadows = self._parse_list_panes(stdout, self.session)
+                panes, shadows = self._parse_list_panes(
+                    stdout, self.session, shadow_sink)
                 ok_sessions = frozenset({self.session})
         # The successfully-enumerated session set is reported through a
         # caller-owned sink rather than the return value (t1326): the 2-tuple
@@ -3668,6 +3784,7 @@ class TmuxMonitor:
         # discovery from handing its answer to the wrong capture generation.
         if enum_sink is not None:
             enum_sink.append(ok_sessions)
+            enum_sink.append(shadow_sink)
         return panes, shadows
 
     #: The 8 fields both `discover_window_panes` siblings request. One
@@ -4318,6 +4435,9 @@ class TmuxMonitor:
         self._record_discovery_facts(
             gen, panes, shadows,
             enum_sink[0] if enum_sink else None,
+            # A stubbed discovery appends only the session set: publish no
+            # evidence rather than a vacuous "complete, no bindings" (t2449).
+            next((e for e in enum_sink[1:] if isinstance(e, ShadowEvidence)), None),
         )
 
         # Raw captures concurrently (non-finalizing); tolerate per-pane faults.
@@ -5248,12 +5368,14 @@ def spawn_shadow(
     # pass the signal because only they hold the followed pane's live half.
     # Best-effort by contract — see refresh_shadow_phase_stamp.
     if phase_signal is not None:
-        refresh_shadow_phase_stamp(monitor, shadow_pane, phase_signal)
+        refresh_shadow_phase_stamp(monitor, shadow_pane, followed_pane, phase_signal)
     schedule_refresh()
     return shadow_pane
 
 
-def refresh_shadow_phase_stamp(monitor, shadow_pane: str, signal) -> bool:
+def refresh_shadow_phase_stamp(
+    monitor, shadow_pane: str, followed_pane: str, signal
+) -> bool:
     """Write the advisory phase onto a shadow pane's ``@aitask_shadow_phase``.
 
     Shared rather than living in one app: **both** TUIs spawn shadows
@@ -5270,8 +5392,20 @@ def refresh_shadow_phase_stamp(monitor, shadow_pane: str, signal) -> bool:
     when it fails because an unclassifiable shadow is worse than none. An
     advisory hint must never be able to destroy or disturb a shadow, so every
     failure here is swallowed and the previous value simply stands.
+
+    **Binding-guarded at dispatch time (t2449).** The caller resolved
+    ``shadow_pane`` from a listing that may be a tick old (the status stream, or
+    a lookup awaited before this write), and a live pane can be re-bound to
+    another agent in between. The write is therefore an ``if-shell -F`` on the
+    shadow's ``@aitask_shadow_target`` still naming ``followed_pane`` — the
+    shape ``helper_panes.kill_bound_helpers`` uses — so one agent's phase never
+    lands on another agent's shadow. ``if-shell`` answers 0 whether or not its
+    branch ran, so ``True`` means "dispatched", not "written". No followed pane,
+    or one that is not a pane id, means no write.
     """
-    if not shadow_pane or signal is None:
+    if (not shadow_pane or signal is None
+            or not followed_pane
+            or normalize_shadow_target(followed_pane) != followed_pane):
         return False
     # Built OUTSIDE the guard on purpose. ``format_signal`` is total — it
     # validates every field against its vocabulary and cannot raise on a
@@ -5280,7 +5414,7 @@ def refresh_shadow_phase_stamp(monitor, shadow_pane: str, signal) -> bool:
     # exactly that once: a missing SHADOW_PHASE_OPTION became a swallowed
     # NameError and the stamp never wrote, with every test still green.)
     line = workflow_phase.format_signal(signal)
-    args = _shadow_phase_stamp_args(shadow_pane, line)
+    args = _shadow_phase_stamp_args(shadow_pane, followed_pane, line)
     try:
         rc, _ = monitor.tmux_run(args)
     except Exception:
@@ -5290,12 +5424,46 @@ def refresh_shadow_phase_stamp(monitor, shadow_pane: str, signal) -> bool:
     return rc == 0
 
 
-def _shadow_phase_stamp_args(shadow_pane: str, line: str) -> list[str]:
-    """The one place the stamp's argv is built, shared by both siblings."""
-    return ["set-option", "-p", "-t", shadow_pane, SHADOW_PHASE_OPTION, line]
+def _shadow_phase_stamp_args(
+    shadow_pane: str, followed_pane: str, line: str
+) -> list[str]:
+    """The one place the stamp's argv is built, shared by both siblings: a
+    ``set-option`` that runs only while ``shadow_pane`` is still bound to
+    ``followed_pane`` (t2449). The value is quoted with the gateway's
+    ``tmux_quote`` because the branch is re-parsed by tmux's command lexer."""
+    return [
+        "if-shell", "-F", "-t", shadow_pane,
+        shadow_binding_condition(followed_pane),
+        f"set-option -p -t {shadow_pane} {SHADOW_PHASE_OPTION} {tmux_quote(line)}",
+    ]
 
 
-async def refresh_shadow_phase_stamp_async(monitor, shadow_pane: str, signal) -> bool:
+def shadow_binding_condition(followed_pane: str) -> str:
+    """A tmux ``-F`` condition, true while the target pane's
+    ``@aitask_shadow_target`` names ``followed_pane`` under the lookups' rule
+    (t2449): the marker with ``str.strip()`` padding removed must equal the id.
+    An exact ``#{==:…}`` would skip a padded binding that discovery and the
+    direct lookup accept, and leave that shadow's phase stale.
+
+    An anchored ``m/r`` regex whose padding is ``[[:space:]]`` or any of
+    :data:`_EXTRA_MARKER_WHITESPACE` as a literal alternative. The pattern
+    always holds characters outside Latin-1, so ``encode_tmux_wire`` sends it as
+    UTF-8 on every route and locale, and a literal alternative matches the
+    option's UTF-8 bytes whatever the server's locale. Measured on tmux 3.8, both
+    routes, against ASCII, C1, no-break and other Unicode padding, a zero-width
+    space (not whitespace: no match), and prefixed, two-id and longer-id values
+    (``tests/test_shadow_phase_stamp_guard_live.py``). ``followed_pane`` must
+    be a ``%N`` pane id (callers check it with :func:`normalize_shadow_target`):
+    it is spliced into the pattern, where a digit-only id has nothing the regex
+    would read specially."""
+    pad = "(" + "|".join(["[[:space:]]", *_EXTRA_MARKER_WHITESPACE]) + ")*"
+    return (f"#{{m/r:^{pad}{followed_pane}{pad}$,"
+            f"#{{{SHADOW_TARGET_OPTION}}}}}")
+
+
+async def refresh_shadow_phase_stamp_async(
+    monitor, shadow_pane: str, followed_pane: str, signal
+) -> bool:
     """Async sibling of :func:`refresh_shadow_phase_stamp` (t1598).
 
     Same best-effort, never-fatal contract. minimonitor reaches this from
@@ -5303,11 +5471,14 @@ async def refresh_shadow_phase_stamp_async(monitor, shadow_pane: str, signal) ->
     was a round-trip on the event-loop thread. ``format_signal`` is called
     OUTSIDE the ``try`` for the same reason as the sync sibling: it is total, and
     a broad ``except`` around it would turn a real defect into a silent no-op.
+    Binding-guarded exactly like the sync sibling (t2449).
     """
-    if not shadow_pane or signal is None:
+    if (not shadow_pane or signal is None
+            or not followed_pane
+            or normalize_shadow_target(followed_pane) != followed_pane):
         return False
     line = workflow_phase.format_signal(signal)
-    args = _shadow_phase_stamp_args(shadow_pane, line)
+    args = _shadow_phase_stamp_args(shadow_pane, followed_pane, line)
     try:
         rc, _ = await monitor.tmux_run_async(args)
     except Exception:

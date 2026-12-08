@@ -1582,7 +1582,11 @@ detector would ever be reached. `shadow_query_args()` therefore carries
 - `@aitask_shadow_phase` — pane option on the **shadow** pane carrying the
   advisory workflow-phase signal (t1420), written at spawn by
   `monitor_core.spawn_shadow` and re-stamped every tick by both monitor TUIs via
-  `refresh_shadow_phase_stamp`. Not user configuration: it is machinery, listed
+  `refresh_shadow_phase_stamp`. The write is an `if-shell -F` on the shadow's
+  `@aitask_shadow_target` still naming the followed pane, read the way discovery
+  reads it (surrounding whitespace ignored, Unicode spaces included) and evaluated when tmux runs it, so
+  a shadow pane re-bound to another agent after the listing that named it is
+  never written. Not user configuration: it is machinery, listed
   here beside the other `@aitask_shadow_*` options so the family is discoverable.
   Read with `aitask_shadow_capture.sh --phase`.
 
@@ -1780,6 +1784,26 @@ would freeze at spawn, while the shadow re-reads on every refetch.
 shadows — and unlike the `@aitask_shadow_target` stamp, which kills the pane on
 failure, it is best-effort: an advisory hint must never be able to destroy a
 shadow.
+
+**Where a tick finds the shadow.** A minimonitor subscribed to the status
+stream reads the stream's verdict (`MonitorClient.published_shadow`) instead of
+running `list-panes -a` every tick. The server publishes the shadow bindings it
+parsed in discovery (`discovery.shadow_evidence`, see
+`monitor_status_protocol.md`), including shadows whose capture failed and frozen
+stand-ins with a retained marker. "No shadow" is trusted only when every scanned
+session listed, no row was rejected and the client is not resynchronizing after
+a stream gap; "this shadow" only when the published
+record is the newest bound pane. In every other case, and whenever the stream
+is unserved or the review loop is armed, the tick uses the direct
+`find_shadow_pane_info_async` query.
+Stream evidence never reaches an armed loop: a tick whose loop armed while it
+was in flight skips the loop service and discards its freshness read, and the
+read recency is keyed to the (followed, shadow) pair it was measured for, so
+`L` measures the pair it resolved and never inherits another shadow's
+verdict. Known limit: a shadow moved by hand into a session no project maps to
+is not scanned, so the unarmed per-tick reader (offer toast, stale banner,
+phase stamp) does not see it; arming, `c` and the launch guards keep the
+server-wide direct query.
 
 The shadow reads it with `aitask_shadow_capture.sh --phase [<task_id>]` — one
 line, always exit 0, never refusing — and uses it as the middle rung of

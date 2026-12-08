@@ -1630,11 +1630,23 @@ class ConsumerTableTests(unittest.TestCase):
         import tempfile as _tf
         from monitor import minimonitor_app as mm
         mon = mc.TmuxMonitor(session="s", all_sessions=False)
-        out = model_render(mon._WINDOW_PANES_FORMAT, [ct_mm(), ct_tui()])
+        # Since t2449 the check reads the tick's own-window listing
+        # (`_update_own_window_info`), so the tick is driven the way
+        # `_refresh_data` drives it — the check alone would pass vacuously on
+        # an unconfirmed identity.
+        out = model_render(mm.OWN_WINDOW_LISTING_FORMAT,
+                           [dict(p, window_id="@1") for p in (ct_mm(), ct_tui())])
+        listings: list = []
 
         async def run_async(args, timeout=5.0):
+            listings.append(args)
             return 0, out
         mon.tmux_run_async = run_async
+
+        async def tick(app):
+            app._own_identity_confirmed = await app._update_own_window_info()
+            await app._check_auto_close()
+
         with _tf.TemporaryDirectory() as d:
             app = mm.MiniMonitorApp(session="s", project_root=Path(d))
             app._monitor = mon
@@ -1643,7 +1655,12 @@ class ConsumerTableTests(unittest.TestCase):
             app.exit = lambda *a, **kw: exits.append(True)
             with patch.dict(os.environ, {"TMUX_PANE": CT_MM}):
                 for _ in range(mm.AUTO_CLOSE_CONFIRMATIONS + 2):
-                    asyncio.run(app._check_auto_close())
+                    asyncio.run(tick(app))
+                # Positive control: the listing really validated, and it
+                # really holds both panes — so the reset below is the TUI's.
+                self.assertTrue(app._own_identity_confirmed)
+                self.assertEqual(app._own_window_pane_ids,
+                                 frozenset({CT_MM, CT_TUI}))
         self.assertEqual(exits, [])
         self.assertEqual(app._empty_window_streak, 0)
 

@@ -431,6 +431,7 @@ Not on the wire:
 | `enumerated` | array of strings | yes | `last_enumerated_sessions()`: the sessions scanned this generation. Not the same as the keys of `sessions`. |
 | `agents` | array of pairs | yes | `last_discovered_agents()`: `[session, window]` of every agent window listed, captured or not. |
 | `windows` | array of windows | yes | `last_discovered_panes()`: every pane of every agent window, helper panes included. |
+| `shadow_evidence` | shadow evidence | no | `last_shadow_evidence()`: the shadow bindings this generation's listing showed. Omitted by a producer that has none; a client then cannot prove a shadow absent. |
 
 <!-- schema:object discovery.window -->
 | Member | Type | Required | Meaning |
@@ -445,6 +446,21 @@ Not on the wire:
 | `id` | pane id | yes | Pane id. |
 | `pid` | integer | yes | The pane's process id. |
 | `dead` | bool | yes | `#{pane_dead}`. |
+
+<!-- schema:object discovery.shadow_evidence -->
+| Member | Type | Required | Meaning |
+|---|---|---|---|
+| `scanned` | array of strings | yes | The sessions this pass tried to list. A session here but not in `enumerated` failed to list. |
+| `complete` | bool | yes | False when the parse rejected a listing row (unexpected field count, e.g. a tab in a window name), so a marker may be missing. |
+| `bindings` | map of pane id to pane id | yes | Every pane whose `@aitask_shadow_target` is a well-formed pane id once surrounding whitespace is removed, mapped to that id. Read from the listing before capture: a shadow whose capture failed, and a frozen stand-in with a retained marker, are included. Malformed markers are left out. |
+
+A subscriber may treat "no shadow for followed pane `F`" as proven only when
+it is not resynchronizing after a gap (the state it holds then predates the
+gap), `shadow_evidence` is present, `complete` is true, every `scanned` session
+is in `enumerated`, and no binding names `F`. It may use the `shadows` record for `F`
+only when that record's pane is the newest (highest `%N`) pane bound to `F`.
+In any other case it asks tmux directly. Sessions the producer does not scan
+are not covered: a shadow moved by hand into one is not in `bindings`.
 
 - **`control_state`** — `TmuxMonitor.control_state`: today one of `connected`,
   `reconnecting`, `fallback`, `stopped`. Open string; display it as given.

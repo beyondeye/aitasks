@@ -171,6 +171,10 @@ class FakeProducer:
     def last_discovered_panes(self):
         return {}
 
+    def last_shadow_evidence(self):
+        # t2449: None = the producer offers no shadow-binding evidence.
+        return getattr(self, "shadow_evidence", None)
+
     def control_state(self):
         return SimpleNamespace(value="connected")
 

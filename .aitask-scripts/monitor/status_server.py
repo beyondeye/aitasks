@@ -1041,7 +1041,7 @@ class StatusServer:
             parked=self._global_parked,
             discovery=sp.discovery_member(
                 monitor.last_enumerated_sessions(), monitor.last_discovered_agents(),
-                monitor.last_discovered_panes()),
+                monitor.last_discovered_panes(), monitor.last_shadow_evidence()),
             control_state=monitor.control_state().value,
         )
 

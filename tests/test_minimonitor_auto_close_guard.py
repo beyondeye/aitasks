@@ -231,8 +231,64 @@ class DiscoverWindowPanesAsyncContractTests(
 
 
 # ---------------------------------------------------------------------------
-# Layer 2 — the decision: real _check_auto_close, real rc plumbing
+# Layer 2 — the decision: real _update_own_window_info + _check_auto_close
 # ---------------------------------------------------------------------------
+#
+# Since t2449 the streak counts the tick's OWN-WINDOW listing
+# (`list-panes -t $TMUX_PANE -F OWN_WINDOW_LISTING_FORMAT`, validated whole by
+# `parse_own_window_listing`) instead of a second `list-panes` of the same
+# window, and the tick that would exit re-observes the window first. A "tick"
+# here is exactly what `_refresh_data` does: withdraw the confirmation, re-read
+# the own window, then run the check.
+
+def own_row(pane_id: str, window_id: str = OWN_WINDOW_ID) -> str:
+    return "\t".join([pane_id, window_id, OWN_WINDOW_INDEX, OWN_WINDOW])
+
+
+OWN_ALONE = own_row(OWN_PANE) + "\n"
+OWN_WITH_SIBLING = own_row(OWN_PANE) + "\n" + own_row(SIBLING_PANE) + "\n"
+#: A sibling record that lost two fields: the listing does not validate.
+OWN_LISTING_TRUNCATED_SIBLING = (own_row(OWN_PANE) + "\n"
+                              + "\t".join([SIBLING_PANE, OWN_WINDOW_ID]) + "\n")
+OWN_WITHOUT_OWN = own_row(SIBLING_PANE) + "\n"
+#: Our pane alone, but in another window (moved by `break-pane`).
+OWN_ALONE_ELSEWHERE = own_row(OWN_PANE, "@8") + "\n"
+
+
+class _OwnListingMonitor:
+    """The tick's tmux surface: every `list-panes` consumes the next scripted
+    reply (the last repeats); anything else answers `(1, "")`. Records each
+    `list-panes` so the fork budget is asserted, and poisons the per-window
+    discovery the check no longer uses."""
+
+    def __init__(self, *replies) -> None:
+        self.queue = list(replies)
+        self.listings: list[list[str]] = []
+        self.on_listing = None
+
+    async def tmux_run_async(self, args, timeout=5.0):
+        if args[:1] != ["list-panes"]:
+            return 1, ""
+        self.listings.append(list(args))
+        if self.on_listing is not None:
+            self.on_listing(len(self.listings))
+        reply = self.queue.pop(0) if len(self.queue) > 1 else self.queue[0]
+        if isinstance(reply, BaseException):
+            raise reply
+        return reply
+
+    async def discover_window_panes_async(self, window_id):
+        raise AssertionError("auto-close must not list the window again (t2449)")
+
+    def discover_window_panes(self, window_id):
+        raise AssertionError("sync discover_window_panes called")
+
+
+async def _tick(app) -> None:
+    app._own_identity_confirmed = False
+    app._own_identity_confirmed = await app._update_own_window_info()
+    await app._check_auto_close()
+
 
 class AutoCloseDecisionTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -242,24 +298,27 @@ class AutoCloseDecisionTests(unittest.TestCase):
         self._env.start()
         self.addCleanup(self._env.stop)
 
-    def app(self, *replies: tuple[int, str]):
+    def app(self, *replies):
         """A real MiniMonitorApp (real `__init__`) with `exit` recorded."""
         app = MiniMonitorApp(session=SESSION, project_root=Path(self._tmp.name))
-        app._monitor = monitor_replying(*replies)
+        app._monitor = _OwnListingMonitor(*replies)
         app._own_window_id = OWN_WINDOW_ID
         exits: list[bool] = []
         app.exit = lambda *a, **kw: exits.append(True)
         return app, exits
 
+    def ticks(self, app, n: int) -> None:
+        for _ in range(n):
+            asyncio.run(_tick(app))
+
     def test_init_starts_the_streak_at_zero(self):
-        app, _ = self.app((0, ALONE))
+        app, _ = self.app((0, OWN_ALONE))
         self.assertEqual(app._empty_window_streak, 0)
 
     def test_repeated_transport_failure_never_exits(self):
         """The incident: every tick times out, for as long as the stall lasts."""
         app, exits = self.app((-1, ""))
-        for _ in range(5):
-            asyncio.run(app._check_auto_close())
+        self.ticks(app, 5)
         self.assertEqual(
             exits, [],
             "the companion quit on an observation it could not make — t1446",
@@ -268,82 +327,136 @@ class AutoCloseDecisionTests(unittest.TestCase):
 
     def test_repeated_tmux_error_never_exits(self):
         app, exits = self.app((1, ""))
-        for _ in range(5):
-            asyncio.run(app._check_auto_close())
+        self.ticks(app, 5)
         self.assertEqual(exits, [])
 
     def test_dropped_sibling_row_never_exits(self):
         """A self-sighting rule alone would wave this through: our row is there."""
-        app, exits = self.app((0, OWN_PLUS_TRUNCATED_SIBLING))
-        for _ in range(5):
-            asyncio.run(app._check_auto_close())
+        app, exits = self.app((0, OWN_LISTING_TRUNCATED_SIBLING))
+        self.ticks(app, 5)
         self.assertEqual(
             exits, [],
             "a truncated sibling row was treated as a verified empty window",
         )
 
     def test_exit_requires_two_consecutive_verified_empty(self):
-        app, exits = self.app((0, ALONE))
-        asyncio.run(app._check_auto_close())
+        app, exits = self.app((0, OWN_ALONE))
+        self.ticks(app, 1)
         self.assertEqual(exits, [], "exited on a single verified-empty observation")
         self.assertEqual(app._empty_window_streak, 1)
-        asyncio.run(app._check_auto_close())
+        self.ticks(app, 1)
         self.assertEqual(len(exits), 1)
 
     def test_an_unverifiable_tick_resets_the_streak(self):
+        """Also the `confirmed_only=True` guard: the failed tick leaves the
+        previous tick's membership `{own}` in place, and counting it would
+        close the companion on tick 2."""
         app, exits = self.app(
-            (0, ALONE), (-1, ""), (0, ALONE), (0, ALONE),
+            (0, OWN_ALONE), (-1, ""), (0, OWN_ALONE), (0, OWN_ALONE),
+            (0, OWN_ALONE),
         )
-        asyncio.run(app._check_auto_close())          # streak 1
-        asyncio.run(app._check_auto_close())          # tmux stalled -> streak 0
+        self.ticks(app, 1)                            # streak 1
+        self.ticks(app, 1)                            # tmux stalled -> streak 0
         self.assertEqual(app._empty_window_streak, 0)
-        asyncio.run(app._check_auto_close())          # streak 1 again
+        self.assertEqual(exits, [])
+        self.ticks(app, 1)                            # streak 1 again
         self.assertEqual(
             exits, [],
             "the streak survived a failed observation — two verified-empty "
             "sightings must be CONSECUTIVE",
         )
-        asyncio.run(app._check_auto_close())          # streak 2
+        self.ticks(app, 1)                            # streak 2 (+ late listing)
         self.assertEqual(len(exits), 1)
 
     def test_a_live_sibling_resets_the_streak(self):
-        app, exits = self.app((0, ALONE), (0, WITH_SIBLING), (0, ALONE))
-        for _ in range(3):
-            asyncio.run(app._check_auto_close())
+        app, exits = self.app((0, OWN_ALONE), (0, OWN_WITH_SIBLING), (0, OWN_ALONE))
+        self.ticks(app, 3)
         self.assertEqual(exits, [])
         self.assertEqual(app._empty_window_streak, 1)
 
     def test_a_sibling_pane_never_exits(self):
-        app, exits = self.app((0, WITH_SIBLING))
-        for _ in range(5):
-            asyncio.run(app._check_auto_close())
+        app, exits = self.app((0, OWN_WITH_SIBLING))
+        self.ticks(app, 5)
         self.assertEqual(exits, [])
 
     def test_a_listing_without_our_own_pane_never_exits(self):
-        app, exits = self.app((0, WITHOUT_OWN))
-        for _ in range(5):
-            asyncio.run(app._check_auto_close())
+        app, exits = self.app((0, OWN_WITHOUT_OWN))
+        self.ticks(app, 5)
         self.assertEqual(
             exits, [],
             "a listing that does not mention us is not a self-sighting",
         )
 
     def test_no_tmux_pane_in_the_environment_never_exits(self):
-        app, exits = self.app((0, ALONE))
+        app, exits = self.app((0, OWN_ALONE))
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("TMUX_PANE", None)
-            for _ in range(5):
-                asyncio.run(app._check_auto_close())
+            self.ticks(app, 5)
         self.assertEqual(exits, [])
 
     def test_the_confirmation_count_is_the_module_constant(self):
         """Pin the wiring, so bumping the constant cannot silently no-op."""
-        app, exits = self.app((0, ALONE))
-        for _ in range(AUTO_CLOSE_CONFIRMATIONS - 1):
-            asyncio.run(app._check_auto_close())
+        app, exits = self.app((0, OWN_ALONE))
+        self.ticks(app, AUTO_CLOSE_CONFIRMATIONS - 1)
         self.assertEqual(exits, [])
-        asyncio.run(app._check_auto_close())
+        self.ticks(app, 1)
         self.assertEqual(len(exits), 1)
+
+    # -- the late confirmation (t2449) ---------------------------------------
+
+    def _late(self, late_reply):
+        """Two solitary tick listings; the would-exit tick's late listing is
+        ``late_reply``. Returns ``(exits, streak)``."""
+        app, exits = self.app((0, OWN_ALONE), (0, OWN_ALONE), late_reply,
+                              (0, OWN_ALONE))
+        self.ticks(app, 2)
+        return app, exits
+
+    def test_a_sibling_in_the_late_listing_prevents_the_exit(self):
+        app, exits = self._late((0, OWN_WITH_SIBLING))
+        self.assertEqual(exits, [], "exited although a sibling joined mid-tick")
+        self.assertEqual(app._empty_window_streak, 0)
+
+    def test_a_failed_late_listing_prevents_the_exit(self):
+        for reply in ((-1, ""), (1, ""), (0, ""), (0, OWN_LISTING_TRUNCATED_SIBLING),
+                      (0, OWN_WITHOUT_OWN)):
+            with self.subTest(reply=reply):
+                app, exits = self._late(reply)
+                self.assertEqual(exits, [])
+                self.assertEqual(app._empty_window_streak, 0)
+
+    def test_a_raising_late_listing_prevents_the_exit(self):
+        app, exits = self._late(RuntimeError("transport"))
+        self.assertEqual(exits, [])
+
+    def test_a_late_listing_in_another_window_prevents_the_exit(self):
+        app, exits = self._late((0, OWN_ALONE_ELSEWHERE))
+        self.assertEqual(exits, [], "our pane moved; that window is not ours")
+
+    def test_alone_in_both_listings_exits(self):
+        app, exits = self._late((0, OWN_ALONE))
+        self.assertEqual(len(exits), 1)
+
+    def test_the_late_listing_mutates_no_identity_field(self):
+        app, _ = self._late((0, OWN_ALONE_ELSEWHERE))
+        self.assertEqual(app._own_window_id, OWN_WINDOW_ID)
+        self.assertEqual(app._own_window_pane_ids, frozenset({OWN_PANE}))
+
+    def test_fork_budget(self):
+        """One `list-panes` per ordinary tick; the exit tick adds one."""
+        app, exits = self.app((0, OWN_ALONE))
+        self.ticks(app, 1)
+        self.assertEqual(len(app._monitor.listings), 1)
+        self.ticks(app, 1)
+        self.assertEqual(len(exits), 1)
+        self.assertEqual(len(app._monitor.listings), 3)
+        for args in app._monitor.listings:
+            self.assertEqual(args[:3], ["list-panes", "-t", OWN_PANE])
+
+    def test_a_sibling_tick_costs_one_listing(self):
+        app, _ = self.app((0, OWN_WITH_SIBLING))
+        self.ticks(app, 4)
+        self.assertEqual(len(app._monitor.listings), 4)
 
 
 # ---------------------------------------------------------------------------
@@ -362,37 +475,26 @@ def _pane_snapshot(window: str, pane_id: str, window_index: str) -> PaneSnapshot
     )
 
 
-class _TickMonitor:
-    """Tick surface for `_refresh_data`, with the REAL window discovery.
-
-    `discover_window_panes` is `TmuxMonitor`'s own implementation bound to a
-    real instance whose `tmux_run` is scripted — so layer 3 exercises the same
-    rc → decision chain as layer 2, through a real refresh cycle.
-    """
+class _TickMonitor(_OwnListingMonitor):
+    """Tick surface for `_refresh_data`: the own-window listing is scripted
+    (the REAL `_update_own_window_info` and `_check_auto_close` read it), and
+    `capture_all_async` can run a hook — the moment a sibling may join while
+    the tick awaits its capture."""
 
     multi_session = False
 
-    def __init__(self, root: Path, *replies: tuple[int, str]) -> None:
+    def __init__(self, root: Path, *replies) -> None:
+        super().__init__(*replies)
         self._mapping = {SESSION: root}
-        self._real = monitor_replying(*replies)
+        self.during_capture = None
         self.snaps = [
             _pane_snapshot(OWN_WINDOW, OWN_PANE, OWN_WINDOW_INDEX),
             _pane_snapshot("agent-elsewhere", "%9", "2"),
         ]
 
-    async def discover_window_panes_async(self, window_id):
-        return await self._real.discover_window_panes_async(window_id)
-
-    # `_update_own_window_info` runs for real; a failed query makes it keep the
-    # window id it already has, which is what happens during a stall.
-    async def tmux_run_async(self, args, timeout=5.0): return (1, "")
-
     # Poison pills (t1598): the refresh path moved onto the async gateway, so a
     # sync round-trip reappearing here must fail loudly rather than silently
     # blocking the event loop again.
-    def discover_window_panes(self, window_id):
-        raise AssertionError("sync discover_window_panes called during refresh")
-
     def tmux_run(self, args, timeout=5.0):
         raise AssertionError(f"sync tmux_run called during refresh: {args}")
 
@@ -400,6 +502,8 @@ class _TickMonitor:
         raise AssertionError("sync session mapping called during refresh")
 
     async def capture_all_async(self):
+        if self.during_capture is not None:
+            self.during_capture()
         return {s.pane.pane_id: s for s in self.snaps}
 
     async def get_session_to_project_mapping_async(self): return self._mapping
@@ -433,7 +537,7 @@ class RefreshCycleWiringTests(unittest.TestCase):
         self._env.start()
         self.addCleanup(self._env.stop)
 
-    def _instrument(self, app, *replies: tuple[int, str]) -> list[bool]:
+    def _instrument(self, app, *replies) -> list[bool]:
         """Isolate everything EXCEPT the auto-close path under test.
 
         `_own_window_id` stays set and `_check_auto_close` stays real — those
@@ -458,69 +562,70 @@ class RefreshCycleWiringTests(unittest.TestCase):
         app.exit = lambda *a, **kw: exits.append(True)
         return exits
 
-    def test_stalled_tmux_tick_does_not_close_the_app(self):
-        """Three real refresh cycles under a tmux that answers nothing."""
+    def _run(self, replies, ticks, setup=None):
         seen: list = []
 
         async def runner():
             app = MiniMonitorApp(session=SESSION, project_root=self.root)
             async with app.run_test(size=(40, 30)) as pilot:
-                exits = self._instrument(app, (-1, ""))
-                for _ in range(3):
+                exits = self._instrument(app, *replies)
+                if setup is not None:
+                    setup(app)
+                for _ in range(ticks):
                     await app._refresh_data()
                     await pilot.pause()
-                seen.append((list(exits), app.is_running, app._empty_window_streak))
+                    seen.append(list(exits))
+                seen.append((app.is_running, app._empty_window_streak,
+                             len(app._monitor.listings)))
 
         asyncio.run(runner())
-        exits, running, streak = seen[0]
+        return seen
+
+    def test_stalled_tmux_tick_does_not_close_the_app(self):
+        """Three real refresh cycles under a tmux that answers nothing."""
+        seen = self._run([(-1, "")], 3)
         self.assertEqual(
-            exits, [],
+            seen[2], [],
             "a stalled tmux closed the companion through a real refresh tick",
         )
+        running, streak, _ = seen[3]
         self.assertTrue(running)
         self.assertEqual(streak, 0)
 
     def test_a_verified_empty_window_closes_the_app_after_two_ticks(self):
         """The companion must still do its job — auto-close is not disabled."""
-        seen: list = []
-
-        async def runner():
-            app = MiniMonitorApp(session=SESSION, project_root=self.root)
-            async with app.run_test(size=(40, 30)) as pilot:
-                exits = self._instrument(app, (0, ALONE))
-                await app._refresh_data()
-                await pilot.pause()
-                seen.append(list(exits))
-                await app._refresh_data()
-                await pilot.pause()
-                seen.append(list(exits))
-
-        asyncio.run(runner())
+        seen = self._run([(0, OWN_ALONE)], 2)
         self.assertEqual(seen[0], [], "closed on a single tick")
         self.assertEqual(len(seen[1]), 1,
                          "auto-close never fired through a real refresh cycle")
+        self.assertEqual(seen[2][2], 3, "two tick listings + one late listing")
 
     def test_a_stall_between_two_empty_ticks_defers_the_close(self):
         """The streak must be reset by the tick, not just by a direct call."""
-        seen: list = []
+        seen = self._run(
+            [(0, OWN_ALONE), (-1, ""), (0, OWN_ALONE), (0, OWN_ALONE)], 4)
+        self.assertEqual(seen[2], [], "a stalled tick did not reset the streak")
+        self.assertEqual(len(seen[3]), 1)
 
-        async def runner():
-            app = MiniMonitorApp(session=SESSION, project_root=self.root)
-            async with app.run_test(size=(40, 30)) as pilot:
-                exits = self._instrument(
-                    app, (0, ALONE), (-1, ""), (0, ALONE), (0, ALONE),
-                )
-                for _ in range(3):
-                    await app._refresh_data()
-                    await pilot.pause()
-                seen.append(list(exits))
-                await app._refresh_data()
-                await pilot.pause()
-                seen.append(list(exits))
+    def test_a_sibling_arriving_during_the_capture_prevents_the_exit(self):
+        """The would-exit tick's listing is taken BEFORE its awaited capture; a
+        sibling joining during that await must still keep the companion."""
+        def setup(app):
+            mon = app._monitor
 
-        asyncio.run(runner())
-        self.assertEqual(seen[0], [], "a stalled tick did not reset the streak")
-        self.assertEqual(len(seen[1]), 1)
+            def join():
+                # Only on the second tick: from now on the window holds a
+                # sibling, so the late listing sees it.
+                if len(mon.listings) == 2:
+                    mon.queue = [(0, OWN_WITH_SIBLING)]
+            mon.during_capture = join
+
+        seen = self._run([(0, OWN_ALONE)], 2, setup)
+        self.assertEqual(seen[1], [], "exited on a listing that predated a join")
+        running, streak, listings = seen[2]
+        self.assertTrue(running)
+        self.assertEqual(streak, 0)
+        self.assertEqual(listings, 3)
 
 
 if __name__ == "__main__":

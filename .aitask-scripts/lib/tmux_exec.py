@@ -408,6 +408,26 @@ def window_target(session: str, window: str | int) -> str:
     return f"={session}:{window}"
 
 
+def tmux_quote(s: str) -> str:
+    r"""Quote a string as ONE word for tmux's own command lexer.
+
+    For a command tmux parses itself — the branch of ``if-shell``, which the
+    server reads as a command line. Double quotes with ``\``, ``"``, ``$`` and
+    ``~`` escaped: tmux single quotes cannot carry a single quote, an unescaped
+    ``$NAME`` is expanded from the environment, and a ``~`` that starts the word
+    is expanded to a home directory even inside double quotes (``\~`` is a
+    literal ``~`` anywhere). Round-trip measured on tmux 3.8 for a
+    ``set-option`` value containing ``' " $ \ ; # #{…} ~ , } |``, a leading
+    ``~/``, ``$3``, a trailing backslash and multibyte text, through both the
+    subprocess and the control-client route (t2449,
+    ``tests/test_shadow_phase_stamp_guard_live.py``); and for a
+    ``respawn-pane`` command (t1773, as ``agent_frozen_ops.tmux_quote``, which
+    predates the ``~`` escape).
+    """
+    return '"' + (s.replace("\\", "\\\\").replace('"', '\\"')
+                  .replace("$", "\\$").replace("~", "\\~")) + '"'
+
+
 # -- The control-client helper session (t2051) ----------------------------------
 #
 # tmux takes a pane's default fg/bg (what it answers to OSC 10/11) from the FIRST

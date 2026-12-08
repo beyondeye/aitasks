@@ -411,10 +411,18 @@ DISCOVERY_WINDOW_SCHEMA = {
     "window": (REQ, _v_str()),
     "panes": (REQ, _v_list(_v_object(DISCOVERY_PANE_SCHEMA))),
 }
+SHADOW_EVIDENCE_SCHEMA = {
+    "scanned": (REQ, _v_list(_v_str())),
+    "complete": (REQ, _v_bool),
+    "bindings": (REQ, _v_map(_v_pane_id, _v_pane_id)),
+}
 DISCOVERY_SCHEMA = {
     "enumerated": (REQ, _v_list(_v_str())),
     "agents": (REQ, _v_list(_v_pair)),
     "windows": (REQ, _v_list(_v_object(DISCOVERY_WINDOW_SCHEMA))),
+    # Optional (t2449): an older producer omits it, and a newer client reads
+    # the absence as "cannot prove", never as "no shadow".
+    "shadow_evidence": (OPT, _v_object(SHADOW_EVIDENCE_SCHEMA)),
 }
 
 #: Nested objects, by the name the spec's tables use.
@@ -428,6 +436,7 @@ OBJECT_SCHEMAS = {
     "discovery": DISCOVERY_SCHEMA,
     "discovery.window": DISCOVERY_WINDOW_SCHEMA,
     "discovery.pane": DISCOVERY_PANE_SCHEMA,
+    "discovery.shadow_evidence": SHADOW_EVIDENCE_SCHEMA,
 }
 
 
@@ -879,10 +888,12 @@ def sessions_member(mapping: dict, names: dict | None = None) -> dict:
     return out
 
 
-def discovery_member(enumerated, agents, panes_by_window) -> dict:
+def discovery_member(enumerated, agents, panes_by_window, shadow_evidence=None) -> dict:
     """The ``discovery`` member from the producer's same-generation facts:
     ``last_enumerated_sessions()``, ``last_discovered_agents()`` and
-    ``last_discovered_panes()`` (``{(session, window): [(id, pid, dead), …]}``)."""
+    ``last_discovered_panes()`` (``{(session, window): [(id, pid, dead), …]}``),
+    plus ``last_shadow_evidence()`` (t2449) when the producer has one — omitted
+    otherwise, never sent as an empty stand-in."""
     windows = []
     for (session, window) in sorted(panes_by_window or {}):
         rows = sorted(panes_by_window[(session, window)], key=lambda r: _pane_num(r[0]))
@@ -892,11 +903,20 @@ def discovery_member(enumerated, agents, panes_by_window) -> dict:
             "panes": [{"id": pid, "pid": int(ppid), "dead": bool(dead)}
                       for pid, ppid, dead in rows],
         })
-    return {
+    out = {
         "enumerated": sorted(enumerated or ()),
         "agents": sorted([s, w] for s, w in (agents or ())),
         "windows": windows,
     }
+    if shadow_evidence is not None:
+        out["shadow_evidence"] = {
+            "scanned": sorted(shadow_evidence.get("scanned") or ()),
+            "complete": bool(shadow_evidence.get("complete")),
+            "bindings": {k: shadow_evidence["bindings"][k]
+                         for k in sorted(shadow_evidence.get("bindings") or {},
+                                         key=_pane_num)},
+        }
+    return out
 
 
 def _sorted_ids(ids) -> list[str]:

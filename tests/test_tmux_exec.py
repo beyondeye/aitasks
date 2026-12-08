@@ -762,6 +762,27 @@ class TestControlLineParity(unittest.TestCase):
         self.assertIn(b'"/tmp/pr\xc3\x83\xc2\xb3j"', whole)
 
 
+class TestControlDollarParity(unittest.TestCase):
+    """A ``$`` reaches tmux literally on the control route, as on the
+    subprocess route (t2449): tmux expands ``$NAME`` inside double quotes."""
+
+    def test_dollar_is_escaped(self):
+        from monitor.monitor_core import _quote_arg
+        self.assertEqual(_quote_arg("$HOME ${X} $3"), r'"\$HOME \${X} \$3"')
+
+    def test_tilde_is_escaped(self):
+        # tmux expands a word-initial `~` even inside double quotes.
+        from monitor.monitor_core import _quote_arg
+        self.assertEqual(_quote_arg("~/x a~b"), r'"\~/x a\~b"')
+        self.assertEqual(tmux_exec.tmux_quote("~/x $H"), r'"\~/x \$H"')
+
+    def test_escape_order_keeps_backslash_dollar_literal(self):
+        # `\$` in the value must stay a backslash then a literal dollar:
+        # backslashes are doubled BEFORE the dollar is escaped.
+        from monitor.monitor_core import _quote_arg
+        self.assertEqual(_quote_arg("\\$X"), r'"\\\$X"')
+
+
 class TestClientFlag(unittest.TestCase):
     """``-u`` comes first, ahead of the socket flag, on every argv builder."""
 

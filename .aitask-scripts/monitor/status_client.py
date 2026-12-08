@@ -331,6 +331,9 @@ class MonitorClient:
         self._snap_cache: dict | None = None
         self._shadow_cache: dict | None = None
         self._record_index: dict | None = None
+        #: ``(proven, newest bound pane by followed pane)`` for the applied
+        #: generation (t2449); rebuilt lazily after every apply.
+        self._shadow_evidence: tuple[bool, dict] | None = None
         self._local_control_on = False
         #: Every local ``start_control_client`` still running. NEVER cancelled:
         #: cancelling one while it awaits ``to_thread(backend.start)`` abandons
@@ -895,6 +898,7 @@ class MonitorClient:
         self._snap_cache = None
         self._shadow_cache = None
         self._record_index = None
+        self._shadow_evidence = None
 
     def _seed_cache(self) -> None:
         seed = getattr(self._local, "seed_pane_cache", None)
@@ -1099,6 +1103,64 @@ class MonitorClient:
         if self._mode in _SUBSCRIBED:
             return None
         return self._local.get_shadow_snapshot(followed_pane_id)
+
+    def _shadow_evidence_view(self) -> tuple[bool, dict]:
+        """``(proven, {followed pane: newest bound pane})`` for the applied
+        generation, built once from the ``discovery.shadow_evidence`` member and
+        ``enumerated`` only — no record copies (t2449)."""
+        if self._shadow_evidence is None:
+            discovery = self._state.discovery
+            evidence = discovery.get("shadow_evidence")
+            proven = (evidence is not None and evidence["complete"]
+                      and set(evidence["scanned"]) <= set(discovery["enumerated"]))
+            newest: dict[str, str] = {}
+            if proven:
+                for pane, target in evidence["bindings"].items():
+                    held = newest.get(target)
+                    if held is None or sp._pane_num(pane) > sp._pane_num(held):
+                        newest[target] = pane
+            self._shadow_evidence = (proven, newest)
+        return self._shadow_evidence
+
+    def published_shadow(self, followed_pane_id: str):
+        """The stream's answer to "which pane is this agent's shadow" (t2449),
+        as ``(verdict, snapshot)``:
+
+        - ``"unserved"`` — no subscription is being served (fallback,
+          connecting, a replay that never subscribed): the stream says nothing;
+        - ``"incomplete"`` — this generation cannot prove the answer: a stream
+          gap is being resynchronized (the held state predates it), the
+          producer sent no shadow evidence (an older server), a listing row was
+          rejected, a scanned session failed to list, or the newest pane bound to
+          the followed pane has no published shadow record (its capture failed,
+          an older duplicate's record is published instead, or it is a frozen
+          stand-in with a retained marker);
+        - ``"absent"`` — proven: every scanned session was listed and no pane's
+          marker names the followed pane;
+        - ``"present"`` — the published shadow record IS the newest bound pane;
+          the snapshot is returned.
+
+        Only ``"absent"`` / ``"present"`` are answers; anything else means ask
+        tmux. **Limit:** sessions the producer does not scan are not covered — a
+        shadow moved by hand into one is invisible here, while the direct
+        ``list-panes -a`` lookup still sees it. ``spawn_shadow`` never places a
+        shadow outside the followed agent's session."""
+        if not self._serving():
+            return "unserved", None
+        if self._resyncing:
+            # A gap was seen: the held state is the last generation before it,
+            # kept only until the reply snapshot replaces it. Not proof of now.
+            return "incomplete", None
+        proven, newest = self._shadow_evidence_view()
+        if not proven:
+            return "incomplete", None
+        bound = newest.get(followed_pane_id)
+        if bound is None:
+            return "absent", None
+        snap = self._shadows_view().get(followed_pane_id)
+        if snap is None or snap.pane.pane_id != bound:
+            return "incomplete", None
+        return "present", snap
 
     def shadow_snapshots(self) -> dict:
         if self._serving():

@@ -144,6 +144,27 @@ class DuplicateGuardTests(unittest.TestCase):
         self.assertTrue(mon.sync_calls, "guard used the sync reader")
 
 
+    def test_a_unicode_padded_binding_still_refuses_a_duplicate(self):
+        """t2449 regression: the lookup strips the marker with str.strip(), so
+        a shadow whose marker carries a no-break or other Unicode space is
+        still found, and no second shadow is offered — on both launch keys."""
+        for marker in ("\u00a0%1", "%1\u202f", "\u2003%1"):
+            for action in ("action_launch_shadow", "action_launch_shadow_pick"):
+                with self.subTest(marker=marker, action=action):
+                    mon = _FakeMon(sync_list=f"%5\t{marker}\tclaude\t4242")
+                    app = _mk_app(mon)
+                    with patch.object(mm, "resolve_dry_run_command",
+                                      return_value="claude /aitask-shadow %1 42"), \
+                         patch.object(mm, "resolve_agent_string",
+                                      return_value="claudecode/opus4_8"), \
+                         patch.object(mm, "spawn_shadow") as spawn:
+                        getattr(app, action)()
+                    self.assertEqual(app.spy_pushed, [], "no dialog on duplicate")
+                    spawn.assert_not_called()
+                    self.assertTrue(any("already running" in m.lower()
+                                        for m, _ in app.spy_notify))
+
+
 class DialogContractTests(unittest.TestCase):
     def _push(self, task_id="42"):
         app = _mk_app(_FakeMon(sync_list=""), task_id=task_id)  # no shadow yet

@@ -568,6 +568,25 @@ class RequestReplyTests(ClientCase):
                          "exactly one resubscribe")
         self.assertIs(c.mode, sc.ClientMode.SERVER)
 
+    async def test_a_resync_never_proves_a_shadow_absent(self):
+        """During a gap the held state is the last generation before it, so
+        `published_shadow` must not answer from it (t2449): the tick asks tmux
+        until the reply snapshot replaces the state."""
+        evidence = {"scanned": [SESSION], "complete": True, "bindings": {}}
+        disc = sp.discovery_member([SESSION], [], {}, evidence)
+        srv = await self.scripted()
+        c = self.client()
+        await self.started_scripted(c, srv, discovery=disc)
+        self.assertEqual(c.published_shadow("%1"), ("absent", None),
+                         "positive control: the snapshot proves absence")
+        srv.write(delta(3))                   # gap after gen 1
+        resub = await srv.expect("subscribe")
+        self.assertTrue(c._resyncing)
+        self.assertEqual(c.published_shadow("%1"), ("incomplete", None))
+        srv.write(snapshot(5, {"%1": rec("%1")}, id=resub["id"], discovery=disc))
+        await wait_until(lambda: not c._resyncing and c._state.gen == 5)
+        self.assertEqual(c.published_shadow("%1"), ("absent", None))
+
     async def test_resync_answered_by_error_fails_the_connection(self):
         srv = await self.scripted()
         c = self.client(resync_timeout=2.0)

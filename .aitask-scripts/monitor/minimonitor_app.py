@@ -170,6 +170,12 @@ class ReadRecency(NamedTuple):
 
     stale: bool | None
     analyzed_at: float | None
+    #: The (followed pane, shadow pane) pair the verdict was measured for
+    #: (t2449). A decision reader (arm's pending work, the loop's stale input)
+    #: uses the verdict only for that exact pair — see ``_recency_for`` — so a
+    #: read of shadow A can never seed or clear work for shadow B.
+    followed: str | None = None
+    shadow: str | None = None
 
 
 #: Read recency before anything has been resolved. Module-level so the property
@@ -1883,6 +1889,9 @@ class MiniMonitorApp(
         # FIRED controller would never see its re-arm edge. The writer sets
         # this; the next committed tick delivers False once and clears it.
         self._loop_stale_false_pending: bool = False
+        # The (followed, shadow) pair the latched False was measured for
+        # (t2449); the loop replays the latch only for that pair.
+        self._loop_stale_false_pair: tuple[str, str] | None = None
         # The hold reason currently displayed, or None (t1606). Edge-trigger
         # state for `_loop_hold`: a hold spans many ticks, so this is what
         # stops one vetoed delivery from toasting and recording on every one
@@ -2554,30 +2563,60 @@ class MiniMonitorApp(
         the 5 s tmux timeout over the edge in every minimonitor at once and they
         all quit within the same second, abandoning the agents they were
         watching.
+
+        **Two halves since t2449.** The streak counts THIS tick's validated
+        own-window listing (``_update_own_window_info``, read through
+        ``_own_members(confirmed_only=True)``) instead of a second ``list-panes``
+        of the same window — one fork per tick fewer. That listing is taken
+        before the tick's awaited server scan and capture, so a sibling can join
+        while they run; the tick that would exit therefore re-observes the
+        window first (:meth:`_late_solitude_confirmed`) and exits only if that
+        late listing still shows this pane alone. Only the exit tick pays the
+        extra fork.
         """
         if self._monitor is None or self._own_window_id is None:
             return
-        observed, panes = await self._monitor.discover_window_panes_async(
-            self._own_window_id
-        )
         own_pane = os.environ.get("TMUX_PANE")
-        if not observed or not own_pane:
-            # tmux failed, or the listing dropped a record (a truncated sibling
-            # row looks exactly like solitude), or we cannot identify our own
-            # pane at all — nothing was verified.
+        members = self._own_members(confirmed_only=True)
+        if (not own_pane or members is None or own_pane not in members
+                or members - {own_pane}):
+            # No verified self-sighting this tick (the listing failed or did not
+            # validate, we cannot identify our own pane, the listing does not
+            # mention us), or other panes remain.
             self._empty_window_streak = 0
             return
-        pane_ids = {p.pane_id for p in panes}
-        if own_pane not in pane_ids:
-            # A complete listing that does not mention us is not a self-sighting.
-            self._empty_window_streak = 0
-            return
-        if pane_ids - {own_pane}:
-            self._empty_window_streak = 0  # other panes remain
-            return
+        if self._empty_window_streak + 1 >= AUTO_CLOSE_CONFIRMATIONS:
+            # Would exit: the tick's listing predates the awaited scan/capture.
+            if not await self._late_solitude_confirmed(own_pane):
+                self._empty_window_streak = 0
+                return
         self._empty_window_streak += 1
         if self._empty_window_streak >= AUTO_CLOSE_CONFIRMATIONS:
             self.exit()
+
+    async def _late_solitude_confirmed(self, own_pane: str) -> bool:
+        """A fresh listing, taken now, that shows ``own_pane`` alone in the
+        window the tick validated (t2449).
+
+        True only when the listing validates whole
+        (:func:`parse_own_window_listing`), its window id is
+        ``_own_window_id`` and its members are exactly ``{own_pane}``. A tmux
+        failure, a timeout, a malformed listing, a moved pane or a sibling all
+        answer False. Mutates nothing — the tick's identity fields belong to
+        ``_update_own_window_info``.
+        """
+        try:
+            rc, stdout = await self._monitor.tmux_run_async(
+                ["list-panes", "-t", own_pane, "-F", OWN_WINDOW_LISTING_FORMAT],
+                timeout=2,
+            )
+        except Exception:  # noqa: BLE001 - an unobserved window never closes us
+            return False
+        if rc != 0:
+            return False
+        parsed = parse_own_window_listing(stdout, own_pane)
+        return (parsed is not None and parsed[0] == self._own_window_id
+                and parsed[3] == frozenset({own_pane}))
 
     async def _seed_own_window_info(self) -> None:
         """Populate `_own_window_{id,index,name}` off the mount path (t1622).
@@ -5645,7 +5684,8 @@ class MiniMonitorApp(
             if info is None:
                 return
             await refresh_shadow_phase_stamp_async(
-                self._monitor, shadow_pane, self._phase_for_snap(snap, info))
+                self._monitor, shadow_pane, snap.pane.pane_id,
+                self._phase_for_snap(snap, info))
 
     @property
     def _shadow_feedback_stale(self) -> bool | None:
@@ -5659,6 +5699,22 @@ class MiniMonitorApp(
         """
         return getattr(self, "_shadow_read_recency", _UNKNOWN_RECENCY).stale
 
+    def _recency_for(
+        self, followed: str | None, shadow: str | None
+    ) -> ReadRecency:
+        """The stored read recency when it was measured for exactly this
+        (followed, shadow) pair, else unknown (t2449).
+
+        A missing id on either side is unknown, never a dereference: the loop
+        service is called with ``snap=None`` when no followed snapshot exists,
+        and that path keeps its existing presence-driven pause/disarm.
+        """
+        recency = getattr(self, "_shadow_read_recency", _UNKNOWN_RECENCY)
+        if (not followed or not shadow
+                or recency.followed != followed or recency.shadow != shadow):
+            return _UNKNOWN_RECENCY
+        return recency
+
     def _shadow_freshness_eps(self) -> float:
         """Epsilon absorbing the monitor's up-to-one-tick detection lag.
 
@@ -5669,7 +5725,7 @@ class MiniMonitorApp(
         return max(2.0, float(getattr(self, "_refresh_seconds", 3)))
 
     async def _update_shadow_freshness(
-        self, shadow_pane: str, followed_pane: str
+        self, shadow_pane: str, followed_pane: str, stream_sourced: bool = False,
     ) -> None:
         """Refresh the shadow's READ-RECENCY verdict (t1104).
 
@@ -5686,18 +5742,30 @@ class MiniMonitorApp(
         the capture the auto-offer already takes every tick. So the banner is
         owned by :meth:`_refresh_shadow_stale_banner`, and this method's only job
         is to keep ``_shadow_read_recency`` current.
+
+        ``stream_sourced`` (t2449): the shadow pane came from the published
+        stream, which only an UNARMED loop may consume. If ``L`` armed the loop
+        while this read was in flight, its result may describe a shadow the new
+        lifecycle does not use, so it is discarded — no recency write, no latch
+        — and the throttle is reset so the next (armed, hence direct) tick reads
+        freshness for its own pair whatever the every-other-tick parity.
         """
         stale, analyzed_at = await compute_shadow_staleness(
             self._monitor, shadow_pane, followed_pane, self._shadow_freshness_eps()
         )
+        if stream_sourced and self._review_loop.armed:
+            self._shadow_freshness_tick = 0
+            return
         if stale is None:
             return  # indeterminate — preserve prior state
-        self._shadow_read_recency = ReadRecency(stale, analyzed_at)
+        self._shadow_read_recency = ReadRecency(
+            stale, analyzed_at, followed_pane, shadow_pane)
         if stale is False:
             # Review-loop edge accumulator (t1159_2, review round 4): a False
             # recorded here may be overwritten before the loop's next
             # committed evidence tick; latch it so the edge is never lost.
             self._loop_stale_false_pending = True
+            self._loop_stale_false_pair = (followed_pane, shadow_pane)
 
     def _refresh_shadow_stale_banner(
         self, snap: PaneSnapshot, shadow_pane: str, capture_text: str
@@ -5721,7 +5789,8 @@ class MiniMonitorApp(
         ageing. A toast is a "new concerns arrived" announcement and re-firing
         it every tick would be wrong; a live banner is the right home.
         """
-        recency = getattr(self, "_shadow_read_recency", _UNKNOWN_RECENCY)
+        # Keyed read (t2449): a banner never shows another shadow's verdict.
+        recency = self._recency_for(snap.pane.pane_id, shadow_pane)
         # Cost gate, mirroring the one inside `compute_shadow_staleness`: with
         # no block on the pane there is no age to compare, so do not query the
         # followed pane's last-change at all.
@@ -6258,8 +6327,28 @@ class MiniMonitorApp(
         # Arm. pending_work covers an episode already pending at arm time via
         # the explicit user action; a fresh arm keeps the work latch closed so
         # an arm-time selection-only redraw cannot fire (review hardening 6).
-        ctrl.arm(pending_work=(self._shadow_feedback_stale is True))
+        #
+        # The verdict must be for THIS pair (t2449). A stored verdict for
+        # another shadow, or none at all, is measured now: arm() seeds the
+        # baseline with output already waiting for review, and a later
+        # stale=True cannot reopen the work latch without a fresh WORK signal,
+        # so a wrong False here could leave that output unreviewed for good.
+        recency = self._recency_for(snap.pane.pane_id, shadow_pane)
+        if recency.stale is None:
+            stale, analyzed_at = await compute_shadow_staleness(
+                self._monitor, shadow_pane, snap.pane.pane_id,
+                self._shadow_freshness_eps())
+            # Lifecycle check BEFORE any write: an overlapping `L` that armed
+            # first owns the stored recency, and must not see it overwritten.
+            if ctrl.armed or ctrl.generation != armed_gen:
+                return
+            if stale is not None:
+                recency = ReadRecency(
+                    stale, analyzed_at, snap.pane.pane_id, shadow_pane)
+                self._shadow_read_recency = recency
+        ctrl.arm(pending_work=(recency.stale is True))
         self._loop_stale_false_pending = False  # pre-arm state, not ours
+        self._loop_stale_false_pair = None
         # Seed the classifier baseline from the arm-time snapshot (review
         # hardening 9): a sub-tick response right after arming must still
         # classify as work on the first tick.
@@ -6443,10 +6532,18 @@ class MiniMonitorApp(
         # re-seeded at the next arm, so True/True is the consumption gate.
         can_consume = (agent_presence is True
                        and bool(shadow_ok and shadow_pane))
-        stale_input = self._shadow_feedback_stale
+        # Keyed reads (t2449): the verdict and the latch count only for the pair
+        # this tick services; anything else is unknown / dropped.
+        loop_pair = (snap.pane.pane_id if snap is not None else None,
+                     shadow_pane if shadow_ok else None)
+        stale_input = self._recency_for(*loop_pair).stale
         if self._loop_stale_false_pending and can_consume:
             self._loop_stale_false_pending = False
-            if stale_input is False:
+            latched_pair = getattr(self, "_loop_stale_false_pair", None)
+            self._loop_stale_false_pair = None
+            if latched_pair != loop_pair:
+                pass  # measured for another pair: dropped, never replayed
+            elif stale_input is False:
                 pass  # the current tick itself delivers the False
             else:
                 # The replay CANNOT auto-disarm, and the block that used to
@@ -7040,7 +7137,8 @@ class MiniMonitorApp(
         # recorded). A combined True driven by block age alone is a positive
         # finding and must be established even when read recency is None.
         if read_stale is not None:
-            self._shadow_read_recency = ReadRecency(read_stale, analyzed_at)
+            self._shadow_read_recency = ReadRecency(
+                read_stale, analyzed_at, snap.pane.pane_id, shadow_pane)
         # The BANNER goes through the t1573 gate; the `stale=` handed to the
         # modal below deliberately does NOT. The picker's warning is about the
         # block the user is looking at right now, which by construction exists
@@ -7086,6 +7184,47 @@ class MiniMonitorApp(
             result, getattr(self, "_concern_pick_task_id", None)
         )
 
+    async def _tick_shadow_lookup(
+        self, snap: PaneSnapshot
+    ) -> tuple[bool, str | None, str, int, str]:
+        """The per-tick shadow lookup: ``find_shadow_pane_info_async``'s tuple
+        plus its source, ``"stream"`` or ``"direct"`` (t2449).
+
+        A subscribed minimonitor reads the status stream's verdict
+        (``MonitorClient.published_shadow``) instead of running ``list-panes -a``
+        every tick. Only a proven answer is used — ``"present"`` or
+        ``"absent"``; an unserved or incomplete stream asks tmux. An ARMED review
+        loop always asks tmux: it makes decisions on the result, and a published
+        listing can be a tick old. The source tag lets the caller keep
+        stream evidence away from a loop armed while the tick was in flight.
+        """
+        followed = snap.pane.pane_id
+        monitor = self._monitor
+        if (isinstance(monitor, MonitorClient)
+                and not self._review_loop.armed):
+            verdict, shadow = monitor.published_shadow(followed)
+            if verdict == "present":
+                return (True, shadow.pane.pane_id, shadow.pane.current_command,
+                        shadow.pane.pane_pid, "stream")
+            if verdict == "absent":
+                return True, None, "", 0, "stream"
+        ok, pane, command, pid = await find_shadow_pane_info_async(
+            monitor, followed)
+        return ok, pane, command, pid, "direct"
+
+    def _stream_evidence_crossed_arming(self, source: str) -> bool:
+        """True when this tick's shadow answer came from the stream but the
+        review loop is armed NOW (``L`` pressed during the tick's awaits).
+
+        Checked synchronously right before each ``_service_review_loop`` call:
+        such a tick skips the service entirely. Feeding it ``shadow_ok=False``
+        is not enough — the service stamps its throttle clock and advances the
+        work baseline before it pauses, which would use up the first work
+        observation after arming. Skipped, the arm-seeded baseline stands and
+        the next (armed, hence direct) tick classifies that output as work.
+        """
+        return source == "stream" and self._review_loop.armed
+
     async def _maybe_offer_concerns(self) -> None:
         """Proactively hint when a fresh, complete concern block appears on the shadow.
 
@@ -7107,9 +7246,8 @@ class MiniMonitorApp(
             # loop pauses rather than reading it as a verified shadow absence.
             await self._service_review_loop(None, False, None, "", None)
             return
-        shadow_ok, shadow_pane, shadow_command, shadow_pid = (
-            await find_shadow_pane_info_async(
-                self._monitor, snap.pane.pane_id))
+        shadow_ok, shadow_pane, shadow_command, shadow_pid, source = (
+            await self._tick_shadow_lookup(snap))
         if not shadow_pane:
             # No shadow (offer path keeps the pre-t1159_2 fail-open collapse:
             # a failed lookup and a verified absence both land here — nothing
@@ -7122,7 +7260,8 @@ class MiniMonitorApp(
             # pane, so a later shadow can never inherit this one's origin phase
             # even if this branch never runs.
             self._shadow_feedback_phase = None
-            await self._service_review_loop(snap, shadow_ok, None, "", None)
+            if not self._stream_evidence_crossed_arming(source):
+                await self._service_review_loop(snap, shadow_ok, None, "", None)
             return
         # Freshness (t1104) — independent of whether a concern block is present,
         # so the warning tracks staleness even when the block is unchanged.
@@ -7133,7 +7272,9 @@ class MiniMonitorApp(
             self, "_shadow_freshness_tick", 0
         ) + 1
         if self._shadow_freshness_tick % 2 == 1:
-            await self._update_shadow_freshness(shadow_pane, snap.pane.pane_id)
+            await self._update_shadow_freshness(
+                shadow_pane, snap.pane.pane_id,
+                stream_sourced=(source == "stream"))
         # Re-stamp the advisory phase on the same pass (t1420). Every tick, not
         # throttled with the freshness check: the shadow re-reads it on every
         # refetch, and a frozen hint is the one failure mode the pane-option
@@ -7142,8 +7283,9 @@ class MiniMonitorApp(
         text = await capture_shadow_text(shadow_pane)
         # Review-loop service, main path (t1159_2): before the text-None
         # return so a failed cleaned capture still services the tick.
-        await self._service_review_loop(
-            snap, shadow_ok, shadow_pane, shadow_command, text, shadow_pid)
+        if not self._stream_evidence_crossed_arming(source):
+            await self._service_review_loop(
+                snap, shadow_ok, shadow_pane, shadow_command, text, shadow_pid)
         if text is None:
             return
         # Combine read recency with block age and repaint, EVERY tick and before
