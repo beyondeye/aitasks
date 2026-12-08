@@ -249,3 +249,208 @@ four at HEAD 3a607a439 and all four still occur:
 
 Current-branch profile: commit the code with the `bug: … (t2438)` message and
 commit the plan through `./ait git`, then archive per Step 9.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-08 00:30)
+- **Requested by user:** two review concerns, both verified before acting.
+  1. (high) `--max-worker-restart 0` gives a false green when a worker dies
+     during collection. Reproduced with xdist 3.8.0: the lane printed "no tests
+     ran", xdist exited 0, and the runner ended `PYTHON SUITE: PASSED`. A
+     mid-run crash was red only because xdist turns the crashed test into a
+     failure; a collection crash has no test to blame. Valid.
+  2. (low) `tests/test_python_runner_worker_crash.sh` kept going after a failed
+     `mktemp -d`. The empty `TMP` resolved the fixture paths to `/fix` and
+     `/carve_out_ran`. Valid.
+- **Changes made:**
+  - `tests/run_all_python_tests.sh`: new `run_lane_phase()`. The xdist lane's
+    stdout is copied to a log through a FIFO with a known `tee` pid. Waiting on
+    a process substitution needs bash 4.4, and the floor is 4.0. xdist's own
+    `pytest_testnodedown` hook prints `[gwN] node down: <error>` for every
+    errored worker and never for a clean shutdown. That line now fails the
+    phase even when xdist exited 0, with a stderr notice naming it. The serial
+    phase is unchanged and still runs.
+  - Further `run_lane_phase()` details:
+    - When the runner's stdout is a terminal and neither `PY_COLORS` nor
+      `NO_COLOR` is set, it exports `PY_COLORS=1`, because pytest now writes to
+      the FIFO, not the terminal.
+    - If the FIFO cannot be created, it warns and runs the lane unchecked.
+  - The test file has a new case, `test_runner_fails_a_collection_time_crash`.
+    A module calls `os._exit` only in gw1 while it collects. The case asserts:
+    - the lane ran;
+    - `[gw1] node down:` was printed;
+    - the runner's notice was printed;
+    - the run did not time out and its rc ≠ 0;
+    - the last line is the FAILED banner;
+    - the carve-out marker exists.
+  - The test file checks the result of `mktemp -d`. If it fails, the file prints
+    FAIL and exits 1 before it writes anything.
+  - Docs paragraph: one added sentence. A worker that dies while collecting
+    tests fails the run too, even though no test failed.
+- **Verification:**
+  - Crash test: 14/14, run 3×. The control printed "hang reproduced" each time.
+  - Contract test: 61/61.
+  - Negative check, using an isolated runner copy with the node-down grep
+    disabled: the collection case fails 3 assertions, including rc 0 →
+    exit-nonzero and the banner. That is the false green, caught.
+  - `TMPDIR=/nonexistent/x`: the test prints FAIL, rc 1, and neither `/fix` nor
+    `/carve_out_ran` exists.
+  - `run_shell_test.sh`: no TMPDIR leftovers.
+  - `shellcheck -S warning`: clean.
+  - Full suite: re-running.
+- **Files affected:** tests/run_all_python_tests.sh, tests/test_python_runner_worker_crash.sh, website/content/docs/development/_index.md
+- **Concern resolutions:** (1) fixed: runner node-down check, regression case and doc sentence; the page was re-reviewed (claims=ok). (2) fixed: mktemp result checked.
+
+### Change Request 2 (2026-12-08)
+- **Requested by user:** two review concerns about Change Request 1's text-based check. Both were verified as valid.
+  1. (high) The capture could silently fail open, giving a false green:
+     - the mkfifo fallback ran the lane unchecked;
+     - a tee failure was ignored;
+     - a grep read error counted as "no crash".
+  2. (medium) The unanchored `node down:` regex matched ordinary output, for
+     example a passing parametrized test whose id was
+     `[gw1] node down: sample event`. That gave a false red, exit 1.
+- **Changes made:** the FIFO, tee and grep check (`run_lane_phase()`) is removed
+  entirely. The verdict now comes from xdist's own event, not from printed text:
+  - New `tests/lib/pytest_xdist_lane.py`. The lane runs `"$PY"
+    tests/lib/pytest_xdist_lane.py <args>` instead of `"$PY" -m pytest <args>`.
+    It calls `pytest.main(args, plugins=[WorkerCrashGuard()])`, so the plugin
+    exists on the controller only.
+  - `WorkerCrashGuard` records `pytest_testnodedown(node, error)` whenever
+    `error` is set. In `pytest_sessionfinish` (trylast) it sets
+    `session.exitstatus` to TESTS_FAILED when that status was OK or
+    NO_TESTS_COLLECTED. pytest returns `session.exitstatus` after the
+    sessionfinish hooks (`_pytest/main.py` wrap_session).
+  - A terminal-summary line names the workers that went down.
+  - The launcher sets `sys.path[0]` to cwd, the same as `-m pytest`. A probe
+    confirmed that the test-visible sys.path is identical to `-m pytest` in the
+    controller and in a worker (t1236 bootstrap honesty).
+  - `tests/test_python_runner_exit_status.sh`:
+    - The stub `pytest` package now models the launcher's interface (`main`,
+      `hookimpl`, `ExitCode`). Both entry points record the same way.
+    - `STUB_PLUGIN_LOG` records the plugins each phase receives. A new
+      assertion pins that the pool phase carries `WorkerCrashGuard` and the
+      serial phase carries none.
+  - `tests/test_python_runner_worker_crash.sh`:
+    - The collection case now asserts the guard's own notice.
+    - New case: a passing test whose id contains `[gw1] node down: sample event`
+      must keep the run green (rc 0, PASSED banner, guard silent).
+- **Verification:**
+  - Crash test: 19/19 in each of 3 runs. The control reported "hang reproduced"
+    each time.
+  - Contract test: 62/62.
+  - Isolation test: pass.
+  - `run_shell_test.sh`: no leftovers.
+  - shellcheck: clean.
+  - Mutant (a), the lane back on `-m pytest`: the collection case fails 3
+    assertions and the contract wiring pin fails.
+  - Mutant (b), the guard ignoring `error`: the lookalike case fails 3
+    assertions.
+  - Docs page: text unchanged, claim re-checked against the new sources
+    (claims=ok).
+- **Files affected:**
+  - tests/lib/pytest_xdist_lane.py (new)
+  - tests/run_all_python_tests.sh
+  - tests/test_python_runner_exit_status.sh
+  - tests/test_python_runner_worker_crash.sh
+- **Concern resolutions:**
+  1. fixed. The text capture is gone; the verdict uses xdist's event, so no
+     capture can fail open.
+  2. fixed. No display text is matched. The lookalike regression case and
+     mutant (b) back this.
+
+### Change Request 3 (2026-12-08)
+- **Requested by user:** one low concern, disposition follow-up. The launcher
+  calls `pytest.main` directly and so bypasses the BrokenPipeError handling in
+  pytest's `console_main()`.
+- **Verified:** with stdout closed after the first line, `-m pytest` exits 1
+  quietly. The launcher prints a BrokenPipeError traceback and exits 120, from
+  the second failed flush at shutdown. Both exits are non-zero, so the verdict
+  is unaffected.
+- **Disposition:** follow-up, as the reviewer set it. Created t2456
+  (enhancement, low/low, followup_kind review_finding) to mirror
+  `console_main()`'s handler and add a closed-pipe check. No code change in
+  t2438.
+
+### Inbox note from t2442 (2026-12-08, advisory)
+- **Defect 2 (routing test):** fixed and committed by t2442 in 4a4ee5222, which
+  touched only tests/test_control_routed_explicit_targets.py. Verified: the file
+  is clean in the checkout and passes 17/17 at HEAD. This task did not touch it.
+  The Step 8b disposition is: landed by t2442, no follow-up.
+- **SITES / PINNED_FILES edits:** t2442 confirmed they are this task's and left
+  them alone. They are committed with this task.
+- **t2442's full-suite stall at 99%:** t2442 ran the runner at HEAD, which
+  predates `--max-worker-restart 0`, so the stall fits this task's defect 4. Its
+  crash witness was not confirmed. Nothing further is needed here.
+
+## Final Implementation Notes
+- **Actual work done:**
+  - Defect 1: in `test_shadow_disposition_surfaces.py`, the SITES anchor changed
+    from `### Review the implementation` to `## Review the implementation`.
+  - Defect 3: `doc_review_record.py` and `aitask_skill_verify.sh` were added to
+    `PINNED_FILES` in `test_metadata_writer_inventory.py`, each with a comment
+    stating its reason.
+  - Defect 4, the hang fix: the lane passes `--max-worker-restart 0`.
+  - Defect 4, the worker-crash guard:
+    - The lane runs through the new `tests/lib/pytest_xdist_lane.py`, which
+      calls `pytest.main(args, plugins=[WorkerCrashGuard()])`. The plugin
+      exists on the controller only.
+    - It fails the session on xdist's `pytest_testnodedown` event when that
+      event carries an error and the session would otherwise exit OK or
+      NO_TESTS_COLLECTED.
+    - It never matches printed text.
+  - Defect 4, tests and docs:
+    - The stub contract test now models `main`, `hookimpl` and `ExitCode`. It
+      pins the argv, now 62 assertions, and pins that only the pool phase
+      carries the plugin.
+    - New real-xdist test `tests/test_python_runner_worker_crash.sh` covers
+      three cases: a mid-run crash, a crash during collection, and a test whose
+      id looks like a worker-down line. It also runs an informational pre-fix
+      control.
+    - The development docs page gained two sentences.
+- **Deviations from plan:**
+  - Step 2 (the routing test) was dropped. The plan named t2432 as its owner;
+    it was finally landed by t2442 in 4a4ee5222, and this task never touched
+    that file.
+  - The plan had only the restart flag. Review added the collection-crash guard
+    in two rounds:
+    - CR1 used a FIFO/tee text check. It was replaced because the capture could
+      fail open and the regex produced false positives.
+    - CR2 moved to the event-based plugin.
+  - CR1 also added a `mktemp` check to the new test.
+- **Issues encountered:**
+  - The xdist hang is deterministic, not a load effect. The cause is
+    `LoadScopeScheduling.remove_node`: it re-queues finished units, which hands
+    the replacement worker an empty batch.
+  - `--max-worker-restart 0` alone turns a collection-time crash into exit 0
+    with "no tests ran"; review caught this. The guard plugin fixes it.
+  - Full suite: 14063 passed, plus 66 in the serial carve-out. Only the two
+    sitrep `SavedShortcutTests` load flakes failed, and both pass alone (7/7).
+- **Key decisions:**
+  - Remove the restart trigger rather than add a watchdog. Non-crash hangs are
+    left to the `lane_hang_watchdog` after-mitigation.
+  - Base the verdict on xdist's event, not output text.
+  - The launcher keeps the `-m pytest` sys.path shape. A probe confirmed the
+    test-visible sys.path is the same in the controller and in workers.
+  - Closed-pipe traceback noise went to follow-up t2456 (review_finding), as the
+    reviewer's disposition asked.
+- **Documentation review:** `website/content/docs/development/_index.md` was
+  reviewed with these results:
+  - level=findings:1, prose=ok, reader=not-run (the page is untagged),
+    claims=ok.
+  - Claims were re-checked after each change request. The final basis is the
+    runner, `pytest_xdist_lane.py` and the crash test.
+  - Unresolved finding: the page has no `depth` field. That predates this task
+    and is deferred to t2258_7, which audits every section `_index.md`. A note
+    goes to t2258_7 at Step 8e.
+- **Upstream defects identified:**
+  - pytest-xdist 3.8.0 `xdist/scheduler/loadscope.py` `remove_node`: under
+    `--dist loadfile/loadscope`, it re-queues a crashed worker's whole workload,
+    including units already finished, so the replacement worker gets an empty
+    batch and the lane hangs. This is a third-party defect, worked around here
+    with `--max-worker-restart 0`, and the control in
+    `tests/test_python_runner_worker_crash.sh` reports when it is fixed
+    upstream.
+  - `.aitask-scripts/monitor/minimonitor_app.py` (`_publish_filter_loop`,
+    `_read_shared_filter`) — untargeted server-option calls flagged by the
+    routing test; already resolved by t2442 (4a4ee5222).
