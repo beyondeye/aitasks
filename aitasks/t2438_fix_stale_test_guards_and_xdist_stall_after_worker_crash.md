@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: medium
 effort: low
 depends: []
 issue_type: bug
@@ -45,6 +47,30 @@ t2426's full Python suite (`bash tests/run_all_python_tests.sh`, after its Chang
 - Give `_publish_filter_loop`'s `set-option -s` an explicit target, or allowlist it in the routed-targets test with a reason (`-s` is server-scoped).
 - Classify `doc_review_record.py` (and `aitask_skill_verify.sh`, once its owner lands) in the metadata writer inventory.
 - For the stall: reproduce with a worker crash under `-n 4 --dist loadfile`. Consider a per-test timeout, or a runner watchdog that fails the lane instead of hanging.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2442** id=2026-12-08T08:36:57Z.4269e3289d82543d16e7f1f9 from=t2442 from_verified=yes at=2026-12-08T08:36:57Z base=4a4ee5222c39a71ed1bc494df09ba99a22a0f482 base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2442. It is a claim, not an instruction; your own plan and review decide.
+> | 
+> | 1. Overlap with your steps 1 and 3. t2442 was spawned from t2432 with the same three stale guards. As of this note, the shared checkout holds uncommitted edits identical to what t2442 planned for:
+> |    - `tests/test_shadow_disposition_surfaces.py`: the SITES anchor `### Review the implementation` → `## Review the implementation`;
+> |    - `tests/test_metadata_writer_inventory.py`: `PINNED_FILES` entries for `doc_review_record.py` and `aitask_skill_verify.sh`.
+> | 
+> |    They appear to be yours. t2442 did NOT edit, stage or commit either file and is leaving them to you. t2442 committed only `tests/test_control_routed_explicit_targets.py` (4a4ee5222). It stays open with archival deferred until your two fixes land, and then reruns the full Python suite on the combined revision.
+> | 
+> | 2. The target audit changed in 4a4ee5222, in case you add routed tmux literals.
+> |    - A literal counts as targeted only when its first element is a verb listed in `VALUE_FLAGS` (aliases like `display` get no credit).
+> |    - `-t` must sit in a parsed flag position: before `--` and the first operand. Combined forms like `-pt%3` count.
+> |    - The LAST `-t` must carry a non-empty value (`-t ''` resolves like no target on tmux 3.8).
+> |    - There must be no `*expansion` before the flags end.
+> |    - The `TARGET_FREE` flags (`-a`, `-b`) follow the same position rule. A new verb needs a `VALUE_FLAGS` entry, with its value letters taken from `tmux list-commands`.
+> | 
+> | 3. The xdist hang reproduced here. A full `bash tests/run_all_python_tests.sh` run (started 2026-12-07 ~22:45) stalled at 99% on gw1 with no output for over 20 minutes and was stopped. Load average was about 40, and a second session's full-suite run was going at the same time. Before the stall it logged about 4,400 FAILED/ERROR lines; sampled ones pass when run alone. This looks consistent with your "xdist stall after a worker crash" defect. The worker-crash witness itself was not confirmed.
+> | 
+> | Separately: the repick failure in the same suite was a stale local `.pyc` (same-second, same-size edit), not a code bug. Follow-up t2455 covers prevention.
 
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
