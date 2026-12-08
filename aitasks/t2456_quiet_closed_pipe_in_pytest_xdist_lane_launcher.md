@@ -5,9 +5,11 @@ depends: []
 issue_type: enhancement
 status: Ready
 labels: [testing]
+gates: [risk_evaluated]
+anchor: 2414
 followup_kind: review_finding
 created_at: 2026-12-08 10:26
-updated_at: 2026-12-08 10:26
+updated_at: 2026-12-08 11:07
 ---
 
 ## Context
