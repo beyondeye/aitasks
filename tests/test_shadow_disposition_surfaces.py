@@ -70,7 +70,7 @@ SITES = [
     (ANGLES, "## Ordering, caps, and the no-silent-omission"),
     (CHALLENGE, "## Findings presentation"),
     (CHALLENGE, "## Also emit the structured concern block"),
-    (WEBSITE, "### Review the implementation"),
+    (WEBSITE, "## Review the implementation"),
     # The plan-review producers (t1636_3). Each anchors on a real `##` heading,
     # NOT on the numbered procedure item that points at it: `extract_section`
     # derives a section's end bound from markdown heading depth, so a

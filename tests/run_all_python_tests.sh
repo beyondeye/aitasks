@@ -26,6 +26,22 @@
 # the process (directly or through tests/lib/board_fixture.py), and the default
 # `--dist load` splits one file's tests across workers, which would break them.
 #
+# The lane also passes `--max-worker-restart 0`, so a test that kills its worker
+# process ends the lane instead of restarting the worker (t2438). Restarting
+# hangs under --dist loadfile/loadscope (pytest-xdist 3.8.0): the scheduler
+# re-queues the crashed worker's WHOLE workload, files it already finished
+# included; the replacement worker is handed one of those as an empty batch, and
+# since a worker only asks for more work when a test completes, it never asks
+# again — the crashed file stays queued forever and the serial carve-out never
+# runs (seen in t2426, reproduced deterministically in t2438;
+# tests/test_python_runner_worker_crash.sh pins it). The trade-off: files still
+# queued when the crash happens are not run in that lane. The run is FAILED —
+# by the crashed test when there is one. When there is none (a worker that dies
+# while collecting), xdist itself exits 0, so the lane runs through
+# tests/lib/pytest_xdist_lane.py rather than `-m pytest`: a controller-only
+# plugin that fails the session on xdist's worker-down EVENT
+# (pytest_testnodedown with an error), never on printed text.
+#
 #   AIT_TEST_PARALLEL=0   force the serial pytest path (execution opt-out)
 #   AIT_TEST_WORKERS=<n>  worker count. The default is load-aware (see
 #                         default_workers() below) and is NEVER `auto`: `auto`
@@ -228,7 +244,7 @@ if "$PY" -c "import pytest" 2>/dev/null; then
         # kind). An empty phase is SKIPPED, never invoked with no files: pytest
         # with no path argument collects the current directory instead.
         cmd=()
-        [[ ${#pool[@]} -gt 0 ]] && cmd=("$PY" -m pytest "${pool[@]}" -v -n "$workers" --dist loadfile "$@")
+        [[ ${#pool[@]} -gt 0 ]] && cmd=("$PY" "$PROJECT_DIR/tests/lib/pytest_xdist_lane.py" "${pool[@]}" -v -n "$workers" --dist loadfile --max-worker-restart 0 "$@")
         [[ ${#serial[@]} -gt 0 ]] && serial_cmd=("$PY" -m pytest "${serial[@]}" -v "$@")
     else
         cmd=("$PY" -m pytest "${files[@]}" -v "$@")

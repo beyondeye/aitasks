@@ -256,6 +256,15 @@ PINNED_FILES = frozenset(
     ".aitask-scripts/lib/release_publication.sh",
     ".aitask-scripts/lib/gate_verifier_lib.sh",
     ".aitask-scripts/lib/userconfig_persist.py",
+    # Reads aitasks/metadata/project_config.yaml (doc_update.guide) and the
+    # doc-update guide path; writes only its review record, writer lock and
+    # content-addressed snapshots under `.aitask-gates/<task>/doc_review/`
+    # (t2369). Unclassified since it was added; classified in t2438.
+    ".aitask-scripts/lib/doc_review_record.py",
+    # Reads aitasks/metadata/profiles/*.yaml to enumerate the render targets it
+    # verifies; writes only into its own `mktemp -d` ($VERIFY_TMP). Flagged
+    # since t2430's prerender-orphan check; classified in t2438.
+    ".aitask-scripts/aitask_skill_verify.sh",
 })
 
 

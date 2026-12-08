@@ -161,31 +161,68 @@ mkdir -p "$CWD_PYTEST/pytest"
 # lane can be inspected phase by phase. The per-phase exit code is STUB_RC for
 # the first invocation and STUB_RC<n> for the nth — without which a test could
 # not tell "pool failed, carve-out clean" from the reverse.
+#
+# Two entry points, both recording the same way: `python -m pytest` (the serial
+# and non-lane phases) runs __main__.py, and the lane's launcher
+# (tests/lib/pytest_xdist_lane.py, t2438) imports this package and calls
+# `pytest.main(args, plugins=[...])` — so the package also models the three
+# names the launcher uses: main, hookimpl, ExitCode. STUB_PLUGIN_LOG, when set,
+# gets one line per invocation naming the plugin classes passed in (`-` for
+# none), which is how the tests below pin that the lane, and only the lane,
+# runs with the worker-crash guard.
 write_stub_pytest() {
-    cat > "$1/pytest/__main__.py" <<'PY'
+    cat > "$1/pytest/__init__.py" <<'PY'
+import enum
 import os
 import sys
 
-args = sys.argv[1:]
-log = os.environ.get("STUB_ARGV_LOG")
 
-# Count BEFORE appending, so `n` is this invocation's 0-based index.
-n = 0
-if log and os.path.exists(log):
-    with open(log) as fh:
-        n = fh.read().count("===PHASE===")
+class ExitCode(enum.IntEnum):
+    OK = 0
+    TESTS_FAILED = 1
+    INTERRUPTED = 2
+    INTERNAL_ERROR = 3
+    USAGE_ERROR = 4
+    NO_TESTS_COLLECTED = 5
 
-with open(os.environ["STUB_ARGV_FILE"], "w") as fh:
-    fh.write("\n".join(args))
-if log:
-    with open(log, "a") as fh:
-        fh.write("===PHASE===\n" + "\n".join(args) + "\n")
 
-print("stub pytest ran")
-rc = os.environ.get("STUB_RC" if n == 0 else "STUB_RC%d" % (n + 1))
-if rc is None:
-    rc = os.environ.get("STUB_RC", "0")
-sys.exit(int(rc))
+def hookimpl(*_args, **_kwargs):
+    return lambda fn: fn
+
+
+def main(args=None, plugins=None):
+    args = list(sys.argv[1:] if args is None else args)
+    log = os.environ.get("STUB_ARGV_LOG")
+
+    # Count BEFORE appending, so `n` is this invocation's 0-based index.
+    n = 0
+    if log and os.path.exists(log):
+        with open(log) as fh:
+            n = fh.read().count("===PHASE===")
+
+    with open(os.environ["STUB_ARGV_FILE"], "w") as fh:
+        fh.write("\n".join(args))
+    if log:
+        with open(log, "a") as fh:
+            fh.write("===PHASE===\n" + "\n".join(args) + "\n")
+    plugin_log = os.environ.get("STUB_PLUGIN_LOG")
+    if plugin_log:
+        names = ",".join(type(p).__name__ for p in (plugins or [])) or "-"
+        with open(plugin_log, "a") as fh:
+            fh.write(names + "\n")
+
+    print("stub pytest ran")
+    rc = os.environ.get("STUB_RC" if n == 0 else "STUB_RC%d" % (n + 1))
+    if rc is None:
+        rc = os.environ.get("STUB_RC", "0")
+    return int(rc)
+PY
+    cat > "$1/pytest/__main__.py" <<'PY'
+import sys
+
+import pytest
+
+sys.exit(pytest.main())
 PY
 }
 write_stub_pytest "$CWD_PYTEST"
@@ -231,6 +268,7 @@ PY
 
 STUB_ARGV="$TMP/stub_argv.txt"
 STUB_LOG="$TMP/stub_argv_log.txt"
+STUB_PLUGINS="$TMP/stub_plugins.txt"
 ENV_PROBE="$TMP/env_probe.txt"
 
 # Read the nth (1-based) `===PHASE===` record from the stub log as a
@@ -260,7 +298,7 @@ phase_count() {
 # haystack merely containing "-n" — it would pass against `-n 2` and prove
 # nothing. Exact comparison is the only form that actually pins the value.
 lane_vector() {  # lane_vector <test-file> <workers>
-    printf '%s\n-v\n-n\n%s\n--dist\nloadfile' "$1" "$2"
+    printf '%s\n-v\n-n\n%s\n--dist\nloadfile\n--max-worker-restart\n0' "$1" "$2"
 }
 
 # --- helpers ---------------------------------------------------------------
@@ -407,8 +445,9 @@ test_pytest_receives_the_expected_argv() {
 run_lane() {
     local cwd="$1" fix="$2"
     shift 2
-    rm -f "$STUB_ARGV" "$STUB_LOG"
-    OUT="$(cd "$cwd" && env STUB_ARGV_FILE="$STUB_ARGV" STUB_ARGV_LOG="$STUB_LOG" "$@" \
+    rm -f "$STUB_ARGV" "$STUB_LOG" "$STUB_PLUGINS"
+    OUT="$(cd "$cwd" && env STUB_ARGV_FILE="$STUB_ARGV" STUB_ARGV_LOG="$STUB_LOG" \
+        STUB_PLUGIN_LOG="$STUB_PLUGINS" "$@" \
         bash "$RUNNER" --test-dir "$fix" 2>&1)"
     RC=$?
 }
@@ -417,7 +456,11 @@ run_lane() {
 # load-bearing half: the default `--dist load` splits one file's tests across
 # workers, which breaks the ~39 modules that chdir the process. The worker count
 # is pinned too, so a regression to `-n auto` — which would hand the whole
-# machine to one suite run — fails here rather than in production.
+# machine to one suite run — fails here rather than in production. The third
+# pinned item is `--max-worker-restart 0` (t2438): restarting a crashed worker
+# hangs xdist's loadfile scheduler, so dropping the flag would bring back a lane
+# that never finishes. tests/test_python_runner_worker_crash.sh proves the
+# behaviour against real xdist; this vector only pins that the flag is passed.
 #
 # The default is load-aware (t1354_4): 4 on a machine with headroom, 2 under
 # load. That would make this assertion machine- and moment-dependent, so BOTH
@@ -517,6 +560,12 @@ test_carve_out_splits_into_two_phases() {
     assert_not_contains "carve-out: serial phase carries no other module" \
         "test_zz_script_style.py" "$serial"
     assert_not_contains "carve-out: serial phase is NOT parallel" "--dist" "$serial"
+
+    # The lane runs through tests/lib/pytest_xdist_lane.py, which hands pytest
+    # its worker-crash guard (t2438): without it a worker lost during collection
+    # exits 0. The serial phase stays plain `-m pytest`, with no plugin.
+    assert_eq "carve-out: only the pool phase carries the worker-crash guard" \
+        "$(printf 'WorkerCrashGuard\n-')" "$(cat "$STUB_PLUGINS" 2>/dev/null)"
 }
 
 # Both failure directions, because a two-phase run has two ways to hide a red.
