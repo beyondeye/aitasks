@@ -1,5 +1,5 @@
 ---
-Task: t2462_frozen_agents_per_repo_spawn_despawn_dialog.md
+Task: t2462_frozen_viewers_open_close_dialog.md
 Base branch: main
 Output branch: main
 ---
