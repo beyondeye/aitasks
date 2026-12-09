@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [tests, tmux]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -17,7 +17,8 @@ anchor: 2418
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-07 12:18
-updated_at: 2026-12-09 10:40
+updated_at: 2026-12-09 12:12
+completed_at: 2026-12-09 12:12
 ---
 
 ## Origin
@@ -53,3 +54,14 @@ Each is independent: fix or re-baseline the repick sweep rollback test (or the s
 > **✅ gate:plan_approved** run=2026-12-07T21:14:34Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-08T08:22:01Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-09T09:24:30Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:e89b522229de8a8e
+
+> **✅ gate:risk_evaluated** run=2026-12-09T09:24:30Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2442/risk_evaluated_2026-12-09T09:24:30Z-risk_evaluated-a1.log`
