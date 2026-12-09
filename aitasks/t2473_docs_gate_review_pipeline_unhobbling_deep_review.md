@@ -7,7 +7,7 @@ status: Ready
 labels: [doc_review, gates, skills]
 anchor: 2464
 created_at: 2026-12-09 09:14
-updated_at: 2026-12-09 09:14
+updated_at: 2026-12-09 09:40
 ---
 
 ## Goal
@@ -41,6 +41,10 @@ not.
    emitting a per-page verdict would enforce it.
 2. **D1, medium — "## MUST NOT" (400–428):** of 14 bullets, 13 restate rules
    already given with reasons in steps 2–5, here without the reasons.
+   Contested: a `/doctor prompt-audit` run (2026-12-09) classes one
+   end-of-file restatement of the key constraints as a deliberate recap to
+   keep. Do not delete the list on this finding alone — measure, or keep it
+   and add the reasons.
 3. **B2 — the fresh-reader budget is a counter file the agent maintains with
    its own arithmetic** (168–178, 202–207, 423–425). Let `begin` own it. Say why
    the default is 3 and whether to spend it freely (C1).
@@ -78,8 +82,10 @@ Design record: `aidocs/framework/doc_review_record.md`.
 ## Completion criteria
 
 A measured statement of how many review passes a page gets end to end and
-which are reused; an `apply` verb (or a written reason against it); MUST NOT
-lists reduced to rules stated nowhere else; the autonomous path specified.
+which are reused; an `apply` verb (or a written reason against it); a recorded
+decision on each MUST NOT list (kept as the single closing recap, or reduced
+to rules stated nowhere else), consistent with the closing-section policy
+t2475 writes; the autonomous path specified.
 
 ## Source and method
 

@@ -7,7 +7,7 @@ status: Ready
 labels: [skills, gates]
 anchor: 2464
 created_at: 2026-12-09 09:14
-updated_at: 2026-12-09 09:14
+updated_at: 2026-12-09 09:40
 ---
 
 ## Goal
@@ -58,6 +58,29 @@ of any restructuring.
     that `:131` reads from `reviewtypes.txt`.
 14. **`aitask-reviewguide-classify/SKILL.md:149`** — list numbering jumps from
     item 5 to item 7.
+15. **`aitask-qa/SKILL.md.j2:110`** "(formerly Step 8b in task-workflow, now
+    deprecated)" — Step 8b is now "Upstream Defect Follow-up"
+    (`task-workflow/SKILL.md:900`), so the pointer misleads. Drop the line.
+16. **`task-workflow/code-agent-commit-attribution.md:23`** pins a model name
+    in its example of a default trailer ("Claude Opus 4.6"). State the rule
+    without a model name: the resolver trailer replaces the agent's own
+    default `Co-Authored-By:` trailer and no other coauthor trailer is added.
+17. **`task-workflow/plan-approved-stop.md:18–20`** explains the file by its
+    history ("it previously lived inline in `planning.md` … t1380 Defect 1").
+    Keep the reason (no caller may reproduce only the numbered steps and drop
+    the gate recording above them), drop the history.
+18. **Stray rendered skill folders** —
+    `.claude/skills/aitask-pick-_skillrun_416236_1779701547729-` and
+    `.claude/skills/task-workflow-_skillrun_416236_1779701547729-` are left
+    over from a skill run and are listed to the model as skills. Find what
+    leaves them behind and remove them. Related, to investigate only: every
+    profile-aware skill is listed once per rendered variant (`-default-`,
+    `-fast-`, `-remote-`) with the same description, and descriptions load in
+    every session; check whether the variants can be kept out of the model's
+    skill list without breaking the stub dispatch.
+
+Items 15–18 come from a `/doctor prompt-audit` run on 2026-12-09, which also
+confirmed item 1 against `ait:353`.
 
 ## Completion criteria
 

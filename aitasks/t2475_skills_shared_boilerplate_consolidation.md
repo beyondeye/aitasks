@@ -7,7 +7,7 @@ status: Ready
 labels: [skills, skill_optiomizations]
 anchor: 2464
 created_at: 2026-12-09 09:14
-updated_at: 2026-12-09 09:14
+updated_at: 2026-12-09 09:40
 ---
 
 ## Goal
@@ -36,8 +36,10 @@ one fix rather than twenty.
    `aitask-explore`, `aitask-wrap`, `aitask-reviewguide-merge` (285–297),
    `-import` (311–321), `-classify` (241–249), `aitask-pr-import` (281–290),
    `aitask-review` (280–291), `aitask-contribute` (296–313), `aitask-explain`
-   (198–207). Decide one policy: a closing section holds only rules stated
-   nowhere else.
+   (198–207). Decide one policy. Two candidates: a closing section holds only
+   rules stated nowhere else; or one short closing recap of the few key
+   constraints is allowed and only scattered repetition goes (the position of
+   the `/doctor prompt-audit` guide, run 2026-12-09).
 3. **Scoped-commit block on `main`** — the `files=(…) … git ls-files
    --error-unmatch … git commit -- "${files[@]}"` block appears five times
    (reviewguide merge, import, classify ×2, audit-wrappers), and the pointer to
@@ -83,6 +85,13 @@ one fix rather than twenty.
 - `aitask-brainstorm-discuss/discuss-flaws.md:25` "**Form a model of the
   design.** In two or three sentences for yourself" — the one dedicated think
   step found outside `aitask-shadow`.
+
+## Priority
+
+The `/doctor prompt-audit` guide treats copies that agree and cause no errors
+as working redundancy — a preference, not a defect. Start with blocks whose
+copies have drifted apart, and justify merging agreeing copies by measurement
+(t2186), not by size.
 
 ## Clean — use as models
 

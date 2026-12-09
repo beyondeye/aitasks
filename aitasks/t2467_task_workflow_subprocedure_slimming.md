@@ -7,7 +7,7 @@ status: Ready
 labels: [task-workflow, skills, skill_optiomizations]
 anchor: 2464
 created_at: 2026-12-09 09:14
-updated_at: 2026-12-09 09:14
+updated_at: 2026-12-09 09:40
 ---
 
 ## Goal
@@ -86,6 +86,12 @@ loaded on every run.
   `contributor-attribution.md` read on every commit although most tasks carry
   no contributor fields, stale caller inventories (`lock-release.md:3–7`,
   `task-abort.md:3`, `task-data-push.md:9–23`).
+
+- **"IMPORTANT" prefixes** — `planning.md:306, 307, 319`,
+  `model-self-detection.md:16`, `satisfaction-feedback.md:71` ("**IMPORTANT:**
+  Use `claudecode` (not `claude`)"). Drop the prefix; each line already gives
+  its rule or reason. Goldens and the `*.pre-rewrite` fixtures under
+  `tests/fixtures/skills/task-workflow/` hold the old wording.
 
 ## Clean — leave alone
 

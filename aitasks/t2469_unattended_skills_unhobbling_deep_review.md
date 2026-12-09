@@ -7,7 +7,7 @@ status: Ready
 labels: [aitakspickrem, skills, remote]
 anchor: 2464
 created_at: 2026-12-09 09:14
-updated_at: 2026-12-09 09:14
+updated_at: 2026-12-09 09:40
 ---
 
 ## Goal
@@ -60,6 +60,13 @@ establish that first.
   without asking anything" (48–49), which carries no reason and covers no
   mid-run failure; the payload retry at 165–166 is unbounded. Frontmatter says
   `user-invocable: true` while the description says "Not a user task command."
+
+## Emphasis prefixes
+
+`aitask-pickrem/SKILL.md.j2:24, 372` and `aitask-pickweb/SKILL.md.j2:27, 288`
+open with "**IMPORTANT:**" / "**IMPORTANT for child tasks:**". Drop the prefix
+and keep the sentence. `tests/golden/skills/aitask-pickrem/SKILL-remote-claude.md`
+and `aitask-pickweb/SKILL-remote-claude.md` hold the old wording.
 
 ## Duplication to remove while here
 

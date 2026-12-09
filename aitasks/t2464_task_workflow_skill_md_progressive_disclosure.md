@@ -6,7 +6,7 @@ issue_type: refactor
 status: Ready
 labels: [task-workflow, skills, skill_optiomizations]
 created_at: 2026-12-09 09:13
-updated_at: 2026-12-09 09:13
+updated_at: 2026-12-09 09:40
 ---
 
 ## Goal
@@ -79,6 +79,11 @@ Reasons for a rule stay (the article asks for them); change history goes.
   64–71, 83–90).
 - Commit-message format: 702, 822/845, 867–870 and CLAUDE.md.
 - 700 "**IMPORTANT:** Do NOT commit changes automatically" restates the Step 8 gate.
+- "**IMPORTANT**" used as a prefix at 798, 866, 1071 and 1350: drop the prefix
+  and keep the sentence (each already states its rule; 1071 must keep its
+  pinned "Proceed with merge of code changes into" text). The old wording is
+  held in `tests/golden/procs/task-workflow/SKILL-{default,fast,remote}.md`
+  and `tests/fixtures/skills/task-workflow/SKILL.md.pre-rewrite`.
 
 ## What must survive
 
