@@ -12,8 +12,9 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2258
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-07 15:27
-updated_at: 2026-12-07 17:20
+updated_at: 2026-12-09 17:48
 ---
 
 ## Origin
@@ -46,3 +47,8 @@ Reuse t2439's wording (or `_removal_blocked`'s message shape) in
 `FollowupKindField`'s blocked notice, update the pinned assertion at
 `tests/test_board_detail_followup_kind.py:378`, and check the board reference
 page for any doc text quoting the old message.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-09T15:48:40Z status=pass attempt=1 type=human
