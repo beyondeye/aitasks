@@ -499,3 +499,180 @@ by tmux server; skill changes (none, so no Codex / OpenCode ports).
 
 Step 9 of the task workflow: review, commit (`performance: … (t2443)`), merge
 approval, archival of task and plan.
+
+## Final Implementation Notes
+
+- **Actual work done:** The plan as approved. New: `lib/maintenance_pass.py`
+  (the pass, claims, guards, deadline wrapper, `identity` / `status` verbs),
+  `monitor/maintenance.py` (observation helpers and `MaintenanceDriver`).
+  Changed: `monitor_shared.py` (the five step methods, their timers and
+  constants removed; `_maybe_run_maintenance` and `install_maintenance_driver`
+  added), `monitor_app.py` / `minimonitor_app.py` (`main()` passes
+  `run_maintenance=True`, which installs the driver), `status_client.py` (`job_runner`), `status_protocol.py`
+  (`welcome.server.jobs`), `status_server.py` (advertises and drives the job,
+  test-mode hold file), `sitrep_refresh.py` (lock descriptors to workers,
+  writer behind the deadline wrapper). The post-phase `status` verb is in.
+  Tests: `tests/test_maintenance_pass.py` (57), `tests/test_monitor_maintenance_driver.py`
+  (34), Tests 23 and 24 of `tests/test_sitrep_refresh.sh`,
+  `tests/test_monitor_maintenance_live.sh` + `tests/lib/maintenance_live_driver.py`
+  (arms A to F), and the ported files below. Measurement script:
+  `aidocs/benchmarks/monitor_cpu/maint_children.py`.
+- **Deviations from plan:**
+  - `_collect_marks_observation` / `_write_observation_file` stay on the mixin
+    as thin delegates to `monitor/maintenance.py` (other code and tests call
+    them); the implementation moved.
+  - `AITASKS_MAINTENANCE_SCRIPTS_DIR` (test mode only) was added so tests can
+    point the pass at stub helpers. No `aitask_maintenance.sh` wrapper: the
+    pass is called as `python3 lib/maintenance_pass.py`.
+  - `agent_freeze.py`: `reconcile` reaches none of its own-session spawn
+    sites, so it gets no lock descriptors (the plan's conditional).
+  - The pass is started with a plain `subprocess.Popen`, not an asyncio
+    subprocess (see Issues).
+  - Client jitter is `min(5 s, interval / 8)`: unchanged at 600 s, and it
+    keeps the live test's 12 s interval meaningful.
+  - Live arms D and E use a 20 s interval (the others 12 s) so the held
+    harvest fits its clamped timeout. Arm C's overlap is measured between
+    whole passes on the same sessions store (first start to last end).
+  - "Killing the refresh ends the worker within 1 s" is asserted as 2 s
+    (worker gone and claim free), matching the sibling Test 14's allowance on
+    a loaded host.
+  - The live test is a `.sh` wrapper around a Python driver in `tests/lib/`
+    so that the Python suite does not collect it.
+  - `implemented_with` is `claudecode/fable5_2`: the session's model was
+    switched after the pick.
+- **Issues encountered:**
+  - An asyncio subprocess transport kills its child when it is finalized. The
+    first live run of arm D showed the in-flight pass dying with a server that
+    exited normally on SIGTERM. Fixed by spawning with `Popen`; pinned by
+    `RealSpawnTests` (with a control that shows the hazard) and by arm D.
+  - Tests 23/24 first failed because the helper that takes the claim ran as a
+    background shell function, so `$!` was a subshell and the group kill hit
+    nothing. The helper now `exec`s.
+  - The first full suite run failed 19 tests in five files that drive the
+    apps' `main()` with a recorder in place of the App class: `main()` called
+    `app.install_maintenance_driver()` on it. The installation moved behind a
+    constructor argument (`run_maintenance`, default off), the same gate
+    `mark_pane` uses.
+  - Mutants run in an isolated copy: the writer without its wrapper fails
+    Test 24 (12 assertions); workers without the descriptors fail Test 23.
+- **Key decisions:** the claim is taken by the pass, not by whoever starts it,
+  so the ownership answer may be momentarily wrong without harm; the schedule
+  is the claim record; only the refresh receives lock descriptors.
+- **Where each removed assertion went** (old test → new home):
+  - `test_monitor_sessions_purge.py::SessionsPurgeTests` — purge then reconcile,
+    observation file passed and removed, freeze budget:
+    `test_maintenance_pass.py::OrderAndArgvTests`; startup grace, no stacking,
+    survives a raising command: `test_monitor_maintenance_driver.py::DriverTests`
+    and `MixinTests`; re-keying panes and the unreadable monitor: kept in the
+    file as `ObservationForThePassTests`; "independent of the marks purge":
+    `ClaimTests.test_a_held_lock_means_busy` (the marks unit still runs).
+  - `test_monitor_sitrep_refresh.py` (refresh and crash-detect jobs) — once per
+    distinct root with a store, none without, budget plus margin, failing root
+    does not stop the others, no second pass inside the interval, no stacking:
+    kept in the file as `SitrepStepsTests` against the pass; roots handed over:
+    `RootsHandedToThePassTests`; order harvest → detect → refresh:
+    `OrderAndArgvTests`; shared timeout constants:
+    `test_nominal_timeouts_are_the_monitors_values`; class floors:
+    `MixinTests.test_no_driver_means_no_maintenance`.
+  - `test_monitor_agent_marks_action.py::PurgeSchedulingTests` — first tick
+    purges then backs off, never stacked, flag cleared after a raise, temp
+    file removed: `ClaimTests`, `DriverTests`
+    (`test_a_pass_in_flight_is_never_stacked`,
+    `test_a_schedule_error_never_raises`,
+    `test_a_failed_spawn_removes_the_observation_file`),
+    `OrderAndArgvTests.test_the_observation_file_is_consumed`; the class now
+    pins what the app hands the pass.
+  - `test_monitor_sitrep_harvest_close.py::MaintenanceTests` — harvest before
+    refresh in one pass: same test name, against the pass; dispatch order
+    (concerns, then the pass), not stacked, flag cleared, class floors: same
+    class, against `_dispatch_refresh_maintenance`.
+  - `test_minimonitor_startup_input_latency.py::PurgeSchedulingSeedTests` —
+    same two tests, against the driver's startup grace.
+  - Twelve other test files only set the removed `_marks_purge_*` flags or
+    stubbed `_maybe_purge_marks` on a test host; those lines were deleted (a
+    test-built host has no driver, so nothing starts).
+- **Upstream defects identified:** `tests/test_sitrep_tui_requests.py:906` and
+  `:916` — `SavedShortcutTests.test_shared_switcher_on_N_moves_pick_advice_to_j`
+  and `…_on_n_moves_what_now_to_j` fail whenever `tests/test_sitrep_tui_app.py`
+  ran earlier in the same process (the patched
+  `keybinding_registry.load_user_overrides` is then not the one the app reads),
+  so the whole Python suite reports FAILED under `--dist loadfile` when both
+  files land on one worker. Reproduced with
+  `pytest tests/test_sitrep_tui_app.py tests/test_sitrep_tui_requests.py`;
+  each file passes alone. Not touched by this task.
+- **Measurement** (2026-12-09, `aidocs/benchmarks/monitor_cpu/results_t2443.md`):
+  before, 4.45 cores of maintenance helpers under 94 monitors. After
+  restarting this project's status server and 64 minimonitors (user-approved),
+  the host total is 4.01 cores: 3.52 from the four other projects' older
+  framework copies, 0.31 from this project's monitors that were not restarted,
+  0.12 in passes for the restarted ones (one pass per 600 s) and 0.06 in rows
+  too small to be printed. The passes
+  were started by minimonitors, not by the server: all projects at one
+  framework version share one server socket, and the replacement server was
+  started by another project's client from its older code, so it lists no
+  job. Server-run maintenance was verified by live arms B, D and E only, not on
+  the live host.
+- **Documentation review:** seven pages, all reviewed this round under the
+  configured guide. `website/content/docs/tuis/monitor/reference.md`,
+  `tuis/sitrep/reference.md` (advanced) and `workflows/sitrep.md`
+  (intermediate): level ok, prose ok, claims ok, no fresh-reader test (none is
+  at the beginner level). `aidocs/framework/monitor_status_protocol.md`,
+  `aidocs/framework/sitrep.md`, `aidocs/benchmarks/monitor_cpu/README.md`,
+  `results_t2443.md`: prose ok, claims ok; one finding each, "sets no `depth`",
+  left as it is because `aidocs/` pages carry no level field. Two fixes applied
+  during the review: a timing clause in the sitrep reference now says "no
+  sooner than", and one emphasis bold was removed from the protocol doc.
+- **Change request 1 (review, 2026-12-09)** — five concerns, each verified
+  against the code before any edit:
+  1. Claim names from a sanitised, shortened file name let two stores in one
+     directory share a claim. Confirmed. Fixed: `target_key` names the claim
+     by a digest of the full canonical target plus a readable prefix; aliases
+     still meet because the target is resolved first.
+     `AliasTests.test_distinct_stores_in_one_directory_never_share_a_claim`.
+  2. A cancelled tick deleted the observation file while the launch thread
+     could still start the pass. Confirmed. Fixed: the launch seam is a
+     blocking `launch(argv)`; `_launch_owned` runs in the worker thread and is
+     the only owner of the file until a pass exists (a failed launch removes
+     it there). A launch in progress counts as in flight.
+     `CancelledLaunchTests` (cancel then success, cancel then failure, loop
+     closed before the launch returns).
+  3. A harvest guard still busy after the bounded wait let the crash check and
+     refresh start. Confirmed. Fixed: `_harvest` reports it and the roots are
+     recorded `root_deferred:` with no stamp, so they come first next time.
+     `GuardTests.test_a_harvest_still_busy_after_the_wait_defers_the_roots`.
+  4. Root resolution ran under the sessions claim with no deadline. Valid.
+     Fixed: resolution runs before the claim, and not at all when the record
+     shows the unit is not due.
+     `WorktreeTests.test_slow_root_resolution_never_holds_the_claim` (20 roots
+     at 40 s each), `test_a_unit_that_is_not_due_resolves_no_root`.
+  5. The after table's rows summed to 3.03 of 4.01 cores. Confirmed: my
+     per-project sum dropped the rows that have no root (harvest all,
+     reconcile). Fixed: `results_t2443.md` now has rows that add up, a labelled
+     residual, and the fallback result kept apart from the host comparison.
+  Each of fixes 1 to 4 was checked with a mutant in an isolated copy that
+  restores the old behaviour; each fails its new test.
+  Documentation after this change request: `tuis/monitor/reference.md`,
+  `aidocs/framework/sitrep.md` and `results_t2443.md` were edited and reviewed
+  again (same results as before); the other pages' claims were re-checked
+  against the changed code.
+- **Change request 2 (review, 2026-12-09)** — two concerns, both confirmed:
+  1. The unlocked "not due" read skipped root resolution, and a unit that
+     became due before the lock was taken then stamped the interval with no
+     roots. Fixed: a due claim is never consumed without resolved roots; in
+     that case the lock is released, the roots are resolved with no claim
+     held, and the claim is taken again (a peer that claimed meanwhile wins).
+     `WorktreeTests.test_due_between_the_peek_and_the_lock_still_resolves_the_roots`,
+     `test_a_peer_that_claims_during_the_late_resolution_wins`; a mutant
+     without the second resolution fails both.
+  2. (low, offered as a follow-up; fixed here because it is small) The
+     observation file was created before the launch thread owned it. Fixed:
+     `_launch_owned` creates it in the worker thread, and `_launch_done`
+     clears the launching flag when the queued work never ran.
+     `CancelledLaunchTests.test_the_file_is_created_by_the_thread_that_owns_it`,
+     `test_work_cancelled_before_its_thread_starts_leaves_no_file`.
+  Re-run after both: touched Python modules 515 passed,
+  `tests/test_sitrep_refresh.sh` 419 passed, live arms A to F 81 passed. The
+  whole Python suite was last run before the two change requests (14188
+  passed, 2 failed in `tests/test_sitrep_tui_requests.py`, which fails only
+  after `tests/test_sitrep_tui_app.py` in one process; neither is touched by
+  this task).
