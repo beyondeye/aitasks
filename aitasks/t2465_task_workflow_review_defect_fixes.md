@@ -3,11 +3,12 @@ priority: high
 effort: medium
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [task-workflow, skills]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2464
 created_at: 2026-12-09 09:13
-updated_at: 2026-12-09 09:13
+updated_at: 2026-12-09 10:04
 ---
 
 ## Goal
