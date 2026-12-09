@@ -230,3 +230,116 @@ guard is kept as a defensive re-check, and the comment is corrected to say so.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-09 10:20)
+- **Requested by user:** three review concerns, all verified as valid.
+  1. Escape can now turn a multi-task selection into a single-task cursor line
+     and start a detail lookup. Both file-opening paths cleared the pane
+     without advancing `_detail_gen`, so a late result for the previous file
+     still landed after a switch.
+  2. The test fixture let `CodeBrowserApp` detect the inherited tmux session,
+     so inside tmux its focus poller could consume and unset a real
+     `AITASK_CODEBROWSER_FOCUS` request.
+  3. The default-route tests did not pin the shortcut map, so a cached remap
+     could route them through the viewer fallback.
+- **Changes made:**
+  1. New `CodeBrowserApp._reset_detail_for_new_file()` bumps `_detail_gen`
+     and clears the pane. `on_directory_tree_file_selected` and
+     `_open_file_by_path` both call it in place of their inline `clear()`.
+  2. Test `setUp` removes `TMUX`/`TMUX_PANE` from the environment and stubs
+     `CodeBrowserApp._detect_tmux_session` to return `None`. `_booted`
+     asserts `app._tmux_session is None` before booting.
+  3. `_booted` always patches `load_user_overrides`, with `{}` for the default
+     keys. The default Escape test asserts that `escape` is bound to
+     `handle_escape_key`.
+  4. Two new tests (11 in total):
+     - setup: a two-task selection (t7 on lines 2-3, t9 on lines 4-5);
+       Escape leaves the cursor on line 5, which starts a lookup for t9;
+     - while that lookup is blocked, `src/empty.py` opens via
+       `_open_file_by_path` in one test and via `on_directory_tree_file_selected`
+       in the other;
+     - after release, the pane stays empty.
+  5. The `tui_conventions.md` detail-pane bullet now names both file-opening
+     paths.
+- **Controls** (all in scratch copies; each fails exactly as expected):
+  - C1 (HEAD app): the transition tests time out waiting for the t9 lookup.
+    The old Escape starts none.
+  - C2 (HEAD viewer): same timeout.
+  - C4 (landing check removed): the stale test and both transition tests
+    fail, because `'9'` lands.
+  - C5 (bump removed from `_reset_detail_for_new_file`): exactly the two
+    transition tests fail.
+  - C6 (tmux isolation removed, run inside tmux): all 11 fail at
+    `_tmux_session is None` (`'aitasks'`) before any app boots.
+  - C7 (default case fed an F8 remap): only the default Escape test fails, on
+    the binding assertion.
+  - C3 is unchanged: only the remapped empty-file test fails.
+- **Files affected:** `.aitask-scripts/codebrowser/codebrowser_app.py`,
+  `tests/test_codebrowser_escape_selection.py`,
+  `aidocs/framework/tui_conventions.md`
+- **Concern resolutions:** documentation item, fixed in
+  `aidocs/framework/tui_conventions.md` (detail-pane bullet). Re-reviewed:
+  `claims=ok`, and the claims of both site pages were re-checked against the
+  new `codebrowser_app.py`.
+
+## Final Implementation Notes
+- **Actual work done:**
+  - `codebrowser_app.py`:
+    - `action_handle_escape_key` clears a focused `CodeViewer`'s selection,
+      after the search-box step and before the screen and modal delegation.
+    - `_detail_gen` generation guard: `_update_detail_pane` and the new
+      `_reset_detail_for_new_file()` bump it. `_load_task_detail(task_id, gen)`
+      drops a superseded result.
+  - `code_viewer.py`: `clear_selection()` returns early with nothing selected
+    and otherwise posts `CursorMoved`. The viewer's own Escape binding is kept
+    as the remapped-Escape fallback, with a comment saying so.
+  - `board_trail_screen.py` guard comment and the matching
+    `test_board_bytrail_view.py` docstring now describe the checks as
+    defensive.
+  - Docs: codebrowser reference (Escape rows) and how-to (clearing a
+    selection); `aidocs/framework/tui_conventions.md` (the Escape order, the
+    remap fallback, the detail-pane guard).
+  - New `tests/test_codebrowser_escape_selection.py`, 11 cases.
+- **Deviations from plan:**
+  - The approved plan already had three review rounds folded in: the
+    `CursorMoved` notification, keeping the viewer binding, and the
+    `_detail_gen` guard.
+  - Change Request 1 added `_reset_detail_for_new_file()`, the test's tmux
+    isolation and the pinned shortcut map.
+  - The detail-lookup tests wait only for the `detail_load` worker group.
+    `app.workers.wait_for_complete()` hangs on the app's long-lived workers.
+- **Issues encountered:**
+  - A callable-instance stub patched onto the `ExplainManager` class is not
+    bound as a method; it is wrapped in a plain function.
+  - `tui_conventions.md` had another session's uncommitted hunks (t2449).
+    The edit waited until t2449 committed it (39f6e70b2). Handover was
+    verified: the file was clean against HEAD, and HEAD contained t2449's
+    hunk.
+- **Key decisions:**
+  - The landing check uses a generation counter, which holds whatever the
+    Textual cancellation timing is.
+  - Escape clears the selection only while the viewer has focus.
+  - The trails guard is kept as a defensive re-check, and its unreachable
+    notice stays out of the trails reference.
+- **Documentation review:** all `current`, no open finding.
+  - `website/content/docs/tuis/codebrowser/how-to.md`: level=ok prose=ok
+    reader=not-run(not-beginner) claims=ok.
+  - `website/content/docs/tuis/codebrowser/reference.md`: level=ok prose=ok
+    reader=not-run(not-beginner) claims=ok.
+  - `aidocs/framework/tui_conventions.md`: level=findings:1 prose=ok
+    reader=not-run(untagged) claims=ok. The missing-`depth` finding was left
+    as is, because aidocs pages carry no frontmatter.
+  - One prose fix on my own text (a "not X but Y" contrast). Fresh-reader
+    tests used: 0 of 3. No page was deleted or renamed.
+- **Upstream defects identified:**
+  - `tests/test_codebrowser_startup_focus.py:173-185` — `_booted` builds
+    `CodeBrowserApp` with the inherited `TMUX` environment and no
+    `_detect_tmux_session` stub. Run inside tmux, the app detects the real
+    session, and its startup and periodic focus poller
+    (`_consume_codebrowser_focus`, `codebrowser_app.py:577`) can consume and
+    unset a live `AITASK_CODEBROWSER_FOCUS` request meant for a real
+    codebrowser. Fix: the same isolation `test_codebrowser_escape_selection.py`
+    uses (drop `TMUX`/`TMUX_PANE`, stub `_detect_tmux_session`, assert
+    `_tmux_session is None`).
