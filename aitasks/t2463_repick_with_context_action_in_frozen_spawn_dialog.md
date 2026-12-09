@@ -1,7 +1,7 @@
 ---
 priority: medium
 effort: medium
-depends: []
+depends: [2462, 2392]
 issue_type: feature
 status: Ready
 labels: [frozen_agents, minimonitor, monitor]
