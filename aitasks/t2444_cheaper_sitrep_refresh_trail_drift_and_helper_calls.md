@@ -3,11 +3,12 @@ priority: medium
 effort: medium
 depends: [2443]
 issue_type: performance
-status: Ready
+status: Implementing
 labels: [sitrep, trails, performance]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2034
 created_at: 2026-12-07 12:35
-updated_at: 2026-12-07 12:35
+updated_at: 2026-12-09 20:22
 ---
 
 ## Context
