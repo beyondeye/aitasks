@@ -17,7 +17,7 @@ anchor: 2418
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-07 12:18
-updated_at: 2026-12-07 23:14
+updated_at: 2026-12-09 10:40
 ---
 
 ## Origin
