@@ -314,3 +314,13 @@ disassembly, a green fresh-cache run and a repo-wide stale-cache scan.
 - **Upstream defects identified:**
   - `tests/run_all_python_tests.sh — xdist (loadfile) run hangs at 99% after a worker crash; already owned by in-flight t2438.`
   - `.aitask-scripts/lib/repick_context.py — the repo's .pyc validation is mtime+size only, so a same-second same-size edit (a rename of equal length) leaves a stale cache that silently runs old code in tests and in production TUIs alike.`
+
+## Closure verification (2026-12-09, after t2438 landed)
+- **Combined revision:** t2438 `164f87a4d` and t2442 `4a4ee5222` are on main, with the suite started at `7a4b56ea7`.
+- **Full suite:** `bash tests/run_all_python_tests.sh` reached a verdict with no stall, so t2438's xdist fix held. It ran with 2 auto-selected workers at a load average of about 30 on 24 cores. Verdict: `PYTHON SUITE: FAILED (runner=pytest, exit=1)`, with 10 failed, 14099 passed and 6 skipped in 39 min. The serial carve-out passed 66.
+  - None of the failures is in the t2442 module.
+  - `test_shadow_disposition_surfaces.py` and `test_metadata_writer_inventory.py` passed.
+- **Attribution of the 10 failures:** every failing module was rerun in a clean detached worktree of committed HEAD `96ac87359`, alongside the three t2442 scope modules: 299 passed, 3 skipped, 0 failed.
+  - 8 failures are in monitor/sitrep modules (`test_monitor_sitrep_harvest_close`, `test_sitrep_tui_requests` ×2, `test_monitor_status_protocol`, `test_monitor_sessions_purge`, `test_monitor_sitrep_refresh` ×2, `test_monitor_client_surface`). They trace to other sessions' uncommitted work in the shared checkout during the run: monitor `status_*`, `sitrep_refresh`, and the untracked `lib/maintenance_pass.py`.
+  - The 2 `test_repick_context.py` failures (`CleanupTokenTests::test_after_rename_timeout_removes_this_attempts_handoff`, `AliasTests::test_publish_through_symlinked_record_dir_is_refused`) are load-timing flakes. The module passes 57/57 run alone in the shared checkout.
+- **Gates:** `ait gates run 2442` reported `risk_evaluated: pass` and `archive-ready` returned `ALL_PASS`.
