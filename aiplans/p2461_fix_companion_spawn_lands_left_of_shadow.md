@@ -322,3 +322,146 @@ plan via `./.aitask-scripts/aitask_task_commit.sh`, record the
 ### Planned mitigations
 - timing: post-phase | name: companion_geometry_doc | type: documentation | priority: low | effort: low | inline_risk: low | added_complexity: low | addresses: code-health (layout change and its limits not discoverable) | desc: Document the -f + row-restore rule, its precondition and limits in aidocs/framework/shadow_agent.md
 - timing: after | name: companion_layout_drift_other_layouts | type: enhancement | priority: low | effort: medium | inline_risk: low | added_complexity: medium | addresses: goal-achievement (layouts outside the restore precondition can still drift) | desc: Measure fleet despawn/fill-in drift on an isolated tmux server for layouts outside the t2461 precondition (two agents + one shadow, vertical shadow + horizontal pad, hand-arranged rows) and decide whether to widen _normalize_companion_row
+
+## Final Implementation Notes
+
+- **Actual work done:** as planned. `agent_launch_utils.py` gains
+  `DEFAULT_SHADOW_PANE_WIDTH`, `shadow_pane_width_setting`,
+  `shadow_pane_effective_width`, `_CompanionScan.has_helper`,
+  `_COMPANION_ROW_FORMAT`, `_RowPane`, `_companion_row_target`,
+  `_companion_row_layout` and `_normalize_companion_row`.
+  `_companion_check_and_split` adds `-f` beside a helper and calls the restore
+  under the spawn lock. `maybe_spawn_minimonitor` passes `shadow_width`.
+  `monitor_core.spawn_shadow` reads its width through
+  `shadow_pane_width_setting` (identical results). Post-phase doc rule added
+  to `aidocs/framework/shadow_agent.md`.
+- **Deviations from plan:** in the live test, (1) scenario F asserts the
+  companion's own `#{pane_top}`/`#{pane_height}` (1/34). Layout cells include
+  the title row (y 0, h 35), so cell geometry cannot show it. (2) The pre-fix
+  control X starts from B's normal 58/60/40 layout, because a first fill from
+  `[99 | 60]` lands at 74/45/40 without the restore, above 58, so it proves
+  nothing. With the restore patched out, cycle 1 then drifts below 58.
+- **Issues encountered:** the live driver's companion sleeper first shared its
+  command line with the agent and shadow sleepers, and the scan correctly read
+  those panes as an already-booting companion and refused the split. The
+  companion now runs `sleep 8888`. A per-scenario counter inside `$( )` never
+  advanced, so the socket name is now `<prefix>_$BASHPID`.
+- **Key decisions:** the restore's guard uses ordering and vertical extents
+  only, plus identical per-pane scrollbar settings. Per-pane scrollbar
+  suppression makes widths and lefts unreliable as cell measures.
+- **Verification:** `test_helper_panes.py` (56 tests),
+  `test_sitrep_window.py`, `test_minimonitor_fleet.py`,
+  `test_minimonitor_instance_guard.py`, `test_tui_switcher_companion_spawn.py`,
+  `test_monitor_shadow_pick.py` and `test_no_raw_tmux.sh` all pass.
+  `test_companion_geometry_live.sh`: 194/194 on tmux 3.8. With a shim that
+  rejects the scrollbar options the way tmux 3.3a does, the scrollbar block is
+  skipped and 135/135 core assertions pass. In-process mutants: the restore
+  patched out turns 2 tests red, and the helper detection patched out turns 6
+  red. Final figures after the three post-review change requests below:
+  test_helper_panes 64 OK, live 249/249, all other suites listed above green.
+- **Documentation review:** `aidocs/framework/shadow_agent.md`: level=findings:1,
+  prose=ok, reader=not-run(untagged), claims=ok. The one finding (no `depth`
+  frontmatter) is left as it is: aidocs pages are contributor engineering docs
+  and carry no frontmatter. Prose fixes made during review: present tense in
+  place of "shrank", no bold for emphasis, and the launch/restore width readers
+  reworded into two sentences. Claims were checked against
+  agent_launch_utils.py, monitor_core.py, helper_panes.py and both test files.
+  The vertical-shadow "`-f` alone is stable" claim was measured on tmux
+  (119/40 over 5 cycles), and `join-pane` keeping `@aitask_shadow_target` was
+  measured too.
+- **Upstream defects identified:** None
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-09)
+- **Requested by user:** three review concerns. (1) YAML
+  `shadow_pane_width: .inf` makes `int()` raise OverflowError in the new
+  reader, which `maybe_spawn_minimonitor`'s broad catch turned into skipping
+  every minimonitor setting (`auto_spawn: false` ignored, width back to 40).
+  (2) The layout guard accepted any same-width pane stacked in the agent
+  column, so two stacked agents beside a shadow were resized to 58 although
+  the plan leaves two-agent layouts alone. (3) Live G5 lacked the 40-column
+  companion assertion.
+- **Changes made:** (1) `shadow_pane_width_setting` also catches
+  OverflowError, so `inf`/`-inf` → 60 for the launch too. The shadow-width
+  read moved to the end of the `tmux` block, so it cannot mask the
+  minimonitor or monitor settings. (2) `_COMPANION_ROW_FORMAT` reads
+  `@aitask_scratchpad_target`, and `_RowPane.pad_target` was added. The guard
+  requires every non-agent pane in the agent column to be a scratchpad bound
+  to that agent. (3) The driver prints `cw=<companion cell>`, and G5, G6 and
+  the new scenario S assert `cw=40`.
+- **Tests:** unit cases for an unmarked stacked pane, a pad bound to another
+  agent (with a positive control) and two stacked agents end to end, plus
+  `inf`/`-inf`/`nan` reader rows and a public-entry fixture
+  (`maybe_spawn_minimonitor` + YAML `.inf`: `auto_spawn: false` refuses and an
+  explicit spawn splits at 73). New live scenario S (an unmarked pane under
+  the agent + shadow → no restore resize, companion 40, full height). Each
+  mutant goes red:
+  - both concern-1 fixes reverted → the fixture and the `inf` rows fail;
+  - pad check removed → the 3 new layout and restore cases fail;
+  - pad check removed, live S → `58/60/40 resizes=1`.
+
+  With the fixes: test_helper_panes 59 OK, the live test 219/219, the other
+  suites unchanged and green.
+- **Found while fixing (2):** the row guard read raw helper targets with no
+  `@aitask_frozen` check. A frozen stand-in that retained a shadow or pad target
+  would have counted as a helper, breaking the frozen-first rule every helper
+  filter follows. The geometry read now includes `@aitask_frozen`, and
+  `_RowPane.helper_target()` returns "" for a frozen pane. Unit cases: layout
+  (frozen pad, frozen shadow, each with an unfrozen positive control) and end
+  to end through the read. Mutant (frozen ignored) → both fail. test_helper_panes
+  61 OK, live 219/219.
+- **Files affected:** `.aitask-scripts/lib/agent_launch_utils.py`,
+  `tests/test_helper_panes.py`, `tests/test_companion_geometry_live.sh`,
+  `aidocs/framework/shadow_agent.md`.
+- **Concern resolutions:** none of the three items concerned documentation.
+  The doc's guard bullet now states the bound-scratchpad rule the code
+  enforces (`aidocs/framework/shadow_agent.md`, row-restore bullet).
+
+### Change Request 2 (2026-12-09)
+- **Requested by user:** the layout guard took any pane with a non-empty
+  shadow target as the row's shadow, without checking it is bound to the
+  selected agent. A shadow moved in with `join-pane` keeps its binding to an
+  agent in another window. On it, `-f` alone gave 54/64/40, but the restore
+  resized that hand-arranged row to 58/60/40.
+- **Changes made:** `_companion_row_layout` requires the one (non-frozen)
+  shadow to be bound to the agent. The scan is unchanged, so the split stays
+  full height beside any bound helper.
+- **Tests:**
+  - Unit: a layout refuse case ("shadow bound to another agent"), and an end
+    to end case asserting `-f` in the split plus no resize, with a positive
+    control bound to `%1`.
+  - Live: new scenario M, a shadow bound to a pane in another window: no
+    restore resize, companion right-most, 40, full height.
+  - Mutant with the binding check removed: both unit cases fail, and live M
+    gives `58/60/40 resizes=1` (fixed: 73/45/40 then 54/64/40, resizes 0).
+  - Verified on tmux that `join-pane` keeps `@aitask_shadow_target`.
+  - Results: test_helper_panes 62 OK, live 240/240, other suites green.
+- **Files affected:** `.aitask-scripts/lib/agent_launch_utils.py`,
+  `tests/test_helper_panes.py`, `tests/test_companion_geometry_live.sh`,
+  `aidocs/framework/shadow_agent.md`.
+- **Concern resolutions:** not a documentation item. The doc's row-restore
+  bullet now states the binding rule the code enforces.
+
+### Change Request 3 (2026-12-09)
+- **Requested by user:** the guard compared raw shadow and scratchpad
+  targets with the agent id. `monitor_core.normalize_shadow_target` and the
+  `helper_panes` readers strip whitespace, so a padded binding to the agent
+  (valid everywhere else) got no restore (54/64/40 instead of 58/60/40).
+- **Changes made:** `_RowPane.helper_target()` strips the binding and tests
+  frozen with `frozen.strip()`. That is the same rule as
+  `helper_panes.is_bound_helper`, `helpers_bound_to` and the frozen check
+  there. A blank target or frozen value counts as unset.
+- **Tests:**
+  - Unit: a layout table (padded shadow and pad bindings to `%1` bind; padded
+    `%7` does not; a blank frozen value is not frozen; a blank shadow target
+    is no shadow), plus an end to end case (` %1 ` gets `-x 58`).
+  - Live: scenario P, a padded binding, gives 58/60/40.
+  - Mutant with a raw comparison: the 4 padded and blank-frozen cases fail,
+    and live P gives 54/64/40.
+  - Results: test_helper_panes 64 OK, live 249/249, other suites green.
+- **Files affected:** `.aitask-scripts/lib/agent_launch_utils.py`,
+  `tests/test_helper_panes.py`, `tests/test_companion_geometry_live.sh`,
+  `aidocs/framework/shadow_agent.md`.
+- **Concern resolutions:** not a documentation item. The row-restore bullet
+  now says bindings are read whitespace-stripped.
