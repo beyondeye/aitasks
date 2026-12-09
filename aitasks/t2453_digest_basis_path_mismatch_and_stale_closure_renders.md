@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2452
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-07 23:45
-updated_at: 2026-12-08 00:21
+updated_at: 2026-12-09 10:42
 ---
 
 ## Origin
@@ -35,3 +36,8 @@ Spawned from t2452 during Step 8b review.
 
 - `digest`: validate each path with `safe_path` and print `DIGEST_FAILED:invalid_path|<path>` for one it would not accept as a basis. Add a case to `tests/test_doc_review_record.sh`. The step-3 prose sentence in doc-review.md can then be shortened.
 - Renderer: after writing a closure, prune rendered files in that variant directory that are no longer in the closure. Scope the prune to the variant dir (the `*-` suffixed trees are gitignored renders), and test it with a profile whose closure shrinks.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-09T08:42:46Z status=pass attempt=1 type=human
