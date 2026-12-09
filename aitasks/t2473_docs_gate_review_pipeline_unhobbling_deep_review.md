@@ -112,3 +112,10 @@ Line numbers are as of commit `fcb2a52b384d`; re-locate by the quoted text.
   closure edit" in `aidocs/framework/skill_authoring_conventions.md`).
 - Change the Claude Code tree first; propose separate tasks for the
   `.agents/` and `.opencode/` ports.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2464** id=2026-12-09T07:23:36Z.ab4aaf2840c27fddda82fe05 from=t2464 at=2026-12-09T07:23:36Z base=fcb2a52b384de9271c10f08a2e371924165a512c base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from a /doctor prompt-audit run on 2026-12-09: the audit guide treats a single end-of-file restatement of the key constraints as a deliberate recap to keep, not padding. That disagrees with this task's finding that the MUST NOT list in aitask-gate-docs-updated/SKILL.md (400-428) should go because it restates the body. Decide by measurement, or keep the list and drop that finding.
