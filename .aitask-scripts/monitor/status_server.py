@@ -75,6 +75,7 @@ try:  # imported as part of the `monitor` package
         load_project_tmux_config,
         parked_capture_skip,
     )
+    from . import maintenance
 except ImportError:  # run as a script
     import status_protocol as sp  # noqa: E402
     import status_restart as srst  # noqa: E402
@@ -100,8 +101,10 @@ except ImportError:  # run as a script
         load_project_tmux_config,
         parked_capture_skip,
     )
+    import maintenance  # noqa: E402
 
 import agent_marks  # noqa: E402
+import maintenance_pass  # noqa: E402
 from framework_version import read_installed_version  # noqa: E402
 from tmux_exec import TmuxClient  # noqa: E402
 
@@ -365,6 +368,12 @@ def ensure_server(*, version: str | None = None, session: str = "",
     raises for an environment problem — every one is an ``UNAVAILABLE`` reason.
     """
     version = version or framework_version()
+    if maintenance_pass.test_mode():
+        # Test seam (t2443): a live test holds every (re)connect attempt off
+        # while it observes a fallback client doing the server's work.
+        hold = os.environ.get("AITASKS_MONITOR_SERVER_HOLD_FILE", "")
+        if hold and os.path.exists(hold):
+            return EnsureResult("UNAVAILABLE", reason="test_hold")
     tmux_socket = tmux_socket_path(tmux_client)
     if tmux_socket is None:
         return EnsureResult("UNAVAILABLE", reason="no_tmux_server")
@@ -689,7 +698,7 @@ class _Connection:
             self.send({
                 "type": "welcome", "ts": round(time.time(), 3), "proto": sp.PROTO,
                 "version": server.version,
-                "server": {"impl": "python", "pid": os.getpid()},
+                "server": server.server_info(),
             })
             return True
         if not self.hello_done:
@@ -742,8 +751,15 @@ class StatusServer:
                  outbound_limit: int = OUTBOUND_LIMIT,
                  watchdog_interval: float = WATCHDOG_INTERVAL,
                  interval_override: float | None = None,
-                 start_control_client: bool = True):
+                 start_control_client: bool = True,
+                 maintenance_job: bool = False):
         self.monitor = monitor
+        #: Run (and advertise) the shared maintenance job (t2443). Off by
+        #: default so a server built by a test starts no helper; ``serve``
+        #: turns it on.
+        self._maintenance_job = maintenance_job
+        self._maintenance_identity: str | None = None
+        self._maintenance_driver = None
         self.socket_path = str(socket_path)
         self.version = version
         self.project_root = Path(project_root) if project_root else _SCRIPTS_DIR.parent
@@ -802,6 +818,53 @@ class StatusServer:
         if self._start_control:
             self._tasks.append(asyncio.create_task(self._start_control_client(),
                                                    name="status-control"))
+        if self._maintenance_job:
+            self._maintenance_driver = maintenance.MaintenanceDriver(
+                runner="server", observe=self._maintenance_observation,
+                tmux_key=self._maintenance_tmux_key)
+            self._tasks.append(asyncio.create_task(self._maintenance_loop(),
+                                                   name="status-maintenance"))
+
+    # -- shared jobs (t2443) ---------------------------------------------------
+
+    def server_info(self) -> dict:
+        """The ``welcome.server`` member. Lists the shared jobs this server
+        runs, each with the identity of what it works on."""
+        info: dict = {"impl": "python", "pid": os.getpid()}
+        if self._maintenance_job:
+            if self._maintenance_identity is None:
+                try:
+                    self._maintenance_identity = maintenance_pass.identity()
+                except Exception:  # noqa: BLE001 - then the job is not offered
+                    self._maintenance_identity = ""
+            if self._maintenance_identity:
+                info["jobs"] = [{"name": maintenance.JOB,
+                                 "identity": self._maintenance_identity}]
+        return info
+
+    def _maintenance_root(self, session: str):
+        return maintenance.canonical_root(self._mapping.get(session))
+
+    def _maintenance_observation(self):
+        observed, sweepable, complete = maintenance.collect_observation(
+            self.monitor, self._maintenance_root)
+        panes = maintenance.collect_panes(self.monitor, self._maintenance_root)
+        roots = {r for r in (self._maintenance_root(s) for s in list(self._mapping))
+                 if r}
+        return observed, sweepable, complete, panes, roots
+
+    async def _maintenance_tmux_key(self) -> str:
+        socket = self._expected_tmux_socket
+        if not socket:
+            socket = await asyncio.to_thread(self._probe_tmux)
+        return tmux_key(socket) if socket else ""
+
+    async def _maintenance_loop(self) -> None:
+        """Drive the maintenance pass. Isolated from the stream: the driver
+        never raises, and it only starts a detached process."""
+        while True:
+            await asyncio.sleep(self.watchdog_interval * 2)
+            await self._maintenance_driver.tick()
 
     def request_exit(self, reason: str) -> None:
         if self.exit_reason is None:
@@ -1240,6 +1303,7 @@ def _cmd_serve(args) -> int:
         project_root=args.project_root, grace=args.grace,
         expected_tmux_socket=args.tmux_socket_path or actual,
         interval_override=args.interval,
+        maintenance_job=True,
     )
     reason = asyncio.run(_serve_main(server))
     print(f"EXIT:{reason}", file=sys.stderr, flush=True)

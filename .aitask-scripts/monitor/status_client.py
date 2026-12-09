@@ -376,6 +376,34 @@ class MonitorClient:
         """Subscribed right now (server or replay mode with a live link)."""
         return self._mode in _SUBSCRIBED and self._link is not None
 
+    def job_runner(self, job: str, identity: str) -> str:
+        """Who starts the shared job ``job``: ``"server"``, ``"local"`` or
+        ``"none"`` (t2443). The whole shared-job interface on the client side.
+
+        * ``server`` -- subscribed to a live server whose last ``welcome``
+          lists the job with this client's own ``identity`` (the stores the
+          job works on; a server keeps its launcher's environment, so a
+          subscriber may be configured for other stores).
+        * ``none`` -- a replay (historical data behind a read-only client), or
+          the first connection attempt still pending.
+        * ``local`` -- everything else: the server is disabled, unavailable or
+          lost, does not advertise the job, or advertises another identity.
+
+        Advisory only: it picks who TRIES. Schedule and overlap belong to the
+        job's own claim, so a momentarily wrong answer costs one process that
+        finds the work fresh or locked.
+        """
+        if self._replay is not None or self._mode is ClientMode.REPLAY:
+            return "none"
+        if self._mode is ClientMode.CONNECTING:
+            return "none"
+        if self._mode is ClientMode.SERVER and self._link is not None:
+            for entry in (self.server_info or {}).get("jobs") or ():
+                if (isinstance(entry, dict) and entry.get("name") == job
+                        and entry.get("identity") == identity):
+                    return "server"
+        return "local"
+
     def add_update_listener(self, callback) -> None:
         """``callback(Applied)`` after every snapshot or delta applied in a
         subscribed mode — lets an app render on push instead of on a timer."""

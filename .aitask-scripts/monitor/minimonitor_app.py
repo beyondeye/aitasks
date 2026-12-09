@@ -1709,9 +1709,15 @@ class MiniMonitorApp(
         session_bar: bool = False,
         key_hints_collapsed: bool = False,
         monitor_server: bool | None = None,
+        run_maintenance: bool = False,
     ) -> None:
         super().__init__()
         self.current_tui_name = "minimonitor"
+        # Production-launcher gate again (t2443): only main() passes
+        # run_maintenance=True, so an App a test constructs never starts a
+        # maintenance pass against the user's stores.
+        if run_maintenance:
+            self.install_maintenance_driver()
         # Collapsed key-hint band (t2212). Read from userconfig by main() only,
         # so an App a test constructs never reads the real userconfig.
         self._key_hints_collapsed = bool(key_hints_collapsed)
@@ -7675,6 +7681,7 @@ def main() -> None:
         # the full band.
         key_hints_collapsed=userconfig_persist.get_minimonitor_key_hints_collapsed(),
         monitor_server=monitor_server,
+        run_maintenance=True,   # production launcher only — see __init__
     )
     app.run()
 

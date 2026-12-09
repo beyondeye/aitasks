@@ -26,6 +26,13 @@
 #       a dismissal during the write is never overwritten
 #   16  recovery fairness: a stalled recovery check never starves the others
 #       (the attempt ledger), with a delete-the-ledger negative control
+#   23  under a maintenance claim (t2443): the real refresh behind the deadline
+#       wrapper keeps the claim in its own-session worker, finishes with the
+#       same output and store as an unclaimed run, and frees the claim; a
+#       killed refresh takes its worker and the claim with it
+#   24  a writer that outlives a killed pass keeps BOTH claims (unit and root)
+#       until its own wrapper's deadline; a pass for the same unit runs
+#       nothing, a pass for another unit skips only that root
 #
 # Bodies run in the main shell (no subshell asserts), so the plain counters
 # are enough.
@@ -1704,6 +1711,186 @@ SNAPSHOT_FAILED:incomplete|1 of 2|1" "$OUT|$RC"
 rm -f "$DTR/art:trail-cut.stall"
 sleep 0.5
 assert_eq "no stalled fetch survives" "0" "$(survivors)"
+fi
+
+# --- maintenance claims (t2443) ------------------------------------------------
+
+MP="$PROJECT_DIR/.aitask-scripts/lib/maintenance_pass.py"
+KEY_A="a1b2c3d4e5f60718"
+KEY_B="ffeeddccbbaa9988"
+# claimed.py <timeout> <lock base>... -- cmd: take every lock, then BECOME the
+# deadline wrapper (own session, descriptors shared with the command), exactly
+# as the pass starts the refresh. Its pid is the wrapper's.
+cat > "$TMP/claimed.py" <<'EOF'
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import maintenance_pass as mp
+sep = sys.argv.index("--")
+timeout = float(sys.argv[2])
+fds = []
+for base in sys.argv[3:sep]:
+    os.makedirs(os.path.dirname(base), exist_ok=True)
+    fd = mp.open_lock(base)
+    os.set_inheritable(fd, True)
+    fds.append(fd)
+os.setsid()
+argv = mp.deadline_argv(timeout, fds, share=True) + sys.argv[sep + 1:]
+os.execv(argv[0], argv)
+EOF
+# `exec`: always run in the background, so $! is the wrapper itself.
+claimed() { exec "$AIT_PYTHON" "$TMP/claimed.py" "$PROJECT_DIR/.aitask-scripts/lib" "$@"; }
+mpq() {   # mpq <python expression over mp> -> its str()
+    "$AIT_PYTHON" -c "import sys; sys.path.insert(0, sys.argv[1]); import maintenance_pass as mp
+print($1)" "$PROJECT_DIR/.aitask-scripts/lib" "${@:2}"
+}
+unit_base() { mpq 'mp.unit_base("sessions", mp.store_target(sys.argv[2]), sys.argv[3])' "$AITASKS_AGENT_SESSIONS_FILE" "$1"; }
+root_base() { mpq 'mp.root_base(sys.argv[2])' "$1"; }
+held() { mpq '{True: "yes", False: "no"}.get(mp.lock_held(sys.argv[2]), "unknown")' "$1"; }
+holders() {   # holders <lock file> -> how many processes have it open
+    find /proc/[0-9]*/fd -lname "$1" 2>/dev/null | cut -d/ -f3 | sort -u | wc -l | tr -d ' '
+}
+wait_free() {   # wait_free <base> <tenths>
+    local _
+    for _ in $(seq 1 "$2"); do
+        [[ "$(held "$1")" == no ]] && return 0
+        sleep 0.1
+    done
+    return 1
+}
+push_root() {   # push_root <name>: a root with one push item, 1 ahead of nothing
+    local d
+    d="$(new_root "$1")"
+    git init -q --bare -b main "$TMP/$1_origin.git"
+    git -C "$d" remote add origin "$TMP/$1_origin.git"
+    git -C "$d" push -q -u origin main
+    add_item "$d" action "Push main" --ref "push:main@$(git -C "$d" rev-parse HEAD)" >/dev/null
+    printf '%s' "$d"
+}
+
+# =============================================================================
+if want 23; then
+echo "=== Test 23: a real refresh under a maintenance claim ==="
+R23A="$(push_root r23a)"
+cp -a "$R23A" "$TMP/r23b"; R23B="$TMP/r23b"
+cp -a "$R23A" "$TMP/r23c"; R23C="$TMP/r23c"
+# Every push-check git subcommand takes 0.4 s: the worker needs well over
+# 1.5 s before its first output.
+shim git "case \" \$* \" in *' merge-base '*|*' rev-list '*|*' remote '*|*' config '*) sleep 0.4;; esac
+exec \"$REAL_GIT\" \"\$@\""
+t0=$(date +%s%N)
+RC_A=0
+OUT_A="$(PATH="$SHIMS:$PATH" "$RF" --root "$R23A" --budget 20 2>"$TMP/err")" || RC_A=$?
+[[ $(( ($(date +%s%N) - t0) / 1000000 )) -ge 1500 ]] && ok=yes || ok=no
+assert_eq "the unclaimed run is slow enough to observe (>= 1.5 s)" "yes" "$ok"
+UB="$(unit_base "$KEY_A")"; RB="$(root_base "$R23B")"
+PATH="$SHIMS:$PATH" claimed 40 "$UB" "$RB" -- "$RF" --root "$R23B" --budget 20 \
+    > "$TMP/out23" 2>"$TMP/err23" &
+wpid=$!; BG_PIDS+=("$wpid")
+sleep 1.2
+assert_eq "mid-run: the unit claim is held" "yes" "$(held "$UB")"
+assert_eq "... and the root guard" "yes" "$(held "$RB")"
+n="$(holders "$UB.lock")"
+[[ "$n" -ge 3 ]] && ok=yes || ok=no
+assert_eq "... by the wrapper, the refresh and its own-session worker ($n holders)" "yes" "$ok"
+RC_B=0; wait "$wpid" || RC_B=$?
+unshim git
+assert_eq "both runs exit 0" "0|0" "$RC_A|$RC_B"
+assert_contains "the worker's output was parsed and the batch applied" \
+    "REFRESHED:checked=1|changed=1|" "$(cat "$TMP/out23")"
+assert_eq "the outcome lines equal the unclaimed run's" "$OUT_A" "$(cat "$TMP/out23")"
+assert_eq "... and so does the store" "$(cat "$R23A/.aitask-sitrep/todo.md")" \
+    "$(cat "$R23B/.aitask-sitrep/todo.md")"
+assert_eq "the claim is free once the run ended" "no|no" "$(held "$UB")|$(held "$RB")"
+assert_eq "the store holds no claim state of the refresh's own" "0" \
+    "$(find "$R23A/.aitask-sitrep" -path '*maintenance-claims*' | wc -l | tr -d ' ')"
+# A killed refresh: its worker ends itself, and the claim goes with it.
+shim git "case \" \$* \" in *' merge-base '*) sleep 600;; esac
+exec \"$REAL_GIT\" \"\$@\""
+RC3="$(root_base "$R23C")"
+before="$(cat "$R23C/.aitask-sitrep/todo.md")"
+PATH="$SHIMS:$PATH" claimed 60 "$UB" "$RC3" -- "$RF" --root "$R23C" --budget 60 \
+    >/dev/null 2>&1 &
+wpid=$!; BG_PIDS+=("$wpid")
+sleep 2.5
+[[ "$(survivors)" -gt 0 ]] && ok=yes || ok=no
+assert_eq "the worker is running" "yes" "$ok"
+pkill -9 -P "$wpid"                 # the refresh process only
+wait "$wpid" 2>/dev/null
+gone=no
+for _ in $(seq 1 20); do
+    [[ "$(survivors)" == 0 && "$(held "$UB")" == no ]] && { gone=yes; break; }
+    sleep 0.1
+done
+unshim git
+assert_eq "worker gone and claim free within 2 s of the kill" "yes" "$gone"
+assert_eq "... nothing written" "$before" "$(cat "$R23C/.aitask-sitrep/todo.md")"
+fi
+
+# =============================================================================
+if want 24; then
+echo "=== Test 24: a surviving writer keeps both claims ==="
+R24="$(new_root r24)"
+task "$R24" 10 Ready
+add_item "$R24" task "t10 follow-up" --ref t10 --group next >/dev/null
+STUBS24="$TMP/stubs24"; LOG24="$TMP/log24"
+mkdir -p "$STUBS24"; : > "$LOG24"
+for n in aitask_agent_marks.sh aitask_agent_sessions.sh aitask_frozen.sh \
+         aitask_sitrep_harvest.sh aitask_sitrep_refresh.sh; do
+    printf '#!/usr/bin/env bash\necho "START %s $*" >> "%s"\n' "$n" "$LOG24" > "$STUBS24/$n"
+    chmod +x "$STUBS24/$n"
+done
+pass24() {   # pass24 <tmux key> -> the pass's stdout
+    local obs
+    obs="$(mktemp "$TMP/obs24.XXXXXX")"
+    printf 'ROOT\t%s\n' "$R24" > "$obs"
+    AITASKS_TEST_MODE=1 AITASKS_MAINTENANCE_SCRIPTS_DIR="$STUBS24" \
+    AITASKS_AGENT_MARKS_FILE="$TMP/agent_marks.json" AITASKS_FROZEN_DIR="$TMP/frozen" \
+        "$AIT_PYTHON" "$MP" run --tmux-key "$1" --observed "$obs" --root "$R24" --runner client
+}
+skipped24() { mpq 'mp.read_record(sys.argv[2]).get("skipped")' "$(unit_base "$1")"; }
+UB="$(unit_base "$KEY_A")"; RB="$(root_base "$R24")"
+reset_fifo
+t0=$SECONDS
+# The real writer blocks at its first pause point: a writer that hangs.
+AITASK_SITREP_PAUSE_FIFO="$FIFO" claimed 60 "$UB" "$RB" -- "$RF" --root "$R24" --budget 6 \
+    >"$TMP/out24" 2>"$TMP/err24" &
+wpid=$!; BG_PIDS+=("$wpid")
+wait_reached && ok=yes || ok=no
+assert_eq "the refresh's writer is running (paused in its write)" "yes" "$ok"
+kill -9 -- "-$wpid" 2>/dev/null     # the pass's wrapper AND the refresh
+wait "$wpid" 2>/dev/null
+sleep 0.5
+kill -0 "$wpid" 2>/dev/null && ok=no || ok=yes
+assert_eq "wrapper and refresh are dead" "yes" "$ok"
+assert_eq "the surviving writer keeps the unit claim and the root guard" "yes|yes" \
+    "$(held "$UB")|$(held "$RB")"
+n="$(holders "$UB.lock")"
+assert_eq "... held by its deadline wrapper alone, not by the writer" "1" "$n"
+OUT="$(pass24 "$KEY_A")"
+assert_contains "(a) a pass for the same unit runs nothing for it" "sessions=busy" "$OUT"
+assert_eq "... no sessions step started" "0" "$(grep -c 'sessions.sh\|frozen.sh\|harvest.sh\|refresh.sh' "$LOG24")"
+OUT="$(pass24 "$KEY_B")"
+assert_contains "(b) a pass for another unit runs" "sessions=ran" "$OUT"
+assert_eq "... its other steps" "1|1|1" \
+    "$(grep -c 'aitask_agent_sessions.sh purge' "$LOG24")|$(grep -c 'aitask_frozen.sh reconcile' "$LOG24")|$(grep -c 'aitask_sitrep_harvest.sh all' "$LOG24")"
+assert_eq "... and skips the root on the held guard" "0" "$(grep -c "\-\-root $R24" "$LOG24")"
+assert_contains "... recording why" "root_busy:$R24" "$(skipped24 "$KEY_B")"
+assert_eq "the claims are still held" "yes|yes" "$(held "$UB")|$(held "$RB")"
+# The writer's wrapper was given what was left of the budget + 5 s.
+wait_free "$UB" 150 && ok=yes || ok=no
+elapsed=$((SECONDS - t0))
+assert_eq "the writer ended at its wrapper's deadline (${elapsed}s)" "yes" "$ok"
+[[ $elapsed -ge 6 && $elapsed -le 14 ]] && ok=yes || ok=no
+assert_eq "... not before the budget, and within budget + 5 s + slack" "yes" "$ok"
+assert_eq "... releasing the root guard too" "no" "$(held "$RB")"
+assert_eq "... and no writer is left in the root" "0" \
+    "$(find /proc/[0-9]*/cwd -maxdepth 0 -lname "$R24" 2>/dev/null | wc -l | tr -d ' ')"
+: > "$LOG24"
+OUT="$(pass24 "$KEY_A")"
+assert_contains "afterwards the unit's own pass runs" "sessions=ran" "$OUT"
+assert_eq "... and serves the root" "1|1" \
+    "$(grep -c "aitask_sitrep_harvest.sh crashed --root $R24" "$LOG24")|$(grep -c "aitask_sitrep_refresh.sh --root $R24" "$LOG24")"
+exec 7>&- 2>/dev/null
 fi
 
 echo ""

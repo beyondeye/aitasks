@@ -133,8 +133,6 @@ class SpaceDispatchTests(unittest.TestCase):
             app._refresh_timer = None
         app._monitor = _FakeMonitor(self.root)
         app._marks_view = agent_marks.MarksView(self.store)
-        app._marks_purge_due_at = float("inf")  # keep the purge out of the way
-        app._marks_purge_inflight = False
         app._run_marks_cmd = fake_cmd
         app._set_session_root_map(app._monitor.get_session_to_project_mapping())
         # Two agents: `%1` in window 1 (the minimonitor's own window, so it is

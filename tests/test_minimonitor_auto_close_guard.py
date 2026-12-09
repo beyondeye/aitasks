@@ -554,8 +554,6 @@ class RefreshCycleWiringTests(unittest.TestCase):
         app._own_window_id = OWN_WINDOW_ID
         app._maybe_offer_concerns = _noop_async
         app._marks_view = agent_marks.MarksView(self.store)
-        app._marks_purge_due_at = float("inf")
-        app._marks_purge_inflight = False
         # Past the 5 s post-mount grace, so the tick reaches the check at all.
         app._mount_time = time.monotonic() - 60.0
         exits: list[bool] = []

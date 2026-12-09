@@ -30,11 +30,10 @@ User-facing pages: `website/content/docs/workflows/sitrep.md`,
 | monitor surface | `h` / `S` in `ait monitor` and `ait minimonitor`, `S` and the Sitrep row in the TUI switcher | `monitor/sitrep_close.py` (`SitrepCloseMixin`) | harvest-and-close, open the sitrep window, the `sitrep N now` count; the maintenance `harvest all` pass |
 
 Each helper's header is its wire contract (verbs, result lines, exit codes); the
-store's consumer contract is the fixture `tests/fixtures/sitrep/`. The monitor's
-maintenance tick runs `harvest all`, then the crash detector, then refresh
-(`monitor/monitor_shared.py` `_maybe_harvest_sitrep`,
-`_maybe_detect_sitrep_crashes`, `_maybe_refresh_sitrep`), so a pass re-checks
-the recovery items it just wrote.
+store's consumer contract is the fixture `tests/fixtures/sitrep/`. The
+maintenance pass (`lib/maintenance_pass.py`) runs `harvest all`, then per
+project root the crash detector and then refresh, so a pass re-checks the
+recovery items it just wrote.
 
 ## The store
 
@@ -1303,13 +1302,45 @@ was captured, then offer the close.
   cancellation then re-raised. `_run_marks_cmd` would kill only the wrapper,
   leaving the Python child holding the store mutex.
 
-**Maintenance.** `_maybe_harvest_sitrep` runs one global `harvest all` per pass
-(`_MARKS_PURGE_INTERVAL`, startup grace), then `_maybe_detect_sitrep_crashes`
-runs `crashed --root <r>` once per observed project root that already has a
-store (`_run_sitrep_harvest`, timeout `HARVEST_CRASHED_TIMEOUT`), and only then
-`_maybe_refresh_sitrep`, so a pass refreshes what it harvested and detected,
-and kept records (`KEPT:…|unharvested_text`) become droppable and purgeable.
-Failures are swallowed per root; the next pass retries.
+**Maintenance.** The sitrep steps are part of the maintenance pass,
+`lib/maintenance_pass.py`, one detached process per interval (600 s) and tmux
+server, whose module docstring is the contract. After the sessions purge and
+the frozen reconcile it runs one global `harvest all`, then for each observed
+project root that already has a store `crashed --root <r>` (timeout
+`HARVEST_CRASHED_TIMEOUT`) and only then the refresh, so a pass refreshes what
+it harvested and detected, and kept records (`KEPT:…|unharvested_text`) become
+droppable and purgeable. A failure in one root does not stop the next; the
+next pass retries.
+
+- **Who starts it.** The shared status server, for its subscribers; a monitor
+  only while no server covers its stores (`MonitorClient.job_runner`, "Shared
+  jobs" in `monitor_status_protocol.md`). Both use `MaintenanceDriver`
+  (`monitor/maintenance.py`). A replay starts nothing.
+- **Once per target.** The pass takes a claim beside the sessions store, per
+  tmux server, and keeps its schedule in the claim record. Two more guards
+  cover targets that several claims reach: `harvest all` (beside the sessions
+  store) and each root's crash check and refresh
+  (`<root>/.aitask-sitrep/maintenance-claims/v1/`). A root already served this
+  interval by another pass is skipped and listed in that pass's record. A pass
+  that finds another pass still harvesting after its bounded wait starts no
+  crash check and no refresh, and records each root as `root_deferred:`.
+- **Roots.** Every root is resolved with `sitrep_harvest.canonical_root`
+  before the `store.init` check, so sessions in a linked Git worktree maintain
+  their repository's one store. The resolution runs before the claim is taken,
+  because it runs Git under no deadline.
+- **Time.** The pass must be idle before it is next due. Each step's timeout
+  is clamped to the time left, a root's refresh is reserved before its crash
+  check starts, and roots are served oldest first, so a slow pass serves fewer
+  roots and the rest come first next time. The refresh gets `--budget` from the
+  same arithmetic (60 s when there is time).
+- **Under a claim** the refresh's own-session workers keep the claim's lock
+  descriptors, and its writer runs behind a deadline wrapper that holds them,
+  so the claim lasts exactly as long as anything the pass started
+  (`AITASK_MAINTENANCE_LOCK_FDS`; without it both spawn sites are unchanged).
+- **Looking at it.** `python3 .aitask-scripts/lib/maintenance_pass.py status
+  [--root <r>]…` prints one line per claim or guard: running or ended, age,
+  runner, pid and the script copy that ran it. `AITASKS_MAINTENANCE_CLAIM=0`
+  runs passes unclaimed.
 
 **Indicator.** The full monitor's session bar shows `sitrep N now` — open items
 in the Pick-now group of its own repository's store (`SitrepNowCounter`, read
@@ -1613,7 +1644,8 @@ that set, and that rule, against the rendered skill.
 | `tests/test_frozen_sitrep.py`, `tests/test_monitor_frozen_sitrep_badge.py`, `tests/test_agent_freeze.py` (`DropLegacyReceiptRealHarvestTests`) | the frozen-agent badge: receipt shapes vs `capture_harvested`, every state, the publish gate's races, the coalesced off-refresh pass, instance binding; the real Drop of a certified legacy receipt under a held harvest mutex |
 | `tests/test_sitrep_corpus.sh`, `tests/test_sitrep_corpus.py`, `tests/test_sitrep_corpus_fixtures.py` | the confidence check (every reason, per-occurrence pairing, negatives), legacy receipts, case files and provenance, faults, the replay / export loop, committed fixtures |
 | `tests/test_sitrep_crash.py`, `tests/test_sitrep_crash.sh` | the crash detector: the decision table per row (incl. the "unknown is not crashed" and other-host negative controls), the episode key, evidence extraction (phase, plan freshness, shared-tree attribution, overlaps), idempotence, the read-vs-dismiss race, end to end with real lock refs and real dead and live PIDs |
-| `tests/test_sitrep_refresh.sh`, `tests/test_sitrep_refresh.py`, `tests/test_monitor_sitrep_refresh.py` | refresh and its monitor tick; Tests 15 (recovery items) and 16 (fairness under a stalled check, with a delete-the-ledger negative control) of the `.sh`; `CrashDetectJobTests` (the detector step of the tick) |
+| `tests/test_sitrep_refresh.sh`, `tests/test_sitrep_refresh.py`, `tests/test_monitor_sitrep_refresh.py` | refresh and its place in the maintenance pass; Tests 15 (recovery items), 16 (fairness under a stalled check, with a delete-the-ledger negative control), 23 (a real refresh under a maintenance claim) and 24 (a surviving writer keeps both claims) of the `.sh` |
+| `tests/test_maintenance_pass.py`, `tests/test_monitor_maintenance_driver.py`, `tests/test_monitor_maintenance_live.sh` | the maintenance pass: order, claims, deadlines, guards, root rotation, the status verb; who starts it (`job_runner`, the driver, replay); live with real monitors and the real status server — lone minimonitor, server ownership, takeover and handback, two tmux servers (run individually) |
 | `tests/test_sitrep_direction.py`, Tests 17 to 22 of `tests/test_sitrep_refresh.sh` | direction freshness: the snapshot grammar, one case per reason, every combination of the verdict's evidence (incl. "unreadable is never current"), the one-fetch trail read under a handle repointed between reads, the unassigned count, the budget and the ledger rotation, the stamp race (incl. a `next` item that is not a member), and the proposal verbs with a recheck cut short |
 | `tests/test_sitrep_window.py` | lookup matcher, spawn decisions, the CLI (mocks) |
 | `tests/test_sitrep_window_live.sh` | the spawn against a private tmux server (cleanup hook stubbed) |

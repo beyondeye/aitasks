@@ -128,8 +128,6 @@ class _Fixture(unittest.TestCase):
             pid for pid, s in app._snapshots.items() if s.parked
         )
         app._marks_view = agent_marks.MarksView(self.store)
-        app._marks_purge_due_at = float("inf")
-        app._marks_purge_inflight = False
         app._set_session_root_map(app._monitor.get_session_to_project_mapping())
         app._refresh_marks()
         return app

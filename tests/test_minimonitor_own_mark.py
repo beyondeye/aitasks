@@ -213,8 +213,6 @@ class _ResolutionFixture(_StoreFixture):
                       else [own_snapshot(), list_snapshot()])
         }
         app._marks_view = agent_marks.MarksView(self.store)
-        app._marks_purge_due_at = float("inf")
-        app._marks_purge_inflight = False
         app._set_session_root_map(app._monitor.get_session_to_project_mapping())
         app._refresh_marks()
 
@@ -372,8 +370,6 @@ class PanelRenderTests(_StoreFixture):
         app._own_identity_text = ""
         app._own_mark_state = None
         app._marks_view = agent_marks.MarksView(self.store)
-        app._marks_purge_due_at = float("inf")
-        app._marks_purge_inflight = False
         app._set_session_root_map(app._monitor.get_session_to_project_mapping())
         app._refresh_marks()
         return app, panel
@@ -549,8 +545,8 @@ class RefreshCycleWiringTests(_StoreFixture):
         """Isolate the app from tmux and from every non-tick side effect.
 
         - the refresh timer is stopped (this suite drives ticks by hand);
-        - `_run_marks_cmd` is replaced so the purge spawns no subprocess, and
-          `_marks_purge_due_at` keeps it out of the way entirely;
+        - `_run_marks_cmd` is replaced so the toggle spawns no subprocess (no
+          maintenance driver is installed on a test-built app, so no pass starts);
         - `_update_own_window_info` is stubbed because it queries tmux, and
           `_own_window_id` is cleared so the auto-close check cannot quit the
           app mid-test;
@@ -578,8 +574,6 @@ class RefreshCycleWiringTests(_StoreFixture):
         app._update_own_window_info = _noop_window_info
         app._maybe_offer_concerns = _noop_async
         app._marks_view = agent_marks.MarksView(self.store)
-        app._marks_purge_due_at = float("inf")
-        app._marks_purge_inflight = False
         app._run_marks_cmd = fake_cmd
 
     @staticmethod

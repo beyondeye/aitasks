@@ -17,7 +17,8 @@ probe's gateway client is patched out wholesale.
 Three things composed, and only the first was the trigger:
 
 1. `AgentMarksMixin._init_agent_marks` seeded `_marks_purge_due_at = 0.0`, so the
-   first refresh tick materialized a marks purge;
+   first refresh tick materialized a marks purge (the purge is now a step of the
+   maintenance pass, t2443, whose driver keeps the same startup deferral);
 2. that purge shells out to `aitask_agent_marks.sh`, which can burn a full lock
    timeout on a wedged mutex;
 3. **the structural amplifier** — `_start_monitoring` dispatched the first tick
@@ -71,7 +72,7 @@ Positive controls (run by hand; each must FAIL this suite):
 | `self.set_timer(0, self._refresh_data)` instead of `run_worker` | the same test, but at the `mon.entered.wait()` timeout — `set_timer` wraps the callback in `call_next`, which drains inline and JUMPS the queue, and under it the first refresh does not run at all within the 5 s window, so the test dies before the dispatch observation. Verified unchanged by t1660: it failed the same way against the pre-t1660 test file |
 | `_refresh_inflight` reset moved out of its `finally` | `test_a_failed_refresh_does_not_wedge_every_later_refresh` |
 | drop the `_backend_gen` guard in `start_control_client` | `test_a_teardown_during_a_blocked_start_installs_nothing` |
-| re-seed `_marks_purge_due_at = 0.0` | `test_the_first_purge_is_deferred_past_startup` |
+| `install_maintenance_driver` building its `MaintenanceDriver` with `grace=0.0` | `test_the_first_purge_is_deferred_past_startup` |
 | `on_mount`'s window probe back to `subprocess.run` | `test_mount_returns_while_the_window_probe_is_still_blocked` (the fake is never consulted, so `entered` times out — NOT turn exhaustion; the dispatch observation is never reached) **and** `test_on_mount_issues_no_synchronous_subprocess`, by name |
 | `on_mount`'s `run_worker(…, name="own_window_seed", …)` -> `self.call_later(lambda: self._seed_own_window_info())` | `test_mount_returns_while_the_window_probe_is_still_blocked`, by TURN EXHAUSTION — see below |
 | a bare `TmuxClient()` in `_seed_own_window_info` | `test_the_seed_queries_the_ambient_server_for_its_own_pane` |
@@ -137,11 +138,9 @@ import monitor.minimonitor_app as mm  # noqa: E402
 from monitor.minimonitor_app import MiniMonitorApp  # noqa: E402
 from monitor.monitor_app import MonitorApp  # noqa: E402
 from monitor.monitor_core import TmuxMonitor  # noqa: E402
-from monitor.monitor_shared import (  # noqa: E402
-    _MARKS_CMD_TIMEOUT,
-    _MARKS_PURGE_INTERVAL,
-    _MARKS_PURGE_STARTUP_GRACE,
-)
+import maintenance_pass  # noqa: E402
+from monitor import maintenance  # noqa: E402
+from monitor.monitor_shared import _MARKS_CMD_TIMEOUT  # noqa: E402
 from monitor.tmux_control import TmuxControlState  # noqa: E402
 from textual import events  # noqa: E402
 from tmux_exec import (  # noqa: E402
@@ -480,30 +479,38 @@ class PurgeSchedulingSeedTests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
 
     def test_the_first_purge_is_deferred_past_startup(self):
+        # The purge is a step of the maintenance pass (t2443); what an app
+        # schedules is the pass, through its driver. The deferral is the same.
         for cls in (MiniMonitorApp, MonitorApp):
             with self.subTest(app=cls.__name__):
-                t0 = time.monotonic()
+                t0 = time.time()
                 app = cls(session=SESSION, project_root=Path(self._tmp.name))
+                self.assertIsNone(
+                    app._maintenance_driver,
+                    "only the production launcher installs a driver")
+                app = cls(session=SESSION, project_root=Path(self._tmp.name),
+                          run_maintenance=True)
                 self.assertGreaterEqual(
-                    app._marks_purge_due_at,
-                    t0 + _MARKS_PURGE_STARTUP_GRACE - 1.0,
-                    "the first refresh tick would materialize a purge — that is "
-                    "a subprocess on the mount tick",
+                    app._maintenance_driver._not_before,
+                    t0 + maintenance.STARTUP_GRACE - 1.0,
+                    "the first refresh tick would start a maintenance pass — "
+                    "that is a subprocess on the mount tick",
                 )
 
     def test_the_purge_is_deferred_not_deleted(self):
         """Executable form of the acceptance criterion."""
         self.assertEqual(
-            _MARKS_PURGE_INTERVAL, 600.0,
+            maintenance_pass.INTERVAL, 600.0,
             "the recurrence interval must be unchanged",
         )
+        self.assertEqual(maintenance.startup_grace(), maintenance.STARTUP_GRACE)
         self.assertLess(
-            _MARKS_PURGE_STARTUP_GRACE, _MARKS_PURGE_INTERVAL,
+            maintenance.STARTUP_GRACE, maintenance_pass.INTERVAL,
             "a grace at or above the interval would delete the purge, not "
             "defer it",
         )
         self.assertGreater(
-            _MARKS_PURGE_STARTUP_GRACE, _MARKS_CMD_TIMEOUT,
+            maintenance.STARTUP_GRACE, _MARKS_CMD_TIMEOUT,
             "a maximally-stalled first attempt must fit inside the grace "
             "window rather than straddling it",
         )

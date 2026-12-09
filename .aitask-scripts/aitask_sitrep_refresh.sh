@@ -133,8 +133,8 @@
 # also "changed"), 2 usage or a `..` root (refused before any filesystem
 # access).
 #
-# Callers: the monitor's trailing maintenance tick
-# (monitor/monitor_shared.py `_maybe_refresh_sitrep`), the sitrep TUI, the
+# Callers: the maintenance pass (lib/maintenance_pass.py, started by the
+# status server or a monitor), the sitrep TUI, the
 # sitrep skill (only the two proposal verbs, `snapshot` and `recheck`, of its
 # `>d` code; it never runs the refresh itself), and on-demand use. Deliberately
 # not an `ait` verb.

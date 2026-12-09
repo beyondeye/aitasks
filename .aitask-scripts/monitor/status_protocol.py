@@ -389,9 +389,17 @@ CLIENT_INFO_SCHEMA = {
     "pane": (OPT, _v_pane_id),
     "pid": (OPT, _v_int()),
 }
+#: A shared job the server runs on its subscribers' behalf (t2443). ``identity``
+#: names what the job works on, so a client configured for other stores does
+#: not defer to this server.
+SERVER_JOB_SCHEMA = {
+    "name": (REQ, _v_str(64, nonempty=True)),
+    "identity": (REQ, _v_str(64, nonempty=True)),
+}
 SERVER_INFO_SCHEMA = {
     "impl": (REQ, _v_str(64, nonempty=True)),
     "pid": (OPT, _v_int()),
+    "jobs": (OPT, _v_list(_v_object(SERVER_JOB_SCHEMA), 16)),
 }
 REPLAY_INFO_SCHEMA = {
     "recorded_version": (REQ, _v_str(64)),
@@ -431,6 +439,7 @@ OBJECT_SCHEMAS = {
     "record": RECORD_SCHEMA,
     "hello.client": CLIENT_INFO_SCHEMA,
     "welcome.server": SERVER_INFO_SCHEMA,
+    "welcome.server.job": SERVER_JOB_SCHEMA,
     "welcome.replay": REPLAY_INFO_SCHEMA,
     "session": SESSION_SCHEMA,
     "discovery": DISCOVERY_SCHEMA,

@@ -202,7 +202,7 @@ A mark is a note you leave on an agent: `Space` cycles it through unmarked, prio
 - **Key.** Each mark belongs to one pair of project root and tmux window name. The project root is compared after resolving symlinks, and the tmux session name is not part of the key, so two projects that run agent windows with the same name never share a mark.
 - **Visibility.** Every monitor and minimonitor of every project reads the same store and reads it again when it changes, so a mark set in one shows in the others without a restart. Marks survive restarting the TUIs.
 - **Age.** A prioritized mark older than 2 days is dropped. `AITASKS_AGENT_MARK_TTL_DAYS` sets another number of days; a missing, non-numeric, zero or negative value means 2. Parked marks never expire on age.
-- **Departed agents.** Open monitors and minimonitors also drop the marks, of both kinds, of agent windows that are gone from their project's tmux session (closed, or renamed so they are no longer agent windows). A project's marks are checked only when at least one of its sessions on this tmux server was listed, and no marks are checked while an agent on the server cannot be matched to a project. A project with no listed session keeps every mark, whether its sessions are not running, are on another tmux server or could not be read. This cleanup runs in the background, the first time no sooner than one minute after a TUI starts, then no more often than every 10 minutes.
+- **Departed agents.** Open monitors and minimonitors also drop the marks, of both kinds, of agent windows that are gone from their project's tmux session (closed, or renamed so they are no longer agent windows). A project's marks are checked only when at least one of its sessions on this tmux server was listed, and no marks are checked while an agent on the server cannot be matched to a project. A project with no listed session keeps every mark, whether its sessions are not running, are on another tmux server or could not be read. This cleanup is part of the [background maintenance](#background-maintenance), which runs every 10 minutes.
 
 A prioritized mark only changes how the card looks: it does not reorder the list or change any counter. A parked mark changes what the monitors do with the agent:
 
@@ -286,6 +286,24 @@ Monitor and minimonitor normally do not scan the tmux panes themselves. One back
 - **Fallback.** When the server cannot be started or reached, each client scans the panes by itself, keeps trying to reconnect, and switches back to the server once it answers. Set `AITASKS_MONITOR_SERVER=0` to make monitor, minimonitor and the App Linker always scan by themselves.
 - **Per-instance overrides.** Starting `ait monitor` with `--interval` or `--lines`, or `ait minimonitor` with `--interval`, makes that one instance scan on its own, because the server uses the values in `project_config.yaml` for every client.
 - **Files.** The server's socket, lock and log are in the `aitasks` subdirectory of `$XDG_RUNTIME_DIR` when `XDG_RUNTIME_DIR` is set to an existing directory, otherwise in `~/.aitask/run/`. The directory is created with mode 0700 when it is missing. The files are named `monitor-<key>-<version>.sock`, `.lock` and `.log`. `<key>` identifies the tmux server. `<version>` is the framework version, or `v` followed by 12 hexadecimal characters when the version string holds characters other than letters, digits and `._+-`, or is longer than 64 characters. The log holds the server's error output and is emptied at each start.
+
+#### Background maintenance
+
+Every 10 minutes a background process cleans up after agents that are gone. In this order it:
+
+1. drops the [marks](#agent-marks) of departed agent windows;
+2. drops the saved records of agent windows and panes that no longer exist, and settles each agent left half-way through a freeze or a restore from what tmux shows;
+3. harvests into the [sitrep]({{< relref "/docs/tuis/sitrep/reference" >}}) list every frozen agent's capture that no list holds yet;
+4. for each project shown that has a sitrep list, runs the crash check and then re-checks the list.
+
+It runs once per tmux server, however many monitors and minimonitors are open.
+
+- **Who starts it.** The status server starts it for every client connected to it. A monitor or minimonitor that scans the panes by itself starts it instead: with `AITASKS_MONITOR_SERVER=0`, with `--interval` or `--lines`, or while the server cannot be reached. A single minimonitor with no server therefore still does all of it. A client whose marks file, saved-agents file or frozen-agents directory differs from the server's also starts its own.
+- **Schedule.** The first run is no sooner than one minute after the server or the TUI starts. Each next run is 10 minutes after the previous one started, whoever starts it. When the server stops, an open monitor takes over at that same moment, and hands back when a server is running again.
+- **Never twice at once.** A run that is still going when another is started makes the second one exit. Two tmux servers that share the same files each run steps 1 and 2 for their own windows, and steps 3 and 4 run once for both. A run that finds the other one still at step 3 after waiting for it leaves step 4 to its next run.
+- **Slow runs.** A run must end before the next one is due. When there is not enough time left for a project's crash check and re-check, that project is skipped and comes first in the next run.
+- **Linked worktrees.** Sessions in a linked Git worktree count as their repository, whose one sitrep list is in the main worktree.
+- **Looking at it.** `python3 .aitask-scripts/lib/maintenance_pass.py status` prints one line per step group: whether it is running or ended, how long ago it started, whether the server or a client started it, and which project's framework files ran it. Add `--root <dir>` for each project whose sitrep steps you want listed.
 
 The server keeps running the code it was started with for as long as anything is connected to it. Editing or pulling framework code in a checkout therefore leaves it running the old code, and nothing detects that. [`ait upgrade`]({{< relref "/docs/commands/setup-install" >}}#ait-upgrade) stops the servers that were started from the project it upgrades, on every tmux server and at every version, and prints a `MONITOR_SERVER:` line for each server it stopped or failed to stop. `AIT_MONITOR_RESTART=0` turns that off. Open clients then start a fresh server from the new files when they reconnect. After any other code change, run `ait monitor --restart-server`.
 
@@ -556,6 +574,7 @@ To use `ait ide` from a session with another name, see [How to Handle a Session-
 | `PYTHON` | Optional override for the Python interpreter used by the launcher (defaults to the shared `ait setup` venv). |
 | `AITASKS_MONITOR_SERVER` | Set to `0` to make monitor, minimonitor and the App Linker scan the panes themselves instead of sharing the background status server. If that server cannot be reached, they scan themselves anyway. |
 | `AIT_MONITOR_RESTART` | Set to `0` to stop `ait upgrade` from restarting the background status servers started from the upgraded project. |
+| `AITASKS_MAINTENANCE_CLAIM` | Set to `0` to let every [background maintenance](#background-maintenance) run start without checking whether another one is running or ran recently. Each server and each self-scanning monitor then runs it on its own 10-minute timer. |
 | `AITASKS_AGENT_MARKS_FILE` | Path of the [agent marks](#agent-marks) store, instead of `~/.config/aitasks/agent_marks.json`. |
 | `AITASKS_AGENT_MARK_TTL_DAYS` | Days after which a prioritized mark is dropped (default 2). |
 

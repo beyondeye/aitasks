@@ -142,7 +142,6 @@ class _Host(mm.MiniMonitorApp):
     async def _check_auto_close(self): return None
     def _find_own_window_snapshot(self): return None
     async def _maybe_offer_concerns(self): return None
-    async def _maybe_purge_marks(self): return None
     async def _maybe_build_own_agent_panel(self): return None
     def _refresh_own_live_state(self): return None
     def _is_marked(self, snap): return False

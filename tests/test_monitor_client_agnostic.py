@@ -273,8 +273,6 @@ class RefreshStoresTheProjectedSetTests(unittest.IsolatedAsyncioTestCase):
         app._own_pane_id = "%9"
         app._multi_session = multi
         app._marks_view = marks.view()
-        app._marks_purge_due_at = float("inf")
-        app._marks_purge_inflight = False
         app._maintenance_inflight = False
         app._refresh_inflight = False
         app._session_root_map = {}

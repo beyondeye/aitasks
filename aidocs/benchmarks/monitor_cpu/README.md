@@ -41,6 +41,7 @@ work were skipped" switches are applied from outside by a launcher wrapper.
 | `run_matrix.py` | The measurement matrix, in rounds of arms that run side by side. Re-runnable; finished arms are skipped. `--max-rounds N` stops after N rounds; `--extra FILE` appends rounds from a JSON file. |
 | `extra_rounds_t2437.json` | The rounds t2437 added after its first results: two re-runs, the `a10` switch, and the 4-client growth checks. |
 | `summarize.py` | Tables and verdicts from the arm files. `--selftest`. |
+| `maint_children.py` | Live-host measurement of maintenance CPU for a window: passes and their helpers by project and by who started them, plus helpers that are direct children of monitors on older framework copies. Read-only. |
 
 ## Run
 
@@ -87,8 +88,9 @@ counters off) or `probe1` (wrapper, counters on). `--abl` needs a probe launch.
 ### Maintenance helpers (readiness and window rejection)
 
 A child whose command line contains one of these is "maintenance"
-(`procstat.MAINTENANCE_PATTERNS`, from `AgentMarksMixin._maintenance()` in
-`monitor/monitor_shared.py`): `aitask_agent_marks.sh`, `agent_marks.py`,
+(`procstat.MAINTENANCE_PATTERNS`): `maintenance_pass.py` (the pass a monitor
+or the status server starts, `lib/maintenance_pass.py`), and the helpers it
+runs: `aitask_agent_marks.sh`, `agent_marks.py`,
 `aitask_frozen.sh`, `agent_freeze.py`, `aitask_agent_sessions.sh`,
 `agent_sessions.py`, `aitask_sitrep_harvest.sh`, `sitrep_harvest.py`,
 `aitask_sitrep_refresh.sh`, `sitrep_refresh.py`, `desync_state.py`.

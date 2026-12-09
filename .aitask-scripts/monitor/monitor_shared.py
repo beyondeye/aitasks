@@ -70,6 +70,8 @@ from monitor.monitor_core import (  # noqa: E402,F401
 # (t2037_3). Imported by its package path so `isinstance` checks here, in the
 # apps and in the tests all see ONE class object.
 from monitor.status_client import ClientMode, MonitorClient  # noqa: E402
+from monitor import maintenance  # noqa: E402
+import maintenance_pass  # noqa: E402
 
 
 def build_monitor_client(local, *, kind: str, own_pane, session: str,
@@ -614,26 +616,6 @@ def format_section_header(label: str) -> str:
 #: The locked writer. Readers go straight to the JSON (see AgentMarksMixin).
 _MARKS_SH = _SCRIPT_DIR / "aitask_agent_marks.sh"
 
-#: Seconds between materializing purges. The render path filters expired and
-#: dead marks every tick for free; this only bounds the file's growth, so it
-#: does not need to be frequent.
-_MARKS_PURGE_INTERVAL = 600.0
-
-#: Startup deferral for the FIRST purge (t1598). The seed used to be 0.0 — "the
-#: first refresh tick after mount materializes a purge" — which put a subprocess
-#: that can block for a full 10s lock timeout inside the very first
-#: `_refresh_data`, the one tick Textual dispatches on the App's own message
-#: pump, ahead of every queued keypress. The result was a minimonitor that
-#: rendered, highlighted a card, and then ignored input for ~10 seconds.
-#:
-#: Deferred, never deleted. 60s is chosen so it cannot land on a startup tick:
-#: 20 refresh ticks past mount at the 3s cadence, well past the 5s auto-close
-#: mount grace, and above :data:`_MARKS_CMD_TIMEOUT` so even a maximally-stalled
-#: first attempt fits inside the window rather than straddling it. It is 10% of
-#: :data:`_MARKS_PURGE_INTERVAL`, so the store's growth bound is materially
-#: unchanged and a short-lived companion still gets a purge in its first minute.
-_MARKS_PURGE_STARTUP_GRACE = 60.0
-
 #: Hard ceiling on a single wrapper invocation. Above the wrapper's own lock
 #: timeouts (2s toggle / 10s purge) so a contended-but-healthy writer reports
 #: LOCK_BUSY itself rather than being killed mid-write.
@@ -648,17 +630,10 @@ _FROZEN_SH = _SCRIPT_DIR / "aitask_frozen.sh"
 #: rule as `_MARKS_SH`; the TUIs never import its mutators.
 _SESSIONS_SH = _SCRIPT_DIR / "aitask_agent_sessions.sh"
 
-#: The sitrep store's deterministic refresh (t2175_3). Run per observed project
-#: root that already HAS a sitrep store; it never creates one.
-_SITREP_REFRESH_SH = _SCRIPT_DIR / "aitask_sitrep_refresh.sh"
-
-#: The refresh's whole-run deadline (checks AND write), passed as `--budget`.
-#: The script bounds itself to it -- its worker's process group is killed at the
-#: check deadline -- and needs :data:`_SITREP_REFRESH_TIMEOUT` = budget + 15s
-#: from its caller (interpreter start and exit). Both derive from this one
-#: constant so the caller's kill can never land inside a healthy run's write.
-_SITREP_REFRESH_BUDGET = 60.0
-_SITREP_REFRESH_TIMEOUT = _SITREP_REFRESH_BUDGET + 15.0
+#: The periodic maintenance (purges, frozen reconcile, sitrep harvest, crash
+#: check and refresh) is NOT run by the apps step by step any more: it is one
+#: separate pass, `lib/maintenance_pass.py`, started by whoever owns
+#: maintenance and coordinated by claims (t2443). See `monitor/maintenance.py`.
 
 #: The harvest helper and its runner live with the harvest-and-close key
 #: (t2175_5, `monitor/sitrep_close.py`); the maintenance `all` pass reuses both.
@@ -750,12 +725,12 @@ class AgentMarksMixin:
     _own_pane_id: "str | None" = None
     _multi_session: bool = False
     _refresh_inflight: bool = False
-    _sitrep_refresh_inflight: bool = False
-    _sitrep_refresh_due_at: float = 0.0
-    _sitrep_harvest_inflight: bool = False
-    _sitrep_harvest_due_at: float = 0.0
-    _sitrep_crash_inflight: bool = False
-    _sitrep_crash_due_at: float = 0.0
+    #: The maintenance-pass driver (t2443). ``None`` on the class and after
+    #: ``_init_agent_marks``: only the apps' ``main()`` installs one
+    #: (:meth:`install_maintenance_driver`), so a host built by a test never
+    #: starts a real pass against the user's stores.
+    _maintenance_driver = None
+    _maintenance_identity_value: "str | None" = None
     #: The off-pump user-refresh worker (t2037_3, `_dispatch_scan_refresh`):
     #: one in flight, `_scan_again` asks it for one more round, and
     #: `_scan_rerun` re-dispatches it after a round the refresh guard turned away.
@@ -796,8 +771,9 @@ class AgentMarksMixin:
     def _dispatch_refresh_maintenance(self) -> None:
         """Start the trailing maintenance for this tick — never await it.
 
-        `_maybe_purge_marks` can block for a full `_MARKS_CMD_TIMEOUT` (20s) on a
-        contended or wedged marks lock, and Textual's `Timer._tick` **awaits**
+        Maintenance can block (a contended or wedged marks lock held the old
+        in-process purge for a full `_MARKS_CMD_TIMEOUT`), and Textual's
+        `Timer._tick` **awaits**
         its callback — so awaiting maintenance inside `_refresh_data` freezes the
         whole refresh cadence for the duration, and on the very first tick (which
         Textual dispatches on the App's own message pump) it also freezes input
@@ -816,18 +792,12 @@ class AgentMarksMixin:
         async def _maintenance() -> None:
             try:
                 await self._maybe_offer_concerns()
-                await self._maybe_purge_marks()
-                await self._maybe_purge_sessions()
-                # Harvest and crash detection BEFORE refresh, so the items
-                # harvested or detected in a pass are refreshed in the same
-                # pass (t2175_5, t2299_3).
-                await self._maybe_harvest_sitrep()
-                await self._maybe_detect_sitrep_crashes()
-                await self._maybe_refresh_sitrep()
+                # Purges, frozen reconcile, sitrep harvest, crash check and
+                # refresh: one ordered pass in its own process (t2443).
+                await self._maybe_run_maintenance()
             finally:
                 # In a `finally` so a raising or cancelled maintenance pass
-                # cannot wedge every later tick's maintenance — the same rule
-                # `_maybe_purge_marks` states for `_marks_purge_inflight`.
+                # cannot wedge every later tick's maintenance.
                 self._maintenance_inflight = False
 
         self.run_worker(
@@ -841,39 +811,8 @@ class AgentMarksMixin:
     def _init_agent_marks(self) -> None:
         """Call from ``__init__``."""
         self._marks_view = agent_marks.MarksView()
-        # Deferred, not skipped: the first purge lands one grace period after
-        # construction, then every _MARKS_PURGE_INTERVAL. Seeding 0.0 here put
-        # a blocking subprocess on the mount tick — see the constant (t1598).
-        self._marks_purge_due_at: float = (
-            time.monotonic() + _MARKS_PURGE_STARTUP_GRACE
-        )
-        self._marks_purge_inflight: bool = False
-        # The session store's own liveness purge + frozen reconcile (t1705_7).
-        # Same cadence and grace as the marks purge, its own flag: a wedged
-        # sessions wrapper must not stop marks being purged, or vice versa.
-        self._sessions_purge_due_at: float = (
-            time.monotonic() + _MARKS_PURGE_STARTUP_GRACE
-        )
-        self._sessions_purge_inflight: bool = False
-        # The sitrep refresh (t2175_3): same cadence and grace, its own flag.
-        self._sitrep_refresh_due_at: float = (
-            time.monotonic() + _MARKS_PURGE_STARTUP_GRACE
-        )
-        self._sitrep_refresh_inflight: bool = False
-        # The sitrep `harvest all` pass (t2175_5): same cadence and grace.
-        self._sitrep_harvest_due_at: float = (
-            time.monotonic() + _MARKS_PURGE_STARTUP_GRACE
-        )
-        self._sitrep_harvest_inflight: bool = False
-        # The sitrep crash detector (t2299_3): same cadence and grace.
-        self._sitrep_crash_due_at: float = (
-            time.monotonic() + _MARKS_PURGE_STARTUP_GRACE
-        )
-        self._sitrep_crash_inflight: bool = False
         # Guards the whole trailing-maintenance worker (concerns + purge), which
-        # `_refresh_data` dispatches rather than awaits (t1598). Distinct from
-        # `_marks_purge_inflight`: that one only covers the purge, and
-        # `_maybe_offer_concerns` has no flag of its own.
+        # `_refresh_data` dispatches rather than awaits (t1598).
         self._maintenance_inflight: bool = False
         # Per-tick session→root map, refreshed once per tick by the host app
         # (see `_set_session_root_map`). Starts empty so a keypress-driven
@@ -1282,11 +1221,9 @@ class AgentMarksMixin:
         - A missing or non-executable wrapper raises ``OSError`` from
           ``create_subprocess_exec``. Unhandled, that would propagate out of
           ``action_toggle_mark`` on a keypress.
-        - A child that never exits would hang ``communicate()`` forever, and the
-          purge scheduler's ``finally`` — which clears ``_marks_purge_inflight``
-          — would never run, wedging maintenance for the life of the process.
-          That is precisely the guarantee its docstring makes, so the timeout is
-          what makes the claim true rather than aspirational.
+        - A child that never exits would hang ``communicate()`` forever and
+          the awaiting action with it, so the timeout is what bounds every
+          caller.
 
         The wrapper's own lock timeouts are 2s (toggle) and 10s (purge), so
         :data:`_MARKS_CMD_TIMEOUT` sits above both: a slow-but-working writer
@@ -1760,61 +1697,12 @@ class AgentMarksMixin:
         return None
 
     def _collect_marks_observation(self) -> tuple[dict[str, set[str]], set[str], bool]:
-        """Snapshot what this tick can prove about liveness.
-
-        Returns ``(observed_windows_by_root, sweepable_roots, complete)``.
-
-        Both inputs come from **discovery**, via
-        ``TmuxMonitor.last_enumerated_sessions()`` and
-        ``last_discovered_agents()`` — never from ``_snapshots``.
-
-        That distinction is the whole correctness of the sweep.
-        ``commit_snapshots`` drops any pane whose *content capture* failed
-        (``if result is None: continue``), so ``_snapshots`` is "panes we
-        successfully read", not "panes that exist". Deriving the agent set from
-        it would make a transient capture failure indistinguishable from a
-        departed agent: the agent's siblings would keep its root sweepable while
-        it was itself missing, and the purge would delete a live mark. Discovery
-        output has no such hole — the pane is listed whether or not its content
-        could be read.
-
-        Both facts are published by ``commit_snapshots`` on its winning-generation
-        branch, so they and the snapshots are always the same generation.
-        """
-        monitor = self._monitor
-        sessions = getattr(monitor, "last_enumerated_sessions", None)
-        agents = getattr(monitor, "last_discovered_agents", None)
-        if sessions is None or agents is None:
-            # A monitor that cannot report discovery facts (e.g. a test double)
-            # gives no basis for concluding anything departed. Fail closed.
-            return {}, set(), False
-
-        observed: dict[str, set[str]] = {}
-        sweepable: set[str] = set()
-        complete = True
-
-        for session in sessions():
-            root = self._root_for_session(session)
-            if root is None:
-                # An enumerated session we cannot attribute to a project. Not a
-                # gap in agent visibility — it simply is not sweepable.
-                continue
-            sweepable.add(root)
-            observed.setdefault(root, set())
-
-        for session, window in agents():
-            root = self._root_for_session(session)
-            if root is None:
-                # A discovered agent we cannot attribute. Its window would be
-                # missing from observed[root] while that root may still be
-                # sweepable, so its live mark could be deleted. Suppress the
-                # whole sweep for this tick — a visibility gap must never cause
-                # a deletion.
-                complete = False
-                continue
-            observed.setdefault(root, set()).add(window)
-
-        return observed, sweepable, complete
+        """Snapshot what this tick can prove about liveness:
+        ``(observed_windows_by_root, sweepable_roots, complete)``. The rule
+        (discovery facts only, never snapshots) is
+        :func:`monitor.maintenance.collect_observation`, shared with the
+        status server."""
+        return maintenance.collect_observation(self._monitor, self._root_for_session)
 
     def _root_for_session(self, session: str) -> str | None:
         """Canonical project root for a session name, or ``None``."""
@@ -1829,154 +1717,70 @@ class AgentMarksMixin:
         self, observed: dict[str, set[str]], sweepable: set[str], complete: bool,
         panes: "dict[tuple[str, str], list[tuple[str, int, bool]]] | None" = None,
     ) -> str:
-        """One observation file serving BOTH liveness purges (t1705_7).
+        """The observation file both liveness purges read; see
+        :func:`monitor.maintenance.write_observation_file`."""
+        return maintenance.write_observation_file(
+            observed, sweepable, complete, panes=panes)
 
-        `PANE` rows are a backward-compatible superset: `agent_marks` skips
-        them, `agent_sessions` requires them for its `dead_pane` rule.
+    # -- the maintenance pass (t2443) ------------------------------------------
 
-        `panes` is keyed by **(root, window)** — already project-resolved by the
-        caller, NOT the raw `(session, window)` that
-        `TmuxMonitor.last_discovered_panes()` returns. Keying on the window name
-        alone would merge two projects that happen to share one, listing each
-        one's panes under the other's root; the store would then read a pane in
-        project A as evidence that project B's record is alive.
+    def install_maintenance_driver(self) -> None:
+        """Let this app start the maintenance pass when it is the one that
+        should. Reached only through the apps' ``run_maintenance=True``, which
+        only their ``main()`` passes."""
+        self._maintenance_driver = maintenance.MaintenanceDriver(
+            runner="client", observe=self._maintenance_observation,
+            tmux_key=self._maintenance_tmux_key)
 
-        Omitting `panes` yields exactly the old file: a root with `WINDOW` rows
-        but no `PANE` rows is treated by the session store as pane-incomplete,
-        so `dead_window` still applies and `dead_pane` does not. Fail-closed by
-        construction, not by a flag.
-        """
-        fd, path = tempfile.mkstemp(prefix="ait-marks-obs-", suffix=".tsv")
-        rows_for = panes or {}
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            if not complete:
-                fh.write("INCOMPLETE\n")
-            for root in sorted(sweepable):
-                fh.write(f"ROOT\t{root}\n")
-            for root in sorted(observed):
-                for window in sorted(observed[root]):
-                    fh.write(f"WINDOW\t{root}\t{window}\n")
-                    for pane_id, pane_pid, dead in rows_for.get((root, window), ()):
-                        fh.write(
-                            f"PANE\t{root}\t{window}\t{pane_id}\t"
-                            f"{pane_pid}\t{1 if dead else 0}\n"
-                        )
-        return path
-
-    async def _maybe_purge_marks(self) -> None:
-        """Materialize expiry + the liveness sweep, at most every 10 minutes.
-
-        The render path already filters expired marks every tick, so this exists
-        only to bound the store's growth. Scheduling is explicit rather than
-        implicit: an in-flight run is never stacked, and the flag is cleared in a
-        ``finally`` so a crashed or hung wrapper cannot wedge the scheduler.
-        """
-        if self._marks_purge_inflight:
-            return
-        now = time.monotonic()
-        if now < self._marks_purge_due_at:
-            return
-
-        # Snapshot the observation BEFORE the await and pass it explicitly. The
-        # purge must act on the state it was scheduled with, not on whatever
-        # ambient state exists when the subprocess returns.
+    def _maintenance_observation(self):
         observed, sweepable, complete = self._collect_marks_observation()
-        self._marks_purge_inflight = True
-        path = None
-        try:
-            path = self._write_observation_file(observed, sweepable, complete)
-            await self._run_marks_cmd(["purge", "--observed", path])
-        except Exception:  # noqa: BLE001 - maintenance must never break a tick
-            pass
-        finally:
-            self._marks_purge_inflight = False
-            self._marks_purge_due_at = time.monotonic() + _MARKS_PURGE_INTERVAL
-            if path:
-                try:
-                    os.unlink(path)
-                except OSError:
-                    pass
+        panes = maintenance.collect_panes(self._monitor, self._root_for_session)
+        roots = {r for r in (self._root_for_session(s)
+                             for s in list(self._session_root_map)) if r}
+        return observed, sweepable, complete, panes, roots
 
-    async def _maybe_purge_sessions(self) -> None:
-        """The session store's twin of :meth:`_maybe_purge_marks` (t1705_7).
+    async def _maintenance_tmux_key(self) -> str:
+        from monitor import status_paths, status_server
+        socket = await asyncio.to_thread(status_server.tmux_socket_path)
+        return status_paths.tmux_key(socket) if socket else ""
 
-        Two jobs, both bounded and both idempotent:
-
-        * ``aitask_agent_sessions.sh purge --observed`` retires `live` records
-          whose window or pane is gone — the observation file carries `PANE`
-          rows for that, which the marks purge ignores;
-        * ``aitask_frozen.sh reconcile`` tries to settle every non-`live` record
-          whose lease has gone stale, from server-observable facts only.
-
-        Reconcile is the recovery for a record left stuck in a transitional
-        state, and there are exactly two ways to invoke it: this pass — its only
-        automatic caller, first one startup grace after construction, then every
-        ``_MARKS_PURGE_INTERVAL`` — and ``aitask_frozen.sh reconcile`` run by
-        hand. No freeze or restore path calls it. A valid startup ack from a
-        relaunched agent (``upsert --restore-of``: the nonce must match, and in
-        resume mode so must the previous session id) can settle a `restoring`
-        record directly, making it `live` and clearing its lease; but the agent
-        surviving is not enough on its own, since interactive codex sends
-        SessionStart only at its first turn. Reconcile checks a pending restore
-        using server-observable evidence, takes the lease only before it
-        attempts a repair, and may leave the restore pending.
-
-        Both commands are best-effort — a maintenance pass must never break a
-        refresh tick — but their budgets differ: the purge gets the marks budget
-        (``_MARKS_CMD_TIMEOUT``), while reconcile, through ``_run_frozen_cmd``,
-        gets the freeze budget (``_FREEZE_ONE_TIMEOUT``), because it can respawn
-        a stand-in.
-        """
-        if self._sessions_purge_inflight:
-            return
-        now = time.monotonic()
-        if now < self._sessions_purge_due_at:
-            return
-
-        # Snapshot before the await, exactly as the marks purge does.
-        observed, sweepable, complete = self._collect_marks_observation()
-        # No panes is a SAFE answer, not a broken one: a file with `WINDOW` but
-        # no `PANE` rows is treated as pane-incomplete for that root, so
-        # `dead_window` still applies and `dead_pane` does not. Fail-closed by
-        # construction — which is why swallowing the error here is honest rather
-        # than lazy.
-        panes = None
-        if self._monitor is not None:
+    def _maintenance_identity(self) -> str:
+        if self._maintenance_identity_value is None:
             try:
-                # Re-key (session, window) -> (root, window) HERE, where the
-                # session→root map lives. An unattributable session is dropped
-                # rather than guessed: its panes would otherwise be filed under
-                # some other project's root.
-                panes = {}
-                for (session, window), rows in (
-                        self._monitor.last_discovered_panes().items()):
-                    root = self._root_for_session(session)
-                    if root is not None:
-                        panes.setdefault((root, window), []).extend(rows)
-            except Exception:  # noqa: BLE001 - see above: no panes is safe
-                panes = None
-        self._sessions_purge_inflight = True
-        path = None
+                self._maintenance_identity_value = maintenance_pass.identity()
+            except Exception:  # noqa: BLE001 - then never defer to a server
+                self._maintenance_identity_value = ""
+        return self._maintenance_identity_value
+
+    def _maintenance_runner(self) -> str:
+        """``local`` when this app should start the pass, else ``server`` /
+        ``none``. A plain ``TmuxMonitor`` has no status server: local."""
+        probe = getattr(self._monitor, "job_runner", None)
+        if probe is None:
+            return "local"
+        identity = self._maintenance_identity()
+        if not identity:
+            return "local"
+        return probe(maintenance.JOB, identity)
+
+    async def _maybe_run_maintenance(self) -> None:
+        """Start the maintenance pass if it is due and this app owns it.
+
+        The status server runs it for its subscribers; an app runs it only
+        while it has no server covering its stores (fallback, lost connection,
+        other stores). A replay never runs it. The pass takes its own claim,
+        so a wrong guess here costs one process that exits at once."""
+        driver = self._maintenance_driver
+        if driver is None:
+            return
         try:
-            path = self._write_observation_file(
-                observed, sweepable, complete, panes=panes)
-            await self._run_marks_cmd(
-                ["purge", "--observed", path],
-                script=_SESSIONS_SH, timeout=_MARKS_CMD_TIMEOUT,
-            )
-            await self._run_frozen_cmd(["reconcile"])
+            if self._maintenance_runner() != "local":
+                return
+            await driver.tick()
+        except asyncio.CancelledError:
+            raise
         except Exception:  # noqa: BLE001 - maintenance must never break a tick
             pass
-        finally:
-            self._sessions_purge_inflight = False
-            self._sessions_purge_due_at = (
-                time.monotonic() + _MARKS_PURGE_INTERVAL
-            )
-            if path:
-                try:
-                    os.unlink(path)
-                except OSError:
-                    pass
 
     async def _run_sitrep_harvest(
         self, args: list[str], *, stdin: "bytes | None" = None,
@@ -1992,121 +1796,6 @@ class AgentMarksMixin:
         """
         return await run_owned_group(
             [str(_SITREP_HARVEST_SH), *args], stdin=stdin, timeout=timeout)
-
-    async def _maybe_harvest_sitrep(self) -> None:
-        """Release frozen records still holding unharvested text (t2175_5).
-
-        One global ``aitask_sitrep_harvest.sh all`` per pass: every record with
-        capture text, each into its own repository's store, receipts written —
-        so the sessions purge stops keeping them (`KEPT:…|unharvested_text`)
-        and their drop is no longer refused. Receipts make the steady state a
-        no-op. Same scheduling contract as :meth:`_maybe_refresh_sitrep`, and
-        it runs BEFORE it in `_maintenance`. Failures (a busy store mutex, a
-        timeout) are swallowed: the next pass retries.
-        """
-        if self._sitrep_harvest_inflight:
-            return
-        if time.monotonic() < self._sitrep_harvest_due_at:
-            return
-        self._sitrep_harvest_inflight = True
-        try:
-            await self._run_sitrep_harvest(
-                ["all"], timeout=_HARVEST_ALL_TIMEOUT)
-        except asyncio.CancelledError:
-            raise
-        except Exception:  # noqa: BLE001 - maintenance must never break a tick
-            pass
-        finally:
-            self._sitrep_harvest_inflight = False
-            self._sitrep_harvest_due_at = (
-                time.monotonic() + _MARKS_PURGE_INTERVAL
-            )
-
-    async def _maybe_detect_sitrep_crashes(self) -> None:
-        """Run the sitrep crash detector over each observed store root (t2299_3).
-
-        One ``aitask_sitrep_harvest.sh crashed --root <r>`` per distinct project
-        root of this tick's sessions that already has a sitrep store (a root
-        without one spawns nothing). The detector holds the harvest mutex, so
-        it runs in its own process group through :meth:`_run_sitrep_harvest`.
-        Same scheduling contract as :meth:`_maybe_refresh_sitrep`, and it runs
-        between the harvest and the refresh in `_maintenance`. Advisory only:
-        it never reclaims, unlocks or edits a task. Failures are swallowed per
-        root -- the next pass re-reads.
-        """
-        if self._sitrep_crash_inflight:
-            return
-        if time.monotonic() < self._sitrep_crash_due_at:
-            return
-        self._sitrep_crash_inflight = True
-        try:
-            roots = _sitrep_store_roots(
-                self._root_for_session(s) for s in list(self._session_root_map)
-            )
-            for root in roots:
-                try:
-                    await self._run_sitrep_harvest(
-                        ["crashed", "--root", root],
-                        timeout=_SITREP_CRASH_TIMEOUT)
-                except asyncio.CancelledError:
-                    raise
-                except Exception:  # noqa: BLE001 - one root never stops the rest
-                    pass
-        except asyncio.CancelledError:
-            raise
-        except Exception:  # noqa: BLE001 - maintenance must never break a tick
-            pass
-        finally:
-            self._sitrep_crash_inflight = False
-            self._sitrep_crash_due_at = (
-                time.monotonic() + _MARKS_PURGE_INTERVAL
-            )
-
-    async def _maybe_refresh_sitrep(self) -> None:
-        """Refresh each observed root's sitrep store Part 1 (t2175_3).
-
-        One `aitask_sitrep_refresh.sh --root <r>` per distinct project root of
-        this tick's sessions that already has a sitrep store -- a root without
-        one spawns nothing (the refresh never creates a store). Same scheduling
-        contract as :meth:`_maybe_purge_sessions`: an in-flight pass is never
-        stacked, the flag is cleared in a ``finally``, and failures are
-        swallowed -- the refresh writes nothing on failure, and the next pass
-        re-reads. The budget/timeout pair is the script's caller contract (see
-        :data:`_SITREP_REFRESH_BUDGET`).
-        """
-        if self._sitrep_refresh_inflight:
-            return
-        if time.monotonic() < self._sitrep_refresh_due_at:
-            return
-        self._sitrep_refresh_inflight = True
-        try:
-            roots = _sitrep_store_roots(
-                self._root_for_session(s) for s in list(self._session_root_map)
-            )
-            for root in roots:
-                try:
-                    await self._run_marks_cmd(
-                        ["--root", root, "--budget", f"{_SITREP_REFRESH_BUDGET:g}"],
-                        script=_SITREP_REFRESH_SH,
-                        timeout=_SITREP_REFRESH_TIMEOUT,
-                    )
-                except Exception:  # noqa: BLE001 - one root never stops the rest
-                    pass
-        except Exception:  # noqa: BLE001 - maintenance must never break a tick
-            pass
-        finally:
-            self._sitrep_refresh_inflight = False
-            self._sitrep_refresh_due_at = (
-                time.monotonic() + _MARKS_PURGE_INTERVAL
-            )
-
-
-def _sitrep_store_roots(roots) -> list:
-    """The roots (sorted, distinct) that already hold a sitrep store."""
-    return sorted({
-        r for r in roots
-        if r and os.path.isfile(os.path.join(r, ".aitask-sitrep", "store.init"))
-    })
 
 
 def _sanitized_region(region: str) -> str:

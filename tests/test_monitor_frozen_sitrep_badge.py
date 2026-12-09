@@ -149,8 +149,6 @@ class RowTests(unittest.TestCase):
         app._project_root = self.root
         app._has_fresh_concerns = lambda pane_id: False
         app._marks_view = agent_marks.MarksView(self.root / "marks.json")
-        app._marks_purge_due_at = 0.0
-        app._marks_purge_inflight = False
         app._set_session_root_map(app._monitor.get_session_to_project_mapping())
         app._refresh_marks()
         return app

@@ -42,8 +42,8 @@ import procstat as ps  # noqa: E402
 
 SOCKET_RE = re.compile(r"^ait_t2437_[A-Za-z0-9_]+$")
 SESSION = "lumen"          # sample_project's tmux.default_session
-STARTUP_GRACE = 60.0       # monitor_shared._MARKS_PURGE_STARTUP_GRACE
-MAINT_INTERVAL = 600.0     # monitor_shared._MARKS_PURGE_INTERVAL
+STARTUP_GRACE = 60.0       # monitor.maintenance.STARTUP_GRACE
+MAINT_INTERVAL = 600.0     # lib/maintenance_pass.INTERVAL
 TICK = 3.0                 # tmux.monitor.refresh_seconds default
 QUIET_FOR = 15.0
 READY_CAP = 180.0

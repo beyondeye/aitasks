@@ -498,12 +498,14 @@ re-check was partial.
   task item's details open, and every 60 seconds.
 - Collect-and-re-check runs once at startup (reported in a short message, no
   panel) and on `r`.
-- While `ait monitor` or a minimonitor runs, it harvests every frozen agent's
-  capture that is not in a list yet, each into its own repository's list, then
-  runs the crash check and re-checks the list of every repository it shows that
-  has one. It does
-  this every 10 minutes, the first time a minute after it starts; a failed pass
-  is retried on the next one.
+- While `ait monitor` or a minimonitor runs, its
+  [background maintenance]({{< relref "/docs/tuis/monitor/reference" >}}#background-maintenance)
+  harvests every frozen agent's capture that is not in a list yet, each into
+  its own repository's list, then runs the crash check and re-checks the list
+  of every repository shown that has one. This happens every 10 minutes, once
+  per tmux server however many monitors are open, the first time no sooner
+  than a minute after the first of them starts. A failed step is retried on
+  the next run.
 
 ## Where the list is stored
 

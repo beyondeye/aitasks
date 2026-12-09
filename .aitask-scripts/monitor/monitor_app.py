@@ -590,9 +590,15 @@ class MonitorApp(
         rename_window: bool = False,
         mark_pane: bool = False,
         monitor_server: bool | None = None,
+        run_maintenance: bool = False,
     ) -> None:
         super().__init__()
         self.current_tui_name = "monitor"
+        # Production-launcher gate (t2443): only main() passes
+        # run_maintenance=True, so an App a test constructs never starts a
+        # maintenance pass against the user's stores.
+        if run_maintenance:
+            self.install_maintenance_driver()
         # Only the production launcher (main()) passes rename_window=True.
         # Test mounts keep the default False so on_mount can never rename a
         # window on the live tmux server — a test run inside an agent's pane
@@ -4304,6 +4310,7 @@ def main() -> None:
         rename_window=True,
         mark_pane=True,   # production launcher only — see MonitorApp.__init__
         monitor_server=monitor_server,
+        run_maintenance=True,   # production launcher only — see __init__
     )
     app.run()
 

@@ -12,13 +12,13 @@ while a monitor is open, and one property of the file they share.
     pane-incomplete, so `dead_window` still applies and `dead_pane` does not. A
     missing pane can therefore never be mistaken for a dead one.
 
-`SessionsPurgeTests`
-    The pass is DISPATCHED, never awaited by the render path, and it is
-    scheduled on its own flag so a wedged sessions wrapper cannot stop marks
-    being purged (or the reverse). It runs two commands — the store's liveness
-    purge and `aitask_frozen.sh reconcile`. This pass is reconcile's only
-    automatic caller — no freeze or restore path runs it — and the only other
-    route is running `aitask_frozen.sh reconcile` by hand.
+`ObservationForThePassTests`
+    The maintenance itself is `lib/maintenance_pass.py` (t2443): the store's
+    liveness purge, then `aitask_frozen.sh reconcile`. That pass is reconcile's
+    only automatic caller — no freeze or restore path runs it — and the only
+    other route is running `aitask_frozen.sh reconcile` by hand. What stays on
+    the monitor is the observation it hands over, and that the start is
+    DISPATCHED, never awaited by the render path.
 
 Everything is driven through the mixin directly: the seams are named methods for
 exactly this reason, so no Textual worker outlives the test (see
@@ -31,7 +31,6 @@ from __future__ import annotations
 
 import os
 import sys
-import time
 import unittest
 from pathlib import Path
 
@@ -53,10 +52,7 @@ class _Host(AgentMarksMixin):
         self.ran: list[tuple[str, tuple, float | None]] = []
         self._monitor = _Mon(panes, panes_raise)
         self._snapshots = {}
-        self._marks_purge_inflight = False
-        self._marks_purge_due_at = float("inf")   # marks purge stays quiet
-        self._sessions_purge_inflight = False
-        self._sessions_purge_due_at = 0.0         # sessions purge is due now
+        self._session_root_map = {"demo": "/repo"}
         self.notes: list[str] = []
 
     async def _run_marks_cmd(self, args, *, script=None, timeout=None):
@@ -167,110 +163,50 @@ class ObservationFileTests(unittest.TestCase):
             Path(path).read_text(encoding="utf-8").startswith("INCOMPLETE\n"))
 
 
-class SessionsPurgeTests(unittest.IsolatedAsyncioTestCase):
-    """The maintenance pass itself."""
+class ObservationForThePassTests(unittest.TestCase):
+    """What a monitor hands the maintenance pass (t2443). The purge and the
+    reconcile themselves are steps of `lib/maintenance_pass.py`; their order,
+    argv and budgets are pinned in `tests/test_maintenance_pass.py`."""
 
-    async def test_it_runs_the_purge_then_the_reconcile(self):
-        host = _Host(panes={("demo", "agent-a"): [("%1", 4242, False)]})
-        await host._maybe_purge_sessions()
-        names = [(n, a[0]) for n, a, _t in host.ran]
-        self.assertEqual(
-            names,
-            [("aitask_agent_sessions.sh", "purge"),
-             ("aitask_frozen.sh", "reconcile")],
-            "reconcile must run too — this pass is its only automatic caller "
-            "(no freeze/restore path runs it)",
-        )
-
-    async def test_it_rekeys_the_monitors_panes_from_session_to_root(self):
+    def test_it_rekeys_the_monitors_panes_from_session_to_root(self):
         """`last_discovered_panes()` is keyed by SESSION; the file is keyed by
         ROOT. The re-key happens here, where the session→root map lives — and an
         unattributable session is dropped rather than filed under a guess."""
-        written = {}
         host = _Host(panes={("demo", "agent-a"): [("%1", 4242, False)],
                             ("unknown", "agent-a"): [("%9", 1, False)]})
-        real = host._write_observation_file
+        _obs, _sweep, _complete, panes, _roots = host._maintenance_observation()
+        self.assertEqual(panes, {("/repo", "agent-a"): [("%1", 4242, False)]})
 
-        def spy(observed, sweepable, complete, panes=None):
-            written["panes"] = panes
-            return real(observed, sweepable, complete, panes=panes)
-
-        host._write_observation_file = spy
-        await host._maybe_purge_sessions()
-        self.assertEqual(written["panes"],
-                         {("/repo", "agent-a"): [("%1", 4242, False)]})
-
-    async def test_the_purge_is_given_the_observation_file(self):
-        host = _Host(panes={("demo", "agent-a"): [("%1", 4242, False)]})
-        await host._maybe_purge_sessions()
-        _name, args, _t = host.ran[0]
-        self.assertEqual(args[:2], ("purge", "--observed"))
-        self.assertFalse(
-            os.path.exists(args[2]),
-            "the temp observation file was left behind",
-        )
-
-    async def test_it_does_not_run_before_the_startup_grace(self):
-        """A blocking subprocess on the mount tick is what t1598 removed; the
-        sessions purge inherits that deferral rather than re-introducing it."""
-        host = _Host()
-        host._sessions_purge_due_at = time.monotonic() + 1000
-        await host._maybe_purge_sessions()
-        self.assertEqual(host.ran, [])
-
-    async def test_an_inflight_pass_is_never_stacked(self):
-        host = _Host()
-        host._sessions_purge_inflight = True
-        await host._maybe_purge_sessions()
-        self.assertEqual(host.ran, [])
-
-    async def test_the_inflight_flag_is_cleared_even_when_a_command_raises(self):
-        """In a `finally`, so a hung or raising wrapper cannot wedge every later
-        tick's maintenance — the same rule `_maybe_purge_marks` states."""
-        host = _Host()
-
-        async def boom(*a, **k):
-            raise RuntimeError("wrapper exploded")
-
-        host._run_marks_cmd = boom
-        await host._maybe_purge_sessions()
-        self.assertFalse(host._sessions_purge_inflight)
-        self.assertGreater(host._sessions_purge_due_at, 0.0)
-
-    async def test_it_is_scheduled_independently_of_the_marks_purge(self):
-        """Separate flags: a wedged sessions wrapper must not stop marks being
-        purged, or the reverse."""
-        host = _Host()
-        host._marks_purge_inflight = True          # marks is stuck
-        await host._maybe_purge_sessions()
-        self.assertEqual(len(host.ran), 2, "the sessions purge was blocked by "
-                                          "the marks purge's flag")
-
-    async def test_an_unreadable_monitor_still_purges_fail_closed(self):
+    def test_an_unreadable_monitor_yields_no_pane_rows(self):
         """No `PANE` rows makes the file pane-incomplete for that root, so
         `dead_window` still applies and `dead_pane` does not — a missing pane can
-        never be read as a dead one."""
+        never be read as a dead one. The driver declares it (`--no-panes`)."""
         host = _Host(panes_raise=True)
-        await host._maybe_purge_sessions()
-        self.assertEqual(len(host.ran), 2)
+        self.assertIsNone(host._maintenance_observation()[3])
 
-    async def test_the_freeze_budget_is_used_not_the_marks_budget(self):
+    def test_the_roots_come_from_the_session_map(self):
+        host = _Host()
+        host._session_root_map = {"demo": "/x", "other": "/y"}
+        self.assertEqual(host._maintenance_observation()[4], {"/repo"})
+
+    def test_the_freeze_budget_is_used_not_the_marks_budget(self):
         """Reconcile can respawn a stand-in, so the 20s marks ceiling would kill
         it mid-transaction."""
-        host = _Host()
-        await host._maybe_purge_sessions()
-        _n, _a, reconcile_timeout = host.ran[1]
-        self.assertEqual(reconcile_timeout, monitor_shared._FREEZE_ONE_TIMEOUT)
+        import maintenance_pass
+        self.assertEqual(maintenance_pass.NOMINAL["reconcile"],
+                         monitor_shared._FREEZE_ONE_TIMEOUT)
+        self.assertGreater(maintenance_pass.NOMINAL["reconcile"],
+                           maintenance_pass.NOMINAL["sessions_purge"])
 
 
 class MaintenanceDispatchTests(unittest.TestCase):
     """It is reached from the tick's trailing worker, and never awaited there."""
 
-    def test_the_maintenance_worker_awaits_the_sessions_purge(self):
+    def test_the_maintenance_worker_awaits_the_pass_driver(self):
         import inspect
         src = inspect.getsource(
             AgentMarksMixin._dispatch_refresh_maintenance)
-        self.assertIn("_maybe_purge_sessions()", src)
+        self.assertIn("_maybe_run_maintenance()", src)
         self.assertIn("run_worker(", src,
                       "maintenance must be DISPATCHED, not awaited by the "
                       "render path — a wedged wrapper would freeze the tick")

@@ -225,6 +225,13 @@ The server answers with a `welcome`, or with an `error` and then closes:
 |---|---|---|---|
 | `impl` | string | yes | `python`, `go`, `replay`, `scenario`, … (open). |
 | `pid` | integer | no | The server's process id. |
+| `jobs` | list of objects | no | The [shared jobs](#shared-jobs) this server runs for its subscribers (below). Absent or empty: none. |
+
+<!-- schema:object welcome.server.job -->
+| Member | Type | Required | Meaning |
+|---|---|---|---|
+| `name` | string | yes | The job, e.g. `maintenance`. |
+| `identity` | string | yes | What this server's job works on. A client defers only to an identity equal to its own. |
 
 <!-- schema:object welcome.replay -->
 | Member | Type | Required | Meaning |
@@ -235,6 +242,42 @@ The server answers with a `welcome`, or with an `error` and then closes:
 A replayer is a fixture server, not "the wrong server": it **echoes the
 client's `version`** so any client of any version can replay any recording, and
 marks itself with `replay`.
+
+### Shared jobs
+
+A shared job is periodic work that must run once for a set of stores, however
+many monitors are open. The server runs it for its subscribers; a monitor runs
+it only while no server covers its stores. The protocol carries one decision
+and nothing else: who starts the job.
+
+- **Server side.** A server that runs a job lists it in `welcome.server.jobs`
+  with the `identity` of what its copy of the job works on.
+- **Client side.** `MonitorClient.job_runner(job, identity)` answers:
+
+  | Answer | When | The client |
+  |---|---|---|
+  | `server` | Mode `server`, and the last `welcome` lists the job with the client's own identity. | Starts nothing. |
+  | `none` | A replay (historical data through a read-only client), or the first connection attempt is still pending. | Starts nothing. |
+  | `local` | Everything else: `AITASKS_MONITOR_SERVER=0`, server unavailable, connection lost, job not listed, identity differs. | Starts the job itself. |
+
+No message schedules, starts or reports a job, and the answer may be
+momentarily wrong on either side (a reconnect, a server that is just exiting).
+That is safe because the job itself decides whether it runs: it takes a claim
+beside the stores it writes and keeps its schedule there, so a second start
+finds the work running or recently done and exits. Handoff in either direction
+therefore needs no coordination.
+
+The one job today is `maintenance`: the marks and sessions purges, the frozen
+reconcile, and the sitrep harvest, crash check and refresh, as one ordered pass
+in its own process. Its contract — the command, the claims, the deadlines — is
+the module docstring of `.aitask-scripts/lib/maintenance_pass.py`. Its
+`identity` is printed by `python3 .aitask-scripts/lib/maintenance_pass.py
+identity`: a digest of the canonical paths of the sessions store, the marks
+store and the frozen directory, so a client whose environment points at other
+stores never defers to this server. `monitor/maintenance.py` holds the driver
+both runners use (`MaintenanceDriver.tick()`): it reads the next due time from
+the claim records, writes the observation file from the runner's own discovery
+and starts the pass detached.
 
 ## Subscription and generations
 
@@ -1059,8 +1102,10 @@ serves the socket. An implementation, the Go `ait-monitord` included, must:
 | SIGTERM → the graceful exit above; process exit releases the lock | yes | required |
 | The token before `serve` is its owner path | the script path (resolved) | the installed binary (`$AITASKS_HOME/engine/v<V>/ait-monitord`, or `engine/dev/`) |
 | An update that replaces it runs the owner-scoped retire | `install.sh` | the engine install (`ait setup`, `ait upgrade`, `ait engine build`), with `--owner-path <binary>` |
+| A [shared job](#shared-jobs) it lists in `welcome.server.jobs` is one it actually starts, with the identity the job's own `identity` verb prints | `maintenance`, through `MaintenanceDriver` | required for each job it lists: put `{"name": "maintenance", "identity": <output of maintenance_pass.py identity>}` in `welcome`, and on its own timer write the observation file from its discovery and exec `maintenance_pass.py run --tmux-key <key> --observed <file> [--no-panes] [--root <R>]… --runner server`. A server that lists no job leaves the work to its clients |
 
-No protocol message is involved.
+No protocol message is involved in the restart. The shared-job row is the only
+part of this contract a client reads from the wire.
 
 ### Limits
 
@@ -1085,6 +1130,10 @@ close, so an app's existing mount and unmount calls drive it.
 | `server` | The subscription (`StreamState`). | Action gateway only: no scan, no control client. |
 | `fallback` | Delegated to the local instance: the in-process code. | The producer, with its own control client. |
 | `replay` | A recording served by a `ReplayServer` on a temporary socket. | None. Actions raise `ReplayReadOnly`. |
+
+Who starts a [shared job](#shared-jobs) follows from the mode:
+`job_runner(job, identity)` is `server` only in mode `server` with a matching
+advertisement, `none` in `replay` and while connecting, `local` otherwise.
 
 `server` and `replay` are the *subscribed* modes. While the first attempt is still
 `connecting`, async reads wait for its outcome, so an app's first refresh never

@@ -41,9 +41,12 @@ from dataclasses import dataclass, field
 
 HZ = os.sysconf("SC_CLK_TCK")
 
-#: Command-line fragments of the helpers ``AgentMarksMixin._maintenance()``
-#: spawns (monitor_shared.py). A child matching any is "maintenance".
+#: Command-line fragments of the maintenance helpers. A child matching any is
+#: "maintenance". ``maintenance_pass.py`` is the pass a monitor or the status
+#: server starts (t2443); the others are the helpers it runs, which were direct
+#: children of each monitor before that.
 MAINTENANCE_PATTERNS = (
+    "maintenance_pass.py",
     "aitask_agent_marks.sh", "agent_marks.py",
     "aitask_frozen.sh", "agent_freeze.py",
     "aitask_agent_sessions.sh", "agent_sessions.py",

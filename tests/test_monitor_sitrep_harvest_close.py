@@ -823,64 +823,70 @@ class RunIdentityParseTests(unittest.TestCase):
 class _MaintHost(AgentMarksMixin):
     def __init__(self):
         self.order = []
-        self._sitrep_harvest_inflight = False
-        self._sitrep_harvest_due_at = 0.0
-
-    async def _run_sitrep_harvest(self, args, *, stdin=None, timeout):
-        self.order.append(("harvest", tuple(args), timeout))
-        return 0, "HARVEST_NONE:x|already_harvested"
 
 
 class MaintenanceTests(unittest.TestCase):
-    def test_harvest_all_runs_before_the_refresh_in_one_pass(self):
+    """`harvest all` runs before the crash checks and refreshes inside the one
+    maintenance pass (t2443); the full order is pinned on the pass itself in
+    `tests/test_maintenance_pass.py`."""
+
+    def test_concerns_then_the_pass_in_one_worker(self):
         host = _MaintHost()
 
         async def rec(name):
             host.order.append(name)
 
         host._maybe_offer_concerns = lambda: rec("concerns")
-        host._maybe_purge_marks = lambda: rec("marks")
-        host._maybe_purge_sessions = lambda: rec("sessions")
-        host._maybe_refresh_sitrep = lambda: rec("refresh")
+        host._maybe_run_maintenance = lambda: rec("pass")
         coros = []
         host.run_worker = lambda coro, **kw: coros.append(coro)
         host._dispatch_refresh_maintenance()
         asyncio.run(coros[0])
-        names = [o if isinstance(o, str) else o[0] for o in host.order]
-        self.assertEqual(names, ["concerns", "marks", "sessions", "harvest",
-                                 "refresh"])
-        self.assertEqual(host.order[3][1], ("all",))
+        self.assertEqual(host.order, ["concerns", "pass"])
+        self.assertFalse(host._maintenance_inflight)
+
+    def test_harvest_all_runs_before_the_refresh_in_one_pass(self):
+        import tempfile
+        import maintenance_pass as mp
+        import test_maintenance_pass as px
+        with tempfile.TemporaryDirectory() as tmp:
+            bench = px.Bench(tmp)
+            root = bench.root("r")
+            rec = px.Recorder(bench.clock)
+            bench.make(rec, [root]).run()
+            self.assertEqual(rec.names(), ["marks_purge", "sessions_purge",
+                                           "reconcile", "harvest", "crashed",
+                                           "refresh"])
+            harvest = rec.calls[3]
+            self.assertEqual(harvest["argv"][1:], ["all"])
+            self.assertEqual(harvest["timeout"], sc.HARVEST_ALL_TIMEOUT)
+            self.assertEqual(mp.NOMINAL["harvest"], sc.HARVEST_ALL_TIMEOUT)
 
     def test_not_stacked_and_flag_cleared_after_a_raise(self):
         host = _MaintHost()
-        host._sitrep_harvest_inflight = True
-        asyncio.run(host._maybe_harvest_sitrep())
-        self.assertEqual(host.order, [])
+        host._maintenance_inflight = True
+        coros = []
+        host.run_worker = lambda coro, **kw: coros.append(coro)
+        host._dispatch_refresh_maintenance()
+        self.assertEqual(coros, [])
 
-        async def boom(args, *, stdin=None, timeout):
+        async def boom():
             raise RuntimeError("x")
 
         host = _MaintHost()
-        host._run_sitrep_harvest = boom
-        asyncio.run(host._maybe_harvest_sitrep())
-        self.assertFalse(host._sitrep_harvest_inflight)
-        self.assertGreater(host._sitrep_harvest_due_at, time.monotonic())
-
-    def test_not_due_runs_nothing(self):
-        host = _MaintHost()
-        host._sitrep_harvest_due_at = time.monotonic() + 100
-        asyncio.run(host._maybe_harvest_sitrep())
-        self.assertEqual(host.order, [])
+        host._maybe_offer_concerns = boom
+        host.run_worker = lambda coro, **kw: coros.append(coro)
+        host._dispatch_refresh_maintenance()
+        try:
+            asyncio.run(coros[0])
+        except RuntimeError:
+            pass
+        self.assertFalse(host._maintenance_inflight)
 
     def test_class_level_floors(self):
         host = AgentMarksMixin.__new__(AgentMarksMixin)
-        self.assertFalse(host._sitrep_harvest_inflight)
-        self.assertEqual(host._sitrep_harvest_due_at, 0.0)
-
-    def test_source_order_pin(self):
-        src = inspect.getsource(AgentMarksMixin._dispatch_refresh_maintenance)
-        self.assertLess(src.index("_maybe_harvest_sitrep()"),
-                        src.index("_maybe_refresh_sitrep()"))
+        self.assertFalse(host._maintenance_inflight)
+        self.assertIsNone(host._maintenance_driver)
 
 
 # -- the indicator ------------------------------------------------------------
@@ -1226,7 +1232,6 @@ class KeyDispatchTests(unittest.TestCase):
         app._monitor = _KeyMonitor(self.root)
         app._marks_view = agent_marks.MarksView(
             Path(self._tmp.name) / "marks.json")
-        app._marks_purge_due_at = float("inf")
         app._set_session_root_map(app._monitor.get_session_to_project_mapping())
         app._snapshots = {"%1": snapshot(), "%2": snapshot(
             window="agent-pick-7", pane_id="%2", window_index="2")}

@@ -74,7 +74,9 @@ dismissed item (``KEPT:``). Every change to an item OR its context entry gives
 the item a fresh store-wide rev, so a verdict computed from an older kind, ref,
 state or ``trail:`` source can never be applied. Stale lines are counted, never
 retried; the next run re-reads. Two concurrent refreshes are safe by the same
-rule. There is no refresh mutex.
+rule. There is no refresh mutex. (The maintenance pass, lib/maintenance_pass.py,
+keeps a per-root guard of its own so that two passes do not both refresh one
+root in the same interval; that is economy, not a correctness requirement.)
 
 DEADLINE. One budget (``--budget``, default 60 s) covers the whole run. The
 PARENT (``run``) does no scan, git or helper call itself: it spawns the
@@ -1541,6 +1543,14 @@ def _exited_unreaped(pid: int, timeout: float) -> bool:
         time.sleep(0.02)
 
 
+def _claim_fds() -> tuple:
+    """Lock descriptors of the maintenance claim this run belongs to, or ()."""
+    if not os.environ.get("AITASK_MAINTENANCE_LOCK_FDS"):
+        return ()
+    import maintenance_pass
+    return maintenance_pass.inherited_lock_fds()
+
+
 def supervise(cmd: list, deadline: Deadline, env=None, stream=None):
     """Run a worker in its own session; return (stream, interrupted, rc, err).
     At the check deadline the whole process group is killed. `stream` is the
@@ -1550,8 +1560,14 @@ def supervise(cmd: list, deadline: Deadline, env=None, stream=None):
         stream = Stream()
     errf = tempfile.TemporaryFile()
     try:
+        # Under a maintenance claim the worker keeps the claim's lock
+        # descriptors (t2443): it runs in its own session, so the claim must
+        # last as long as it does. It is NOT wrapped -- `_watch_parent` needs
+        # this process as its parent -- and that watchdog is what ends it if
+        # we die.
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=errf, start_new_session=True, env=env)
+                                stderr=errf, start_new_session=True, env=env,
+                                pass_fds=_claim_fds())
     except OSError as e:
         errf.close()
         raise WorkerFailure(f"worker_spawn:{e.strerror or e}") from None
@@ -1619,10 +1635,21 @@ def run_writer(root: str, batch: str, deadline: Deadline, restart: bool,
         raise WorkerFailure("deadline")
     env = dict(os.environ, AITASK_SITREP_DIR=os.path.join(root, STORE_NAME),
                AITASK_SITREP_LOCK_TIMEOUT=str(int(max(1, min(10, left - 3)))))
+    # Under a maintenance claim the writer runs behind a deadline of its own
+    # (t2443). Its timeout below lives in THIS process; if we are killed, the
+    # writer -- in its own session, out of our killer's reach -- would have
+    # none. The wrapper holds the claim's lock descriptors until the writer
+    # ends and gives the writer none. Without a claim the call is unchanged.
+    fds = _claim_fds()
+    argv = [WRITER, *verb]
+    if fds:
+        import maintenance_pass
+        argv = maintenance_pass.deadline_argv(max(1.0, left) + 5.0, fds) + argv
     try:
-        proc = subprocess.Popen([WRITER, *verb], stdin=subprocess.PIPE,
+        proc = subprocess.Popen(argv, stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                cwd=root, env=env, start_new_session=True)
+                                cwd=root, env=env, start_new_session=True,
+                                pass_fds=fds)
     except OSError as e:
         raise WorkerFailure(f"writer:spawn:{e.strerror or e}") from None
     try:

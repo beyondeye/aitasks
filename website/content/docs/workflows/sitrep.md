@@ -40,7 +40,7 @@ The sitrep agent is advisory. It never picks a task, pushes, commits or edits co
 
    For a frozen agent, the dialog also has a **Sitrep** line saying whether it is safe to drop and where its follow-ups stand. Its row in the monitors shows the same thing in short. Until the state has been read, the row says `frozen`. After that it shows, in place of `frozen`, `unharvested` or `drop ok`, sometimes followed by `triage`, `triaged`, `closed`, `review` or `?`. If the state could not be read, it shows `sitrep ?`, which never means it is safe to drop. The words are explained in [Freeze and restore agents]({{< relref "/docs/workflows/freeze-and-restore-agents" >}}). Nothing has to be marked by hand: the state comes from what the harvest saved and from the list itself.
 
-While `ait monitor` or a minimonitor is open, it also harvests, about every 10 minutes, every frozen agent's capture that no list holds, so those agents can be dropped. The full monitor's title bar shows `sitrep N now` while the list has open Pick now items.
+While `ait monitor` or a minimonitor is open, every frozen agent's capture that no list holds is also harvested in the background, about every 10 minutes, so those agents can be dropped. The full monitor's title bar shows `sitrep N now` while the list has open Pick now items.
 
 ## Work directions and implementation trails
 

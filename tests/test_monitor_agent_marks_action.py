@@ -104,8 +104,6 @@ class _ActionFixture(unittest.TestCase):
         )
         app._snapshots = snaps if snaps is not None else {"%1": snapshot("agent-t1")}
         app._marks_view = agent_marks.MarksView(self.store)
-        app._marks_purge_due_at = 0.0
-        app._marks_purge_inflight = False
         app._set_session_root_map(app._monitor.get_session_to_project_mapping())
         app._refresh_marks()
 
@@ -426,46 +424,35 @@ class ObservationTests(_ActionFixture):
 
 
 class PurgeSchedulingTests(_ActionFixture):
-    def test_first_tick_purges_then_backs_off(self):
-        app = self.app(MiniMonitorApp)
-        asyncio.run(app._maybe_purge_marks())
-        self.assertEqual(len(app.calls), 1)
-        self.assertEqual(app.calls[0][0], "purge")
-        self.assertIn("--observed", app.calls[0])
-        # Second immediate tick must be skipped by the due-time.
-        asyncio.run(app._maybe_purge_marks())
-        self.assertEqual(len(app.calls), 1)
+    """The purge is a step of the maintenance pass (t2443): when it runs, that
+    it never stacks and that the observation file is consumed are pinned in
+    `tests/test_maintenance_pass.py` / `tests/test_monitor_maintenance_driver.py`.
+    Here: the app hands the pass the same observation the purge always got."""
 
-    def test_inflight_run_is_never_stacked(self):
+    def test_the_app_hands_the_pass_its_marks_observation(self):
         app = self.app(MiniMonitorApp)
-        app._marks_purge_inflight = True
-        asyncio.run(app._maybe_purge_marks())
+        observed, sweepable, complete = app._collect_marks_observation()
+        got = app._maintenance_observation()
+        self.assertEqual(got[:3], (observed, sweepable, complete))
+        self.assertEqual(got[4], {str(self.here), str(self.there)})
+
+    def test_no_marks_command_runs_on_a_tick_without_a_driver(self):
+        """A host built by a test has no driver: maintenance starts nothing."""
+        app = self.app(MiniMonitorApp)
+        self.assertIsNone(app._maintenance_driver)
+        asyncio.run(app._maybe_run_maintenance())
         self.assertEqual(app.calls, [])
 
-    def test_inflight_flag_is_cleared_even_when_the_writer_raises(self):
-        """A crashed or hung wrapper must not wedge the scheduler forever."""
+    def test_the_observation_file_is_removed_by_whoever_reads_it(self):
+        """The driver writes the file and the pass consumes it; a failed start
+        removes it (`test_a_failed_spawn_removes_the_observation_file`)."""
+        from monitor import maintenance
         app = self.app(MiniMonitorApp)
-
-        async def boom(args):
-            raise RuntimeError("wrapper died")
-
-        app._run_marks_cmd = boom
-        asyncio.run(app._maybe_purge_marks())
-        self.assertFalse(app._marks_purge_inflight)
-        self.assertGreater(app._marks_purge_due_at, 0.0)
-
-    def test_observation_temp_file_is_removed(self):
-        app = self.app(MiniMonitorApp)
-        seen: list[str] = []
-
-        async def capture(args):
-            seen.append(args[args.index("--observed") + 1])
-            return (0, "PURGED:0")
-
-        app._run_marks_cmd = capture
-        asyncio.run(app._maybe_purge_marks())
-        self.assertEqual(len(seen), 1)
-        self.assertFalse(os.path.exists(seen[0]), "temp observation file leaked")
+        observed, sweepable, complete, panes, _roots = app._maintenance_observation()
+        path = maintenance.write_observation_file(observed, sweepable, complete, panes)
+        self.addCleanup(lambda: os.path.exists(path) and os.unlink(path))
+        self.assertTrue(os.path.exists(path))
+        self.assertEqual(agent_marks._read_observed(path)[2], complete)
 
 
 class MisMappedSessionMarksTests(_ActionFixture):

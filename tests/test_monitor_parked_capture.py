@@ -416,8 +416,6 @@ class RefreshOrderingTests(unittest.IsolatedAsyncioTestCase):
         app._session = "demo"
         app._project_root = root
         app._marks_view = agent_marks.MarksView(store)
-        app._marks_purge_due_at = float("inf")
-        app._marks_purge_inflight = False
         app._maintenance_inflight = False
         app._refresh_inflight = False
         app._session_root_map = {}
