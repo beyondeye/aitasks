@@ -167,3 +167,5 @@ paths only.
 > | - Any other verb exits 2 with a usage line before Python starts. build, publish and discard are internal and deliberately unreachable from here.
 > | - The root check accepts the main checkout from a linked worktree (aiwork/<task>), so a release after the Step 7 fork works.
 > | - Truncation tokens you may display: window:16MiB/<size>, lines_skipped:N, unparseable:N, malformed:N, capture_tail:64KiB/<size>, omitted:N.
+
+> **👁 note:read** id=2026-12-09T12:39:35Z.bf1bec3ef1e202237c1b1373 by=t2392_3 at=2026-12-09T12:39:35Z mode=explicit ids=2026-12-07T07:02:49Z.c94704ff6aa87103e3ec3340
