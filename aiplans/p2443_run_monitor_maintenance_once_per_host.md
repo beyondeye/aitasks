@@ -484,16 +484,16 @@ by tmux server; skill changes (none, so no Codex / OpenCode ports).
 - The status server gains a second duty; it only starts and reaps a detached process, but a fault there must not disturb the stream every monitor depends on · severity: medium · → mitigation: none (exceptions contained in the driver task; existing server suites; live arm B)
 - `sitrep_refresh.py` spawn sites change shape under a claim · severity: medium · → mitigation: none (unchanged without the variable; real guarded refresh test)
 - The touched files overlap three in-flight tasks (t2352, t2396, t2431) · severity: medium · → mitigation: none
-- With two tmux servers on one sessions store, reconcile can act on the other server's records; unchanged by this task but now documented · severity: medium · → mitigation: frozen_records_tmux_server_scope
+- With two tmux servers on one sessions store, reconcile can act on the other server's records; unchanged by this task but now documented · severity: medium · → mitigation: t2483
 
 ### Goal-achievement risk: medium
-- With one run per interval, a project's store can be maintained for a whole interval by a sibling project's older framework copy · severity: medium · → mitigation: maintenance_own_root_preference
+- With one run per interval, a project's store can be maintained for a whole interval by a sibling project's older framework copy · severity: medium · → mitigation: t2482
 - The live "after" figure needs this project's monitors and server restarted, and siblings stay on old code; the recorded result may cover only part of the host · severity: low · → mitigation: none
 
 ### Planned mitigations
 - timing: post-phase | name: claim_status_verb | type: enhancement | priority: low | effort: low | inline_risk: low | added_complexity: low | addresses: a claim-layer defect silently suppressing a maintenance step host-wide | desc: read-only `status` verb on lib/maintenance_pass.py printing every claim's step, scope, age, state, pid, host and the script copy that ran it
-- timing: after | name: maintenance_own_root_preference | type: enhancement | priority: low | effort: medium | inline_risk: low | added_complexity: medium | addresses: a project's store maintained for a whole interval by a sibling project's older framework copy | desc: monitors from another project wait a short deference window before claiming a root-scoped maintenance step for a root that is not theirs, so a store is maintained by its own framework copy whenever one of its monitors is open
-- timing: after | name: frozen_records_tmux_server_scope | type: bug | priority: medium | effort: high | inline_risk: high | added_complexity: high | addresses: reconcile and the liveness purges acting on another tmux server's records when two sockets share one sessions store | desc: stamp each session-store record with its tmux server key and make reconcile and the purges act only on records of the answering server, with a safe no-op where a record's server is unknown
+- timing: after | name: maintenance_own_root_preference | type: enhancement | priority: low | effort: medium | inline_risk: low | added_complexity: medium | addresses: a project's store maintained for a whole interval by a sibling project's older framework copy | desc: monitors from another project wait a short deference window before claiming a root-scoped maintenance step for a root that is not theirs, so a store is maintained by its own framework copy whenever one of its monitors is open | created: t2482
+- timing: after | name: frozen_records_tmux_server_scope | type: bug | priority: medium | effort: high | inline_risk: high | added_complexity: high | addresses: reconcile and the liveness purges acting on another tmux server's records when two sockets share one sessions store | desc: stamp each session-store record with its tmux server key and make reconcile and the purges act only on records of the answering server, with a safe no-op where a record's server is unknown | created: t2483
 
 ## Post-implementation
 
