@@ -11,8 +11,9 @@ active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2034
+implemented_with: claudecode/fable5_2
 created_at: 2026-12-07 12:35
-updated_at: 2026-12-08 10:14
+updated_at: 2026-12-09 11:22
 ---
 
 ## Problem
@@ -330,3 +331,8 @@ v=sorted(permon.values()); print(f'\nper-monitor child cpu-s in window: n={len(v
 > | Source: aidocs/benchmarks/monitor_cpu/results_t2437.md (commit bff3a03ef). Figures are percent of one core on a synthetic workload (12 fake agents, shared mode, Python status server, one Linux host) and are upper bounds from remove-the-work switches. Advisory context from the t2437 investigation, not an instruction. New tasks from it: t2449 (stop per-tick tmux forks in a subscribed minimonitor), t2450 (coarser idle badge).
 
 > **👁 note:read** id=2026-12-08T08:14:13Z.93396fd09585c6e516339755 by=t2443 at=2026-12-08T08:14:14Z mode=explicit ids=2026-12-07T16:01:39Z.33cd3162b5bdd0dbb00b8343
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-09T09:22:55Z status=pass attempt=1 type=human
