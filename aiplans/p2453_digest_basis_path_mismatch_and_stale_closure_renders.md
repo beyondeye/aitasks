@@ -148,3 +148,18 @@ t2453. Name: `stale_closure_render_cleanup_command`. Description:
 
 ### Goal-achievement risk: low
 None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-09 09:05)
+- **Requested by user:** the mixed-batch expectation used the raw absolute fixture path, but `cmd_digest` prints it through `enc()`. With a `|` (or `%`, CR, LF) in `TMPDIR` the correct output carries `%7C`, so the assertion failed. Apply the same escaping to the expected path.
+- **Changes made:** the test escapes the expected absolute path the way `enc()` does (`%` first, then CR, LF, `|`). Verified with `TMPDIR='…/p|q%r'`: 317/317 pass, and with the default TMPDIR: 317/317.
+- **Files affected:** `tests/test_doc_review_record.sh`
+
+## Final Implementation Notes
+- **Actual work done:** `cmd_digest` now runs each path through `safe_path`, the check `parse_basis` applies to `--basis`. A refused path prints `DIGEST_FAILED:invalid_path|<path as given>`. Accepted paths are hashed by their normalized form, and the echoed field stays the path as given. Output is still one line per path in input order, and the exit status is still 0. Documentation now matches the code: the `aitask_doc_review.sh` usage header, the "The basis of a claim" bullet in `aidocs/framework/doc_review_record.md`, and the step-3 sentence in `.claude/skills/task-workflow/doc-review.md` (golden `doc-review-default.md` regenerated; the diff is that sentence only). New test section 5a in `tests/test_doc_review_record.sh` covers a mixed batch (exact output, exit 0) and a `digest` → full `stamp` round trip via `./src/impl.sh`, recorded as `src/impl.sh`.
+- **Deviations from plan:** none in scope. At plan review the user narrowed the task to the `digest` bug. **Stale-render cleanup (the task's second defect: orphaned `doc-review.md` copies in the `default` variant trees) moved to t2478 by the user's plan-review decision; it is not done here.** t2478 specifies a preview-first, fail-closed cleanup command; automatic pruning during renders is left for a separate decision.
+- **Issues encountered:** at review the user found that the mixed-batch expectation used the raw fixture path while the helper escapes it with `enc()` (Change Request 1, fixed). Pre-fix control: running the new section against the old `cmd_digest` failed only the mixed-batch assertion (it printed `SHA:` for the absolute path and `DIGEST_FAILED:absent` for `../x`). The round trip passes on both versions, so it is a characterization test.
+- **Key decisions:** the echoed path stays as given rather than normalized, so callers keep matching output lines to inputs. The doc-review.md line ending in "Give `digest` each implementation file as" was kept verbatim, because `test_doc_review_step8_contract.sh` and its mutant anchor on it.
+- **Documentation review:** `aidocs/framework/doc_review_record.md`: level=findings:1, prose=ok, reader=not-run(untagged), claims=ok (basis: `.aitask-scripts/lib/doc_review_record.py`). The one finding, no `depth` field, is left as is because aidocs pages carry no frontmatter and sit outside the site's reader-level model (pre-existing). No user-facing site page describes the `digest` verb.
+- **Upstream defects identified:** None
