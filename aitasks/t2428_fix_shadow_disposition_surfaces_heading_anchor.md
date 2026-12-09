@@ -12,8 +12,9 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2419
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-04 14:49
-updated_at: 2026-12-05 22:07
+updated_at: 2026-12-09 14:37
 ---
 
 ## Origin
@@ -39,3 +40,8 @@ heading, so the anchor no longer matches and the guard reads the wrong span (or 
 Point the anchor at the current heading (`## Review the implementation`), or match the
 heading text regardless of level. Then confirm the disposition sentence the guard looks
 for still appears in that section of the page, and that the test fails if it is removed.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-09T12:37:12Z status=pass attempt=1 type=human
