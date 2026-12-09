@@ -3,12 +3,13 @@ priority: medium
 effort: medium
 depends: [t2392_1]
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [frozen_agents, task_workflow, claudeskills]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2392
 created_at: 2026-11-29 23:18
-updated_at: 2026-11-29 23:18
+updated_at: 2026-12-09 14:39
 ---
 
 ## Context
