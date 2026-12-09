@@ -1,0 +1,10 @@
+{
+  "backend": "local",
+  "created_at": 1796803280,
+  "current": "sha256:6c56bb272bde691cdf18f226ce522e2f64ec52542f40ecdc4c39a142d32fd056",
+  "handle": "art:trail-skills-unhobbling-review",
+  "updated_at": 1796803280,
+  "versions": [
+    "sha256:6c56bb272bde691cdf18f226ce522e2f64ec52542f40ecdc4c39a142d32fd056"
+  ]
+}

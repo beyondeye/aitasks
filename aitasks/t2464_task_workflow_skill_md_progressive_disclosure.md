@@ -6,7 +6,11 @@ issue_type: refactor
 status: Ready
 labels: [task-workflow, skills, skill_optiomizations]
 created_at: 2026-12-09 09:13
-updated_at: 2026-12-09 09:40
+updated_at: 2026-12-09 10:01
+artifacts:
+  - handle: art:trail-skills-unhobbling-review
+    kind: implementation_trail
+    name: "Skills unhobbling review: landing order"
 ---
 
 ## Goal
