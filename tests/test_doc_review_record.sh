@@ -438,6 +438,33 @@ assert_contains "a removed basis file is missing" "BASIS:docs/a.md|missing|src/i
 assert_eq "a removed basis file makes the page claims_pending" "claims_pending" "$(page docs/a.md)"
 assert_contains "digest of a missing file fails loudly" "DIGEST_FAILED:absent|src/impl.sh" "$(h digest -- src/impl.sh)"
 
+echo "--- 5a. digest applies the --basis path check (t2453) ---"
+new_fx
+B="$(field SHA "$(h digest -- src/impl.sh)")"; B="${B%%|*}"
+assert_contains_re "digest prints a sha for a repo-relative path" '^[0-9a-f]{64}$' "$B"
+# One line per path, in input order, whatever each path's outcome. The absolute
+# path names an existing file: before t2453 digest hashed it although the stamp
+# refuses that same path as invalid_basis.
+out="$(cd "$FX" && "$HELPER" digest -- src/impl.sh "$FX/src/impl.sh" ../x src/../src/impl.sh ./src/impl.sh 2>&1)"; drc=$?
+# The helper prints the path through enc() (% first, then CR, LF and |), so the
+# fixture path is escaped the same way: TMPDIR may hold any of them.
+abs="$FX/src/impl.sh"; abs="${abs//%/%25}"; abs="${abs//$'\r'/%0D}"; abs="${abs//$'\n'/%0A}"; abs="${abs//|/%7C}"
+expected="SHA:$B|src/impl.sh
+DIGEST_FAILED:invalid_path|$abs
+DIGEST_FAILED:invalid_path|../x
+DIGEST_FAILED:invalid_path|src/../src/impl.sh
+SHA:$B|./src/impl.sh"
+assert_eq "a mixed batch reports each path in input order" "$expected" "$out"
+assert_eq "a mixed batch with refused paths still exits 0" "0" "$drc"
+# Round trip: a hash digest hands out is one the stamp accepts, under the path
+# as it was given to digest.
+B2="$(printf '%s\n' "$out" | sed -n 's/^SHA:\([0-9a-f]*\)|\.\/src\/impl\.sh$/\1/p')"
+K="$(begin_key)"
+assert_eq "digest -> stamp round trip is stamped" "STAMPED:docs/a.md" "$(stamp_ok "$K" docs/a.md --basis "$B2:./src/impl.sh")"
+out="$(h status "$T" -- docs/a.md)"
+assert_contains "the round-trip basis is recorded under its normalized path" "BASIS:docs/a.md|same|src/impl.sh" "$out"
+assert_eq "the round-trip page is current" "current" "$(state_of docs/a.md "$out")"
+
 echo "--- 5b. claim-only refresh across a fresh session ---"
 new_fx
 K="$(begin_key)"

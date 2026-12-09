@@ -16,6 +16,8 @@
 #   begin <task-id>
 #   snapshot <task-id> [--from <file>] -- <path>
 #   digest -- <file>...
+#         (each <file> repo-relative, checked like a --basis path; any other
+#         form prints DIGEST_FAILED:invalid_path|<file>)
 #   stamp <task-id> --review-key <k> --snapshot <sha> --level <v> --prose <v>
 #         --reader <v> --claims <v> [--basis <sha>:<path>]...
 #         [--unresolved-file <json>] [--claim-findings-file <json>]

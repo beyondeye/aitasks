@@ -191,9 +191,9 @@ Runs before every Step 8 approval prompt — the first one and every one after
      **before** verifying — `./.aitask-scripts/aitask_doc_review.sh digest -- <file>...` —
      then verify the claim against that file (read the code; run a read-only
      command where that settles it). Give `digest` each implementation file as
-     a path relative to the repository root, with no leading `/` and no `..`:
-     step 6's `--basis` reuses that same path and refuses any other form
-     (`invalid_basis`), even though `digest` itself accepts an absolute path.
+     a path relative to the repository root, with no leading `/` and no `..` —
+     the same path step 6's `--basis` takes; `digest` refuses any other form
+     (`DIGEST_FAILED:invalid_path`).
    - A claim found wrong is **corrected or dropped with the reason**. It is
      never recorded as a finding to defer. Correcting it edits the page, so the
      page is a full-review page from then on (step 5).

@@ -147,7 +147,10 @@ copy.
   after the review call would bind the result to whatever the draft holds by
   then.
 - **The basis of a claim.** `digest` is taken before the claim is verified;
-  `--basis <sha>:<path>` is re-hashed at the stamp (`basis_changed`).
+  `--basis <sha>:<path>` is re-hashed at the stamp (`basis_changed`). `digest`
+  applies the same path check as `--basis` (repo-relative, no leading `/`, no
+  `..` segment), so every path it hashes is one the stamp accepts; any other
+  path prints `DIGEST_FAILED:invalid_path`.
 
 `stamp` does not require the live page to equal the snapshot. The gate stamps a
 draft that has not been applied yet; `status` later compares the applied page

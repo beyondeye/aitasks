@@ -651,8 +651,14 @@ def cmd_snapshot(args):
 
 
 def cmd_digest(args):
+    # The same path check `parse_basis` applies to `--basis`: a hash handed out
+    # here for a path the stamp refuses (`invalid_basis`) could never be used.
     for path in args.paths:
-        state, sha = file_state(path)
+        norm = safe_path(path)
+        if norm is None:
+            out(f"DIGEST_FAILED:invalid_path|{enc(path)}")
+            continue
+        state, sha = file_state(norm)
         if state == "file":
             out(f"SHA:{sha}|{enc(path)}")
         else:
