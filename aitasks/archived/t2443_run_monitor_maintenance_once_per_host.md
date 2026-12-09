@@ -5,7 +5,7 @@ risk_goal_achievement: medium
 effort: medium
 depends: []
 issue_type: performance
-status: Implementing
+status: Done
 labels: [monitor, minimonitor, performance, sitrep]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
@@ -17,6 +17,7 @@ anchor: 2034
 implemented_with: claudecode/fable5_2
 created_at: 2026-12-07 12:35
 updated_at: 2026-12-09 18:17
+completed_at: 2026-12-09 18:17
 ---
 
 ## Problem
@@ -339,3 +340,14 @@ v=sorted(permon.values()); print(f'\nper-monitor child cpu-s in window: n={len(v
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-09T09:22:55Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-09T16:17:23Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:d14e681b79bc33b5
+
+> **✅ gate:risk_evaluated** run=2026-12-09T16:17:23Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2443/risk_evaluated_2026-12-09T16:17:23Z-risk_evaluated-a1.log`
