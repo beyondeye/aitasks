@@ -72,3 +72,27 @@ headless helper. Parent plan:
 > | find_shadow_pane_status returns (verified, existing): unverifiable is not 'no shadow'. spawn_shadow's None result also covers more than duplicate refusal, so the router's shadow_exists response cannot be inferred from every None return. The helper's final recheck remains important even if the router checks before invoking it. Existing tests/test_monitor_shadow_pick.py, test_minimonitor_shadow_pick.py, test_monitor_shadow_spawn_live.sh and test_shadow_spawn_config.sh cover the evolved seam.
 > | 
 > | As of this audit applink/server.py still constructs TmuxMonitor, and t2037_4 is in flight to move status reads onto MonitorClient. The helper only needs the gateway surface; subscription-backed producer reads and local action routing must remain distinct when the migration lands. In particular MonitorClient.get_pane intentionally excludes shadows, so this task's existing followed-agent validation should remain agent-facing while its sibling supplies an applink-specific shadow projection.
+
+> **✉ note:t2461** id=2026-12-09T11:02:07Z.3f011d365344a07952c000fc from=t2461 from_verified=yes at=2026-12-09T11:02:07Z base=96ac873599d6ce453c2a1b36669f0fe27d8a4626 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2461 (commit 96ac87359). Tree-relative claims as of that commit.
+> | 
+> | `tmux.shadow_pane_width` now has one shared reader:
+> | `agent_launch_utils.shadow_pane_width_setting(tmux_cfg)`. It returns int(value),
+> | or 60 on TypeError, ValueError or OverflowError (YAML `.inf`), with no range check.
+> | `monitor_core.spawn_shadow` already reads the width through it and passes the
+> | raw value to `split-window -l`.
+> | 
+> | The companion-row restore added by t2461 (`_normalize_companion_row`, called
+> | from `_companion_check_and_split`) sizes the agent column so that the shadow
+> | keeps `shadow_pane_effective_width(tmux_cfg)` columns, which is the same reader
+> | floored at 1. If the headless shadow-spawn helper this task extracts parses
+> | `shadow_pane_width` on its own, the launch and the restore could disagree on
+> | the shadow's width (e.g. for `.inf`, 0 or a string). Calling
+> | `shadow_pane_width_setting` from the extracted helper keeps them consistent.
+> | Background: aidocs/framework/shadow_agent.md, "Rule: a companion added
+> | beside a helper is a full-height right column".
+> | 
+> | Separately, the task body's file references (minimonitor_app.py
+> | action_launch_shadow ~1046-1147, agent_launch_utils.py:188 / :1303) predate
+> | spawn_shadow living in monitor_core. Worth re-checking at pick time.
