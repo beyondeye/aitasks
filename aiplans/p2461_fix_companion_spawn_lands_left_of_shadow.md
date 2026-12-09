@@ -321,7 +321,7 @@ plan via `./.aitask-scripts/aitask_task_commit.sh`, record the
 
 ### Planned mitigations
 - timing: post-phase | name: companion_geometry_doc | type: documentation | priority: low | effort: low | inline_risk: low | added_complexity: low | addresses: code-health (layout change and its limits not discoverable) | desc: Document the -f + row-restore rule, its precondition and limits in aidocs/framework/shadow_agent.md
-- timing: after | name: companion_layout_drift_other_layouts | type: enhancement | priority: low | effort: medium | inline_risk: low | added_complexity: medium | addresses: goal-achievement (layouts outside the restore precondition can still drift) | desc: Measure fleet despawn/fill-in drift on an isolated tmux server for layouts outside the t2461 precondition (two agents + one shadow, vertical shadow + horizontal pad, hand-arranged rows) and decide whether to widen _normalize_companion_row
+- timing: after | name: companion_layout_drift_other_layouts | type: enhancement | priority: low | effort: medium | inline_risk: low | added_complexity: medium | addresses: goal-achievement (layouts outside the restore precondition can still drift) | desc: Measure fleet despawn/fill-in drift on an isolated tmux server for layouts outside the t2461 precondition (two agents + one shadow, vertical shadow + horizontal pad, hand-arranged rows) and decide whether to widen _normalize_companion_row | created: t2479
 
 ## Final Implementation Notes
 
