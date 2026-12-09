@@ -11,8 +11,9 @@ active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2464
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-09 09:13
-updated_at: 2026-12-09 10:04
+updated_at: 2026-12-09 12:10
 ---
 
 ## Goal
@@ -139,3 +140,8 @@ Line numbers are as of commit `fcb2a52b384d`; re-locate by the quoted text.
   closure edit" in `aidocs/framework/skill_authoring_conventions.md`).
 - Change the Claude Code tree first; propose separate tasks for the
   `.agents/` and `.opencode/` ports.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-09T10:10:14Z status=pass attempt=1 type=human
