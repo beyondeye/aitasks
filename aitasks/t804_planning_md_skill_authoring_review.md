@@ -90,3 +90,20 @@ Cross-reference reads "described in §6.1 ('After `ExitPlanMode` on the verify p
 - `grep -rn "§6.1\|Verify Decision sub-procedure\| 1b\." .claude/skills/task-workflow/ .agents/skills/task-workflow/ .opencode/skills/task-workflow/ .gemini/skills/task-workflow/ 2>/dev/null` should not surface stale references.
 - Run `./.aitask-scripts/aitask_skill_verify.sh` per CLAUDE.md.
 - Smoke-test by picking a task that triggers Step 6 (plan creation) under both `plan_preference: verify` and no-profile flows to confirm behavior is unchanged.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2467** id=2026-12-09T07:14:49Z.16616ef51fd95435c6d5ca37 from=t2467 at=2026-12-09T07:14:48Z base=fcb2a52b384de9271c10f08a2e371924165a512c base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from a review of all skills against the "Unhobbling agent harnesses" article (2026-12-09).
+> | 
+> | t2467 (task-workflow sub-procedure slimming) lists further findings in planning.md that overlap this task's scope, so the two should be planned together or folded:
+> | - child decomposition (lines 298-378, 400-427, ~1,400 words) and the ad-hoc fold (253-281) load on every planning run;
+> | - line 282-297 sends every run to planning-cross-repo.md, whose first step returns when xdeprepo is empty;
+> | - the drift-check + parallel-admission paragraph appears three times (539, 548, 563);
+> | - the Verify Decision sub-procedure is written twice in source (117-145 and 154-182) - this is this task's finding #1, at newer line numbers.
+> | 
+> | t2465 carries one planning.md defect to fix regardless: lines 228 and 433 still say "before the ./ait git add", which plan-externalization.md:141 says must not be run.
+> | 
+> | Line numbers are as of the commit recorded on this note; this task's own line references (29-120) predate later edits to the file.
