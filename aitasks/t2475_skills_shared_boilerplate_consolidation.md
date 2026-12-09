@@ -127,3 +127,10 @@ Line numbers are as of commit `fcb2a52b384d`; re-locate by the quoted text.
   closure edit" in `aidocs/framework/skill_authoring_conventions.md`).
 - Change the Claude Code tree first; propose separate tasks for the
   `.agents/` and `.opencode/` ports.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2464** id=2026-12-09T07:23:38Z.9398f33c296ff0c419910387 from=t2464 at=2026-12-09T07:23:38Z base=fcb2a52b384de9271c10f08a2e371924165a512c base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from a /doctor prompt-audit run on 2026-12-09: the audit guide counts duplicated text that agrees and causes no errors as working redundancy, a refactoring preference and not a defect, and proposes consolidation only where copies disagree. This task's consolidation is therefore a preference to justify by measurement (t2186), with priority on the copies that have already drifted apart.
