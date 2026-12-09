@@ -1318,8 +1318,11 @@ class TrailScreenMixin:
         runs when that scan lands (`_on_trail_links`)."""
         if self._modal_is_active():
             return
-        # A binding gate is not an action guard — the palette and a remap
-        # reach this directly (same reason as action_trail_summary_expand).
+        # Defensive re-checks: `check_action` already hides `L` unless the
+        # view is By-Trail with a loaded trail, a remap is still a binding
+        # (so it is gated too), and no palette command reaches this action.
+        # No current route gets past those gates; the checks keep this action
+        # correct if one is added (a palette entry, say).
         if self.base_filter != "bytrail":
             return
         if not self._trail_link_ready():

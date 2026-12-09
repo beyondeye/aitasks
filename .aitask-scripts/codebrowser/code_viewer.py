@@ -84,6 +84,9 @@ class CodeViewer(NumberedSourceView):
         Binding("down", "cursor_down", "Cursor down", show=False),
         Binding("shift+up", "select_up", "Select up", show=False),
         Binding("shift+down", "select_down", "Select down", show=False),
+        # A fallback: the app's priority `handle_escape_key` binding takes
+        # Escape first, so this fires only when that action is remapped away
+        # from Escape (ShortcutsMixin re-keys it) (t2451).
         Binding("escape", "clear_selection", "Clear selection", show=False),
         Binding("pagedown", "page_down", "Page down", show=False),
         Binding("pageup", "page_up", "Page up", show=False),
@@ -443,11 +446,20 @@ class CodeViewer(NumberedSourceView):
         self.post_message(self.CursorMoved(new_line + 1, self._total_lines))
 
     def clear_selection(self) -> None:
-        """Clear the current selection entirely."""
+        """Clear the current selection entirely and tell the app.
+
+        Posts `CursorMoved` so the info bar and detail pane drop the old range;
+        they refresh only from that message. With nothing selected it does
+        nothing: on the remapped-Escape fallback route no caller guards for a
+        selection, and a notification there would paint `Line 1/0` over an
+        empty file (t2451)."""
+        if self._selection_bounds()[0] is None:
+            return
         self._selection_start = None
         self._selection_end = None
         self._selection_active = False
         self._rebuild_display()
+        self.post_message(self.CursorMoved(self._cursor_line + 1, self._total_lines))
 
     def get_selected_range(self) -> tuple[int, int] | None:
         """Return 1-indexed (start, end) of selection, or None."""

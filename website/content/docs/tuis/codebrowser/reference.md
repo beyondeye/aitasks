@@ -42,7 +42,7 @@ focus takes the letter keys; `Tab` and `Escape` still work there.
 | `H` | Open the history screen at the task of the detail pane while the pane is shown, or else at the task annotating the cursor line; with neither, shows `No task at cursor line` |
 | `j` | Open the TUI switcher (inside tmux; see [Navigating between TUIs]({{< relref "/docs/tuis" >}}#navigating-between-tuis)) |
 | `?` | Open the shortcut editor |
-| `Escape` | In the search box, clear the search; on a dialog or the history screen, close it |
+| `Escape` | In the search box, clear the search; in the code viewer, clear the selection; on a dialog or the history screen, close it |
 
 `e`, `E` and `c` need an open file; without one they show
 `No file selected`. `V` opens the plan of the task in the detail pane, also
@@ -57,11 +57,10 @@ holds no single task, and `Task t<N> has no plan file.` when the task has no pla
 | `Up` / `Down` | Move the cursor one line |
 | `PageUp` / `PageDown` | Move the cursor one screen |
 | `Shift+Up` / `Shift+Down` | Start or extend the selection |
+| `Escape` | Clear the selection |
 | Click a line | Put the cursor on it and clear the selection |
 | Drag | Select a line range; dragging past the top or bottom edge scrolls |
 | Scroll wheel | Scroll |
-
-`Escape` does not clear the selection. Click a line to clear it.
 
 #### File Tree and Recent Files
 

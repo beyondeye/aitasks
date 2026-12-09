@@ -5693,7 +5693,11 @@ class LinkedTrailsTests(ByTrailTestBase):
         self._run(go())
 
     def test_the_action_refuses_outside_bytrail_and_without_a_trail(self):
-        """A binding gate is not an action guard: the palette calls it."""
+        """The action's own guard holds when called directly, past `check_action`.
+
+        No current route skips the binding gate; this pins the defensive
+        re-check so a future one (a palette entry, say) cannot search
+        outside By-Trail or without a loaded trail."""
         ab = self.ab
 
         async def go():

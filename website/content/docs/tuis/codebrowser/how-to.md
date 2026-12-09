@@ -34,7 +34,7 @@ Select a range of lines to explain it with **e** or to create a task for it with
 2. Hold **Shift** and press **Up** or **Down**, or drag with the mouse from the first line to the last.
 3. Check the range in the info bar.
 
-To clear the selection, click a line. **Escape** does not clear it (see the [code viewer keys]({{< relref "/docs/tuis/codebrowser/reference" >}}#code-viewer)).
+To clear the selection, press **Escape** or click a line (see the [code viewer keys]({{< relref "/docs/tuis/codebrowser/reference" >}}#code-viewer)).
 
 ### How to View Task Annotations
 

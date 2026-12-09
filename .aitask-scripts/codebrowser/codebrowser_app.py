@@ -459,6 +459,9 @@ class CodeBrowserApp(TuiSwitcherMixin, ShortcutsMixin, App):
         self._annotation_info: str = ""
         self._detail_visible: bool = False
         self._detail_expanded: bool = False
+        # Bumped by every `_update_detail_pane`; a `_load_task_detail` result
+        # lands only if no later refresh happened while it ran (t2451).
+        self._detail_gen: int = 0
         self._history_index = None       # cached task index
         self._history_platform = None    # cached platform info
         self._history_cached_at = 0.0    # monotonic time the index was last cached
@@ -747,7 +750,12 @@ class CodeBrowserApp(TuiSwitcherMixin, ShortcutsMixin, App):
         search.set_files(sorted(tree._tracked_files))
 
     def action_handle_escape_key(self) -> None:
-        """Escape: clear search if active, delegate to screen's handle_escape, dismiss modals, or no-op."""
+        """Escape: clear search if active, clear a focused code viewer's
+        selection, delegate to screen's handle_escape, dismiss modals, or no-op.
+
+        This priority binding always takes the key first, so the viewer's own
+        `escape` binding fires only when this action is remapped away from
+        Escape (t2451)."""
         try:
             search = self.query_one("#file_search", FileSearchWidget)
             search_input = self.query_one("#file_search_input", Input)
@@ -756,6 +764,12 @@ class CodeBrowserApp(TuiSwitcherMixin, ShortcutsMixin, App):
                 return
         except Exception:
             pass
+        # `self.focused` belongs to the active screen, so a modal or the
+        # history screen never reaches this branch.
+        focused = self.focused
+        if isinstance(focused, CodeViewer) and focused.get_selected_range() is not None:
+            focused.clear_selection()
+            return
         if hasattr(self.screen, "handle_escape"):
             self.screen.handle_escape()
         elif isinstance(self.screen, ModalScreen):
@@ -871,15 +885,24 @@ class CodeBrowserApp(TuiSwitcherMixin, ShortcutsMixin, App):
         self._annotation_info = ""
         self._update_info_bar()
 
-        try:
-            self.query_one("#detail_pane", DetailPane).clear()
-        except Exception:
-            pass
+        self._reset_detail_for_new_file()
 
         if self.explain_manager:
             self._load_explain_data(event.path)
 
         self._record_recent_file(event.path)
+
+    def _reset_detail_for_new_file(self) -> None:
+        """Clear the detail pane for a newly opened file.
+
+        Also drops every pending `_load_task_detail` result: one started for
+        the previous file would otherwise land in the pane after the switch.
+        Shared by both file-opening paths (t2451)."""
+        self._detail_gen += 1
+        try:
+            self.query_one("#detail_pane", DetailPane).clear()
+        except Exception:
+            pass
 
     def _record_recent_file(self, abs_path: Path) -> None:
         """Append a file to the recent-files pane, if mounted."""
@@ -1180,6 +1203,12 @@ class CodeBrowserApp(TuiSwitcherMixin, ShortcutsMixin, App):
 
     def _update_detail_pane(self, cursor_line: int, selection: tuple[int, int] | None) -> None:
         """Look up task IDs for the current line and update the detail pane."""
+        # Invalidate every lookup an earlier refresh started, whichever branch
+        # this one takes: `exclusive=True` cancels an older load only when a
+        # new load starts, so a clear or a multi-task list would otherwise be
+        # overwritten by a late single-task result.
+        self._detail_gen += 1
+        gen = self._detail_gen
         try:
             detail = self.query_one("#detail_pane", DetailPane)
         except Exception:
@@ -1218,17 +1247,22 @@ class CodeBrowserApp(TuiSwitcherMixin, ShortcutsMixin, App):
 
         # Single task — resolve and show content
         if self.explain_manager:
-            self._load_task_detail(task_ids[0])
+            self._load_task_detail(task_ids[0], gen)
 
     @work(exclusive=True, group="detail_load")
-    async def _load_task_detail(self, task_id: str) -> None:
-        """Load task detail content in a worker thread."""
+    async def _load_task_detail(self, task_id: str, gen: int) -> None:
+        """Load task detail content in a worker thread.
+
+        `gen` is the `_detail_gen` of the refresh that asked for it; a result
+        whose refresh has since been superseded is dropped."""
         if not self.explain_manager or not self._current_file_path:
             return
         detail_content = await asyncio.to_thread(
             self.explain_manager.get_task_detail,
             self._current_file_path, task_id,
         )
+        if gen != self._detail_gen:
+            return
         try:
             detail = self.query_one("#detail_pane", DetailPane)
         except Exception:
@@ -1485,10 +1519,7 @@ class CodeBrowserApp(TuiSwitcherMixin, ShortcutsMixin, App):
         self._annotation_info = ""
         self._update_info_bar()
 
-        try:
-            self.query_one("#detail_pane", DetailPane).clear()
-        except Exception:
-            pass
+        self._reset_detail_for_new_file()
 
         if self.explain_manager:
             self._load_explain_data(full_path)

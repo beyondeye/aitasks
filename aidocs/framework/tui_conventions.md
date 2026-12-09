@@ -1302,16 +1302,34 @@ words; the code names are:
   Staleness (`(outdated - r to refresh)`) compares the run directory's
   timestamp with `git log -1 --format=%ct -- <dir>` (`:272-310`).
 - Escape: the app binds `escape` with `priority=True`
-  (`codebrowser_app.py:416`), so `action_handle_escape_key` (`:749`) always
-  runs first. It clears a focused, non-empty search box; otherwise it calls
-  the screen's `handle_escape`, dismisses a modal, or calls
-  `action_dismiss_screen` (`:749-764`). On the main screen none of those
-  applies, so with the code viewer focused Escape does nothing: the screen
-  stays open and the selection is kept. It never reaches `CodeViewer`'s own
-  `escape` → `clear_selection` binding (`code_viewer.py:87`), which is
-  therefore dead: within a loaded file, a click is the only way to clear a
-  selection (loading a file resets it, `code_viewer.py:127-133`, `:205`). Measured with a Textual `run_test` probe at e46aa1a6c
-  (selection 2-5 unchanged after `escape` with the viewer focused).
+  (`codebrowser_app.py:416`), so `action_handle_escape_key` (`:752-778`)
+  always runs first. In order, it:
+  1. clears a focused, non-empty search box;
+  2. clears the selection of a focused `CodeViewer` that has one (the check
+     uses `self.focused`, which belongs to the active screen);
+  3. otherwise calls the screen's `handle_escape`, dismisses a modal, or
+     calls `action_dismiss_screen`;
+  4. otherwise does nothing.
+
+  `CodeViewer`'s own `escape` → `clear_selection` binding
+  (`code_viewer.py:90`) is a live fallback. It fires only when the user has
+  remapped `handle_escape_key` away from Escape, because `ShortcutsMixin`
+  re-keys the priority binding.
+  `clear_selection()` (`code_viewer.py:448`) posts `CursorMoved`, so the
+  info bar and detail pane drop the old range on both routes. The app
+  refreshes them only from that message. With nothing selected,
+  `clear_selection()` does nothing, so the fallback cannot paint `Line 1/0`
+  over an empty file. Loading a file also resets the selection
+  (`_reset_state`, `code_viewer.py:130`).
+- Detail-pane lookups: `_update_detail_pane` bumps `_detail_gen` on every
+  refresh, whichever branch it takes, and both file-opening paths
+  (`on_directory_tree_file_selected`, `_open_file_by_path`) bump it through
+  `_reset_detail_for_new_file` when they clear the pane. `_load_task_detail` (a
+  `detail_load` worker) drops its result unless its generation is still
+  current. `exclusive=True` cancels an older load only when a new load
+  starts, so without the guard a late single-task result would overwrite a
+  pane that a clear, a multi-task list or another file had replaced. Pinned by
+  `tests/test_codebrowser_escape_selection.py`.
 
 ## TUI footer must surface every operation on the affected tab/screen
 
