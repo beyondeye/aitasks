@@ -119,6 +119,33 @@ minimonitor (process only), a full monitor, helpers and agents, exactly as
   (`--session`); other projects → no `--session` (their own session, per the
   ide offer's rule).
 
+### 4b. Per-agent rows: description and selective spawn/despawn
+
+User request (2026-12-09): the dialog must also list **each frozen agent**
+under its repository, with a description, and let the user spawn or despawn
+individual agents, not only whole repos.
+
+- Show each record grouped under its root, collapsible or always expanded
+  (settle at planning). Describe it with the task id **and the task title**,
+  resolved from that root's task file (`aitask_query_files.sh` /
+  `--project`; fall back to the id when the task is archived or unreadable),
+  plus the record's window name, `frozen_at` and its viewer state
+  (open / closed / stranded / survivor). The record fields already come from
+  `gone_line` / the store `show`. The census (section 2) should emit them as
+  one line per record, so the dialog does a single read.
+- Selection works at both levels: selecting a repo selects all its records, and
+  each record can be toggled on its own. Actions apply to the selected records:
+  spawn → `reopen <id>`, despawn → `close <id>`. Companion actions per record →
+  the window of that record's tracked viewer.
+- A survivor (an agent an earlier restore left running) is shown and never
+  selectable, as `reopen` already refuses it.
+- Width: minimonitor is ~40 columns. The row layout must fit that, with an
+  ellipsis on the title. Read the width rules in `tui_conventions.md` and the
+  minimonitor row budget comments (`_row_name`, t2354).
+
+A **re-pick with context** action in this dialog is deliberately NOT in this
+task. It waits on t2392 (still in progress) and has its own follow-up task.
+
 ### 5. Despawn key in the frozenagent viewer
 
 New binding (proposed `D`, "Despawn (keep record)") in record mode, next to
