@@ -3,12 +3,13 @@ priority: high
 effort: low
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [minimonitor, tmux, shadow]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2460
 created_at: 2026-12-09 08:48
-updated_at: 2026-12-09 08:48
+updated_at: 2026-12-09 08:49
 ---
 
 ## Symptom
