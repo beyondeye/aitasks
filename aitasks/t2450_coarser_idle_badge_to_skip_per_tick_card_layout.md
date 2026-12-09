@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2034
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-07 18:00
-updated_at: 2026-12-09 20:33
+updated_at: 2026-12-09 22:35
 ---
 
 ## Context
@@ -48,3 +49,8 @@ This changes what the user sees: the counter moves once a minute after the first
 - t2224 — render on push: skipping a whole refresh when nothing displayed changed saves much more (10.8 at 8 clients on idle panes, one replicate), but only once the idle badge stops forcing a change on every tick. This task removes that blocker.
 - t2445 — tick beside frozen agents; also reduces redraws, independent of this.
 - t719_3 — adaptive polling; the same badge defeats an "anything changed" test on the display side.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-09T20:35:59Z status=pass attempt=1 type=human
