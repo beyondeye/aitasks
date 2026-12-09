@@ -317,7 +317,7 @@ plan via `./.aitask-scripts/aitask_task_commit.sh`, record the
 - Layouts outside the precondition (e.g. two agents plus one shadow, or a hand-
   arranged window) still get only `-f`, so they can still drift across fleet
   cycles. That is intentional, to avoid fighting a user's arrangement, but it
-  does not fix every layout · severity: low · → mitigation: companion_layout_drift_other_layouts
+  does not fix every layout · severity: low · → mitigation: t2479
 
 ### Planned mitigations
 - timing: post-phase | name: companion_geometry_doc | type: documentation | priority: low | effort: low | inline_risk: low | added_complexity: low | addresses: code-health (layout change and its limits not discoverable) | desc: Document the -f + row-restore rule, its precondition and limits in aidocs/framework/shadow_agent.md
