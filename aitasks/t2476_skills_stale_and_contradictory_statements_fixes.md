@@ -95,3 +95,14 @@ Line numbers are as of commit `fcb2a52b384d`; re-locate by the quoted text.
   closure edit" in `aidocs/framework/skill_authoring_conventions.md`).
 - Change the Claude Code tree first; propose separate tasks for the
   `.agents/` and `.opencode/` ports.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2464** id=2026-12-09T07:23:34Z.f7d7f547db3bc8a9a591ea0b from=t2464 at=2026-12-09T07:23:34Z base=fcb2a52b384de9271c10f08a2e371924165a512c base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from a /doctor prompt-audit run on 2026-12-09 (line numbers as of the working tree that day). Three stale statements the earlier review did not list:
+> | - task-workflow/code-agent-commit-attribution.md:23 pins a model name in its example of a default trailer ("Claude Opus 4.6"); the example works without the model name.
+> | - aitask-qa/SKILL.md.j2:110 says it replaces a procedure "formerly Step 8b in task-workflow, now deprecated"; Step 8b in task-workflow/SKILL.md:900 is now "Upstream Defect Follow-up", so the pointer misleads.
+> | - task-workflow/plan-approved-stop.md:18-20 explains the file by its history ("it previously lived inline in planning.md ... t1380 Defect 1"); the rule stands without it.
+> | The audit also confirmed, against the code, two items this task may already hold: aitask-run-gates/SKILL.md:68-69 (`ait gate pass` "arrives in a later child" while `ait` line 353 dispatches it) and task-workflow/auto-verification.md:65-66 (tmux_bootstrap.sh:158 and monitor_app.py:84 no longer point at session creation or a key mapping).
