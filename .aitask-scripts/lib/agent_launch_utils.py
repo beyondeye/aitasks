@@ -54,7 +54,13 @@ from monitor_marker import (  # noqa: F401
 )
 # The bound-helper rule (t2073_3): shadow and scratchpad panes are helpers, never
 # occupants. One definition, shared with monitor_core.
-from helper_panes import BOUND_HELPER_TARGET_OPTIONS, all_of, is_bound_helper
+from helper_panes import (
+    BOUND_HELPER_TARGET_OPTIONS,
+    SCRATCHPAD_TARGET_OPTION,
+    SHADOW_TARGET_OPTION,
+    all_of,
+    is_bound_helper,
+)
 
 # Known git management TUIs in preference order
 KNOWN_GIT_TUIS = ["lazygit", "gitui", "tig"]
@@ -2922,6 +2928,10 @@ class _CompanionScan:
     #: The companions that make ``present`` true (live-marked or booting), in
     #: listing order (t2211_2: the sitrep respawn arms its hook with one).
     companion_panes: tuple[str, ...] = ()
+    #: The window holds a bound helper pane (a shadow or a scratchpad, t2461):
+    #: a companion split now is full-height (`-f`) so it lands at the right
+    #: edge instead of between the agent and that helper.
+    has_helper: bool = False
 
 
 def _scan_companion_window(out: str) -> _CompanionScan:
@@ -2948,7 +2958,8 @@ def _scan_companion_window(out: str) -> _CompanionScan:
     Bound helper panes — shadows (t986) and scratchpads (t2073) — carry a
     helper target (`BOUND_HELPER_TARGET_OPTIONS`) and must NOT count toward
     the overcrowding limit: a helper following the agent should not block the
-    companion minimonitor from spawning for that same agent.
+    companion minimonitor from spawning for that same agent. They do set
+    ``has_helper``, which makes the split full-height (t2461).
     A frozen stand-in (t1705_4) carries `@aitask_frozen` and no helper marker,
     so without this field it would count as an ordinary occupant. It IS a real
     occupant — counted below — but the marker is read explicitly so the
@@ -2960,6 +2971,7 @@ def _scan_companion_window(out: str) -> _CompanionScan:
     window_panes: set[str] = set()
     stale_marked: list[str] = []
     companions: list[str] = []
+    has_helper = False
     for line in out.strip().splitlines():
         pane_id, _, rest = line.partition("|")
         window_panes.add(pane_id)
@@ -2987,10 +2999,13 @@ def _scan_companion_window(out: str) -> _CompanionScan:
                 present = True               # a companion is already booting
                 companions.append(pane_id)
             continue                         # a dead companion is a helper too
-        if not is_bound_helper(*helper_targets):
+        if is_bound_helper(*helper_targets):
+            has_helper = True
+        else:
             real_panes += 1
     return _CompanionScan(present, real_panes, frozenset(window_panes),
-                          tuple(stale_marked), tuple(companions))
+                          tuple(stale_marked), tuple(companions),
+                          has_helper=has_helper)
 
 
 def companion_present(pane: str) -> bool | None:
@@ -3037,6 +3052,202 @@ def window_companion_pane(pane: str) -> str | None:
     return scan.companion_panes[0]
 
 
+#: `tmux.shadow_pane_width`'s default, the shadow column's configured width.
+DEFAULT_SHADOW_PANE_WIDTH = 60
+
+
+def shadow_pane_width_setting(tmux_cfg) -> int:
+    """`tmux.shadow_pane_width` exactly as the shadow launch reads it.
+
+    ``int(value)``, or the default when that raises. No range check: the
+    launch (`monitor_core.spawn_shadow`) passes it to `split-window -l` as it
+    always has, and tmux clamps ``0`` to a one-column shadow itself.
+    Never raises for a YAML value: YAML's ``.inf`` makes ``int()`` raise
+    OverflowError, and a raise here would make `maybe_spawn_minimonitor`'s
+    config read skip every minimonitor setting after it.
+    """
+    try:
+        return int((tmux_cfg or {}).get("shadow_pane_width",
+                                        DEFAULT_SHADOW_PANE_WIDTH))
+    except (TypeError, ValueError, OverflowError):
+        return DEFAULT_SHADOW_PANE_WIDTH
+
+
+def shadow_pane_effective_width(tmux_cfg) -> int:
+    """The columns a launched shadow actually gets (t2461).
+
+    tmux clamps `split-window -l 0` to one column, so a value below 1 counts
+    as 1. Only the companion-row restore uses this: reserving 0 columns for
+    the shadow would take its real column from the companion.
+    """
+    return max(1, shadow_pane_width_setting(tmux_cfg))
+
+
+#: The agent column keeps at least this many cells when the configured shadow
+#: width does not leave it more (t2461).
+_COMPANION_ROW_MIN_AGENT_COLS = 20
+
+#: One row of the geometry read `_normalize_companion_row` makes. The scrollbar
+#: style holds commas but never `|`, and is LAST, so a left partition keeps it
+#: whole. On a tmux without pane scrollbars the three options expand to "".
+_COMPANION_ROW_FORMAT = (
+    "#{pane_id}|#{pane_left}|#{pane_top}|#{pane_width}|#{pane_height}"
+    f"|#{{window_width}}|#{{{SHADOW_TARGET_OPTION}}}|#{{{SCRATCHPAD_TARGET_OPTION}}}"
+    "|#{@aitask_frozen}"
+    "|#{pane-scrollbars}|#{pane-scrollbars-position}|#{pane-scrollbars-style}"
+)
+
+
+@dataclass(frozen=True)
+class _RowPane:
+    """One pane of a `_COMPANION_ROW_FORMAT` read."""
+
+    left: int
+    top: int
+    width: int
+    height: int
+    shadow_target: str
+    #: The raw `pane-scrollbars|position|style` triple, compared for equality.
+    scrollbars: str
+    #: `@aitask_scratchpad_target`: the agent a stacked scratchpad is bound to.
+    pad_target: str = ""
+    #: `@aitask_frozen`. A frozen stand-in is never a helper, whatever target
+    #: it retained from before its respawn.
+    frozen: str = ""
+
+    def helper_target(self, kind: str) -> str:
+        """The ``shadow`` / ``pad`` binding, "" on a frozen stand-in.
+
+        Whitespace-stripped like every other binding reader
+        (`helper_panes.is_bound_helper` / `helpers_bound_to`,
+        `monitor_core.normalize_shadow_target`), so a padded value binds here
+        exactly when it binds there, and a blank one never does.
+        """
+        if self.frozen.strip():
+            return ""
+        raw = self.shadow_target if kind == "shadow" else self.pad_target
+        return raw.strip()
+
+
+def _companion_row_target(avail: int, overhead: int,
+                          shadow_width: int) -> int | None:
+    """The agent column's target cell width beside a shadow and a companion.
+
+    ``avail`` is the cells the agent column and the shadow share (the window
+    width minus the companion's cell and two separators). ``overhead`` is the
+    pane scrollbar's width + pad (0 without scrollbars), so tmux's minimum
+    cell is ``overhead + 1`` for both neighbours. The configured shadow width
+    is kept when that leaves the agent at least
+    `_COMPANION_ROW_MIN_AGENT_COLS`. Otherwise the agent gets that minimum,
+    or half of a very tight row, as a floor. None when both minimum cells
+    cannot fit: the row is then left as tmux made it.
+    Invariant when not None: ``overhead + 1 <= target <= avail - overhead - 1``.
+    """
+    sw = max(1, shadow_width)
+    min_cell = max(0, overhead) + 1
+    lo, hi = min_cell, avail - min_cell
+    if hi < lo:
+        return None
+    floor = max(1, min(_COMPANION_ROW_MIN_AGENT_COLS, avail // 2))
+    return min(hi, max(lo, max(avail - sw, floor)))
+
+
+def _companion_row_layout(rows: dict[str, _RowPane], agent: str,
+                          companion: str) -> bool:
+    """Is this the ordinary ``[agent column | its shadow | companion]`` row?
+
+    Pure. Ordering and vertical extents only, never width arithmetic: a pane
+    too narrow for its scrollbar draws none, so its content width and its
+    `pane_left` stop matching its cell. Pane title rows are accounted for by
+    taking the companion's own extent (a `-f` split) as the full-height
+    reference instead of the window height. Every pane must carry the same
+    scrollbar settings, which is what makes the companion's overhead the
+    minimum cell of the other two columns as well. The one shadow must be
+    bound to the agent, and besides the agent, the agent column may hold only
+    scratchpads bound to that agent.
+    """
+    a, c = rows.get(agent), rows.get(companion)
+    if a is None or c is None:
+        return False
+    shadows = [pid for pid, p in rows.items() if p.helper_target("shadow")]
+    if len(shadows) != 1 or shadows[0] in (agent, companion):
+        return False
+    s = rows[shadows[0]]
+    # A shadow bound to another agent (e.g. one moved in with join-pane) makes
+    # this a hand-arranged row: the split stays full height, nothing resizes.
+    if s.helper_target("shadow") != agent:
+        return False
+    if not a.left < s.left < c.left:
+        return False
+    if len({p.scrollbars for p in rows.values()}) != 1:
+        return False
+    ctop, cbot = c.top, c.top + c.height
+    if (s.top, s.top + s.height) != (ctop, cbot):
+        return False
+    column = [p for pid, p in rows.items() if pid not in (shadows[0], companion)]
+    for p in rows.values():
+        if p.left > c.left or p.left < a.left:
+            return False
+    if any(p.left != a.left or p.width != a.width for p in column):
+        return False
+    # The agent column is the agent plus scratchpads bound to it. A second
+    # agent, a shell or a frozen stand-in stacked there is a layout someone
+    # arranged: leave it as the split made it.
+    if any(pid != agent and p.helper_target("pad") != agent
+           for pid, p in rows.items() if pid not in (shadows[0], companion)):
+        return False
+    return (min(p.top for p in column) == ctop
+            and max(p.top + p.height for p in column) == cbot)
+
+
+def _normalize_companion_row(agent: str, companion: str, width: int,
+                             shadow_width: int) -> bool:
+    """Give the agent column its configured share after a beside-helper split.
+
+    `-f` puts the companion at the right edge, but tmux takes its columns
+    from the existing ones in proportion. And `kill-pane` of a companion hands
+    its columns to the shadow, so without this, fleet despawn/fill-in cycles
+    shrink the agent every round (t2461). One read, then at most one `resize-pane` of
+    the AGENT in cell units (`-x`, like `split-window -l`): it moves only the
+    agent|shadow border, while resizing the shadow would grow the companion.
+
+    Runs only for the ordinary layout (`_companion_row_layout`). Anything
+    else (two agents, a hand-arranged row, mixed per-pane scrollbar settings)
+    is left as tmux made it, and so is a row where both minimum cells cannot
+    fit. A shadow widened by hand is set back to the configured width. A
+    vertical shadow sits in the agent's column, fails the layout test and
+    needs no resize: `-f` alone is stable there. Returns True only when it
+    issued a resize that tmux accepted. It never affects the spawn's result.
+    """
+    rc, out = _TMUX.run(["list-panes", "-t", agent, "-F", _COMPANION_ROW_FORMAT])
+    if rc != 0:
+        return False
+    rows: dict[str, _RowPane] = {}
+    window_width = None
+    try:
+        for line in out.strip().splitlines():
+            (pid, left, top, pwidth, height, wwidth, target, pad, frozen,
+             rest) = line.split("|", 9)
+            rows[pid] = _RowPane(int(left), int(top), int(pwidth), int(height),
+                                 target, rest, pad, frozen)
+            window_width = int(wwidth)
+    except ValueError:
+        return False
+    if window_width is None or not _companion_row_layout(rows, agent, companion):
+        return False
+    # The companion is wide enough to draw its scrollbar, so its cell (the
+    # `-l` it was split with) minus its content is the scrollbar overhead.
+    overhead = width - rows[companion].width
+    if overhead < 0:
+        return False
+    target = _companion_row_target(window_width - width - 2, overhead,
+                                   shadow_width)
+    if target is None:
+        return False
+    rc, _ = _TMUX.run(["resize-pane", "-t", agent, "-x", str(target)])
+    return rc == 0
+
+
 def _companion_check_and_split(
     session: str,
     win_index: str,
@@ -3046,6 +3257,7 @@ def _companion_check_and_split(
     *,
     full_height: bool = False,
     detached: bool = False,
+    shadow_width: int = DEFAULT_SHADOW_PANE_WIDTH,
 ) -> tuple[bool, str | None, str]:
     """The eligibility read and the split: ``(split_ran, companion_pane, agent_pane)``.
 
@@ -3062,8 +3274,11 @@ def _companion_check_and_split(
     if agent_pane and rc != 0:
         # Without the pane list there is no proof the agent is in this window.
         return False, None, ""
+    # No listing means no evidence of a helper: the split stays as it was.
+    beside_helper = False
     if rc == 0:
         scan = _scan_companion_window(out)
+        beside_helper = scan.has_helper
         # Stale: the marking process is gone. Self-heal so the residue cannot
         # block spawns in this window forever. Every stale pane is healed, even
         # beside a live companion — clearing a marker whose process is verified
@@ -3097,9 +3312,13 @@ def _companion_check_and_split(
     # Spawn minimonitor as a right split, capturing the new pane id. With
     # `full_height` (the sitrep window, t2211_2) tmux `-f` makes it span the
     # whole window height instead of only the agent's cell, so it stays a right
-    # column beside an agent that has a pane split under it.
+    # column beside an agent that has a pane split under it. A window that
+    # already holds a bound helper (a shadow or a scratchpad) gets `-f` too
+    # (t2461): without it the split takes only the agent's cell and inserts
+    # the companion between the agent and that helper, instead of at the
+    # window's right edge where a companion spawned first would be.
     split_argv = ["split-window", "-h"]
-    if full_height:
+    if full_height or beside_helper:
         split_argv.append("-f")
     if detached:
         # `-d`: the companion never becomes the window's active pane (t2372).
@@ -3111,7 +3330,12 @@ def _companion_check_and_split(
     rc, out = _TMUX.run(split_argv)
     if rc != 0:
         return False, None, agent_pane or ""
-    return True, out.strip() or None, agent_pane or ""
+    companion_pane = out.strip() or None
+    if beside_helper and companion_pane and agent_pane:
+        # Still under the spawn lock, so the next spawner reads the restored
+        # row. Geometry only: the result never changes the spawn's outcome.
+        _normalize_companion_row(agent_pane, companion_pane, width, shadow_width)
+    return True, companion_pane, agent_pane or ""
 
 
 def maybe_spawn_minimonitor(
@@ -3176,6 +3400,7 @@ def maybe_spawn_minimonitor(
     # Read config from project_config.yaml
     auto_spawn = True
     width = 40
+    shadow_width = DEFAULT_SHADOW_PANE_WIDTH
     companion_prefixes = ["agent-", "create-"]
     tui_names = set(_DEFAULT_TUI_NAMES)
     cfg_root = project_root if project_root is not None else Path.cwd()
@@ -3201,6 +3426,9 @@ def maybe_spawn_minimonitor(
                         # Merge with registry defaults so new framework TUIs
                         # are never masked by a stale override list.
                         tui_names = set(_DEFAULT_TUI_NAMES) | set(monitor["tui_window_names"])
+                # Last, so the shadow width (read only for the companion-row
+                # restore) can never mask the settings above (t2461).
+                shadow_width = shadow_pane_effective_width(tmux)
         except Exception:
             pass
 
@@ -3241,7 +3469,8 @@ def maybe_spawn_minimonitor(
             return None
         split_ran, companion_pane, agent_pane = _companion_check_and_split(
             session, win_index, agent_pane, width, project_root,
-            full_height=full_height, detached=detached)
+            full_height=full_height, detached=detached,
+            shadow_width=shadow_width)
     if not split_ran:
         return None
     # Arm the pane-died cleanup hook so the companion is despawned when the

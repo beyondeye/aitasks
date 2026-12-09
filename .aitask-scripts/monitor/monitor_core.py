@@ -72,6 +72,7 @@ from agent_launch_utils import (  # noqa: E402
     launch_window_pane,
     maybe_spawn_minimonitor,
     resolve_dry_run_command,
+    shadow_pane_width_setting,
     switch_client_to_pane,
     switch_to_pane_anywhere,
     tmux_session_scope_target,
@@ -5269,10 +5270,9 @@ def spawn_shadow(
     tmux_cfg = load_project_tmux_config(target_root)
     same_window = bool(tmux_cfg.get("shadow_same_window", True))
     if same_window:
-        try:
-            shadow_width = int(tmux_cfg.get("shadow_pane_width", 60))
-        except (TypeError, ValueError):
-            shadow_width = 60
+        # The one reader the companion-row restore also uses (t2461); the
+        # launch keeps the raw value, so `0` is still a one-column shadow.
+        shadow_width = shadow_pane_width_setting(tmux_cfg)
         cfg = TmuxLaunchConfig(
             session=session,
             window=followed_window,

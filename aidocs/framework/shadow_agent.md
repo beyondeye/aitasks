@@ -554,6 +554,65 @@ already on that window, so the argv is unchanged) and **monitor passes `False`**
 because being yanked to the shadow's window would defeat the shadow preview
 column the monitor exists to show.
 
+### Rule: a companion added beside a helper is a full-height right column
+
+A companion minimonitor is normally spawned first, so a shadow split off the
+agent afterwards lands between them: `[agent | shadow | minimonitor]`. The
+reverse order also happens: `ait minimonitor --respawn-all` filling in a
+companion, the TUI switcher's companion key, or any `maybe_spawn_minimonitor`
+call after a shadow opened. In that order, a split of the agent's own cell
+would insert the companion between the agent and the shadow.
+
+`_companion_check_and_split` (`lib/agent_launch_utils.py`) therefore adds `-f`
+whenever `_scan_companion_window` reports a bound helper in the window (a
+shadow or a scratchpad, `_CompanionScan.has_helper`). The companion then spans
+the window's full height at its right edge. A frozen stand-in is never a
+helper, and a window without one keeps the plain split.
+
+`-f` alone is not stable. tmux takes the new column from the existing ones in
+proportion, and `kill-pane` of a companion gives its columns to the shadow, so
+without a correction fleet despawn / fill-in cycles shrink the agent every
+round. After a beside-helper split, `_normalize_companion_row` makes one
+geometry read and at most one `resize-pane -x` of the agent, in layout-cell
+units like `split-window -l` (resizing the shadow instead would grow the
+companion):
+
+- It acts only on the ordinary row `[agent column | its shadow | companion]`,
+  checked by `_companion_row_layout` from pane ordering and vertical extents,
+  never from widths. The shadow must be bound to the agent, and besides the
+  agent, its column may hold only scratchpads bound to that agent (bindings
+  are read whitespace-stripped, as every other binding reader does): a shadow
+  moved in from another window (`join-pane` keeps its binding), or a second
+  agent, a shell or a frozen stand-in stacked in the column, makes it a
+  different arrangement, which keeps the full-height split and gets no resize.
+  A pane too narrow for its scrollbar draws none, so its `#{pane_width}` and
+  `#{pane_left}` stop describing its cell. The companion's own extent is the
+  full-height reference, which accounts for pane title rows.
+  Every pane must report the same `pane-scrollbars` / `-position` / `-style`
+  settings: the companion's scrollbar overhead (`width − #{pane_width}`) then
+  gives the minimum cell (overhead + 1) of the other two columns as well.
+- `_companion_row_target`: of the cells the agent column and the shadow share,
+  the shadow keeps `tmux.shadow_pane_width` when that leaves the agent at
+  least 20. Otherwise the agent gets 20, or half of a very tight row, as a
+  floor. The result is clamped so neither neighbour drops below its minimum
+  cell. When both minima cannot fit, nothing is resized.
+- The shadow launch reads `tmux.shadow_pane_width` with
+  `shadow_pane_width_setting` and passes the raw value to `split-window -l`.
+  The restore uses `shadow_pane_effective_width`, the same value floored at 1,
+  because tmux clamps `-l 0` to a one-column shadow.
+
+Every other arrangement is left as tmux made it: two agents, a hand-arranged
+row, a vertical shadow (it sits in the agent's column, where `-f` alone is
+stable), or mixed per-pane scrollbar settings. A shadow widened by hand is set
+back to the configured width on the next fill-in.
+
+Proven by `tests/test_helper_panes.py` (`CompanionGeometryTests`: the split
+argv, the layout guard, the target table and its invariant) and, against a
+real server over repeated kill + fill cycles, by
+`tests/test_companion_geometry_live.sh`. That file includes title rows,
+narrow windows, one-column shadows, pane scrollbars (skipped on a tmux
+without them) and a pre-fix control.
+
 ## Feedback freshness (staleness detection)
 
 When many agents are followed in parallel, the followed agent can race ahead —
