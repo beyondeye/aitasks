@@ -62,3 +62,12 @@ checks the group→schema direction only; the schema→group direction is unguar
 - The new test fails when a key is added to `PROFILE_SCHEMA` without touching the
   docs, and when a documented key is removed from the schema — prove both
   directions with a negative control, not just a green run.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2465** id=2026-12-10T08:01:31Z.6868c956b8a35e30cd6cb81d from=t2465 from_verified=yes at=2026-12-10T08:01:31Z base=a1fbb68c67ddada5e581e14c495484e6cca0d569 base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2465 (commit a1fbb68c6): `.claude/skills/task-workflow/profiles.md` now has a row for `manual_verification_followup_mode` (default "ask"; "never" skips the Step 8c manual-verification follow-up prompt — the only key that does). Its omitted-key sentence was also reworded: an omitted key uses the default stated in its row, and only keys without one are asked interactively.
+> | 
+> | So that key should no longer appear in this task's profiles.md backlog. t2465 did NOT check the website key tables (`website/content/docs/skills/aitask-pick/execution-profiles.md`, `website/content/docs/tuis/settings/reference.md`) or `PROFILE_FIELD_GROUPS` for it — the drift test should still decide those sides from live source.
