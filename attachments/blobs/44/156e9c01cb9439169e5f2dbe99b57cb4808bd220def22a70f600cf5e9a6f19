@@ -1,0 +1,734 @@
+{
+ "schema_version": "1.1.0",
+ "trail_id": "trail-skills-unhobbling-review",
+ "title": "Skills unhobbling review: landing order",
+ "owner": "aitasks#2464",
+ "scope": {
+  "kind": "ad_hoc",
+  "initiating_task": "aitasks#2464",
+  "topics": [
+   "aitasks#2464"
+  ],
+  "selection_note": "Topic 2464 (the 13 tasks filed by the skills review, t2464-t2476) widened with existing tasks that touch the same skill files or that the review tasks rely on: t2186 and its children (prompt eval harness), t804, t410, t1484, t1923, t1437, t2398, t1393, and t2187, which depends on t2186. Refreshed 2026-12-10: t2486 joined (an upstream-defect follow-up of t2465, in topic 2464); t2465 landed and is kept as a landed entry outside the snapshot, which does not accept archived ids."
+ },
+ "generation": {
+  "generated_at": "2026-12-10T08:14:51Z",
+  "generator": {
+   "agent_string": "claudecode/opus5_5",
+   "skill": "aitask-trail"
+  },
+  "input_digest": "b17e20d594ceff2a",
+  "inputs": [
+   {
+    "ref": "aitasks:aiplans/p2186/p2186_1_prompt_eval_core_spec_and_equivalence.md",
+    "kind": "plan_file"
+   },
+   {
+    "ref": "aitasks:aiplans/p2186/p2186_2_prompt_eval_run_path_and_approval_gate.md",
+    "kind": "plan_file"
+   },
+   {
+    "ref": "aitasks:aiplans/p2186/p2186_3_prompt_eval_matrix_run_and_aggregate.md",
+    "kind": "plan_file"
+   },
+   {
+    "ref": "aitasks:aiplans/p2186/p2186_4_prompt_eval_aitask_note_spec.md",
+    "kind": "plan_file"
+   },
+   {
+    "ref": "aitasks:aiplans/p2186/p2186_5_prompt_eval_cost_levers.md",
+    "kind": "plan_file"
+   },
+   {
+    "ref": "aitasks:aiplans/p2186/p2186_6_prompt_eval_optimization_loop.md",
+    "kind": "plan_file"
+   },
+   {
+    "ref": "aitasks:aiplans/p2186/p2186_7_prompt_eval_retrospective.md",
+    "kind": "plan_file"
+   },
+   {
+    "ref": "aitasks:aiplans/p2186_generic_agent_prompt_eval_harness.md",
+    "kind": "plan_file"
+   },
+   {
+    "ref": "aitasks#1393",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#1437",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#1484",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#1923",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2186",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2186_1",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2186_2",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2186_3",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2186_4",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2186_5",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2186_6",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2186_7",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2187",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2398",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2464",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2466",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2467",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2468",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2469",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2470",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2471",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2472",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2473",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2474",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2475",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2476",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2486",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#410",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#804",
+    "kind": "task_file"
+   }
+  ]
+ },
+ "freshness": {
+  "state": "current",
+  "checked_at": "2026-12-10T08:14:51Z"
+ },
+ "narrative": {
+  "problem_statement": "A review of all framework skills against the \"Unhobbling agent harnesses\" guidance filed 13 tasks, and eight existing tasks touch the same files or supply what those tasks need. Almost all of them edit the same skill tree, whose text is pinned by goldens, so landing order decides how much rework there is.",
+  "recommendation_summary": "Fix the defects first, then set up measurement and the golden check, then move logic into helpers, then restructure task-workflow, then run the per-skill sweeps.",
+  "overview": "t2465 has landed, so wave 1 is down to t2476, t2486, t1923 then t2469, t1393 and the in-flight t2398. Pick t2476 and t2486 next: both are small and independent. t2486 matters beyond its size, because until its rerender item is fixed every skill edit in later waves hits the same false verifier failure. t2398 is still being implemented on files t2465 changed, so it must re-read them.\n\nBefore the slimming work, land the first three eval-harness children (t2186_1 to t2186_3) and t1484. Every review task asks for a before/after measurement, and nothing can supply one until the harness runs; t1484 makes a forgotten golden fail instead of drift.\n\nWave 3 is now larger: t2466 took in t2488's four items (a risk-mitigation helper, a guarded commit helper, a merge-broker release verb and a contested completeness-class proposal). Within it, the merge-broker verb goes last and alone. Then t804, t2467 and t2464 in that order; notes on t2467, t2464 and t2473 record which of their targets t2466's helpers will shrink. The per-skill sweeps come last and are independent of each other, except that t2475 sets the closing-section policy t2473 is waiting on.\n\nNo task here records a dependency on another apart from the chain inside t2186, so every cross-task order above is advice, not a constraint.",
+  "method_note": "Lite depth, refreshed 2026-12-10 from a new snapshot of the stored member set plus t2486; drift reasons consumed: t2465 completed, t2486 new in topic 2464, and t2186 plan content changed. Ordering judgements are carried over from the 2026-12-09 version except for the t2486 placement and the t2466/t2467 sequencing, which come from reading those task files this session. Not verified: in-flight work other than t2398, file-level overlap between members, and whether the t2186 plans still match the code."
+ },
+ "waves": [
+  {
+   "wave_id": "w1",
+   "ordinal": 1,
+   "title": "Fix what is wrong today",
+   "purpose": "Land the defect fixes before any restructuring. They are small, they are bugs whatever the later design, and they cite line numbers that the restructuring waves will move.",
+   "entries": [
+    {
+     "entry_id": "e-2465",
+     "task": "aitasks#2465",
+     "topic": "aitasks#2464",
+     "position": 1,
+     "classification": "core",
+     "snapshot": {
+      "status": "Done",
+      "priority": "high",
+      "effort": "medium"
+     },
+     "rationale": "Landed and archived 2026-12-10 (code commit a1fbb68c6). All twelve defects fixed; it also added two merge-broker verbs, sync-target and handoff-repair, and a time limit on the resource-admission hook. Its upstream findings went to t2486. Later waves should re-read the task-workflow files: line numbers cited in t2466, t2467 and t2464 have moved.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "e-2476",
+     "task": "aitasks#2476",
+     "topic": "aitasks#2464",
+     "position": 2,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "low"
+     },
+     "rationale": "Stale and contradictory statements in the smaller skills, now including the four items the prompt audit added. Low effort and independent of every other task here.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "e-2486",
+     "task": "aitasks#2486",
+     "topic": "aitasks#2464",
+     "position": 3,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "followup_kind": "upstream_defect"
+     },
+     "rationale": "Four pre-existing defects t2465 surfaced: the drift helper compares against the shared origin/<b> after a narrowed or concurrent fetch; a failing errexit test on aitask-web-merge; the remote rerender re-creating prerenders the verifier rejects; and no commit of a successful Step 9 repair before cleanup. The rerender item breaks skill verification for every later skill edit, and the drift-check and repair-commit items touch the same script and broker area as t2466 items 13-14, so it belongs ahead of wave 3.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e-1923",
+     "task": "aitasks#1923",
+     "topic": "aitasks#1913",
+     "position": 4,
+     "classification": "preferred_predecessor",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "low",
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "followup_kind": "upstream_defect"
+     },
+     "rationale": "A filed defect in the pickrem ownership-guard abort path. t2469 reviews the same skill and its stop handling, so settle this known bug first and let t2469 build on the fixed path.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e-2469",
+     "task": "aitasks#2469",
+     "topic": "aitasks#2464",
+     "position": 5,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "high",
+      "effort": "medium"
+     },
+     "rationale": "The unattended skills carry the two highest-severity findings of the sweep: an empty diff is treated as success and the run archives. No one is watching these runs, so this is ahead of all slimming work.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "e-1393",
+     "task": "aitasks#1393",
+     "topic": "aitasks#635",
+     "position": 6,
+     "classification": "preferred_predecessor",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Step 9 never fetches before merging. It edits the Step 9 text that t2464 later moves out of the entry file; fixing it first avoids doing the edit twice.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e-2398",
+     "task": "aitasks#2398",
+     "topic": "aitasks#2258",
+     "position": 7,
+     "classification": "coordination_only",
+     "snapshot": {
+      "status": "Implementing",
+      "priority": "medium",
+      "effort": "medium",
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "followup_kind": "upstream_defect"
+     },
+     "rationale": "Already being implemented. It edits manual-verification.md and auto-verification.md, which t2465 items 4 and 11 also touch; whoever lands second must re-read those files.",
+     "confidence": "medium"
+    }
+   ]
+  },
+  {
+   "wave_id": "w2",
+   "ordinal": 2,
+   "title": "Measurement and guard rails",
+   "purpose": "Put in place the two things every later wave leans on: a way to measure a prompt change before and after, and a check that goldens were regenerated with the edit.",
+   "entries": [
+    {
+     "entry_id": "e-2186",
+     "task": "aitasks#2186",
+     "topic": "aitasks#2179",
+     "position": 1,
+     "classification": "coordination_only",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "high",
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Parent of the prompt eval harness. Every review task says to measure before and after with it; the parent itself lands when its children do.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e-2186-1",
+     "task": "aitasks#2186_1",
+     "topic": "aitasks#2179",
+     "position": 2,
+     "classification": "preferred_predecessor",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "high",
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Core spec and equivalence check of the harness. Nothing can be measured without it.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e-2186-2",
+     "task": "aitasks#2186_2",
+     "topic": "aitasks#2179",
+     "position": 3,
+     "classification": "preferred_predecessor",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "high",
+      "depends": [
+       "aitasks#2186_1"
+      ],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Run path and approval gate: the first point at which a skill span can actually be run through an agent.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e-2186-3",
+     "task": "aitasks#2186_3",
+     "topic": "aitasks#2179",
+     "position": 4,
+     "classification": "preferred_predecessor",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "depends": [
+       "aitasks#2186_2"
+      ],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Matrix run and aggregation: what turns single runs into a before/after comparison with variance, which the slimming tasks need to claim a result.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e-1484",
+     "task": "aitasks#1484",
+     "topic": "aitasks#1484",
+     "position": 5,
+     "classification": "preferred_predecessor",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium"
+     },
+     "rationale": "Enforces that goldens are regenerated in the same commit as a skill edit. Waves 3 to 5 edit dozens of skill files whose text goldens pin, so the mechanical check is worth having before them.",
+     "confidence": "medium"
+    }
+   ]
+  },
+  {
+   "wave_id": "w3",
+   "ordinal": 3,
+   "title": "Move hand-run logic into helpers",
+   "purpose": "Shrink the procedures by moving parsing, counting and multi-step git sequences into scripts. This goes before the prose restructuring because it changes what the prose has to say.",
+   "entries": [
+    {
+     "entry_id": "e-2466",
+     "task": "aitasks#2466",
+     "topic": "aitasks#2464",
+     "position": 1,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "high"
+     },
+     "rationale": "The task-workflow logic the agent now executes by hand from prose. Once a helper owns it, the surrounding procedure text collapses to a call and its outcome contract. On 2026-12-10 it absorbed t2488's items: a risk-mitigation helper (11), a guarded code-commit helper (12), a merge-broker release verb (13, last and alone, sequenced with t2467) and a contested completeness-class proposal (14). Estimated ~700 procedure lines in all; plan it as a parent with children.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e-410",
+     "task": "aitasks#410",
+     "topic": "aitasks#410",
+     "position": 2,
+     "classification": "coordination_only",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "boardcol": "next"
+     },
+     "rationale": "An older task with the same direction, wrapping inline bash from several skills in scripts. Its list overlaps t2466; plan the two together so no helper is written twice.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e-1437",
+     "task": "aitasks#1437",
+     "topic": "aitasks#635",
+     "position": 3,
+     "classification": "coordination_only",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "low",
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "followup_kind": "upstream_defect"
+     },
+     "rationale": "The materialize-active parse contract is hand-copied in pickrem and in task-workflow Step 4. t2466 moves that contract toward the helper, which is the natural place to remove the copy.",
+     "confidence": "medium"
+    }
+   ]
+  },
+  {
+   "wave_id": "w4",
+   "ordinal": 4,
+   "title": "Restructure task-workflow",
+   "purpose": "Slim the sub-procedures, then split the 21,000-word entry file so a run loads only the steps it reaches.",
+   "entries": [
+    {
+     "entry_id": "e-804",
+     "task": "aitasks#804",
+     "topic": "aitasks#804",
+     "position": 1,
+     "classification": "preferred_predecessor",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "high",
+      "effort": "medium",
+      "boardcol": "now",
+      "followup_kind": "review_finding"
+     },
+     "rationale": "An existing high-priority review of planning.md. t2467 covers the same file and a note already links them; do t804 first, or fold it in, so planning.md is rewritten once.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e-2467",
+     "task": "aitasks#2467",
+     "topic": "aitasks#2464",
+     "position": 2,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "high"
+     },
+     "rationale": "Slims the 44 sub-procedure files. It goes before the entry-file split because the split moves text into these files, and they should be in their final shape first. Do it after t2466 items 11-13, which remove text from risk-mitigation-followup.md, doc-review.md and merge-broker.md (a note on this task says so); its merge-broker item and t2466 item 13 edit the same sections and test.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e-2464",
+     "task": "aitasks#2464",
+     "topic": "aitasks#2464",
+     "position": 3,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "high",
+      "effort": "high"
+     },
+     "rationale": "Progressive disclosure for the entry file, the largest single cost in every task run. Last in its wave because its extraction targets depend on what the helper and sub-procedure work leave behind.",
+     "confidence": "medium"
+    }
+   ]
+  },
+  {
+   "wave_id": "w5",
+   "ordinal": 5,
+   "title": "Shared policy, then the per-skill sweeps",
+   "purpose": "Decide the cross-skill rules once, then run the deeper per-skill reviews against them. The sweeps are independent of each other and can run in parallel.",
+   "entries": [
+    {
+     "entry_id": "e-2475",
+     "task": "aitasks#2475",
+     "topic": "aitasks#2464",
+     "position": 1,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium"
+     },
+     "rationale": "Shared boilerplate and the closing-section policy. First in the wave because t2473 is waiting on that policy and the other sweeps would otherwise each decide it locally.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e-2473",
+     "task": "aitasks#2473",
+     "topic": "aitasks#2464",
+     "position": 2,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium"
+     },
+     "rationale": "Docs gate and review pipeline. Its contested MUST NOT finding is settled by the t2475 policy.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e-2468",
+     "task": "aitasks#2468",
+     "topic": "aitasks#2464",
+     "position": 3,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "high"
+     },
+     "rationale": "Shadow skill deep review: the largest skill after task-workflow, and the only one with dedicated think steps.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e-2470",
+     "task": "aitasks#2470",
+     "topic": "aitasks#2464",
+     "position": 4,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "high"
+     },
+     "rationale": "Sitrep and trail skills deep review.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e-2471",
+     "task": "aitasks#2471",
+     "topic": "aitasks#2464",
+     "position": 5,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium"
+     },
+     "rationale": "QA skill deep review.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e-2472",
+     "task": "aitasks#2472",
+     "topic": "aitasks#2464",
+     "position": 6,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium"
+     },
+     "rationale": "Skills that generate other skills, gates and review guides. What they emit is copied forward, so their patterns propagate.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e-2474",
+     "task": "aitasks#2474",
+     "topic": "aitasks#2464",
+     "position": 7,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "low",
+      "effort": "medium"
+     },
+     "rationale": "Revert, wrap, create and reviewguide skills. Low priority; findings are smaller and none blocks anything else.",
+     "confidence": "low"
+    }
+   ]
+  },
+  {
+   "wave_id": "w6",
+   "ordinal": 6,
+   "title": "Harness extras",
+   "purpose": "The later eval-harness children. Useful, but no review task waits on them.",
+   "entries": [
+    {
+     "entry_id": "e-2186-4",
+     "task": "aitasks#2186_4",
+     "topic": "aitasks#2179",
+     "position": 1,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "depends": [
+       "aitasks#2186_3"
+      ],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "An eval spec for the aitask-note prompt: a worked example of the harness, not a prerequisite here.",
+     "confidence": "low"
+    },
+    {
+     "entry_id": "e-2186-5",
+     "task": "aitasks#2186_5",
+     "topic": "aitasks#2179",
+     "position": 2,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "depends": [
+       "aitasks#2186_4"
+      ],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Cost levers for harness runs. Worth having before large measurement campaigns, not before the first comparisons.",
+     "confidence": "low"
+    },
+    {
+     "entry_id": "e-2186-6",
+     "task": "aitasks#2186_6",
+     "topic": "aitasks#2179",
+     "position": 3,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "depends": [
+       "aitasks#2186_5"
+      ],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "The optimization loop. It would automate the tuning that waves 4 and 5 do by hand; adopt it if it lands in time.",
+     "confidence": "low"
+    },
+    {
+     "entry_id": "e-2186-7",
+     "task": "aitasks#2186_7",
+     "topic": "aitasks#2179",
+     "position": 4,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "depends": [
+       "aitasks#2186_6"
+      ],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Retrospective on the harness.",
+     "confidence": "low"
+    },
+    {
+     "entry_id": "e-2187",
+     "task": "aitasks#2187",
+     "topic": "aitasks#2179",
+     "position": 5,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Postponed",
+      "priority": "medium",
+      "effort": "medium",
+      "depends": [
+       "aitasks#2186"
+      ],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "A shadow-prompt experiment that depends on the harness. Listed because it waits on t2186; it is the kind of measurement t2468 could reuse, but no review task needs it.",
+     "confidence": "low"
+    }
+   ]
+  }
+ ],
+ "evidence": [
+  {
+   "evidence_id": "ev-snapshot",
+   "source_type": "command_output",
+   "ref": "./.aitask-scripts/aitask_trail_gather.sh snapshot --scope task --owner aitasks#2464 --allow-archived-owner 1393 1437 1484 1923 2186 2186_1 2186_2 2186_3 2186_4 2186_5 2186_6 2186_7 2187 2398 2464 2466 2467 2468 2469 2470 2471 2472 2473 2474 2475 2476 410 804 2486",
+   "observed_at": "2026-12-10T08:14:51Z",
+   "summary": "29 members: the 12 remaining review tasks, t2486, t2186 with 7 children, and 8 other existing tasks; one Implementing (t2398), one Postponed (t2187), the rest Ready. t2465 is archived and outside the snapshot."
+  }
+ ],
+ "rendering_hints": {
+  "depth": "lite"
+ }
+}
