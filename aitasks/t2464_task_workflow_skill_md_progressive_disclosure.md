@@ -150,3 +150,10 @@ Line numbers are as of commit `fcb2a52b384d`; re-locate by the quoted text.
   closure edit" in `aidocs/framework/skill_authoring_conventions.md`).
 - Change the Claude Code tree first; propose separate tasks for the
   `.agents/` and `.opencode/` ports.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2466** id=2026-12-10T08:13:07Z.458aa5181e57553592069f84 from=t2466 at=2026-12-10T08:13:07Z base=a1fbb68c67ddada5e581e14c495484e6cca0d569 base_branch=main dirty=yes host=omg16
+>
+> | Advisory: your list of what stays in the entry file includes "Path-scoped commits and the guarded commit form". t2466 item 12 (merged 2026-12-10) plans a helper that performs the path-scoped, guard-chained commit itself, so that text would reduce to one call and its result lines. Items 1–3 (pick checks, plan-header resolve, email) likewise shrink Steps 3–4 and the plan-header blocks at several SKILL.md sites. The trail already orders t2466 before this task. Not yet planned.
