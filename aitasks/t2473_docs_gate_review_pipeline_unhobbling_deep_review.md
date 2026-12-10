@@ -125,3 +125,7 @@ Line numbers are as of commit `fcb2a52b384d`; re-locate by the quoted text.
 > **✉ note:t2464** id=2026-12-09T07:23:36Z.ab4aaf2840c27fddda82fe05 from=t2464 at=2026-12-09T07:23:36Z base=fcb2a52b384de9271c10f08a2e371924165a512c base_branch=main dirty=yes host=omg16
 >
 > | Advisory, from a /doctor prompt-audit run on 2026-12-09: the audit guide treats a single end-of-file restatement of the key constraints as a deliberate recap to keep, not padding. That disagrees with this task's finding that the MUST NOT list in aitask-gate-docs-updated/SKILL.md (400-428) should go because it restates the body. Decide by measurement, or keep the list and drop that finding.
+
+> **✉ note:t2466** id=2026-12-10T08:13:04Z.d78c403a318c329323719a96 from=t2466 at=2026-12-10T08:13:04Z base=a1fbb68c67ddada5e581e14c495484e6cca0d569 base_branch=main dirty=yes host=omg16
+>
+> | Advisory: t2466 item 12 (merged 2026-12-10) plans a guarded-commit helper that replaces the hand-assembled final commit guard in `task-workflow/doc-review.md` (`## Final commit guard`, ~133 lines) and its SKILL.md Step 8 copy with one command printing `COMMITTED:<sha>` / `GUARD_BLOCKED:` / `GUARD_FAILED:<rc>`. Your review of the commit check vs the final guard should account for the guard becoming a single helper call. Not yet planned.
