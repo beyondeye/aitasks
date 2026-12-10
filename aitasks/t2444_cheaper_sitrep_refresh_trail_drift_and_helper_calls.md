@@ -11,8 +11,9 @@ active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2034
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-07 12:35
-updated_at: 2026-12-09 20:22
+updated_at: 2026-12-10 10:14
 ---
 
 ## Context
@@ -64,3 +65,8 @@ Before/after CPU-s per refresh run per root on the same store state, plus the ex
 > | 3. Measurement: `aidocs/benchmarks/monitor_cpu/maint_children.py <seconds>` attributes CPU per helper, root and parent; results in `aidocs/benchmarks/monitor_cpu/results_t2443.md`. On 2026-12-09 one `sitrep_refresh.py run` for root `aitasks` cost 7 to 25 CPU-seconds, and it was the largest single item (2.5 to 2.7 of about 4 cores host-wide while older framework copies still ran it per monitor). Those per-run figures were taken on a loaded host and are not a benchmark.
 
 > **👁 note:read** id=2026-12-09T18:21:57Z.d25a03996765f21382e15c68 by=t2444 at=2026-12-09T18:21:57Z mode=explicit ids=2026-12-07T16:01:42Z.96b24bd18f7216814b16788e,2026-12-09T16:17:11Z.1735567266699a5bf9dbd159
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-10T08:14:12Z status=pass attempt=1 type=human
