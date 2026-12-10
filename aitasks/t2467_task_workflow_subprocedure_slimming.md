@@ -139,3 +139,14 @@ Line numbers are as of commit `fcb2a52b384d`; re-locate by the quoted text.
   closure edit" in `aidocs/framework/skill_authoring_conventions.md`).
 - Change the Claude Code tree first; propose separate tasks for the
   `.agents/` and `.opencode/` ports.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2466** id=2026-12-10T08:13:02Z.0dd55a7580223aa8e04ef078 from=t2466 at=2026-12-10T08:13:02Z base=a1fbb68c67ddada5e581e14c495484e6cca0d569 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2466's merged scope (items 11–13, added 2026-12-10): three helpers are planned that remove prose from files this task slims — do them first, per the trail's helpers-before-prose order, or this task rewrites text that then disappears.
+> | - Item 11: a risk-mitigation helper takes over the mechanical parts of `risk-mitigation-followup.md` Parts 2–3 (partition, adoption probe, witness commits, list/link convergence). Your split into design / create / record format should be sized after it.
+> | - Item 12: a guarded-commit helper replaces doc-review.md `## Final commit guard` and its SKILL.md Step 8 copy — which also bears on your "does the commit check add anything the final guard does not" question.
+> | - Item 13: a merge-broker `release` verb plus `NEXT:` lines that would turn display-and-stop verdict sections into table rows — the same sections and the same `tests/test_merge_broker_rendered_verdicts.sh` your merge-broker item edits. Sequence the two.
+> | Estimates only (from section sizes at the commit this note records); not yet planned.
