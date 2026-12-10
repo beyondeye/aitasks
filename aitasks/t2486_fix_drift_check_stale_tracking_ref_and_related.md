@@ -1,0 +1,67 @@
+---
+priority: medium
+effort: medium
+depends: []
+issue_type: bug
+status: Ready
+labels: [task-workflow, skills]
+gates: [risk_evaluated]
+anchor: 2464
+followup_kind: upstream_defect
+created_at: 2026-12-10 09:58
+updated_at: 2026-12-10 09:58
+---
+
+## Origin
+
+Spawned from t2465 during Step 8b review.
+
+## Upstream defect
+
+- `.aitask-scripts/aitask_remote_drift_check.sh` — fetches `origin <b>` and
+  then compares against the shared `origin/<b>`, so a narrowed
+  `remote.origin.fetch` mapping or a concurrent fetch gives a stale verdict
+  (the defect class `sync-target` avoids with a run-private ref).
+- `tests/test_skill_errexit_capture.sh` fails on
+  `.claude/skills/aitask-web-merge/SKILL.md:216` (unmodified file, last
+  committed 10 days before t2465) — pre-existing.
+- `.aitask-scripts/aitask_skill_rerender.sh remote` writes
+  `task-workflow-remote*/related-task-discovery.md` (reached through the
+  explore/fold closures) that `aitask_skill_verify.sh` reports as
+  `PRERENDER_ORPHAN` — the two disagree about the headless closure (t2430
+  deleted the files; every rerender re-creates them).
+- Step 9's archival path after a *successful* repair round has no defined
+  commit of the repair edits before `cleanup`/`finish`, so they stay
+  uncommitted in the shared root (pre-existing; t2465's `handoff-repair` covers
+  only the in-flight exits).
+
+These four are independent; consider splitting into children at planning.
+
+## Diagnostic context
+
+From t2465's Final Implementation Notes (archived plan
+`aiplans/archived/p2465_task_workflow_review_defect_fixes.md`):
+
+- t2465 added `aitask_merge_task.sh sync-target`, which fetches into a
+  run-private ref with `--refmap=` and `--no-write-fetch-head` precisely
+  because reading the shared `origin/<b>` after `git fetch origin <b>` is wrong
+  under a narrowed mapping (the fetch only advances FETCH_HEAD) and racy under
+  a concurrent fetch. The drift helper used by `remote-drift-check.md` and
+  `merge-target-sync.md` still does the old thing.
+- Each `aitask_skill_rerender.sh remote` run during t2465 re-created the three
+  `related-task-discovery.md` files under `.claude/skills/task-workflow-remote-/`,
+  `.agents/skills/task-workflow-remote-codex-/` and
+  `.opencode/skills/task-workflow-remote-/`; `aitask_skill_verify.sh` then
+  failed with PRERENDER_ORPHAN until they were deleted by hand.
+- t2465's `## Repair hand-off` (merge-broker.md) moves repair edits out of the
+  shared root only on in-flight exits; when a repair round makes verification
+  pass, the archival rows run `cleanup --task-complete` and `finish` with the
+  repair still uncommitted in the root, so the next `begin` refuses
+  `DIRTY_TREE`.
+
+## Suggested fix
+
+Drift check: fetch into a run-private ref the way `sync-target` does. Rerender:
+make the rerender driver and the verifier share one headless-closure
+definition. Success path: commit the repair on the output branch (and the task
+branch) before cleanup, or route it through the hand-off and a commit step.
