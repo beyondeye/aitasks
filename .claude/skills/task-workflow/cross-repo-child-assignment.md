@@ -14,6 +14,10 @@ is deliberately deferred to here because planning runs in plan mode
 single-repo decomposition flow, where children are created after the plan is
 approved.
 
+The paired output is the same whichever repository drives the decomposition:
+parent creation and child iteration are repo-agnostic, and the "cross-repo
+parent first" rule applies on either side.
+
 ## Input context (from Step 7)
 
 | Variable | Description |
@@ -86,11 +90,38 @@ child's description (heredoc), then:
 Capture each created child's filepath (absolute for project-routed cross-repo
 children), derive its ID from the basename, and record the `label → id` mapping so later children resolve their deps. Also
 write each child's **plan file**: `aiplans/p<parent>/p<parent>_<N>_<name>.md`
-for local children (committed via `./ait git add aiplans/p<parent>/`);
-`aiplans/p<B_parent_id>/...` for cross-repo children (written and committed via
-the cross-repo project's own `./ait git`, rooted in `<B-root>`). Use the child
-plan naming + metadata header conventions from `planning.md` (Save Plan to
-External File).
+for local children; `aiplans/p<B_parent_id>/...` for cross-repo children
+(written under `<B-root>`). Use the child plan naming + metadata header
+conventions from `planning.md` (Save Plan to External File).
+
+Commit them path-scoped, naming **every** plan file you wrote — never the
+`aiplans/p<parent>/` directory, which would also take whatever else sits there:
+
+```bash
+# local children
+./.aitask-scripts/aitask_task_commit.sh -m "ait: Add t<parent> child implementation plans" \
+    aiplans/p<parent>/p<parent>_1_<name>.md aiplans/p<parent>/p<parent>_2_<name>.md ...
+# cross-repo children — the counterpart project's own helper, in its own root
+./ait projects exec <cross_repo_name> -- ./.aitask-scripts/aitask_task_commit.sh \
+    -m "ait: Add t<B_parent_id> child implementation plans" \
+    aiplans/p<B_parent_id>/p<B_parent_id>_1_<name>.md ...
+```
+
+Parse each output per the **outcome contract** in `.claude/skills/ait-git/SKILL.md`:
+a `SKIPPED:unknown:` line naming a plan you wrote means it is missing from the
+commit, even at exit 0.
+
+`aitask_task_commit.sh` never pushes. The cross-repo children were pushed by
+their own `--commit`, but their plans were committed after that push, so
+publish the counterpart's plan commit now:
+
+```bash
+./ait projects exec <cross_repo_name> -- ./ait git push
+```
+
+A non-zero exit takes the **push-failure handling** in Step 5: show its warning
+and do not retry silently. The local plans are pushed later, with this
+repository's task data (Step 6).
 
 ### Step 3 — Forward-reference back-fill (rare)
 
@@ -113,8 +144,10 @@ children get implemented. Mirror the single-repo decomposition cleanup:
 
 ```bash
 ./.aitask-scripts/aitask_update.sh --batch <current_task_id> --status Ready --assigned-to "" --plan-approved-at ""
-./.aitask-scripts/aitask_lock.sh --unlock <current_task_id> 2>/dev/null || true
 ```
+
+Then release `<current_task_id>`'s lock via the **Lock Release Procedure** (see
+`lock-release.md`).
 
 `--plan-approved-at ""` clears any deferred-plan marker: this task's single-task
 plan has become a paired decomposition, so it no longer describes implementable
@@ -127,8 +160,10 @@ the same reason; the two sites must not drift.
 
 ### Step 5 — Commit-ordering protocol
 
-- Local task / child / plan commits use `./ait git` (routes to the separate
-  aitask-data branch in non-legacy mode).
+- Local task / child / plan commits name their paths:
+  `aitask_task_commit.sh` (it routes through `./ait git` to the separate
+  aitask-data branch in non-legacy mode) — never a pathspec-less commit, which
+  takes whatever a concurrent session has staged.
 - Cross-repo commits and pushes happen inside the cross-repo project's own
   `./ait git`, driven by `aitask_create.sh --project ... --commit` and
   `aitask_update.sh --project ... --commit`.
@@ -138,14 +173,7 @@ the same reason; the two sites must not drift.
 
   > `WARN: cross-repo commits landed in <B-root> but push failed — run \`cd <B-root> && ./ait git push\` to publish.`
 
-### Step 6 — Driver symmetry
-
-The procedure produces the same paired output regardless of which repo is the
-driver. This is structural: parent creation and child iteration are
-repo-agnostic, and the "cross-repo parent first" rule applies whichever side
-called.
-
-### Step 7 — Return contract and child checkpoint
+### Step 6 — Return contract and child checkpoint
 
 Return the contract: `cross_repo_executed: true`, `cross_repo_name`,
 `cross_repo_parent_id`, `cross_repo_parent_path`, `local_children`,
@@ -162,8 +190,9 @@ checkpoint) via `AskUserQuestion`:
 - **"Start first child":** restart with `/aitask-pick <current_task_id>_1`.
 - **"Stop here":** execute the **Task-Data Push Procedure** (see
   `task-data-push.md`) — the local children and plans are otherwise still
-  local. It pushes this repository only: the cross-repo project's commits were
-  pushed by its own `--commit` (Step 5). Then collect the **Satisfaction
+  local. It pushes this repository only: the cross-repo project's task commits were
+  pushed by its own `--commit` (Step 5), and its plan commit by the push after
+  it (Step 2). Then collect the **Satisfaction
   Feedback Procedure** (see `satisfaction-feedback.md`) with `skill_name` from
   context, then show the **Stopped** banner (see `workflow-end.md`) with
   `outcome=split`, reason "decomposed into paired children across `<name>` and
@@ -173,10 +202,3 @@ checkpoint) via `AskUserQuestion`:
 
 In both cases the workflow does **not** continue to the normal Step 8 code
 review — the "work" was paired task creation, already committed in Steps 1-5.
-
-### Step 8 — Follow-up notes
-
-After this procedure lands (Claude Code first, per CLAUDE.md), file separate
-follow-up aitasks to port both cross-repo procedures to the other supported
-coding agents (Codex CLI, `agy`/Gemini, OpenCode) and to wire the same
-dispatch into `aitask-explore`. Do not bundle those ports here.

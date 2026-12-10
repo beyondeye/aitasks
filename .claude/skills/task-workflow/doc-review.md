@@ -255,7 +255,33 @@ Runs before every Step 8 approval prompt — the first one and every one after
    declared level decide what belongs on it, and a fact cut from one page goes
    to the page that owns it. **Every page you edit — including a receiving page
    that was not in the set — joins the set and goes through steps 2 and 3
-   again.** Repeat until a pass leaves every page as it found it.
+   again.** Repeat until a pass leaves every page as it found it, for at most
+   **3** passes.
+
+   **If the 3rd pass still edits a page**, stop the loop. Show which pages keep
+   changing and what each pass changed in them, then ask. This is the user's
+   decision — no profile key covers it, and a non-interactive profile never
+   reaches it, because `doc_review` is off there. Use `AskUserQuestion`:
+   - Question: names the pages still changing after 3 passes, then asks how to proceed.
+   - Header: "Doc review"
+   - Options:
+     - "Run another pass" (description: "Review the changed pages once more and apply what it finds")
+     - "Final review without edits" (description: "Review the pages exactly as they stand, apply nothing, and record each finding with a disposition")
+     - "Stop here" (description: "Leave the task in flight at Step 8, uncommitted")
+
+   "Run another pass" → one more round of steps 2–5; the same question comes
+   back if that pass edits a page too. "Final review without edits" → run steps
+   2 and 3 once more over the pages **exactly as they now stand** and apply
+   **nothing**: every finding gets a step-7 disposition (deferred to a named
+   task or note, or left as it is with the reason), and the stamps in step 6
+   come from that review. A stamp records the snapshot its review read, and the
+   final documentation guard rejects a page whose bytes moved since, so this is
+   the only route that may stamp unresolved findings after the loop. Any edit
+   made after that review voids it and returns to this loop. "Stop here" → show
+   the **Stopped** banner (see `workflow-end.md`) with `outcome=in-flight`,
+   reason "documentation review did not converge after 3 passes", next "`/aitask-pick <task_id>`",
+   and end the workflow; the task stays `Implementing` with its changes
+   uncommitted.
 6. **Stamp** each reviewed page with what the review reported:
 
    ```bash

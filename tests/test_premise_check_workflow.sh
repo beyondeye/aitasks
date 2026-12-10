@@ -580,7 +580,7 @@ check "L: ...and forbids the stop sequence after it" "1" \
     "$(printf '%s\n' "$adv_sec_full" | grep -c 'must \*\*not\*\* run its stop sequence')"
 adv_sec=$(section "$PROC" "## Advance after an approved replan")
 check "L: the replan advance requires the recorded review" "1" \
-    "$(printf '%s\n' "$adv_sec" | grep -c 'Evidence rows reviewed' | awk '{print ($1>0)?1:0}')"
+    "$(printf '%s\n' "$adv_sec" | grep -c "grep -c '^## Premise review'" | awk '{print ($1>0)?1:0}')"
 pre_ln=$(printf '%s\n' "$adv_sec" | grep -n 'Precondition' | head -n1 | cut -d: -f1)
 run_ln=$(printf '%s\n' "$adv_sec" | grep -n 'with the stored pair' | head -n1 | cut -d: -f1)
 check "L: ...checked before the advance runs" "yes" \

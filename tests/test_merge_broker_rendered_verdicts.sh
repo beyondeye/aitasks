@@ -116,7 +116,10 @@ for line in pathlib.Path(VOCAB_PATH).read_text(encoding="utf-8").splitlines():
     vocab[verb.strip()] = rest.split()
 
 # --- verb drift guard: a NEW broker verb must not escape coverage silently.
-declared = set(vocab) - {"force-release"}
+# force-release is the operator remedy; sync-target belongs to
+# merge-target-sync.md and is checked there (Test 3), not in these tables;
+# handoff-repair's verdicts are bullets under `## Repair hand-off` (Test 4).
+declared = set(vocab) - {"force-release", "sync-target", "handoff-repair"}
 if declared != set(VERBS):
     bad("VERB_DRIFT:missing=%s:unexpected=%s" % (
         ",".join(sorted(set(VERBS) - declared)) or "-",
@@ -510,6 +513,133 @@ set -e
 assert_exit_nonzero_rc "control G: a reworded approval prefix fails the build" "$NC_RC"
 assert_contains "control G: names the broken phase anchor" \
     "PROMPT_ANCHOR_MISSING" "$NC_OUT"
+
+# ---------------------------------------------------------------------------
+# Test 3: sync-target's verdicts are handled where it is called. The verb is
+# documented in merge-target-sync.md, not in the merge-broker tables, so its
+# coverage unit is a bullet in the "Sync now" branch whose lead (the text before
+# the arrow) names the token in backticks. Vocabulary from the live seam.
+# ---------------------------------------------------------------------------
+echo "=== Test 3: every sync-target verdict has a bullet in merge-target-sync.md ==="
+SYNC_CHECK="$TMP/sync_check.py"
+cat > "$SYNC_CHECK" <<'PYEOF'
+import pathlib, re, sys
+text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+vocab = None
+for line in pathlib.Path(sys.argv[2]).read_text(encoding="utf-8").splitlines():
+    if line.startswith("sync-target:"):
+        vocab = line.split(":", 1)[1].split()
+if not vocab:
+    print("NO_SYNC_TARGET_VOCABULARY"); sys.exit(1)
+leads = []
+# a bullet lead may wrap onto the next lines: join continuation lines first
+joined = re.sub(r"\n[ \t]+(?=`)", " ", text)
+for line in joined.splitlines():
+    m = re.match(r"^[ \t]*- (`[A-Z_].*?)→", line)
+    if m:
+        leads.append(m.group(1))
+bad = [t for t in vocab
+       if not any(re.search(r"`%s(`|:)" % re.escape(t), l) for l in leads)]
+if "sync-target" not in text:
+    bad.append("NO_SYNC_TARGET_CALL")
+for t in bad:
+    print("SYNC_VERDICT_UNHANDLED:%s" % t)
+sys.exit(1 if bad else 0)
+PYEOF
+for profile in "${PROFILES[@]}"; do
+    $RENDER "$WORKFLOW_DIR/merge-target-sync.md" "$PROFILES_DIR/$profile.yaml" claude \
+        > "$TMP/mts-$profile.md"
+    set +e
+    OUT="$("$PYTHON" "$SYNC_CHECK" "$TMP/mts-$profile.md" "$TMP/verdicts.txt" 2>&1)"
+    RC=$?
+    set -e
+    assert_exit_zero_rc "profile $profile: every sync-target verdict has a bullet" "$RC"
+    [[ "$RC" -eq 0 ]] || printf '%s\n' "$OUT" | sed 's/^/      /'
+done
+# Negative control: drop the SYNC_DIVERGED bullet's token and the check must
+# name it.
+sed 's/^\([[:space:]]*- \)`SYNC_DIVERGED:/\1`GONE:/' "$TMP/mts-default.md" > "$TMP/mts_nc.md"
+set +e
+NC_OUT="$("$PYTHON" "$SYNC_CHECK" "$TMP/mts_nc.md" "$TMP/verdicts.txt" 2>&1)"
+NC_RC=$?
+set -e
+assert_exit_nonzero_rc "control H: a missing sync-target bullet fails the build" "$NC_RC"
+assert_contains "control H: names the unhandled verdict" "SYNC_VERDICT_UNHANDLED:SYNC_DIVERGED" "$NC_OUT"
+
+# ---------------------------------------------------------------------------
+# Test 4: handoff-repair's verdicts each have a bullet in merge-broker.md's
+# `## Repair hand-off` section (only that section is read, so a token handled
+# elsewhere in the file does not count), and every in-flight `finish` bullet
+# runs the hand-off first.
+# ---------------------------------------------------------------------------
+echo "=== Test 4: every handoff-repair verdict has a bullet in ## Repair hand-off ==="
+HO_CHECK="$TMP/ho_check.py"
+cat > "$HO_CHECK" <<'PYEOF'
+import pathlib, re, sys
+text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+vocab = None
+for line in pathlib.Path(sys.argv[2]).read_text(encoding="utf-8").splitlines():
+    if line.startswith("handoff-repair:"):
+        vocab = line.split(":", 1)[1].split()
+if not vocab:
+    print("NO_HANDOFF_VOCABULARY"); sys.exit(1)
+m = re.search(r"^## Repair hand-off\n(.*?)(?=^## )", text, re.S | re.M)
+if not m:
+    print("NO_HANDOFF_SECTION"); sys.exit(1)
+sec = m.group(1)
+joined = re.sub(r"\n[ \t]+(?=`)", " ", sec)
+leads = []
+for line in joined.splitlines():
+    mm = re.match(r"^[ \t]*- (`[A-Z_].*?)→", line)
+    if mm:
+        leads.append(mm.group(1))
+bad = [t for t in vocab
+       if not any(re.search(r"`%s(`|:)" % re.escape(t), l) for l in leads)]
+if "handoff-repair" not in sec:
+    bad.append("NO_HANDOFF_CALL")
+# every in-flight row bullet that releases must name the hand-off before finish
+for row in ("**`fail` caused by this task — fix bound reached**",
+            "**`error` / `blocked:` / `pending`**", "**`gates_rc` nonzero**"):
+    i = text.find("- " + row)
+    if i < 0:
+        bad.append("NO_ROW:" + row); continue
+    ends = [k for k in (text.find("\n- ", i + 3), text.find("\n\n", i)) if k > 0]
+    body = text[i:min(ends) if ends else len(text)]
+    if "Repair hand-off" not in body:
+        bad.append("ROW_SKIPS_HANDOFF:" + row)
+for t in bad:
+    print("HANDOFF_UNHANDLED:%s" % t)
+sys.exit(1 if bad else 0)
+PYEOF
+for profile in "${PROFILES[@]}"; do
+    $RENDER "$WORKFLOW_DIR/merge-broker.md" "$PROFILES_DIR/$profile.yaml" claude \
+        > "$TMP/mb-ho-$profile.md"
+    set +e
+    OUT="$("$PYTHON" "$HO_CHECK" "$TMP/mb-ho-$profile.md" "$TMP/verdicts.txt" 2>&1)"
+    RC=$?
+    set -e
+    assert_exit_zero_rc "profile $profile: every handoff-repair verdict has a bullet" "$RC"
+    [[ "$RC" -eq 0 ]] || printf '%s\n' "$OUT" | sed 's/^/      /'
+done
+# Negative controls: a dropped verdict bullet, and a row that skips the hand-off.
+sed 's/^\([[:space:]]*- \)`REPAIR_APPLY_FAILED:/\1`GONE:/' "$TMP/mb-ho-default.md" > "$TMP/mb_ho_nc1.md"
+set +e
+NC_OUT="$("$PYTHON" "$HO_CHECK" "$TMP/mb_ho_nc1.md" "$TMP/verdicts.txt" 2>&1)"; NC_RC=$?
+set -e
+assert_exit_nonzero_rc "control I: a missing handoff-repair bullet fails the build" "$NC_RC"
+assert_contains "control I: names the unhandled verdict" "HANDOFF_UNHANDLED:REPAIR_APPLY_FAILED" "$NC_OUT"
+"$PYTHON" - "$TMP/mb-ho-default.md" "$TMP/mb_ho_nc2.md" <<'PYEOF'
+import pathlib, sys
+s = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+old = "run the **Repair hand-off**, `finish`, stop."
+assert s.count(old) == 1, "control J anchor"
+pathlib.Path(sys.argv[2]).write_text(s.replace(old, "`finish`, stop."), encoding="utf-8")
+PYEOF
+set +e
+NC_OUT="$("$PYTHON" "$HO_CHECK" "$TMP/mb_ho_nc2.md" "$TMP/verdicts.txt" 2>&1)"; NC_RC=$?
+set -e
+assert_exit_nonzero_rc "control J: an in-flight row that skips the hand-off fails the build" "$NC_RC"
+assert_contains "control J: names the row" "ROW_SKIPS_HANDOFF:**\`gates_rc\` nonzero**" "$NC_OUT"
 
 # --- Summary ---
 echo

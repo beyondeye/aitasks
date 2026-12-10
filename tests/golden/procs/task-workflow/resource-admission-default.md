@@ -43,31 +43,68 @@ and returns without creating a log.
    `DIAG:`. Merging stderr would corrupt that parse, which is precisely why the
    helper puts a sanitized diagnostic on stdout instead of leaving it on stderr.
 
-2. **Exit 0 with `REASON:none_configured`** → **display nothing at all** and
+   Then **classify the exit status, the verdict and the reason together** —
+   never the exit status alone. Run this in the same shell call as the capture,
+   so `$out` and `$rc` are still set. An exit 0 whose output is partial
+   (`DETAIL:` alone, say) is not an admit:
+
+   ```bash
+   count() { printf '%s\n' "$out" | awk -v k="$1:" 'index($0, k) == 1 {n++} END {print n+0}'; }
+   nv="$(count VERDICT)"; nr="$(count REASON)"; nd="$(count DIAG)"
+   verdict="$(printf '%s\n' "$out" | sed -n 's/^VERDICT://p')"
+   reason="$(printf '%s\n' "$out" | sed -n 's/^REASON://p')"
+   diag="$(printf '%s\n' "$out" | sed -n 's/^DIAG://p')"
+   cls=incomplete
+   if [ "$nv" = 1 ] && [ "$nr" = 1 ] && [ "$nd" = 0 ]; then
+     case "$rc:$verdict:$reason" in
+       0:admit:admitted|0:admit:none_configured) cls=admit ;;
+       1:refuse:refused) cls=refuse ;;
+       2:error:command_malformed|2:error:command_error|2:error:command_timeout) cls=error ;;
+     esac
+   elif [ "$rc" = 3 ] && [ "$nv" = 0 ] && [ "$nd" = 1 ] && [ -n "$diag" ]; then
+     case "$nr:$reason" in
+       0:|1:not_scalar) cls=infra ;;
+     esac
+   fi
+   echo "ADMISSION_CLASS:$cls"
+   ```
+
+   A class needs exactly one `VERDICT:` and one `REASON:` line (none of either
+   on exit 3), with a reason that belongs to that verdict and that exit status.
+   Anything else lands in `incomplete`: a missing, repeated or empty line, a
+   reason from another verdict (`VERDICT:admit` with `REASON:refused`), or any
+   exit outside 0–3. Steps 2–4 branch on `ADMISSION_CLASS`. **Only `admit`
+   admits.**
+
+2. **`admit` with `REASON:none_configured`** → **display nothing at all** and
    return to Step 7. A project that never enabled this must not learn about it
    from a line in every pick.
 
-3. **Exit 0 otherwise** → display "Resource admission: admitted (\<`DETAIL`\>)"
+3. **`admit` otherwise** → display "Resource admission: admitted (\<`DETAIL`\>)"
    and return to Step 7.
 
    Say **admitted**, never "safe": the hook observes, it does not reserve. Another
    agent can claim the memory the instant after it answers, and this procedure
    makes no promise about that.
 
-4. **Any non-zero exit** → **park the task.** Never treat a non-zero as an admit,
-   and never re-run the hook hoping for a better answer. Execute the
+4. **Every other class** (`refuse`, `error`, `infra`, `incomplete`) → **park the
+   task.** Never treat any of them as an admit, and never re-run the hook hoping
+   for a better answer. Execute the
    **Approved-Plan Stop Sequence** (see `plan-approved-stop.md`) with `task_id`,
    `task_num`, `plan_file`, `stop_reason=resource_admission`,
    `revert_commit_message="ait: Revert t<task_num> to Ready (resource admission)"`,
    and a `closing_message` built from the verdict:
 
-   - **`VERDICT:refuse` (exit 1)** — the hook decided. Name its reason
+   - **`VERDICT:refuse` (exit 1, class `refuse`)** — the hook decided. Name its reason
      (`DETAIL`), the log (`LOG`), and the remedy: "Task t\<task_id\> parked with
      its approved plan. Free the resource and re-pick with `/aitask-pick
      <task_id>` — planning is skipped (`ait ls --plan-approved` lists it)."
 
-   - **`VERDICT:error` (exit 2)** — the hook ran and could **not** decide
-     (unparseable command, or an exit code that is neither admit nor refuse).
+   - **`VERDICT:error` (exit 2, class `error`)** — the hook ran and could
+     **not** decide: an unparseable command, an exit code that is neither admit
+     nor refuse, or `REASON:command_timeout` — the hook did not finish within
+     its bound (60 s unless `AIT_RESOURCE_ADMISSION_TIMEOUT` sets another) and
+     was stopped.
      Say so: "The resource-admission hook could not be evaluated: \<`DETAIL`\>.
      See \<`LOG`\>." Then the same park message, plus the second remedy: fix or
      unset `resource_admission_command` in `aitasks/metadata/project_config.yaml`.
@@ -75,7 +112,7 @@ and returns without creating a log.
      one that runs out of memory mid-verification — and a broken hook must never
      read as a shortage.
 
-   - **no `VERDICT:` line (helper exit 3)** — the helper could not evaluate at
+   - **no `VERDICT:` line (helper exit 3, class `infra`)** — the helper could not evaluate at
      all (a bad argument, a list-valued key, an unwritable log). Report `DIAG:`,
      the bounded sanitized diagnostic the helper guarantees on this exit, as a
      **wiring error** — naming `LOG:` when it is not `(none)` — and then park
@@ -84,7 +121,16 @@ and returns without creating a log.
      the park. Never quote raw stderr in its place: it is not captured here, and
      it is neither bounded nor sanitized.
 
-   The three read differently on purpose. A refusal and a broken hook route the
+   - **class `incomplete`** — the helper's answer did not match its contract:
+     missing, partial or contradictory output (an exit 0 with no `VERDICT:admit`
+     and `REASON:`, a verdict that disagrees with the exit status, two verdicts,
+     exit 3 without `DIAG:`), or an exit outside 0–3 such as a killed helper.
+     Report "the resource-admission helper did not complete (exit \<`rc`\>)" as
+     a **wiring error**, naming `LOG:` when it is present and not `(none)`, then
+     park through the same **Approved-Plan Stop Sequence** with
+     `stop_reason=resource_admission`.
+
+   The four read differently on purpose. A refusal and a broken hook route the
    same way but must never look the same — "refused" and "never actually asked"
    are different facts about the host.
 

@@ -12,7 +12,7 @@ commit and before the Satisfaction Feedback Procedure**:
 - `SKILL.md` Step 9, the gate guard's "Defer — keep in-flight" branch (it skips
   the push after archival);
 - `planning.md`, the child checkpoint's "Stop here";
-- `cross-repo-child-assignment.md` Step 7, "Stop here";
+- `cross-repo-child-assignment.md` Step 6, "Stop here";
 - the "Save for later" branch of the shared post-creation block
   (`.aitask-scripts/skill_templates/_auto_continue_block.j2`: aitask-explore,
   aitask-revert, aitask-fold, aitask-pr-import);

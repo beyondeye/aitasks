@@ -726,6 +726,384 @@ out="$(broker "$R23" "$A23" finish tA)"
 assert_eq "case23: the owner finishes" "RELEASED" "$out"
 free_lock
 
+# ===========================================================================
+# sync-target (t2465): fast-forward the merge target under the mutex, to the
+# commit the verb's OWN pre-lock fetch produced - never the shared origin/<b>.
+# ===========================================================================
+
+# new_sync_repo <name> — <base>/l (the shared root, on main), <base>/o.git (its
+# origin) and <base>/w (a writer clone that advances origin). Both main and
+# release exist on origin; l has fetched once, so it holds origin/* refs and a
+# FETCH_HEAD that the verb must leave alone.
+new_sync_repo() {
+    local base="$TMP/$1"
+    rm -rf "$base"; mkdir -p "$base"
+    (
+        cd "$base" || exit 1
+        git init -q --bare -b main o.git
+        git init -q -b main l
+        cd l || exit 1
+        git config user.email t@t; git config user.name t
+        printf 'base\n' > f.txt; git add -A; git commit -qm base
+        git branch release
+        git remote add origin ../o.git
+        git push -q origin main release
+        git fetch -q origin
+        cd .. && git clone -q o.git w && cd w || exit 1
+        git config user.email t@t; git config user.name t
+        git checkout -q release; git checkout -q main
+    ) >/dev/null 2>&1
+    printf '%s' "$base"
+}
+# advance <base> <branch> <name> — one new commit on origin/<branch>, via w.
+advance() {
+    ( cd "$1/w" && git checkout -q "$2" && git pull -q --ff-only origin "$2" &&
+      printf '%s\n' "$3" > "$3.txt" && git add -A && git commit -qm "$3" &&
+      git push -q origin "$2" ) >/dev/null 2>&1
+}
+rev()        { git -C "$1" rev-parse --verify --quiet "$2" 2>/dev/null; }
+sync_refs()  { git -C "$1" for-each-ref refs/aitask-sync | grep -c . || true; }
+holder_triple() {
+    printf '%s|%s|%s' "$(cat "$LOCKD/task_id" 2>/dev/null)" \
+        "$(cat "$LOCKD/pid" 2>/dev/null)" "$(cat "$LOCKD/owner" 2>/dev/null)"
+}
+
+echo "--- Case S1: non-checked-out branch, normal mapping, stale tracking refs ---"
+free_lock; disable_seams
+SB="$(new_sync_repo s1)"; L="$SB/l"; spawn_anchor AS1
+advance "$SB" release r1; advance "$SB" main m1
+tip="$(rev "$SB/o.git" refs/heads/release)"
+old="$(rev "$L" refs/heads/release)"
+tr_main="$(rev "$L" refs/remotes/origin/main)"; tr_rel="$(rev "$L" refs/remotes/origin/release)"
+fh_before="$(cat "$L/.git/FETCH_HEAD")"; fh_mtime="$(stat -c %Y "$L/.git/FETCH_HEAD")"
+head_before="$(rev "$L" HEAD)"
+out="$(broker "$L" "$AS1" sync-target 901 release --wait-secs 5)"
+assert_eq "S1: SYNCED to the remote's NEW tip (freshness control)" "SYNCED:$old:$tip" "$out"
+assert_eq "S1: local release moved to the fetched commit" "$tip" "$(rev "$L" refs/heads/release)"
+assert_eq "S1: stale origin/release untouched (no opportunistic update)" "$tr_rel" "$(rev "$L" refs/remotes/origin/release)"
+assert_eq "S1: stale origin/main untouched" "$tr_main" "$(rev "$L" refs/remotes/origin/main)"
+assert_eq "S1: FETCH_HEAD content unchanged" "$fh_before" "$(cat "$L/.git/FETCH_HEAD")"
+assert_eq "S1: FETCH_HEAD mtime unchanged" "$fh_mtime" "$(stat -c %Y "$L/.git/FETCH_HEAD")"
+assert_eq "S1: HEAD still on main, not checked out" "main" "$(git -C "$L" symbolic-ref --short HEAD)"
+assert_eq "S1: HEAD commit unchanged" "$head_before" "$(rev "$L" HEAD)"
+assert_eq "S1: tree clean" "0" "$(git -C "$L" status --porcelain | grep -c . || true)"
+assert_dir_not_exists "S1: the reservation was released" "$LOCKD"
+assert_eq "S1: no private ref left behind" "0" "$(sync_refs "$L")"
+
+echo "--- Case S2: already up to date / local ahead ---"
+out="$(broker "$L" "$AS1" sync-target 901 release)"
+assert_eq "S2: a second run is SYNC_UP_TO_DATE" "SYNC_UP_TO_DATE:$tip" "$out"
+( cd "$L" && git checkout -q release && printf 'loc\n' > loc.txt && git add -A &&
+  git commit -qm loc && git checkout -q main ) >/dev/null 2>&1
+ahead="$(rev "$L" refs/heads/release)"
+out="$(broker "$L" "$AS1" sync-target 901 release)"
+assert_eq "S2: local ahead of remote is UP_TO_DATE, not moved back" "SYNC_UP_TO_DATE:$ahead" "$out"
+assert_eq "S2: local release kept its own commit" "$ahead" "$(rev "$L" refs/heads/release)"
+assert_dir_not_exists "S2: released" "$LOCKD"
+
+echo "--- Case S3: diverged ---"
+advance "$SB" release r2
+out="$(broker "$L" "$AS1" sync-target 901 release)"
+assert_contains "S3: divergence is refused" "SYNC_DIVERGED:$ahead:" "$out"
+assert_eq "S3: local release unchanged" "$ahead" "$(rev "$L" refs/heads/release)"
+assert_dir_not_exists "S3: released" "$LOCKD"
+assert_eq "S3: no private ref left behind" "0" "$(sync_refs "$L")"
+
+echo "--- Case S4: the checked-out branch, then a dirty tree ---"
+tip="$(rev "$SB/o.git" refs/heads/main)"; old="$(rev "$L" refs/heads/main)"
+out="$(broker "$L" "$AS1" sync-target 901 main)"
+assert_eq "S4: checked-out main fast-forwards" "SYNCED:$old:$tip" "$out"
+assert_eq "S4: HEAD follows main" "$tip" "$(rev "$L" HEAD)"
+assert_file_exists "S4: the working tree was updated" "$L/m1.txt"
+advance "$SB" main m2
+printf 'dirty\n' >> "$L/f.txt"
+old="$(rev "$L" refs/heads/main)"
+out="$(broker "$L" "$AS1" sync-target 901 main)"
+assert_eq "S4: a dirty tracked tree refuses" "DIRTY_TREE:1" "$out"
+assert_eq "S4: main unchanged on DIRTY_TREE" "$old" "$(rev "$L" refs/heads/main)"
+assert_dir_not_exists "S4: released after DIRTY_TREE" "$LOCKD"
+git -C "$L" checkout -q -- f.txt
+
+echo "--- Case S5: narrow fetch mapping ---"
+SB5="$(new_sync_repo s5)"; L5="$SB5/l"
+git -C "$L5" config remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main'
+advance "$SB5" release r1
+tip="$(rev "$SB5/o.git" refs/heads/release)"
+tr_rel="$(rev "$L5" refs/remotes/origin/release)"
+out="$(broker "$L5" "$AS1" sync-target 905 release)"
+assert_contains "S5: narrow mapping still syncs to the real remote tip" ":$tip" "$out"
+assert_eq "S5: local release at the remote tip" "$tip" "$(rev "$L5" refs/heads/release)"
+assert_eq "S5: the stale origin/release is left as it was" "$tr_rel" "$(rev "$L5" refs/remotes/origin/release)"
+
+echo "--- Case S6: a branch paused mid-rebase in a linked worktree ---"
+SB6="$(new_sync_repo s6)"; L6="$SB6/l"
+(
+    cd "$L6" || exit 1
+    git checkout -q release; printf 'rel\n' > f.txt; git commit -qam rel
+    git push -q origin release
+    git checkout -q -b side main; printf 'side\n' > f.txt; git commit -qam side
+    git checkout -q main
+    git worktree add -q ../lw release
+    cd ../lw && git rebase side
+) >/dev/null 2>&1
+advance "$SB6" release r2
+before="$(rev "$L6" refs/heads/release)"
+assert_eq "S6 (fixture): the rebasing worktree lists as detached" "" \
+    "$(git -C "$L6" worktree list --porcelain | grep -c '^branch refs/heads/release' | grep -v '^0$' || true)"
+rb_dir="$(git -C "$SB6/lw" rev-parse --git-path rebase-merge)"
+assert_dir_exists "S6 (fixture): the rebase is paused" "$rb_dir"
+out="$(broker "$L6" "$AS1" sync-target 906 release)"
+assert_contains "S6: git's branch-in-use check refuses the update" "SYNC_FAILED:" "$out"
+assert_contains "S6: ...naming the branch" "release" "$out"
+assert_eq "S6: release unchanged" "$before" "$(rev "$L6" refs/heads/release)"
+assert_dir_exists "S6: the rebase state is intact" "$rb_dir"
+assert_dir_not_exists "S6: released" "$LOCKD"
+assert_eq "S6: no private ref left behind" "0" "$(sync_refs "$L6")"
+git -C "$SB6/lw" rebase --abort >/dev/null 2>&1
+out="$(broker "$L6" "$AS1" sync-target 906 release)"
+assert_contains "S6: an attached foreign worktree is the readable early refusal" "PREFLIGHT_FOREIGN_WORKTREE:" "$out"
+assert_dir_not_exists "S6: released after PREFLIGHT_FOREIGN_WORKTREE" "$LOCKD"
+
+echo "--- Case S7: pre-lock refusals take no reservation ---"
+# A foreign holder keeps the mutex for the whole case. A refusal that tried to
+# acquire would wait out --wait-secs and say BUSY; a pre-lock one answers at
+# once and leaves the holder exactly as it was.
+free_lock
+RZ="$(new_repo s7z)"; spawn_anchor AZ
+out="$(broker "$RZ" "$AZ" begin tZ main aitask/tclean)"
+assert_contains "S7 (fixture): a foreign begin holds the mutex" "MERGE_OK:" "$out"
+held="$(holder_triple)"
+git -C "$L" branch localonly >/dev/null 2>&1
+lo="$(rev "$L" refs/heads/localonly)"
+t0=$(date +%s)
+out="$(broker "$L" "$AS1" sync-target 907 localonly --wait-secs 4)"
+el=$(( $(date +%s) - t0 ))
+assert_eq "S7: a missing remote branch fails the fetch (git exits 128)" "SYNC_FETCH_FAILED:128" "$out"
+assert_eq "S7: ...local branch unchanged" "$lo" "$(rev "$L" refs/heads/localonly)"
+assert_eq "S7: ...without waiting on the mutex" "yes" "$([[ "$el" -le 2 ]] && echo yes || echo "no(${el}s)")"
+assert_eq "S7: ...holder untouched" "$held" "$(holder_triple)"
+assert_eq "S7: ...no private ref left behind" "0" "$(sync_refs "$L")"
+git -C "$L" remote set-url origin "$SB/nope.git"
+rel="$(rev "$L" refs/heads/release)"
+out="$(broker "$L" "$AS1" sync-target 907 release --wait-secs 4)"
+assert_contains "S7: an unreachable remote fails the fetch" "SYNC_FETCH_FAILED:" "$out"
+assert_eq "S7: ...ref unchanged" "$rel" "$(rev "$L" refs/heads/release)"
+assert_eq "S7: ...holder untouched" "$held" "$(holder_triple)"
+git -C "$L" remote set-url origin "$SB/o.git"
+out="$(broker "$L" "$AS1" sync-target 907 'bad..name')"
+assert_eq "S7: unsafe branch name" "UNSAFE_OUTPUT_BRANCH:bad..name" "$out"
+out="$( cd "$L" && env -u TMUX -u TMUX_PANE AIT_AGENT_PID=1 "$BROKER" sync-target 907 release 2>/dev/null )"
+assert_eq "S7: no session anchor" "NO_SESSION_ANCHOR" "$out"
+assert_eq "S7: holder untouched after every pre-lock refusal" "$held" "$(holder_triple)"
+
+echo "--- Case S8: contention - BUSY leaves the other holder intact ---"
+advance "$SB" release r3
+rel="$(rev "$L" refs/heads/release)"
+out="$(broker "$L" "$AS1" sync-target 908 release --wait-secs 1)"
+assert_contains "S8: another task's reservation makes it BUSY" "BUSY:tZ:" "$out"
+assert_eq "S8: holder task, pid and owner token unchanged" "$held" "$(holder_triple)"
+assert_eq "S8: release not moved while busy" "$rel" "$(rev "$L" refs/heads/release)"
+assert_eq "S8: no private ref left behind" "0" "$(sync_refs "$L")"
+out="$(broker "$RZ" "$AZ" finish tZ)"
+assert_eq "S8: the holder still finishes normally" "RELEASED" "$out"
+
+echo "--- Case S9: this task's own begin holds it - SYNC_HELD_BY_SELF ---"
+free_lock
+RS="$(new_repo s9)"; spawn_anchor AS9
+out="$(broker "$RS" "$AS9" begin tS main aitask/tclean)"
+assert_contains "S9 (fixture): own begin holds the mutex" "MERGE_OK:" "$out"
+held="$(holder_triple)"
+out="$(broker "$L" "$AS9" sync-target tS release --wait-secs 3)"
+assert_eq "S9: a same-session sync never re-enters or releases a begin's hold" "SYNC_HELD_BY_SELF" "$out"
+assert_eq "S9: holder task, pid and owner token unchanged" "$held" "$(holder_triple)"
+out="$(broker "$RS" "$AS9" finish tS)"
+assert_eq "S9: finish still releases it normally" "RELEASED" "$out"
+
+echo "--- Case S10: vocabulary ---"
+out="$("$BROKER" --list-verdicts)"
+assert_contains "S10: --list-verdicts names sync-target" "sync-target: SYNCED SYNC_UP_TO_DATE" "$out"
+free_lock
+
+# ---------------------------------------------------------------------------
+# handoff-repair: an in-flight exit after a repair in the shared root.
+# ---------------------------------------------------------------------------
+# new_wt_repo <name> -> a new_repo fixture plus a real worktree for aitask/tclean
+new_wt_repo() {
+    local r; r="$(new_repo "$1")"
+    ( cd "$r" && git worktree add -q "$r/aiwork/tclean" aitask/tclean ) >/dev/null 2>&1
+    printf '%s' "$r"
+}
+root_dirty() { ( cd "$1" && git status --porcelain -uno | grep -c . || true ); }
+
+echo "--- Case H0: control - finish with a repair left in the root strands it ---"
+free_lock
+RH0="$(new_wt_repo rh0)"; spawn_anchor AH0; spawn_anchor BH0
+assert_contains "H0: merge lands" "MERGE_OK:" "$(broker "$RH0" "$AH0" begin tA main aitask/tclean)"
+printf 'repaired\n' > "$RH0/clean.txt"
+assert_eq "H0: release-and-stop without a hand-off releases" "RELEASED" "$(broker "$RH0" "$AH0" finish tA)"
+assert_contains "H0: ...and the next task's begin is refused (the reported failure)" \
+    "DIRTY_TREE:1" "$(broker "$RH0" "$BH0" begin tB main aitask/tclean2)"
+free_lock
+
+echo "--- Case H1: the repair moves to the task worktree; another task can merge ---"
+RH1="$(new_wt_repo rh1)"; spawn_anchor AH1; spawn_anchor BH1
+WH1="$RH1/aiwork/tclean"
+assert_contains "H1: merge lands" "MERGE_OK:" "$(broker "$RH1" "$AH1" begin tA main aitask/tclean)"
+printf 'repaired\n' > "$RH1/clean.txt"            # tracked, same blob on both sides
+printf 'new fix\n' > "$RH1/newfix.txt"            # a file the repair created
+out="$(broker "$RH1" "$AH1" handoff-repair tA tclean -- clean.txt newfix.txt)"
+assert_contains "H1: the hand-off succeeds" "HANDED_OFF:" "$out"
+assert_contains "H1: ...and names the task worktree" "$WH1" "$out"
+patch="${out##*:}"
+assert_file_exists "H1: the durable patch exists" "$patch"
+assert_eq "H1: the tracked repair arrived byte-exact" "repaired" "$(cat "$WH1/clean.txt")"
+assert_eq "H1: the new file arrived" "new fix" "$(cat "$WH1/newfix.txt")"
+assert_eq "H1: the worktree index is untouched (edits are pending, not staged)" "" \
+    "$( cd "$WH1" && git diff --cached --name-only )"
+assert_eq "H1: the root's tracked file is back at HEAD" "clean" "$(cat "$RH1/clean.txt")"
+assert_eq "H1: the root no longer holds the new file" "no" "$([[ -e "$RH1/newfix.txt" ]] && echo yes || echo no)"
+assert_eq "H1: the root's tracked tree is clean" "0" "$(root_dirty "$RH1")"
+assert_dir_exists "H1: the hand-off never releases" "$LOCKD"
+assert_eq "H1: finish then releases" "RELEASED" "$(broker "$RH1" "$AH1" finish tA)"
+assert_contains "H1: another task can now merge" "MERGE_OK:" \
+    "$(broker "$RH1" "$BH1" begin tB main aitask/tclean2)"
+broker "$RH1" "$BH1" finish tB >/dev/null
+assert_eq "H1: the repair is still pending in the task worktree afterwards" "repaired" "$(cat "$WH1/clean.txt")"
+free_lock
+
+echo "--- Case H2: an unnamed tracked change refuses and moves nothing ---"
+RH2="$(new_wt_repo rh2)"; spawn_anchor AH2
+broker "$RH2" "$AH2" begin tA main aitask/tclean >/dev/null
+printf 'repaired\n' > "$RH2/clean.txt"; printf 'other\n' > "$RH2/shared.txt"
+assert_eq "H2: refused, counting the unnamed path" "REPAIR_UNNAMED_DIRTY:1" \
+    "$(broker "$RH2" "$AH2" handoff-repair tA tclean -- clean.txt)"
+assert_eq "H2: the root keeps both edits" "repaired other" "$(cat "$RH2/clean.txt") $(cat "$RH2/shared.txt")"
+assert_eq "H2: the worktree is untouched" "clean" "$(cat "$RH2/aiwork/tclean/clean.txt")"
+assert_dir_exists "H2: the reservation stays held" "$LOCKD"
+free_lock
+
+echo "--- Case H3: a repair that cannot apply to the task branch keeps everything ---"
+RH3="$(new_wt_repo rh3)"; spawn_anchor AH3
+broker "$RH3" "$AH3" begin tA main aitask/tclean >/dev/null
+# shared.txt is 'ours' on main and 'base' on the task branch: the repair's
+# context does not exist there, so the 3-way apply conflicts.
+printf 'repaired\n' > "$RH3/shared.txt"
+out="$(broker "$RH3" "$AH3" handoff-repair tA tclean -- shared.txt)"
+assert_contains "H3: refused as an apply failure" "REPAIR_APPLY_FAILED:" "$out"
+assert_file_exists "H3: ...naming a patch that exists" "${out##*:}"
+assert_eq "H3: the root keeps the repair" "repaired" "$(cat "$RH3/shared.txt")"
+# never rolled back: the count reports what the failed apply left in the tree
+h3_left="$( cd "$RH3/aiwork/tclean" && git status --porcelain --untracked-files=all -- shared.txt | grep -c . || true )"
+h3_n="${out#REPAIR_APPLY_FAILED:}"; h3_n="${h3_n%%:*}"
+assert_eq "H3: the verdict's count matches the worktree state" "$h3_left" "$h3_n"
+assert_eq "H3: the 3-way conflict is reported and left in place, not deleted" "1" "$h3_n"
+assert_dir_exists "H3: the reservation stays held" "$LOCKD"
+free_lock
+
+echo "--- Case H4: refusals before anything moves ---"
+RH4="$(new_repo rh4)"; spawn_anchor AH4; spawn_anchor GH4
+broker "$RH4" "$AH4" begin tA main aitask/tclean >/dev/null
+assert_eq "H4: a clean root with nothing named is nothing to hand off" "NOTHING_TO_HAND_OFF" \
+    "$(broker "$RH4" "$AH4" handoff-repair tA tclean)"
+printf 'repaired\n' > "$RH4/clean.txt"
+assert_eq "H4: no task worktree" "REPAIR_NO_WORKTREE:aitask/tclean" \
+    "$(broker "$RH4" "$AH4" handoff-repair tA tclean -- clean.txt)"
+assert_eq "H4: a traversing path" "REPAIR_PATH_INVALID:../x" \
+    "$(broker "$RH4" "$AH4" handoff-repair tA tclean -- ../x)"
+assert_eq "H4: an unchanged path" "REPAIR_PATH_UNCHANGED:shared.txt" \
+    "$(broker "$RH4" "$AH4" handoff-repair tA tclean -- shared.txt)"
+assert_contains "H4: another session cannot hand off" "NOT_OWNER_SESSION" \
+    "$(broker "$RH4" "$GH4" handoff-repair tA tclean -- clean.txt)"
+assert_eq "H4: the root still holds the repair" "repaired" "$(cat "$RH4/clean.txt")"
+assert_dir_exists "H4: the reservation stays held" "$LOCKD"
+out="$("$BROKER" --list-verdicts)"
+assert_contains "H4: --list-verdicts names handoff-repair" "handoff-repair: HANDED_OFF NOTHING_TO_HAND_OFF" "$out"
+free_lock
+
+# patches_in <repo> -> how many hand-off patches the repo's git dir holds
+patches_in() { find "$1/.git/aitask-repair" -name '*.patch' 2>/dev/null | wc -l | tr -d ' '; }
+
+echo "--- Case H5: staged changes in the root are refused, never dropped ---"
+RH5="$(new_wt_repo rh5)"; spawn_anchor AH5
+broker "$RH5" "$AH5" begin tA main aitask/tclean >/dev/null
+# (a) distinct staged and working edits of one file
+( cd "$RH5" && printf 'staged\n' > clean.txt && git add clean.txt && printf 'working\n' > clean.txt )
+assert_eq "H5a: staged + working edits are refused" "REPAIR_STAGED:1" \
+    "$(broker "$RH5" "$AH5" handoff-repair tA tclean -- clean.txt)"
+assert_eq "H5a: the staged content is still staged" "staged" "$( cd "$RH5" && git show :clean.txt )"
+assert_eq "H5a: the working content is still there" "working" "$(cat "$RH5/clean.txt")"
+assert_eq "H5a: the worktree is untouched" "clean" "$(cat "$RH5/aiwork/tclean/clean.txt")"
+assert_eq "H5a: no patch was written" "0" "$(patches_in "$RH5")"
+# (b) the working file matches HEAD again, but the index does not
+printf 'clean\n' > "$RH5/clean.txt"
+assert_eq "H5b: a staged-only change is refused, not nothing-to-hand-off" "REPAIR_STAGED:1" \
+    "$(broker "$RH5" "$AH5" handoff-repair tA tclean)"
+assert_dir_exists "H5: the reservation stays held" "$LOCKD"
+free_lock
+
+echo "--- Case H6: named paths are literal; directories are refused ---"
+RH6="$(new_wt_repo rh6)"; spawn_anchor AH6
+WH6="$RH6/aiwork/tclean"
+broker "$RH6" "$AH6" begin tA main aitask/tclean >/dev/null
+printf 'named\n' > "$RH6/fix[1].txt"
+printf 'unnamed\n' > "$RH6/fix1.txt"          # matches fix[1].txt as a glob
+out="$(broker "$RH6" "$AH6" handoff-repair tA tclean -- 'fix[1].txt')"
+assert_contains "H6: the literal name hands off" "HANDED_OFF:" "$out"
+assert_eq "H6: the named file arrived" "named" "$(cat "$WH6/fix[1].txt" 2>/dev/null)"
+assert_eq "H6: the unnamed glob match never entered the worktree" "no" \
+    "$([[ -e "$WH6/fix1.txt" ]] && echo yes || echo no)"
+assert_not_contains "H6: ...nor the patch" "fix1.txt" "$(cat "${out##*:}")"
+assert_eq "H6: the unnamed file stays in the root" "unnamed" "$(cat "$RH6/fix1.txt")"
+assert_eq "H6: the named one left the root" "no" "$([[ -e "$RH6/fix[1].txt" ]] && echo yes || echo no)"
+mkdir -p "$RH6/newdir"; printf 'x\n' > "$RH6/newdir/a.txt"
+assert_eq "H6: a directory argument is refused" "REPAIR_PATH_INVALID:newdir" \
+    "$(broker "$RH6" "$AH6" handoff-repair tA tclean -- newdir)"
+assert_eq "H6: ...and its file was not moved" "no" "$([[ -e "$WH6/newdir/a.txt" ]] && echo yes || echo no)"
+free_lock
+
+echo "--- Case H7: a symbolic link is refused before anything is written ---"
+RH7="$(new_wt_repo rh7)"; spawn_anchor AH7
+broker "$RH7" "$AH7" begin tA main aitask/tclean >/dev/null
+ln -s nowhere "$RH7/link"                       # dangling
+out="$(broker "$RH7" "$AH7" handoff-repair tA tclean -- link)"
+assert_eq "H7: a dangling link is a structured refusal" "REPAIR_PATH_SYMLINK:link" "$out"
+assert_eq "H7: no patch was written" "0" "$(patches_in "$RH7")"
+assert_eq "H7: the root link survives" "nowhere" "$(readlink "$RH7/link")"
+assert_eq "H7: nothing reached the worktree" "no" "$([[ -L "$RH7/aiwork/tclean/link" ]] && echo yes || echo no)"
+assert_dir_exists "H7: the reservation stays held" "$LOCKD"
+free_lock
+
+echo "--- Case H9: an ignored file at the destination is never touched ---"
+RH9="$(new_wt_repo rh9)"; spawn_anchor AH9
+WH9="$RH9/aiwork/tclean"
+broker "$RH9" "$AH9" begin tA main aitask/tclean >/dev/null
+# The task branch ignores local.cfg (committed after the merge, so the root
+# does not); the worktree holds someone's ignored local.cfg.
+( cd "$WH9" && printf 'local.cfg\n' > .gitignore && git add .gitignore && git commit -qm ignore ) >/dev/null 2>&1
+printf 'precious\n' > "$WH9/local.cfg"
+printf 'repair\n' > "$RH9/local.cfg"           # the repair creates the same path
+out="$(broker "$RH9" "$AH9" handoff-repair tA tclean -- local.cfg)"
+assert_eq "H9: an occupied destination is refused" "REPAIR_WORKTREE_DIRTY:1" "$out"
+assert_eq "H9: the existing destination bytes survive" "precious" "$(cat "$WH9/local.cfg" 2>/dev/null)"
+assert_eq "H9: the root keeps the repair" "repair" "$(cat "$RH9/local.cfg")"
+assert_eq "H9: no patch was written" "0" "$(patches_in "$RH9")"
+assert_dir_exists "H9: the reservation stays held" "$LOCKD"
+free_lock
+
+echo "--- Case H8: an unreadable repair is a structured refusal ---"
+RH8="$(new_wt_repo rh8)"; spawn_anchor AH8
+broker "$RH8" "$AH8" begin tA main aitask/tclean >/dev/null
+printf 'repaired\n' > "$RH8/clean.txt"; chmod 000 "$RH8/clean.txt"
+if [[ -r "$RH8/clean.txt" ]]; then
+    echo "SKIP: H8 (running as a user who can read mode-000 files)"
+else
+    assert_eq "H8: unreadable -> REPAIR_PATH_UNREADABLE" "REPAIR_PATH_UNREADABLE:clean.txt" \
+        "$(broker "$RH8" "$AH8" handoff-repair tA tclean -- clean.txt)"
+    assert_eq "H8: no patch was written" "0" "$(patches_in "$RH8")"
+fi
+chmod 644 "$RH8/clean.txt"
+free_lock
+
 echo "========================="
 echo "Results: $PASS/$TOTAL passed, $FAIL failed"
 [[ "$FAIL" -gt 0 ]] && exit 1

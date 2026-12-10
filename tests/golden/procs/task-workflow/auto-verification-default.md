@@ -59,17 +59,27 @@ For each target item, in order:
    - **CLI invocation** — the item names a script, subcommand, or `ait`
      verb → invoke via Bash and check exit code / output.
    - **TUI interaction** — TUIs like `ait brainstorm` / `ait monitor` →
-     spawn a detached tmux session, drive it with `tmux send-keys`,
-     capture pane content with `tmux capture-pane -p`. Reuse the
-     session-creation pattern at
-     `.aitask-scripts/lib/tmux_bootstrap.sh:158`;
-     `.aitask-scripts/monitor/monitor_app.py:84,1388` shows the
-     Textual-key → tmux-key mapping.
+     drive them on a **private tmux server that belongs to this run alone**,
+     never the live `-L ait` server and never the user's default server
+     (`aidocs/framework/tmux_gateway.md`). A `-L` socket name is per user, not
+     per project, so a name built from the task id would collide when two
+     projects verify the same task number at once. Take the name from the
+     run's scratch dir (below), which `mktemp` makes unique:
+     ```bash
+     printf 'ait_verify_%s\n' "$(basename "$vdir")" > "$vdir/socket"
+     ```
+     Shell state does not survive between tool calls, so every later call
+     reads it back — `export AITASKS_TMUX_SOCKET="$(cat "$vdir/socket")"` —
+     sources `.aitask-scripts/lib/tmux_exec.sh`, and sends every tmux command
+     through `ait_tmux` (`new-session -d`, `send-keys`, `capture-pane -p`),
+     never raw `tmux`. Target sessions with `ait_tmux_session_target` (exact
+     match, not prefix). `tests/lib/tmux_isolation.sh` is the worked pattern
+     for an isolated server.
    - **Test data fabrication** — when a verification needs seeded state,
-     create scratch files under
-     `${TMPDIR:-/tmp}/auto_verify_<task_id>_<idx>/` (cleaned at end).
-     Never mutate user-owned files in `aitasks/` / `aiplans/` other than
-     the checklist itself.
+     create scratch files under the run's scratch dir, made **once** per run:
+     `vdir="$(mktemp -d "${TMPDIR:-/tmp}/auto_verify_<task_id>_XXXXXX")"`
+     (removed at the end, step 4). Never mutate user-owned files in
+     `aitasks/` / `aiplans/` other than the checklist itself.
    - **Not automatable** — UX judgement, visual rendering, multi-screen
      flows → mark `defer` with a reason. No execution attempted.
 
@@ -80,13 +90,20 @@ For each target item, in order:
      ```bash
      ./.aitask-scripts/aitask_verification_parse.sh set <task_file> <idx> pass --note "auto: <one-line summary>"
      ```
-   - Pass criterion violated:
+   - Pass criterion violated — **only on reproducible evidence about the
+     behaviour**: the check ran to completion, the item's own criterion was
+     evaluated and is violated, and a second run gives the same result. An
+     autonomous `fail` files a bug with no human look, so it must not be able
+     to mean "my harness could not drive it":
      ```bash
      ./.aitask-scripts/aitask_verification_followup.sh --from <task_id> --item <idx>
      ```
      Parse `FOLLOWUP_CREATED` / `ORIGIN_AMBIGUOUS` / `ERROR` exactly as
      in `manual-verification.md` step 2 Fail branch.
-   - Cannot decide / blocked:
+   - Cannot decide / blocked — including every case where the harness, not
+     the behaviour, failed (a crash before the item was reached, an empty
+     capture, a timeout, a missing fixture) and a result that did not
+     reproduce on the second run; name which in the note:
      ```bash
      ./.aitask-scripts/aitask_verification_parse.sh set <task_file> <idx> defer --note "auto: <why blocked>"
      ```
@@ -136,8 +153,20 @@ For each target item, in order:
 
 ### 4. Cleanup
 
-Remove scratch dirs and any tmux sessions created during execution. Match
-the `## Cleanup` list in the plan file.
+Kill **only this run's** tmux server, and only when the recorded name is
+non-empty and starts with `ait_verify_` — a blank `AITASKS_TMUX_SOCKET` makes
+the gateway follow `$TMUX`, which is the user's own server:
+
+```bash
+sock="$(cat "$vdir/socket" 2>/dev/null)"
+case "$sock" in
+  ait_verify_?*) AITASKS_TMUX_SOCKET="$sock" bash -c \
+      'source .aitask-scripts/lib/tmux_exec.sh && ait_tmux kill-server' 2>/dev/null || true ;;
+esac
+rm -rf "$vdir"
+```
+
+Match the `## Cleanup` list in the plan file.
 
 ### 5. Commit plan file
 

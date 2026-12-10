@@ -367,6 +367,85 @@ run_helper "$envp"
 assert_eq_trim "(g2) they are defined-but-empty when not passed" \
     "task=[] plan=[]" "$(field "$OUT" DETAIL)"
 
+# --- (t) the hook runs under a wall-clock bound -----------------------------
+#
+# A hung probe must not hold Step 7 forever. The bound kills the hook's whole
+# process group, so a backgrounded child cannot survive it either: the hook
+# records that child's pid, and the test checks exactly that pid.
+echo "--- (t) a hook that hangs is stopped and reads as an error ---"
+slow="$(fresh_project 'resource_admission_command: ./slow.sh')"
+printf '%s\n' '#!/usr/bin/env bash' 'sleep 30 &' 'echo "$!" > child.pid' 'sleep 7' > "$slow/slow.sh"
+chmod +x "$slow/slow.sh"
+t0=$(date +%s)
+if OUT="$(cd "$slow" && AIT_RESOURCE_ADMISSION_TIMEOUT=1 "$HELPER" --task-id 42 2>/dev/null)"; then RC=0; else RC=$?; fi
+el=$(( $(date +%s) - t0 ))
+assert_eq_trim "(t1) a hung hook is an error verdict" "error" "$(field "$OUT" VERDICT)"
+assert_eq_trim "(t1) ...named command_timeout" "command_timeout" "$(field "$OUT" REASON)"
+assert_eq_trim "(t1) ...exit 2 (fail closed, never an admit)" "2" "$RC"
+assert_contains "(t1) ...and DETAIL names the bound" "within 1s" "$(field "$OUT" DETAIL)"
+TOTAL=$((TOTAL + 1))
+if [[ "$el" -le 4 ]]; then
+    PASS=$((PASS + 1)); echo "PASS: (t2) the bound fired in ${el}s, well under the hook's 7s"
+else
+    FAIL=$((FAIL + 1)); echo "FAIL: (t2) the hook ran ${el}s -- the bound did not fire"
+fi
+child="$(cat "$slow/child.pid" 2>/dev/null || true)"
+assert_eq_trim "(t3) fixture: the hook recorded its background child" "yes" \
+    "$([[ "$child" =~ ^[0-9]+$ ]] && echo yes || echo no)"
+TOTAL=$((TOTAL + 1))
+if [[ "$child" =~ ^[0-9]+$ ]] && kill -0 "$child" 2>/dev/null; then
+    FAIL=$((FAIL + 1)); echo "FAIL: (t3) the hook's background child $child outlived the bound"
+    kill "$child" 2>/dev/null || true
+else
+    PASS=$((PASS + 1)); echo "PASS: (t3) the hook's background child did not survive (whole group killed)"
+fi
+fast="$(fresh_project 'resource_admission_command: "true"')"
+if OUT="$(cd "$fast" && AIT_RESOURCE_ADMISSION_TIMEOUT=1 "$HELPER" --task-id 42 2>/dev/null)"; then RC=0; else RC=$?; fi
+assert_eq_trim "(t4) a fast hook under the same bound still admits" "admit" "$(field "$OUT" VERDICT)"
+own124="$(fresh_project 'resource_admission_command: "exit 124"')"
+run_helper "$own124" --task-id 42
+assert_eq_trim "(t5) a hook that itself exits 124 is command_error, not a timeout" \
+    "command_error" "$(field "$OUT" REASON)"
+# A hook whose stderr ends in a partial line (progress output, no newline):
+# bounded_run replays it immediately before its own marker, so the two share
+# one line. The timeout must still be recognised.
+glued="$(fresh_project 'resource_admission_command: ./glued.sh')"
+printf '%s\n' '#!/usr/bin/env bash' 'printf progress >&2' 'sleep 7' > "$glued/glued.sh"
+chmod +x "$glued/glued.sh"
+if OUT="$(cd "$glued" && AIT_RESOURCE_ADMISSION_TIMEOUT=1 "$HELPER" --task-id 42 2>/dev/null)"; then RC=0; else RC=$?; fi
+assert_eq_trim "(t7) unterminated hook stderr before the marker is still command_timeout" \
+    "command_timeout" "$(field "$OUT" REASON)"
+assert_eq_trim "(t7) ...exit 2" "2" "$RC"
+assert_contains "(t7) ...and the log keeps the hook's partial line" "progress" \
+    "$(cat "$glued/$(field "$OUT" LOG)" 2>/dev/null)"
+# The hook's two streams keep their written order in the log, so the reason
+# is the one written LAST, whichever stream carried it.
+mixed="$(fresh_project 'resource_admission_command: ./mixed.sh')"
+printf '%s\n' '#!/usr/bin/env bash' 'echo initial >&2' 'echo final' 'exit 2' > "$mixed/mixed.sh"
+chmod +x "$mixed/mixed.sh"
+run_helper "$mixed" --task-id 42
+assert_eq_trim "(t9) stderr then stdout: the later line is the reason" "final" "$(field "$OUT" DETAIL)"
+printf '%s\n' '#!/usr/bin/env bash' 'echo initial' 'echo final >&2' 'exit 2' > "$mixed/mixed.sh"
+run_helper "$mixed" --task-id 42
+assert_eq_trim "(t9) stdout then stderr: the later line is the reason" "final" "$(field "$OUT" DETAIL)"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "ADMISSION_REASON: first" >&2' 'echo "ADMISSION_REASON: second"' 'exit 2' > "$mixed/mixed.sh"
+run_helper "$mixed" --task-id 42
+assert_eq_trim "(t9) the later ADMISSION_REASON wins across streams" "second" "$(field "$OUT" DETAIL)"
+# The marker only counts on bounded_run's OWN stderr: a hook that prints the
+# marker text itself and exits 124 is not a timeout.
+fake="$(fresh_project 'resource_admission_command: ./fake.sh')"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "bounded_run: timed out after 60s" >&2' 'echo after >&2' 'exit 124' > "$fake/fake.sh"
+chmod +x "$fake/fake.sh"
+run_helper "$fake" --task-id 42
+assert_eq_trim "(t8) a marker that does not end stderr is command_error" \
+    "command_error" "$(field "$OUT" REASON)"
+for bad_t in 0 abc -3 ''; do
+    junk="$(fresh_project 'resource_admission_command: "true"')"
+    if OUT="$(cd "$junk" && AIT_RESOURCE_ADMISSION_TIMEOUT="$bad_t" "$HELPER" 2>/dev/null)"; then RC=0; else RC=$?; fi
+    assert_eq_trim "(t6) an unusable AIT_RESOURCE_ADMISSION_TIMEOUT='$bad_t' falls back to the default" \
+        "admit" "$(field "$OUT" VERDICT)"
+done
+
 # --- (h) NEGATIVE CONTROL ---------------------------------------------------
 #
 # Without this, every refusal assertion above could be passing on a helper that
@@ -456,6 +535,55 @@ for dir in "${PROFILE_DIRS[@]}"; do
     assert_contains "[$prof] the exit-3 branch reads DIAG:" 'DIAG:' "$branch"
     assert_contains "[$prof] the exit-3 branch parks (names its stop_reason)" \
         'stop_reason=resource_admission' "$branch"
+
+    # --- the classifier: exit status AND verdict, run for real -------------
+    #
+    # Extracted from the rendered procedure (the fenced block that prints
+    # ADMISSION_CLASS:) and run against (rc, output) pairs. Only a full admit
+    # may classify as admit.
+    cls_block="$(awk '
+        /^[[:space:]]*```/ { if (inb) { if (blk ~ /ADMISSION_CLASS:/) { printf "%s", blk; exit } blk=""; inb=0 } else inb=1; next }
+        inb { blk = blk $0 "\n" }' "$proc")"
+    TOTAL=$((TOTAL + 1))
+    if [[ -n "$cls_block" ]]; then
+        PASS=$((PASS + 1)); echo "PASS: [$prof] the classifier block was located"
+    else
+        FAIL=$((FAIL + 1)); echo "FAIL: [$prof] no fenced ADMISSION_CLASS block -- the classifier assertions below are vacuous"
+    fi
+    printf '%s\n' "$cls_block" > "$WORK/cls.sh"
+    classify() {   # classify <rc> <output>
+        CLS_RC="$1" CLS_OUT="$2" bash -c 'set -euo pipefail; rc="$CLS_RC"; out="$CLS_OUT"; . "$0"' "$WORK/cls.sh" \
+            | sed -n 's/^ADMISSION_CLASS://p'
+    }
+    full_admit=$'VERDICT:admit\nREASON:admitted\nDETAIL:ok\nLOG:/x'
+    assert_eq_trim "[$prof] cls: 0 + full admit -> admit" "admit" "$(classify 0 "$full_admit")"
+    assert_eq_trim "[$prof] cls: 0 + none_configured -> admit" "admit" \
+        "$(classify 0 $'VERDICT:admit\nREASON:none_configured\nDETAIL:x\nLOG:(none)')"
+    assert_eq_trim "[$prof] cls: 0 + DETAIL only -> incomplete" "incomplete" "$(classify 0 'DETAIL:half')"
+    assert_eq_trim "[$prof] cls: 0 + VERDICT:admit without REASON -> incomplete" "incomplete" "$(classify 0 'VERDICT:admit')"
+    assert_eq_trim "[$prof] cls: 0 + VERDICT:refuse -> incomplete" "incomplete" "$(classify 0 $'VERDICT:refuse\nREASON:refused')"
+    assert_eq_trim "[$prof] cls: 1 + VERDICT:admit -> incomplete" "incomplete" "$(classify 1 "$full_admit")"
+    assert_eq_trim "[$prof] cls: 0 + two VERDICT lines -> incomplete" "incomplete" \
+        "$(classify 0 $'VERDICT:admit\nVERDICT:admit\nREASON:admitted')"
+    assert_eq_trim "[$prof] cls: 1 + refuse -> refuse" "refuse" "$(classify 1 $'VERDICT:refuse\nREASON:refused')"
+    assert_eq_trim "[$prof] cls: 2 + error -> error" "error" "$(classify 2 $'VERDICT:error\nREASON:command_timeout')"
+    assert_eq_trim "[$prof] cls: 3 + DIAG -> infra" "infra" "$(classify 3 $'LOG:(none)\nDIAG:bad arg')"
+    assert_eq_trim "[$prof] cls: 3 without DIAG -> incomplete" "incomplete" "$(classify 3 'LOG:(none)')"
+    assert_eq_trim "[$prof] cls: 137 + empty -> incomplete" "incomplete" "$(classify 137 '')"
+    assert_eq_trim "[$prof] cls: 0 + admit with REASON:refused -> incomplete" "incomplete" \
+        "$(classify 0 $'VERDICT:admit\nREASON:refused\nDETAIL:x')"
+    assert_eq_trim "[$prof] cls: 0 + admit then an empty VERDICT line -> incomplete" "incomplete" \
+        "$(classify 0 $'VERDICT:admit\nVERDICT:\nREASON:admitted')"
+    assert_eq_trim "[$prof] cls: 0 + two REASON lines -> incomplete" "incomplete" \
+        "$(classify 0 $'VERDICT:admit\nREASON:admitted\nREASON:refused')"
+    assert_eq_trim "[$prof] cls: 2 + error with REASON:admitted -> incomplete" "incomplete" \
+        "$(classify 2 $'VERDICT:error\nREASON:admitted')"
+    assert_eq_trim "[$prof] cls: 2 + error/command_error -> error" "error" \
+        "$(classify 2 $'VERDICT:error\nREASON:command_error')"
+    assert_eq_trim "[$prof] cls: 3 + REASON:not_scalar + DIAG -> infra" "infra" \
+        "$(classify 3 $'REASON:not_scalar\nLOG:(none)\nDIAG:list')"
+    assert_eq_trim "[$prof] cls: 3 + a VERDICT line -> incomplete" "incomplete" \
+        "$(classify 3 $'VERDICT:admit\nDIAG:x')"
 
     # --- stderr is never merged into the data channel ---------------------
     assert_not_contains "[$prof] no fenced command merges stderr into stdout" \

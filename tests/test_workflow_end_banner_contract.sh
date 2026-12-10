@@ -184,6 +184,10 @@ planning.md|That procedure records the approval (audit only
 manual-verification.md|or ends the workflow early when the user chooses
 parallel-admission.md|no verdict ever ends the workflow on its own
 risk-mitigation-followup.md|release lock, end workflow) — see the Step 7 dispatch
+SKILL.md|carry the outcome *`fail` caused by this task — fix bound reached* to the release decision below, exactly as for a gate
+SKILL.md|do **not** end the workflow or run the Task Abort Procedure from here
+build-verification.md|This procedure never asks and never ends the workflow
+build-verification.md|`aitask-pickweb` hold no reservation and abort instead
 # --- no task number yet: not a workflow run (workflow-end.md Rules) ---
 aitask-pickrem/SKILL.md.j2|This skill will NOT work without a task ID argument
 aitask-pickweb/SKILL.md.j2|This skill will NOT work without a task ID argument

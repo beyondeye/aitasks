@@ -351,10 +351,12 @@ what "Proceed" does with them:
 rows for presentation; the complete check output is kept as
 `premise_decision.protocol`, and planning reviews every row of it **first, on
 every planning path** (before the verify path's terminal step), recording a
-`## Premise review` section whose `Evidence rows reviewed: <n>` equals the
-protocol's row count. A guard after Save Plan checks it, and the replan advance
-refuses without it — an advance past evidence nobody reviewed is the one outcome
-this mechanism must never produce.
+`## Premise review` section with a verdict line per evidence row. A guard after
+Save Plan checks the section exists, and the replan advance checks it again
+before advancing. Both checks are run by the agent from the procedure text. No
+script verifies the review, `advance` does not read the plan, and neither check
+can prove every row was covered. An advance past evidence nobody reviewed is the
+one outcome this mechanism must never produce.
 
 **Headless profiles only report.** A non-interactive profile displays the
 evidence and continues: it never prompts, never advances, never postpones —

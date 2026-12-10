@@ -68,6 +68,17 @@ that runs out of memory mid-verification, so a broken hook parks the task
 instead of waving it through. Fixing or clearing
 `resource_admission_command` is always enough to unblock the task.
 
+### Time limit
+
+The command gets 60 seconds. One that has not finished by then is stopped,
+together with the other processes in its process group, and counts as *could not decide*: the
+task is parked, and the message says the hook did not finish in time. To allow
+longer, set `AIT_RESOURCE_ADMISSION_TIMEOUT` to a whole number of seconds in the
+environment the agent runs in. A value that is not a positive whole number is
+ignored, and the 60-second limit applies.
+
+The command runs with no terminal input, so it cannot prompt for an answer.
+
 ## Telling the user why
 
 Print an `ADMISSION_REASON:` line and it is shown with the stop:

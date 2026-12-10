@@ -341,6 +341,7 @@ Update the external plan file as you progress:
 **Build verification (if configured):**
 - Execute the **Build Verification Procedure** (see `.claude/skills/task-workflow/build-verification.md`) with `config_key=verify_build` and `task_id`. It runs the configured command(s) through `aitask_run_project_command.sh` — the same exit contract the `build_verified` gate verifier applies — and returns `build_verdict` (`pass` | `fail` | `skip` | `none`) and `build_log`.
 - Do **not** re-derive the run-and-branch rules here. In particular, an opted-in command's did-not-run exit is a `skip`, not a build failure, and the procedure owns that decision. This skill records no `build_verified` gate for the legacy path, so `build_verdict` is consumed for display and for the Final Implementation Notes only.
+- **`build_fix_exhausted`** — the procedure's 3 fix rounds ran out on a failure this task caused. Do **not** commit: trigger the **Abort Procedure** instead of committing broken code, the same rule as for tests that cannot be fixed, naming the build failure and `build_log` in its reason.
 
 ### Step 9: Auto-Commit
 

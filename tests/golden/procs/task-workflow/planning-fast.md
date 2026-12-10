@@ -153,9 +153,9 @@ Use the `EnterPlanMode` tool to enter Claude Code's plan mode.
 1. Read the evidence from **`premise_decision.protocol` — never from the shortened list the Step 3 question showed**, which caps its rows for presentation.
 2. Inspect **every** evidence row: for a `CHANGED` path, `git log --oneline <baseline>..<checked> -- ":(literal)<path>"` (the two shas are the protocol's `BASELINE:` and `CHECKED:`); for a `DELETED` path, its culprit commit; for an `UNKNOWN` row, its reason (see `premise-staleness.md` "Evidence classes").
 3. Re-check the task's premise against what changed, and fold the consequences into the plan (the verify path updates the existing plan; a new plan is designed with them).
-4. Record a `## Premise review` section in the plan: **every** evidence row with a one-line verdict each, and the line `Evidence rows reviewed: <n>`, where `<n>` equals the protocol's evidence-row count (`CHANGED:` + `DELETED:` + `UNKNOWN:` lines).
+4. Record a `## Premise review` section in the plan: **every** evidence row (`CHANGED:` + `DELETED:` + `UNKNOWN:` lines of the protocol) with a one-line verdict each.
 
-The baseline advances to `premise_decision.checked` once this plan is approved, so a row left unreviewed would be marked reviewed. The **Premise-review guard** after **Save Plan to External File** checks the section exists, and the advance itself refuses without it (`premise-staleness.md`).
+The baseline advances to `premise_decision.checked` once this plan is approved, so a row left unreviewed would be marked reviewed. The **Premise-review guard** after **Save Plan to External File** checks that the section exists, and the replan advance in `premise-staleness.md` checks it again before advancing. Both are checks you run: no script verifies the review, and neither check can tell whether it covers every row — that completeness is on you.
 
 **If entering from the "Verify plan" path in 6.0:** Start by reading the existing plan file. Then explore the current codebase to check if the plan's assumptions, file paths, and approach are still valid. Focus on identifying what changed since the plan was written. Update the plan if needed, or confirm it is still sound. When `premise_decision.choice` is `replan`, this verification **includes** the Premise evidence review above: the plan must carry its `## Premise review` section before you go on. Then — **do not `ExitPlanMode` yet** — run the shared **End-of-planning terminal step** at the bottom of this §6.1. It decides at runtime whether this task is risk-gated; when it is, re-run the Risk Evaluation Procedure even if the existing plan already has a `## Risk` section (re-check it against the possibly-changed plan and update it in place). Only after the terminal step completes, `ExitPlanMode`.
 
@@ -163,7 +163,7 @@ The baseline advances to `premise_decision.checked` once this plan is approved, 
 
 When the verify path is taken (either via the `"verify"` profile setting that returned `DECISION:VERIFY` or `ASK_STALE → Verify now`, or via the interactive "Verify plan" option), a fresh `plan_verified` entry must be appended to the external plan file. This is the signal future picks use to decide whether to re-verify.
 
-Sequence (runs inside the **Save Plan to External File** section, after the externalize helper emits `EXTERNALIZED:` / `OVERWRITTEN:` but before the `./ait git add`):
+Sequence (runs inside the **Save Plan to External File** section, after the externalize helper emits `EXTERNALIZED:` / `OVERWRITTEN:` but before the plan commit — the scoped `aitask_task_commit.sh` call in `plan-externalization.md`):
 
 1. Execute the **Model Self-Detection Sub-Procedure** (see `model-self-detection.md`) to obtain `agent_string` (e.g., `claudecode/opus4_6`).
 1b. Set `detected_agent_string` = `agent_string` so downstream procedures (Step 7 Agent Attribution, Step 9b Satisfaction Feedback) can reuse the resolved value instead of re-detecting.
@@ -254,10 +254,7 @@ While in plan mode:
       plan awaiting implementation. (A no-op when the task never carried one.)
       Its cross-repo twin — the demotion in `cross-repo-child-assignment.md`
       Step 4 — clears it for the same reason; the two sites must not drift.
-    - **IMPORTANT:** Release the parent task lock since only child tasks should be locked during child implementation:
-      ```bash
-      ./.aitask-scripts/aitask_lock.sh --unlock <parent_num> 2>/dev/null || true
-      ```
+    - **IMPORTANT:** Release the parent task lock since only child tasks should be locked during child implementation: release `<parent_num>`'s lock via the **Lock Release Procedure** (see `lock-release.md`).
       Parent task locking/unlocking should be left to the user via `ait board` or `ait lock`. Only child tasks should be automatically locked when picked for implementation.
     - **Write implementation plans for ALL child tasks** before proceeding:
       - For each child task created, write a plan file to `aiplans/p<parent>/p<parent>_<child>_<name>.md`
@@ -380,7 +377,7 @@ When creating child tasks, each task file MUST include detailed context that ena
 
 **If running in Claude Code,** execute the **Plan Externalization Procedure** (see `plan-externalization.md`) immediately after `ExitPlanMode` and before proceeding to the Checkpoint. Claude Code's `EnterPlanMode` writes the plan to an internal file at `~/.claude/plans/<random>.md` and `ExitPlanMode` does **not** copy it to `aiplans/` automatically — the procedure file details the externalize helper, output parsing, and error handling. Other code agents write plans directly to `aiplans/` and skip this step.
 
-**Verify-path append reminder:** If you arrived here via the verify path (profile `"verify"` resolved to `DECISION:VERIFY` / `ASK_STALE → Verify now`, or the interactive "Verify plan" option), after the externalize helper emits `EXTERNALIZED:` / `OVERWRITTEN:` and **before** you run `./ait git add aiplans/<plan_file>`, run the plan-verified append step described in §6.1 ("After `ExitPlanMode` on the verify path"). The append modifies the plan file in place so the subsequent commit picks it up in the same commit.
+**Verify-path append reminder:** If you arrived here via the verify path (profile `"verify"` resolved to `DECISION:VERIFY` / `ASK_STALE → Verify now`, or the interactive "Verify plan" option), after the externalize helper emits `EXTERNALIZED:` / `OVERWRITTEN:` and **before** the plan commit (`plan-externalization.md`), run the plan-verified append step described in §6.1 ("After `ExitPlanMode` on the verify path"). The append modifies the plan file in place so the subsequent commit picks it up in the same commit.
 
 If the externalize helper reports `NOT_FOUND:no_internal_files` / `no_internal_dir`, fall back to writing the plan manually with the Write tool using the naming convention and metadata header below. These subsections remain the source of truth for the plan file format regardless of how it is created.
 
@@ -458,14 +455,13 @@ grep -q '^## Risk' aiplans/<plan_file> && echo "RISK_OK" || echo "RISK_MISSING"
 - `RISK_OK` → the end-of-planning Risk Evaluation ran; proceed to the Checkpoint.
 - `RISK_MISSING` → the §6.1 End-of-planning terminal step was skipped on this risk-gated path. Do **not** proceed. Re-enter plan mode (`EnterPlanMode`), run the **Risk Evaluation Procedure** and the **Risk-Mitigation design** step now, `ExitPlanMode`, and re-run **Save Plan to External File** so the `## Risk` section is persisted.
 
-**Premise-review guard (NON-SKIPPABLE when replanning — verifies the §6.1 Premise evidence review ran):** Applies only when `premise_decision.choice` is `replan`; skip it otherwise. Before proceeding to the Checkpoint, confirm the externalized plan carries the review and that it covers every evidence row:
+**Premise-review guard (NON-SKIPPABLE when replanning — verifies the §6.1 Premise evidence review ran):** Applies only when `premise_decision.choice` is `replan`; skip it otherwise. Before proceeding to the Checkpoint, confirm the externalized plan carries the review:
 
 ```bash
 grep -c '^## Premise review' aiplans/<plan_file>
-sed -n 's/^Evidence rows reviewed: \([0-9][0-9]*\)$/\1/p' aiplans/<plan_file>
 ```
 
-The first must print `1` and the second the protocol's evidence-row count. Otherwise the review was skipped or partial: do **not** proceed — re-enter plan mode (`EnterPlanMode`), complete the **Premise evidence review** over the full `premise_decision.protocol`, `ExitPlanMode`, and re-run **Save Plan to External File**.
+It must print `1`. This proves the section exists, not that it is complete — before going on, also confirm it has a verdict line for every evidence row of `premise_decision.protocol`. Otherwise the review was skipped or partial: do **not** proceed — re-enter plan mode (`EnterPlanMode`), complete the **Premise evidence review** over the full `premise_decision.protocol`, `ExitPlanMode`, and re-run **Save Plan to External File**.
 
 ## Checkpoint (after plan is saved)
 

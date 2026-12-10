@@ -58,11 +58,20 @@ Scan the following sources in order and write de-duplicated bullets to a temp fi
 4. **Diff scan of Step 8 commits** — run `git log --oneline --grep "(t<task_id>)" -n 20` to list commits just made for this task; for each, run `git show --name-only --format= <hash>` and collect the unique file set. For each file matching a known interactive surface, emit a `TODO: verify <file> end-to-end in tmux` bullet:
    - Interactive surfaces: files under `.aitask-scripts/board/`, files whose names contain `tui`, `brainstorm`, `codebrowser`, `monitor`, `stats`, `walker`, `switcher`; `.py` files that `import textual`; shell scripts that call `fzf` or `gum` (grep the file).
 
-If all four sources yield zero candidates, write a single stub line: `TODO: define verification for t<task_id>`.
+If all four sources yield zero candidates, leave `<tmp_checklist>` **empty** — never write a placeholder such as a `TODO:` stub. A placeholder would be offered as a candidate and could seed a follow-up whose only item says nothing.
 
 ### 4. User review
 
-Display the assembled candidate bullets to the user as a numbered list (output them as plain text before the prompt, not inside option labels).
+**If `<tmp_checklist>` is empty** (no candidates were found), say so plainly and use `AskUserQuestion`:
+- Question: "No candidate items were found for a manual-verification follow-up. Does this task still need one to cover behavior only a human can validate?"
+- Header: "Manual verify"
+- Options:
+  - "No, skip (Recommended)" (description: "Proceed to Step 9 without creating a follow-up")
+  - "Yes, I'll write the items" (description: "Write the checklist yourself, then create the follow-up")
+
+"No, skip" → return to the caller (proceed to Step 9). "Yes, I'll write the items" → tell the user the `<tmp_checklist>` path and ask them to write one item per line with the Read/Edit tools; after they confirm, re-read the file and go to step 5.
+
+**Otherwise**, display the assembled candidate bullets to the user as a numbered list (output them as plain text before the prompt, not inside option labels).
 
 Then use `AskUserQuestion`:
 - Question: "Does this task need a manual-verification follow-up to cover behavior only a human can validate? Candidate checklist items were discovered above."
@@ -78,7 +87,7 @@ Then use `AskUserQuestion`:
 
 ### 5. Seed the follow-up task
 
-On either "Yes" option (after any edits):
+On any "Yes" option (after any edits), first re-read `<tmp_checklist>`. If it holds no non-blank line, do **not** create the task: say "The checklist is empty — nothing to seed a follow-up with." and return to step 4.
 
 ```bash
 ./.aitask-scripts/aitask_create_manual_verification.sh \

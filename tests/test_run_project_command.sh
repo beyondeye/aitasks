@@ -338,7 +338,9 @@ test_cross_path_parity() {
 # ordinary outcomes here -- so the rejected capture shape cannot reach the second
 # line. REACHED_END below is what makes that failure loud instead of a silently
 # shorter result set.
-DOC_INVOCATION='if bv_out="$(./.aitask-scripts/aitask_run_project_command.sh verify_build --task-id <task_id>)"; then'
+# The procedure takes the key as its `config_key` input; the driver below runs
+# it with the default key, verify_build.
+DOC_INVOCATION='if bv_out="$(./.aitask-scripts/aitask_run_project_command.sh "<config_key>" --task-id <task_id>)"; then'
 
 test_documented_flow() {
     echo "=== Test 5: end-to-end flow through the documented invocation ==="

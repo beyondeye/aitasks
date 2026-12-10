@@ -16,7 +16,7 @@
 #   4.   Re-entry Routing resolves branches from the PLAN HEADER (never the
 #        profile), fails closed on an unsafe ref, and dispatches the right
 #        remote check per route (Defect 2).
-#   5.   merge-target-sync.md is fast-forward-only and never reverts the task.
+#   5.   merge-target-sync.md syncs only through the broker and never reverts the task.
 #   6.   Rendered zero-footprint: plan-approved-stop.md emits no gate-recording
 #        machinery under a non-recording profile.
 #   7.   remote-drift-check.md has a parsing rule for every token in the
@@ -192,8 +192,12 @@ guards_merge_target_sync() {
     sync="$(cat "$WF/merge-target-sync.md")"
 
     assert_contains "sync-uses-unsynced-flag" '--unsynced' "$sync"
-    assert_contains "sync-is-fast-forward-only" 'git merge --ff-only' "$sync"
-    assert_contains "sync-asserts-symbolic-ref" 'git symbolic-ref --short HEAD' "$sync"
+    # The sync runs through the merge broker, under the merge mutex; the
+    # fast-forward-only rule is enforced (and tested) in the broker's
+    # sync-target verb - tests/test_merge_lock_broker.sh cases S2/S3.
+    assert_contains "sync-routes-through-broker" \
+        'aitask_merge_task.sh sync-target "<task_id>" "$output_branch"' "$sync"
+    assert_not_contains "sync-no-raw-checkout-in-shared-root" 'git checkout' "$sync"
     assert_contains "sync-refuses-on-divergence" 'Do **not** rebase, reset, force' "$sync"
     # A POSTIMPL stop must never revert reviewed, committed work to Ready.
     assert_not_contains "sync-never-reverts-task" '--status Ready' "$sync"
@@ -319,7 +323,11 @@ guards_drift_protocol_coverage() {
     step2="$(slice_between "$proc" '2. **Run the helper' '3. **Parse each run')"
     step3="$(slice_between "$proc" '3. **Parse each run' '4. **AskUserQuestion')"
     step4="$(slice_between "$proc" '4. **AskUserQuestion' '5. **Branches:**')"
-    step5="$(slice_between "$proc" '5. **Branches:**' '## Notes')"
+    step5="$(slice_between "$proc" '5. **Branches:**' '## Classifying a helper run')"
+    # The run classification is a named section, shared with
+    # merge-target-sync.md; step 3 must route through it.
+    local classify_sec
+    classify_sec="$(slice_between "$proc" '## Classifying a helper run' '## Notes')"
 
     # Backtick-prefixed so `OVERLAP` is not satisfied by `NO_OVERLAP`.
     while IFS= read -r tok; do
@@ -332,7 +340,9 @@ guards_drift_protocol_coverage() {
     assert_eq_trim "drift-procedure-captures-exit-status" "2" \
         "$(printf '%s\n' "$step2" | grep -cF 'echo "DRIFT_RC:$drift_rc"')"
     assert_contains "drift-procedure-ahead-without-verdict-is-incomplete" \
-        '`AHEAD:<n>` with no verdict after it' "$step3"
+        '`AHEAD:<n>` with no verdict after it' "$classify_sec"
+    assert_contains "drift-procedure-step3-classifies-via-shared-section" \
+        '**`## Classifying a helper run`**' "$step3"
 
     extract_rule="$(slice_between "$proc" '- `EXTRACT_FAILED` (exit 3), **on either pass**' '- **Incomplete run')"
     incomplete_rule="$(slice_between "$proc" '- **Incomplete run, on either pass**' '`OVERLAP` means')"
@@ -517,9 +527,9 @@ negctrl "pa-postimpl-explains-the-omission" "$WF/SKILL.md" \
     's|The \*\*Parallel-Admission Preflight\*\* is omitted here|The preflight is BROKEN here|' \
     's|The preflight is BROKEN here|The **Parallel-Admission Preflight** is omitted here|'
 
-negctrl "sync-is-fast-forward-only" "$WF/merge-target-sync.md" \
-    's|git merge --ff-only|git merge --BROKEN|g' \
-    's|git merge --BROKEN|git merge --ff-only|g'
+negctrl "sync-routes-through-broker" "$WF/merge-target-sync.md" \
+    's|aitask_merge_task.sh sync-target|aitask_merge_task.sh sync-BROKEN|g' \
+    's|aitask_merge_task.sh sync-BROKEN|aitask_merge_task.sh sync-target|g'
 
 # Insert a single whole line and delete that same whole line — an exact
 # inverse. A blank-out inverse (s|…||) would leave a stray empty line behind.

@@ -30,7 +30,7 @@
 # The hook's own output goes to the LOG, never here:
 #
 #   VERDICT:admit|refuse|error      -- ABSENT on exit 3 (see EXIT below)
-#   REASON:none_configured|admitted|refused|command_malformed|command_error|not_scalar
+#   REASON:none_configured|admitted|refused|command_malformed|command_error|command_timeout|not_scalar
 #                                   -- not_scalar covers the two shapes that
 #                                      resolve to NO scalar: a list of any
 #                                      length, and an indented block. A value
@@ -85,6 +85,19 @@
 #   parse failure is `command_malformed` (error) -- never a refusal. Same
 #   reasoning as run_project_command_key's malformed handling.
 #
+# TIMEOUT. The hook runs through lib/bounded_run.py: its own process group,
+# stdin /dev/null, nothing can prompt, and the WHOLE group is killed when the
+# bound expires, so a hung probe cannot hold Step 7 forever. The bound is
+# AIT_RESOURCE_ADMISSION_TIMEOUT seconds when that is a positive integer, else
+# RESOURCE_ADMISSION_DEFAULT_TIMEOUT (60). Expiry is `command_timeout` (error,
+# exit 2) -- fail closed, never an admit. No usable Python to run the bound is
+# an infrastructure error (exit 3): the hook is never run unbounded.
+# The hook's stderr is merged into its stdout INSIDE the bounded child, before
+# bounded_run captures anything, so the log keeps the order the hook wrote in
+# (which ADMISSION_REASON / last line wins depends on it). bounded_run's own
+# stderr then carries only its diagnostics, captured apart: expiry is exit 124
+# AND that stream ending with the marker line, which no hook output can reach.
+#
 # ENVIRONMENT HANDED TO THE HOOK -- the whole contract, nothing else:
 #
 #     AIT_RESOURCE_ADMISSION_TASK_ID     the --task-id value ("" when absent)
@@ -106,6 +119,8 @@ source "$SCRIPT_DIR/lib/terminal_compat.sh"
 source "$SCRIPT_DIR/lib/yaml_utils.sh"
 # shellcheck source=lib/gate_verifier_lib.sh
 source "$SCRIPT_DIR/lib/gate_verifier_lib.sh"   # project_config_values()
+# shellcheck source=lib/python_resolve.sh
+source "$SCRIPT_DIR/lib/python_resolve.sh"      # resolve_python (bounded_run.py)
 
 # The project_config.yaml key. One key, one command.
 RESOURCE_ADMISSION_KEY="resource_admission_command"
@@ -115,6 +130,9 @@ RESOURCE_ADMISSION_REFUSE_EXIT=2
 
 # Ceiling for a sanitized one-line field (DETAIL / DIAG).
 RESOURCE_ADMISSION_DETAIL_MAX=200
+
+# Wall-clock bound on the hook, in seconds (see TIMEOUT above).
+RESOURCE_ADMISSION_DEFAULT_TIMEOUT=60
 
 CONFIG_FILE="aitasks/metadata/project_config.yaml"
 
@@ -302,10 +320,44 @@ if ! bash -n -c "$command_str" 2>>"$log_path"; then
         "malformed $RESOURCE_ADMISSION_KEY (cannot parse): $command_str" 2
 fi
 
+timeout_s="${AIT_RESOURCE_ADMISSION_TIMEOUT:-}"
+if ! [[ "$timeout_s" =~ ^[0-9]{1,6}$ ]] || [[ "$(( 10#$timeout_s ))" -eq 0 ]]; then
+    timeout_s="$RESOURCE_ADMISSION_DEFAULT_TIMEOUT"
+fi
+timeout_s="$(( 10#$timeout_s ))"
+
+bounded_py="$(resolve_python)"
+if [[ -z "$bounded_py" ]] ||
+        ! "$bounded_py" -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1; then
+    diag_exit "no usable Python to run $RESOURCE_ADMISSION_KEY under its ${timeout_s}s bound (resolved: '${bounded_py}') -- run 'ait setup'"
+fi
+
+err_path="$(mktemp "${TMPDIR:-/tmp}/aitask_resource_admission_err_XXXXXX")" \
+    || diag_exit "cannot create a temporary file for $RESOURCE_ADMISSION_KEY's stderr"
+trap 'rm -f "$err_path"' EXIT
+
+# The wrapper shell points its stderr at its stdout, then execs the hook's own
+# `bash -c "$command_str"` (same argv, same $0 as running it directly), so both
+# hook streams share one pipe and arrive in the order they were written.
+# bounded_run's stderr -- its diagnostics only -- goes to $err_path and is
+# appended after the hook's output.
 rc=0
+# shellcheck disable=SC2016  # $1 is expanded by the wrapper shell, not here
 AIT_RESOURCE_ADMISSION_TASK_ID="$task_id" \
 AIT_RESOURCE_ADMISSION_PLAN_FILE="$plan_file" \
-    bash -c "$command_str" >> "$log_path" 2>&1 || rc=$?
+    "$bounded_py" "$SCRIPT_DIR/lib/bounded_run.py" --timeout "$timeout_s" --noninteractive -- \
+        bash -c 'exec 2>&1; exec bash -c "$1"' bash "$command_str" \
+        >> "$log_path" 2> "$err_path" || rc=$?
+cat "$err_path" >> "$log_path"
+
+# 124 alone is not proof: a hook may exit 124 itself. The bound fired when its
+# own stderr ENDS with the marker and its newline (the last len+1 bytes; $( )
+# drops the newline). No hook output reaches that stream.
+timeout_marker="bounded_run: timed out after ${timeout_s}s"
+if [[ $rc -eq 124 ]] && [[ "$(tail -c "$(( ${#timeout_marker} + 1 ))" "$err_path")" == "$timeout_marker" ]]; then
+    emit error command_timeout \
+        "$RESOURCE_ADMISSION_KEY did not finish within ${timeout_s}s (AIT_RESOURCE_ADMISSION_TIMEOUT) and was stopped" 2
+fi
 
 # The hook's human-readable reason: its own namespaced line if it gave one,
 # else its last word on the matter, else empty.

@@ -31,6 +31,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/terminal_compat.sh"
 # shellcheck source=lib/merge_lock.sh
 source "$SCRIPT_DIR/lib/merge_lock.sh"
+# shellcheck source=lib/python_resolve.sh
+source "$SCRIPT_DIR/lib/python_resolve.sh"   # resolve_python (sync-target's bounded fetch)
 
 verdict()  { printf '%s\n' "$*"; }            # stdout: the data channel
 progress() { printf '%s\n' "$*" >&2; }        # stderr: human progress
@@ -134,11 +136,48 @@ _release_and_verdict() {
     exit 0
 }
 
+# _acquire_with_wait <lock_dir> <wait_secs> <attempt_fn> [args...] — the long,
+# jittered poll (merge_lock.sh delta 4) shared by `begin` and `sync-target`.
+# <attempt_fn> is called as `<attempt_fn> <lock_dir> [args...]` and returns 0
+# once it holds what it wants. The first attempt is immediate, each sleep is
+# clamped to the remaining budget so the last attempt lands at the deadline, and
+# one WAITING line marks each poll. Returns 0 on success, 1 when the budget ran
+# out; sets _ACQ_WAITED (seconds) either way.
+_ACQ_WAITED=0
+_acquire_with_wait() {
+    local d="$1" wait_secs="$2" fn="$3"; shift 3
+    local poll_ms start deadline now remaining delay_ms holder
+    poll_ms="$(_seam_poll_ms)"
+    start=$(date +%s)
+    deadline=$(( start + wait_secs ))
+    _ACQ_WAITED=0
+    if "$fn" "$d" "$@"; then return 0; fi
+    while :; do
+        now=$(date +%s)
+        remaining=$(( deadline - now ))
+        [[ "$remaining" -gt 0 ]] || break
+        holder="$(merge_lock_read "$d" task_id)"
+        [[ -n "$holder" ]] || holder="unknown"
+        progress "WAITING:$holder:$(( now - start ))"
+        merge_lock_poll_delay_ms "$poll_ms"
+        delay_ms="$_MERGE_LOCK_POLL_DELAY_MS"
+        [[ "$delay_ms" -le $(( remaining * 1000 )) ]] || delay_ms=$(( remaining * 1000 ))
+        sleep "$(( delay_ms / 1000 )).$(printf '%03d' $(( delay_ms % 1000 )))"
+        if "$fn" "$d" "$@"; then
+            _ACQ_WAITED=$(( $(date +%s) - start ))
+            return 0
+        fi
+    done
+    _ACQ_WAITED=$(( $(date +%s) - start ))
+    return 1
+}
+
 # _begin_attempt <lock_dir> <task_id> <out_branch> <task_branch> — one acquire
 # attempt, then the same-owner re-entry: a reservation this task and session
 # already hold (a repeated begin after a lost response) is ours to resume, not
 # a holder to wait on. A different session on the same task id still fails
 # merge_lock_authorize and stays busy.
+# shellcheck disable=SC2329  # invoked indirectly (attempt fn / EXIT trap)
 _begin_attempt() {
     local d="$1" task_id="$2"
     merge_lock_acquire "$task_id" "$3" "$4" "merge lock" && return 0
@@ -201,29 +240,10 @@ cmd_begin() {
     if _seam_lock_disabled; then
         :
     else
-        # Long, jittered poll (merge_lock.sh delta 4): the first attempt is
-        # immediate, each sleep is clamped to the remaining budget so the last
-        # attempt lands at the deadline, and one WAITING line marks each poll.
-        local poll_ms start deadline now remaining delay_ms holder acquired=0
-        poll_ms="$(_seam_poll_ms)"
-        start=$(date +%s)
-        deadline=$(( start + wait_secs ))
-        _begin_attempt "$dir" "$task_id" "$out_branch" "$task_branch" && acquired=1
-        while [[ "$acquired" -eq 0 ]]; do
-            now=$(date +%s)
-            remaining=$(( deadline - now ))
-            [[ "$remaining" -gt 0 ]] || break
-            holder="$(merge_lock_read "$dir" task_id)"
-            [[ -n "$holder" ]] || holder="unknown"
-            progress "WAITING:$holder:$(( now - start ))"
-            merge_lock_poll_delay_ms "$poll_ms"
-            delay_ms="$_MERGE_LOCK_POLL_DELAY_MS"
-            [[ "$delay_ms" -le $(( remaining * 1000 )) ]] || delay_ms=$(( remaining * 1000 ))
-            sleep "$(( delay_ms / 1000 )).$(printf '%03d' $(( delay_ms % 1000 )))"
-            _begin_attempt "$dir" "$task_id" "$out_branch" "$task_branch" && acquired=1
-        done
-        if [[ "$acquired" -eq 0 ]]; then
-            waited=$(( $(date +%s) - start ))
+        local holder
+        if ! _acquire_with_wait "$dir" "$wait_secs" _begin_attempt \
+                "$task_id" "$out_branch" "$task_branch"; then
+            waited="$_ACQ_WAITED"
             holder="$(merge_lock_read "$dir" task_id)"
             [[ -n "$holder" ]] || holder="unknown"
             verdict "BUSY:$holder:$waited"; exit 0
@@ -287,6 +307,163 @@ cmd_begin() {
     fi
     verdict "MERGE_FAILED:$(printf '%s' "$merge_out" | tr '\n' ' ' | cut -c1-200)"
     exit 0
+}
+
+# ============================ sync-target ==================================
+# sync-target <task_id> <output_branch> [--wait-secs N] - fast-forward the local
+# merge target to its remote tip UNDER the merge mutex, for the POSTIMPL
+# "Sync now" branch of merge-target-sync.md. Never checks anything out.
+#
+# The remote tip is fetched BEFORE the mutex, into a run-private ref, and every
+# later comparison and the update itself use that bound commit:
+#   - never the shared refs/remotes/origin/<b>: a narrowed remote.origin.fetch
+#     mapping leaves it stale after a successful fetch, and a concurrent fetch
+#     can move it between two commands;
+#   - --refmap= disables git's opportunistic remote-tracking update and
+#     --no-write-fetch-head (git >= 2.29) leaves FETCH_HEAD alone, so the fetch
+#     writes ONLY the private ref. An older git rejects the flag and the verb
+#     fails closed as SYNC_FETCH_FAILED - unavailable, never unscoped.
+# A non-checked-out branch is moved by a local fetch from ".", which is
+# fast-forward-only (no "+") and keeps git's own branch-in-use check: a linked
+# worktree paused mid-rebase of <b> shows as detached in `git worktree list`, so
+# PREFLIGHT_FOREIGN_WORKTREE misses it, but git still refuses. Never update-ref.
+#
+# The verb ALWAYS releases its reservation (RETAINED:<v> only when the release
+# itself fails), and never re-enters one: a reservation this task and session
+# already hold belongs to a `begin`, and releasing it would free a held merge.
+_SYNC_SELF=0
+# shellcheck disable=SC2329  # invoked indirectly (attempt fn / EXIT trap)
+_sync_attempt() {
+    local d="$1" task_id="$2" out_branch="$3"
+    if [[ -e "$d" ]] && merge_lock_authorize "$d" "$task_id" >/dev/null 2>&1; then
+        _SYNC_SELF=1
+        return 0
+    fi
+    merge_lock_acquire "$task_id" "$out_branch" "" "merge lock (sync-target)"
+}
+
+_SYNC_RUN_REF=""
+# shellcheck disable=SC2329  # invoked indirectly (attempt fn / EXIT trap)
+_sync_drop_run_ref() {
+    [[ -n "$_SYNC_RUN_REF" ]] || return 0
+    git update-ref -d "$_SYNC_RUN_REF" >/dev/null 2>&1 || true
+}
+
+_one_line() { printf '%s' "$1" | tr '\n' ' ' | cut -c1-200; }
+
+cmd_sync_target() {
+    local task_id="${1:-}" out_branch="${2:-}"
+    shift 2 || usage_err "sync-target needs <task_id> <output_branch>"
+    local wait_secs=0
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --wait-secs) wait_secs="${2:-0}"; shift 2 ;;
+            *) usage_err "unknown sync-target flag: $1" ;;
+        esac
+    done
+    [[ -n "$task_id" && -n "$out_branch" ]] ||
+        usage_err "sync-target needs <task_id> <output_branch>"
+    [[ "$wait_secs" =~ ^[0-9]+$ ]] || usage_err "--wait-secs must be an integer"
+    [[ "$task_id" =~ ^[A-Za-z0-9_]+$ ]] || usage_err "sync-target: bad task id: $task_id"
+
+    if ! [[ "$out_branch" =~ $BRANCH_RE ]] ||
+            ! git check-ref-format --branch "$out_branch" >/dev/null 2>&1; then
+        verdict "UNSAFE_OUTPUT_BRANCH:$out_branch"; exit 0
+    fi
+    _anchor_or_refuse >/dev/null || { verdict "NO_SESSION_ANCHOR"; exit 0; }
+
+    local dir
+    dir="$(merge_lock_dir)" || infra "could not resolve the merge lock dir"
+    # Cheap early answer; _sync_attempt re-checks on every poll.
+    if [[ -e "$dir" ]] && merge_lock_authorize "$dir" "$task_id" >/dev/null 2>&1; then
+        verdict "SYNC_HELD_BY_SELF"; exit 0
+    fi
+
+    # ---- pre-lock fetch into a run-private ref ----
+    local py
+    py="$(resolve_python)"
+    if [[ -z "$py" ]] ||
+            ! "$py" -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1; then
+        verdict "SYNC_FETCH_FAILED:no_python"; exit 0
+    fi
+    _SYNC_RUN_REF="refs/aitask-sync/${task_id}-$$-$(date +%s)-$RANDOM"
+    trap _sync_drop_run_ref EXIT
+    local fetch_rc=0
+    "$py" "$SCRIPT_DIR/lib/bounded_run.py" --timeout 10 --noninteractive -- \
+        git fetch --quiet --no-tags --refmap= --no-write-fetch-head \
+            origin "refs/heads/$out_branch:$_SYNC_RUN_REF" >&2 || fetch_rc=$?
+    if [[ "$fetch_rc" -ne 0 ]]; then
+        # Includes a remote with no such branch: git exits 128 ("couldn't find
+        # remote ref"), so that case never reaches the private ref.
+        verdict "SYNC_FETCH_FAILED:$fetch_rc"; exit 0
+    fi
+    local target
+    target="$(git rev-parse --verify --quiet "${_SYNC_RUN_REF}^{commit}" 2>/dev/null || true)"
+    if [[ -z "$target" ]]; then
+        # Defensive: a fetch that reported success yet left no usable commit.
+        # No known git path produces it; fail closed rather than read any
+        # shared ref in its place.
+        verdict "SYNC_NO_REMOTE_REF:$out_branch"; exit 0
+    fi
+
+    # ---- the mutex: plain acquire, no same-owner re-entry ----
+    if ! _seam_lock_disabled; then
+        local holder
+        if ! _acquire_with_wait "$dir" "$wait_secs" _sync_attempt "$task_id" "$out_branch"; then
+            holder="$(merge_lock_read "$dir" task_id)"
+            [[ -n "$holder" ]] || holder="unknown"
+            verdict "BUSY:$holder:$_ACQ_WAITED"; exit 0
+        fi
+        if [[ "$_SYNC_SELF" -eq 1 ]]; then
+            verdict "SYNC_HELD_BY_SELF"; exit 0
+        fi
+    fi
+
+    # ---- critical section ----
+    if _merge_head_present; then
+        _release_and_verdict "$dir" "STALE_MERGE_RESIDUE"
+    fi
+    if ! git rev-parse --verify --quiet "refs/heads/$out_branch" >/dev/null; then
+        _release_and_verdict "$dir" "PREFLIGHT_MISSING:$out_branch"
+    fi
+    local here foreign
+    here="$(git rev-parse --show-toplevel)"
+    foreign="$(git worktree list --porcelain | awk -v br="refs/heads/$out_branch" '
+        /^worktree /  { p=substr($0,10) }
+        /^branch /    { if (substr($0,8)==br) print p }' | head -n1)"
+    if [[ -n "$foreign" && "$foreign" != "$here" ]]; then
+        _release_and_verdict "$dir" "PREFLIGHT_FOREIGN_WORKTREE:$foreign"
+    fi
+
+    local old
+    old="$(git rev-parse --verify --quiet "refs/heads/$out_branch^{commit}")"
+    if [[ "$old" == "$target" ]] || git merge-base --is-ancestor "$target" "$old"; then
+        _release_and_verdict "$dir" "SYNC_UP_TO_DATE:$old"
+    fi
+    if ! git merge-base --is-ancestor "$old" "$target"; then
+        _release_and_verdict "$dir" "SYNC_DIVERGED:$old:$target"
+    fi
+
+    local out rc=0
+    if [[ "$(_head_branch)" == "$out_branch" ]]; then
+        local dirty; dirty="$(_tree_dirty_tracked)"
+        if [[ "$dirty" -gt 0 ]]; then
+            _release_and_verdict "$dir" "DIRTY_TREE:$dirty"
+        fi
+        out="$(git merge --ff-only --quiet "$target" 2>&1)" || rc=$?
+    else
+        out="$(git fetch --quiet --no-tags --refmap= --no-write-fetch-head \
+            . "$_SYNC_RUN_REF:refs/heads/$out_branch" 2>&1)" || rc=$?
+    fi
+    if [[ "$rc" -ne 0 ]]; then
+        _release_and_verdict "$dir" "SYNC_FAILED:$(_one_line "$out")"
+    fi
+    local now_at
+    now_at="$(git rev-parse --verify --quiet "refs/heads/$out_branch^{commit}" || true)"
+    if [[ "$now_at" != "$target" ]]; then
+        _release_and_verdict "$dir" "SYNC_FAILED:ref not at target (${now_at:-missing})"
+    fi
+    _release_and_verdict "$dir" "SYNCED:$old:$target"
 }
 
 # ============================ finish =======================================
@@ -574,11 +751,13 @@ _VERDICTS_FINISH="RELEASED NOT_HELD NOT_HOLDER NOT_OWNER_SESSION RETAINED HOLDER
 _VERDICTS_ABORT="ABORTED ABORT_FAILED ABORT_UNSAFE RELEASED_NO_MERGE NOT_HELD NOT_HOLDER NOT_OWNER_SESSION HOLDER_INCOMPLETE RETAINED"
 _VERDICTS_CLEANUP="CLEANED CLEANED_PARTIAL CLEANUP_REQUIRES_COMPLETION TARGET_MISMATCH NOT_HELD NOT_HOLDER NOT_OWNER_SESSION HOLDER_INCOMPLETE"
 _VERDICTS_STATUS="FREE FREE_GUARD_PRESENT HELD HOLDER_INCOMPLETE"
+_VERDICTS_SYNC_TARGET="SYNCED SYNC_UP_TO_DATE SYNC_DIVERGED BUSY SYNC_FETCH_FAILED SYNC_NO_REMOTE_REF DIRTY_TREE STALE_MERGE_RESIDUE PREFLIGHT_MISSING PREFLIGHT_FOREIGN_WORKTREE SYNC_FAILED UNSAFE_OUTPUT_BRANCH NO_SESSION_ANCHOR SYNC_HELD_BY_SELF RETAINED"
+_VERDICTS_HANDOFF_REPAIR="HANDED_OFF NOTHING_TO_HAND_OFF REPAIR_STAGED REPAIR_UNNAMED_DIRTY REPAIR_PATH_INVALID REPAIR_PATH_SYMLINK REPAIR_PATH_UNREADABLE REPAIR_PATH_UNCHANGED REPAIR_NO_WORKTREE REPAIR_WORKTREE_DIRTY REPAIR_PATCH_FAILED REPAIR_APPLY_FAILED REPAIR_VERIFY_FAILED REPAIR_INTERNAL_ERROR STALE_MERGE_RESIDUE TARGET_MISMATCH NOT_HELD NOT_HOLDER NOT_OWNER_SESSION HOLDER_INCOMPLETE"
 _VERDICTS_FORCE_RELEASE="DRY_RUN FORCE_RELEASED REFUSED_LIVE_HOLDER HOLDER_CHANGED RESIDUE_PRESENT WRONG_REMEDY RECOVERY_FAILED NOT_HELD LOCK_UNAVAILABLE"
 # END_VERDICT_VOCABULARY
 cmd_list_verdicts() {
     local v
-    for v in begin finish abort cleanup status force-release; do
+    for v in begin finish abort cleanup status force-release sync-target handoff-repair; do
         case "$v" in
             begin)         printf 'begin: %s\n'         "$_VERDICTS_BEGIN" ;;
             finish)        printf 'finish: %s\n'        "$_VERDICTS_FINISH" ;;
@@ -586,13 +765,234 @@ cmd_list_verdicts() {
             cleanup)       printf 'cleanup: %s\n'       "$_VERDICTS_CLEANUP" ;;
             status)        printf 'status: %s\n'        "$_VERDICTS_STATUS" ;;
             force-release) printf 'force-release: %s\n' "$_VERDICTS_FORCE_RELEASE" ;;
+            sync-target)   printf 'sync-target: %s\n'   "$_VERDICTS_SYNC_TARGET" ;;
+            handoff-repair) printf 'handoff-repair: %s\n' "$_VERDICTS_HANDOFF_REPAIR" ;;
         esac
     done
     exit 0
 }
 
+# ============================ handoff-repair ===============================
+# handoff-repair <task_id> <task_name> [--] <path>...
+#
+# Step 9's verification fixes failures IN THE SHARED ROOT, after the merge and
+# under the held reservation. An in-flight exit (the fix bound reached, a
+# `blocked:` gate, ...) must not release with those edits still there: the next
+# `begin` would refuse with DIRTY_TREE. This verb moves exactly the named paths
+# into the task's own worktree (aitask/<task_name>) and restores them in the
+# root, verifying both ends. It NEVER releases: the caller runs `finish` only
+# after HANDED_OFF or NOTHING_TO_HAND_OFF. Every refusal leaves the reservation
+# held and names where the edits are.
+#
+# Order: validate -> durable patch (under the git common dir) -> apply in the
+# worktree (3-way) -> verify the worktree -> restore the root -> verify the
+# root. The root is touched only after the worktree holds the edits, so no
+# failure can lose them: before the restore they are in the root (and, past the
+# apply, in the worktree too); after it, in the worktree and the patch.
+#
+# Refused before anything is written: any STAGED change in the root (the patch
+# is built from working files, so staged content would be lost, and a staged
+# change alone keeps `begin` refusing); a directory, which would bring along
+# files nobody named; a symbolic link, at either end. Every git pathspec here is
+# literal (GIT_LITERAL_PATHSPECS), so `fix[1].txt` never matches `fix1.txt`.
+# An unexpected failure still ends in one verdict, REPAIR_INTERNAL_ERROR, naming
+# the patch when one was written; the reservation is never released here.
+_ho_in_head() { git -C "$1" cat-file -e "HEAD:$2" 2>/dev/null; }
+_ho_hash() {   # <dir> <path> -> blob hash of the regular file, "-" if absent, "?" if unreadable
+    if [[ -L "$1/$2" ]]; then printf '?'
+    elif [[ -e "$1/$2" ]]; then git -C "$1" hash-object --no-filters -- "$2" 2>/dev/null || printf '?'
+    else printf -- '-'; fi
+}
+_ho_head_mode() {   # <dir> <ref> <path> -> the tree entry's mode, or "" when absent
+    git -C "$1" ls-tree "$2" -- "$3" 2>/dev/null | awk 'NR == 1 { print $1 }'
+}
+cmd_handoff_repair() {
+    local task_id="${1:-}" task_name="${2:-}"
+    shift 2 2>/dev/null || usage_err "handoff-repair needs <task_id> <task_name> [--] <path>..."
+    [[ "${1:-}" == "--" ]] && shift
+    local -a paths=("$@")
+    [[ "$task_id" =~ ^[A-Za-z0-9_]+$ ]] || usage_err "handoff-repair: bad task_id"
+    [[ "$task_name" =~ ^[A-Za-z0-9_.-]+$ ]] || usage_err "handoff-repair: bad task_name"
+    local -x GIT_LITERAL_PATHSPECS=1
+    local patch="" tidx=""
+    # shellcheck disable=SC2154  # $patch / $tidx are this function's locals
+    trap '[[ -n "$tidx" ]] && rm -rf -- "$tidx"
+          verdict "REPAIR_INTERNAL_ERROR:line ${LINENO}:${patch:-none}"; exit 0' ERR
+
+    local dir; dir="$(merge_lock_dir)" || infra "could not resolve the merge lock dir"
+    [[ -e "$dir" ]] || { verdict "NOT_HELD"; exit 0; }
+    local why
+    if ! why="$(merge_lock_authorize "$dir" "$task_id")"; then
+        verdict "$why"; exit 0
+    fi
+    local recorded; recorded="$(merge_lock_read "$dir" task_branch)"
+    if [[ -n "$recorded" && "$recorded" != "aitask/$task_name" ]]; then
+        verdict "TARGET_MISMATCH:$recorded"; exit 0
+    fi
+    if _merge_head_present || [[ -n "$(_unmerged_paths)" ]]; then
+        verdict "STALE_MERGE_RESIDUE"; exit 0
+    fi
+    local root; root="$(git rev-parse --show-toplevel)"
+    local n_staged
+    n_staged="$(git diff --cached --name-only -z HEAD | tr -cd '\0' | wc -c | tr -d ' ')"
+    if [[ "$n_staged" -gt 0 ]]; then
+        verdict "REPAIR_STAGED:$n_staged"; exit 0
+    fi
+
+    # Every named path: repo-relative, no traversal, a file (never a directory
+    # or a symbolic link, at HEAD or in the tree), and actually changed.
+    local p hm
+    for p in "${paths[@]}"; do
+        case "$p" in
+            ""|/*|..|../*|*/..|*/../*|.|./*|*/|*$'\n'*)
+                verdict "REPAIR_PATH_INVALID:$(_one_line "$p")"; exit 0 ;;
+        esac
+        hm="$(_ho_head_mode "$root" HEAD "$p")"
+        if [[ -L "$p" || "$hm" == 120000 ]]; then
+            verdict "REPAIR_PATH_SYMLINK:$(_one_line "$p")"; exit 0
+        fi
+        if [[ -d "$p" || "$hm" == 040000 || "$hm" == 160000 ]]; then
+            verdict "REPAIR_PATH_INVALID:$(_one_line "$p")"; exit 0
+        fi
+        if [[ "$(_ho_hash "$root" "$p")" == "?" ]]; then
+            verdict "REPAIR_PATH_UNREADABLE:$(_one_line "$p")"; exit 0
+        fi
+        if _ho_in_head "$root" "$p"; then
+            git diff --quiet HEAD -- "$p" 2>/dev/null &&
+                { verdict "REPAIR_PATH_UNCHANGED:$(_one_line "$p")"; exit 0; }
+        elif [[ ! -e "$p" && ! -L "$p" ]]; then
+            verdict "REPAIR_PATH_UNCHANGED:$(_one_line "$p")"; exit 0
+        fi
+    done
+
+    # Every tracked change in the root must be named: an unnamed one would keep
+    # the root dirty after the hand-off (begin checks tracked files only).
+    local -a dirty=(); local d named n_unnamed=0
+    mapfile -d '' -t dirty < <(git diff --name-only -z --no-renames HEAD 2>/dev/null)
+    for d in "${dirty[@]}"; do
+        named=0
+        for p in "${paths[@]}"; do [[ "$p" == "$d" ]] && { named=1; break; }; done
+        [[ "$named" -eq 1 ]] || n_unnamed=$((n_unnamed + 1))
+    done
+    if [[ "$n_unnamed" -gt 0 ]]; then
+        verdict "REPAIR_UNNAMED_DIRTY:$n_unnamed"; exit 0
+    fi
+    if [[ ${#paths[@]} -eq 0 ]]; then
+        verdict "NOTHING_TO_HAND_OFF"; exit 0
+    fi
+
+    # The task's own worktree, from git's record (a moved worktree is found).
+    local wt
+    wt="$(git worktree list --porcelain | awk -v br="refs/heads/aitask/$task_name" '
+        /^worktree / { w = substr($0, 10) }
+        $0 == "branch " br { print w; exit }')"
+    if [[ -z "$wt" || ! -d "$wt" ]] ||
+       [[ "$(cd "$wt" && pwd -P)" == "$(cd "$root" && pwd -P)" ]]; then
+        verdict "REPAIR_NO_WORKTREE:aitask/$task_name"; exit 0
+    fi
+    # The destination must be pristine for every named path: no change to a
+    # tracked file, and NOTHING on disk where the task branch has no file --
+    # an ignored file there is invisible to a plain status, and is somebody's
+    # data. Both git's view (--ignored) and the filesystem are checked.
+    local wt_dirty
+    wt_dirty="$(git -C "$wt" status --porcelain --untracked-files=all --ignored -- "${paths[@]}" 2>/dev/null | grep -c . || true)"
+    for p in "${paths[@]}"; do
+        if ! _ho_in_head "$wt" "$p" && [[ -e "$wt/$p" || -L "$wt/$p" ]] &&
+           [[ -z "$(git -C "$wt" status --porcelain --untracked-files=all --ignored -- "$p" 2>/dev/null)" ]]; then
+            wt_dirty=$((wt_dirty + 1))
+        fi
+    done
+    if [[ "$wt_dirty" -gt 0 ]]; then
+        verdict "REPAIR_WORKTREE_DIRTY:$wt_dirty"; exit 0
+    fi
+    for p in "${paths[@]}"; do
+        hm="$(_ho_head_mode "$wt" HEAD "$p")"
+        if [[ -L "$wt/$p" || "$hm" == 120000 ]]; then
+            verdict "REPAIR_PATH_SYMLINK:$(_one_line "$p")"; exit 0
+        fi
+        if [[ -d "$wt/$p" || "$hm" == 040000 || "$hm" == 160000 ]]; then
+            verdict "REPAIR_PATH_INVALID:$(_one_line "$p")"; exit 0
+        fi
+    done
+
+    # The durable copy first: a binary patch of exactly the named paths, built
+    # in a private index so the root's real index is never touched.
+    local store; store="$(cd "$(git rev-parse --git-common-dir)" && pwd -P)/aitask-repair"
+    mkdir -p "$store" || { verdict "REPAIR_PATCH_FAILED:store"; exit 0; }
+    local stamp; stamp="$(date +%Y%m%dT%H%M%S)"
+    patch="$store/t${task_id}-${stamp}-$$.patch"
+    tidx="$(mktemp -d "${TMPDIR:-/tmp}/ait_handoff_XXXXXX")" ||
+        { verdict "REPAIR_PATCH_FAILED:tmp"; exit 0; }
+    if ! { GIT_INDEX_FILE="$tidx/index" git read-tree HEAD &&
+           GIT_INDEX_FILE="$tidx/index" git add -A -- "${paths[@]}" &&
+           GIT_INDEX_FILE="$tidx/index" git diff --cached --binary --no-renames HEAD > "$patch"; } \
+           >/dev/null 2>&1 || [[ ! -s "$patch" ]]; then
+        rm -rf -- "${tidx:?}"; tidx=""
+        verdict "REPAIR_PATCH_FAILED:$patch"; exit 0
+    fi
+    rm -rf -- "${tidx:?}"; tidx=""
+
+    # What the root holds now, and which paths must arrive byte-exact: those
+    # the task branch and the root's HEAD agree on (a plain apply). Where they
+    # differ, the 3-way result legitimately differs from the root's bytes.
+    local -a want=() exact=()
+    local tb hb
+    for p in "${paths[@]}"; do
+        want+=("$(_ho_hash "$root" "$p")")
+        tb="$(git rev-parse -q --verify "refs/heads/aitask/$task_name:$p" 2>/dev/null || printf -- '-')"
+        hb="$(git rev-parse -q --verify "HEAD:$p" 2>/dev/null || printf -- '-')"
+        if [[ "$tb" == "$hb" ]]; then exact+=(1); else exact+=(0); fi
+    done
+
+    # A failed apply is NOT rolled back: whatever it left (nothing, or 3-way
+    # conflict markers) is reported, never deleted -- a rollback is one more
+    # write into a tree this verb does not own. The count is how many named
+    # paths the apply changed; 0 means the worktree is as it was.
+    if ! git -C "$wt" apply --3way --whitespace=nowarn "$patch" >/dev/null 2>&1; then
+        local touched
+        touched="$(git -C "$wt" status --porcelain --untracked-files=all -- "${paths[@]}" 2>/dev/null | grep -c . || true)"
+        verdict "REPAIR_APPLY_FAILED:$touched:$patch"; exit 0
+    fi
+    git -C "$wt" reset -q -- "${paths[@]}" >/dev/null 2>&1 || true
+
+    local i
+    for i in "${!paths[@]}"; do
+        p="${paths[$i]}"
+        if [[ "${exact[$i]}" -eq 1 ]]; then
+            [[ "$(_ho_hash "$wt" "$p")" == "${want[$i]}" && "${want[$i]}" != "?" ]] && continue
+        else
+            [[ -n "$(git -C "$wt" status --porcelain --untracked-files=all -- "$p" 2>/dev/null)" ]] &&
+                ! grep -qE '^(<<<<<<<|>>>>>>>) ' "$wt/$p" 2>/dev/null && continue
+        fi
+        verdict "REPAIR_VERIFY_FAILED:worktree:$(_one_line "$p"):$patch"; exit 0
+    done
+
+    # Only now restore the root.
+    for p in "${paths[@]}"; do
+        if _ho_in_head "$root" "$p"; then
+            git checkout -q HEAD -- "$p" >/dev/null 2>&1 || true
+        else
+            git rm -q --cached --ignore-unmatch -- "$p" >/dev/null 2>&1 || true
+            rm -f -- "${root:?}/$p"
+        fi
+    done
+    local left=0
+    for p in "${paths[@]}"; do
+        if _ho_in_head "$root" "$p"; then
+            git diff --quiet HEAD -- "$p" 2>/dev/null || left=$((left + 1))
+        elif [[ -e "$p" || -L "$p" ]]; then
+            left=$((left + 1))
+        fi
+    done
+    if [[ "$left" -gt 0 || "$(_tree_dirty_tracked)" -gt 0 ]]; then
+        verdict "REPAIR_VERIFY_FAILED:root:$patch"; exit 0
+    fi
+    verdict "HANDED_OFF:$wt:$patch"
+    exit 0
+}
+
 # ============================ dispatch =====================================
-[[ $# -gt 0 ]] || usage_err "usage: aitask_merge_task.sh <begin|finish|abort|cleanup|status|force-release|--list-verdicts> ..."
+[[ $# -gt 0 ]] || usage_err "usage: aitask_merge_task.sh <begin|finish|abort|cleanup|status|force-release|sync-target|handoff-repair|--list-verdicts> ..."
 cmd="$1"; shift
 case "$cmd" in
     begin)           cmd_begin "$@" ;;
@@ -601,6 +1001,8 @@ case "$cmd" in
     cleanup)         cmd_cleanup "$@" ;;
     status)          cmd_status "$@" ;;
     force-release)   cmd_force_release "$@" ;;
+    sync-target)     cmd_sync_target "$@" ;;
+    handoff-repair)  cmd_handoff_repair "$@" ;;
     --list-verdicts) cmd_list_verdicts ;;
     *) usage_err "unknown verb: $cmd" ;;
 esac

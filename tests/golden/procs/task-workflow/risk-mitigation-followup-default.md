@@ -105,7 +105,7 @@ authored the `## Risk` section.**
 |----------|-------------|
 | `task_id` | The task being planned. |
 | `task_file` | Path to the current task file. |
-| `risk_mitigations_planned` | Threaded by `risk-evaluation.md`: `true` if either risk subsection lists ≥1 risk. |
+| `risk_mitigations_planned` | Threaded by `risk-evaluation.md` (its Return contract holds the one definition): `true` **iff** the `### Code-health risk` or the `### Goal-achievement risk` subsection of `## Risk` lists at least one risk — any bullet other than `None identified.`; `false` otherwise. |
 | the `## Risk` section | The two-subsection block just written to the plan. |
 
 ### Return contract
@@ -340,7 +340,11 @@ also governs Part 3, which reuses these branches.)
      recoverable) **and** rewrites the matching `## Risk` bullet's link to
      `→ mitigation: dropped (was <name>)` so the approved plan does not keep
      claiming a mitigation that will never execute; commit both edits together
-     via `./ait git`. Record the vanished `t<old>` in the third work
+     — both are in the plan file — with
+     `./.aitask-scripts/aitask_task_commit.sh -m "ait: Drop stale mitigation
+     witness t<old> for t<task_id>" <plan_file>` (`<plan_file>` required, output
+     parsed per the **outcome contract** in `.claude/skills/ait-git/SKILL.md`).
+     Record the vanished `t<old>` in the third work
      partition, **`dropped_stale_ids`** — step 3 subtracts these from the
      original's `depends:` and `risk_mitigation_tasks` (the one case where
      convergence removes rather than appends); leaving one wired would keep
@@ -440,16 +444,21 @@ also governs Part 3, which reuses these branches.)
      --risk-mitigation-tasks "<current_mitig + missing all_before_ids - dropped_stale_ids>"
    ```
 
-   Pass comma-separated numeric IDs. Commit the task change via `./ait git`
-   (the original task file lives on the aitask-data branch).
+   Pass comma-separated numeric IDs. Commit the task change with
+   `./.aitask-scripts/aitask_task_commit.sh -m "ait: Wire risk mitigations into
+   t<task_id>" <task_file>` — `<task_file>` required (it lives on the
+   aitask-data branch, which the helper routes to), output parsed per the
+   **outcome contract** in `.claude/skills/ait-git/SKILL.md`.
 
 4. **Converge the plan's mitigation links (idempotent).** For **every** line in
    `all_before_ids`, ensure the matching `→ mitigation:` entry in `<plan_file>`
    references the real ID (e.g. `→ mitigation: t<new_id>`) — repairing links an
    interrupted earlier run left as names, not only this run's. The `created:`
    witnesses were already committed per-item in step 2 (spawned-only, preserved
-   verbatim by any later edit — see the Plan record format). Commit the plan
-   via `./ait git` if anything changed.
+   verbatim by any later edit — see the Plan record format). If anything
+   changed, commit the plan with `./.aitask-scripts/aitask_task_commit.sh -m
+   "ait: Link risk mitigations in plan for t<task_id>" <plan_file>`
+   (`<plan_file>` required, outcome contract as above).
 
 5. **Return.** Set `risk_before_blocking = true` if **any** before-mitigation in
    `all_before_ids` is unfinished — created this run (by definition
@@ -517,7 +526,8 @@ behavior — "after" mitigations block nothing.
    Creation
    (`mode: parent`, same field mapping, `followup_of: <task_id>`,
    `followup_kind: risk_mitigation`), then the
-   durable per-item witness write **committed immediately** via `./ait git`.
+   durable per-item witness write **committed immediately** with the same
+   per-item `aitask_task_commit.sh` command as Part 2 step 2.3.
    Description heredoc:
 
    ```markdown
@@ -549,9 +559,12 @@ behavior — "after" mitigations block nothing.
      --risk-mitigation-tasks "<current_mitig + missing all_after_ids - dropped_stale_ids>"
    ```
 
-   Commit the task change via `./ait git`.
+   Commit the task change with `./.aitask-scripts/aitask_task_commit.sh -m
+   "ait: Wire risk mitigations into t<task_id>" <task_file>` (`<task_file>`
+   required, outcome contract as in Part 2 step 3).
 
 4. **Converge the plan's mitigation links** to the real IDs for every line in
    `all_after_ids` (as in Part 2 step 4 — the `created:` witnesses were already
-   committed per-item in step 2), then commit the plan via `./ait git` if
-   anything changed. Return to the caller (proceed to Step 9).
+   committed per-item in step 2), then, if anything changed, commit the plan
+   with the same `aitask_task_commit.sh … <plan_file>` command as Part 2
+   step 4. Return to the caller (proceed to Step 9).

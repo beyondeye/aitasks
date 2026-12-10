@@ -224,16 +224,18 @@ advance passes `--owner "<email>"` and refuses (`ADVANCE_REFUSED:not_owner`,
 no write) unless the task's lock is held by that email on this host.
 
 **Precondition — the review happened.** The approved plan must carry exactly one
-`## Premise review` section whose `Evidence rows reviewed: <n>` line equals the
-number of evidence rows (`CHANGED:` + `DELETED:` + `UNKNOWN:`) in
-`premise_decision.protocol` (`planning.md` §6.1 "Premise evidence review"):
+`## Premise review` section (`planning.md` §6.1 "Premise evidence review"),
+with a verdict line for each evidence row (`CHANGED:` + `DELETED:` +
+`UNKNOWN:`) of `premise_decision.protocol`:
 
 ```bash
 grep -c '^## Premise review' <plan_file>
-sed -n 's/^Evidence rows reviewed: \([0-9][0-9]*\)$/\1/p' <plan_file>
 ```
 
-If either check fails, **do not advance**: display "Premise baseline not
+This is a check **you** run — no script verifies the review, and `advance`
+itself does not look at the plan. The count proves the section exists; read it
+against the protocol's rows for completeness. If it does not print `1`, or a
+row has no verdict, **do not advance**: display "Premise baseline not
 advanced — the plan does not record a review of all \<n\> evidence rows; the
 check runs again on the next pick." and continue. An advance past evidence
 nobody reviewed is exactly what this mechanism must never do.

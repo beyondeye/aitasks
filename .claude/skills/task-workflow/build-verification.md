@@ -25,10 +25,13 @@ what makes the two paths agree by construction rather than by proofreading.
 
 ## Return contract
 
-Threads two values back into the calling workflow:
+Threads three values back into the calling workflow:
 
 - `build_verdict` — `pass` \| `fail` \| `skip` \| `none`.
 - `build_log` — path to the log holding the command's own output.
+- `build_fix_exhausted` — `true` only when `build_verdict` is `fail`, the
+  failure was caused by this task, and the fix rounds of step 6 ran out;
+  `false` otherwise. The caller decides what happens next (see step 6).
 
 `none` means *nothing was configured*, so there is nothing to report and nothing
 to record. `skip` means a configured command **ran and declared it did not do
@@ -42,7 +45,7 @@ Exit `1` and exit `2` are both **normal outcomes** of this call, so the status
 must be captured in a form that survives `set -e`. Use exactly this block:
 
 ```bash
-if bv_out="$(./.aitask-scripts/aitask_run_project_command.sh verify_build --task-id <task_id>)"; then
+if bv_out="$(./.aitask-scripts/aitask_run_project_command.sh "<config_key>" --task-id <task_id>)"; then
   bv_rc=0
 else
   bv_rc=$?
@@ -105,7 +108,16 @@ Read `bv_log` and compare the error output against the changes this task
 introduced (`git diff` against the base):
 
 1. **Caused by this task's changes** — go back to the implementation, fix the
-   errors, then re-run the block in step 1. Repeat until it no longer fails.
+   errors, then re-run the block in step 1. Do this for at most **3**
+   fix-and-re-run rounds. If it still fails after the 3rd, stop fixing:
+   set `build_verdict = fail` and `build_fix_exhausted = true`, show `bv_log`,
+   and return. This procedure never asks and never ends the workflow — the
+   caller decides, because what is safe differs per caller: `task-workflow`
+   Step 9 runs this while it holds the merge reservation, so it hands the
+   outcome to the Merge Broker Procedure's release decision
+   (`merge-broker.md`, the **fix bound reached** row), while `aitask-pickrem` /
+   `aitask-pickweb` hold no reservation and abort instead of committing broken
+   code.
 2. **Not related to this task's changes** (pre-existing issue, environment
    problem) — log the failure details in the plan file's "Final Implementation
    Notes" section under a "Build verification" entry and proceed. Do not attempt

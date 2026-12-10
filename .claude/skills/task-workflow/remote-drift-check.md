@@ -56,13 +56,7 @@ Detects whether `origin/<branch>` has commits the local `<branch>` is missing, w
 
 3. **Parse each run's stdout independently** (line-oriented `KEY:value` protocol). Label every display with the branch of the run it came from — `<branch>` below means the branch that run was invoked with.
 
-   **First classify the run.** It is accepted only as one of these **complete outcomes** — the protocol shape *and* the exit status must both match:
-
-   - `DRIFT_RC:0` and exactly one of `LEGACY_MODE_SKIP` / `LOCAL_BRANCH_MISSING` / `NO_REMOTE` / `FETCH_FAILED` / `UP_TO_DATE`;
-   - `DRIFT_RC:0` and `AHEAD:<n>`, then zero or more `OVERLAP:` lines, then zero or more `WEAK_OVERLAP:` lines, **ending in a verdict**: `NO_OVERLAP` when there is no `OVERLAP` line, otherwise at least one `OVERLAP` line;
-   - `DRIFT_RC:3` with `EXTRACT_FAILED` as the last token — alone, or after `AHEAD:<n>` — a complete *failure* outcome.
-
-   Anything else is an **incomplete run**: any other non-zero exit (2 is a usage error from a malformed invocation, 128+n a killed helper), exit 3 without `EXTRACT_FAILED`, `EXTRACT_FAILED` with exit 0, `AHEAD:<n>` with no verdict after it, empty stdout, or an unrecognised line. Never read an incomplete run as one of the silent outcomes below — the bullets for those apply to complete outcomes only.
+   **First classify the run** per **`## Classifying a helper run`** below: only a complete outcome reaches the silent bullets. Never read an incomplete run as one of the silent outcomes below — the bullets for those apply to complete outcomes only.
 
    - `LEGACY_MODE_SKIP` / `NO_REMOTE` / `UP_TO_DATE` → return for that pass; no display.
    - `FETCH_FAILED` → return for that pass; **no display, on both passes**. It means only "could not reach the remote" (timeout, auth, network) and is *not* evidence about the local branch. Reporting it as a missing branch would cry wolf on every flaky network and train the user to click past the warning below.
@@ -119,6 +113,23 @@ Detects whether `origin/<branch>` has commits the local `<branch>` is missing, w
    - **"Continue anyway":** Return so the caller can proceed to Step 7.
 
    - **"Abort task":** Execute the **Task Abort Procedure** (`task-abort.md`).
+
+## Classifying a helper run
+
+Shared with `merge-target-sync.md`, which calls the same helper. A run is the
+helper's stdout plus the `DRIFT_RC:<rc>` line its caller prints. It is accepted
+only as one of these **complete outcomes** — the protocol shape *and* the exit
+status must both match:
+
+- `DRIFT_RC:0` and exactly one of `LEGACY_MODE_SKIP` / `LOCAL_BRANCH_MISSING` / `NO_REMOTE` / `FETCH_FAILED` / `UP_TO_DATE`;
+- `DRIFT_RC:0` and `AHEAD:<n>`, then zero or more `OVERLAP:` lines, then zero or more `WEAK_OVERLAP:` lines, **ending in a verdict**: `NO_OVERLAP` when there is no `OVERLAP` line, otherwise at least one `OVERLAP` line;
+- `DRIFT_RC:3` with `EXTRACT_FAILED` as the last token — alone, or after `AHEAD:<n>` — a complete *failure* outcome.
+
+Anything else is an **incomplete run**: any other non-zero exit (2 is a usage error from a malformed invocation, 128+n a killed helper), exit 3 without `EXTRACT_FAILED`, `EXTRACT_FAILED` with exit 0, `AHEAD:<n>` with no verdict after it, empty stdout, or an unrecognised line. Staying silent on one would read as an all-clear.
+
+`EXTRACT_FAILED` is printed **before** the helper fetches (its Python check runs
+first), so after it — and after any incomplete run — the local
+`origin/<branch>` may be arbitrarily old: it is evidence of nothing.
 
 ## Notes
 

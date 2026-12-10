@@ -48,13 +48,31 @@ about before deciding. Run these read-only checks:
    work, if any, is on the current branch. Report the absence; do not
    infer the profile from it.
 
-2. Status + diff (run from `survey_dir`):
+2. Status + diff (run from `survey_dir`). Capture **one** status result,
+   with untracked files listed **per file** — the default collapses an
+   untracked directory into a single row, so 25 new files under one directory
+   would count as 1 — and count and sample from that same result:
    ```bash
-   git -C "<survey_dir>" status --porcelain | head -20
-   git -C "<survey_dir>" diff --stat HEAD | tail -10
+   if survey="$(git -C "<survey_dir>" status --porcelain --untracked-files=all)"; then
+     printf '%s\n' "$survey" | awk 'NF {
+         if (substr($0,1,2) == "??") u++; else { m++; if (substr($0,1,1) != " ") s++ } }
+       END {printf "COUNTS:modified=%d staged=%d untracked=%d\n", m, s, u}'
+     printf '%s\n' "$survey" | sed -n '1,20p'
+   else
+     echo "COUNTS:unknown"
+   fi
+   git -C "<survey_dir>" diff --stat HEAD | tail -1
    ```
-   Count modified files (M+A+D), staged files (entries starting with
-   non-space in column 1), and untracked (`??`).
+   The sample uses `sed -n '1,20p'`, which reads the whole input, rather than
+   `head`: `head` exits after 20 lines, and under `pipefail` the writer's broken
+   pipe would fail the block before the diff summary runs.
+   `modified` counts every tracked change (M+A+D+R), `staged` the rows with a
+   non-space index column, `untracked` the `??` rows. Show the `COUNTS:` values,
+   the sample, and "… and N more" when there are more than 20 rows.
+   `COUNTS:unknown` means git could not report status: say "counts unknown —
+   the survey failed", **never** show zeros. The counts feed the keep-or-abandon
+   prompt below, so a low number must never come from a truncated or failed
+   survey.
 
 3. Recorded checkpoints (the **primary** progress signal — the gate ledger is
    the source of truth for *where* work stopped):
@@ -133,11 +151,11 @@ context variable to decide where to resume — this procedure only *surveys and
 displays* the resume target (Step 1); it does not itself route or need to return
 `resume_point`.
 
-If "Pick a different task": run lock release, revert status, commit, push,
-then return `decline`:
+If "Pick a different task": release `<task_id>`'s lock via the **Lock Release
+Procedure** (see `lock-release.md`), then revert status, commit and push, then
+return `decline`:
 
 ```bash
-./.aitask-scripts/aitask_lock.sh --unlock <task_id> 2>/dev/null || true
 ./.aitask-scripts/aitask_update.sh --batch <task_id> --status Ready --assigned-to ""
 ./.aitask-scripts/aitask_task_commit.sh -m "ait: Revert t<task_id> to Ready (reclaim declined)" <task_file>
 ./ait git push

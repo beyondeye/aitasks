@@ -36,16 +36,33 @@ and swaps in recovery actions that fit the post-implementation state.
 1. **Run the helper for the merge target:**
 
    ```bash
-   ./.aitask-scripts/aitask_remote_drift_check.sh --unsynced "$output_branch" "<plan_file>"
+   if ./.aitask-scripts/aitask_remote_drift_check.sh --unsynced "$output_branch" "<plan_file>"; then
+     drift_rc=0
+   else
+     drift_rc=$?
+   fi
+   echo "DRIFT_RC:$drift_rc"
    ```
+
+   Classify the run per **`## Classifying a helper run`** in
+   `remote-drift-check.md` (the same helper, the same rules): only a complete
+   outcome reaches the silent bullets in step 2.
 
    `--unsynced` is **mandatory** here. The output branch is never checked out
    during implementation, so `task_sync()`'s "already pulled" premise does not
    hold for it; without the flag this pass returns `LEGACY_MODE_SKIP` and the
    whole procedure is inert on every legacy-mode project.
 
-2. **Parse the single result** (line-oriented `KEY:value` protocol):
+2. **Parse the result** (line-oriented `KEY:value` protocol):
 
+   - `EXTRACT_FAILED` (exit 3), or an **incomplete run** → display "Merge-target
+     check for `<output_branch>` did not complete (`<EXTRACT_FAILED | exit rc>`)
+     — no verdict on whether it is behind its remote.", plus the helper's
+     stderr. Then ask (step 3). Never treat it as one of the silent outcomes
+     below. "Sync now" stays on offer: `sync-target` fetches for itself and
+     syncs only to the commit its own fetch produced, whereas after an
+     incomplete check the local `origin/<output_branch>` may be arbitrarily
+     old.
    - `UP_TO_DATE` / `NO_REMOTE` / `LEGACY_MODE_SKIP` → return; no display.
    - `FETCH_FAILED` → return; **no display**. It means only "could not reach the
      remote" and is not evidence about the local branch — same cry-wolf rule the
@@ -64,12 +81,13 @@ and swaps in recovery actions that fit the post-implementation state.
 
 3. **AskUserQuestion:**
 
-   - Question: "The merge target `<output_branch>` is behind its remote. How
-     would you like to proceed?"
+   - Question: "The merge target `<output_branch>` is behind its remote (or
+     could not be checked — say which). How would you like to proceed?"
    - Header: "Merge target"
    - Options:
-     - "Sync `<output_branch>` now (Recommended)" (description: "Fast-forward the
-       local branch to origin, then continue to the merge")
+     - "Sync `<output_branch>` now (Recommended)" (description: "Fetch it and
+       fast-forward the local branch under the merge mutex, then continue to
+       the merge")
      - "Continue anyway" (description: "Merge into the stale local branch; the
        eventual push may be rejected as non-fast-forward")
      - "Stop here" (description: "End the session without merging; the task stays
@@ -77,24 +95,58 @@ and swaps in recovery actions that fit the post-implementation state.
 
 4. **Branches:**
 
-   - **"Sync `<output_branch>` now":** fast-forward only — never rewrite.
+   - **"Sync `<output_branch>` now":** fast-forward only — never rewrite —
+     and only through the merge broker. The local branch lives in the shared
+     repo root, where a concurrent Step 9 merge may be running, so the update
+     runs under the same merge mutex (`merge-broker.md`). The broker's
+     `sync-target` verb fetches the remote tip into a private ref, takes the
+     mutex, checks the branch, and moves it without checking anything out:
 
      ```bash
-     git checkout "$output_branch" --   # trailing `--`: the arg is a branch, never a pathspec
-     git symbolic-ref --short HEAD      # MUST print "$output_branch"; if not, STOP — do not merge
-     git merge --ff-only "origin/$output_branch"
+     ./.aitask-scripts/aitask_merge_task.sh sync-target "<task_id>" "$output_branch" --wait-secs 120
      ```
 
      Use the quoted **variable**, never the literal: binding is what keeps a ref
      name containing shell metacharacters inert (the same rule Step 9 states).
+     Give the call a timeout of at least 240 s, as `merge-broker.md` explains for
+     `begin`. Exactly one verdict line comes back on stdout:
 
-     A non-zero `git merge --ff-only` means the local branch holds commits
-     `origin` does not — a real divergence, not staleness. **Stop and ask the
-     user** how to reconcile it. Do **not** rebase, reset, force, or retry
-     without `--ff-only`: this procedure is allowed to move the branch forward,
-     never to move it sideways.
-
-     On success, return so the caller proceeds to Step 9.
+     - `SYNCED:<old>:<new>` → display "`<output_branch>` fast-forwarded from
+       `<old>` to `<new>`." and return, so the caller proceeds to Step 9.
+     - `SYNC_UP_TO_DATE:<sha>` → the local branch already contains the remote
+       tip; return, so the caller proceeds to Step 9.
+     - `SYNC_DIVERGED:<old>:<remote>` → the local branch holds commits `origin`
+       does not — a real divergence, not staleness. **Stop and ask the user** how
+       to reconcile it. Do **not** rebase, reset, force, or retry without
+       fast-forward: this procedure is allowed to move the branch forward, never
+       to move it sideways.
+     - `BUSY:<holder>:<waited>` → another task holds the merge mutex. Ask:
+       "Retry the sync" / "Continue anyway" / "Stop here" (the last two as in
+       step 4 below).
+     - `SYNC_FETCH_FAILED:<rc>` / `SYNC_NO_REMOTE_REF:<branch>` /
+       `DIRTY_TREE:<n>` / `STALE_MERGE_RESIDUE` / `PREFLIGHT_MISSING:<branch>` /
+       `PREFLIGHT_FOREIGN_WORKTREE:<path>` / `SYNC_FAILED:<msg>` /
+       `UNSAFE_OUTPUT_BRANCH:<branch>` / `NO_SESSION_ANCHOR` → nothing was
+       moved, and this call holds no reservation. `SYNC_FETCH_FAILED`,
+       `SYNC_NO_REMOTE_REF`, `UNSAFE_OUTPUT_BRANCH` and `NO_SESSION_ANCHOR` are
+       refused before the mutex is touched; the others released the
+       reservation this call took.
+       None of them says whether another task holds the mutex now, so never
+       report it as free (`aitask_merge_task.sh status` shows the current
+       holder, if that is ever needed). Display the verdict and what it means
+       (the fetch failed, which includes a remote with no such branch; the
+       checked-out branch has uncommitted tracked changes; a merge is half
+       done in the root; the branch is missing or checked out in another
+       worktree; git refused the update — `SYNC_FAILED` names the worktree
+       when the branch is in use there, for example mid-rebase), then ask:
+       "Continue anyway" / "Stop here".
+     - `SYNC_HELD_BY_SELF` → this task and session already hold the merge
+       mutex, which only an unfinished `begin` can explain. That is a defect,
+       not a sync result: display it, and take "Stop here" below. Do not call
+       `finish` from here.
+     - `RETAINED:<verdict>` → the release failed and the mutex is **still
+       held**. Display it, follow the **`## Recovery ladder`** in
+       `merge-broker.md`, and take "Stop here".
 
    - **"Continue anyway":** return so the caller proceeds to Step 9, having
      warned: "Merging into a stale `<output_branch>`; the merge will succeed
@@ -118,8 +170,7 @@ and swaps in recovery actions that fit the post-implementation state.
 - Idempotent: running it twice on an already-synced branch returns
   `UP_TO_DATE` and does nothing.
 - Run from the repo root, not from `aiwork/<task_name>/` — the helper compares
-  `<branch>..origin/<branch>`, and the `git checkout` in the sync branch needs
-  the main worktree.
+  `<branch>..origin/<branch>`, and `sync-target` acts on the root's refs.
 - **The same staleness affects the non-resumed Step 9 path.** Wiring this
   procedure in there unconditionally would add a network fetch and a possible
   prompt to every task's merge — a behaviour change for every user that deserves

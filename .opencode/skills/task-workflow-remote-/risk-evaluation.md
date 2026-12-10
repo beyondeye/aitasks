@@ -25,10 +25,10 @@ Threads three values back into the workflow context for Step 7:
 
 - `risk_level_code_health` — `high` \| `medium` \| `low`.
 - `risk_level_goal_achievement` — `high` \| `medium` \| `low`.
-- `risk_mitigations_planned` — `true` if the evaluation surfaced risks the user
-  may want to mitigate — as spawned before/after follow-up tasks or as inline
-  pre-/post-phases of the plan (consumed by the Risk-Mitigation Follow-up
-  Procedure, `risk-mitigation-followup.md`); `false` otherwise.
+- `risk_mitigations_planned` — `true` **iff** the `### Code-health risk` or the `### Goal-achievement risk` subsection of `## Risk` lists at least one risk — any bullet other than `None identified.`; `false` otherwise. Every listed risk is a
+  candidate the user may want to mitigate — as spawned before/after follow-up
+  tasks or as inline pre-/post-phases of the plan (consumed by the
+  Risk-Mitigation Follow-up Procedure, `risk-mitigation-followup.md`).
 
 ---
 
@@ -111,8 +111,8 @@ eventually writes describe the plan as approved, not the pre-insertion one.
 - … (or "None identified.")
 ```
 
-Set `risk_mitigations_planned = true` if either subsection lists at least one
-risk the user may want to mitigate; otherwise `false`.
+Set `risk_mitigations_planned`: `true` **iff** the `### Code-health risk` or the `### Goal-achievement risk` subsection of `## Risk` lists at least one risk — any bullet other than `None identified.`; `false` otherwise. This is the one definition;
+the Risk-Mitigation Follow-up Procedure uses it unchanged.
 
 ### Step 4 — Hand back to planning
 

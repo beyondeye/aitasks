@@ -12,6 +12,12 @@ approval question and the verification block. Control crosses between the two
 files four times; the named section headings below are the handoff anchors, and
 `## Carried state` is what must remain true at every crossing.
 
+The broker has one more verb, `sync-target`, which fast-forwards the merge
+target to its remote tip under the same mutex and always releases it. It is
+called only from the POSTIMPL **Merge-Target Sync Pre-flight Procedure**, which
+documents it and its verdicts (`merge-target-sync.md`); this procedure never
+calls it.
+
 ## Carried state
 
 Four values must be valid at **every** hop, in both directions:
@@ -348,40 +354,177 @@ task in-flight would destroy the very branch the `POSTIMPL` resume must re-merge
 Every in-flight row below therefore calls `finish` **alone** and retains the
 branch and worktree.
 
+**A repair never stays in the root.** The fixes made by a re-run round are
+edits in the shared repository root, and the next task's `begin` refuses a root
+with tracked changes (`DIRTY_TREE`). So on every in-flight row, run the
+**`## Repair hand-off`** below **before** `finish`, naming every path you
+edited, created or deleted since `MERGE_OK` (none, if no round edited
+anything). Call `finish` only after `HANDED_OFF` or `NOTHING_TO_HAND_OFF`. Any
+other hand-off verdict ends with the reservation **still held**, as that
+section says.
+
 ### Verification outcomes
 
 | outcome | cleanup | terminal-release | lock-through | continues-to |
 |---|---|---|---|---|
 | all `pass`/`skip`, or no declared gates and `verify_build` passed | `--task-complete` | finish | verification+cleanup | archival |
 | `fail` caused by this task | no | none | verification | re-run |
+| `fail` caused by this task — fix bound reached | no | finish | verification | stop-in-flight |
 | `fail` pre-existing / unrelated | `--task-complete` | finish | verification+cleanup | archival |
 | `error` / `blocked:` / `pending` | no | finish | verification | stop-in-flight |
 | `gates_rc` nonzero | no | finish | verification | stop-in-flight |
 
 - **all `pass`/`skip`** — the normal path. Go to `## Exit — cleanup and release`,
   run `cleanup`, then `finish`, then archive.
-- **`fail` caused by this task** — fix and re-run `./ait gates run <task_id>`
-  **while holding**; that is what the reservation is for, since nothing else can
-  move the tree under the re-run. After each failed re-run ask "Keep the
-  reservation and keep fixing" / "Release and stop here". The latter takes the
-  in-flight exit: `finish` alone, no cleanup.
+- **`fail` caused by this task** — fix and re-run **while holding**; that is
+  what the reservation is for, since nothing else can move the tree under the
+  re-run. The re-run is `./ait gates run <task_id>` for a gate, or the **Build
+  Verification Procedure** (`build-verification.md`) on the legacy path. This
+  row is the **one round limit** both paths follow — at most **3**
+  fix-and-re-run rounds:
+  - After a failed gate round below the limit, ask "Keep the reservation and
+    keep fixing" / "Release and stop here". (The legacy build path runs its
+    rounds inside `build-verification.md` without asking, and reaches this row
+    only when that procedure returns `build_fix_exhausted`.)
+  - After the 3rd failed round (or when `build-verification.md` returns
+    `build_fix_exhausted`), ask "Keep fixing — 3 more rounds" / "Release and
+    stop here". A headless profile cannot ask and takes "Release and stop
+    here".
+  - "Release and stop here" is the **fix bound reached** row below.
+  - **For a gate, the engine has budgets of its own**, and a re-run is offered
+    only while it still allows one. Before each offer, probe the attempt budget
+    (`max_retries`):
+
+    ```bash
+    if unl_out="$(./.aitask-scripts/aitask_run_gates.sh unlocked <task_id>)"; then
+      unl_rc=0
+    else
+      unl_rc=$?
+    fi
+    ```
+
+    `unl_rc` 0 with the failing gate on its own line in `unl_out` → attempts
+    remain, offer as above. `unl_rc` 0 without it → the engine's attempt
+    budget is spent; `unl_rc` non-zero → eligibility is **unknown**, never
+    "yes". In both cases offer **no** re-run and take the `blocked:` row. The
+    probe does **not** see the engine's other limit — its stopping rule ("no
+    code change since the last failure"), applied only when it runs — so that
+    one is read from the real re-run's report: a `blocked: …` line for the
+    gate there takes the `blocked:` row too, and is never counted as a round.
+  - Name each limit separately when surfacing it: "engine attempt budget for
+    `<gate>` spent (`max_retries`)", "engine stopping rule: no code change since
+    the last failure", "retry eligibility for `<gate>` could not be checked
+    (exit `<rc>`)", "workflow round limit (3) reached". They are different facts.
+- **`fail` caused by this task — fix bound reached** — the round limit above was
+  reached and the user (or a headless profile) chose to stop. Surface the
+  failing gate or build and its log (`./ait gate log <task_id> <gate>`, or
+  `build_log`), **skip cleanup entirely**, run the **Repair hand-off**, then
+  `finish` — a release, not a success claim — and end with the task in flight.
+  Next: finish the fix in the task worktree the hand-off named, commit it on
+  `aitask/<task_name>`, then `/aitask-pick <task_id>`. The `POSTIMPL` resume
+  re-runs `begin`, which merges only what is **committed** on the branch, and is
+  idempotent (see below).
 - **`fail` pre-existing / unrelated** — record
   `./ait gate fail <task_id> <gate> --reason "…"`, note it in the plan's Final
   Implementation Notes, then `cleanup --task-complete` → `finish` → archive.
 - **`error` / `blocked:` / `pending`** — not minutes-scale. Surface, **skip
-  cleanup entirely**, `finish` to release, and end with the task in-flight.
+  cleanup entirely**, run the **Repair hand-off**, then `finish` to release, and
+  end with the task in-flight. If the hand-off moved a repair, say where it is,
+  as for the fix-bound row.
 - **`gates_rc` nonzero** — infrastructure. Same as above: surface, skip cleanup,
-  `finish`, stop. **Never archive.**
+  run the **Repair hand-off**, `finish`, stop. **Never archive.**
 
 Releasing early is recoverable, because `begin` is idempotent: a `POSTIMPL`
 re-entry re-runs it against the retained `aitask/<task_name>`, git reports
 "Already up to date", and the broker returns `MERGE_OK` with no new commit — the
 tree is re-reserved for the retried verification.
 
+## Repair hand-off
+
+In: `lock: ours-held`, on an in-flight row of `## Re-entry — release decision`,
+before its `finish`. It moves this task's repair edits out of the shared root
+into the task's own worktree, so the root is left clean for the next task and
+the edits survive for the resume:
+
+```bash
+./.aitask-scripts/aitask_merge_task.sh handoff-repair "<task_id>" "<task_name>" -- <path>...
+```
+
+Name each path relative to the repository root — every file a re-run round
+edited, created or deleted. Name nothing when no round edited a file. The verb
+refuses unless every tracked change in the root is among the named paths, so a
+change you did not make is never carried into this task, and a path you forgot
+is reported rather than left behind. It first writes the edits to a patch file
+under the repository's git directory, applies that patch to the task worktree,
+checks that the worktree holds them, and only then puts those paths in the root
+back to the merged commit and checks that the root is clean. It **never
+releases** the reservation. Exactly one verdict line comes back on stdout:
+
+- `HANDED_OFF:<worktree>:<patch>` → the edits are now uncommitted changes in
+  `<worktree>` (also saved as `<patch>`), and the root is clean. Run `finish`.
+  Tell the user where the edits are and that they must be committed on
+  `aitask/<task_name>` before the resume, because `begin` merges only committed
+  work.
+- `NOTHING_TO_HAND_OFF` → no path was named and the root has no tracked
+  changes. Run `finish`.
+- `REPAIR_STAGED:<n>` → `<n>` paths in the root have staged changes. The patch
+  is built from the files as they are on disk, so staged content would be lost:
+  the user decides what to keep (unstage it, or fold it into the file).
+  Nothing was moved.
+- `REPAIR_UNNAMED_DIRTY:<n>` → `<n>` tracked changes in the root are not among
+  the named paths. Nothing was moved.
+- `REPAIR_PATH_INVALID:<path>` / `REPAIR_PATH_UNCHANGED:<path>` → a named path
+  is absolute, leaves the repository, is a directory (name the files in it),
+  or holds no change. Nothing was moved.
+- `REPAIR_PATH_SYMLINK:<path>` / `REPAIR_PATH_UNREADABLE:<path>` → a named path
+  is a symbolic link (in the root, the task worktree or the merged commit), or
+  could not be read. Symbolic links are never moved by this verb. Nothing was
+  moved.
+- `REPAIR_NO_WORKTREE:<branch>` → the task has no worktree of its own to receive
+  the edits. Nothing was moved.
+- `REPAIR_WORKTREE_DIRTY:<n>` → in the task worktree, `<n>` of those paths
+  already have uncommitted changes, or already hold a file where the task
+  branch has none (an ignored file counts), so the edits would mix or
+  overwrite it. Nothing was moved.
+- `REPAIR_PATCH_FAILED:<detail>` → the patch could not be written. Nothing was
+  moved.
+- `REPAIR_APPLY_FAILED:<n>:<patch>` → the edits do not apply to the task
+  branch (it differs from the merged commit there, and the change conflicts).
+  The edits are still in the root, and in `<patch>`. The worktree is left as the
+  failed apply left it, never rolled back: `<n>` is how many of the named paths
+  it changed there. `0` means the worktree is untouched. Any other count can mix
+  edits that applied cleanly (the 3-way apply stages them) with conflicted
+  files, so read `git -C <worktree> status` there before resolving or
+  discarding anything.
+- `REPAIR_VERIFY_FAILED:worktree:<path>:<patch>` → after the apply, the
+  worktree does not hold the edit for `<path>`. The root was not touched: the
+  edits are in the root, in `<patch>`, and possibly partly in the worktree.
+- `REPAIR_VERIFY_FAILED:root:<patch>` → the edits are in the worktree and in
+  `<patch>`, but the root is still not clean.
+- `REPAIR_INTERNAL_ERROR:<where>:<patch>` → the verb failed unexpectedly at
+  `<where>`. `<patch>` is the saved copy, or `none` when it failed before
+  writing one. The root may still hold the edits: check it, and the worktree,
+  before anything else.
+- `STALE_MERGE_RESIDUE` / `TARGET_MISMATCH:<recorded>` → the root is mid-merge,
+  or the reservation records a different task branch. Nothing was moved.
+- `NOT_HELD` / `NOT_HOLDER:<t>` / `NOT_OWNER_SESSION:<t>:<pid>` /
+  `HOLDER_INCOMPLETE` → this session does not hold the reservation, so this
+  procedure has nothing to release either. Report it and stop in flight.
+
+On every verdict except the first two and the last group, **do not call
+`finish`**. The reservation stays held by this task, which is the state the user
+must hear about in plain words: say that the merge mutex is **still held**, say
+where the edits are (the root paths, the worktree, the patch, as the verdict
+says), and stop with the task in flight. After recovering the edits, the user
+releases with `./.aitask-scripts/aitask_merge_task.sh finish "<task_id>"` from
+this session. If the session has ended, use `## Recovery ladder`.
+
 ## Exit — cleanup and release
 
 Terminal state is `lock: none` on the archival path **and on every ordinary
-in-flight exit** (released; task and branch retained).
+in-flight exit** (released; task and branch retained). A `## Repair hand-off`
+refusal is not ordinary: it ends with the reservation held, as that section
+says.
 
 **Rows whose `continues-to` is `recovery` are exempt.** Their terminal state is
 `held-ladder`: the reservation is still held, the agent must say so in plain
