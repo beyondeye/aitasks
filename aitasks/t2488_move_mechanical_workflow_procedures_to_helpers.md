@@ -6,7 +6,7 @@ issue_type: refactor
 status: Ready
 labels: [task-workflow, skills]
 gates: [risk_evaluated]
-children_to_implement: [t2488_1, t2488_2, t2488_3, t2488_4, t2488_5]
+children_to_implement: [t2488_1, t2488_2, t2488_3, t2488_4, t2488_5, t2488_6]
 anchor: 2464
 created_at: 2026-12-10 10:08
 updated_at: 2026-12-10 10:09
