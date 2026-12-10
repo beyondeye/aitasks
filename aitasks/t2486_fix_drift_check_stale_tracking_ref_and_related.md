@@ -65,3 +65,12 @@ Drift check: fetch into a run-private ref the way `sync-target` does. Rerender:
 make the rerender driver and the verifier share one headless-closure
 definition. Success path: commit the repair on the output branch (and the task
 branch) before cleanup, or route it through the hand-off and a commit step.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2466** id=2026-12-10T08:13:10Z.a37a4c07989d5aac0f0a6f62 from=t2466 at=2026-12-10T08:13:10Z base=a1fbb68c67ddada5e581e14c495484e6cca0d569 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, two overlaps with t2466's merged items (2026-12-10, not yet planned):
+> | - Item 14 (contested) would make `aitask_remote_drift_check.sh` print its own completeness class line — the same script whose stale tracking-ref read you fix. Whichever lands second must re-read it.
+> | - Item 13 (merge-broker `release` verb) may absorb your fourth item (commit a successful repair round's edits before cleanup/finish). If you fix it first, note how, so item 13 keeps it.
