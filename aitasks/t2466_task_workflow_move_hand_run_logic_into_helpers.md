@@ -118,3 +118,57 @@ Line numbers are as of commit `fcb2a52b384d`; re-locate by the quoted text.
   closure edit" in `aidocs/framework/skill_authoring_conventions.md`).
 - Change the Claude Code tree first; propose separate tasks for the
   `.agents/` and `.opencode/` ports.
+
+## Merged from t2488
+
+t2488 ("move mechanical workflow procedures to helpers", created at the end of
+t2465 from a measurement of the procedure tree) duplicated items 1–3 above and
+was merged here instead of kept as a second parent. Its estimates: the
+procedure tree is ~8,775 lines, ~700 of them (range 550–850) algorithms written
+as prose; expect ~400–600 lines of bash plus tests to come back, so report per
+child: procedure lines removed, script lines added, tests added. Its items
+that were not already here:
+
+11. **Risk-mitigation creation and wiring** — `risk-mitigation-followup.md`
+    Parts 2–3 (~260 lines, est. −180). Parse `### Planned mitigations`;
+    partition into to_create / witnessed (landed vs unfinished) / stale witness
+    / `dropped(t<old>)`; the adoption probe (exact `t<id>_<name>` stem plus the
+    `## Origin` prefix with its trailing comma); write and commit the
+    `created: t<id>` witness per item; converge `depends:` and
+    `risk_mitigation_tasks` (add missing, subtract dropped, skip when
+    unchanged) and the plan's `→ mitigation:` links; return
+    `risk_before_blocking`. The stale-witness and multi-match prompts and each
+    mitigation's Goal text stay in prose. Uses item 8 (`--require`) and item 9
+    (`Created:` id). Land before t2467 splits the same file.
+12. **Guarded code commit** — `doc-review.md` `## Final commit guard` (133
+    lines) and its copy in SKILL.md Step 8 (est. −120). One command: derive the
+    doc pages among the named paths (`--committing` / `--committing-deleted`),
+    run the guard, `git add` only untracked named paths, `git commit -F - --
+    <paths>`, and print `COMMITTED:<sha>`, `GUARD_BLOCKED:<reason>` (with the
+    stale PAGE/COMMIT_PATH lines) or `GUARD_FAILED:<rc>`; nothing staged on
+    failure. Cover the `aitask_gate.sh commit-approved` receipt route too.
+    Test: exactly the named paths are committed while another path is staged.
+13. **Merge-broker `release` verb** (est. −200; do last and alone — it touches
+    the merge mutex). `release <task_id> --outcome complete|inflight
+    [--repair-paths …]`: in-flight → `handoff-repair` (t2465) then `finish`,
+    never cleanup; complete → `cleanup --task-complete` then `finish`. Any
+    refusal keeps the lock held and names where the edits are. Add `NEXT:`
+    lines to display-and-stop verdicts so their sections become table rows —
+    this overlaps item 6 (remedy lines, `CLEANED_PARTIAL`) and t2467's
+    merge-broker slimming (same sections, same
+    `test_merge_broker_rendered_verdicts.sh`); sequence with t2467. t2486's
+    fourth item (commit a successful repair round before cleanup) may land
+    here. Baseline the three broker tests first; keep the I5/I5b invariants.
+14. **Helpers print their own completeness class — contested.** Proposed for
+    `aitask_resource_admission.sh` (replacing the fenced classifier t2465 added
+    to `resource-admission.md`), `aitask_remote_drift_check.sh` and the
+    crash-survey block in `crash-recovery.md` (est. −60): the helper prints a
+    final class line; a missing or malformed line reads as incomplete. This
+    departs from the "Not candidates" decision above (the consumer-side
+    did-it-run check stays) — it keeps a presence check but moves the
+    classification. Decide at planning whether to adopt it or close it with
+    the reason. t2486 edits the same drift-check script.
+
+t2488's narrower versions of items 1 (checks 1–5 only), 2 and 3 are covered by
+those items and add nothing beyond the estimates above (item 1 ~−40 for checks
+1–5, item 2 ~−60, item 3 ~−40).
