@@ -528,3 +528,250 @@ during planning; `advance` stays unchanged):
 ### Planned mitigations
 - timing: pre-phase | name: baseline_broker_tests | type: test | priority: high | effort: low | inline_risk: low | added_complexity: low | addresses: code-health — begin acquire-loop refactor | desc: run the three broker tests before editing aitask_merge_task.sh and record the baseline
 - timing: post-phase | name: golden_diff_audit | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: code-health — golden churn | desc: per-golden hunk review against the edit list, recorded in Final Implementation Notes
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-09)
+- **Requested by user:** five review concerns (four blocking, one follow-up).
+- **Resolutions (each verified before editing):**
+  1. *Cross-repo plan publishing* — confirmed: `aitask_task_commit.sh` never
+     pushes and the counterpart plans were committed after the children's
+     `--commit` push. Fixed in `cross-repo-child-assignment.md` Step 2: a
+     `./ait projects exec <name> -- ./ait git push` after the plan commit, with
+     Step 5's push-failure warning; Step 6's "pushed by its own `--commit`"
+     sentence now names both pushes.
+  2. *Timeout reason* — confirmed (`printf progress >&2; sleep` → `command_error`).
+     Fixed in `aitask_resource_admission.sh`: bounded_run's stderr is captured
+     apart from stdout and the timeout needs rc 124 AND the marker line as the
+     exact END of that stream (suffix match), then the stderr is appended to the
+     log in its old order. Tests t7 (unterminated stderr → `command_timeout`,
+     log keeps "progress") and t8 (marker text not at the end + exit 124 →
+     `command_error`). Mutant control (old `grep '^bounded_run:'` check in an
+     isolated copy): `command_error` vs `command_timeout` with the fix.
+  3. *Admission classifier* — confirmed. The fenced block now counts
+     `VERDICT:`/`REASON:`/`DIAG:` lines (exactly one verdict + one reason, no
+     DIAG; on exit 3 no verdict, one DIAG, reason absent or `not_scalar`) and
+     matches `rc:verdict:reason` against the helper's emitted pairs. Seven new
+     fixtures per rendered profile (admit+refused, admit + empty duplicate
+     VERDICT, two REASONs, error+admitted, error/command_error,
+     3+not_scalar+DIAG → infra, 3+VERDICT → incomplete); the four "incomplete"
+     ones failed on the previous render (natural negative control).
+  4. *Sync lock reporting* — confirmed. `merge-target-sync.md` no longer says
+     "the mutex is free": it says this call holds no reservation, which
+     refusals never touched the mutex and which released their own, that none
+     reports the current holder, and points at `aitask_merge_task.sh status`.
+  5. *Crash-survey sample* (follow-up disposition, fixed inline since it is a
+     one-token change) — confirmed: with 20 000 untracked files the `head -20`
+     form exits 141 under `set -euo pipefail`; `sed -n '1,20p'` exits 0 with
+     identical counts and sample. The procedure states why.
+- **Goldens:** procedure goldens regenerated (cross-repo-child-assignment,
+  crash-recovery, merge-target-sync, resource-admission families); remote
+  prerenders re-rendered. `aitask_skill_rerender.sh remote` re-created the three
+  `related-task-discovery.md` orphans t2430 removed (reached via the
+  explore/fold closures); they were deleted again — follow-up candidate.
+- **Docs:** the three pages whose sources changed re-passed their claim check
+  (`claims_pending` → `current`); no page text changed.
+
+### Change Request 2 (2026-12-09)
+- **Requested by user:** two follow-up concerns on Change Request 1.
+- **Resolutions (both verified first):**
+  1. *Hook reason ordering* (blocking) — confirmed: separate capture put all
+     stderr after stdout, so `echo initial >&2; echo final; exit 2` gave
+     `DETAIL:initial`. Fixed in `aitask_resource_admission.sh`: the bounded child
+     is `bash -c 'exec 2>&1; exec bash -c "$1"' bash "$command_str"`, so the
+     hook's two streams share one pipe in written order, and bounded_run's own
+     stderr (diagnostics + timeout marker only) is captured apart and appended.
+     New t9 (stderr→stdout, stdout→stderr, ADMISSION_REASON across streams —
+     the later line wins); t7/t8 kept. Mutant control (old invocation, isolated
+     copy): `DETAIL:initial` vs `DETAIL:final`. Admission suite 248/248.
+  2. *Sync verdict wording* (follow-up, fixed inline) — confirmed:
+     `SYNC_NO_REMOTE_REF` is emitted (broker line 406) before the acquire
+     (line 412); added to the pre-lock list in `merge-target-sync.md`.
+- Remote prerenders re-rendered (the three `related-task-discovery.md` orphans
+  re-created by `aitask_skill_rerender.sh remote` deleted again); skill verify
+  OK; doc pages re-passed their claim check.
+
+### Change Request 3 (2026-12-09)
+- **Requested by user:** in-flight stop paths released the merge mutex with
+  repair edits left in the shared root (MERGE_OK → uncommitted repair →
+  `finish` RELEASED → next `begin` DIRTY_TREE:1). Design given: keep the loop;
+  move only this task's pending repair edits into its own worktree, verify both
+  ends before `finish`, keep the lock held and report on any failure; add a
+  regression test.
+- **Verified:** reproduced as test case H0 (control): `finish` after a root
+  repair → RELEASED, then another task's `begin` → `DIRTY_TREE:1`.
+- **Fix:** new broker verb `aitask_merge_task.sh handoff-repair <task_id>
+  <task_name> -- <path>...` (authorized holder only, never releases). Order:
+  validate paths (relative, changed) → refuse unless every tracked root change
+  is named (`REPAIR_UNNAMED_DIRTY`) → resolve the task worktree from git's
+  record (`REPAIR_NO_WORKTREE`), require it clean for those paths → write a
+  binary patch via a private index to `<git-common-dir>/aitask-repair/` →
+  `git apply --3way` in the worktree, unstage (failure: roll the worktree back,
+  `REPAIR_APPLY_FAILED`) → verify the worktree (byte-exact where the task branch
+  and HEAD agree on the path; otherwise changed and conflict-free) → only then
+  restore the root paths to HEAD → verify the root clean →
+  `HANDED_OFF:<worktree>:<patch>`. `NOTHING_TO_HAND_OFF` for a clean root with
+  nothing named.
+- **Procedure (`merge-broker.md`):** new `## Repair hand-off` section with one
+  bullet per verdict; every in-flight row (fix bound reached, `error`/`blocked:`/
+  `pending`, `gates_rc`) runs it before `finish`; any refusal ends with the
+  reservation held, the edits' location named, and recovery via `finish` from
+  the session or `## Recovery ladder`. The fix-bound "Next" now says the repair
+  must be committed on `aitask/<task_name>` before the resume (`begin` merges
+  only committed work). Exit section notes the held exception.
+- **Tests:** `test_merge_lock_broker.sh` H0–H4 (232/232): H1 is the requested
+  regression — repair survives byte-exact in the task worktree (plus a created
+  file), root clean, lock still held until `finish`, then another task merges
+  and the repair is still in the worktree. H2 unnamed change, H3 conflicting
+  repair (worktree rolled back, root keeps it, patch exists, lock held), H4
+  pre-move refusals. Mutant controls in isolated copies: skipping the root
+  restore fails 4 H1 assertions (incl. the next merge → DIRTY_TREE:1); skipping
+  the apply fails 6 (H1 worktree checks, H3). `test_merge_broker_rendered_verdicts.sh`
+  Test 4 (every verdict has a bullet in the section; every in-flight row names
+  the hand-off) with negative controls I and J (37/37; J was first vacuous —
+  the row body ran into the new section heading — and now stops at the
+  paragraph end).
+- **Docs:** `merge-mutex.md` "The reservation lasts the whole merge" gains one
+  paragraph (reviewed, claims checked against the verb and procedure).
+- **Known limit (follow-up):** the archival path after a *successful* repair
+  round still has no defined commit of the repair edits before cleanup/finish —
+  pre-existing, outside this change request.
+
+### Change Request 4 (2026-12-09)
+- **Requested by user:** three `handoff-repair` defects, all verified.
+  1. *Staged changes* — the patch was built from working files, so staged
+     content was dropped, and a staged-only change gave `NOTHING_TO_HAND_OFF`
+     then `DIRTY_TREE:1`. Fix: any staged change in the root is refused first
+     (`REPAIR_STAGED:<n>`), nothing written, lock held. Tests H5a (staged ≠
+     working: refused, index + file + worktree unchanged, no patch) and H5b
+     (staged-only: refused, not nothing-to-hand-off).
+  2. *Literal paths* — `fix[1].txt` also carried `fix1.txt`. Fix: the verb sets
+     `GIT_LITERAL_PATHSPECS=1` for every git call, and refuses directories (in
+     the tree or at HEAD, at either end) and paths ending in `/`. Test H6: the
+     unnamed glob match enters neither the patch nor the worktree and stays in
+     the root; a directory argument is `REPAIR_PATH_INVALID`.
+  3. *Symlinks* — a dangling link crashed with exit 128 after the patch. Fix:
+     symbolic links are refused before anything is written, at the root, the
+     worktree, or HEAD (`REPAIR_PATH_SYMLINK`); `_ho_hash` never follows a link
+     and maps read errors to `?` (`REPAIR_PATH_UNREADABLE` up front, a verify
+     mismatch later); an ERR trap turns any unexpected failure into
+     `REPAIR_INTERNAL_ERROR:<line>:<patch|none>` with the lock held. Tests H7
+     (dangling link: structured refusal, no patch, link intact, lock held) and
+     H8 (mode-000 file: `REPAIR_PATH_UNREADABLE`).
+- **Controls:** mutants in isolated copies — no staged check: 6 failures (H5);
+  no literal pathspecs: 2 (H6); no symlink check: 1 (H7 falls back to
+  `REPAIR_PATH_UNREADABLE`, still structured). ERR-trap proof (manual, isolated
+  copy with an injected `false` after the patch write):
+  `REPAIR_INTERNAL_ERROR:line 937:<patch>`, root kept the edit, lock held until
+  `finish` → RELEASED. Broker suite 254/254; rendered verdicts 37/37.
+- `merge-broker.md` `## Repair hand-off` gains bullets for the four new
+  verdicts; goldens and prerenders regenerated; skill verify OK.
+
+### Change Request 5 (2026-12-09)
+- **Requested by user:** a failed apply's blanket rollback deleted an ignored
+  file that already sat at the destination in the task worktree (the
+  destination check missed ignored files). Verified.
+- **Fix:** (1) the destination check now runs `status --ignored` and also
+  checks the filesystem for any file where the task branch has none, so an
+  occupied destination is `REPAIR_WORKTREE_DIRTY` before anything is written;
+  (2) the rollback (`_ho_wt_restore`) is removed — a failed apply is reported,
+  never undone: `REPAIR_APPLY_FAILED:<n>:<patch>`, `<n>` = named paths the
+  apply changed in the worktree (0 = untouched). `merge-broker.md` bullets
+  updated.
+- **Tests:** H9 (ignored `local.cfg` in the worktree, the repair creates the
+  same path): refused, the existing bytes survive, root keeps the repair, no
+  patch, lock held. H3 now pins the reported count (`1`: the 3-way conflict is
+  left as `UU shared.txt` with markers, probed by hand). Broker suite 260/260.
+- **Controls:** old destination check with no rollback → H9 gets
+  `REPAIR_APPLY_FAILED:0` but the bytes survive (2 failures); old check plus the
+  old rollback → the bytes are deleted (3 failures, the reported loss).
+
+### Change Request 6 (2026-12-10)
+- **Requested by user:** (low, follow-up disposition; fixed inline) the
+  `REPAIR_APPLY_FAILED` bullet implied a nonzero count meant conflict markers
+  only; a reviewer reproduced `REPAIR_APPLY_FAILED:2` with one clean (staged)
+  apply and one conflict. Verified against the verb (the count is every named
+  path the failed apply changed). The bullet now says the count can mix clean
+  (staged) applies and conflicts, and directs recovery to
+  `git -C <worktree> status`. Goldens/prerenders regenerated; verify OK.
+
+## Final Implementation Notes
+- **Actual work done:** all 12 planned defects fixed in the Claude Code tree
+  (`.claude/skills/task-workflow/` sources, `aitask-pickrem`/`aitask-pickweb`
+  templates), the two scripts and the tests the plan named. Defect 7b landed
+  as the `aitask_merge_task.sh sync-target` verb under the merge mutex
+  (`_acquire_with_wait` now shared with `begin`). Six review rounds then added
+  the items under "Post-Review Changes": the cross-repo plan push, the
+  resource-admission timeout marker (marker only on bounded_run's own stderr;
+  hook streams merged in order), a stricter admission classifier, the sync
+  verdict wording, the `sed -n '1,20p'` survey sample, and a new broker verb
+  `handoff-repair` that moves Step 9 repair edits from the shared root into the
+  task worktree before any in-flight `finish` (hardened against staged changes,
+  glob pathspecs, symlinks, unreadable files, occupied/ignored destinations; no
+  rollback on a failed apply; ERR-trap fallback verdict).
+- **Deviations from plan:** `handoff-repair` and its `## Repair hand-off`
+  procedure section were not in the plan — added at the user's request
+  (Change Request 3) with the user's design. Website pages beyond
+  `merge-mutex.md` were updated in the Step 8 review because their facts
+  changed: `resource-admission.md` (time limit), `build-verification.md`
+  (bounded fix loop), `crash-recovery.md` (per-file counts, sync through the
+  mutex). The `merge-broker.md` verdict tables were left untouched; the two new
+  verbs are covered by bullet lists checked by Tests 3 and 4 of
+  `test_merge_broker_rendered_verdicts.sh`.
+- **Issues encountered:** a nested heredoc inside a Python heredoc broke one
+  edit command (nothing stray written; edit scripts moved to the scratchpad);
+  the banner contract and reentry drift tests pinned moved text and needed
+  allowlist/anchor updates; `aitask_skill_rerender.sh remote` re-creates three
+  `related-task-discovery.md` orphan prerenders every run (deleted each time —
+  see Upstream defects); a rendered-verdict negative control (J) first passed
+  vacuously because the row body ran into the new section heading, fixed by
+  ending the body at the paragraph.
+- **Key decisions:** the sync fetches into a run-private ref with `--refmap=`
+  and `--no-write-fetch-head` and moves a non-checked-out branch with a local
+  ff-only `git fetch .`, keeping git's own branch-in-use check (covers a paused
+  rebase). `handoff-repair` never releases the reservation; every refusal keeps
+  it held and names where the edits are, and the root is touched only after the
+  worktree is verified. A failed apply is reported, never rolled back.
+- **Baseline (pre-phase mitigation):** before editing the broker:
+  `test_merge_lock_broker.sh` 138/138, `test_merge_lock_concurrency.sh` 42/42,
+  `test_merge_broker_rendered_verdicts.sh` 25/25. Final:
+  260/260, 42/42, 37/37 (the additions are the new S/H cases and Tests 3–4).
+- **Golden audit (post-phase mitigation):** every regenerated procedure golden
+  and the two entry goldens were diffed hunk by hunk against the edit list; all
+  hunks map to a numbered item or a change request; none unexplained.
+- **Verification:** shellcheck clean except SC1091 source notices;
+  `aitask_skill_verify.sh` OK; render 383/383, aitask-pick 209/209;
+  resource admission 248/248 and stop 22/22; premise, run-project-command,
+  reentry drift, banner contract (44/44), cross-repo planning (36/36), crash
+  recovery pid anchor all pass; `check_links.py --build` SWEEP: PASSED. The
+  pickrem/pickweb freshness checks pass only once the prerenders are committed
+  (expected). Mutant controls for every new guard are recorded per change
+  request above.
+- **Documentation review:** `website/content/docs/development/merge-mutex.md`
+  level=ok prose=ok reader=not-run(not-beginner) claims=ok;
+  `website/content/docs/skills/aitask-pick/resource-admission.md` ok/ok/
+  not-run(not-beginner)/ok; `website/content/docs/skills/aitask-pick/build-verification.md`
+  ok/ok/not-run(not-beginner)/ok; `website/content/docs/workflows/crash-recovery.md`
+  ok/ok/not-run(not-beginner)/ok; `aidocs/framework/task_premise_staleness.md`
+  level=findings:1 prose=ok reader=not-run(untagged) claims=ok — finding "the
+  page sets no `depth` field", disposition: left as it is (aidocs design docs
+  sit outside the site's reader-level model; 35 of 36 aidocs/framework pages
+  carry none). Excluded by the user as another session's work: the
+  monitor/sitrep/benchmark docs. No page deleted or renamed.
+- **Upstream defects identified:**
+  - `.aitask-scripts/aitask_remote_drift_check.sh` — fetches `origin <b>` and
+    then compares against the shared `origin/<b>`, so a narrowed
+    `remote.origin.fetch` mapping or a concurrent fetch gives a stale verdict
+    (the defect class `sync-target` avoids with a run-private ref).
+  - `tests/test_skill_errexit_capture.sh` fails on
+    `.claude/skills/aitask-web-merge/SKILL.md:216` (unmodified file, last
+    committed 10 days ago) — pre-existing.
+  - `.aitask-scripts/aitask_skill_rerender.sh remote` writes
+    `task-workflow-remote*/related-task-discovery.md` (reached through the
+    explore/fold closures) that `aitask_skill_verify.sh` reports as
+    `PRERENDER_ORPHAN` — the two disagree about the headless closure (t2430
+    deleted the files; every rerender re-creates them).
+  - Step 9's archival path after a *successful* repair round has no defined
+    commit of the repair edits before `cleanup`/`finish`, so they stay
+    uncommitted in the shared root (pre-existing; `handoff-repair` covers only
+    the in-flight exits).
