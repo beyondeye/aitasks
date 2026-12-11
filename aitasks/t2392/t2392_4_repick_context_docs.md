@@ -88,3 +88,18 @@ behaviour, not the plan.
 - Offer `python3 check_link_relevance.py` if internal links were added or
   retargeted.
 - `/aitask-docs-review` on the edited pages.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2392_3** id=2026-12-11T10:30:00Z.48848417a9579dd57480961d from=t2392_3 from_verified=yes at=2026-12-11T10:30:00Z base=9b0cba35b1b3aadd048b516142d638891dd4638d base_branch=main dirty=yes host=omg16
+>
+> | t2392_3 landed the task-workflow consumption of the prior-session digest (commit 9b0cba35b). Facts for the docs (advisory; verify against the source):
+> | - The survey-line wording is in `.claude/skills/task-workflow/prior-session-context.md`, `## Survey line`. There are three forms: read, unreadable (with reason), and none (silent when no context was requested).
+> | - Detection runs at the entry of `SKILL.md` Step 4, before the claim. Every banner releases the handoff unconditionally (`workflow-end.md` `## Prior-session release`); this is free (`NOOP:not_requested`) on ordinary picks.
+> | - The digest is display-only, released right after the survey line, for:
+> |   - a task still `Ready` (froze before its claim);
+> |   - a `manual_verification` task;
+> |   - every run under a headless profile (`remote`; pickrem/pickweb).
+> | - Step 7's reconciliation decides from the current code. A `present` change is marked committed or uncommitted, and uncommitted work is not "done" until re-verified in the session.
+> | - Digest text never goes into persistent artifacts. A fail-closed leak check (`aitask_repick_context.sh leak-check`) runs before the plan, child, cross-repo and Step 8 writes and the closing message.
