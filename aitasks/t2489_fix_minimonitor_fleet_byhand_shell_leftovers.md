@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2460
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-11 08:21
-updated_at: 2026-12-11 08:24
+updated_at: 2026-12-11 12:11
 ---
 
 ## Symptom
@@ -88,3 +89,8 @@ the user (or something else) needs to start them by hand.
   and the "helper filters carry frozen-first" rule.
 - Cleaning up the current leftover panes is a manual step for the user. The fix should
   make them visible in the output (for example in `--dry-run`), not kill them silently.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-11T10:11:34Z status=pass attempt=1 type=human
