@@ -80,3 +80,52 @@ None identified.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-11 11:40)
+- **Requested by user:** four tracer concerns: the whole-pass figure missed CPU reaped after the last sighting; a pass counted as working when any child appeared; the matcher used a fixed `/Work/aitasks/` path and no tmux-key scope; a launcher that execs into a pass stayed mislabeled.
+- **Changes made:** `pass_trace.py` reads a pass's totals from its zombie (`exit=final`), otherwise flags a lower bound plus an unreaped-children estimate; a pass counts as working only on recognized maintenance steps ("no work observed (complete)" / "partial observation"); `--checkout` (realpath) and `--tmux-key`, with counts per key; command lines are re-read for young, renamed and tracked processes. Each fix was checked against a simulated case. A third live window (C, 2026-12-11 11:52–12:04) was traced with the fixed tool: the pass was over 0.1 cores. The user chose "Close; spawn crash-check task", and the doc now records all three windows and a Scope decision. Follow-up t2492 was created, t2491's references were updated, and a note was sent to t2481.
+- **Files affected:** `aidocs/benchmarks/monitor_cpu/pass_trace.py`, `results_t2444.md`, `README.md`
+- **Concern resolutions:** all four fixed in `pass_trace.py`; the doc's "whole-pass figures are not lower bounds" claim was removed (Method).
+
+### Change Request 2 (2026-12-11 12:20)
+- **Requested by user:** don't claim A was under 60 CPU-s or that the refresh did not grow; report lifetime CPU, not the first-to-last delta; classify "running" by final-scan presence, not elapsed time; make the Method command runnable; resolve relative script arguments.
+- **Changes made:** the intro and Scope decision were qualified (A sampled with no upper bound, B 47.6–53.3, C at least 99.2); `cpu` is now the lifetime counter, with `in_window` and `seen_after`; the exit state uses the final scan; relative script paths are resolved via `/proc/<pid>/cwd`; the Method command is runnable, with filters described in prose. t2492 was qualified, and a correction note was sent to t2481.
+- **Files affected:** `pass_trace.py`, `results_t2444.md`, `README.md`
+- **Concern resolutions:** all five fixed (the relative-path one inline rather than as a follow-up).
+
+### Change Request 3 (2026-12-11 12:30)
+- **Requested by user:** subtracting one lower bound from another bounds nothing; the refresh comparison is inconclusive; reject non-finite durations.
+- **Changes made:** the drift savings are framed as scenarios on the measured figures, and the refresh comparison is stated as inconclusive; the CLI rejects nan, inf and values ≤ 0. t2492 was reworded.
+- **Files affected:** `results_t2444.md`, `pass_trace.py`
+- **Concern resolutions:** both fixed.
+
+### Change Request 4 (2026-12-11 12:35)
+- **Requested by user:** the 87 CPU-s scenario assumes every direction-worker call could be avoided; their overlap with the item worker's trails was not measured.
+- **Changes made:** the assumption is stated in the doc and in t2492.
+- **Files affected:** `results_t2444.md`
+- **Concern resolutions:** fixed.
+
+## Final Implementation Notes
+- **Actual work done:** No change under `.aitask-scripts/`. Three complete maintenance passes were measured live:
+  - A: 54.8 CPU-s, sampled, no upper bound;
+  - B: 47.6–53.3 CPU-s, 0.079–0.089 cores;
+  - C: at least 99.2 CPU-s, at least 0.165 cores, during a crash-recovery batch at load 41–43, with four roots.
+
+  The results are in `aidocs/benchmarks/monitor_cpu/results_t2444.md`, and `README.md` has pointers. The tracer was saved as `aidocs/benchmarks/monitor_cpu/pass_trace.py`. The bug task t2491 (passes with no observed work, window A only), the performance task t2492 (crash-check, `harvest all` and reconcile cost in recovery batches) and three advisory notes to t2481 were created or sent.
+- **Deviations from plan:**
+  - The tracer was saved as a script rather than pasted into the doc.
+  - Window B was added at the user's request ("redo the benchmark now"), and window C during review.
+  - The verdict changed from "under the threshold" to a user scope decision, because window C was over it. The excess was handed to t2492, since a drift change would not bring C under the cutoff on the measured figures.
+  - The code commit uses the task's `issue_type` (`performance:`), not the `documentation:` prefix the plan named; the commit convention requires the frontmatter type.
+- **Issues encountered:**
+  - `/usr/bin/time` was absent; `getrusage` was used instead.
+  - Over successive review rounds the tracer's figures were found to be lower bounds in several ways: CPU reaped after the last sighting, CPU before the first sighting, timing-based exit classification, exec relabeling and path matching. Each was fixed and checked with a simulated case. The doc states every published figure's bound.
+- **Key decisions:**
+  - The user chose to close t2444 without a code change and to spawn t2492, because the refresh was not where window C's excess came from.
+  - The `depth` doc-review finding was left as it is: aidocs contributor pages carry no `depth`, 220 of 221.
+- **Documentation review:**
+  - `aidocs/benchmarks/monitor_cpu/results_t2444.md`: level=findings:1, prose=ok, reader=not-run(untagged), claims=ok. Unresolved finding: no `depth` field. Disposition: left as it is (aidocs pages carry none).
+  - `aidocs/benchmarks/monitor_cpu/README.md`: level=findings:1, prose=ok, reader=not-run(untagged), claims=ok, with the same finding and disposition.
+- **Upstream defects identified:** None
