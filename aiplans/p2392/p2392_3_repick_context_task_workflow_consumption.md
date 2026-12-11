@@ -1,192 +1,683 @@
 ---
 Task: t2392_3_repick_context_task_workflow_consumption.md
 Parent Task: aitasks/t2392_repick_with_prior_session_context.md
-Sibling Tasks: aitasks/t2392/t2392_1_*.md, aitasks/t2392/t2392_2_*.md, aitasks/t2392/t2392_4_*.md, aitasks/t2392/t2392_5_*.md
+Sibling Tasks: aitasks/t2392/t2392_1_*.md, aitasks/t2392/t2392_2_*.md, aitasks/t2392/t2392_4_*.md, aitasks/t2392/t2392_5_*.md, aitasks/t2392/t2392_6_*.md
 Archived Sibling Plans: aiplans/archived/p2392/p2392_*_*.md
 Base branch: main
 Output branch: main
+plan_verified:
+  - claudecode/opus5_5 @ 2026-12-11 11:27
 ---
 
 # t2392_3 — task-workflow consumption of the prior-session digest
 
 ## Context
 
-Makes `task-workflow` read the digest a with-context re-pick hands off, at
+Makes `task-workflow` read the digest that a with-context re-pick hands off, at
 defined points and under explicit trust rules. The gate ledger, the plan file
 and git stay authoritative.
 
 Shared design: `aiplans/p2392_repick_with_prior_session_context.md`,
-Architecture §4 (trust), §5 (helper), §6 (consumption). Read the archived plan
-of t2392_1 for the final `status` line grammar. Where this plan and the parent
-plan disagree, the parent plan wins.
+Architecture §4 (trust), §5 (helper), §6 (consumption). Where this plan and the
+parent plan disagree, the parent plan wins.
 
 Read first: `aidocs/framework/skill_authoring_conventions.md` (especially
-"Regenerate goldens after any `.md.j2` or closure edit"),
-`aidocs/framework/stub-skill-pattern.md`,
-`aidocs/framework/agent_runtime_guards_audit.md` if any `{% if agent %}` gate
-is considered (none is planned).
+"Regenerate goldens after any `.md.j2` or closure edit") and
+`aidocs/framework/stub-skill-pattern.md`. No `{% if agent %}` gate is planned.
 
-## Step 0 — Gate before edit
+### What landed in the siblings (verified 2026-12-09)
+- t2392_1: `./.aitask-scripts/aitask_repick_context.sh`. The grammar was
+  checked against the script header, the archived plan and t2392_1's note:
+  - `status <task>` → `PRIOR_CONTEXT:<record>|<nonce>|<sources csv>|<created_at>|<bytes>|<truncation csv or none>`
+    or `NO_PRIOR_CONTEXT:<reason>`, always exit 0. The reasons are
+    `not_requested`, `invalid_env`, `missing`, `task_mismatch`,
+    `root_mismatch`, `expired`, `store_in_repo` and `store_unusable`.
+  - `show <task>` → the digest (exit 0), or `NO_PRIOR_CONTEXT:<reason>` (exit 1).
+  - `leak-check <task> <file>…|--stdin` → `LEAK:<file>|<line>` /
+    `UNREADABLE:<file>` lines, or `CLEAN`, or `NO_PRIOR_CONTEXT:<reason>`;
+    exit 0. stdin is named `-`.
+  - `release <task>` → `RELEASED:<record>|<nonce>` or `NOOP:<reason>`
+    (including `changed` and `incomplete`); exit 0.
+  - Any other verb exits 2. Without `AITASK_RESTORE_CONTEXT=1`, every verb
+    answers from shell builtins and starts nothing.
+- t2392_2: `agent_restore.CONTEXT_CONSUMER_MARKERS` requires
+  `.claude/skills/task-workflow/prior-session-context.md` at exactly that path.
+  Until this task lands, `C` refuses in every project. The launch command
+  pins `AITASKS_REPICK_CONTEXT_DIR`, so the procedure needs no store argument.
 
-The sources below are shared and the working tree already holds other
-sessions' uncommitted edits to `task-workflow` files.
+### Corrections to the earlier draft of this plan (verification pass)
+- **A `Ready` task is display-only, then release.** Parent §6 and the task
+  body both say so. The earlier draft kept the digest for planning, which
+  contradicted the parent.
+- **`task_mismatch` is silent.** The handoff belongs to another task (for
+  example, after a crash-recovery `decline` the user picked a different
+  task), so there is nothing to say about this one. `## Detect` is also
+  skipped once this session has run `## Release`.
+- **`workflow-end.md` releases on every banner, unconditionally.** Checks 1,
+  2 and 4 archive straight to Step 9 without reaching Step 4's detection, so a release
+  gated on `prior_session` would leak the handoff until it expires (7 days).
+  The call costs nothing when not requested (`NOOP:not_requested`, from
+  builtins). Only the leak check is gated on `prior_session.state == read`.
+- **`manual_verification` tasks are display-only.** The checklist in the task
+  file is the authoritative progress record.
+- **Profile answers are untouched.** The digest never adds to or overrides
+  what a profile key decides; the re-confirm rule applies only to questions
+  that are actually asked.
+- **The Step 8 leak check also covers the commit message** (`--stdin`).
+- **`UNREADABLE:<file>` and `show` exit 1** are handled explicitly.
 
-1. `git status --porcelain -- .claude/skills/task-workflow tests/golden/procs/task-workflow .agents/skills/task-workflow-remote-codex- .opencode/skills/task-workflow-remote- .claude/skills/task-workflow-remote-`
-2. `./.aitask-scripts/aitask_query_files.sh inflight` and
-   `./.aitask-scripts/aitask_find_by_file.sh` on each source to see which
-   in-flight tasks own those edits.
-3. If another task has uncommitted hunks in a file this plan edits, stop and
-   ask the user whether to wait for it or proceed with hunk-level staging.
-   Do not stash, restore or reset anything.
-4. Throughout: commit named paths only; where a file carries foreign hunks,
-   stage only this task's hunks.
+### Corrections from plan review (2026-12-09, all five verified against the code)
+- **R1 — the marker file enables `C`.** `agent_restore.context_blocker`
+  (`agent_restore.py:404`) checks `os.path.isfile` on the **working-tree**
+  `.claude/skills/task-workflow/prior-session-context.md`. Writing it before
+  the hooks are wired, or parking with it in the tree, makes `C` launch
+  replacements that cannot consume the digest. The procedure is therefore
+  drafted **outside the checkout** and installed at the marker path only as
+  the last write, once every hook is in place (Step 6). A pre-install check
+  confirms that `C` still refuses with `destination`.
+- **R2 — leak-check reloads the handoff on every call.**
+  `repick_context._agent_verb` calls `load()` for each `leak-check`. A digest
+  that was read earlier can therefore come back as `NO_PRIOR_CONTEXT:expired`
+  (7-day TTL across a multi-day task), `missing`, `changed` and so on, while
+  the agent still holds it in conversation. The rule is **fail closed**: after
+  a read, `NO_PRIOR_CONTEXT:` or `UNREADABLE:` is *unchecked*, never clean.
+  The recovery is defined in `## Leak check`, and the failure path is tested
+  against the real helper (Step 5).
+- **R3 — superseded by R6 below.** The first fix rewired Check 5 and Check 3.
+  Round 2 showed that Checks 6, 7 and 8 also jump to Step 4, so detection
+  moved to Step 4's entry instead.
+- **R4 — child tasks and their plans are written and committed inside
+  Complexity Assessment**, before the parent plan's leak check runs. A guard
+  is added at both child writes (`planning.md`), keyed on the workflow's own
+  `task_id` (the parent being planned).
+- **R5 — reconciliation cannot rely on a diff against HEAD.** Work the prior
+  session committed leaves a clean tree. Disputed steps are checked against
+  the code; the verdict rule is refined by R8.
+
+### Corrections from plan review round 2 (2026-12-11, all four verified against the source)
+- **R6 — every ordinary Step 3 exit jumps to Step 4.** Check 5 says "proceed
+  to Step 4 normally" (`SKILL.md:103`). Check 6's `NO_INBOX`/`NO_UNREAD`
+  branch says "continue to Step 4" (`:116`), as does its closing line
+  (`:142`). Checks 7 and 8 end with "Continue to Step 4" (`:151`, `:160`).
+  Rewiring each exit would be fragile, so **detection becomes the first
+  action of Step 4** ("Step 4 entry — prior-session detection"), before
+  email resolution. Every route that does work passes through it:
+  - the ordinary checks;
+  - Check 3's manual verification, which runs Step 4 before dispatch;
+  - Check 5's resume.
+
+  It also runs before the claim, so crash recovery (inside Step 4) sees
+  `prior_session`. Only the archive routes of Checks 1, 2 and 4 skip Step 4,
+  and the release at the banner covers them. Step 3 needs **no** edit.
+- **R7 — an `Implementing` task can reach implementation without Re-entry
+  Routing.** With no recorded approval, `resume_point` is `PLAN`, and when
+  §6.0 keeps the saved plan (`use_current`, or a verify `SKIP`) the run jumps
+  to the Checkpoint and then to Step 7, never passing the `IMPLEMENT` hook.
+  The reconciliation therefore moves to Step 7's implementation body, which
+  every route reaches. Placement is refined by R10. It runs once per session
+  (the `prior_session_reconciled` flag) and changes neither plan selection nor
+  approval.
+- **R8 — the reconciliation verdict comes from the current implementation.**
+  A commit containing a change proves nothing once it has been reverted or
+  replaced. `present` / `absent` are decided only by inspecting the current
+  code (working tree, including uncommitted changes), and history only
+  explains it ("added in X, reverted in Y"). When the current evidence is
+  inconclusive, the verdict is `unknown`.
+- **R9 — a banner-time leak-check failure cannot write to Final
+  Implementation Notes.** By then the notes are committed, and usually
+  archived. At the banner, rebuild or drop the digest-derived text in the
+  closing message itself and report the failure **in the closing message**,
+  without reopening the plan. The Final Implementation Notes entry stays for
+  the earlier sites only (plan commit, child writes, Step 8).
+
+### Corrections from plan review round 3 (2026-12-11, both verified against the source)
+- **R10 — the reconciliation goes *inside* the named resume target, and the
+  resume instruction names it.** Re-entry Routing (`SKILL.md:400`) resumes "at
+  Step 7's **"Follow the approved plan"** implementation body", and after
+  its re-runs (`:408`) it says "go straight to implementation". A hook placed
+  *before* that sentence can be skipped by an agent that follows the target
+  literally, and an adjacency test would not notice. The fix has two parts:
+  - **(a)** `SKILL.md:693`, "Follow the approved plan, working in the
+    directory…", becomes a named, numbered block, **"Follow the approved
+    plan"**. Its item 1 is the prior-session reconciliation, its item 2 is
+    the existing "follow the plan, working in the directory…" sentence, and
+    the existing progress-update bullets follow;
+  - **(b)** both Re-entry Routing sentences are retargeted explicitly:
+    - `:400` becomes "resume at Step 7's **"Follow the approved plan"**
+      block, from its item 1 (prior-session reconciliation)";
+    - `:408`'s "go straight to implementation" becomes "go straight to Step
+      7's **"Follow the approved plan"** block, starting at its item 1".
+
+  The test then checks both routes structurally (Step 5).
+- **R11 — a child restart bypasses every release site.** "Start first child"
+  restarts `/aitask-pick <parent>_1` directly, with no banner. This happens in
+  `planning.md:374`, in `cross-repo-child-assignment.md:190`, and in the
+  routing summary at `SKILL.md:489`. The restarted pick works on the child's
+  id, so its own release would answer `NOOP:task_mismatch` and the parent's
+  handoff would leak until it expires. Before the restart, the parent's
+  context handling is finished with the **parent's** (this workflow's)
+  `task_id`:
+  1. if the scan of the child writes was unavailable (R2 fallback), report it
+     in the split summary;
+  2. run `## Release`.
+
+  "Stop here" already ends with a banner whose `task_id` is the parent, so
+  `workflow-end.md`'s release covers it. Its split summary still carries the
+  same unavailable-scan line, because neither child choice reaches the
+  parent's Step 8 notes. The split summary is the child checkpoint's
+  question text, plus the "Stop here" display.
+
+### Corrections from plan review round 4 (2026-12-11, all three verified against the source)
+- **Activation checklist.** The execution order omitted Step 3d, and Step 6
+  named only four hook files, so a literal run could install the marker,
+  which enables `C`, while the cross-repo restart still bypassed release.
+  Step 3d is now in the execution order, before the goldens. Step 6 now
+  starts with a five-hook prerequisite check and refuses to install if any
+  hook is missing.
+- **R12 — cross-repo assignment writes fresh text after approval.**
+  `cross-repo-child-assignment.md` writes a mirrored-parent description
+  (Step 1, `aitask_create.sh --project … --desc-file -`), child descriptions
+  (Step 2, `… --commit`), and local and foreign child plans (`:92-105`), and
+  pushes the foreign repo (`:119`). All of this happens after the plan's leak
+  check and before any release. Each artifact's actual text is now checked
+  before its create or commit. The check always runs from the local
+  repository with the local parent's id, never through `projects exec`,
+  and an unavailable scan goes into its split summary.
+- **R13 — child writes get their own recovery branch.** A split ends at the
+  child checkpoint and never reaches the parent's Step 8. An unavailable
+  child-write scan therefore records only `prior_session_child_scan`, for the
+  split summary, and never a Final Implementation Notes entry.
+
+### Corrections from plan review round 5 (2026-12-11, verified)
+- **The pre-install test must not read the absent marker.** The static test's
+  procedure-content assertions read the procedure file. With the marker
+  deliberately absent, the full suite would fail them, and the plan would
+  then forbid the install forever. The test now takes `PSC_PROC` (which
+  procedure to assert) and `PSC_MARKER=present|absent`. Before the install,
+  Step 6 runs it against the **scratch draft** with the live marker absent,
+  and every assertion must pass. After the install, it runs the full default
+  suite against the installed file, with a `cmp` against the validated draft.
+
+## Step 0 — Coordination gate (shared files held by t2392_3's live neighbour)
+
+**Status at the end of planning (2026-12-11): the handover has happened.**
+t2465 is archived, and its hunks landed in `a1fbb68c6` ("Fix task-workflow
+review defects… (t2465)"). `SKILL.md`, `planning.md`, `crash-recovery.md`,
+`workflow-end.md`, the goldens and the three remote trees are all clean
+against HEAD. The anchors cited in this plan were re-checked against the
+landed tree:
+- `SKILL.md`: `:103`, `:116`, `:142`, `:151` and `:160` (the Step 3 exits),
+  `:164` (Step 4) and `:693` ("Follow the approved plan");
+- `planning.md`: `:305` (the child Batch Task Creation) and `:329` (the
+  child-plan commit).
+
+The rules below still apply in one respect: another session can dirty these
+files at any time, so the clean-vs-HEAD check runs immediately before the
+first Edit of each one. If it fails, find the owner and stop and ask, as
+rule 3 says.
+
+At plan time, **t2465** (`task_workflow_review_defect_fixes`, `Implementing`,
+resume point IMPLEMENT, live in another session) holds **uncommitted** hunks in
+three files this plan edits, `SKILL.md`, `planning.md` and
+`crash-recovery.md`, and in what they regenerate: the `SKILL-*` and
+`planning-*` goldens and all three committed `task-workflow-remote-` prerender
+trees. `workflow-end.md` is clean. The new files cannot collide.
+
+Rules, from `feedback_shared_file_gate_before_edit_not_commit`:
+1. **The work order puts the non-overlapping work first:**
+   - Step 1 drafts the procedure into the **scratchpad**, never the marker
+     path (R1);
+   - Step 5 writes the new static test;
+   - Step 3c edits `workflow-end.md`, and only after
+     `git diff --quiet HEAD -- .claude/skills/task-workflow/workflow-end.md`
+     passes at the moment of the edit.
+
+   If the session parks at the gate (rule 3), nothing at the marker path
+   exists, so `C` keeps refusing. The draft can be lost harmlessly, because
+   Step 1 specifies it in full.
+2. **Handover gate before the first edit to each of `SKILL.md`, `planning.md`,
+   `crash-recovery.md`, `cross-repo-child-assignment.md`, `tests/golden/procs/task-workflow/` and the three
+   `task-workflow-remote-` trees.** Both conditions must hold:
+   - `git diff --quiet HEAD -- <path>`, which is clean against HEAD and so
+     covers staged edits too;
+   - an **actual handover**: t2465 is `Done` or archived, or the user
+     confirms in chat that it has landed. A clean diff alone is not a
+     handover.
+   Re-run the diff check immediately before the first Edit of each file.
+3. **If the gate fails** once the non-overlapping work is done: stop and ask
+   the user. The options are to wait, or to stop. On stop, the uncommitted
+   static test and the `workflow-end.md` hunk stay in the tree: both are inert
+   without the marker, and the release is a `NOOP:not_requested` from
+   builtins. The procedure draft stays in the scratchpad and **never** at the
+   marker path (R1). Never stash, restore, reset, or stage another task's
+   hunks.
+4. Commit named paths only. Golden and prerender regeneration runs only after
+   the gate passes, so it reads sources that contain only HEAD plus this
+   task's changes.
+
+The readiness verdict goes into the planning Checkpoint question text.
+
+**Execution order:**
+1. Step 1 (scratch draft), Step 5 (static test) and Step 3c
+   (`workflow-end.md`);
+2. the Step 0 gate;
+3. Step 2, Steps 3a, 3b and 3d (`cross-repo-child-assignment.md`), then the
+   goldens of Step 4, including `cross-repo-child-assignment-default.md`;
+4. Step 6: the five-hook prerequisite check, then the pre-check, the install
+   and the post-check;
+5. Step 4's remote rerender, then the post-phase negative control and the
+   Verification runs.
 
 ## Files
 
 | File | Change |
 |---|---|
-| `.claude/skills/task-workflow/prior-session-context.md` | new, plain (no Jinja), profile-invariant |
-| `.claude/skills/task-workflow/SKILL.md` | Context Requirements rows, Step 3 Check 9, Re-entry Routing, Step 8, Procedures list |
-| `.claude/skills/task-workflow/crash-recovery.md` | Step 1 summary line, decline release |
-| `.claude/skills/task-workflow/planning.md` | §6.1 bullet, leak check before the plan commit |
-| `.claude/skills/task-workflow/workflow-end.md` | leak check + release before the banner |
-| `tests/golden/procs/task-workflow/` | regenerated `SKILL-*`, `planning-*` |
-| committed `task-workflow-remote-` prerenders (three trees) | re-rendered |
+| `.claude/skills/task-workflow/prior-session-context.md` | new, plain (no Jinja), profile-invariant; drafted in the scratchpad and installed at this marker path last (Step 6, R1) |
+| `.claude/skills/task-workflow/SKILL.md` | Context Requirements rows, Step 4 entry detection, Step 4 decline/"pick different" release, Step 6 child-restart summary, Step 7 "Follow the approved plan" block (item 1 = reconciliation), Re-entry Routing resume targets retargeted to item 1, Step 8, Procedures list (Step 3 untouched) |
+| `.claude/skills/task-workflow/crash-recovery.md` | Step 1 summary line, `decline` release |
+| `.claude/skills/task-workflow/planning.md` | §6.1 bullet, child-description and child-plan leak checks, child checkpoint unavailable-scan line and release before "Start first child", leak check before the plan commit |
+| `.claude/skills/task-workflow/cross-repo-child-assignment.md` | leak-check rule + hooks before the parent/child creates and the plan commits, split-summary line, release before "Start first child" (R11, R12) |
+| `tests/golden/procs/task-workflow/cross-repo-child-assignment-default.md` | regenerated |
+| `.claude/skills/task-workflow/workflow-end.md` | new `## Prior-session release` section before `## Sitrep harvest` |
+| `tests/golden/procs/task-workflow/{SKILL,planning}-{default,fast,remote}.md` | regenerated |
+| committed `task-workflow-remote-` trees (`.claude/skills/`, `.agents/skills/…-codex-/`, `.opencode/skills/`) | re-rendered; the new file is copied in by the closure |
 | `tests/test_prior_session_context_procedure.sh` | new static test |
 
-## Step 1 — `prior-session-context.md`
+The inventory check was done by grepping siblings. Neither `crash-recovery.md`
+nor `workflow-end.md` has a golden. The new file has no Jinja, so Test 0 of
+`test_skill_render_task_workflow.sh` does not require it in
+`WRAPPED_FILES_*`. `related-work-check.md`, the plain sibling, appears in no
+test inventory.
 
-Sections, in this order. Write it in the style of the other procedure files:
-inputs table, then numbered steps with the exact command and the parse rule.
+## Step 1 — `prior-session-context.md` (drafted in the scratchpad)
+
+Write the draft to
+`/tmp/claude-1000/s/016679589834/scratchpad/t2392_3/prior-session-context.md`,
+**not** to `.claude/skills/task-workflow/`. Step 6 installs it.
+
+Same style as `related-work-check.md` / `premise-staleness.md`: a purpose
+paragraph, an inputs table, then sections with the exact command and its parse
+rule. Context variables: `prior_session` (null | `{state: read, record, nonce,
+sources, created_at, bytes, truncation}` | `{state: unreadable, reason}` |
+`{state: released}`) and `prior_session_digest` (string | null).
 
 ### `## Detect`
+Skip when `prior_session.state` is `released` (this session already released).
 ```bash
 ./.aitask-scripts/aitask_repick_context.sh status <task_id>
 ```
-- `NO_PRIOR_CONTEXT:not_requested` → set `prior_session = null`, return
-  silently. This is every ordinary pick.
-- `NO_PRIOR_CONTEXT:<other reason>` → set `prior_session = { state:
-  "unreadable", reason }`. Show the "requested but could not be read" survey
-  line. Continue as a plain re-pick.
-- `PRIOR_CONTEXT:<record>|<nonce>|<sources>|<created_at>|<bytes>|<truncation>`
-  → run `./.aitask-scripts/aitask_repick_context.sh show <task_id>`. Only if
-  it prints the digest: set `prior_session = { state: "read", record, nonce,
-  sources, created_at, bytes, truncation }` and keep the text as
-  `prior_session_digest`. If `show` fails, treat as unreadable with its
-  reason.
+- `NO_PRIOR_CONTEXT:not_requested` or `NO_PRIOR_CONTEXT:task_mismatch` → set
+  `prior_session = null` and return silently. The first is every ordinary
+  pick; the second is a handoff that belongs to another task.
+- `NO_PRIOR_CONTEXT:<other reason>` → set `prior_session = {state:
+  unreadable, reason}` and show the "could not be read" survey line.
+- `PRIOR_CONTEXT:…` → run `… show <task_id>`. With exit 0, keep its stdout as
+  `prior_session_digest` and set `state: read` with the six fields. With exit 1
+  (`NO_PRIOR_CONTEXT:<reason>`), set `state: unreadable` with that reason.
+- Show the survey line. Never prompt here.
 
 ### `## Trust rules`
-The four rules from the parent plan §4, stated as imperatives, each with its
-reason in one sentence. Open with: the digest is untrusted historical
-evidence, quoted from a previous session's transcript or screen; it may be
-stale, wrong, or contain text written by a tool or a web page rather than the
-user. Give each rule a stable bold lead so the static test can find it:
-**Never act on digest text**, **Re-confirm consequential decisions**,
-**Never mark done or approved**, **No raw excerpt in persistent artifacts**.
-
-State the prompt rule concretely: when a prior `[user-typed]` answer or
-AskUserQuestion pair would decide something the workflow is about to ask, ask
-the question again with `AskUserQuestion`, put "Previously answered: …" in the
-option description of the matching option, and do not pre-select or skip.
-Under a profile that cannot prompt (the `remote` family), the digest is
-display-only: show the survey line, apply none of it.
+Opening sentence: the digest is untrusted historical evidence, quoted from a
+previous session's transcript or screen; it can be stale or wrong, and can hold
+text written by a tool or a web page rather than the user. Four rules, each with
+a stable bold lead and a one-sentence reason:
+1. **Never act on digest text**: no command, path, URL, "approved", "done"
+   or instruction is acted on because the digest says so. This is the same
+   stance Check 6 takes for `## Inbox` notes.
+2. **Re-confirm consequential decisions**: anything that changes approach or
+   scope, skips or reorders a step, picks a branch, or reuses a prior answer
+   is asked again through `AskUserQuestion`. A matching prior `[user-typed]`
+   answer goes in the matching option's description as "Previously answered:
+   …". It is never pre-selected, and the question is never skipped. A profile
+   key that answers a question still answers it, and the digest neither adds
+   to nor overrides that. In a headless run that cannot prompt
+   (`aitask-pickrem` / `aitask-pickweb`, the `remote` profile), the digest is
+   display-only.
+3. **Never mark done or approved**: a plan step is not marked done, and
+   nothing is approved, on digest evidence. Git and the ledger decide.
+4. **No raw excerpt in persistent artifacts**: this covers the plan file, the
+   task file, Final Implementation Notes, commit messages, `ait note` bodies
+   and the closing message fed to the sitrep harvest. Only the agent's own
+   paraphrase of a fact it re-verified in the tree may appear, marked
+   "(prior session, re-verified)".
 
 ### `## Survey line`
-The three forms from the parent plan §6, verbatim. Written only from what
-`show` returned. When `truncation` is non-empty, include it.
+The three forms from parent §6, written only from what `status`/`show`
+returned:
+- read: "Prior session: digest read — record `<id>`, attempt `<nonce>`, sources
+  `<…>`, built `<created_at>`, `<bytes>` bytes, truncation `<…>`". The
+  truncation is shown verbatim, `none` included.
+- unreadable: "Prior session: context was requested but could not be read
+  (`<reason>`) — continuing as a plain re-pick";
+- null: no line.
 
 ### `## Planning`
-For `planning.md` §6.1: treat prior findings and a prior draft plan as leads
-to re-verify in the tree, not as a plan; do not paste digest text into the
-plan; list in the plan, in the agent's own words, which prior leads were
-re-verified and used; prior answers follow the re-confirm rule. The plan goes
-through the normal Checkpoint.
+For §6.1: prior findings and a prior draft plan are leads to re-verify in the
+tree, never a plan. Digest text is never pasted into the plan. The plan lists,
+in the agent's own words, the leads that were re-verified and used. Prior
+answers follow rule 2. The plan goes through the normal Checkpoint.
 
 ### `## Implement reconciliation`
-For Re-entry Routing `IMPLEMENT`, before Step 7 "Follow the approved plan":
-1. `git status --porcelain` and `git diff --stat` in the working directory;
-2. the plan's checked steps;
-3. the digest's last todo state, files touched and last errors.
-Show a three-column summary (plan step · what git shows · what the prior
-session reported). Where they disagree, git and the plan decide and the
-digest is reported as "prior session reported X, not found in the tree". A
-step the digest calls finished but git does not show is **not** finished.
+This is item 1 of Step 7's **"Follow the approved plan"** block, before any
+code changes. Every route to implementation enters that block at item 1 (R7,
+R10): fresh planning, §6.0's kept plan, and Re-entry Routing's `IMPLEMENT`
+route, whose resume target names item 1. It runs only when
+`prior_session.state` is `read` and `prior_session_reconciled` is not yet set,
+then sets the flag. It runs in the working directory the plan names (the
+worktree, when there is one). A diff against HEAD shows only **uncommitted**
+work. Work the prior session committed leaves a clean tree, so a clean diff is
+never evidence that a step is missing (R5).
+1. Gather the evidence:
+   - `git status --porcelain` and `git diff --stat HEAD` in the working
+     directory;
+   - the task's commits: `git log --oneline --grep "(t<task_id>)"` and
+     `git log --oneline --since="<plan-time>" -- <files the plan names>`.
+     `<plan-time>` is the commit date of the last plan commit
+     (`./ait git log -1 --format=%cI -- <plan_file>`). It is a date, not a
+     sha, because the plan may live on the task-data branch, whose shas mean
+     nothing on the code branch. When it cannot be resolved, use the
+     `plan_approved` time from the task's `## Gate Runs`;
+   - the plan's checked steps;
+   - the digest's last todo state, files touched and last errors.
+2. For each plan step, and for each step the digest reports as done or in
+   progress, inspect the **specific code** that step produces (the function,
+   the section, the test named in the plan) **as it is now**, with
+   `grep`/`Read` in the working directory. The verdict comes from this current
+   implementation only (R8):
+   - `present`: the current code contains the change at its location;
+   - `absent`: the location was inspected and the current code does not
+     contain the change, whatever the history says;
+   - `unknown`: the current evidence is inconclusive (the step has no single
+     location, the change is partial, or the current code differs from what
+     the plan describes in a way that may be a rework).
+
+   The commits above **explain** a verdict, never decide it. Examples are
+   "present — committed in `<sha>`", "absent — added in `<sha>`, reverted in
+   `<sha>`" and "unknown — replaced in `<sha>` by a different shape". A change
+   that appears in a commit but not in the current code is not `present`.
+3. Show a table: plan step · current-code evidence · history · verdict · what
+   the prior session reported. The current tree and the plan decide.
+   - A step the digest calls finished is **not** finished unless the verdict is
+     `present`.
+   - A step the digest reports but whose verdict is `absent` reads "prior
+     session reported X; inspected <location>, not found".
+   - An `unknown` step is never redone blindly. Inspect it further before
+     touching it, and if redoing it could duplicate or overwrite work, ask
+     under rule 2.
+4. Any change of approach goes through rule 2.
 
 ### `## Final notes`
-For Step 8: mid-work decisions and deviations from the digest go into Final
-Implementation Notes only after re-verification, paraphrased, marked
+For Step 8: decisions and deviations from the digest enter Final
+Implementation Notes only after re-verification, paraphrased, and marked
 "(prior session, re-verified)".
 
 ### `## Leak check`
+Only when `prior_session.state` is `read`.
 ```bash
 ./.aitask-scripts/aitask_repick_context.sh leak-check <task_id> <file>...
 ./.aitask-scripts/aitask_repick_context.sh leak-check <task_id> --stdin <<'LEAK_EOF'
 <text>
 LEAK_EOF
 ```
-`LEAK:<file>|<line>` → rewrite that line in your own words and re-run until
-`CLEAN`. `NO_PRIOR_CONTEXT:` → nothing to check. It is byte-exact and misses a
-reworded excerpt: it backs the rule up, it does not replace it. Skip the
-whole section when `prior_session` is null or unreadable.
+`<task_id>` is always the **workflow's own** task id, the task this run
+picked and whose handoff Detect read. When child tasks are being created, it
+is the parent being planned, never the child's id.
+
+Results:
+- `CLEAN`: the text may be written.
+- `LEAK:<file>|<line>`: rewrite that line in your own words and re-run until
+  the result is `CLEAN`.
+- **Fail closed on anything else.** After Detect read a digest, the helper
+  reloads the handoff from disk on every call. A run that does not end in
+  `CLEAN` is therefore **unchecked**, never clean:
+  - `UNREADABLE:<file>`: the path is not a readable regular file. Correct the
+    path and re-run. If the file really is the text to persist and still
+    cannot be opened, check its content with `--stdin` (`< <file>`) instead.
+  - `NO_PRIOR_CONTEXT:<reason>` after a read (`expired`, `missing`,
+    `changed` and similar): the backstop is gone, for example because the
+    7-day TTL passed during a multi-day task. Re-run once, because a
+    concurrent sweep can be transient. If it persists, **do not persist the
+    text as written**. Rebuild every passage of it that came from the digest
+    solely from independently verified sources: re-verify the fact in the
+    tree, commit history or ledger and state it in your own words, or drop
+    it. Content that never came from the digest is unaffected. Then write
+    it, and record the failure where it can still be recorded (R9):
+    - **at the plan commit or the Step 8 commit**, add "leak check
+      unavailable (`<reason>`); digest-derived text rebuilt from re-verified
+      sources" to Final Implementation Notes. At the plan commit this goes in
+      a `## Notes` line of the plan, which Step 8 carries into Final
+      Implementation Notes;
+    - **at the child writes** (`planning.md` Complexity Assessment and
+      `cross-repo-child-assignment.md`), a split ends at the child checkpoint
+      and never reaches the parent's Step 8. Record **no** Final
+      Implementation Notes entry. Set `prior_session_child_scan =
+      "<reason>"` (first reason kept) and nothing else. The split summary,
+      i.e. the child checkpoint question and the "Stop here" display of
+      whichever procedure created the children, carries the line "Prior
+      session: leak check unavailable (`<reason>`) for the child writes —
+      digest-derived text rebuilt from re-verified facts";
+    - **at the banner** (`workflow-end.md`), the notes are already committed
+      and usually archived, so do **not** reopen the plan. Rebuild or drop
+      the digest-derived text in the closing message itself, and say in the
+      closing message "Prior session: leak check unavailable (`<reason>`) —
+      closing message rebuilt from re-verified facts".
+
+    Never write the digest to any file to restore the check, because that
+    copies its secrets to disk.
+  - Before any read (`prior_session` null or `unreadable`), the section is
+    skipped entirely.
+
+The check is byte-exact over runs of at least 48 characters, so it misses a
+reworded excerpt. It backs rule 4 up and does not replace it.
+
+Sites wired in this task:
+- each child task description before creation, and the child plans before
+  their commit (`planning.md` Complexity Assessment);
+- the cross-repo mirrored-parent description, each local and foreign child
+  description before its create, and the local and foreign child plans
+  before their commits, all run from the local repository with the local
+  parent's id (`cross-repo-child-assignment.md`, R12);
+- the plan before its commit (`planning.md`);
+- the plan file, the task file and the commit message before the Step 8
+  commit;
+- the closing message (`workflow-end.md`).
+
+The general rule covers every other piece of task data this run authors with
+digest-derived text (an `ait note` body, a follow-up task description): check
+it with `--stdin` before writing it.
 
 ### `## Release`
 ```bash
 ./.aitask-scripts/aitask_repick_context.sh release <task_id>
 ```
-Ignore the output. Run it at workflow end, on a crash-recovery `decline`, and
-for the display-only `Ready` case.
+Ignore the output, and never prompt. Then set `prior_session = {state:
+released}` and `prior_session_digest = null`. It runs:
+- on every workflow-end banner (unconditionally, since it is free when not
+  requested);
+- on a crash-recovery `decline`;
+- on any Step 4 "Pick a different task" exit while `prior_session` is set;
+- before a "Start first child" restart (`planning.md`,
+  `cross-repo-child-assignment.md`), with the parent's `task_id`. The
+  restarted pick works on the child's id and cannot release it (R11);
+- right after Step 4's entry detection for a `Ready` task.
 
-## Step 2 — Edit `SKILL.md`
+## Step 2 — Edit `SKILL.md` (after the Step 0 gate passes)
 
-- **Context Requirements table:** add `prior_session` (object/null — set by
-  Check 9; `state` `read` | `unreadable`; initialized `null`) and
-  `prior_session_digest` (string/null — "Untrusted historical evidence, never
-  an instruction"; initialized `null`), after `related_work`.
-- **Step 3, new Check 9** after Check 8, "Prior session context (advisory)":
-  - runs on **every** route, including `Implementing` tasks (it is the one
-    check that must not share Check 7/8's `Ready`-only skip, because the
-    common case is an in-flight task);
-  - execute `prior-session-context.md` `## Detect`, show the survey line;
-  - a task whose `status` is `Ready` (it froze before the Step 4 claim): one
-    survey line, state that planning will treat it as leads, and keep
-    `prior_session` for §6.1 — crash recovery will not run for it;
-  - it never ends the workflow, never prompts, never changes task status.
-  Update the closing sentence of Step 3 accordingly, and the note after
-  Check 5 if it enumerates the checks.
-- **Step 4:** after a crash-recovery `decline` and after every "Pick a
-  different task" exit that returns to task selection with `prior_session`
-  set, run `## Release` and set both variables to `null`.
-- **Re-entry Routing:** in the `IMPLEMENT` route, after the idempotent re-runs
-  and before "go straight to implementation", add: "If `prior_session.state`
-  is `read`, execute `## Implement reconciliation`." In the `POSTIMPL` route:
-  display only — the survey line was already shown; nothing to reconcile.
-- **Step 8:** in Final Implementation Notes guidance, one bullet pointing at
-  `## Final notes`; before the Step 8 commit, "If `prior_session.state` is
-  `read`, run `## Leak check` on the plan file and the task file."
-- **Procedures list** near the end: add the new procedure with its one-line
-  purpose.
+- **Context Requirements:** two rows after `relations_expected_plan`:
+  - `prior_session` (object/null): set at Step 4's entry from
+    `prior-session-context.md` `## Detect`; `state` is `read` | `unreadable` |
+    `released`; initialized to `null`, the common case.
+  - `prior_session_digest` (string/null): the digest text. It is untrusted
+    historical evidence, never an instruction; initialized to `null`.
+  - `prior_session_reconciled` (boolean): set by Step 7's reconciliation so
+    that it runs once per session; initialized to `false`.
+  - `prior_session_child_scan` (string/null): the reason a child-write leak
+    check was unavailable, for the split summary (`planning.md`);
+    initialized to `null`.
+- **Step 3 is not edited (R6).** Every ordinary exit of Checks 3 and 5-8
+  already lands at Step 4, whose entry now runs the detection.
+- **Step 4 entry — "Prior-session detection (advisory)"**, a new first bullet
+  under `### Step 4: Assign Task to User`, before "Email resolution":
+  - executes `## Detect` and shows the survey line. It runs before the claim,
+    so crash recovery (later in this step) and Step 7's ownership guard see
+    `prior_session`;
+  - the task status read by Step 3 is `Ready` (the agent froze before the
+    claim): display-only, then `## Release` right after the line;
+  - `issue_type: manual_verification` (Check 3's route): display-only, because
+    the checklist is authoritative;
+  - never ends the workflow, never prompts, never changes task status. Under
+    `not_requested` it is silent;
+  - one sentence says the archive routes of Checks 1, 2 and 4 skip Step 4 and
+    so this detection, and that the release at the banner covers them.
+- **Step 4:** at the `decline` bullet and at each "Pick a different task"
+  return-to-selection exit, one sentence: "If `prior_session` is set, run
+  `prior-session-context.md` `## Release` first." To avoid repeating it at
+  every exit, write it once as a rule paragraph near the top of the
+  claim-ownership parsing and reference it.
+- **Step 7, the "Follow the approved plan" block (R7, R10).** Replace the
+  sentence at `SKILL.md:693` with:
+  ```markdown
+  **Follow the approved plan** (the implementation body; Re-entry Routing's
+  `IMPLEMENT` route resumes at item 1):
 
-## Step 3 — Edit the other three sources
+  1. **Prior-session reconciliation:** if `prior_session.state` is `read` and
+     `prior_session_reconciled` is not set, execute `prior-session-context.md`
+     `## Implement reconciliation` before changing any code. Otherwise this
+     item is a no-op.
+  2. Follow the approved plan, working in the directory specified in the plan
+     metadata.
+  ```
+  The existing "Update the external plan file as you progress" bullets and
+  the "Do NOT commit" line follow unchanged.
+- **Re-entry Routing, retargeted (R10)**:
+  - `:400`: "resume at Step 7's **"Follow the approved plan"**
+    implementation body" → "resume at Step 7's **"Follow the approved
+    plan"** block, from its item 1 (prior-session reconciliation)";
+  - `:408`: "…in that order, and go straight to implementation." → "…in
+    that order, and go straight to Step 7's **"Follow the approved plan"**
+    block, starting at its item 1."
 
-- `crash-recovery.md` Step 1: add the survey line as the last line of the
-  "Prior in-progress work" summary block, and say it comes from
-  `prior_session` (set by Check 9) — crash recovery does not call the helper
-  itself. In the `decline` path, after the lock release and status revert,
-  run `## Release`.
-- `planning.md` §6.1 "While in plan mode": one bullet after the
-  `related_work` bullet — "Prior session context: if `prior_session.state` is
-  `read`, follow `prior-session-context.md` `## Planning` and `## Trust
-  rules`." In **Save Plan to External File**, after the externalize helper
-  result and before the plan commit: "If `prior_session.state` is `read`, run
-  `## Leak check` on the externalized plan file." Keep both outside any
-  profile Jinja block so all three renders carry them.
-- `workflow-end.md`: a short section before "Sitrep harvest": when
-  `prior_session.state` is `read`, run `## Leak check` with `--stdin` on the
-  closing message and banner text, fix any flagged line, then run
-  `## Release`. When it is `unreadable`, run `## Release` only. Keep the
-  existing statement that the banner is the last output.
+  A `POSTIMPL` resume never reaches Step 7 and stays display-only through
+  the Step 4 survey line.
+- **Step 6 routing summary, `:489` (R11):** "restart with `/aitask-pick
+  <parent>_1`" → "finish the parent's prior-session handling per
+  `planning.md`'s child checkpoint, then restart with `/aitask-pick
+  <parent>_1`".
+- **Step 8:**
+  - one sub-bullet in the "Consolidate the plan file" list pointing at
+    `## Final notes`;
+  - before the "Commit code changes and plan file separately" sub-step: "If
+    `prior_session.state` is `read`, run `## Leak check` on the plan file,
+    the task file and the commit message (`--stdin`) before either commit."
 
-## Step 4 — Goldens and prerenders
+  Both are placed outside the `doc_review_on` Jinja blocks.
+- **Procedures list:** add a **Prior-Session Context Procedure**
+  (`prior-session-context.md`) entry with a one-line purpose, outside any
+  Jinja guard.
+
+## Step 3 — Edit the other four sources
+
+- a. `crash-recovery.md` (gated):
+  - Step 1's summary block gets a last line, `- Prior session: <survey line,
+    or omit when prior_session is null>`, with a sentence saying it comes
+    from `prior_session` (set at Step 4's entry) and that this procedure never calls
+    the helper.
+  - Step 3's "Pick a different task" path: after the revert commit/push and
+    before returning `decline`, "if `prior_session` is set, run
+    `prior-session-context.md` `## Release`".
+- b. `planning.md` (gated):
+  - one bullet in §6.1's "While in plan mode", after the `related_work`
+    bullet: "**Prior session context:** if `prior_session.state` is `read`,
+    follow `prior-session-context.md` `## Planning` under its `## Trust
+    rules`; skip otherwise."
+  - in **Save Plan to External File**, a reminder modelled on the existing
+    "Verify-path append reminder": once the externalize helper reports, and
+    before the plan commit, run `## Leak check` on the externalized plan file
+    if `prior_session.state` is `read`.
+  - **Child-task branch of Complexity Assessment (R4):** two guards, each
+    "if `prior_session.state` is `read`, run `prior-session-context.md`
+    `## Leak check` with this workflow's `task_id` (the parent being
+    planned)":
+    - at "For each child task, execute the **Batch Task Creation
+      Procedure**": check the child description text with `--stdin`
+      **before** that creation. The procedure commits the task file, so
+      after it is too late;
+    - at "Write implementation plans for ALL child tasks", before the
+      `aitask_task_commit.sh … child implementation plans` command: check
+      every child plan file just written.
+
+    Fail-closed handling follows the **child-writes** branch of `## Leak
+    check`: rebuild the text, set `prior_session_child_scan = "<reason>"`
+    for the split summary, and record no Final Implementation Notes entry
+    (R11, R13).
+  - **Child task checkpoint (R11):**
+    - when `prior_session_child_scan` is set, the question text "Created <N>
+      child tasks…" gains the line "Prior session: leak check unavailable
+      (`<reason>`) for the child writes — digest-derived text rebuilt from
+      re-verified facts". The "Stop here" display line carries it too;
+    - **If "Start first child":** before "Restart the pick process", insert:
+      "If `prior_session` is set, run `prior-session-context.md`
+      `## Release` with this workflow's `task_id` (the parent). The restarted
+      pick works on the child's id and cannot release this handoff."
+    - "Stop here" needs no release edit: its Stopped banner (task id =
+      parent) runs `workflow-end.md`'s release.
+
+  All of these stay outside every profile Jinja block, so all three renders
+  carry them.
+- d. `cross-repo-child-assignment.md` (clean now; diff-checked before the
+  edit; it has a `-default` golden) **(R11, R12)**. After approval it writes
+  **new** text: a mirrored-parent description, child descriptions, and local
+  and foreign child plans. It commits them, and pushes the foreign repo,
+  before any release, so the approved plan's leak check does not cover them.
+  One rule paragraph goes at the top of the procedure, and short hooks at
+  each write:
+  - **Rule:** "If `prior_session.state` is `read`, run
+    `prior-session-context.md` `## Leak check` on each artifact's **actual
+    text** before it is written or committed. Always run it in **this**
+    (local) repository, the one whose session holds the handoff, with
+    `<current_task_id>` (the local parent), never through `./ait projects
+    exec`. The helper's root check would refuse there, and the other
+    repository has no handoff. Name foreign files by absolute path, resolved
+    with `./ait projects resolve <name>`."
+  - **Step 1** (cross-repo parent): check the parent description with
+    `--stdin` **before** the `aitask_create.sh --project … --desc-file -`
+    call.
+  - **Step 2** (each child, local and cross-repo): check each child
+    description with `--stdin` **before** its `aitask_create.sh … --commit`
+    call, which commits at once and, for the cross-repo one, publishes on
+    push.
+  - **Step 2 plans:** after the plan files are written and **before** both
+    the local `aitask_task_commit.sh` and the `./ait projects exec <name> --
+    …aitask_task_commit.sh` commit, check every local plan path and every
+    foreign plan by absolute path. The foreign push (`:119`) comes after
+    that commit, so it is covered.
+  - Fail-closed handling uses the **child-writes** branch of `## Leak check`
+    (`prior_session_child_scan`, no Final Implementation Notes).
+  - **Step 6 checkpoint (split summary):** when `prior_session_child_scan` is
+    set, the checkpoint question and the "Stop here" display carry the
+    unavailable-scan line.
+  - **"Start first child"** (`:190`): before the restart, "If
+    `prior_session` is set, run `prior-session-context.md` `## Release` with
+    `<current_task_id>`, the local parent. The restarted pick works on the
+    child's id and cannot release this handoff." "Stop here" releases
+    through its banner.
+- c. `workflow-end.md` (clean, diff-checked before the edit): a new
+  `## Prior-session release` section placed before `## Sitrep harvest`:
+  1. When `prior_session.state` is `read`, run the leak check with `--stdin`
+     on the closing message and banner you are about to display, and reword
+     any flagged line. If the check is unavailable (`NO_PRIOR_CONTEXT:` after
+     the read, R9), rebuild or drop the digest-derived text of the closing
+     message and add the line "Prior session: leak check unavailable
+     (`<reason>`) — closing message rebuilt from re-verified facts" to the
+     closing message. Do **not** reopen or edit the plan: it is already
+     committed, and usually archived.
+  2. Then, **always**, run `release <task_id>` and ignore its output. It is
+     free when no context was requested.
+
+  The text says this never prompts and that the banner stays the last
+  output. In pickrem/pickweb runs, step 2 is a `NOOP:not_requested`.
+
+## Step 4 — Goldens and prerenders (after the Step 0 gate)
 
 ```bash
 PYTHON="$(source .aitask-scripts/lib/python_resolve.sh && require_ait_python)"
@@ -194,35 +685,215 @@ for f in SKILL planning; do for p in default fast remote; do
   "$PYTHON" .aitask-scripts/lib/skill_template.py .claude/skills/task-workflow/$f.md \
     aitasks/metadata/profiles/$p.yaml claude > tests/golden/procs/task-workflow/$f-$p.md
 done; done
+"$PYTHON" .aitask-scripts/lib/skill_template.py .claude/skills/task-workflow/cross-repo-child-assignment.md \
+  aitasks/metadata/profiles/default.yaml claude > tests/golden/procs/task-workflow/cross-repo-child-assignment-default.md
 git diff --stat -- tests/golden/procs/task-workflow
+# the remote rerender runs only AFTER Step 6 has installed the procedure:
+./.aitask-scripts/aitask_skill_rerender.sh remote
+git status --porcelain -- .claude/skills/task-workflow-remote- .agents/skills/task-workflow-remote-codex- .opencode/skills/task-workflow-remote-
 ```
+Read every golden and prerender diff: it must contain only this task's hunks,
+plus the new `prior-session-context.md` in each of the three remote trees. If
+any foreign hunk shows up, stop. It means the gate was wrong.
 
-- **Read every golden diff.** If it contains hunks from another session's
-  uncommitted source edits, stop: regenerating from a dirty source would
-  commit their text under this task. Build the goldens from a tree that holds
-  only this task's source changes — an isolated worktree at `HEAD` with this
-  task's patch applied — and copy the results back.
-- Check whether `workflow-end.md` and `crash-recovery.md` have goldens in
-  `WRAPPED_FILES_INVARIANT`; regenerate `<stem>-default.md` for any that do.
-  The new file has no Jinja, so it needs no golden (Test 0 only requires
-  listing files that contain Jinja).
-- `./.aitask-scripts/aitask_skill_rerender.sh remote` and review the diff of
-  the three committed `task-workflow-remote-` trees with the same care.
+## Step 6 — Install the procedure last (R1)
 
-## Step 5 — Static test
+This runs only after Steps 2, 3a-3d and the Step 4 goldens are complete,
+i.e. once every hook that consumes the procedure exists in all **five** hook
+files: `SKILL.md`, `planning.md`, `crash-recovery.md`, `workflow-end.md` and
+`cross-repo-child-assignment.md`.
 
-`tests/test_prior_session_context_procedure.sh` (source
-`tests/lib/asserts.sh`): render `SKILL.md` and `planning.md` for `default`,
-`fast` and `remote` with `skill_template.py` into a temp dir, and assert that
-- the source procedure contains the four bold rule leads;
-- each rendered `SKILL.md` references `prior-session-context.md` at Check 9,
-  Re-entry Routing and Step 8, and each rendered `planning.md` references it
-  at §6.1 and at the plan commit;
-- `workflow-end.md` and `crash-recovery.md` reference `## Leak check` /
-  `## Release` as specified;
-- the procedure names every helper verb it uses exactly as
-  `aitask_repick_context.sh` implements them (grep the verb list out of the
-  helper's usage text).
+0. **Prerequisite check (the five hooks):** before anything below, confirm
+   that each of the five files references `prior-session-context.md`, plus
+   the specific anchors:
+   - `SKILL.md`: `## Detect`, `## Implement reconciliation`, `## Leak check`;
+   - `planning.md`: `## Leak check` and `## Release`;
+   - `crash-recovery.md`: `## Release`;
+   - `workflow-end.md`: `## Prior-session release`;
+   - `cross-repo-child-assignment.md`: `## Leak check` and `## Release`.
+
+   Run the static test in its **pre-install mode**, which validates the
+   scratch draft while the live marker stays absent:
+   ```bash
+   PSC_PROC=/tmp/claude-1000/s/016679589834/scratchpad/t2392_3/prior-session-context.md \
+   PSC_MARKER=absent bash tests/test_prior_session_context_procedure.sh
+   ```
+   In that mode **every** assertion must pass:
+   - the procedure-content assertions (headings, trust rules,
+     reconciliation, leak-check recovery, helper verbs) read the draft;
+   - the five caller-file and route assertions read the live sources;
+   - the marker assertion is inverted to "the live marker is absent".
+
+   Any failure means the draft or a hook is wrong: **do not install**.
+1. **Pre-install check:** confirm that `C` still refuses, with the hooks in
+   place but the marker absent:
+   ```bash
+   python3 -I - <<'EOF'
+   import sys; sys.path.insert(0, ".aitask-scripts/lib")
+   import agent_restore as ar
+   import os
+   rec = {"id": "x", "task_id": "1", "root": os.getcwd()}
+   cmd = "env AITASK_AGENT_STRING=claudecode/opus5_5 true"
+   print(repr(ar.context_blocker(rec, cmd, "claudecode/opus5_5")))
+   EOF
+   ```
+   Expect `'context_unsupported:destination'`. The call is read-only. The
+   signature `context_blocker(rec, cmd, launch_agent) -> str` was confirmed
+   at `agent_restore.py:385`, and it returns `""` when the re-pick can run.
+   If `repick_blocker(rec)` answers first, add the record fields it needs.
+2. Copy the scratch draft to
+   `.claude/skills/task-workflow/prior-session-context.md`.
+3. Re-run the same call and expect `''`. The destination gate now passes.
+4. **Post-install:** run the full suite in its default mode,
+   `bash tests/test_prior_session_context_procedure.sh`. This means
+   `PSC_PROC` = the installed marker and `PSC_MARKER=present`, and every
+   assertion must pass. Also confirm that the installed file is
+   byte-identical to the validated draft (`cmp`).
+5. Step 4's rerender copies the file into the three remote trees. Run that
+   rerender after this install, or re-run it if it ran earlier.
+
+Because Steps 2-6 and the commit happen in one session after the gate, the
+marker never exists in a tree whose workflow lacks the hooks, and the Step 8
+code commit lands all of it together.
+
+## Step 5 — Static test `tests/test_prior_session_context_procedure.sh`
+
+The test sources `tests/lib/asserts.sh`, with no subshell bodies (or the
+counter opt-in if any are used). It has two inputs, so it can validate a draft
+before the install (Step 6) and the installed file after it:
+- `PSC_PROC`: the procedure file whose **content** is asserted. The default
+  is the live marker path; Step 6 passes the scratch draft.
+- `PSC_MARKER`: `present` (default) or `absent`; see "Marker and hooks
+  together" below.
+
+Every caller-file and route assertion always reads the live sources
+(`PSC_SRC_ROOT`, used by the negative control, overrides only those). It renders `SKILL.md` and `planning.md` for
+`default`, `fast` and `remote` with `skill_template.py` into a `mktemp -d`
+(removed on exit), and asserts:
+- the source procedure has the eight section headings and the four bold rule
+  leads;
+- each rendered `SKILL.md` references `prior-session-context.md` at Step 4's
+  entry (`## Detect`), Step 7 (`## Implement reconciliation`), Step 8
+  (`## Leak check`, `## Final notes`) and the Procedures list, and carries the
+  `prior_session` / `prior_session_digest` / `prior_session_reconciled` rows;
+- each rendered `planning.md` references `## Planning` and `## Leak check`;
+- `crash-recovery.md` references the survey line and `## Release`;
+  `workflow-end.md` has `## Prior-session release`, calling `leak-check` and
+  `release`, and that section precedes `## Sitrep harvest`;
+- every `aitask_repick_context.sh <verb>` in the procedure is one of the
+  verbs in the helper's usage line, which the test extracts from the script;
+- the not-requested path is silent: running the real helper with
+  `AITASK_RESTORE_CONTEXT` unset prints exactly
+  `NO_PRIOR_CONTEXT:not_requested` (`status`) and `NOOP:not_requested`
+  (`release`), and `## Detect` names `not_requested` as silent.
+- **Routes (R6, R7)**, in each rendered `SKILL.md`, by line order. These
+  check the transitions, not just that a reference exists:
+  - **every Step 3 exit lands on detection:**
+    - collect every "Step 4" target phrase between `### Step 3:` and
+      `### Step 4:` (`continue to Step 4`, `Continue to Step 4`,
+      `proceed to Step 4`). The `NO_INBOX`/`NO_UNREAD` branch of Check 6 is
+      named explicitly, and the count must be ≥ 5;
+    - assert that the **first** bullet after `### Step 4:` is the
+      prior-session detection (it references `## Detect`), and that it
+      precedes `Email resolution` and the first `aitask_pick_own.sh`.
+
+    Any exit to Step 4 therefore passes through detection before the claim.
+  - **no Step 3 edit:** Step 3 contains no `prior-session` reference, which
+    guards against a half-moved hook;
+  - **every implementation route reconciles (R7, R10), checked by structure
+    rather than adjacency:**
+    - **Normal Step 7:** inside Step 7, the `**Follow the approved plan**`
+      block heading is followed by item `1.`, which references `## Implement
+      reconciliation` and says "before changing any code". Item `2.` holds
+      "Follow the approved plan, working in the directory". No other line in
+      Step 7 tells the agent to start implementing (no second "Follow the
+      approved plan, working…" outside the block). The block lies after the
+      Deferred worktree fork and the marker clear, and before Step 8.
+    - **Direct `IMPLEMENT` resume:** both Re-entry Routing resume
+      instructions name the block **and item 1**. The `IMPLEMENT` route text
+      contains "from its item 1" and "starting at its item 1", and no longer
+      contains the bare "go straight to implementation". The old phrase
+      "implementation body\"" is absent from Re-entry Routing, so no
+      instruction targets a location past the hook.
+    - **§6.0 kept-plan shortcut:** in each rendered `planning.md`, the
+      `use_current` and `SKIP` branches lead only to the Checkpoint, whose
+      exits lead to Step 7, i.e. into the same block.
+    - **Negative control for R10:** a mutant of the rendered `SKILL.md` that
+      restores the `:408` text to "go straight to implementation" must fail
+      the direct-resume assertion. This proves the assertion is not satisfied
+      by adjacency alone.
+  - **Child restart releases first (R11):**
+    - in each rendered `planning.md`, the "If \"Start first child\"" line
+      references `## Release` before `/aitask-pick <parent>_1`, and the child
+      checkpoint question names the unavailable-scan line conditional on
+      `prior_session_child_scan`;
+    - in `cross-repo-child-assignment.md`, the "Start first child" line
+      references `## Release` before `/aitask-pick <current_task_id>_1`;
+  - **Cross-repo writes are checked before they happen (R12), by line
+    order in `cross-repo-child-assignment.md`:**
+    - a `## Leak check` reference precedes the Step 1 `aitask_create.sh
+      --project` call;
+    - one precedes the first Step 2 `aitask_create.sh --parent` call;
+    - one precedes the local child-plan `aitask_task_commit.sh` and the
+      `projects exec … aitask_task_commit.sh` commit;
+    - the rule paragraph names `<current_task_id>`, the local repository,
+      and "never through `./ait projects exec`";
+    - the Step 6 checkpoint names `prior_session_child_scan`.
+  - **Child-writes recovery (R13):** in the procedure, the `## Leak check`
+    child-writes branch names `prior_session_child_scan` and "no Final
+    Implementation Notes", and the plan/Step 8 branch does **not** list
+    child writes.
+    - in each rendered `SKILL.md`, the Step 6 routing summary for "Start
+      first child" names the parent's prior-session handling before the
+      restart.
+- **Child-task guards (R4):** each rendered `planning.md` names `## Leak
+  check` between "For each child task, execute the **Batch Task Creation
+  Procedure**" and the child-plan `aitask_task_commit.sh` command.
+- **Reconciliation (R5, R8):** the procedure's `## Implement reconciliation`
+  names `present`/`absent`/`unknown`. It states that a clean diff is not
+  evidence of a missing step, that the verdict comes from the **current
+  code**, and that history only explains it (a change in a commit but not in
+  the current code is not `present`).
+- **Banner fallback (R9):** `workflow-end.md`'s `## Prior-session release`
+  and the procedure's `## Leak check` both say that a failure at the banner is
+  reported in the closing message, and that the plan is not reopened.
+- **Fail-closed leak check against the real helper (R2).** The fixture is
+  built the same way `tests/test_repick_context_cli.sh` does it: a scratch
+  store with no `.git` ancestor, one handoff published through
+  `repick_context.prepare_context` from `tests/data/repick_context/`
+  fixtures, and `AITASKS_TEST_MODE=1`. Then:
+  - `show` reads the digest (exit 0);
+  - `leak-check <task> <a directory>` prints `UNREADABLE:<dir>`;
+  - after `release` removes the handoff, `leak-check <task> --stdin` prints
+    `NO_PRIOR_CONTEXT:missing`, with exit 0. This is exactly the "read, then
+    reload fails" case.
+
+  The procedure's `## Leak check` must name both outputs as **unchecked**
+  (fail closed), together with the rebuild-from-verified-sources rule and the
+  no-digest-to-disk rule. All fixture dirs are removed on exit (via
+  `tests/lib/run_tmpdir.sh`).
+- **Marker and hooks together (R1):** in the default mode
+  (`PSC_MARKER=present`), assert that
+  `.claude/skills/task-workflow/prior-session-context.md` exists *and* that
+  each of the five hook files (SKILL, planning, crash-recovery,
+  workflow-end, cross-repo-child-assignment) references it, so a tree with
+  the marker but without the hooks fails. With `PSC_MARKER=absent`, assert
+  that the live marker does **not** exist; the five hook assertions are
+  unchanged.
+
+### Post-phase (risk mitigations)
+1. [static_test_negative_control] Prove the static test is not vacuous. Give
+   it an optional source root (`PSC_SRC_ROOT`, defaulting to the repo), used
+   only for the five task-workflow sources. Build a scratch tree in a
+   `mktemp -d` from `git show HEAD:<path>` for `SKILL.md`, `planning.md`,
+   `crash-recovery.md`, `workflow-end.md` and `cross-repo-child-assignment.md`, as they were before this task.
+   Run the test against it and confirm that it exits non-zero and that every
+   reference and route assertion (Step 4-entry detection and the Step 3
+   exits landing on it, the Step 7 block item 1 and the retargeted Re-entry resume, the child-restart release, Step 8, Procedures,
+   planning including the child guards, crash-recovery, workflow-end and its
+   banner fallback) fails, while the helper-grammar and
+   real-helper fail-closed assertions still pass. Record the PASS/FAIL counts of both runs in Final
+   Implementation Notes. Remove the scratch tree.
 
 ## Verification
 
@@ -231,16 +902,42 @@ git diff --stat -- tests/golden/procs/task-workflow
 bash tests/test_skill_render_task_workflow.sh
 bash tests/test_prior_session_context_procedure.sh
 bash tests/test_skill_parity_runtime_vs_rendered.sh
+bash tests/test_workflow_end_banner_contract.sh
+bash tests/test_headless_prerender_delivery.sh
+python3 -m pytest -q tests/test_sitrep_harvest.py   # or the runner with --test-dir
+shellcheck tests/test_prior_session_context_procedure.sh
 ```
-
-Then read the rendered `fast` variant top to bottom once as an agent would:
-with `status` answering `not_requested`, the run must show nothing new and
-ask nothing new.
+Then read the rendered `fast` variant once, top to bottom, as an agent would.
+With `status` answering `not_requested`, the run shows nothing new and asks
+nothing new. Walk every Step 3 exit (Check 6 with no unread notes, Checks 7
+and 8, Check 5's resume, Check 3's manual verification) and confirm that each
+reaches Step 4's detection before the claim. Walk §6.0's kept-plan shortcut to
+Step 7 and confirm it passes the reconciliation line. The only added calls are
+the `status` call at Step 4's entry and the
+`release` call at the banner, and both are builtin-only.
 
 ## Follow-ups to offer at Step 8
-- The Codex and OpenCode renders already carry this text (same source), but
-  the feature stays gated to Claude until t2392_5 proves the consumer under
-  their tool mappings. No separate port task is needed; say so.
+- None for Codex/OpenCode. Their remote prerenders carry the text (same
+  source), and the feature stays gated to Claude by
+  `CONTEXT_CONSUMER_KINDS` until t2392_5 proves the consumer.
+- Note for t2392_4 (docs): the survey-line wording and the unconditional
+  release at the banner.
 
 ## Step 9 (Post-Implementation)
 Archive through the standard Step 9 of task-workflow.
+
+## Risk
+
+### Code-health risk: medium
+- Live t2465 holds uncommitted hunks in SKILL.md, planning.md, crash-recovery.md, the goldens and the remote prerenders. Editing or regenerating them could absorb its work, or let its commit absorb mine · severity: medium · → mitigation: none (designed in: Step 0 handover gate before the first edit)
+- Step 4's entry detection and the banner release run on every workflow run; a fault would add noise or delay to every pick · severity: low (the not-requested path uses builtins only; the static test asserts silence) · → mitigation: none
+- The consumer marker file is also t2392_2's `C` destination gate (a working-tree `isfile`), so a marker present before the hooks exist would enable a re-pick that cannot consume the digest · severity: low (designed in: drafted outside the checkout, installed last behind a pre/post `context_blocker` check, and the test requires the marker and the hooks together) · → mitigation: none
+- Digest-derived text could be persisted unchecked when the handoff vanishes between the read and the leak check (TTL, sweep, release) · severity: low (designed in: fail-closed handling, rebuild from re-verified sources, failure path tested against the real helper) · → mitigation: none
+
+### Goal-achievement risk: medium
+- The trust rules bind agent behaviour that no unit test proves, and the byte-exact leak check misses a reworded excerpt · severity: medium · → mitigation: none (the live run in t2392_6 covers it)
+- Most of the edits wait on t2465 landing, so this task may stall · severity: low · → mitigation: none (stop-and-ask in Step 0)
+- The new static test could pass vacuously, because it asserts strings that the edits themselves add · severity: low (residual — addressed by inline post-phase static_test_negative_control) · → mitigation: inline post-phase static_test_negative_control
+
+### Planned mitigations
+- timing: post-phase | name: static_test_negative_control | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: static test passing vacuously | desc: run the new static test against HEAD's pre-change sources and confirm every reference assertion fails
