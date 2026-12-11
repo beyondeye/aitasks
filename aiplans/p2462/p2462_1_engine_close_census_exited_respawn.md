@@ -646,3 +646,62 @@ Follow the normal Step 9: review, commit, archival, and merge to main (current b
 | `q` in the server's last window (round 12) | A keepalive session scoped to the last-pane close (decision 1d): created after the minimonitor gate, removed last, self-limiting. Step 0 measures the tmux behaviour first. Live case 9 runs `q`'s exact detached command, with a pre-fix control. drop's identical shape → Step 8b follow-up. |
 | Recovery pre-read (round 9, R3) | `_pre_read_verdict` only in `require_dead` mode: absent only on a well-formed rc-0 empty-pane reply, everything inconclusive is `unknown`. Legacy `_pre_read` callers are unchanged. Regression tests. |
 | Explicit companion spawn, spawn eligibility, hand-started process control | Removed by the user's rescope. |
+
+## Final Implementation Notes
+
+- **Actual work done:** All steps (0, pre-phase, 1-8) as planned.
+  - `close <id> [--expect-pane %N] | close <id>... | close --root <p>` is in `agent_freeze.py`. Its order: minimonitor gate, keepalive, window-bound viewer kill, strict probe, helper sweep, then the `standin-respawned --pane ""` write.
+  - `agent_frozen_ops` gained:
+    - the strict readers (`_strict_pane_read`, `probe_pane_strict`, `_pre_read_verdict`);
+    - `kill_if_stamped(window_id=)`;
+    - `respawn_if_stamped(require_dead=)`;
+    - `respawn_standin_in_place` with `Outcome`;
+    - `window_snapshot` / `close_minimonitor`;
+    - `keepalive_needed` / `keepalive_start` / `keepalive_stop`;
+    - `other_real_agents`, moved here from agent_freeze.
+  - `agent_reopen.py` gained `census` and the shared `_group_by_root` / `_sorted_roots` (`gone_all_roots` output unchanged). Its `reopen <id>` restarts an exited viewer in place, with the companion spawned only after `respawned`.
+  - `aitask_frozen.sh` routes `close` (FREEZE engine) and `census` (REOPEN engine).
+  - `tmux_exec.session_bounce_hook(name)` builds `AIT_CONTROL_BOUNCE_HOOK` (byte-identical) and the keepalive's hook.
+- **Step 0 measurements (tmux 3.8):**
+  - **0.1:** a detached driver is killed right after the last-pane `kill-pane`, because the server exits. This reproduces the report.
+  - **0.2:**
+    - with a keepalive session the server survives;
+    - a gone pane answers `display-message` with rc 0 as `"\t<pid>"`;
+    - a token-guarded kill of the keepalive then lets the server exit.
+  - **0.4:**
+    - `helpers_bound_to(<full listing>)` is `[]`;
+    - with the viewer row stripped it is `['%1']`;
+    - after the kill the sweep's own listing yields `['%1']`.
+  - **0.5:**
+    - a fixture session with a local `destroy-unattached off` survives the globals;
+    - (a) separate `set-option` calls find the session already reaped;
+    - (b) the single command queue survives, its read-backs say `off`, and it is gone after its lifetime;
+    - (c) without the local `remain-on-exit off`, a dead-pane session lingers.
+  - **0.3** (a real client bounced by the hook) was not measured: no `script`-driven client was set up. The hook is the `_ait_control` shape, through the shared builder.
+- **Deviations from plan:**
+  - `respawn_standin_in_place` takes `command_for` (a callable) instead of calling `agent_sessions.standin_command`. `agent_frozen_ops` may not import `agent_sessions` (seam/dependency rule), so `agent_freeze` and `agent_reopen` pass `agent_sessions.standin_command`.
+  - The bounce-hook builder is `tmux_exec.session_bounce_hook(name)`, not `close_keepalive_bounce_hook`: the generic builder also produces the existing control hook.
+  - **Live test isolation:** `tests/test_frozen_close_live.sh` is in the **isolated** class (`require_isolated_tmux` only), not the refuse class. The project sets `auto_spawn: false`, and the fixture places the managed companion itself (`split-window … ait minimonitor`, separate argv tokens like the real spawner, with an `ait` stub that self-stamps `minimonitor:$$`) and sets `remain-on-exit on` on the viewer. No `pane-died` hook is armed, so the suite runs alongside a live user server; the refuse-class version could not run on a developer machine inside tmux. The open guarantee (the companion spawned for the new viewer pane) is pinned by unit tests in `TestFresh` / `TestAdopt` / `TestRespawnExited`.
+  - **9b control is reported, not asserted.** Without the keepalive the server exits at the helper kill, after the viewer kill was already verified, and the store write needs no tmux. Whether the orphaned `run-shell -b` job lives long enough to commit is a race with server teardown (observed: it usually does). Case 9's control is deterministic (the post-kill strict probe needs the server) and is asserted.
+  - **Occupancy:** `close_minimonitor` removes its identified candidates before classifying occupants, so a booting companion is never counted as a real agent.
+- **Issues encountered (real-tmux facts the fakes had hidden):**
+  - **A dead pane renders `#{pane_pid}` EMPTY on tmux 3.8.** Three consequences, all fixed:
+    - `_window_rows` rejected the exited viewer's own row (close of an exited viewer → `minimonitor:unknown:listing`): an empty pid is now accepted on a dead row only;
+    - `keepalive_needed` read any dead pane as unverified: it now accepts it, as a non-helper that stays and keeps the server up;
+    - `classify_window_panes` skips such rows, so `close_minimonitor` treats any other dead pane in the window as an occupant (`kept:other_agents`, the safe direction).
+  - **Pre-existing:** `agent_freeze._enumerate_session` skipped dead rows for the same reason, so reconcile could never observe, and never respawn, an exited viewer on tmux 3.8 (`KEEP|pane_gone`). A **frozen-stamped** dead row is now observed with pid 0, which matches no recorded pid. An unstamped dead row stays skipped, exactly as before (Step 8 review, below). `test_freeze_engine_live.sh` Case 5 covers this, but it is a refuse-class suite and cannot run inside tmux, which is why it went unnoticed. `WindowTmux` and the reopen fake now render a dead pane's pid empty.
+  - `#{pane_start_command}` is the joined argv: a single string argument renders quoted (`"ait minimonitor"`). The live fixture passes argv tokens, as the real spawner does.
+- **Key decisions:** the shared `tests/lib/frozen_window_fake.py` (`WindowTmux`) models windows, sessions, server-scoped `#{pid}`, the rc-0 gone-pane reply, the nested `&&` / bare-field conditions, `;` command queues, and the keepalive verbs. It is used by both the close tests in `test_agent_freeze.py` and the new `test_agent_frozen_ops.py` classes.
+- **Upstream defects identified:**
+  - `drop` of a record whose viewer window is the server's last one: its `run-shell -b` job's `kill-window` empties the server before the `drop` write (the round-12 shape). It can reuse `keepalive_start` / `keepalive_stop`.
+  - `frozenagent._poll_drop` and `monitor_shared._poll_frozen_outcome` read `drop_verdict` through `SessionsView` (`load_safe`), so an unreadable store reads as "dropped".
+- **Notes for sibling tasks:**
+  - t2462_2 (`q`): dispatch `close <id> --expect-pane $TMUX_PANE` through `run-shell -b`. The wrapper and engine handle the last-window case with the keepalive. `CLOSE_SKIPPED:` is a success (exit 0); `CLOSE_FAILED` / `CLOSE_REFUSED` / `CLOSE_ABORTED` exit 1.
+  - t2462_3 (F dialog): `census --root|--all-roots` is the data source. Pass the `CENSUS:` pane field as `--expect-pane` for open/exited rows; *Open* on an `exited` row is `reopen <id>` (respawned in place).
+- **Step 8 review round (user, 2026-12-11), all four verified and fixed:**
+  1. **[high] Abandoned freeze with a dead unstamped agent.** Keeping every dead empty-pid row made `_reconcile_freezing` see a dead, unstamped row whose pid is 0, so it answered INDETERMINATE forever, where before it committed `FROZEN|pane_gone`. Enumeration now keeps an empty-pid dead row only when it carries `@aitask_frozen`. Regressions: the `ReconcileEnumerationTests` row through the real `reconcile()`, and live case 8c on a real dead unstamped pane (INDETERMINATE under the mutant).
+  2. **[medium] A `require_dead` respawn whose replacement already exited.** A returned token is success only when the after-read shows the same pane alive (`pane_dead=0`) with a positive pid. Otherwise the result is `respawn-failed`: no write, the lease released, the location kept, so it is retryable. Tests: a `RespawnInPlaceTests` row and a `TestRespawnExited` row.
+  3. **[medium] A linked window.** `list-panes -a` lists such a window's panes once per link, so `keepalive_needed` now dedupes identical rows by pane id, and two different rows for one id are unverified. `WindowTmux.linked` models it; tests cover both cases.
+  4. **[medium] Two companions in one window.** `close_minimonitor`'s expected `window_panes` now drops by one after each verified-gone removal. Tests: a two-companion unit row (guards expect 3, then 2) and live case 4b.
+
+  Every new unit test fails against its mutant (each fix reverted in place, then restored).
