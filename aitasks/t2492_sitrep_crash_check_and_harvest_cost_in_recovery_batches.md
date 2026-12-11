@@ -16,7 +16,7 @@ t2444 traced three complete scheduled maintenance passes for tmux key `2d0b88825
 
 | | Window A (2026-12-09) | Window B (2026-12-10) | Window C (2026-12-11 11:52–12:04) |
 |---|---|---|---|
-| Whole pass | 54.8 CPU-s (0.091 cores) | 47.6 CPU-s (0.079) | **99.2 CPU-s (0.165)**, `exit=final` |
+| Whole pass | 54.8 CPU-s (0.091 cores), sampled, no upper bound | 47.6–53.3 CPU-s (0.079–0.089) | **at least 99.2 CPU-s (0.165)**: read at exit, counted from first sighting |
 | Roots served | 5 | 5 | 4 (no `animeless`) |
 | 1-minute load | 9–13 | 31 → 3.6 | 41–43 |
 | crash check, `aitasks` | 2.0 | 0.4 | **29.1** |
