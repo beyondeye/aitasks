@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: medium
 depends: [2443]
 issue_type: performance
-status: Implementing
+status: Done
 labels: [sitrep, trails, performance]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
@@ -15,7 +15,8 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2034
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-07 12:35
-updated_at: 2026-12-10 10:14
+updated_at: 2026-12-11 12:36
+completed_at: 2026-12-11 12:36
 ---
 
 ## Context
@@ -74,3 +75,14 @@ Before/after CPU-s per refresh run per root on the same store state, plus the ex
 > **✅ gate:plan_approved** run=2026-12-10T08:14:12Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-11T10:35:52Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-11T10:36:53Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:162901bc9b0e20e8
+
+> **✅ gate:risk_evaluated** run=2026-12-11T10:36:53Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2444/risk_evaluated_2026-12-11T10:36:53Z-risk_evaluated-a1.log`
