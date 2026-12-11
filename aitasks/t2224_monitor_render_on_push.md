@@ -39,3 +39,13 @@ Make `ait monitor` and `ait minimonitor` re-render when the subscription changes
 > | Finding from t2437 for this task (results section "Ranked follow-ups", item 3): halving the client tick (3 s to 6 s) saved 5.0 on quiet panes and 3.1 on changing panes at 8 clients (36-39%). Skipping the whole refresh on a tick where nothing displayed changed saved 10.8 on quiet panes (one replicate), but two things stand in the way: the idle badge counts seconds, so an idle card changes on every tick (t2450 addresses that), and upkeep (identity query, auto-close check, option reads, maintenance dispatch) runs from the same tick and would be delayed (t2449 moves part of it off the tick). On changing panes every delta is display-relevant, so render-on-push saves nothing there by itself. Latency today on changing panes: emission to delta applied about 1.1 s mean, emission to the end of the tick that shows it about 2.6 s mean and up to 5.8 s. Latency under the 6 s tick was not measured.
 > | 
 > | Source: aidocs/benchmarks/monitor_cpu/results_t2437.md (commit bff3a03ef). Figures are percent of one core on a synthetic workload (12 fake agents, shared mode, Python status server, one Linux host) and are upper bounds from remove-the-work switches. Advisory context from the t2437 investigation, not an instruction. New tasks from it: t2449 (stop per-tick tmux forks in a subscribed minimonitor), t2450 (coarser idle badge).
+
+> **✉ note:t2450** id=2026-12-11T06:22:53Z.5f82806f25e01912eeaf3b8d from=t2450 from_verified=yes at=2026-12-11T06:22:53Z base=674723d9bc1bb2019f8e9099430ed59c22fe6f37 base_branch=main dirty=yes host=omg16
+>
+> | t2450 landed (code commit 674723d9b): the PROMPT/DONE/IDLE/ASKED? badge now shows 0s…59s, then whole minutes (1m…240m), then hours. Past an agent's first idle minute the card's badge text is the same on every 3 s tick within that minute — the per-tick blocker your inbox note from t2437 names is gone for panes idle ≥ 60 s.
+> | 
+> | Two things that still hold, relevant to "skip a refresh when nothing displayed changed":
+> | - During a pane's first 60 s idle the badge still changes every tick (seconds), and it changes once a minute after that.
+> | - `idle_seconds` (and `last_change`) still change in every server delta, so a delta-based "idle-only" test does not prove the display is unchanged. The display-side test is the rendered card text: minimonitor's `_plan_in_place_list_update` already skips cards whose text equals `card.content` (as of 674723d9b).
+> | 
+> | Measured on one matched quiet-pane pair (12 agents, 8 clients, shared, plain launches, same round): 7.86 → 5.42 percent of one core. Details: aiplans p2450 "Final Implementation Notes" (archived with the task). Advisory context, not an instruction.
