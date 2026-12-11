@@ -139,3 +139,58 @@ The idle threshold, the badge labels and their priority order are untouched.
 ### Goal-achievement risk: low
 - None identified. (The saving is measured directly by the matched pair above;
   a result inside the noise is reported as not confirmed, never as a saving.)
+
+## Final Implementation Notes
+
+- **Actual work done:** as planned. `format_elapsed_compact` shows `0s`…`59s`,
+  then whole minutes to `240m`, then hours (cap `999h`). Comment in
+  `minimonitor_app.py`, the monitor reference doc sentence, four test modules,
+  and a note under the README ablation table.
+- **Deviations from plan:** the benchmark's "post" template was built from a
+  scratch detached worktree at HEAD `8f433bc3e0149961e1b482b79706cb4cd5889113`
+  with the code diff committed there (`35270e4510dc453296ab3c134326144f1bbdca90`,
+  never on `main`) instead of the real task commit, because Step 8 forbids
+  committing before user review. "Pre" = `8f433bc3e…` itself. The two templates
+  differ only by this task's code diff (checked: `if s <= 999:` vs `if s < 60:`
+  in each template's `monitor_shared.py`; `.bench_template.json` heads as above).
+- **Benchmark evidence (matched quiet-pane pair, same round):**
+  - Commands (PY=~/.aitask/venv/bin/python, S=session scratchpad):
+    `$PY $S/wt_pre/aidocs/benchmarks/monitor_cpu/bench.py snapshot --base $S/b_pre`,
+    same from `wt_post` into `$S/b_post`; `run_arm.sh --selfcheck` PASS (9/9);
+    then concurrently
+    `bench.py arm --base $S/b_pre --name t2450_pre_q8 --agents 12 --clients 8 --mode shared --panes quiet --launch plain`
+    and the same with `--base $S/b_post --name t2450_post_q8`.
+  - Windows (t relative to the first window's t0; percent of one core):
+    pre #0 +0.0–60.0 s valid total 7.7467; pre #1 +60.0–120.1 s valid 7.9635;
+    post #0 +0.0–60.0 s valid 5.3312; post #1 +60.0–120.1 s valid 5.4979.
+  - Pairs: pre#0/post#0 overlap 60.0 s (100%), pre#1/post#1 overlap 60.0 s
+    (100%) — both comparable (≥ 75 %).
+  - Result: pre mean 7.855, post mean 5.415, saving 2.441 = 31.1 % of pre
+    (> 0.11 noise and ≥ 10 %) → **confirmed**. Per pair 2.42 and 2.47.
+  - Host was busy (1-min loadavg 9.2–11.8 during the windows, other agents
+    running), so absolute totals are below t2437's (~11.9 pre); the relative
+    saving (31 %) is in line with a10's 26 %.
+- **Formatter sweep:** shipped formatter vs the a10 lambda over 0…20000 s in
+  0.5 s steps: 1 difference, at 999.5 s (a10 fell back to `999s`), as expected.
+- **Tests:** the 5 targeted modules pass; all 75 non-live
+  `tests/test_monitor_*.py` / `tests/test_minimonitor_*.py` modules pass;
+  `website/check_links.py --build` SWEEP: PASSED.
+- **Issues encountered:** none in the change itself.
+- **Key decisions:** badge format chosen by the user at planning (59s, then 1m…).
+- **Documentation review:** `website/content/docs/tuis/monitor/reference.md`
+  (advanced reference): level=ok, prose=ok, reader=not-run(not-beginner),
+  claims=ok (basis `monitor_shared.py`). `aidocs/benchmarks/monitor_cpu/README.md`:
+  level=findings:1 (no `depth` field — left as is: `aidocs/` pages normally carry
+  no frontmatter; the depth model governs the site's pages), prose=ok (a first
+  draft opened with "Since t2450…" history; reworded to current state),
+  reader=not-run(untagged), claims=ok (basis `monitor_shared.py`, `mm_probe.py`).
+  No page deleted or renamed.
+- **Upstream defects identified:** None
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-11)
+- **Requested by user:** two forwarded concerns: (1) the README said `a10` differs from the current formatter between 999 and 1000 s, but with `a10` patched over the shipped formatter it is a no-op; the 999.5 s difference came from comparing against the old formatter. (2) The formatter docstring said an idle card is no longer diffed every refresh, but minimonitor still builds and compares entries every refresh; equal text skips only the widget update and its layout.
+- **Changes made:** (1) README note rewritten: `a10` is a no-op on a snapshot that includes t2450 (sweep: 0 differences over -5…20000 s with `a10` patched over the shipped formatter); the 999–1000 s difference is attributed to the t2437 runs, which fell back to the old formatter. (2) Docstring now says entries are still built and compared every refresh; equal text skips the widget update and any layout it would trigger (`minimonitor_app.py` `_plan_in_place_list_update`).
+- **Files affected:** `aidocs/benchmarks/monitor_cpu/README.md`, `.aitask-scripts/monitor/monitor_shared.py`
+- **Concern resolutions:** (1) fixed, in the README note under the ablation table — verified by reading `mm_probe.py:333` (`orig_fmt` is the snapshot's own formatter) and by the sweep; (2) fixed, in the `format_elapsed_compact` docstring — verified at `minimonitor_app.py:4037-4047`.
