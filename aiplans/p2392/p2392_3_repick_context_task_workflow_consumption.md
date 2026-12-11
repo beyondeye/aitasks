@@ -941,3 +941,74 @@ Archive through the standard Step 9 of task-workflow.
 
 ### Planned mitigations
 - timing: post-phase | name: static_test_negative_control | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: static test passing vacuously | desc: run the new static test against HEAD's pre-change sources and confirm every reference assertion fails
+
+## Final Implementation Notes
+- **Actual work done:** Implemented as planned, in the planned order:
+  - the scratch draft of `prior-session-context.md` (eight sections; four trust rules);
+  - the `workflow-end.md` `## Prior-session release` section (leak check when `read`, then an unconditional release, placed before `## Sitrep harvest`);
+  - the `SKILL.md` hooks:
+    - four Context rows;
+    - Step 4 entry detection, with the Ready / manual_verification display-only cases and the leave-the-task release rule;
+    - the Step 6 child-restart summary;
+    - Step 7's numbered **"Follow the approved plan"** block (item 1 = reconciliation) and both Re-entry Routing resume targets retargeted to item 1;
+    - the Step 8 Final notes and leak check;
+    - the Procedures entry;
+  - `crash-recovery.md`: the survey line and the decline release;
+  - `planning.md`:
+    - the §6.1 bullet;
+    - the leak checks on the child descriptions and child plans;
+    - the child checkpoint unavailable-scan line and the release before "Start first child";
+    - the leak check before the plan commit;
+  - `cross-repo-child-assignment.md`:
+    - the rule paragraph (local repository, `<current_task_id>`, never `projects exec`);
+    - hooks before the parent create, the child creates and both plan commits;
+    - the Step 6 scan line and the release before the restart;
+  - the regenerated goldens (SKILL and planning × 3, cross-repo-child-assignment-default);
+  - the new `tests/test_prior_session_context_procedure.sh` (190 assertions after the review round);
+  - the marker, installed last, then the remote rerender.
+- **Activation (R1):**
+  - The pre-install static run (`PSC_PROC=<scratch draft> PSC_MARKER=absent`) passed 166/166.
+  - `context_blocker` returned `'context_unsupported:destination'` before the install and `''` after it.
+  - The installed file is byte-identical to the validated draft (`cmp`).
+  - The post-install default run passed 166/166.
+- **Negative control (post-phase `static_test_negative_control`):**
+  - The real tree passed 166/166.
+  - With `PSC_SRC_ROOT` pointed at a scratch tree of HEAD's (pre-change) task-workflow sources, the run gave 77 passed and 89 failed, exit 1.
+  - Every hook and route assertion about an added reference failed.
+  - The assertions that still passed in Tests 5-8 are invariants of unchanged context:
+    - Step 3 has ≥5 exits to Step 4 and carries no hook;
+    - one implementation start in Step 7;
+    - §6.0 use_current/SKIP jump to the Checkpoint;
+    - no planning route says "go straight to implementation";
+    - the R10 mutant check.
+  - The procedure-content, helper-grammar and real-helper fail-closed assertions (Tests 1-4) passed (first run: 77/89 of 166; after the review round: 93/97 of 190), as designed: they read the installed procedure and the helper, not the sources.
+- **Post-implementation review round (all four verified, all addressed):**
+  1. *Headless profile (CONFIRMED):*
+     - **Problem:** the remote render kept a read digest, and the planning and Step 7 hooks would consume it.
+     - **Fix:** Step 4's display-only cases now carry a Jinja `profile.headless` arm ("always, under this profile"). Each case releases right after the survey line, which sets `released` and nulls the digest, so every downstream hook gated on `state == read` is inert.
+     - **Test:** `headless_releases` checks the remote render's release arm plus every consumer's `read` gate, and the Test 6c mutant without the arm fails it.
+  2. *Uncommitted work (PLAUSIBLE):*
+     - **Problem:** a `present` verdict could rest on uncommitted working-tree edits alone.
+     - **Fix:** `present` now records committed vs uncommitted, and the table gains that column. A step is done only on `present` plus sufficient evidence: committed, or uncommitted but re-verified this session (whole hunk read against the plan step, and the plan's test run). Otherwise it reads "present, uncommitted — unverified".
+  3. *Ready release (CONFIRMED):* the display-only release now runs only when `prior_session` is set, so an ordinary pick adds no call beyond `status` and the banner `release`. `manual_verification` now releases too, to enforce display-only mechanically.
+  4. *Renderer quoting (CONFIRMED):* `RENDER` is now a quoted array, and a failed or empty render is an assertion failure with its stderr shown. The test passes 190/190 through a checkout path containing a space (a symlink).
+  - **Re-verification:**
+    - 190/190 on the real tree;
+    - the negative control against HEAD's sources: 93 passed, 97 failed, with all new hook assertions failing;
+    - render 383/383, parity 86/86, banner contract 44/44, headless prerender OK, skill_verify OK, sitrep harvest pytest 61 passed.
+  - **Full Python suite:** stopped after 36 minutes, against a normal 2-4. Other sessions hold uncommitted Python module changes in this checkout (`agent_freeze.py`, `monitor_core.py`, `tmux_exec.py`, …), and this task changes no Python, so I could not attribute the run's result to this task.
+- **Deviations from plan:**
+  - The Step 4 "pick a different task" release is one rule bullet inside the Step 4 entry block ("Prior-session release on leaving this task"), not a sentence at each exit, as the plan allowed.
+  - The child-description leak check in `planning.md` is a bullet placed *before* the Batch Task Creation bullet, so the static test checks "leak check precedes creation" rather than "between creation and the plan commit".
+  - The static test adds a Test 6b negative-control mutant for the R10 resume assertion; it is self-checking.
+- **Issues encountered:**
+  - `aitask_skill_rerender.sh remote` recreated `related-task-discovery.md` in all three remote trees. These are prerender orphans that t2430 (411c32fe5) deleted, and `aitask_skill_verify.sh` reports them as `PRERENDER_ORPHAN`. I removed the three untracked files this run created, and verify is OK afterwards.
+  - Concurrent sessions edited other task-workflow sources (`plan-approved-stop.md`, `code-agent-commit-attribution.md`), their goldens and prerenders during implementation. Their hunks are not in this task's files. The five sources, the goldens and the five re-rendered files per remote tree were each checked to hold only this task's hunks, and the commit names its paths only.
+- **Key decisions:**
+  - The static test reads the procedure content from `PSC_PROC` (default: the live marker) and the hooks from `PSC_SRC_ROOT`, so the pre-install and negative-control runs exercise exactly the intended halves.
+  - Release is idempotent and gated on "set and not `released`" at every site except the banner, which releases unconditionally.
+- **Upstream defects identified:**
+  - `.aitask-scripts/aitask_skill_rerender.sh` — a `remote` rerender writes `related-task-discovery.md` into `task-workflow-remote-` prerender dirs (`.claude`, `.agents/…-codex-`, `.opencode`) that `aitask_skill_verify.sh`'s headless closure classifies as `PRERENDER_ORPHAN`. Rerender and verify disagree on the closure, so every remote rerender reintroduces the orphans t2430 removed.
+- **Notes for sibling tasks:**
+  - t2392_4 (docs): the survey-line wording is in `prior-session-context.md` `## Survey line`. The banner release is unconditional (`NOOP:not_requested` when not requested). The digest is display-only, released right after the survey line, for a Ready task, a manual_verification task, and any headless profile (`remote`, pickrem/pickweb).
+  - t2392_5/6: the marker now exists, so `C` passes the destination gate for Claude. `tests/test_prior_session_context_procedure.sh` has a reusable real-helper fixture (UNREADABLE on a directory; `NO_PRIOR_CONTEXT:missing` after release).
