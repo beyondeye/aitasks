@@ -2,7 +2,10 @@
 
 Measures what several minimonitors watching one tmux server cost, per process
 and per piece of repeated work. Built for t2437; results of that run are in
-[`results_t2437.md`](results_t2437.md).
+[`results_t2437.md`](results_t2437.md). Later live-host measurements of
+monitor maintenance: [`results_t2443.md`](results_t2443.md) (before and after
+running it once per tmux server) and [`results_t2444.md`](results_t2444.md)
+(the cost of one complete maintenance pass).
 
 Nothing here edits a file under `.aitask-scripts/`. Counters and "what if this
 work were skipped" switches are applied from outside by a launcher wrapper.
@@ -42,6 +45,7 @@ work were skipped" switches are applied from outside by a launcher wrapper.
 | `extra_rounds_t2437.json` | The rounds t2437 added after its first results: two re-runs, the `a10` switch, and the 4-client growth checks. |
 | `summarize.py` | Tables and verdicts from the arm files. `--selftest`. |
 | `maint_children.py` | Live-host measurement of maintenance CPU for a window: passes and their helpers by project and by who started them, plus helpers that are direct children of monitors on older framework copies. Read-only. |
+| `pass_trace.py` | Live-host trace of each maintenance pass of this checkout (or `--checkout`), optionally one tmux key (`--tmux-key`): its lifetime CPU and the part inside the window, whether that figure is final or a lower bound, wall time, each step in order, and drift calls by refresh root and worker. Also counts passes in which no maintenance step was seen. Read-only. |
 
 ## Run
 
