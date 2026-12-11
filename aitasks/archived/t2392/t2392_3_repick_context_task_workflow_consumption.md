@@ -5,7 +5,7 @@ risk_goal_achievement: medium
 effort: medium
 depends: [t2392_1]
 issue_type: feature
-status: Implementing
+status: Done
 labels: [frozen_agents, task_workflow, claudeskills]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -16,7 +16,8 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2392
 implemented_with: claudecode/opus5_5
 created_at: 2026-11-29 23:18
-updated_at: 2026-12-11 11:30
+updated_at: 2026-12-11 12:30
+completed_at: 2026-12-11 12:30
 ---
 
 ## Context
@@ -184,3 +185,14 @@ paths only.
 > **✅ gate:plan_approved** run=2026-12-11T09:30:11Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-11T10:27:02Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-11T10:30:31Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:a022b2d9a0993099
+
+> **✅ gate:risk_evaluated** run=2026-12-11T10:30:31Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2392_3/risk_evaluated_2026-12-11T10:30:31Z-risk_evaluated-a1.log`
