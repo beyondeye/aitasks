@@ -11,8 +11,9 @@ active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2464
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-09 09:14
-updated_at: 2026-12-11 08:26
+updated_at: 2026-12-11 11:44
 ---
 
 ## Goal
@@ -136,3 +137,8 @@ Line numbers are as of commit `fcb2a52b384d`; re-locate by the quoted text.
 > | The audit also confirmed, against the code, two items this task may already hold: aitask-run-gates/SKILL.md:68-69 (`ait gate pass` "arrives in a later child" while `ait` line 353 dispatches it) and task-workflow/auto-verification.md:65-66 (tmux_bootstrap.sh:158 and monitor_app.py:84 no longer point at session creation or a key mapping).
 
 > **👁 note:read** id=2026-12-11T06:26:33Z.c6a960e65676f19f853b39ba by=t2476 at=2026-12-11T06:26:33Z mode=explicit ids=2026-12-09T07:23:34Z.f7d7f547db3bc8a9a591ea0b
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-11T09:44:50Z status=pass attempt=1 type=human
