@@ -1,0 +1,37 @@
+---
+priority: medium
+effort: low
+depends: []
+issue_type: bug
+status: Ready
+labels: [frozen_agents, tmux]
+gates: [risk_evaluated]
+anchor: 2462
+followup_kind: upstream_defect
+created_at: 2026-12-11 14:57
+updated_at: 2026-12-11 14:57
+---
+
+## Origin
+
+Spawned from t2462_1 during Step 8b review.
+
+## Upstream defect
+
+- `.aitask-scripts/lib/agent_freeze.py:1703` (`drop_record`) — when a frozen viewer's window is the server's **last** one, `drop` loses its record write. The viewer dispatches drop detached (`run-shell -b`), the job runs `kill-window`, tmux's `exit-empty` shuts the server down, and the job dies (or finds no server to answer) before the store write `drop`. The record survives with a stale location.
+- `.aitask-scripts/frozenagent/frozenagent_app.py:1220` (`_poll_drop`) and `.aitask-scripts/monitor/monitor_shared.py:1499` (`_poll_frozen_outcome`) — both read `agent_sessions.drop_verdict` through `SessionsView` (`load_safe`), so an **unreadable** store reads as "dropped" (the record is absent from an empty view). A poll can report success for a drop that never happened.
+
+## Diagnostic context
+
+t2462_1 added `close` and hit the identical last-window shape on tmux 3.8 (user report, round 12). The fix there is a short-lived keepalive session scoped to the close:
+
+- `agent_frozen_ops.keepalive_needed(target, include_target=...)`: one strict whole-server `list-panes -a` in the native `bound_helper_sweep_format`. True iff every pane on the server is in the removal set (the target plus its bound helpers). `None` on any malformed listing. Identical rows from linked windows are deduped by pane id.
+- `agent_frozen_ops.keepalive_start(record_id, nonce)` / `keepalive_stop(keep)`: a detached `_ait_close_<rid>_<nonce8>` session, created in ONE `;` command queue together with its local `destroy-unattached off` / `remain-on-exit off`, marker and bounce hook (`tmux_exec.session_bounce_hook`). It is read back by `$ID` / `%P`, and stopped by a token-guarded `kill-session` as the very last action, after the store write. It is self-limiting (`sleep 120`).
+- Live proof: `tests/test_frozen_close_live.sh` case 9 runs `q`'s exact `run-shell -b` command in the server's last window, with a deterministic pre-fix control (`AITASKS_CLOSE_NO_KEEPALIVE=1`).
+
+drop removes a **window** (`kill-window`) instead of panes, so its removal set is every pane of the viewer's window plus the bound helpers.
+
+## Suggested fix
+
+1. drop: compute `keepalive_needed` over drop's removal set before the `kill-window` dispatch, wrap the kill, the helper sweep and the `drop` write in `keepalive_start` / `finally: keepalive_stop`, and add a live case mirroring close's case 9 (with its control).
+2. Poll verdicts: read through `read_record_strict` (or an equivalent strict read) so an unreadable store is "unknown / keep polling", never "dropped".
