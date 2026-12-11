@@ -3,12 +3,13 @@ priority: high
 effort: medium
 depends: []
 issue_type: bug
-status: Ready
+status: Folded
 labels: [minimonitor, monitor, tmux]
 gates: [risk_evaluated]
+folded_into: 2489
 anchor: 2487
 created_at: 2026-12-11 11:30
-updated_at: 2026-12-11 11:30
+updated_at: 2026-12-11 12:11
 ---
 
 ## Symptom
