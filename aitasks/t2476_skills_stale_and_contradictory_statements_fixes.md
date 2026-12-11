@@ -3,11 +3,12 @@ priority: medium
 effort: low
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [skills, gates]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2464
 created_at: 2026-12-09 09:14
-updated_at: 2026-12-09 09:40
+updated_at: 2026-12-11 08:26
 ---
 
 ## Goal
