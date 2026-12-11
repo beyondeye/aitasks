@@ -86,3 +86,21 @@ Points the plan must decide and justify:
 tmux split-window -t <session>:agent-pick-<N> -d   # plain shell, no markers
 # minimonitor now shows two "pick-<N>" cards for that window
 ```
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2489** id=2026-12-11T13:45:11Z.30486ec9ebad332a30fc4bbe from=t2489 from_verified=yes at=2026-12-11T13:45:11Z base=c46171efa3d29bd24489792ace33686344999bd2 base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2489 (merged t2490), landed in c46171efa. A claim to weigh against your own planning, not an instruction.
+> | 
+> | 1. A shared agent-pane rule now exists: `.aitask-scripts/lib/agent_pane_rule.py`.
+> |    - `agent_verdict(PaneFacts) -> "agent" | "not_agent" | "unknown"`, with rungs: dead → not_agent; `@aitask_frozen` → agent; floating → not_agent; tmux foreground command names an agent → agent; then process evidence (`agent_sessions.shell_process` / `shell_jobs`).
+> |    - For a shell pane, only a child in its OWN process group equal to the terminal's foreground group counts as the agent. A background, suspended or shared-group child does not. A shell at its prompt with no children → not_agent.
+> |    - `is_idle_shell(PaneFacts)` → a bare shell at its prompt with no jobs: exactly your duplicate-card case (empty start command, no children, no `@aitask_*` options).
+> |    - `PANE_FACTS_FORMAT` + `read_pane_facts(run, pane_id)` read the inputs with one display-message.
+> |    - `minimonitor_fleet.py` is the first consumer. Reusing the rule in the `monitor_core` pane-row parser would make the listing and the fleet agree on what "the agent" is.
+> | 2. Pane stamps (`@aitask_agent_session`, `@aitask_record`) are NOT agent evidence: tmux keeps pane options across `respawn-pane`, so a stamped pane respawned into `bash` keeps its stamp (verified on tmux 3.8). The rule deliberately never reads them.
+> | 3. t2490's "agent gone, shell left" monitor/sitrep signal was scoped out of t2489 and handed to t2487 as a possible addition. Treat it as optional context for your scope decision.
+> | 4. Retention (`helper_panes` / cleanup parity) was not touched by t2489; the rule does not govern it.
+> | 5. Related upstream defect, filed as t2496: `agent_keys.agent_key_from_pane` rung 3 accepts any child (background/suspended included). If the monitor listing relies on it, it can still name a background agent.
