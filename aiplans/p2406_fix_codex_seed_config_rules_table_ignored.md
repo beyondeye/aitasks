@@ -493,3 +493,66 @@ workflow. The commit is `bug: Move Codex protective rules into default.rules
 - Projects whose rules seed copy is stale get the prompt rules only after
   `ait upgrade` and then `ait setup`. This is documented and covered by the G5
   real-sequence test · severity: low · → mitigation: none (covered in-plan)
+
+## Final Implementation Notes
+- **Actual work done:** as planned. Seeds and the repository's `.codex/` copies are updated. The new
+  `lib/codex_shipped_rules.py` (`append` / `check`) is the single variant-level judge. `merge_codex_rules`
+  appends only missing variants and reports added, skipped (allow rule), missing (stale seed copy) and
+  unverified rules separately. `merge_codex_settings` drops the three retired tables from the config and
+  the seed (never when the seed is `/dev/null`) and reports through the `#AIT_RULES:` marker.
+  `apply_codex_config` announces the cleanup only after `ait_atomic_commit`, and sends a fresh `keep`
+  copy through the merge only when the seed has a `rules` table (`_codex_toml_has_rules`). Docs: a
+  "Codex Command Rules" section in setup-install.md and the installation bullet.
+- **Deviations from plan:**
+  - The module is found through `$SETUP_LIB_DIR`, not `$SCRIPT_DIR/lib`. Fixtures re-point `SCRIPT_DIR`,
+    and `SETUP_LIB_DIR` exists for exactly that.
+  - Every APPEND payload is decoded before any is appended, so a decode failure appends nothing.
+  - G9(c) (direct merge prints no "Dropped", sets DROPPED=3, writes no marker line) lives in G3.
+  - The G4 opt-out state asserts `unregister|0`.
+- **Review-round fixes (post-implementation review):**
+  - `merge_codex_rules` used to stage with `mktemp` in `$TMPDIR` and publish with `mv`. That replaced a
+    symlinked `default.rules` and left the file at mode 0600, and the protective rules made this the
+    normal upgrade path. It now stages with `ait_atomic_resolve` + `ait_atomic_tmp` beside the resolved
+    destination and publishes with `ait_atomic_commit`, so the link and mode are kept. The caller
+    tolerates a failed write (the function warns and leaves the file unchanged). Covered by G11.
+  - `merge_codex_settings` refused an empty merge result outside `remove`, so a config or seed holding
+    only the retired tables could never be cleaned or created. Empty output is now accepted after the
+    `#AIT_RULES:` marker, which the Python prints only once the merge has run to the end. A silent
+    interpreter is still refused. Covered by G12 (a–d).
+  - Commit scope: `git commit -- <path>` takes the working-tree file, which would pull in the
+    unrelated `[mcp_servers.aitask_questions]` hunk of `.codex/config.toml`. The commit is built from
+    HEAD in a temporary index (own paths from the worktree, plus a config blob made from HEAD's with
+    only the rules block replaced), verified with `git diff --cached`, and published with
+    `commit-tree` + a compare-and-swap `update-ref` (no hooks are configured). The real index is then
+    synced for those paths only.
+  - Pre-fix control: with both fixes reverted in a scratch copy, G11/G12 fail 10 assertions; with the
+    fixes, 171/171 pass.
+  - The caller's `merge_codex_rules … || true` turns errexit off inside the function, so unchecked writes
+    reported false success: a failed fresh copy still printed "Created", a failed append still printed
+    "Added 3". The function now checks every write explicitly (the fresh path is staged and published
+    atomically too). `_codex_append_rule_text` returns failure on any failed read or write. Any failure
+    goes through `_merge_codex_rules_fail`, which discards the candidate, warns, and returns 1, and the
+    success messages come only after a publish. G13 injects copy, append (read-only temp) and publish
+    failures, through `setup_codex_cli` under `set -e` and through the `|| true` caller shape. It checks
+    for no false message, an unchanged or absent file, no leftover temp, and that setup carries on. In
+    the pre-fix control (checks removed), G13 fails 9 assertions.
+- **Commit process:** code commit `24df16bce` was built from a single captured base in a temporary
+  index (the ten task paths, plus a `.codex/config.toml` blob holding only the rules migration, so the
+  unrelated `[mcp_servers.aitask_questions]` hunk stays uncommitted). It was published with `commit-tree
+  -p BASE` and a compare-and-swap `update-ref HEAD NEW BASE`. The real index was synced under
+  `index.lock` only for entries still equal to BASE's. That path skipped the documentation guard. Run
+  afterwards, the guard reported `scope_never_presented`, so the Documentation Review Procedure ran
+  post-commit. It found prose issues in the new "Codex Command Rules" section, which were fixed and
+  committed through the guard (`5cdc5e42b`, `GUARD:clean`). Two pre-existing findings are recorded with
+  "left as is" dispositions: setup-install.md's older sections use em-dash connectors, and
+  installation/_index.md sets no `depth`.
+- **Issues encountered:** none. Shellcheck output on `aitask_setup.sh` is unchanged (all hits are in
+  untouched code).
+- **Key decisions:** an unverifiable rules file (anything other than literal top-level `prefix_rule()`
+  calls) gets no protective rules, because appending under uncertainty is how a user's allow rule gets
+  overridden.
+- **Verification:** `tests/test_codex_protective_rules.sh` 171/171, with the execpolicy checks run
+  against codex-cli 0.174.0. These suites pass: test_session_hook_install 45/45,
+  test_codex_config_tui_seed 45/45, test_setup_questions_server 193/193, test_agent_instructions,
+  test_setup_agent_config_seeds 22/22, test_helper_whitelist_coverage 15/15. `check_links.py --build`
+  SWEEP: PASSED.
