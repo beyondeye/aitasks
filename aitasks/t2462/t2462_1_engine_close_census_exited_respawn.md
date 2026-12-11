@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2462
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-09 12:54
-updated_at: 2026-12-09 13:05
+updated_at: 2026-12-11 11:48
 ---
 
 ## Context
@@ -70,3 +71,8 @@ Before touching `agent_freeze.py`, pin drop's full ordered fake-tmux and fake-st
 - Re-run `bash tests/test_frozen_reopen_live.sh` and `bash tests/test_freeze_engine_live.sh`.
 - `bash tests/test_no_raw_tmux.sh`
 - `shellcheck .aitask-scripts/aitask_frozen.sh`
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-11T09:48:59Z status=pass attempt=1 type=human
