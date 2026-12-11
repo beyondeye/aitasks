@@ -21,7 +21,7 @@ This project's minimonitors, started at 13:02, before the t2443 commit at 18:08 
 
 After the minimonitors were respawned on 2026-12-10 at 08:52, a 900 s window showed **no** empty passes, and the one real pass was started by the status server (`runner=server`).
 
-Figures and method: `aidocs/benchmarks/monitor_cpu/results_t2444.md`, section "Empty client passes", and `pass_trace.py` next to it.
+Figures and method: `aidocs/benchmarks/monitor_cpu/results_t2444.md`, section "Passes with no observed work", and `pass_trace.py` next to it.
 
 ## The cause is not established
 
@@ -42,7 +42,7 @@ So "the launches stopped after a respawn" does not show that pre-commit code was
    - the claim state: `python3 .aitask-scripts/lib/maintenance_pass.py status`, the marks, sessions and harvest records under `~/.config/aitasks/maintenance-claims/v1/`, and each root's `.aitask-sitrep/maintenance-claims/v1/root.json`.
 2. **Exercise HEAD's client path in isolation:**
    - run minimonitors with `AITASKS_MONITOR_SERVER=0` on an isolated tmux socket (pin `AITASKS_TMUX_SOCKET`) with HEAD code;
-   - count `maintenance_pass.py run` launches per minute with `pass_trace.py`;
+   - count `maintenance_pass.py run` launches per minute with `pass_trace.py --tmux-key <isolated key>` (the key filter keeps the isolated passes apart from live passes of the same checkout; a pass with no step seen is reported as "no work observed", which /proc cannot confirm as no work);
    - expect about one full pass per interval across all clients.
 3. **If launches repeat**, trace `MaintenanceDriver._tick` in `.aitask-scripts/monitor/maintenance.py` against what each client's `schedule()` returns:
    - a `started` result re-arms `_not_before` to +5 s;
