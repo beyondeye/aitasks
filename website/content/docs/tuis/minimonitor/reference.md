@@ -240,17 +240,33 @@ The key-hint mode is a per-user setting; see [Key hints](#key-hints).
 
 Both act on every session of the tmux server, and neither touches an agent, a frozen agent's viewer, a shadow, a scratchpad or a full monitor. A code-agent window is one whose name starts with `agent-`, or one that holds a frozen agent.
 
-`--despawn-all` closes the pane of a minimonitor that was started as a companion. For one started by hand in a shell it ends only the minimonitor and leaves the shell.
+`--despawn-all` closes the pane of a minimonitor that was started as a companion. For one started by hand in a shell, it stops the minimonitor and then closes that shell's pane, but only when every check passes:
+
+- the minimonitor was the shell's only job and ran in the foreground;
+- the minimonitor has really exited;
+- the same shell is back at its prompt with no job at all;
+- another live pane is still in the window, so the window stays open;
+- at the moment of the close, tmux still sees the same shell process and the same set of live panes in the window.
+
+A shadow or scratchpad pane is never closed this way (`helper`). When a check fails the shell is kept, and the output line says why: `background` (the minimonitor ran in the background), `ambiguous_job` (the shell has job control off, as after `set +m`, so a foreground job cannot be told from a background one), `other_jobs`, `last_pane`, `not_idle` (the shell did not come back to an empty prompt, or started a new job), `guard_refused` (the pane or its window changed just before the close) or `unreadable`. A minimonitor that is its pane's own process, with no shell around it, is only stopped (`process_only`).
+
+Text you type at that shell's prompt between the minimonitor exiting and the close is lost with the pane. A background job started at that prompt in the interval between the last check and the close is not seen either, and ends with the shell.
+
+Shells already left idle in code-agent windows, for example by an earlier despawn, are listed as `IDLE_SHELL` lines and never closed.
 
 `--respawn-all` restarts a minimonitor inside its own pane, so the pane keeps its place, its size and the window's focus. It leaves a minimonitor beside another TUI running as it is, and skips one started by hand. Adding to a window without one follows the same rules as a launch: `tmux.minimonitor.auto_spawn`, `tmux.minimonitor.companion_window_prefixes` and the three-pane limit of the project the session belongs to. A session that belongs to no project is skipped.
+
+It acts only on a window that holds a code agent: a frozen agent, or a pane running a supported code agent, either as the pane's own process or as the foreground job of the shell in it. An agent running in the background of a shell does not count, nor does a floating pane. A window with only a shell left in it, for example after its agent exited, is reported `no_agent`: its minimonitor is not restarted and none is added. The agent is checked again right before each restart and each addition, so an agent that exits during the run gets `no_agent` or `agent_gone`. A minimonitor the run adds always goes to the window's right edge at full height.
+
+A restart runs only while the pane is unchanged since the run read the window: it still holds the same minimonitor process, or, for a minimonitor that exited while tmux kept its pane open, that pane is still exited. Otherwise it is skipped with `target_changed` (the pane was replaced before that check) or `not_restarted` (the pane changed just before the restart). `respawn_failed` means tmux could not start the minimonitor again.
 
 | Option | Purpose |
 |--------|---------|
 | `--existing-only` | Restart the minimonitors that are running and add none |
-| `--dry-run` | Print what would happen and change nothing. The count of windows to add to is an upper bound, because the launch rules are applied only on a real run |
+| `--dry-run` | Print what would happen and change nothing. It makes the same agent, crowding and last-pane decisions as a real run. The count of windows to add to is an upper bound, because the project's launch rules are applied only on a real run, and a shell's close is decided again after its minimonitor has stopped |
 | `--stagger SECS` | Pause between starts. Default 0.5 |
 | `--wait SECS` | How long to wait for the restarted minimonitors to come up. Default 60 |
 
-Each line of output names one pane and its `session:window`: `DESPAWNED`, `RESTARTED`, `SPAWNED`, `SKIPPED` with a reason, or `UNVERIFIED` for a restart that did not come up within the wait. The last line is a `SUMMARY` of the counts. The exit status is 1 when tmux cannot be read or a restart is unverified.
+Each line of output names one pane and its `session:window`: `DESPAWNED` (with `pane_closed` or `shell_kept:<reason>` for a minimonitor started by hand), `RESTARTED`, `SPAWNED`, `SKIPPED` with a reason, `IDLE_SHELL`, or `UNVERIFIED` for a restart that did not come up within the wait or a minimonitor that did not stop (`stop_unconfirmed`). The reasons for not adding a minimonitor are `no_agent`, `agent_gone`, `no_project`, `present` (one is already there), `crowded` (the three-pane limit), `unreadable`, `auto_spawn_off`, `prefix` (the window name has no companion prefix, or names a TUI), `lock` (another spawn held the window), `not_in_window`, `split_failed`, and `spawn_refused` when the launch gave no reason. The last line is a `SUMMARY` of the counts. The exit status is 1 when tmux cannot be read, a restart is unverified or a stop is unconfirmed.
 
 The environment variables `AITASKS_MONITOR_SERVER`, `AITASKS_AGENT_MARKS_FILE` and `AITASKS_AGENT_MARK_TTL_DAYS` apply as in [monitor]({{< relref "/docs/tuis/monitor/reference" >}}#environment-variables), and `AITASKS_REVIEW_LOOP_LOG_DIR` moves the [loop log](#the-loop-log).

@@ -208,6 +208,105 @@ class OccupancyCheckTests(unittest.TestCase):
         self.assertEqual(stub.splits(), [])
 
 
+class AgentCheckAndOutcomeTests(unittest.TestCase):
+    """t2489: the caller's agent rule re-checked under the lock, the refusal
+    reason reported, and the read-only occupancy twin of the split's scan."""
+
+    _pane = staticmethod(OccupancyCheckTests._pane)
+
+    def _run(self, panes, **kw):
+        stub = _OccupancyTmux(panes)
+        with patch.object(agent_launch_utils, "_TMUX", stub):
+            result = agent_launch_utils._companion_check_and_split(
+                "demo", "1", "%1", 40, None, **kw)
+        return result, stub
+
+    def test_agent_check_false_refuses_before_the_split(self):
+        seen = []
+        outcome: dict = {}
+
+        def gone(pane):
+            seen.append(pane)
+            return False
+        (split_ran, _c, _a), stub = self._run([self._pane("%1")],
+                                              agent_check=gone, outcome=outcome)
+        self.assertFalse(split_ran)
+        self.assertEqual(seen, ["%1"])
+        self.assertEqual(stub.splits(), [])
+        self.assertEqual(outcome, {"reason": "agent_gone"})
+
+    def test_agent_check_true_and_absent_split_identically(self):
+        (ran_with, _c, _a), with_check = self._run([self._pane("%1")],
+                                                   agent_check=lambda p: True)
+        (ran_without, _c, _a), without = self._run([self._pane("%1")])
+        self.assertTrue(ran_with and ran_without)
+        self.assertEqual(with_check.splits(), without.splits())
+
+    def test_outcome_names_each_refusing_gate(self):
+        three = [self._pane("%1"), self._pane("%2"), self._pane("%3")]
+        marked = [self._pane("%1"),
+                  self._pane("%2", pane_start_command="ait minimonitor")]
+        for panes, reason in ((three, "crowded"), (marked, "present"),
+                              ([self._pane("%7")], "not_in_window")):
+            with self.subTest(reason=reason):
+                outcome: dict = {}
+                (split_ran, _c, _a), _stub = self._run(panes, outcome=outcome)
+                self.assertFalse(split_ran)
+                self.assertEqual(outcome, {"reason": reason})
+
+    def test_limit_constant_is_the_split_limit(self):
+        self.assertEqual(agent_launch_utils.COMPANION_PANE_LIMIT, 3)
+        two = [self._pane("%1"), self._pane("%2")]
+        with patch.object(agent_launch_utils, "COMPANION_PANE_LIMIT", 2):
+            (split_ran, _c, _a), _stub = self._run(two)
+        self.assertFalse(split_ran)
+
+    def test_window_occupancy(self):
+        panes = [self._pane("%1"), self._pane("%2"),
+                 self._pane("%3", **{"@aitask_scratchpad_target": "%1"})]
+        stub = _OccupancyTmux(panes)
+        with patch.object(agent_launch_utils, "_TMUX", stub):
+            self.assertEqual(agent_launch_utils.companion_window_occupancy("%1"),
+                             (False, 2))
+            self.assertIsNone(agent_launch_utils.companion_window_occupancy("%9"))
+            self.assertIsNone(agent_launch_utils.companion_window_occupancy(""))
+            self.assertIs(agent_launch_utils.companion_present("%1"), False)
+        self.assertEqual(stub.calls[0][:3], ["list-panes", "-t", "%1"])
+
+    def test_maybe_spawn_forwards_the_check_and_reports_the_lock(self):
+        alu_ = agent_launch_utils
+        seen = []
+
+        def split(*args, **kw):
+            seen.append(kw)
+            kw["outcome"]["reason"] = "agent_gone"
+            return False, None, ""
+
+        def check(pane):
+            return True
+        for held_value, reason in ((True, "agent_gone"), (False, "lock")):
+            with self.subTest(held=held_value):
+                outcome: dict = {}
+                held = contextlib.contextmanager(
+                    lambda *a, _v=held_value, **k: (yield _v))
+                with tempfile.TemporaryDirectory() as root, \
+                        patch.object(alu_, "_companion_spawn_lock", held), \
+                        patch.object(alu_, "_companion_check_and_split", split):
+                    pane = alu_.maybe_spawn_minimonitor(
+                        "demo", "agent-t1", window_index="1", agent_pane="%1",
+                        project_root=Path(root), agent_check=check,
+                        outcome=outcome)
+                self.assertIsNone(pane)
+                self.assertEqual(outcome, {"reason": reason})
+        self.assertIs(seen[0]["agent_check"], check)
+        outcome = {}
+        with tempfile.TemporaryDirectory() as root:
+            self.assertIsNone(alu_.maybe_spawn_minimonitor(
+                "demo", "board", window_index="1", project_root=Path(root),
+                outcome=outcome))
+        self.assertEqual(outcome, {"reason": "prefix"})
+
+
 # --- companion geometry beside a helper (t2461) -------------------------------
 
 alu = agent_launch_utils

@@ -2301,6 +2301,83 @@ def _proc_job(pid: int, proc_root: str) -> tuple[int, int | str, int] | None:
         return None
 
 
+def shell_process(pid: int, *, proc_root: str = "/proc") -> bool | None:
+    """Is ``pid`` a shell, by its argv0 basename (``-`` stripped)? None: unreadable.
+
+    Same test as :func:`_codex_child_of_shell`: arguments are NOT parsed, so
+    ``bash --rcfile /dev/null -i`` and a script interpreter (``bash /path/ait``)
+    are both shells. That is deliberate (t2489): only the shell's job evidence
+    (:func:`shell_jobs`) may turn such a pane into an agent, never a guess about
+    which options make a shell interactive.
+    """
+    try:
+        argv = _codex_cmdline_argv(int(pid), proc_root)
+    except (ValueError, TypeError):
+        return None
+    if not argv:
+        return None
+    return os.path.basename(argv[0]).lstrip("-") in _PANE_SHELLS
+
+
+@dataclass(frozen=True)
+class ShellJobs:
+    """One complete read of a shell's terminal jobs (:func:`shell_jobs`).
+
+    ``children`` holds ``(pid, pgrp, tty)`` per direct child. Job evidence rests
+    on process GROUPS, never on child-ness alone: a shell's children include
+    background and suspended jobs, and with job control off (``set +m``, or a
+    script) a background job even stays in the shell's own group -- the group
+    that is ``tpgid`` while the shell sits at its prompt. So a child in the
+    shell's group is AMBIGUOUS (the rule :func:`_codex_child_of_shell` states),
+    and only a child that has a group of its own equal to ``tpgid`` is a proven
+    foreground job.
+    """
+
+    pgrp: int
+    tty: int | str
+    tpgid: int
+    children: tuple[tuple[int, int, int | str], ...]
+
+    def foreground_is_shell(self) -> bool:
+        """The shell's own group holds the terminal (it is at its prompt, or a
+        job-control-less child shares that group)."""
+        return self.pgrp == self.tpgid
+
+    def foreground_children(self) -> tuple[int, ...]:
+        """Children proven to be the foreground job: same tty, own group == tpgid."""
+        return tuple(pid for pid, pgrp, tty in self.children
+                     if tty == self.tty and pgrp == self.tpgid
+                     and pgrp != self.pgrp)
+
+    def shared_group_children(self) -> tuple[int, ...]:
+        """Children in the shell's own group: foreground or background, unknowable."""
+        return tuple(pid for pid, pgrp, _tty in self.children if pgrp == self.pgrp)
+
+
+def shell_jobs(pid: int, *, proc_root: str = "/proc") -> ShellJobs | None:
+    """The jobs of shell ``pid``; None unless every needed read succeeded.
+
+    None when ``pid`` is not a shell (:func:`shell_process`), or when its stat
+    (with ``tpgid > 0``), its children list, or any child's stat could not be
+    read. "Could not look" never reads as "no jobs".
+    """
+    if shell_process(pid, proc_root=proc_root) is not True:
+        return None
+    job = _proc_job(int(pid), proc_root)
+    if job is None or job[2] <= 0:
+        return None
+    children = _direct_children(int(pid), proc_root)
+    if children is None:
+        return None
+    observed: list[tuple[int, int, int | str]] = []
+    for child in children:
+        child_job = _proc_job(child, proc_root)
+        if child_job is None:
+            return None
+        observed.append((child, child_job[0], child_job[1]))
+    return ShellJobs(job[0], job[1], job[2], tuple(observed))
+
+
 def _codex_child_of_shell(
     pid: int, argv: list[str], proc_root: str
 ) -> tuple[int, list[str], tuple[int, int, int] | None, str]:

@@ -25,7 +25,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NamedTuple
+from typing import Callable, NamedTuple
 
 from artifact_manifest import HANDLE_RE
 from tui_registry import TUI_NAMES as _DEFAULT_TUI_NAMES
@@ -2914,6 +2914,13 @@ def _companion_pane_format() -> str:
             "|#{@aitask_frozen}|#{pane_dead}|#{pane_start_command}")
 
 
+#: A window already holding this many occupants (non-helper panes: agents,
+#: frozen stand-ins, user shells) gets no companion — the overcrowding limit of
+#: `_companion_check_and_split`, the one definition shared with
+#: `companion_window_occupancy` and the fleet's pre-read (t2489).
+COMPANION_PANE_LIMIT = 3
+
+
 @dataclass(frozen=True)
 class _CompanionScan:
     """One window's companion facts, read from a `_companion_pane_format` list."""
@@ -3008,6 +3015,25 @@ def _scan_companion_window(out: str) -> _CompanionScan:
                           has_helper=has_helper)
 
 
+def companion_window_occupancy(pane: str) -> tuple[bool, int] | None:
+    """``(present, real_panes)`` for ``pane``'s window; None when unknown.
+
+    The same read and rule as `_companion_check_and_split`'s eligibility scan
+    (`_scan_companion_window`), read-only: compare ``real_panes`` with
+    `COMPANION_PANE_LIMIT` to predict the split's ``crowded`` refusal. None for
+    an empty pane id, a failed read, or a listing without ``pane``.
+    """
+    if not pane:
+        return None
+    rc, out = _TMUX.run(["list-panes", "-t", pane, "-F", _companion_pane_format()])
+    if rc != 0:
+        return None
+    scan = _scan_companion_window(out)
+    if pane not in scan.window_panes:
+        return None
+    return scan.present, scan.real_panes
+
+
 def companion_present(pane: str) -> bool | None:
     """Does ``pane``'s window already hold a monitor/minimonitor companion?
 
@@ -3023,15 +3049,8 @@ def companion_present(pane: str) -> bool | None:
     None means unknown — an empty pane id, a failed tmux read, or a listing that
     does not contain ``pane`` — and callers fail closed on it.
     """
-    if not pane:
-        return None
-    rc, out = _TMUX.run(["list-panes", "-t", pane, "-F", _companion_pane_format()])
-    if rc != 0:
-        return None
-    scan = _scan_companion_window(out)
-    if pane not in scan.window_panes:
-        return None
-    return scan.present
+    occupancy = companion_window_occupancy(pane)
+    return None if occupancy is None else occupancy[0]
 
 
 def window_companion_pane(pane: str) -> str | None:
@@ -3258,8 +3277,16 @@ def _companion_check_and_split(
     full_height: bool = False,
     detached: bool = False,
     shadow_width: int = DEFAULT_SHADOW_PANE_WIDTH,
+    agent_check: Callable[[str], bool] | None = None,
+    outcome: dict | None = None,
 ) -> tuple[bool, str | None, str]:
     """The eligibility read and the split: ``(split_ran, companion_pane, agent_pane)``.
+
+    ``agent_check`` (optional) is called on ``agent_pane`` after the scan and
+    before the split, still under the lock; False refuses (``agent_gone``).
+    ``outcome`` (optional) receives ``{"reason": ...}`` naming the gate that
+    refused: ``unreadable``, ``present``, ``crowded``, ``not_in_window``,
+    ``agent_gone`` or ``split_failed``.
 
     Runs under `_companion_spawn_lock`; it is the ONLY eligibility read, so the
     decision always reflects every split a previous lock holder made.
@@ -3271,8 +3298,13 @@ def _companion_check_and_split(
         ["list-panes", "-t", tmux_window_target(session, win_index),
          "-F", _companion_pane_format()]
     )
+    def _note(reason: str) -> None:
+        if outcome is not None:
+            outcome["reason"] = reason
+
     if agent_pane and rc != 0:
         # Without the pane list there is no proof the agent is in this window.
+        _note("unreadable")
         return False, None, ""
     # No listing means no evidence of a helper: the split stays as it was.
     beside_helper = False
@@ -3289,13 +3321,22 @@ def _companion_check_and_split(
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
         if scan.present:
+            _note("present")
             return False, None, ""
         # Avoid overcrowding: skip if 3+ non-helper panes already exist
-        if scan.real_panes >= 3:
+        if scan.real_panes >= COMPANION_PANE_LIMIT:
+            _note("crowded")
             return False, None, ""
         if agent_pane and agent_pane not in scan.window_panes:
             # Fail closed: never place a companion for a pane in another window.
+            _note("not_in_window")
             return False, None, ""
+    if agent_pane and agent_check is not None and not agent_check(agent_pane):
+        # The caller's agent rule, re-read under the lock after the scan
+        # (t2489): an agent that exited between the caller's selection and
+        # this split gets no companion beside the shell it left behind.
+        _note("agent_gone")
+        return False, None, ""
 
     # Without a caller-supplied pane, capture the currently-active pane (the
     # just-launched agent) so we can refocus it after the split. Hardcoding `.0`
@@ -3329,6 +3370,7 @@ def _companion_check_and_split(
     split_argv += ["-t", split_target, *_COMPANION_ARGV]
     rc, out = _TMUX.run(split_argv)
     if rc != 0:
+        _note("split_failed")
         return False, None, agent_pane or ""
     companion_pane = out.strip() or None
     if beside_helper and companion_pane and agent_pane:
@@ -3349,6 +3391,8 @@ def maybe_spawn_minimonitor(
     agent_pane: str | None = None,
     full_height: bool = False,
     detached: bool = False,
+    agent_check: Callable[[str], bool] | None = None,
+    outcome: dict | None = None,
 ) -> str | None:
     """Spawn a minimonitor split pane if conditions are met.
 
@@ -3393,6 +3437,14 @@ def maybe_spawn_minimonitor(
             it was (the sitrep window, t2372: a viewer who chose another pane
             while the companion spawned is never pulled back). Every other
             caller keeps the split-then-refocus-the-agent behaviour.
+        agent_check: re-checked on ``agent_pane`` UNDER the spawn lock, after
+            the eligibility scan and before the split; False refuses the spawn
+            (the fleet's agent rule, t2489). None (every launch-path caller):
+            no check, behaviour unchanged.
+        outcome: when given, ``outcome["reason"]`` is set to the gate that
+            refused — ``auto_spawn_off``, ``prefix``, ``unreadable``, ``lock``,
+            ``present``, ``crowded``, ``not_in_window``, ``agent_gone`` or
+            ``split_failed`` — so a caller can report WHY nothing spawned.
 
     Returns the new companion pane id (e.g. `%42`) on success, or None if
     no spawn happened (disabled, rejected by a gate, tmux error, etc.).
@@ -3432,16 +3484,23 @@ def maybe_spawn_minimonitor(
         except Exception:
             pass
 
+    def _note(reason: str) -> None:
+        if outcome is not None:
+            outcome["reason"] = reason
+
     if not auto_spawn and not explicit:
+        _note("auto_spawn_off")
         return None
 
     if not force_companion:
         # Check window name matches an eligible companion prefix
         if not any(window_name.startswith(p) for p in companion_prefixes):
+            _note("prefix")
             return None
 
         # Exclude TUI windows (board, codebrowser, monitor, etc.)
         if window_name in tui_names or window_name.startswith("brainstorm-"):
+            _note("prefix")
             return None
 
     # Resolve window index
@@ -3452,6 +3511,7 @@ def maybe_spawn_minimonitor(
              "-F", "#{window_index}:#{window_name}"]
         )
         if rc != 0:
+            _note("unreadable")
             return None
         for line in out.strip().splitlines():
             if ":" in line:
@@ -3459,6 +3519,7 @@ def maybe_spawn_minimonitor(
                 if name == window_name:
                     win_index = idx  # keep looping — pick the *last* match
         if win_index is None:
+            _note("unreadable")
             return None
 
     # The eligibility read and the split run under one per-server lock, so a
@@ -3466,11 +3527,19 @@ def maybe_spawn_minimonitor(
     # caller's split (t2039). See `_companion_spawn_lock`.
     with _companion_spawn_lock(session, win_index) as held:
         if not held:
+            _note("lock")
             return None
+        # The kwargs ride only when set, so a test double of the split that
+        # predates them keeps working for every launch-path caller.
+        extra: dict = {}
+        if agent_check is not None:
+            extra["agent_check"] = agent_check
+        if outcome is not None:
+            extra["outcome"] = outcome
         split_ran, companion_pane, agent_pane = _companion_check_and_split(
             session, win_index, agent_pane, width, project_root,
             full_height=full_height, detached=detached,
-            shadow_width=shadow_width)
+            shadow_width=shadow_width, **extra)
     if not split_ran:
         return None
     # Arm the pane-died cleanup hook so the companion is despawned when the

@@ -216,9 +216,9 @@ ait minimonitor --respawn-all --dry-run   # list what would change
 ait minimonitor --respawn-all
 ```
 
-This restarts the minimonitor in every code-agent window of every tmux session, each in its own pane, and adds one to each agent window that has none, frozen agents included. Add `--existing-only` to restart without adding any. An armed [auto-recheck loop](#how-to-run-the-auto-recheck-loop) does not survive the restart; arm it again with `L`.
+This restarts the minimonitor in every code-agent window of every tmux session, each in its own pane, and adds one to each agent window that has none, frozen agents included. A window whose agent has exited, leaving only a shell, is skipped, and the output says it has no agent. Add `--existing-only` to restart without adding any. An armed [auto-recheck loop](#how-to-run-the-auto-recheck-loop) does not survive the restart; arm it again with `L`.
 
-To close them all instead, including any beside another TUI, run `ait minimonitor --despawn-all`. The options and the output lines are in the [command-line options]({{< relref "/docs/tuis/minimonitor/reference" >}}#command-line-options) reference.
+To close them all instead, including any beside another TUI, run `ait minimonitor --despawn-all`. A minimonitor you started by hand in a shell also takes that shell's pane with it when it was the shell's only job, ran in the foreground, and the pane is not the window's last one; otherwise the shell is kept and the output says why. The options and the output lines are in the [command-line options]({{< relref "/docs/tuis/minimonitor/reference" >}}#command-line-options) reference.
 
 ### How to Quit
 
