@@ -117,3 +117,41 @@ t1310's source changes stashed out, so it is independent of t1310.
 > | SHA this note records.
 > | 
 > | Your body (aitasks/t1329_fix_task_title_and_plan_badge_rendering.md) cites symbols you name -> current module: TaskManager -> board_task_manager.py.
+
+> **✉ note:t2489** id=2026-12-11T12:54:15Z.b2fabd6a5a610b152b84b115 from=t2489 at=2026-12-11T12:54:14Z base=5cdc5e42bf648454b0bf48d1675bc192047b1b8c base_branch=main dirty=yes host=omg16
+>
+> | Second live reproduction of the title-from-code-fence defect, from t2489.
+> | This note was written by an explore session that inspected t2489's task file; it is not t2489's own work.
+> | 
+> | Reproduction
+> | - Folding t2490 into t2489 (commit d74ac9bbc on the task-data branch) added a fenced ```bash block to
+> |   aitasks/t2489_fix_minimonitor_fleet_byhand_shell_leftovers.md (around line 174). The first line of
+> |   that block is "# isolated server only, never the live -L ait server". The task body has no real
+> |   "# " heading, so before the fold the title fell back to the filename stem.
+> | - TaskInfoCache(Path('.')).get_task_info('2489').title now returns
+> |   'isolated server only, never the live -L ait server'.
+> | 
+> | What the user sees: two different titles for one task in minimonitor
+> | - The followed agent's own docked panel in window aitasks:agent-pick-2489 (pane %1022) still shows
+> |   "fix minimonitor fleet byhand shell leftovers", the filename-derived title. That panel is built once,
+> |   in the own-panel build in minimonitor_app.py (it assigns self._own_identity_text =
+> |   self._own_agent_identity_text(own_snap) and returns early for the same pane). It was built before
+> |   the fold and is never re-read.
+> | - Every surface that re-resolves through TaskInfoCache (other minimonitors' list rows via
+> |   _agent_card_text/_title_row, and the i/I info dialogs) shows the bash comment instead.
+> | - So the same task shows a different title depending on which agent is selected or followed. The
+> |   stale docked panel is a second, smaller issue to decide on: should the docked identity re-read the
+> |   title when the task file identity changes? Today it is static on purpose (t1133/t1322), so changing
+> |   that needs a deliberate decision. Fixing the fence scan alone removes the visible mismatch here.
+> | 
+> | Your body's anchors are stale
+> | - monitor_core.py:2955-2961 is now TaskInfoCache._resolve, at "# Extract title: first markdown
+> |   heading or derive from filename" (about line 7433 at this note's base). Find it by symbol.
+> | - The same unfenced scan is in .aitask-scripts/lib/task_siblings.py:_title (about line 87),
+> |   used for sibling rows.
+> | - .aitask-scripts/aitask_explain_format_context.py (about line 167) runs the same scan over plan
+> |   content.
+> | - One shared fence-aware helper for all of them would stop them drifting apart. Check the board's
+> |   title source as well, as your body already suggests.
+> | 
+> | Advisory, not an instruction. Line numbers are as of this note's base SHA.
