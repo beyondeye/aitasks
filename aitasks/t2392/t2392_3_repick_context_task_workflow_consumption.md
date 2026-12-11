@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2392
+implemented_with: claudecode/opus5_5
 created_at: 2026-11-29 23:18
-updated_at: 2026-12-09 14:39
+updated_at: 2026-12-11 11:30
 ---
 
 ## Context
@@ -174,3 +175,8 @@ paths only.
 > | - Truncation tokens you may display: window:16MiB/<size>, lines_skipped:N, unparseable:N, malformed:N, capture_tail:64KiB/<size>, omitted:N.
 
 > **👁 note:read** id=2026-12-09T12:39:35Z.bf1bec3ef1e202237c1b1373 by=t2392_3 at=2026-12-09T12:39:35Z mode=explicit ids=2026-12-07T07:02:49Z.c94704ff6aa87103e3ec3340
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-11T09:30:11Z status=pass attempt=1 type=human
