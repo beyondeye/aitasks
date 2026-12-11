@@ -48,6 +48,10 @@ READY = "@aitask_standin_ready"
 # --- the fake tmux world -----------------------------------------------------
 
 
+class _BranchAborted(Exception):
+    """A command in an `if-shell` branch failed: tmux stops the sequence."""
+
+
 class World:
     """A tmux server: panes keyed by id, each carrying its window and options."""
 
@@ -61,6 +65,11 @@ class World:
         self.new_window_output = None   # None -> real "%id\tpid"
         self._next = 500
         self._next_win = 50
+        self.refuse_respawn = False
+        self.respawn_exits = False      # the replacement dies at once
+        self.display_fail: set[str] = set()
+        self.before_dispatch = None
+        self.after_dispatch = None
 
     # -- construction --------------------------------------------------------
     def add(self, session: str, window: str, *, frozen: str = "", ready: str = "",
@@ -90,9 +99,22 @@ class World:
         return re.sub(r"#\{([@a-z_]+)\}", sub, fmt)
 
     def _cond(self, cond: str, pane: dict) -> bool:
+        # Binary `&&` (t2462_1: the exited-viewer respawn's stamp AND
+        # `#{pane_dead}`), `==`, and a bare field read as truthy.
+        if cond.startswith("#{&&:") and cond.endswith("}"):
+            body, depth = cond[len("#{&&:"):-1], 0
+            for i, ch in enumerate(body):
+                depth += {"{": 1, "}": -1}.get(ch, 0)
+                if ch == "," and depth == 0:
+                    return (self._cond(body[:i], pane)
+                            and self._cond(body[i + 1:], pane))
+            raise AssertionError(f"`&&` needs two operands: {cond!r}")
         m = re.fullmatch(r"#\{==:#\{([@a-z_]+)\},(.*)\}", cond)
+        if m:
+            return pane.get(m.group(1), "") == m.group(2)
+        m = re.fullmatch(r"#\{([@a-z_]+)\}", cond)
         assert m, f"unsupported condition {cond!r}"
-        return pane.get(m.group(1), "") == m.group(2)
+        return pane.get(m.group(1), "") not in ("", "0")
 
     @staticmethod
     def _unquote(s: str) -> str:
@@ -101,8 +123,24 @@ class World:
         return s
 
     def _exec(self, cmd: str) -> None:
+        if " ; " in cmd:
+            for piece in cmd.split(" ; "):
+                self._exec(piece)
+            return
         verb, _, rest = cmd.partition(" ")
-        if verb == "set-option":
+        if verb == "set-option" and rest.startswith("-pu "):
+            pane = self.panes.get(rest.split()[2])
+            if pane is not None:
+                pane[rest.split()[3]] = ""
+        elif verb == "respawn-pane":
+            parts = rest.split()
+            pane = self.panes.get(parts[parts.index("-t") + 1])
+            if pane is not None and not self.refuse_respawn:
+                pane["pane_dead"] = "1" if self.respawn_exits else "0"
+                pane["pane_pid"] = str(int(pane["pane_pid"]) + 1)
+            elif pane is not None:
+                raise _BranchAborted()
+        elif verb == "set-option":
             # set-option -p -t %N OPT VAL
             parts = rest.split()
             pane = self.panes.get(parts[2])
@@ -148,6 +186,8 @@ class World:
         if self.unreachable:
             return -1, ""
         verb = args[0]
+        if verb == "display-message" and args[3] in self.display_fail:
+            return 1, ""
         if verb == "display-message":
             pane = self.panes.get(args[3])
             return 0, self._render(args[4], pane)
@@ -175,10 +215,24 @@ class World:
             if self.new_window_output is not None:
                 return 0, self.new_window_output
             return 0, f"{pane_id}\t{self.panes[pane_id]['pane_pid']}"
+        if verb == "set-option" and args[1] == "-pu":
+            pane = self.panes.get(args[3])
+            if pane is not None:
+                pane[args[4]] = ""
+            return 0, ""
         if verb == "if-shell":
+            if self.before_dispatch is not None:
+                hook, self.before_dispatch = self.before_dispatch, None
+                hook()
             pane = self.panes.get(args[3])
             if pane is not None and self._cond(args[4], pane):
-                self._exec(args[5])
+                try:
+                    self._exec(args[5])
+                except _BranchAborted:
+                    pass
+            if self.after_dispatch is not None:
+                hook, self.after_dispatch = self.after_dispatch, None
+                hook()
             return 0, ""
         raise AssertionError(f"unsupported tmux call {args}")
 
@@ -488,6 +542,14 @@ class TestFresh(_Base):
                                                                   "lease-release")])
         self.assertEqual(1, len(self.companions))
 
+    def test_the_companion_is_spawned_for_the_new_viewer(self):
+        """The open guarantee (t2462_1): every opened viewer gets its
+        minimonitor through the normal launch path, keyed on its own pane."""
+        agent_reopen.reopen_one(RID, session="aitasks")
+        pane = self.record()["pane_id"]
+        self.assertEqual([("aitasks", "agent-pick-1847", pane, ROOT)],
+                         self.companions)
+
     def test_second_run_is_a_noop(self):
         agent_reopen.reopen_one(RID, session="aitasks")
         self.assertEqual(f"REOPEN_SKIPPED:{RID}|pane_present",
@@ -726,6 +788,9 @@ class TestAdopt(_Base):
         self.assertEqual(RID, self.world.panes[pane][FROZEN])
         self.assertEqual(pane, self.record()["pane_id"])
         self.assertNotIn("new-window", self.world.verbs())
+        self.assertEqual([("aitasks", "agent-pick-1847", pane, ROOT)],
+                         self.companions,
+                         "the adopted viewer gets its companion (t2462_1)")
 
     def test_viewer_in_another_session_is_moved_into_the_selected_one(self):
         pane = self.world.add("A", "agent-pick-1847", frozen=RID)
@@ -757,6 +822,196 @@ class TestAdopt(_Base):
         self.seam("")
         line = agent_reopen.reopen_one(RID, session="aitasks")
         self.assertTrue(line.startswith(f"REOPENED:{RID}|adopted|aitasks:agent-pick-1847|"), line)
+
+
+# --- an exited viewer is restarted in place (t2462_1) ---------------------------
+
+
+class TestRespawnExited(_Base):
+    """`reopen <id>` on the record's own dead stamped pane respawns it in place
+    through the core `reconcile` shares, with ``require_dead``."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        env = unittest.mock.patch.dict(os.environ,
+                                       {"AITASKS_FROZEN_STANDIN_CMD": "true"})
+        env.start()
+        self.addCleanup(env.stop)
+        self.pane = self.world.add("aitasks", "agent-pick-1847", frozen=RID,
+                                   ready=RID, pane_id="%1", dead=True)
+        self.pid = self.world.panes["%1"]["pane_pid"]
+
+    def reopen(self):
+        return agent_reopen.reopen_one(RID, session="aitasks")
+
+    def respawned(self):
+        return any("respawn-pane" in b for b in self.world.branches())
+
+    def test_an_exited_viewer_is_respawned_in_place_with_its_companion(self):
+        line = self.reopen()
+        self.assertEqual(f"REOPENED:{RID}|respawned|aitasks:agent-pick-1847|%1",
+                         line)
+        self.assertEqual("0", self.world.panes["%1"]["pane_dead"])
+        (dispatch,) = [c for c in self.world.calls if c[0] == "if-shell"]
+        self.assertEqual(f"#{{&&:#{{==:#{{{FROZEN}}},{RID}}},#{{pane_dead}}}}",
+                         dispatch[4], "require_dead: the pane must still be dead")
+        self.assertEqual("%1", self.record()["pane_id"])
+        self.assertEqual("", self.record()["op_nonce"])
+        self.assertNotIn("new-window", self.world.verbs())
+        self.assertEqual([("aitasks", "agent-pick-1847", "%1", ROOT)],
+                         self.companions)
+
+    def test_a_live_tracked_viewer_is_still_present(self):
+        self.world.panes["%1"]["pane_dead"] = "0"
+        self.assertEqual(f"REOPEN_SKIPPED:{RID}|pane_present", self.reopen())
+        self.assertNotIn("lease-take", self.store.verbs())
+
+    def test_a_viewer_restarted_under_the_lease_is_left_alone(self):
+        self.world.before_dispatch = (
+            lambda: self.world.panes["%1"].update(pane_dead="0"))
+        self.assertEqual(f"REOPEN_SKIPPED:{RID}|pane_present", self.reopen())
+        self.assertEqual(self.pid, self.world.panes["%1"]["pane_pid"],
+                         "the guarded branch declined: no respawn of a live viewer")
+        self.assertNotIn("standin-respawned", self.store.verbs())
+        self.assertEqual(RID, self.world.panes["%1"][READY])
+        self.assertEqual([], self.companions)
+        self.assertEqual("", self.record()["op_nonce"])
+
+    def test_a_pane_that_vanished_commits_the_gone_pair(self):
+        self.world.before_dispatch = lambda: self.world.panes.pop("%1")
+        self.assertEqual(f"REOPEN_SKIPPED:{RID}|pane_vanished", self.reopen())
+        self.assertEqual("", self.record()["pane_id"])
+        self.assertEqual([], self.companions)
+
+    def test_a_refused_respawn_fails_and_keeps_the_location(self):
+        self.world.refuse_respawn = True
+        self.assertEqual(f"REOPEN_FAILED:{RID}|respawn refused", self.reopen())
+        self.assertEqual(("%1", ""), (self.record()["pane_id"],
+                                      self.record()["op_nonce"]))
+        self.assertEqual([], self.companions)
+
+    def test_a_replacement_that_exited_at_once_is_not_reopened(self):
+        self.world.respawn_exits = True
+        self.assertEqual(f"REOPEN_FAILED:{RID}|respawn refused", self.reopen())
+        self.assertEqual(("%1", ""), (self.record()["pane_id"],
+                                      self.record()["op_nonce"]))
+        self.assertNotIn("standin-respawned", self.store.verbs())
+        self.assertEqual([], self.companions)
+
+    def test_an_unknown_outcome_keeps_the_location(self):
+        self.world.after_dispatch = lambda: self.world.display_fail.add("%1")
+        self.assertEqual(f"REOPEN_FAILED:{RID}|outcome unknown", self.reopen())
+        self.assertEqual(("%1", ""), (self.record()["pane_id"],
+                                      self.record()["op_nonce"]))
+        self.assertNotIn("standin-respawned", self.store.verbs())
+        self.assertEqual([], self.companions)
+
+    def test_a_failed_write_fails_without_a_companion(self):
+        self.store.commit_rc = 5
+        line = self.reopen()
+        self.assertTrue(line.startswith(f"REOPEN_FAILED:{RID}|store:"), line)
+        self.assertEqual([], self.companions)
+        self.assertEqual("", self.record()["op_nonce"])
+
+    def test_a_survivor_appearing_under_the_lease_is_refused(self):
+        survivor = self.world.add("aitasks", "x")
+        self.world.panes[survivor][ops.RESTORE_ATTEMPT_OPTION] = (
+            ops.restore_attempt_value(RID, "0a1b2c3d"))
+        self.store.on_lease = None
+        line = self.reopen()
+        self.assertTrue(line.startswith(f"REOPEN_FAILED:{RID}|restore_survivor"),
+                        line)
+        self.assertFalse(self.respawned())
+
+    def test_root_reopen_leaves_exited_viewers_alone(self):
+        lines = agent_reopen.reopen_all(ROOT, session="aitasks")
+        self.assertFalse(self.respawned(), lines)
+        self.assertEqual("1", self.world.panes["%1"]["pane_dead"])
+
+
+# --- the census (t2462_1) ---------------------------------------------------------
+
+
+class TestCensus(_Base):
+    def census(self, root=ROOT):
+        return agent_reopen.census(root)
+
+    def test_every_kind_is_counted_from_one_store_read(self):
+        self.store.records = {}
+        kinds = {"aaaaaaaa": "open", "bbbbbbbb": "exited", "cccccccc": "gone",
+                 "dddddddd": "stranded", "eeeeeeee": "survivor"}
+        for i, rid in enumerate(kinds):
+            self.store.records[rid] = rec(rid, pane_id=f"%{10 + i}",
+                                          window=f"agent-{rid[0]}")
+        self.world.add("aitasks", "agent-a", frozen="aaaaaaaa", pane_id="%10")
+        self.world.add("aitasks", "agent-b", frozen="bbbbbbbb", pane_id="%11",
+                       dead=True)
+        self.world.add("aitasks", "agent-d", frozen="dddddddd")
+        survivor = self.world.add("aitasks", "x")
+        self.world.panes[survivor][ops.RESTORE_ATTEMPT_OPTION] = (
+            ops.restore_attempt_value("eeeeeeee", "0a1b2c3d"))
+        lines = self.census()
+        self.assertEqual(1, sum(1 for c in self.store.calls if c[0] == "list"))
+        self.assertNotIn("show", self.store.verbs())
+        root_line = lines[0]
+        self.assertTrue(root_line.startswith("CENSUS_ROOT:"), root_line)
+        self.assertEqual(["1", "1", "1", "1", "1", "0"],
+                         root_line.split("|")[2:8], root_line)
+        self.assertTrue(root_line.endswith(f"|{ROOT}"))
+        by_id = {ln.split(":", 1)[1].split("|")[0]: ln.split("|")
+                 for ln in lines if ln.startswith("CENSUS:")}
+        self.assertEqual(kinds, {rid: f[1] for rid, f in by_id.items()})
+        self.assertEqual("%10", by_id["aaaaaaaa"][2])
+        self.assertEqual("%11", by_id["bbbbbbbb"][2], "exited carries its pane")
+        for rid in ("cccccccc", "dddddddd", "eeeeeeee"):
+            self.assertEqual("-", by_id[rid][2], rid)
+        self.assertEqual("CENSUS_COUNT:5", lines[-1])
+
+    def test_an_exited_viewer_is_reported_without_any_repair(self):
+        self.world.add("aitasks", "agent-pick-1847", frozen=RID, pane_id="%1",
+                       dead=True)
+        lines = self.census()
+        self.assertIn(f"CENSUS:{RID}|exited|%1|agent-pick-1847|1847|"
+                      f"2026-09-21T22:40:00Z|{ROOT}", lines)
+        self.assertEqual([], [c for c in self.world.calls
+                              if c[0] in ("if-shell", "new-window")])
+        self.assertNotIn("lease-take", self.store.verbs())
+
+    def test_a_dead_pane_with_a_survivor_is_a_survivor(self):
+        self.world.add("aitasks", "agent-pick-1847", frozen=RID, pane_id="%1",
+                       dead=True)
+        survivor = self.world.add("aitasks", "x")
+        self.world.panes[survivor][ops.RESTORE_ATTEMPT_OPTION] = (
+            ops.restore_attempt_value(RID, "0a1b2c3d"))
+        lines = self.census()
+        self.assertTrue(any(ln.startswith(f"CENSUS:{RID}|survivor|-|")
+                            for ln in lines), lines)
+
+    def test_a_stale_location_is_gone(self):
+        lines = self.census()
+        self.assertTrue(any(ln.startswith(f"CENSUS:{RID}|gone|-|")
+                            for ln in lines), lines)
+
+    def test_an_unreachable_tmux_is_an_error_not_a_kind(self):
+        self.world.unreachable = True
+        lines = self.census()
+        self.assertFalse([ln for ln in lines if ln.startswith("CENSUS:")], lines)
+        self.assertTrue([ln for ln in lines if ln.startswith("CENSUS_ERROR:")],
+                        lines)
+
+    def test_an_unreadable_store_is_none_and_exit_1(self):
+        self.store.list_rc = 4
+        self.assertIsNone(self.census())
+        rc, _ = _main_output("census", "--root", ROOT)
+        self.assertEqual(1, rc)
+
+    def test_the_cli_takes_exactly_one_scope(self):
+        for argv in ((), ("--root",), ("--root", ROOT, "--all-roots")):
+            with self.subTest(argv=argv):
+                self.assertEqual(2, _main_output("census", *argv)[0])
+        rc, lines = _main_output("census", "--all-roots")
+        self.assertEqual(0, rc)
+        self.assertTrue(lines[-1].startswith("CENSUS_COUNT:"))
 
 
 # --- batch + CLI -------------------------------------------------------------

@@ -1274,7 +1274,7 @@ def classify_window_panes(stdout: str) -> list[WindowPane]:
 
     The `is_helper` rule is the one `kill_agent_pane_smart` has always applied,
     moved here verbatim so its callers cannot drift (`kill_agent_pane_smart`,
-    `agent_freeze._other_real_agents`, and rung 2 of minimonitor's
+    `agent_frozen_ops.other_real_agents`, and rung 2 of minimonitor's
     `_find_sibling_pane_id`, t1388):
 
     A pane is a helper when it is a companion (marker first, cmdline second —

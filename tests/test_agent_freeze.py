@@ -2292,7 +2292,8 @@ class ReconcileTableTests(_FreezeTestCase):
         lease = self._freezing()
         self.panes[AGENT_PANE][agent_freeze.FROZEN_OPTION] = self.rid
         self.panes[AGENT_PANE][agent_freeze.STANDIN_READY_OPTION] = "deadbeef"
-        line = agent_freeze._respawn_standin(AGENT_PANE, self.rid, lease)
+        line = agent_freeze._respawn_standin(AGENT_PANE, self.rid, lease,
+                                             require_dead=False)
         self.assertEqual(line, f"STANDIN:{self.rid}")
         order = [c[0] for c in self.tmux.calls
                  if c[0] in ("set-option", "respawn-pane")]
@@ -3075,6 +3076,42 @@ class ReconcileEnumerationTests(_FreezeTestCase):
         self.assertIn("-t", call)
         self.assertEqual(call[call.index("-t") + 1], "=aitasks:",
                          "the target must be the exact whole-session form")
+
+    def test_a_stamped_dead_pane_with_an_empty_pid_is_observed(self):
+        """Real tmux renders a dead pane's `#{pane_pid}` EMPTY (3.8). A
+        FROZEN-STAMPED dead row is the exited viewer reconcile exists to
+        respawn, so it is observed with pid 0. An UNSTAMPED dead row and a LIVE
+        row with an unparseable pid are still skipped, as before (t2462_1)."""
+        class _Rows(_FakeTmux):
+            def run(self, args, timeout=None):
+                self.calls.append(list(args))
+                return 0, ("aitasks\tw\t%1\t\t1\t/p\t7f3a2c1d\t\t\n"
+                           "aitasks\tw\t%2\t\t0\t/p\t\t\t\n"
+                           "aitasks\tw\t%3\t\t1\t/p\t\t\t\n")
+
+        self._install(_Rows(self.panes), self.store)
+        ok, panes = agent_freeze._enumerate_session("aitasks")
+        self.assertTrue(ok)
+        self.assertEqual([("%1", 0, True, "7f3a2c1d")],
+                         [(p.pane_id, p.pane_pid, p.pane_dead, p.frozen)
+                          for p in panes])
+
+    def test_an_agent_dead_before_its_stamp_still_commits_the_gone_pair(self):
+        """Enumeration → reconcile: a `freezing` record whose agent died
+        (dead, UNSTAMPED, pid rendered empty) before the freeze stamped it.
+        The row reads as gone, so the abandoned freeze is committed with the
+        gone-pane pair instead of staying INDETERMINATE forever (t2462_1)."""
+        self.store.sf, _ = agent_sessions.freeze_begin(
+            self.store.sf, self.rid, capture_ansi="/a", capture_txt="/b",
+            lines=1, owner_pid=2 ** 22 + 12345)
+        rec = self.store.sf.by_id(self.rid)
+        rec.op_started_at = agent_sessions._iso(time.time() - 10_000)
+        self.panes[AGENT_PANE].update(pane_dead="1", pane_pid="")
+        self.panes[AGENT_PANE][agent_freeze.FROZEN_OPTION] = ""
+        lines = self._reconcile_all()
+        self.assertIn(f"FROZEN:{self.rid}|pane_gone", lines)
+        self.assertEqual(("frozen", ""), (self.rec().state, self.rec().pane_id))
+        self.assertIn(AGENT_PANE, self.tmux.panes, "nothing was killed")
 
     def test_a_failed_enumeration_reports_not_ok_and_no_panes(self):
         class _Failing(_FakeTmux):
@@ -4265,6 +4302,623 @@ class DropLegacyReceiptRealHarvestTests(_FreezeTestCase):
         self.assertTrue(line.startswith(f"DROP_REFUSED:{self.rid}|harvest:"), line)
         self.assertIn("harvest_lock_busy", line)
         self.assertIsNotNone(self.store.sf.by_id(self.rid))
+
+
+# --- close (t2462_1) -----------------------------------------------------------
+
+sys.path.insert(0, str(REPO_ROOT / "tests" / "lib"))
+from frozen_window_fake import WindowTmux  # noqa: E402
+import helper_panes  # noqa: E402
+from monitor import monitor_core as _close_mc  # noqa: E402
+
+VIEWER = "%1"
+
+
+class _CloseCase(_FreezeTestCase):
+    """A frozen record whose viewer sits in a stateful window fake.
+
+    By default the viewer shares its window with a managed minimonitor, and the
+    server holds one unrelated pane elsewhere (so no keepalive is needed);
+    keepalive rows remove it.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        for var in ("AITASKS_CLOSE_FAIL_AT", "AITASKS_CLOSE_NO_KEEPALIVE",
+                    "AITASKS_CLOSE_KEEPALIVE_SECS"):
+            os.environ.pop(var, None)
+            self.addCleanup(os.environ.pop, var, None)
+        self.sf, line = agent_sessions.freeze_begin(
+            self.store.sf, self.rid, capture_ansi="", capture_txt="", lines=0,
+            owner_pid=os.getpid())
+        nonce = line.rsplit("|", 1)[1]
+        self.store.sf, _ = agent_sessions.freeze_commit(
+            self.sf, self.rid, nonce=nonce, pane=VIEWER, pane_pid=5151)
+
+        self.world = WindowTmux()
+        self.sid = self.world.add_session("aitasks")
+        self.win = self.world.add_window(self.sid)
+        self.world.add_pane(self.win, VIEWER, pane_pid="5151", **{
+            agent_freeze.FROZEN_OPTION: self.rid,
+            agent_freeze.STANDIN_READY_OPTION: self.rid})
+        self.mm = self.add_minimonitor(self.win)
+        self.bystander = self.world.add_pane(
+            self.world.add_window(self.world.add_session("other")),
+            pane_pid="31337")
+        self._install(self.world, self.store)
+        self._patch(_close_mc, "_is_companion_process", lambda pid: False)
+
+        self.pauses: dict = {}
+        self._patch(agent_frozen_ops, "pause_at",
+                    lambda name: self.pauses.pop(name, lambda: None)())
+        self.log: list[str] = []
+        run, call = self.world.run, self.store.__call__
+
+        def _tmux(args, timeout=None):
+            args = list(args)
+            tag = args[0]
+            if tag == "if-shell":
+                tag += " " + args[-1]
+            elif ";" in args:
+                tag = "queue " + args[0]
+            self.log.append("tmux " + tag)
+            return run(args, timeout)
+
+        def _store(*argv, timeout=20.0):
+            self.log.append("store " + argv[0])
+            return call(*argv, timeout=timeout)
+
+        self.world.run = _tmux
+        self._install(self.world, _store)
+
+    def add_minimonitor(self, window, marker=None):
+        pid = str(os.getpid())
+        return self.world.add_pane(window, pane_pid=pid,
+                                   pane_start_command="ait minimonitor", **{
+                                       "@aitask_monitor_kind":
+                                       marker if marker is not None
+                                       else f"minimonitor:{pid}"})
+
+    def close(self, **kw):
+        return agent_freeze.close_record(self.rid, **kw)
+
+    def rec(self):
+        return self.store.sf.by_id(self.rid)
+
+    def assert_kept(self):
+        rec = self.rec()
+        self.assertEqual((agent_sessions.STATE_FROZEN, VIEWER, ""),
+                         (rec.state, rec.pane_id, rec.op_nonce),
+                         "location kept, lease released")
+
+    def assert_closed(self):
+        rec = self.rec()
+        self.assertEqual((agent_sessions.STATE_FROZEN, "", ""),
+                         (rec.state, rec.pane_id, rec.op_nonce),
+                         "frozen, location cleared, lease released")
+
+    def kills(self):
+        return [e.split("kill-pane -t ")[1] for e in self.log
+                if e.startswith("tmux if-shell kill-pane")]
+
+
+class CloseVerbTests(_CloseCase):
+    def test_close_removes_the_minimonitor_then_the_viewer(self):
+        line = self.close(expect_pane=VIEWER)
+        self.assertEqual(f"CLOSED:{self.rid}|{VIEWER}|minimonitor:closed", line)
+        self.assert_closed()
+        self.assertNotIn(VIEWER, self.world.panes)
+        self.assertNotIn(self.mm, self.world.panes)
+        self.assertNotIn(self.win, self.world.windows, "the window went with them")
+        self.assertEqual([self.mm, VIEWER], self.kills(), "R2: minimonitor first")
+        self.assertFalse(any("kill-window" in e for e in self.log))
+        self.assertEqual([], self.harvest_calls, "close never harvests")
+        self.assertNotIn("tmux queue new-session", self.log, "no keepalive needed")
+        self.assertEqual("store standin-respawned", self.log[-1])
+
+    def test_bound_helpers_go_after_the_viewer(self):
+        helper = self.world.add_pane(
+            self.world.add_window(self.sid), pane_pid="2222",
+            **{"@aitask_shadow_target": VIEWER})
+        self.close()
+        self.assertEqual([self.mm, VIEWER, helper], self.kills())
+        self.assertNotIn(helper, self.world.panes)
+
+    def test_a_live_agent_in_the_window_keeps_it(self):
+        agent = self.world.add_pane(self.win, pane_pid="4444")
+        line = self.close()
+        self.assertEqual(f"CLOSED:{self.rid}|{VIEWER}|minimonitor:kept:other_agents",
+                         line)
+        self.assertEqual([VIEWER], self.kills())
+        self.assertIn(agent, self.world.panes)
+        self.assertIn(self.mm, self.world.panes)
+
+    def test_an_exited_viewer_is_closed_too(self):
+        self.world.panes[VIEWER]["pane_dead"] = "1"
+        self.assertTrue(self.close().startswith(f"CLOSED:{self.rid}|{VIEWER}|"))
+        self.assertNotIn(self.mm, self.world.panes)
+        self.assert_closed()
+
+    def test_a_recycled_pane_id_is_left_alone(self):
+        self.world.panes[VIEWER][agent_freeze.FROZEN_OPTION] = "0badf00d"
+        helper = self.world.add_pane(self.win, pane_pid="2222",
+                                     **{"@aitask_shadow_target": VIEWER})
+        self.assertEqual(f"CLOSED:{self.rid}|already_gone", self.close())
+        self.assertIn(VIEWER, self.world.panes)
+        self.assertIn(helper, self.world.panes, "no sweep for a present pane")
+        self.assert_closed()
+
+    def test_expect_pane_mismatch_refuses_and_touches_nothing(self):
+        self.assertEqual(f"CLOSE_REFUSED:{self.rid}|not_tracked_pane",
+                         self.close(expect_pane="%77"))
+        self.assertEqual([], [e for e in self.log if e.startswith("tmux ")])
+        self.assert_kept()
+
+    def test_an_already_closed_record_is_skipped(self):
+        self.close()
+        self.log.clear()
+        self.assertEqual(f"CLOSE_SKIPPED:{self.rid}|already_closed", self.close())
+        self.assertNotIn("store standin-respawned", self.log)
+
+    def test_a_record_not_frozen_is_skipped(self):
+        self.store.sf.by_id(self.rid).state = agent_sessions.STATE_LIVE
+        self.assertEqual(f"CLOSE_SKIPPED:{self.rid}|state:live", self.close())
+        self.assertEqual([], self.kills())
+
+    def test_an_unreadable_record_fails_and_releases(self):
+        self.store.fail_verbs["show"] = 4
+        self.assertEqual(f"CLOSE_FAILED:{self.rid}|no_record", self.close())
+        self.assertEqual([], self.kills())
+        self.assertEqual("store lease-release", self.log[-1])
+
+    def test_in_flight_is_refused(self):
+        self.store("lease-take", self.rid, "--owner-pid", str(os.getpid()))
+        self.assertEqual(f"CLOSE_REFUSED:{self.rid}|in_flight", self.close())
+        self.assertEqual([], self.kills())
+
+    def test_a_restore_survivor_is_refused(self):
+        self.world.add_pane(self.world.add_window(self.sid), pane_pid="6666", **{
+            agent_frozen_ops.RESTORE_ATTEMPT_OPTION:
+            agent_frozen_ops.restore_attempt_value(self.rid, "0a1b2c3d")})
+        line = self.close()
+        self.assertTrue(line.startswith(f"CLOSE_REFUSED:{self.rid}|restore_survivor"),
+                        line)
+        self.assertEqual([], self.kills())
+        self.assert_kept()
+
+    def test_an_unreachable_tmux_fails_closed(self):
+        self.world.run = lambda args, timeout=None: (
+            agent_frozen_ops.TMUX_UNREACHABLE, "")
+        line = self.close()
+        self.assertTrue(line.startswith(f"CLOSE_FAILED:{self.rid}|"), line)
+        self.assert_kept()
+
+    # -- R4: absence is positive evidence only ----------------------------------
+
+    def test_an_inconclusive_preflight_probe_keeps_the_location(self):
+        for reply in ((1, ""), (0, "%1\tx"), (0, "\t\t\t\t")):
+            with self.subTest(reply=reply):
+                self.world.display_override[VIEWER] = reply
+                self.assertEqual(
+                    f"CLOSE_FAILED:{self.rid}|preflight:pane state unverified",
+                    self.close())
+                self.assertEqual([], self.kills())
+                self.assert_kept()
+
+    def test_a_declined_viewer_kill_is_not_verified_gone(self):
+        self._patch(agent_frozen_ops, "kill_if_stamped",
+                    lambda *a, **k: ("gone", ""))
+        self.assertEqual(f"CLOSE_FAILED:{self.rid}|kill:pane not verified "
+                         f"gone(present)|minimonitor:closed", self.close())
+        self.assertIn(VIEWER, self.world.panes)
+        self.assert_kept()
+
+    def test_an_unverifiable_viewer_kill_keeps_the_location(self):
+        real = agent_frozen_ops.kill_if_stamped
+
+        def _kill(*a, **k):
+            out = real(*a, **k)
+            self.world.display_override[VIEWER] = (1, "")
+            return out
+        self._patch(agent_frozen_ops, "kill_if_stamped", _kill)
+        self.assertEqual(
+            f"CLOSE_FAILED:{self.rid}|kill:unverified|minimonitor:closed",
+            self.close())
+        self.assert_kept()
+
+    # -- R5: the minimonitor step is a gate ---------------------------------------
+
+    def test_an_unknown_snapshot_fails_before_any_kill(self):
+        self.world.list_window_ok = False
+        self.assertEqual(f"CLOSE_FAILED:{self.rid}|minimonitor:unknown:listing",
+                         self.close())
+        self.assertEqual([], self.kills())
+        self.assert_kept()
+
+    def test_a_window_changed_at_dispatch_fails_then_a_retry_keeps_the_window(self):
+        joined = []
+        self.pauses["minimonitor_dispatch"] = lambda: joined.append(
+            self.world.add_pane(self.win, pane_pid="4444"))
+        self.assertEqual(
+            f"CLOSE_FAILED:{self.rid}|minimonitor:present:window_changed",
+            self.close())
+        self.assertIn(self.mm, self.world.panes)
+        self.assertIn(VIEWER, self.world.panes)
+        self.assert_kept()
+        self.assertEqual(
+            f"CLOSED:{self.rid}|{VIEWER}|minimonitor:kept:other_agents",
+            self.close())
+        self.assertIn(joined[0], self.world.panes)
+
+    # -- R7: one window binds the whole close -----------------------------------
+
+    def test_a_viewer_moved_before_its_kill_is_not_killed_there(self):
+        w2 = self.world.add_window(self.sid)
+        mm2 = self.add_minimonitor(w2)
+        self.pauses["close_pre_kill"] = lambda: self.world.move_pane(VIEWER, w2)
+        self.assertEqual(
+            f"CLOSE_FAILED:{self.rid}|kill:viewer_moved|minimonitor:closed",
+            self.close())
+        self.assertEqual(w2, self.world.window_of(VIEWER))
+        self.assertIn(mm2, self.world.panes)
+        self.assert_kept()
+        first = [e for e in self.log if "kill-pane -t %1" in e]
+        self.log.clear()
+        self.assertEqual(f"CLOSED:{self.rid}|{VIEWER}|minimonitor:closed",
+                         self.close())
+        self.assertNotIn(mm2, self.world.panes)
+        self.assertNotIn(w2, self.world.windows)
+        self.assertEqual(1, len(first))
+        self.assert_closed()
+
+    # -- R2: every crash point is recoverable -------------------------------------
+
+    def test_a_failure_between_the_removals_retries_clean(self):
+        os.environ["AITASKS_CLOSE_FAIL_AT"] = "kill"
+        self.assertEqual(f"CLOSE_FAILED:{self.rid}|kill|minimonitor:closed",
+                         self.close())
+        self.assertNotIn(self.mm, self.world.panes)
+        self.assertIn(VIEWER, self.world.panes)
+        self.assert_kept()
+        os.environ.pop("AITASKS_CLOSE_FAIL_AT")
+        self.assertEqual(f"CLOSED:{self.rid}|{VIEWER}|minimonitor:none",
+                         self.close())
+        self.assertNotIn(self.win, self.world.windows)
+
+    def test_a_declined_kill_after_the_minimonitor_names_it(self):
+        def _decline():
+            self.world.kill_ok = False
+        self.pauses["close_pre_kill"] = _decline
+        line = self.close()
+        self.assertTrue(line.startswith(f"CLOSE_FAILED:{self.rid}|kill:"), line)
+        self.assertTrue(line.endswith("|minimonitor:closed"), line)
+        self.assert_kept()
+
+    def test_a_crash_after_the_viewer_kill_retries_as_already_gone(self):
+        helper = self.world.add_pane(self.world.add_window(self.sid),
+                                     pane_pid="2222",
+                                     **{"@aitask_shadow_target": VIEWER})
+        os.environ["AITASKS_CLOSE_FAIL_AT"] = "store"
+        real_sweep = agent_freeze.kill_bound_helpers
+        # The crash also skipped the sweep (it runs before the store stage).
+        self._patch(agent_freeze, "kill_bound_helpers", lambda *a, **k: [])
+        line = self.close()
+        self.assertTrue(line.startswith(f"CLOSE_FAILED:{self.rid}|store"), line)
+        self.assertNotIn(VIEWER, self.world.panes)
+        self.assertIn(helper, self.world.panes)
+        self.assert_kept()
+        os.environ.pop("AITASKS_CLOSE_FAIL_AT")
+        agent_freeze.kill_bound_helpers = real_sweep
+        self.assertEqual(f"CLOSED:{self.rid}|already_gone", self.close())
+        self.assertNotIn(helper, self.world.panes, "a verified-gone retry sweeps")
+        self.assertFalse([p for p, f in self.world.panes.items()
+                          if f.get("pane_start_command") == "ait minimonitor"])
+        self.assert_closed()
+
+    def test_every_stage_leaves_a_record_a_retry_closes(self):
+        for stage in agent_freeze.CLOSE_STAGES:
+            with self.subTest(stage=stage):
+                self.setUp()
+                os.environ["AITASKS_CLOSE_FAIL_AT"] = stage
+                line = self.close()
+                self.assertTrue(line.startswith(f"CLOSE_FAILED:{self.rid}|{stage}"),
+                                line)
+                self.assertEqual(agent_sessions.STATE_FROZEN, self.rec().state)
+                self.assertEqual("", self.rec().op_nonce)
+                os.environ.pop("AITASKS_CLOSE_FAIL_AT")
+                self.assertTrue(self.close().startswith(f"CLOSED:{self.rid}|"))
+                self.assert_closed()
+                self.assertNotIn(VIEWER, self.world.panes)
+
+
+
+class CloseKeepaliveTests(_CloseCase):
+    """Round 12 / K1: the viewer (and its helpers) as the server's last panes."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.world._v_kill_pane(["kill-pane", "-t", self.bystander])
+
+    def last_action(self):
+        """The last TOP-LEVEL call: a guarded branch's own command is logged
+        after its `if-shell`, as the server runs it."""
+        top = [e for e in self.log if e != "tmux kill-pane"]
+        return top[-1]
+
+    def _order(self, *wanted):
+        pos = []
+        for w in wanted:
+            pos.append(next(i for i, e in enumerate(self.log) if w in e))
+        self.assertEqual(sorted(pos), pos, f"{wanted} out of order in {self.log}")
+
+    def test_the_last_window_close_holds_the_server_until_the_write(self):
+        line = self.close(expect_pane=VIEWER)
+        self.assertEqual(f"CLOSED:{self.rid}|{VIEWER}|minimonitor:closed", line)
+        self.assert_closed()
+        self._order(f"kill-pane -t {self.mm}", "queue new-session",
+                    "kill-pane -t %1", "store standin-respawned")
+        self.assertTrue(self.last_action().startswith("tmux if-shell kill-pane"),
+                        "the keepalive stop is the LAST action")
+        self.assertFalse(self.world.alive, "the server then exits on its own")
+
+    def test_without_the_keepalive_the_kill_goes_unverified(self):
+        """The pre-fix control: the user's report, reproduced in the fake."""
+        os.environ["AITASKS_CLOSE_NO_KEEPALIVE"] = "1"
+        self.assertEqual(
+            f"CLOSE_FAILED:{self.rid}|kill:unverified|minimonitor:closed",
+            self.close())
+        self.assertEqual(VIEWER, self.rec().pane_id)
+
+    def test_a_bound_helper_in_another_session_still_needs_it(self):
+        helper = self.world.add_pane(
+            self.world.add_window(self.world.add_session("shadow")),
+            pane_pid="2222", **{"@aitask_shadow_target": VIEWER})
+        self.assertTrue(self.close().startswith(f"CLOSED:{self.rid}|{VIEWER}|"))
+        self._order("queue new-session", "kill-pane -t %1",
+                    f"kill-pane -t {helper}", "store standin-respawned")
+        self.assertTrue(self.last_action().startswith("tmux if-shell kill-pane"))
+        self.assert_closed()
+
+    def test_an_unrelated_pane_means_no_keepalive(self):
+        self.world.add_pane(self.world.add_window(self.sid), pane_pid="4444")
+        self.close()
+        self.assertNotIn("tmux queue new-session", self.log)
+
+    def test_the_already_gone_retry_holds_the_server_for_its_sweep(self):
+        helper = self.world.add_pane(self.world.add_window(self.sid),
+                                     pane_pid="2222",
+                                     **{"@aitask_shadow_target": VIEWER})
+        self.world._v_kill_pane(["kill-pane", "-t", self.mm])
+        self.world._v_kill_pane(["kill-pane", "-t", VIEWER])
+        self.assertEqual(f"CLOSED:{self.rid}|already_gone", self.close())
+        self._order("queue new-session", f"kill-pane -t {helper}",
+                    "store standin-respawned")
+        self.assert_closed()
+
+    def test_an_inconclusive_listing_removes_nothing(self):
+        real = self.world._v_list_panes
+        sweep = helper_panes.bound_helper_sweep_format(agent_freeze.FROZEN_OPTION)
+
+        def _fail_sweep(args):
+            return (1, "") if args[-1] == sweep else real(args)
+        self.world._v_list_panes = _fail_sweep
+        self.assertEqual(
+            f"CLOSE_FAILED:{self.rid}|keepalive:unverified|minimonitor:closed",
+            self.close())
+        self.assertIn(VIEWER, self.world.panes)
+        self.assertNotIn("tmux queue new-session", self.log)
+        self.assert_kept()
+
+    def test_a_failed_setup_leaves_the_viewer(self):
+        self.world.new_session_rc = 1
+        line = self.close()
+        self.assertTrue(line.startswith(
+            f"CLOSE_FAILED:{self.rid}|keepalive:setup:"), line)
+        self.assertIn(VIEWER, self.world.panes)
+        self.assert_kept()
+
+    def test_a_failed_kill_still_removes_the_keepalive(self):
+        def _decline():
+            self.world.kill_ok = False
+
+        def _allow_again():
+            self.world.kill_ok = True
+        self.pauses["close_pre_kill"] = _decline
+        real_stop = agent_frozen_ops.keepalive_stop
+
+        def _stop(keep):
+            _allow_again()
+            real_stop(keep)
+        self._patch(agent_frozen_ops, "keepalive_stop", _stop)
+        line = self.close()
+        self.assertTrue(line.startswith(f"CLOSE_FAILED:{self.rid}|kill:"), line)
+        self.assertEqual(["aitasks"],
+                         [f["name"] for f in self.world.sessions.values()],
+                         "the keepalive is gone; the viewer's session stays")
+
+
+class CloseGrammarTests(_CloseCase):
+    def _main(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = agent_freeze.main(["close", *argv])
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_usage_errors_exit_2(self):
+        for argv in ((), ("--expect-pane",), (self.rid, "--expect-pane", "1"),
+                     (self.rid, "deadbeef", "--expect-pane", VIEWER),
+                     ("--root",), ("--root", "/a", "/b"), ("not-an-id",)):
+            with self.subTest(argv=argv):
+                self.assertEqual(2, self._main(*argv)[0])
+        self.assertEqual([], self.kills())
+
+    def test_success_exits_0_and_failure_exits_1(self):
+        rc, out, _ = self._main(self.rid, "--expect-pane", "%77")
+        self.assertEqual((1, f"CLOSE_REFUSED:{self.rid}|not_tracked_pane\n"),
+                         (rc, out))
+        rc, out, _ = self._main(self.rid, "--expect-pane", VIEWER)
+        self.assertEqual(0, rc, out)
+        rc, out, _ = self._main(self.rid)
+        self.assertEqual((0, f"CLOSE_SKIPPED:{self.rid}|already_closed\n"),
+                         (rc, out), "a skip is a success")
+
+    def test_root_closes_each_frozen_record_of_the_root(self):
+        seen = []
+        self._patch(agent_frozen_ops, "store_records", lambda *a: (
+            seen.append(a), [{"id": self.rid, "pane_id": VIEWER},
+                             {"id": "0badf00d", "pane_id": ""}])[1])
+        rc, out, _ = self._main("--root", str(self.root))
+        self.assertEqual([("--state", "frozen", "--root", str(self.root))], seen)
+        self.assertEqual(0, rc, out)
+        self.assertIn(f"CLOSED:{self.rid}|{VIEWER}|minimonitor:closed", out)
+        self.assertIn("CLOSE_SKIPPED:0badf00d|already_closed", out)
+
+
+class ReconcileRequireDeadTests(_CloseCase):
+    """`_reconcile_frozen` → the core with ``require_dead`` (t2462_1, R1/R3).
+
+    Reconcile observes "frozen + dead" BEFORE it takes the lease. These rows
+    change the world in that window and assert the respawn declines.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.world.panes[VIEWER]["pane_dead"] = "1"
+
+    def reconcile(self):
+        observed = agent_freeze._Observed(
+            session="aitasks", window="w", pane_id=VIEWER, pane_pid=5151,
+            pane_dead=True, path=str(self.root), frozen=self.rid,
+            standin_ready=self.rid, record=self.rid)
+        return agent_freeze._reconcile_frozen(
+            {"id": self.rid, "pane_id": VIEWER}, observed,
+            agent_freeze._Lease(self.rid))
+
+    def respawns(self):
+        return [e for e in self.log if e == "tmux respawn-pane"]
+
+    def test_a_still_dead_viewer_is_respawned(self):
+        self.assertEqual(f"STANDIN:{self.rid}", self.reconcile())
+        self.assertEqual(1, len(self.respawns()))
+        self.assert_kept()
+
+    def test_a_viewer_restarted_before_the_lease_is_pane_live(self):
+        for seam in ("reconcile_pre_lease", "respawn_in_place"):
+            with self.subTest(seam=seam):
+                self.setUp()
+                self.pauses[seam] = lambda: self.world.panes[VIEWER].update(
+                    pane_dead="0")
+                self.assertEqual(f"KEEP:{self.rid}|pane_live", self.reconcile())
+                self.assertEqual([], self.respawns())
+                self.assertEqual(self.rid, self.world.panes[VIEWER]
+                                 [agent_freeze.STANDIN_READY_OPTION],
+                                 "the ready mark stays: the branch never ran")
+                self.assertNotIn("store standin-respawned", self.log)
+                self.assert_kept()
+
+    def _reopen_into_new_pane(self):
+        """What F's close + open does while reconcile is paused."""
+        self.assertTrue(agent_freeze.close_record(self.rid).startswith("CLOSED:"))
+        new = self.world.add_pane(self.world.add_window(self.sid), pane_pid="777",
+                                  **{agent_freeze.FROZEN_OPTION: self.rid,
+                                     agent_freeze.STANDIN_READY_OPTION: self.rid})
+        _, line = agent_sessions.lease_take(self.store.sf, self.rid,
+                                            owner_pid=os.getpid())
+        agent_sessions.standin_respawned(
+            self.store.sf, self.rid, nonce=line.rsplit("|", 1)[1], pane=new,
+            pane_pid=777)
+        self.new = new
+
+    def test_a_record_moved_before_the_lease_is_kept_where_it_is(self):
+        """R1: close %1, reopen into a new pane, then the stale reconcile."""
+        self.pauses["reconcile_pre_lease"] = self._reopen_into_new_pane
+        self.assertEqual(f"KEEP:{self.rid}|moved", self.reconcile())
+        rec = self.rec()
+        self.assertEqual((self.new, ""), (rec.pane_id, rec.op_nonce),
+                         "the new location stays recorded; the lease released")
+        lease_at = max(i for i, e in enumerate(self.log)
+                       if e == "store lease-take")
+        self.assertEqual([], [e for e in self.log[lease_at:]
+                              if e.startswith("tmux ")], "no tmux after the lease")
+        self.assertEqual(self.rid, self.world.panes[self.new]
+                         [agent_freeze.STANDIN_READY_OPTION])
+
+    def test_a_record_closed_before_the_lease_stays_closed(self):
+        self.pauses["reconcile_pre_lease"] = (
+            lambda: agent_freeze.close_record(self.rid))
+        self.assertEqual(f"KEEP:{self.rid}|moved", self.reconcile())
+        self.assertEqual(("", ""), (self.rec().pane_id, self.rec().op_nonce))
+
+    def test_an_inconclusive_pre_read_keeps_the_location(self):
+        real = self.world._v_display_message
+
+        def _pre_read_fails(args):
+            if args[-1] == "#{pane_id}\t#{pid}":
+                return 1, ""
+            return real(args)
+        self.world._v_display_message = _pre_read_fails
+        self.assertEqual(
+            f"RECONCILE_FAILED:{self.rid}|outcome unknown:before_dispatch",
+            self.reconcile())
+        self.assertEqual([], self.respawns())
+        self.assert_kept()
+
+    def test_an_inconclusive_after_read_keeps_the_location(self):
+        self.world.on_verb["if-shell"] = (
+            lambda w: w.display_override.__setitem__(VIEWER, (1, "")))
+        self.assertEqual(
+            f"RECONCILE_FAILED:{self.rid}|outcome unknown:after_dispatch",
+            self.reconcile())
+        self.assertNotIn("store standin-respawned", self.log)
+        self.assert_kept()
+
+
+class RespawnCallSitePinTests(unittest.TestCase):
+    """``require_dead`` is True from `_reconcile_frozen` and from nowhere else.
+
+    The freezing, restore-rollback and aborting rows must keep replacing a LIVE
+    restore process; one stray True would turn their rollback into a no-op.
+    """
+
+    def test_every_call_names_require_dead_and_only_recovery_says_true(self):
+        import ast
+        tree = ast.parse(Path(agent_freeze.__file__).read_text())
+        seen: dict[str, list] = {}
+        for fn in ast.walk(tree):
+            if not isinstance(fn, ast.FunctionDef):
+                continue
+            for node in ast.walk(fn):
+                if (isinstance(node, ast.Call)
+                        and getattr(node.func, "id", "") == "_respawn_standin"):
+                    kw = {k.arg: k.value for k in node.keywords}
+                    self.assertIn("require_dead", kw, fn.name)
+                    self.assertIsInstance(kw["require_dead"], ast.Constant, fn.name)
+                    seen.setdefault(fn.name, []).append(kw["require_dead"].value)
+        self.assertEqual({"_reconcile_frozen": [True]},
+                         {k: v for k, v in seen.items() if True in v})
+        self.assertTrue({"_reconcile_freezing", "_reconcile_restoring",
+                         "_reconcile_aborting"} <= set(seen), seen)
+
+    def test_the_handlers_hand_the_flag_to_the_core(self):
+        got = []
+
+        def _core(pane, rid, nonce, *, require_dead, command_for):
+            got.append(require_dead)
+            return agent_frozen_ops.Outcome("respawned", pane, 1, "")
+        prev = agent_frozen_ops.respawn_standin_in_place
+        agent_frozen_ops.respawn_standin_in_place = _core
+        self.addCleanup(setattr, agent_frozen_ops, "respawn_standin_in_place", prev)
+        prev_pause = agent_frozen_ops.pause_at
+        agent_frozen_ops.pause_at = lambda name: None
+        self.addCleanup(setattr, agent_frozen_ops, "pause_at", prev_pause)
+        observed = agent_freeze._Observed(
+            session="s", window="w", pane_id="%1", pane_pid=1, pane_dead=True,
+            path="/", frozen="7f3a2c1d", standin_ready="", record="7f3a2c1d")
+        agent_freeze._reconcile_frozen({"id": "7f3a2c1d"}, observed,
+                                       _FixedLease("n"))
+        agent_freeze._respawn_standin("%1", "7f3a2c1d", _FixedLease("n"),
+                                      require_dead=False)
+        self.assertEqual([True, False], got)
 
 
 if __name__ == "__main__":

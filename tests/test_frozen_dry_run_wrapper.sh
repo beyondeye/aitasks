@@ -50,10 +50,10 @@ ln -s "$PROJECT_DIR/.aitask-scripts/lib/python_resolve.sh"  "$TMP/lib/"
 
 # Fake engines: print the verb and argv, then exit 0. Nothing to freeze, no
 # store to touch, no tmux to query.
-for engine in agent_freeze agent_restore; do
-  cat > "$TMP/lib/$engine.py" <<'PY'
+for engine in agent_freeze agent_restore agent_reopen; do
+  cat > "$TMP/lib/$engine.py" <<PY
 import sys
-print("ENGINE_ARGV:" + " ".join(sys.argv[1:]))
+print("ENGINE_ARGV:$engine " + " ".join(sys.argv[1:]))
 PY
 done
 
@@ -69,7 +69,7 @@ run_status() {
 
 out="$(run_wrapper freeze --all --dry-run)"
 assert_contains "freeze --all --dry-run reaches the engine verbatim" \
-  "ENGINE_ARGV:freeze --all --dry-run" "$out"
+  "ENGINE_ARGV:agent_freeze freeze --all --dry-run" "$out"
 assert_eq "…and exits 0 rather than on usage" \
   "0" "$(run_status freeze --all --dry-run)"
 
@@ -80,11 +80,11 @@ assert_eq "…and exits 0 rather than on usage" \
 
 out="$(run_wrapper freeze '%5')"
 assert_contains "freeze <pane> still forwards verbatim" \
-  "ENGINE_ARGV:freeze %5" "$out"
+  "ENGINE_ARGV:agent_freeze freeze %5" "$out"
 
 out="$(run_wrapper freeze --all)"
 assert_contains "freeze --all still forwards verbatim" \
-  "ENGINE_ARGV:freeze --all" "$out"
+  "ENGINE_ARGV:agent_freeze freeze --all" "$out"
 
 # --- Still rejected by the shell, before any engine runs -------------------
 
@@ -110,7 +110,37 @@ assert_eq "drop still refuses two arguments" \
   "2" "$(run_status drop id1 id2)"
 out="$(run_wrapper drop 7f3a2c1d)"
 assert_contains "drop <id> still forwards to the FREEZE engine" \
-  "ENGINE_ARGV:drop 7f3a2c1d" "$out"
+  "ENGINE_ARGV:agent_freeze drop 7f3a2c1d" "$out"
+
+# --- close and census (t2462_1) --------------------------------------------
+#
+# `close` goes to the FREEZE engine (beside `drop`; it must not import the
+# restore coordinator), `census` to the REOPEN engine. Each module owns its
+# grammar, so the shell only rejects the bare verb.
+
+out="$(run_wrapper close 7f3a2c1d --expect-pane '%12')"
+assert_contains "close <id> --expect-pane reaches the FREEZE engine verbatim" \
+  "ENGINE_ARGV:agent_freeze close 7f3a2c1d --expect-pane %12" "$out"
+out="$(run_wrapper close --root /some/project)"
+assert_contains "close --root reaches the FREEZE engine verbatim" \
+  "ENGINE_ARGV:agent_freeze close --root /some/project" "$out"
+out="$(run_wrapper close)"
+assert_not_contains "bare close never reaches an engine" "ENGINE_ARGV:" "$out"
+assert_eq "bare close exits 2" "2" "$(run_status close)"
+
+out="$(run_wrapper census --all-roots)"
+assert_contains "census --all-roots reaches the REOPEN engine verbatim" \
+  "ENGINE_ARGV:agent_reopen census --all-roots" "$out"
+out="$(run_wrapper census --root /some/project)"
+assert_contains "census --root reaches the REOPEN engine verbatim" \
+  "ENGINE_ARGV:agent_reopen census --root /some/project" "$out"
+assert_eq "bare census exits 2" "2" "$(run_status census)"
+
+out="$(run_wrapper close)"
+assert_contains "usage documents close --expect-pane" \
+  "close <id> [--expect-pane %N]" "$out"
+assert_contains "usage documents census" \
+  "census --root <path> | --all-roots" "$out"
 
 # --- The usage text documents the new form ---------------------------------
 

@@ -468,12 +468,27 @@ SESSION_ID_NAME_FORMAT = "#{session_id}\t#{session_name}"
 #: triggered it, and an unguarded hook acted on a terminal that had already
 #: moved on to another session (measured on tmux 3.8). Both conditions are
 #: required: not a control client, and still in the helper.
-AIT_CONTROL_BOUNCE_HOOK = (
-    "if-shell -F '#{&&:#{==:#{client_control_mode},0},"
-    "#{==:#{client_session}," + AIT_CONTROL_SESSION + "}}' "
-    "{ if-shell -F '#{==:#{server_sessions},1}' "
-    "{ detach-client } { switch-client -n } }"
-)
+def session_bounce_hook(session_name: str) -> str:
+    """The ``client-session-changed`` bounce hook for a framework-held session.
+
+    The one builder of the hook described above, so every session the
+    framework holds open for its own purposes — the control-client helper, and
+    the short-lived keepalive a frozen viewer's close holds while it saves its
+    record (``agent_frozen_ops.keepalive_start``, t2462_1) — bounces a real
+    terminal the same way. ``session_name`` is spliced into a format, so it is
+    refused unless it is a plain ``[A-Za-z0-9_]`` name.
+    """
+    if not re.fullmatch(r"[A-Za-z0-9_]+", session_name or ""):
+        raise ValueError(f"not a plain session name: {session_name!r}")
+    return (
+        "if-shell -F '#{&&:#{==:#{client_control_mode},0},"
+        "#{==:#{client_session}," + session_name + "}}' "
+        "{ if-shell -F '#{==:#{server_sessions},1}' "
+        "{ detach-client } { switch-client -n } }"
+    )
+
+
+AIT_CONTROL_BOUNCE_HOOK = session_bounce_hook(AIT_CONTROL_SESSION)
 
 
 def is_reserved_session_name(name: str) -> bool:

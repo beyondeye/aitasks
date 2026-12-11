@@ -29,6 +29,13 @@
 #                             remove the record, its capture, and its stand-in
 #                             (refused with DROP_REFUSED:<id>|harvest:… when the
 #                             harvest fails; --skip-harvest discards explicitly)
+#   close <id> [--expect-pane %N] | close <id> <id>... | close --root <path>
+#                             close a frozen agent's viewer: its window's
+#                             managed minimonitor, then the viewer pane. The
+#                             record stays `frozen` with its location cleared
+#                             and its capture kept; `reopen` brings it back
+#                             (t2462_1). With --expect-pane the record must
+#                             still track exactly that pane.
 #   reconcile                 settle every non-`live` record from observable facts
 #   gone --root <path> | --all-roots
 #                             list the frozen records whose viewer is not
@@ -39,15 +46,23 @@
 #   companions --root <path> | --all-roots
 #                             give every tracked viewer its minimonitor companion
 #                             (idempotent; `ait ide` runs it at startup, t2039)
+#   census --root <path> | --all-roots
+#                             read-only: every frozen record with its viewer's
+#                             state (open / exited / gone / stranded / survivor),
+#                             grouped by root, for the frozen-viewers dialog
+#                             (t2462_1)
 #
-# TUIs MUST invoke `restore` and `drop` through `run-shell -b`, never inline:
-# each replaces or kills the very pane a TUI keybinding would be running in, so a
-# child of that pane would be killed mid-transaction — leaving a `restoring`
-# record for reconcile to clean up and, to the user, a dead pane. `run-shell -b`
-# is a detached tmux server job and outlives the respawn (measured, t1705_1).
+# TUIs MUST invoke `restore`, `drop` and `close` through `run-shell -b`, never
+# inline: each replaces or kills the very pane a TUI keybinding would be running
+# in, so a child of that pane would be killed mid-transaction — leaving a
+# `restoring` record for reconcile to clean up and, to the user, a dead pane.
+# `run-shell -b` is a detached tmux server job and outlives the respawn
+# (measured, t1705_1). When the panes `close` removes are the server's LAST, the
+# server would exit before the job saves the record, so `close` holds a
+# short-lived `_ait_close_*` keepalive session until it has (t2462_1).
 #
 # Three engines, dispatched HERE rather than inside one module: `restore` execs
-# `lib/agent_restore.py`, `gone` / `reopen` / `companions` exec
+# `lib/agent_restore.py`, `gone` / `reopen` / `companions` / `census` exec
 # `lib/agent_reopen.py` (t1847,
 # a coordinator that reuses the restore module's session targeting), everything
 # else execs `lib/agent_freeze.py`. That keeps
@@ -69,9 +84,10 @@
 # Exit codes:
 #   0  every result succeeded (an empty batch counts as success)
 #   1  at least one pane failed; its `FREEZE_FAILED:<stage>|…` /
-#      `DROP_FAILED:` / `DROP_REFUSED:` / `DROP_ABORTED:` / `REOPEN_FAILED:` /
-#      `COMPANION_ERROR:` line says which (`gone` exits 1 only when the store is
-#      unreadable)
+#      `DROP_FAILED:` / `DROP_REFUSED:` / `DROP_ABORTED:` / `CLOSE_FAILED:` /
+#      `CLOSE_REFUSED:` / `CLOSE_ABORTED:` / `REOPEN_FAILED:` /
+#      `COMPANION_ERROR:` line says which (`gone` and `census` exit 1 only when
+#      the store is unreadable; `CLOSE_SKIPPED:` is a success)
 #   2  usage error
 #
 # Wire lines are printed verbatim on stdout, one per pane / per record, so a
@@ -96,11 +112,15 @@ Usage: aitask_frozen.sh freeze <pane_id>
        aitask_frozen.sh restore <id> [--repick [--with-context]] [--session NAME]
        aitask_frozen.sh restore --all [--repick] [--session NAME]
        aitask_frozen.sh drop <id> [--skip-harvest]
+       aitask_frozen.sh close <id> [--expect-pane %N]
+       aitask_frozen.sh close <id> <id>...
+       aitask_frozen.sh close --root <path>
        aitask_frozen.sh reconcile
        aitask_frozen.sh gone --root <path> | --all-roots
        aitask_frozen.sh reopen <id> [--session NAME]
        aitask_frozen.sh reopen --root <path> [--session NAME]
        aitask_frozen.sh companions --root <path> | --all-roots
+       aitask_frozen.sh census --root <path> | --all-roots
 EOF
     exit 2
 }
@@ -140,10 +160,16 @@ case "$1" in
         # `--skip-harvest` is the explicit discard.
         [ $# -eq 2 ] || { [ $# -eq 3 ] && [ "$3" = "--skip-harvest" ]; } || usage
         ;;
+    close)
+        # The FREEZE module, beside `drop`, for the same reason: no import of
+        # `agent_restore`. The module owns the grammar; this only rejects the
+        # bare verb.
+        [ $# -ge 2 ] || usage
+        ;;
     reconcile)
         [ $# -eq 1 ] || usage
         ;;
-    gone|reopen|companions)
+    gone|reopen|companions|census)
         # The module owns the grammar (including a verbatim `--session` value
         # that may start with `-`); this gate only rejects the bare verb.
         [ $# -ge 2 ] || usage

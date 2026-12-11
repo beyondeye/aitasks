@@ -1619,11 +1619,11 @@ class ConsumerTableTests(unittest.TestCase):
             [(p.pane_id, p.is_helper) for p in panes], CT_AGENT), 1)
 
     def test_the_freeze_coordinator_counts_the_tui_as_real(self):
-        import agent_freeze
+        import agent_frozen_ops
         out = model_render(mc.FROZEN_AWARE_PANE_FORMAT, [ct_agent(), ct_tui(), ct_mm()])
-        with patch.object(agent_freeze.frozen_ops, "run",
+        with patch.object(agent_frozen_ops, "run",
                           lambda args, **kw: (0, out)), no_cmdline_companions():
-            self.assertEqual(agent_freeze._other_real_agents(CT_AGENT), 1)
+            self.assertEqual(agent_frozen_ops.other_real_agents(CT_AGENT), 1)
 
     def test_the_minimonitor_is_not_alone_beside_the_tui(self):
         import asyncio

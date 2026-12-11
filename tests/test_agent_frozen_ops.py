@@ -31,6 +31,7 @@ import json
 import os
 import sys
 import unittest
+import unittest.mock
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -56,6 +57,11 @@ PROMISED_CALLABLES = (
     # t1773: the tri-state resolver promoted out of `agent_freeze` (the restore
     # coordinator may not import that module), plus the atomic respawn it feeds.
     "probe_pane", "tmux_quote", "respawn_if_stamped",
+    # t2462_1: close, the strict absence reader, the keepalive, the window's
+    # minimonitor and the exited-viewer respawn core.
+    "other_real_agents", "probe_pane_strict", "window_snapshot",
+    "close_minimonitor", "keepalive_needed", "keepalive_start",
+    "keepalive_stop", "respawn_standin_in_place",
     # t1783: the kill-side twin of the atomic respawn, for `drop`.
     "kill_if_stamped",
     # t1883: the window-name primitives restore and reopen share.
@@ -1147,6 +1153,695 @@ class WindowNamePrimitiveTests(_SwapMixin, unittest.TestCase):
         self.assertFalse(ops.rename_window_if_stamped("%5", "7f3a2c1d", "agent-x",
                                                       dispatch=False))
         self.assertEqual([], [c for c in self.world.calls if c[0] == "if-shell"])
+
+
+# --- t2462_1: close, keepalive, strict absence, exited-viewer respawn ----------
+
+sys.path.insert(0, str(REPO_ROOT / "tests" / "lib"))
+from frozen_window_fake import WindowTmux  # noqa: E402
+import helper_panes  # noqa: E402
+from monitor import monitor_core as _mc  # noqa: E402
+
+RID = "7f3a2c1d"
+_RespawnSeq = RespawnIfStampedTests._Seq
+
+
+class KillIfStampedWindowBindingTests(_SwapMixin, unittest.TestCase):
+    """`window_id` binds the guarded kill to one window (t2462_1, R7)."""
+
+    def test_without_window_id_the_condition_is_byte_identical(self):
+        tmux = self.swap_tmux(_RespawnSeq([(0, "%104\t9999"), (0, ""), (1, "")]))
+        ops.kill_if_stamped("%104", option="@aitask_frozen", expect="abc123")
+        (dispatch,) = [c for c in tmux.calls if c[0] == "if-shell"]
+        self.assertEqual("#{==:#{@aitask_frozen},abc123}", dispatch[4])
+
+    def test_with_window_id_the_window_is_part_of_the_condition(self):
+        tmux = self.swap_tmux(_RespawnSeq([(0, "%104\t9999"), (0, ""), (1, "")]))
+        ops.kill_if_stamped("%104", option="@aitask_frozen", expect="abc123",
+                            window_id="@7")
+        (dispatch,) = [c for c in tmux.calls if c[0] == "if-shell"]
+        self.assertEqual(
+            "#{&&:#{==:#{@aitask_frozen},abc123},#{==:#{window_id},@7}}",
+            dispatch[4])
+
+    def test_a_pane_moved_to_another_window_is_not_killed(self):
+        world = self.swap_tmux(WindowTmux())
+        s = world.add_session("aitasks")
+        w1, w2 = world.add_window(s), world.add_window(s)
+        viewer = world.add_pane(w1, **{"@aitask_frozen": RID})
+        world.add_pane(w2)
+        world.move_pane(viewer, w2)
+        verdict, reason = ops.kill_if_stamped(
+            viewer, option="@aitask_frozen", expect=RID, window_id=w1)
+        self.assertEqual(("present", "kill-failed"), (verdict, reason))
+        self.assertIn(viewer, world.panes, "the moved viewer must survive")
+        verdict, _ = ops.kill_if_stamped(
+            viewer, option="@aitask_frozen", expect=RID, window_id=w2)
+        self.assertEqual("gone", verdict, "bound to its NEW window it is killed")
+
+    def test_a_malformed_window_id_is_refused(self):
+        self.swap_tmux(_RespawnSeq([(0, "%104\t9999")]))
+        with self.assertRaises(ValueError):
+            ops.kill_if_stamped("%104", option="@aitask_frozen", expect="x",
+                                window_id="@7}")
+
+
+class StrictPaneReadTests(_SwapMixin, unittest.TestCase):
+    """Positive absence evidence (R3, R4): only a well-formed rc-0 empty-pane
+    reply with a server pid is `gone`; legacy readers keep their answers."""
+
+    def _strict(self, rc, out):
+        self.swap_tmux(_FakeTmux(rc, out))
+        return ops.probe_pane_strict("%104")[0]
+
+    def test_the_verdict_table(self):
+        table = [
+            ((ops.TMUX_UNREACHABLE, ""), "unknown"),
+            ((1, ""), "unknown"),
+            ((0, "%104\tabc\t0\t@3"), "unknown"),          # short
+            ((0, "%104\tabc\t0\t@3\t9999\textra"), "unknown"),  # long
+            ((0, "\t\t\t\t"), "unknown"),                   # empty server pid
+            ((0, "\t\t\t\tnope"), "unknown"),               # non-numeric pid
+            ((0, "%999\tabc\t0\t@3\t9999"), "unknown"),     # another pane
+            ((0, "\t\t\t\t9999\n"), "gone"),
+            ((0, "%104\tabc\t0\t@3\t9999\n"), "present"),
+        ]
+        for (rc, out), want in table:
+            with self.subTest(rc=rc, out=out):
+                self.assertEqual(want, self._strict(rc, out))
+
+    def test_present_facts_are_named(self):
+        self.swap_tmux(_FakeTmux(0, "%104\tabc\t1\t@3\t9999\n"))
+        self.assertEqual(
+            ("present", {"pane_id": "%104", "frozen": "abc", "dead": "1",
+                         "window_id": "@3", "server_pid": "9999"}),
+            ops.probe_pane_strict("%104"))
+
+    def test_the_legacy_readers_keep_their_answers(self):
+        for rc, out in ((1, ""), (0, "%104"), (0, "a\tb\tc\td")):
+            with self.subTest(rc=rc, out=out):
+                self.swap_tmux(_FakeTmux(rc, out))
+                self.assertEqual("gone", ops.probe_pane("%104")[0])
+                self.assertEqual("", ops._pre_read("%104")[0])
+
+    def test_pre_read_verdict_table(self):
+        table = [
+            ((ops.TMUX_UNREACHABLE, ""), ("unknown", "", "")),
+            ((1, ""), ("unknown", "", "")),
+            ((0, "%104"), ("unknown", "", "")),
+            ((0, "%104\t9999\tx"), ("unknown", "", "")),
+            ((0, "\t"), ("unknown", "", "")),
+            ((0, "\t9999"), ("absent", "", "")),
+            ((0, "%104\t9999"), ("present", "%104", "9999")),
+        ]
+        for (rc, out), want in table:
+            with self.subTest(rc=rc, out=out):
+                self.swap_tmux(_FakeTmux(rc, out))
+                self.assertEqual(want, ops._pre_read_verdict("%104"))
+
+
+class RespawnRequireDeadTests(_SwapMixin, unittest.TestCase):
+    """`respawn_if_stamped(require_dead=True)` (t2462_1, R3)."""
+
+    def _run(self, answers):
+        tmux = self.swap_tmux(_RespawnSeq(answers))
+        sent: dict = {}
+        result = ops.respawn_if_stamped(
+            "%104", "cmd", option="@aitask_frozen", expect="abc123",
+            unset="@aitask_standin_ready", dispatched=sent, require_dead=True)
+        return result, tmux, sent
+
+    def _dispatches(self, tmux):
+        return [c for c in tmux.calls if c and c[0] == "if-shell"]
+
+    def test_the_condition_requires_a_dead_pane(self):
+        _, tmux, _ = self._run([(0, "%104\t9999"), (0, ""),
+                                (0, "\t%104\t51000\t9999\tabc123\t1")])
+        (dispatch,) = self._dispatches(tmux)
+        self.assertEqual(
+            "#{&&:#{==:#{@aitask_frozen},abc123},#{pane_dead}}", dispatch[4])
+        self.assertTrue(tmux.calls[-1][-1].endswith("\t#{pane_dead}"),
+                        "the after-read carries #{pane_dead} as a sixth field")
+
+    def test_a_live_stamped_pane_is_pane_live(self):
+        (fired, _, _, why), _, _ = self._run(
+            [(0, "%104\t9999"), (0, ""), (0, "\t%104\t51000\t9999\tabc123\t0")])
+        self.assertEqual((False, "pane-live"), (fired, why))
+
+    def test_a_dead_stamped_pane_that_did_not_respawn_is_respawn_failed(self):
+        (fired, _, _, why), _, _ = self._run(
+            [(0, "%104\t9999"), (0, ""), (0, "\t%104\t51000\t9999\tabc123\t1")])
+        self.assertEqual((False, "respawn-failed"), (fired, why))
+
+    def test_an_inconclusive_pre_read_dispatches_nothing(self):
+        for answer in ((ops.TMUX_UNREACHABLE, ""), (1, ""), (0, "%104"),
+                       (0, "%104\t9999\tx"), (0, "\t")):
+            with self.subTest(answer=answer):
+                (fired, pane, pid, why), tmux, sent = self._run([answer])
+                self.assertEqual((False, "", 0, "unknown"), (fired, pane, pid, why))
+                self.assertEqual([], self._dispatches(tmux))
+                self.assertEqual({}, sent)
+
+    def test_a_verified_absent_pre_read_is_pane_gone(self):
+        (fired, _, _, why), tmux, _ = self._run([(0, "\t9999")])
+        self.assertEqual((False, "pane-gone"), (fired, why))
+        self.assertEqual([], self._dispatches(tmux))
+
+    def test_an_inconclusive_after_read_is_unknown_and_says_it_was_sent(self):
+        for after in ((1, ""), (0, "tok\t%104\t51000\t9999\tabc123")):
+            with self.subTest(after=after):
+                (fired, _, _, why), _, sent = self._run(
+                    [(0, "%104\t9999"), (0, ""), after])
+                self.assertEqual((False, "unknown"), (fired, why))
+                self.assertEqual({"sent": True}, sent)
+
+    def test_a_gone_after_read_on_the_same_server_is_pane_gone(self):
+        (fired, _, _, why), _, _ = self._run(
+            [(0, "%104\t9999"), (0, ""), (0, "\t\t\t9999\t\t")])
+        self.assertEqual((False, "pane-gone"), (fired, why))
+
+    def test_the_verified_reasons_are_unchanged(self):
+        (_, _, _, why), _, _ = self._run(
+            [(0, "%104\t9999"), (0, ""), (0, "\t%104\t1\t12345\tf00d\t0")])
+        self.assertEqual("server-restarted", why)
+        (_, _, _, why), _, _ = self._run(
+            [(0, "%104\t9999"), (0, ""), (0, "\t%104\t1\t9999\tf00d\t1")])
+        self.assertEqual("stamp-mismatch", why)
+
+
+class _Store:
+    """A scripted store: ``show`` answers from ``record``; verbs from ``rc``."""
+
+    def __init__(self, record=None, rc=None):
+        self.record = record
+        self.rc = rc or {}
+        self.calls: list[tuple[str, ...]] = []
+
+    def __call__(self, *argv, timeout=20.0):
+        self.calls.append(tuple(argv))
+        verb = argv[0]
+        if verb == "show":
+            if self.record is None:
+                return 4, "ERROR:no such record"
+            return 0, "RECORD:" + json.dumps(self.record)
+        return self.rc.get(verb, 0), f"{verb.upper()}:ok"
+
+    def verbs(self):
+        return [c[0] for c in self.calls]
+
+
+class RespawnInPlaceTests(_SwapMixin, unittest.TestCase):
+    """`respawn_standin_in_place` (t2462_1): every outcome and its store effect."""
+
+    def setUp(self):
+        self.world = self.swap_tmux(WindowTmux())
+        s = self.world.add_session("aitasks")
+        w = self.world.add_window(s)
+        self.pane = self.world.add_pane(w, pane_dead="1", **{
+            "@aitask_frozen": RID, "@aitask_standin_ready": RID})
+        self.store = self.swap_store(_Store(
+            {"id": RID, "state": "frozen", "pane_id": self.pane}))
+
+    def _go(self, require_dead=True, command_for=lambda rid: "viewer"):
+        return ops.respawn_standin_in_place(
+            self.pane, RID, "n0nce", require_dead=require_dead,
+            command_for=command_for)
+
+    def _released(self):
+        return [c for c in self.store.calls if c[0] == "lease-release"]
+
+    def test_respawned_writes_the_location_and_keeps_no_release(self):
+        out = self._go()
+        self.assertEqual(("respawned", self.pane), (out.kind, out.pane))
+        write = next(c for c in self.store.calls if c[0] == "standin-respawned")
+        self.assertEqual(self.pane, write[write.index("--pane") + 1])
+        self.assertEqual([], self._released(), "the write itself releases")
+        self.assertEqual("", self.world.panes[self.pane]["@aitask_standin_ready"])
+
+    def test_moved_when_the_record_tracks_another_pane(self):
+        self.store.record["pane_id"] = "%555"
+        out = self._go()
+        self.assertEqual("moved", out.kind)
+        self.assertEqual([], self.world.calls, "R1: zero tmux calls")
+        self.assertEqual(["show", "lease-release"], self.store.verbs())
+
+    def test_moved_when_the_record_left_frozen(self):
+        self.store.record["state"] = "restoring"
+        self.assertEqual("moved", self._go().kind)
+        self.assertEqual([], self.world.calls)
+
+    def test_an_unreadable_reread_is_unknown(self):
+        self.store.record = None
+        out = self._go()
+        self.assertEqual(("unknown", "reread"), (out.kind, out.detail))
+        self.assertEqual([], self.world.calls)
+        self.assertEqual(1, len(self._released()))
+
+    def test_a_live_pane_is_pane_live_with_no_write(self):
+        self.world.panes[self.pane]["pane_dead"] = "0"
+        out = self._go()
+        self.assertEqual("pane_live", out.kind)
+        self.assertNotIn("standin-respawned", self.store.verbs())
+        self.assertEqual(1, len(self._released()))
+        self.assertEqual(RID, self.world.panes[self.pane]["@aitask_standin_ready"],
+                         "the ready mark stays: the branch never ran")
+
+    def test_a_verified_gone_pane_commits_the_gone_pane_pair(self):
+        del self.world.panes[self.pane]
+        out = self._go()
+        self.assertEqual("pane_gone", out.kind)
+        write = next(c for c in self.store.calls if c[0] == "standin-respawned")
+        self.assertEqual("", write[write.index("--pane") + 1])
+
+    def test_an_inconclusive_pre_read_keeps_the_location(self):
+        self.world.display_override[self.pane] = (1, "")
+        out = self._go()
+        self.assertEqual(("unknown", "before_dispatch"), (out.kind, out.detail))
+        self.assertNotIn("standin-respawned", self.store.verbs())
+        self.assertEqual(1, len(self._released()))
+
+    def test_an_inconclusive_after_read_keeps_the_location(self):
+        def _break(world):
+            world.display_override[self.pane] = (1, "")
+        self.world.on_verb["if-shell"] = _break
+        out = self._go()
+        self.assertEqual(("unknown", "after_dispatch"), (out.kind, out.detail))
+        self.assertNotIn("standin-respawned", self.store.verbs())
+
+    def test_respawn_failed_writes_nothing(self):
+        def _refuse(world):
+            world._v_respawn_pane = lambda args: (1, "")
+        self.world.on_verb["if-shell"] = _refuse
+        out = self._go()
+        self.assertEqual("respawn_failed", out.kind)
+        self.assertNotIn("standin-respawned", self.store.verbs())
+        self.assertEqual(1, len(self._released()))
+
+    def test_a_replacement_that_already_exited_is_not_respawned(self):
+        """The branch ran (the token came back) but the new process is already
+        dead: nothing is recorded, the lease is released, the location kept
+        for the next try (t2462_1 review)."""
+        real = self.world._v_respawn_pane
+
+        def _exits_at_once(args):
+            rc, out = real(args)
+            self.world.panes[self.pane]["pane_dead"] = "1"
+            return rc, out
+        self.world._v_respawn_pane = _exits_at_once
+        out = self._go()
+        self.assertEqual("respawn_failed", out.kind)
+        self.assertNotIn("standin-respawned", self.store.verbs())
+        self.assertEqual(1, len(self._released()))
+        self.assertEqual("", self.world.panes[self.pane]["@aitask_respawn_token"],
+                         "the per-attempt token never outlives the attempt")
+
+    def test_a_failed_write_is_store_failed(self):
+        self.store.rc["standin-respawned"] = 5
+        out = self._go()
+        self.assertEqual("store_failed", out.kind)
+        self.assertEqual(1, len(self._released()))
+
+    def test_a_bad_command_touches_nothing(self):
+        def _bad(rid):
+            raise ValueError("not canonical")
+        out = self._go(command_for=_bad)
+        self.assertEqual(("bad_command", "not canonical"), (out.kind, out.detail))
+        self.assertEqual([], self.world.calls)
+        self.assertEqual(1, len(self._released()))
+
+    def test_without_require_dead_no_reread_and_no_release(self):
+        def _refuse(world):
+            world._v_respawn_pane = lambda args: (1, "")
+        self.world.on_verb["if-shell"] = _refuse
+        out = self._go(require_dead=False)
+        self.assertEqual("respawn_failed", out.kind)
+        self.assertNotIn("show", self.store.verbs())
+        self.assertEqual([], self._released())
+        (dispatch,) = [c for c in self.world.calls if c[0] == "if-shell"]
+        self.assertEqual(f"#{{==:#{{@aitask_frozen}},{RID}}}", dispatch[4],
+                         "the legacy stamp-only condition")
+
+
+class _WindowCase(_SwapMixin, unittest.TestCase):
+    """A viewer in one window, optionally with its managed minimonitor."""
+
+    def setUp(self):
+        self.world = self.swap_tmux(WindowTmux())
+        patcher = unittest.mock.patch.object(
+            _mc, "_is_companion_process", lambda pid: False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.sid = self.world.add_session("aitasks")
+        self.win = self.world.add_window(self.sid)
+        self.viewer = self.world.add_pane(self.win, **{"@aitask_frozen": RID})
+
+    def add_minimonitor(self, window=None, *, marker="minimonitor:{pid}",
+                        start="ait minimonitor", pid=None):
+        pid = pid or str(os.getpid())
+        return self.world.add_pane(
+            window or self.win, pane_pid=pid, pane_start_command=start,
+            **{"@aitask_monitor_kind": marker.format(pid=pid)})
+
+    def snap(self):
+        verdict, snap = ops.window_snapshot(self.viewer, expect_stamp=RID)
+        self.assertEqual("ok", verdict, snap)
+        return snap
+
+
+class WindowSnapshotTests(_WindowCase):
+    def test_a_stamped_anchor_is_ok(self):
+        snap = self.snap()
+        self.assertEqual((self.win, "9999", self.viewer),
+                         (snap.window_id, snap.server_pid, snap.anchor))
+
+    def test_an_unstamped_or_recycled_anchor_is_unknown(self):
+        self.world.panes[self.viewer]["@aitask_frozen"] = "0badf00d"
+        self.assertEqual(("unknown", "anchor_unstamped"),
+                         ops.window_snapshot(self.viewer, expect_stamp=RID))
+
+    def test_a_failed_listing_is_unknown(self):
+        self.world.list_window_ok = False
+        self.assertEqual(("unknown", "listing"),
+                         ops.window_snapshot(self.viewer, expect_stamp=RID))
+
+    def test_a_malformed_row_is_unknown(self):
+        self.world.panes[self.viewer]["pane_pid"] = "x"
+        self.assertEqual("unknown",
+                         ops.window_snapshot(self.viewer, expect_stamp=RID)[0])
+
+
+class CloseMinimonitorTests(_WindowCase):
+    def _close(self, snap=None):
+        return ops.close_minimonitor(snap or self.snap(), exclude={self.viewer})
+
+    def test_the_managed_minimonitor_is_closed(self):
+        mm = self.add_minimonitor()
+        self.assertEqual(("closed", mm), self._close())
+        self.assertNotIn(mm, self.world.panes)
+
+    def test_the_kill_is_one_guarded_dispatch(self):
+        mm = self.add_minimonitor()
+        self._close()
+        (dispatch,) = [c for c in self.world.calls if c[0] == "if-shell"]
+        self.assertEqual(f"kill-pane -t {mm}", dispatch[-1])
+        for half in ("#{==:#{pid},9999}", f"#{{==:#{{window_id}},{self.win}}}",
+                     "#{==:#{window_panes},2}",
+                     "#{==:#{pane_start_command},ait minimonitor}"):
+            self.assertIn(half, dispatch[4])
+        top_level = [c for c in self.world.calls if c[0] == "kill-pane"]
+        self.assertEqual([["kill-pane", "-t", mm]], top_level,
+                         "the only kill is the one the guarded branch ran")
+
+    def test_two_companions_are_both_closed(self):
+        """Each guard expects the window as the PREVIOUS verified removal left
+        it, not as first listed (t2462_1 review)."""
+        mm1 = self.add_minimonitor()
+        mm2 = self.add_minimonitor(pid="1", marker=f"minimonitor:{os.getpid()}")
+        verdict, _ = self._close()
+        self.assertEqual("closed", verdict)
+        self.assertNotIn(mm1, self.world.panes)
+        self.assertNotIn(mm2, self.world.panes)
+        guards = [c[4] for c in self.world.calls if c[0] == "if-shell"]
+        self.assertIn("#{==:#{window_panes},3}", guards[0])
+        self.assertIn("#{==:#{window_panes},2}", guards[1])
+
+    def test_a_booting_minimonitor_has_the_empty_marker_guard(self):
+        mm = self.add_minimonitor(marker="")
+        self.assertEqual("closed", self._close()[0])
+        (dispatch,) = [c for c in self.world.calls if c[0] == "if-shell"]
+        self.assertIn("#{==:#{@aitask_monitor_kind},}", dispatch[4])
+        self.assertNotIn(mm, self.world.panes)
+
+    def test_a_live_agent_keeps_the_window(self):
+        mm = self.add_minimonitor()
+        self.world.add_pane(self.win, pane_pid="31337")
+        self.assertEqual("kept:other_agents", self._close()[0])
+        self.assertIn(mm, self.world.panes)
+
+    def test_another_frozen_viewer_keeps_the_window(self):
+        self.add_minimonitor()
+        self.world.add_pane(self.win, **{"@aitask_frozen": "0badf00d"})
+        self.assertEqual("kept:other_agents", self._close()[0])
+
+    def test_never_a_candidate(self):
+        cases = {
+            "monitor kind": dict(marker="monitor:{pid}"),
+            "hand-started in a shell": dict(start="bash"),
+            "keyword-only cmdline": dict(start="ait minimonitor --x"),
+        }
+        for name, kw in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                mm = self.add_minimonitor(**kw)
+                # Not a candidate, and (marked live) a helper: nothing to do.
+                verdict, _ = self._close()
+                self.assertIn(verdict, ("none", "kept:other_agents"))
+                self.assertIn(mm, self.world.panes)
+
+    def test_an_exited_viewer_window_is_listed(self):
+        """Real tmux renders a DEAD pane's `#{pane_pid}` empty (3.8): the
+        exited viewer's own row must not make the listing inconclusive."""
+        mm = self.add_minimonitor()
+        self.world.panes[self.viewer]["pane_dead"] = "1"
+        self.assertEqual(("closed", mm), self._close())
+
+    def test_another_dead_pane_keeps_the_window(self):
+        """`classify_window_panes` skips an unparseable pid, so a dead pane
+        would vanish from the occupant count: it is kept for explicitly."""
+        mm = self.add_minimonitor()
+        self.world.add_pane(self.win, pane_dead="1",
+                            **{"@aitask_frozen": "0badf00d"})
+        self.assertEqual("kept:other_agents", self._close()[0])
+        self.assertIn(mm, self.world.panes)
+
+    def test_a_minimonitor_moved_to_another_window_is_none(self):
+        other = self.world.add_window(self.sid)
+        mm = self.add_minimonitor(window=other)
+        self.assertEqual(("none", ""), self._close())
+        self.assertIn(mm, self.world.panes)
+
+    def test_another_server_is_unknown_and_dispatches_nothing(self):
+        self.add_minimonitor()
+        snap = self.snap()
+        self.world.server_pid = "1234"
+        self.assertEqual("unknown:server_changed", self._close(snap)[0])
+        self.assertNotIn("if-shell", self.world.verbs())
+
+    def test_a_failed_fresh_listing_is_unknown(self):
+        self.add_minimonitor()
+        snap = self.snap()
+        self.world.list_window_ok = False
+        self.assertEqual("unknown:listing", self._close(snap)[0])
+        self.assertNotIn("if-shell", self.world.verbs())
+
+    def test_a_viewer_moved_after_the_snapshot_is_unknown(self):
+        self.add_minimonitor()
+        snap = self.snap()
+        other = self.world.add_window(self.sid)
+        self.world.move_pane(self.viewer, other)
+        self.assertEqual("unknown:viewer_moved", self._close(snap)[0])
+        self.assertNotIn("if-shell", self.world.verbs())
+
+    def test_membership_changed_at_dispatch_is_window_changed(self):
+        mm = self.add_minimonitor()
+        self.world.before_dispatch = lambda w: w.add_pane(self.win, pane_pid="1")
+        self.assertEqual(("present:window_changed", mm), self._close())
+        self.assertIn(mm, self.world.panes)
+
+    def test_a_changed_marker_is_identity_changed(self):
+        mm = self.add_minimonitor()
+        self.world.before_dispatch = (
+            lambda w: w.panes[mm].__setitem__("@aitask_monitor_kind",
+                                              "minimonitor:1"))
+        self.assertEqual(("present:identity_changed", mm), self._close())
+
+    def test_an_inconclusive_after_read_is_unknown(self):
+        mm = self.add_minimonitor()
+        self.world.display_override[mm] = (1, "")
+        self.assertEqual(("unknown:after_read", mm), self._close())
+
+
+class KeepaliveNeededTests(_WindowCase):
+    """K1/K4: the native sweep format, a fully validated listing, the target
+    row stripped before the unmodified `helpers_bound_to`."""
+
+    def helper(self, window=None, **kw):
+        return self.world.add_pane(window or self.win, pane_pid="2222", **{
+            "@aitask_shadow_target": self.viewer, **kw})
+
+    def listing(self):
+        fmt = helper_panes.bound_helper_sweep_format("@aitask_frozen")
+        return self.world.run(["list-panes", "-a", "-F", fmt])[1]
+
+    def test_the_viewer_alone_needs_it(self):
+        self.assertIs(True, ops.keepalive_needed(self.viewer, include_target=True))
+
+    def test_a_bound_helper_elsewhere_still_needs_it(self):
+        other_session = self.world.add_session("other")
+        self.helper(self.world.add_window(other_session))
+        self.assertIs(True, ops.keepalive_needed(self.viewer, include_target=True))
+
+    def test_the_unstripped_listing_predicts_nothing(self):
+        """Why the viewer row is stripped: the real parser's target guard."""
+        self.helper()
+        self.assertEqual([], helper_panes.helpers_bound_to(self.listing(),
+                                                           self.viewer))
+        self.assertIs(True, ops.keepalive_needed(self.viewer, include_target=True))
+
+    def test_an_unrelated_pane_means_no(self):
+        self.helper()
+        self.world.add_pane(self.world.add_window(self.sid))
+        self.assertIs(False, ops.keepalive_needed(self.viewer, include_target=True))
+
+    def test_a_frozen_pane_naming_the_viewer_is_not_a_helper(self):
+        self.helper(**{"@aitask_frozen": "0badf00d"})
+        self.assertIs(False, ops.keepalive_needed(self.viewer, include_target=True))
+
+    def test_a_dead_pane_elsewhere_is_well_formed_and_stays(self):
+        """A dead pane's pid is EMPTY on real tmux; it is no helper, so it
+        stays — and keeps the server up."""
+        self.world.add_pane(self.world.add_window(self.sid), pane_dead="1")
+        self.assertIs(False, ops.keepalive_needed(self.viewer, include_target=True))
+
+    def test_an_exited_viewer_alone_still_needs_it(self):
+        self.world.panes[self.viewer]["pane_dead"] = "1"
+        self.assertIs(True, ops.keepalive_needed(self.viewer, include_target=True))
+
+    def test_a_linked_window_lists_its_panes_twice_and_counts_once(self):
+        """A window linked into two sessions appears once per link in
+        `list-panes -a`: identical rows for one physical pane (t2462_1 review)."""
+        self.world.linked.add(self.win)
+        self.assertIs(True, ops.keepalive_needed(self.viewer, include_target=True))
+        self.world.add_pane(self.world.add_window(self.sid))
+        self.assertIs(False, ops.keepalive_needed(self.viewer, include_target=True))
+
+    def test_two_different_rows_for_one_pane_are_unverified(self):
+        real = self.world._v_list_panes
+
+        def _inconsistent(args):
+            rc, out = real(args)
+            first = out.splitlines()[0].split("\t")
+            first[1] = "1"
+            return rc, out + "\t".join(first) + "\n"
+        self.world._v_list_panes = _inconsistent
+        self.assertIsNone(ops.keepalive_needed(self.viewer, include_target=True))
+
+    def test_a_malformed_row_is_unverified(self):
+        self.world.add_pane(self.win, pane_pid="x")
+        self.assertIsNone(ops.keepalive_needed(self.viewer, include_target=True))
+
+    def test_a_failed_listing_is_unverified(self):
+        self.world.list_all_ok = False
+        self.assertIsNone(ops.keepalive_needed(self.viewer, include_target=True))
+
+    def test_the_target_row_must_match_the_side_of_the_kill(self):
+        self.assertIsNone(ops.keepalive_needed("%424", include_target=True))
+        self.assertIsNone(ops.keepalive_needed(self.viewer, include_target=False))
+
+    def test_after_the_kill_the_sweep_finds_the_same_helper(self):
+        h = self.helper()
+        self.assertIs(True, ops.keepalive_needed(self.viewer, include_target=True))
+        del self.world.panes[self.viewer]
+        self.assertIs(True, ops.keepalive_needed(self.viewer, include_target=False))
+        self.assertEqual([h], [c.pane_id for c in helper_panes.helpers_bound_to(
+            self.listing(), self.viewer)])
+
+
+class KeepaliveStartStopTests(_WindowCase):
+    def setUp(self):
+        super().setUp()
+        os.environ["AITASKS_TEST_MODE"] = "1"
+        self.addCleanup(os.environ.pop, "AITASKS_TEST_MODE", None)
+        os.environ.pop("AITASKS_CLOSE_KEEPALIVE_SECS", None)
+        self.addCleanup(os.environ.pop, "AITASKS_CLOSE_KEEPALIVE_SECS", None)
+
+    def test_creation_is_one_command_queue_with_the_local_overrides(self):
+        keep = ops.keepalive_start(RID, "abcdef0123")
+        name = f"_ait_close_{RID}_abcdef01"
+        (queue,) = [c for c in self.world.calls if ";" in c]
+        self.assertEqual([
+            "new-session", "-d", "-P", "-F", "#{session_id}\t#{pane_id}",
+            "-s", name, "-c", "/", "sleep 120",
+            ";", "set-option", "-t", f"={name}:", "destroy-unattached", "off",
+            ";", "set-option", "-p", "-t", f"={name}:", "remain-on-exit", "off",
+            ";", "set-option", "-t", f"={name}:", ops.KEEPALIVE_OPTION,
+            keep.token,
+            ";", "set-hook", "-t", f"={name}:", "client-session-changed",
+            ops.session_bounce_hook(name)], queue)
+        separate = [c for c in self.world.calls if ";" not in c
+                    and c[0] == "set-option"]
+        self.assertEqual([], separate, "no override may be a separate call")
+        reads = [c for c in self.world.calls if c[0] in ("show-options",
+                                                         "display-message")]
+        self.assertTrue(reads and all(
+            c[c.index("-t") + 1] in (f"{keep.session_id}:", keep.pane_id)
+            for c in reads), "read-backs are addressed by id, never by name")
+        self.assertEqual("off", self.world.sessions[keep.session_id]
+                         ["destroy-unattached"])
+
+    def test_the_lifetime_knob_is_test_mode_only(self):
+        os.environ["AITASKS_CLOSE_KEEPALIVE_SECS"] = "2"
+        self.assertEqual(2, ops.keepalive_secs())
+        os.environ["AITASKS_TEST_MODE"] = "0"
+        self.assertEqual(120, ops.keepalive_secs())
+
+    def test_a_failed_create_raises_and_leaves_nothing(self):
+        self.world.new_session_rc = 1
+        with self.assertRaises(ops.KeepaliveError) as caught:
+            ops.keepalive_start(RID, "abcdef0123")
+        self.assertTrue(caught.exception.why.startswith("setup:create"))
+        self.assertEqual(1, len(self.world.sessions))
+
+    def test_a_read_back_mismatch_tears_down(self):
+        def _lose_override(world):
+            for f in world.sessions.values():
+                f.pop("destroy-unattached", None)
+        self.world.on_verb["show-options"] = _lose_override
+        with self.assertRaises(ops.KeepaliveError):
+            ops.keepalive_start(RID, "abcdef0123")
+        self.assertEqual(["aitasks"],
+                         [f["name"] for f in self.world.sessions.values()])
+
+    def test_a_malformed_P_line_is_setup(self):
+        self.world._v_new_session = lambda args: (0, "garbage\n")
+        with self.assertRaises(ops.KeepaliveError):
+            ops.keepalive_start(RID, "abcdef0123")
+
+    def test_an_unsafe_name_never_reaches_argv(self):
+        with self.assertRaises(ops.KeepaliveError):
+            ops.keepalive_start("7f3a;kill", "abcdef0123")
+        self.assertEqual([], self.world.calls)
+
+    def test_stop_is_guarded_on_the_token(self):
+        keep = ops.keepalive_start(RID, "abcdef0123")
+        self.world.sessions[keep.session_id][ops.KEEPALIVE_OPTION] = "other"
+        ops.keepalive_stop(keep)
+        self.assertIn(keep.session_id, self.world.sessions,
+                      "a session without this close's token is never removed")
+        self.world.sessions[keep.session_id][ops.KEEPALIVE_OPTION] = keep.token
+        ops.keepalive_stop(keep)
+        self.assertNotIn(keep.session_id, self.world.sessions)
+        ops.keepalive_stop(None)
+
+
+class SessionBounceHookTests(unittest.TestCase):
+    def test_the_control_hook_is_built_by_the_shared_builder(self):
+        import tmux_exec
+        self.assertEqual(
+            "if-shell -F '#{&&:#{==:#{client_control_mode},0},"
+            "#{==:#{client_session},_ait_control}}' "
+            "{ if-shell -F '#{==:#{server_sessions},1}' "
+            "{ detach-client } { switch-client -n } }",
+            tmux_exec.AIT_CONTROL_BOUNCE_HOOK)
+        self.assertEqual(
+            tmux_exec.AIT_CONTROL_BOUNCE_HOOK.replace("_ait_control", "_ait_x1"),
+            tmux_exec.session_bounce_hook("_ait_x1"))
+
+    def test_an_unsafe_name_is_refused(self):
+        import tmux_exec
+        for name in ("", "a}b", "a,b", "a b"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                tmux_exec.session_bounce_hook(name)
 
 
 if __name__ == "__main__":

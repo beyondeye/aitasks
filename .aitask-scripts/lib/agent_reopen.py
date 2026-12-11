@@ -8,14 +8,19 @@ with it. The records survive as `frozen` with a pane that no longer exists, and
 the agent stays frozen — so `ait ide` can offer that instead of a fresh session
 with no sign of them.
 
-Three verbs, reached through `aitask_frozen.sh`:
+Four verbs, reached through `aitask_frozen.sh`:
 
 * ``gone --root <p> | --all-roots`` — read-only listing of the records whose
   viewer is not tracked, for one project or for every project in the store
   (grouped by root, each group headed by the root's state — see
   :func:`root_states`; `ait ide` offers them all, t2039);
+* ``census --root <p> | --all-roots`` — read-only: EVERY `frozen` record with
+  its viewer's state — open, exited, gone, stranded, survivor — grouped by root
+  as ``gone --all-roots`` groups them, for the frozen-viewers dialog (t2462_1);
 * ``reopen <id> | --root <p>``     — recreate (or adopt) their viewers; takes
-  ``--session <name>`` to pin the tmux session, exactly as `ait ide` resolved it;
+  ``--session <name>`` to pin the tmux session, exactly as `ait ide` resolved it.
+  ``reopen <id>`` also restarts an EXITED viewer (its own stamped pane is dead)
+  in place, through the respawn core reconcile uses (t2462_1);
 * ``companions --root <p> | --all-roots`` — give every TRACKED viewer the
   minimonitor companion its window should have (t2039). Idempotent:
   `maybe_spawn_minimonitor` refuses a live or booting companion under its
@@ -32,7 +37,8 @@ attempt form :data:`ATTEMPT_RE`, OR a gone-pane RESTORE attempt's name or mark
   it is an agent an earlier restore left running, not a viewer, so it is never
   adopted and never duplicated — `reopen` refuses it and names the pane;
 * a claim on the record's own ``pane_id`` carrying the stamp → **tracked**
-  (nothing to do; a dead one is reconcile's to respawn);
+  (nothing to do for ``--root``; a dead one — **exited** in the census — is
+  restarted in place by ``reopen <id>``, or respawned by the next reconcile);
 * any other claim → **stranded**: an untracked survivor of an earlier failed or
   uncertain reopen. It is **adopted**, never duplicated;
 * no claim at all → **gone**: a fresh viewer window is created.
@@ -371,6 +377,29 @@ def gone_all_roots() -> list[str] | None:
     if result is None:
         return None
     items, errors = result
+    groups, unprintable = _group_by_root(
+        [item for item in items if item[1] != "tracked"], errors)
+
+    states = root_states(groups)
+    lines: list[str] = []
+    for root in _sorted_roots(groups, states):
+        state, name = states[root]
+        lines.append(f"GONE_ROOT:{state}|{_field(name)}|{root}")
+        gones, errs = groups[root]
+        lines.extend(f"{gone_line(rec, kind)}|{root}" for rec, kind, _c in gones)
+        lines.extend(f"GONE_ERROR:{rec['id']}|{reason}|{root}" for rec, reason in errs)
+    lines.extend(f"GONE_ERROR:{rid}|root_unprintable" for rid in unprintable)
+    lines.append(f"GONE_COUNT:{sum(len(g[0]) for g in groups.values())}")
+    return lines
+
+
+def _group_by_root(items, errors) -> tuple[dict[str, tuple[list, list]], list[str]]:
+    """``({root: (items, errors)}, unprintable_ids)``, in input order per root.
+
+    The one grouping `gone --all-roots` and `census` share. A root containing a
+    line break cannot be printed as the last field of one wire line: its
+    records are returned by id in ``unprintable`` instead of in a group.
+    """
     groups: dict[str, tuple[list, list]] = {}
     unprintable: list[str] = []
 
@@ -381,27 +410,86 @@ def gone_all_roots() -> list[str] | None:
             return None
         return groups.setdefault(root, ([], []))
 
-    for rec, kind, _claim in items:
-        if kind == "tracked":
-            continue
-        g = group(rec)
+    for item in items:
+        g = group(item[0])
         if g is not None:
-            g[0].append((rec, kind))
+            g[0].append(item)
     for rec, reason in errors:
         g = group(rec)
         if g is not None:
             g[1].append((rec, reason))
+    return groups, unprintable
 
+
+def _sorted_roots(groups, states) -> list[str]:
+    return sorted(groups, key=lambda r: (states[r][1], r))
+
+
+# --- the census (t2462_1) -----------------------------------------------------
+
+#: Census kinds, in `CENSUS_ROOT` count order. ``closed`` counts ``gone``.
+CENSUS_KINDS = ("open", "exited", "gone", "stranded", "survivor")
+
+
+def census_kind(kind: str, claim: Claim | None) -> str:
+    """`classify_record`'s kind, with ``tracked`` split by whether it is dead.
+
+    ``exited``: the record's own stamped pane is dead (`remain-on-exit`) — the
+    viewer process died, and `reopen <id>` restarts it in place at once.
+    ``open``: the viewer is live. Survivor is still decided first, by
+    `classify_record` itself.
+    """
+    if kind == "tracked":
+        return "exited" if claim is not None and claim.dead else "open"
+    return kind
+
+
+def census(root: str | None) -> list[str] | None:
+    """The ``census --root <p> | --all-roots`` wire lines; None when the store failed.
+
+    Every `frozen` record — open, exited, closed, stranded or a survivor — for
+    the F dialog, from ONE store read and ONE claims listing:
+
+    * ``CENSUS_ROOT:<state>|<name>|<open>|<exited>|<closed>|<stranded>|<survivor>|<errors>|<root>``
+    * ``CENSUS:<id>|<kind>|<pane>|<window>|<task_id>|<frozen_at>|<root>`` — the
+      pane is the tracked viewer's for ``open`` / ``exited`` (what a close
+      passes as ``--expect-pane``) and ``-`` otherwise;
+    * ``CENSUS_ERROR:<id>|<reason>|<root>``, and
+      ``CENSUS_ERROR:<id>|root_unprintable`` for a root that cannot be printed;
+    * ``CENSUS_COUNT:<n>`` — the number of ``CENSUS:`` lines.
+
+    Grouped and ordered exactly as `gone --all-roots`; the root is the last
+    field, verbatim. ``<state>`` is `root_states`' verdict for the root.
+    """
+    result = _classified(root)
+    if result is None:
+        return None
+    items, errors = result
+    groups, unprintable = _group_by_root(
+        [(rec, census_kind(kind, claim), claim) for rec, kind, claim in items],
+        errors)
     states = root_states(groups)
     lines: list[str] = []
-    for root in sorted(groups, key=lambda r: (states[r][1], r)):
-        state, name = states[root]
-        lines.append(f"GONE_ROOT:{state}|{_field(name)}|{root}")
-        gones, errs = groups[root]
-        lines.extend(f"{gone_line(rec, kind)}|{root}" for rec, kind in gones)
-        lines.extend(f"GONE_ERROR:{rec['id']}|{reason}|{root}" for rec, reason in errs)
-    lines.extend(f"GONE_ERROR:{rid}|root_unprintable" for rid in unprintable)
-    lines.append(f"GONE_COUNT:{sum(len(g[0]) for g in groups.values())}")
+    total = 0
+    for group_root in _sorted_roots(groups, states):
+        state, name = states[group_root]
+        members, errs = groups[group_root]
+        counts = [sum(1 for _r, k, _c in members if k == kind)
+                  for kind in CENSUS_KINDS]
+        lines.append("CENSUS_ROOT:" + "|".join(
+            [state, _field(name), *map(str, counts), str(len(errs)), group_root]))
+        for rec, kind, claim in members:
+            pane = (claim.pane_id if kind in ("open", "exited")
+                    and claim is not None else "-")
+            lines.append("CENSUS:" + "|".join([
+                rec["id"], kind, pane, _field(rec.get("window", "")),
+                _field(rec.get("task_id", "")), _field(rec.get("frozen_at", "")),
+                group_root]))
+            total += 1
+        lines.extend(f"CENSUS_ERROR:{rec['id']}|{reason}|{group_root}"
+                     for rec, reason in errs)
+    lines.extend(f"CENSUS_ERROR:{rid}|root_unprintable" for rid in unprintable)
+    lines.append(f"CENSUS_COUNT:{total}")
     return lines
 
 
@@ -701,6 +789,46 @@ def _survivor_line(record_id: str, claim: Claim) -> str:
         "session": claim.session, "window": claim.window, "pane_id": claim.pane_id})
 
 
+#: How `reopen` reports each outcome of the shared respawn core (t2462_1).
+_EXITED_LINES = {
+    "moved": "REOPEN_SKIPPED:{id}|moved",
+    "pane_live": "REOPEN_SKIPPED:{id}|pane_present",
+    "pane_gone": "REOPEN_SKIPPED:{id}|pane_vanished",
+    "respawn_failed": "REOPEN_FAILED:{id}|respawn refused",
+    "unknown": "REOPEN_FAILED:{id}|outcome unknown",
+}
+
+
+def _respawn_exited(rec: dict, nonce: str, claim: Claim) -> str:
+    """Restart an EXITED viewer in place (t2462_1), under the caller's lease.
+
+    The record's own stamped pane is dead (`remain-on-exit`): the viewer
+    process died. Respawned into the same pane through the core `reconcile`
+    uses (`frozen_ops.respawn_standin_in_place`) with ``require_dead=True`` —
+    a viewer restarted there meanwhile is left alone, and the record is
+    re-read under the lease. The companion is spawned, through the normal
+    launch path, only after a verified respawn AND a committed write. The
+    core releases the lease on every outcome that commits nothing.
+    """
+    record_id = rec["id"]
+    out = frozen_ops.respawn_standin_in_place(
+        claim.pane_id, record_id, nonce, require_dead=True,
+        command_for=agent_sessions.standin_command)
+    if out.kind == "respawned":
+        facts = frozen_ops.window_facts(out.pane) or {}
+        session, window = facts.get("session", ""), facts.get("window", "")
+        if session and window:
+            agent_restore._spawn_companion(session, window, out.pane,
+                                           rec.get("root", ""))
+        return (f"REOPENED:{record_id}|respawned|{_field(session)}:"
+                f"{_field(window)}|{out.pane}")
+    if out.kind in _EXITED_LINES:
+        return _EXITED_LINES[out.kind].format(id=record_id)
+    if out.kind == "store_failed":
+        return f"REOPEN_FAILED:{record_id}|store:{_field(out.detail.strip())}"
+    return f"REOPEN_FAILED:{record_id}|{_field(out.detail)}"
+
+
 def reopen_one(record_id: str, *, session: str | None = None) -> str:
     """Bring back one record's viewer. Returns the wire line."""
     rec = frozen_ops.store_show(record_id)
@@ -717,7 +845,7 @@ def reopen_one(record_id: str, *, session: str | None = None) -> str:
     kind, claim = classify_record(rec, claims.get(record_id, []))
     if kind == "survivor" and claim is not None:
         return _survivor_line(record_id, claim)
-    if kind == "tracked":
+    if kind == "tracked" and not (claim is not None and claim.dead):
         return f"REOPEN_SKIPPED:{record_id}|pane_present"
 
     rc, out = frozen_ops.store("lease-take", record_id,
@@ -753,6 +881,8 @@ def reopen_one(record_id: str, *, session: str | None = None) -> str:
     if kind == "survivor" and claim is not None:
         _release(record_id, nonce)
         return _survivor_line(record_id, claim)
+    if kind == "tracked" and claim is not None and claim.dead:
+        return _respawn_exited(rec, nonce, claim)
     if kind == "tracked":
         _release(record_id, nonce)
         return f"REOPEN_SKIPPED:{record_id}|pane_present"
@@ -800,6 +930,7 @@ def reopen_all(root: str, *, session: str | None = None) -> list[str]:
 # --- CLI ---------------------------------------------------------------------
 
 _USAGE = ("Usage: aitask_frozen.sh gone --root <path> | --all-roots\n"
+          "       aitask_frozen.sh census --root <path> | --all-roots\n"
           "       aitask_frozen.sh reopen <id> [--session NAME]\n"
           "       aitask_frozen.sh reopen --root <path> [--session NAME]\n"
           "       aitask_frozen.sh companions --root <path> | --all-roots")
@@ -824,7 +955,7 @@ def _take_all_roots(args: list[str]) -> tuple[list[str], bool]:
 
 def main(argv: list[str]) -> int:
     args = list(argv)
-    if not args or args[0] not in ("gone", "reopen", "companions"):
+    if not args or args[0] not in ("gone", "reopen", "companions", "census"):
         print(_USAGE, file=sys.stderr)
         return 2
     verb, args = args[0], args[1:]
@@ -837,11 +968,19 @@ def main(argv: list[str]) -> int:
         return 2
     args, all_roots = _take_all_roots(args)
 
-    if verb in ("gone", "companions"):
-        # Exactly one scope, and nothing else: neither verb targets a session.
+    if verb in ("gone", "companions", "census"):
+        # Exactly one scope, and nothing else: none of them targets a session.
         if (root is None) == (not all_roots) or args or session is not None:
             print(_USAGE, file=sys.stderr)
             return 2
+        if verb == "census":
+            lines = census(None if all_roots else root)
+            if lines is None:
+                print("CENSUS_ERROR:*|store unreadable")
+                return 1
+            for line in lines:
+                print(line)
+            return 0
         if verb == "companions":
             lines, status = companions(None if all_roots else root)
             for line in lines:

@@ -78,13 +78,22 @@ for _p in (str(_SCRIPTS_DIR), str(_LIB_DIR)):
         sys.path.insert(0, _p)
 
 from monitor.monitor_core import (  # noqa: E402
+    FROZEN_AWARE_PANE_FORMAT,
     FROZEN_OPTION,
     RECORD_OPTION,
     RESPAWN_TOKEN_OPTION,
     STANDIN_READY_OPTION,
     AGENT_SESSION_OPTION,
+    classify_window_panes,
+    count_other_real_agents,
 )
-from tmux_exec import TmuxClient, session_scope_target  # noqa: E402
+from tmux_exec import (  # noqa: E402
+    TmuxClient,
+    session_bounce_hook,
+    session_scope_target,
+    session_target,
+)
+import helper_panes  # noqa: E402
 from config_utils import load_yaml_config  # noqa: E402
 
 #: The gateway client. SWAPPED BY TESTS — read it through :func:`run` (or as a
@@ -941,6 +950,7 @@ def respawn_if_stamped(
     env: dict[str, str] | None = None,
     unset: str | None = None,
     dispatched: dict | None = None,
+    require_dead: bool = False,
 ) -> tuple[bool, str, int, str]:
     """`respawn-pane -k`, but ONLY if the pane still carries ``option == expect``.
 
@@ -993,10 +1003,33 @@ def respawn_if_stamped(
     after-read failed, and ``server-restarted`` only after one. A caller that
     must know whether a replacement could have started reads this, never the
     reason string alone.
+
+    ``require_dead`` (t2462_1) is for RECOVERING an exited viewer, where the
+    caller observed the pane dead some time ago and a live viewer may have been
+    restarted in it since. It changes three things, and nothing else:
+
+    * the dispatch condition also requires ``#{pane_dead}``, so a live pane is
+      never respawned, even one carrying the identical stamp. A miss on the same
+      server with our stamp still there and the pane alive is ``pane-live``;
+    * ``pane-gone`` means VERIFIED absence only. The pre-read goes through
+      :func:`_pre_read_verdict`, and an inconclusive pre-read (unreachable,
+      rc≠0, malformed) is ``unknown`` with no dispatch;
+    * an after-read that fails or does not parse is ``unknown`` too (the
+      ``dispatched`` out-parameter says whether the dispatch went out), and
+      one that shows the pane gone on the same server is ``pane-gone``.
+
+    Without it every condition, read and reason is exactly as above.
     """
-    pre_pane, server_before = _pre_read(pane_id)
-    if not pre_pane:
-        return False, "", 0, "pane-gone"
+    if require_dead:
+        verdict, pre_pane, server_before = _pre_read_verdict(pane_id)
+        if verdict == "unknown":
+            return False, "", 0, "unknown"
+        if verdict == "absent":
+            return False, "", 0, "pane-gone"
+    else:
+        pre_pane, server_before = _pre_read(pane_id)
+        if not pre_pane:
+            return False, "", 0, "pane-gone"
 
     token = secrets.token_hex(8)
     inner: list[str] = []
@@ -1010,26 +1043,48 @@ def respawn_if_stamped(
     # LAST, so its presence also proves the respawn ahead of it succeeded.
     inner.append(f"set-option -p -t {pane_id} {RESPAWN_TOKEN_OPTION} {token}")
 
+    condition = f"#{{==:#{{{option}}},{expect}}}"
+    if require_dead:
+        condition = f"#{{&&:{condition},#{{pane_dead}}}}"
     pause_at("respawn_dispatch")
     if dispatched is not None:
         dispatched["sent"] = True
-    run(["if-shell", "-F", "-t", pane_id,
-         f"#{{==:#{{{option}}},{expect}}}", " ; ".join(inner)])
+    run(["if-shell", "-F", "-t", pane_id, condition, " ; ".join(inner)])
 
-    rc, out = run(["display-message", "-p", "-t", pane_id,
-                   RESPAWN_PROBE_FORMAT + f"\t#{{{option}}}"])
+    after_format = RESPAWN_PROBE_FORMAT + f"\t#{{{option}}}"
+    if require_dead:
+        after_format += "\t#{pane_dead}"
+    rc, out = run(["display-message", "-p", "-t", pane_id, after_format])
+    miss = "unknown" if require_dead else "pane-gone"
     if rc != 0:
-        return False, "", 0, "pane-gone"
+        return False, "", 0, miss
     parts = (out.splitlines() or [""])[0].split("\t")
-    if len(parts) != 5:
-        return False, "", 0, "pane-gone"
-    seen_token, new_pane, new_pid, server_after, stamp = (p.strip() for p in parts)
+    if len(parts) != (6 if require_dead else 5):
+        return False, "", 0, miss
+    seen_token, new_pane, new_pid, server_after, stamp = (
+        p.strip() for p in parts[:5])
     if seen_token and seen_token == token:
         unset_option(pane_id, RESPAWN_TOKEN_OPTION)
+        if require_dead and not (new_pane == pane_id and parts[5].strip() == "0"
+                                 and int_or_zero(new_pid) > 0):
+            # The branch ran, but the replacement is already dead (or the read
+            # names no live process): nothing to record. Recovery must stay
+            # retryable — our stamp is still on the dead pane, so the next
+            # reconcile or open tries again (t2462_1 review).
+            return False, "", 0, "respawn-failed"
         return True, new_pane, int_or_zero(new_pid), ""
+    if require_dead and not server_after:
+        return False, "", 0, "unknown"
     if server_after != server_before:
         return False, "", 0, "server-restarted"
+    if require_dead and not new_pane:
+        # Same server, the pane-scoped field empty: verified gone.
+        return False, "", 0, "pane-gone"
     if stamp == expect:
+        if require_dead and parts[5].strip() != "1":
+            # Our stamp, same server, and the pane is ALIVE: a viewer was
+            # restarted here since the caller saw it dead. Not ours to touch.
+            return False, "", 0, "pane-live"
         # Same server, our stamp still on it, no token: the branch matched and
         # the respawn did not take. The pane is still ours — say so.
         return False, "", 0, "respawn-failed"
@@ -1042,9 +1097,17 @@ def kill_if_stamped(
     option: str,
     expect: str,
     window: bool = False,
+    window_id: str | None = None,
 ) -> tuple[str, str]:
     """`kill-pane` (or `kill-window` when ``window``) on ``pane_id``, but ONLY
     if the pane still carries ``option == expect``. Returns ``(verdict, reason)``.
+
+    ``window_id`` (t2462_1) additionally binds the kill to one window: the
+    dispatch condition then also requires ``#{window_id} == window_id``, so a
+    pane moved to another window (`join-pane` / `break-pane` keep its id and
+    options) is not killed there. A caller that decided something about the
+    pane's window (close removed that window's minimonitor) passes it. ``None``
+    leaves the condition exactly as it has always been.
 
     Verdicts:
 
@@ -1074,7 +1137,7 @@ def kill_if_stamped(
 
     ``-t <pane>`` resolves to that pane's window for `kill-window`, so the
     caller's sibling count and its kill cannot mean different windows
-    (`agent_freeze._other_real_agents`). Pinned in
+    (`other_real_agents`). Pinned in
     `tests/test_frozen_respawn_atomic_live.sh` (K3).
     """
     pre_pane, server_before = _pre_read(pane_id)
@@ -1084,9 +1147,13 @@ def kill_if_stamped(
         return "gone", "pane-gone"
 
     verb = "kill-window" if window else "kill-pane"
+    condition = f"#{{==:#{{{option}}},{expect}}}"
+    if window_id is not None:
+        if not re.fullmatch(r"@[0-9]+", window_id):
+            raise ValueError(f"not a tmux window id: {window_id!r}")
+        condition = f"#{{&&:{condition},#{{==:#{{window_id}},{window_id}}}}}"
     pause_at("kill_dispatch")
-    run(["if-shell", "-F", "-t", pane_id,
-         f"#{{==:#{{{option}}},{expect}}}", f"{verb} -t {pane_id}"])
+    run(["if-shell", "-F", "-t", pane_id, condition, f"{verb} -t {pane_id}"])
 
     rc, out = run(["display-message", "-p", "-t", pane_id,
                    "\t".join(["#{pane_id}", f"#{{{option}}}", "#{pid}"])])
@@ -1145,3 +1212,611 @@ def int_or_zero(value) -> int:
         return int(value)
     except (TypeError, ValueError):
         return 0
+
+
+# --- window occupancy (moved from agent_freeze, t2462_1) ---------------------
+
+
+def other_real_agents(pane_id: str) -> int | None:
+    """Sibling count for the kill rule; ``None`` when it could not be taken.
+
+    **Enumerated from the TARGET PANE, never from the record's stored
+    `session` / `window`.** Those two fields are display values: a pane can be
+    moved (`break-pane`, `join-pane`) or its window renamed, and the old name
+    can be taken by a different window entirely. Counting siblings in window A
+    and then issuing `kill-window -t <pane in window B>` — which is what a
+    stored-name lookup permits — reads "no siblings" for a window that is not
+    the one about to die, and destroys the live agents in the one that is.
+    `list-panes -t <pane-id>` resolves to that pane's own window, so the count
+    and the kill can never disagree about which window they mean.
+
+    Shared by `drop` (window vs pane) and `close`'s minimonitor step, so the
+    two cannot count occupants differently (t2462_1).
+
+    `monitor_core.classify_window_panes` is the one definition of "does this
+    pane keep the window alive". Calling it here makes the coordinator a second
+    CALL SITE of that rule rather than a fourth implementation of it — there are
+    already three (`aitask_companion_cleanup.sh`, `kill_agent_pane_smart`, and
+    the fixture in `tests/test_cleanup_rule_parity.sh`, which exists *because*
+    of that duplication).
+
+    ``None`` is not 0. A failed listing that counted as "no siblings" would
+    collapse a window that may still hold a live agent; the caller downgrades to
+    `kill-pane` instead, which is the conservative half of the same rule.
+    """
+    rc, out = run(
+        ["list-panes", "-t", pane_id, "-F", FROZEN_AWARE_PANE_FORMAT]
+    )
+    if rc != 0:
+        return None
+    panes = classify_window_panes(out)
+    if not any(wp.pane_id == pane_id for wp in panes):
+        # The listing did not contain the pane we are about to kill, so it is
+        # not that pane's window. Fail conservative rather than count it.
+        return None
+    return count_other_real_agents(
+        [(wp.pane_id, wp.is_helper) for wp in panes], pane_id
+    )
+
+
+# --- positive absence evidence (t2462_1) -------------------------------------
+#
+# `probe_pane` and `_pre_read` read "gone" from a non-zero rc and from a
+# malformed reply as well as from real absence, and their callers rely on that.
+# The readers below are for callers that CLEAR a stored location on "gone"
+# (close; the exited-viewer respawn): for them only a well-formed rc-0 reply
+# with an empty pane field and a server pid is absence — the measured answer of
+# tmux 3.6a and 3.8 for a pane that does not exist. Anything else is "unknown".
+
+_PANE_ID_RE = re.compile(r"%[0-9]+")
+_WINDOW_ID_RE = re.compile(r"@[0-9]+")
+
+
+def _strict_pane_read(pane_id: str, fields: list[str]
+                      ) -> tuple[str, list[str]]:
+    """``(verdict, values)`` for ``display-message -t <pane>`` over ``fields``.
+
+    The format is ``#{pane_id}``, then ``fields``, then ``#{pid}``.
+
+    * ``"present"`` — the pane answered with its own id; ``values`` are the
+      ``fields`` in order;
+    * ``"gone"`` — rc 0, exactly the expected field count, an empty pane field
+      and a numeric server pid; ``values`` is empty;
+    * ``"unknown"`` — anything else: unreachable, rc≠0, the wrong field count,
+      an empty or non-numeric server pid, a different pane id.
+    """
+    fmt = "\t".join(["#{pane_id}", *fields, "#{pid}"])
+    rc, out = run(["display-message", "-p", "-t", pane_id, fmt])
+    if rc != 0:
+        return "unknown", []
+    line = out.split("\n", 1)[0]
+    parts = line.split("\t")
+    if len(parts) != len(fields) + 2:
+        return "unknown", []
+    found, server_pid = parts[0].strip(), parts[-1].strip()
+    if not server_pid.isdigit():
+        return "unknown", []
+    if not found:
+        return "gone", []
+    if found != pane_id:
+        return "unknown", []
+    return "present", [p.strip() for p in parts[1:-1]] + [server_pid]
+
+
+#: The facts :func:`probe_pane_strict` reads, in order.
+STRICT_PROBE_KEYS = ("frozen", "dead", "window_id", "server_pid")
+
+
+def probe_pane_strict(pane_id: str) -> tuple[str, dict[str, str] | None]:
+    """:func:`probe_pane`'s question with a strict ``gone``.
+
+    ``("present", facts)`` with ``pane_id`` / ``frozen`` / ``dead`` /
+    ``window_id`` / ``server_pid``; ``("gone", None)`` only on positive
+    evidence; ``("unknown", None)`` otherwise. For close (t2462_1), which clears
+    the stored location on ``gone``. `probe_pane` itself is unchanged.
+    """
+    verdict, values = _strict_pane_read(
+        pane_id, [f"#{{{FROZEN_OPTION}}}", "#{pane_dead}", "#{window_id}"])
+    if verdict != "present":
+        return verdict, None
+    facts = dict(zip(STRICT_PROBE_KEYS, values))
+    facts["pane_id"] = pane_id
+    return "present", facts
+
+
+def _pre_read_verdict(pane_id: str) -> tuple[str, str, str]:
+    """``(verdict, pane_id, server_pid)`` before a ``require_dead`` dispatch.
+
+    ``present`` / ``absent`` / ``unknown`` — :func:`_strict_pane_read`'s
+    verdicts, ``gone`` spelled ``absent``. Used only by
+    ``respawn_if_stamped(require_dead=True)``; :func:`_pre_read` and its
+    callers are unchanged.
+    """
+    verdict, values = _strict_pane_read(pane_id, [])
+    if verdict == "present":
+        return "present", pane_id, values[-1]
+    if verdict == "gone":
+        return "absent", "", ""
+    return "unknown", "", ""
+
+
+# --- the last-pane keepalive (t2462_1) ----------------------------------------
+#
+# A viewer's `q` runs `close` as a detached `run-shell -b` job. When the panes
+# close removes are the LAST panes on the server, the server exits (`exit-empty`)
+# as soon as the last one goes, and takes the job with it — before it can verify
+# the kill and save the record (measured on tmux 3.8). So close holds the server
+# up with a short-lived session of its own for exactly that stretch.
+
+#: Session option carrying the keepalive's per-close token.
+KEEPALIVE_OPTION = "@aitask_close_keepalive"
+
+#: How long the keepalive's own process lives. It is removed long before this
+#: by `keepalive_stop`; the lifetime only bounds a close that died first.
+KEEPALIVE_SECS = 120
+
+_PLAIN_NAME_RE = re.compile(r"[A-Za-z0-9_]+")
+
+
+class KeepaliveError(Exception):
+    """The keepalive could not be created and verified; ``why`` says where."""
+
+    def __init__(self, why: str) -> None:
+        super().__init__(why)
+        self.why = why
+
+
+class Keepalive:
+    """A held keepalive session: its ids, its name and its token."""
+
+    def __init__(self, session_id: str, pane_id: str, name: str,
+                 token: str) -> None:
+        self.session_id = session_id
+        self.pane_id = pane_id
+        self.name = name
+        self.token = token
+
+    def __repr__(self) -> str:   # pragma: no cover - debugging aid
+        return (f"Keepalive({self.session_id!r}, {self.pane_id!r}, "
+                f"{self.name!r})")
+
+
+def keepalive_secs() -> int:
+    """:data:`KEEPALIVE_SECS`, or ``AITASKS_CLOSE_KEEPALIVE_SECS`` under test mode."""
+    if test_mode():
+        raw = os.environ.get("AITASKS_CLOSE_KEEPALIVE_SECS", "")
+        if raw.isdigit() and int(raw) > 0:
+            return int(raw)
+    return KEEPALIVE_SECS
+
+
+def keepalive_disabled() -> bool:
+    """The test-only pre-fix control: ``AITASKS_CLOSE_NO_KEEPALIVE=1``."""
+    return test_mode() and os.environ.get("AITASKS_CLOSE_NO_KEEPALIVE") == "1"
+
+
+def keepalive_needed(target: str, *, include_target: bool) -> bool | None:
+    """Would removing ``target`` and the helpers bound to it empty the server?
+
+    One whole-server ``list-panes -a`` in `helper_panes.bound_helper_sweep_format`
+    — the very listing ``kill_bound_helpers`` parses — validated IN FULL: any
+    rc≠0, or any row of the wrong arity or with a malformed id or pid, is
+    ``None`` (unverified), never a skipped row.
+
+    The target's own row is then removed before the listing reaches
+    `helper_panes.helpers_bound_to`, which deliberately answers ``[]`` while the
+    target is still listed (its sweep runs after the kill, and a listed target
+    means the kill did not take). ``include_target`` says which side of the kill
+    this is: True before the viewer kill (its row must be there), False on
+    close's ``already_gone`` path (it must not be). Either mismatch is ``None``.
+
+    True iff every other pane on the server is a helper bound to ``target``.
+    """
+    if not _PANE_ID_RE.fullmatch(target or ""):
+        return None
+    fmt = helper_panes.bound_helper_sweep_format(FROZEN_OPTION)
+    arity = len(fmt.split("\t"))
+    rc, out = run(["list-panes", "-a", "-F", fmt])
+    if rc != 0:
+        return None
+    lines = out.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    rest: list[str] = []
+    seen_target = 0
+    by_pane: dict[str, str] = {}
+    for line in lines:
+        parts = line.split("\t")
+        if len(parts) != arity:
+            return None
+        pane, pane_pid, server_pid = (p.strip() for p in parts[:3])
+        # An empty pane pid is a DEAD pane (real tmux renders it empty). It is
+        # never a helper (`helpers_bound_to` skips it), so it stays, and keeps
+        # the server up — the conservative reading.
+        if not (_PANE_ID_RE.fullmatch(pane)
+                and (pane_pid.isdigit() or not pane_pid)
+                and server_pid.isdigit()):
+            return None
+        # A window linked into several sessions lists each of its panes once
+        # per link: the same physical pane, an IDENTICAL row. Count it once;
+        # two different rows for one pane id are inconsistent → unverified.
+        if pane in by_pane:
+            if by_pane[pane] != line:
+                return None
+            continue
+        by_pane[pane] = line
+        if pane == target:
+            seen_target += 1
+        else:
+            rest.append(line)
+    if seen_target != (1 if include_target else 0):
+        return None
+    bound = {c.pane_id for c in helper_panes.helpers_bound_to(
+        "\n".join(rest), target)}
+    return all(line.split("\t")[0].strip() in bound for line in rest)
+
+
+def keepalive_start(record_id: str, nonce: str) -> Keepalive:
+    """Create, configure and verify a keepalive session. Raises :class:`KeepaliveError`.
+
+    Creation and every local setting travel in ONE tmux command queue. With an
+    inherited ``destroy-unattached on`` a detached session is reaped before a
+    second, separate call can reach it (measured on tmux 3.8), so the local
+    ``destroy-unattached off`` and ``remain-on-exit off`` must land in the same
+    queue. They are addressed to the fresh session's exact name, unique per
+    record and lease; a duplicate name fails ``new-session``, which aborts the
+    rest of the queue. ``remain-on-exit off`` is what makes the keepalive
+    self-limiting: when its ``sleep`` ends the pane, and so the session, goes.
+
+    The read-backs are separate calls by the ids the ``-P`` line returned.
+    """
+    name = f"_ait_close_{record_id}_{nonce[:8]}"
+    if not _PLAIN_NAME_RE.fullmatch(name):
+        raise KeepaliveError("setup:name")
+    token = secrets.token_hex(8)
+    target = session_target(name) + ":"
+    rc, out = run([
+        "new-session", "-d", "-P", "-F", "#{session_id}\t#{pane_id}",
+        "-s", name, "-c", "/", f"sleep {keepalive_secs()}",
+        ";", "set-option", "-t", target, "destroy-unattached", "off",
+        ";", "set-option", "-p", "-t", target, "remain-on-exit", "off",
+        ";", "set-option", "-t", target, KEEPALIVE_OPTION, token,
+        ";", "set-hook", "-t", target, "client-session-changed",
+        session_bounce_hook(name),
+    ])
+    parts = out.split("\n", 1)[0].split("\t")
+    session_id = parts[0].strip() if len(parts) == 2 else ""
+    pane_id = parts[1].strip() if len(parts) == 2 else ""
+    ids_ok = bool(re.fullmatch(r"\$[0-9]+", session_id)
+                  and _PANE_ID_RE.fullmatch(pane_id))
+    keep = Keepalive(session_id, pane_id, name, token)
+    if rc != 0 or not ids_ok:
+        if ids_ok:
+            _keepalive_teardown(keep)
+        raise KeepaliveError(f"setup:create rc={rc}")
+
+    checks = (
+        (["show-options", "-qv", "-t", f"{session_id}:", KEEPALIVE_OPTION],
+         token, "marker"),
+        (["show-options", "-pqv", "-t", pane_id, "remain-on-exit"],
+         "off", "remain-on-exit"),
+        (["show-options", "-qv", "-t", f"{session_id}:", "destroy-unattached"],
+         "off", "destroy-unattached"),
+        (["display-message", "-p", "-t", pane_id, "#{session_id}"],
+         session_id, "session"),
+    )
+    for argv, want, what in checks:
+        rc, out = run(argv)
+        if rc != 0 or out.split("\n", 1)[0].strip() != want:
+            _keepalive_teardown(keep)
+            raise KeepaliveError(f"setup:{what}")
+    return keep
+
+
+def _keepalive_teardown(keep: Keepalive) -> None:
+    """Remove a keepalive whose setup failed, guarded on its unique name."""
+    run(["if-shell", "-F", "-t", keep.pane_id,
+         f"#{{==:#{{session_name}},{keep.name}}}",
+         f"kill-pane -t {keep.pane_id}"])
+
+
+def keepalive_stop(keep: Keepalive | None) -> None:
+    """Remove a held keepalive. Best effort; never raises.
+
+    ONE guarded dispatch: the pane is killed only while its session still
+    carries this close's token, so nothing that is not this keepalive is ever
+    removed. Killing its only pane ends the session; if it was the server's
+    last, the server exits — which is why the caller does this LAST.
+    """
+    if keep is None:
+        return
+    try:
+        run(["if-shell", "-F", "-t", keep.pane_id,
+             f"#{{==:#{{{KEEPALIVE_OPTION}}},{keep.token}}}",
+             f"kill-pane -t {keep.pane_id}"])
+    except Exception:  # noqa: BLE001 - the close's verdict is already decided
+        pass
+
+
+# --- the window's managed minimonitor (t2462_1) --------------------------------
+
+#: Per-row facts of a window listing for close: the frozen-aware occupancy
+#: fields, then window id, member count and server pid, and the start command
+#: LAST (it is free text).
+_WINDOW_ROW_FORMAT = "\t".join([
+    FROZEN_AWARE_PANE_FORMAT, "#{window_id}", "#{window_panes}", "#{pid}",
+    "#{pane_start_command}",
+])
+_FROZEN_AWARE_FIELDS = len(FROZEN_AWARE_PANE_FORMAT.split("\t"))
+_MONITOR_KIND_FIELD = 3     # FROZEN_AWARE_PANE_FORMAT's `@aitask_monitor_kind`
+
+
+class _WindowRow:
+    def __init__(self, line: str, parts: list[str]) -> None:
+        n = _FROZEN_AWARE_FIELDS
+        self.aware = "\t".join(parts[:n])
+        self.pane_id = parts[0].strip()
+        self.pane_pid = parts[1].strip()
+        self.marker = parts[_MONITOR_KIND_FIELD].strip()
+        self.frozen = parts[4].strip()
+        self.dead = parts[5].strip() == "1"
+        self.window_id = parts[n].strip()
+        self.window_panes = parts[n + 1].strip()
+        self.server_pid = parts[n + 2].strip()
+        self.start_command = "\t".join(parts[n + 3:]).strip()
+
+
+def _window_rows(target: str) -> list[_WindowRow] | None:
+    """One window's rows, validated in full; None for any inconclusive answer."""
+    rc, out = run(["list-panes", "-t", target, "-F", _WINDOW_ROW_FORMAT])
+    if rc != 0:
+        return None
+    lines = out.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    rows = []
+    for line in lines:
+        parts = line.split("\t")
+        if len(parts) < _FROZEN_AWARE_FIELDS + 4:
+            return None
+        row = _WindowRow(line, parts)
+        # A DEAD pane (`remain-on-exit`) renders `#{pane_pid}` EMPTY on real
+        # tmux (measured, 3.8) — an exited viewer is exactly that row, so an
+        # empty pid is well-formed there and nowhere else.
+        pid_ok = row.pane_pid.isdigit() or (row.dead and not row.pane_pid)
+        if not (_PANE_ID_RE.fullmatch(row.pane_id) and pid_ok
+                and _WINDOW_ID_RE.fullmatch(row.window_id)
+                and row.window_panes.isdigit() and row.server_pid.isdigit()):
+            return None
+        rows.append(row)
+    if not rows:
+        return None
+    first = rows[0]
+    if any(r.window_id != first.window_id or r.server_pid != first.server_pid
+           or r.window_panes != str(len(rows)) for r in rows):
+        return None
+    return rows
+
+
+class WindowSnapshot:
+    """A verified anchor: the stamped viewer, its window and server."""
+
+    def __init__(self, anchor: str, stamp: str, window_id: str,
+                 server_pid: str) -> None:
+        self.anchor = anchor
+        self.stamp = stamp
+        self.window_id = window_id
+        self.server_pid = server_pid
+
+
+def window_snapshot(anchor: str, *, expect_stamp: str
+                    ) -> tuple[str, "WindowSnapshot | str"]:
+    """``("ok", WindowSnapshot)`` or ``("unknown", why)``. Fails closed.
+
+    ``unknown`` when the window cannot be listed or a row is malformed, when the
+    anchor is not in its own window's listing, or when it does not carry
+    ``expect_stamp`` (a recycled or moved ``%N`` carries no matching stamp).
+    """
+    rows = _window_rows(anchor)
+    if rows is None:
+        return "unknown", "listing"
+    me = next((r for r in rows if r.pane_id == anchor), None)
+    if me is None:
+        return "unknown", "anchor_missing"
+    if me.frozen != expect_stamp:
+        return "unknown", "anchor_unstamped"
+    return "ok", WindowSnapshot(anchor, expect_stamp, me.window_id,
+                                me.server_pid)
+
+
+def _is_managed_minimonitor(row: _WindowRow, start_command: str) -> bool:
+    from monitor_marker import monitor_marker_alive, parse_monitor_marker
+    if row.dead or row.start_command != start_command:
+        return False
+    if not row.marker:
+        return True     # booting: split, not yet stamped by its app
+    parsed = parse_monitor_marker(row.marker)
+    return (parsed is not None and parsed[0] == "minimonitor"
+            and monitor_marker_alive(row.marker))
+
+
+def close_minimonitor(snap: WindowSnapshot, *, exclude: set[str]
+                      ) -> tuple[str, str]:
+    """Remove the managed minimonitor of ``snap``'s window. ``(verdict, pane)``.
+
+    Definitive verdicts: ``closed`` (dispatched, and the strict after-read
+    proves the pane absent), ``none`` (a successful fresh listing holds no
+    managed minimonitor), ``kept:other_agents`` (another real occupant keeps the
+    window, so its minimonitor stays). Everything else is inconclusive and the
+    caller must not go on: ``unknown:listing`` / ``unknown:server_changed`` /
+    ``unknown:viewer_moved`` / ``unknown:after_read`` /
+    ``present:window_changed`` / ``present:identity_changed``.
+
+    The candidate comes from a FRESH listing of the window by id; the snapshot
+    supplies only the verified anchor, the window id and the server pid. A
+    candidate is the framework's own companion: start command exactly
+    ``ait minimonitor``, alive, and either a live ``minimonitor`` marker or no
+    marker yet (still booting). A ``monitor``-kind marker, a hand-started
+    minimonitor in a shell or a stale marker is never one.
+
+    The kill is ONE guarded dispatch that re-checks, at dispatch time, the
+    server, the window, its member count, the pane's process, start command and
+    marker. Residual: a pane joining while another leaves at the same instant
+    keeps the member count equal.
+    """
+    from agent_launch_utils import _COMPANION_START_COMMAND
+
+    rows = _window_rows(snap.window_id)
+    if rows is None:
+        return "unknown:listing", ""
+    if rows[0].server_pid != snap.server_pid:
+        return "unknown:server_changed", ""
+    if not any(r.pane_id == snap.anchor and r.frozen == snap.stamp
+               for r in rows):
+        return "unknown:viewer_moved", ""
+    others = [r for r in rows if r.pane_id not in exclude]
+    candidates = [r for r in others
+                  if _is_managed_minimonitor(r, _COMPANION_START_COMMAND)]
+    # The candidates are companions by their own launch command; the rest go
+    # through the one occupancy rule (`classify_window_panes`), so a booting
+    # companion whose process the cmdline rung cannot yet recognise is not
+    # miscounted as a real agent.
+    cand_ids = {r.pane_id for r in candidates}
+    rest = [r for r in others if r.pane_id not in cand_ids]
+    # `classify_window_panes` skips a row whose pid does not parse, and a DEAD
+    # pane's pid is empty: another dead pane here (an exited viewer of another
+    # record, say) would vanish from the count. Keep the window for it.
+    if any(r.dead for r in rest):
+        return "kept:other_agents", ""
+    panes = classify_window_panes("\n".join(r.aware for r in rest) + "\n")
+    if count_other_real_agents(
+            [(wp.pane_id, wp.is_helper) for wp in panes], "") > 0:
+        return "kept:other_agents", ""
+    if not candidates:
+        return "none", ""
+    count = str(len(rows))
+    verdict = "closed"
+    for cand in candidates:
+        cond = helper_panes.all_of([
+            f"#{{==:#{{pid}},{snap.server_pid}}}",
+            f"#{{==:#{{window_id}},{snap.window_id}}}",
+            f"#{{==:#{{window_panes}},{count}}}",
+            f"#{{==:#{{pane_pid}},{cand.pane_pid}}}",
+            f"#{{==:#{{pane_start_command}},{_COMPANION_START_COMMAND}}}",
+            f"#{{==:#{{@aitask_monitor_kind}},{cand.marker}}}",
+        ])
+        pause_at("minimonitor_dispatch")
+        run(["if-shell", "-F", "-t", cand.pane_id, cond,
+             f"kill-pane -t {cand.pane_id}"])
+        after, values = _strict_pane_read(
+            cand.pane_id,
+            ["#{window_id}", "#{window_panes}", "#{pane_pid}",
+             "#{@aitask_monitor_kind}"])
+        if after == "gone":
+            # Verified absent: the window now holds one pane fewer, and the
+            # NEXT candidate's guard must expect exactly that.
+            count = str(int(count) - 1)
+            continue
+        if after == "unknown":
+            return "unknown:after_read", cand.pane_id
+        window_id, panes_now, pane_pid, marker, _server = values
+        same = (window_id == snap.window_id and pane_pid == cand.pane_pid
+                and marker == cand.marker)
+        if same and panes_now != count:
+            return "present:window_changed", cand.pane_id
+        return "present:identity_changed", cand.pane_id
+    return verdict, candidates[0].pane_id
+
+
+# --- the exited-viewer respawn core (t2462_1) ----------------------------------
+
+
+class Outcome:
+    """What :func:`respawn_standin_in_place` did. ``kind`` is one of
+    ``moved`` / ``respawned`` / ``pane_live`` / ``pane_gone`` /
+    ``respawn_failed`` / ``unknown`` / ``store_failed`` / ``bad_command``."""
+
+    def __init__(self, kind: str, pane: str = "", pid: int = 0,
+                 detail: str = "") -> None:
+        self.kind = kind
+        self.pane = pane
+        self.pid = pid
+        self.detail = detail
+
+    def __repr__(self) -> str:   # pragma: no cover - debugging aid
+        return f"Outcome({self.kind!r}, {self.pane!r}, {self.pid}, {self.detail!r})"
+
+
+def respawn_standin_in_place(pane_id: str, record_id: str, nonce: str, *,
+                             require_dead: bool, command_for) -> Outcome:
+    """Respawn a frozen record's stand-in into ``pane_id`` and record it.
+
+    The caller holds the lease (``nonce``). ``command_for(record_id)`` builds
+    the stand-in command (``agent_sessions.standin_command``; passed in because
+    this module does not import `agent_sessions`) and may raise ``ValueError``.
+
+    ``require_dead`` (keyword, no default) is True only for RECOVERING an
+    exited viewer — reconcile's `frozen` row and `reopen` of an exited viewer.
+    Then, before any tmux call, the record is re-read UNDER THE LEASE: it must
+    still be `frozen` and still track ``pane_id``, else ``moved`` (an
+    unreadable re-read is ``unknown``). Nobody can move it between that read and
+    the write, because every verb that could needs this lease. The dispatch then
+    requires the pane to still be dead (:func:`respawn_if_stamped`), and every
+    outcome that commits nothing releases the lease.
+
+    ``require_dead=False`` is the freeze-completion and rollback path: no
+    re-read, the old stamp-only dispatch, and no lease release — byte-identical
+    to what `agent_freeze._respawn_standin` always did.
+
+    Outcomes: ``moved``; ``respawned`` (fired, ``standin-respawned`` committed);
+    ``pane_live`` (no write); ``pane_gone`` (verified absent, the gone-pane pair
+    committed); ``respawn_failed`` (no write); ``unknown`` (``detail`` is
+    ``reread`` / ``before_dispatch`` / ``after_dispatch``; no write, location
+    kept); ``store_failed`` (fired, the write failed); ``bad_command``.
+    """
+    def _release() -> None:
+        if require_dead:
+            store("lease-release", record_id, "--nonce", nonce)
+
+    if require_dead:
+        rec = store_show(record_id)
+        if not rec:
+            _release()
+            return Outcome("unknown", detail="reread")
+        if rec.get("state") != "frozen" or rec.get("pane_id", "") != pane_id:
+            _release()
+            return Outcome("moved")
+    try:
+        command = command_for(record_id)
+    except ValueError as exc:
+        _release()
+        return Outcome("bad_command", detail=str(exc))
+    pause_at("respawn_in_place")
+    sent: dict = {}
+    fired, new_pane, new_pid, why = respawn_if_stamped(
+        pane_id, command, option=FROZEN_OPTION, expect=record_id,
+        unset=STANDIN_READY_OPTION, dispatched=sent,
+        **({"require_dead": True} if require_dead else {}))
+    if not fired:
+        if why == "respawn-failed":
+            _release()
+            return Outcome("respawn_failed")
+        if why == "pane-live":
+            _release()
+            return Outcome("pane_live")
+        if why == "unknown":
+            _release()
+            return Outcome("unknown", detail=("after_dispatch" if sent
+                                              else "before_dispatch"))
+        new_pane, new_pid = "", 0
+    rc, out = store("standin-respawned", record_id, "--nonce", nonce,
+                    "--pane", new_pane, "--pane-pid", str(new_pid))
+    if rc != 0:
+        if fired:
+            _release()
+            return Outcome("store_failed", new_pane, new_pid, out)
+        _release()
+        return Outcome("store_failed", detail=out)
+    if fired:
+        return Outcome("respawned", new_pane, new_pid)
+    return Outcome("pane_gone")

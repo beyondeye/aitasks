@@ -96,9 +96,6 @@ from config_utils import load_yaml_config  # noqa: E402
 from tmux_exec import tmux_os_path  # noqa: E402  (policy 5: tmux path -> OS path)
 from monitor.ansi_utils import strip_ansi  # noqa: E402
 from monitor.monitor_core import (  # noqa: E402
-    FROZEN_AWARE_PANE_FORMAT,
-    classify_window_panes,
-    count_other_real_agents,
     FROZEN_OPTION,
     kill_bound_helpers,
     PaneCategory,
@@ -120,6 +117,17 @@ _drop_fail_at = frozen_ops.make_fail_at("AITASKS_DROP_FAIL_AT")
 #: `drop`'s stages, in order. Named so the seams and the wire lines agree on one
 #: vocabulary, exactly as :data:`STAGES` does for freeze.
 DROP_STAGES = ("claim", "preflight", "kill", "verify", "store")
+
+#: `close`'s own failure seam and stages (t2462_1), in execution order: the
+#: window's minimonitor goes BEFORE the viewer, so every crash point is a state
+#: a retry repairs (see `close_record`).
+_close_fail_at = frozen_ops.make_fail_at("AITASKS_CLOSE_FAIL_AT")
+CLOSE_STAGES = ("claim", "preflight", "minimonitor", "kill", "store")
+
+#: The minimonitor verdicts after which close may remove the viewer. Anything
+#: else is uncertain, and the viewer then stays so a retry starts from a
+#: verified anchor.
+_CLOSE_MINIMONITOR_OK = ("closed", "none", "kept:other_agents")
 
 #: Default scrollback cap. Overridden by `frozen.capture_max_lines` in the
 #: project's `aitasks/metadata/project_config.yaml`; the shipped config has no
@@ -1085,13 +1093,28 @@ def _enumerate_session(session: str) -> tuple[bool, list[_Observed]]:
         parts = line.split("\t")
         if len(parts) != _RECONCILE_ARITY:
             continue
-        try:
-            pane_pid = int(parts[3])
-        except ValueError:
-            continue
+        dead = parts[4].strip() == "1"
+        # A DEAD pane (`remain-on-exit`) renders `#{pane_pid}` EMPTY on real
+        # tmux (measured, 3.8). Skipping that row hid every exited viewer from
+        # reconcile (`KEEP|pane_gone` instead of a respawn, t2462_1). Only a
+        # FROZEN-STAMPED dead row is kept (read as pid 0, which matches no
+        # recorded pid): that is the shape the stamped-and-dead rows of the
+        # §C table exist for. An UNSTAMPED dead row stays skipped, exactly as
+        # before — an agent that died before its freeze stamped it must still
+        # read as gone, so `_reconcile_freezing` commits the gone-pane pair
+        # instead of waiting forever on an unclassifiable pid.
+        if dead and not parts[3].strip():
+            if not parts[6].strip():
+                continue
+            pane_pid = 0
+        else:
+            try:
+                pane_pid = int(parts[3])
+            except ValueError:
+                continue
         panes.append(_Observed(
             session=parts[0], window=parts[1], pane_id=parts[2],
-            pane_pid=pane_pid, pane_dead=parts[4].strip() == "1",
+            pane_pid=pane_pid, pane_dead=dead,
             path=parts[5], frozen=parts[6].strip(),
             standin_ready=parts[7].strip(), record=parts[8].strip(),
         ))
@@ -1188,7 +1211,8 @@ class _Lease:
         return self._nonce
 
 
-def _respawn_standin(pane_id: str, record_id: str, lease: _Lease) -> str:
+def _respawn_standin(pane_id: str, record_id: str, lease: _Lease, *,
+                     require_dead: bool) -> str:
     """Clear the ready mark, respawn the stand-in, record the new location.
 
     The order is fixed: `@aitask_standin_ready` must be cleared BEFORE the
@@ -1210,24 +1234,36 @@ def _respawn_standin(pane_id: str, record_id: str, lease: _Lease) -> str:
     same pair `agent_restore._rollback` commits for its mirror-image miss.
     `respawn-failed` (the branch matched, the respawn did not take) keeps the
     pane ours and the failure retryable on the next pass.
+
+    The work is `frozen_ops.respawn_standin_in_place` (t2462_1), shared with
+    `reopen` of an exited viewer. ``require_dead`` is keyword-only with no
+    default and True ONLY from `_reconcile_frozen`: that recovery observed the
+    pane dead before taking the lease, and the record may since have moved or a
+    viewer been restarted in the same pane. Then the core re-reads the record
+    under the lease and requires the pane to still be dead at dispatch, and
+    this answers ``KEEP:<id>|moved`` / ``KEEP:<id>|pane_live`` /
+    ``RECONCILE_FAILED:<id>|outcome unknown:<where>`` for what it declined.
+    The freezing, restoring-rollback and aborting rows pass False: they must
+    still replace a LIVE restore process, and their lines, dispatch and lease
+    behaviour are exactly what they always were.
     """
     nonce = lease()
-    try:
-        command = agent_sessions.standin_command(record_id)
-    except ValueError as exc:
-        return f"RECONCILE_FAILED:{record_id}|{exc}"
-    fired, new_pane, new_pid, why = frozen_ops.respawn_if_stamped(
-        pane_id, command, option=FROZEN_OPTION, expect=record_id,
-        unset=STANDIN_READY_OPTION)
-    if not fired:
-        if why == "respawn-failed":
-            return f"RECONCILE_FAILED:{record_id}|respawn refused"
-        new_pane, new_pid = "", 0
-    rc, out = frozen_ops.store("standin-respawned", record_id, "--nonce", nonce,
-                     "--pane", new_pane, "--pane-pid", str(new_pid))
-    if rc != 0:
-        return f"RECONCILE_FAILED:{record_id}|{out}"
-    return f"STANDIN:{record_id}" if fired else f"STANDIN:{record_id}|pane_gone"
+    out = frozen_ops.respawn_standin_in_place(
+        pane_id, record_id, nonce, require_dead=require_dead,
+        command_for=agent_sessions.standin_command)
+    if out.kind == "respawned":
+        return f"STANDIN:{record_id}"
+    if out.kind == "pane_gone":
+        return f"STANDIN:{record_id}|pane_gone"
+    if out.kind == "respawn_failed":
+        return f"RECONCILE_FAILED:{record_id}|respawn refused"
+    if out.kind == "moved":
+        return f"KEEP:{record_id}|moved"
+    if out.kind == "pane_live":
+        return f"KEEP:{record_id}|pane_live"
+    if out.kind == "unknown":
+        return f"RECONCILE_FAILED:{record_id}|outcome unknown:{out.detail}"
+    return f"RECONCILE_FAILED:{record_id}|{out.detail}"
 
 
 def _reconcile_freezing(rec: dict, observed: _Observed | None, lease: _Lease) -> str:
@@ -1260,7 +1296,8 @@ def _reconcile_freezing(rec: dict, observed: _Observed | None, lease: _Lease) ->
                 else f"RECONCILE_FAILED:{record_id}|{out}")
 
     if stamped and observed.pane_dead:
-        return _respawn_standin(observed.pane_id, record_id, lease)
+        return _respawn_standin(observed.pane_id, record_id, lease,
+                                require_dead=False)
 
     if agent_alive and not ready:
         # The agent is still running: the freeze died before the respawn. Undo
@@ -1284,7 +1321,11 @@ def _reconcile_frozen(rec: dict, observed: _Observed | None, lease: _Lease) -> s
     if observed is None:
         return f"KEEP:{record_id}|pane_gone"
     if observed.frozen == record_id and observed.pane_dead:
-        return _respawn_standin(observed.pane_id, record_id, lease)
+        # Observed BEFORE the lease: the record may move, or a viewer restart
+        # in this very pane, before `_respawn_standin` takes it (t2462_1).
+        frozen_ops.pause_at("reconcile_pre_lease")
+        return _respawn_standin(observed.pane_id, record_id, lease,
+                                require_dead=True)
     return f"KEEP:{record_id}|frozen"
 
 
@@ -1349,7 +1390,8 @@ def _reconcile_restoring(
                              "--pane", "", "--pane-pid", "0")
             return (f"STANDIN:{record_id}|pane_gone" if rc == 0
                     else f"RECONCILE_FAILED:{record_id}|{out}")
-        return _respawn_standin(pane_id, record_id, lease)
+        return _respawn_standin(pane_id, record_id, lease,
+                                require_dead=False)
 
     if observed is None:
         # The window is gone. Abort and record the gone-pane location so the
@@ -1443,7 +1485,8 @@ def _reconcile_aborting(rec: dict, observed: _Observed | None, lease: _Lease) ->
                          "--pane", "", "--pane-pid", "0")
         return (f"STANDIN:{record_id}|pane_gone" if rc == 0
                 else f"RECONCILE_FAILED:{record_id}|{out}")
-    return _respawn_standin(observed.pane_id, record_id, lease)
+    return _respawn_standin(observed.pane_id, record_id, lease,
+                            require_dead=False)
 
 
 def _repair_live_stamp(record_id: str) -> str:
@@ -1508,45 +1551,6 @@ def _stale_grace() -> float:
 
 
 # --- drop -------------------------------------------------------------------
-
-
-def _other_real_agents(pane_id: str) -> int | None:
-    """Sibling count for the kill rule; ``None`` when it could not be taken.
-
-    **Enumerated from the TARGET PANE, never from the record's stored
-    `session` / `window`.** Those two fields are display values: a pane can be
-    moved (`break-pane`, `join-pane`) or its window renamed, and the old name
-    can be taken by a different window entirely. Counting siblings in window A
-    and then issuing `kill-window -t <pane in window B>` — which is what a
-    stored-name lookup permits — reads "no siblings" for a window that is not
-    the one about to die, and destroys the live agents in the one that is.
-    `list-panes -t <pane-id>` resolves to that pane's own window, so the count
-    and the kill can never disagree about which window they mean.
-
-    `monitor_core.classify_window_panes` is the one definition of "does this
-    pane keep the window alive". Calling it here makes the coordinator a second
-    CALL SITE of that rule rather than a fourth implementation of it — there are
-    already three (`aitask_companion_cleanup.sh`, `kill_agent_pane_smart`, and
-    the fixture in `tests/test_cleanup_rule_parity.sh`, which exists *because*
-    of that duplication).
-
-    ``None`` is not 0. A failed listing that counted as "no siblings" would
-    collapse a window that may still hold a live agent; the caller downgrades to
-    `kill-pane` instead, which is the conservative half of the same rule.
-    """
-    rc, out = frozen_ops.run(
-        ["list-panes", "-t", pane_id, "-F", FROZEN_AWARE_PANE_FORMAT]
-    )
-    if rc != 0:
-        return None
-    panes = classify_window_panes(out)
-    if not any(wp.pane_id == pane_id for wp in panes):
-        # The listing did not contain the pane we are about to kill, so it is
-        # not that pane's window. Fail conservative rather than count it.
-        return None
-    return count_other_real_agents(
-        [(wp.pane_id, wp.is_helper) for wp in panes], pane_id
-    )
 
 
 #: The sitrep harvest (t2175_2). Run before a drop deletes the capture, and
@@ -1647,6 +1651,55 @@ def _spawn_context_sweep() -> None:
         pass
 
 
+def _standin_preflight(record_id: str, pane_id: str, *, probe=None,
+                       unknown_detail: str = "preflight:tmux unreachable"
+                       ) -> tuple[bool, str, dict | None, tuple[str, str] | None]:
+    """drop's read-only steps 0b and 1, shared with close (t2462_1).
+
+    Returns ``(must_kill, verdict, facts, fail)``. ``fail`` is None or
+    ``(kind, detail)`` with ``kind`` ``"refused"`` (a live restore survivor)
+    or ``"failed"`` (tmux could not answer); each caller turns it into its own
+    verb. ``verdict`` / ``facts`` are the probe's answer for ``pane_id``
+    (``"none"`` / None when there is no pane id).
+
+    0b. A RESTORE SURVIVOR blocks the operation (t1875): an agent an earlier
+    gone-pane restore left running, that no record tracks but this one's
+    session. A whole-server scan, not a probe of `pane_id`: the ordinary
+    survivor sits in ANOTHER pane — drop would kill nothing and then delete
+    the record and its capture while that agent keeps running — and after a
+    server restart one can sit at the very `%N` recorded here, stamped like
+    the stand-in, where the kill would close it. No race between this scan and
+    the store write: only a restore of THIS record can create its survivor,
+    which needs the lease the caller holds, and a server restart destroys
+    every pane that predates it.
+
+    1. Resolve the target against what the SERVER says, never the record
+    alone: `pane_id` is durable but not authoritative (see `drop_record`). A
+    present pane is ours to kill only while it carries our stamp — a recycled
+    `%N` cannot, because pane options die with the pane (§B).
+
+    ``probe`` is the pane probe, resolved at CALL time (the tests swap
+    `frozen_ops` members in place): `frozen_ops.probe_pane` by default, which
+    keeps drop byte-identical; close passes `probe_pane_strict`, whose ``gone``
+    is positive evidence only. ``unknown_detail`` names an ``unknown`` probe.
+    """
+    survivors = frozen_ops.find_restore_survivors(record_id)
+    if survivors is None:
+        return False, "unknown", None, ("failed", "preflight:tmux unreachable")
+    live = [hit for hit in survivors if hit["dead"] != "1"]
+    if live:
+        return False, "present", None, (
+            "refused", frozen_ops.survivor_detail(live[0]))
+    if not pane_id:
+        return False, "none", None, None
+    verdict, facts = (probe or frozen_ops.probe_pane)(pane_id)
+    if verdict == "unknown":
+        return False, "unknown", None, ("failed", unknown_detail)
+    must_kill = (verdict == "present" and bool(facts)
+                 and facts["frozen"] == record_id)
+    return must_kill, verdict, facts, None
+
+
 def drop_record(record_id: str, *, skip_harvest: bool = False) -> str:
     """Remove a frozen record, its capture, and its stand-in pane.
 
@@ -1692,7 +1745,7 @@ def drop_record(record_id: str, *, skip_harvest: bool = False) -> str:
          we were killing — the record and capture survive, which is the point.
 
     The one residual, accepted deliberately: the sibling count that picks
-    `kill-window` over `kill-pane` (`_other_real_agents`) is a separate read,
+    `kill-window` over `kill-pane` (`frozen_ops.other_real_agents`) is a separate read,
     so within one server generation an agent joining the window between the
     count and the dispatch could widen a `kill-window` beyond what was counted.
     That read decides *window vs pane*, never *whether* — the stamp check still
@@ -1739,37 +1792,17 @@ def drop_record(record_id: str, *, skip_harvest: bool = False) -> str:
         # No race between this scan and the store write: only a restore of THIS
         # record can create its survivor, which needs the lease held here, and a
         # server restart destroys every pane that predates it.
-        survivors = frozen_ops.find_restore_survivors(record_id)
-        if survivors is None:
+        must_kill, _verdict, _facts, fail = _standin_preflight(
+            record_id, pane_id)
+        if fail is not None:
             _release()
-            return f"DROP_FAILED:{record_id}|preflight:tmux unreachable"
-        live = [hit for hit in survivors if hit["dead"] != "1"]
-        if live:
-            _release()
-            return (f"DROP_REFUSED:{record_id}|"
-                    + frozen_ops.survivor_detail(live[0]))
-
-        # Resolve the target against what the SERVER says, never the record
-        # alone: `pane_id` is durable but not authoritative (see the
-        # docstring). The tri-state resolver lives in the SHARED module so
-        # the restore router can reach it too (t1773).
-        must_kill = False
-        if pane_id:
-            verdict, facts = frozen_ops.probe_pane(pane_id)
-            if verdict == "unknown":
-                _release()
-                return f"DROP_FAILED:{record_id}|preflight:tmux unreachable"
-            if verdict == "present":
-                if facts and facts["frozen"] == record_id:
-                    must_kill = True
-                # else: a recycled `%N`. Pane options die with the pane, so a
-                # recycled pane cannot carry our stamp — which is what makes the
-                # stamp the authoritative identity join (§B). Leave it alone;
-                # killing it would destroy somebody else's work.
+            kind, detail = fail
+            verb = "DROP_REFUSED" if kind == "refused" else "DROP_FAILED"
+            return f"{verb}:{record_id}|{detail}"
 
         if must_kill:
             _drop_fail_at("kill")
-            others = _other_real_agents(pane_id)
+            others = frozen_ops.other_real_agents(pane_id)
             # `None` (the listing failed) downgrades to kill-pane rather than
             # collapsing a window that may still hold a live agent.
             verdict, why = frozen_ops.kill_if_stamped(
@@ -1813,6 +1846,242 @@ def drop_record(record_id: str, *, skip_harvest: bool = False) -> str:
     except frozen_ops.StageFailure as exc:
         _release()
         return f"DROP_FAILED:{record_id}|{exc.stage}"
+
+
+# --- close (t2462_1) ----------------------------------------------------------
+
+
+def close_record(record_id: str, *, expect_pane: str | None = None) -> str:
+    """Close a frozen record's viewer: its window's minimonitor, then the viewer.
+
+    The record stays `frozen` with its location cleared, and its capture stays
+    (no harvest, nothing deleted): `reopen` brings the viewer back. It never
+    runs `kill-window` — the window goes with its last pane.
+
+    THE ORDER IS THE DESIGN, as in `drop_record`:
+
+      1. **claim** (`lease-take`): `LEASE_HELD` → ``CLOSE_REFUSED:<id>|in_flight``.
+      2. the record must exist and be `frozen`; with ``expect_pane`` (the pane
+         `q` runs in, or the census pane F shows) it must still track exactly
+         that pane, else ``CLOSE_REFUSED:<id>|not_tracked_pane`` with nothing
+         touched. Every kill below names that same pane, stamp-guarded.
+      3. **preflight** (`_standin_preflight` with the STRICT probe): a restore
+         survivor refuses; an inconclusive probe fails with the location kept.
+         No pane → ``CLOSE_SKIPPED:<id>|already_closed``. A pane verified gone,
+         or present without our stamp (a recycled ``%N``), is a stale location:
+         straight to the write → ``CLOSED:<id>|already_gone``. Only a verified
+         gone pane gets the bound-helper sweep (no live pane can be bound to an
+         id that no longer exists; a recycled one can).
+      4. **minimonitor**, as a gate: a verified window snapshot, then
+         `frozen_ops.close_minimonitor`. Only ``closed`` / ``none`` /
+         ``kept:other_agents`` go on; anything else is a retryable
+         ``CLOSE_FAILED:<id>|minimonitor:<verdict>`` with the viewer untouched.
+      5. **keepalive**: if the viewer and its bound helpers are the server's
+         last panes, a short-lived session holds the server up until the
+         record is saved (`frozen_ops.keepalive_start`). Removed LAST, on every
+         path.
+      6. **kill** the viewer: stamp-guarded AND bound to the snapshot's window
+         (a viewer moved after its minimonitor was judged is not killed in its
+         new window), then a strict probe. Gone only when both say so; a viewer
+         found in another window is ``kill:viewer_moved``. Then the helpers
+         bound to it.
+      7. **store**: ``standin-respawned --pane ""`` — reconcile's gone-pane
+         write, a legal `frozen → frozen` that releases the lease.
+
+    Every crash point leaves a state a retry repairs: before the minimonitor
+    kill nothing changed; after it, a viewer without a minimonitor (a normal
+    shape); after the viewer kill, a record naming a gone pane (the
+    ``already_gone`` retry sweeps helpers and writes).
+    """
+    lease = _Lease(record_id)
+    try:
+        _close_fail_at("claim")
+        nonce = lease()
+    except _LeaseUnavailable as exc:
+        if exc.line.startswith("LEASE_HELD:"):
+            return f"CLOSE_REFUSED:{record_id}|in_flight"
+        return f"CLOSE_FAILED:{record_id}|claim:{exc.line}"
+    except frozen_ops.StageFailure as exc:
+        return f"CLOSE_FAILED:{record_id}|{exc.stage}"
+
+    def _release() -> None:
+        frozen_ops.store("lease-release", record_id, "--nonce", nonce)
+
+    keep = None
+    mv = ""
+    try:
+        rec = frozen_ops.store_show(record_id)
+        if not rec:
+            _release()
+            return f"CLOSE_FAILED:{record_id}|no_record"
+        state = rec.get("state", "")
+        if state != agent_sessions.STATE_FROZEN:
+            _release()
+            return f"CLOSE_SKIPPED:{record_id}|state:{state}"
+        pane_id = rec.get("pane_id", "")
+        if expect_pane is not None and pane_id != expect_pane:
+            _release()
+            return f"CLOSE_REFUSED:{record_id}|not_tracked_pane"
+
+        _close_fail_at("preflight")
+        must_kill, verdict, _facts, fail = _standin_preflight(
+            record_id, pane_id, probe=frozen_ops.probe_pane_strict,
+            unknown_detail="preflight:pane state unverified")
+        if fail is not None:
+            _release()
+            kind, detail = fail
+            verb = "CLOSE_REFUSED" if kind == "refused" else "CLOSE_FAILED"
+            return f"{verb}:{record_id}|{detail}"
+        if not pane_id:
+            _release()
+            return f"CLOSE_SKIPPED:{record_id}|already_closed"
+
+        if not must_kill:
+            # A stale location. Only a VERIFIED gone pane gets the sweep, and
+            # the sweep may remove the server's last panes: hold it up first.
+            if verdict == "gone":
+                keep, why = _close_keepalive(record_id, nonce, pane_id,
+                                             include_target=False)
+                if why:
+                    _release()
+                    return f"CLOSE_FAILED:{record_id}|keepalive:{why}"
+                kill_bound_helpers(frozen_ops.run, pane_id,
+                                   frozen_option=FROZEN_OPTION)
+            return _close_commit(record_id, nonce, f"CLOSED:{record_id}|already_gone")
+
+        # --- the window's minimonitor, as a gate ---------------------------
+        _close_fail_at("minimonitor")
+        sv, snap = frozen_ops.window_snapshot(pane_id, expect_stamp=record_id)
+        if sv != "ok":
+            _release()
+            return f"CLOSE_FAILED:{record_id}|minimonitor:unknown:{snap}"
+        mv, _mm_pane = frozen_ops.close_minimonitor(snap, exclude={pane_id})
+        if mv not in _CLOSE_MINIMONITOR_OK:
+            _release()
+            return f"CLOSE_FAILED:{record_id}|minimonitor:{mv}"
+
+        # --- hold the server up if these are its last panes ----------------
+        keep, why = _close_keepalive(record_id, nonce, pane_id,
+                                     include_target=True)
+        if why:
+            _release()
+            return f"CLOSE_FAILED:{record_id}|keepalive:{why}|minimonitor:{mv}"
+        frozen_ops.pause_at("close_keepalive_held")
+
+        # --- the viewer ----------------------------------------------------
+        frozen_ops.pause_at("close_pre_kill")
+        _close_fail_at("kill")
+        kv, kwhy = frozen_ops.kill_if_stamped(
+            pane_id, option=FROZEN_OPTION, expect=record_id, window=False,
+            window_id=snap.window_id)
+        after, facts = frozen_ops.probe_pane_strict(pane_id)
+        if not (kv == "gone" and after == "gone"):
+            if (after == "present" and facts
+                    and facts.get("frozen") == record_id
+                    and facts.get("window_id") != snap.window_id):
+                why = "viewer_moved"
+            elif after == "unknown":
+                why = "unverified"
+            elif kv == "gone":
+                why = "pane not verified gone(present)"
+            else:
+                why = kwhy or kv
+            _release()
+            return f"CLOSE_FAILED:{record_id}|kill:{why}|minimonitor:{mv}"
+        kill_bound_helpers(frozen_ops.run, pane_id, frozen_option=FROZEN_OPTION)
+        return _close_commit(record_id, nonce,
+                             f"CLOSED:{record_id}|{pane_id}|minimonitor:{mv}")
+    except frozen_ops.StageFailure as exc:
+        _release()
+        suffix = f"|minimonitor:{mv}" if mv else ""
+        return f"CLOSE_FAILED:{record_id}|{exc.stage}{suffix}"
+    finally:
+        frozen_ops.keepalive_stop(keep)
+
+
+def _close_keepalive(record_id: str, nonce: str, pane_id: str, *,
+                     include_target: bool):
+    """``(keepalive | None, failure | "")`` for the removals close is about to make."""
+    if frozen_ops.keepalive_disabled():
+        return None, ""
+    needed = frozen_ops.keepalive_needed(pane_id, include_target=include_target)
+    if needed is None:
+        return None, "unverified"
+    if not needed:
+        return None, ""
+    try:
+        return frozen_ops.keepalive_start(record_id, nonce), ""
+    except frozen_ops.KeepaliveError as exc:
+        return None, exc.why
+
+
+def _close_commit(record_id: str, nonce: str, success: str) -> str:
+    """close's store write: the gone-pane pair, which also releases the lease."""
+    frozen_ops.pause_at("close_pre_store")
+    _close_fail_at("store")
+    rc, out = frozen_ops.store("standin-respawned", record_id, "--nonce", nonce,
+                               "--pane", "", "--pane-pid", "0")
+    if rc == EXIT_NONCE_MISMATCH:
+        return f"CLOSE_ABORTED:{record_id}|raced"
+    if rc != 0:
+        frozen_ops.store("lease-release", record_id, "--nonce", nonce)
+        return f"CLOSE_FAILED:{record_id}|store:{out.strip()}"
+    return success
+
+
+def close_root(root: str) -> list[str]:
+    """Close every frozen viewer of ``root``. One line per record.
+
+    Records with no location are already closed and are reported without a
+    lease (`lease-take` writes). The listing is the store's own `--root`
+    filter; `agent_freeze` does not import the reopen census (it imports
+    `agent_restore`, which this module must not).
+    """
+    records = frozen_ops.store_records("--state", agent_sessions.STATE_FROZEN,
+                                       "--root", root)
+    if records is None:
+        return ["CLOSE_FAILED:*|store unreadable"]
+    lines = []
+    for rec in records:
+        rid = rec.get("id", "")
+        if not agent_sessions.valid_id(rid):
+            continue
+        if not rec.get("pane_id", ""):
+            lines.append(f"CLOSE_SKIPPED:{rid}|already_closed")
+            continue
+        lines.append(close_record(rid))
+    return lines
+
+
+_CLOSE_USAGE = ("usage: agent_freeze.py close <record-id> [--expect-pane %N]"
+                " | close <record-id> <record-id>... | close --root <path>")
+_CLOSE_FAILURE_PREFIXES = ("CLOSE_FAILED:", "CLOSE_REFUSED:", "CLOSE_ABORTED:")
+
+
+def _close_main(rest: list[str]) -> int:
+    args = list(rest)
+    if args[:1] == ["--root"]:
+        if len(args) != 2 or not args[1]:
+            print(_CLOSE_USAGE, file=sys.stderr)
+            return 2
+        lines = close_root(os.path.realpath(args[1]))
+    else:
+        expect = None
+        if "--expect-pane" in args:
+            i = args.index("--expect-pane")
+            if i + 1 >= len(args) or not re.fullmatch(r"%[0-9]+", args[i + 1]):
+                print(_CLOSE_USAGE, file=sys.stderr)
+                return 2
+            expect = args[i + 1]
+            args = args[:i] + args[i + 2:]
+        if (not args or not all(agent_sessions.valid_id(a) for a in args)
+                or (expect is not None and len(args) != 1)):
+            print(_CLOSE_USAGE, file=sys.stderr)
+            return 2
+        lines = [close_record(a, expect_pane=expect) for a in args]
+    for line in lines:
+        print(line)
+    return 1 if any(ln.startswith(_CLOSE_FAILURE_PREFIXES) for ln in lines) else 0
 
 
 def reconcile() -> list[str]:
@@ -1925,7 +2194,8 @@ def reconcile() -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv:
-        print("usage: agent_freeze.py freeze <pane>|--all | drop <id> | reconcile",
+        print("usage: agent_freeze.py freeze <pane>|--all | drop <id> | "
+              "close <id> [--expect-pane %N] | close --root <path> | reconcile",
               file=sys.stderr)
         return 2
     verb, rest = argv[0], argv[1:]
@@ -2004,6 +2274,9 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.flush()
         _spawn_context_sweep()          # the last action, never waited for
         return 0 if line.startswith("DROPPED:") else 1
+
+    if verb == "close":
+        return _close_main(rest)
 
     if verb == "reconcile":
         for line in reconcile():
