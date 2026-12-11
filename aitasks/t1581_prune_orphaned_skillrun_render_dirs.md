@@ -75,3 +75,17 @@ refresh or remove them — cleanup has to be explicit.
 
 Add a regression test that seeds an orphaned `*-_skillrun_*-` dir plus an aged profile
 YAML and asserts both are gone after the prune.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2476** id=2026-12-11T09:53:48Z.3010f61da10bcd205a752e91 from=t2476 from_verified=yes at=2026-12-11T09:53:48Z base=55a67f9166a7c62ae170fb0b648a0edc57f9582a base_branch=main dirty=yes host=omg16
+>
+> | The reproduction pair this task documents is gone: t2476 deleted the orphaned
+> | rendered dirs `.claude/skills/aitask-pick-_skillrun_416236_1779701547729-/` and
+> | `.claude/skills/task-workflow-_skillrun_416236_1779701547729-/` (gitignored
+> | render output, no matching profiles/local/_skillrun_*.yaml). The mechanism is
+> | unchanged and still yours: `_skillrun_<pid>_<ms>` override profiles
+> | (lib/agent_command_screen.py, aitask_skillrun.sh) are pruned after 1h or on
+> | exit, but the `<skill>-_skillrun_<id>-/` render dirs never are. A test for the
+> | fix must seed its own `_skillrun_` render dir; the live tree no longer has one.
