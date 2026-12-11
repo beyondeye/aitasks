@@ -1,5 +1,66 @@
 # Changelog
 
+## v0.44.0
+
+### Features
+
+- **Re-pick with prior-session context: digest and handoff store** (t2392_1): Added a private store that records what a frozen agent's last session was doing (recent terminal output and conversation), so a re-picked task can start from it.
+- **Re-pick with prior-session context: restore and `C` key** (t2392_2): `ait frozenagent` has a new `C` key ("Re-pick with context") that hands the prior-session summary to the new agent. Plain Restore (`R`) and Re-pick (`P`) work as before.
+- **Re-pick with prior-session context: task workflow** (t2392_3): When a task is re-picked with context, the task workflow reads the summary, checks it against the approved plan, and releases it when the task ends.
+- **Sitrep next-sibling record** (t2414): When a child task finishes, sitrep saves a "which sibling next?" suggestion for its parent, so closing the agent's window no longer loses it. To refresh it, run `ait sitrep next-sibling <parent>`.
+- **Shadow advice for Codex approvals** (t2419): The shadow's new `>ap` capability explains a live Codex command-approval dialog. It suggests a narrow saved rule only when it can verify one is safe. Saving the rule is a separate command you run yourself.
+- **Starred filter in minimonitor** (t2427): The minimonitor list filter has a new `starred` stop that shows only the agents you starred. It is one `shift+left` press from `all`.
+- **Minimonitor despawn-all / respawn-all** (t2460): `ait minimonitor --despawn-all` and `--respawn-all` remove or restart every minimonitor companion at once. A restart happens in place and keeps pane size and focus.
+- **Close and list frozen viewers** (t2462_1): New engine commands close a frozen agent's viewer window without deleting its record, list frozen records per repository, and restart an exited viewer in place.
+
+### Bug Fixes
+
+- **Non-UTF-8 process names** (t2404): Agent detection no longer crashes when a process's command line contains bytes that are not valid UTF-8.
+- **OpenCode status row** (t2405): The monitor now reads OpenCode's two-field status row as idle instead of as an open dialog. It also no longer mistakes the project path drawn beside the input box for composer text.
+- **Codex command rules** (t2406): Codex ignored the rules table in `config.toml`, so the protective command rules now ship in `default.rules`. Setup adds any missing rules and removes the retired tables from your config.
+- **Sync after a rewound remote** (t2407): `ait sync` no longer republishes commits that a rewound remote history dropped. A failed claim commit is now reported instead of passing silently.
+- **Screen-recording skill accuracy** (t2408): The screen-recording skill, its reference and its generated warnings now match what the analysis code does.
+- **Sitrep refresh progress and dialog buttons** (t2410): The sitrep TUI shows refresh progress in three stages, and dialog buttons stay visible while long content scrolls.
+- **Harvest failure details** (t2415): The Harvest failure dialog now shows the actual error message and keeps its dismiss button visible in small panes.
+- **Unreadable task files** (t2426): A malformed task file no longer stops the monitor or the dependency scan. The file is marked as unreadable instead.
+- **Orphaned skill prerenders** (t2430): Removed leftover pre-rendered copies of a skill procedure from the remote profile. Skill verification now fails if such leftover copies appear.
+- **Test guards and parallel-lane stall** (t2438): Fixed stale test guards. The parallel Python test lane now fails when a worker crashes instead of hanging.
+- **Board fixes from the docs audit** (t2439): The palette's "Sync with Remote" now only syncs. Before removing a dependency or verifies link, the board asks for confirmation and re-checks the files on disk.
+- **tmux target audit** (t2442): The tmux target audit test now counts only targets that tmux actually parses.
+- **Follow-up row advice** (t2448): Task Detail's Follow-up row no longer suggests reverting pending edits. It now tells you to save first.
+- **Codebrowser Escape** (t2451): Escape now clears the codebrowser line selection.
+- **Doc-review `--basis` wording** (t2452): The documentation-review procedure now describes `--basis` as optional and repeatable.
+- **Doc-review digest paths** (t2453): `digest` now applies the same path check as `--basis`, so the paths it prints are always accepted back.
+- **Companion placement beside a shadow** (t2461): A minimonitor added next to a shadow or helper pane now opens as a full-height column on the right instead of to the left of the shadow.
+- **Task-workflow review fixes** (t2465): Fixed 12 task-workflow defects. The fixes include safer syncing and handing repair edits over to the task's worktree during merges.
+- **Stale skill statements** (t2476): Fixed 18 out-of-date or contradictory statements across the skills.
+
+### Improvements
+
+- **Opt-in documentation review** (t2388): A new `doc_review` profile key turns the Step 8 documentation review on or off. The `fast` profile turns it on, and other profiles leave it off.
+- **Codex choice matching** (t2411): Replies to Codex questions now match choices by the start of words in the choice label, so abbreviations work. Typo-tolerant matching is gone.
+- **Unified minimonitor filters** (t2418): The minimonitor filter is now one six-stop cycle (all, active, PLAN, IMPLEMENT, POSTIMPL, inactive), shared by every minimonitor on the tmux server. The `P` key is removed from minimonitor.
+- **Shared key-hint mode** (t2432): The minimonitor key-hint mode is now shared across instances, like the filter.
+
+### Documentation
+
+- **Monitor and minimonitor pages** (t2258_5): Restructured the monitor and minimonitor pages by reader level and added a minimonitor reference page.
+- **Board pages** (t2258_15): Restructured the board overview, how-to and reference pages and corrected about 60 wrong facts.
+- **Codebrowser and trails pages** (t2258_16): Rewrote the codebrowser reference with full key tables, turned its how-to into step-by-step guides, and corrected the trails pages.
+- **Minimonitor screenshots** (t2424): Regenerated the minimonitor screenshots so they no longer show the removed `P` hint.
+
+### Performance
+
+- **Minimonitor CPU benchmark** (t2437): Added a reusable benchmark that measures CPU per minimonitor and ranks which work to share across instances or skip.
+- **Maintenance once per host** (t2443): Monitor maintenance now runs once per tmux server instead of in every monitor. The status server runs it, or a single monitor when no status server is running.
+- **Maintenance-pass measurement** (t2444): Measured the CPU cost of the maintenance pass after t2443. No code changed.
+- **Fewer tmux calls in minimonitor** (t2449): A minimonitor subscribed to the status server no longer calls tmux on every tick for its shadow and auto-close checks.
+- **Coarser idle badge** (t2450): After the first minute, the idle badge counts in whole minutes, so agent cards are redrawn less often.
+
+### Maintenance
+
+- **Dart Sass for website builds** (t2409): Website builds now use a checksum-verified Dart Sass release instead of the Snap package.
+
 ## v0.43.0
 
 ### Features
