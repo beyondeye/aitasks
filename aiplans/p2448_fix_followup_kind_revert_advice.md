@@ -150,3 +150,54 @@ Without the hint, the row (`"  Follow-up: ▲ <label>"`) takes 30 cells for
 - A shorter hint carries less of the remedy · severity: low · → mitigation:
   covered in-plan. The Enter warning and the guide carry the full remedy, and
   the fit test pins the hint at 80 columns for every label.
+
+## Implementation progress
+
+- Steps 1–5 done as planned. One addition: the two read-only negative
+  assertions (`assertNotIn("pending edits", …)` at the old :179/:193) would
+  have passed vacuously once the old hint was gone, so they now check
+  `assertNotIn("(save first)", …)`.
+- Verification: `pytest tests/test_board_detail_followup_kind.py
+  tests/test_board_audit_defect_fixes.py` → 74 passed. The grep for
+  "or revert" in board code and the board docs finds nothing.
+  `check_links.py --build` → SWEEP: PASSED.
+
+## Change request 1 (review concern: narrow-width test measured unfocused)
+
+- Confirmed: at 80 columns the row is 52 cells unfocused and 51 focused (the
+  focus style takes a cell), so the fit test measured the wider state. A
+  52-cell row would pass it and still clip when the user focuses it.
+- Fixed: the test now focuses the row, settles, asserts `has_focus`, then
+  measures the width and the composited strip. Re-run: 74 passed. The shipped
+  hint uses at most 49 cells, so it fits.
+- No documentation touched by this change.
+
+## Final Implementation Notes
+- **Actual work done:** Added `_PENDING_EDITS_REMEDY` in `board_detail_screen.py`
+  and used it in both blocked-edit warnings. The t2439 removal warning is
+  byte-identical; the Follow-up row's Enter warning now says "Save your pending
+  changes first, or close and reopen Task Detail to discard them — setting a
+  follow-up kind writes immediately and reloads this screen." The Follow-up
+  row's blocked hint is now `(save first)`. Updated the test pins, added
+  "no revert" assertions and an 80-column fit test with a negative control, and
+  updated `website/content/docs/tuis/board/reference.md:199`.
+- **Deviations from plan:** (1) The two read-only negative assertions
+  (`assertNotIn("pending edits", …)`) would have passed vacuously once the old
+  hint was gone, so they now check `(save first)`. (2) Change request 1: the fit
+  test measures the row focused (51 cells at 80 columns, against 52 unfocused).
+- **Issues encountered:** Plan review found two problems with the first draft.
+  `git apply --cached` hunk staging does not isolate a commit, because
+  `git commit -- <paths>` takes working-tree content. And the first proposed
+  hints clipped at 106 columns. Measuring the real row width settled the hint;
+  the commit goes through the Step 8 documentation guard after an ownership diff
+  check.
+- **Key decisions:** The row hint is a 14-cell pointer, `(save first)`, so the
+  longest label ("verification failure") fits at 80 columns. The full remedy,
+  including the discard path, lives in the Enter warning and the reference page.
+  The fit test reads the live widget width instead of hard-coding a number.
+- **Documentation review:** website/content/docs/tuis/board/reference.md:
+  level=ok, prose=ok, reader=not-run(not-beginner), claims=ok (basis
+  board_detail_screen.py; Close dismisses without saving, so a reopen re-reads
+  disk). 0 unresolved. Other sessions' doc pages were excluded at the user's
+  Doc-scope answer.
+- **Upstream defects identified:** None
