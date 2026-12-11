@@ -4295,10 +4295,17 @@ setup_claude_code() {
 # rewrite that touches nothing else. Returns non-zero on any failure (no
 # python, no TOML parser, a parse error, empty output, bad mode), leaving
 # <dest> unchanged; callers that must not act on a failed rewrite check it.
+# With a real seed it also drops the [[rules.prefix_rules]] tables older seeds
+# shipped (t2406), from <dest> and from the seed, and sets
+# CODEX_MERGE_RULES_DROPPED / CODEX_MERGE_RULES_REMAINING for the caller to
+# report once the result is published; it prints nothing about them itself.
 merge_codex_settings() {
     local seed_file="$1"
     local dest_file="$2"
     local mode="${3:-keep}"
+    # Set from the merge's #AIT_RULES: line (t2406); read by apply_codex_config.
+    CODEX_MERGE_RULES_DROPPED=0
+    CODEX_MERGE_RULES_REMAINING=0
 
     case "$mode" in
         keep|omit|remove) ;;
@@ -4408,6 +4415,44 @@ if isinstance(tui, dict) and isinstance(seed_tui, dict) and seed_tui:
             seed_tui['effects'] = dict(seed_tui['effects'], starfield=stated)
         seed = dict(seed, tui=seed_tui)
 
+# t2406: drop the [[rules.prefix_rules]] tables older seeds shipped. Codex
+# ignores a `rules` table in config.toml, so they never did anything; the same
+# prompt rules live in .codex/rules/default.rules. Stripped from the seed too,
+# so a stale seed copy cannot add them back. Only exact copies of the shipped
+# tables are removed: a user's own entries are kept (and counted, so setup can
+# warn that Codex ignores them). Skipped for the remove-only rewrite (seed
+# /dev/null), which must change nothing but the question-server table. No
+# message here: the caller reports after the candidate is validated and
+# published, from the leading #AIT_RULES: line.
+RETIRED_PREFIX_RULES = [
+    {'pattern': [{'token': 'rm'}, {'any_of': ['-rf', '-r', '-fr']}],
+     'decision': 'prompt', 'justification': 'Recursive deletion requires approval'},
+    {'pattern': [{'token': 'git'}, {'token': 'push'}, {'token': '--force'}],
+     'decision': 'prompt', 'justification': 'Force push requires approval'},
+    {'pattern': [{'token': 'git'}, {'token': 'reset'}, {'token': '--hard'}],
+     'decision': 'prompt', 'justification': 'Hard reset requires approval'},
+]
+
+def strip_retired(d):
+    rules = d.get('rules')
+    if not isinstance(rules, dict) or not isinstance(rules.get('prefix_rules'), list):
+        return 0, 0
+    entries = rules['prefix_rules']
+    kept = [e for e in entries if e not in RETIRED_PREFIX_RULES]
+    dropped = len(entries) - len(kept)
+    if kept:
+        rules['prefix_rules'] = kept
+    else:
+        del rules['prefix_rules']
+        if not rules:
+            del d['rules']
+    return dropped, len(kept)
+
+rules_report = None
+if sys.argv[2] != '/dev/null':
+    strip_retired(seed)
+    rules_report = strip_retired(existing)
+
 merged = deep_merge(existing, seed)
 
 # A real TOML emitter for what tomllib can return. Strings are escaped (a value
@@ -4481,6 +4526,11 @@ def toml_serialize(d, prefix=''):
         for entry in entries:
             print(f'\n[[{full_key}]]')
             toml_serialize(entry, full_key)
+if rules_report is not None:
+    # remaining counts the user's own entries; seed entries a deep merge adds
+    # are included, so the warning covers whatever is left in the result.
+    left = merged.get('rules', {}).get('prefix_rules', []) if isinstance(merged.get('rules'), dict) else []
+    print('#AIT_RULES:%d:%d' % (rules_report[0], len(left) if isinstance(left, list) else 0))
 toml_serialize(merged)
 PY
 )"
@@ -4489,10 +4539,30 @@ PY
         return 1
     fi
 
+    # t2406: the leading #AIT_RULES:<dropped>:<remaining> line reports the
+    # retired-rules cleanup to the caller (apply_codex_config), which announces
+    # it only once the candidate is validated and published. Never written out.
+    local merge_completed=0
+    if [[ "$merged" == '#AIT_RULES:'* ]]; then
+        merge_completed=1
+        local rules_line="${merged%%$'\n'*}"
+        rules_line="${rules_line#'#AIT_RULES:'}"
+        CODEX_MERGE_RULES_DROPPED="${rules_line%%:*}"
+        CODEX_MERGE_RULES_REMAINING="${rules_line#*:}"
+        if [[ "$merged" == *$'\n'* ]]; then
+            merged="${merged#*$'\n'}"
+        else
+            merged=""
+        fi
+    fi
+
     # Empty output is legitimate only for `remove` of a config that held
-    # nothing but the aitask_questions table; anything else means the merge
-    # did not happen.
-    if [[ -z "$merged" && "$mode" != "remove" ]]; then
+    # nothing but the aitask_questions table, or after the retired-rules
+    # cleanup: its #AIT_RULES: line is printed only once the merge has run to
+    # the end, so an empty result after it is a genuinely empty config (a
+    # starter config or seed that held nothing but the retired tables).
+    # Anything else means the merge did not happen.
+    if [[ -z "$merged" && "$mode" != "remove" ]] && (( ! merge_completed )); then
         warn "  Merge produced empty output — existing config unchanged"
         return 1
     fi
@@ -4523,23 +4593,138 @@ codex_rules_has_helper() {
     grep -qF "pattern = [\"./.aitask-scripts/${helper}\"]" "$rules_file"
 }
 
+# _codex_shipped_rules <verb> <file>... — run lib/codex_shipped_rules.py, the one
+# judge of whether a rules file already decides the shipped prompt rules (t2406).
+# Prints its stdout; its stderr reason goes to the file named by
+# $_CODEX_SHIPPED_ERR. Exit 0 analysed, 2/3 unknown (unreadable/unverified), 4
+# no interpreter or no module. Callers treat every non-zero as UNKNOWN.
+_codex_shipped_rules() {
+    local py module="$SETUP_LIB_DIR/codex_shipped_rules.py"
+    py="$(_codex_toml_python)"
+    if [[ -z "$py" ]]; then
+        printf 'no Python interpreter\n' > "$_CODEX_SHIPPED_ERR"
+        return 4
+    fi
+    if [[ ! -f "$module" ]]; then
+        printf 'lib/codex_shipped_rules.py is missing\n' > "$_CODEX_SHIPPED_ERR"
+        return 4
+    fi
+    "$py" "$module" "$@" 2> "$_CODEX_SHIPPED_ERR"
+}
+
+# _codex_append_rule_text <file> <text> — append one rule, keeping the file
+# newline-terminated without inserting blank lines.
+# Returns non-zero when any read or write fails: callers run it with errexit
+# off (`merge_codex_rules … || true`), so every step is checked here.
+_codex_append_rule_text() {
+    local file="$1" text="$2" last=""
+    if [[ -s "$file" ]]; then
+        last="$(tail -c1 "$file")" || return 1
+        if [[ -n "$last" ]]; then
+            printf '\n' >> "$file" || return 1
+        fi
+    fi
+    printf '%s\n' "$text" >> "$file" || return 1
+}
+
+# _codex_report_shipped_rules <rules file> [unknown reason] — say which shipped
+# prompt rules the file still lacks, which ones a user's allow rule keeps out,
+# or that this could not be verified. Never claims a rule is present.
+_codex_report_shipped_rules() {
+    local dest_file="$1" unknown="${2:-}" out="" rc=0 line variant kind rule
+    local -a missing=()
+    if [[ -z "$unknown" ]]; then
+        out="$(_codex_shipped_rules check "$dest_file")" || rc=$?
+        if (( rc != 0 )); then
+            unknown="$(head -n1 "$_CODEX_SHIPPED_ERR" 2>/dev/null)"
+            [[ -n "$unknown" ]] || unknown="exit $rc"
+        fi
+    fi
+    if [[ -n "$unknown" ]]; then
+        info "  Could not verify the shipped prompt rules in .codex/rules/default.rules ($unknown) — none were added; check the file by hand."
+        return 0
+    fi
+    while IFS= read -r line; do
+        case "$line" in
+            MISSING:*)
+                missing+=("${line#MISSING:}") ;;
+            SKIPPED:*)
+                line="${line#SKIPPED:}"
+                variant="${line%%|*}"; line="${line#*|}"
+                kind="${line%%|*}"; rule="${line#*|}"
+                case "$kind" in
+                    same)     kind="is the same pattern" ;;
+                    broader)  kind="covers it" ;;
+                    *)        kind="overlaps it" ;;
+                esac
+                info "  No prompt for '$variant': your allow rule $rule in .codex/rules/default.rules $kind, and a prompt rule would override it. Remove or narrow that rule and re-run 'ait setup' to get the prompt."
+                ;;
+        esac
+    done <<< "$out"
+    if (( ${#missing[@]} > 0 )); then
+        local joined
+        joined="$(printf "'%s', " "${missing[@]}")"
+        info "  .codex/rules/default.rules lacks ${#missing[@]} shipped prompt rule(s) (${joined%, }): aitasks/metadata/codex_rules.default.rules does not carry them as shipped; 'ait upgrade' refreshes it — then re-run 'ait setup'."
+    fi
+    return 0
+}
+
+# merge_codex_rules <seed> <dest> — create <dest> from <seed>, or add to it
+# the helper allow rules and the protective prompt rules it lacks. Every write
+# goes to a staged candidate beside the resolved destination and is checked
+# explicitly: the caller runs this with errexit off (`… || true`), so nothing
+# here may rely on `set -e`. On any failure the candidate is discarded, <dest>
+# is left as it was, a warning names the failure, and it returns 1 -- no success
+# message is printed unless the candidate was published.
 merge_codex_rules() {
     local seed_file="$1"
     local dest_file="$2"
 
     if [[ ! -f "$seed_file" ]]; then
-        return
+        return 0
     fi
 
-    if [[ ! -f "$dest_file" ]]; then
-        cp "$seed_file" "$dest_file"
+    # shellcheck source=lib/atomic_write.sh
+    source "$SETUP_LIB_DIR/atomic_write.sh" || {
+        warn "  Could not load lib/atomic_write.sh — .codex/rules/default.rules left unchanged"
+        return 1
+    }
+
+    local _CODEX_SHIPPED_ERR
+    _CODEX_SHIPPED_ERR="$(mktemp "${TMPDIR:-/tmp}/aitask_codex_shipped_XXXXXX")" \
+        || _CODEX_SHIPPED_ERR=/dev/null
+
+    # Stage beside the RESOLVED destination and publish with the atomic
+    # writer: a symlinked default.rules keeps its link (the target is
+    # rewritten) and the file keeps its mode (ait_atomic_tmp copies it; `cp`
+    # onto the existing temp keeps the temp's mode).
+    local fresh=0 target="" tmp=""
+    [[ -f "$dest_file" ]] || fresh=1
+    if ! target="$(ait_atomic_resolve "$dest_file")" \
+        || ! tmp="$(ait_atomic_tmp "$target")"; then
+        _merge_codex_rules_fail "" "could not stage a candidate"
+        return 1
+    fi
+
+    if (( fresh )); then
+        if ! cp "$seed_file" "$tmp"; then
+            _merge_codex_rules_fail "$tmp" "could not copy the seed"
+            return 1
+        fi
+        if ! ait_atomic_commit "$tmp" "$target"; then
+            _merge_codex_rules_fail "" "could not write the file"
+            return 1
+        fi
         info "  Created .codex/rules/default.rules from seed"
-        return
+        _codex_report_shipped_rules "$dest_file"
+        _merge_codex_rules_cleanup
+        return 0
     fi
 
-    local tmp
-    tmp=$(mktemp "${TMPDIR:-/tmp}/aitask_codex_rules_XXXXXX")
-    cp "$dest_file" "$tmp"
+    if ! cp "$target" "$tmp"; then
+        _merge_codex_rules_fail "$tmp" "could not copy the current file"
+        return 1
+    fi
 
     local added=0
     local line helper
@@ -4547,21 +4732,79 @@ merge_codex_rules() {
         helper="$(codex_rule_helper_name "$line" || true)"
         [[ -n "$helper" ]] || continue
         if ! codex_rules_has_helper "$tmp" "$helper"; then
-            if [[ -s "$tmp" ]]; then
-                printf '\n' >> "$tmp"
+            if [[ -s "$tmp" ]] && ! printf '\n' >> "$tmp"; then
+                _merge_codex_rules_fail "$tmp" "could not append a helper rule"
+                return 1
             fi
-            printf '%s\n' "$line" >> "$tmp"
+            if ! printf '%s\n' "$line" >> "$tmp"; then
+                _merge_codex_rules_fail "$tmp" "could not append a helper rule"
+                return 1
+            fi
             added=$((added + 1))
         fi
     done < "$seed_file"
 
-    if (( added > 0 )); then
-        mv "$tmp" "$dest_file"
-        info "  Merged $added aitask rule(s) into .codex/rules/default.rules"
+    # Protective prompt rules (t2406): only the variants no active rule of the
+    # user's already decides. Unknown (unverifiable file, no Python) appends
+    # nothing: an appended prompt would override any allow rule it overlaps.
+    local protective_added=0 protective_unknown="" out="" rc=0 payload text
+    local -a protective_texts=()
+    out="$(_codex_shipped_rules append "$seed_file" "$tmp")" || rc=$?
+    if (( rc != 0 )); then
+        protective_unknown="$(head -n1 "$_CODEX_SHIPPED_ERR" 2>/dev/null)"
+        [[ -n "$protective_unknown" ]] || protective_unknown="exit $rc"
     else
-        rm -f "$tmp"
-        info "  .codex/rules/default.rules already contains aitask rules"
+        # Decode every rule first: a failure appends none of them.
+        while IFS= read -r line; do
+            [[ "$line" == APPEND:* ]] || continue
+            payload="${line#APPEND:}"
+            if ! text="$("$(_codex_toml_python)" -c 'import json,sys; print(json.loads(sys.argv[1]))' "$payload")"; then
+                protective_unknown="could not decode a rule to append"
+                protective_texts=()
+                break
+            fi
+            protective_texts+=("$text")
+        done <<< "$out"
+        # ${a[@]+...}: an empty array is "unbound" under set -u on bash < 4.4.
+        for text in ${protective_texts[@]+"${protective_texts[@]}"}; do
+            if ! _codex_append_rule_text "$tmp" "$text"; then
+                _merge_codex_rules_fail "$tmp" "could not append a protective prompt rule"
+                return 1
+            fi
+            protective_added=$((protective_added + 1))
+        done
     fi
+
+    if (( added > 0 || protective_added > 0 )); then
+        if ! ait_atomic_commit "$tmp" "$target"; then
+            _merge_codex_rules_fail "" "could not write the file"
+            return 1
+        fi
+        if (( added > 0 )); then
+            info "  Merged $added aitask helper rule(s) into .codex/rules/default.rules"
+        fi
+        if (( protective_added > 0 )); then
+            info "  Added $protective_added protective prompt rule(s) to .codex/rules/default.rules"
+        fi
+    else
+        ait_atomic_discard "$tmp"
+        info "  .codex/rules/default.rules already contains the aitask helper rules"
+    fi
+    _codex_report_shipped_rules "$dest_file" "$protective_unknown"
+    _merge_codex_rules_cleanup
+    return 0
+}
+
+# _merge_codex_rules_fail <candidate or ""> <reason> — merge_codex_rules' one
+# failure exit: discard the candidate, warn, clean up. Uses its caller's locals.
+_merge_codex_rules_fail() {
+    [[ -n "$1" ]] && ait_atomic_discard "$1"
+    warn "  Could not update .codex/rules/default.rules ($2) — left unchanged"
+    _merge_codex_rules_cleanup
+}
+
+_merge_codex_rules_cleanup() {
+    [[ "$_CODEX_SHIPPED_ERR" == /dev/null ]] || rm -f "$_CODEX_SHIPPED_ERR"
 }
 
 # --- Codex question server: opt-in decision and validated config publish (t2297) ---
@@ -4823,10 +5066,19 @@ apply_codex_config() {
     merge_mode="$mode"
     (( fresh )) && [[ "$mode" == "omit" ]] && merge_mode=remove
 
+    # t2406: a fresh `keep` is a verbatim seed copy, which would carry the
+    # ignored [[rules.prefix_rules]] tables of a stale seed copy. Only then is it
+    # sent through the merge (seed into a copy of itself), which drops them; a
+    # clean seed keeps the verbatim copy and its comments.
+    local fresh_merge=0
+    (( fresh )) && [[ "$mode" == "keep" ]] && _codex_toml_has_rules "$seed" && fresh_merge=1
+
     local -a strategies=(merge)
     [[ -n "$original" ]] && strategies=(text merge)
     for strategy in "${strategies[@]}"; do
         rc=0
+        CODEX_MERGE_RULES_DROPPED=0
+        CODEX_MERGE_RULES_REMAINING=0
         if (( fresh )); then
             cp "$seed" "$tmp" || { ait_atomic_discard "$tmp"; return 1; }
         else
@@ -4837,7 +5089,7 @@ apply_codex_config() {
                 _codex_config_text_remove "$tmp" >/dev/null 2>&1 || { rc=1; continue; }
                 ;;
             merge)
-                if (( ! fresh )) || [[ "$mode" != "keep" ]]; then
+                if (( ! fresh )) || [[ "$mode" != "keep" ]] || (( fresh_merge )); then
                     merge_codex_settings "$seed" "$tmp" "$merge_mode" || { rc=1; continue; }
                 fi
                 ;;
@@ -4866,7 +5118,39 @@ apply_codex_config() {
         return 1
     fi
     ait_atomic_commit "$tmp" "$target" || return 1
+    # Reported only now that the cleaned candidate is the published config.
+    if (( ${CODEX_MERGE_RULES_DROPPED:-0} > 0 )); then
+        info "  Dropped the framework's [[rules.prefix_rules]] tables from .codex/config.toml (Codex ignores a rules table there)."
+    fi
+    if (( ${CODEX_MERGE_RULES_REMAINING:-0} > 0 )); then
+        warn "  ${CODEX_MERGE_RULES_REMAINING} [[rules.prefix_rules]] table(s) remain in .codex/config.toml; Codex ignores a rules table there — move them to .codex/rules/default.rules as prefix_rule(...)."
+    fi
     return 0
+}
+
+# _codex_toml_has_rules <file> — 0 iff <file> parses as TOML and has a
+# top-level `rules` key (t2406). 1 when it has none; 2 when there is no parser
+# or it does not parse (callers treat 2 as "no", keeping today's behaviour).
+_codex_toml_has_rules() {
+    local py
+    py="$(_codex_toml_python)"
+    [[ -n "$py" ]] || return 2
+    "$py" - "$1" <<'PY' 2>/dev/null
+import sys
+try:
+    import tomllib
+except ImportError:
+    try:
+        import tomli as tomllib
+    except ImportError:
+        sys.exit(2)
+try:
+    with open(sys.argv[1], 'rb') as f:
+        d = tomllib.load(f)
+except Exception:
+    sys.exit(2)
+sys.exit(0 if 'rules' in d else 1)
+PY
 }
 
 # codex_questions_without_codex_setup <why> — the flags still act when the Codex
@@ -5186,7 +5470,9 @@ setup_codex_cli() {
     local seed_rules="$project_dir/aitasks/metadata/codex_rules.default.rules"
     if [[ -f "$seed_rules" ]]; then
         mkdir -p "$dest_codex/rules"
-        merge_codex_rules "$seed_rules" "$dest_codex/rules/default.rules"
+        # A failed write leaves the file unchanged and warns; the rest of the
+        # Codex step does not depend on it.
+        merge_codex_rules "$seed_rules" "$dest_codex/rules/default.rules" || true
     fi
 }
 

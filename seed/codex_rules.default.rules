@@ -1,6 +1,14 @@
-# Aitasks helper allowlist for Codex CLI.
+# Aitasks command rules for Codex CLI: the helper allowlist plus protective
+# prompt rules. Codex reads command rules only from .rules files and ignores a
+# `rules` table in .codex/config.toml (t2406).
 # Codex rules are experimental; see https://developers.openai.com/codex/rules.
 
+# Protective rules: ask before destructive commands.
+prefix_rule(pattern = ["rm", ["-rf", "-r", "-fr"]], decision = "prompt", justification = "Recursive deletion requires approval")
+prefix_rule(pattern = ["git", "push", "--force"], decision = "prompt", justification = "Force push requires approval")
+prefix_rule(pattern = ["git", "reset", "--hard"], decision = "prompt", justification = "Hard reset requires approval")
+
+# Aitasks helper allowlist.
 prefix_rule(pattern = ["./.aitask-scripts/aitask_add_model.sh"], decision = "allow", justification = "Aitasks helper script")
 prefix_rule(pattern = ["./.aitask-scripts/aitask_archive.sh"], decision = "allow", justification = "Aitasks helper script")
 prefix_rule(pattern = ["./.aitask-scripts/aitask_artifact.sh"], decision = "allow", justification = "Aitasks helper script")

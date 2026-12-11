@@ -14,20 +14,6 @@ whimsy = false
 [tui.effects]
 starfield = false
 
-# Protective rules for destructive commands.
-# Aitasks helper allow rules live in .codex/rules/default.rules.
-
-[[rules.prefix_rules]]
-pattern = [{ token = "rm" }, { any_of = ["-rf", "-r", "-fr"] }]
-decision = "prompt"
-justification = "Recursive deletion requires approval"
-
-[[rules.prefix_rules]]
-pattern = [{ token = "git" }, { token = "push" }, { token = "--force" }]
-decision = "prompt"
-justification = "Force push requires approval"
-
-[[rules.prefix_rules]]
-pattern = [{ token = "git" }, { token = "reset" }, { token = "--hard" }]
-decision = "prompt"
-justification = "Hard reset requires approval"
+# Command rules — the protective prompt rules (recursive rm, git push --force,
+# git reset --hard) and the aitasks helper allow rules — live in
+# .codex/rules/default.rules. Codex ignores a `rules` table in this file (t2406).

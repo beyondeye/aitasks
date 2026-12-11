@@ -239,10 +239,12 @@ print(d['hooks']['SessionStart'][0]['hooks'][0]['command'])" "$DIR/.codex/config
         "$(python3 -c "
 import tomllib,sys
 print(tomllib.load(open(sys.argv[1],'rb'))['profiles']['mine']['model'])" "$DIR/.codex/config.toml")"
-    assert_eq "D: the protective prefix_rules survive" "3" \
+    # Codex ignores a `rules` table in config.toml; the protective prompt rules
+    # live in .codex/rules/default.rules (t2406), so none is written here.
+    assert_eq "D: no rules table is written to config.toml" "ABSENT" \
         "$(python3 -c "
 import tomllib,sys
-print(len(tomllib.load(open(sys.argv[1],'rb'))['rules']['prefix_rules']))" "$DIR/.codex/config.toml")"
+print('present' if 'rules' in tomllib.load(open(sys.argv[1],'rb')) else 'ABSENT')" "$DIR/.codex/config.toml")"
 
     # Idempotency: deep_merge dedups list entries by str(item).
     merge_codex_settings "$PROJECT_DIR/seed/codex_config.seed.toml" "$DIR/.codex/config.toml" >/dev/null 2>&1

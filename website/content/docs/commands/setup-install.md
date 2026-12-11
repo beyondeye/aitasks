@@ -90,6 +90,25 @@ Without a terminal, `--hooks-only` refuses unless you pass `--yes`: the shortcut
 The hook only helps Claude Code agents **started after** it is installed. An agent that was already frozen without a recorded session stays view-only — you can still re-pick it if it has a task — and an agent that is running now needs a restart before its session is recorded.
 
 
+### Codex Command Rules
+
+Codex reads its command rules from `.codex/rules/default.rules`, not from `.codex/config.toml`: Codex ignores a `rules` table there. As part of the Codex step, setup merges two kinds of rule into that file:
+
+- **Allow rules** for the aitasks helper scripts, so skills can run them without asking.
+- **Prompt rules** that make Codex ask before `rm -rf`, `rm -r`, `rm -fr`, `git push --force` and `git reset --hard`. Like all Codex prefix rules, they match the start of the command only, so `git push origin main --force` is not caught.
+
+When the file already exists, setup adds only what is missing and never adds a prompt where one of your own active rules already decides that command:
+
+- A `prompt` or `forbidden` rule of yours covering the command is left as it is, silently.
+- An `allow` rule of yours keeps its decision, whether it is the same pattern, a broader one such as `["git"]`, or a more specific one such as `["rm", "-rf", "/tmp/scratch"]`. Codex applies the strictest rule that matches, so an added prompt would override it. Setup prints a `No prompt for '<command>'` line naming the command and your rule, on every run, so you can remove or narrow the rule and re-run `ait setup` to get the prompt.
+- Commented-out rules do not count.
+- If setup cannot read the file as plain `prefix_rule(...)` calls, it adds no prompt rules and says so.
+
+If `.codex/config.toml` holds the framework's own `[[rules.prefix_rules]]` tables for those three commands, setup removes them, since Codex ignores them there. Any `[[rules.prefix_rules]]` entries you added there yourself are kept, and setup warns that Codex ignores them; move them into `.codex/rules/default.rules` as `prefix_rule(...)` calls.
+
+Setup builds `.codex/` from the copies of the seed files in `aitasks/metadata/` (`codex_config.seed.toml` and `codex_rules.default.rules`). `ait upgrade` refreshes those copies, so after an upgrade run `ait setup` again to bring new rules into an existing project. If the rules copy is out of date, setup lists the prompt rules it lacks and tells you to do exactly that.
+
+
 ### Per-user root
 
 The files `ait setup` installs for your user rather than for one project — the Python venv, the optional PyPy venv, the user-scoped Python, `uv`, the `python3` wrappers, the dev-tier marker and the test map engine — live in one directory, `~/.aitasks/`. Set `AITASKS_HOME` to put it somewhere else.
