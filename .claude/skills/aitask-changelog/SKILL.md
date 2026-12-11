@@ -85,12 +85,15 @@ For each task found in Step 1:
 Group the summaries by `ISSUE_TYPE`:
 - `feature` entries under `### Features`
 - `bug` entries under `### Bug Fixes`
-- `refactor` entries under `### Improvements`
+- `enhancement` and `refactor` entries under `### Improvements`
 - `documentation` entries under `### Documentation`
 - `performance` entries under `### Performance`
 - `style` entries under `### Style Changes`
 - `test` entries under `### Tests`
 - `chore` entries under `### Maintenance`
+- `manual_verification` entries get no section — omit them. They record a
+  verification, not a change to the product (such a task commits its outcome
+  with `ait:`, so it rarely carries a `(tNN)` commit at all).
 
 Only include section headers that have entries.
 

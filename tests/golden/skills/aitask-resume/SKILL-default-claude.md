@@ -10,9 +10,10 @@ task id, it resolves the task and hands off to the shared `task-workflow`, whose
 **Step 3 Check 5** and **Re-entry Routing** (the resume engine) decide where to
 resume — plan from scratch, the implementation body, or post-implementation.
 
-It does **not** re-derive resume logic and it does **not** run gate verifiers.
-It is the seed of the future `aitask-run-gates` orchestrator: when that engine
-lands, this skill becomes its conversational front, not a second engine.
+It does **not** re-derive resume logic. It runs a gate verifier only when
+`--gate <name>` asks for one, and then through the gate orchestrator engine
+(`aitask_run_gates.sh`, the same engine `aitask-run-gates` fronts) — never a
+second engine of its own.
 
 Use `/aitask-pick <id>` for the normal user-facing flow (it also re-enters
 in-flight tasks). Reach for `/aitask-resume` when you want a direct
@@ -107,8 +108,10 @@ hand-off:
 
 - Narrate the engine's report (pass / fail / pending / error). On **pending**
   (a human gate awaiting its signal), surface the next human action and do **not**
-  self-signal — signal *creation* (`ait gate pass`) is a later child (t635_15);
-  the engine only reads a `file-touch` signal.
+  self-signal. A gate with a `signal_target` in `aitasks/metadata/gates.yaml` is
+  signed by the human with `ait gate pass <task-id> <gate>`, never by you; a gate
+  without one (e.g. `plan_approved`) has nothing to sign and is recorded only by
+  its approval prompt in the task workflow this skill hands off to.
 - The resume hand-off below proceeds regardless (running a gate does not change
   the resume target derivation).
 

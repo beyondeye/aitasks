@@ -18,7 +18,7 @@ Run QA analysis on any task — discover tests, run them, identify gaps, and cre
 
 > **Note:** Must be run from the project root directory. See [Skills overview](..) for details.
 >
-> This skill is **read-only** — it never modifies task status or claims ownership. It analyzes changes, runs tests, and optionally creates follow-up tasks for additional test coverage.
+> This skill never modifies task status or claims ownership. It analyzes changes, runs tests, and optionally creates follow-up tasks for additional test coverage. The only code it writes is tests, and only when you choose to implement the proposed tests in the session.
 
 ## Step-by-Step
 
@@ -48,7 +48,7 @@ The tier system controls analysis depth, letting you balance thoroughness agains
 - **Commit-aware analysis** — Detects commits using the `(t<N>)` pattern in commit messages, then categorizes changes to focus test proposals on modified code
 - **Auto-detection** — When neither `test_command` nor `lint_command` is configured, the skill looks for `tests/test_*.sh` files, a `pytest.ini`, a `package.json` test script or a `Makefile` test target, and runs the test runner it found and the test files it matched to the changed source files
 - **Tiered depth** — Quick tier for fast smoke tests, Standard for regular gap analysis, Exhaustive for critical-path verification with evidence tables
-- **Regression hints** — For bug-fix tasks (`issue_type: bug`), generates specific regression test suggestions following the red-green verification cycle
+- **Regression hints** — For bug-fix tasks (`issue_type: bug`), generates specific regression test suggestions following the red-green verification cycle. The failing run happens in a separate copy of the repository with the fix reverted, so your checkout and other sessions' work are not touched. A failing result counts only when the fix reverted cleanly and the test failed on the check it was written for
 - **Follow-up task integration** — Creates follow-up test tasks through the standard task creation pipeline, labelled `testing` and `qa` and grouped with the analyzed task's topic. The follow-up depends on no other task
 
 ## Configuration

@@ -146,7 +146,7 @@ Use `AskUserQuestion`:
    (`main` is shared by every session in this checkout — see "Never instruct a
    bare `git commit` on `main`" in `aidocs/framework/skill_authoring_conventions.md`.)
 
-7. **If in batch non-autocommit mode**: do not commit and do not stage — record
+6. **If in batch non-autocommit mode**: do not commit and do not stage — record
    `aireviewguides/<relative_path>` for Step 12, which commits the whole batch by
    name.
 

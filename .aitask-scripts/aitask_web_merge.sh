@@ -13,6 +13,7 @@
 #   ./.aitask-scripts/aitask_web_merge.sh destination  # Check the merge destination
 #   ./.aitask-scripts/aitask_web_merge.sh publish-main # Check, then push the checked commit
 #   ./.aitask-scripts/aitask_web_merge.sh publish-data # Push only the task-data branch
+#   ./.aitask-scripts/aitask_web_merge.sh publish-data --data-only # ...never main, even in legacy mode
 #   ./.aitask-scripts/aitask_web_merge.sh cleanup <branch> <branch_tip>
 #                                                      # Verify publication, then delete
 #                                                      # the web branch under a lease
@@ -96,6 +97,14 @@ Subcommands:
                 refspecs are configured; an upstream that is the primary branch
                 is refused (target_is_primary). In
                 legacy mode (task data on main) it runs publish-main instead.
+  publish-data --data-only
+                The same, but only ever the framework's task data: never
+                publish-main, and refused (exit 1, nothing pushed) unless the
+                data worktree is this repository's own with aitask-data checked
+                out and an aitask-data upstream. Refusals: no_data_worktree,
+                data_worktree_invalid:<check>, data_worktree_mismatch,
+                data_branch_not_aitask_data:<branch>,
+                data_upstream_not_aitask_data:<remote>/<branch>.
                 Output (one line): PUBLISHED_DATA:<remote>|<branch>|<sha>
                 (exit 0) | PUBLISH_DATA_REFUSED:<reason> (exit 1, nothing
                 pushed) | PUBLISH_DATA_FAILED:<rc>:<remote>|<branch> (exit 1)
@@ -502,14 +511,44 @@ data_upstream() {
 # refspec (or push.default=matching) set for the code would also push main
 # there, unchecked. Legacy mode keeps the task data on main: publish-main is the
 # push that publishes it, with its check.
+# --data-only: a caller that must never publish a code branch (aitask-wrap,
+# whose code commit stays local) gets a refusal instead of that fallback, and
+# the data worktree must pass ait_data_dir_for_checkout (the framework's own
+# worktree of this repository, aitask-data checked out); the pushed commit is
+# refs/heads/aitask-data and the target its origin counterpart. All of it is
+# decided here, at push time, so a data worktree that disappeared or changed
+# after the caller's own check cannot turn into a push of a code branch.
 cmd_publish_data() {
+    local data_only=0
+    case "${1:-}" in
+        "") ;;
+        --data-only) data_only=1; shift ;;
+        *) echo "PUBLISH_DATA_REFUSED:usage:unknown_argument"; exit 1 ;;
+    esac
+    [[ $# -eq 0 ]] || { echo "PUBLISH_DATA_REFUSED:usage:unknown_argument"; exit 1; }
     # shellcheck source=lib/task_utils.sh disable=SC1091
     source "$SCRIPT_DIR/lib/task_utils.sh"
     _ait_detect_data_worktree
-    [[ "$_AIT_DATA_WORKTREE" != "." ]] || cmd_publish_main   # always exits
-    local why head rc=0
+    if [[ "$_AIT_DATA_WORKTREE" == "." ]]; then
+        [[ "$data_only" -eq 0 ]] || { echo "PUBLISH_DATA_REFUSED:no_data_worktree"; exit 1; }
+        cmd_publish_main   # always exits
+    fi
+    local why head rc=0 wt_canon
+    if [[ "$data_only" -eq 1 ]]; then
+        ait_data_dir_for_checkout "$PWD" >/dev/null \
+            || { echo "PUBLISH_DATA_REFUSED:data_worktree_invalid:${AIT_DATA_DIR_ERR:-unknown}"; exit 1; }
+        wt_canon=$(ait_canon_path "$_AIT_DATA_WORKTREE") || wt_canon=""
+        [[ -n "$wt_canon" && "$wt_canon" == "$AIT_DATA_DIR" ]] \
+            || { echo "PUBLISH_DATA_REFUSED:data_worktree_mismatch"; exit 1; }
+    fi
     why=$(data_upstream) || { echo "PUBLISH_DATA_REFUSED:${why}"; exit 1; }
     data_upstream >/dev/null
+    if [[ "$data_only" -eq 1 ]]; then
+        [[ "$DBRANCH" == "$AIT_DATA_BRANCH_NAME" ]] \
+            || { echo "PUBLISH_DATA_REFUSED:data_branch_not_aitask_data:${DBRANCH}"; exit 1; }
+        [[ "$DMERGE" == "refs/heads/${AIT_DATA_BRANCH_NAME}" ]] \
+            || { echo "PUBLISH_DATA_REFUSED:data_upstream_not_aitask_data:${DREMOTE}/${DMERGE#refs/heads/}"; exit 1; }
+    fi
     # The task data never publishes onto the primary branch: that target is
     # publish-main's, behind its check.
     local primary
@@ -802,7 +841,7 @@ main() {
         cmd_publish_main           # always exits
     fi
     if [[ $# -gt 0 && "$1" == "publish-data" ]]; then
-        cmd_publish_data           # always exits
+        cmd_publish_data "${@:2}"  # always exits
     fi
     if [[ $# -gt 0 && "$1" == "remote-tip" ]]; then
         [[ $# -eq 2 && -n "$2" ]] || { echo "REMOTE_TIP_UNREADABLE:usage (expected: remote-tip <branch>)"; exit 1; }

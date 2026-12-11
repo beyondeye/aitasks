@@ -663,6 +663,55 @@ echo x > "$ROOT/legacy/x.txt" && git -C "$ROOT/legacy" add x.txt && git -C "$ROO
 lhead=$(git -C "$ROOT/legacy" rev-parse HEAD)
 assert_eq "AD: legacy mode publishes main through publish-main" "PUBLISHED:origin|main|$lhead" \
     "$(cd "$ROOT/legacy" && ./.aitask-scripts/aitask_web_merge.sh publish-data 2>/dev/null)"
+# --data-only never falls back to publish-main: the same legacy layout (and a
+# data worktree that vanished after the caller's check, which detects the same
+# way) is refused with nothing pushed.
+echo y > "$ROOT/legacy/y.txt" && git -C "$ROOT/legacy" add y.txt && git -C "$ROOT/legacy" commit --quiet -m y
+main_before=$(git --git-dir="$ROOT/origin.git" rev-parse main)
+out=$(cd "$ROOT/legacy" && ./.aitask-scripts/aitask_web_merge.sh publish-data --data-only 2>/dev/null) || true
+assert_eq "AD: --data-only refuses when there is no task-data worktree" "PUBLISH_DATA_REFUSED:no_data_worktree" "$out"
+assert_eq "AD: ... main is not pushed" "$main_before" "$(git --git-dir="$ROOT/origin.git" rev-parse main)"
+setup
+dhead=$(git -C "$D" rev-parse HEAD); main_before=$(git --git-dir="$ROOT/origin.git" rev-parse main)
+assert_eq "AD: --data-only publishes the task-data branch when it exists" "PUBLISHED_DATA:origin|aitask-data|$dhead" "$(wm publish-data --data-only)"
+assert_eq "AD: ... main is not pushed" "$main_before" "$(git --git-dir="$ROOT/origin.git" rev-parse main)"
+mv "$D" "$D.moved"
+out=$(wm publish-data --data-only) || true
+assert_eq "AD: --data-only refuses once the data worktree has moved away" "PUBLISH_DATA_REFUSED:no_data_worktree" "$out"
+assert_eq "AD: ... main is not pushed" "$main_before" "$(git --git-dir="$ROOT/origin.git" rev-parse main)"
+out=$(wm publish-data) || true
+assert_contains "AD control: without --data-only the moved worktree falls back to publish-main" "PUBLISHED:origin|main|" "$out"
+mv "$D.moved" "$D"
+out=$(wm publish-data --bogus) || true
+assert_eq "AD: an unknown argument is refused" "PUBLISH_DATA_REFUSED:usage:unknown_argument" "$out"
+# --data-only pushes only the framework's aitask-data: another branch checked
+# out in the data worktree, an aitask-data upstream elsewhere, or a data
+# directory from another repository is refused before any push.
+rel_ref() { git --git-dir="$ROOT/origin.git" rev-parse -q --verify refs/heads/release || echo none; }
+setup
+git -C "$D" checkout --quiet -b release
+git -C "$D" config branch.release.remote origin && git -C "$D" config branch.release.merge refs/heads/release
+out=$(wm publish-data --data-only) || true
+assert_eq "AD: --data-only refuses another branch in the data worktree" "PUBLISH_DATA_REFUSED:data_worktree_invalid:data-wrong-branch" "$out"
+assert_eq "AD: ... origin has no release branch" "none" "$(rel_ref)"
+out=$(wm publish-data) || true
+assert_eq "AD control: without --data-only that branch is published" "PUBLISHED_DATA:origin|release|$(git -C "$D" rev-parse HEAD)" "$out"
+setup
+git -C "$D" config branch.aitask-data.merge refs/heads/release
+out=$(wm publish-data --data-only) || true
+assert_eq "AD: --data-only refuses an aitask-data upstream that is not aitask-data" "PUBLISH_DATA_REFUSED:data_upstream_not_aitask_data:origin/release" "$out"
+assert_eq "AD: ... origin has no release branch" "none" "$(rel_ref)"
+out=$(wm publish-data) || true
+assert_eq "AD control: without --data-only that upstream is pushed" "PUBLISHED_DATA:origin|release|$(git -C "$D" rev-parse HEAD)" "$out"
+setup
+git -C "$L" worktree remove --force "$D"
+git init --quiet -b aitask-data "$D" && git -C "$D" commit --quiet --allow-empty -m foreign
+git -C "$D" remote add origin "$ROOT/origin.git"
+git -C "$D" config branch.aitask-data.remote origin && git -C "$D" config branch.aitask-data.merge refs/heads/aitask-data
+data_before=$(git --git-dir="$ROOT/origin.git" rev-parse aitask-data)
+out=$(wm publish-data --data-only) || true
+assert_eq "AD: --data-only refuses a data directory from another repository" "PUBLISH_DATA_REFUSED:data_worktree_invalid:data-other-repository" "$out"
+assert_eq "AD: ... origin's aitask-data is untouched" "$data_before" "$(git --git-dir="$ROOT/origin.git" rev-parse aitask-data)"
 
 echo "=== W: full branch refs and configured remotes ==="
 setup; publish_all

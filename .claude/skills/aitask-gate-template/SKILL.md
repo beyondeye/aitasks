@@ -57,12 +57,15 @@ disagree, the orchestrator appends an `error` malformed-correction and the run i
 treated as `error` — the exit code wins.
 
 **A verifier MUST:**
-1. Read the task file for context.
-2. Run its verification logic.
-3. Write full output to `.aitask-gates/<task-id>/<gate>_<run-id>.log`.
-4. Append its terminal block via `aitask_gate.sh append` (never edit the task
-   markdown directly), reusing `<run-id>`.
-5. `exit` the right code.
+1. Run its verification logic (reading the task file only when the check needs
+   task context — the scaffold below does not).
+2. Write full output to `.aitask-gates/<task-id>/<gate>_<run-id>.log`.
+3. `exit` the code for its result.
+
+Appending the terminal block is optional (see the MAY above): when the verifier
+appends nothing, the orchestrator appends one from the exit code. When it does
+append, it uses `aitask_gate.sh append` (never an edit of the task markdown),
+reusing `<run-id>` — as the scaffold does.
 
 **A verifier MUST NOT:**
 - Modify the task frontmatter.

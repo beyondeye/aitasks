@@ -36,15 +36,49 @@ When the target task has `issue_type: bug` in its frontmatter, add a **Regressio
 
 - **Red-green verification cycle:**
   1. Write a test that reproduces the original bug (expected to fail without the fix)
-  2. Verify the test fails when the fix is reverted (`git stash` or comment out fix)
-  3. Verify the test passes with the fix in place
+  2. Verify the test fails without the fix — in a **standalone scratch clone**
+     (recipe below), never in the shared checkout
+  3. Verify the test passes with the fix in place, in the normal checkout
 
 - Include this as a specific, actionable recommendation in the test plan
 
+**Red side — standalone scratch clone.** Never `git stash` or temporarily revert
+the fix in this checkout: other sessions share it, so a stash takes their
+uncommitted edits and a temporary revert exposes them to broken code. Never use
+a worktree of this repository either — even one not given the data layout
+resolves the primary checkout's live `.aitask-data`, so a test that calls a
+task-writing helper or `./ait git` would still reach live task records. Use a
+clone with its own `.git`, outside the repository:
+
+```bash
+red="<scratch-dir>/qa-red"
+git clone --quiet --no-hardlinks "$(git rev-parse --show-toplevel)" "$red"
+git -C "$red" remote remove origin    # nothing can push back to this repository
+git -C "$red" checkout --quiet --detach "$(git rev-parse HEAD)"
+```
+
+The clone has no `.aitask-data`, so task helpers inside it act on the clone
+alone. A test that needs task data builds scratch-owned fixtures there.
+
+1. **Establish a verified buggy state.** The fix commits come from Step 2b's
+   `git log --all` search, so HEAD may not contain them. Every fix commit must
+   be an ancestor of HEAD (`git merge-base --is-ancestor <commit> HEAD`), and
+   `git -C "$red" revert --no-commit <fix commits, newest first>` must apply
+   without conflicts. No fix commits, a commit outside HEAD, or a conflict
+   leaves the red side **unverified** — say which, and do not improvise
+   another baseline.
+2. Copy the new test into the clone and run it there. It is **red** only when it
+   fails on the regression assertion it was written for. A build error, an
+   import or setup failure, or a different assertion leaves it **unverified**.
+   If it passes, the test does not catch the bug.
+3. Remove the clone (`rm -rf "$red"` — a directory this run created).
+4. Report one of: verified (red on the expected assertion, green with the fix),
+   does not catch the bug, or unverified (\<reason\>).
+
 **When `tier = e`:** If the user selects "Implement tests now" in Step 5b, prompt them to actually perform the red-green cycle:
 - Write the regression test first
-- Offer to temporarily revert the fix to verify the test catches the bug
-- Restore the fix and confirm the test passes
+- Offer to run the red side in a standalone scratch clone, using the recipe above
+- Confirm the test passes with the fix in the normal checkout
 
 ### Edge case brainstorming `[Tier: e]`
 

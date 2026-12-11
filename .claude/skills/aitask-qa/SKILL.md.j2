@@ -106,5 +106,4 @@ The following procedures are in individual files — read on demand when referen
 - The commit detection pattern `(t<N>)` uses parentheses as delimiters to avoid partial matches
 - Profile keys: `qa_mode`, `qa_run_tests`, `qa_tier` control automation level and analysis depth
 - When no commits are found, the skill falls back to plan-file analysis
-- This skill does NOT modify task status or claim ownership — it is read-only analysis
-- The skill replaces the tightly-coupled test-followup-task procedure (formerly Step 8b in task-workflow, now deprecated)
+- This skill does NOT modify task status or claim ownership. Its one path that writes code is Step 5b "Implement tests now", which writes and commits tests; the other paths only export a test plan or create a follow-up task

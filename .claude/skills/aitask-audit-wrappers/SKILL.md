@@ -189,10 +189,15 @@ Re-run helper discovery + audit. If any `MISSING:` lines remain (excluding entri
 
 Structured stdout lines emitted by the helper:
 
-| Prefix | Meaning |
-|---|---|
-| `GAP:<tree>:<skill>` | Wrapper missing in `<tree>` for `<skill>` |
-| `WROTE:<path>` | Wrapper file written |
+| Prefix | Emitted by | Meaning |
+|---|---|---|
+| `GAP:<tree>:<skill>` | `discover` | Wrapper missing in `<tree>` for `<skill>` |
+| `WROTE:<path>` | `apply-wrapper` | Wrapper file written |
+| `HELPER:<basename>` | `discover-helpers` | Helper script invoked by some skill or shared procedure (never-allow-listed helpers are always included) |
+| `MISSING:<touchpoint>:<helper>` | `audit-helper-whitelist` | Helper not whitelisted in that touchpoint |
+| `FORBIDDEN:<touchpoint>:<helper>` | `audit-helper-whitelist` | Never-allow-listed helper has an allow entry there — remove it by hand |
+| `FORBIDDEN:<touchpoint>:<helper>:unverified` | `audit-helper-whitelist` | Touchpoint file could not be analysed — inspect it by hand |
+| `WROTE:<touchpoint>:<helper>:<file>` | `apply-helper-whitelist` | Whitelist entry written |
 
 All subcommands exit 0 unless catastrophic. Errors go to stderr.
 

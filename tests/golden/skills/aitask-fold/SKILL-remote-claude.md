@@ -58,7 +58,7 @@ Use `AskUserQuestion`:
 - Header: "Primary"
 - Options: Each selected task with filename as label and a brief summary as description
 
-**Pagination:** If more than 4 tasks are selected, paginate with the same pattern as Step 1c.
+**Pagination:** If more than 4 tasks are selected, show 3 per page plus a "Show more tasks" option (description: "Show next batch of tasks (N more available)") while more remain, and up to 4 on the last page. This is a single choice: selecting a task ends the prompt, and that task is the primary.
 
 ### Step 3: Merge Content and Mark Folded Tasks
 

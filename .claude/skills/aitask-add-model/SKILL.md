@@ -258,7 +258,8 @@ string but are NOT patched by this skill:
   - website/content/docs/tuis/codebrowser/how-to.md  (states the qa default)
 
   claudecode promotions only:
-  - aidocs/codeagents/claudecode_tools.md:5     (display name + cli_id)
+  - aidocs/codeagents/claudecode_tools.md       (the **Model:** header line:
+                                                 display name + cli_id)
   - .aitask-scripts/lib/roadmap_run.py          (run() agent_string default
                                                  + --agent-string argparse default)
   - website/content/docs/tuis/syncer/_index.md  (matrix-cell examples of the
@@ -271,8 +272,8 @@ reasons, so do not assume a green run:
   - tests/test_codeagent.sh
   - tests/test_codeagent_work_report.sh
 
-Broader audit: aidocs/framework/model_reference_locations.md — currently
-stale; where it disagrees with this list, this list is authoritative.
+Background: aidocs/framework/model_reference_locations.md records the
+original audit; where it disagrees with this list, this list is authoritative.
 ```
 
 Skip this block for add-only mode (nothing beyond the registry changed).

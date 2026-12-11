@@ -305,10 +305,49 @@ Parse the script output and handle structured lines:
 
 #### 4e: Push
 
+Publish the **task-data ref only**. Never run a bare `git push`: `main` is shared
+by every session in this checkout, so it would publish their local commits too.
+Never run `./ait git push` here either: it is a bare push from the task-data
+worktree, and that worktree shares the code checkout's git config, so a
+`remote.<name>.push` refspec or `push.default=matching` would publish `main`
+from there as well.
+
 ```bash
-git push
-./ait git push
+code_top=$(git rev-parse --show-toplevel) || code_top=""
+data_top=$(./ait git rev-parse --show-toplevel) || data_top=""
+if [ -z "$code_top" ] || [ -z "$data_top" ]; then
+  echo "PUSH_SKIPPED:layout_unknown"
+elif [ "$code_top" != "$data_top" ]; then
+  ./.aitask-scripts/aitask_web_merge.sh publish-data --data-only
+else
+  echo "PUSH_SKIPPED:no_separate_task_data_branch"
+fi
 ```
+
+`./ait git` passes straight through to plain git when the task data lives on
+the code branch (legacy mode), so two successful lookups that return the same
+toplevel mean there is no separate task-data branch. `publish-data` is never
+called then: in that layout it would publish `main` itself. A lookup that fails
+says nothing about the layout, so it is reported as unknown. `--data-only`
+makes the publisher check the layout again at push time and refuse, with nothing
+pushed, unless the task data is this repository's own `aitask-data` worktree
+with `aitask-data` checked out and an `aitask-data` upstream. So a worktree that
+is gone or changed by then is never published as a code branch. Parse the one line:
+
+- `PUBLISHED_DATA:<remote>|<branch>|<sha>` — the task data was pushed.
+- `PUBLISH_DATA_REFUSED:<reason>` — refused **before any push attempt**; nothing
+  was sent. Report the reason.
+- `PUBLISH_DATA_FAILED:<rc>:…` — **the push failed and publication is
+  unconfirmed**: with several push URLs, one endpoint may have been updated
+  before another failed. Show git's output; never report this as "not pushed".
+- `PUSH_SKIPPED:no_separate_task_data_branch` — nothing was pushed. The task
+  data lives on the code branch, so the archive commit is there too, and
+  publishing it is the user's call, together with the code commit.
+- `PUSH_SKIPPED:layout_unknown` — nothing was pushed: a toplevel lookup failed,
+  so it is not known where the task data lives. Say that, and make no claim
+  about which branch holds the archive commit.
+
+The code commit from 4c is never pushed by this skill — it stays local.
 
 ### Step 5: Summary
 
@@ -321,7 +360,8 @@ Display the final summary:
 - Plan: aiplans/archived/p<N>_<name>.md
 - Code commit: <hash> — <issue_type>: <description> (t<N>)
 - Archive commit: <hash>
-- Pushed to remote
+- Task data: <pushed to <remote>/<branch> | not pushed (refused: <reason>) | push failed, publication unconfirmed (<rc>) | not pushed (no separate task-data branch) | not pushed (task-data layout unknown)>
+- Code commit: local — push it when ready
 ```
 
 ### Step 6: Satisfaction Feedback

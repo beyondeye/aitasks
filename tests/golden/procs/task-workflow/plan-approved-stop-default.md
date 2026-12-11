@@ -15,10 +15,9 @@ sites share it:
 
 Every one of them approved the plan and then chose — or was told — to stop, so
 each owes the ledger the same record and the workspace the same release. Keeping the sequence in one
-file is deliberate: it previously lived inline in `planning.md`, and
-`remote-drift-check.md` reproduced only that branch's *numbered* steps — silently
-dropping the gate recording that sat above the list (t1380 Defect 1). A
-reference cannot drop a step the way a copy can. For the same reason the steps
+file is deliberate: a caller that reproduced only the numbered steps would drop
+the gate recording above them, and a reference cannot drop a step the way a copy
+can. For the same reason the steps
 below are **bullets, not a numbered list**: nothing here can read as "optional
 preamble" to a numbered sequence.
 

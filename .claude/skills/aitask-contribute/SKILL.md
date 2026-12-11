@@ -298,7 +298,7 @@ your Co-authored-by attribution will be preserved in implementation commits.
 - **`--target project` flag:** In project mode, all `aitask_contribute.sh` invocations include `--target project`. This switches area listing to read from `code_areas.yaml`, uses `git diff main` for change detection, and targets the project's own repo for issue creation.
 - **`--parent` flag:** Used for hierarchical drill-down in project mode. `--list-areas --target project --parent <area>` returns only children of the specified area.
 - **Dynamic area updates:** When the user selects "Other (unlisted area)" during project-mode contribution, the new area is added to `code_areas.yaml` after the contribution completes. This keeps the code map up-to-date without requiring a full rescan.
-- **Project mode output:** `--list-areas --target project` outputs `MODE:project` + `TARGET:project` + `AREA|<name>|<path>|<description>|<parent>` lines (4 fields per AREA, unlike framework mode's 3 fields). The parent field is empty for top-level areas.
+- **Project mode output:** `--list-areas --target project` outputs `MODE:project` + `TARGET:project` + `AREA|<name>|<path>|<description>|<parent>` lines: four fields after the `AREA` tag — name, path, description, parent — where framework mode has three (name, dirs, description). The parent field is empty for top-level areas.
 - This skill creates issues on repositories (GitHub by default, also supports GitLab and Bitbucket via `--source`) — it does NOT create local aitasks
 - The script supports three platforms: GitHub (`gh` CLI), GitLab (`glab` CLI), and Bitbucket (`bkt` CLI)
 - When using a non-default platform, pass `--source gitlab` or `--source bitbucket` to all script invocations

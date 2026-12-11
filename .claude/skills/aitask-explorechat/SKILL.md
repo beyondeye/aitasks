@@ -1,6 +1,6 @@
 ---
 name: aitask-explorechat
-description: Chat-native explore flow for a bug report — machine-spawned by the chatlink gateway, every decision routed through the file-spool Q&A relay instead of AskUserQuestion, ending in a task-creation payload.json. Not a user task command.
+description: Chat-native explore flow for a bug report — machine-spawned by the chatlink gateway, every decision routed through the file-spool Q&A relay instead of AskUserQuestion, ending in a task-creation payload.json. User-invocable only so the gateway can start it as a slash command; not for direct use.
 user-invocable: true
 ---
 

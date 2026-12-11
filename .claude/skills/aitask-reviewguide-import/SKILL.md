@@ -143,7 +143,7 @@ Based on the content analysis and transformed content, assign metadata:
 
 **`description`:** One-line description of what the guide checks during review (e.g., "Check React component patterns, hooks usage, and performance pitfalls").
 
-**`reviewtype`:** Select the single best-fitting value from `reviewtypes.txt`. Strongly prefer existing values. The available types are: `bugs`, `code-smell`, `conventions`, `deprecations`, `performance`, `security`, `style`.
+**`reviewtype`:** Select the single best-fitting value from the `reviewtypes.txt` read above. Strongly prefer existing values.
 
 **`reviewlabels`:** Select 3-6 values from `reviewlabels.txt` that describe the guide's distinct topics. Each label should correspond to a theme covered in the content. Strongly prefer existing labels.
 

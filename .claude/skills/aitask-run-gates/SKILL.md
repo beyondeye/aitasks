@@ -18,30 +18,37 @@ asked to run a gate.
 
 ### Step 0: Parse arguments
 
-Invocation: `/aitask-run-gates <task-id> [--gate <name>] [--dry-run]`
+Invocation: `/aitask-run-gates <task-id> [--gate <name> | --dry-run]`
 
 - `<task-id>` (**required**) — a parent id (`16`) or child id (`16_2`).
-- `--gate <name>` (optional) — force-run a single gate: re-runs it even if it
-  already passed and overrides its retry budget, provided its predecessors are
-  satisfied. Ignores parallel fan-out.
+- `--gate <name>` (optional) — force-run a single gate, **only when the user
+  asks for it**: re-runs it even if it already passed and ignores its retry
+  budget, provided its predecessors are satisfied. Ignores parallel fan-out.
+  Because it bypasses the budget, it is never a retry loop you drive yourself.
 - `--dry-run` (optional) — report the decision tree (unlocked / machine / human
   sets) without running any verifier or appending to the ledger.
 
+`--gate` and `--dry-run` are never combined: the engine has no read-only path
+for a force-run, so it would run the verifier and write the ledger anyway. If
+both are given, display "`--gate` cannot be combined with `--dry-run`: a forced
+gate run has no preview." and stop.
+
 If no `<task-id>` is given, display
-`Usage: /aitask-run-gates <task-id> [--gate <name>] [--dry-run]` and stop.
+`Usage: /aitask-run-gates <task-id> [--gate <name> | --dry-run]` and stop.
 
 ### Step 1: Run the engine
 
 Shell the wrapper, forwarding the parsed flags verbatim:
 
 ```bash
-./.aitask-scripts/aitask_run_gates.sh run <task-id> [--gate <name>] [--dry-run]
+./.aitask-scripts/aitask_run_gates.sh run <task-id> [--gate <name> | --dry-run]
 ```
 
 The engine reads the task's declared `gates:` and `aitasks/metadata/gates.yaml`,
 derives current state from the `## Gate Runs` ledger, computes the unlocked set,
 runs the unlocked **machine**-gate verifiers in parallel within their retry
-budgets (`max_parallel_gates` from the active profile), observes **human** gates
+budgets (`max_retries` per gate in `aitasks/metadata/gates.yaml`;
+`max_parallel_gates` from the active profile caps how many run at once), observes **human** gates
 (appends `pass` if the `file-touch` signal exists, else `pending` — it NEVER
 self-signals), applies the stopping heuristic for deterministic repeated
 failures, and stops. All state is derived from the ledger; the engine makes no
@@ -62,11 +69,16 @@ Relay the engine's report to the user and interpret it:
   <id>` Check 4, or the normal post-implementation flow). Do **not** auto-apply
   `status: Done`.
 - **A gate reports `pending` (human)** — a human gate is awaiting its signal.
-  Explain the next human action: the reviewer creates the signal target (the
-  `signal_target` path in `aitasks/metadata/gates.yaml`). **Do NOT create the
-  signal yourself, suggest automating it, or bypass it** — this is a
-  non-negotiable autonomy control. Signal *creation* tooling (`ait gate pass`)
-  arrives in a later child (t635_15); for now, surface the pending state and stop.
+  **Do NOT create the signal yourself, suggest automating it, or bypass it** —
+  this is a non-negotiable autonomy control. Explain the next human action,
+  which depends on the gate's entry in `aitasks/metadata/gates.yaml`:
+  - **It has a `signal_target`** (e.g. `review_approved`, `merge_approved`): the
+    human signs it with `ait gate pass <task-id> <gate>` — their command, never
+    yours. Surface the pending state, name that command, and stop.
+  - **It has no `signal_target`** (an attended-only checkpoint, e.g.
+    `plan_approved`): there is nothing to sign — `ait gate pass` refuses it. Its
+    pass is recorded only by the matching approval prompt of the task workflow,
+    which `/aitask-pick <id>` or `/aitask-resume <id>` re-enters. Say so and stop.
 - **A gate reports `exhausted` (retry budget / stopping heuristic)** — the
   machine gate failed deterministically. Point the user at `ait gate log
   <task-id> <gate>` for the sidecar log, and explain that a code fix + re-run is
