@@ -45,6 +45,6 @@ Find out what the crash check, `harvest all` and the frozen reconcile cost durin
 
 ## Not in scope
 
-- The refresh's trail drift calls (about 20–26 CPU-s per pass). t2444 covers them and records how to cut them ("What would reopen this"). On the measured (sampled, lower-bound) figures, the per-run dedupe would remove about 12 CPU-s and leave window C at about 0.145 cores: a scenario, not a bound.
+- The refresh's trail drift calls (about 20–26 CPU-s per pass). t2444 covers them and records how to cut them ("What would reopen this"). On the measured (sampled, lower-bound) figures, even if the per-run dedupe avoided every direction-worker call (about 12 CPU-s; their overlap with the item worker's trails was not measured), window C would be left at about 0.145 cores: a scenario, not a bound.
 - The passes that do no observed work, and the client-path launch rate: t2491.
 - The other projects' monitors running pre-t2443 framework copies: t2482 and upgrading those copies.
