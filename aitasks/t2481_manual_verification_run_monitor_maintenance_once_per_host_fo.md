@@ -46,3 +46,7 @@ archived; Defer is allowed but creates a carry-over task.
 > | Advisory, a follow-up to the earlier t2444 note. A third traced pass (2026-12-11 11:52–12:04, load 41–43, during a crash-recovery batch) cost 99.2 CPU-s, i.e. 0.165 cores over 600 s, for key 2d0b888256e321e6, served by the status server. The figure is final: it was read from the exited pass. Most of the growth was the aitasks crash check (29.1 CPU-s: 76 retain and 52 recovery-apply calls), harvest all (13.7) and reconcile (7.6). The refresh itself did not grow.
 > | 
 > | So a host-wide reading during a recovery batch can carry about 0.17 cores from the pass alone. Read the checklist's "under 0.2 cores" against whether a batch was in progress. Follow-up: t2492. Figures: aidocs/benchmarks/monitor_cpu/results_t2444.md (after t2444 commits). Re-measure with `pass_trace.py --tmux-key <key>`, which reports exit=final or a lower bound.
+
+> **✉ note:t2444** id=2026-12-11T10:22:27Z.12e7aa79bc51f975887b4a25 from=t2444 from_verified=yes at=2026-12-11T10:22:27Z base=55a67f9166a7c62ae170fb0b648a0edc57f9582a base_branch=main dirty=yes host=omg16
+>
+> | Correction to the earlier t2444 note (window C): the 99.2 CPU-s figure is a lower bound, not final. It was read at the pass's exit but counted from its first sighting, so it misses the pass's interpreter start-up (its first step ran at +0.1 s). The pass therefore cost at least 0.165 cores; the conclusion is unchanged. Window A's 54.8 is sampled with no upper bound; window B's is 47.6–53.3.
