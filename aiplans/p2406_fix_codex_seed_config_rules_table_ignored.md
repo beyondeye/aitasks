@@ -546,7 +546,8 @@ workflow. The commit is `bug: Move Codex protective rules into default.rules
   committed through the guard (`5cdc5e42b`, `GUARD:clean`). Two pre-existing findings are recorded with
   "left as is" dispositions: setup-install.md's older sections use em-dash connectors, and
   installation/_index.md sets no `depth`.
-- **Issues encountered:** none. Shellcheck output on `aitask_setup.sh` is unchanged (all hits are in
+- **Issues encountered:** none.
+- **Upstream defects identified:** None Shellcheck output on `aitask_setup.sh` is unchanged (all hits are in
   untouched code).
 - **Key decisions:** an unverifiable rules file (anything other than literal top-level `prefix_rule()`
   calls) gets no protective rules, because appending under uncertainty is how a user's allow rule gets
