@@ -358,3 +358,47 @@ None identified.
 
 (Item 18's pruning mechanism is deliberately left to its existing owner t1581.
 That is stated above, so it is visible at approval rather than being a coverage gap.)
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-11 10:05)
+- **Requested by user:** three verified concerns — wrap mapped a failed toplevel lookup to `no_separate_task_data_branch` and claimed the archive was on the code branch; `aitask-run-gates` advertised `--gate` with `--dry-run` although the engine runs a forced gate before its dry-run check; the pending-human bullet still opened with "the reviewer creates the signal target".
+- **Changes made:** wrap 4e emits `PUSH_SKIPPED:layout_unknown` on a failed lookup and makes no branch claim (Step 5 gained "not pushed (task-data layout unknown)"); run-gates makes the two flags mutually exclusive and stops with a message when both are given; the blanket sentence is removed, keeping the self-signing prohibition and the two `signal_target` cases.
+- **Files affected:** `.claude/skills/aitask-wrap/SKILL.md.j2`, `.claude/skills/aitask-run-gates/SKILL.md`, wrap goldens (claude + codex).
+- **Concern resolutions:** wrap page claims re-checked (still true); no other page touched.
+
+### Change Request 2 (2026-12-11 10:20)
+- **Requested by user:** wrap's pre-check cannot stop `publish-data` from falling back to `cmd_publish_main` when its own re-detection resolves `.` (reproduced by moving the data worktree after the check).
+- **Changes made:** `aitask_web_merge.sh publish-data --data-only` — with no task-data worktree it refuses (`no_data_worktree`) instead of running `publish-main`; unknown arguments refused; unflagged behaviour unchanged. Wrap 4e calls it. Tests in `tests/test_web_merge_cleanup.sh` AD (legacy, present, moved-away + pre-fix control that publishes main, unknown arg).
+- **Files affected:** `.aitask-scripts/aitask_web_merge.sh`, `tests/test_web_merge_cleanup.sh`, `.claude/skills/aitask-wrap/SKILL.md.j2`, wrap goldens.
+
+### Change Request 3 (2026-12-11 10:35)
+- **Requested by user:** under `--data-only`, `data_upstream` used whatever branch was checked out in `.aitask-data` (reproduced: `release` checked out → `PUBLISHED_DATA:origin|release|…`).
+- **Changes made:** strict path runs `ait_data_dir_for_checkout` (`lib/data_symlinks.sh:189`: same repository, worktree root, `aitask-data` checked out) → `data_worktree_invalid:<check>`; the detected worktree must equal the validated dir → `data_worktree_mismatch`; after reading the upstream, source branch must be `aitask-data` (`data_branch_not_aitask_data:`) and target `refs/heads/aitask-data` (`data_upstream_not_aitask_data:` — stricter than the framework, which leaves a non-standard upstream alone). Tests: wrong branch, wrong upstream (each with an unflagged control that publishes), foreign-repo data dir. 151/151 pass.
+- **Files affected:** `.aitask-scripts/aitask_web_merge.sh`, `tests/test_web_merge_cleanup.sh`, `.claude/skills/aitask-wrap/SKILL.md.j2`, wrap goldens.
+
+## Final Implementation Notes
+- **Actual work done:** all 18 items as planned. Settling code per item:
+  1. `ait:353` → `aitask_gate_pass.sh:72` (refuses gates without a file-touch `signal_target`; `gates.yaml` `plan_approved` has none).
+  2. `lib/gate_orchestrator.py` `max_retries` reads + `_force_one` (budget ignored); `aitask_run_gates.sh` reads `max_parallel_gates`.
+  3. `aitask-resume` runs a gate only via `--gate` through `aitask_run_gates.sh`.
+  4. changelog: `enhancement`/`refactor` → `### Improvements`; `manual_verification` omitted (`ait:` commits, `aitask_changelog.sh:27` greps `(tNN)`).
+  5. fold Step 2: inline single-select pagination (3 + "Show more", 4 on last page).
+  6. qa Notes (Step 5b is the only code-writing path) + `test-plan-proposal.md` red side in a standalone scratch clone with `origin` removed, verified buggy state (`merge-base --is-ancestor`, clean `revert --no-commit`), red only on the expected assertion; an unlinked worktree still resolves the live `.aitask-data` (`lib/task_utils.sh` rung 3, `tests/test_task_git.sh` 13d).
+  7. explorechat: `aitask_codeagent.sh:658` launches `/aitask-explorechat`.
+  8. contribute: `aitask_contribute.sh:88` (`AREA|name|path|desc|parent`) vs `:472` (`AREA|name|dirs|desc`).
+  9. add-model: line pin → "**Model:** header line"; time-relative "currently stale" dropped.
+  10. audit-wrappers: output table with "Emitted by" column from `aitask_audit_wrappers.sh` (`:573`, `:590-599`, `:747`).
+  11. wrap 4e: task-data-only publication via `aitask_web_merge.sh publish-data --data-only`; code commit never pushed; three-way layout decision; real push result in Step 5.
+  12. gate-template MUST list vs scaffold (`:76-104`) and `gate_orchestrator.py` `reconcile_terminal`.
+  13–15. reviewguide-import reads `reviewtypes.txt`; classify item renumbered; qa "formerly Step 8b" deleted (Step 8b is Upstream Defect Follow-up).
+  16–17. `code-agent-commit-attribution.md` model-free rule; `plan-approved-stop.md` reason kept, history dropped — six headless prerenders refreshed from an isolated `git archive HEAD` render (diff vs HEAD = only these edits; the other 15 dirty prerenders hashed identical before/after).
+  18. Two orphaned `_skillrun_416236_1779701547729-` dirs deleted (gitignored, no source YAML). Mechanism stays with t1581; note sent (`NOTE_APPENDED:2026-12-11T09:53:48Z.3010f61da10bcd205a752e91`, `LIVE_NONE:unlocked`).
+- **Deviations from plan:** website pages `skills/aitask-wrap.md` (push wording) and `skills/aitask-qa.md` ("read-only", red-run location) repeated corrected statements and were updated. Wrap's codex goldens also needed regeneration (wrap keeps per-agent goldens). Review rounds added the `publish-data --data-only` publisher mode and run-gates flag exclusivity (Change Requests 1–3).
+- **Issues encountered:** a transient `aitask_skill_verify.sh` failure was caused by a concurrent session's `_t777_4_test_*` stub dirs; re-run clean. I skipped the doc-review "mark presented" step once; the commit check refused and the approval prompt was re-issued.
+- **Key decisions:** goldens and prerenders regenerated by explicit path only (another session has pending edits in five `task-workflow` files, their goldens and 15 prerenders — untouched). `--data-only` refuses a non-`aitask-data` upstream although the framework tolerates one.
+- **Item 18 investigation (hiding rendered variants):** per Claude Code docs (code.claude.com/docs/en/skills), `disable-model-invocation: true` removes a skill's description from the model's context while keeping `/name`; `user-invocable: false` hides it from the `/` menu only, description stays in context. The combination and whether Read-by-path still works are undocumented. Stubs dispatch by Read of the rendered `SKILL.md`, so `disable-model-invocation: true` in rendered variants is the candidate; it must be verified by a stub dispatch test, and the committed headless prerenders and codex/opencode trees checked. Proposed as a follow-up, no renderer change here.
+- **Documentation review:** `website/content/docs/skills/aitask-wrap.md` — level=ok prose=ok reader=not-run(not-beginner) claims=ok (basis: wrap `SKILL.md.j2`, `aitask_web_merge.sh`); `website/content/docs/skills/aitask-qa.md` — level=ok prose=ok reader=not-run(not-beginner) claims=ok (basis: qa `SKILL.md.j2`, `test-plan-proposal.md`). No unresolved findings. Three `aidocs/benchmarks/monitor_cpu/*` paths excluded from scope by the user (another session's work).
+- **Upstream defects identified:**
+  - `.aitask-scripts/lib/gate_orchestrator.py:420 — Engine.run() returns through _force_one(gate) before the dry_run check at :446, so --gate with --dry-run runs the verifier and appends to the ledger`
+  - `.claude/skills/task-workflow/crash-recovery.md:167 — unscoped ./ait git push (a bare push from the data worktree; a shared remote.<r>.push or push.default=matching publishes main); same pattern in plan-approved-stop.md:136, task-data-push.md:30 and Step 9's post-archival push`
