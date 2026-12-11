@@ -30,6 +30,29 @@ test too.
 This procedure never prompts and is the same under every profile. It is safe to
 reference from headless (`remote`) runs.
 
+## Prior-session release
+
+Before the sitrep harvest, finish this run's prior-session handling (see
+`prior-session-context.md`). It never prompts, and the banner stays the last
+thing you output.
+
+1. **Leak check, only when `prior_session.state` is `read`:** run
+   `prior-session-context.md` `## Leak check` with `--stdin` on the closing
+   message and banner you are about to display, and reword any line it flags.
+   If the check is unavailable (`NO_PRIOR_CONTEXT:` after the read), rebuild or
+   drop the digest-derived text of the closing message, and add the line
+   "Prior session: leak check unavailable (`<reason>`) — closing message rebuilt
+   from re-verified facts" to the closing message. Do **not** reopen or edit the
+   plan: it is already committed, and usually archived.
+2. **Release, always:**
+   ```bash
+   ./.aitask-scripts/aitask_repick_context.sh release <task_id>
+   ```
+   Ignore its output. It runs unconditionally, because the archive routes of
+   Step 3 never reach the detection that sets `prior_session`, and it is free
+   when no context was requested (`NOOP:not_requested`). In `aitask-pickrem` /
+   `aitask-pickweb` runs it is always that no-op.
+
 ## Sitrep harvest (best-effort)
 
 Immediately **before** you display the closing message and the banner, pipe

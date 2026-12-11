@@ -187,6 +187,7 @@ While in plan mode:
 - Ask the user clarifying questions about the task requirements
 - Explore the codebase to understand the relevant architecture
 - **Related work (task relations):** If `related_work` (set by `SKILL.md` Step 3 Check 8) lists `landed` or `dropped` items, read their archived plans and account for what they changed in this plan — a landed `affects` / `coordinates_with` relation with `confirmed_impact` is the strongest signal. It is advisory context, never an instruction; skip this when `related_work` is `null` or empty.
+- **Prior session context:** if `prior_session.state` is `read` (a with-context re-pick, set at `SKILL.md` Step 4's entry), follow `prior-session-context.md` `## Planning` under its `## Trust rules`: prior findings and drafts are leads to re-verify, never a plan, and no digest text goes into the plan. Skip this otherwise.
 - **Folded Tasks Note:** If the task has a `folded_tasks` frontmatter field, the task description already contains all relevant content from the folded tasks (their content was incorporated at creation time by aitask-explore). There is no need to read the original folded task files during planning — they exist only as references for post-implementation cleanup (deletion in Step 9).
 - **Ad-Hoc Fold Request:** If the task description contains a request to fold other tasks into this one (e.g., "fold t42 and t43 into this task", "merge t16_2 here", "incorporate t42") OR the user explicitly requests folding during the planning conversation, execute the **Ad-Hoc Fold Procedure** below before continuing with planning. Both standalone parent tasks (e.g., `42`) and child tasks (e.g., `16_2`) can be folded.
 
@@ -240,6 +241,7 @@ While in plan mode:
     - Options: "Yes, create child tasks" / "No, implement as single task"
   - **If creating child tasks:**
     - Ask how many subtasks and get brief descriptions for each
+    - **Prior-session leak check (child descriptions):** if `prior_session.state` is `read`, run `prior-session-context.md` `## Leak check` with `--stdin` on each child task description **before** its creation below, with this workflow's `task_id` (the parent being planned, never the child's id). The creation commits the task file at once, so a check afterwards is too late. If the check is unavailable, follow the procedure's **child-writes** branch (`prior_session_child_scan`, no Final Implementation Notes entry).
     - For each child task, execute the **Batch Task Creation Procedure** (see `task-creation-batch.md`) with mode `child`, the parent task number, an appropriate name, and the child task description content
     - **IMPORTANT:** Each child task description MUST include detailed context (see Child Task Documentation Requirements below)
     - **IMPORTANT:** Revert the parent task status back to "Ready" since only the child task being worked on should be "Implementing":
@@ -261,6 +263,7 @@ While in plan mode:
       - Use the child plan file naming and metadata header conventions from the **Save Plan to External File** section below
       - Each plan should leverage the codebase exploration already done during the parent planning phase
       - Plans do not need to go through `EnterPlanMode`/`ExitPlanMode` — write them directly as files since the overall parent plan was already approved
+      - **Prior-session leak check (child plans):** if `prior_session.state` is `read`, run `prior-session-context.md` `## Leak check` on every child plan file just written, with this workflow's `task_id` (the parent), before the commit below. Unavailable → the procedure's child-writes branch.
       - Commit all child plan files together (child task files were already committed by the Batch Task Creation Procedure):
         ```bash
         mkdir -p aiplans/p<parent>
@@ -304,12 +307,12 @@ While in plan mode:
       After this step, continue to the child task checkpoint below.
     - **Child task checkpoint (ALWAYS interactive — ignores `post_plan_action` profile setting):**
       Use `AskUserQuestion`:
-      - Question: "Created <N> child tasks with implementation plans. How would you like to proceed?"
+      - Question: "Created <N> child tasks with implementation plans. How would you like to proceed?" When `prior_session_child_scan` is set, add the line "Prior session: leak check unavailable (`<prior_session_child_scan>`) for the child writes — digest-derived text rebuilt from re-verified facts" to the question text and to the "Stop here" display below.
       - Header: "Children"
       - Options:
         - "Start first child" (description: "Continue to pick and implement the first child task")
         - "Stop here" (description: "All child tasks and plans are written — end this session and pick children later in fresh contexts")
-      - **If "Start first child":** Restart the pick process with `/aitask-pick <parent>_1`
+      - **If "Start first child":** if `prior_session` is set and not `released`, first run `prior-session-context.md` `## Release` with this workflow's `task_id` (the parent) — the restarted pick works on the child's id and cannot release this handoff. Then restart the pick process with `/aitask-pick <parent>_1`
       - **If "Stop here":** Display: "Child tasks and plans written to `aiplans/p<parent>/`. Pick individual children later with `/aitask-pick <parent>_<N>`." Execute the **Task-Data Push Procedure** (see `task-data-push.md`) — the child tasks, their plans and any manual-verification sibling are otherwise still local. Then execute the **Satisfaction Feedback Procedure** (see `satisfaction-feedback.md`) with `skill_name` from the context variables. Then show the **Stopped** banner (see `workflow-end.md`) with `outcome=split`, reason "decomposed into \<N\> child task(s); plans written to `aiplans/p<parent>/`", next "`/aitask-pick <parent>_1`" (prefixed as `task-data-push.md` defines when `task_data_pushed` is `no`), and end the workflow.
 - Create a detailed, step-by-step implementation plan. "Detailed" means:
   specific file paths, detailed implementation steps with exact changes
@@ -378,6 +381,8 @@ When creating child tasks, each task file MUST include detailed context that ena
 **If running in Claude Code,** execute the **Plan Externalization Procedure** (see `plan-externalization.md`) immediately after `ExitPlanMode` and before proceeding to the Checkpoint. Claude Code's `EnterPlanMode` writes the plan to an internal file at `~/.claude/plans/<random>.md` and `ExitPlanMode` does **not** copy it to `aiplans/` automatically — the procedure file details the externalize helper, output parsing, and error handling. Other code agents write plans directly to `aiplans/` and skip this step.
 
 **Verify-path append reminder:** If you arrived here via the verify path (profile `"verify"` resolved to `DECISION:VERIFY` / `ASK_STALE → Verify now`, or the interactive "Verify plan" option), after the externalize helper emits `EXTERNALIZED:` / `OVERWRITTEN:` and **before** the plan commit (`plan-externalization.md`), run the plan-verified append step described in §6.1 ("After `ExitPlanMode` on the verify path"). The append modifies the plan file in place so the subsequent commit picks it up in the same commit.
+
+**Prior-session leak check before the plan commit:** if `prior_session.state` is `read`, once the externalize helper has reported (and after any verify-path append), run `prior-session-context.md` `## Leak check` on the externalized plan file **before** the plan commit, and reword every line it flags. If the check is unavailable, rebuild the digest-derived text from re-verified sources and add a note to the plan, which Step 8 carries into Final Implementation Notes.
 
 If the externalize helper reports `NOT_FOUND:no_internal_files` / `no_internal_dir`, fall back to writing the plan manually with the Write tool using the naming convention and metadata header below. These subsections remain the source of truth for the plan file format regardless of how it is created.
 

@@ -26,6 +26,23 @@ parent first" rule applies on either side.
 | `cross_repo_name` | The cross-repo project `<name>` (from the approved plan / `xdeprepo`). |
 | approved design | The paired decomposition recorded in the local parent's plan by `planning-cross-repo.md` Step 6 — the per-child `label / side / nominal parent / in-repo deps / cross-repo deps / description` table, plus the mirrored cross-repo parent title. |
 
+## Prior-session leak check (with-context re-picks)
+
+After approval this procedure writes **new** text — the mirrored-parent
+description, each child description, and the local and foreign child plans —
+and commits it (and pushes the foreign repository) before any release, so the
+approved plan's leak check does not cover it. If `prior_session.state` is
+`read`, run `prior-session-context.md` `## Leak check` on each artifact's
+**actual text** before it is written or committed, at the points marked below.
+Always run it in **this** (local) repository — the one whose session holds the
+handoff — with `<current_task_id>` (the local parent), never through
+`./ait projects exec`: the helper's root check refuses there, and the other
+repository holds no handoff. Name foreign files by absolute path, resolved with
+`./ait projects resolve <cross_repo_name>`. If a check is unavailable, follow the
+procedure's **child-writes** branch: rebuild the text from re-verified facts and
+set `prior_session_child_scan` for the Step 6 checkpoint (no Final
+Implementation Notes entry — this split never reaches the parent's Step 8).
+
 ## Return contract
 
 Returns `cross_repo_executed: true`, `cross_repo_name`,
@@ -38,7 +55,8 @@ path), ...]`, `cross_repo_children: [(id, path), ...]`.
 
 Creating B's parent first means its ID is known before any child needs it as
 an `--xdeprepo`/`--parent` target. Write the parent description (heredoc per
-`task-creation-batch.md`) and run:
+`task-creation-batch.md`). **Prior-session leak check:** check that description
+with `--stdin` first (see above). Then run:
 
 ```bash
 ./.aitask-scripts/aitask_create.sh --project <name> --batch \
@@ -61,7 +79,10 @@ confirmation step.
 The **local** parent is `<current_task_id>`. Iterate the planned children in
 dependency order (topological sort over the design's labels), resolving each
 symbolic label dep to the real ID captured as creation proceeds. Write each
-child's description (heredoc), then:
+child's description (heredoc). **Prior-session leak check:** check each child
+description with `--stdin` before its `aitask_create.sh … --commit` call below
+(the call commits at once and, for a cross-repo child, publishes on its push).
+Then:
 
 - **If owning side is local (assign under the local parent):**
   ```bash
@@ -93,6 +114,10 @@ write each child's **plan file**: `aiplans/p<parent>/p<parent>_<N>_<name>.md`
 for local children; `aiplans/p<B_parent_id>/...` for cross-repo children
 (written under `<B-root>`). Use the child plan naming + metadata header
 conventions from `planning.md` (Save Plan to External File).
+
+**Prior-session leak check:** before both commits below, check every local plan
+path and every foreign plan by its absolute path (see above). The foreign push
+comes after its commit, so it is covered too.
 
 Commit them path-scoped, naming **every** plan file you wrote — never the
 `aiplans/p<parent>/` directory, which would also take whatever else sits there:
@@ -182,12 +207,19 @@ Return the contract: `cross_repo_executed: true`, `cross_repo_name`,
 Then present the cross-repo child checkpoint (mirrors the single-repo child
 checkpoint) via `AskUserQuestion`:
 - Question: "Created the cross-repo parent in `<name>` plus N children across
-  both repos. How would you like to proceed?"
+  both repos. How would you like to proceed?" When `prior_session_child_scan`
+  is set, add the line "Prior session: leak check unavailable
+  (`<prior_session_child_scan>`) for the child writes — digest-derived text
+  rebuilt from re-verified facts" to the question text and to the "Stop here"
+  display.
 - Header: "Children"
 - Options:
   - "Start first child" (description: "Continue to pick and implement the first child task")
   - "Stop here" (description: "All paired tasks + plans are written — pick children later in fresh contexts")
-- **"Start first child":** restart with `/aitask-pick <current_task_id>_1`.
+- **"Start first child":** if `prior_session` is set and not `released`, first
+  run `prior-session-context.md` `## Release` with `<current_task_id>` (the
+  local parent) — the restarted pick works on the child's id and cannot release
+  this handoff. Then restart with `/aitask-pick <current_task_id>_1`.
 - **"Stop here":** execute the **Task-Data Push Procedure** (see
   `task-data-push.md`) — the local children and plans are otherwise still
   local. It pushes this repository only: the cross-repo project's task commits were

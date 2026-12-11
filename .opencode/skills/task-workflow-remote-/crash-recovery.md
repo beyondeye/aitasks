@@ -102,7 +102,13 @@ Prior in-progress work:
 - Recorded checkpoints: <derived gate state, or "none recorded">
 - Resume target: <implementation (Step 7) | post-implementation (Step 9) | planning>
 - Plan: <progress hint or "no plan file">
+- Prior session: <survey line, or omit when prior_session is null>
 ```
+
+The `Prior session:` line is the survey line of `prior-session-context.md`,
+built from the `prior_session` context variable that task-workflow Step 4 set
+at its entry, before the claim. This procedure never calls the helper itself;
+omit the line when `prior_session` is `null`.
 
 If there are no uncommitted changes, no recorded checkpoints, and no plan
 progress, the summary is "Prior in-progress work: none detected".
@@ -165,3 +171,8 @@ return `decline`:
 `.opencode/skills/ait-git-remote-/SKILL.md`. Name the task's own file rather than the
 `aitasks/` directory, or the revert commit also carries whatever a concurrent
 session was mid-editing.
+
+Then, before returning `decline`: if `prior_session` is set and not
+`released`, run `prior-session-context.md` `## Release` with `<task_id>`. The
+user is leaving this task, and the next pick works on another id and cannot
+release this handoff.
