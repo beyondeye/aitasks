@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
@@ -142,3 +144,5 @@ Line numbers are as of commit `fcb2a52b384d`; re-locate by the quoted text.
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-11T09:44:50Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-11T10:33:21Z status=pass attempt=1 type=human
