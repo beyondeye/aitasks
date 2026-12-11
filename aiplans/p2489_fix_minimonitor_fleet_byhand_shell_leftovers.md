@@ -470,3 +470,265 @@ Post-inline reassessment: both levels stay `medium`.
 ### Planned mitigations
 - timing: post-phase | name: live_dry_run_check | type: test | priority: high | effort: low | inline_risk: low | added_complexity: low | addresses: goal-achievement — unresolved real agent reported no_agent | desc: dry-run both verbs on the live server; no false no_agent, leftovers listed as IDLE_SHELL
 - timing: post-phase | name: isolated_tmux_close_check | type: test | priority: high | effort: low | inline_risk: low | added_complexity: low | addresses: code-health — wrong-positive kill-pane of a user shell | desc: private-socket run of despawn/respawn against real shell process trees (committed as tests/test_minimonitor_fleet_live.sh)
+
+## Implementation notes (2026-12-11)
+
+### Step 0 measurement (private servers only)
+
+Harness: `measure.sh <tmux>` (scratchpad): panes %0, %1, and %2 left dead by
+`remain-on-exit`; guards are dispatched with `if-shell -F -t %1` and read back
+through a pane option.
+
+| check | tmux 3.8 | tmux 3.3a (Debian bookworm .deb) |
+|---|---|---|
+| `#{P:#{?pane_dead,,#{pane_id}/}}` from %1 (dead %2 excluded, own window only) | `%0/%1/` | `%0/%1/` |
+| exact `#{&&:…#{==:LOOP,expected}}` guard fires | fired | fired |
+| wrong pane_pid half → refused | refused | refused |
+| after the sibling %0 is killed → refused | refused | refused |
+| unknown modifier `#{Q9:x}` | empty | empty |
+| `#{pane_floating_flag}` | `0` | empty (the `== "1"` test stays false) |
+| floating pane (`new-pane -d`) | supported; `list-panes` order `%2 %1 %4 %3` vs loop `%1/%3/%4/` | unsupported |
+
+The order difference confirms R6: the expected list must be read with the
+guard's own expansion.
+
+### Deviations from the plan
+
+- `full_height` is set by ANY other live occupant of the window (or a sitrep
+  pane), not only by "a candidate that is not an agent". A second agent in the
+  same row would otherwise also wedge the companion mid-row.
+- A hand-started minimonitor that IS its pane's process (no shell around it) is
+  only stopped and reported `process_only`; there is no shell to close.
+- Dry-run despawn summary: `SUMMARY:would_despawn=N would_close=K shells_kept=L idle_shells=J`.
+- `Pane.helper` is derived from the classified kind (frozen first), so a frozen
+  stand-in carrying a stale helper target stays a candidate. This came up in a
+  unit test.
+
+### One-off pre-fix control (not committed)
+
+The live driver's R4 (a shell-hosted background `codex`) and R12 (stamps kept
+across `respawn-pane` into `bash --rcfile /dev/null -i`) were run against the
+fleet module pinned at `674723d9b` and against the working tree:
+
+```
+--- R4 against old fleet (674723d9b)
+SPAWNED:%1|proj:agent-x
+CHECK:added=1
+--- R4 against new fleet (working tree)
+SKIPPED:%0|proj:agent-x|no_agent
+CHECK:added=0
+--- R12 against old fleet (674723d9b)
+CHECK:stamp_kept=1
+SPAWNED:%1|proj:agent-x
+CHECK:added=1
+--- R12 against new fleet (working tree)
+CHECK:stamp_kept=1
+SKIPPED:%0|proj:agent-x|no_agent
+IDLE_SHELL:%0|proj:agent-x
+CHECK:added=0
+```
+
+Mutant: `ShellJobs.foreground_children` without its `pgrp != shell pgrp`
+condition (a scratch copy of `agent_sessions.py` first on PYTHONPATH). R13
+catches it (`SPAWNED:%1`, `added=1`). D9 still keeps the shell, because the close
+pre-check tests the shared group before the foreground test, so the close path
+has two independent layers.
+
+### Post-phase 1: live_dry_run_check (real `-L ait` server, read-only dry-runs)
+
+- `--respawn-all --dry-run`: `SUMMARY:would_restart=66 would_spawn=0 skipped=2 idle_shells=0`.
+  - Every window with a live or frozen agent would be restarted; there is no
+    false `no_agent`.
+  - `SKIPPED:%1018|thinkingapp:agent-pick-630|started_by_hand`.
+  - `SKIPPED:%444|thinkingapp:agent-pick-624_2|no_agent`: `%444` is a dead
+    frozen viewer pane (`pane_dead=1`). The old code made the same no-spawn
+    decision silently.
+  - `aitasks:agent-pick-2403` and `agent-explore-1` no longer exist, and the
+    earlier leftovers were cleaned by hand, so `idle_shells=0`. The other
+    explore window (`thinking_back:agent-explore-2`, a frozen viewer) resolves
+    and would be restarted.
+- `--despawn-all --dry-run`: `WOULD_DESPAWN:%1018|thinkingapp:agent-pick-630|close_pane`,
+  `SUMMARY:would_despawn=67 would_close=1 shells_kept=0 idle_shells=0`.
+
+### Post-phase 2: isolated_tmux_close_check
+
+`bash tests/test_minimonitor_fleet_live.sh` → `Results: 67 passed, 0 failed (of 67)`
+on tmux 3.8, with D10 and R11 included.
+
+### Not run
+
+- `tests/test_cleanup_rule_parity.sh` refuses to run inside tmux by design, and
+  `AIT_LIVE_TMUX_TEST_FORCE` is for a dedicated CI box only. Retention code
+  (`helper_panes.py`, `classify_window_panes`) is unchanged by this task.
+
+### Step 8 review round 1: "Need more changes" (three concerns, all verified)
+
+1. **Fleet helper classification (confirmed).** `classify` checks the marker
+   before the helper binding, and `Pane.helper` was derived from the kind. So a
+   shadow-bound shell running a hand-started minimonitor became `BY_HAND` with
+   `helper=False`, and despawn closed it.
+   - Fix: `helper` is read from the binding, independently of the monitor role
+     (frozen first).
+   - `precheck_by_hand` returns `helper`, so the pane is never closed.
+   - The close guard requires every `BOUND_HELPER_TARGET_OPTIONS` to be exactly
+     empty at dispatch.
+   - Tests: a unit case for both helper options in both modes, a unit case
+     where a binding added in the seam makes the guard refuse, and live D11.
+2. **Fleet restart target (confirmed).** The fresh read checked only that an
+   agent survived.
+   - Fix: `_same_companion` requires the same pane to still be a COMPANION in
+     the same window with the same `pane_pid` (`target_changed` otherwise).
+   - The marker clear and `respawn-pane -k` run as ONE guarded `if-shell`
+     (unfrozen, same `pane_pid`, same `window_id`). That command list first
+     stamps a one-off token in `@aitask_fleet_restart`. The token is read back
+     as positive proof that the dispatch fired, then unset.
+   - A pid change alone could not separate a restart from a replacement. The
+     first version used it, and the unit test caught that.
+   - Outcomes: `not_restarted` (no token: the guard refused) and
+     `respawn_failed` (the token is present but the process is the same, or the
+     pane is unreadable).
+   - The command list with `;` was measured on a private server, firing and
+     refusing on 3.8 and firing on 3.3a.
+   - Tests: units for replacement before the read and at dispatch, live R15,
+     and live R17 (a positive restart: new pid, token cleared).
+3. **Fleet spawn placement (confirmed).** `full_height` came from the initial
+   scan.
+   - Fix: a new `right_edge_if_shared` kwarg on `maybe_spawn_minimonitor` /
+     `_companion_check_and_split`, decided from the LOCKED scan: any pane
+     besides the agent means `-f`. `outcome["full_height"]` reports the
+     decision.
+   - The fleet passes only the sitrep flag as `full_height`, and prints
+     `|full_height` from the outcome. The dry-run keeps the listing's
+     prediction.
+   - Tests: a unit case in `test_helper_panes.py`, fleet units, and live R16 (a
+     shell added in the seam after selection, companion at the right edge, full
+     height).
+
+Mutant controls (scratch copies first on PYTHONPATH; the working tree was not
+touched):
+
+| case | mutant | result |
+|---|---|---|
+| D11 | `helper=kind == HELPER` | caught: `shell_kept:guard_refused`, not `helper`. The guard's binding halves still kept the pane, a second layer |
+| R15 | `_same_companion` and the pid half removed | caught: the replacement shell was respawned (`UNVERIFIED`) |
+| R16 | `right_edge_if_shared` ignored | caught: `right_edge=0` |
+
+Live test after the round: `Results: 80 passed, 0 failed (of 80)`.
+
+### Step 8 review round 2 (two concerns, both verified)
+
+1. **Dead companion restart (confirmed).** `classify` keeps a
+   `remain-on-exit` dead pane with the companion start command as a
+   COMPANION, and tmux 3.8 renders its `#{pane_pid}` empty. Before this fix,
+   `_same_companion` and `_restart_guarded` required a numeric pid, so the
+   dry-run said `WOULD_RESTART` and the real run said `target_changed`.
+   - Fix: a dead target's identity is `cur.dead` (anything respawned into it
+     is alive) and its COMPANION kind (the start command).
+   - Its guard is `pane_dead == 1` + `pane_start_command ==
+     alu._COMPANION_START_COMMAND` + `window_id` + unfrozen, in place of the
+     pid half.
+   - `restarted` needs the token read back plus a numeric new pid that
+     differs from the old one.
+   - Tests:
+     - units (`DeadCompanion`): both modes; replaced before the read; revived
+       by someone else; replaced at dispatch; frozen;
+     - live R18: SIGKILL a `remain-on-exit` companion → empty pid →
+       `WOULD_RESTART`, then dispatched, alive again and running the
+       companion.
+2. **Fleet spawn placement (confirmed).** Round 1's locked-scan decision
+   (`right_edge_if_shared`) ran before `agent_check`, and a manual split
+   takes no spawn lock, so no scan can decide placement.
+   - Fix (the reviewer's suggestion): the fleet always passes
+     `full_height=True`. `right_edge_if_shared` and `outcome["full_height"]`
+     are removed entirely: `agent_launch_utils.py` is back to its round-0
+     content (digest `4136469c…`), so the launch path is unchanged. The
+     `|full_height` output detail is gone.
+   - Tests:
+     - live R16b: a shell split in inside `agent_check`, after the locked
+       scan → right edge, full height;
+     - live R19: the reviewer's control, reproduced. In a lone-agent window,
+       the fleet's `-f` companion has the launch path's geometry (both
+       `160 0 40 50`).
+
+Mutant controls (scratch copies, working tree untouched):
+
+| case | mutant | result |
+|---|---|---|
+| R18 | dead branch removed | caught: reproduces the report exactly (`WOULD_RESTART`, then `target_changed`, `dead_after=1`) |
+| R16b | `full_height=False` | caught: `right_edge=0` |
+
+Live test after the round: `Results: 91 passed, 0 failed (of 91)`.
+
+## Final Implementation Notes
+
+- **Actual work done:**
+  - **Shared agent-pane rule:** new `lib/agent_pane_rule.py`, with
+    `agent_verdict`, `is_idle_shell` and `PaneFacts`/`read_pane_facts`. It is
+    backed by new fail-closed process evidence in `agent_sessions.py`:
+    `shell_process`, and `shell_jobs`/`ShellJobs` with own-group foreground,
+    shared-group and pgrp/tpgid logic. Pane stamps are never evidence.
+  - **`agent_launch_utils.py`:** `COMPANION_PANE_LIMIT`,
+    `companion_window_occupancy`, and optional `agent_check` / `outcome` kwargs
+    on `maybe_spawn_minimonitor` / `_companion_check_and_split`. Existing
+    callers are unchanged.
+  - **`minimonitor_fleet.py` rewrite:**
+    - respawn acts only on windows with a verified agent (`no_agent` /
+      `agent_gone`), and reports every refusal reason;
+    - every fleet addition is split `-f` (right edge, full height);
+    - a restart runs as one guarded `if-shell`: same process (or, for a dead
+      companion, still dead with the companion start command), same window,
+      unfrozen, with a one-off token read back as proof;
+    - despawn closes a hand-started minimonitor's shell only when every check
+      passes (foreground sole job, confirmed stop, idle shell, final jobs
+      re-read, one guarded `kill-pane` on an exact live-sibling list), and
+      never a bound shadow or scratchpad pane;
+    - `IDLE_SHELL` reports.
+  - **Tests:** unit tests (`test_agent_pane_rule.py`, a rewritten
+    `test_minimonitor_fleet.py`, additions to `test_helper_panes.py`), and the
+    new live `tests/test_minimonitor_fleet_live.sh` (91 checks over private
+    sockets).
+  - **Docs:** the minimonitor reference and how-to pages.
+- **Deviations from plan:**
+  - The two review rounds replaced the plan's scan-based `full_height`: every
+    fleet addition is now `-f`, measured identical to a plain split in a
+    lone-pane window.
+  - `Pane.helper` now reads the helper binding, independently of the monitor
+    role, so it is no longer derived from the kind. The close guard also
+    requires the binding options to be empty.
+  - Restarts became guarded and token-proved, with a dead-companion branch.
+  - The other deviations are listed under "Deviations from the plan" above.
+- **Issues encountered:** two Step 8 review rounds raised five concerns. All
+  were confirmed and fixed with live cases, and every live case was checked to
+  fail with its fix removed (tables above).
+  - Full Python suite: run 1 was lost to a concurrent edit of
+    `test_agent_freeze.py`. The later runs failed only in modules that import
+    nothing changed here: `test_sitrep_tui_requests`, then also
+    `test_monitor_status_server` and `test_applink_status_subscribe`. Each
+    passes alone (load average 9–11 during the runs).
+  - `test_cleanup_rule_parity.sh` refuses to run inside tmux and was not run.
+    Retention code is unchanged.
+- **Key decisions:**
+  - Pane stamps are never agent evidence, because they survive
+    `respawn-pane`.
+  - A child that shares the shell's process group is ambiguous, never
+    foreground.
+  - The guard's expected sibling list is read with the same `P:` loop
+    constant the guard uses.
+  - Placement is never decided from a scan: a manual split takes no spawn
+    lock.
+  - The residual gaps accepted by the user are documented: prompt text typed
+    after the monitor exits, and a background job started between the final
+    read and the close.
+- **Documentation review:**
+  - `website/content/docs/tuis/minimonitor/reference.md` (advanced): level=ok
+    prose=ok reader=not-run(not-beginner) claims=ok, 0 unresolved.
+  - `website/content/docs/tuis/minimonitor/how-to.md` (intermediate): level=ok
+    prose=ok reader=not-run(not-beginner) claims=ok, 0 unresolved.
+  - Fixed during the review: a status token on the intermediate how-to; a
+    wrong `spawn_refused` claim; a "short interval" timing promise; placement
+    and restart prose after the review rounds.
+  - `setup-install.md` and `installation/_index.md` belong to another session
+    and were excluded at the user's request.
+  - No pages were deleted or renamed.
+- **Upstream defects identified:**
+  - `.aitask-scripts/lib/agent_keys.py:194 — agent_key_from_pane rung 3 accepts background/suspended shell children as the pane's agent for its other consumers (no foreground/process-group check)`
