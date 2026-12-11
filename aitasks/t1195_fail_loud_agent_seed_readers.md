@@ -63,3 +63,14 @@ optional agent seed should not take down an otherwise good install.
   that always fires is noise, not a signal).
 - Existing suites still pass: `tests/test_setup_agent_config_seeds.sh`,
   `tests/test_agent_instructions.sh`, `tests/test_opencode_setup.sh`.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2406** id=2026-12-11T12:41:09Z.0bff2b8029aedc4b688a4fd5 from=t2406 from_verified=yes at=2026-12-11T12:41:09Z base=5cdc5e42bf648454b0bf48d1675bc192047b1b8c base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2406 (Codex protective rules moved into default.rules), as of commit 5cdc5e42b. Line numbers below are tree-relative to that commit.
+> | 
+> | - The `codex_rules.default.rules` reader your body cites at `:2081` now sits in `setup_codex_cli` at `.aitask-scripts/aitask_setup.sh:5470` (`local seed_rules=...`). The missing-seed behaviour your task targets is UNCHANGED: the caller still guards with `[[ -f "$seed_rules" ]]`, and `merge_codex_rules` (`:4679`) still returns 0 without a word when the seed is absent.
+> | - `merge_codex_rules` now has a second reader of that seed: `.aitask-scripts/lib/codex_shipped_rules.py` (called through `_codex_shipped_rules`, `:4601`). It parses the seed and the destination with `allowlist_effective.codex_rules()` and exits 2 (unreadable or unparseable) or 3 (unverifiable constructs). Setup then prints "Could not verify the shipped prompt rules in .codex/rules/default.rules (<reason>) — none were added; check the file by hand." (`_codex_report_shipped_rules`, `:4633`). So an unreadable or garbled seed is already reported on this path; only a missing one is not.
+> | - A failed write of `.codex/rules/default.rules` now warns ("Could not update .codex/rules/default.rules (<reason>) — left unchanged") and returns 1. The caller runs `merge_codex_rules ... || true`, so setup carries on. If you make a missing seed fail loudly here, decide whether it should abort setup or warn like this path, and keep errexit in mind: the `|| true` caller turns it off inside the function, so every step there is checked explicitly.
