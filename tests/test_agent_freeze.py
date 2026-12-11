@@ -3207,6 +3207,55 @@ class DropVerbTests(_FreezeTestCase):
         self.assertIsNone(self.store.sf.by_id(self.rid))
         self.assertFalse(self._capture_dir().exists())
 
+    def test_drop_call_sequence_is_pinned(self):
+        """drop's FULL ordered tmux + store + harvest sequence (t2462_1).
+
+        Pinned before `_standin_preflight` / `other_real_agents` were factored
+        out of `drop_record`, so the extraction is provably a no-op for drop: a
+        reorder that weakened a recovery guarantee would change this log.
+        """
+        self._freeze()
+        log: list[str] = []
+        tmux_run, store_call = self.tmux.run, self.store.__call__
+
+        def _tmux(args, timeout=None):
+            tag = args[0] + (" -a" if "-a" in args else "")
+            if args[0] == "if-shell":
+                tag += " " + args[-1].split()[0]
+            log.append("tmux " + tag)
+            return tmux_run(args, timeout)
+
+        def _store(*argv, timeout=20.0):
+            log.append("store " + argv[0])
+            return store_call(*argv, timeout=timeout)
+
+        self.tmux.run = _tmux
+        self._install(self.tmux, _store)
+        harvest = agent_freeze._harvest_record
+
+        def _harvest(record_id, timeout):
+            log.append("harvest")
+            return harvest(record_id, timeout)
+
+        self._patch(agent_freeze, "_harvest_record", _harvest)
+
+        self.assertEqual(agent_freeze.drop_record(self.rid),
+                         f"DROPPED:{self.rid}")
+        self.assertEqual([
+            "store lease-take",
+            "harvest",
+            "store show",
+            "tmux list-panes -a",        # restore-survivor scan
+            "tmux display-message",      # probe_pane
+            "tmux list-panes",           # sibling count, by the pane's window
+            "tmux display-message",      # kill_if_stamped pre-read
+            "tmux if-shell kill-window",  # the one guarded dispatch
+            "tmux kill-window",          # ... its branch, as the server runs it
+            "tmux display-message",      # kill_if_stamped after-read
+            "tmux list-panes -a",        # bound-helper sweep
+            "store drop",
+        ], log)
+
     def test_the_kill_is_one_stamp_conditional_dispatch(self):
         """The stamp check and the kill must not be two tmux calls (t1783)."""
         self._freeze()
