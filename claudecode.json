@@ -1314,18 +1314,18 @@
         },
         "changelog": {
           "all_time": {
-            "runs": 8
+            "runs": 9
           },
           "prev_month": {
-            "period": "2026-10",
-            "runs": 6
-          },
-          "month": {
             "period": "2026-11",
             "runs": 1
           },
+          "month": {
+            "period": "2026-12",
+            "runs": 1
+          },
           "week": {
-            "period": "2026-W48",
+            "period": "2026-W50",
             "runs": 1
           }
         },
