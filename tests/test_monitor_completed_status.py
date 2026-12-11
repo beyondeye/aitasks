@@ -211,14 +211,14 @@ class LadderTests(unittest.TestCase):
         s = _snapshot(_pane("%1"), idle=True)
         self.assertEqual(format_state_dot(s, False), f"[{STATE_STYLE_IDLE}]●[/]")
         self.assertEqual(
-            format_pane_status(s, False), f"[{STATE_STYLE_IDLE}]IDLE 412s[/]"
+            format_pane_status(s, False), f"[{STATE_STYLE_IDLE}]IDLE 6m[/]"
         )
 
     def test_completed(self):
         s = _snapshot(_pane("%1"), idle=True)
         self.assertEqual(format_state_dot(s, True), f"[{STATE_STYLE_DONE}]●[/]")
         self.assertEqual(
-            format_pane_status(s, True), f"[{STATE_STYLE_DONE}]DONE 412s[/]"
+            format_pane_status(s, True), f"[{STATE_STYLE_DONE}]DONE 6m[/]"
         )
 
     def test_the_four_state_styles_are_pairwise_distinct(self):
@@ -245,7 +245,7 @@ class LadderTests(unittest.TestCase):
         s = _snapshot(_pane("%1"), awaiting=True, idle=True)
         self.assertEqual(format_state_dot(s, True), f"[{STATE_STYLE_PROMPT}]●[/]")
         self.assertEqual(
-            format_pane_status(s, True), f"[{STATE_STYLE_PROMPT}]PROMPT 412s[/]"
+            format_pane_status(s, True), f"[{STATE_STYLE_PROMPT}]PROMPT 6m[/]"
         )
 
     def test_completed_outranks_idle(self):
@@ -290,19 +290,19 @@ class CardRenderTests(unittest.TestCase):
         app = self._monitor_app({"%1"})
         row = app._format_agent_card_text(_snapshot(_pane("%1"), idle=True))
         self.assertIn(f"[{STATE_STYLE_DONE}]●[/]", row)
-        self.assertIn(f"[{STATE_STYLE_DONE}]DONE 412s[/]", row)
+        self.assertIn(f"[{STATE_STYLE_DONE}]DONE 6m[/]", row)
 
     def test_monitor_card_idle_when_not_in_set(self):
         app = self._monitor_app(set())
         row = app._format_agent_card_text(_snapshot(_pane("%1"), idle=True))
         self.assertIn(f"[{STATE_STYLE_IDLE}]●[/]", row)
-        self.assertIn(f"[{STATE_STYLE_IDLE}]IDLE 412s[/]", row)
+        self.assertIn(f"[{STATE_STYLE_IDLE}]IDLE 6m[/]", row)
 
     def test_mini_card_shows_completed(self):
         app = self._mini_app({"%1"})
         row = app._agent_card_text(_snapshot(_pane("%1"), idle=True))
         self.assertIn(f"[{STATE_STYLE_DONE}]●[/]", row)
-        self.assertIn(f"[{STATE_STYLE_DONE}]DONE 412s[/]", row)
+        self.assertIn(f"[{STATE_STYLE_DONE}]DONE 6m[/]", row)
 
     def test_mini_card_idle_when_not_in_set(self):
         app = self._mini_app(set())
@@ -319,13 +319,13 @@ class CardRenderTests(unittest.TestCase):
         # Task on disk says Done, but the set (this tick) says not completed.
         app = self._monitor_app(set(), info=_info(status="Done"))
         row = app._format_agent_card_text(_snapshot(_pane("%1"), idle=True))
-        self.assertIn(f"[{STATE_STYLE_IDLE}]IDLE 412s[/]", row)
+        self.assertIn(f"[{STATE_STYLE_IDLE}]IDLE 6m[/]", row)
         self.assertNotIn(STATE_STYLE_DONE, row)
 
         # And the converse: set says completed, task on disk still Ready.
         app2 = self._monitor_app({"%1"}, info=_info(status="Ready"))
         row2 = app2._format_agent_card_text(_snapshot(_pane("%1"), idle=True))
-        self.assertIn(f"[{STATE_STYLE_DONE}]DONE 412s[/]", row2)
+        self.assertIn(f"[{STATE_STYLE_DONE}]DONE 6m[/]", row2)
 
     def test_mounted_card_renders_completed_dot(self):
         """The composited widget, not just the builder's return string."""
@@ -545,10 +545,10 @@ class UnassociatedQuestionRenderTests(unittest.TestCase):
         maybe = PaneSnapshot(pane=_pane("%1"), content="x", timestamp=0.0, idle_seconds=412.0,
                              is_idle=True, awaiting_input=True,
                              awaiting_input_kind=QUESTION_UNASSOCIATED_KIND)
-        self.assertEqual(format_pane_status(maybe), f"[{STATE_STYLE_MAYBE}]ASKED? 412s[/]")
+        self.assertEqual(format_pane_status(maybe), f"[{STATE_STYLE_MAYBE}]ASKED? 6m[/]")
         self.assertEqual(format_state_dot(maybe), f"[{STATE_STYLE_MAYBE}]○[/]")
         # Also on a finished task: still not a PROMPT, and not DONE either.
-        self.assertEqual(format_pane_status(maybe, True), f"[{STATE_STYLE_MAYBE}]ASKED? 412s[/]")
+        self.assertEqual(format_pane_status(maybe, True), f"[{STATE_STYLE_MAYBE}]ASKED? 6m[/]")
         self.assertEqual(len({STATE_STYLE_MAYBE, STATE_STYLE_PROMPT, STATE_STYLE_DONE,
                               STATE_STYLE_IDLE, STATE_STYLE_ACTIVE}), 5)
         self.assertLessEqual(len("ASKED? 999h"), PANE_STATUS_MAX_CELLS)

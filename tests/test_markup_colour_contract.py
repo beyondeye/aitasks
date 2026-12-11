@@ -335,17 +335,17 @@ class MonitorStatePaintingTests(_CompositedCase):
             [format_pane_status(snap, True), format_state_dot(snap, True)],
             STATE_STYLE_DONE,
         )
-        self.assert_painted_with(colours, "DONE 412s", "format_pane_status(completed)")
+        self.assert_painted_with(colours, "DONE 6m", "format_pane_status(completed)")
 
     def test_the_idle_badge_paints_the_idle_style(self):
         snap = _snapshot(idle=True)
         colours = self._run([format_pane_status(snap, False)], STATE_STYLE_IDLE)
-        self.assert_painted_with(colours, "IDLE 412s", "format_pane_status(idle)")
+        self.assert_painted_with(colours, "IDLE 6m", "format_pane_status(idle)")
 
     def test_the_prompt_badge_paints_the_prompt_style(self):
         snap = _snapshot(awaiting=True, idle=True)
         colours = self._run([format_pane_status(snap, True)], STATE_STYLE_PROMPT)
-        self.assert_painted_with(colours, "PROMPT 412s", "format_pane_status(prompt)")
+        self.assert_painted_with(colours, "PROMPT 6m", "format_pane_status(prompt)")
 
     def test_the_active_badge_paints_the_active_style(self):
         colours = self._run([format_pane_status(_snapshot(), False)], STATE_STYLE_ACTIVE)
@@ -364,7 +364,7 @@ class MonitorStatePaintingTests(_CompositedCase):
                 styles.update(styles_of(app))
 
         asyncio.run(runner())
-        self.assertTrue(styles["DONE 412s"].bold)
+        self.assertTrue(styles["DONE 6m"].bold)
 
 
 class MonitorHeaderPaintingTests(_CompositedCase):

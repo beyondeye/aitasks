@@ -146,3 +146,15 @@ shows is an upper bound, and several switches break behaviour.
 | `a8` | server: worst-case snapshot build and encode per commit | the guarantee that a resync reply fits the line limit |
 | `a9` | client tick 6 s instead of 3 s | update latency |
 | `a10` | the per-second count in the status badge: whole minutes from 60 s | the badge's resolution |
+
+The shipped badge shows whole minutes from 60 s (t2450), so on a scratch
+project that includes it `a10` is a no-op: below 60 s and from 60 to 999 s it
+returns what the shipped formatter returns, and above 999 s it calls that
+formatter. In the t2437 runs it called the old formatter above 999 s, so
+those runs measured the shipped format everywhere except between 999 and
+1000 s, where they showed the old `999s` instead of `16m`.
+
+t2450 checked the shipped change with one matched quiet-pane pair (plain
+launches, 12 agents, 8 clients, shared mode, both arms run at the same time,
+windows 100% overlapping): total 7.86 before against 5.42 after (percent of
+one core), a saving of 2.44, 31% of the total.

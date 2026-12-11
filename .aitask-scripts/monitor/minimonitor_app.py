@@ -272,7 +272,7 @@ def parse_own_window_listing(
 #     live    <mark>␠<dot>[␠<shadow>]␠<glyph>␠<name>␠␠<status>
 #             prefix 6 | 8 with ◆ | 9 with ◆! (◆! is `ait monitor`'s; this pane
 #             never asks for it, but would pay for it automatically)
-#             status reserved at PANE_STATUS_MAX_CELLS = 11 (`PROMPT 999s`)
+#             status reserved at PANE_STATUS_MAX_CELLS = 11 (`PROMPT 240m`)
 #             name = 36 − prefix − 2 − 11 = 17 | 15 | 14
 #     parked  P␠<name>␠␠parked          name = 36 − 2 − 8      = 26
 #     frozen  <mark>F␠<name>␠␠frozen    name = 36 − 3 − 8      = 25

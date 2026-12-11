@@ -6,9 +6,12 @@ upper bound (``IDLE 18734s``), so the badge grew without limit and wrapped the
 first line of a minimonitor card. ``format_elapsed_compact`` caps it at four
 characters by switching units as it grows, always rounding down:
 
-    0 – 999 s                 -> ``<n>s``   (``0s`` … ``999s``)
-    whole minutes <= 240      -> ``<n>m``   (``16m`` … ``240m``)
+    0 – 59 s                  -> ``<n>s``   (``0s`` … ``59s``)
+    whole minutes <= 240      -> ``<n>m``   (``1m`` … ``240m``)
     beyond that               -> ``<n>h``   (``4h`` … ``999h``, capped)
+
+Minutes start at 60 s (t2450), so past its first minute the badge text changes
+at most once a minute and an idle card is not laid out again on every tick.
 
 Colour is asserted through the ``STATE_STYLE_*`` constants, never as a literal —
 the values are ratified in ``test_markup_colour_contract.py`` (t1453).
@@ -62,7 +65,11 @@ class FormatElapsedCompactTests(unittest.TestCase):
             (0, "0s"),
             (-5, "0s"),
             (-0.5, "0s"),
-            (999.9, "999s"),
+            (59.99, "59s"),
+            (60, "1m"),
+            (119, "1m"),
+            (120, "2m"),
+            (999.9, "16m"),
             (1000, "16m"),
             (240 * 60 + 59, "240m"),
             (241 * 60, "4h"),
@@ -79,7 +86,7 @@ class FormatElapsedCompactTests(unittest.TestCase):
         self.assertEqual(format_elapsed_compact(5 * 3600 - 1), "4h")
 
     def test_never_longer_than_four_characters(self):
-        thresholds = (999, 1000, 240 * 60, 241 * 60, 999 * 3600, 1000 * 3600)
+        thresholds = (60, 999, 1000, 240 * 60, 241 * 60, 999 * 3600, 1000 * 3600)
         values = {s + d for s in thresholds for d in range(-120, 121)}
         values.update(round(1.3 ** k) for k in range(0, 62))   # up to ~1e7 s
         values.update({0.0, 0.4, 999.999, 1e9})
@@ -88,6 +95,21 @@ class FormatElapsedCompactTests(unittest.TestCase):
             with self.subTest(seconds=seconds, out=out):
                 self.assertLessEqual(len(out), 4)
                 self.assertRegex(out, _COMPACT)
+
+
+class BadgeStableWithinAMinuteTests(unittest.TestCase):
+    """Past the first minute the text is constant for a whole minute (t2450).
+
+    This is the property the saving rests on: a refresh tick (every 3 s) on an
+    idle card then produces the same badge text, so the card is not rebuilt.
+    """
+
+    def test_each_minute_renders_one_text(self):
+        for minute in (1, 2, 16, 239):
+            texts = {format_elapsed_compact(minute * 60 + d / 2)
+                     for d in range(0, 120)}
+            with self.subTest(minute=minute):
+                self.assertEqual(texts, {f"{minute}m"})
 
 
 class FormatPaneStatusCompactTests(unittest.TestCase):
@@ -106,9 +128,16 @@ class FormatPaneStatusCompactTests(unittest.TestCase):
         )
 
     def test_idle_at_the_seconds_ceiling(self):
+        s = _snapshot(59.0)
+        self.assertEqual(
+            format_pane_status(s), f"[{STATE_STYLE_IDLE}]IDLE 59s[/]"
+        )
+
+    def test_idle_past_the_first_minute_is_in_minutes(self):
+        """Negative control: the pre-t2450 ``IDLE 999s`` form must be gone."""
         s = _snapshot(999.0)
         self.assertEqual(
-            format_pane_status(s), f"[{STATE_STYLE_IDLE}]IDLE 999s[/]"
+            format_pane_status(s), f"[{STATE_STYLE_IDLE}]IDLE 16m[/]"
         )
 
     def test_large_value_is_no_longer_printed_in_seconds(self):
@@ -123,7 +152,7 @@ class FormatPaneStatusCompactTests(unittest.TestCase):
             s = _snapshot(seconds, awaiting=True)
             plain = re.sub(r"\[[^\]]*\]", "", format_pane_status(s))
             with self.subTest(seconds=seconds, plain=plain):
-                self.assertLessEqual(len(plain), len("PROMPT 999s"))
+                self.assertLessEqual(len(plain), len("PROMPT 240m"))
 
 
 if __name__ == "__main__":

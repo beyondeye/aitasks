@@ -153,7 +153,7 @@ The status badge and the dot show one of five states:
 | `DONE <t>` | blue | The pane's task is finished |
 | `IDLE <t>` | yellow | The output has not changed for longer than `tmux.monitor.idle_threshold_seconds` (default 5 seconds) |
 
-`<t>` is the time since the monitor last saw the pane's output change, not how long the pane has been in its current state, so a quiet pane whose task was just archived can already read `DONE 83m`. It takes at most four characters: seconds up to `999s`, then whole minutes up to `240m`, then whole hours, capped at `999h`, always rounded down.
+`<t>` is the time since the monitor last saw the pane's output change, not how long the pane has been in its current state, so a quiet pane whose task was just archived can already read `DONE 83m`. It takes at most four characters: seconds up to `59s`, then whole minutes up to `240m`, then whole hours, capped at `999h`, always rounded down.
 
 When more than one state applies, `PROMPT` and `ASKED?` win over `DONE`, and `DONE` wins over `IDLE`. A pane waiting on you therefore reads `PROMPT` even when its task is finished. `DONE` comes from the task, not from the pane: the task's status reads `Done`, or its file has moved into `aitasks/archived/`. An agent still printing output after its task was archived reads `DONE`, a stuck agent whose task is still open reads `IDLE`, and only a pane whose window name carries a task ID can read `DONE`. While the task file cannot be found, for instance during a slow or interrupted archive, monitor keeps looking for it, with checks 5, 15 and 60 seconds apart and then every 5 minutes, so the card turns `DONE` at the first check after the archived file appears, within about 5 minutes, without a restart.
 

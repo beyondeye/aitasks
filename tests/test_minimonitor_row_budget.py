@@ -91,7 +91,7 @@ def _plain(markup: str) -> str:
 
 
 def _snap(pane_id="%1", *, window_name="agent-pick-1351_12", window_index="1",
-          status="prompt", seconds=999.0, parked=False, frozen=False):
+          status="prompt", seconds=14400.0, parked=False, frozen=False):
     pane = SimpleNamespace(
         pane_id=pane_id, session_name="s1", window_index=window_index,
         pane_index="0", window_name=window_name, category=PaneCategory.AGENT,
@@ -135,7 +135,7 @@ def _line1(app, snap) -> str:
 
 
 class StatusBoundTests(unittest.TestCase):
-    _SECONDS = (0, 9, 10, 99, 100, 999, 1000, 14400, 14459, 14460, 10**9)
+    _SECONDS = (0, 9, 10, 59, 60, 99, 100, 999, 1000, 5999, 6000, 14400, 14459, 14460, 10**9)
 
     def test_reserve_equals_the_widest_status(self):
         widths = []
@@ -295,7 +295,7 @@ class NameFloorTests(unittest.TestCase):
         app = _row_app(mark=agent_marks.KIND_PRIORITY, override=True)
         with mock.patch.object(mm, "format_shadow_glyph", _shadow_with_concerns):
             plain = _line1(app, _snap(window_name="agent-" + "x" * 60))
-        self.assertTrue(plain.endswith("PROMPT 999s"), plain)
+        self.assertTrue(plain.endswith("PROMPT 240m"), plain)
         # Measure the rendered name ITSELF — the one `x…` run on the row. Row
         # width minus an assumed prefix would not do: clipping keeps the row
         # full, so a wider prefix would be miscounted as name cells.
@@ -307,7 +307,7 @@ class NameFloorTests(unittest.TestCase):
         app = _row_app(mark=agent_marks.KIND_PRIORITY, override=True)
         with mock.patch.object(mm, "format_shadow_glyph", _shadow_with_concerns):
             plain = _line1(app, _snap())
-        self.assertEqual(plain, "★ ● ◆! ≈ pick-1351_12  PROMPT 999s")
+        self.assertEqual(plain, "★ ● ◆! ≈ pick-1351_12  PROMPT 240m")
 
 
 class FrozenBadgeNameFloorTests(unittest.TestCase):
@@ -483,7 +483,7 @@ class _WorstCaseHost(sp._RefreshHost):
     """The real `MiniMonitorApp` rendering N copies of the widest row.
 
     Every card: priority mark, a bound shadow (rendered `◆!` by the caller's
-    patch), compare mode overridden, `PROMPT 999s`, a double-width task title
+    patch), compare mode overridden, `PROMPT 240m`, a double-width task title
     and a full gate+phase row — three rows per card, none of which may wrap.
     """
 
@@ -597,7 +597,7 @@ class CompositedRowTests(unittest.TestCase):
     def test_common_name_renders_whole_on_screen(self):
         lines = self._render(3, 40)[2]
         self.assertTrue(
-            any("★ ● ◆! ≈ pick-1351_12  PROMPT 999s" in ln for ln in lines),
+            any("★ ● ◆! ≈ pick-1351_12  PROMPT 240m" in ln for ln in lines),
             "\n".join(lines))
 
 

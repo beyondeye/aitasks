@@ -2471,13 +2471,19 @@ def format_staleness_detail(age: "BlockAge", meta: "BlockMeta | None") -> str:
 def format_elapsed_compact(seconds: float) -> str:
     """Elapsed time in at most 4 characters, rounded down (t1996).
 
-    ``0s``…``999s``, then whole minutes up to ``240m``, then whole hours,
+    ``0s``…``59s``, then whole minutes up to ``240m``, then whole hours,
     capped at ``999h``. Keeps the PROMPT/DONE/IDLE badge bounded at
     :data:`PANE_STATUS_MAX_CELLS`. Not :func:`format_stale_duration`, which is
     the ``2m05s``-style banner formatter.
+
+    Minutes start at 60 s, not later, so that past its first minute a card's
+    badge text changes at most once a minute (t2450). The list entries are
+    still built and compared with the mounted cards on every refresh; an idle
+    card whose text is equal skips the widget update and any layout it would
+    trigger.
     """
     s = int(max(0.0, seconds))
-    if s <= 999:
+    if s < 60:
         return f"{s}s"
     m = s // 60
     if m <= 240:
