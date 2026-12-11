@@ -241,23 +241,29 @@ def _remove_dep_from_task(task, dep_num):
     task.save_with_timestamp()
 
 
+# The remedy for an immediate-write action blocked by pending form edits.
+# Never "revert": Task Detail's Revert runs `git checkout` on the file, which
+# discards unrelated unstaged changes, and is disabled when the only changes
+# are the ones pending in the form (t2439, t2448).
+_PENDING_EDITS_REMEDY = ("Save your pending changes first, or close and "
+                         "reopen Task Detail to discard them")
+
+
 def _removal_blocked(app, detail_screen) -> bool:
     """True (and the user is told why) while Task Detail has unsaved form edits.
 
     A removal writes the task file immediately and `_reload_detail_screen`
     replaces the detail screen with a fresh one seeded from disk, which would
     silently drop pending priority / effort / status / type edits — the exposure
-    `TaskDetailScreen.has_unsaved_edits()` exists for. The advice deliberately
-    does not say "revert": Task Detail's Revert runs `git checkout` on the file,
-    which would also discard unrelated unstaged changes (t2439).
+    `TaskDetailScreen.has_unsaved_edits()` exists for. The advice is
+    `_PENDING_EDITS_REMEDY`, which deliberately does not say "revert".
     """
     has_unsaved = getattr(detail_screen, "has_unsaved_edits", None)
     if has_unsaved is None or not has_unsaved():
         return False
     app.notify(
-        "Save your pending changes first, or close and reopen Task Detail to "
-        "discard them — removing an entry writes immediately and reloads this "
-        "screen.",
+        f"{_PENDING_EDITS_REMEDY} — removing an entry writes immediately and "
+        "reloads this screen.",
         severity="warning")
     return True
 
@@ -813,7 +819,10 @@ class FollowupKindField(Static):
         if self.read_only:
             return out
         if self.blocked:
-            out.append("  (save or revert pending edits first)", style="dim")
+            # Kept to 14 cells so the longest kind label still fits the row at
+            # an 80-column terminal; the full remedy (save, or reopen to
+            # discard) is in the Enter warning below (t2448).
+            out.append("  (save first)", style="dim")
         else:
             out.append("  (enter to change)" if marker else "  (enter to set)",
                        style="dim")
@@ -826,8 +835,8 @@ class FollowupKindField(Static):
         event.stop()
         if self.blocked:
             self.app.notify(
-                "Save or revert your pending changes first — setting a "
-                "follow-up kind writes immediately and reloads this screen.",
+                f"{_PENDING_EDITS_REMEDY} — setting a follow-up kind writes "
+                "immediately and reloads this screen.",
                 severity="warning")
             return
         self._edit()

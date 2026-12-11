@@ -196,7 +196,7 @@ The Task Detail dialog carries a **Follow-up** row directly below Type, showing 
 
 Press `Enter` on the row to open a picker listing every kind, plus a **(none) — not a follow-up** row at the top that removes the field.
 
-- Choosing a kind writes it immediately and reloads the dialog, unlike Priority, Effort, Status and Type, which wait for Save. So the row is inert while those fields have unsaved edits: it shows `(save or revert pending edits first)` and says so if you press `Enter`. Save or revert first, then set the kind.
+- Choosing a kind writes it immediately and reloads the dialog, unlike Priority, Effort, Status and Type, which wait for Save. So the row is inert while those fields have unsaved edits: it shows `(save first)`, and pressing `Enter` explains why. Save your changes first, or close and reopen the dialog to discard them, then set the kind.
 - Clearing removes `followup_kind` from the task file instead of blanking it, so no empty value is left behind.
 - `manual_verification` may only be set on a task whose `issue_type` is also `manual_verification`. Choosing it otherwise is refused, and the reason appears as an error notification.
 - A task carrying an unrecognized value shows it verbatim beside the `·` glyph, and the picker names it and starts on **Cancel**, so a stray `Enter` cannot delete the value you opened the dialog to inspect.

@@ -176,13 +176,14 @@ class FollowupKindFieldRenderTests(_DetailFollowupBase, unittest.TestCase):
         plain = self._render("risk_mitigation", read_only=True)
         self.assertIn("▲", plain)
         self.assertNotIn("enter to", plain)
-        self.assertNotIn("pending edits", plain)
+        self.assertNotIn("(save first)", plain)
 
     def test_blocked_replaces_the_hint_with_the_remedy(self):
         """The guard must be legible in the row itself, not only in a
         notification the user may have dismissed."""
         plain = self._render("risk_mitigation", blocked=True)
-        self.assertIn("(save or revert pending edits first)", plain)
+        self.assertIn("(save first)", plain)
+        self.assertNotIn("revert", plain.lower())
         self.assertNotIn("(enter to change)", plain)
         self.assertNotIn("(enter to set)", plain)
 
@@ -190,7 +191,7 @@ class FollowupKindFieldRenderTests(_DetailFollowupBase, unittest.TestCase):
         """Both suppress the edit affordance; neither hint may appear."""
         plain = self._render("risk_mitigation", read_only=True, blocked=True)
         self.assertNotIn("enter to", plain)
-        self.assertNotIn("pending edits", plain)
+        self.assertNotIn("(save first)", plain)
 
     def test_an_unrecognised_kind_shows_the_fallback_glyph_and_the_raw_value(self):
         """`label_for` answers "" for an unknown kind, so the raw value is what
@@ -352,8 +353,9 @@ class FollowupKindDirtyGuardTests(_DetailFollowupBase, unittest.TestCase):
                 self.assertTrue(app.screen.has_unsaved_edits())
                 self.assertTrue(field.blocked,
                                 "a pending edit must block the immediate write")
-                self.assertIn("(save or revert pending edits first)",
-                              field.render().plain)
+                plain = field.render().plain
+                self.assertIn("(save first)", plain)
+                self.assertNotIn("revert", plain.lower())
         self._run(go())
 
     def test_enter_while_blocked_opens_nothing_and_warns(self):
@@ -375,7 +377,10 @@ class FollowupKindDirtyGuardTests(_DetailFollowupBase, unittest.TestCase):
                 self.assertTrue(app.notify.called, "the user must be told why")
                 self.assertEqual(app.notify.call_args.kwargs.get("severity"),
                                  "warning")
-                self.assertIn("Save or revert", app.notify.call_args.args[0])
+                msg = app.notify.call_args.args[0]
+                self.assertIn("Save your pending changes", msg)
+                self.assertIn("close and reopen", msg)
+                self.assertNotIn("revert", msg.lower())
         self._run(go())
 
     def test_saving_unblocks_the_row_again(self):
@@ -928,6 +933,65 @@ class FollowupKindNarrowWidthTests(_DetailFollowupBase, unittest.TestCase):
                               f"the row itself vanished at width {width}")
                 self.assertIn("▲", text,
                               f"the glyph was clipped away at width {width}")
+
+    def test_blocked_hint_fits_every_label_at_80_columns(self):
+        """The blocked hint must not be what gets clipped (t2448).
+
+        A longer remedy in the row ("save first, or reopen to discard edits")
+        clipped even at 106 columns, so the row carries `(save first)` and the
+        Enter warning carries the full remedy. The composited strip proves the
+        fixture row draws the whole hint; the per-kind loop measures every
+        label, including those no fixture carries, against the live row width.
+        """
+        width = 80
+        out = {}
+
+        async def go():
+            app = self.KanbanApp()
+            async with app.run_test(size=(width, 40)) as pilot:
+                await self._settle(pilot)
+                app.push_screen(self.ab.make_task_detail_screen(
+                    self._task(app, RISK), app.manager))
+                await self._settle(pilot)
+                app.screen.query_one("#cf_priority").cycle_next()
+                await self._settle(pilot)
+                field = self._field(app)
+                # Measure the FOCUSED row: the focus style takes a cell (52 -> 51
+                # at 80 columns), and focused is how the user meets the hint.
+                app.set_focus(field)
+                await self._settle(pilot)
+                out["focused"] = field.has_focus
+                out["blocked"] = field.blocked
+                out["content_width"] = field.content_region.width
+                out["text"] = self._screen_text(app)
+
+        self._run(go())
+        self.assertTrue(out["focused"], "the row must be measured focused")
+        self.assertTrue(out["blocked"], "the pending edit must block the row")
+        self.assertIn("(save first)", out["text"],
+                      f"the blocked hint was clipped at width {width}")
+
+        def row_cells(kind, hint=None):
+            field = self.FollowupKindField(kind, None, MagicMock())
+            field.blocked = True
+            text = field.render()
+            if hint is not None:     # negative control: swap in another hint
+                plain = text.plain.replace("  (save first)", hint)
+                return len(plain)
+            return text.cell_len
+
+        room = out["content_width"]
+        for kind in self.FOLLOWUP_KINDS:
+            with self.subTest(kind=kind):
+                self.assertLessEqual(row_cells(kind), room,
+                                     f"{kind}'s blocked row overflows {room} cells")
+
+        # Negative control: the pre-t2448 hint overflows the longest label,
+        # so the loop above can fail.
+        longest = max(self.FOLLOWUP_KINDS,
+                      key=lambda k: len(self.FOLLOWUP_KINDS[k][2]))
+        self.assertGreater(
+            row_cells(longest, "  (save or revert pending edits first)"), room)
 
 
 # --- 7. the subprocess seam -------------------------------------------------
