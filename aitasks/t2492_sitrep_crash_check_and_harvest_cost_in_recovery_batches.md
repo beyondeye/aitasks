@@ -22,7 +22,7 @@ t2444 traced three complete scheduled maintenance passes for tmux key `2d0b88825
 | crash check, `aitasks` | 2.0 | 0.4 | **29.1** |
 | `harvest all` | 6.9 | 5.9 | **13.7** |
 | frozen reconcile | 4.2 | 3.4 | **7.6** |
-| refresh, all roots | 38.1 | 33.9 | at least 35.3 |
+| refresh, all roots | 38.1 | 33.9 | at least 34.3 |
 
 The refresh, t2444's subject, did not grow. The increase came from three steps:
 
