@@ -146,9 +146,9 @@ Supported via WSL.
 <div class="row justify-content-center">
 <div class="col-lg-8">
 
+- **[v0.44.0: Re-pick a task with its history, One filter for every minimonitor, and Lighter monitoring](blog/v0440-re-pick-a-task-with-its-history-one-filter-for-every-minimonitor-lighter-m/)** -- Dec 11, 2026
 - **[v0.43.0: See how your work fits together, Ask sitrep what to do next, and Choose which agent runs sitrep](blog/v0430-see-how-your-work-fits-together-ask-sitrep-what-to-do-next-choose-which-ag/)** -- Dec 1, 2026
 - **[v0.42.1: Sitrep tabs and badges, Screenshots the docs can regenerate, and Codex and OpenCode panes look right](blog/v0421-sitrep-tabs-and-badges-screenshots-the-docs-can-regenerate-codex-and-openc/)** -- Nov 23, 2026
-- **[v0.42.0: Pick up the work a crash left behind, Answer Codex questions when you're ready, and Keep model statistics out of task-data traffic](blog/v0420-pick-up-the-work-a-crash-left-behind-answer-codex-questions-when-you-re-re/)** -- Nov 17, 2026
 
 [All releases &rarr;](blog/)
 
