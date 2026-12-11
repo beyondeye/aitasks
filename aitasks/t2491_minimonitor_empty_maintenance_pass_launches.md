@@ -16,7 +16,7 @@ This project's minimonitors, started at 13:02, before the t2443 commit at 18:08 
 
 - About 2,060 `lib/maintenance_pass.py run --runner client` processes in a 780 s window, plus 847 in an earlier 720 s window.
 - Each pass lasted about 6 s (median), served nothing and cost about 0.03–0.16 CPU-s, for a total of 0.084–0.19 cores host-wide.
-- A 30 s sample showed 31 parent minimonitors, each launching about every 7.5 s. All passes used `--tmux-key 2d0b888256e321e6` and all five `--root`s.
+- A 30 s sample counted 79 launches from 31 parent minimonitors, up to four from one parent (one every 7.5 s). All passes used `--tmux-key 2d0b888256e321e6` and all five `--root`s.
 - At the same moment, `maintenance_pass.schedule("2d0b888256e321e6")` returned a correct `due_at` about 7 min ahead, with `sweep_pending` false for marks and sessions. The marks, sessions and harvest claim records looked normal.
 
 After the minimonitors were respawned on 2026-12-10 at 08:52, a 900 s window showed **no** empty passes, and the one real pass was started by the status server (`runner=server`).
