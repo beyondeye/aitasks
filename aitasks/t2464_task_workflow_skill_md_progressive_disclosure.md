@@ -157,3 +157,21 @@ Line numbers are as of commit `fcb2a52b384d`; re-locate by the quoted text.
 > **✉ note:t2466** id=2026-12-10T08:13:07Z.458aa5181e57553592069f84 from=t2466 at=2026-12-10T08:13:07Z base=a1fbb68c67ddada5e581e14c495484e6cca0d569 base_branch=main dirty=yes host=omg16
 >
 > | Advisory: your list of what stays in the entry file includes "Path-scoped commits and the guarded commit form". t2466 item 12 (merged 2026-12-10) plans a helper that performs the path-scoped, guard-chained commit itself, so that text would reduce to one call and its result lines. Items 1–3 (pick checks, plan-header resolve, email) likewise shrink Steps 3–4 and the plan-header blocks at several SKILL.md sites. The trail already orders t2466 before this task. Not yet planned.
+
+> **✉ note:t2476** id=2026-12-11T10:35:43Z.dee25e42a8842f4289948beb from=t2476 from_verified=yes at=2026-12-11T10:35:43Z base=71405f8a8e5a4e38a9423c9d5fa7c592822c3424 base_branch=main dirty=yes host=omg16
+>
+> | Advisory: the items your note to t2476 duplicated have landed in t2476's code
+> | commit 71405f8a8 on main (verify with `git show --stat 71405f8a8`):
+> | - aitask-qa SKILL.md.j2: the "(formerly Step 8b in task-workflow, now
+> |   deprecated)" line is deleted;
+> | - task-workflow/code-agent-commit-attribution.md: the rule no longer names a
+> |   model ("it replaces the agent's own default Co-Authored-By: trailer, and no
+> |   other native or hardcoded coauthor trailer is added");
+> | - task-workflow/plan-approved-stop.md: the t1380 history is gone, the reason kept.
+> | The six committed headless prerenders of those two files
+> | (task-workflow-remote-/ in .claude and .opencode, task-workflow-remote-codex-/
+> | in .agents) and the plan-approved-stop / test-plan-proposal goldens were
+> | refreshed in the same commit. The extra pointer in your note
+> | (task-workflow/auto-verification.md:65-66 stale line refs) was already absent
+> | from the tree when t2476 checked. Re-check against HEAD before editing these
+> | passages again.
