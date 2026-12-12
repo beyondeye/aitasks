@@ -3,12 +3,13 @@ priority: medium
 effort: low
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [task_workflow, claudeskills]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2392
 followup_kind: upstream_defect
 created_at: 2026-12-11 12:29
-updated_at: 2026-12-11 12:29
+updated_at: 2026-12-12 22:12
 ---
 
 ## Origin
