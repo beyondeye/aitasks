@@ -47,3 +47,24 @@ the order once agy lands.
 Verification (from t835_6, kept): the new website page renders and its links resolve
 (`check_links.py --build`); `grep -c '^## '` on the doc shows no section was lost; and a
 fresh-context read-through, as if planning a new agent addition, finds no remaining clarity gaps.
+
+## Progress (2026-12-12)
+
+Done:
+- Accuracy pass over all 23 sections: four parallel read-only audits (≈310 claims; ≈67 stale and ≈20 groups of
+  missing sites), each spot-checked against the tree, applied in commit 3782950bc. Every "currently around
+  line N" hint (all stale) was replaced by a function or step anchor. A script check confirmed that every
+  cited path, `name()` function and website page resolves.
+- New §7b (monitor readiness / composer geometry / workflow phase) and §24 (runtime-coupling re-audit
+  checklist for an agent CLI upgrade); the helper-doc copy-loop sites are now listed only in §21
+  (merged-from-t835_6 item 1).
+- CLAUDE.md pointer now also covers agent CLI upgrades / §24 (4c86c1bed; merged-from-t835_6 item 3);
+  CLAUDE.md's `.codex/` line lists `rules/default.rules`. Both were committed by staging only those hunks:
+  CLAUDE.md carries another session's uncommitted docs-screenshots lines, which were left untouched.
+- Code bugs found by the audit were split out instead of being fixed here: t2500 (settings pickrem
+  re-render misses codex's shared-root dir) and t2501 (codemap FRAMEWORK_DIRS lacks `.codex`).
+
+Remaining:
+- Merged-from-t835_6 item 2: the thin website page
+  `website/content/docs/development/adding-a-new-code-agent.md` (follow the doc-update guide's reader-level
+  rules, then `hugo build` + `check_links.py --build`).
