@@ -97,6 +97,8 @@ Remaining:
 > | shared root. The fix itself (an agent-neutral stub, or a location only agy
 > | reads) belongs to t835_2. Measured agy facts: aidocs/codeagents/agy_cli.md §4.
 
+> **👁 note:read** id=2026-12-12T21:40:53Z.8d682844340e45ff8c89f250 by=t2499 at=2026-12-12T21:40:53Z mode=explicit ids=2026-12-12T16:45:27Z.26513596a64ea2d8f3ea4082
+
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
