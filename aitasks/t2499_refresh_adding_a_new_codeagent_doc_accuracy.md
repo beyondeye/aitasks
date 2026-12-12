@@ -72,10 +72,12 @@ Done:
 - Code bugs found by the audit were split out instead of being fixed here: t2500 (settings pickrem
   re-render misses codex's shared-root dir) and t2501 (codemap FRAMEWORK_DIRS lacks `.codex`).
 
-Remaining:
-- Merged-from-t835_6 item 2: the thin website page
-  `website/content/docs/development/adding-a-new-code-agent.md` (follow the doc-update guide's reader-level
-  rules, then `hugo build` + `check_links.py --build`).
+- Merged-from-t835_6 item 2 (2026-12-12, commit 1910a13d2): the thin website page
+  `website/content/docs/development/adding-a-new-code-agent.md` plus a link from `development/_index.md`. The
+  same commit applies the Step 8 documentation review's corrections to the checklist (≈360 claims of
+  3782950bc re-checked; 16 corrected). Pre-existing style and level findings were deferred to t2503.
+
+Remaining: none.
 
 ## Inbox
 <!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
