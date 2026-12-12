@@ -11,93 +11,87 @@ updated_at: 2026-05-28 12:18
 
 ## Context
 
-Inverse counterpart of t812_3. Wires `agy` into the runtime install,
-project setup, release packaging, and test infrastructure. Modeled on
-the existing **codex** install path, with agy-specific simplifications
-per `aidocs/geminicli_to_agy.md`:
+Inverse counterpart of t812_3. Wires `agy` into runtime install
+(`install.sh`), project setup (`aitask_setup.sh`), release packaging,
+seeds and tests, modeled on the **codex** path.
 
-- No local-policy install (agy reads `~/.gemini/policies/` globally —
-  framework MUST NOT install local policies).
-- No `agy_settings.seed.json` (agy has no per-project settings file).
-- Likely no separate `agy_skills/` staging dir (shared root with
-  codex via t834 — verify in t835_2 outcome).
+**Premise refreshed 2026-12-12 against agy 1.5.29. Read
+`aidocs/codeagents/agy_cli.md` §5 (security model) first.** The May text
+said "no local-policy install; agy reads `~/.gemini/policies/`
+globally". That is the gemini-cli format, and agy does not use it. agy's
+rules are `permissions.allow|ask|deny` entries of the form
+`action(target)`, kept in the user's
+`~/.gemini/antigravity-cli/settings.json`, and **a repository cannot ship
+them**. So unlike claude (`seed/claude_settings.local.json`) and codex
+(`seed/codex_rules.default.rules`), the framework's allowlist reaches agy
+only through the user's side. The existing plan `p835_3` predates this:
+re-plan, do not verify it.
 
-Primary inverse reference: `aiplans/archived/p812/p812_3_remove_geminicli_setup_install_release_tests.md`
-→ `### For t814 (add-agy): inverse instructions`.
+## Decisions to make (with measured inputs)
 
-## Key Files to Modify
+1. **How ait grants agy its allowlist.** Options:
+   a. **Pass it on each launch**: `agy --settings '{"permissions":{"allow":[…]}}'`
+      from `build_invoke_command` (t835_1), with no user files touched.
+      Unmeasured: does `--settings` take `permissions`, does it merge
+      with or replace the user's own rules, and how does the argv length
+      behave with ~100 entries (a file path is also accepted)?
+   b. **Merge into the user's settings once**, at `ait setup`, with
+      explicit consent. It writes user-global state, which this repo's
+      setup otherwise avoids.
+   c. **Print the rules** for the user to add through `/permissions`.
+   Measure (a) first; it is the only option that keeps the
+   "repository cannot grant itself" property while ait still works.
+2. **Rule translation.** Build an agy allowlist from the canonical
+   claude/codex seeds as `command(...)` entries. Matching is word by word:
+   `command(./ait)` covers `./ait git …`, while the helper scripts need
+   one entry each or a `command(regex:…)`. Lines with `$(…)`, backticks
+   or redirections only match exactly. Honour the never-allow-listed
+   helpers (t2419): add an agy reader to `lib/allowlist_effective.py`,
+   and an agy file to `aitask_audit_wrappers.sh`'s check, wherever option 1
+   puts the rules.
+3. **Mode for ait launches.** In `auto` mode (agy's default) the namespace
+   sandbox hides `~/.config` (the projects registry) and the tmux socket,
+   and blocks the network. Nearly every `ait` command then needs the AI
+   reviewer to escalate it (measured: it did, and approved without asking).
+   `default` mode with explicit rules is predictable but prompts more
+   (and issue #565 reports re-prompts despite rules). Pick the `--mode`
+   ait passes, make it configurable, and write the trade-off up for
+   t835_4's known-issues page.
+4. **Instructions file.** agy reads workspace `AGENTS.md` (and
+   `GEMINI.md`) as rules. Check what `update_agentsmd()` already writes for
+   codex; `seed/agy_instructions.seed.md` may be unnecessary, or it may
+   need an agy section in the shared `AGENTS.md`.
+5. **Hooks.** If t835_8 binds sessions through a hook (agy reads
+   `<workspace>/.agents/hooks.json`), setup installs that file; coordinate
+   with t835_8. Codex reads its hooks from `.codex/config.toml`, so the
+   two files do not collide.
 
-- `.aitask-scripts/aitask_setup.sh`:
-  - `_is_agent_installed()` case (L103) — add agy.
-  - `assemble_aitasks_instructions()` docstring agent_type enum
-    (~L974).
-  - `update_agentsmd()` doc comment (~L1053).
-  - "Other agents" orchestration block (~L1960) — add
-    `if _is_agent_installed agy; then setup_agy_cli; fi`.
-  - `commit_framework_files()::check_paths` (~L2340) — likely no
-    `.agy/` entry needed (shared root).
-  - **NEW** `setup_agy_cli()` modeled on `setup_codex_cli()`
-    (L1718-1793) — lighter (no policy/settings merge).
-- `install.sh`:
-  - **NEW** `install_agy_staging()` modeled on
-    `install_codex_staging()` (L466-489) — may be a thin stub if
-    agy fully reuses codex staging.
-  - **NEW** `install_seed_agy_config()` modeled on
-    `install_seed_codex_config()` (L530-548) — copies
-    `seed/agy_instructions.seed.md` and `seed/models_agy.json`.
-  - Orchestration in main flow (L969-972) — add the two calls.
-  - `commit_installed_files()::check_paths` (L700) — mirror setup
-    decision.
-- `.github/workflows/release.yml`:
-  - Codex build step (L47-94) — add agy helper docs to copy loop
-    only if agy ships distinct helper docs.
-  - Tarball args (L94) — typically no new entry needed.
-- `seed/`:
-  - **NEW** `seed/agy_instructions.seed.md` — adapt codex's
-    instructions seed with tool-name updates from
-    `aidocs/geminicli_to_agy.md`.
-  - **NEW** `seed/models_agy.json` — stub entry (replaced by t835_5).
-  - Skip `agy_config.seed.toml`, `agy_rules.default.rules`,
-    `agy_policies/`.
-- `tests/test_agy_setup.sh` — **NEW** modeled on existing codex
-  setup test.
+## Touchpoints (May-era list — re-derive from the t2499 doc)
 
-## Reference Files for Patterns
-
-- `setup_codex_cli()` and `install_codex_*` — direct mirror.
-- `aidocs/adding_a_new_codeagent.md` §§ 17, 18, 19, 20, 21, 22 —
-  setup/install/release playbook.
-- `aidocs/geminicli_to_agy.md` §§ on global sandboxing and tool-name
-  updates.
-
-## Implementation Plan
-
-1. Author `setup_agy_cli()`. Skip codex's policy/settings helpers
-   (no equivalents needed). Copy any agy-specific helper docs only
-   if t835_2 produced them.
-2. Author `install_agy_staging()` and `install_seed_agy_config()`.
-   Wire orchestration calls in `install.sh` main flow.
-3. Update `_is_agent_installed` and the "Other agents" orchestration
-   in `aitask_setup.sh`.
-4. Update `assemble_aitasks_instructions()` docstring and
-   `update_agentsmd()` comment.
-5. Update `commit_framework_files()` / `commit_installed_files()`
-   check_paths if agy introduces any new dotdir (probably not).
-6. Update `release.yml` codex build step helper-doc copy loop (only
-   if agy ships distinct helper docs). Verify tarball args.
-7. Write `seed/agy_instructions.seed.md` and stub `seed/models_agy.json`.
-8. Write `tests/test_agy_setup.sh` covering: idempotence, expected
-   files/dirs after setup, no-policy-installed assertion.
-9. Run install.sh end-to-end in a throwaway dir and confirm no
-   regression for claude/codex/opencode.
+- `aitask_setup.sh` — `_is_agent_installed()`, NEW `setup_agy_cli()`
+  (modeled on `setup_codex_cli()`), "other agents" orchestration,
+  `assemble_aitasks_instructions()` / `update_agentsmd()` comments,
+  `commit_framework_files()` check_paths.
+- `install.sh` — `install_agy_staging()` (possibly a thin no-op: the
+  skills root is shared with codex), `install_seed_agy_config()`,
+  orchestration, `commit_installed_files()` check_paths.
+- `.github/workflows/release.yml` — helper-doc copy loop
+  (`agy_tool_mapping.md` from t835_2).
+- `seed/models_agy.json` — copy the real catalogue t835_1 creates (from
+  `agy models`), not a stub.
+- `seed/` allowlist artifact chosen in decision 1 (an agy settings
+  fragment, if any).
+- `tests/test_agy_setup.sh` — NEW; run setup under a scratch HOME only
+  (CLAUDE.md: tests never reach a real `~/.aitask` or `~/.gemini`).
 
 ## Verification Steps
 
-- `bash tests/test_agy_setup.sh` passes.
-- `./ait setup --reinstall` in a clean test dir detects agy when
-  binary is on PATH and runs `setup_agy_cli()` cleanly.
+- `bash tests/test_agy_setup.sh` passes: idempotent, expected files only,
+  and nothing written under the real user's `~/.gemini`.
+- `./ait setup` in a clean test repo with agy on PATH runs
+  `setup_agy_cli()` cleanly, with no regression for claude, codex or
+  opencode.
+- **Live:** an ait-launched agy session runs a typical `ait` helper
+  command without a prompt in the chosen mode, and a never-allow-listed
+  helper still prompts.
 - `bash install.sh` end-to-end in a throwaway dir succeeds.
-- The release workflow can be dry-checked via
-  `act` or by reading the workflow file; no broken paths.
-- `ls -la ~/.agy/` after setup → directory does NOT exist (agy uses
-  global config).

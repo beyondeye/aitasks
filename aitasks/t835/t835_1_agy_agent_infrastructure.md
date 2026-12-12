@@ -12,91 +12,99 @@ updated_at: 2026-12-12 18:35
 ## Context
 
 Inverse counterpart of t812_1. Adds `agy` (Antigravity CLI) to every
-"agent identity" surface in the framework — the registries, dispatch
-helpers, model picker, stats, monitor, settings TUI, and add-model
-whitelist. Mirrors the existing **codex** branch at each touchpoint.
+"agent identity" surface: the registries, the dispatch and launch
+helpers, the model picker, stats, the settings TUI and the add-model
+whitelist. Mirrors the **codex** branch at each touchpoint.
 
-Absorbs the t835_1 fold concern (migrated from t345): picking and
-wiring a reliable model-id detection surface for agy. Candidates:
-`agy --version`, an equivalent of `cli_help`/`cli_info`, or
-`~/.gemini/settings.json` inspection. Decide via practical test in a
-real agy session before committing. The chosen surface must work
-headless and produce `AGENT_STRING:agy/<name>` matching an entry in
-`aitasks/metadata/models_agy.json`.
+**Premise refreshed 2026-12-12 against agy 1.5.29. Read
+`aidocs/codeagents/agy_cli.md` (§1 launch, §2 identity) before
+planning.** The May plan (`p835_1`, verified on agy 1.0.2) was removed:
+its central decisions (no model flag, a `none` model-flag sentinel, a
+cli_id derived from the settings label with the effort suffix
+stripped) are wrong for current agy. Plan from scratch.
 
-Primary inverse reference: `aiplans/archived/p812/p812_1_remove_geminicli_agent_infrastructure.md`
-→ `### For t814 (add-agy): inverse instructions`.
+The runtime-coupling sites (sessions and resume, freeze, permission
+readers, shadow approval, monitor and review-loop patterns, questions
+owner) are **not** in this child: they are t835_8.
 
-## Key Files to Modify
+Depends on t2499: take the touchpoint inventory and line numbers from
+the refreshed `aidocs/framework/adding_a_new_codeagent.md` (§§2–10),
+not from the May-era list below.
 
-- `.aitask-scripts/lib/agent_string.sh` — `SUPPORTED_AGENTS` (L28),
-  `get_cli_binary()` (L69-77), `get_model_flag()` (L80-88).
-- `.aitask-scripts/aitask_resolve_detected_agent.sh` —
-  `SUPPORTED_AGENTS` (L23) + new agy detection branch.
-- `.aitask-scripts/aitask_codeagent.sh` — header comment,
-  `get_agent_coauthor_name` (L197-231), `get_agent_coauthor_email`
-  (L233-244), `build_invoke_command` (L390-479), --help examples
-  (L542-551).
-- `.aitask-scripts/aitask_verified_update.sh` (L12, L42),
-  `aitask_usage_update.sh` (L12, L43).
-- `.aitask-scripts/lib/agent_model_picker.py` — `MODEL_FILES` (L37-41),
-  `_MODES` (L277-284), docstring mode-count (L10).
-- `.aitask-scripts/stats/stats_data.py` — `AGENT_DISPLAY_NAMES`
-  (L56-61), agent tuples at L250, L275, L450.
-- `.aitask-scripts/monitor/prompt_patterns.py` — `PROMPT_PATTERNS_BY_AGENT`
-  add `"agy": []` (L25-40).
-- `.aitask-scripts/settings/settings_app.py` — `MODEL_FILES` (L37-41),
-  `CONFIG_FILE_DESCRIPTIONS` (L126-134), pickrem auto-rerender loop
-  (decide per-touchpoint), `× N agents` message string.
-- `.aitask-scripts/aitask_add_model.sh` — `SUPPORTED_AGENTS` (L24),
-  --help text (L285).
-- `aitasks/metadata/models_agy.json` — NEW stub (placeholder entry;
-  populated by t835_5).
-- `.claude/skills/task-workflow/model-self-detection.md` — add agy
-  detection branch.
+## Decisions to make (with measured inputs)
 
-## Reference Files for Patterns
+1. **Model flag.** `get_model_flag agy` → `--model` (`get_cli_binary`
+   → `agy`). `--effort` is a separate flag; the slugs `agy models`
+   lists already carry an effort suffix (`gemini-4-hydrogen-high`), and
+   a base name without effort picks the model's default effort.
+   Recommended: **`cli_id` = the agy slug, effort included, one
+   `models_agy.json` entry per slug**, so `--model <cli_id>` alone
+   reproduces the launch and `--effort` stays unused. Check that
+   `name` derivation (`slugify_key`) and the stats display handle the
+   slugs.
+2. **Launch argv.** Measure how an interactive launch takes its initial
+   prompt: `-i` / `--prompt-interactive "<prompt>"` is documented; check
+   whether a bare positional prompt also works. Headless operations use
+   `-p`. Decide the `--mode` an ait launch passes, together with t835_3's
+   permission decision.
+3. **Model self-detection** (absorbs the old t835_1 fold, from t345).
+   Measured: the model is in no env var, not in
+   `ANTIGRAVITY_SOURCE_METADATA`, and not in the `-p` JSON result.
+   Surfaces, in order:
+   a. `AITASK_AGENT_STRING` (set by `aitask_codeagent.sh` on every ait
+      launch) — authoritative, as for the other agents.
+   b. For sessions the user started: the label in
+      `~/.gemini/antigravity-cli/settings.json` `.model` (e.g.
+      `Gemini 4 Hydrogen (High)`), mapped to a slug through
+      `agy models` (`slug<TAB>label`). It can be stale or name a model no
+      longer listed; that resolves to the usual
+      `AGENT_STRING_FALLBACK:` path. Same "configured default, not the
+      runtime model" limitation as codex's `~/.codex/config.toml`.
+   Agent identification: `ANTIGRAVITY_AGENT=1` is set in every agy shell.
+   Update the agent list in `model-self-detection.md` (claudecode / codex
+   / opencode today).
+4. **Co-author label:** `Antigravity` (consistent with `Claude Code`,
+   `Codex`, `OpenCode`).
 
-- Codex branch at each touchpoint — closest analogue (sandboxed
-  execution, shared `.agents/skills/` root).
-- `aidocs/adding_a_new_codeagent.md` §§ 2, 3, 4, 5, 6, 7, 8, 10 —
-  canonical playbook for the identity layer.
-- `aidocs/geminicli_to_agy.md` — agy-specific tool-name updates (note:
-  this child does NOT touch tool names in skills — that's t835_2; here
-  only the agent registration matters).
+## Touchpoints (May-era list — re-derive from the t2499 doc)
 
-## Implementation Plan
+- `.aitask-scripts/lib/agent_string.sh` — `SUPPORTED_AGENTS`,
+  `get_cli_binary()`, `get_model_flag()`.
+- `.aitask-scripts/lib/agent_keys.py` — `AGENT_KEYS`; `lib/config_utils.py`
+  model-file map (both newer than this list's first draft).
+- `.aitask-scripts/aitask_resolve_detected_agent.sh`,
+  `aitask_verified_update.sh`, `aitask_usage_update.sh`,
+  `aitask_add_model.sh` — `SUPPORTED_AGENTS` arrays and help text.
+- `.aitask-scripts/aitask_codeagent.sh` — co-author name/email,
+  `build_invoke_command`, help examples.
+- `.aitask-scripts/lib/agent_model_picker.py` — `MODEL_FILES`, `_MODES`
+  (and the mode-count wording).
+- `.aitask-scripts/lib/stats_data.py` — `AGENT_DISPLAY_NAMES` and the
+  agent tuples.
+- `.aitask-scripts/settings/settings_app.py` — `MODEL_FILES`,
+  `CONFIG_FILE_DESCRIPTIONS`, the pickrem rerender loop and `root_map`,
+  the `× N agents` string.
+- `.aitask-scripts/aitask_review_detect_env.sh`.
+- `aitasks/metadata/models_agy.json` — NEW. Seed it from `agy models` (real
+  slugs), not with a placeholder; t835_5 then only refreshes it.
+- `.claude/skills/task-workflow/model-self-detection.md` — agy branch.
+  It is a closure source: rerender and regenerate goldens.
+- `monitor/prompt_patterns.py` gets only an empty `"agy": []` entry
+  here; the real patterns are t835_8.
 
-1. Research and pick the agy model-id detection surface (practical
-   test in agy session). Document the choice in the plan's Final
-   Implementation Notes.
-2. Add `agy` to all `SUPPORTED_AGENTS` arrays (5 files) — keep
-   alphabetical order: `(agy claudecode codex opencode)`.
-3. Add agy branches to `get_cli_binary`, `get_model_flag`,
-   `get_agent_coauthor_name`, `get_agent_coauthor_email`,
-   `build_invoke_command`. Mirror codex; if agy needs a custom label
-   helper (e.g. `format_agy_model_label`), add it above
-   `get_agent_coauthor_name`.
-4. Update `aitask_codeagent.sh` --help text and header comment.
-5. Add agy to `MODEL_FILES`, `_MODES` (with mode-count bump
-   six→seven), `AGENT_DISPLAY_NAMES`, and the three stats agent
-   tuples.
-6. Add empty `"agy": []` to `PROMPT_PATTERNS_BY_AGENT` (populate
-   later when real prompt wording is observed).
-7. Add `"models_agy.json"` to `CONFIG_FILE_DESCRIPTIONS`; decide per
-   pickrem-loop touchpoint whether agy needs an entry. Update the
-   `× N agents` message string accordingly.
-8. Add agy to `aitask_add_model.sh` (whitelist + help).
-9. Create `aitasks/metadata/models_agy.json` with a stub entry
-   (single placeholder model — real list comes in t835_5).
-10. Add agy branch to `.claude/skills/task-workflow/model-self-detection.md`
-    using the chosen surface from step 1.
+Carried-over finding from the May verification (re-check): settings'
+`_pickrem_rendered_paths` globbed `<root>/aitask-pickrem-remote-`
+without the agent suffix t834 introduced, so it matched nothing for
+codex.
 
 ## Verification Steps
 
-- `bash tests/test_agent_string.sh tests/test_codeagent*.sh`.
+- `bash tests/test_agent_string.sh tests/test_codeagent*.sh tests/test_resolve_detected_agent.sh`.
 - `./.aitask-scripts/aitask_codeagent.sh list-agents` shows agy.
-- `./.aitask-scripts/aitask_resolve_detected_agent.sh --agent agy --cli-id <known>`
-  returns `AGENT_STRING:agy/<name>`.
-- Launch the settings TUI; the agy mode tab is present with the stub
-  model list.
+- `./.aitask-scripts/aitask_codeagent.sh --dry-run invoke …` for agy
+  prints `agy --model <slug> …` (whatever argv shape step 2 settles).
+- `./.aitask-scripts/aitask_resolve_detected_agent.sh --agent agy --cli-id <slug>`
+  returns `AGENT_STRING:agy/<name>`. A label-only input maps
+  through the `agy models` table (or falls back as designed).
+- `ait settings`: the agy model tab lists the real catalogue.
+- `grep -rn geminicli .aitask-scripts/` shows nothing new.

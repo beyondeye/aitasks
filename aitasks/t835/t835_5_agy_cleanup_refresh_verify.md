@@ -25,13 +25,19 @@ have landed and agy can be launched against this repo.
 Primary inverse reference: `aiplans/archived/p812/p812_5_cleanup_pending_geminicli_aitasks.md`
 → `### For t814 (add-agy): inverse instructions`.
 
+**Premise refreshed 2026-12-12** (see `aidocs/codeagents/agy_cli.md`). The
+model catalogue now has a local, deterministic source: `agy models`
+(`slug<TAB>label`). t835_1 seeds `models_agy.json` from it, so step 1 is
+a refresh, not a first population. The existing plan `p835_5` predates
+this: re-plan, do not verify it.
+
 ## Key Files / Resources
 
 - `seed/models_agy.json` — replaced with real catalog.
 - `aitasks/metadata/models_agy.json` — replaced with real catalog.
-- `aidocs/geminicli_to_agy.md` — DELETE (`git rm`); inverse-
-  instruction subsections in `aiplans/archived/p812/` are the
-  durable reference going forward.
+- `aidocs/codeagents/geminicli_to_agy.md` — DELETE (`git rm`); it is
+  marked out of date. `aidocs/codeagents/agy_cli.md` stays as the
+  measured agy reference: re-run its probes and update its version stamp.
 
 ## Reference Files for Patterns
 
@@ -42,10 +48,12 @@ Primary inverse reference: `aiplans/archived/p812/p812_5_cleanup_pending_geminic
 
 ## Implementation Plan
 
-1. **Refresh model catalog:** Run `/aitask-refresh-code-models`,
-   select agy. Verify the produced `aitasks/metadata/models_agy.json`
-   has real entries (not the stub). Copy to `seed/models_agy.json`
-   for future installs. Commit both.
+1. **Refresh model catalog:** teach `/aitask-refresh-code-models` (and
+   `/aitask-add-model`, if it applies) to read agy's catalogue from
+   `agy models`, the way opencode's comes from `opencode models`.
+   Refresh `aitasks/metadata/models_agy.json` and copy it to
+   `seed/models_agy.json`. The list depends on the account (API key, ADC,
+   personal OAuth); record which account produced the seed.
 
 2. **Manual end-to-end verification:**
    a. Launch agy in this repo: `agy` from project root.
@@ -62,7 +70,7 @@ Primary inverse reference: `aiplans/archived/p812/p812_5_cleanup_pending_geminic
 
 3. **Delete consumed reference doc:**
    ```bash
-   git rm aidocs/geminicli_to_agy.md
+   git rm aidocs/codeagents/geminicli_to_agy.md
    ```
    Per the parent task description, this file's content has been
    fully consumed by t835_1-4.
@@ -92,7 +100,8 @@ Acceptance criteria:
 - `aitasks/metadata/models_agy.json` has ≥1 real (non-stub) model.
 - An agy CLI session can complete a `/aitask-pick` end-to-end with
   correct attribution.
-- `aidocs/geminicli_to_agy.md` no longer exists.
+- `aidocs/codeagents/geminicli_to_agy.md` no longer exists, and
+  `aidocs/codeagents/agy_cli.md` carries a current version stamp.
 - `grep -r "\bgeminicli\b" .aitask-scripts/ seed/ install.sh` is
   empty (apart from intentional references in
   `aidocs/adding_a_new_codeagent.md` per t812_4 plan).

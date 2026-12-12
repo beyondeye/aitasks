@@ -1,12 +1,12 @@
 ---
 priority: medium
 effort: high
-depends: [t835_3]
+depends: [t835_8]
 issue_type: documentation
 status: Ready
 labels: [codeagent]
 created_at: 2026-05-28 12:18
-updated_at: 2026-05-28 12:18
+updated_at: 2026-12-12 18:45
 ---
 
 ## Context
@@ -22,6 +22,14 @@ explicit `agy` rows where the enumeration is normative.
 
 Primary inverse reference: `aiplans/archived/p812/p812_4_remove_geminicli_documentation.md`
 → `### For t814 (add-agy): inverse instructions`.
+
+**Premise refreshed 2026-12-12.** Describe agy from
+`aidocs/codeagents/agy_cli.md`, not from the old migration guide. Document
+what t835_1–3 and t835_8 actually decided (model-slug ids launched with
+`--model`, how ait grants permissions, the `--mode` ait launches with, the
+shared-stub dispatch, resume support). Also take the moved paths and the
+missed Gemini leftovers from this task's inbox note. The existing plan
+`p835_4` predates this: re-plan, do not verify it.
 
 ## Key Files to Modify
 
@@ -41,7 +49,11 @@ Primary inverse reference: `aiplans/archived/p812/p812_4_remove_geminicli_docume
 *Website docs — normative (add agy row):*
 - `website/content/docs/commands/codeagent.md`
 - `website/content/docs/installation/known-issues.md` (NEW
-  `## Antigravity CLI` H2)
+  `## Antigravity CLI` H2). Cover the security trade-off: rules live only
+  on the user's side; in `auto` mode the sandbox hides `~/.config` and the
+  tmux socket, and an AI reviewer decides which commands leave the
+  sandbox; allow rules may still re-prompt (issue #565); headless denials
+  exit 0 with only a stderr notice.
 - `website/content/docs/installation/updating-model-lists.md`
 - `website/content/docs/installation/windows-wsl.md`
 - `website/content/docs/skills/aitask-add-model.md`
@@ -60,13 +72,15 @@ editorial weight):* `_index.md`, `about/_index.md`,
 `docs/tuis/board/how-to.md`.
 
 *aidocs:*
-- `aitasks_extension_points.md` — touchpoint table (IDs from t835_2).
-- `model_reference_locations.md` — model registry + supported-agents
-  tables (agy as `yes (limited)`).
+- `aidocs/framework/aitasks_extension_points.md` — touchpoint table (IDs from t835_2).
+- `aidocs/framework/model_reference_locations.md` — model registry +
+  supported-agents tables (agy's row reflects what actually shipped; the
+  May "limited" assumption came from the missing model flag).
 - `issue_type_vocabulary_duplication.md` — add
   `seed/agy_instructions.seed.md` line.
-- `stub-skill-pattern.md` — §3g row; bump per-skill stub count
-  from 3 to 4.
+- `aidocs/framework/stub-skill-pattern.md` — §3g row; the stub count
+  depends on t835_2's dispatch decision (a shared agent-neutral stub
+  adds no stub; an agy-only location adds one per skill).
 
 ## Reference Files for Patterns
 

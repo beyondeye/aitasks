@@ -12,97 +12,93 @@ updated_at: 2026-05-28 12:18
 ## Context
 
 Inverse counterpart of t812_2. Wires `agy` into the skill rendering
-pipeline. Layered on **t834** (agent-suffix mechanism, archived):
-agy maps to `.agents/skills` (same as codex), and rendered output
-disambiguates via `<skill>-<profile>-agy-/SKILL.md` suffix naming.
+pipeline, layered on **t834** (agent-suffix rendering, archived): agy
+maps to `.agents/skills`, the same root as codex, and rendered variants
+are disambiguated as `<skill>-<profile>-agy-/SKILL.md`.
 
-Also applies the **tool-name updates** from `aidocs/geminicli_to_agy.md`
-to agy-rendered skills (`run_shell_command` → `run_command`,
-`web_fetch` → `read_url_content`) so the output skills tell agy to
-use the correct tool names.
+**Premise refreshed 2026-12-12 against agy 1.5.29. Read
+`aidocs/codeagents/agy_cli.md` §3 (tools) and §4 (skills) first.**
+The May text assumed the t834 suffixes were all agy needed, and took
+tool names from the gemini-era guide. Both premises are now replaced by
+the decisions below. The existing plan `p835_2` predates this: re-plan,
+do not verify it.
 
-Primary inverse reference: `aiplans/archived/p812/p812_2_remove_geminicli_skill_rendering.md`
-→ `### For t814 (add-agy): inverse instructions`.
+## Decisions to make (with measured inputs)
 
-## Key Files to Modify
+1. **Shared-stub dispatch — the central one.** The stubs in
+   `.agents/skills/<skill>/SKILL.md` are codex's. Today
+   `.agents/skills/aitask-pick/SKILL.md` says "Read
+   `.agents/skills/codex_tool_mapping.md`" and renders and dispatches
+   with `--agent codex`. agy reads the same file, so as things stand
+   **agy would run the codex variant of every skill.** Options:
+   a. **Agent-neutral stub**: the stub's first step runs a helper that
+      picks the agent (`ANTIGRAVITY_AGENT=1` is set in every agy shell;
+      find codex's equivalent marker, or default to codex), then renders
+      and dispatches for that agent and reads that agent's tool mapping.
+      One stub, two agents; changes the codex stubs too (goldens,
+      `aitask_skill_verify.sh`, `stub-skill-pattern.md`).
+   b. **A location only agy reads**: agy-only stubs in
+      `.agents/plugins/aitasks/skills/` (a workspace plugin) or the legacy
+      `.agent/skills/`. First measure what agy does when the same skill
+      name exists both there and in `.agents/skills/` (which one wins,
+      is one dropped, is there a warning), and confirm codex ignores the
+      location.
+   Measure before choosing. Record the decision in
+   `aidocs/framework/stub-skill-pattern.md`.
+2. **Duplicate names and clutter.** The rendered codex variants keep
+   `name: aitask-pick-fast` (and similar) in folders named
+   `aitask-pick-fast-codex-`. agy lists every folder under
+   `.agents/skills/` as `/<name>`, so it would offer the 50 codex
+   variants, and the agy variants would add same-named entries. Measure
+   how agy handles two same-named skills in one scope, and whether
+   `name` ≠ folder causes problems beyond the `plugin validate` warning.
+   Decide whether rendered variants need agent-unique names or should be
+   hidden from agy (see 1b).
+3. **Skill size limits.** agy preloads at most 24 KB of a skill body,
+   and one read returns at most 800 lines / 46 KB. The rendered
+   `task-workflow-*-codex-` variants are 133–149 KB (agy's will be
+   similar). Run a live test that an agy session reads a large
+   dispatched variant completely in chunks and follows a step near its
+   end; if it does not, the variants need splitting.
+4. **Tool mapping.** Add `.agents/skills/agy_tool_mapping.md`, the
+   counterpart of `codex_tool_mapping.md`, using agy_cli.md §3
+   (AskUserQuestion→`ask_question`, Bash→`run_command`,
+   Read→`view_file`, Edit→`replace_file_content`/`multi_replace_file_content`,
+   Write→`write_to_file`, Grep→`grep_search`, Glob→`find_by_name`,
+   WebFetch→`read_url_content`, WebSearch→`search_web`). Measure
+   `ask_question`'s option shape (multi-select, option count, free-text
+   answers) against how the skills use AskUserQuestion. Add
+   `{% if agent == "agy" %}` Jinja gates only where a mapping file
+   cannot express the difference, and record each one in
+   `aidocs/framework/agent_runtime_guards_audit.md`.
 
-- `.aitask-scripts/lib/skill_template.py` — `AGENT_ROOTS` (L50-55) add
-  `"agy": ".agents/skills"`, `AGENT_SHARED_SKILLS_ROOT` (L59-63) add
-  `"agy": True`. Verify `FULL_PATH_REF_RE` (L37-41) and
-  `_skill_name_from_source` (L134-148) need no edit.
-- `.aitask-scripts/lib/agent_skills_paths.sh` — doc comment (L14-34)
-  drop "+agy in t814" placeholder, `agent_skill_root()` (L38-45) add
-  agy case, `agent_shared_skills_root()` (L50-57) add agy=true.
-- `.aitask-scripts/aitask_skill_render.sh` (L37 --agent usage).
-- `.aitask-scripts/aitask_skillrun.sh` — header comment (L17-19),
-  per-agent CMD case (L227-238), --help examples (L62).
-- `.aitask-scripts/aitask_skill_rerender.sh` (L39 agent loop).
-- `.aitask-scripts/aitask_skill_verify.sh` — `_stub_path_for()` case
-  and `agents=(...)` array.
-- `.aitask-scripts/aitask_audit_wrappers.sh` — claim next free
-  touchpoint IDs (start at 8+; do NOT reuse vacant 2/5), update
-  `wrapper_path()`, `cmd_discover()` trees, helper-whitelist loop
-  tuples, `render_agents_skill()` intro, usage text.
-- `.aitask-scripts/aitask_contribute.sh` — `AREAS` (L49), `--area`
-  help (L711).
-- `.aitask-scripts/aitask_codemap.py` / `aitask_codemap.sh`
-  (`FRAMEWORK_DIRS`) — verify no edit needed (agy reuses shared
-  `.agents/skills/`).
-- Per-skill `.md.j2` sources with tool-name divergence — introduce
-  `{% if agent == "agy" %}` Jinja gates and update
-  `aidocs/agent_runtime_guards_audit.md`.
-- Goldens for all touched `.md.j2` — regenerate per CLAUDE.md.
+## Touchpoints (May-era list — re-derive from the t2499 doc)
 
-## Reference Files for Patterns
-
-- Codex branch at each touchpoint.
-- t834's archived plans for the agent-suffix mechanism (the underlying
-  rendering primitives).
-- `aidocs/adding_a_new_codeagent.md` §§ 1, 9, 12-16 — render layer
-  playbook.
-- `aidocs/geminicli_to_agy.md` — tool-name list.
-- `aidocs/agent_runtime_guards_audit.md` — for any new Jinja agent
-  gates.
-- `aidocs/stub-skill-pattern.md` — stub-per-(skill, agent) count.
-
-## Implementation Plan
-
-1. Add agy to `AGENT_ROOTS` and `AGENT_SHARED_SKILLS_ROOT` in
-   `skill_template.py`. Add corresponding cases in
-   `agent_skills_paths.sh`. Verify `agent_skill_dir()` already
-   produces `<skill>-<profile>-agy-/` for the agy+shared-root combo
-   (it does, via t834).
-2. Update render/skillrun/rerender/verify CLI helpers' usage and
-   agent-loop enumerations.
-3. Survey `.md.j2` sources for `run_shell_command` / `web_fetch`
-   tool-name references; introduce `{% if agent == "agy" %}` gates
-   to emit `run_command` / `read_url_content` for agy. Add each new
-   gate to `aidocs/agent_runtime_guards_audit.md`.
-4. Update `aitask_audit_wrappers.sh`: claim new touchpoint IDs for
-   the agy wrapper tree, register `wrapper_path()` case, add to
-   `cmd_discover()` trees enum, helper-whitelist loop tuples; update
-   `render_agents_skill()` intro to widen "Codex CLI skill wrapper"
-   to "Codex CLI and Antigravity CLI skill wrapper" when the body
-   is genuinely shared.
-5. Update `aitask_contribute.sh` AREAS and help text.
-6. Verify `aitask_codemap.{py,sh}` `FRAMEWORK_DIRS` requires no agy
-   addition (no agy-only dir).
-7. Regenerate goldens for every touched `.md.j2` source. Run
-   `./.aitask-scripts/aitask_skill_rerender.sh <profile>` for each
-   of default/fast/remote.
-8. Verify codex and agy outputs co-exist in `.agents/skills/` without
-   overwriting.
+- `.aitask-scripts/lib/skill_template.py` — `AGENT_ROOTS`
+  (`"agy": ".agents/skills"`), `AGENT_SHARED_SKILLS_ROOT` (`"agy": True`).
+- `.aitask-scripts/lib/agent_skills_paths.sh` — `agent_skill_root()`,
+  `agent_shared_skills_root()`, doc comment.
+- `.aitask-scripts/aitask_skill_render.sh`, `aitask_skillrun.sh`
+  (per-agent command; agy's headless form is `agy -p`),
+  `aitask_skill_rerender.sh`, `aitask_skill_verify.sh`.
+- `.aitask-scripts/aitask_audit_wrappers.sh` — claim new touchpoint IDs
+  (do NOT reuse the vacant gemini IDs 2/5).
+- `.aitask-scripts/aitask_contribute.sh` — `AREAS`, `--area` help.
+- `aitask_codemap.{py,sh}` `FRAMEWORK_DIRS` — no change if agy
+  adds no directory of its own (option 1b would add one).
+- Goldens for every touched `.md.j2` and stub, in the same commit.
 
 ## Verification Steps
 
 - `./.aitask-scripts/aitask_skill_verify.sh` passes.
-- `./.aitask-scripts/aitask_skill_render.sh aitask-pick --profile fast --agent agy`
-  produces `.agents/skills/aitask-pick-fast-agy-/SKILL.md`.
-- `./.aitask-scripts/aitask_skill_render.sh aitask-pick --profile fast --agent codex`
-  produces `.agents/skills/aitask-pick-fast-codex-/SKILL.md` (and
-  does NOT overwrite the agy variant).
-- `bash tests/test_skill_template.sh` and any other render-suite
-  tests pass.
-- Spot-check a rendered agy skill: `grep -E "run_command|read_url_content" .agents/skills/aitask-pick-fast-agy-/SKILL.md`
-  shows agy-correct names; the same render for codex shows
-  `run_shell_command` / `web_fetch` (or whatever codex actually uses).
+- `aitask_skill_render.sh aitask-pick --profile fast --agent agy` →
+  `.agents/skills/aitask-pick-fast-agy-/SKILL.md`. The codex render of
+  the same skill coexists and is not modified.
+- **Live:** in an agy session, `/aitask-pick --profile fast` dispatches
+  to the **agy** variant (not the codex one) and reads
+  `agy_tool_mapping.md`. In a codex session the same stub still
+  dispatches to codex.
+- **Live:** the size test from decision 3 passes.
+- `/skills` in agy does not list codex variants as runnable entries
+  (or the decision records why that is acceptable).
+- `bash tests/test_skill_template.sh` and the render suites pass.

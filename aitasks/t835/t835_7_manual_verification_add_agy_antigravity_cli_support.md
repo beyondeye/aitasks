@@ -5,10 +5,10 @@ depends: [t835_5]
 issue_type: manual_verification
 status: Ready
 labels: [verification, manual]
-verifies: [t835_1, t835_2, t835_3, t835_4, t835_5]
+verifies: [t835_1, t835_2, t835_3, t835_4, t835_5, t835_8]
 followup_kind: manual_verification
 created_at: 2026-05-28 17:22
-updated_at: 2026-08-13 23:07
+updated_at: 2026-12-12 18:45
 ---
 
 ## Manual Verification Task

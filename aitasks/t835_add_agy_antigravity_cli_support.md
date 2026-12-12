@@ -56,8 +56,9 @@ cite it, not the old guide. What changed for this task:
   `grep_search`, `find_by_name`, `search_web` (mapping in agy_cli.md §3).
 - **Runtime coupling:** since May the framework gained per-agent sites
   the children never listed: session classification, resume and freeze,
-  permission readers, shadow approval, monitor question and composer
-  patterns, the review loop and the questions owner.
+  shadow approval, monitor question and composer patterns, the review
+  loop and the questions owner (the permission reader
+  `lib/allowlist_effective.py` stays with the allowlist, in t835_3).
   `aidocs/framework/adding_a_new_codeagent.md` §24 (t2499) inventories
   them. They are now **t835_8**.
 - **Plans:** the existing `aiplans/p835*.md` plans predate this
@@ -127,9 +128,8 @@ references "t814" by name — match by content, not ID.)
    model ids are agy slugs (t835_1).
 
 1b. **Runtime coupling** (new since May; **t835_8**): session
-   classification and resume, freeze, permission readers, shadow
-   approval, monitor and review-loop patterns, questions owner (the
-   §24 sites).
+   classification and resume, freeze, shadow approval, monitor and
+   review-loop patterns, questions owner (the §24 sites).
 
 2. **Skill rendering** (inverse of t812_2, layered on t834):
    register agy in `skill_template.py`, `agent_skills_paths.sh`,
