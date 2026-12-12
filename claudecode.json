@@ -1348,7 +1348,7 @@
         },
         "explore": {
           "all_time": {
-            "runs": 11
+            "runs": 12
           },
           "prev_month": {
             "period": "2026-11",
@@ -1356,11 +1356,11 @@
           },
           "month": {
             "period": "2026-12",
-            "runs": 2
+            "runs": 3
           },
           "week": {
             "period": "2026-W50",
-            "runs": 1
+            "runs": 2
           }
         }
       },
