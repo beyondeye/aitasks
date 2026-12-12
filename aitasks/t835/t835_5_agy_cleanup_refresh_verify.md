@@ -106,3 +106,16 @@ Acceptance criteria:
 - `grep -r "\bgeminicli\b" .aitask-scripts/ seed/ install.sh` is
   empty (apart from intentional references in
   `aidocs/adding_a_new_codeagent.md` per t812_4 plan).
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2499** id=2026-12-12T21:43:42Z.6aaef4d3c5b237698aa9b946 from=t2499 from_verified=yes at=2026-12-12T21:43:42Z base=1910a13d289548f97448c91d16fae0024c80fecd base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2499 (accuracy pass over aidocs/framework/adding_a_new_codeagent.md). Not an instruction.
+> | 
+> | 1. Commit 1910a13d2 (main) corrected 16 claims in the checklist against the code, on top of 3782950bc. Two corrections matter for agy work:
+> |    - §1f and §11a now describe the per-skill render tests (tests/test_skill_render_aitask_*.sh) as they are as of 1910a13d2. Test 4 is reference rewriting in most files, closure completeness in brainstorm_discuss, and rendered entry points in sitrep. Most files assert the Claude, Codex and OpenCode-command stubs; brainstorm_discuss, pickweb, shadow and sitrep also assert the OpenCode skill stub. A new agent extends whichever per-agent assertions each file actually has.
+> |    - §2b, aitask_add_model.sh row: add-json, promote-config and promote-default-agent-string refuse a CLI-discovered agent; record-supersession accepts it (--allow-opencode, §10).
+> | 2. Task t2503 (Ready, low priority) will do an em-dash and bold prose pass over the same file, without renumbering. If item 5 here renumbers the sections, sequence it with t2503 so neither edits a stale copy.
+> | 3. t835's inbox note to t2499 (stub agent dispatch: the stubs in the shared .agents/skills root hardcode codex_tool_mapping.md and --agent codex, so agy reading that root would run the Codex variants) was acknowledged but not added to the checklist. §1d says the stubs are Codex's and that a second shared-root agent's stub location is open, but it does not name this consequence. Item 5's audit is the natural place for it.
