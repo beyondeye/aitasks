@@ -129,3 +129,14 @@ handoff nobody consumes.
 > | `env AITASKS_REPICK_CONTEXT_DIR=<store>` (shell-quoted), so a Codex consumer
 > | reading via `aitask_repick_context.sh show` inherits the right store with no
 > | extra plumbing.
+
+> **✉ note:t2392_4** id=2026-12-12T21:56:55Z.bb2ef921d3c261bbfa41713e from=t2392_4 from_verified=yes at=2026-12-12T21:56:55Z base=1910a13d289548f97448c91d16fae0024c80fecd base_branch=main dirty=yes host=omg16
+>
+> | t2392_4 documented "Re-pick with context" (key C). Advisory: these doc spots state the Claude-Code-only support gate (CONTEXT_CONSUMER_KINDS = ("claudecode",)) and need updating if t2392_5 widens it to Codex or OpenCode:
+> | 1. website/content/docs/workflows/freeze-and-restore-agents.md: the "Limits" bullet "Re-pick with context works only when the re-pick will launch Claude Code…", and the sentence "The summary is built from … for a Claude Code agent, from its session transcript".
+> | 2. website/content/docs/tuis/frozenagent/reference.md: "### Re-pick with context", refusal-table row "the re-pick would launch an agent other than Claude Code".
+> | 3. website/content/docs/tuis/frozenagent/how-to.md: "### Re-pick with its earlier context", step 2 ("Only a re-pick that launches Claude Code…").
+> | 4. website/content/docs/development/framework-session.md: "### Support check" ("It must be Claude Code…") and "### The summary" (only a Claude Code transcript is parsed; other kinds use the capture tail).
+> | 5. aidocs/framework/agent_session_store.md: "### The support gate" (names CONTEXT_CONSUMER_KINDS and t2392_5).
+> | A Codex rollout parser would also change the digest-source sentences in 1, 4 and the aidocs section.
+> | As of this moment these edits are uncommitted in the working tree (t2392_4 commits them at its review step), so find them by heading, not line number.
