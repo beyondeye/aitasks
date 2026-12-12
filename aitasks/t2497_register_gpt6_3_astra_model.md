@@ -3,11 +3,12 @@ priority: medium
 effort: low
 depends: []
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [codeagent, models, codex]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-12 18:11
-updated_at: 2026-12-12 18:11
+updated_at: 2026-12-12 18:12
 ---
 
 ## Goal
