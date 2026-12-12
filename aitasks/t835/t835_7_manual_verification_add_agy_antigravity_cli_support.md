@@ -1,11 +1,11 @@
 ---
 priority: medium
 effort: medium
-depends: [t835_6]
+depends: [t835_5]
 issue_type: manual_verification
 status: Ready
 labels: [verification, manual]
-verifies: [t835_1, t835_2, t835_3, t835_4, t835_5, t835_6]
+verifies: [t835_1, t835_2, t835_3, t835_4, t835_5]
 followup_kind: manual_verification
 created_at: 2026-05-28 17:22
 updated_at: 2026-08-13 23:07
@@ -46,10 +46,7 @@ archived; Defer is allowed but creates a carry-over task.
 - [ ] [t835_5] An agy CLI session completes /aitask-pick end-to-end with correct implemented_with attribution
 - [ ] [t835_5] aidocs/geminicli_to_agy.md no longer exists
 - [ ] [t835_5] grep -rn geminicli .aitask-scripts/ seed/ install.sh returns empty
-- [ ] [t835_6] Top-to-bottom walk of the reorganized doc maps every change in git log main..HEAD to exactly one section
-- [ ] [t835_6] cd website && ./serve.sh — new development/adding-a-new-code-agent page renders and links resolve
-- [ ] [t835_6] Fresh-context read-through of reorganized aidocs identifies no remaining clarity gaps
-- [ ] [t835_6] grep -c '^## ' aidocs/adding_a_new_codeagent.md shows a reasonable section count (no content lost)
+- [ ] [t835_5] adding_a_new_codeagent.md audit: every agy change since t835_1 maps to exactly one section, and any agy Jinja gates are recorded in agent_runtime_guards_audit.md
 
 ## Inbox
 <!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->

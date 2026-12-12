@@ -71,6 +71,18 @@ Primary inverse reference: `aiplans/archived/p812/p812_5_cleanup_pending_geminic
    shows agy in every expected touchpoint (mirror of t812_5's
    cleanup check).
 
+5. **Audit `aidocs/framework/adding_a_new_codeagent.md` against the agy work** (carried
+   over from the removed t835_6; its agy-independent parts went to t2499):
+   - Walk every section against what t835_1–4 actually changed. Date the changes with a SHA
+     range from before t835_1 (`main..HEAD` is empty when work lands on main), and check that
+     each change maps to exactly one section. Fix any section that is stale or missing.
+   - If t835_2 added `{% if agent == "agy" %}` Jinja gates, record them in
+     `aidocs/framework/agent_runtime_guards_audit.md`.
+   - Re-evaluate the section order with agy as the ground truth (identity → rendering →
+     setup/install/release → docs → cleanup). Renumber only if the gain is clear, and if you
+     do, add an old→new section map at the top so the § references in archived plans
+     still resolve.
+
 ## Verification Steps
 
 Steps 1-3 ARE the verification work for this child. Final coverage
