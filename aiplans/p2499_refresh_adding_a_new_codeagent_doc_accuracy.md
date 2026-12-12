@@ -122,3 +122,25 @@ Constraints from `aitasks/metadata/doc_update_guide.md`:
 
 ### Goal-achievement risk: low
 - None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-12 21:40)
+- **Requested by user:** three concerns from the Step 8 review (checklist §2b supersession rule, §1f/§11a per-skill render-test generalization, wrapper's Installation link wording).
+- **Changes made:** all three verified against the code and fixed; see resolutions.
+- **Files affected:** `aidocs/framework/adding_a_new_codeagent.md`, `website/content/docs/development/adding-a-new-code-agent.md`
+- **Concern resolutions:**
+
+- §2b `aitask_add_model.sh` row grouped `record-supersession` with the commands that refuse opencode: **fixed** in the checklist's §2b row (registration/promotion refuse it; `record-supersession` accepts it, §10). Evidence: `aitask_add_model.sh:377` `validate_agent "$agent" --allow-opencode`.
+- §1f / §11a over-generalized the per-skill render tests: **fixed** in §1f and §11a. Evidence: Test 4 is reference rewriting in most files, closure completeness in `..._brainstorm_discuss.sh`, rendered entry points in `..._sitrep.sh`; most files assert the Claude, Codex and OpenCode-command stubs, and brainstorm_discuss, pickweb, shadow and sitrep also assert the OpenCode skill stub.
+- Website wrapper's Installation link implied it installs an agent CLI: **fixed** on `website/content/docs/development/adding-a-new-code-agent.md` (link now described as setting up aitasks and configuring a supported agent; the agent CLI comes from its vendor).
+
+## Final Implementation Notes
+- **Actual work done:** Added `website/content/docs/development/adding-a-new-code-agent.md` (thin `advanced` reference page that points to the aidocs checklist, says when to use it, and links four related pages) and one link sentence in `development/_index.md` ("Modifying Scripts"). The Step 8 documentation review also covered the checklist itself, which this task had committed earlier (3782950bc). Four parallel read-only agents re-checked about 360 of that commit's claims against the code. That found 13 wrong or imprecise claims plus one unverifiable attribution, and all were corrected or dropped in the checklist; the review also made 3 prose fixes. Change Request 1 then fixed 3 more claims.
+- **Deviations from plan:** The plan scoped only the two website files. The user chose to include the aidocs checklist in the documentation review, so its corrections are part of this commit. The plan's "`hugo build` + `check_links.py --build`" verification could not run as written on this machine (see Issues).
+- **Issues encountered:** The local Hugo is 0.172. Docsy v0.14.3's `offline-search-index.json` uses `.Site.AllPages`, which Hugo removed in 0.156, so `hugo build` fails, and with it `check_links.py --build`. Workaround for verification only: I built with a scratch config override (`params.offlineSearch = false`) and swept that build with `check_links.py --public`: 53,268 resolved, 0 broken. The sweep's self-controls fail on 0.172 because it rewrites relative links to root-relative; CI pins 0.155.3. One of my own Change Request 1 rewrites (which stub surfaces the render tests assert) was wrong at first; I re-checked all 15 test files before committing.
+- **Key decisions:** The wrapper makes no claim about section order (the source says its sections are independent, and t835_5 owns the order question). Section numbering is unchanged (25 `##` sections). Pre-existing style and level problems were deferred to a new task, t2503, rather than fixed here.
+- **Documentation review:** `development/adding-a-new-code-agent.md`: level=ok, prose=ok, reader=not-run(not-beginner), claims=ok. `development/_index.md`: level=findings:4, prose=findings:2, reader=not-run(untagged), claims=ok, all 6 pre-existing and deferred to t2503 (no `depth`; overview-vs-reference page type; contributor-only detail on the site; "Keeping Documentation in Sync" names a nonexistent `workflows.md`; em-dash connectors; bold emphasis). `aidocs/framework/adding_a_new_codeagent.md`: level=findings:1, prose=findings:2, reader=not-run(untagged), claims=ok. The level finding (no `depth`) is left as it is, because aidocs pages carry no frontmatter and the reader-level model applies to the site. The two prose findings (em-dash connectors, bold emphasis, both pre-existing) are deferred to t2503. No page was deleted or renamed.
+- **Upstream defects identified:**
+  - `website/hugo.toml:22 — offlineSearch = true makes the site build fail on Hugo >= 0.156: Docsy v0.14.3 assets/json/offline-search-index.json uses the removed .Site.AllPages, while CLAUDE.md states only a lower bound (>=0.155.3)`
+  - `website/check_links.py:84-85 — the CTL_EXTRACT_HREF self-control expects a relative href that Hugo >= 0.156 rewrites to root-relative, so on newer Hugo the sweep reports SWEEP: FAILED even with 0 broken links`
