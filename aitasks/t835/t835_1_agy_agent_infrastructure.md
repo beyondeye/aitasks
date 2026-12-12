@@ -1,12 +1,12 @@
 ---
 priority: medium
 effort: high
-depends: []
+depends: [2499]
 issue_type: feature
 status: Ready
 labels: [codeagent]
 created_at: 2026-05-28 12:17
-updated_at: 2026-05-29 12:37
+updated_at: 2026-12-12 18:35
 ---
 
 ## Context
