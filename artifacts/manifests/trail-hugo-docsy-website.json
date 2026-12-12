@@ -1,0 +1,10 @@
+{
+  "backend": "local",
+  "created_at": 1797113775,
+  "current": "sha256:da38ac07cfeccae22d1bd769138e61cad11256d7eda7a6802033e6f3653904f4",
+  "handle": "art:trail-hugo-docsy-website",
+  "updated_at": 1797113775,
+  "versions": [
+    "sha256:da38ac07cfeccae22d1bd769138e61cad11256d7eda7a6802033e6f3653904f4"
+  ]
+}

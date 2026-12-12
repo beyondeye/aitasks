@@ -1,0 +1,112 @@
+{
+  "schema_version": "1.1.0",
+  "trail_id": "trail-hugo-docsy-website",
+  "title": "Hugo, Docsy, and website build upgrade",
+  "owner": "aitasks#600",
+  "scope": {
+    "kind": "ad_hoc",
+    "topics": [
+      "aitasks#2499",
+      "aitasks#600"
+    ],
+    "selection_note": "Ad-hoc scope selected for the website upgrade: aitasks#2504 and aitasks#600. The user chose aitasks#600 as the owner."
+  },
+  "generation": {
+    "generated_at": "2026-12-12T22:15:09Z",
+    "generator": {
+      "agent_string": "codex/gpt6_2_sol",
+      "skill": "aitask-trail"
+    },
+    "input_digest": "7159c9dfe061131f",
+    "inputs": [
+      {
+        "kind": "plan_file",
+        "ref": "aitasks:aiplans/p600_hugo_docsy_upgrade_review.md"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2504"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#600"
+      }
+    ]
+  },
+  "freshness": {
+    "state": "current",
+    "checked_at": "2026-12-12T22:15:09Z"
+  },
+  "narrative": {
+    "problem_statement": "The website's current Hugo and Docsy pins differ from the local build environment. The older theme's offline search and a link-check self-control can block verification with a newer Hugo.",
+    "recommendation_summary": "Finish the immediate website build and link-check compatibility work in t2504, then refresh t600's April Hugo-only plan and evaluate Hugo and Docsy together.",
+    "overview": "Finish t2504 first so the build and link checker can give a trustworthy result. Then use t600 to reassess the April Hugo-only plan, choose a supported Hugo and Docsy pair, align CI and local setup, and verify the build, offline search, links, and representative pages. The snapshot shows t2504 as Implementing and t600 as Ready. Neither task records a dependency on the other.",
+    "method_note": "Lite trail based on the task snapshot and the selected task records and saved plan. The review did not test a target version pair, a local build, or a Pages deployment."
+  },
+  "waves": [
+    {
+      "wave_id": "wave-1",
+      "ordinal": 1,
+      "title": "Restore reliable website checks",
+      "purpose": "Get a trustworthy build and link-check result before changing the website toolchain.",
+      "entries": [
+        {
+          "entry_id": "task-2504",
+          "task": "aitasks#2504",
+          "topic": "aitasks#2499",
+          "position": 1,
+          "classification": "preferred_predecessor",
+          "snapshot": {
+            "status": "Implementing",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ],
+            "priority": "medium",
+            "effort": "low",
+            "followup_kind": "upstream_defect"
+          },
+          "rationale": "Resolve the immediate Hugo compatibility and link-check self-control problems and carry the result forward to t600.",
+          "confidence": "high"
+        }
+      ]
+    },
+    {
+      "wave_id": "wave-2",
+      "ordinal": 2,
+      "title": "Upgrade Hugo and Docsy together",
+      "purpose": "Bring the website stack and build instructions into agreement on a supported version pair.",
+      "entries": [
+        {
+          "entry_id": "task-600",
+          "task": "aitasks#600",
+          "topic": "aitasks#600",
+          "position": 1,
+          "classification": "core",
+          "snapshot": {
+            "status": "Ready",
+            "depends": [],
+            "gates_pending": [],
+            "priority": "low",
+            "effort": "medium",
+            "boardcol": "backlog"
+          },
+          "rationale": "Replace the stale version assumptions, align CI and local setup, and verify the build, offline search, links, and representative pages.",
+          "confidence": "high"
+        }
+      ]
+    }
+  ],
+  "evidence": [
+    {
+      "evidence_id": "task-snapshot",
+      "source_type": "command_output",
+      "ref": "./.aitask-scripts/aitask_trail_gather.sh snapshot --scope task --owner 600 2504 600",
+      "observed_at": "2026-12-12T22:15:09Z",
+      "summary": "Snapshot resolves aitasks#600 as owner and records aitasks#2504 and aitasks#600 with no declared dependencies between them."
+    }
+  ],
+  "rendering_hints": {
+    "depth": "lite"
+  }
+}

@@ -6,9 +6,13 @@ issue_type: chore
 status: Ready
 labels: [documentation]
 created_at: 2026-04-20 10:12
-updated_at: 2026-04-21 13:29
+updated_at: 2026-12-13 00:16
 boardcol: backlog
 boardidx: 80
+artifacts:
+  - handle: art:trail-hugo-docsy-website
+    kind: implementation_trail
+    name: Hugo, Docsy, and website build upgrade
 ---
 
 Review whether the project's Hugo and Docsy versions are worth upgrading, and if so, upgrade both the local dev environment and the GitHub Actions release workflow that builds and publishes the website.
