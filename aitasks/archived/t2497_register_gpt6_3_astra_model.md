@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: feature
-status: Implementing
+status: Done
 labels: [codeagent, models, codex]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -15,7 +15,8 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-12 18:11
-updated_at: 2026-12-12 18:45
+updated_at: 2026-12-12 22:10
+completed_at: 2026-12-12 22:10
 ---
 
 ## Goal
@@ -107,3 +108,14 @@ An OpenCode registration of the GPT-6.3 Astra variants once `opencode models` li
 > **✅ gate:plan_approved** run=2026-12-12T16:45:41Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-12T16:56:29Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-12T20:10:04Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:bb06c3ed29ec4dec
+
+> **✅ gate:risk_evaluated** run=2026-12-12T20:10:04Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2497/risk_evaluated_2026-12-12T20:10:04Z-risk_evaluated-a1.log`
