@@ -103,6 +103,10 @@
       "gpt6_astra": {
         "by": "gpt6_2_astra",
         "source": "record-supersession 2026-11-18"
+      },
+      "gpt6_2_astra": {
+        "by": "gpt6_3_astra",
+        "source": "record-supersession 2026-12-12"
       }
     },
     "opencode": {
