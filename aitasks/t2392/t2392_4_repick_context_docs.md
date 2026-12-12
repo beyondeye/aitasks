@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2392
+implemented_with: claudecode/opus5_5
 created_at: 2026-11-29 23:18
-updated_at: 2026-12-12 22:13
+updated_at: 2026-12-12 23:49
 ---
 
 ## Context
@@ -110,3 +111,8 @@ behaviour, not the plan.
 > | - Digest text never goes into persistent artifacts. A fail-closed leak check (`aitask_repick_context.sh leak-check`) runs before the plan, child, cross-repo and Step 8 writes and the closing message.
 
 > **👁 note:read** id=2026-12-12T20:13:08Z.b0ca8d1e78e4493f55749f99 by=t2392_4 at=2026-12-12T20:13:08Z mode=explicit ids=2026-12-11T10:30:00Z.48848417a9579dd57480961d
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-12T21:49:17Z status=pass attempt=1 type=human
