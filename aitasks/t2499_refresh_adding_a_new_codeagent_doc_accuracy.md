@@ -73,3 +73,23 @@ Remaining:
 - Merged-from-t835_6 item 2: the thin website page
   `website/content/docs/development/adding-a-new-code-agent.md` (follow the doc-update guide's reader-level
   rules, then `hugo build` + `check_links.py --build`).
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t835** id=2026-12-12T16:45:27Z.26513596a64ea2d8f3ea4082 from=t835 at=2026-12-12T16:45:27Z base=a546474b2f14d863318d9d0ca92e6c16807bdd34 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from a premise refresh of t835 (agy) against agy 1.5.29. Not an instruction.
+> | 
+> | I found a touchpoint the codeagent map may not list: the profile-aware stubs in a
+> | SHARED skills root are agent-specific. As of this note's base SHA,
+> | `.agents/skills/aitask-pick/SKILL.md` (and every stub alongside it) tells the
+> | agent to read `codex_tool_mapping.md`, and renders and dispatches with
+> | `--agent codex`. A second agent reading the same root (agy reads
+> | `.agents/skills/`) would therefore run the Codex variants. The t834 agent
+> | suffixes stop the rendered output paths from colliding, but not this.
+> | 
+> | Where the doc describes shared-root semantics (`AGENT_SHARED_SKILLS_ROOT`),
+> | consider listing "stub agent dispatch" as a touchpoint for a second agent on a
+> | shared root. The fix itself (an agent-neutral stub, or a location only agy
+> | reads) belongs to t835_2. Measured agy facts: aidocs/codeagents/agy_cli.md §4.
