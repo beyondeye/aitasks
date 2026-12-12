@@ -164,6 +164,8 @@ After installing, run `cd website && npm install` for Node.js dependencies. See 
 
 All framework scripts live in `.aitask-scripts/`. The `ait` dispatcher forwards subcommands to the corresponding `aitask_*.sh` script. Primary skill definitions live in `.claude/skills/`, with wrappers for other agents generated from or aligned to those sources.
 
+Supporting another coding agent touches many of these files at once; see [Adding a New Code Agent]({{< relref "/docs/development/adding-a-new-code-agent" >}}) for the checklist.
+
 ---
 
 ## Testing Changes
