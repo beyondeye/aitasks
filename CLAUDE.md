@@ -359,7 +359,7 @@ implementation in `.claude/skills/`.
 The framework also supports Codex CLI and OpenCode:
 - **Codex CLI:** `.agents/skills/` (shared root with the future `agy` agent —
   see `aidocs/framework/skill_authoring_conventions.md`); `.codex/` holds
-  only `config.toml` and `instructions.md`
+  `config.toml`, `instructions.md` and the command rules in `rules/default.rules`
 - **OpenCode:** `.opencode/skills/<name>/SKILL.md` and `.opencode/commands/`
 
 Adapt from the Claude Code version when porting; each agent uses a similar
