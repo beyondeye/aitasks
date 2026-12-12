@@ -11,8 +11,9 @@ active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-12 18:11
-updated_at: 2026-12-12 18:12
+updated_at: 2026-12-12 18:45
 ---
 
 ## Goal
@@ -97,3 +98,8 @@ mechanics. Write no JSON by hand except a notes-field tweak.
 
 An OpenCode registration of the GPT-6.3 Astra variants once `opencode models` lists them
 (full `aitask_opencode_models.sh --sync-seed` plus within-variant supersession edges, as in t2333).
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-12T16:45:41Z status=pass attempt=1 type=human
