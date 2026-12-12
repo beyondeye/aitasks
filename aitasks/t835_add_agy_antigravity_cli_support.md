@@ -5,12 +5,12 @@ depends: [834]
 issue_type: feature
 status: Ready
 labels: [codeagent]
-children_to_implement: [t835_1, t835_2, t835_3, t835_4, t835_5, t835_7]
+children_to_implement: [t835_1, t835_2, t835_3, t835_4, t835_5, t835_7, t835_8]
 folded_tasks: [t835_1, t835_2]
 created_at: 2026-05-26 12:13
-updated_at: 2026-05-28 17:22
-boardidx: 100
+updated_at: 2026-12-12 18:44
 boardcol: backlog
+boardidx: 100
 ---
 
 ## Context
@@ -19,18 +19,51 @@ Sibling task of t812 (remove geminicli) and t834 (extend skill rendering
 with agent-suffix). This task **adds Antigravity CLI (`agy`) as a
 first-class supported code agent** in the aitasks framework.
 
-`agy` is Google's replacement for `geminicli`. Per the migration guide
-in `aidocs/geminicli_to_agy.md`:
+`agy` is Google's replacement for `geminicli`.
 
-- **Sandboxed execution:** agy uses a native Terminal Sandbox (nsjail
-  on Linux) rather than approving host commands via TOML whitelists.
-- **Global policies:** agy reads whitelists from `~/.gemini/policies/`
-  globally. Framework does NOT install local policies.
-- **Markdown skills, not TOML commands:** agy consumes Agent Skills
-  at `.agents/skills/<name>/SKILL.md` (same physical path as Codex
-  CLI — hence the t834 prerequisite).
-- **Tool-name updates:** `run_shell_command` → `run_command`;
-  `web_fetch` → `read_url_content`.
+## Premise refresh (2026-12-12, agy 1.5.29) — read first
+
+**The agy facts this task tree was written against (May 2026, agy
+1.0.2, via `aidocs/codeagents/geminicli_to_agy.md`) are out of date.**
+The measured reference is now **`aidocs/codeagents/agy_cli.md`**:
+cite it, not the old guide. What changed for this task:
+
+- **Model and effort are command-line flags:** `--model <slug>`,
+  `--effort …`; `agy models` lists `slug<TAB>label`. The "agy has no
+  model flag" finding, and the `none` model-flag sentinel planned
+  around it, no longer apply.
+- **Security:** no `~/.gemini/policies/*.toml` (that is the gemini-cli
+  format). Rules are `permissions.allow|ask|deny` entries of the form
+  `action(target)`, kept in the user's
+  `~/.gemini/antigravity-cli/settings.json`. **A repository cannot
+  ship rules.** The default `auto` mode runs commands in a namespace
+  sandbox (no network; `~/.config` and the tmux socket unreachable),
+  and an AI reviewer escalates commands that need to leave it. Setup
+  must decide how ait grants permissions (agy_cli.md §5).
+- **Skills:** `.agents/skills/<folder>/SKILL.md` (frontmatter
+  `name`/`description`), invoked as `/<name> args`, with arguments
+  passed (measured). That is **the same physical root Codex reads, and
+  today's shared stubs hard-code `--agent codex` and the Codex tool
+  mapping**, so agy would run Codex variants. The t834 suffixes fix the
+  output path collision but not this. Size limits (24 KB preload,
+  46 KB / 800 lines per read) are far below the rendered
+  `task-workflow` variants (133–149 KB).
+- **Agent identity:** commands agy runs inherit `ANTIGRAVITY_AGENT=1`
+  and `ANTIGRAVITY_CONVERSATION_ID` (the id `agy --conversation <id>`
+  resumes). The model is exposed nowhere in a session.
+- **Tools:** confirmed `run_command`, `read_url_content`,
+  `ask_question`, `view_file`, `replace_file_content`, `write_to_file`,
+  `grep_search`, `find_by_name`, `search_web` (mapping in agy_cli.md §3).
+- **Runtime coupling:** since May the framework gained per-agent sites
+  the children never listed: session classification, resume and freeze,
+  permission readers, shadow approval, monitor question and composer
+  patterns, the review loop and the questions owner.
+  `aidocs/framework/adding_a_new_codeagent.md` §24 (t2499) inventories
+  them. They are now **t835_8**.
+- **Plans:** the existing `aiplans/p835*.md` plans predate this
+  refresh. p835_1 was removed (its central decisions were wrong). For
+  the others, re-plan from the refreshed task text; do not run them in
+  verify mode.
 
 ## Dependency
 
@@ -69,13 +102,19 @@ references "t814" by name — match by content, not ID.)
 
 ## Reference
 
-- `aidocs/geminicli_to_agy.md` — the migration guide, retained
-  specifically as input to this task. It can be removed (or
-  archived to `aidocs/archive/`) as part of this task's cleanup.
+- `aidocs/codeagents/agy_cli.md` — **the measured agy reference**
+  (launch flags, identity env vars, tools, skills, security model,
+  re-runnable probes). Update it when a fact changes.
+- `aidocs/codeagents/geminicli_to_agy.md` — the old migration guide,
+  marked out of date; kept only until t835_5 deletes it.
+- `aidocs/framework/adding_a_new_codeagent.md` — the touchpoint map,
+  refreshed for accuracy by t2499 (its §24 lists the runtime-coupling
+  sites). Derive touchpoint lists and line numbers from it, not from
+  the May-era lists in the children.
 - **Codex CLI** is the closest live analogue (same `.agents/skills/`
-  path, same sandboxed-execution model). Most of this task's
-  changes can mirror the codex pattern, then layer in agy-specific
-  differences (tool names, model registry, command binary).
+  root, sandboxed execution, `-m`/model-flag launch). Most changes can
+  mirror the codex pattern, then add what is specific to agy (shared
+  stub dispatch, tool names, the permission model, model-slug ids).
 
 ## Scope (high level — planner refines)
 
@@ -84,19 +123,26 @@ references "t814" by name — match by content, not ID.)
    `aitask_codeagent.sh`, `agent_model_picker.py`, `stats_data.py`,
    `monitor/prompt_patterns.py`, `settings_app.py`,
    `aitask_review_detect_env.sh`, `aitask_add_model.sh`. Create
-   `aitasks/metadata/models_agy.json`.
+   `aitasks/metadata/models_agy.json`. Launch with `--model <slug>`;
+   model ids are agy slugs (t835_1).
+
+1b. **Runtime coupling** (new since May; **t835_8**): session
+   classification and resume, freeze, permission readers, shadow
+   approval, monitor and review-loop patterns, questions owner (the
+   §24 sites).
 
 2. **Skill rendering** (inverse of t812_2, layered on t834):
    register agy in `skill_template.py`, `agent_skills_paths.sh`,
    `aitask_skill_render.sh`, `aitask_skill_rerender.sh`,
    `aitask_skill_verify.sh`, `aitask_audit_wrappers.sh`,
-   `aitask_contribute.sh`. Per `aidocs/geminicli_to_agy.md`, update
-   tool-name references in agy-rendered skills (`run_shell_command`
-   → `run_command`, `web_fetch` → `read_url_content`).
+   `aitask_contribute.sh`. Resolve the **shared-stub dispatch**
+   problem (stubs in `.agents/skills/` hard-code codex) and the skill
+   size limits; add an agy tool mapping (agy_cli.md §3) (t835_2).
 
 3. **Setup/install/release** (inverse of t812_3): implement
-   `setup_agy_cli()` modeled on `setup_codex_cli()` (no policy
-   install). Mirror `install_codex_*` in `install.sh`. Add agy
+   `setup_agy_cli()` modeled on `setup_codex_cli()`, plus a decision
+   on how ait grants agy permissions (agy_cli.md §5; no policy files
+   exist). Mirror `install_codex_*` in `install.sh`. Add agy
    packaging to `.github/workflows/release.yml`. Add
    `seed/agy_instructions.seed.md` and `seed/models_agy.json`.
    Author `tests/test_agy_setup.sh`.
@@ -106,12 +152,10 @@ references "t814" by name — match by content, not ID.)
    and skill source `.md` / `.md.j2` files. Regenerate goldens.
    Add a new CHANGELOG entry. Optional: blog post.
 
-5. **Refresh agy model list**: after seeding `models_agy.json` with
-   a stub, run `/aitask-refresh-code-models` to populate the actual
-   model catalogue.
+5. **Refresh agy model list**: populate `models_agy.json` from
+   `agy models` (a local, deterministic source, like `opencode models`).
 
-6. **Cleanup**: archive or delete `aidocs/geminicli_to_agy.md` once
-   consumed.
+6. **Cleanup**: delete `aidocs/codeagents/geminicli_to_agy.md`.
 
 ## Complexity assessment hint
 
@@ -133,9 +177,11 @@ substance belongs in the final child split.
 **From t835_1** *(migrated from t345 — geminicli-era)*: agy's reliable
 model-id identification surface must be identified and wired into
 `aitask_resolve_detected_agent.sh` and the Model Self-Detection
-Sub-Procedure. Candidates to test in practice: `agy --version`, a
-`cli_help`/`cli_info` equivalent, or `~/.gemini/settings.json`
-inspection. Detection must work headless (no interactive prompt). The
+Sub-Procedure. *(Refreshed 2026-12-12: `agy --version` gives the CLI
+version only, and the model appears in no env var or `-p` result.
+Launches by ait carry `AITASK_AGENT_STRING`. For sessions the user
+started, map the persisted label in `~/.gemini/antigravity-cli/settings.json`
+`.model` to a slug through `agy models`; see t835_1.)* Detection must work headless (no interactive prompt). The
 chosen surface must produce a valid `AGENT_STRING:agy/<name>` matching
 an entry in `aitasks/metadata/models_agy.json`.
 
