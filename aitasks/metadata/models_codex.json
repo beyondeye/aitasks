@@ -149,6 +149,12 @@
       "cli_id": "gpt-6.2-astra",
       "notes": "Frontier-intelligence GPT-6.2 model for the most demanding work, successor to GPT-6 Astra",
       "verified": {}
+    },
+    {
+      "name": "gpt6_3_astra",
+      "cli_id": "gpt-6.3-astra",
+      "notes": "Frontier-intelligence GPT-6.3 model for the most demanding work, successor to GPT-6.2 Astra",
+      "verified": {}
     }
   ]
 }
