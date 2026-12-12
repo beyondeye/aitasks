@@ -386,7 +386,10 @@ in the other supported coding agents.
 >
 > **Read `aidocs/framework/adding_a_new_codeagent.md`** when adding a new code agent
 > to the framework (skill discovery / rendering, shared-root semantics,
-> rerender driver, headless variants, goldens regeneration).
+> rerender driver, headless variants, goldens regeneration), or when a supported
+> agent's CLI changes its major version or TUI — its §24 lists the sites that
+> depend on the CLI's runtime behaviour (launch flags, model discovery, config
+> formats, monitor screen geometry).
 
 > **Read `aidocs/framework/agent_runtime_guards_audit.md`** when introducing a new
 > `{% if agent %}` gate or moving an existing "If running in Claude Code"
