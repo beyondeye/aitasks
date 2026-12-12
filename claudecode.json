@@ -1297,7 +1297,7 @@
       "usagestats": {
         "pick": {
           "all_time": {
-            "runs": 531
+            "runs": 532
           },
           "prev_month": {
             "period": "2026-11",
@@ -1305,11 +1305,11 @@
           },
           "month": {
             "period": "2026-12",
-            "runs": 42
+            "runs": 43
           },
           "week": {
             "period": "2026-W50",
-            "runs": 30
+            "runs": 31
           }
         },
         "changelog": {
