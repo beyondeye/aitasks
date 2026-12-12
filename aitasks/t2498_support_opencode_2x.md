@@ -109,3 +109,75 @@ project, so that probe is inconclusive; check inside a live session.
 - https://opencode.ai/v2/docs/migrate-v1/
 - https://github.com/anomalyco/opencode/issues/56218 , /issues/48163 , /issues/53728 ,
   /issues/61507 , /issues/54477
+
+## Full-support audit checklist
+
+Use `aidocs/framework/adding_a_new_codeagent.md` (the per-agent touchpoint map) as the
+base inventory. Every section of it was triaged for whether it depends on opencode's
+*runtime behaviour* (CLI flags, TUI rendering, config or storage format). Sections that only
+*register* the agent (name lists, labels, renderer loops) cannot be affected by an
+opencode version change.
+
+**Check on 2.x (runtime-sensitive sections of the map):**
+
+- §2a `get_model_flag` + §6c `build_invoke_command` (`aitask_codeagent.sh`) — breakage 1.
+- §6d `aitask_skillrun.sh` — a **second launch path** with the same
+  `exec opencode --model <cli_id> --prompt "/<skill> …"` argv (line ~18 docstring, `opencode)`
+  branch ~230). It breaks the same way; route it through the same resolver as §6c.
+- §1e headless pre-renders (`lib/headless_prerenders.sh`, `.opencode/skills/*-remote-/`) —
+  check how the pickrem/pickweb opencode variants are invoked headless (`opencode run`?) and
+  whether the `run` flags they use survive.
+- §3 model registry + `aitask_opencode_models.sh` (breakage 2); §5 stats canonical id /
+  display label — the `cli_id` format may now carry `#variant`. Also check
+  `aitask_resolve_detected_agent.sh` (opencode-only suffix match), `lib/model_supersession.py`,
+  and `aitask_verified_update.sh` / `aitask_usage_update.sh` for opencode model-id assumptions.
+- §7 monitor prompt patterns (breakages 3 and 4).
+- §13 policy touchpoint 7, `seed/opencode_config.seed.json` — v1 `permission.bash` map. 2.x
+  still accepts it (verified), but decide whether to keep emitting the legacy form. Keep the
+  reader `lib/allowlist_effective.py` (`permission.bash`) consistent with whatever is written.
+- §17a `_is_agent_installed` (`command -v opencode`) — it cannot tell 1.x from 2.x, and a
+  machine can have both (`~/.opencode/bin` 1.x shadowing pacman `/usr/bin/opencode` 2.x).
+  The version resolver must probe the binary that will actually be exec'd.
+- §17b `setup_opencode` + the `opencode.json` merge (`aitask_setup.sh` ~5479–5616) and the
+  `.opencode/instructions.md` assembly — verify that 2.x still loads the instructions (see
+  "Not verified" above).
+- §18b / §20 seed assets — same files as §13 and §17b.
+- §22 `.opencode/` dotdir — `.opencode/package.json` pins `@opencode-ai/plugin` 1.15.13 and
+  ships `node_modules/`. 2.0 says "1.0 plugins will not work in 2.0" and discovers local
+  plugins under `.opencode/plugins/`. The framework ships no plugin files, so check whether the
+  dependency is still needed at all, and whether 2.x tries to install or load it.
+- §23 user-facing docs — state the supported opencode versions.
+
+**Static in the map — no 2.x impact expected:** §1a–d, §1f–g, §2b, §2c, §4, §8, §9, §10,
+§11, §12, §14, §15, §16, §19, §21.
+
+**Runtime-coupled code the map does NOT list** (the map covers registration, not behaviour —
+consider adding a "runtime coupling" section to the map as part of this task):
+
+- `monitor/review_loop.py` — **the largest exposure.** Opencode composer geometry measured on
+  1.18.x: `_OPENCODE_GUTTER_RE` (`┃`), `_OPENCODE_BOX_BOTTOM_RE` (`╹▀▀▀`),
+  `_OPENCODE_STATUS_ROW_RE` (`<mode> · <model>`), `_OPENCODE_WORKING_RE`
+  (`[⬝■]{2,}\s+esc\s+interrupt`), `_OPENCODE_HINT_SPAN_RE` (truecolor 128,128,128),
+  `_OPENCODE_RIGHT_PAD`, `_OPENCODE_MIN_LINES_BELOW_BORDER`, `OPENCODE_PALETTE_COMPACT_RAW`,
+  and `_OPENCODE_PERMISSION_RE` (`Permission required`).
+  Single 2.5.1 observation (one capture, mid-turn): the gutter, box bottom and status row
+  (`Build · Big Pickle OpenCode`) still render in the same shapes, but the working footer read
+  `⬝⬝■■■■■shift+tab agents  ctrl+p commands`, with **no `esc interrupt`**. If that holds,
+  `_OPENCODE_WORKING_RE` misses a working 2.x agent, which then reads as at rest — the
+  fail-open direction for Enter injection. Re-measure every constant above against live 2.x
+  captures before re-enabling review-loop / shadow injection for 2.x.
+- `monitor/agent_submit.py` — opencode word-wrap measurements (`re-` / `run` break, `content_width`).
+- `lib/shadow_approval.py` — `RE_OPENCODE_QUESTION` / `RE_OPENCODE_PERMISSION` (from
+  `prompt_patterns.py`).
+- `lib/agent_sessions.py` — argv0 → agent kind (`opencode`): verified still `opencode` on 2.x.
+  Note that 2.x runs a second process (`opencode serve --stdio` under `--standalone`, or the
+  shared `serve --service`). Make sure process scans do not classify the server process
+  as an agent pane.
+- `lib/agent_restore.py` — opencode is `resume_unsupported`. 2.x adds `--session` / `-s`
+  ("continue, or create if it does not exist") on the root command, which may make resume
+  possible; record that as a possible follow-up, out of scope here.
+- `aitask_opencode_models.sh` (breakage 2) and `lib/allowlist_effective.py` (above).
+
+Companion docs to re-check: `aidocs/framework/monitor_idle_and_prompt_detection.md`,
+`aidocs/framework/shadow_agent.md`, `aidocs/framework/agent_runtime_guards_audit.md`,
+`aidocs/framework/model_reference_locations.md`.
