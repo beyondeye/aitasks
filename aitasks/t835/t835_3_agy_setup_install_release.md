@@ -40,8 +40,12 @@ re-plan, do not verify it.
       explicit consent. It writes user-global state, which this repo's
       setup otherwise avoids.
    c. **Print the rules** for the user to add through `/permissions`.
-   Measure (a) first; it is the only option that keeps the
-   "repository cannot grant itself" property while ait still works.
+   **Measured 2026-12-12: (a) works.** Rules passed with `--settings`
+   applied to that session only, and the user's `settings.json` was left
+   untouched (agy_cli.md §5). Still to measure: whether they merge with
+   or replace the user's own rules, and how a long rule list behaves
+   (a file path is also accepted). Sessions the user starts by hand get
+   no ait rules under (a): document this, or add (b) as an opt-in.
 2. **Rule translation.** Build an agy allowlist from the canonical
    claude/codex seeds as `command(...)` entries. Matching is word by word:
    `command(./ait)` covers `./ait git …`, while the helper scripts need

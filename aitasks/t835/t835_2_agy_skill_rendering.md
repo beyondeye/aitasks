@@ -46,6 +46,11 @@ do not verify it.
       location.
    Measure before choosing. Record the decision in
    `aidocs/framework/stub-skill-pattern.md`.
+   **Measured 2026-12-12 (agy_cli.md §4):** a workspace plugin skill
+   *loses* to the same name in `.agents/skills/`, so the plugin route
+   cannot override the codex stubs. Legacy `.agent/skills/` *wins*, so
+   1b is possible only there, on an undocumented precedence over a path
+   agy calls legacy. Option a has no such dependency.
 2. **Duplicate names and clutter.** The rendered codex variants keep
    `name: aitask-pick-fast` (and similar) in folders named
    `aitask-pick-fast-codex-`. agy lists every folder under
@@ -54,13 +59,18 @@ do not verify it.
    how agy handles two same-named skills in one scope, and whether
    `name` ≠ folder causes problems beyond the `plugin validate` warning.
    Decide whether rendered variants need agent-unique names or should be
-   hidden from agy (see 1b).
+   hidden from agy (see 1b). **Measured:** a duplicate name in one scope
+   resolves silently to the alphabetically first folder, so
+   `aitask-pick-fast-agy-` would shadow `aitask-pick-fast-codex-` for the
+   name `aitask-pick-fast`. Check that codex's own resolution of variant
+   names does not change once agy variants exist (a regression risk for
+   codex).
 3. **Skill size limits.** agy preloads at most 24 KB of a skill body,
    and one read returns at most 800 lines / 46 KB. The rendered
    `task-workflow-*-codex-` variants are 133–149 KB (agy's will be
-   similar). Run a live test that an agy session reads a large
-   dispatched variant completely in chunks and follows a step near its
-   end; if it does not, the variants need splitting.
+   similar). **Measured 2026-12-12: no split needed.** A 205 KB
+   dispatched variant was followed to its last line in one turn. Repeat
+   the check once on a real rendered agy variant.
 4. **Tool mapping.** Add `.agents/skills/agy_tool_mapping.md`, the
    counterpart of `codex_tool_mapping.md`, using agy_cli.md §3
    (AskUserQuestion→`ask_question`, Bash→`run_command`,
