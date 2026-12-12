@@ -3,10 +3,11 @@ priority: low
 effort: medium
 depends: []
 issue_type: documentation
-status: Ready
+status: Implementing
 labels: [documentation]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-12 22:23
-updated_at: 2026-12-12 22:23
+updated_at: 2026-12-12 23:48
 ---
 
 Bring two documentation pages in line with `aitasks/metadata/doc_update_guide.md`. These findings came out of t2499's Step 8 documentation review and predate that task's own edits.
