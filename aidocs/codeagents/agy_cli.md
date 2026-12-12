@@ -93,13 +93,28 @@ measured.
   **`.agents/skills/` is the same physical root Codex reads.**
 - **Frontmatter:** `description` (required); `name` (optional, defaults to the
   folder name). `agy plugin validate` warns when `name` differs from the folder.
-  Same-named skills in *different* scopes are isolated *(changelog)*. What
-  happens with two same-named skills in **one** scope is not measured.
+  Same-named skills in *different* scopes are isolated *(changelog)*.
+- **Name resolution (measured):**
+  - Two folders in `.agents/skills/` with the same `name:`: the first
+    folder in alphabetical order wins, and the other is dropped with no
+    warning (`dupa` beat `dupb`).
+  - The same name in `.agents/skills/` and in a workspace plugin's
+    `.agents/plugins/<p>/skills/`: **the workspace skill wins**.
+  - The same name in legacy `.agent/skills/` and in `.agents/skills/`:
+    **`.agent/skills/` wins**. This precedence is undocumented, and the
+    path is called legacy.
+  - A skill that only a workspace plugin provides loads without
+    installing or enabling the plugin.
 - **Invocation:** every skill is a `/<name>` slash command, and the text after
   it is passed as arguments: `/echo-args 42 --fast` → the skill saw `42 --fast`
   (measured). An explicit `/<skill>` also tells the agent the SKILL.md path.
 - **Size limits** *(docs)*: preload truncates a skill body at 24,000 bytes; one
-  file read returns at most 800 lines / 46,080 bytes; skills, subagents,
+  file read returns at most 800 lines / 46,080 bytes. **Measured:** a stub
+  dispatching by "read the file at … and execute it" to a 205 KB,
+  2,108-line variant was followed to the end in one turn: the agent
+  returned a token from the middle and one from the last line
+  (~93k input tokens). The limits cap single reads; they do not stop a
+  dispatched variant from being read in full. Also *(docs)*: skills, subagents,
   workflows and MCP tools share a 20,000-token customization budget (each skill
   costs its name + path + description). For scale: the framework's rendered
   `task-workflow-*-codex-` variants are 133–149 KB, and the 88 folders under
@@ -130,10 +145,14 @@ measured.
   **No documented repository-shipped permission file exists**: a cloned repo
   cannot grant itself commands, by design. `~/.gemini/policies/*.toml` is the
   old **gemini-cli** format; agy does not use it.
-- **Untested route:** `--settings '{"permissions":{"allow":[…]}}'` on each launch
-  would grant rules for that session only, without editing user files. The
-  changelog mentions adding permission rules under `--settings`, so it looks
-  supported, but it is unmeasured.
+- **Per-launch rules work (measured):** with `--mode accept-edits` and
+  `--settings '{"toolPermission":"request-review","enableTerminalSandbox":false,"permissions":{"allow":["command(uname)"]}}'`,
+  `uname -s` ran. Without the rule, the same headless run was soft-denied
+  (exit 0, empty response, stderr names the missing `command` permission).
+  The user's `settings.json` was not modified. Not measured: whether
+  `--settings` permissions merge with the user's own rules or replace
+  them. `--settings` rejects `"agentMode":"default"` (`unrecognized value`),
+  so the default mode needs another spelling or simply no key.
 - **Modes:** `auto` is the default where available (Linux/macOS, non-enterprise).
   Commands run in a kernel-namespace sandbox (no network; `~/.ssh`, `~/.config`,
   `.env` and similar hidden; writes limited to the workspace, temp and build
