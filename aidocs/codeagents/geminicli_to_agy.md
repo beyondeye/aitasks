@@ -1,5 +1,10 @@
 # Gemini CLI (`geminicli`) to Antigravity CLI (`agy`) Migration Guide
 
+> **Out of date — kept only as history for t835 until t835_5 deletes it.** Its agy
+> facts (global `~/.gemini/policies/*.toml` whitelists, nsjail, a skill format with
+> `id:` / `{{args}}` / `@include`) predate agy 1.x and are wrong for current agy. For the
+> measured agy surface, read `aidocs/codeagents/agy_cli.md`.
+
 This guide details findings from the existing Gemini CLI configuration inside the `aitasks` project and provides step-by-step instructions for migrating this configuration (both whitelist policies and custom slash commands) to the Antigravity CLI platform.
 
 ---
