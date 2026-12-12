@@ -160,3 +160,19 @@ None identified.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Final Implementation Notes
+- **Actual work done:** All 5 plan steps were done as written. `aitask_add_model.sh add-json` added `gpt6_3_astra` (`gpt-6.3-astra`) to `seed/models_codex.json` and `aitasks/metadata/models_codex.json`. `record-supersession` wrote `RECORDED:codex/gpt6_2_astra->codex/gpt6_3_astra` into `.aitask-scripts/lib/model_supersessions.json`. The existing `gpt6_astra -> gpt6_2_astra` edge was kept as a chain. Follow-up t2502 was created for OpenCode.
+- **Deviations from plan:** None. During planning the plan was revised three times after the user's review concerns about the starfield check (matched control pane; feeding the monitor live with the effective 5 s threshold instead of replaying; composer readiness as a precondition), and once to add the upgrade-report check with a negative control.
+- **Issues encountered:** None blocking. The OpenCode refresh helper is broken on opencode v2.5.1 (see Upstream defects); handed to t2502.
+- **Key decisions:** Codex-only scope (user decision). `gpt6_2_astra` notes left unchanged. No default promotion (no op default uses an Astra model).
+- **Verification evidence:**
+  - `tests/test_add_model.sh` 142/142, `tests/test_codeagent.sh` 286/286, `tests/test_install_superseded_models.sh` 23/23. Python `test_model_supersession.py` + `test_settings_superseded_models.py`: `PYTHON SUITE: PASSED (runner=pytest, exit=0)`.
+  - Codeagent dry run: `codex -c tui.animations=true -c tui.whimsy=false -c tui.effects.starfield=false -c tui.alternate_screen=never -m gpt-6.3-astra`.
+  - Seed/metadata name-set parity holds, and the supersessions JSON parses.
+  - Upgrade report (`aitask_model_supersession.py check --root <scratch> --porcelain`), with defaults pick=`codex/gpt6_2_astra` and explain=`codex/gpt6_astra`: `OFFER:project|codex/gpt6_2_astra|codex/gpt6_3_astra|pick` and `OFFER:project|codex/gpt6_astra|codex/gpt6_3_astra|explain`. Negative control (registry without `gpt6_3_astra`): only `OFFER:project|codex/gpt6_astra|codex/gpt6_2_astra|explain`.
+  - Starfield check, codex-cli 0.177.1, private tmux server (120x40, `window-style fg=#d0d0d0,bg=#1c1c1c`, RGB, `COLORTERM=truecolor`). The monitor was fed live, with threshold 5.0 from project config, sampled every 0.5 s for 20.5 s. **Control** (`starfield=true`): Braille from 3.5 s to 18.0 s (22-37 glyphs per frame), a different frame every sample, never idle. **Normal:** 0 Braille in all 41 samples. Its frame stopped changing at 1.5 s and read `is_idle` from 7.02 s on (threshold + 0.5 s), inside the control's window, while the control read not idle. **Composer:** both panes showed `› Ask Codex to do anything` and `GPT-6.3-Astra high · ~/Work/aitasks` at samples 06, 13 and 40 (normal) and at 13 (control). Verdict: **PASS**. The `⚠ 2 warnings` shown in both panes were read through F2: (1) "Running without the shared background server: a command-line configuration override (-c, --enable, or --disable) requires embedded mode." (2) the user's own `default_mode_request_user_input` under-development feature flag. Neither warning rejects an override key.
+  - Ground truth: `codex exec -m gpt-6.3-astra -s read-only "Reply with exactly: OK"` → `OK` (8,467 tokens). `tests/test_codex_model_detect.sh` was deliberately not run.
+- **Documentation review:** No documentation changed.
+- **Upstream defects identified:**
+  - `.aitask-scripts/aitask_opencode_models.sh:89` — runs `opencode models --verbose`, which opencode v2.5.1 rejects ("Unrecognized flag: --verbose"), so every refresh / `--sync-seed` dies. Already filed as follow-up t2502 (created with the user's approval during planning).
