@@ -103,3 +103,5 @@ behaviour, not the plan.
 > |   - every run under a headless profile (`remote`; pickrem/pickweb).
 > | - Step 7's reconciliation decides from the current code. A `present` change is marked committed or uncommitted, and uncommitted work is not "done" until re-verified in the session.
 > | - Digest text never goes into persistent artifacts. A fail-closed leak check (`aitask_repick_context.sh leak-check`) runs before the plan, child, cross-repo and Step 8 writes and the closing message.
+
+> **👁 note:read** id=2026-12-12T20:13:08Z.b0ca8d1e78e4493f55749f99 by=t2392_4 at=2026-12-12T20:13:08Z mode=explicit ids=2026-12-11T10:30:00Z.48848417a9579dd57480961d
