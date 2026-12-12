@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: documentation
-status: Implementing
+status: Done
 labels: [codeagent, documentation]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
@@ -14,7 +14,8 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-12 18:31
-updated_at: 2026-12-12 22:15
+updated_at: 2026-12-12 23:44
+completed_at: 2026-12-12 23:44
 ---
 
 Accuracy pass over aidocs/framework/adding_a_new_codeagent.md: verify every file path, function/array name, quoted snippet, line hint, touchpoint list, seed/test/doc reference against current code and fix what is stale; add the runtime-coupling surfaces the map does not list (monitor composer geometry in monitor/review_loop.py, monitor/agent_submit.py, lib/shadow_approval.py, model discovery, permission readers) found while auditing opencode 2.x support (t2498). Scope is correctness only — no reorganization: the section order, the website wrapper page and the agy-grounded restructure stay with t835_6, which keeps its scope. Section numbering is preserved so references in archived plans still resolve.
@@ -107,3 +108,14 @@ Remaining: none.
 > **✅ gate:plan_approved** run=2026-12-12T20:15:26Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-12T21:40:14Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-12T21:44:00Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:b477624a7567c2eb
+
+> **✅ gate:risk_evaluated** run=2026-12-12T21:44:00Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2499/risk_evaluated_2026-12-12T21:44:00Z-risk_evaluated-a1.log`
