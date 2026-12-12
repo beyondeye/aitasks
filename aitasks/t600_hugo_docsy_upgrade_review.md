@@ -6,7 +6,7 @@ issue_type: chore
 status: Ready
 labels: [documentation]
 created_at: 2026-04-20 10:12
-updated_at: 2026-12-13 00:16
+updated_at: 2026-12-13 00:21
 boardcol: backlog
 boardidx: 80
 artifacts:
@@ -15,56 +15,43 @@ artifacts:
     name: Hugo, Docsy, and website build upgrade
 ---
 
-Review whether the project's Hugo and Docsy versions are worth upgrading, and if so, upgrade both the local dev environment and the GitHub Actions release workflow that builds and publishes the website.
+Upgrade Hugo and Docsy together so contributors and GitHub Pages can build
+and verify the website with a supported toolchain.
 
 ## Context
 
-Raised during t594_3 (onboarding flow sweep) review. The website builds successfully with the current Hugo version (`hugo v0.157.0+extended+withdeploy linux/amd64`, per `cd website && hugo build --gc --minify` output during verification). Docsy is pulled as a Hugo theme module. Neither has been audited against upstream recent-release history in a while, and the release workflow pins a specific Hugo version that can drift.
+The Pages workflow pins Hugo 0.155.3. The site imports Docsy 0.14.3 from
+`github.com/google/docsy` with offline search enabled. In the December 2026
+checkout, the local Hugo 0.172.0 build fails when Docsy's offline-search
+template calls `.Site.AllPages`. t2504 also records a link-check self-control
+that rejects the root-relative URL produced by newer Hugo. The CI pair
+remains the known-good reference for verifying website changes.
 
-The CLAUDE.md project-overview section states requirements: `Hugo extended (>=0.155.3), Go (>=1.23), Dart Sass, Node.js (18+)`. The project runs above the floor today; the question is whether a higher version brings useful features or fixes.
+## Scope and sequence
 
-## Goals
+- t2504 owns the immediate build and link-check compatibility work. Review
+  its landed result before changing shared website build files. Carry forward
+  the working fix and retire any temporary workaround once the upgraded
+  toolchain covers its purpose.
+- Select and test a supported Hugo and Docsy pair using the upstream upgrade
+  guides. Review theme module changes and local template overrides on the
+  path to the target release. Update Go, Node.js, and Dart Sass where the
+  selected pair requires it.
+- Align the Pages workflow, website build configuration, and contributor
+  setup instructions. Keep package and module lockfiles in sync with the
+  selected dependencies.
+- Keep this task focused on website infrastructure. Leave unrelated website
+  content changes to their own tasks.
 
-1. **Audit current versions.**
-   - Local: Hugo extended 0.157.0 (per recent build output), Docsy version — check `website/go.mod` or `website/hugo.yaml` module pin.
-   - GitHub Actions release workflow: grep `.github/workflows/` for the Hugo version pin and Docsy module reference.
-2. **Check upstream releases.**
-   - Hugo: latest stable release notes since 0.157.0.
-   - Docsy: latest stable release notes since the pinned version.
-3. **Decide whether to upgrade.**
-   - Upgrade if there are material bug fixes, security advisories, or features relevant to aitasks' docs (e.g., taxonomy rendering improvements relevant to the t594_7 label-support work).
-   - Skip if release notes show only churn or breaking changes without payoff.
-4. **If upgrading:** update both the local install instructions (if any — e.g., in `installation/_index.md` or `ait setup`-installed versions) AND the GitHub Actions release workflow pin. Rebuild the website locally and verify the release workflow still passes.
+## Acceptance criteria
 
-## Key Files to Investigate
-
-- `website/hugo.yaml` — top-level Hugo config, may pin theme version.
-- `website/go.mod` / `website/go.sum` — Hugo module dependencies (Docsy is typically a Go module).
-- `.github/workflows/*.yml` — release workflow. Look for `peaceiris/actions-hugo` or equivalent version pin.
-- `CLAUDE.md` §"Website (Hugo/Docsy)" — documented minimum versions.
-- `install.sh` — check if Hugo is mentioned as a framework dependency (it is not currently, since Hugo is only needed for website builds, not runtime).
-
-## Reference Files for Patterns
-
-- t594_2 archive plan — demonstrates conservative dedup stance; applies here: don't upgrade unless there's a real reason.
-
-## Implementation Plan (sketch)
-
-1. **Read current versions** from `website/go.mod`, `website/hugo.yaml`, and `.github/workflows/*.yml`.
-2. **Check upstream release notes** — Hugo releases page, Docsy releases page.
-3. **Produce a short upgrade report**: current versions, latest versions, diff summary, recommendation (upgrade / skip), and reasoning.
-4. **If upgrading:** update `go.mod`, the workflow pin, and CLAUDE.md's minimum-version line if any changes the floor.
-5. **Verify** — local `hugo build --gc --minify` succeeds with the new version; GitHub Actions workflow passes on a PR.
-
-## Verification Steps
-
-- `cd website && hugo build --gc --minify` succeeds after any changes.
-- `.github/workflows/*.yml` Hugo-version pin matches the local version.
-- Release workflow run (triggered via a test branch or PR) passes.
-- No visual regressions on the built site (spot-check 3–5 pages).
-
-## Notes
-
-- This is a **parent task**, not a sibling of t594. Reason: t594 scope is "website documentation coherence" (content-level sweeps); Hugo/Docsy version management is infrastructure/build-system concern and doesn't belong under t594.
-- If the sibling task t594_7 (Docsy label support) lands first and requires a newer Hugo/Docsy for taxonomy features, that would be a trigger to upgrade — mention this dependency if it surfaces during the audit.
-- Priority is `low` — not blocking anything until a specific upstream feature or CVE changes that.
+- The chosen pair and its prerequisites are documented and work in both
+  local development and the Pages build.
+- The production build, `python3 check_links.py --build`, and
+  `python3 check_screenshots.py` pass with the selected toolchain. Validate
+  the production output with the Pages base URL.
+- Offline search works, a known query finds an expected page, and navigation
+  and representative pages render correctly, including the stylesheet and
+  sidebar.
+- The implementation notes record the versions tested, surviving theme
+  overrides, and any t2504 workaround removed during the upgrade.
