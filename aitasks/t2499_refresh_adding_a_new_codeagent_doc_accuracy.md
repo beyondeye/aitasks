@@ -10,8 +10,9 @@ active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-12 18:31
-updated_at: 2026-12-12 18:43
+updated_at: 2026-12-12 22:15
 ---
 
 Accuracy pass over aidocs/framework/adding_a_new_codeagent.md: verify every file path, function/array name, quoted snippet, line hint, touchpoint list, seed/test/doc reference against current code and fix what is stale; add the runtime-coupling surfaces the map does not list (monitor composer geometry in monitor/review_loop.py, monitor/agent_submit.py, lib/shadow_approval.py, model discovery, permission readers) found while auditing opencode 2.x support (t2498). Scope is correctness only — no reorganization: the section order, the website wrapper page and the agy-grounded restructure stay with t835_6, which keeps its scope. Section numbering is preserved so references in archived plans still resolve.
@@ -93,3 +94,8 @@ Remaining:
 > | consider listing "stub agent dispatch" as a touchpoint for a second agent on a
 > | shared root. The fix itself (an agent-neutral stub, or a location only agy
 > | reads) belongs to t835_2. Measured agy facts: aidocs/codeagents/agy_cli.md §4.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-12T20:15:26Z status=pass attempt=1 type=human
