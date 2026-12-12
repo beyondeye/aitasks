@@ -5,8 +5,9 @@ depends: [t835_4]
 issue_type: chore
 status: Ready
 labels: [codeagent]
+premise_baseline: a546474b2f14d863318d9d0ca92e6c16807bdd34 @ 2026-12-12 18:45
 created_at: 2026-05-28 12:19
-updated_at: 2026-05-28 12:19
+updated_at: 2026-12-12 18:45
 ---
 
 ## Context

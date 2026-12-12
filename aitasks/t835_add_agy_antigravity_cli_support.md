@@ -5,10 +5,11 @@ depends: [834]
 issue_type: feature
 status: Ready
 labels: [codeagent]
+premise_baseline: a546474b2f14d863318d9d0ca92e6c16807bdd34 @ 2026-12-12 18:45
 children_to_implement: [t835_1, t835_2, t835_3, t835_4, t835_5, t835_7, t835_8]
 folded_tasks: [t835_1, t835_2]
 created_at: 2026-05-26 12:13
-updated_at: 2026-12-12 18:44
+updated_at: 2026-12-12 18:45
 boardcol: backlog
 boardidx: 100
 ---
