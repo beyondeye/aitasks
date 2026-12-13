@@ -7,7 +7,9 @@ monitor maintenance: [`results_t2443.md`](results_t2443.md) (before and after
 running it once per tmux server) and [`results_t2444.md`](results_t2444.md)
 (the cost of one complete maintenance pass), and
 [`results_t2484.md`](results_t2484.md) (what a live minimonitor's own CPU is
-spent on).
+spent on). [`results_t2445.md`](results_t2445.md) compares a frozen-window
+tick reduction with general designs, as upper bounds per neighbour group
+(`rounds_t2445.json`, `summarize.py --groups` / `--profile`).
 
 Nothing here edits a file under `.aitask-scripts/`. Counters and "what if this
 work were skipped" switches are applied from outside by a launcher wrapper.
@@ -53,9 +55,9 @@ work were skipped" switches are applied from outside by a launcher wrapper.
 | `fakeagent.sh` | Stand-in agent pane: 300 coloured lines, then `quiet` or `changing` (one line per 2 s, each with its emission time). |
 | `mm_probe.py` | Starts minimonitor with counters and ablation switches. Fails at start if any patch site is missing (`MM_PROBE_CHECK=1` only checks). |
 | `srv_probe.py` | The same for the status server the clients auto-start. |
-| `run_matrix.py` | The measurement matrix, in rounds of arms that run side by side. Re-runnable; finished arms are skipped. `--max-rounds N` stops after N rounds; `--extra FILE` appends rounds from a JSON file. |
+| `run_matrix.py` | The measurement matrix, in rounds of arms that run side by side. Re-runnable; finished arms are skipped. `--max-rounds N` stops after N rounds; `--extra FILE` appends rounds from a JSON file; `--only-extra` runs only those. |
 | `extra_rounds_t2437.json` | The rounds t2437 added after its first results: two re-runs, the `a10` switch, and the 4-client growth checks. |
-| `summarize.py` | Tables and verdicts from the arm files. `--selftest`. |
+| `summarize.py` | Tables and verdicts from the arm files. `--selftest`. `--groups [--pair A:B]` splits arms by `beside_frozen` and compares matched windows; `--profile ARM` is a per-site profile by neighbour group (t2445). |
 | `maint_children.py` | Live-host measurement of maintenance CPU for a window: passes and their helpers by project and by who started them, plus helpers that are direct children of monitors on older framework copies. Read-only. |
 | `pass_trace.py` | Live-host trace of each maintenance pass of this checkout (or `--checkout`), optionally one tmux key (`--tmux-key`): its lifetime CPU and the part inside the window, whether that figure is final or a lower bound, wall time, each step in order, and drift calls by refresh root and worker. Also counts passes in which no maintenance step was seen. Read-only. |
 | `live_series.py` | Live host, unprivileged: `record` (own CPU and run-queue wait of every minimonitor per thread role every 5 s, subscription state every 15 s, grouping every 60 s), `groups`, `sizes` (which groups are large enough to sample), `assign` (sampled and control monitors for one capture), `stop`. Data in `~/.cache/aitasks/t2484/`. |
@@ -236,6 +238,7 @@ shows is an upper bound, and several switches break behaviour.
 | `a8` | server: worst-case snapshot build and encode per commit | the guarantee that a resync reply fits the line limit |
 | `a9` | client tick 6 s instead of 3 s | update latency |
 | `a10` | the per-second count in the status badge: whole minutes from 60 s | the badge's resolution |
+| `a11` | every timer tick while the followed agent is frozen, after the first full refresh (t2445; counted as `ticks_eligible_frozen` / `ticks_skipped_frozen`, checked before `a5b`) | all upkeep, identity checks and display updates beside a frozen agent; no visibility check |
 
 The shipped badge shows whole minutes from 60 s (t2450), so on a scratch
 project that includes it `a10` is a no-op: below 60 s and from 60 to 999 s it

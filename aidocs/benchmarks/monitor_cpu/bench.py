@@ -383,6 +383,9 @@ def run_arm(a: argparse.Namespace) -> int:
                             "beside_frozen": bool(a.frozen and j % 2 == 1), "started": time.time()})
             started_pids.append(int(got[1]))
             time.sleep(0.4)
+        # Which client sits beside a frozen stand-in (t2445): summarize.py groups by it.
+        result["client_meta"] = [{k: c[k] for k in ("pid", "pane", "window", "beside_frozen")}
+                                 for c in clients]
         last_start = max((c["started"] for c in clients), default=time.time())
         if a.shadow and clients:
             # A shadow pane bound to the first client's agent.

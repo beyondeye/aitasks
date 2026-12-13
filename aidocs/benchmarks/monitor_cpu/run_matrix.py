@@ -107,12 +107,16 @@ def main() -> int:
     ap.add_argument("--base", required=True)
     ap.add_argument("--max-rounds", type=int, default=0)
     ap.add_argument("--extra", default="", help="JSON file with additional rounds")
+    ap.add_argument("--only-extra", action="store_true",
+                    help="run only the rounds of --extra, not the t2437 matrix (t2445)")
     ap.add_argument("--list", action="store_true")
     a = ap.parse_args()
     base = Path(a.base).resolve()
     out = base / "out"
     out.mkdir(parents=True, exist_ok=True)
-    plan = rounds() + (extra_rounds(Path(a.extra)) if a.extra else [])
+    if a.only_extra and not a.extra:
+        ap.error("--only-extra needs --extra")
+    plan = ([] if a.only_extra else rounds()) + (extra_rounds(Path(a.extra)) if a.extra else [])
     if a.list:
         for tag, arms in plan:
             done = sum((out / f"{x['name']}.json").exists() for x in arms)

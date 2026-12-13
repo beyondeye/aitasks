@@ -45,6 +45,8 @@ ABLATIONS = {
     "a8": "server side (srv_probe.py): no worst-case snapshot build + encode per commit",
     "a9": "client tick interval 6 s instead of 3 s",
     "a10": "status badge elapsed time in whole minutes from 60 s (not every second up to 999 s)",
+    "a11": "timer tick skipped while the followed agent is frozen, after the first full refresh "
+           "(upper bound for frozen-window dormancy: no visibility check, no upkeep)",
 }
 
 #: Pane-record members that change without anything on screen changing.
@@ -408,21 +410,40 @@ def main() -> None:
     orig_refresh = App._refresh_data
     tick_slot = P.c.setdefault("_refresh_data", [0, 0.0, 0.0])
 
+    def flush_if_due() -> None:
+        # The same 10 s check the wrapper's `finally` runs, for the early
+        # returns below: without it a run of skipped ticks persists no record.
+        if P.out and time.monotonic() - P.last_flush >= 10.0:
+            P.flush()
+
     async def refresh(self, *a, **k):
         mm._probe_app = self
         if not hasattr(self, "_probe_prev"):
             self._probe_prev = {}
         timer_tick = k.get("scan") is False and not k.get("_request_scan")
         can_skip = timer_tick and eligible(self)
+        # a11 (t2445): exactly the conditions its skip uses, counted whatever
+        # the switches, so activation is visible apart from the CPU it saves.
+        frozen_eligible = (timer_tick
+                           and getattr(self, "_own_frozen_state", None) is not None
+                           and getattr(self, "_probe_rendered", 0) >= 1)
         if counters or abl:
             P.bump("ticks")
             if timer_tick:
                 P.bump("ticks_timer")
             if can_skip:
                 P.bump("ticks_eligible")
+            if frozen_eligible:
+                P.bump("ticks_eligible_frozen")
+        # a11 before a5b, so a combined arm attributes each skipped tick to one switch.
+        if frozen_eligible and "a11" in abl:
+            P.bump("ticks_skipped_frozen")
+            flush_if_due()
+            return None
         if can_skip and "a5b" in abl:
             P.bump("ticks_skipped_whole")
             P.deltas_since_render = 0
+            flush_if_due()
             return None
         self._probe_skip_tick = bool(can_skip and "a5a" in abl)
         if self._probe_skip_tick:
@@ -449,8 +470,7 @@ def main() -> None:
                 if mode != P.last_mode:
                     P.mode_changes.append([round(now, 2), mode])
                     P.last_mode = mode
-            if P.out and time.monotonic() - P.last_flush >= 10.0:
-                P.flush()
+            flush_if_due()
 
     App._refresh_data = refresh
 

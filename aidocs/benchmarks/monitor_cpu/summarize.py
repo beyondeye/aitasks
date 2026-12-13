@@ -52,6 +52,228 @@ def arm_cpu(r: dict) -> dict | None:
     return out
 
 
+GROUPS = ("frozen", "live")
+
+
+def _client_figure(c: dict, inproc: bool) -> float:
+    """One client's CPU with the same accounting as `arm_cpu`: in shared mode
+    the persistent child IS the status server (counted once, at arm level)."""
+    return c["own_pct"] + c["child_pct"] + (c["persistent_pct"] if inproc else 0.0)
+
+
+def group_cpu(r: dict) -> dict | None:
+    """Per-client means over valid windows, split by `beside_frozen` (t2445).
+
+    Returns {group: {"n", "own", "client", "own_sum", "client_sum"}} where
+    `own`/`client` are per-client means and the `*_sum` values are the group's
+    share of the arm's client total (they add up to `arm_cpu`'s client part).
+    None when the arm has no valid window or no client metadata.
+    """
+    meta = {str(c["pid"]): bool(c["beside_frozen"]) for c in r.get("client_meta", [])}
+    if not meta:
+        return None
+    inproc = r["mode"] == "inproc"
+    acc = {g: {"own": [], "client": [], "n": set()} for g in GROUPS}
+    windows = 0
+    for w in r.get("windows", []):
+        if not w.get("valid"):
+            continue
+        windows += 1
+        per = {g: [0.0, 0.0] for g in GROUPS}
+        for pid, c in w["clients"].items():
+            if pid not in meta:
+                return None          # a client without metadata: never guess its group
+            g = "frozen" if meta[pid] else "live"
+            per[g][0] += c["own_pct"]
+            per[g][1] += _client_figure(c, inproc)
+            acc[g]["n"].add(pid)
+        for g in GROUPS:
+            acc[g]["own"].append(per[g][0])
+            acc[g]["client"].append(per[g][1])
+    if not windows:
+        return None
+    out = {}
+    for g in GROUPS:
+        n = len(acc[g]["n"])
+        own_sum = st.fmean(acc[g]["own"])
+        client_sum = st.fmean(acc[g]["client"])
+        out[g] = {"n": n, "own_sum": own_sum, "client_sum": client_sum,
+                  "own": own_sum / n if n else None, "client": client_sum / n if n else None}
+    return out
+
+
+def window_pairs(ra: dict, rb: dict, min_overlap: float = 0.75) -> list[dict]:
+    """Matched windows of two concurrent arms: same index, both valid, and
+    overlapping by at least `min_overlap` of the longer window. Each entry
+    carries a − b for the whole-arm total and for each group's per-client mean."""
+    def per_window(r: dict) -> dict[int, dict]:
+        meta = {str(c["pid"]): bool(c["beside_frozen"]) for c in r.get("client_meta", [])}
+        inproc = r["mode"] == "inproc"
+        out = {}
+        for w in r.get("windows", []):
+            if not w.get("valid"):
+                continue
+            one = arm_cpu({"mode": r["mode"], "windows": [w]})
+            grp = {g: [] for g in GROUPS}
+            for pid, c in w["clients"].items():
+                if pid in meta:
+                    grp["frozen" if meta[pid] else "live"].append((c["own_pct"], _client_figure(c, inproc)))
+            out[w["index"]] = {"t0": w["t0"], "t1": w["t1"], "total": one["total"],
+                               **{f"{g}_{k}": (st.fmean(x[i] for x in grp[g]) if grp[g] else None)
+                                  for g in GROUPS for i, k in ((0, "own"), (1, "client"))}}
+        return out
+    wa, wb = per_window(ra), per_window(rb)
+    pairs = []
+    for i in sorted(set(wa) & set(wb)):
+        a, b = wa[i], wb[i]
+        overlap = max(0.0, min(a["t1"], b["t1"]) - max(a["t0"], b["t0"]))
+        ratio = overlap / max(a["t1"] - a["t0"], b["t1"] - b["t0"])
+        entry = {"index": i, "overlap": ratio, "ok": ratio >= min_overlap}
+        for k in a:
+            if k in ("t0", "t1"):
+                continue
+            entry[k] = (a[k] - b[k]) if a[k] is not None and b[k] is not None else None
+        pairs.append(entry)
+    return pairs
+
+
+def a11_activation(r: dict, gap_limit: float = 15.0) -> dict:
+    """Counter deltas over the steady window, per group (t2445 verification).
+
+    Per client: Δticks_timer, Δticks_eligible_frozen, Δticks_skipped_frozen,
+    Δticks_skipped_whole between the first and last flushed records inside the
+    span of valid windows, and the largest gap between flushes (window edges
+    included). Clients without a probe file are reported as missing."""
+    ws = [w for w in r.get("windows", []) if w.get("valid")]
+    meta = {str(c["pid"]): bool(c["beside_frozen"]) for c in r.get("client_meta", [])}
+    out = {g: {"clients": 0, "missing": 0, "timer": 0, "eligible": 0, "skipped": 0, "whole": 0,
+               "max_gap": 0.0} for g in GROUPS}
+    if not ws:
+        return out
+    t0, t1 = ws[0]["t0"], ws[-1]["t1"]
+    keys = (("timer", "ticks_timer"), ("eligible", "ticks_eligible_frozen"),
+            ("skipped", "ticks_skipped_frozen"), ("whole", "ticks_skipped_whole"))
+    for pid, frozen in meta.items():
+        g = out["frozen" if frozen else "live"]
+        g["clients"] += 1
+        recs = [x for x in r.get("probes", {}).get(pid, []) if t0 <= x["t"] <= t1]
+        if len(recs) < 2:
+            g["missing"] += 1
+            continue
+        first, last = recs[0]["counts"], recs[-1]["counts"]
+        for name, key in keys:
+            g[name] += last.get(key, 0) - first.get(key, 0)
+        stamps = [t0] + [x["t"] for x in recs] + [t1]
+        g["max_gap"] = max(g["max_gap"], max(b - a for a, b in zip(stamps, stamps[1:])))
+    for g in out.values():
+        g["gap_ok"] = g["max_gap"] <= gap_limit
+    return out
+
+
+def site_profile(r: dict) -> dict:
+    """Per-site timer deltas over the steady window, per neighbour group, as
+    (calls, thread-CPU ms) per client per minute, plus each group's whole-process
+    CPU from the same records (t2445 diagnostic; probe1 arms only).
+
+    The thread-CPU of an async site includes whatever ran while it awaited, so
+    sites nest and overlap: they never add up to the process figure."""
+    ws = [w for w in r.get("windows", []) if w.get("valid")]
+    meta = {str(c["pid"]): bool(c["beside_frozen"]) for c in r.get("client_meta", [])}
+    out = {g: {"clients": 0, "minutes": 0.0, "proc_ms": 0.0, "sites": {}, "forks": {}} for g in GROUPS}
+    if not ws:
+        return out
+    t0, t1 = ws[0]["t0"], ws[-1]["t1"]
+    for pid, frozen in meta.items():
+        recs = [x for x in r.get("probes", {}).get(pid, []) if t0 <= x["t"] <= t1]
+        if len(recs) < 2:
+            continue
+        a, b = recs[0], recs[-1]
+        g = out["frozen" if frozen else "live"]
+        g["clients"] += 1
+        g["minutes"] += (b["t"] - a["t"]) / 60.0
+        g["proc_ms"] += (b["proc_cpu_s"] - a["proc_cpu_s"]) * 1000
+        for k, v in b["timers"].items():
+            v0 = a["timers"].get(k, [0, 0.0, 0.0])
+            s = g["sites"].setdefault(k, [0.0, 0.0])
+            s[0] += v[0] - v0[0]
+            s[1] += (v[2] - v0[2]) * 1000
+        for k, v in b.get("forks", {}).items():
+            g["forks"][k] = g["forks"].get(k, 0) + v - a.get("forks", {}).get(k, 0)
+    return out
+
+
+def profile_report(r: dict) -> str:
+    prof = site_profile(r)
+    md = ["### Per-site profile by neighbour group (per client-minute; inclusive, overlapping)\n"]
+    sites = sorted({k for g in prof.values() for k in g["sites"]},
+                   key=lambda k: -max((g["sites"].get(k, [0, 0])[1] / g["minutes"]) if g["minutes"] else 0
+                                      for g in prof.values()))
+    rows = [[f"process CPU, {g} ({prof[g]['clients']} clients)", "–",
+             f2(prof[g]["proc_ms"] / prof[g]["minutes"]) if prof[g]["minutes"] else "–"] for g in GROUPS]
+    body = []
+    for k in sites:
+        row = [k]
+        for g in GROUPS:
+            p = prof[g]
+            s = p["sites"].get(k)
+            if not p["minutes"] or s is None:
+                row += ["–", "–"]
+            else:
+                row += [f"{s[0] / p['minutes']:.1f}", f2(s[1] / p["minutes"])]
+        body.append(row)
+    md.append(table(["", "", "ms / client-min"], rows))
+    md.append(table(["site", "frozen calls", "frozen CPU ms", "live calls", "live CPU ms"], body))
+    forks = sorted({k for g in prof.values() for k in g["forks"]})
+    if forks:
+        md.append(table(["subprocess", "frozen / client-min", "live / client-min"],
+                        [[k] + [f"{prof[g]['forks'].get(k, 0) / prof[g]['minutes']:.2f}" if prof[g]["minutes"] else "–"
+                                for g in GROUPS] for k in forks]))
+    return "\n".join(md)
+
+
+def groups_report(out_dir: Path, pairs: list[tuple[str, str]]) -> str:
+    """The t2445 tables: per-arm groups and totals, then matched-window pairs."""
+    arms = load(out_dir)
+    md = ["### Arms by neighbour group (per-client means, % of one core)\n"]
+    rows = []
+    for n, r in sorted(arms.items()):
+        c, g = arm_cpu(r), group_cpu(r)
+        if c is None or g is None:
+            rows.append([n, r.get("mode"), r.get("panes"), r.get("ablations") or "–", "discarded or no metadata"]
+                        + [""] * 8)
+            continue
+        act = a11_activation(r)
+        rows.append([n, r["mode"], r["panes"], r.get("ablations") or "–", f2(c["total"]),
+                     f2(c["status_server"]), f2(c["tmux"]),
+                     f"{g['frozen']['n']}: {f2(g['frozen']['own'])} / {f2(g['frozen']['client'])}",
+                     f"{g['live']['n']}: {f2(g['live']['own'])} / {f2(g['live']['client'])}",
+                     f"{act['frozen']['skipped']:.0f}/{act['frozen']['eligible']:.0f}",
+                     f"{act['live']['skipped']:.0f}/{act['live']['eligible']:.0f}",
+                     f"{max(x['max_gap'] for x in act.values()):.1f}",
+                     c["windows"]])
+    md.append(table(["arm", "mode", "panes", "abl", "total", "server", "tmux",
+                     "frozen n: own / client", "live n: own / client",
+                     "a11 frozen skip/elig", "a11 live skip/elig", "max flush gap s", "windows"], rows))
+    for a_name, b_name in pairs:
+        if a_name not in arms or b_name not in arms:
+            md.append(f"Pair {a_name} − {b_name}: arm missing.\n")
+            continue
+        ps_ = window_pairs(arms[a_name], arms[b_name])
+        md.append(f"### {a_name} − {b_name} (matched windows)\n")
+        md.append(table(["window", "overlap", "comparable", "total", "frozen own", "frozen client",
+                         "live own", "live client"],
+                        [[p["index"], f"{p['overlap']:.0%}", "yes" if p["ok"] else "no", f2(p["total"]),
+                          f2(p["frozen_own"]), f2(p["frozen_client"]), f2(p["live_own"]), f2(p["live_client"])]
+                         for p in ps_]))
+        ok = [p for p in ps_ if p["ok"]]
+        if ok:
+            md.append("Mean over comparable windows: " + ", ".join(
+                f"{k} {f2(st.fmean(p[k] for p in ok if p[k] is not None))}"
+                for k in ("total", "frozen_own", "frozen_client", "live_own", "live_client")
+                if any(p[k] is not None for p in ok)) + "\n")
+    return "\n".join(md)
+
+
 def verdict(saving: float, base: float, spread: float, base_gap: float,
             active_share: float | None = None) -> str:
     if active_share is not None and active_share < 0.20:
@@ -364,7 +586,8 @@ def activity(r: dict, sw: str) -> tuple[float | None, str]:
     ticks = tot.get("ticks_timer") or tot.get("ticks") or 0
     keys = {"a5a": "ticks_skipped_redraw", "a5b": "ticks_skipped_whole", "a1": "a1_server_set_used",
             "a2": "a2_clear_skipped", "a3f": "a3f_skipped", "a3k": "a3k_skipped", "a3w": "a3w_skipped",
-            "a3c": "a3c_skipped", "a3s": "a3s_skipped", "a3": "a3w_skipped"}
+            "a3c": "a3c_skipped", "a3s": "a3s_skipped", "a3": "a3w_skipped",
+            "a11": "ticks_skipped_frozen"}
     if sw == "a4":
         run, skip = tot.get("a4_seed_run", 0), tot.get("a4_seed_skipped", 0)
         share = skip / (run + skip) if run + skip else 0.0
@@ -401,6 +624,40 @@ def selftest() -> int:
     checks.append(("barely active", "barely" in verdict(3.0, 8.0, 0.3, 0.1, 0.1)))
     checks.append(("replicates must agree", combine(["recommended", "not worth it"]).startswith("insufficient")))
     checks.append(("both recommended", combine(["recommended", "recommended"]) == "recommended"))
+
+    # t2445: groups by beside_frozen keep arm_cpu's accounting.
+    def garm(mode, t0=0.0, valid=True):
+        return {"mode": mode, "client_meta": [{"pid": 1, "beside_frozen": True}, {"pid": 2, "beside_frozen": False}],
+                "windows": [{"index": 0, "t0": t0, "t1": t0 + 60, "valid": valid, "clients": {
+                    "1": {"own_pct": 0.5, "child_pct": 0.25, "persistent_pct": 0.125},
+                    "2": {"own_pct": 1.0, "child_pct": 0.5, "persistent_pct": 0.25}},
+                    "others": {"status_server": 2.0, "status_server_children": 0.0, "tmux": 1.0}}]}
+    for mode in ("shared", "inproc"):
+        c, g = arm_cpu(garm(mode)), group_cpu(garm(mode))
+        clients = c["clients_own"] + c["clients_child"] + c["control_clients"]
+        checks.append((f"{mode}: groups add up to the arm's client total",
+                       abs(g["frozen"]["client_sum"] + g["live"]["client_sum"] - clients) < 1e-9))
+    g = group_cpu(garm("shared"))
+    checks.append(("shared: a client's persistent child (the server) is not in its figure",
+                   abs(g["frozen"]["client"] - 0.75) < 1e-9))
+    checks.append(("own is reported apart", abs(g["live"]["own"] - 1.0) < 1e-9))
+    checks.append(("no metadata, no groups", group_cpu({"mode": "shared", "windows": garm("shared")["windows"]}) is None))
+    p = window_pairs(garm("shared"), garm("shared", t0=20.0))
+    checks.append(("67% overlap is not comparable", len(p) == 1 and not p[0]["ok"]))
+    p = window_pairs(garm("shared"), garm("shared", t0=5.0))
+    checks.append(("92% overlap is comparable, identical arms differ by 0",
+                   p[0]["ok"] and abs(p[0]["total"]) < 1e-9 and abs(p[0]["frozen_client"]) < 1e-9))
+    r = garm("shared")
+    r["probes"] = {"1": [{"t": 2.0, "counts": {"ticks_timer": 1, "ticks_eligible_frozen": 0}},
+                         {"t": 14.0, "counts": {"ticks_timer": 5, "ticks_eligible_frozen": 4, "ticks_skipped_frozen": 4}},
+                         {"t": 50.0, "counts": {"ticks_timer": 17, "ticks_eligible_frozen": 16,
+                                                "ticks_skipped_frozen": 16}}],
+                   "2": [{"t": 1.0, "counts": {"ticks_timer": 1}}, {"t": 59.0, "counts": {"ticks_timer": 20}}]}
+    act = a11_activation(r)
+    checks.append(("a11: deltas over the steady window, first record not subtracted again",
+                   act["frozen"]["skipped"] == 16 and act["frozen"]["eligible"] == 16))
+    checks.append(("a11: a 36 s flush gap fails the 15 s limit", not act["frozen"]["gap_ok"]))
+    checks.append(("a11: live client counts nothing", act["live"]["skipped"] == 0 and act["live"]["eligible"] == 0))
     for name, ok in checks:
         print(f"  {'PASS' if ok else 'FAIL'}  {name}")
     bad = sum(1 for _, ok in checks if not ok)
@@ -412,11 +669,24 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", help="directory of arm files")
     ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--groups", action="store_true",
+                    help="t2445 tables: arms split by beside_frozen, and --pair comparisons")
+    ap.add_argument("--pair", action="append", default=[], metavar="A:B",
+                    help="with --groups: matched-window A − B (repeatable)")
+    ap.add_argument("--profile", metavar="ARM",
+                    help="t2445: per-site profile of one probe1 arm, by neighbour group")
     a = ap.parse_args()
     if a.selftest:
         return selftest()
     if not a.out:
         ap.error("--out or --selftest")
+    if a.profile:
+        print(profile_report(load(Path(a.out))[a.profile]))
+        return 0
+    if a.groups:
+        pairs = [tuple(p.split(":", 1)) for p in a.pair]
+        print(groups_report(Path(a.out), pairs))
+        return 0
     print(report(Path(a.out)))
     return 0
 
