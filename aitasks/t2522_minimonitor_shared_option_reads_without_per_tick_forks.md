@@ -1,0 +1,71 @@
+---
+priority: medium
+effort: medium
+depends: []
+issue_type: performance
+status: Ready
+labels: [minimonitor, performance]
+file_references: [.aitask-scripts/monitor/shared_server_option.py, aidocs/benchmarks/monitor_cpu/results_t2445.md]
+premise_baseline: 72eef9496bd32d6c219fa912e8dd5dc548e7f096 @ 2026-12-13 23:45
+anchor: 2034
+created_at: 2026-12-13 23:45
+updated_at: 2026-12-13 23:45
+---
+
+## Context
+
+Every minimonitor forks two `tmux show-options` clients on every 3 s tick: one
+for the shared status filter (`_kick_shared_filter_read`) and one for the
+shared key-hint mode. Both go through `SharedServerOption`
+(`.aitask-scripts/monitor/shared_server_option.py`). The values change only
+when a user presses a key in some instance, so nearly every read returns what
+the monitor already holds.
+
+t2445 measured this (`aidocs/benchmarks/monitor_cpu/results_t2445.md`, design
+D4, ablation `a3f,a3k`):
+
+- 40 `show-options` forks per client-minute, in every monitor, whatever its
+  neighbour and whatever the agents are doing.
+- Removing both reads saved 0.11 % of one core per client (0.09 child CPU,
+  0.02 own), and 0.94 % for the 8-client arm including tmux. The noise floor
+  was 0.02.
+- On the measuring host (82 subscribed minimonitors) that is about 0.09 cores.
+  It is an **upper bound**: the ablation removes the reads and puts nothing in
+  their place.
+
+Unlike skipping unchanged ticks (D2/D3 in the same results), this saving does
+not disappear when an agent in view is busy.
+
+## Goal
+
+A subscribed minimonitor learns the shared filter and key-hint values without
+forking per tick, and still adopts another instance's change promptly.
+
+One candidate, to be checked in planning and not prescribed: the status server
+already holds a persistent tmux connection, so it could read both options once
+per server tick and carry them in the stream each client already receives.
+
+## Constraints
+
+- **Keep the t2418 guarantees:** a read issued before a publish or a failed
+  publish is discarded, quit reads the publisher's real outcome, and the
+  first read still gates the filter (`FILTER_SYNC_DEADLINE`).
+- **In-process (fallback) mode** has no server and keeps its own reads.
+- **t2422** (shared-filter state simplification) edits the same state. Land
+  after it, or plan the two together, so this adds no client state that t2422
+  then has to remove.
+- **Out of scope:** the third per-tick fork, `list-panes` for the own-window
+  identity check. Actions depend on it (t2227).
+- State the latency a peer's change may now take to appear, if it differs
+  from one tick.
+
+## Verification
+
+- `tests/test_minimonitor_shared_filter.py` passes, including the stale-read
+  race test and its negative control, and the quit tests.
+- A test that counts forks: a subscribed monitor issues no `show-options`
+  call on a steady tick, and still adopts a peer's filter and key-hint change.
+- Re-measure with the t2445 method: one round of base against the
+  implementation, both workloads, matched windows
+  (`run_matrix.py --only-extra --extra <rounds>`, `summarize.py --groups
+  --pair`). Report the saving against the `a3f,a3k` bound.
