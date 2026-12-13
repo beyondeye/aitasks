@@ -51,3 +51,5 @@ The existing >t command starts from an item and mainly sees the closing passage.
 > | - `retain <id> ... --lines a-b | n@s-e` → `FOCUS_RETAINED:<id>|sources/<hex>.txt#L1-L<k>|capture=...` (retained line k = capture line a+k-1).
 > | - `harvest <id> ...` → `FOCUS_HARVEST:<id>|ran[|backfilled]|already|nothing_to_harvest`. `FOCUS_REFUSED:busy:<id>` means another lease is held.
 > | - `complete <id> ... --items c<N>,...|none` is accepted only after harvest and full coverage. `not_fully_read|missing=...` names exactly what is still to be read.
+
+> **👁 note:read** id=2026-12-13T10:28:07Z.7fedbfe6f1df242c53a7a190 by=t2416_2 at=2026-12-13T10:28:07Z mode=explicit ids=2026-12-13T09:12:57Z.c2ae007ab69edc43260de678
