@@ -129,3 +129,16 @@ output from the sessions involved is copied here.
 - The scratch project trust block that Codex added to `~/.codex/config.toml` was removed; the file is byte-identical to the pre-run backup.
 - The scratch directory (scratch project, bare remote, stores, digest copies and the 57 MiB transcript concatenation) was removed.
 - Left in place: Claude Code's trust entry for the scratch path in `~/.claude.json`, and the run transcripts under `~/.claude/projects/-tmp-claude-1000-…-live-proj/`.
+
+## Final Implementation Notes
+
+- **Actual work done:** All 17 checklist items reached a terminal state: 15 pass, 2 fail. Items 1-3, 14 and 15-16 were checked by CLI, file inspection and the real TUI. Items 4-8, 10-13 and 17 were checked with live agents on an isolated scratch project, using a private tmux server and stores (see Environment).
+- **Failures (follow-ups filed, origin t2392_3):**
+  - t2518 (item 9): Claude Sonnet 5.5 paraphrases the `Prior session:` survey line and omits the attempt (2/2 runs). Opus 5.5 and Codex print it verbatim.
+  - t2519 (item 12): the mid-implementation reconciliation behaves correctly, but the per-step table that `## Implement reconciliation` step 3 requires was not shown (1 run, Opus).
+- **Deviations:** item 6 was exercised with an OpenCode record and a no-consumer project instead of a Codex record, per the t2392_5 note: Codex now passes the gate. Items 5, 8 and 17 and the Opus reproduction used schema-valid fabricated frozen records pointing at real transcripts, not real freezes. Runs A and B used real freezes.
+- **Issues encountered:** these harness problems were not counted as feature results:
+  - fixture model strings were invalid or unavailable (opencode `gpt5`/`openai_gpt_5_2`, codex `gpt5_5` on this account);
+  - the minimonitor companion pane takes focus in a relaunched agent window, so keys must target the agent pane id;
+  - an approval loop over-ran in run B, so the freeze happened at the Step 8 review rather than between steps. The missing-step case was then built by deleting one file after the freeze.
+- **Notes for sibling tasks:** to reproduce, build a scratch project from `git archive HEAD` with real `aitasks/` and `aiplans/` dirs, a bare remote, and `aitask_lock.sh --init` / `aitask_claim_id.sh --init`. Set the four store and socket env vars globally on a private tmux server. Remove the Codex trust block for the scratch path from `~/.codex/config.toml` afterwards.
