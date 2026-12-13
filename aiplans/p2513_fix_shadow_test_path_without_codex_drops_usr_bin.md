@@ -176,3 +176,29 @@ On another host, the absence test's fixed command list could miss a command the
 wrapper needs. That failure is loud, never a vacuous pass: the helper raises on
 an unresolved name, and a 127 cannot print `CHECK:UNAVAILABLE`. So it is not
 recorded as a risk.
+
+## Implementation progress
+
+- [x] 1. `tests/shadow_approval_stub.py`: `path_without_codex` replaced by `path_with_codex_stub` + `command_dir_without_codex`.
+- [x] 2. Call sites: 3 stub-backed `setUp`s → `path_with_codex_stub(self.bin)`; `test_unavailable_without_codex` → `command_dir_without_codex(..., ("bash", "dirname", "uname"))` + `AIT_PYTHON=sys.executable`. That command set was enough on this host.
+- [x] 3. `test_preflight_wrapper_missing_is_reported` → empty scratch PATH dir.
+- [x] 4. `ShadowPathHelperTests` (5 tests).
+
+Verification run: the three files give 190 passed (pytest); `python3 -m unittest tests.test_shadow_approval` OK. Pre-fix control: substituting the old dropping helper makes the two `path_with_codex_stub` regression tests error, because `tool` becomes unreachable.
+
+Deviation: the plan's "pre-fix control" was done with an out-of-tree script that monkeypatches the helper, not by editing the test file.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-13 21:55)
+- **Requested by user:** three review concerns. (1) `uname` was listed as required but the wrapper's check path never runs it. (2) `os.path.abspath` collapses `link/..` before the symlink is followed, so the link can target a different file. (3) A reused destination dir could already hold a codex.
+- **Changes made:** all three were verified as valid. `NOCODEX_COMMANDS` is now `("bash", "dirname")`; a probe of the real wrapper with only those two plus `AIT_PYTHON` gives `CHECK_TOOL:UNAVAILABLE:codex_not_found`. A relative lookup result is now anchored with `os.path.join(os.getcwd(), found)`, which keeps its components. `os.makedirs(dest)` no longer passes `exist_ok`. New test `test_command_dir_keeps_symlink_then_parent_components` covers the symlink-then-parent case, and `test_command_dir_refusals` now covers a reused destination. A pre-fix control against the old helper fails both new cases.
+- **Files affected:** tests/shadow_approval_stub.py, tests/test_shadow_approval.py
+
+## Final Implementation Notes
+- **Actual work done:** `tests/shadow_approval_stub.py` replaces `path_without_codex` with two helpers. `path_with_codex_stub(stub_dir)` puts the stub dir first and leaves the host PATH untouched, and raises if the stub is not what `codex` resolves to. `command_dir_without_codex(dest, names)` builds a fresh dir of absolute symlinks to just `names`, refusing `codex`, an unresolved name, or an existing `dest`. The three stub-backed `setUp`s now use the first helper. `test_unavailable_without_codex` now sets PATH to a codex-free dir of `bash` + `dirname`, with `AIT_PYTHON=sys.executable`. The q_harness "wrapper missing" test now uses an empty PATH dir. A new `ShadowPathHelperTests` class has 6 tests. The three shadow test files went from 34 failures to 191 passed on a host with `/usr/bin/codex`.
+- **Deviations from plan:** the plan's first-draft "mirror the codex-holding dirs" design was rejected before approval (venv `pyvenv.cfg` lookup, relative symlink targets). The post-review round dropped `uname`, anchored relative lookups without lexical collapse, and required a fresh `dest`.
+- **Issues encountered:** a symlinked `python3` in a narrowed PATH can fail to start (venv / launcher interpreter lookup relative to the executable path). Resolved by passing the runner's interpreter through `AIT_PYTHON`, which `lib/python_resolve.sh` checks first.
+- **Key decisions:** tests that use the stub keep the real PATH and rely on ordering; only the one test that requires codex to be absent uses a fully controlled PATH. Pre-fix controls were run out-of-tree by monkeypatching the old helper in.
+- **Documentation review:** No documentation changed.
+- **Upstream defects identified:** None
