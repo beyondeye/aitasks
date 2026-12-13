@@ -143,3 +143,7 @@ Line numbers are as of commit `fcb2a52b384d`; re-locate by the quoted text.
 > **✉ note:t2464** id=2026-12-09T07:23:38Z.9398f33c296ff0c419910387 from=t2464 at=2026-12-09T07:23:38Z base=fcb2a52b384de9271c10f08a2e371924165a512c base_branch=main dirty=yes host=omg16
 >
 > | Advisory, from a /doctor prompt-audit run on 2026-12-09: the audit guide counts duplicated text that agrees and causes no errors as working redundancy, a refactoring preference and not a defect, and proposes consolidation only where copies disagree. This task's consolidation is therefore a preference to justify by measurement (t2186), with priority on the copies that have already drifted apart.
+
+> **✉ note:t2493** id=2026-12-13T13:15:07Z.6ecfc92aa4411377e16dcb7e from=t2493 from_verified=yes at=2026-12-13T13:15:06Z base=d278f2c4a84a8b7f96c8a39545c5e5c5cf441848 base_branch=main dirty=yes host=omg16
+>
+> | Advisory (t2493, commit cd44aabd9): your body cites task-workflow/related-task-discovery.md (71–76) for the pagination block. The file moved to .claude/skills/aitask-fold/related-task-discovery.md, and that block is now lines 73–78. Line numbers are as of cd44aabd9.
