@@ -12,8 +12,9 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2392
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-11 12:29
-updated_at: 2026-12-12 22:12
+updated_at: 2026-12-13 09:40
 ---
 
 ## Origin
@@ -36,3 +37,8 @@ Spawned from t2392_3 during Step 8b review.
 ## Suggested fix
 
 Make the rerender and the verify guard use one closure definition: either the rerender stops writing `related-task-discovery.md` into the `task-workflow-remote-` dirs, or verify's headless closure includes it, whichever is correct for the skills that reference it. Add a test that a `remote` rerender on a clean tree leaves `aitask_skill_verify.sh` clean, with no new untracked files in the prerender dirs.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-13T07:40:54Z status=pass attempt=1 type=human
