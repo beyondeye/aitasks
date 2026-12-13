@@ -5,7 +5,7 @@ risk_goal_achievement: medium
 effort: high
 depends: [t2416_1]
 issue_type: feature
-status: Implementing
+status: Done
 labels: [sitrep]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -17,7 +17,8 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2416
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-02 14:46
-updated_at: 2026-12-13 21:46
+updated_at: 2026-12-13 21:53
+completed_at: 2026-12-13 21:53
 ---
 
 ## Context
@@ -69,3 +70,14 @@ The existing >t command starts from an item and mainly sees the closing passage.
 > **✅ gate:plan_approved** run=2026-12-13T13:34:18Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-13T19:45:58Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-13T19:53:49Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:f33e0a556da1c31d
+
+> **✅ gate:risk_evaluated** run=2026-12-13T19:53:49Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2416_2/risk_evaluated_2026-12-13T19:53:49Z-risk_evaluated-a1.log`
