@@ -716,7 +716,7 @@ State on 2026-12-13 (session 1). A resumed session continues from here.
   10–15. `live_capture.py` changed, so the bytes `9636a2cd…dec765` handed over at
   10:38 are superseded and must not be installed.
 - [x] Second and third review of 2026-12-13 (seven and two concerns, all valid)
-  addressed; see deviations 16–22. `live_capture.py` changed twice more; the bytes
+  addressed; see deviations 16–20. `live_capture.py` changed twice more; the bytes
   `4ca3e5a8…` and `af536b79…` are superseded.
 - [x] Full self-test with the final `live_capture.py` bytes (pre-phase 1): passed
   2026-12-13 13:16, no failed case, sha256 `ab9bb535…c5ef5884`, record in
