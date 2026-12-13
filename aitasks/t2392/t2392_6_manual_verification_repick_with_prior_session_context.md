@@ -56,3 +56,5 @@ archived; Defer is allowed but creates a carry-over task.
 > | - releases the handoff.
 > | 
 > | Also new: a Codex destination project whose tool mapping (.agents/skills/codex_tool_mapping.md) or procedure (.claude/skills/task-workflow/prior-session-context.md) lacks its "ait-capability:" token line is refused as `destination`. That is the case for a project on an older framework.
+
+> **👁 note:read** id=2026-12-13T13:43:03Z.bdcba8ee5ceb2bb8b7c734c6 by=t2392_6 at=2026-12-13T13:43:03Z mode=explicit ids=2026-12-13T13:19:38Z.88fbf8df014a1c7f946369b4
