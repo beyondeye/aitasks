@@ -1,14 +1,14 @@
 ---
-priority: medium
+priority: low
 effort: medium
-depends: [2392_3]
+depends: [t2392_3]
 issue_type: bug
 status: Ready
 labels: [verification, bug]
 anchor: 2392
 followup_kind: verification_failure
 created_at: 2026-12-13 17:48
-updated_at: 2026-12-13 17:48
+updated_at: 2026-12-13 17:56
 ---
 
 ## Failed verification item from t2392_3
