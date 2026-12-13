@@ -581,3 +581,45 @@ prints the refusal, exits 2 and leaves the task file unchanged.
 
 Current-branch mode: commit code (`bug: … (t2494)`) and plan/task data
 separately, then archive via the standard post-implementation flow.
+
+## Final Implementation Notes
+
+- **Actual work done:**
+  - `Engine.run()` refuses `--gate` with `--dry-run` (exit 2) before reading any state. Usage strings in `gate_orchestrator.py`, `aitask_run_gates.sh`, `aidocs/gates/aitask-gate-framework.md` and the two website pages now say so.
+  - The task-data push is scoped to `refs/heads/aitask-data`, in two stages:
+    - `_task_data_upstream_check` is the incoming identity check. It requires `HEAD == refs/heads/aitask-data`, exactly one `branch.aitask-data.merge` value equal to that ref, and an effective remote that is not `.`.
+    - `_task_push_target` is the outgoing stage. It resolves the push remote by git's precedence, applies the `push.default` refusals, and binds `src` and the key.
+  - Both stages run in the caller's shell. `_task_push_once` pushes `--no-follow-tags --no-recurse-submodules <remote> <src>:refs/heads/aitask-data`; legacy mode keeps the plain push.
+  - `task_push` runs a preflight resolve and binds the key. The first attempt reuses the preflight; each retry re-resolves. A re-check runs before every retry pull, and the retry pull is bound (`_task_pull_rebase <up_remote> refs/heads/aitask-data`). `_task_push_refused` makes a refusal terminal, and it warns even at 0 unpushed.
+  - `task_data_converge` checks incoming identity at each pass and before the fast-forward. The push policy is checked only in the ahead arm, where a second pass must reproduce the bound key.
+  - The new reason `push_target_invalid` has its own hint.
+  - Prose saying "./ait git push is a bare push" was rewritten: the `aitask_web_merge.sh` comment, `aitask-web-merge` SKILL 6b and `aitask-wrap` SKILL.md.j2 4e (6 goldens regenerated; only that paragraph changed). `commands/sync.md` documents the scoped push and its refusals.
+- **Deviations from plan:**
+  - The fixture-migration plan worked as written. `setup_branch_mode` renames the clone's branch to `aitask-data`, re-points the bare remote's HEAD and deletes the old branch. All 533 pre-existing assertions stayed green with the same count, and no test body needed a literal retarget.
+  - Review round 1 (Step 8):
+    - An explicitly empty `pushRemote` / `remote.pushDefault` now wins by presence and is refused, as git refuses it with "No configured push destination". Presence is detected through the `config --get` exit status.
+    - The first attempt reuses the preflight resolution.
+    - `push.default=matching` without a push refspec first gained an `ls-remote` existence probe.
+  - Review round 2 showed the probe was wrong: it read the fetch URL, not the push URL(s), and it raced the push. By the user's decision, `push.default=matching` with no `remote.<r>.push` refspec is now **refused outright**. The hint says to set `push.default=simple` or `current`. The probe was removed. Matching users must change one setting; before this change, every `./ait git push` for them also published `main`.
+  - Test 76's batch line is `FAILED:push_target_invalid:3`, not `:1`. The unpushed count is measured against the configured upstream, which the hook re-pointed at `origin/main`, so all three orphan data commits count.
+- **Issues encountered:**
+  - The `_ait_owned_pull` argv check was done before relying on it. It forwards its argv verbatim (`out="$(_ait_data_git "$@" 2>&1)"`), and its ownership evidence (orig-head, mutex, sentinels) does not depend on argv shape.
+  - The pre-pull re-check and the bound pull are redundant layers. A mutant removing either one alone passes the earlier cases. Test 89 pins the binding on its own: it re-points the upstream inside the pull wrapper, after the re-check. Test 76 pins the loss of both layers.
+- **Key decisions:**
+  - Mutation checks run on scratch copies (never stash/restore) and pin every layer:
+    - bare push → 68, 85;
+    - incoming path checking push policy → 86;
+    - unbound pull → 89;
+    - both pull layers removed → 76;
+    - the pre-fix push-remote lookup → 90;
+    - matching re-allowed → 91–93.
+  - Selective commit: `task_utils.sh` and `aitask-web-merge/SKILL.md` also carry another session's uncommitted hunks (`resolve_task_file` / `resolve_plan_file` / `detect_platform_from_url`, and web-merge 3c `rm_rc`). Only this task's hunks are committed. The exact commit tree was built in isolation (`git checkout-index` of a private index) and its tests passed there.
+  - Final counts: test_task_push 677/677 (23 linked-worktree cases, 68–93); test_gate_orchestrator 58/58. Related suites green. Shellcheck finding set unchanged.
+- **Documentation review:**
+  - `website/content/docs/commands/gates.md` and `website/content/docs/skills/aitask-run-gates.md`: level=ok, prose=ok, reader=not-run(not-beginner), claims=ok.
+  - `website/content/docs/commands/sync.md`: level=findings:1, prose=ok, reader=not-run(not-beginner), claims=ok. The finding is pre-existing: the intermediate page already carries the batch-protocol and exit-code tables. Left as is, out of scope.
+  - `aidocs/gates/aitask-gate-framework.md`: level=findings:1 (no depth field), prose=ok, reader=not-run(untagged), claims=ok. Left as is, since aidocs pages sit outside the site's reader-level model.
+  - The two pages in `website/content/docs/development/` (another session's edits) were excluded by the user.
+- **Upstream defects identified:**
+  - `.aitask-scripts/lib/task_utils.sh:1832` — `task_sync` (the pick-time pull) still runs a config-driven `_task_pull_rebase` with no `_task_data_upstream_check`. With `aitask-data` tracking `origin/main`, it would rebase `main` into the data worktree, the same exposure this task closed on the push side.
+  - `.agents/skills/aitask-web-merge/SKILL.md` and `.opencode/skills/aitask-web-merge/SKILL.md` (no line; 0 `publish-data` references) — the Codex/OpenCode web-merge ports lack the `publish-data` route entirely.
