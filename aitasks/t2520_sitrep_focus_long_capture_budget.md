@@ -3,13 +3,14 @@ priority: high
 effort: medium
 depends: []
 issue_type: enhancement
-status: Ready
+status: Implementing
 labels: [sitrep]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2416
 followup_kind: risk_mitigation
 created_at: 2026-12-13 21:46
-updated_at: 2026-12-13 22:04
+updated_at: 2026-12-13 22:09
 ---
 
 ## Origin
