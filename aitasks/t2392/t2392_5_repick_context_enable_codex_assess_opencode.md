@@ -3,12 +3,13 @@ priority: low
 effort: medium
 depends: [t2392_2, t2392_3]
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [frozen_agents, session_persistence, codex]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2392
 created_at: 2026-11-29 23:19
-updated_at: 2026-11-29 23:19
+updated_at: 2026-12-13 09:17
 ---
 
 ## Context
