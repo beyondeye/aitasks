@@ -225,3 +225,42 @@ None identified.
 
 Post-implementation: commit code (`bug: … (t2493)`) and plan separately, then
 archive per Step 9 of the task workflow.
+
+## Implementation progress
+
+- [x] 1. Moved `related-task-discovery.md` to `aitask-fold/` (`git mv`, history kept); intro names aitask-note and explains the location.
+- [x] 2. Repointed the six references (explore/fold `.j2`, contribution-review, note, `test_note_with_live_composition.sh`, `codex_questions_prototype.md`).
+- [x] 3. Regenerated the six explore/fold goldens — diff is exactly the one path line per file.
+- [x] 4. `PRERENDER_LOCAL_LEAK` guard in `aitask_skill_verify.sh` (`_local_leak_guard`, non-headless `walk-targets` in the template loop's `else` branch, shipped-profiles scope stated in comment and message).
+- [x] 5. Docs paragraph + `PRERENDER_ORPHAN` recovery sentence in `aidocs/framework/skill_authoring_conventions.md`.
+- [x] 6. `tests/test_remote_rerender_prerender_clean.sh` — 50/50 pass (C1 + N1), ~3.5 min (three verify runs).
+
+### Deviations / issues found
+
+- `ait_headless_prerender_dirs` returns dirs **with a trailing `/`**; the first draft of the guard matched `"$dir/"*`, which could never fire. Fixed by stripping the slash when reading the list (the negative control N1 would have caught it).
+- The message names the source dir derived from the prerender dir name (`<dir>-<profile>-[<agent>-]` → `.claude/skills/<dir>/`).
+- Dedupe is per (path, skill); each agent tree yields its own path, so a leaking procedure is reported once per tree (three lines per referencing skill), not once overall.
+- Pre-fix control (one-off, in a scratch checkout with the old layout restored): the rerender leaves the three untracked `task-workflow-remote*/related-task-discovery.md` files, and verify fails with 3 `PRERENDER_ORPHAN` + 6 `PRERENDER_LOCAL_LEAK` — so C1's assertions discriminate.
+- Real-repo `aitask_skill_verify.sh`: OK, 64 s total (the new walk adds ~2 s).
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-13 10:45)
+- **Requested by user:** (1) the new test inherits git repository selectors such as `GIT_INDEX_FILE`, so `hr_build_release_checkout`'s `git -C <out> add -A` writes the caller's index (blocking, confirmed by the user's reproduction); (2) the test probed `$HOME/...` interpreter paths directly, so with `HOME` unset and a valid `AIT_PYTHON` it died on `HOME: unbound variable` (follow-up).
+- **Changes made:** the test unsets every name `git rev-parse --local-env-vars` lists before any git call, and refuses to run if that listing fails or is empty. Python is resolved through the framework resolver (`require_ait_python` in a command substitution, then the `minijinja`/`yaml` import check, SKIP otherwise). Reproduced the hazard first: `hr_build_release_checkout` with `GIT_INDEX_FILE` pointing at another repo's index exited 0 and removed that repo's staged entry.
+- **Files affected:** `tests/test_remote_rerender_prerender_clean.sh`
+
+### Change Request 2 (2026-12-13 12:28)
+- **Requested by user:** the selector cleanup ran after `enter_scratch_cwd`, whose `git -C <dir> rev-parse --git-dir` check sees an inherited absolute `GIT_DIR` as a repository, so the test exited there instead of running (follow-up).
+- **Changes made:** moved the `git rev-parse --local-env-vars` unset loop above `enter_scratch_cwd`, so no git call in the test sees an inherited selector.
+- **Files affected:** `tests/test_remote_rerender_prerender_clean.sh`
+
+## Final Implementation Notes
+- **Actual work done:** Moved `related-task-discovery.md` from `.claude/skills/task-workflow/` to `.claude/skills/aitask-fold/` (with `git mv`), so every render of it, `remote` included, lands in a gitignored `aitask-fold-<profile>-/` dir and not in the committed `task-workflow-remote-` prerender dirs. Repointed all six references (explore/fold templates, contribution-review, note, `test_note_with_live_composition.sh`, `codex_questions_prototype.md`) and regenerated the six explore/fold goldens (one path line each). `aitask_skill_verify.sh` gained the static `PRERENDER_LOCAL_LEAK` check: it walks every non-headless template's closure under each shipped headless profile × agent, and fails on any target that lands in a prerender dir with no headless closure rendering it. It fails closed when a walk fails. The on-disk `PRERENDER_ORPHAN` guard is unchanged. `skill_authoring_conventions.md` documents the new check, its shipped-profiles scope and the recovery rule (`rm` the named paths, never `git clean`). The new `tests/test_remote_rerender_prerender_clean.sh` (50 assertions) covers both sides. Clean side: with the project `.gitignore` in a scratch release checkout, a clean `remote` rerender leaves the release dirs unchanged, references resolve to gitignored paths outside them, and verify passes. Negative control: a probe procedure in `task-workflow/` is flagged statically before any render, and on disk after it.
+- **Deviations from plan:** `ait_headless_prerender_dirs` entries end in `/`, so the guard strips the slash before matching. The source dir named in the leak message is derived from the hit path. Dedupe is per (path, skill), so a shared path prints one line per skill per agent dir. After review, the test also clears every `git rev-parse --local-env-vars` selector before any git call, including the scratch-cwd check, and refuses to run if that listing fails. It now resolves Python through the framework resolver (`require_ait_python`) plus an import check, so it runs with `HOME` unset.
+- **Issues encountered:** A function named `in` (a reserved word) was renamed `run_in`. A pre-fix control in a scratch checkout with the old layout reproduced the defect: the rerender left 3 untracked files and verify printed 3 `PRERENDER_ORPHAN` and 6 `PRERENDER_LOCAL_LEAK`. Review reproduced that an inherited `GIT_INDEX_FILE` makes the fixture's `git add -A` overwrite the caller's index. After the fix, a full run under it, and one under an absolute `GIT_DIR`, each left the caller repo byte-identical.
+- **Key decisions:** Relocate the procedure rather than teach rerender to skip it, because the explore/fold remote renders need the file. Verify uses the same `walk-targets` closure the renderer writes, so the static prediction and the rerender cannot drift apart. The static guarantee covers the shipped profiles only; `profiles/local/` overrides are left to the on-disk orphan guard. Removing the old path from installed projects is spawned as `retire_old_related_task_discovery_path`, not done here.
+- **Existing checkouts (manual recovery):** a checkout that ran a `remote` rerender before this change may hold untracked `.claude/skills/task-workflow-remote-/related-task-discovery.md`, `.agents/skills/task-workflow-remote-codex-/related-task-discovery.md` and `.opencode/skills/task-workflow-remote-/related-task-discovery.md`. Verify names them as `PRERENDER_ORPHAN`. `rm` exactly those paths if present and untracked, and never `git clean` the dir. This checkout had none.
+- **Documentation review:** `aidocs/framework/skill_authoring_conventions.md`: level=findings:1, prose=ok, reader=not-run(untagged), claims=ok. `aidocs/codeagents/codex_questions_prototype.md`: level=findings:1, prose=ok, reader=not-run(untagged), claims=ok. Unresolved finding on both: no `depth` field. Left as it is, because aidocs contributor pages carry no `depth` and this task did not introduce that. No pages were deleted or renamed.
+- **Upstream defects identified:**
+  - `tests/lib/headless_release_fixture.sh:29 — hr_build_release_checkout runs git -C "$out" add -A (and commit) with inherited git repository selectors (GIT_INDEX_FILE, GIT_DIR, ...) left in place, so a caller with GIT_INDEX_FILE set gets its own index overwritten (reproduced: exit 0, a caller-only staged entry removed); its other user, tests/test_headless_prerender_delivery.sh, does not clear them`
