@@ -1,0 +1,367 @@
+{
+ "schema_version": "1.1.0",
+ "trail_id": "trail-agy-and-opencode2-support",
+ "title": "agy (Antigravity CLI) support + OpenCode 2.x support",
+ "owner": "aitasks#835",
+ "scope": {
+  "kind": "ad_hoc",
+  "topics": [
+   "aitasks#2497",
+   "aitasks#2498",
+   "aitasks#835"
+  ],
+  "selection_note": "Ad-hoc set chosen for the user's request 'agy support + opencode 2.x support': t835 (agy parent, pulls its active children 835_1-5, 835_7, 835_8), t2498 (OpenCode 2.x support), t2502 (OpenCode model-refresh repair for 2.x, topic 2497) and t2504 (local Hugo >= 0.156 site-build fix, a t2499 follow-up that both efforts' docs work needs). t2499 was in the first selection but archived during analysis; t835_1's depends on it is now satisfied. Owner t835 chosen as the larger of the two efforts; t2498 was the alternative. Refresh 2026-12-13: t2504 landed and left the member set; t2508 (re-pick with context for agy and OpenCode 2.x, topic 2392) was added at the user's request. Its topic (2392, the frozen-agent re-pick family) is deliberately not a scope topic, so drift tracks t2508 alone."
+ },
+ "generation": {
+  "generated_at": "2026-12-13T13:21:10Z",
+  "generator": {
+   "agent_string": "claudecode/opus5_5",
+   "skill": "aitask-trail"
+  },
+  "project_revision": {
+   "aitasks": "d278f2c4a"
+  },
+  "input_digest": "c92dc970f996817c",
+  "inputs": [
+   {
+    "kind": "plan_file",
+    "ref": "aitasks:aiplans/p835/p835_2_agy_skill_rendering.md"
+   },
+   {
+    "kind": "plan_file",
+    "ref": "aitasks:aiplans/p835/p835_3_agy_setup_install_release.md"
+   },
+   {
+    "kind": "plan_file",
+    "ref": "aitasks:aiplans/p835/p835_4_agy_documentation.md"
+   },
+   {
+    "kind": "plan_file",
+    "ref": "aitasks:aiplans/p835/p835_5_agy_cleanup_refresh_verify.md"
+   },
+   {
+    "kind": "plan_file",
+    "ref": "aitasks:aiplans/p835_add_agy_antigravity_cli_support.md"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#2498"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#2502"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#2508"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#835"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#835_1"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#835_2"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#835_3"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#835_4"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#835_5"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#835_7"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#835_8"
+   }
+  ]
+ },
+ "freshness": {
+  "state": "current",
+  "checked_at": "2026-12-13T13:21:10Z"
+ },
+ "narrative": {
+  "problem_statement": "Two code-agent efforts touch the same runtime-coupled sites (launch argv in lib/agent_string.sh and aitask_codeagent.sh, monitor prompt patterns, review loop, shadow approval, allowlist reader): first-class agy support (t835 family, refreshed against agy 1.5.29) and OpenCode 2.x support (t2498, every opencode launch currently fails on 2.x). In what order should they land so neither reworks the other, and so OpenCode users can move from 1.x to 2.x without a flag day?",
+  "recommendation_summary": "Clear the one remaining blocker first: t2502 (OpenCode model discovery); t2504 (local site build) has landed. Then t2498 as the urgent fix, split into children with a 1.x-neutral generation resolver and launch-argv builder first. Then the agy chain in its recorded hard-dependency order: t835_1, 835_2, 835_3, 835_8, 835_4, 835_5, 835_7. Last, optionally, t2508: re-pick with context for agy and OpenCode 2.x. Keep OpenCode 2.x as the same `opencode` code agent with a version-resolved runtime, not a separate agent.",
+  "overview": "Pick next: t2499 has landed, so t835_1 is unblocked by its recorded depends; the trail still puts it after the OpenCode fix. t2502 is the cheapest useful step: it repairs aitask_opencode_models.sh (`opencode models --verbose` is gone in 2.x). Make that repair version-tolerant rather than 2.x-only, because 1.x must keep working. It shares that script with t2342, which is in flight right now: coordinate or wait for it. t2504 (the local website build on Hugo 0.156 and later) has landed, so docs children can run the link check locally.\n\nt2498 comes before the agy chain because it is a regression for anyone who upgrades OpenCode (1.x is in critical-fixes-only mode). Both it and t835_1 rewrite the per-agent launch argv (get_model_flag / build_invoke_command). Landing the OpenCode side first gives agy a launch-builder shape to slot into, instead of two concurrent edits to the same case arms. t2498 is effort-high and unsplit. Plan it as children:\n(1) a generation/capability resolver plus a launch-argv builder shared by aitask_codeagent.sh, aitask_skillrun.sh and the headless path, byte-identical on 1.x;\n(2) the 2.x launch (OPENCODE_CONFIG_CONTENT + --standalone, or root --model if upstream re-adds it);\n(3) monitor/review-loop/shadow pattern sets per generation, with Enter-injection disabled on 2.x until re-measured;\n(4) setup/plugin/docs;\n(5) a manual-verification task on both versions, which the task does not have yet.\nIts monitor and headless parts overlap in-flight t2447 (monitor/agent_submit.py) and t2381 (lib/headless_prerenders.sh, aitask_setup.sh).\n\nThe agy chain is strictly serial by recorded depends. Two decisions should be made at t835_2 and t835_3 planning: stub dispatch on the shared .agents/skills root, and the launch security posture. t835_8 edits the same monitor files as t2498's monitor child, so it should follow it; the recorded chain already places it well after. t835_8 also touches lib/agent_sessions.py, which in-flight t2416_1 edits. Before picking any t835 child, delete or rewrite the stale plans p835_2 to p835_5 and the parent plan. They predate the 2026-12-12 premise refresh and would mislead a verify-mode pick.\n\nOn migration: OpenCode 2.x keeps the same binary and pane process name, the same .opencode/ command dirs, a config file it still accepts, the same database and the same provider/model ids. A separate `opencode2` agent would therefore re-run the whole add-a-code-agent checklist. It would also split model registries, usage stats and users' agent strings, and still need a version probe, because argv0 cannot tell the two apart. One agent key with a resolver that picks per capability, plus a per-user override, gives a smooth migration. The 1.x branch can then be deleted later with no agent-string migration.\n\nt2508 is new in this version. t2392_5 enabled \"Re-pick with context\" for Codex, and t2508 extends it to agy and OpenCode 2.x. Each kind joins the gate only after a recorded live run in which a replacement of that kind read the digest. It also needs a parser for that agent's session log, per-kind consumer markers, and capability tokens for any rule its proof relies on. So it waits for agy's session binding (t835_8) and OpenCode 2.x's launch and session recording (t2498). It is low priority and optional, and nothing depends on it.",
+  "method_note": "Lite trail. Membership and ordering come from the gatherer snapshot (digest 385e58ef351d7ae1; in-flight path evidence from the earlier --with-inflight run at 21:44Z, before t2499 archived), and targeted reads of t2498, t2502 and the t835 family bodies (the latter were rewritten in this session against agy 1.5.29). NOT verified: whether t2502's planned fix keeps 1.x working; the actual size of the edit overlap between t2498 and t835_1; whether in-flight t2342, t2381, t2447 and t2416_1 will still be open when these tasks are picked; and any OpenCode 2.x behaviour beyond what t2498's own measurements record. The advice to split t2498 and to keep a single opencode agent is judgment, not a recorded decision. Refresh 2026-12-13 (lite): fresh snapshot (digest c92dc970f996817c) with t2504 dropped (archived) and t2508 added; only wave 1 and the new wave 6 were re-reasoned, and the other entries carry over with refreshed snapshots."
+ },
+ "waves": [
+  {
+   "wave_id": "w1-groundwork",
+   "ordinal": 1,
+   "title": "Land the shared groundwork",
+   "purpose": "Restore OpenCode model discovery, which both the 2.x work and model registration need.",
+   "why_now": "Low effort, and it takes breakage 2 (model discovery) off t2498 so the 2.x work does not fix the same script twice. The other groundwork item, t2504 (local site build), has landed.",
+   "entries": [
+    {
+     "entry_id": "e-2502",
+     "task": "aitasks#2502",
+     "topic": "aitasks#2497",
+     "position": 1,
+     "classification": "preferred_predecessor",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "low",
+      "followup_kind": "upstream_defect",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "It owns t2498's breakage 2 (model discovery). Landing it first, version-tolerant, removes that piece from t2498 so the 2.x work does not fix the same script twice.",
+     "confidence": "medium"
+    }
+   ]
+  },
+  {
+   "wave_id": "w2-opencode2",
+   "ordinal": 2,
+   "title": "Make OpenCode 2.x work without breaking 1.x",
+   "purpose": "Introduce the version/capability resolver and a shared launch-argv builder, then the 2.x launch, monitor and setup changes, so both OpenCode generations run side by side.",
+   "why_now": "Every opencode launch fails on 2.x and 1.x only receives critical fixes, so users who upgrade are broken now. Its launch-builder refactor also defines where agy's launch arm goes.",
+   "consequence_of_delay": "If the agy chain goes first, t835_1 and t2498 edit the same launch case arms concurrently, and OpenCode 2.x users stay broken longer.",
+   "entries": [
+    {
+     "entry_id": "e-2498",
+     "task": "aitasks#2498",
+     "topic": "aitasks#2498",
+     "position": 1,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "high",
+      "depends": [],
+      "gates_pending": []
+     },
+     "rationale": "This is the regression fix for current OpenCode. Split it so the first child is behaviour-neutral on 1.x and can land and settle before any 2.x argv ships.",
+     "confidence": "medium"
+    }
+   ]
+  },
+  {
+   "wave_id": "w3-agy-core",
+   "ordinal": 3,
+   "title": "agy launch, skills and permissions",
+   "purpose": "Register agy as an agent (models, launch, detection), render its skills on the shared .agents/skills root, and deliver ait's allowlist per launch.",
+   "why_now": "Its prerequisite t2499 has landed, and the OpenCode launch-builder shape from wave 2 is settled.",
+   "entries": [
+    {
+     "entry_id": "e-835-1",
+     "task": "aitasks#835_1",
+     "topic": "aitasks#835",
+     "position": 1,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "high",
+      "depends": [
+       "aitasks#2499"
+      ],
+      "gates_pending": []
+     },
+     "rationale": "Every later agy child needs a registered agent key, a models_agy.json seeded from `agy models`, and a working --model launch.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "e-835-2",
+     "task": "aitasks#835_2",
+     "topic": "aitasks#835",
+     "position": 2,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "high",
+      "depends": [
+       "aitasks#835_1"
+      ],
+      "gates_pending": []
+     },
+     "rationale": "Settles stub dispatch on the root shared with Codex (agent-neutral stub vs the legacy .agent/skills override) and the Codex regression check for duplicate variant names.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "e-835-3",
+     "task": "aitasks#835_3",
+     "topic": "aitasks#835",
+     "position": 3,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "high",
+      "depends": [
+       "aitasks#835_2"
+      ],
+      "gates_pending": []
+     },
+     "rationale": "Decides the security posture for ait launches (accept-edits with a --settings allowlist, measured to work) and adds the agy reader to allowlist_effective.py.",
+     "confidence": "high"
+    }
+   ]
+  },
+  {
+   "wave_id": "w4-agy-runtime",
+   "ordinal": 4,
+   "title": "agy runtime coupling",
+   "purpose": "Teach monitor, sessions, review loop, shadow approval and question routing about agy panes.",
+   "why_now": "It needs the launch and permission model from wave 3, and it edits the monitor files t2498 changes, so it goes after both.",
+   "entries": [
+    {
+     "entry_id": "e-835-8",
+     "task": "aitasks#835_8",
+     "topic": "aitasks#835",
+     "position": 1,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "high",
+      "depends": [
+       "aitasks#835_3"
+      ],
+      "gates_pending": []
+     },
+     "rationale": "Without it an agy pane is an unknown agent to monitor and sessions: no resume binding via ANTIGRAVITY_CONVERSATION_ID and no prompt detection.",
+     "confidence": "high"
+    }
+   ]
+  },
+  {
+   "wave_id": "w5-agy-close",
+   "ordinal": 5,
+   "title": "agy docs, cleanup and verification",
+   "purpose": "Document agy support and its security trade-off, retire the obsolete Gemini-CLI migration guide, refresh models, verify by hand, then close the parent.",
+   "entries": [
+    {
+     "entry_id": "e-835-4",
+     "task": "aitasks#835_4",
+     "topic": "aitasks#835",
+     "position": 1,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "high",
+      "depends": [
+       "aitasks#835_8"
+      ],
+      "gates_pending": []
+     },
+     "rationale": "Docs describe the final behaviour, so they follow every code child, including the stub count decided in t835_2.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "e-835-5",
+     "task": "aitasks#835_5",
+     "topic": "aitasks#835",
+     "position": 2,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "depends": [
+       "aitasks#835_4"
+      ],
+      "gates_pending": []
+     },
+     "rationale": "Deletes aidocs/codeagents/geminicli_to_agy.md only after the docs that replace it exist, and refreshes models from `agy models`.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "e-835-7",
+     "task": "aitasks#835_7",
+     "topic": "aitasks#835",
+     "position": 3,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "followup_kind": "manual_verification",
+      "depends": [
+       "aitasks#835_5"
+      ],
+      "gates_pending": []
+     },
+     "rationale": "Hands-on check of the finished agy integration. Its checklist is still May-era and must be rebuilt from the children's final plans before it runs.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "e-835",
+     "task": "aitasks#835",
+     "topic": "aitasks#835",
+     "position": 4,
+     "classification": "coordination_only",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "high",
+      "boardcol": "backlog",
+      "depends": [
+       "aitasks#834"
+      ],
+      "gates_pending": []
+     },
+     "rationale": "Parent container. It carries the premise refresh and closes when its children are done; no implementation of its own.",
+     "confidence": "high"
+    }
+   ]
+  },
+  {
+   "wave_id": "w6-repick-context",
+   "ordinal": 6,
+   "title": "Re-pick with context for agy and OpenCode 2.x",
+   "purpose": "Extend \"Re-pick with context\" (ait frozenagent C) from Claude Code and Codex to agy and OpenCode 2.x: a transcript parser per agent, per-kind consumer markers and capability tokens, and a recorded live run before each kind joins the gate.",
+   "why_now": "It needs agy's session binding (t835_8) and OpenCode 2.x's working launch and session recording (t2498) before a live proof can run. It is low priority and blocks nothing, so it goes last.",
+   "entries": [
+    {
+     "entry_id": "e-2508",
+     "task": "aitasks#2508",
+     "topic": "aitasks#2392",
+     "position": 1,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "low",
+      "effort": "medium",
+      "depends": [],
+      "gates_pending": []
+     },
+     "rationale": "Created by t2392_5, which enabled Codex. Its bar is the Codex template: a parser for the agent's own session log, per-kind markers, versioned capability tokens for any rule the live proof relies on, and a recorded live run. Without session binding there is no transcript to parse.",
+     "confidence": "medium"
+    }
+   ]
+  }
+ ],
+ "evidence": [
+  {
+   "evidence_id": "ev-snapshot",
+   "source_type": "command_output",
+   "ref": "./.aitask-scripts/aitask_trail_gather.sh snapshot --scope task --owner aitasks#835 --allow-archived-owner 835 835_1 835_2 835_3 835_4 835_5 835_7 835_8 2498 2502 2508",
+   "observed_at": "2026-12-13T13:21:10Z",
+   "summary": "11 members, digest c92dc970f996817c; t2504 archived (removed from the member list); t2508 added (Ready, low, topic 2392)."
+  }
+ ],
+ "rendering_hints": {
+  "depth": "lite"
+ }
+}

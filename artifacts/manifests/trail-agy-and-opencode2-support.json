@@ -1,11 +1,12 @@
 {
   "backend": "local",
   "created_at": 1797112243,
-  "current": "sha256:f149adf3cea5f07fbf5b2244947e90a65e34fe0c9a45c127ef99e2964e2b4a01",
+  "current": "sha256:52880b13f03e274f6eaa78a72ceaddd501be303606198b260a9d9f9c758dd4c1",
   "handle": "art:trail-agy-and-opencode2-support",
-  "updated_at": 1797114151,
+  "updated_at": 1797168567,
   "versions": [
     "sha256:1e3f8178cb32db6f4174ddf51d06ef0e604625023dda8318885bebb3994527cb",
-    "sha256:f149adf3cea5f07fbf5b2244947e90a65e34fe0c9a45c127ef99e2964e2b4a01"
+    "sha256:f149adf3cea5f07fbf5b2244947e90a65e34fe0c9a45c127ef99e2964e2b4a01",
+    "sha256:52880b13f03e274f6eaa78a72ceaddd501be303606198b260a9d9f9c758dd4c1"
   ]
 }
