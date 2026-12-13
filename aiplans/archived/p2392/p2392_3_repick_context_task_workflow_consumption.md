@@ -1012,3 +1012,4 @@ Archive through the standard Step 9 of task-workflow.
 - **Notes for sibling tasks:**
   - t2392_4 (docs): the survey-line wording is in `prior-session-context.md` `## Survey line`. The banner release is unconditional (`NOOP:not_requested` when not requested). The digest is display-only, released right after the survey line, for a Ready task, a manual_verification task, and any headless profile (`remote`, pickrem/pickweb).
   - t2392_5/6: the marker now exists, so `C` passes the destination gate for Claude. `tests/test_prior_session_context_procedure.sh` has a reusable real-helper fixture (UNREADABLE on a directory; `NO_PRIOR_CONTEXT:missing` after release).
+- **Manual-verification failure:** item "[t2392_3] Freeze a Claude agent mid-planning after answering one of its questions, then press C: the replacement shows "Prior session: digest read" naming the record and attempt" failed; follow-up task t2518.
