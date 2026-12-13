@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2392
+implemented_with: claudecode/opus5_5
 created_at: 2026-11-29 23:19
-updated_at: 2026-12-13 09:17
+updated_at: 2026-12-13 10:43
 ---
 
 ## Context
@@ -147,3 +148,8 @@ handoff nobody consumes.
 > | As of this moment these edits are uncommitted in the working tree (t2392_4 commits them at its review step), so find them by heading, not line number.
 
 > **👁 note:read** id=2026-12-13T07:17:15Z.953b33dedc5cd56f777972da by=t2392_5 at=2026-12-13T07:17:15Z mode=explicit ids=2026-12-08T09:20:06Z.d1a5d518d35be11dfc4221eb,2026-12-12T21:56:55Z.bb2ef921d3c261bbfa41713e
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-13T08:43:42Z status=pass attempt=1 type=human
