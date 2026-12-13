@@ -212,7 +212,7 @@ Working mode: current branch (`main`), profile `fast`, no worktree.
 ## Risk
 
 ### Code-health risk: low
-- Installed projects keep an inert copy of the old `.claude/skills/task-workflow/related-task-discovery.md` (additive install; nothing references it after the change) · severity: low · → mitigation: retire_old_related_task_discovery_path
+- Installed projects keep an inert copy of the old `.claude/skills/task-workflow/related-task-discovery.md` (additive install; nothing references it after the change) · severity: low · → mitigation: t2512
 - The new `PRERENDER_LOCAL_LEAK` walk adds ~2 s to every verify run, and a non-headless template that no longer renders under a headless profile now fails verify (today all 13 render cleanly under `remote`) · severity: low · → mitigation: none
 
 ### Goal-achievement risk: low
