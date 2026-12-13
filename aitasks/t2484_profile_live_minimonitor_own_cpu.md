@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2034
+implemented_with: claudecode/fable5_2
 created_at: 2026-12-09 20:29
-updated_at: 2026-12-12 19:05
+updated_at: 2026-12-13 09:27
 ---
 
 ## Context
@@ -35,3 +36,8 @@ Attribute the live per-instance own-process CPU of a subscribed minimonitor to i
 - Read-only on the live host: never restart or signal the user's monitors or status servers without asking.
 - State every figure with its window, instance count and load; say which causes were not separated.
 - Done means a committed results file under `aidocs/benchmarks/monitor_cpu/` and the hand-offs; code changes belong to the owning tasks.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-13T07:27:38Z status=pass attempt=1 type=human
