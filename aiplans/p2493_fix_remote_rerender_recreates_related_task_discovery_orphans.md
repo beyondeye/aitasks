@@ -219,7 +219,7 @@ Working mode: current branch (`main`), profile `fast`, no worktree.
 None identified.
 
 ### Planned mitigations
-- timing: after | name: retire_old_related_task_discovery_path | type: chore | priority: low | effort: low | inline_risk: low | added_complexity: low | addresses: installed projects keep an inert copy of the old task-workflow/related-task-discovery.md | desc: Add a FILE record for .claude/skills/task-workflow/related-task-discovery.md plus the SHA of every blob shipped at that path to .aitask-scripts/retired_skills_manifest.txt, with a tests/test_prune_retired_skills.sh case, so upgrades prune the inert old copy (spawned, not inlined: pruning is kept out of bug fixes)
+- timing: after | name: retire_old_related_task_discovery_path | type: chore | priority: low | effort: low | inline_risk: low | added_complexity: low | addresses: installed projects keep an inert copy of the old task-workflow/related-task-discovery.md | desc: Add a FILE record for .claude/skills/task-workflow/related-task-discovery.md plus the SHA of every blob shipped at that path to .aitask-scripts/retired_skills_manifest.txt, with a tests/test_prune_retired_skills.sh case, so upgrades prune the inert old copy (spawned, not inlined: pruning is kept out of bug fixes) | created: t2512
 
 ## Step 9
 
