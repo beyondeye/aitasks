@@ -10,8 +10,9 @@ active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-12 22:23
-updated_at: 2026-12-12 23:48
+updated_at: 2026-12-13 08:57
 ---
 
 Bring two documentation pages in line with `aitasks/metadata/doc_update_guide.md`. These findings came out of t2499's Step 8 documentation review and predate that task's own edits.
@@ -32,3 +33,8 @@ Bring two documentation pages in line with `aitasks/metadata/doc_update_guide.md
 
 - `cd website && hugo build --gc --minify && python3 check_links.py --build` (note: with Hugo >= 0.156 Docsy's offline-search template fails on the removed `.Site.AllPages`; use the CI-pinned Hugo 0.155.3).
 - `grep -c '^## ' aidocs/framework/adding_a_new_codeagent.md` still prints 25.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-13T06:57:39Z status=pass attempt=1 type=human
