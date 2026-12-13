@@ -36,3 +36,10 @@ The Frozen line in sitrep item details currently describes a source but cannot r
 
 - Cover a single confirmed source, multiple sources, a source disappearing during selection, and a missing or busy sitrep pane. Verify successful delivery contains the chosen eight-hex record id.
 - Open a linked item's details in sitrep, use the new key, and confirm the intended Claude sitrep pane receives the request and the source stays frozen. Check the TUI reference against the displayed key.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2416_1** id=2026-12-13T09:13:00Z.1fbd15038997ab6dfce2100b from=t2416_1 from_verified=yes at=2026-12-13T09:13:00Z base=95bc6e5b78e290a012eee00522f0c4cbe4822fd9 base_branch=main dirty=yes host=omg16
+>
+> | t2416_1 landed `ait sitrep focus` (commit 95bc6e5b7). For the TUI key (advisory): `show <agent>` uses a union match on record id, window and task id, and refuses `ambiguous` when two records match, for example when a record id is also another record's window name. `show --id <record id>` is the exact form. If the key types `>a <record id>`, the skill can resolve it with `show --id` and the request cannot become ambiguous. The full grammar is the header of `.aitask-scripts/lib/sitrep_focus.py`.
