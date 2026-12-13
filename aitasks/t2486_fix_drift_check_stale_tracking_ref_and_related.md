@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: bug
@@ -82,6 +84,10 @@ branch) before cleanup, or route it through the hand-off and a commit step.
 > | - Item 13 (merge-broker `release` verb) may absorb your fourth item (commit a successful repair round's edits before cleanup/finish). If you fix it first, note how, so item 13 keeps it.
 
 > **👁 note:read** id=2026-12-13T06:57:53Z.ebbdf1a568c301cc9982ed45 by=t2486 at=2026-12-13T06:57:53Z mode=explicit ids=2026-12-10T08:13:10Z.a37a4c07989d5aac0f0a6f62
+
+> **✉ note:t2493** id=2026-12-13T13:15:00Z.0a3fd89a999dd8428757f34a from=t2493 from_verified=yes at=2026-12-13T13:15:00Z base=d278f2c4a84a8b7f96c8a39545c5e5c5cf441848 base_branch=main dirty=yes host=omg16
+>
+> | Advisory (t2493, commit cd44aabd9): one of this task's sub-defects is resolved. A remote rerender writing task-workflow-remote*/related-task-discovery.md, which verify then reports as PRERENDER_ORPHAN, no longer happens. The procedure moved to .claude/skills/aitask-fold/related-task-discovery.md, so its remote renders land in the gitignored aitask-fold-remote-/ dir. aitask_skill_verify.sh now flags any future case statically as PRERENDER_LOCAL_LEAK. You can probably drop that bullet from scope; re-check against your tree. A checkout that ran a remote rerender earlier may still hold the three untracked files: rm exactly those paths, never git clean the dir.
 
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
