@@ -73,3 +73,5 @@ t2476 fixed stale skill statements. Review rounds found:
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2494/risk_evaluated_2026-12-13T19:55:32Z-risk_evaluated-a1.log`
+
+> **✅ gate:review_approved** run=2026-12-13T19:55:44Z status=pass attempt=1 type=human
