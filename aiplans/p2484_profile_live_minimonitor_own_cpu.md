@@ -700,3 +700,69 @@ still running, remove `~/.cache/aitasks/t2484/bench`, ask the user to run
 - timing: pre-phase | name: validate_sampler_under_contention | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: late reads and waiting under load widen or break the class bounds | desc: Self-test on an asyncio fixture at four contention levels and two cadence profiles requiring the accounting identity, a misread rate under 2% and every class's true CPU inside its bounds; sets the wait-share range beyond which a window gets CPU totals only
 - timing: pre-phase | name: root_capture_review | type: chore | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: capture runs as root | desc: Complete stdlib-only capture file reviewed by the user, installed root-owned, bound by sha256, run with the system interpreter under -I -S
 - timing: after | name: confirm_top_live_cause_on_isolated_bench | type: performance | priority: medium | effort: medium | inline_risk: medium | added_complexity: medium | addresses: class CPU is an estimate and the split inside a class is a sample mix, and the busy window may explain the 1.5% only in part | desc: Controlled comparison on the isolated monitor CPU benchmark for the leading class or row of the busy state in results_t2484.md, turning its estimated share into a measured marginal cost
+
+## Progress
+
+State on 2026-12-13 (session 1). A resumed session continues from here.
+
+- [x] `live_series.py` written; recorder started 2026-12-13 09:29 (12 h cap, data
+  in `~/.cache/aitasks/t2484/`).
+- [x] `live_capture.py` written (step 1).
+- [x] `live_stacks.py` written: `report`, `compare`, `--selftest` (step 3).
+- [x] `mm_probe.py` `MM_PROBE_PTRACER=1`, `bench.py arm --ptracer`, README rows.
+- [x] Real stacks from the isolated benchmark reviewed; class and row tables fixed
+  against them; synchronous-site comparison run (step 4.2).
+- [ ] Full self-test with the final `live_capture.py` bytes (pre-phase 1).
+- [ ] Benchmark capture and comparison repeated with the final bytes.
+- [ ] Pre-phase 2: user review of `live_capture.py`, root-owned install, hash check.
+- [ ] Quiet-state windows (step 5.3). Captures taken: none.
+- [ ] Busy-state windows (step 5.4). Captures taken: none.
+- [ ] Other framework copies (step 5.5).
+- [ ] `results_t2484.md`, `live_t2484_<label>.json`.
+- [ ] Hand-offs (step 7), follow-up benchmark task (risk mitigation, Step 8d).
+
+## Deviations from the approved plan
+
+Found while building steps 1–4. Each is also listed in `results_t2484.md`.
+
+1. **How a read gets its class.** The unwinder returns only the innermost run
+   of Python frames: the chain is cut wherever C code called back into Python
+   (a class call reaching `__init__`, `map`, `sorted(key=)`, a generator
+   resumed from C, an asyncio callback). So "the outermost frame under
+   `.aitask-scripts/`" is often missing. For the main thread the capture now
+   also reads the asyncio task that is running, with its coroutine chain, which
+   is not cut. The class comes from the task's chain first, then from the cut
+   stack. A read that neither decides (stack cut with no task running, or the
+   task read failed) is counted as **class unknown**: added to every class's
+   upper bound and to no lower bound, exactly like an unread stack.
+2. **Torn reads.** On a real minimonitor about 30% of stack reads fail or
+   come back empty, because the target keeps running (none did on the
+   fixture). A failed read is repeated at once, three times at most; the count
+   is stored per read and the report prints the share of repeated reads. A read
+   that fails more often in one kind of code than another would bias the mix;
+   the comparison with the benchmark's counters is the check on that.
+3. **Read holes.** A failed task read can take 3 ms. Under the plan's rule one
+   such interval made the whole burst ambiguous, which removed most large
+   bursts. Now only the hole's share of the burst is unknown (added to every
+   upper bound, taken from every lower bound); a burst that is half hole or
+   more is still ambiguous as a whole.
+4. **Third cadence profile `mid`** (idle slot 1 ms, read slot 0.5 ms), the
+   default. On real minimonitors `fast` reaches only 0.59–0.67 of its nominal
+   read rate and fails the realized-sampling check (0.70), because a read
+   with its repeats takes about 0.1 ms; `mid` reaches 0.81–0.86. All three
+   profiles go through pre-phase 1.
+5. **`assign` takes `--project --group --label --seed`** in place of
+   `--window K`: one capture samples one group of one framework copy.
+6. **One status server per tmux server**, not one per project: all 75 live
+   monitors share one server process.
+7. **Self-test criteria.** The bounds are sensitivity bounds, not confidence
+   intervals, so "true CPU inside the bounds" allows three standard errors of
+   the read count on each side. The accounting identity allows 1% or 3 ms.
+   The in-step variant uses the 0.5 ms read slot of `mid`; its negative
+   control (jitter off) must put the true CPU outside the bounds. The
+   gap-term negative control is checked on the tick class (the head of a
+   burst is never read), the waiting-term one on a synthetic burst.
+8. **Cause rows** fall back from the function table to a per-file table;
+   unmapped functions under 1% of a class are printed as one line.
+9. **Reference replays leave out** the stretches in which the self-test or a
+   benchmark arm loaded the host (`selftest_intervals.jsonl`).
