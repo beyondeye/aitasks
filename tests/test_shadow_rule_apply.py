@@ -31,7 +31,7 @@ sys.path.insert(0, os.path.join(SCRIPTS, "lib"))
 
 import shadow_approval as S  # noqa: E402
 import shadow_approval_fixtures as F  # noqa: E402
-from shadow_approval_stub import PrivateTmux, path_without_codex, write_stub_codex  # noqa: E402
+from shadow_approval_stub import PrivateTmux, path_with_codex_stub, write_stub_codex  # noqa: E402
 
 MODULE = os.path.join(SCRIPTS, "lib", "shadow_approval.py")
 HAVE_TMUX = shutil.which("tmux") is not None
@@ -120,7 +120,7 @@ class ApplyBase(unittest.TestCase):
         self.codex_home = os.path.join(self.tmp, "codex_home")
         self.log = os.path.join(self.tmp, "codex.log")
         env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
-        self.env = dict(env, PATH=path_without_codex([self.bin]), CODEX_HOME=self.codex_home,
+        self.env = dict(env, PATH=path_with_codex_stub(self.bin), CODEX_HOME=self.codex_home,
                         STUB_CODEX_LOG=self.log)
         self.dest = os.path.join(self.proj, ".codex", "rules", "aitask_shadow.rules")
         self.tm = None

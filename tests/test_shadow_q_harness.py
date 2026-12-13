@@ -462,7 +462,11 @@ class TestSandbox(Base):
         self.assertTrue(all(r["ok"] for r in res if r["helper"] != "negative_control"))
 
     def test_preflight_wrapper_missing_is_reported(self):
-        os.environ["PATH"] = "/usr/bin:/bin"
+        # An empty PATH dir, not /usr/bin:/bin -- codex may be a system package
+        # there (t2513). setUp/tearDown restore os.environ.
+        empty = self.case / "empty_bin"
+        empty.mkdir()
+        os.environ["PATH"] = str(empty)
         self.assertIsNone(H.codex_sandbox_wrapper())
 
     def test_manifest_refuses_files_git_does_not_track(self):

@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.join(SCRIPTS, "lib"))
 
 import shadow_approval as S  # noqa: E402
 import shadow_approval_fixtures as F  # noqa: E402
-from shadow_approval_stub import path_without_codex, write_stub_codex  # noqa: E402
+from shadow_approval_stub import command_dir_without_codex, path_with_codex_stub, write_stub_codex  # noqa: E402
 
 WRAPPER = os.path.join(SCRIPTS, "aitask_shadow_approval.sh")
 MODULE = os.path.join(SCRIPTS, "lib", "shadow_approval.py")
@@ -280,6 +280,99 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(rec["USER_SCOPE"], ["withheld:interpreter_program"])
 
 
+class ShadowPathHelperTests(unittest.TestCase):
+    """The PATH helpers in shadow_approval_stub.py, on synthetic dirs (t2513).
+
+    `hostbin/` stands in for a system dir (e.g. /usr/bin) that holds BOTH a
+    real codex and tools the wrapper needs. The pre-t2513 helper dropped such
+    a dir wholesale, so `tool` became unreachable.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.host = os.path.join(self.tmp, "hostbin")
+        os.makedirs(self.host)
+        for name, out in (("codex", "REAL"), ("tool", "TOOL")):
+            p = os.path.join(self.host, name)
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(f"#!/bin/sh\necho {out}\n")
+            os.chmod(p, 0o755)
+        self.stub_dir = os.path.join(self.tmp, "stub")
+        self.stub = write_stub_codex(self.stub_dir)
+        old_path, old_cwd = os.environ.get("PATH", ""), os.getcwd()
+        self.addCleanup(os.environ.__setitem__, "PATH", old_path)
+        self.addCleanup(os.chdir, old_cwd)
+
+    def run_tool(self, path, cwd=None):
+        return subprocess.run(["tool"], env=dict(os.environ, PATH=path), cwd=cwd,
+                              capture_output=True, text=True, timeout=30).stdout
+
+    def test_stub_first_and_host_dir_kept(self):
+        os.environ["PATH"] = self.host
+        path = path_with_codex_stub(self.stub_dir)
+        self.assertEqual(shutil.which("codex", path=path), self.stub)
+        self.assertEqual(self.run_tool(path), "TOOL\n")
+
+    def test_stub_first_with_relative_path_entry(self):
+        os.chdir(self.tmp)
+        os.environ["PATH"] = "hostbin"
+        path = path_with_codex_stub(self.stub_dir)
+        self.assertEqual(shutil.which("codex", path=path), self.stub)
+        self.assertEqual(self.run_tool(path, cwd=self.tmp), "TOOL\n")
+
+    def test_missing_stub_raises(self):
+        os.environ["PATH"] = self.host
+        empty = os.path.join(self.tmp, "empty")
+        os.makedirs(empty)
+        with self.assertRaises(RuntimeError):
+            path_with_codex_stub(empty)
+
+    def test_command_dir_has_no_codex_and_absolute_links(self):
+        os.chdir(self.tmp)
+        os.environ["PATH"] = "hostbin"   # relative entry
+        dest = command_dir_without_codex(os.path.join(self.tmp, "cmds"), ["tool"])
+        self.assertIsNone(shutil.which("codex", path=dest))
+        link = os.readlink(os.path.join(dest, "tool"))
+        self.assertTrue(os.path.isabs(link), link)
+        elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(elsewhere)
+        self.assertEqual(self.run_tool(dest, cwd=elsewhere), "TOOL\n")
+
+    def test_command_dir_keeps_symlink_then_parent_components(self):
+        # PATH=link/../hostbin where `link` -> other/sub: the OS follows the
+        # symlink first and resolves other/hostbin, while a lexical collapse
+        # (os.path.abspath) would give <tmp>/hostbin -- a different `tool`.
+        other_bin = os.path.join(self.tmp, "other", "hostbin")
+        os.makedirs(os.path.join(self.tmp, "other", "sub"))
+        os.makedirs(other_bin)
+        p = os.path.join(other_bin, "tool")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\necho OTHER\n")
+        os.chmod(p, 0o755)
+        os.symlink(os.path.join(self.tmp, "other", "sub"), os.path.join(self.tmp, "link"))
+        os.chdir(self.tmp)
+        entry = os.path.join("link", "..", "hostbin")
+        os.environ["PATH"] = entry
+        self.assertEqual(self.run_tool(entry, cwd=self.tmp), "OTHER\n")   # what PATH runs
+        dest = command_dir_without_codex(os.path.join(self.tmp, "cmds"), ["tool"])
+        elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(elsewhere)
+        self.assertEqual(self.run_tool(dest, cwd=elsewhere), "OTHER\n")
+
+    def test_command_dir_refusals(self):
+        os.environ["PATH"] = self.host
+        with self.assertRaises(ValueError):
+            command_dir_without_codex(os.path.join(self.tmp, "a"), ["tool", "codex"])
+        with self.assertRaises(RuntimeError):
+            command_dir_without_codex(os.path.join(self.tmp, "b"), ["no-such-cmd-t2513"])
+        # A reused destination could already hold a codex: refused.
+        reused = os.path.join(self.tmp, "reused")
+        os.makedirs(reused)
+        with self.assertRaises(FileExistsError):
+            command_dir_without_codex(reused, ["tool"])
+
+
 class CheckTests(unittest.TestCase):
 
     def setUp(self):
@@ -287,14 +380,17 @@ class CheckTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.bin = os.path.join(self.tmp, "bin")
         write_stub_codex(self.bin)
-        self.env = dict(os.environ, PATH=path_without_codex([self.bin]))
+        self.env = dict(os.environ, PATH=path_with_codex_stub(self.bin))
 
     def check(self, *args, env=None):
         r = run_wrapper(["check", *args], env=env or self.env)
         return r, records(r.stdout)
 
+    # The non-Python commands the wrapper's `check` path runs.
+    NOCODEX_COMMANDS = ("bash", "dirname")
+
     PAT = '["website/screenshot-tests.sh","verify-active"]'
-    M = '["website/screenshot-tests.sh","verify-active"]'
+    M ='["website/screenshot-tests.sh","verify-active"]'
     NM = '["website/screenshot-tests.sh","promote-matrices"]'
     ADM = '["website/screenshot-tests.sh","verify-active","--update-baselines"]'
 
@@ -330,7 +426,12 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(rec["LOAD"], ["failed"], "Codex refuses a file whose not_match matches")
 
     def test_unavailable_without_codex(self):
-        env = dict(os.environ, PATH=path_without_codex())
+        # PATH is ONLY a dir of the commands the wrapper needs, so no codex is
+        # reachable whatever the host installs; the interpreter comes from
+        # AIT_PYTHON (never a symlinked python3 -- see command_dir_without_codex).
+        bindir = command_dir_without_codex(os.path.join(self.tmp, "nocodex_bin"),
+                                           self.NOCODEX_COMMANDS)
+        env = dict(os.environ, PATH=bindir, AIT_PYTHON=sys.executable)
         _, rec = self.check("--pattern", self.PAT, "--match", self.M, "--not-match", self.NM, env=env)
         self.assertEqual(rec["CHECK"], ["UNAVAILABLE"])
         self.assertEqual(rec["CHECK_TOOL"], ["UNAVAILABLE:codex_not_found"])
@@ -443,7 +544,7 @@ class HandoffTests(unittest.TestCase):
         self.codex_home = os.path.join(self.tmp, "codex_home")
         os.makedirs(self.codex_home)
         env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
-        self.env = dict(env, PATH=path_without_codex([self.bin]), CODEX_HOME=self.codex_home)
+        self.env = dict(env, PATH=path_with_codex_stub(self.bin), CODEX_HOME=self.codex_home)
 
     def handoff(self, scope, pattern, command, extra=(), match=None, nm='["/usr/bin/git","push"]',
                 adm='["/usr/bin/git","status","--porcelain"]'):

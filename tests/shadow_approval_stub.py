@@ -84,11 +84,47 @@ def write_stub_codex(directory: str) -> str:
     return path
 
 
-def path_without_codex(prefix_dirs=()) -> str:
-    """PATH with every directory holding a `codex` removed, prefixed by dirs."""
-    keep = [d for d in os.environ.get("PATH", "").split(os.pathsep)
-            if d and not os.path.exists(os.path.join(d, "codex"))]
-    return os.pathsep.join(list(prefix_dirs) + keep)
+def path_with_codex_stub(stub_dir: str) -> str:
+    """The host PATH with `stub_dir` (holding the stub codex) first.
+
+    The rest of PATH stays as-is, so every other tool resolves exactly as on
+    the host and a venv `python3` keeps its venv. Dropping the directories
+    that hold a real codex instead removed /usr/bin -- and with it `bash` --
+    on hosts where codex is a system package (t2513). Raises when the stub is
+    not what `codex` resolves to, so a test can never run a real codex.
+    """
+    path = os.pathsep.join([stub_dir, os.environ.get("PATH", "")])
+    want = os.path.join(stub_dir, "codex")
+    if shutil.which("codex", path=path) != want:
+        raise RuntimeError(f"stub codex does not resolve first: {want}")
+    return path
+
+
+def command_dir_without_codex(dest: str, names) -> str:
+    """A PATH directory holding symlinks to just `names` -- never codex.
+
+    For a test that needs codex absent whatever the host: use the returned
+    directory as the WHOLE of PATH. Each name is resolved against the current
+    PATH and linked by absolute target, so a relative PATH entry still yields
+    a working link. The target is anchored to the current directory with its
+    components kept: os.path.abspath would collapse `link/..` lexically, before
+    the symlink is followed, and could point at a different file. `dest` must
+    not exist yet, so nothing already in it (a codex) can leak onto PATH. Do
+    not list `python3` here: a symlinked launcher or venv interpreter may not
+    start from another directory -- pass the runner's interpreter as
+    AIT_PYTHON instead.
+    """
+    os.makedirs(dest)
+    for name in names:
+        if name == "codex":
+            raise ValueError("codex must not be in a codex-free command dir")
+        found = shutil.which(name)
+        if not found:
+            raise RuntimeError(f"required command not found: {name}")
+        if not os.path.isabs(found):
+            found = os.path.join(os.getcwd(), found)
+        os.symlink(found, os.path.join(dest, name))
+    return dest
 
 
 class PrivateTmux:
