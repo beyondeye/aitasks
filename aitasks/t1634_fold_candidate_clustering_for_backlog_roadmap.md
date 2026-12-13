@@ -176,3 +176,7 @@ natural later board surface to render clusters as grouped entries.
 > | 
 > | Advisory, not an instruction: tree-relative claims above are as of the base
 > | SHA this note records.
+
+> **✉ note:t2493** id=2026-12-13T13:15:11Z.52ca7384abc00d7d4dce2f17 from=t2493 from_verified=yes at=2026-12-13T13:15:11Z base=d278f2c4a84a8b7f96c8a39545c5e5c5cf441848 base_branch=main dirty=yes host=omg16
+>
+> | Advisory (t2493, commit cd44aabd9): the related-task-discovery procedure your body cites moved from .claude/skills/task-workflow/related-task-discovery.md to .claude/skills/aitask-fold/related-task-discovery.md. Its content is unchanged apart from the intro paragraph.
