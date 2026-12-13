@@ -1,18 +1,18 @@
 ---
 priority: low
 effort: medium
-depends: []
+depends: [2510]
 issue_type: chore
 status: Ready
 labels: [documentation]
-created_at: 2026-04-20 10:12
-updated_at: 2026-12-13 12:35
-boardcol: backlog
-boardidx: 80
 artifacts:
   - handle: art:trail-hugo-docsy-website
     kind: implementation_trail
     name: Hugo, Docsy, and website build upgrade
+created_at: 2026-04-20 10:12
+updated_at: 2026-12-13 12:39
+boardcol: backlog
+boardidx: 80
 ---
 
 Upgrade Hugo and Docsy together so contributors and GitHub Pages can build
@@ -61,13 +61,14 @@ toolchain change in that checkout would break or skew their builds. So:
   common while other sessions are working. If it happens, take the in-flight
   exit and merge later, when the root is clean. Do not stash or commit other
   sessions' files to get past it.
-- **Prefer keeping this a single task.** The framework has no parent-level
-  integration branch: each child gets its own worktree and merges into its own
-  output branch at its own Step 9, and setting a child's output branch to a
-  shared t600 branch would make Step 9 check that branch out in the shared root.
-  If planning concludes a split is needed, do not start the first child until
-  the user has agreed how the children's work is collected on one branch and
-  merged into `main` only after the last child's acceptance checks pass.
+- **Expect to split this into children, on one integration branch.** This task
+  depends on t2510, which adds a parent-level integration branch: children land
+  on it, and it is merged into `main` once, after the last child is done and
+  the acceptance checks pass on a branch synced with `main`. Use that mode for
+  t600's children. Until t2510 lands, the framework has no such mode. Each
+  child would merge on its own at its own Step 9, and pointing a child's
+  output branch at a shared t600 branch would make Step 9 check that branch out
+  in the shared main checkout. Do not work around that by hand.
 
 ## Acceptance criteria
 
