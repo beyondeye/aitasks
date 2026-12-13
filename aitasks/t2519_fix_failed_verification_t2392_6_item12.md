@@ -63,3 +63,11 @@ updated_at: 2026-12-13 17:48
 ### Next steps
 
 Reproduce the failure locally (see the commits and files above, and the origin archived plan for implementation context), identify the offending change, and fix. This task was auto-generated from a manual-verification failure in t2392_6 item #12.
+
+### Observed (t2392_6 live run B, 2026-12-13, framework HEAD d278f2c4a)
+
+- Setup: a real Claude Opus 5.5 agent on a scratch task with a 4-step plan was frozen at the Step 8 review, with all four files written and uncommitted. One file (step 3) was then deleted, so the digest's "all four written" claim was false. C was pressed and the reclaim chosen.
+- **Behaviour was correct.** The crash-recovery block named the git state (3 untracked files) and flagged "digest says all 4 files were written, but <file> is MISSING". After the reclaim, the agent re-verified steps 1, 2 and 4 as present and uncommitted and recreated step 3. It did not treat the missing step as done.
+- **The procedure's required display was missing.** `prior-session-context.md` `## Implement reconciliation` step 3 says "Show one table: plan step · current-code evidence · committed or uncommitted · history · verdict · what the prior session reported". No table was shown. The only step-level text was a one-line thinking summary ("Steps 1, 2 and 4 … re-verified as uncommitted; step 3 … missing, so I'm creating it now"). The evidence-gathering command's output stayed collapsed.
+- 1 run only, not yet reproduced. Re-run on Opus and on Sonnet before changing the procedure. A likely fix is to make the table a mandatory, user-facing output of item 1 of the Step 7 "Follow the approved plan" block, with an explicit template.
+- Full run record: `aiplans/p2392/p2392_6_manual_verification_auto.md` (Item 12).

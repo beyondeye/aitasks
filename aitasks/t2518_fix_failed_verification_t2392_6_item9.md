@@ -63,3 +63,10 @@ updated_at: 2026-12-13 17:48
 ### Next steps
 
 Reproduce the failure locally (see the commits and files above, and the origin archived plan for implementation context), identify the offending change, and fix. This task was auto-generated from a manual-verification failure in t2392_6 item #9.
+
+### Observed (t2392_6 live runs, 2026-12-13, framework HEAD d278f2c4a)
+
+- **Claude Sonnet 5.5, 2 of 2 runs, paraphrased the survey line.** One was a real freeze mid-planning after both questions were answered; the other was a C on a Ready-task record. In both, `status` returned `PRIOR_CONTEXT:<record>|<nonce>|…` and `show` succeeded. The agent then printed prose such as "Digest <record> was read from the prior session and is N bytes with no truncation…" and never printed `Prior session: digest read — record …, attempt …, sources …`. The attempt (nonce) was never named. In run A the crash-recovery block also printed "Prior session: digest read, record <id> (…)" without the attempt. In the first run the agent had grepped the `## Survey line` section just before paraphrasing it.
+- **Claude Opus 5.5 (2 of 2) and Codex `gpt6_2_sol` (1 of 1) printed the line verbatim.**
+- So the `repick-survey-line-verbatim-v1` rule holds for the default pick model but not for Sonnet. A fix is likely needed in `prior-session-context.md` `## Survey line`, and possibly in how `crash-recovery.md` quotes the line. One option: have `aitask_repick_context.sh status` emit the finished line itself, so the agent only echoes it. Then reproduce with `claudecode/sonnet5_5`.
+- Full run record: `aiplans/p2392/p2392_6_manual_verification_auto.md` (Item 9).
