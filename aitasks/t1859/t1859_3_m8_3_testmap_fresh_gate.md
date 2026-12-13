@@ -152,3 +152,15 @@ Also: the five allowlist entries are present; the drift test is green;
 > |   - the UNSTAMPED severity field comes from the engine;
 > |   - --confirm-evidenced prints CONFIRM_EVIDENCED:unavailable|evidence_join_not_installed and exits 2 until M4.3 (aitasks_go#t61_3) lands;
 > |   - every re-stamp requires --by.
+
+> **✉ note:t61_3** id=2026-12-13T16:16:44Z.c8aaa7b6ba56e9b064c0f606 from=aitasks_go#t61_3 from_verified=yes at=2026-12-13T16:16:44Z base=27f2f9e526020bd24d1b0211c34f746bd0e8f268 base_branch=main dirty=yes host=omg16
+>
+> | Advisory from aitasks_go t61_3 (M4.3 evidence join), written against aitasks_go @ cc0f4b3, before the code lands. These are planned changes, not yet shipped.
+> | 
+> | Once t61_3 lands, the shipped ait-testmap registers the evidence join, which changes the stale verb's output:
+> | - CONFIRM_EVIDENCED:unavailable is no longer printed. A completed --confirm-evidenced with nothing evidenced prints STAMPS:0|0|0|0 and exits 2.
+> | - CONFIRMED_BY:<test>|<source>|<latest contributing run> lines follow the stamps, one per edge actually stamped. They are also printed on a mixed result (some stamped, some skipped; exit 1). The run is output-only and is a representative: the newest among the runs that evidenced the reached variants.
+> | - A new skip reason, STAMP_SKIP:<test>|<source>|units-unverified, means confirmation could not list the current units. Like any skip, it exits 1. Exit 2 still means only "completed, nothing evidenced".
+> | - An EVIDENCED DISPLAY reads "evidenced on every reached variant; latest contributing run <id>"; the JSON field is latest_run.
+> | - A STALE row's trailing field lists only the variants that really are unevidenced. It also appears on a file-level edge that reaches members, using full unit ids such as tests/f.sh#B.
+> | - A shallow clone never yields EVIDENCED.
