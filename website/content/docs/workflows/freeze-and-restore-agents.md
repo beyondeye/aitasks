@@ -132,7 +132,7 @@ Two situations where it pays off:
 Most of the time **P** is enough, and it stays the default.
 
 The summary is built from the end of the frozen agent's captured output and,
-for a Claude Code agent, from its session transcript. The new agent treats it
+for a Claude Code or Codex agent, from its session log. The new agent treats it
 as untrusted evidence about an earlier session, not as instructions:
 
 - It asks again anything that decides the approach or the scope, including
@@ -257,10 +257,11 @@ The viewer's messages for these cases are listed in
 - The capture is the tail of the scrollback. `frozen.capture_max_lines`
   (50000 by default) sets how far back a freeze reaches. The capture of a pane
   with more history than that leaves out its earliest output.
-- Re-pick with context works only when the re-pick will launch Claude Code, into
-  a project whose framework includes the part that reads the summary. The check
-  is on the agent the re-pick will start: for a record that names no agent, that
-  is the project's default agent for picking tasks, whatever agent was frozen.
+- Re-pick with context works only when the re-pick will launch Claude Code or
+  Codex, into a project whose framework includes the part that reads the
+  summary. The check is on the agent the re-pick will start: for a record that
+  names no agent, that is the project's default agent for picking tasks,
+  whatever agent was frozen.
   Anything else is refused with the reason, and **P** still works then. A
   record with no task id, or one whose launch command cannot be resolved, cannot
   be re-picked with or without context: follow what the viewer's message says

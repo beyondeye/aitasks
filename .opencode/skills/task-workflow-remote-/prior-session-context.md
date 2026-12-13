@@ -62,7 +62,7 @@ released the handoff, e.g. after a crash-recovery `decline`).
      `prior_session = {state: read, record, nonce, sources, created_at, bytes,
      truncation}` from the `status` fields. Exit 1 (`NO_PRIOR_CONTEXT:<reason>`):
      set `prior_session = {state: unreadable, reason}`.
-3. Display the line from `## Survey line`.
+3. Display the line from `## Survey line`, verbatim.
 
 ## Trust rules
 
@@ -101,8 +101,11 @@ longer exists. These rules apply wherever the digest is in use:
 
 ## Survey line
 
-Written only from what `status` and `show` actually returned — never claim a
-read that did not happen:
+<!-- ait-capability: repick-survey-line-verbatim-v1 (agent_restore.CONTEXT_CONSUMER_CAPABILITIES: bump both when this rule changes) -->
+Display this line **verbatim**, as its own line, with only the fields filled in
+— never a paraphrase or a summary of it: it is how the user sees which handoff
+was read. Write it only from what `status` and `show` actually returned — never
+claim a read that did not happen:
 
 - `prior_session.state` is `read`:
   "Prior session: digest read — record `<record>`, attempt `<nonce>`, sources

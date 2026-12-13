@@ -52,7 +52,7 @@ Codex trusts, which is outside `ait setup`'s remit.
 | `aitask_question_ask` | Open an occurrence and show its first unanswered question |
 | `aitask_question_resume` | Show the next question; optionally record an answer the user typed at the prompt |
 | `aitask_question_status` | Read one occurrence (pending question, accepted answers) |
-| `aitask_question_outstanding` | List occurrences still needing an answer or a consumer — recovery after a restart. `retired` lists questions voided in the last 24 hours, so a voided question is not mistaken for one never asked |
+| `aitask_question_outstanding` | List occurrences still needing an answer or a consumer — recovery after a restart. A new skill invocation (a re-pick included) is not a restart: it runs from its first step and recovers a question only at that question's checkpoint. `retired` lists questions voided in the last 24 hours, so a voided question is not mistaken for one never asked |
 | `aitask_question_cancel` | Cancel, or defer for an explicit later resume |
 | `aitask_question_consume` | Claim a completion receipt for one dependent action |
 | `aitask_question_acknowledge` | Record that the claimed action is done |

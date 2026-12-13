@@ -105,9 +105,9 @@ of `— use <key>`:
 
 | Message | Cause |
 |---|---|
-| `Re-pick with context is not available: this record would relaunch as <kind> — use <key>` | the re-pick would launch an agent other than Claude Code |
+| `Re-pick with context is not available: this record would relaunch as <kind> — use <key>` | the re-pick would launch an agent other than Claude Code or Codex |
 | `Re-pick with context is not available: the agent the re-pick would launch is unknown — use <key>` | the resolved launch command names no agent |
-| `Re-pick with context is not available: this project has no consumer — use <key>` | the record's project is missing the helper or the workflow procedure that reads the summary; either one missing is enough |
+| `Re-pick with context is not available: this project has no consumer — use <key>` | the record's project is missing a file the launched agent needs to read the summary: the helper or the workflow procedure, and for Codex also its pick skill or its tool mapping; any one missing is enough. A Codex launch is also refused when the project's tool mapping or procedure comes from a framework version older than the one that added Codex support |
 | `Re-pick with context is not available: preflight:<error> — use <key>` | the check itself raised an error while resolving the launch (`<error>` is its type name); a plain re-pick resolves it the same way and may fail too |
 | `This record has no task id — restore instead` | as for `P` |
 | `cannot re-pick: the agent command could not be resolved` | no launch command could be built |

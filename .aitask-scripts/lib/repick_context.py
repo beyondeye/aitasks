@@ -24,6 +24,12 @@ coordinator itself does no filesystem work: the record goes to a ``build``
 child on its stdin, the build child does every read, format, hash and fsync,
 and ``publish`` (another child) is a single rename. Cleanup is detached.
 
+SOURCES. The capture tail always; then, when the record's kind has a parser in
+``TRANSCRIPT_EXTRACTORS``, its transcript: a Claude Code JSONL transcript
+(:class:`ClaudeExtract`) or a Codex rollout (:class:`CodexExtract`, t2392_5).
+The record's kind chooses the digest source only; which launches may consume a
+digest is `agent_restore.CONTEXT_CONSUMER_KINDS`.
+
 AGENT SIDE. `aitask_repick_context.sh` exposes ``status`` / ``show`` /
 ``leak-check`` / ``release`` / ``sweep``. The internal verbs ``build``,
 ``publish`` and ``discard`` are reachable only through this file directly.
@@ -38,6 +44,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import signal
 import stat
 import subprocess
@@ -978,14 +985,258 @@ class ClaudeExtract:
         return secs
 
 
-def extract_transcript(path: object) -> tuple[ClaudeExtract, list[str]] | None:
-    """Parse the tail window of a Claude transcript. None when unreadable."""
+# --- Codex rollout extraction --------------------------------------------------
+
+# Only the semantic `event_msg` / `item_completed` layer is read (see the pinned
+# Codex table in `tests/data/repick_context/README.md`). `response_item` records
+# repeat the same turn and carry injected user text (AGENTS.md,
+# `<environment_context>`, `<skill>`), so they are never interpreted.
+_QUESTIONS_SERVER = "aitask_questions"
+_QUESTIONS_ASK = "aitask_question_ask"
+_COMMAND_CLIP = 240                     # chars of a failed command's text kept
+_SESSION_LRU = 64
+# Item types that are not tool use: never listed under "Tools used".
+_NOT_TOOLS = frozenset({"Reasoning", "ContextCompaction", "UserMessage", "AgentMessage"})
+
+
+def _command_text(command: object) -> str:
+    """A command as one string: codex records it as a string, or as an argv
+    list (`["/usr/bin/bash", "-lc", "<script>"]`) on the unified-exec path."""
+    if isinstance(command, str):
+        return command
+    if isinstance(command, list) and all(isinstance(a, str) for a in command):
+        if len(command) == 3 and command[1] in ("-lc", "-c"):
+            return command[2]
+        return shlex.join(command)
+    return ""
+
+
+def _command_error(command: str, code: object, output: str) -> str:
+    """A failed command as one excerpt that fits `EXCERPT_CLIP`.
+
+    The excerpt formatter keeps the head of an over-long excerpt, which would
+    drop the exit status and the final diagnostic — the two parts that say what
+    went wrong. So the budget is spent here: the command is clipped to one
+    bounded line, the status always stays, and the output keeps its END.
+    """
+    shown = command.strip() or "(command not recorded)"
+    if len(shown) > _COMMAND_CLIP:
+        shown = shown[: _COMMAND_CLIP - 1] + "…"
+    status = f"(exit {code})" if isinstance(code, int) and not isinstance(code, bool) else "(failed)"
+    head = f"$ {shown}\n{status}"
+    room = EXCERPT_CLIP - len(head) - 1          # the joining newline
+    tail = output.strip()
+    if tail and room > 1:
+        if len(tail) > room:
+            tail = "…" + tail[-(room - 1):]
+        return f"{head}\n{tail}"
+    return head
+
+
+def _mcp_result_text(result: object) -> str:
+    if not isinstance(result, dict):
+        return ""
+    return "\n".join(b["text"] for b in _list_of(result.get("content"))
+                     if isinstance(b, dict) and isinstance(b.get("text"), str))
+
+
+class CodexExtract(ClaudeExtract):
+    """Whitelist extraction over Codex rollout records. Same categories, same
+    result shape and formatter as :class:`ClaudeExtract`; only the record
+    grammar differs."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        # session_id -> {qid: (question text, kind, {option id: label})}
+        self._q_sessions: OrderedDict[str, dict] = OrderedDict()
+        self._q_paired: OrderedDict[tuple[str, str], None] = OrderedDict()
+
+    def feed_line(self, raw: bytes) -> None:
+        if not raw.strip():
+            return
+        try:
+            rec = json.loads(raw)
+        except (ValueError, UnicodeDecodeError, RecursionError):
+            self.unparseable += 1
+            return
+        if not isinstance(rec, dict) or rec.get("type") != "event_msg":
+            return
+        payload = rec.get("payload")
+        if not isinstance(payload, dict) or payload.get("type") != "item_completed":
+            return
+        item = payload.get("item")
+        if not isinstance(item, dict) or not isinstance(item.get("type"), str):
+            self.malformed += 1
+            return
+        self.records += 1
+        try:
+            self._item(item)
+        except (TypeError, AttributeError, ValueError, KeyError):
+            self.malformed += 1
+
+    def _item(self, item: dict) -> None:
+        kind = item["type"]
+        if kind == "UserMessage":
+            text = "\n".join(b["text"] for b in _list_of(item.get("content"))
+                             if isinstance(b, dict) and b.get("type") == "text"
+                             and isinstance(b.get("text"), str)).strip()
+            if text:
+                self.user_msgs.append(text)
+        elif kind == "AgentMessage":
+            text = "\n".join(b["text"] for b in _list_of(item.get("content"))
+                             if isinstance(b, dict)
+                             and str(b.get("type", "")).lower() == "text"
+                             and isinstance(b.get("text"), str)).strip()
+            if text:
+                self.last_assistant = text
+            for q in _list_of(item.get("questions")):
+                if not isinstance(q, dict) or not isinstance(q.get("title"), str):
+                    continue
+                labels = [o for o in _list_of(q.get("options")) if isinstance(o, str) and o]
+                line = q["title"].strip() + (" — options: " + " / ".join(labels) if labels else "")
+                if line.strip():
+                    self.qa.append((line, ""))
+        elif kind == "McpToolCall":
+            self._mcp(item)
+        elif kind == "FileChange":
+            self.tools["apply_patch"] += 1
+            changes = item.get("changes")
+            if not isinstance(changes, dict):
+                return
+            status = item.get("status")
+            if status != "completed":
+                # Only an applied patch edited a file or wrote a plan. Every
+                # surveyed FileChange was `completed`; a failed or declined one
+                # may still carry the proposed changes, which never landed.
+                paths = [pth for pth in changes if isinstance(pth, str) and pth]
+                self.errors.append(f"apply_patch {status if isinstance(status, str) else 'unknown'}: "
+                                   + (", ".join(paths) or "(no paths)"))
+                return
+            for path, change in changes.items():
+                if not isinstance(path, str) or not path:
+                    continue
+                self._touch(path)
+                if not isinstance(change, dict):
+                    continue
+                moved = change.get("move_path")
+                if isinstance(moved, str) and moved:
+                    self._touch(moved)
+                content = change.get("content")
+                if (change.get("type") == "add" and _PLAN_PATH_RE.search(path)
+                        and isinstance(content, str) and content.strip()):
+                    self.plan_write = content.strip()
+        elif kind == "CommandExecution":
+            self.tools["shell"] += 1
+            code = item.get("exit_code")
+            failed = item.get("status") == "failed" or (
+                isinstance(code, int) and not isinstance(code, bool) and code != 0)
+            if failed:
+                output = item.get("aggregated_output")
+                self.errors.append(_command_error(_command_text(item.get("command")), code,
+                                                  output if isinstance(output, str) else ""))
+        elif kind not in _NOT_TOOLS:
+            self.tools[kind] += 1
+
+    def _mcp(self, item: dict) -> None:
+        server, tool = item.get("server"), item.get("tool")
+        if not isinstance(server, str) or not isinstance(tool, str):
+            return
+        self.tools[f"mcp:{server}.{tool}"] += 1
+        result = item.get("result")
+        text = _mcp_result_text(result)
+        if server != _QUESTIONS_SERVER:
+            if isinstance(result, dict) and result.get("isError") is True and text.strip():
+                self.errors.append(text.strip())
+            return
+        try:
+            body = json.loads(text) if text else None
+        except (ValueError, RecursionError):
+            body = None
+        if not isinstance(body, dict):
+            if isinstance(result, dict) and result.get("isError") is True and text.strip():
+                self.errors.append(text.strip())
+            return
+        session = body.get("session_id")
+        if not isinstance(session, str) or not session:
+            return
+        if tool == _QUESTIONS_ASK:
+            self._remember_ask(session, item.get("arguments"))
+        answers = body.get("answers")
+        if isinstance(answers, dict):
+            for qid, answer in answers.items():
+                self._pair(session, qid, answer)
+
+    def _remember_ask(self, session: str, args: object) -> None:
+        if not isinstance(args, dict):
+            return
+        known = self._q_sessions.setdefault(session, {})
+        self._q_sessions.move_to_end(session)
+        while len(self._q_sessions) > _SESSION_LRU:
+            self._q_sessions.popitem(last=False)
+        for q in _list_of(args.get("questions")):
+            if not isinstance(q, dict) or not isinstance(q.get("id"), str):
+                continue
+            options = {o["id"]: o["label"] for o in _list_of(q.get("options"))
+                       if isinstance(o, dict) and isinstance(o.get("id"), str)
+                       and isinstance(o.get("label"), str)}
+            text = q.get("text").strip() if isinstance(q.get("text"), str) else ""
+            labels = [lbl for lbl in options.values() if lbl]
+            if labels:
+                text += " — options: " + " / ".join(labels)
+            known[q["id"]] = (text or q["id"], q.get("kind"), options)
+
+    def _pair(self, session: str, qid: object, answer: object) -> None:
+        if not isinstance(qid, str) or (session, qid) in self._q_paired:
+            return
+        question, _kind, options = self._q_sessions.get(session, {}).get(
+            qid, (qid, None, {}))
+        rendered = _render_answer(answer, options)
+        if rendered is None:
+            return
+        self._q_paired[(session, qid)] = None
+        while len(self._q_paired) > 4096:
+            self._q_paired.popitem(last=False)
+        self.qa.append((question, rendered))
+
+
+def _render_answer(answer: object, options: dict) -> str | None:
+    """One questions-server answer record as text (shapes from
+    `aitask_questions/store.py`). None when there is no answer to show."""
+    if not isinstance(answer, dict):
+        return None
+    other = answer.get("other_text")
+    if isinstance(other, str) and other.strip():
+        return "Other: " + other.strip()
+    value = answer.get("value")
+    if isinstance(value, list):
+        labels = [options.get(v, v) for v in value if isinstance(v, str)]
+        return "selected: " + (", ".join(labels) if labels else "(none)")
+    label = answer.get("label")
+    if isinstance(label, str) and label.strip():
+        note = answer.get("note")
+        return label.strip() + (f"\nnote: {note.strip()}"
+                                if isinstance(note, str) and note.strip() else "")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    raw = answer.get("raw")
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return "(no answer recorded)"
+
+
+TRANSCRIPT_EXTRACTORS = {"claudecode": ClaudeExtract, "codex": CodexExtract}
+
+
+def extract_transcript(path: object, extractor: type = ClaudeExtract
+                       ) -> tuple[ClaudeExtract, list[str]] | None:
+    """Parse the tail window of a transcript with ``extractor`` (a Claude
+    transcript by default, or a Codex rollout). None when unreadable."""
     opened = _open_source(path)
     if opened is None:
         return None
     fd, size = opened
     stats = {"lines_skipped": 0}
-    ext = ClaudeExtract()
+    ext = extractor()
     try:
         for raw in _iter_window_lines(fd, size, stats):
             ext.feed_line(raw)
@@ -1223,12 +1474,13 @@ def _cmd_build(args: list[str]) -> int:
             committed.append("capture")
 
         _delay("transcript")
-        if base["agent_kind"] == "claudecode":
-            parsed = extract_transcript(record.get("transcript_path"))
+        extractor = TRANSCRIPT_EXTRACTORS.get(base["agent_kind"])
+        if extractor is not None:
+            parsed = extract_transcript(record.get("transcript_path"), extractor)
             if parsed is not None and parsed[0].usable():
                 ext, ttrunc = parsed
                 sections = ext.sections()
-                sources = ["transcript:claudecode"]
+                sources = [f"transcript:{base['agent_kind']}"]
                 if capture is not None:
                     sections.append(capture_section(capture[0]))
                     sources.append("capture")

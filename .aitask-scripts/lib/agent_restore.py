@@ -91,7 +91,8 @@ a fresh `/aitask-pick` that can read a quoted digest of the frozen session:
   the agent the re-pick will ACTUALLY launch — read off the command's own
   ``env AITASK_AGENT_STRING=<v>`` prefix by :func:`repick_launch`, never the
   record's kind — must be a consumer (`CONTEXT_CONSUMER_KINDS`), and the
-  record's root must ship the consumer (`CONTEXT_CONSUMER_MARKERS`). A refusal
+  record's root must ship that kind's consumer (`CONTEXT_CONSUMER_MARKERS[kind]`,
+  plus the versioned tokens in `CONTEXT_CONSUMER_CAPABILITIES[kind]`). A refusal
   is ``RESTORE_FAILED:<id>|context_unsupported:<…>``; it never silently
   downgrades to a plain re-pick.
 * **Build + publish under the lease** (:func:`_prepare_context`): after the
@@ -137,8 +138,10 @@ Test seams, honoured **only** under ``AITASKS_TEST_MODE=1``:
 from __future__ import annotations
 
 import os
+import re
 import secrets
 import shlex
+import stat
 import subprocess
 import sys
 import time
@@ -231,18 +234,75 @@ ENV_AGENT_STRING = "AITASK_AGENT_STRING"
 #: (`aitask_repick_context.sh`) finds the handoff from RECORD + NONCE.
 ENV_CONTEXT = "AITASK_RESTORE_CONTEXT"
 
-#: The agents whose workflow consumes a prior-session digest. Claude Code only
-#: for now; t2392_5 decides Codex / OpenCode. Gated on the LAUNCH agent.
-CONTEXT_CONSUMER_KINDS = ("claudecode",)
+#: The agents whose workflow consumes a prior-session digest, gated on the
+#: LAUNCH agent. A kind enters only after a recorded live run in which a
+#: replacement of that kind read the digest (Codex: t2392_5). OpenCode and agy
+#: stay out until they have that proof (`aidocs/framework/agent_session_store.md`).
+CONTEXT_CONSUMER_KINDS = ("claudecode", "codex")
 
 #: What the record's own root must ship for a with-context re-pick to be
-#: useful: the agent-side helper and the workflow procedure that reads it. A
-#: root on an older framework has neither, and a digest nobody reads is only a
-#: privacy cost.
-CONTEXT_CONSUMER_MARKERS = (
-    ".aitask-scripts/aitask_repick_context.sh",
-    ".claude/skills/task-workflow/prior-session-context.md",
-)
+#: useful, PER LAUNCH KIND: the agent-side helper, the workflow procedure that
+#: reads it, and whatever that kind needs to reach the procedure. A root on an
+#: older framework lacks them, and a digest nobody reads is only a privacy cost.
+#: Codex renders its task-workflow from the same `.claude/skills/` procedure
+#: source, so that file is a Codex precondition too; Codex also needs its pick
+#: stub and its tool mapping. A kind with no entry here has no consumer.
+CONTEXT_CONSUMER_MARKERS: dict[str, tuple[str, ...]] = {
+    "claudecode": (
+        ".aitask-scripts/aitask_repick_context.sh",
+        ".claude/skills/task-workflow/prior-session-context.md",
+    ),
+    "codex": (
+        ".aitask-scripts/aitask_repick_context.sh",
+        ".claude/skills/task-workflow/prior-session-context.md",
+        ".agents/skills/aitask-pick/SKILL.md",
+        ".agents/skills/codex_tool_mapping.md",
+    ),
+}
+
+#: Versioned capability tokens a kind's destination files must CONTAIN, on top
+#: of existing. A file's presence proves only that the framework has the
+#: consumer, not that it has the consumer behaviour the kind's live proof ran
+#: against: a Codex destination with an older tool mapping lets a re-pick
+#: resume the frozen session's open question and skip Step 4, so it never
+#: reads the digest (t2392_5 live run 2). Each token sits beside the rule it
+#: certifies; changing that rule means bumping the token here and in the file.
+CONTEXT_CONSUMER_CAPABILITIES: dict[str, tuple[tuple[str, str], ...]] = {
+    "codex": (
+        (".agents/skills/codex_tool_mapping.md",
+         "ait-capability: repick-new-invocation-not-restart-v1"),
+        (".claude/skills/task-workflow/prior-session-context.md",
+         "ait-capability: repick-survey-line-verbatim-v1"),
+    ),
+}
+
+#: Upper bound on the bytes read from one capability file. The real files are
+#: a few KiB; anything larger is not a framework file and is refused.
+_CAPABILITY_READ_MAX = 512 * 1024
+
+
+def _file_has_token(path: str, token: str) -> bool:
+    """True when ``path`` is a regular file (no symlink) of bounded size that
+    contains ``token`` as a COMPLETE token: no token character (letter, digit,
+    ``_``, ``-``, ``.``) directly before or after it, so ``…-v10`` never
+    satisfies a ``…-v1`` requirement. Anything unreadable is "no"."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                     | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0))
+    except OSError:
+        return False
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > _CAPABILITY_READ_MAX:
+            return False
+        data = os.read(fd, _CAPABILITY_READ_MAX + 1)
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+    pattern = (rb"(?<![A-Za-z0-9_.-])" + re.escape(token.encode("utf-8"))
+               + rb"(?![A-Za-z0-9_.-])")
+    return re.search(pattern, data) is not None
 
 #: The handoff store's location variable (`repick_context.STORE_ENV`). A
 #: published handoff is readable only from the store it was written to, and the
@@ -400,9 +460,13 @@ def context_blocker(rec: dict, cmd: str | None, launch_agent: str) -> str:
     kind = agent_sessions.agent_kind_of(launch_agent)
     if kind not in CONTEXT_CONSUMER_KINDS:
         return f"context_unsupported:{kind or 'unknown'}"
+    markers = CONTEXT_CONSUMER_MARKERS.get(kind, ())
     root = rec.get("root", "")
-    if not root or not all(os.path.isfile(os.path.join(root, marker))
-                           for marker in CONTEXT_CONSUMER_MARKERS):
+    if not root or not markers or not all(os.path.isfile(os.path.join(root, marker))
+                                          for marker in markers):
+        return "context_unsupported:destination"
+    if not all(_file_has_token(os.path.join(root, rel), token)
+               for rel, token in CONTEXT_CONSUMER_CAPABILITIES.get(kind, ())):
         return "context_unsupported:destination"
     return ""
 

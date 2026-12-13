@@ -1,0 +1,5 @@
+{"timestamp": "2026-01-02T03:04:05.000Z", "type": "session_meta", "payload": {"id": "0000demo-0000-0000-0000-000000000001", "cwd": "/work/demo", "cli_version": "0.177.3", "source": "cli"}}
+{"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "<environment_context>ENVIRONMENT SHOULD NOT APPEAR</environment_context>"}]}}
+{"type": "response_item", "payload": {"type": "function_call", "name": "exec_command", "arguments": "{}", "call_id": "c1"}}
+{"type": "event_msg", broken json without a closing brace
+{"type": "turn_context", "payload": {"cwd": "/work/demo"}}

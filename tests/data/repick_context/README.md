@@ -2,7 +2,8 @@
 
 Fixtures for `tests/test_repick_context.py` and
 `tests/test_repick_context_cli.sh`, the tests of the prior-session digest
-builder `.aitask-scripts/lib/repick_context.py` (t2392_1).
+builder `.aitask-scripts/lib/repick_context.py` (t2392_1; the Codex rollout
+parser is t2392_5).
 
 **Every fixture is synthetic.** The text, paths, ids and timestamps were made
 up for these tests, and no real session content is committed. The fixtures
@@ -117,6 +118,70 @@ parser reads them from the documented Claude Code tool schema, and the
 fixtures exercise that schema. If real transcripts turn out to differ, update
 this table and the fixtures together.
 
+## Codex rollout survey (2026-12-13)
+
+The survey covered the 300 most recent Codex rollouts
+(`~/.codex/sessions/**/rollout-*.jsonl`, codex-cli 0.170–0.177.3) with the
+same counts-only method: 0 unparseable lines.
+
+| | median | p90 | max |
+|---|---|---|---|
+| file size | 2.4 MiB | 4.9 MiB | 20.7 MiB |
+| longest line in a file | 56 KiB | — | 2.9 MiB |
+
+The Claude window (16 MiB) and line limit (1 MiB) fit these sizes too.
+
+### What the parser reads
+
+Only `type: event_msg` records whose `payload.type` is `item_completed`. Each
+carries one `payload.item`, typed by `item.type`:
+
+| `item.type` | count | read | fields read |
+|---|---|---|---|
+| `CommandExecution` | 44785 | **yes** | `command` (a string, or an argv list `[shell, "-lc", script]`), `exit_code`, `status` (`completed` / `failed`), `aggregated_output` (last 2 KiB of a failure) |
+| `Reasoning` | 12437 | no | — |
+| `AgentMessage` | 6806 | **yes** | `content[]` blocks of type `Text`; `questions[]` (`title`, `options[]` strings) |
+| `UserMessage` | 2796 | **yes** | `content[]` blocks of type `text` — the typed input only |
+| `McpToolCall` | 351 | **yes** | `server`, `tool`, `arguments`, `result.content[].text`, `result.isError` |
+| `FileChange` | 290 | **yes** | `status`; `changes{<path>: {type: add, content} \| {type: update, unified_diff, move_path}}`. Only a `completed` patch counts as applied (all 425 in a later 600-rollout sample were); any other status is reported as a tool error and its paths and content never reach the files or plan sections |
+| `Extension`, `ImageView`, `SubAgentActivity`, `ContextCompaction` | < 200 each | counted only | — |
+
+`item_completed` is present in every sampled rollout from codex-cli 0.147 on.
+A few 0.140–0.146 rollouts lack it; they yield no usable records, so the digest
+falls back to the capture tail.
+
+### What it ignores, and why
+
+`response_item`, `turn_context`, `token_usage_record`, `world_state`,
+`compacted` and `session_meta` are never interpreted. `response_item` repeats
+each turn (reading it would count it twice) and its user messages carry
+injected text — AGENTS.md, `<environment_context>`, `<skill>` bodies — that
+the user never typed. Tools run through a code-mode `exec` tool whose input is
+JavaScript, so that layer has no per-tool names either.
+
+### Questions and answers
+
+Under Codex, workflow questions go through the `aitask_questions` MCP server.
+
+- `aitask_question_ask`: `arguments.questions[]` is `{id, kind, text,
+  options[{id, label, description}]}`.
+- Every result's `content[0].text` is a JSON object with `session_id`,
+  `state`, `pending[]` and `answers{<qid>: …}`. Answers arrive on later
+  `resume` / `consume` / `acknowledge` / `status` results of the same
+  `session_id`; each `(session_id, qid)` pair is recorded once.
+- Answer shapes (`.aitask-scripts/aitask_questions/store.py`) and how they
+  render, first match wins:
+
+  | answer | rendered |
+  |---|---|
+  | `other_text` set (`label: "Other"`) | `Other: <other_text>` |
+  | `value` is a list (`multi`, option ids in option order) | `selected: <label>, …`, or `selected: (none)` |
+  | `label` set (a listed choice) | `<label>`, plus `note: <note>` when set |
+  | `value` is a string (`text` kind) | the value |
+  | otherwise | `raw`, else `(no answer recorded)` |
+
+Answers render under `[tool-output]`, like every tool result.
+
 ## Files
 
 | file | purpose |
@@ -124,8 +189,11 @@ this table and the fixtures together.
 | `claude_basic.jsonl` | every extracted category once, plus records of types the parser does not read (`api-request-blob`, `permission-mode`, `attachment`) |
 | `claude_hostile.jsonl` | a tool result holding directives, a canary secret, forged tags, headings, fences, `> \| ` look-alikes, `\r` and U+2028 |
 | `claude_unusable.jsonl` | only unread record types plus one unparseable line (capture-fallback test) |
+| `codex_basic.jsonl` | a Codex rollout with every read item type and every answer shape once, a `failed` FileChange carrying proposed changes (the `multi` ask lists its option ids out of alphabetical order), plus ignored records (`response_item`, `turn_context`, `token_usage_record`, `Reasoning`, `compacted`) |
+| `codex_hostile.jsonl` | the hostile shapes inside a command's output, an Other answer and an agent message, plus an injected `response_item` user message |
+| `codex_unusable.jsonl` | a pre-0.147-shaped rollout: only ignored records plus one unparseable line |
 | `capture_basic.txt` | a short scrollback capture |
 | `capture_hostile.txt` | a capture holding the same hostile shapes |
 
-The large-transcript fixture is generated at test run time so megabytes are
+The large-transcript and large-rollout fixtures are generated at test run time so megabytes are
 not committed.

@@ -2101,11 +2101,11 @@ class RepickContextKeyTests(_AppCase):
         self.assertEqual([], self.tmux.run_shell_argvs())
 
     async def test_refusals_notify_and_dispatch_nothing(self):
-        """The REAL gate: a record that would relaunch as Codex, and a project
+        """The REAL gate: a record that would relaunch as OpenCode, and a project
         (the fixture's /tmp/proj) that ships no consumer."""
         cases = (
-            ("env AITASK_AGENT_STRING=codex/gpt5 codex '/aitask-pick 1705'",
-             "would relaunch as codex — use P"),
+            ("env AITASK_AGENT_STRING=opencode/glm opencode '/aitask-pick 1705'",
+             "would relaunch as opencode — use P"),
             (self.CMD, "this project has no consumer — use P"),
         )
         for cmd, text in cases:

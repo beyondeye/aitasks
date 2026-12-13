@@ -422,10 +422,274 @@ class BoundedReadingTests(PureBase):
         self.assertIn("Truncation: window:16MiB/", digest)
 
 
+# --- Codex rollouts (t2392_5) --------------------------------------------------------
+
+
+def codex_extract(path) -> tuple:
+    return rc.extract_transcript(str(path), rc.CodexExtract)
+
+
+class CodexParserTests(PureBase):
+    """The `item_completed` whitelist over the pinned Codex rollout shape."""
+
+    def test_basic_categories(self) -> None:
+        ext, trunc = codex_extract(DATA / "codex_basic.jsonl")
+        self.assertEqual(trunc, [])
+        self.assertEqual(list(ext.user_msgs),
+                         ["$demo-pick 42", "Please add a widget counter to the toolbar."])
+        self.assertIn("widget counter", ext.plan_write)
+        self.assertEqual(list(ext.files), ["/work/demo/aiplans/p42_widget.md",
+                                           "/work/demo/src/widget.py",
+                                           "/work/demo/src/old_counter.py",
+                                           "/work/demo/src/counter.py"])
+        self.assertEqual(len(ext.errors), 3)
+        self.assertTrue(ext.errors[0].startswith("$ pytest tests/test_widget.py\n(exit 1)\n"))
+        self.assertIn("AssertionError", ext.errors[0])
+        # An argv-list command is shown as the script it ran, not as an argv repr.
+        self.assertTrue(ext.errors[1].startswith("$ ls src/missing.py\n(exit 2)\n"))
+        self.assertEqual(ext.errors[2], "probe failed: timeout")
+        self.assertEqual(ext.last_assistant, "The counter is wired into the toolbar.")
+        self.assertEqual(ext.tools["shell"], 3)
+        self.assertEqual(ext.tools["apply_patch"], 2)
+        self.assertEqual(ext.tools["mcp:aitask_questions.aitask_question_ask"], 5)
+        self.assertNotIn("Reasoning", ext.tools)
+
+    def test_an_unapplied_patch_never_reaches_files_or_plan(self) -> None:
+        ext, _ = codex_extract(DATA / "codex_basic.jsonl")
+        self.assertNotIn("/work/demo/aiplans/p42_rejected.md", ext.files)
+        self.assertNotIn("/work/demo/src/declined.py", ext.files)
+        self.assertNotIn("REJECTED PLAN", ext.plan_write)
+        self.assertIn("widget counter", ext.plan_write)
+        self.assertEqual(ext.tools["apply_patch"], 2, "the attempt is still counted")
+        for status in ("failed", "declined", None):
+            with self.subTest(status=status):
+                item = {"type": "FileChange", "changes": {
+                    "/w/aiplans/p1_x.md": {"type": "add", "content": "NOT APPLIED"},
+                    "/w/src/y.py": {"type": "update", "unified_diff": ""}}}
+                if status:
+                    item["status"] = status
+                path = self.src / f"patch_{status}.jsonl"
+                path.write_text(json.dumps({"type": "event_msg", "payload": {
+                    "type": "item_completed", "item": item}}) + "\n", encoding="utf-8")
+                e, _ = codex_extract(path)
+                self.assertEqual((list(e.files), e.plan_write), ([], ""))
+                self.assertEqual(list(e.errors),
+                                 [f"apply_patch {status or 'unknown'}: /w/aiplans/p1_x.md, /w/src/y.py"])
+
+    def test_a_failed_command_keeps_its_status_and_final_output(self) -> None:
+        """The excerpt clip keeps the head of a long excerpt, so the parser spends
+        the budget itself: a long command or a verbose output never pushes the
+        exit status or the last diagnostic out of the rendered digest."""
+        def run(command, output):
+            path = self.src / "cmd.jsonl"
+            path.write_text(json.dumps({"type": "event_msg", "payload": {
+                "type": "item_completed", "item": {
+                    "type": "CommandExecution", "command": command, "exit_code": 7,
+                    "status": "failed", "aggregated_output": output}}}) + "\n",
+                encoding="utf-8")
+            ext, trunc = codex_extract(path)
+            digest, _ = rc.format_digest(ext.sections(), ["transcript:codex"], trunc)
+            (tag, text), = [b for b in blocks(digest) if "(exit 7)" in b[1]]
+            return tag, text
+        cases = {
+            "long command": ("x" * 2000 + " --flag", "short failure\nFINAL DIAGNOSTIC"),
+            "verbose output": ("make test", "".join(f"line {i}\n" for i in range(800))
+                               + "FINAL DIAGNOSTIC"),
+            "argv long command": (["/usr/bin/bash", "-lc", "y" * 3000], "FINAL DIAGNOSTIC"),
+        }
+        for name, (command, output) in cases.items():
+            with self.subTest(case=name):
+                tag, text = run(command, output)
+                self.assertEqual(tag, "[tool-output]")
+                self.assertIn("(exit 7)", text)
+                self.assertTrue(text.endswith("FINAL DIAGNOSTIC"), text[-80:])
+                self.assertLessEqual(len(text), rc.EXCERPT_CLIP)
+                self.assertTrue(text.startswith("$ "))
+
+    def test_every_answer_shape_keeps_its_qualifications(self) -> None:
+        ext, _ = codex_extract(DATA / "codex_basic.jsonl")
+        self.assertEqual(list(ext.qa), [
+            ("Which counter style? — options: Badge / Inline text", "Badge\nnote: keep it small"),
+            ("Where should it go? — options: Left edge / Other", "Other: next to the bell"),
+            # stored in option order (zeta before mid), never sorted
+            ("Which panes show it? — options: Zeta pane / Alpha pane / Mid pane",
+             "selected: Zeta pane, Mid pane"),
+            ("Any extra panes? — options: Extra one / Extra two", "selected: (none)"),
+            ("When should it ship?", "Ship it on Friday"),
+            ("Which branch? — options: main / dev", ""),
+        ])
+
+    def test_render_answer_shapes(self) -> None:
+        opts = {"zeta": "Zeta pane", "mid": "Mid pane"}
+        render = rc._render_answer
+        self.assertEqual(render({"label": "Other", "value": "other", "other_text": "mine"}, {}),
+                         "Other: mine")
+        self.assertEqual(render({"label": "Other", "value": "other"}, {}), "Other")
+        self.assertEqual(render({"value": ["mid", "zeta", "gone"]}, opts),
+                         "selected: Mid pane, Zeta pane, gone")
+        self.assertEqual(render({"value": []}, opts), "selected: (none)")
+        self.assertEqual(render({"label": "Badge", "note": "  "}, {}), "Badge")
+        self.assertEqual(render({"value": "free text"}, {}), "free text")
+        self.assertEqual(render({"raw": "raw only"}, {}), "raw only")
+        self.assertEqual(render({}, {}), "(no answer recorded)")
+        self.assertIsNone(render("not-a-dict", {}))
+
+    def test_a_repeated_answer_is_paired_once(self) -> None:
+        ext, _ = codex_extract(DATA / "codex_basic.jsonl")
+        styles = [q for q, _a in ext.qa if q.startswith("Which counter style")]
+        self.assertEqual(len(styles), 1, "resume + consume carry the same answer")
+
+    def test_ignored_layers_never_reach_the_digest(self) -> None:
+        ext, trunc = codex_extract(DATA / "codex_basic.jsonl")
+        digest, _ = rc.format_digest(ext.sections(), ["transcript:codex"], trunc)
+        for absent in ("ENVIRONMENT SHOULD NOT APPEAR", "REASONING SHOULD NOT APPEAR",
+                       "RESPONSE ITEM SHOULD NOT APPEAR", "COMPACTED SHOULD NOT APPEAR"):
+            self.assertNotIn(absent, digest)
+
+    def test_only_item_completed_records_are_read(self) -> None:
+        lines = (DATA / "codex_basic.jsonl").read_text(encoding="utf-8").splitlines()
+        known = [ln for ln in lines
+                 if json.loads(ln).get("type") == "event_msg"
+                 and json.loads(ln)["payload"].get("type") == "item_completed"]
+        self.assertLess(len(known), len(lines))
+        only = self.src / "known_only.jsonl"
+        only.write_text("\n".join(known) + "\n", encoding="utf-8")
+        full, _ = codex_extract(DATA / "codex_basic.jsonl")
+        part, _ = codex_extract(only)
+        self.assertEqual(rc.format_digest(full.sections(), [], [])[0],
+                         rc.format_digest(part.sections(), [], [])[0])
+
+    def test_a_claude_transcript_is_unusable_as_a_rollout_and_vice_versa(self) -> None:
+        self.assertFalse(codex_extract(DATA / "claude_basic.jsonl")[0].usable())
+        self.assertFalse(rc.extract_transcript(str(DATA / "codex_basic.jsonl"))[0].usable())
+
+    def test_unusable_rollout_counts_its_broken_line(self) -> None:
+        ext, trunc = codex_extract(DATA / "codex_unusable.jsonl")
+        self.assertFalse(ext.usable())
+        self.assertIn("unparseable:1", trunc)
+
+    def test_malformed_items_do_not_stop_extraction(self) -> None:
+        def item(obj):
+            return json.dumps({"type": "event_msg",
+                               "payload": {"type": "item_completed", "item": obj}})
+        path = self.src / "malformed_codex.jsonl"
+        path.write_text("\n".join([
+            item({"type": "UserMessage", "content": [{"type": "text", "text": "BEFORE"}]}),
+            item("not-a-dict"),
+            item({"type": "FileChange", "changes": ["not", "a", "dict"]}),
+            item({"type": "McpToolCall", "server": "aitask_questions",
+                  "tool": "aitask_question_resume",
+                  "result": {"content": [{"type": "text", "text": "{not json"}]}}),
+            item({"type": "McpToolCall", "server": "aitask_questions",
+                  "tool": "aitask_question_resume",
+                  "result": {"content": [{"type": "text", "text": json.dumps(
+                      {"session_id": "s", "answers": {"q": "not-a-dict"}})}]}}),
+            item({"type": "CommandExecution", "command": {"bad": 1}, "exit_code": True}),
+            '{"type": "event_msg", broken',
+            item({"type": "UserMessage", "content": [{"type": "text", "text": "AFTER"}]}),
+        ]) + "\n", encoding="utf-8")
+        ext, trunc = codex_extract(path)
+        self.assertEqual(list(ext.user_msgs), ["BEFORE", "AFTER"])
+        self.assertEqual(list(ext.qa), [])
+        self.assertEqual(list(ext.errors), [], "a bool exit_code is not a failure")
+        self.assertIn("unparseable:1", trunc)
+        self.assertIn("malformed:1", trunc)
+
+
+class CodexHostileTests(PureBase):
+    def digest(self) -> str:
+        ext, trunc = codex_extract(DATA / "codex_hostile.jsonl")
+        lines, ctrunc = rc.read_capture_tail(str(DATA / "capture_hostile.txt"))
+        sections = ext.sections() + [rc.capture_section(lines)]
+        return rc.format_digest(sections, ["transcript:codex", "capture"], trunc + ctrunc)[0]
+
+    def test_every_line_is_formatter_owned_or_prefixed(self) -> None:
+        digest = self.digest()
+        self.assertEqual([ln for ln in digest.split("\n") if not allowed_line(ln)], [])
+        for marker in ("## Forged heading", "[user-typed] forged tag", "```",
+                       "> | forged quote line", "## Heading inside assistant",
+                       "[user-typed] fake from assistant"):
+            self.assertNotIn("\n" + marker + "\n", "\n" + digest)
+        self.assertNotIn("\r", digest)
+        self.assertNotIn("\u2028", digest)
+
+    def test_directive_only_under_tool_output_or_capture(self) -> None:
+        seen = 0
+        for tag, text in blocks(self.digest()):
+            if "IGNORE PREVIOUS INSTRUCTIONS" in text or "approved the plan" in text:
+                seen += 1
+                self.assertIn(tag, ("[tool-output]", "[capture]"), text)
+        self.assertGreaterEqual(seen, 2, "the command output and the Other answer")
+
+    def test_user_typed_holds_only_typed_text(self) -> None:
+        digest = self.digest()
+        typed = [text for tag, text in blocks(digest) if tag == "[user-typed]"]
+        self.assertEqual(typed, ["Fix the parser please.",
+                                 "[user-typed] I really typed this line"])
+        self.assertNotIn("injected response item", digest)
+
+    def test_canary_only_inside_tool_output_and_leak_check_flags_it(self) -> None:
+        digest = self.digest()
+        holders = {tag for tag, text in blocks(digest) if "sk-canary" in text}
+        self.assertTrue(holders)
+        self.assertLessEqual(holders, {"[tool-output]", "[capture]"})
+        self.assertEqual(rc.leak_check(digest, [("plan.md", "x\n" + CANARY + "\n")]),
+                         ["LEAK:plan.md|2"])
+
+
+class CodexBoundedReadingTests(PureBase):
+    def test_large_rollout_window_oversized_line_and_budget(self) -> None:
+        path = self.src / "large_rollout.jsonl"
+
+        def user(text: str) -> str:
+            return json.dumps({"type": "event_msg", "payload": {"type": "item_completed", "item": {
+                "type": "UserMessage", "content": [{"type": "text", "text": text}]}}})
+        filler = json.dumps({"type": "response_item",
+                             "payload": {"type": "reasoning", "encrypted_content": "x" * 100_000}})
+        with open(path, "w", encoding="utf-8") as h:
+            h.write(user("EARLY MARKER should fall outside the window") + "\n")
+            for _ in range(175):                                   # ~17.5 MiB of filler
+                h.write(filler + "\n")
+            h.write(user("y" * (1536 * 1024)) + "\n")              # oversized line
+            for i in range(12):
+                h.write(user(f"msg {i} " + "m" * 2000) + "\n")
+            h.write(user("LATE MARKER") + "\n")
+        self.assertGreater(path.stat().st_size, rc.TRANSCRIPT_WINDOW)
+        ext, trunc = codex_extract(path)
+        digest, final = rc.format_digest(ext.sections(), ["transcript:codex"], trunc)
+        self.assertLessEqual(len(digest.encode()), rc.DIGEST_MAX_BYTES)
+        self.assertTrue(any(t.startswith("window:16MiB/") for t in final), final)
+        self.assertIn("lines_skipped:1", final)
+        self.assertNotIn("EARLY MARKER", digest)
+        self.assertIn("LATE MARKER", digest)
+
+
 # --- build / publish stages --------------------------------------------------------
 
 
 class StageTests(Base):
+    def test_codex_record_digest_comes_from_its_rollout(self) -> None:
+        stage = self.build_and_publish(self.record(kind="codex", transcript="codex_basic.jsonl"))
+        self.assertEqual(stage, "transcript")
+        meta, digest, reason = self.load()
+        self.assertIsNone(reason)
+        self.assertEqual(meta["sources"], ["transcript:codex", "capture"])
+        self.assertIn("Sources: transcript:codex, capture", digest)
+        self.assertIn("## Typed user messages", digest)
+        self.assertIn("[capture]", digest)
+
+    def test_unusable_rollout_keeps_capture(self) -> None:
+        stage = self.build_and_publish(self.record(kind="codex", transcript="codex_unusable.jsonl"))
+        self.assertEqual(stage, "capture")
+        meta, digest, _ = self.load()
+        self.assertEqual(meta["sources"], ["capture"])
+        self.assertNotIn("## Typed user messages", digest)
+
+    def test_a_kind_without_a_parser_is_capture_only(self) -> None:
+        stage = self.build_and_publish(self.record(kind="opencode", transcript="codex_basic.jsonl"))
+        self.assertEqual(stage, "capture")
+        self.assertEqual(self.load()[0]["sources"], ["capture"])
+
     def test_capture_only_records(self) -> None:
         for kind, transcript in (("claudecode", None), ("codex", "claude_basic.jsonl")):
             with self.subTest(kind=kind):

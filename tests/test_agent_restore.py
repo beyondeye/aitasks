@@ -2248,12 +2248,29 @@ def tearDownModule():
     agent_restore._spawn_sweep = _REAL_SPAWN_SWEEP
 
 
-def _consumer_root(tmp: str, *, markers=agent_restore.CONTEXT_CONSUMER_MARKERS) -> str:
-    """A project root shipping the context consumer (both markers, or ``markers``)."""
+# Every kind's markers, deduplicated. Accepts a flat tuple too, so the gate
+# tests still import against a pre-per-kind module (the negative control).
+_MARKER_SETS = agent_restore.CONTEXT_CONSUMER_MARKERS
+_ALL_CONSUMER_MARKERS = tuple(dict.fromkeys(
+    m for kind_markers in (_MARKER_SETS.values() if isinstance(_MARKER_SETS, dict)
+                           else (_MARKER_SETS,)) for m in kind_markers))
+
+
+_CAPABILITY_TOKENS: dict[str, list[str]] = {}
+for _rel, _token in (t for kind_caps in getattr(agent_restore, "CONTEXT_CONSUMER_CAPABILITIES",
+                                                {}).values() for t in kind_caps):
+    _CAPABILITY_TOKENS.setdefault(_rel, []).append(_token)
+
+
+def _consumer_root(tmp: str, *, markers=_ALL_CONSUMER_MARKERS, tokens: bool = True) -> str:
+    """A project root shipping ``markers`` (default: every kind's consumer),
+    each carrying its capability tokens unless ``tokens`` is false."""
     for rel in markers:
         path = Path(tmp) / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("x\n", encoding="utf-8")
+        body = "x\n" + ("".join(f"<!-- {t} -->\n" for t in _CAPABILITY_TOKENS.get(rel, []))
+                        if tokens else "")
+        path.write_text(body, encoding="utf-8")
     return tmp
 
 
@@ -2280,8 +2297,8 @@ class TestContextGate(unittest.TestCase):
     def test_a_blank_string_is_judged_by_what_the_default_launches(self):
         rec = _rec(root=self.root, agent_string="", agent_kind="claudecode")
         _, _, reason, _ = self._gate(
-            rec, "env AITASK_AGENT_STRING=codex/gpt5 codex '/aitask-pick 1705'")
-        self.assertEqual("context_unsupported:codex", reason)
+            rec, "env AITASK_AGENT_STRING=opencode/glm opencode '/aitask-pick 1705'")
+        self.assertEqual("context_unsupported:opencode", reason)
         _, _, reason, _ = self._gate(rec, _PICK_CMD)
         self.assertEqual("", reason, "a default that resolves to claudecode passes")
 
@@ -2289,20 +2306,184 @@ class TestContextGate(unittest.TestCase):
         _, agent, reason, _ = self._gate(_rec(root=self.root), "claude '/aitask-pick 1705'")
         self.assertEqual(("", "context_unsupported:unknown_launch_agent"), (agent, reason))
 
-    def test_codex_and_opencode_launches_are_refused(self):
-        for string in ("codex/gpt5", "opencode/glm"):
+    def test_a_codex_launch_passes(self):
+        self.assertIn("codex", agent_restore.CONTEXT_CONSUMER_KINDS)
+        _, agent, reason, _ = self._gate(
+            _rec(root=self.root, agent_string="codex/gpt5", agent_kind="codex"),
+            "env AITASK_AGENT_STRING=codex/gpt5 codex '/aitask-pick 1705'")
+        self.assertEqual(("", "codex/gpt5"), (reason, agent))
+
+    def test_opencode_and_agy_launches_are_refused(self):
+        for string in ("opencode/glm", "agy/gem3"):
             with self.subTest(string=string):
                 _, _, reason, _ = self._gate(
                     _rec(root=self.root, agent_string=string),
                     f"env AITASK_AGENT_STRING={string} x '/aitask-pick 1705'")
                 self.assertEqual(f"context_unsupported:{string.split('/')[0]}", reason)
 
+    def test_a_codex_launch_with_only_the_claude_markers_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _consumer_root(tmp, markers=agent_restore.CONTEXT_CONSUMER_MARKERS["claudecode"])
+            _, _, reason, _ = self._gate(
+                _rec(root=root, agent_string="codex/gpt5"),
+                "env AITASK_AGENT_STRING=codex/gpt5 codex '/aitask-pick 1705'")
+        self.assertEqual("context_unsupported:destination", reason)
+
     def test_a_root_missing_either_marker_is_refused_as_destination(self):
-        for keep in agent_restore.CONTEXT_CONSUMER_MARKERS:
-            with self.subTest(keep=keep), tempfile.TemporaryDirectory() as tmp:
-                root = _consumer_root(tmp, markers=(keep,))
+        claude = agent_restore.CONTEXT_CONSUMER_MARKERS["claudecode"]
+        for missing in claude:
+            keep = tuple(m for m in claude if m != missing)
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as tmp:
+                root = _consumer_root(tmp, markers=keep)
                 _, _, reason, _ = self._gate(_rec(root=root), _PICK_CMD)
                 self.assertEqual("context_unsupported:destination", reason)
+
+    def test_the_claudecode_markers_are_unchanged(self):
+        self.assertEqual(agent_restore.CONTEXT_CONSUMER_MARKERS["claudecode"], (
+            ".aitask-scripts/aitask_repick_context.sh",
+            ".claude/skills/task-workflow/prior-session-context.md"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _consumer_root(tmp, markers=agent_restore.CONTEXT_CONSUMER_MARKERS["claudecode"])
+            _, _, reason, _ = self._gate(_rec(root=root), _PICK_CMD)
+        self.assertEqual("", reason, "the claudecode markers alone still admit a Claude re-pick")
+
+    def test_markers_are_judged_per_launch_kind(self):
+        """Codex renders from the Claude procedure source, and also needs its own
+        stub and tool mapping; a Claude re-pick needs none of the Codex files."""
+        codex_cmd = "env AITASK_AGENT_STRING=codex/gpt5 codex '/aitask-pick 1705'"
+        codex = agent_restore.CONTEXT_CONSUMER_MARKERS["codex"]
+        claude = agent_restore.CONTEXT_CONSUMER_MARKERS["claudecode"]
+        self.assertLessEqual(set(claude), set(codex))
+        self.assertIn(".agents/skills/aitask-pick/SKILL.md", codex)
+        self.assertIn(".agents/skills/codex_tool_mapping.md", codex)
+        rec = _rec(agent_string="codex/gpt5")
+        with unittest.mock.patch.object(agent_restore, "CONTEXT_CONSUMER_KINDS",
+                                        ("claudecode", "codex")):
+            with tempfile.TemporaryDirectory() as tmp:
+                rec["root"] = _consumer_root(tmp, markers=claude)
+                self.assertEqual("context_unsupported:destination",
+                                 self._gate(rec, codex_cmd)[2],
+                                 "a Codex launch with only the Claude markers")
+            for missing in codex:
+                keep = tuple(m for m in codex if m != missing)
+                with self.subTest(missing=missing), tempfile.TemporaryDirectory() as tmp:
+                    rec["root"] = _consumer_root(tmp, markers=keep)
+                    self.assertEqual("context_unsupported:destination",
+                                     self._gate(rec, codex_cmd)[2])
+            with tempfile.TemporaryDirectory() as tmp:
+                rec["root"] = _consumer_root(tmp, markers=codex)
+                self.assertEqual("", self._gate(rec, codex_cmd)[2])
+        with tempfile.TemporaryDirectory() as tmp:
+            only_codex = tuple(m for m in codex if m not in claude)
+            root = _consumer_root(tmp, markers=only_codex)
+            self.assertEqual("context_unsupported:destination",
+                             self._gate(_rec(root=root), _PICK_CMD)[2],
+                             "a Claude launch with only the Codex-only markers")
+
+    _CODEX_CMD = "env AITASK_AGENT_STRING=codex/gpt5 codex '/aitask-pick 1705'"
+
+    def _codex_reason(self, root: str) -> str:
+        return self._gate(_rec(root=root, agent_string="codex/gpt5"), self._CODEX_CMD)[2]
+
+    def test_a_codex_destination_needs_the_capability_tokens(self):
+        """Presence is not enough: an older framework ships every Codex file
+        but not the not-a-restart rule its live proof ran against."""
+        caps = agent_restore.CONTEXT_CONSUMER_CAPABILITIES["codex"]
+        self.assertEqual({rel for rel, _t in caps},
+                         {".agents/skills/codex_tool_mapping.md",
+                          ".claude/skills/task-workflow/prior-session-context.md"})
+        codex = agent_restore.CONTEXT_CONSUMER_MARKERS["codex"]
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual("context_unsupported:destination",
+                             self._codex_reason(_consumer_root(tmp, markers=codex, tokens=False)))
+        for rel, token in caps:
+            with self.subTest(without=token), tempfile.TemporaryDirectory() as tmp:
+                root = _consumer_root(tmp, markers=codex)
+                (Path(root) / rel).write_text("x\n", encoding="utf-8")
+                self.assertEqual("context_unsupported:destination", self._codex_reason(root))
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual("", self._codex_reason(_consumer_root(tmp, markers=codex)))
+
+    def test_the_shipped_files_without_their_tokens_are_refused(self):
+        """The control with the real files: this checkout's own Codex consumer
+        files pass, and the same files with only the token lines removed (the
+        pre-fix framework's shape) are refused."""
+        codex = agent_restore.CONTEXT_CONSUMER_MARKERS["codex"]
+        for strip in (False, True):
+            with self.subTest(stripped=strip), tempfile.TemporaryDirectory() as tmp:
+                for rel in codex:
+                    text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+                    if strip:
+                        text = "\n".join(line for line in text.split("\n")
+                                         if "ait-capability:" not in line)
+                    dst = Path(tmp) / rel
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    dst.write_text(text, encoding="utf-8")
+                self.assertEqual("context_unsupported:destination" if strip else "",
+                                 self._codex_reason(tmp))
+
+    def test_each_token_sits_beside_the_rule_it_certifies(self):
+        rules = {
+            ".agents/skills/codex_tool_mapping.md": "is **not** a restart",
+            ".claude/skills/task-workflow/prior-session-context.md": "Display this line **verbatim**",
+        }
+        for rel, token in agent_restore.CONTEXT_CONSUMER_CAPABILITIES["codex"]:
+            with self.subTest(file=rel):
+                text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+                self.assertEqual(1, text.count(token))
+                after = text[text.index(token):][:1200]
+                self.assertIn(rules[rel], after, "the token must precede its rule")
+
+    def test_a_token_must_match_completely(self):
+        """A later version sharing the prefix (`-v10` for `-v1`) or a longer
+        token name never satisfies the requirement; surrounding punctuation of
+        the shipped comment form does."""
+        codex = agent_restore.CONTEXT_CONSUMER_MARKERS["codex"]
+        caps = agent_restore.CONTEXT_CONSUMER_CAPABILITIES["codex"]
+        variants = {
+            "v10": lambda t: t + "0",
+            "suffixed": lambda t: t + "-draft",
+            "dotted": lambda t: t + ".1",
+            "prefixed": lambda t: "x" + t,
+        }
+        for name, change in variants.items():
+            with self.subTest(variant=name), tempfile.TemporaryDirectory() as tmp:
+                root = _consumer_root(tmp, markers=codex, tokens=False)
+                for rel, token in caps:
+                    (Path(root) / rel).write_text(f"x\n<!-- {change(token)} -->\n", encoding="utf-8")
+                self.assertEqual("context_unsupported:destination", self._codex_reason(root))
+        for form in ("<!-- {t} (note) -->", "{t}", "({t})", "<!-- {t} -->"):
+            with self.subTest(form=form), tempfile.TemporaryDirectory() as tmp:
+                root = _consumer_root(tmp, markers=codex, tokens=False)
+                for rel, token in caps:
+                    (Path(root) / rel).write_text("x\n" + form.format(t=token) + "\n",
+                                                  encoding="utf-8")
+                self.assertEqual("", self._codex_reason(root))
+
+    def test_a_symlinked_capability_file_is_refused(self):
+        codex = agent_restore.CONTEXT_CONSUMER_MARKERS["codex"]
+        rel = ".agents/skills/codex_tool_mapping.md"
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
+            root = _consumer_root(tmp, markers=codex)
+            real = Path(other) / "mapping.md"
+            real.write_text((Path(root) / rel).read_text(encoding="utf-8"), encoding="utf-8")
+            (Path(root) / rel).unlink()
+            (Path(root) / rel).symlink_to(real)
+            self.assertEqual("context_unsupported:destination", self._codex_reason(root))
+
+    def test_claudecode_needs_no_capability_token(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _consumer_root(tmp, markers=agent_restore.CONTEXT_CONSUMER_MARKERS["claudecode"],
+                                  tokens=False)
+            self.assertEqual("", self._gate(_rec(root=root), _PICK_CMD)[2])
+
+    def test_a_consumer_kind_without_markers_is_refused_as_destination(self):
+        cmd = "env AITASK_AGENT_STRING=opencode/glm x '/aitask-pick 1705'"
+        with unittest.mock.patch.object(agent_restore, "CONTEXT_CONSUMER_KINDS",
+                                        ("claudecode", "opencode")):
+            self.assertEqual("context_unsupported:destination",
+                             self._gate(_rec(root=self.root, agent_string="opencode/glm"),
+                                        cmd)[2])
 
     def test_no_task_id_and_no_command(self):
         self.assertEqual("no_task_id", agent_restore.context_blocker(
@@ -2314,10 +2495,10 @@ class TestContextGate(unittest.TestCase):
         note = agent_restore.context_refusal_note
         self.assertIn("this project has no consumer — use P",
                       note("context_unsupported:destination", "P"))
-        self.assertIn("would relaunch as codex — use P",
-                      note("context_unsupported:codex", "P"))
+        self.assertIn("would relaunch as opencode — use P",
+                      note("context_unsupported:opencode", "P"))
         self.assertIn("is unknown", note("context_unsupported:unknown_launch_agent", "P"))
-        self.assertNotIn("use ", note("context_unsupported:codex", ""))
+        self.assertNotIn("use ", note("context_unsupported:opencode", ""))
 
 
 class _CtxStore(_RecordingStore):
@@ -2435,7 +2616,7 @@ class TestContextRestoreGateAndCli(_CtxRestoreHarness, unittest.TestCase):
 
     def test_every_refusal_writes_nothing(self):
         for rec, why in (
-            (self.ctx_rec(agent_string="codex/gpt5"), "context_unsupported:codex"),
+            (self.ctx_rec(agent_string="opencode/glm"), "context_unsupported:opencode"),
             (self.ctx_rec(root=tempfile.gettempdir()), "context_unsupported:destination"),
         ):
             with self.subTest(why=why):
@@ -2466,13 +2647,13 @@ class TestContextRestoreGateAndCli(_CtxRestoreHarness, unittest.TestCase):
             self.assertFalse(restore.called)
             restore.return_value = agent_restore.RestoreResult(
                 _RID, False, "context_unsupported",
-                f"RESTORE_FAILED:{_RID}|context_unsupported:codex")
+                f"RESTORE_FAILED:{_RID}|context_unsupported:opencode")
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 rc = agent_restore.main(["restore", _RID, "--repick", "--with-context"])
         self.assertEqual(1, rc)
         restore.assert_called_once_with(_RID, repick=True, session=None, with_context=True)
-        self.assertEqual(f"RESTORE_FAILED:{_RID}|context_unsupported:codex\n", buf.getvalue())
+        self.assertEqual(f"RESTORE_FAILED:{_RID}|context_unsupported:opencode\n", buf.getvalue())
 
 
 class TestContextBuildUnderTheLease(_CtxRestoreHarness, unittest.TestCase):

@@ -127,7 +127,7 @@ plan yet.
      relaunch as …", "the agent the re-pick would launch is unknown" or "this
      project has no consumer" is about the summary alone, and a plain re-pick
      still works. For example,
-     `Re-pick with context is not available: this record would relaunch as codex — use P`.
+     `Re-pick with context is not available: this record would relaunch as opencode — use P`.
      If the message names a key, press it: **P**, or the key you bound to
      re-pick instead.
    - `Re-pick with context is not available: preflight:<error>` means the
@@ -138,8 +138,8 @@ plan yet.
      re-pick as well. Restore with **R** for the first. After the second, no
      re-pick of either kind can start for this record.
 
-   Only a re-pick that launches Claude Code, into a project that has the part
-   of the framework that reads the summary, can take a summary.
+   Only a re-pick that launches Claude Code or Codex, into a project that has
+   the part of the framework that reads the summary, can take a summary.
 3. Otherwise the re-pick runs like **P**, and the header settles on the usual
    result. The viewer never tells you whether the summary was read.
 4. Look at the new agent's own output. It says

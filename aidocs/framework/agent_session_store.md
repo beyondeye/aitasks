@@ -149,9 +149,52 @@ launch agent from that command's own leading `env AITASK_AGENT_STRING=<v>`
 token (the wrapper prints it from the value it built the command with, t1850).
 `context_blocker` gates on that string — never on the record's stored kind,
 which only chooses the digest source — against `CONTEXT_CONSUMER_KINDS`
-(`("claudecode",)`) and `CONTEXT_CONSUMER_MARKERS` in the record's root. A
+(`("claudecode", "codex")`) and that kind's entry in
+`CONTEXT_CONSUMER_MARKERS`, which must all be files in the record's root. A
 second resolver call could name a different agent than the one launched.
-Adding a kind requires a live end-to-end check for that agent (t2392_5).
+
+The markers are per kind because the consumers differ. Both need the helper
+(`aitask_repick_context.sh`) and the procedure source
+(`.claude/skills/task-workflow/prior-session-context.md`), because Codex renders
+its task-workflow from that same source. Codex also needs its pick stub
+(`.agents/skills/aitask-pick/SKILL.md`) and its tool mapping
+(`.agents/skills/codex_tool_mapping.md`). A kind with no entry has no consumer.
+
+Presence is not enough for Codex: an older framework ships all four files
+without the rules its live run depended on. `CONTEXT_CONSUMER_CAPABILITIES`
+lists versioned `ait-capability:` tokens that must appear in the destination's
+own copies. The token `repick-new-invocation-not-restart-v1` sits in the tool
+mapping beside the not-a-restart rule, and `repick-survey-line-verbatim-v1` sits
+in the procedure beside the survey-line rule. A file that is a symlink, is not a
+regular file, or is larger than 512 KiB counts as missing its token. A token
+matches only as a whole: a letter, digit, `_`, `-` or `.` directly before or
+after it fails the match, so `…-v10` never satisfies a `…-v1` requirement. Changing
+either rule means bumping its token in the file and in the constant together;
+`tests/test_agent_restore.py` checks that each token sits just before its rule.
+
+**Digest source.** The record's kind picks the parser
+(`repick_context.TRANSCRIPT_EXTRACTORS`): a Claude Code JSONL transcript, or a
+Codex rollout, read only at its `event_msg` / `item_completed` layer (the pinned
+shape and why the other layers are ignored: `tests/data/repick_context/README.md`).
+Any other kind, or a transcript with no usable records, gets the capture tail.
+
+**Adding a kind** requires a recorded live run in which a replacement of that
+kind read the digest; rendered procedure text is not proof. Codex's run
+(t2392_5) checked that the restore variables reach the agent's shell, that
+`status` / `show` / `release` run unprompted under its `workspace-write`
+sandbox against a store with the default store's sandbox permissions, that the
+digest tags the typed reply `[user-typed]` and the questions-server answer
+`[tool-output]`, that the survey line is shown, that a prior answer is asked
+again with "Previously answered" on the chosen option only, and that the
+handoff is released. The Codex tool mapping says a new skill invocation is not
+a restart: without that rule a re-picked Codex can resume the frozen session's
+open question through `aitask_question_outstanding` and skip Step 4, so it never
+reads the digest.
+
+**OpenCode and agy stay out.** Neither has a transcript parser, so their digest
+would be the capture tail only; OpenCode records no session through a hook, and
+its restore is `resume_unsupported:opencode`. Neither has a live run. Adding
+them is the follow-up task t2508.
 
 ### Cleanup rules
 

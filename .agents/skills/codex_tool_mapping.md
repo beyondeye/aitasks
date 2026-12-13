@@ -136,8 +136,13 @@ question is still open:
 what they want. `invalidated` means a bound file changed or the step was
 reopened: ask again with a new `opening`.
 
+<!-- ait-capability: repick-new-invocation-not-restart-v1 (agent_restore.CONTEXT_CONSUMER_CAPABILITIES: bump both when this rule changes) -->
 **After a restart or lost context**, call `aitask_question_outstanding` with
-the `workflow` to recover open `session_id`s instead of asking again. With more
+the `workflow` to recover open `session_id`s instead of asking again. A new
+skill invocation — `$aitask-pick <id>`, including a re-pick of a frozen agent
+— is **not** a restart: run the skill from its first step. Recover a question
+only when the workflow reaches the checkpoint it belongs to, and never let an
+open question from an earlier session skip the steps before it. With more
 than one row, match the `checkpoint` and, for a skill without a task, the
 `run` (rows carry it; pass `run` to list only yours); never guess. A row under `retired` is a
 question that was open and has been voided since (a bound file changed): it
