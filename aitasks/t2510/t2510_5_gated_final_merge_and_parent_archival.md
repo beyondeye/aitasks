@@ -80,3 +80,30 @@ one slice of it. The rules every slice must respect:
 - New `tests/test_integration_final_merge.sh` with assertion-level attribution: pending child, unsynced branch and failing check each block; target advanced and a child created while approval was open each restart with nothing merged; a child creation **from a linked worktree** during finalization (batch, draft finalize, manual-verification seeder) blocks and is then refused as landed; **failure injection right after the fast-forward and before the landing record** (marker-gated seam): a re-pick promotes the intent and archives without a second merge, a child creation is refused; an intent whose merge never happened is cleared and a child admitted; `merge.ff=false` still lands exactly the verified commit and an ordinary `begin` under the same setting is unchanged; recovery **from a different session** before cleanup and after branch removal both reach archival; `recover-cleanup` reports `BUSY` against a live holder and refuses unlanded commits; direct `aitask_archive.sh <parent>` and `--status Done` before landing are refused; a dirty root leaves the parent in flight; the whole path with a non-default `integration_branch`.
 - Race tests must not pass vacuously: each asserts the blocked side really waited.
 - The step-1 characterization test, `bash tests/test_merge_broker_rendered_verdicts.sh`, `bash tests/test_merge_lock_broker.sh`, `./.aitask-scripts/aitask_skill_verify.sh`, `shellcheck` on touched scripts.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2510** id=2026-12-13T16:09:00Z.5d2d6598d955e55546da4e1d from=t2510 at=2026-12-13T16:09:00Z base=27f2f9e526020bd24d1b0211c34f746bd0e8f268 base_branch=main dirty=yes host=omg16
+>
+> | Design change requested by the user on 2026-12-13, after the t2510 plan and this
+> | task's description/plan were written (advisory context for planning this task —
+> | re-verify against the parent plan before acting on it).
+> | 
+> | The two workflow-written records `integration_intent` and `integration_landed`
+> | are to be CONSOLIDATED INTO ONE frontmatter field. The parent plan
+> | (aiplans/p2510_parent_integration_branch_for_child_tasks.md) and this task's
+> | "Shared design" block still describe two fields and say "five fields"; treat
+> | that as superseded: four fields in total (integration_branch, integration_base,
+> | integration_target, plus the one record).
+> | 
+> | The user did not specify the field's name or encoding. One shape that keeps the
+> | semantics of the plan's Final merge steps 3-4 and the Reconcile rule is a single
+> | record carrying a state, e.g. `integration_landing: <intent|landed> <full sha> @
+> | YYYY-MM-DD HH:MM` — "intent" written before the fast-forward, rewritten in place
+> | to "landed" after it; reconcile promotes intent to landed when the target
+> | contains the commit, or clears the field when it does not. That shape is a
+> | suggestion from the planning session, not a decision: t2510_1 owns the field
+> | and should settle name and encoding with the user.
+> | 
+> | For this task specifically: final-land writes the record as intent before begin and rewrites the same field to landed after MERGE_OK (one field, two commits); reconcile, the landed-parent refusal in child creation, recover-cleanup's --landed input and the archive entry guard (INTEGRATION_NOT_LANDED) all key off the state in that one field — an intent-state record must never satisfy the archive guard. The failure-injection test (after the fast-forward, before the record) becomes: field still says intent while the target contains the commit.
