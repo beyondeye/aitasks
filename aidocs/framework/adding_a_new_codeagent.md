@@ -405,18 +405,260 @@ When adding a new agent:
      in the branch counters via `model_stats_store.overlay_rows`; any new
      reader of counters must do the same, never read them from the file)
    - `aitask_add_model.sh` for `add-json` mutation
-   - `lib/model_supersessions.json` / `lib/model_supersession.py`:
-     per-agent supersession lineage (the `ait upgrade` model-upgrade
-     offers), written by `aitask_add_model.sh promote-config` and
-     `record-supersession`; add
-     the agent to `STRICT_AGENTS` if its ids are provider-qualified (as
-     opencode's are)
+   - `lib/model_supersession.py`: which models are offered as successors
+     of superseded defaults, and which lineages may be recorded. The new
+     agent has a naming decision to make here; see §3a.
 3. **Refresh flow:** `aitask-refresh-code-models` is the supported way
    to populate the file from upstream sources (opencode is currently
    provider-gated and discovered via the CLI; other agents are added
    manually via `aitask_add_model.sh add-json`). Decide which path your
    new agent uses and document it under "Supported agents" in
    `aitask_add_model.sh`'s help text (§10 below).
+
+### 3a. Model supersession registry
+
+`.aitask-scripts/lib/model_supersessions.json` records, per agent, which
+model replaced which. Each entry is an edge `old -> new`, for example
+codex `gpt5_6_sol -> gpt6_sol`, stored as
+`"gpt5_6_sol": {"by": "gpt6_sol", "source": "..."}` under
+`agents.codex`. `ait upgrade` (`check_superseded_model_defaults` in
+`install.sh`), `ait codeagent check-superseded` and the settings TUI's
+Agent Defaults tab read it to offer the newer model to every operation
+in a project that is still configured with the old one.
+
+The module docstring of
+[`.aitask-scripts/lib/model_supersession.py`](../../.aitask-scripts/lib/model_supersession.py)
+is the source of truth for the semantics. In summary:
+
+- An edge is global for its agent: every operation that uses `old`, in
+  both the project layer (`codeagent_config.json`) and the per-user layer
+  (`codeagent_config.local.json`), is offered `new`. Edges never cross
+  agents.
+- A chain is followed to its end. The offer is the furthest successor
+  that the project's `models_<agent>.json` registers and does not mark
+  `status: unavailable` (`offer_target`). A model on a cycle gets no
+  offer.
+- Recording `A -> B` also records `A_1m -> B_1m` when
+  `sibling_eligibility` allows it (both siblings registered and offerable,
+  that is not `status: unavailable`; the old one not a seed default; no
+  conflicting edge or cycle). An unavailable old sibling gets
+  `SKIPPED:sibling_unregistered` while the base edge is still recorded.
+  Only the literal `_1m` suffix
+  (`SIBLING_SUFFIX`) is handled: an agent that names its context-size
+  variants differently gets no derived edges.
+- An edge stays within one model line (`family()`). For an agent in
+  `STRICT_AGENTS` the variant (`variant()`) must match as well, unless
+  the edge records why it changes tier in `variant_change`.
+
+The table is framework-owned: it ships in `.aitask-scripts/` and is
+replaced on every upgrade. Edges are written only in the framework
+repository, by `aitask_add_model.sh promote-config` and
+`record-supersession`, through the one guarded edge-adder `_declare`.
+Without `seed/codeagent_config.json`, `record-supersession` refuses to
+run and `promote-config` records nothing (`SKIPPED:no_seed`).
+
+Offers need nothing per agent. `load_registries` finds every
+`aitasks/metadata/models_<agent>.json`, so `install.sh`, `ait codeagent
+check-superseded` and the settings TUI pick up a new agent
+automatically.
+
+#### The seed invariant
+
+`seed/codeagent_config.json` never defaults to a model that has a
+successor, so a fresh install is never offered a switch.
+`ShippedTableTests.test_seed_invariant_and_sibling_completeness` in
+`tests/test_model_supersession.py` enforces it: `seed_violations`,
+`missing_sibling_edges` and `find_offers` over the seed must all come
+back empty. The recorder keeps it true:
+
+- `promote-config` records the seed values it replaces as predecessors
+  of the promoted model, and refuses with `BLOCKED:partial` when a
+  replaced model is still the seed default of another operation;
+- `record-supersession` refuses an old model that is still a seed
+  default (`BLOCKED:in_seed`);
+- both refuse a result that leaves any seed default superseded
+  (`BLOCKED:seed_invariant`).
+
+`promote-config --no-supersession` skips the recording and with it all
+three checks, so it can make a seed default of a model the table already
+supersedes. Before using it, check that the model it promotes has no
+successor (no `agents.<agent>.<model>` key in
+`lib/model_supersessions.json`). `ShippedTableTests` reports a violation
+afterwards, but the recorder does not.
+
+#### Deciding how the agent's model names split into lines
+
+`family()` and `variant()` split a model name with one of two rules:
+
+- Default rule (every agent not in `STRICT_AGENTS`): the line is the
+  name's leading letters (`_FAMILY_RE`, `[a-z]+`) and the variant is
+  always empty. `opus5_5` gives line `opus`; `gpt5_6_sol` gives `gpt`.
+- `STRICT_AGENTS` rule (today only `opencode`): `_split_prefixed`
+  treats the first `_` token as the provider. The line is the provider
+  plus the alphabetic tokens before the first token that carries a
+  digit, and the variant is the alphabetic tokens after the version.
+  `opencode_gpt_5_4_mini` gives line `opencode_gpt`, variant `mini`.
+  When the token that carries the digit comes first after the provider,
+  its leading letters join the line: `opencode_qwen3_5_plus` gives line
+  `opencode_qwen`, variant `plus`.
+
+Measured splits:
+
+| Name | Default rule (line, variant) | `STRICT_AGENTS` rule (line, variant) |
+|---|---|---|
+| `claude_opus_5_5_high` | `claude`, `""` | `claude_opus`, `high` |
+| `claude_sonnet_5_5_low` | `claude`, `""` | `claude_sonnet`, `low` |
+| `gemini_4_hydrogen_high` | `gemini`, `""` | `gemini`, `hydrogen_high` |
+| `gpt5_6_sol` (codex) | `gpt`, `""` | `gpt5`, `sol` |
+| `gpt6_sol` (codex) | `gpt`, `""` | `gpt6_sol`, `""` |
+| `gpt6_1_sol` (codex) | `gpt`, `""` | `gpt6`, `sol` |
+| `gemini_3_pro_256k` | `gemini`, `""` | `gemini`, `pro` |
+
+What the table shows:
+
+- The default rule keeps one line per leading word. A catalogue that
+  puts the vendor first (`claude_opus_…`, `claude_sonnet_…`) becomes one
+  line per vendor, and a tier or effort suffix is invisible, so an
+  opus-to-sonnet or a high-to-low edge reads as the same line.
+- The strict rule assumes a provider prefix. On names without one, the
+  result depends on the token shape. A bump within one major version
+  keeps the split (`gpt5_5_sol -> gpt5_6_sol` is `gpt5`, `sol` on both
+  sides). A major bump changes the line (`opus4_8 -> opus5` is `opus4`
+  to `opus5`). Whether a minor-version token is present changes the
+  split itself (`gpt6_sol` against `gpt6_1_sol` above). Applied to the
+  shipped table, 4 of the 14 claudecode edges and 7 of the 12 codex
+  edges would read as a change of line or variant.
+- Neither rule keeps a token that carries a digit after the version:
+  `gemini_3_pro_256k` and `gemini_3_pro_1m` split identically under both
+  rules.
+
+Choose deliberately, from the agent's real model names:
+
+1. List the predecessor pairs the agent's catalogue should be able to
+   record, and the pairs that must never be recorded (another vendor,
+   another line, another tier, another context size).
+2. Run this naming check on both lists (from the repository root;
+   replace the example pairs, which are codex's):
+
+   ```bash
+   printf '%s\n' "gpt5_5_sol gpt5_6_sol" "gpt5_6_sol gpt6_sol" "gpt5_5 gpt5_6_sol" |
+   PYTHONPATH=.aitask-scripts/lib python3 -c '
+   import sys, model_supersession as m
+   for line in sys.stdin:
+       old, new = line.split()
+       for rule, a in (("default", None), ("strict", "opencode")):
+           lo, ln = m.family(old, a), m.family(new, a)
+           vo, vn = m.variant(old, a), m.variant(new, a)
+           verdict = "ok" if lo == ln and vo == vn else ("line differs" if lo != ln else "variant differs")
+           print(f"{old} -> {new} [{rule}]: ({lo},{vo!r}) -> ({ln},{vn!r}) {verdict}")
+   '
+   ```
+
+   Passing `"opencode"` previews the strict rule because the two
+   functions only test membership in `STRICT_AGENTS`. The check compares
+   how the parser splits two names, nothing more. It does not run the
+   recorder or the contract test, and it cannot see a token the parser
+   drops.
+3. Pick the rule under which every pair from the first list reads `ok`
+   (or differs only in a tier change you mean to record with a reason)
+   and every pair from the second list reads as differing.
+   Multi-vendor catalogues and tier or effort suffixes are the usual
+   reasons the default rule is too loose. The check decides whether the
+   strict rule fits the names.
+4. If neither rule satisfies both lists, do not record the affected
+   edges until that is fixed: change the registry names, or open a task
+   to extend `_split_prefixed` / `family()`. This happens when a
+   forbidden pair reads `ok` under both rules, like the `256k` / `1m`
+   pair above. It also happens when each rule fails a different list:
+   to allow `gpt5_6_sol -> gpt6_sol` and forbid the tier change
+   `gpt5_5 -> gpt5_6_sol`, the default rule accepts the forbidden pair
+   and the strict rule refuses the intended one.
+
+A pair that the check reports as differing meets three different gates:
+
+- Recorder, agent in `STRICT_AGENTS`: refused with `BLOCKED:family`, or
+  `BLOCKED:variant` unless a reason is recorded. An old model the
+  registry does not list at all is refused with `BLOCKED:unlisted_old`.
+- Recorder, any other agent: a change of line is recorded with
+  `WARN:family`. The variant is always empty, so a tier change is not
+  seen at all.
+- Contract test: `test_every_edge_meets_the_contract` runs
+  `edge_contract_problems` over the shipped table. It rejects a change of
+  line for every agent, and a change of variant without
+  `variant_change`. An edge a non-strict agent recorded with
+  `WARN:family` therefore fails this test.
+
+Tier changes for an agent in `STRICT_AGENTS`: only `record-supersession`
+accepts `--variant-change "<reason>"` (stored on the edge as
+`variant_change`). `promote-config` has no such flag, so a promotion
+whose implied edge changes tier is refused with `BLOCKED:variant`. For a
+manually registered strict agent, move the seed defaults with
+`promote-config --no-supersession`, after checking that the promoted
+model has no successor (see "The seed invariant"). Once the predecessor is no longer
+any seed default (otherwise `BLOCKED:in_seed`), record the edge with
+`record-supersession --agent <a> --old <old> --new <new> --variant-change "<reason>"`.
+opencode, the only strict agent today, has no promotion path, so this
+does not arise for it.
+
+#### Touchpoints for a new agent
+
+| Site | What to do |
+|---|---|
+| `STRICT_AGENTS` in `lib/model_supersession.py` | Add the agent if the decision above says so. The module docstring and the comment on `STRICT_AGENTS` name opencode; keep them accurate. |
+| `lib/model_supersessions.json` | Nothing to seed. The first recorded edge creates `agents.<agent>`. The key is the agent-string name (`^[a-z]+$`, e.g. `claudecode`), the same name as in `models_<agent>.json`. |
+| `seed/models_<agent>.json` | List both ends of every edge, at any status. The contract test checks edges against the `seed/models_*.json` registries, not against `aitasks/metadata/`. |
+| `aitask_add_model.sh` | A manually registered agent goes in `SUPPORTED_AGENTS` (§10); `promote-config` and `record-supersession` then accept it. For a CLI-discovered agent, `record-supersession` passes `validate_agent "$agent" --allow-opencode`, and that carve-out matches the literal `opencode`: widen it (§10). |
+| `.claude/skills/aitask-refresh-code-models/supersession-lineages.md` | Step 1 holds one candidate rule per agent (which registered model it proposes as the predecessor). Add the new agent's rule, consistent with the split chosen above. |
+| `.claude/skills/aitask-add-model/SKILL.md` | The Lineage question proposes candidates that share the new model's leading letters, which is the default rule. Revisit it for a manually registered agent in `STRICT_AGENTS`. |
+| `tests/test_model_supersession.py` | `ShippedTableTests` needs no change: it reads every `seed/models_*.json`. Add the agent's own split cases: a `FamilyTests`-style case for a strict agent, or an assertion in `test_other_agents_keep_leading_letters_and_no_variant` for a default one. |
+| `tests/test_add_model.sh` | For a CLI-discovered agent, add a `record-supersession` acceptance case like Test 15 (opencode). |
+| `tests/test_install_superseded_models.sh`, `tests/test_install_superseded_prompt_pty.py`, `tests/test_settings_superseded_models.py` | Nothing per agent: they test the offer mechanism with claudecode and opencode fixtures. |
+
+#### When an existing agent changes its model-id format
+
+The line and variant split and every edge use registry `name`s, so a
+change that only alters the `cli_id` (the raw id passed to the CLI)
+leaves the table alone. A change that renames registry entries does not.
+opencode derives each `name` from its `cli_id` (`convert_to_model_name`
+in `aitask_opencode_models.sh`), so an id-format change such as OpenCode
+2.x's `provider/model#variant` (t2498) renames its models. For renamed
+models:
+
+1. Re-run the naming check on each `old name -> new name` pair and on
+   the existing lineage pairs written with the new names.
+2. Keep the old names registered (`status: unavailable`) and keep every
+   existing edge keyed by its old name. A project whose default still
+   names an old model is offered a switch only through an edge keyed by
+   that name. Renaming the key by hand passes the contract test, but that
+   project then gets no offer.
+3. Move every seed default to the new names first.
+   `record-supersession` refuses an old name that is still a seed default
+   (`BLOCKED:in_seed`).
+4. Record `old name -> new name` with `record-supersession` only for a
+   renamed model that has no successor in the table, the end of its
+   chain. A renamed model that already has a successor is refused
+   (`BLOCKED:conflict`) and needs no rename edge: its chain already leads
+   to the renamed chain end, and an offer follows the chain to its
+   furthest offerable model.
+5. Record the existing lineage again among the new names
+   (`new predecessor -> new successor`), so a project that is already
+   on a new name gets the same offers.
+6. A rename edge is held to the same contract as any other edge. If the
+   naming check reads an `old name -> new name` pair as differing and no
+   recorded `variant_change` can cover it (a change of line), no edge
+   can carry the rename. Projects still on those old names then get no
+   offer. Before the rename ships, open a task for that case: either
+   extend the split so the pair reads as the same line, or migrate those
+   defaults explicitly.
+7. Keep every name an edge still uses in `seed/models_<agent>.json`, at
+   any status. Removing one makes the contract test report `unlisted_old`
+   or `unlisted_new`.
+8. Run `tests/test_model_supersession.py`: `ShippedTableTests` checks the
+   edge contract, the canonical file format and the seed invariant.
+   Then check, with `offer_target`, that each old name still offers the
+   new model you expect.
+
+This is one of the runtime-coupling sites listed in §24.
 
 ---
 
@@ -766,7 +1008,8 @@ needs the matching special cases instead:
 - `validate_agent()`: the opencode carve-out and its refusal messages;
 - `cmd_record_supersession`'s `validate_agent "$agent" --allow-opencode`
   call: an internal argument, not a user flag, that lets a
-  CLI-discovered agent's lineage be recorded;
+  CLI-discovered agent's lineage be recorded (it matches the literal
+  `opencode`; see §3a);
 - the claudecode-only guard in `promote-default-agent-string`;
 - the `record-supersession` help paragraph on opencode lineages.
 
@@ -1526,7 +1769,8 @@ agent's names to confirm none remain, see §23g):
   `aitask-shadow/concern-format.md`: `{% if agent == "opencode" %}`
   branches and OpenCode-specific rules.
 - `.claude/skills/aitask-refresh-code-models/supersession-lineages.md`:
-  per-agent lineage rules.
+  per-agent lineage rules; add the new agent's candidate rule to step 1
+  (§3a).
 - `.claude/skills/aitask-learn-skill/generate.md`: per-agent tree
   detection.
 - `.claude/skills/aitask-gate-template/SKILL.md`: the
@@ -1651,7 +1895,7 @@ whenever a supported agent's CLI changes its major version or its TUI.
 |---|---|---|
 | Launch argv (flags, prompt passing, model selection) | `get_cli_binary` / `get_model_flag` (`lib/agent_string.sh`), `build_invoke_command` (`aitask_codeagent.sh`), the per-agent `case` in `aitask_skillrun.sh`, headless invocations of the pre-rendered variants | §2a, §6c, §6d, §1e |
 | Resume support | the `raw` / `batch-review` arm's `--resume-session` handling, `lib/agent_restore.py` | §6c |
-| Model discovery and id format | `aitask_opencode_models.sh` (parses the CLI's model listing), the `cli_id` shapes keyed by `lib/stats_data.py`, the suffix match in `aitask_resolve_detected_agent.sh`, `lib/model_supersession.py` | §2c, §3, §5 |
+| Model discovery and id format | `aitask_opencode_models.sh` (parses the CLI's model listing), the `cli_id` shapes keyed by `lib/stats_data.py`, the suffix match in `aitask_resolve_detected_agent.sh`, `lib/model_supersession.py` (the line and variant split of model names) | §2c, §3, §3a, §5 |
 | Config, permission and rules formats | the seeds (§20c, §20d), the setup merge helpers (§17c), and the touchpoint readers in `lib/allowlist_effective.py` (§13); a format change must keep reader and writer in step | §13, §17c, §20 |
 | Skill, command and instruction discovery | the agent's skill / command roots (§1, §16) and how `.<agent>/instructions.md` is loaded (§17b, §20a); verify inside a live session, not only by listing files | §1, §16, §17b |
 | TUI rendering | prompt patterns (§7) and readiness / composer geometry (§7b). Re-measure them from live captures: a stale working-indicator pattern makes a busy agent read as at rest, the fail-open direction for Enter injection | §7, §7b |
