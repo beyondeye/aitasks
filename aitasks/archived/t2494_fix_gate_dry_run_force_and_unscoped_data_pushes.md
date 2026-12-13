@@ -1,9 +1,11 @@
 ---
 priority: medium
+risk_code_health: medium
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [skills, gates]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -15,7 +17,8 @@ anchor: 2464
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-11 12:34
-updated_at: 2026-12-13 15:08
+updated_at: 2026-12-13 21:55
+completed_at: 2026-12-13 21:55
 ---
 
 ## Origin
@@ -59,3 +62,14 @@ t2476 fixed stale skill statements. Review rounds found:
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-13T13:08:11Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-13T19:55:32Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:d4233694f730b191
+
+> **✅ gate:risk_evaluated** run=2026-12-13T19:55:32Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2494/risk_evaluated_2026-12-13T19:55:32Z-risk_evaluated-a1.log`
