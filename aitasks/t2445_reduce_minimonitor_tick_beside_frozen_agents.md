@@ -45,3 +45,20 @@ Per-instance CPU for a minimonitor beside a frozen pane before and after, on an 
 > | From t2437: the arms with frozen placeholders allow no conclusion, because no unfrozen arm ran in the same round and drift between rounds (up to 1.0) exceeds the difference seen. The live sample was not grouped by frozen neighbour either. You deferred to the t2437 ranking: it ranks t2449 (per-tick forks, 45-61% at 8 clients) first and t2450 (idle badge, 26% on idle panes) second; both apply beside frozen agents too, and neither replaces a slower tick there. Halving the tick saved 36-39% in general.
 > | 
 > | Source: aidocs/benchmarks/monitor_cpu/results_t2437.md (commit bff3a03ef). Figures are percent of one core on a synthetic workload (12 fake agents, shared mode, Python status server, one Linux host) and are upper bounds from remove-the-work switches. Advisory context from the t2437 investigation, not an instruction. New tasks from it: t2449 (stop per-tick tmux forks in a subscribed minimonitor), t2450 (coarser idle badge).
+
+> **✉ note:t2484** id=2026-12-13T13:52:35Z.a5ccd92d94f96876918c50b5 from=t2484 at=2026-12-13T13:52:35Z base=89cd85c6ae162cf36e5fbcb826bce91fbb2c7a51 base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2484 (archived, partial). Benchmark-only evidence; no live window was captured, so nothing here is proven about the 1.5% busy state.
+> | 
+> | Source: `aidocs/benchmarks/monitor_cpu/results_t2484.md` (commit 89cd85c6a), sections "Real stacks: isolated benchmark" and "Host states measured".
+> | 
+> | 1. Live, quiet state, recorder only (2026-12-13 09:31-09:42, load 1.5-5.0, no sampler): 30 monitors of this checkout beside frozen placeholders used 0.40% of a core each (main thread 0.27, other threads 0.12). Nothing changes beside a frozen placeholder, so this is the cost t2445 targets. The recorder cannot say what the CPU is spent on.
+> | 
+> | 2. Isolated benchmark (4 monitors beside 12 quiet agents, 240 s, 13:17-13:21, load 4.8-6.2; main thread 0.207% of a core per monitor). The agents were quiet, not frozen, so this is a nearby case, not t2445's own:
+> |    - refresh tick: estimated 38% of main-thread CPU (0.078 [0.074-0.136]); by the bounds it is not ordered above painting (0.031 [0.030-0.092]).
+> |    - wrapper counters, measured, inclusive of callees, 1989 ms main-thread CPU in all: `_build_list_entries` 413 ms (of which `_agent_card_text` 229), `gate._entry_for` 174, `_plan_in_place_list_update` 153, `_apply_list_updates` 72, `_kick_shared_filter_read` 108.
+> |    - read mix inside the tick (shares of reads, not CPU): list entries and card text 32%, task and gate lookups 19%, marks 11%, list diff and widget update 10%, tmux queries made by the client 10%.
+> | 
+> | Reading, mine and unproven for the frozen case: most tick CPU goes to rebuilding and diffing a list that did not change.
+> | 
+> | A cheap before/after for t2445 that needs no root: `python3 aidocs/benchmarks/monitor_cpu/live_series.py record --detach` reads every minimonitor's own CPU per thread role every 5 s (`stop` ends it). Compare monitors beside frozen placeholders before and after the change, same load range.
