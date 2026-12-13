@@ -7,7 +7,7 @@ status: Ready
 labels: [task-workflow, worktree, git]
 anchor: 600
 created_at: 2026-12-13 12:39
-updated_at: 2026-12-13 12:39
+updated_at: 2026-12-13 12:43
 ---
 
 Let a parent task that splits into children own one integration branch. Each
@@ -81,6 +81,101 @@ upgrade passes.
    the profile reference. Port the skill changes to the Codex and OpenCode trees
    in follow-up tasks, as CLAUDE.md requires.
 
+## Design decisions to settle in planning
+
+This changes the core task-workflow procedure, not one step of it. The
+decisions below each come with a recommended answer. Planning confirms or
+overturns each one with the user before any code is written, and records the
+result in the plan. If the result is too large for one task, split it into
+children along these decisions.
+
+### D1. How a child finds its parent's integration branch
+
+The child must find the branch on its own, at pick time and again on every
+resume, without anyone retyping a branch name.
+
+- **Where the declaration lives.** Recommended: in the **parent's frontmatter**,
+  as a single source, e.g. `integration_branch:` plus `integration_target:`.
+  It is written when the parent is split, or set on the parent beforehand.
+  Children look it up from the parent; it is never copied into each child's
+  frontmatter, so children created later inherit it too and nothing goes stale.
+  A new frontmatter field: follow `aidocs/framework/aitasks_extension_points.md`.
+- **Where the lookup runs.** Recommended: one helper, e.g.
+  `resolve <task_id>` printing `INTEGRATION:<branch>|<target>|parent=<id>` or
+  `NONE`, called in exactly two places:
+  - Step 5, **before** the profile's `create_worktree` / `base_branch` /
+    `output_branch` are read;
+  - Re-entry Routing's branch resolution.
+
+  No other step re-derives it.
+- **Precedence.** Recommended: the parent's declaration beats the profile and
+  any interactive answer, and the workflow displays that it did, e.g.
+  "Parent t600 declares integration branch X; using it as base and output".
+- **What the plan header records.** The child's plan header records the
+  branch as `Base branch:` / `Output branch:`, plus a marker naming the parent,
+  so a resume under another profile keeps the mode.
+- **Header and parent disagree on resume.** This happens when the declaration
+  was removed or changed since the child was planned. Recommended: stop and
+  ask; never pick one silently.
+- **Where the child's code is written.** The main checkout stays on `main`, so a
+  child can never work on "the current branch" there. Decide between:
+  - **(a)** each child gets its own worktree cut from the integration branch,
+    and is merged into it inside a dedicated **integration worktree**, which
+    owns that branch, so the shared root's `DIRTY_TREE` state does not matter;
+  - **(b)** children work directly in the one integration worktree, with no
+    per-child branch and no per-child merge.
+
+  Recommended: (a), because it is the only one that supports parallel children
+  (`no_sibling_dep`). (b) is simpler if parallel children are ruled out.
+- **Cross-repo children.** Children assigned to another repository cannot share
+  this branch. Recommended: refuse the combination at split time, with a clear
+  message.
+
+### D2. Follow-ups spawned while a child is in flight
+
+Steps 8b (upstream defect), 8c (manual verification) and 8d (risk mitigation),
+the QA and review skills, verification failures and carry-overs can all create
+tasks while a child is being finished. Where such a task's code lands depends
+on what it is about:
+
+- **About code that exists only on the integration branch**: manual
+  verification of the child's change, a mitigation of a risk in it, or a fix
+  for a failed check of it. This cannot land on `main` before the final merge,
+  because the code it touches is not there yet.
+- **About code already on `main`**: for example an upstream defect in an
+  unrelated helper. This should land on `main` on its own and not wait for the
+  integration.
+
+Recommended:
+
+- **Integration-only follow-ups become new children of the integration
+  parent.** They then inherit the branch through D1, and the final merge's
+  "every child Done" condition waits for them. This reuses existing machinery
+  instead of adding a second membership field.
+- **Follow-ups about code on `main` stay standalone** and land on `main`.
+- **Follow-ups that must touch integration code but must not block the final
+  merge** (nice-to-haves) are standalone tasks that `depend` on the parent.
+  They are picked after the final merge has landed, so they work on `main`.
+- **Each spawn site offers the three routes,** with a default by kind:
+  `manual_verification`, `risk_mitigation` and `verification_failure` default to
+  child; `upstream_defect` defaults to standalone. The user can override.
+  Every spawn site uses one shared routing helper, so no site carries its own
+  copy of the rule.
+- **Child numbering.** A follow-up added as a child takes the next free child
+  number, never an in-between one. Decide its sibling dependency: it normally
+  depends on the child that spawned it.
+
+### D3. When the parent is archived
+
+Today `aitask_archive.sh` archives the parent automatically when its last child
+is archived (`PARENT_ARCHIVED:`). That is a metadata step only: with an
+integration branch, it would mark the parent Done while its work is still off
+`main`.
+
+Recommended: for an integration parent, archiving the last child leaves the
+parent in flight. The parent is archived only by its own final-merge step (item
+5 above), after the merge has landed.
+
 ## Relevant files
 
 - `.claude/skills/task-workflow/SKILL.md` (Step 5, Step 7 fork, Step 9,
@@ -90,6 +185,9 @@ upgrade passes.
   `.aitask-scripts/aitask_merge_task.sh`
 - `.claude/skills/task-workflow/merge-target-sync.md`,
   `.claude/skills/task-workflow/remote-drift-check.md`
+- `.claude/skills/task-workflow/upstream-followup.md`, `manual-verification-followup.md`,
+  `risk-mitigation-followup.md`, `task-creation-batch.md` (follow-up routing, D2)
+- `aidocs/framework/aitasks_extension_points.md` (new frontmatter field, D1)
 - `.aitask-scripts/aitask_task_worktree.sh`, `aitask_plan_externalize.sh`,
   `aitask_archive.sh` (parent archival when the last child finishes)
 - `.claude/skills/task-workflow/profiles.md`
@@ -107,4 +205,13 @@ upgrade passes.
   keeps the integration-branch behaviour.
 - Tests cover inheritance, the child merge that leaves the root untouched, the
   gated final merge, and the dirty-root refusal.
+- A child picked or resumed under any profile finds the parent's integration
+  branch through the one resolver (D1), and says so. A header that disagrees
+  with the parent stops the workflow instead of choosing silently.
+- A follow-up spawned while a child is in flight is routed by D2:
+  - an integration-only follow-up becomes a child, and the final merge waits
+    for it;
+  - a follow-up about code on `main` lands on `main`;
+  - a non-blocking follow-up waits for the merge through its `depends`.
+- The parent is not archived until its final merge lands (D3).
 - Tasks without the declaration behave exactly as today.
