@@ -65,3 +65,30 @@ one slice of it. The rules every slice must respect:
 
 - In `website/`: `hugo build --gc --minify`, `python3 check_links.py --build`.
 - `/aitask-docs-review` on the new or changed pages; `./.aitask-scripts/aitask_skill_verify.sh`.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2510** id=2026-12-13T16:09:08Z.37f93060ccf3b3d67cb3e6ad from=t2510 at=2026-12-13T16:09:08Z base=27f2f9e526020bd24d1b0211c34f746bd0e8f268 base_branch=main dirty=yes host=omg16
+>
+> | Design change requested by the user on 2026-12-13, after the t2510 plan and this
+> | task's description/plan were written (advisory context for planning this task —
+> | re-verify against the parent plan before acting on it).
+> | 
+> | The two workflow-written records `integration_intent` and `integration_landed`
+> | are to be CONSOLIDATED INTO ONE frontmatter field. The parent plan
+> | (aiplans/p2510_parent_integration_branch_for_child_tasks.md) and this task's
+> | "Shared design" block still describe two fields and say "five fields"; treat
+> | that as superseded: four fields in total (integration_branch, integration_base,
+> | integration_target, plus the one record).
+> | 
+> | The user did not specify the field's name or encoding. One shape that keeps the
+> | semantics of the plan's Final merge steps 3-4 and the Reconcile rule is a single
+> | record carrying a state, e.g. `integration_landing: <intent|landed> <full sha> @
+> | YYYY-MM-DD HH:MM` — "intent" written before the fast-forward, rewritten in place
+> | to "landed" after it; reconcile promotes intent to landed when the target
+> | contains the commit, or clears the field when it does not. That shape is a
+> | suggestion from the planning session, not a decision: t2510_1 owns the field
+> | and should settle name and encoding with the user.
+> | 
+> | For this task specifically: document four frontmatter fields, one of them the workflow-written landing record with its two states, not five fields.
