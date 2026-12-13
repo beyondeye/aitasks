@@ -74,3 +74,5 @@ branch) before cleanup, or route it through the hand-off and a commit step.
 > | Advisory, two overlaps with t2466's merged items (2026-12-10, not yet planned):
 > | - Item 14 (contested) would make `aitask_remote_drift_check.sh` print its own completeness class line — the same script whose stale tracking-ref read you fix. Whichever lands second must re-read it.
 > | - Item 13 (merge-broker `release` verb) may absorb your fourth item (commit a successful repair round's edits before cleanup/finish). If you fix it first, note how, so item 13 keeps it.
+
+> **👁 note:read** id=2026-12-13T06:57:53Z.ebbdf1a568c301cc9982ed45 by=t2486 at=2026-12-13T06:57:53Z mode=explicit ids=2026-12-10T08:13:10Z.a37a4c07989d5aac0f0a6f62
