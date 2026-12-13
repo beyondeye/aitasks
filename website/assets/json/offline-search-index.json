@@ -1,0 +1,32 @@
+{{- /*
+  Project override of Docsy v0.14.3's assets/json/offline-search-index.json.
+
+  Why: Hugo 0.156 removed .Site.AllPages, and Docsy up to v0.15.0 still ranges
+  over it here, so with `offlineSearch = true` the site fails to build on any
+  Hugo >= 0.156. This copy is Docsy v0.14.3's template, changed in one place:
+  .Site.AllPages -> .Site.Pages. The two select the same pages only while the
+  site has a single language (en); a second language would need its pages added.
+
+  Temporary: the Hugo/Docsy upgrade task removes this file. Verify that removal
+  with this file ABSENT: rebuild with the upgraded pair and check that a known
+  offline-search query finds the expected page. While present, this file shadows
+  the upgraded theme's own template, so a check run with it proves nothing.
+*/ -}}
+{{- $.Scratch.Add "offline-search-index" slice -}}
+{{- range where .Site.Pages ".Params.exclude_search" "!=" true -}}
+{{- /* We have to apply `htmlUnescape` again after `truncate` because `truncate` applies `html.EscapeString` if the argument is not HTML. */ -}}
+{{- /* Individual taxonomies can be added in the next line by add '"taxonomy-name" (.Params.taxonomy-name | default "")' to the dict (as seen for categories and tags). */ -}}
+{{- $.Scratch.Add
+    "offline-search-index"
+    (dict
+        "ref" .RelPermalink
+        "title" .Title
+        "categories" (.Params.categories | default "")
+        "tags" (.Params.tags | default "")
+        "description" (.Description | default "")
+        "body" (.Plain | htmlUnescape)
+        "excerpt" ((.Description | default .Plain) | htmlUnescape | truncate (.Site.Params.offlineSearchSummaryLength | default 70) | htmlUnescape)
+    )
+-}}
+{{- end -}}
+{{- $.Scratch.Get "offline-search-index" | jsonify -}}

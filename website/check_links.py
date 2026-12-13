@@ -82,13 +82,24 @@ HERE = Path(__file__).resolve().parent
 # --- Controls -------------------------------------------------------------
 # All are keyed on pre-existing site content, never on anything a repair edits.
 CTL_EXTRACT_PAGE = "docs/tuis/board/index.html"
-CTL_EXTRACT_HREF = "how-to/#how-to-mark-tasks"   # unquoted + relative + fragment
+# One source link, `[How to Mark Tasks](how-to/#how-to-mark-tasks)`, rendered
+# unquoted with a fragment. Hugo < 0.156 keeps it page-relative; newer Hugo
+# writes it root-relative, so it carries the base path:
+# `<base_path>docs/tuis/board/how-to/#how-to-mark-tasks`. Both forms are
+# accepted (ctl_extract_hrefs); a page with neither still fails the control.
+CTL_EXTRACT_HREF_REL = "how-to/#how-to-mark-tasks"
+CTL_EXTRACT_HREF_ROOT_SUFFIX = "docs/tuis/board/how-to/#how-to-mark-tasks"
 CTL_RESOLVE_PAGE = "docs/tuis/board/reference/index.html"
 CTL_RESOLVE_FRAG = "by-trail"                    # pre-existing, known good
 CTL_BASE_PAGE = "docs/index.html"
 CTL_BASE_SUFFIX = "docs/"                        # matched as <base_path> + this
 CTL_ABS_PAGE = "blog/index.html"
 CTL_ABS_SUFFIX = "depth/advanced/"               # matched as <base_path> + this
+
+
+def ctl_extract_hrefs(base_path: str) -> tuple[str, str]:
+    """The two renderings of the extractor-control link (see the constants)."""
+    return (CTL_EXTRACT_HREF_REL, base_path + CTL_EXTRACT_HREF_ROOT_SUFFIX)
 
 
 class Hrefs(HTMLParser):
@@ -105,6 +116,54 @@ class Hrefs(HTMLParser):
         for k, v in attrs:
             if k == "href" and v is not None:
                 self.hrefs.append(v)
+
+
+class RawAnchorTags(HTMLParser):
+    """Collect the raw source of every <a> start tag whose parsed href is one
+    of `wanted`. The unquoted-href control reads these, never the page text:
+    the same spelling inside a comment, a script or another attribute is not
+    an anchor written unquoted."""
+
+    def __init__(self, wanted) -> None:
+        super().__init__(convert_charrefs=True)
+        self.wanted = set(wanted)
+        self.tags: list[tuple[str, str]] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "a":
+            return
+        for k, v in attrs:
+            if k == "href" and v in self.wanted:
+                self.tags.append((v, self.get_starttag_text() or ""))
+
+
+# One attribute of a raw start tag: name, then optionally `=` and a value that
+# is double-quoted, single-quoted or unquoted. Matching attribute by attribute
+# from the tag name on means a quoted value is consumed whole, so text inside
+# it (`title="see href=..."`) is never read as an attribute of its own.
+_ATTR = re.compile(
+    r"""\s*([^\s"'>/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]*))?""")
+
+
+def raw_attr(raw_tag: str, name: str) -> str | None:
+    """The source spelling of attribute `name` in a raw start tag, quotes
+    included -- the first occurrence, as HTML parsers keep -- or None."""
+    m = re.match(r"<[^\s/>]+", raw_tag)
+    pos = m.end() if m else 0
+    while True:
+        a = _ATTR.match(raw_tag, pos)
+        if a is None or a.end() == pos:
+            return None
+        if a.group(1).lower() == name:
+            return a.group(2) or ""
+        pos = a.end()
+
+
+def has_unquoted_anchor(text: str, forms) -> bool:
+    """True when an actual <a> carries one of `forms` as its href, unquoted."""
+    p = RawAnchorTags(forms)
+    p.feed(text)
+    return any(raw_attr(raw, "href") == href for href, raw in p.tags)
 
 
 class Ids(HTMLParser):
@@ -208,6 +267,7 @@ def sweep(public: Path, base_path: str, base_netloc: str):
     }
     ctl_base_seen = False
     ctl_abs_seen = False
+    ctl_extract_forms = ctl_extract_hrefs(base_path)
 
     for f in sorted(public.rglob("*.html")):
         page = f.relative_to(public).as_posix()
@@ -240,7 +300,7 @@ def sweep(public: Path, base_path: str, base_netloc: str):
                 url_path, frag = a.path, a.fragment
             frag = unquote(frag)
 
-            if page == CTL_EXTRACT_PAGE and href == CTL_EXTRACT_HREF:
+            if page == CTL_EXTRACT_PAGE and href in ctl_extract_forms:
                 ctl["extractor captured the control href"] = True
             if page == CTL_BASE_PAGE and href == base_path + CTL_BASE_SUFFIX:
                 ctl_base_seen = True
@@ -272,7 +332,7 @@ def sweep(public: Path, base_path: str, base_netloc: str):
             # broken record, never an accepted exception.
             if is_base_agnostic:
                 base_agnostic.append(f"{page}|{href}")
-            if page == CTL_EXTRACT_PAGE and href == CTL_EXTRACT_HREF:
+            if page == CTL_EXTRACT_PAGE and href in ctl_extract_forms:
                 ctl["that href resolved"] = True
             if (page == CTL_BASE_PAGE and href == base_path + CTL_BASE_SUFFIX):
                 ctl["base path is the one the site was built with"] = True
@@ -288,8 +348,8 @@ def sweep(public: Path, base_path: str, base_netloc: str):
     # written unquoted, so a quote-only pattern would have found nothing.
     ctl_page = public / CTL_EXTRACT_PAGE
     if ctl_page.is_file():
-        ctl["that href is unquoted in the output"] = (
-            f"href={CTL_EXTRACT_HREF}" in _read(ctl_page))
+        ctl["that href is unquoted in the output"] = has_unquoted_anchor(
+            _read(ctl_page), ctl_extract_forms)
 
     # Keyed on a named href that CARRIES the base path (`/docs/` at root,
     # `/aitasks/docs/` under a project path), so a wrong base path fails here.

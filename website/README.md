@@ -15,6 +15,12 @@ This directory contains the Hugo/Docsy website for aitasks.
 
 Hugo **extended edition** is required because the Docsy theme uses SCSS for styling. Node.js is required because Docsy uses PostCSS for CSS processing.
 
+Newer Hugo releases also build the site. Hugo 0.156 removed `.Site.AllPages`,
+which the pinned Docsy release still uses in its offline-search index template,
+so `assets/json/offline-search-index.json` overrides that template with one that
+uses `.Site.Pages`. The two select the same pages only while the site has a
+single language. The override goes away with the next Hugo/Docsy upgrade.
+
 ## Installation
 
 ### Arch Linux
@@ -157,6 +163,10 @@ python3 check_links.py --build     # builds its own copy, then sweeps
   path is auto-detected from the built RSS feed's `<channel><link>`.
 - `-v` prints the derived base path and where it came from, and lists the
   base-agnostic links described below.
+- The sweep also runs self-controls, including one on a known link in the board
+  overview (`how-to/#how-to-mark-tasks`). Hugo before 0.156 writes that link
+  page-relative and newer Hugo writes it root-relative
+  (`/docs/tuis/board/how-to/#how-to-mark-tasks`); both are accepted.
 
 ### The `base-agnostic` count
 

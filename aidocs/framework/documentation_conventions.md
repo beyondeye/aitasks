@@ -103,13 +103,17 @@ deploy. See `website/README.md` for the flags.
 
 **One link stays relative on purpose.** In
 `website/content/docs/tuis/board/_index.md`, the "How to Mark Tasks" link is
-written `how-to/#how-to-mark-tasks`. `check_links.py` uses exactly that href as
-its extractor control, a known link it must find in the built page to prove
-its link extraction works (`CTL_EXTRACT_PAGE` / `CTL_EXTRACT_HREF`): the sweep
-fails unless the built overview carries it unquoted, as `--minify` writes it
-(`href=how-to/#how-to-mark-tasks`). An HTML comment above
-the link says so. Leave it relative when converting the page's other links;
-moving the control is a change to `check_links.py`, not to the page.
+written `how-to/#how-to-mark-tasks`. `check_links.py` uses that link as its
+extractor control, a known link it must find in the built page to prove its
+link extraction works (`CTL_EXTRACT_PAGE`, `CTL_EXTRACT_HREF_REL`,
+`CTL_EXTRACT_HREF_ROOT_SUFFIX`). The sweep fails unless an `<a>` in the built
+overview carries it as an unquoted href, as `--minify` writes it. Hugo before
+0.156 renders it page-relative (`href=how-to/#how-to-mark-tasks`); newer Hugo
+renders it root-relative, under the site's base path
+(`href=/docs/tuis/board/how-to/#how-to-mark-tasks` at the default base). The
+checker accepts either form. An HTML comment above the link says so. Leave it
+relative when converting the page's other links; moving the control is a change
+to `check_links.py`, not to the page.
 
 ## Placeholders in website prose: escape them outside code spans
 
