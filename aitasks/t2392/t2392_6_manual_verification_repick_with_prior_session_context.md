@@ -5,6 +5,10 @@ depends: [t2392_4, t2392_5]
 issue_type: manual_verification
 status: Implementing
 labels: [verification, manual]
+active_gates: []
+active_gates_filtered: []
+active_gates_profile: fast
+active_gates_digest: 4a36c12bb96d.681bafac2cb9.08c6f06389cd
 verifies: [t2392_1, t2392_2, t2392_3, t2392_4, t2392_5]
 premise_baseline: b64928a6413a8d60c30d2f96bd7d2c82ab170b8d @ 2026-11-30 09:30
 assigned_to: dario-e@beyond-eye.com
