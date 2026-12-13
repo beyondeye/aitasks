@@ -60,9 +60,9 @@ and swaps in recovery actions that fit the post-implementation state.
      — no verdict on whether it is behind its remote.", plus the helper's
      stderr. Then ask (step 3). Never treat it as one of the silent outcomes
      below. "Sync now" stays on offer: `sync-target` fetches for itself and
-     syncs only to the commit its own fetch produced, whereas after an
-     incomplete check the local `origin/<output_branch>` may be arbitrarily
-     old.
+     syncs only to the commit its own fetch produced, whereas the local
+     `origin/<output_branch>` may be arbitrarily old (the drift helper never
+     updates it).
    - `UP_TO_DATE` / `NO_REMOTE` / `LEGACY_MODE_SKIP` → return; no display.
    - `FETCH_FAILED` → return; **no display**. It means only "could not reach the
      remote" and is not evidence about the local branch — same cry-wolf rule the
@@ -170,7 +170,8 @@ and swaps in recovery actions that fit the post-implementation state.
 - Idempotent: running it twice on an already-synced branch returns
   `UP_TO_DATE` and does nothing.
 - Run from the repo root, not from `aiwork/<task_name>/` — the helper compares
-  `<branch>..origin/<branch>`, and `sync-target` acts on the root's refs.
+  the root's local `<branch>` against the remote tip it fetches into a
+  run-private ref, and `sync-target` acts on the root's refs.
 - **The same staleness affects the non-resumed Step 9 path.** Wiring this
   procedure in there unconditionally would add a network fetch and a possible
   prompt to every task's merge — a behaviour change for every user that deserves

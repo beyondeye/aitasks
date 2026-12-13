@@ -69,7 +69,7 @@ Detects whether `origin/<branch>` has commits the local `<branch>` is missing, w
    - `AHEAD:<n>` followed by one or more `OVERLAP:<file>` lines (always treated as strong, regardless of `warn` or `strong-only`):
      - Display: "Remote `<branch>` is ahead by `<n>` commit(s) and changes the following file(s) your plan also targets:" then list each overlapping file on its own line. If `WEAK_OVERLAP:<file>` lines follow, list them after, under "Possibly referenced:".
      - Proceed to AskUserQuestion below.
-   - `EXTRACT_FAILED` (exit 3), **on either pass** — the overlap scan could not run: the plan file is unreadable, `lib/plan_paths.py` is unreachable, or there is no usable Python. The Python check runs *before* the fetch, so this is not a network problem and is never folded into `FETCH_FAILED`.
+   - `EXTRACT_FAILED` (exit 3), **on either pass** — the overlap scan could not run: the plan file is unreadable, `lib/plan_paths.py` is unreachable, or there is no usable Python. It is never a network problem and is never folded into `FETCH_FAILED`: the no-Python case is caught *before* the fetch, and the others come from the scan that runs after a fetch has already succeeded.
      - Display: "Remote drift check for `<branch>` could not run its overlap scan (EXTRACT_FAILED) — check that the plan file is readable; `ait setup` repairs a broken install." When an `AHEAD:<n>` line preceded it, prefix "Remote `<branch>` is ahead by `<n>` commit(s), but …".
      - It is the *absence* of a verdict, not a verdict: `strong-only` does not suppress it. Proceed to AskUserQuestion below.
    - **Incomplete run, on either pass** (see the classification above):
@@ -127,13 +127,19 @@ status must both match:
 
 Anything else is an **incomplete run**: any other non-zero exit (2 is a usage error from a malformed invocation, 128+n a killed helper), exit 3 without `EXTRACT_FAILED`, `EXTRACT_FAILED` with exit 0, `AHEAD:<n>` with no verdict after it, empty stdout, or an unrecognised line. Staying silent on one would read as an all-clear.
 
-`EXTRACT_FAILED` is printed **before** the helper fetches (its Python check runs
-first), so after it — and after any incomplete run — the local
-`origin/<branch>` may be arbitrarily old: it is evidence of nothing.
+`EXTRACT_FAILED` comes from one of two points. **Alone**, it is the setup
+failure caught before the helper fetches (no usable Python), so nothing about
+the remote is known. **After `AHEAD:<n>`**, the fetch succeeded and the drift is
+proven; only the overlap scan that followed it failed (an unreadable plan file,
+an unreachable `lib/plan_paths.py`). Either way — and after any incomplete run —
+no fetched remote tip is left to consult: the helper fetches into a run-private
+ref that it deletes on exit. Nor is the local `origin/<branch>` evidence of
+anything: the helper never reads or updates that tracking ref, so it may be
+arbitrarily old.
 
 ## Notes
 
 - Always best-effort about the **network**. Network failures (`FETCH_FAILED`), missing remotes, and legacy-mode setups all return silently without prompting. The exceptions are local certainties, so they are surfaced rather than swallowed: `LOCAL_BRANCH_MISSING` on the **output** pass (a certain Step 9 failure, established without touching the network), and on either pass `EXTRACT_FAILED` or an incomplete run — the check did not produce a verdict, and staying silent would read as an all-clear.
 - Idempotent: safe to call multiple times if the workflow re-enters the checkpoint via "Revise plan".
-- Worktree mode: the helper runs from the repo root (the working directory at workflow entry). No worktree exists yet on this path — the fork is deferred to `SKILL.md` Step 7, which runs **after** this check returns "Continue anyway" — and it would be irrelevant anyway, because the helper compares `<branch>..origin/<branch>`, never the task's `aitask/<task_name>` branch. That ordering is the point: the branch is cut from the base as it stands after any pull this check prompted, so a "Stop and re-verify plan" leaves nothing behind to collide with on re-pick.
+- Worktree mode: the helper runs from the repo root (the working directory at workflow entry). No worktree exists yet on this path — the fork is deferred to `SKILL.md` Step 7, which runs **after** this check returns "Continue anyway" — and it would be irrelevant anyway, because the helper compares the local `<branch>` against the remote tip its own fetch wrote to a run-private ref, never the task's `aitask/<task_name>` branch. That ordering is the point: the branch is cut from the base as it stands after any pull this check prompted, so a "Stop and re-verify plan" leaves nothing behind to collide with on re-pick.
 - For child tasks, `<task_num>` in the "Stop and re-verify" branch refers to the **child** task id (e.g., `16_2`). The parent's status remains `Ready` (it has pending children) — only the active child is reverted.

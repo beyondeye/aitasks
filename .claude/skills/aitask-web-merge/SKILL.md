@@ -213,7 +213,9 @@ resolution — 3c removes them.
 **3c. Remove `.aitask-data-updated/` from the merge:**
 
 ```bash
-git rm -r -f -q --ignore-unmatch -- .aitask-data-updated/; echo "RM_RC:$?"
+rm_rc=0
+git rm -r -f -q --ignore-unmatch -- .aitask-data-updated/ || rm_rc=$?
+echo "RM_RC:$rm_rc"
 git diff --name-only --diff-filter=U
 git ls-files -- .aitask-data-updated/
 ```

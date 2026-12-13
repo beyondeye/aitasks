@@ -1,11 +1,19 @@
 #!/usr/bin/env bash
 # aitask_remote_drift_check.sh - Detect remote-branch drift after planning.
 #
-# Compares local <base-branch> against origin/<base-branch> and reports
+# Compares local <base-branch> against the remote's <base-branch> and reports
 # whether any remote-only commits touch files referenced in the plan.
 # Best-effort: never fails the workflow. Outputs structured lines on stdout
 # that the calling skill (.claude/skills/task-workflow/remote-drift-check.md)
 # parses.
+#
+# The remote tip is fetched into a RUN-PRIVATE ref and compared from there
+# (the shape of aitask_merge_task.sh sync-target, t2465/t2486). It never reads
+# or writes the shared refs/remotes/origin/<b>: a narrowed remote.origin.fetch
+# mapping leaves that ref stale after a successful fetch (the fetch only moves
+# FETCH_HEAD), and a concurrent fetch can move it between two commands -- both
+# gave a false UP_TO_DATE. FETCH_HEAD is never read; it is left alone on
+# git >= 2.29 (--no-write-fetch-head) and written on older git, as before.
 #
 # Output protocol (one line per item, in order):
 #   LEGACY_MODE_SKIP            Task data is on the same branch as code; task_sync()
@@ -74,9 +82,11 @@ show_help() {
 Usage: aitask_remote_drift_check.sh [--debug] [--timeout <sec>] [--unsynced]
                                     <base-branch> <plan-file>
 
-Detects whether origin/<base-branch> has commits not yet on local
+Detects whether the remote's <base-branch> has commits not yet on local
 <base-branch>, with emphasis on commits that touch files referenced in
-the supplied plan file.
+the supplied plan file. The remote tip is fetched into a run-private ref
+(deleted on exit); refs/remotes/origin/<base-branch> is neither read nor
+updated.
 
 Arguments:
   <base-branch>     Code-branch name (e.g., main).
@@ -172,16 +182,124 @@ if ! git remote get-url origin &>/dev/null; then
     exit 0
 fi
 
-# --- Bounded git fetch ---
+# --- Bounded git fetch into a run-private ref ---
 # Runs the fetch through lib/bounded_run.py, the shape aitask_sync.sh's
 # _git_with_timeout uses: no controlling terminal, its own process group, no
 # prompt channel (--noninteractive -- this always runs inside an agent session,
 # with no human at a tty), and on expiry the whole process group is killed, so
 # a transport that ignores SIGTERM cannot outlive the check. Returns git's
 # status, or 124 when NETWORK_TIMEOUT expired.
-_git_fetch_with_timeout() {
+#
+# The explicit refspec writes the remote tip to DRIFT_RUN_REF only:
+#   --refmap=                disables git's opportunistic update of the shared
+#                            refs/remotes/origin/<b> (git >= 2.1);
+#   --no-recurse-submodules  this is a superproject-only comparison: an
+#                            inherited fetch.recurseSubmodules with an
+#                            unreachable submodule remote would exit non-zero
+#                            AFTER the private ref was written, and report
+#                            FETCH_FAILED over a real drift;
+#   --no-write-fetch-head    only where git has it (>= 2.29, see
+#                            _drift_fetch_head_flag). Older git -- Ubuntu
+#                            Focal's stock 2.25.1 is a documented install path
+#                            -- writes FETCH_HEAD, exactly as this helper
+#                            always did; FETCH_HEAD is never read, so the
+#                            comparison stays private on every version. An
+#                            unconditional flag would make old git report
+#                            FETCH_FAILED, which both callers suppress: a
+#                            silently inert check.
+#
+# It runs as a DIRECT background child (FETCH_PID), waited on, never as a
+# foreground command or a backgrounded function: a foreground child would keep
+# running -- and write the private ref -- after a signal ended this shell and
+# its EXIT trap had already deleted that ref, and `fn &` would make FETCH_PID a
+# subshell that the forwarded signal never reaches. See _drift_on_signal.
+#
+# The launch itself is a window: between `&` and `FETCH_PID=$!` a child exists
+# that the handler cannot name. DRIFT_LAUNCHING marks that window; a signal
+# landing in it is only recorded (DRIFT_PENDING_SIG) and replayed once the PID
+# is bound, so it still gets the full forward / wait / cleanup sequence.
+DRIFT_RUN_REF=""
+FETCH_PID=""
+DRIFT_LAUNCHING=0
+DRIFT_PENDING_SIG=""
+_drift_start_fetch() {
+    local -a flags=(--quiet --no-tags --no-recurse-submodules --refmap=)
+    local fh
+    fh="$(_drift_fetch_head_flag "$(_drift_git_version)")"
+    if [[ -n "$fh" ]]; then flags+=("$fh"); fi
+    DRIFT_LAUNCHING=1
     "$BOUNDED_PY" "$SCRIPT_DIR/lib/bounded_run.py" --timeout "$NETWORK_TIMEOUT" \
-        --noninteractive -- git fetch --quiet origin "$BASE_BRANCH"
+        --noninteractive -- git fetch "${flags[@]}" \
+        origin "refs/heads/${BASE_BRANCH}:${DRIFT_RUN_REF}" 2>/dev/null &
+    FETCH_PID=$!
+    DRIFT_LAUNCHING=0
+    if [[ -n "$DRIFT_PENDING_SIG" ]]; then
+        # shellcheck disable=SC2086  # "<SIG> <number>", split on purpose
+        _drift_on_signal $DRIFT_PENDING_SIG
+    fi
+}
+
+# _drift_on_signal <SIG> <number> -- cancellation. Forward the signal to the
+# fetch and WAIT until it is gone before deleting the private ref: bounded_run.py
+# answers INT/TERM/HUP by killing its child's whole process group and exits only
+# once that group is dead, so after the wait nothing can write the ref any more.
+# Deleting first (the bare EXIT trap) lost that race and left the ref, and the
+# fetched history it pins, behind. Further signals are ignored meanwhile so the
+# reap cannot be cut short; bounded_run.py's own SIGKILL escalation bounds it.
+# shellcheck disable=SC2329  # invoked indirectly (INT/TERM/HUP traps)
+_drift_on_signal() {
+    local sig="$1" num="$2"
+    if [[ "$DRIFT_LAUNCHING" == 1 && -z "$FETCH_PID" ]]; then
+        # Inside the launch window: a child may already exist but has no PID
+        # here yet. Defer (first signal wins); _drift_start_fetch replays it.
+        if [[ -z "$DRIFT_PENDING_SIG" ]]; then DRIFT_PENDING_SIG="$sig $num"; fi
+        return 0
+    fi
+    trap '' INT TERM HUP
+    if [[ -n "$FETCH_PID" ]]; then
+        kill -s "$sig" "$FETCH_PID" 2>/dev/null || true
+        # One `wait` suffices: INT/TERM/HUP are ignored from here on, so it
+        # cannot be interrupted, and it only ever waits for this shell's own
+        # child (a `kill -0` poll could spin on a recycled, unrelated PID).
+        wait "$FETCH_PID" 2>/dev/null || true
+        FETCH_PID=""
+    fi
+    _drift_cleanup
+    exit $((128 + num))
+}
+
+# _drift_git_version -- `git --version`'s version field (e.g. 2.56.1), or "".
+_drift_git_version() {
+    git --version 2>/dev/null | sed -n 's/^git version \([0-9][0-9.]*\).*/\1/p' | head -n1
+}
+
+# _drift_fetch_head_flag <version> -- print --no-write-fetch-head when
+# <version> is >= 2.29, else nothing. An unparseable version prints nothing:
+# the fallback costs a FETCH_HEAD write, while a flag sent to a git that lacks
+# it costs the whole check. Integer major.minor compare, as
+# afx_git_supports_negative_refspec does (no `sort -V`: not portable).
+_drift_fetch_head_flag() {
+    local v="${1:-}" maj min
+    maj="${v%%.*}"; min="${v#*.}"; min="${min%%.*}"
+    [[ "$maj" =~ ^[0-9]+$ && "$min" =~ ^[0-9]+$ ]] || return 0
+    if (( maj > 2 || (maj == 2 && min >= 29) )); then
+        printf '%s\n' "--no-write-fetch-head"
+    fi
+    return 0
+}
+
+# One cleanup for every exit after the fetch: the run-private ref and the
+# remote-file list. update-ref -d on a ref the fetch never wrote is a no-op.
+remote_tmp=""
+# shellcheck disable=SC2329  # invoked indirectly (EXIT trap)
+_drift_cleanup() {
+    if [[ -n "$DRIFT_RUN_REF" ]]; then
+        git update-ref -d "$DRIFT_RUN_REF" >/dev/null 2>&1 || true
+    fi
+    if [[ -n "$remote_tmp" ]]; then
+        rm -f "$remote_tmp"
+    fi
+    return 0
 }
 
 # The bounded fetch and the plan reference scan need the same interpreter. If it
@@ -197,23 +315,57 @@ if [[ -z "$BOUNDED_PY" ]] \
     exit 3
 fi
 
-debug "fetching origin/$BASE_BRANCH (timeout ${NETWORK_TIMEOUT}s)"
+DRIFT_RUN_REF="refs/aitask-drift/$$-$(date +%s)-$RANDOM"
+trap _drift_cleanup EXIT
+ait_archive_rearm_exit_trap
+trap '_drift_on_signal TERM 15' TERM
+trap '_drift_on_signal INT 2' INT
+trap '_drift_on_signal HUP 1' HUP
+
+debug "fetching origin $BASE_BRANCH into $DRIFT_RUN_REF (timeout ${NETWORK_TIMEOUT}s)"
 fetch_exit=0
-_git_fetch_with_timeout 2>/dev/null || fetch_exit=$?
+_drift_start_fetch
+# A trapped signal interrupts this wait; its handler reaps the fetch and exits.
+wait "$FETCH_PID" || fetch_exit=$?
+FETCH_PID=""
 if [[ $fetch_exit -ne 0 ]]; then
+    # Includes a remote with no such branch: git exits 128 ("couldn't find
+    # remote ref"), so that case never reaches the private ref.
     debug "fetch failed with exit code $fetch_exit"
     echo "FETCH_FAILED"
     exit 0
 fi
 
+# --- Bind both sides ONCE ---
+# Every comparison below uses these two commits, never a ref name: re-resolving
+# refs/heads/<b> per command would let a branch that moves between the count
+# and the diff pair AHEAD:<n> with an empty file list -- a lost OVERLAP that
+# strong-only would then suppress. Each `|| true` keeps a failed resolution
+# away from errexit, which would end the script with no verdict at all.
+remote_tip="$(git rev-parse --verify --quiet "${DRIFT_RUN_REF}^{commit}" 2>/dev/null || true)"
+if [[ -z "$remote_tip" ]]; then
+    # Defensive: a fetch that reported success yet left no usable commit. Fail
+    # to FETCH_FAILED rather than read any shared ref in its place.
+    debug "fetch exited 0 but $DRIFT_RUN_REF holds no commit"
+    echo "FETCH_FAILED"
+    exit 0
+fi
+local_tip="$(git rev-parse --verify --quiet "refs/heads/${BASE_BRANCH}^{commit}" 2>/dev/null || true)"
+if [[ -z "$local_tip" ]]; then
+    # Present at the pre-network check above, gone now: deleted mid-run.
+    debug "refs/heads/$BASE_BRANCH disappeared during the check"
+    echo "LOCAL_BRANCH_MISSING"
+    exit 0
+fi
+
 # --- Compute remote-ahead count ---
 ahead=""
-ahead=$(git rev-list --count "${BASE_BRANCH}..origin/${BASE_BRANCH}" 2>/dev/null) || ahead=""
+ahead=$(git rev-list --count "${local_tip}..${remote_tip}" 2>/dev/null) || ahead=""
 
 if [[ -z "$ahead" ]]; then
-    # Local-branch absence is caught earlier by LOCAL_BRANCH_MISSING, so this is
-    # the defensive case: origin/<branch> absent after an apparently OK fetch.
-    debug "rev-list failed (origin/'$BASE_BRANCH' missing after fetch)"
+    # Both sides are bound commits, so this is the defensive case: rev-list
+    # failed on objects it was just handed.
+    debug "rev-list failed on ${local_tip}..${remote_tip}"
     echo "FETCH_FAILED"
     exit 0
 fi
@@ -244,14 +396,14 @@ echo "AHEAD:$ahead"
 # failure away from errexit, which would otherwise end the script right after
 # AHEAD with no verdict at all.
 remote_tmp=$(mktemp "${TMPDIR:-/tmp}/aitask_drift_remote_XXXXXX") || {
+    remote_tmp=""
     debug "mktemp failed: cannot list remote file changes"
     echo "NO_OVERLAP"
     exit 0
 }
-trap 'rm -f "$remote_tmp"' EXIT
-ait_archive_rearm_exit_trap
+# (Removed by _drift_cleanup, the EXIT trap armed before the fetch.)
 diff_rc=0
-git diff --name-only -z "${BASE_BRANCH}...origin/${BASE_BRANCH}" > "$remote_tmp" 2>/dev/null || diff_rc=$?
+git diff --name-only -z "${local_tip}...${remote_tip}" > "$remote_tmp" 2>/dev/null || diff_rc=$?
 if [[ $diff_rc -ne 0 ]]; then
     debug "git diff failed ($diff_rc): treating as no remote file changes"
     echo "NO_OVERLAP"

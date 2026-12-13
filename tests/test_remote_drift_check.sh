@@ -930,6 +930,336 @@ assert_eq "18e: every hanging transport process was killed" "" "$(hang_alive)"
 xargs kill -KILL < "$HANG_PIDS" 2>/dev/null || true
 
 # ============================================================
+# Test 19: the remote tip is compared from a run-private ref (t2486)
+# ============================================================
+# The helper fetches refs/heads/<b> into refs/aitask-drift/<run> with --refmap=
+# and compares from there. Before t2486 it fetched `origin <b>` and read the
+# shared refs/remotes/origin/<b>, which a narrowed remote.origin.fetch mapping
+# leaves stale (the fetch moves only FETCH_HEAD): a false UP_TO_DATE.
+#
+# Every fixture here has the remote ONE commit ahead, changing a file the plan
+# names in full, and a deliberately STALE tracking ref -- so the only correct
+# output is exactly these two lines:
+T19_FILE=".aitask-scripts/aitask_archive.sh"
+T19_EXPECT="AHEAD:1
+OVERLAP:$T19_FILE"
+
+# make_t19_fixture -- echoes "<root>|<branch>". The remote-only commit is pushed
+# from `local` itself, then undone locally and in the tracking ref.
+make_t19_fixture() {
+    local pair root branch
+    pair=$(make_branch_mode_pair)
+    root="${pair%|*}"; branch="${pair##*|}"
+    (
+        cd "$root/local" || exit 1
+        mkdir -p .aitask-scripts
+        echo "remote-only" > "$T19_FILE"
+        git add "$T19_FILE"
+        git commit --quiet -m "remote-only change"
+        git push --quiet origin "$branch" 2>/dev/null
+        git reset --hard --quiet HEAD~1
+        git update-ref "refs/remotes/origin/$branch" HEAD
+    )
+    mark_branch_mode "$root/local"
+    write_plan_file "$root/local/plan.md"
+    echo "$root|$branch"
+}
+
+# run_t19 <dir> <branch> -- sets T19_OUT / T19_RC (stderr dropped).
+run_t19() {
+    T19_RC=0
+    T19_OUT=$(cd "$1" && "$HELPER" "$2" plan.md 2>/dev/null) || T19_RC=$?
+}
+
+drift_refs() { git -C "$1" for-each-ref --format='%(refname)' refs/aitask-drift; }
+
+# PATH git wrapper: injects one fault per DRIFT_GIT_MODE, else execs the real
+# git. bounded_run.py runs `git fetch` as an argv Popen, so it resolves git
+# through PATH like the helper's own calls.
+REAL_GIT="$(command -v git)"
+T19_BIN=$(mktemp -d "${TMPDIR:-/tmp}/aitask_drift_t19bin_XXXXXX")
+register_cleanup "$T19_BIN"
+cat > "$T19_BIN/git" <<EOF
+#!/bin/sh
+case "\${DRIFT_GIT_MODE:-}" in
+  old-git)
+    if [ "\$1" = "--version" ]; then echo "git version 2.25.1"; exit 0; fi
+    for a in "\$@"; do
+      if [ "\$a" = "--no-write-fetch-head" ]; then
+        echo "error: unknown option \\\`no-write-fetch-head'" >&2; exit 129
+      fi
+    done ;;
+  fetch-noop)
+    if [ "\$1" = "fetch" ]; then exit 0; fi ;;
+  slow-fetch)
+    if [ "\$1" = "fetch" ]; then
+      echo \$\$ > "\$DRIFT_GIT_STARTED"
+      sleep 3
+      exec "$REAL_GIT" "\$@"
+    fi ;;
+  slow-fetch-noterm)
+    if [ "\$1" = "fetch" ]; then
+      trap '' TERM
+      echo \$\$ > "\$DRIFT_GIT_STARTED"
+      sleep 3
+      "$REAL_GIT" "\$@"; rc=\$?
+      : > "\$DRIFT_GIT_STARTED.done"
+      exit \$rc
+    fi ;;
+  move-after-revlist)
+    if [ "\$1" = "rev-list" ]; then
+      "$REAL_GIT" "\$@"; rc=\$?
+      "$REAL_GIT" update-ref "refs/heads/\$DRIFT_GIT_BRANCH" "\$DRIFT_GIT_MOVE_TO"
+      exit \$rc
+    fi ;;
+esac
+exec "$REAL_GIT" "\$@"
+EOF
+chmod +x "$T19_BIN/git"
+
+# The helper's version gate, extracted verbatim (the helper runs top-level code
+# on source, so it cannot be sourced).
+eval "$(sed -n '/^_drift_git_version()/,/^}/p; /^_drift_fetch_head_flag()/,/^}/p' "$HELPER")"
+
+echo "--- Test 19a: narrowed fetch mapping still sees the remote tip ---"
+fx=$(make_t19_fixture); root="${fx%|*}"; br="${fx##*|}"
+register_cleanup "$root"
+git -C "$root/local" config remote.origin.fetch "+refs/heads/zz-none:refs/remotes/origin/zz-none"
+run_t19 "$root/local" "$br"
+assert_eq "19a: exact AHEAD/OVERLAP under a narrowed mapping" "$T19_EXPECT" "$T19_OUT"
+assert_eq "19a: exit 0" "0" "$T19_RC"
+
+echo "--- Test 19b: the shared tracking ref is never written (default mapping) ---"
+# Default mapping on purpose: under the narrowed one a fetch WITHOUT --refmap=
+# would also leave the tracking ref alone, so only this mapping can see a
+# dropped --refmap= (git's opportunistic update would advance the ref).
+fx=$(make_t19_fixture); root="${fx%|*}"; br="${fx##*|}"
+register_cleanup "$root"
+stale=$(git -C "$root/local" rev-parse "refs/remotes/origin/$br")
+run_t19 "$root/local" "$br"
+assert_eq "19b: exact AHEAD/OVERLAP" "$T19_EXPECT" "$T19_OUT"
+assert_eq "19b: refs/remotes/origin/<b> still holds the stale commit" \
+    "$stale" "$(git -C "$root/local" rev-parse "refs/remotes/origin/$br")"
+
+echo "--- Test 19c: FETCH_HEAD is left alone (git >= 2.29 only) ---"
+# Gated on git's OWN capability listing, never on the helper's version detector:
+# a detector that regressed to "unknown" would otherwise skip this test exactly
+# when the helper starts overwriting FETCH_HEAD. (2.29+ lists
+# `--write-fetch-head` / `--[no-]write-fetch-head`; older git lists neither.)
+if git fetch -h 2>&1 | grep -q -- 'write-fetch-head'; then
+    fx=$(make_t19_fixture); root="${fx%|*}"; br="${fx##*|}"
+    register_cleanup "$root"
+    echo "t19-sentinel" > "$root/local/.git/FETCH_HEAD"
+    run_t19 "$root/local" "$br"
+    assert_eq "19c: exact AHEAD/OVERLAP" "$T19_EXPECT" "$T19_OUT"
+    assert_eq "19c: FETCH_HEAD untouched" "t19-sentinel" "$(cat "$root/local/.git/FETCH_HEAD")"
+else
+    echo "SKIP 19c: git $(_drift_git_version) < 2.29 writes FETCH_HEAD by design (19e covers that path)"
+fi
+
+echo "--- Test 19d: the run-private ref is removed on every exit ---"
+fx=$(make_t19_fixture); root="${fx%|*}"; br="${fx##*|}"
+register_cleanup "$root"
+run_t19 "$root/local" "$br"
+assert_eq "19d: AHEAD run" "AHEAD:1" "$(printf '%s\n' "$T19_OUT" | head -n1)"
+assert_eq "19d: no refs/aitask-drift left after an AHEAD run" "" "$(drift_refs "$root/local")"
+pair=$(make_branch_mode_pair); uroot="${pair%|*}"; ubr="${pair##*|}"
+register_cleanup "$uroot"
+mark_branch_mode "$uroot/local"
+write_plan_file "$uroot/local/plan.md"
+run_t19 "$uroot/local" "$ubr"
+assert_eq "19d: UP_TO_DATE run" "UP_TO_DATE" "$T19_OUT"
+assert_eq "19d: no refs/aitask-drift left after an UP_TO_DATE run" "" "$(drift_refs "$uroot/local")"
+
+echo "--- Test 19e: git < 2.29 still gets a private-ref verdict ---"
+assert_eq "19e: 2.28.0 -> no flag" "" "$(_drift_fetch_head_flag 2.28.0)"
+assert_eq "19e: 2.29.0 -> flag" "--no-write-fetch-head" "$(_drift_fetch_head_flag 2.29.0)"
+assert_eq "19e: 3.0 -> flag" "--no-write-fetch-head" "$(_drift_fetch_head_flag 3.0)"
+assert_eq "19e: unparseable -> no flag" "" "$(_drift_fetch_head_flag "windows.1")"
+assert_eq "19e: empty -> no flag" "" "$(_drift_fetch_head_flag "")"
+fx=$(make_t19_fixture); root="${fx%|*}"; br="${fx##*|}"
+register_cleanup "$root"
+stale=$(git -C "$root/local" rev-parse "refs/remotes/origin/$br")
+remote_sha=$(git -C "$root/origin.git" rev-parse "refs/heads/$br")
+T19_RC=0
+T19_OUT=$(cd "$root/local" && PATH="$T19_BIN:$PATH" DRIFT_GIT_MODE=old-git \
+    "$HELPER" "$br" plan.md 2>/dev/null) || T19_RC=$?
+assert_eq "19e: old git: exact AHEAD/OVERLAP, not a silent FETCH_FAILED" "$T19_EXPECT" "$T19_OUT"
+assert_eq "19e: old git: exit 0" "0" "$T19_RC"
+assert_eq "19e: old git: no refs/aitask-drift left" "" "$(drift_refs "$root/local")"
+assert_eq "19e: old git: --refmap= honoured, tracking ref still stale" \
+    "$stale" "$(git -C "$root/local" rev-parse "refs/remotes/origin/$br")"
+assert_eq "19e: old git: the fallback fetch ran without the flag (FETCH_HEAD written)" "yes" \
+    "$(grep -q "^$remote_sha" "$root/local/.git/FETCH_HEAD" 2>/dev/null && echo yes || echo no)"
+pair=$(make_branch_mode_pair); uroot="${pair%|*}"; ubr="${pair##*|}"
+register_cleanup "$uroot"
+mark_branch_mode "$uroot/local"
+write_plan_file "$uroot/local/plan.md"
+T19_OUT=$(cd "$uroot/local" && PATH="$T19_BIN:$PATH" DRIFT_GIT_MODE=old-git \
+    "$HELPER" "$ubr" plan.md 2>/dev/null) || true
+assert_eq "19e: old git: UP_TO_DATE" "UP_TO_DATE" "$T19_OUT"
+
+echo "--- Test 19f: an unreachable submodule remote does not mask the drift ---"
+fx=$(make_t19_fixture); root="${fx%|*}"; br="${fx##*|}"
+register_cleanup "$root"
+git init --bare --quiet "$root/sub.git"
+git clone --quiet "$root/sub.git" "$root/subseed" 2>/dev/null
+(
+    cd "$root/subseed" || exit 1
+    git config user.email "test@example.com"; git config user.name "Test"
+    echo s1 > s.txt; git add s.txt; git commit --quiet -m s1
+    git push --quiet origin HEAD 2>/dev/null
+)
+# Give the superproject the submodule, in sync on both sides (from `local`,
+# whose remote-only commit is already on origin -- rebase onto it first).
+(
+    cd "$root/local" || exit 1
+    git pull --quiet --rebase origin "$br" 2>/dev/null
+    git -c protocol.file.allow=always submodule --quiet add "$root/sub.git" sub 2>/dev/null
+    git commit --quiet -m "add submodule"
+    git push --quiet origin "$br" 2>/dev/null
+)
+# The remote-only commit, made from a second clone: the plan file changes AND
+# the gitlink moves to a submodule commit `local` has never seen.
+git clone --quiet "$root/origin.git" "$root/other" 2>/dev/null
+(
+    cd "$root/other" || exit 1
+    git config user.email "o@example.com"; git config user.name "O"
+    git -c protocol.file.allow=always submodule --quiet update --init 2>/dev/null
+    ( cd sub && git config user.email "o@example.com" && git config user.name "O" \
+        && echo s2 > s.txt && git commit --quiet -am s2 && git push --quiet origin HEAD:refs/heads/new 2>/dev/null )
+    echo "remote-only again" > "$T19_FILE"
+    git add "$T19_FILE" sub
+    git commit --quiet -m "bump submodule + plan file"
+    git push --quiet origin "$br" 2>/dev/null
+)
+mv "$root/sub.git" "$root/sub.git.gone"
+git -C "$root/local" config fetch.recurseSubmodules on-demand
+git -C "$root/local" update-ref "refs/remotes/origin/$br" HEAD
+# Fixture control: a recursing fetch of the same refspec really fails here.
+ctl_rc=0
+git -C "$root/local" fetch --quiet --no-tags --refmap= origin \
+    "refs/heads/$br:refs/aitask-drift/t19f-control" >/dev/null 2>&1 || ctl_rc=$?
+git -C "$root/local" update-ref -d refs/aitask-drift/t19f-control 2>/dev/null || true
+assert_eq "19f: control: the recursing fetch fails on the unreachable submodule" "yes" \
+    "$( [[ $ctl_rc -ne 0 ]] && echo yes || echo "no (rc=$ctl_rc)" )"
+run_t19 "$root/local" "$br"
+assert_eq "19f: exact AHEAD/OVERLAP despite the submodule" "$T19_EXPECT" "$T19_OUT"
+assert_eq "19f: exit 0" "0" "$T19_RC"
+assert_eq "19f: no refs/aitask-drift left" "" "$(drift_refs "$root/local")"
+
+echo "--- Test 19g: a fetch that writes no ref reports FETCH_FAILED ---"
+fx=$(make_t19_fixture); root="${fx%|*}"; br="${fx##*|}"
+register_cleanup "$root"
+T19_RC=0
+T19_OUT=$(cd "$root/local" && PATH="$T19_BIN:$PATH" DRIFT_GIT_MODE=fetch-noop \
+    "$HELPER" "$br" plan.md 2>/dev/null) || T19_RC=$?
+assert_eq "19g: FETCH_FAILED, not a silent errexit death" "FETCH_FAILED" "$T19_OUT"
+assert_eq "19g: exit 0" "0" "$T19_RC"
+
+echo "--- Test 19h: the local branch moving mid-check does not lose the overlap ---"
+fx=$(make_t19_fixture); root="${fx%|*}"; br="${fx##*|}"
+register_cleanup "$root"
+remote_sha=$(git -C "$root/origin.git" rev-parse "refs/heads/$br")
+T19_RC=0
+T19_OUT=$(cd "$root/local" && PATH="$T19_BIN:$PATH" DRIFT_GIT_MODE=move-after-revlist \
+    DRIFT_GIT_BRANCH="$br" DRIFT_GIT_MOVE_TO="$remote_sha" \
+    "$HELPER" "$br" plan.md 2>/dev/null) || T19_RC=$?
+assert_eq "19h: fixture: the wrapper did move the branch" "$remote_sha" \
+    "$(git -C "$root/local" rev-parse "refs/heads/$br")"
+assert_eq "19h: exact AHEAD/OVERLAP from the bound local commit" "$T19_EXPECT" "$T19_OUT"
+
+echo "--- Test 19i: a signal mid-fetch reaps the fetch before deleting the ref ---"
+# The fetch is held 3s by the wrapper, then really writes the private ref. The
+# helper is SIGTERMed while it waits. Deleting the ref first (a bare EXIT trap)
+# loses the race: the fetch finishes afterwards and leaves the ref behind.
+fx=$(make_t19_fixture); root="${fx%|*}"; br="${fx##*|}"
+register_cleanup "$root"
+started="$root/fetch.started"
+(
+    cd "$root/local" || exit 1
+    exec env PATH="$T19_BIN:$PATH" DRIFT_GIT_MODE=slow-fetch DRIFT_GIT_STARTED="$started" \
+        "$HELPER" "$br" plan.md >/dev/null 2>&1
+) &
+helper_pid=$!
+for _ in $(seq 100); do [[ -s "$started" ]] && break; sleep 0.05; done
+assert_eq "19i: fixture: the delayed fetch started" "yes" \
+    "$( [[ -s "$started" ]] && echo yes || echo no )"
+kill -TERM "$helper_pid" 2>/dev/null || true
+helper_rc=0
+wait "$helper_pid" || helper_rc=$?
+sleep 3.5   # past the point where an unreaped fetch would have written the ref
+assert_eq "19i: the helper died by SIGTERM (143)" "143" "$helper_rc"
+assert_eq "19i: no refs/aitask-drift left once the fetch could have finished" \
+    "" "$(drift_refs "$root/local")"
+assert_eq "19i: the delayed fetch process was reaped" "no" \
+    "$(kill -0 "$(cat "$started")" 2>/dev/null && echo yes || echo no)"
+
+echo "--- Test 19j: a fetch that outlives the signal and writes the ref is still cleaned up ---"
+# The fetch ignores SIGTERM (the ignored disposition is inherited by sleep and
+# git) and bounded_run.py's grace (10s) outlasts its 3s delay, so it really
+# WRITES the ref after the signal. A helper that exits without waiting for the
+# fetch has already run its cleanup by then and leaves the ref behind; the
+# wrapper's .done marker, written after git returns, must therefore exist by the
+# time the helper has exited.
+fx=$(make_t19_fixture); root="${fx%|*}"; br="${fx##*|}"
+register_cleanup "$root"
+started="$root/fetch.started"
+(
+    cd "$root/local" || exit 1
+    exec env PATH="$T19_BIN:$PATH" DRIFT_GIT_MODE=slow-fetch-noterm DRIFT_GIT_STARTED="$started" \
+        AIT_BOUNDED_RUN_GRACE=10 "$HELPER" "$br" plan.md >/dev/null 2>&1
+) &
+helper_pid=$!
+for _ in $(seq 100); do [[ -s "$started" ]] && break; sleep 0.05; done
+assert_eq "19j: fixture: the delayed fetch started" "yes" \
+    "$( [[ -s "$started" ]] && echo yes || echo no )"
+kill -TERM "$helper_pid" 2>/dev/null || true
+helper_rc=0
+wait "$helper_pid" || helper_rc=$?
+assert_eq "19j: the helper died by SIGTERM (143)" "143" "$helper_rc"
+assert_eq "19j: the helper exited only after the fetch had finished" "yes" \
+    "$( [[ -e "$started.done" ]] && echo yes || echo no )"
+# Wait for the fetch itself to finish (bounded), so a helper that did NOT wait
+# is caught by its late ref write as well as by the marker above.
+for _ in $(seq 160); do [[ -e "$started.done" ]] && break; sleep 0.05; done
+assert_eq "19j: no refs/aitask-drift left after the late write" "" "$(drift_refs "$root/local")"
+
+echo "--- Test 19k: a signal in the launch window (before FETCH_PID is bound) ---"
+# A scratch copy of the helper sends itself SIGTERM immediately before
+# `FETCH_PID=$!` -- after the fetch child exists, before the shell can name it.
+# Its lib/ is a symlink to the real one, so only the instrumented line differs.
+# Same late-writing, TERM-ignoring fetch as 19j: a handler that sees no PID and
+# cleans up at once exits before the fetch writes the ref, and leaves it.
+# The injected line first polls (bounded) for the wrapper's started marker,
+# which it writes only AFTER arming `trap '' TERM`: signalling earlier could
+# reach bounded_run.py before the wrapper exists and kill the fixture itself.
+# FETCH_PID stays unassigned throughout, so this is still the launch window.
+T19K_DIR=$(mktemp -d "${TMPDIR:-/tmp}/aitask_drift_t19k_XXXXXX")
+register_cleanup "$T19K_DIR"
+ln -s "$PROJECT_DIR/.aitask-scripts/lib" "$T19K_DIR/lib"
+T19K_INJECT='for _ in $(seq 200); do [ -s "$DRIFT_GIT_STARTED" ] \&\& break; sleep 0.05; done; kill -TERM $$'
+sed "s/^\(    \)FETCH_PID=\\\$!\$/\1${T19K_INJECT}\n\1FETCH_PID=\$!/" "$HELPER" > "$T19K_DIR/drift.sh"
+chmod +x "$T19K_DIR/drift.sh"
+assert_eq "19k: fixture: exactly one signal injected before FETCH_PID=\$!" "1" \
+    "$(grep -c 'done; kill -TERM \$\$$' "$T19K_DIR/drift.sh")"
+fx=$(make_t19_fixture); root="${fx%|*}"; br="${fx##*|}"
+register_cleanup "$root"
+started="$root/fetch.started"
+helper_rc=0
+(
+    cd "$root/local" || exit 1
+    exec env PATH="$T19_BIN:$PATH" DRIFT_GIT_MODE=slow-fetch-noterm DRIFT_GIT_STARTED="$started" \
+        AIT_BOUNDED_RUN_GRACE=10 "$T19K_DIR/drift.sh" "$br" plan.md >/dev/null 2>&1
+) || helper_rc=$?
+assert_eq "19k: the helper died by SIGTERM (143)" "143" "$helper_rc"
+assert_eq "19k: the helper exited only after the fetch had finished" "yes" \
+    "$( [[ -e "$started.done" ]] && echo yes || echo no )"
+for _ in $(seq 160); do [[ -e "$started.done" ]] && break; sleep 0.05; done
+assert_eq "19k: no refs/aitask-drift left after a launch-window signal" "" \
+    "$(drift_refs "$root/local")"
+
+# ============================================================
 # Summary
 # ============================================================
 
