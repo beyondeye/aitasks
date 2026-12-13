@@ -712,15 +712,18 @@ State on 2026-12-13 (session 1). A resumed session continues from here.
 - [x] `mm_probe.py` `MM_PROBE_PTRACER=1`, `bench.py arm --ptracer`, README rows.
 - [x] Real stacks from the isolated benchmark reviewed; class and row tables fixed
   against them; synchronous-site comparison run (step 4.2).
+- [x] Review of 2026-12-13 (six concerns, all valid) addressed; see deviations
+  10–15. `live_capture.py` changed, so the bytes `9636a2cd…dec765` handed over at
+  10:38 are superseded and must not be installed.
 - [x] Full self-test with the final `live_capture.py` bytes (pre-phase 1): passed
-  2026-12-13 10:31, sha256 `9636a2cd…dec765`, record in
-  `~/.cache/aitasks/t2484/selftest.json`; validated wait share for `mid`: 34%.
-- [x] Benchmark capture and comparison repeated with the final bytes (largest
-  synchronous-site difference 5.5 pp; results file, Validation).
-- [ ] Pre-phase 2: user review of `live_capture.py`, root-owned install, hash check
-  (handed to the user 2026-12-13 10:38; assignment `assign_w1.json` drawn: aitasks,
-  frozen, seed 1, pids 16625,17329,18204,18383,19456,20911,21531,22270 — redraw
-  with `assign` if the capture is not taken soon).
+  2026-12-13 11:35, sha256 `4ca3e5a8…8e75c42`, record in
+  `~/.cache/aitasks/t2484/selftest.json`; validated wait share for `mid`: 36%.
+- [x] Benchmark capture and comparison repeated with the final bytes (11:45,
+  largest synchronous-site difference 5.2 pp; results file, Validation).
+- [x] Recorder restarted 10:55 for the new line format (pid in `recorder.pid`).
+- [ ] Pre-phase 2: user review of `live_capture.py`, root-owned install, hash check.
+  Targets are now `pid:start`; draw the assignment with `assign` just before the
+  capture (the earlier `assign_w1.json` is stale).
 - [ ] Quiet-state windows (step 5.3). Captures taken: none.
 - [ ] Busy-state windows (step 5.4). Captures taken: none.
 - [ ] Other framework copies (step 5.5).
@@ -773,3 +776,27 @@ Found while building steps 1–4. Each is also listed in `results_t2484.md`.
    unmapped functions under 1% of a class are printed as one line.
 9. **Reference replays leave out** the stretches in which the self-test or a
    benchmark arm loaded the host (`selftest_intervals.jsonl`).
+10. **Review of 2026-12-13, before any live capture.** `live_capture.py` changed:
+    targets are `pid:start`; the target's `/proc/<pid>` directory is opened once
+    before admission and every read goes through that handle; a start-time
+    mismatch is refused before the capture; a target that exits is never read
+    again; every memory read (by pid number, the only form the standard library
+    has) is followed by a check through the handle and discarded on failure.
+    Lateness is recorded per read. Self-test and benchmark were repeated on the
+    new bytes. A pid-reuse test in a private user + pid namespace is part of the
+    self-test; on the earlier bytes it records 495 bursts of the other process.
+11. **Upper bounds.** The unassigned CPU of every burst (unread and unknown-class
+    reads, read holes) goes to the upper bound of every class, also of classes
+    no read of that burst shows.
+12. **One cohort.** The effect check, its resolution and the tables use the
+    monitors complete in every cycle of the block set (ON block and both OFF
+    blocks valid, every recorder rate present, realized sampling passed). The
+    plan's "each monitor contributes its rate over its own valid time" is
+    dropped for the gated tables; `effects` returns nothing when any rate is
+    missing.
+13. **Reference replays** apply the subscription and group rules of a live
+    table and need 5 complete monitors per side.
+14. **Realized sampling** counts bursts without a read.
+15. **Recorder.** Worker threads are followed by thread id; an interval in
+    which a thread was lost is unresolved for workers and totals; the busy
+    trigger uses monitors present in both samples.
