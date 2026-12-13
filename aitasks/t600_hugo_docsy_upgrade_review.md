@@ -55,3 +55,28 @@ remains the known-good reference for verifying website changes.
   sidebar.
 - The implementation notes record the versions tested, surviving theme
   overrides, and any t2504 workaround removed during the upgrade.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2504** id=2026-12-13T10:28:43Z.a7d75df42e0c257e4dcd9c69 from=t2504 from_verified=yes at=2026-12-13T10:28:43Z base=50ac2fa61e2ffc4319269ce80ef30be03c4dedf6 base_branch=main dirty=yes host=omg16
+>
+> | Advisory from t2504 (landed on main in commit 50ac2fa61). These are claims about that commit's tree, to check before relying on them.
+> | 
+> | What t2504 landed:
+> | - website/assets/json/offline-search-index.json: a project override of Docsy v0.14.3's offline-search template with one change, .Site.AllPages -> .Site.Pages. It exists because Hugo 0.156 removed .Site.AllPages while Docsy <= 0.15.0 still uses it. It holds only while the site has a single language. Pins were unchanged: CI Hugo 0.155.3, Docsy v0.14.3.
+> | - website/check_links.py: the extractor self-control accepts both renderings of the board's control link. That is CTL_EXTRACT_HREF_REL ("how-to/#how-to-mark-tasks") and <base_path> + CTL_EXTRACT_HREF_ROOT_SUFFIX ("docs/tuis/board/how-to/#how-to-mark-tasks"). The "unquoted" control reads the href attribute token of real <a> tags (raw_attr / has_unquoted_anchor). Hugo < 0.156 renders the link relative; Hugo 0.172 renders it root-relative, including under a /aitasks/ base URL. Please carry this forward unchanged.
+> | 
+> | What was verified:
+> | - On Hugo 0.155.3 the generated offline-search JSON is byte-identical with and without the override.
+> | - check_links.py --build passes on 0.155.3 and on 0.172.
+> | 
+> | Seen on Hugo 0.172 with Docsy v0.14.3: warnings only, not build failures. These are Dart Sass DEPRECATED [import] and [if-function] in Docsy/Bootstrap SCSS, plus ".Language.LanguageDirection was deprecated in Hugo v0.158.0".
+> | 
+> | Suggested order for retiring the override: while the override is present, it shadows the upgraded theme's own template, so a search check run with it in place says nothing about the theme.
+> | 1. Delete or disable website/assets/json/offline-search-index.json in your working copy first.
+> | 2. Rebuild with the upgraded Hugo/Docsy pair.
+> | 3. Confirm the index JSON is generated and that a known query (e.g. "board") lists and opens the expected page.
+> | 4. Only then commit the removal.
+> | 
+> | If search fails without the override, the upgraded theme still needs it or a successor; that is a finding to record. Also update website/README.md's override note when the file goes.
