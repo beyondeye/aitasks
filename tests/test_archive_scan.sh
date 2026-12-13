@@ -266,6 +266,60 @@ assert_contains_re "Iter has t250" "t250_iter4.md" "$_test_iter_files"
 assert_contains_re "Iter has t400" "t400_iter5.md" "$_test_iter_files"
 rm -rf "$TMPDIR_12"
 
+# --- Test 13: coexisting .tar.zst / .tar.gz twins and both legacy archives (t2506) ---
+# Every reader follows one rule: numbered .tar.zst then its .tar.gz twin, then
+# old.tar.zst then old.tar.gz. Iterators skip a .tar.gz member its .tar.zst twin
+# also holds. Bundle paths come from archive_path_for_id (150/199 -> _b0/old1).
+echo "--- Test 13: coexisting twins + both legacy archives ---"
+TMPDIR_13=$(setup_test_env)
+A13="$TMPDIR_13/aitasks/archived"
+source_scan
+zst13=$(archive_path_for_id 150 "$A13")
+assert_eq "Twin fixture path is computed" "$A13/_b0/old1.tar.zst" "$zst13"
+staging=$(mktemp -d)
+echo "zst" > "$staging/t150_a.md"
+create_numbered_archive "$TMPDIR_13" "aitasks/archived" 150 "$staging"
+rm -rf "$staging"
+staging=$(mktemp -d)
+echo "gz" > "$staging/t150_a.md"
+echo "gz" > "$staging/t199_gzonly.md"
+create_test_archive_gz "${zst13%.tar.zst}.tar.gz" "$staging"
+rm -rf "$staging"
+# Before any legacy archive exists, the maximum can only come from the
+# numbered .tar.gz twin.
+source_scan
+result=$(scan_max_task_id "$TMPDIR_13/aitasks" "$A13")
+assert_eq "Twin: scan_max reads the numbered .tar.gz twin" "199" "$result"
+staging=$(mktemp -d)
+echo "legacy zst" > "$staging/t10_x.md"
+create_test_archive "$A13/old.tar.zst" "$staging"
+rm -rf "$staging"
+staging=$(mktemp -d)
+echo "legacy gz" > "$staging/t10_x.md"
+echo "legacy gz" > "$staging/t5000_legacygz.md"
+create_test_archive_gz "$A13/old.tar.gz" "$staging"
+rm -rf "$staging"
+
+source_scan
+result=$(scan_max_task_id "$TMPDIR_13/aitasks" "$A13")
+assert_eq "Twin: scan_max reads the second legacy archive" "5000" "$result"
+result=$(search_archived_task "199" "$A13")
+assert_contains_re "Twin: search finds a .tar.gz-only task" "old1.tar.gz:.*t199_gzonly.md" "$result"
+result=$(search_archived_task "150" "$A13")
+assert_contains_re "Twin: search prefers the .tar.zst copy" "old1.tar.zst:.*t150_a.md" "$result"
+result=$(search_archived_task "5000" "$A13")
+assert_contains_re "Twin: search finds a task only in old.tar.gz" "old.tar.gz:.*t5000_legacygz.md" "$result"
+
+_twin_iter=""
+_twin_iter_callback() { _twin_iter="${_twin_iter}$(basename "$1")|$(basename "$2")"$'\n'; }
+iter_all_archived_files "$A13" _twin_iter_callback
+assert_eq "Twin: iterator reports each member once" "4" "$(printf '%s' "$_twin_iter" | grep -c .)"
+assert_eq "Twin: t150_a is reported from the .tar.zst" "old1.tar.zst|t150_a.md" "$(printf '%s' "$_twin_iter" | grep 't150_a')"
+assert_eq "Twin: t10_x is reported from old.tar.zst" "old.tar.zst|t10_x.md" "$(printf '%s' "$_twin_iter" | grep 't10_x')"
+assert_contains_re "Twin: iterator reaches the .tar.gz-only member" "old1.tar.gz.t199_gzonly.md" "$_twin_iter"
+assert_contains_re "Twin: iterator reaches the old.tar.gz-only member" "old.tar.gz.t5000_legacygz.md" "$_twin_iter"
+rm -rf "$TMPDIR_13"
+
 # --- Results ---
 
 echo ""

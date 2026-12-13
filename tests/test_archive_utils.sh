@@ -317,6 +317,112 @@ result=$(_find_archive_for_task 60 "$TMPDIR_K/aitasks/archived")
 assert_eq "gz compat: find prefers zst" "$TMPDIR_K/aitasks/archived/_b0/old0.tar.zst" "$result"
 rm -rf "$TMPDIR_K"
 
+# --- Group L: coexisting .tar.zst / .tar.gz twins (t2506) ---
+# One read rule: every archive that exists is read; a .tar.gz member that its
+# .tar.zst twin also holds is skipped (compared without leading "./", printed in
+# the .tar.gz's own spelling).
+echo "--- Group L: coexisting twins ---"
+TMPDIR_L=$(setup_test_env)
+AL="$TMPDIR_L/aitasks/archived"
+source_archive_utils
+zstL=$(archive_path_for_id 150 "$AL")
+gzL="${zstL%.tar.zst}.tar.gz"
+staging=$(mktemp -d)
+echo "zst" > "$staging/t150_a.md"
+create_test_archive "$zstL" "$staging"
+rm -rf "$staging"
+staging=$(mktemp -d)
+echo "gz" > "$staging/t150_a.md"
+echo "gz" > "$staging/t199_gzonly.md"
+create_test_archive_gz "$gzL" "$staging"
+rm -rf "$staging"
+staging=$(mktemp -d)
+echo "l" > "$staging/t10_x.md"
+create_test_archive "$AL/old.tar.zst" "$staging"
+create_test_archive_gz "$AL/old.tar.gz" "$staging"
+rm -rf "$staging"
+
+# _all_archive_paths lists all four kinds, numbered .tar.zst first
+result=$(_all_archive_paths "$AL" 2>/dev/null || true)
+expected=$(printf '%s\n' "$zstL" "$gzL" "$AL/old.tar.zst" "$AL/old.tar.gz")
+assert_eq "twin: _all_archive_paths lists all four archives in order" "$expected" "$result"
+
+# _search_all_archives (numbered only) finds the .tar.gz-only member, once
+result=$(_search_all_archives "$AL" "t199_.*\.md$")
+assert_contains "twin: search_all finds a .tar.gz-only member" "old1.tar.gz:" "$result"
+result=$(_search_all_archives "$AL" "t150_.*\.md$")
+assert_eq "twin: search_all reports a shared member once, from the .tar.zst" "$zstL:./t150_a.md" "$result"
+
+# _archive_members_unique drops the shared member of a .tar.gz twin
+result=$(_archive_members_unique "$gzL" 2>/dev/null | grep '\.md$' || true)
+assert_eq "twin: unique members of the .tar.gz twin" "./t199_gzonly.md" "$result"
+result=$(_archive_members_unique "$zstL" 2>/dev/null | grep '\.md$' || true)
+assert_eq "twin: a .tar.zst lists all its members" "./t150_a.md" "$result"
+result=$(_archive_members_unique "$AL/old.tar.gz" 2>/dev/null | grep '\.md$' || true)
+assert_eq "twin: legacy old.tar.gz shared member is dropped" "" "$result"
+
+# Empty twin: a valid .tar.zst with ZERO records (not a tar of an empty dir,
+# which lists "./"). The NR==FNR idiom drops every .tar.gz member here.
+TMPDIR_L2=$(setup_test_env)
+zstE="$TMPDIR_L2/aitasks/archived/_b0/old0.tar.zst"
+mkdir -p "$(dirname "$zstE")"
+tar -cf - -T /dev/null | zstd -q -o "$zstE"
+assert_eq "empty twin: the .tar.zst lists no records" "" "$(_archive_list "$zstE")"
+staging=$(mktemp -d)
+echo "a" > "$staging/t1_a.md"
+echo "b" > "$staging/t2_b.md"
+create_test_archive_gz "${zstE%.tar.zst}.tar.gz" "$staging"
+rm -rf "$staging"
+result=$(_archive_members_unique "${zstE%.tar.zst}.tar.gz" 2>/dev/null | grep -c '\.md$' || true)
+assert_eq "empty twin: every .tar.gz member is still listed" "2" "$result"
+rm -rf "$TMPDIR_L2"
+
+# Large twin: a .tar.zst listing over 128 KiB (MAX_ARG_STRLEN) must not break
+# the filter (no listing may travel through argv or the environment).
+TMPDIR_L3=$(setup_test_env)
+zstB="$TMPDIR_L3/aitasks/archived/_b0/old2.tar.zst"
+staging=$(mktemp -d)
+long=$(printf 'x%.0s' $(seq 1 90))
+for i in $(seq 1 1600); do : > "$staging/t2${i}_${long}.md"; done
+echo "shared" > "$staging/t250_shared.md"
+mkdir -p "$(dirname "$zstB")"
+create_test_archive "$zstB" "$staging"
+rm -rf "$staging"
+listing_bytes=$(_archive_list "$zstB" | wc -c)
+if [[ "$listing_bytes" -gt 131072 ]]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "FAIL: large twin: listing is only $listing_bytes bytes"; fi
+TOTAL=$((TOTAL + 1))
+staging=$(mktemp -d)
+echo "shared" > "$staging/t250_shared.md"
+echo "only" > "$staging/t251_gzonly.md"
+create_test_archive_gz "${zstB%.tar.zst}.tar.gz" "$staging"
+rm -rf "$staging"
+result=$(_archive_members_unique "${zstB%.tar.zst}.tar.gz" 2>/dev/null | grep '\.md$' || true)
+assert_eq "large twin: only the .tar.gz-only member is listed" "./t251_gzonly.md" "$result"
+rm -rf "$TMPDIR_L3"
+
+# Spelling: the .tar.zst lists "./t150_a.md", the .tar.gz lists "t150_a.md".
+# The shared member is still dropped; the gzip-only member keeps its spelling
+# and extracts under it.
+TMPDIR_L4=$(setup_test_env)
+zstS="$TMPDIR_L4/aitasks/archived/_b0/old1.tar.zst"
+gzS="${zstS%.tar.zst}.tar.gz"
+staging=$(mktemp -d)
+echo "zst" > "$staging/t150_a.md"
+create_test_archive "$zstS" "$staging"
+echo "gz only" > "$staging/t151_gzonly.md"
+tar -czf "$gzS" -C "$staging" t150_a.md t151_gzonly.md
+rm -rf "$staging"
+assert_contains "spelling: the .tar.zst member carries ./" "./t150_a.md" "$(_archive_list "$zstS")"
+result=$(_archive_members_unique "$gzS" 2>/dev/null || true)
+assert_eq "spelling: shared member dropped, own spelling kept" "t151_gzonly.md" "$result"
+if [[ -n "$result" ]]; then
+    _extract_from_archive "$gzS" "$result"
+    assert_eq "spelling: the gzip-only member extracts" "gz only" "$(cat "$_AIT_EXTRACT_RESULT")"
+else
+    FAIL=$((FAIL + 1)); TOTAL=$((TOTAL + 1)); echo "FAIL: spelling: nothing to extract"
+fi
+rm -rf "$TMPDIR_L4" "$TMPDIR_L"
+
 # --- Group J2: EXIT-trap composition survives a re-source (t2023) ---
 # The tests here reset the double-source guard and re-source, so the per-shell
 # state (owner tag, pinned base, the stored caller handler) must survive a

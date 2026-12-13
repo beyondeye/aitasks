@@ -6,6 +6,9 @@
 #   scan_max_task_id()       - find highest task ID across all locations
 #   search_archived_task()   - find a specific task in archives
 #   iter_all_archived_files() - iterate all files in all archives
+#
+# All three follow the one read rule documented in archive_utils.sh (t2506):
+# every numbered .tar.zst and its .tar.gz twin, then old.tar.zst and old.tar.gz.
 
 # --- Guard against double-sourcing ---
 [[ -n "${_AIT_ARCHIVE_SCAN_LOADED:-}" ]] && return 0
@@ -62,30 +65,15 @@ scan_max_task_id() {
         done
     fi
 
-    # Numbered archives (_bN/oldM.tar.zst and .tar.gz fallback)
-    for archive in "$archived_dir"/_b*/old*.tar.zst "$archived_dir"/_b*/old*.tar.gz; do
-        [[ -f "$archive" ]] || continue
-        # Skip .tar.gz if corresponding .tar.zst exists
-        if [[ "$archive" == *.tar.gz ]]; then
-            local zst_variant="${archive%.tar.gz}.tar.zst"
-            [[ -f "$zst_variant" ]] && continue
-        fi
+    # Every archive, numbered and legacy, both formats (the read rule). A member
+    # held by both twins is counted twice, which cannot change a maximum.
+    local archive
+    while IFS= read -r archive; do
         while IFS= read -r line; do
             num=$(echo "$line" | grep -oE 't[0-9]+' | head -1 | sed 's/t//')
             [[ -n "$num" && "$num" -gt "$max_num" ]] && max_num="$num"
         done < <(_archive_list "$archive" | grep -E 't[0-9]+')
-    done
-
-    # Legacy archive fallback (.tar.zst then .tar.gz)
-    local legacy
-    for legacy in "$archived_dir/old.tar.zst" "$archived_dir/old.tar.gz"; do
-        [[ -f "$legacy" ]] || continue
-        while IFS= read -r line; do
-            num=$(echo "$line" | grep -oE 't[0-9]+' | head -1 | sed 's/t//')
-            [[ -n "$num" && "$num" -gt "$max_num" ]] && max_num="$num"
-        done < <(_archive_list "$legacy" | grep -E 't[0-9]+')
-        break  # Only process the first existing legacy archive
-    done
+    done < <(_all_archive_paths "$archived_dir")
 
     echo "$max_num"
 }
@@ -94,9 +82,9 @@ scan_max_task_id() {
 # search_archived_task - O(1) lookup for a specific task in archives
 # ============================================================================
 
-# Search for a specific task number in archives (numbered then legacy fallback).
-# Uses O(1) lookup via archive_path_for_id when task number is known.
-# Tries .tar.zst first, falls back to .tar.gz for backward compatibility.
+# Search for a specific task number in archives by the read rule: its numbered
+# bundle (computed via archive_path_for_id), that bundle's .tar.gz twin, then
+# old.tar.zst and old.tar.gz. The first match wins.
 # Args: $1=task_num (numeric, e.g., "150"), $2=archived_dir
 # Output: "ARCHIVED_TASK_ARCHIVE:<archive_path>:<match>" or "NOT_FOUND"
 search_archived_task() {
@@ -113,39 +101,14 @@ search_archived_task() {
         pattern="(^|/)t${id}_.*\.md$"
     fi
 
-    # O(1) lookup: try .tar.zst first, then .tar.gz (empty path = non-numeric
-    # bucket id, which no numbered archive can hold — legacy fallback only)
-    local zst_path gz_path tar_match
-    zst_path=$(archive_path_for_id "$bucket_id" "$archived_dir")
-    if [[ -n "$zst_path" ]]; then
-        if [[ -f "$zst_path" ]]; then
-            tar_match=$(_search_archive "$zst_path" "$pattern")
-            if [[ -n "$tar_match" ]]; then
-                echo "ARCHIVED_TASK_ARCHIVE:${zst_path}:${tar_match}"
-                return
-            fi
-        fi
-        gz_path="${zst_path%.tar.zst}.tar.gz"
-        if [[ -f "$gz_path" ]]; then
-            tar_match=$(_search_archive "$gz_path" "$pattern")
-            if [[ -n "$tar_match" ]]; then
-                echo "ARCHIVED_TASK_ARCHIVE:${gz_path}:${tar_match}"
-                return
-            fi
-        fi
+    # A non-numeric bucket id has no numbered bundle (archive_path_for_id
+    # returns empty), so only the legacy archives are searched.
+    local hit
+    hit=$(_search_numbered_then_legacy "$bucket_id" "$archived_dir" "$pattern") || true
+    if [[ -n "$hit" ]]; then
+        echo "ARCHIVED_TASK_ARCHIVE:${hit}"
+        return
     fi
-
-    # Fallback: legacy archives (.tar.zst then .tar.gz)
-    local legacy
-    for legacy in "$archived_dir/old.tar.zst" "$archived_dir/old.tar.gz"; do
-        if [[ -f "$legacy" ]]; then
-            tar_match=$(_search_archive "$legacy" "$pattern")
-            if [[ -n "$tar_match" ]]; then
-                echo "ARCHIVED_TASK_ARCHIVE:${legacy}:${tar_match}"
-                return
-            fi
-        fi
-    done
 
     echo "NOT_FOUND"
 }
@@ -154,8 +117,10 @@ search_archived_task() {
 # iter_all_archived_files - Iterate all files in all archives
 # ============================================================================
 
-# Iterate all files across all numbered archives and legacy archive.
-# Searches .tar.zst first, then .tar.gz (skipping .tar.gz if .tar.zst exists).
+# Iterate all files across every archive, by the read rule: each numbered
+# .tar.zst and .tar.gz, then old.tar.zst and old.tar.gz. A .tar.gz member that
+# its .tar.zst twin also holds is skipped, so each member is reported once and
+# the .tar.zst copy wins.
 # Args: $1=archived_dir, $2=callback_cmd
 #   callback_cmd is invoked as: $callback_cmd "$archive_path" "$filename_in_tar"
 # Returns: 0 on success
@@ -163,32 +128,13 @@ iter_all_archived_files() {
     local archived_dir="$1"
     local callback_cmd="$2"
 
-    # Numbered archives (sorted for deterministic order)
-    local archive
-    for archive in "$archived_dir"/_b*/old*.tar.zst "$archived_dir"/_b*/old*.tar.gz; do
-        [[ -f "$archive" ]] || continue
-        # Skip .tar.gz if corresponding .tar.zst exists
-        if [[ "$archive" == *.tar.gz ]]; then
-            local zst_variant="${archive%.tar.gz}.tar.zst"
-            [[ -f "$zst_variant" ]] && continue
-        fi
+    local archive entry
+    while IFS= read -r archive; do
         while IFS= read -r entry; do
             [[ -z "$entry" || "$entry" == "." || "$entry" == "./" ]] && continue
             # Skip directory entries
             [[ "$entry" == */ ]] && continue
             "$callback_cmd" "$archive" "$entry"
-        done < <(_archive_list "$archive")
-    done
-
-    # Legacy archive (.tar.zst then .tar.gz)
-    local legacy
-    for legacy in "$archived_dir/old.tar.zst" "$archived_dir/old.tar.gz"; do
-        [[ -f "$legacy" ]] || continue
-        while IFS= read -r entry; do
-            [[ -z "$entry" || "$entry" == "." || "$entry" == "./" ]] && continue
-            [[ "$entry" == */ ]] && continue
-            "$callback_cmd" "$legacy" "$entry"
-        done < <(_archive_list "$legacy")
-        break  # Only process the first existing legacy archive
-    done
+        done < <(_archive_members_unique "$archive")
+    done < <(_all_archive_paths "$archived_dir")
 }

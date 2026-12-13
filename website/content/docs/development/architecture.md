@@ -43,7 +43,7 @@ Directory variables, which you can override before sourcing:
 
 Functions:
 
-- `resolve_task_file(task_id)`: finds a task file by number (`"53"` or `"53_6"`). It searches the active directory first, then archived loose files, then the numbered archives, then a legacy single `old.tar.zst` or `old.tar.gz` archive. It exits with an error when no file is found or when several files match.
+- `resolve_task_file(task_id)`: finds a task file by number (`"53"` or `"53_6"`). It searches the active directory first, then archived loose files, then the archive bundles by the [archive read rule](#libarchive_scansh): the numbered bundle, the `.tar.gz` bundle at the same path, then `old.tar.zst` and `old.tar.gz`. It exits with an error when no file is found or when several files match.
 - `task_file_is_active(task_id, task_file)`: succeeds only when `task_file` (as returned by `resolve_task_file`) lies in the active tree: `$TASK_DIR` for a parent, `$TASK_DIR/t<parent>` for a child. A loose archived file or a file extracted from a numbered archive fails. Directories are compared by identity, so a trailing slash in `TASK_DIR` does not change the answer. Writers that must not touch archived tasks (`ait attach add`, `ait artifact create`) use it to refuse them.
 - `resolve_plan_file(task_id)`: finds the plan file that matches a task, by turning the `t` prefix into `p` (`t53_name.md` → `p53_name.md`). It searches the same places as `resolve_task_file` and prints an empty string when there is none.
 - `extract_issue_url(file_path)`: prints the `issue:` field from a task file's YAML frontmatter, or an empty string.
@@ -62,11 +62,16 @@ Archive path computation for the numbered archive scheme.
 
 Archive scanning across every location a task can be in.
 
-- `scan_max_task_id(task_dir, archived_dir)`: the highest task number across active files, archived loose files, numbered archives and the legacy archive, or `0` when there are none. It reads the archives by the same rule as `iter_all_archived_files` below.
-- `search_archived_task(task_num, archived_dir)`: looks a task up in its numbered bundle (computed directly from the number): the `.tar.zst` bundle first, then the `.tar.gz` bundle at the same path, whether or not the `.tar.zst` one exists. Then it tries the legacy `old.tar.zst` and `old.tar.gz` in that order. It prints `ARCHIVED_TASK_ARCHIVE:<archive_path>:<match>` or `NOT_FOUND`.
-- `iter_all_archived_files(archived_dir, callback_cmd)`: calls `callback_cmd <archive_path> <filename_in_tar>` for every file in the numbered bundles and the legacy archive. It skips a `.tar.gz` bundle when a `.tar.zst` bundle exists at the same path, and it reads only the first legacy archive that exists (`old.tar.zst`, else `old.tar.gz`).
+The functions below and `resolve_task_file` / `resolve_plan_file` in `lib/task_utils.sh` read archives by one rule. They read every archive that exists: the numbered bundles in both formats, `old.tar.zst` and `old.tar.gz`. A lookup tries, in this order:
 
-`resolve_task_file` and `resolve_plan_file` follow a third rule: they read one numbered bundle, the `.tar.zst` one when it exists and the `.tar.gz` one otherwise, then the legacy `old.tar.zst` and `old.tar.gz` in that order. When both formats exist at one path, a task that is only in the `.tar.gz` bundle is found by `search_archived_task` but not by these two functions, `scan_max_task_id` or `iter_all_archived_files`.
+1. the numbered bundle `_b<D>/old<N>.tar.zst`, then the `.tar.gz` bundle at the same path;
+2. the legacy `old.tar.zst`, then `old.tar.gz`.
+
+It returns the first match, so the `.tar.zst` copy of a file wins when both bundles hold it. An iteration reads both bundles of a pair but skips a file in the `.tar.gz` bundle that the `.tar.zst` bundle also holds, so it reports each file once.
+
+- `scan_max_task_id(task_dir, archived_dir)`: the highest task number across active files, archived loose files and every archive, or `0` when there are none.
+- `search_archived_task(task_num, archived_dir)`: looks a task up by the rule above, starting with the numbered bundle computed from its number. It prints `ARCHIVED_TASK_ARCHIVE:<archive_path>:<match>` or `NOT_FOUND`.
+- `iter_all_archived_files(archived_dir, callback_cmd)`: calls `callback_cmd <archive_path> <filename_in_tar>` once for every file in every archive, by the rule above.
 
 ### lib/terminal_compat.sh
 

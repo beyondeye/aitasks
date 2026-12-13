@@ -365,7 +365,7 @@ The numbering scheme groups tasks by hundreds:
 - `directory = bundle / 10` (integer division)
 - `path = archived/_b{directory}/old{bundle}.tar.zst`
 
-Older `old{bundle}.tar.gz` bundles are still read. When a `.tar.zst` and a `.tar.gz` bundle exist at the same path, most readers use only the `.tar.zst` one, and one task lookup also searches the `.tar.gz` one; [Framework Architecture]({{< relref "/docs/development/architecture#libarchive_scansh" >}}) gives each library function's rule.
+Older `old{bundle}.tar.gz` bundles are still read. When a `.tar.zst` and a `.tar.gz` bundle exist at the same path, the shared shell libraries' lookups and scans read both: a file held in both comes from the `.tar.zst` one, and a file held only in the `.tar.gz` one is still found. The legacy `old.tar.zst` and `old.tar.gz` archives are read the same way. [Framework Architecture]({{< relref "/docs/development/architecture#libarchive_scansh" >}}) states the rule and the library functions that follow it.
 
 The `_b` prefix on directory names avoids collision with task child directories (`t<N>/`).
 

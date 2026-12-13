@@ -577,6 +577,59 @@ actual_content=$(cat "$result")
 assert_eq "Parent task from legacy tar.gz has correct content" "legacy gz task 50 content" "$actual_content"
 rm -rf "$TMPDIR_15"
 
+# --- Test 16: coexisting .tar.zst / .tar.gz twins (t2506) ---
+# A numbered bundle and its .tar.gz twin at the same path: a task or plan held
+# only in the twin must resolve, and a file held in both resolves to the
+# .tar.zst copy. Bundle paths are computed like archive_path_for_id, never
+# hand-written (150 -> bundle 1 -> _b0/old1).
+echo "--- Test 16: coexisting .tar.zst / .tar.gz numbered twins ---"
+twin_bundle_path() {  # $1=archived base dir, $2=task id, $3=extension
+    local bundle=$(( $2 / 100 ))
+    echo "$1/_b$(( bundle / 10 ))/old${bundle}.$3"
+}
+TMPDIR_16=$(setup_test_env)
+for kind in aitasks:t aiplans:p; do
+    base="$TMPDIR_16/${kind%%:*}/archived"; px="${kind##*:}"
+    zst_path=$(twin_bundle_path "$base" 150 tar.zst)
+    gz_path=$(twin_bundle_path "$base" 150 tar.gz)
+    mkdir -p "$(dirname "$zst_path")"
+    staging=$(mktemp -d)
+    echo "zst ${px}130" > "$staging/${px}130_both.md"
+    # A hand-named member with ":" in it: the archive path and the member name
+    # must never be recovered by splitting one "path:member" string.
+    mkdir -p "$staging/${px}160"
+    echo "colon ${px}160" > "$staging/${px}160_before:after.md"
+    echo "colon ${px}160_3" > "$staging/${px}160/${px}160_3_x:y.md"
+    create_test_archive "$zst_path" "$staging"
+    rm -rf "$staging"
+    staging=$(mktemp -d)
+    mkdir -p "$staging/${px}150"
+    echo "gz ${px}130" > "$staging/${px}130_both.md"
+    echo "gz-only ${px}150" > "$staging/${px}150_gzonly.md"
+    echo "gz-only ${px}150_2" > "$staging/${px}150/${px}150_2_child.md"
+    create_test_archive_gz "$gz_path" "$staging"
+    rm -rf "$staging"
+done
+source_task_utils "$TMPDIR_16"
+read_resolved() {  # $1=resolver, $2=id -> content, or MISSING
+    local f
+    f=$("$1" "$2" 2>/dev/null) || f=""
+    if [[ -n "$f" && -f "$f" ]]; then cat "$f"; else echo "MISSING"; fi
+}
+assert_eq "twin: parent task only in .tar.gz resolves" "gz-only t150" "$(read_resolved resolve_task_file 150)"
+assert_eq "twin: child task only in .tar.gz resolves" "gz-only t150_2" "$(read_resolved resolve_task_file 150_2)"
+assert_eq "twin: task in both resolves to the .tar.zst copy" "zst t130" "$(read_resolved resolve_task_file 130)"
+assert_eq "twin: parent plan only in .tar.gz resolves" "gz-only p150" "$(read_resolved resolve_plan_file 150)"
+assert_eq "twin: child plan only in .tar.gz resolves" "gz-only p150_2" "$(read_resolved resolve_plan_file 150_2)"
+assert_eq "twin: plan in both resolves to the .tar.zst copy" "zst p130" "$(read_resolved resolve_plan_file 130)"
+assert_eq "colon: parent task named with ':' resolves" "colon t160" "$(read_resolved resolve_task_file 160)"
+assert_eq "colon: child task named with ':' resolves" "colon t160_3" "$(read_resolved resolve_task_file 160_3)"
+assert_eq "colon: parent plan named with ':' resolves" "colon p160" "$(read_resolved resolve_plan_file 160)"
+assert_eq "colon: child plan named with ':' resolves" "colon p160_3" "$(read_resolved resolve_plan_file 160_3)"
+assert_eq "colon: task_archive_bundle names the whole bundle path" \
+    "$(twin_bundle_path "$TMPDIR_16/aitasks/archived" 150 tar.zst)" "$(task_archive_bundle 160)"
+rm -rf "$TMPDIR_16"
+
 # --- Results ---
 
 echo ""

@@ -534,9 +534,57 @@ _extract_from_archive() {
 # Multi-archive operations
 # ============================================================================
 
-# O(1) lookup: find the archive path for a given task ID.
-# Returns the path if the archive file exists on disk, empty otherwise.
-# Tries .tar.zst first, falls back to .tar.gz for backward compatibility.
+# ----------------------------------------------------------------------------
+# The read rule (t2506) — every shell archive reader follows it:
+#   1. the numbered bundle _bD/oldN.tar.zst, then its _bD/oldN.tar.gz twin;
+#   2. the legacy old.tar.zst, then old.tar.gz.
+# Every archive that exists is read. Lookups return the first match in that
+# order, so a .tar.zst copy wins over its twin. Iterators visit both twins but
+# skip a .tar.gz member that its .tar.zst twin also holds
+# (_archive_members_unique), so each member is reported once.
+# The twin of any .tar.gz (numbered or legacy) is "${archive%.tar.gz}.tar.zst".
+# ----------------------------------------------------------------------------
+
+# Every archive under an archived dir that exists, in read order: each numbered
+# .tar.zst, each numbered .tar.gz, then old.tar.zst, then old.tar.gz.
+# Args: $1=archived_dir
+# Output: one archive path per line
+_all_archive_paths() {
+    local archived_dir="$1" archive
+    for archive in "$archived_dir"/_b*/old*.tar.zst "$archived_dir"/_b*/old*.tar.gz \
+                   "$archived_dir/old.tar.zst" "$archived_dir/old.tar.gz"; do
+        [[ -f "$archive" ]] && echo "$archive"
+    done
+    return 0
+}
+
+# The members of an archive, minus — for a .tar.gz whose .tar.zst twin exists —
+# the members the twin also holds. Names are compared without leading "./"
+# (re-packing can add or drop it) and printed in this archive's own spelling,
+# which is the name extraction needs. Both listings reach awk as streams, told
+# apart by FILENAME: NR==FNR would read the .tar.gz listing as the first input
+# whenever the twin lists no records, and an argv/environment copy of a listing
+# fails past 128 KiB (MAX_ARG_STRLEN).
+# Args: $1=archive_path
+# Output: member names, one per line
+_archive_members_unique() {
+    local archive="$1" twin
+    if [[ "$archive" == *.tar.gz ]]; then
+        twin="${archive%.tar.gz}.tar.zst"
+        if [[ -f "$twin" ]]; then
+            awk 'FILENAME == ARGV[1] { k = $0; while (sub(/^\.\//, "", k)); seen[k] = 1; next }
+                 { k = $0; while (sub(/^\.\//, "", k)); if (!(k in seen)) print }' \
+                <(_archive_list "$twin") <(_archive_list "$archive")
+            return 0
+        fi
+    fi
+    _archive_list "$archive"
+}
+
+# The single bundle path that would hold a task: the numbered .tar.zst if it
+# exists, else its .tar.gz. This names ONE file and is not a lookup — a task held
+# only in the .tar.gz twin is not found through it. Lookups go through
+# _search_numbered_then_legacy.
 # Args: $1=task_id (numeric parent ID), $2=archived_dir
 # Output: archive path or empty string
 _find_archive_for_task() {
@@ -555,8 +603,9 @@ _find_archive_for_task() {
     fi
 }
 
-# Iterate all numbered archives searching for a pattern.
-# Searches .tar.zst first, then .tar.gz (skipping .tar.gz if .tar.zst exists).
+# Iterate all NUMBERED archives (not the legacy ones) searching for a pattern,
+# by the read rule above: a .tar.gz twin is searched too, over only the members
+# its .tar.zst twin does not hold, so a shared member is reported once.
 # Args: $1=archived_dir, $2=grep_pattern
 # Output: "archive_path:matched_filename" for each match (one per line)
 _search_all_archives() {
@@ -565,57 +614,53 @@ _search_all_archives() {
     local archive match
     for archive in "$archived_dir"/_b*/old*.tar.zst "$archived_dir"/_b*/old*.tar.gz; do
         [[ -f "$archive" ]] || continue
-        # Skip .tar.gz if corresponding .tar.zst exists
-        if [[ "$archive" == *.tar.gz ]]; then
-            local zst_variant="${archive%.tar.gz}.tar.zst"
-            [[ -f "$zst_variant" ]] && continue
-        fi
-        match=$(_search_archive "$archive" "$pattern")
+        match=$(_archive_members_unique "$archive" | grep -E "$pattern" | head -1) || true
         if [[ -n "$match" ]]; then
             echo "${archive}:${match}"
         fi
     done
+    return 0
 }
 
-# Search numbered archive first, then fall back to legacy archives.
-# Tries .tar.zst first at each location, then .tar.gz for backward compat.
+# Look a task up by the read rule above: the numbered bundle, its .tar.gz twin,
+# then old.tar.zst and old.tar.gz; the first match wins.
+# The archive path and the member name are returned as two separate values,
+# never as one "path:member" string: a hand-named member can contain ":", so no
+# split of a joined string recovers both.
 # Args: $1=task_id (numeric parent ID), $2=archived_dir, $3=grep_pattern
-# Output: "archive_path:matched_filename" or empty
-_search_numbered_then_legacy() {
+# Sets: _AIT_LOOKUP_ARCHIVE, _AIT_LOOKUP_MEMBER (both "" when nothing matched)
+# Returns: 0 on a match, 1 otherwise. Call it directly, not inside $( ), or the
+# two values are lost with the subshell.
+_lookup_numbered_then_legacy() {
     local task_id="$1"
     local archived_dir="$2"
     local pattern="$3"
+    local zst_path candidate match
+    _AIT_LOOKUP_ARCHIVE=""
+    _AIT_LOOKUP_MEMBER=""
 
-    # Try numbered archive first (O(1) lookup): .tar.zst then .tar.gz
-    local zst_path gz_path match
+    # A non-numeric id has no numbered bundle (empty path): legacy only.
     zst_path=$(archive_path_for_id "$task_id" "$archived_dir")
-    if [[ -n "$zst_path" ]]; then
-        if [[ -f "$zst_path" ]]; then
-            match=$(_search_archive "$zst_path" "$pattern")
-            if [[ -n "$match" ]]; then
-                echo "${zst_path}:${match}"
-                return
-            fi
-        fi
-        gz_path="${zst_path%.tar.zst}.tar.gz"
-        if [[ -f "$gz_path" ]]; then
-            match=$(_search_archive "$gz_path" "$pattern")
-            if [[ -n "$match" ]]; then
-                echo "${gz_path}:${match}"
-                return
-            fi
-        fi
-    fi
-
-    # Fall back to legacy archives: .tar.zst then .tar.gz
-    local legacy
-    for legacy in "$archived_dir/old.tar.zst" "$archived_dir/old.tar.gz"; do
-        if [[ -f "$legacy" ]]; then
-            match=$(_search_archive "$legacy" "$pattern")
-            if [[ -n "$match" ]]; then
-                echo "${legacy}:${match}"
-                return
-            fi
+    for candidate in ${zst_path:+"$zst_path" "${zst_path%.tar.zst}.tar.gz"} \
+                     "$archived_dir/old.tar.zst" "$archived_dir/old.tar.gz"; do
+        [[ -f "$candidate" ]] || continue
+        match=$(_search_archive "$candidate" "$pattern") || true
+        if [[ -n "$match" ]]; then
+            _AIT_LOOKUP_ARCHIVE="$candidate"
+            _AIT_LOOKUP_MEMBER="$match"
+            return 0
         fi
     done
+    return 1
+}
+
+# _lookup_numbered_then_legacy for callers that want one printed line.
+# Output: "archive_path:matched_filename" or empty. A member name can contain
+# ":", so a caller that needs the path or the member on its own must use
+# _lookup_numbered_then_legacy instead of splitting this line.
+_search_numbered_then_legacy() {
+    if _lookup_numbered_then_legacy "$1" "$2" "$3"; then
+        echo "${_AIT_LOOKUP_ARCHIVE}:${_AIT_LOOKUP_MEMBER}"
+    fi
+    return 0
 }

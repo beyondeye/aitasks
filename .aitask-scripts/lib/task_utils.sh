@@ -3800,7 +3800,8 @@ detect_platform_from_url() {
 
 # --- Task and Plan Resolution ---
 # Archive search/extract primitives provided by archive_utils.sh:
-#   _search_archive(), _extract_from_archive(), _find_archive_for_task()
+#   _lookup_numbered_then_legacy() (the shared archive read rule, t2506;
+#   archive path and member returned separately), _extract_from_archive()
 # Temp directory cleanup handled by _AIT_ARCHIVE_TMPDIR in archive_utils.sh
 
 # Resolve task number to file path, checking both active and archived directories
@@ -3822,24 +3823,11 @@ resolve_task_file() {
             files=$(ls "$ARCHIVED_DIR"/t${parent_num}/t${parent_num}_${child_num}_*.md 2>/dev/null || true)
         fi
 
-        # Tier 3: numbered archives (computed path, then legacy fallback)
+        # Tier 3: archive bundles, by the shared read rule (archive_utils.sh):
+        # the numbered bundle, its .tar.gz twin, then old.tar.zst / old.tar.gz.
         if [[ -z "$files" ]]; then
-            local archive_path="" tar_match=""
-            archive_path=$(_find_archive_for_task "$parent_num" "$ARCHIVED_DIR")
-            if [[ -n "$archive_path" ]]; then
-                tar_match=$(_search_archive "$archive_path" "(^|/)t${parent_num}/t${parent_num}_${child_num}_.*\.md$")
-            fi
-            if [[ -z "$tar_match" ]]; then
-                local legacy
-                for legacy in "$ARCHIVED_DIR/old.tar.zst" "$ARCHIVED_DIR/old.tar.gz"; do
-                    [[ -f "$legacy" ]] || continue
-                    archive_path="$legacy"
-                    tar_match=$(_search_archive "$archive_path" "(^|/)t${parent_num}/t${parent_num}_${child_num}_.*\.md$")
-                    [[ -n "$tar_match" ]] && break
-                done
-            fi
-            if [[ -n "$tar_match" ]]; then
-                _extract_from_archive "$archive_path" "$tar_match"
+            if _lookup_numbered_then_legacy "$parent_num" "$ARCHIVED_DIR" "(^|/)t${parent_num}/t${parent_num}_${child_num}_.*\.md$"; then
+                _extract_from_archive "$_AIT_LOOKUP_ARCHIVE" "$_AIT_LOOKUP_MEMBER"
                 files="$_AIT_EXTRACT_RESULT"
             fi
         fi
@@ -3855,24 +3843,11 @@ resolve_task_file() {
             files=$(ls "$ARCHIVED_DIR"/t${task_id}_*.md 2>/dev/null || true)
         fi
 
-        # Tier 3: numbered archives (computed path, then legacy fallback)
+        # Tier 3: archive bundles, by the shared read rule (archive_utils.sh):
+        # the numbered bundle, its .tar.gz twin, then old.tar.zst / old.tar.gz.
         if [[ -z "$files" ]]; then
-            local archive_path="" tar_match=""
-            archive_path=$(_find_archive_for_task "$task_id" "$ARCHIVED_DIR")
-            if [[ -n "$archive_path" ]]; then
-                tar_match=$(_search_archive "$archive_path" "(^|/)t${task_id}_.*\.md$")
-            fi
-            if [[ -z "$tar_match" ]]; then
-                local legacy
-                for legacy in "$ARCHIVED_DIR/old.tar.zst" "$ARCHIVED_DIR/old.tar.gz"; do
-                    [[ -f "$legacy" ]] || continue
-                    archive_path="$legacy"
-                    tar_match=$(_search_archive "$archive_path" "(^|/)t${task_id}_.*\.md$")
-                    [[ -n "$tar_match" ]] && break
-                done
-            fi
-            if [[ -n "$tar_match" ]]; then
-                _extract_from_archive "$archive_path" "$tar_match"
+            if _lookup_numbered_then_legacy "$task_id" "$ARCHIVED_DIR" "(^|/)t${task_id}_.*\.md$"; then
+                _extract_from_archive "$_AIT_LOOKUP_ARCHIVE" "$_AIT_LOOKUP_MEMBER"
                 files="$_AIT_EXTRACT_RESULT"
             fi
         fi
@@ -3925,15 +3900,16 @@ task_file_is_loose_archived() {
 # extracts nothing, so it creates no temp dir (t2023, to name the bundle in a
 # refusal).
 task_archive_bundle() {
-    local task_id="$1" num="$1" pattern hit
+    local task_id="$1" num="$1" pattern
     if [[ "$task_id" =~ ^([0-9]+)_([0-9]+)$ ]]; then
         num="${BASH_REMATCH[1]}"
         pattern="(^|/)t${num}/t${num}_${BASH_REMATCH[2]}_.*\.md$"
     else
         pattern="(^|/)t${task_id}_.*\.md$"
     fi
-    hit="$(_search_numbered_then_legacy "$num" "$ARCHIVED_DIR" "$pattern")" || true
-    [[ -n "$hit" ]] && echo "${hit%:*}"
+    if _lookup_numbered_then_legacy "$num" "$ARCHIVED_DIR" "$pattern"; then
+        echo "$_AIT_LOOKUP_ARCHIVE"
+    fi
     return 0
 }
 
@@ -3959,24 +3935,11 @@ resolve_plan_file() {
             files=$(ls "$ARCHIVED_PLAN_DIR"/p${parent_num}/p${parent_num}_${child_num}_*.md 2>/dev/null || true)
         fi
 
-        # Tier 3: numbered archives (computed path, then legacy fallback)
+        # Tier 3: archive bundles, by the shared read rule (archive_utils.sh):
+        # the numbered bundle, its .tar.gz twin, then old.tar.zst / old.tar.gz.
         if [[ -z "$files" ]]; then
-            local archive_path="" tar_match=""
-            archive_path=$(_find_archive_for_task "$parent_num" "$ARCHIVED_PLAN_DIR")
-            if [[ -n "$archive_path" ]]; then
-                tar_match=$(_search_archive "$archive_path" "(^|/)p${parent_num}/p${parent_num}_${child_num}_.*\.md$")
-            fi
-            if [[ -z "$tar_match" ]]; then
-                local legacy
-                for legacy in "$ARCHIVED_PLAN_DIR/old.tar.zst" "$ARCHIVED_PLAN_DIR/old.tar.gz"; do
-                    [[ -f "$legacy" ]] || continue
-                    archive_path="$legacy"
-                    tar_match=$(_search_archive "$archive_path" "(^|/)p${parent_num}/p${parent_num}_${child_num}_.*\.md$")
-                    [[ -n "$tar_match" ]] && break
-                done
-            fi
-            if [[ -n "$tar_match" ]]; then
-                _extract_from_archive "$archive_path" "$tar_match"
+            if _lookup_numbered_then_legacy "$parent_num" "$ARCHIVED_PLAN_DIR" "(^|/)p${parent_num}/p${parent_num}_${child_num}_.*\.md$"; then
+                _extract_from_archive "$_AIT_LOOKUP_ARCHIVE" "$_AIT_LOOKUP_MEMBER"
                 files="$_AIT_EXTRACT_RESULT"
             fi
         fi
@@ -3988,24 +3951,11 @@ resolve_plan_file() {
             files=$(ls "$ARCHIVED_PLAN_DIR"/p${task_id}_*.md 2>/dev/null || true)
         fi
 
-        # Tier 3: numbered archives (computed path, then legacy fallback)
+        # Tier 3: archive bundles, by the shared read rule (archive_utils.sh):
+        # the numbered bundle, its .tar.gz twin, then old.tar.zst / old.tar.gz.
         if [[ -z "$files" ]]; then
-            local archive_path="" tar_match=""
-            archive_path=$(_find_archive_for_task "$task_id" "$ARCHIVED_PLAN_DIR")
-            if [[ -n "$archive_path" ]]; then
-                tar_match=$(_search_archive "$archive_path" "(^|/)p${task_id}_.*\.md$")
-            fi
-            if [[ -z "$tar_match" ]]; then
-                local legacy
-                for legacy in "$ARCHIVED_PLAN_DIR/old.tar.zst" "$ARCHIVED_PLAN_DIR/old.tar.gz"; do
-                    [[ -f "$legacy" ]] || continue
-                    archive_path="$legacy"
-                    tar_match=$(_search_archive "$archive_path" "(^|/)p${task_id}_.*\.md$")
-                    [[ -n "$tar_match" ]] && break
-                done
-            fi
-            if [[ -n "$tar_match" ]]; then
-                _extract_from_archive "$archive_path" "$tar_match"
+            if _lookup_numbered_then_legacy "$task_id" "$ARCHIVED_PLAN_DIR" "(^|/)p${task_id}_.*\.md$"; then
+                _extract_from_archive "$_AIT_LOOKUP_ARCHIVE" "$_AIT_LOOKUP_MEMBER"
                 files="$_AIT_EXTRACT_RESULT"
             fi
         fi
