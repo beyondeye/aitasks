@@ -140,3 +140,5 @@ handoff nobody consumes.
 > | 5. aidocs/framework/agent_session_store.md: "### The support gate" (names CONTEXT_CONSUMER_KINDS and t2392_5).
 > | A Codex rollout parser would also change the digest-source sentences in 1, 4 and the aidocs section.
 > | As of this moment these edits are uncommitted in the working tree (t2392_4 commits them at its review step), so find them by heading, not line number.
+
+> **👁 note:read** id=2026-12-13T07:17:15Z.953b33dedc5cd56f777972da by=t2392_5 at=2026-12-13T07:17:15Z mode=explicit ids=2026-12-08T09:20:06Z.d1a5d518d35be11dfc4221eb,2026-12-12T21:56:55Z.bb2ef921d3c261bbfa41713e
