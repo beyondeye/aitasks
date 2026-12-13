@@ -3,11 +3,12 @@ priority: medium
 effort: high
 depends: []
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [task-workflow, worktree, git]
+assigned_to: dario-e@beyond-eye.com
 anchor: 600
 created_at: 2026-12-13 12:39
-updated_at: 2026-12-13 12:43
+updated_at: 2026-12-13 12:47
 ---
 
 Let a parent task that splits into children own one integration branch. Each
