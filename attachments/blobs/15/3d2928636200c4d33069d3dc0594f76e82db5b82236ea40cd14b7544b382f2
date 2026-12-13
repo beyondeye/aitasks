@@ -1,0 +1,1278 @@
+{
+  "schema_version": "1.1.0",
+  "trail_id": "trail-parallel-git-and-sync",
+  "title": "Parallel git operation and sync — landing order",
+  "owner": "aitasks#1725",
+  "scope": {
+    "kind": "ad_hoc",
+    "topics": [],
+    "selection_note": "User-chosen ad-hoc set of 43 active tasks for the 'improve parallel git operation and sync problems' theme, drawn from a label/keyword sweep of active tasks (git, sync, rebase, merge, lock, concurrency), plus t1719 (44 in total), which the pre-write drift check surfaced as depending on member t1343 and the user chose to add. Child ids were listed directly. Owner t1725 (sync-deferral parent) was chosen by the user. scope.topics is deliberately empty: the drift checker treats every task anchored in a listed topic as related, so the gatherer's 17 member topics would have flagged every unpicked sibling (45 of 46 drift reasons at the first check). Per-entry topic fields still record each member's topic. Gap filed as t1793. Refreshed on 2026-09-19: t1688, t1747_3 and t1789 were archived as completed and left the member set (41 remain). Refreshed on 2026-10-07: t1912 (move the code-agent usage and verified-score counters off aitask-data) was added at the user's request, after a replay of the .aitask-data reflog showed stats commits driving most rebases of the shared worktree (42 members). Refreshed on 2026-10-12: t1696 landed (archived) and left the member set; t1956 (automatic guarded-merge recovery in the pick-time task-data pull) was added at the user's request (42 members). Refreshed on 2026-10-14: t1692, t1711 and t1792 were archived as completed and left the member set; t1984 (ignored-file protection for sync's diverged rebase, depends on t1678) and t1987 (pick-time pull flags and the remaining unisolated sync test fixtures), both spawned by t1792, were added at the user's request (41 members). Refreshed on 2026-10-18: t1987 was archived as completed and left the member set (40 members). Refreshed on 2026-10-21: t1739 and t1751 were archived as completed and left the member set (38 members). December refresh: added t2494 for scoped task-data publication. The snapshot also picked up t1912_7, the remaining active child of the stats migration. Recorded t1747_4 and t1956 as landed and removed missing t1791 from the active order."
+  },
+  "generation": {
+    "generated_at": "2026-12-13T07:13:40Z",
+    "generator": {
+      "agent_string": "codex/gpt6_2_sol",
+      "skill": "aitask-trail"
+    },
+    "inputs": [
+      {
+        "kind": "plan_file",
+        "ref": "aitasks:aiplans/p1725/p1725_5_syncer_and_board_deferral_screen_with_commit_on_behalf.md"
+      },
+      {
+        "kind": "plan_file",
+        "ref": "aitasks:aiplans/p1725/p1725_6_document_actionable_sync_deferrals.md"
+      },
+      {
+        "kind": "plan_file",
+        "ref": "aitasks:aiplans/p1747/p1747_5_published_history_amend_probes.md"
+      },
+      {
+        "kind": "plan_file",
+        "ref": "aitasks:aiplans/p1747/p1747_6_lock_and_reservation_probes.md"
+      },
+      {
+        "kind": "plan_file",
+        "ref": "aitasks:aiplans/p1912/p1912_7_stats_branch_retrospective.md"
+      },
+      {
+        "kind": "plan_file",
+        "ref": "aitasks:aiplans/p1912_move_codeagent_stats_to_plumbing_branch.md"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1337"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1343"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1344"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1390"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1393"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1459"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1471"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1476"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1497"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1513"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1589"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1592"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1593"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1604"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1678"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1710"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1713"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1714"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1715"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1719"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1725_5"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1725_6"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1725_7"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1740"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1742"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1747_5"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1747_6"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1747_7"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1749"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1750"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1775"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1785"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1787"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1912"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1912_7"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#1984"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2494"
+      }
+    ],
+    "input_digest": "4f73314e8f768332"
+  },
+  "freshness": {
+    "state": "current",
+    "checked_at": "2026-12-13T07:13:40Z"
+  },
+  "narrative": {
+    "problem_statement": "In which order should the remaining work to make parallel Git operation and task-data sync safer land?",
+    "recommendation_summary": "Put t2494 in the first wave to close the unscoped task-data push path. Keep the data-index lock ahead of t1984 and preserve the established order for the sync, lock and merge work.",
+    "overview": "The first wave includes t2494, which scopes the shared task-data push to its own branch. It fits here because it has no recorded prerequisites and extends single-branch publication to workflow pushes. The standalone sync command already scopes its own push. t2288 tracks whether migration exits call the helper at all.\n\nThe setup dirty-baseline probes (t1747_4) and guarded pick-time pull recovery (t1956) have landed. The previous entry for t1791 could not be resolved. The stats wave now includes the active retrospective t1912_7.\n\nThe setup and metadata tidy-ups t1775 and t1713 can also proceed. Land the data-index lock t1678 ahead of t1984. The existing sync-deferral, probe, merge-lock and parallel-agent order still guides their respective work.",
+    "method_note": "Deep refresh of the saved ad hoc trail using a deterministic snapshot and targeted task, plan and code reads. The refresh retains other wave positions and updates member snapshots from current records. It records the two archived tasks as landed and the missing task as unresolved. It checked explicit verifier references to the landed members and whether their tasks list outgoing risk mitigations. t1747_7 already covers the landed setup probe. No current lock census, full conflict analysis, soak-period check, or live push was performed."
+  },
+  "waves": [
+    {
+      "wave_id": "w2-small-fixes",
+      "ordinal": 1,
+      "title": "Small independent fixes",
+      "purpose": "Land the task-data push fix and the small, independent setup and metadata fixes.",
+      "entries": [
+        {
+          "entry_id": "e-2494",
+          "task": "aitasks#2494",
+          "topic": "aitasks#2464",
+          "classification": "core",
+          "confidence": "high",
+          "position": 1,
+          "snapshot": {
+            "priority": "medium",
+            "effort": "low",
+            "followup_kind": "upstream_defect",
+            "status": "Implementing",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "A bare task-data push can publish main through shared Git settings. Scope the shared push helper to the data branch. This task has no recorded prerequisites and can land independently of pull recovery and remote-history work. The gate dry-run correction is part of the same task.",
+          "evidence_refs": [
+            "task-2494",
+            "sync-push"
+          ]
+        },
+        {
+          "entry_id": "e-1775",
+          "task": "aitasks#1775",
+          "topic": "aitasks#1762",
+          "position": 2,
+          "classification": "core",
+          "confidence": "medium",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "low",
+            "followup_kind": "upstream_defect",
+            "status": "Ready",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Scopes setup commits to their intended paths. The earlier setup-probe fix t1747_4 has landed."
+        },
+        {
+          "entry_id": "e-1713",
+          "task": "aitasks#1713",
+          "topic": "aitasks#1599",
+          "position": 3,
+          "classification": "core",
+          "confidence": "medium",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "low",
+            "followup_kind": "risk_mitigation",
+            "status": "Ready",
+            "depends": [],
+            "gates_pending": []
+          },
+          "rationale": "Makes the metadata-commit skew refusal name the version instead of reading as a broken push; confined to aitask_metadata_commit.sh."
+        }
+      ]
+    },
+    {
+      "wave_id": "w3-data-index-lock",
+      "ordinal": 2,
+      "title": "Data-index lock adoption (solo)",
+      "purpose": "Make every task-data writer respect the shared data-index lock — today only the sync sweep does — as one change with nothing else touching those writers.",
+      "why_now": "Land the lock before writers that must adopt it. t1984 records a hard dependency on t1678.",
+      "entries": [
+        {
+          "entry_id": "e-1678",
+          "task": "aitasks#1678",
+          "topic": "aitasks#1599",
+          "position": 1,
+          "classification": "core",
+          "confidence": "medium",
+          "snapshot": {
+            "priority": "high",
+            "effort": "high",
+            "followup_kind": "risk_mitigation",
+            "status": "Ready",
+            "depends": [
+              "aitasks#1676",
+              "aitasks#1677"
+            ],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "The highest-value fix in the set, and the widest: its body names about a dozen scripts (sync, task_utils, archive, create, update, pick_own, gate, init_data, issue_import, and the registry and stale-lock libraries), so it runs alone after wave 1's edits to task_utils. It also unblocks t1984, whose guarantee needs this lock held across sync's whole rebase, in both data modes."
+        }
+      ]
+    },
+    {
+      "wave_id": "w3b-stats-branch",
+      "ordinal": 3,
+      "title": "Stats off the data branch (own lane)",
+      "purpose": "Finish assessing whether moving statistics off the task-data branch reduced shared-worktree rebases.",
+      "why_now": "The retrospective follows the archived stats documentation child and requires a period of normal multi-agent use per its task.",
+      "entries": [
+        {
+          "entry_id": "e-1912",
+          "task": "aitasks#1912",
+          "topic": "aitasks#1599",
+          "position": 1,
+          "classification": "core",
+          "confidence": "medium",
+          "snapshot": {
+            "priority": "high",
+            "effort": "high",
+            "status": "Ready",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "The parent tracks the stats migration. Its active child measures the change in rebase and fast-forward activity.",
+          "evidence_refs": [
+            "task-1912",
+            "plan-1912"
+          ]
+        },
+        {
+          "entry_id": "e-1912_7",
+          "task": "aitasks#1912_7",
+          "topic": "aitasks#1599",
+          "classification": "coordination_only",
+          "confidence": "high",
+          "position": 2,
+          "snapshot": {
+            "priority": "low",
+            "effort": "low",
+            "status": "Ready",
+            "depends": [
+              "aitasks#1912_6"
+            ],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Use the existing baseline to measure rebase and fast-forward activity after the migration. The task calls for normal multi-agent use before measurement.",
+          "evidence_refs": [
+            "task-1912_7"
+          ]
+        }
+      ]
+    },
+    {
+      "wave_id": "w4-sync-ux",
+      "ordinal": 4,
+      "title": "Sync deferral UX",
+      "purpose": "Make a deferral actionable in the syncer and board — who holds each file, and a safe commit-on-behalf — and document it. Serialized by recorded depends.",
+      "entries": [
+        {
+          "entry_id": "e-1787",
+          "task": "aitasks#1787",
+          "topic": "aitasks#1599",
+          "position": 1,
+          "classification": "preferred_predecessor",
+          "confidence": "medium",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "medium",
+            "followup_kind": "review_finding",
+            "status": "Ready",
+            "depends": [
+              "aitasks#1725_4"
+            ],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Bases the 'holder is waiting' decision on durable agent provenance instead of screen text; t1725_5 exposes commit-on-behalf gated on --require-waiting, so that gate should be trustworthy first."
+        },
+        {
+          "entry_id": "e-1725-5",
+          "task": "aitasks#1725_5",
+          "topic": "aitasks#1599",
+          "position": 2,
+          "classification": "hard_prerequisite",
+          "confidence": "high",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "medium",
+            "status": "Ready",
+            "depends": [
+              "aitasks#1725_4"
+            ],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "The syncer/board deferral screen with commit-on-behalf; t1725_6 depends on it. It must treat t1731's new MERGED status as a success, not a deferral (a note is in its inbox). Non-member t1911, in flight, is also changing syncer_app.py and the shared SyncConflictScreen in sync_action_runner.py."
+        },
+        {
+          "entry_id": "e-1725-6",
+          "task": "aitasks#1725_6",
+          "topic": "aitasks#1599",
+          "position": 3,
+          "classification": "hard_prerequisite",
+          "confidence": "high",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "low",
+            "status": "Ready",
+            "depends": [
+              "aitasks#1725_5"
+            ],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Documents the actionable deferrals once every surface has landed; builds on sync.md's guarded-merge paragraph (a note is in its inbox)."
+        },
+        {
+          "entry_id": "e-1725-7",
+          "task": "aitasks#1725_7",
+          "topic": "aitasks#1599",
+          "position": 4,
+          "classification": "optional",
+          "confidence": "high",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "medium",
+            "followup_kind": "manual_verification",
+            "status": "Ready",
+            "depends": [
+              "aitasks#1725_6"
+            ],
+            "gates_pending": []
+          },
+          "rationale": "Manual verification of the whole t1725 family; meaningful only after t1725_6."
+        }
+      ]
+    },
+    {
+      "wave_id": "w5-locks-and-probes",
+      "ordinal": 5,
+      "title": "Locks and the fail-open probe sweep",
+      "purpose": "Harden the lock branch and the remaining fail-open git probes. Serialized because all of these touch aitask_lock.sh / stale_lock.sh (and t1747_5 touches aitask_issue_import.sh, which t1678 also edits).",
+      "entries": [
+        {
+          "entry_id": "e-1715",
+          "task": "aitasks#1715",
+          "topic": "aitasks#1715",
+          "position": 1,
+          "classification": "core",
+          "confidence": "high",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "medium",
+            "boardcol": "now",
+            "status": "Ready",
+            "depends": [
+              "aitasks#1696"
+            ],
+            "gates_pending": []
+          },
+          "rationale": "Reaps long-dead locks that keep counting as held on the aitask-locks branch; its recorded dependency, t1696, has landed, so it is unblocked. It touches aitask_lock.sh and aitask_sync.sh."
+        },
+        {
+          "entry_id": "e-1390",
+          "task": "aitasks#1390",
+          "topic": "aitasks#635",
+          "position": 2,
+          "classification": "core",
+          "confidence": "medium",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "low",
+            "followup_kind": "upstream_defect",
+            "status": "Ready",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "The last known pipefail-on-corrupt-lock instance, in lock_task(); same file as t1715, so it follows it."
+        },
+        {
+          "entry_id": "e-1747-5",
+          "task": "aitasks#1747_5",
+          "topic": "aitasks#1733",
+          "position": 3,
+          "classification": "hard_prerequisite",
+          "confidence": "high",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "medium",
+            "status": "Ready",
+            "depends": [
+              "aitasks#1747_4"
+            ],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "The published-history amend probes (fold_mark, issue_import); recorded depends on t1747_4, and placed after t1678, which also edits aitask_issue_import.sh."
+        },
+        {
+          "entry_id": "e-1747-6",
+          "task": "aitasks#1747_6",
+          "topic": "aitasks#1733",
+          "position": 4,
+          "classification": "hard_prerequisite",
+          "confidence": "high",
+          "snapshot": {
+            "priority": "high",
+            "effort": "high",
+            "status": "Ready",
+            "depends": [
+              "aitasks#1747_5"
+            ],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "The lock and reservation probes in aitask_lock.sh, aitask_merge_task.sh and stale_lock.sh; after the lock lane settles, and before the merge-lock lane edits aitask_merge_task.sh."
+        },
+        {
+          "entry_id": "e-1747-7",
+          "task": "aitasks#1747_7",
+          "topic": "aitasks#1733",
+          "position": 5,
+          "classification": "optional",
+          "confidence": "high",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "medium",
+            "followup_kind": "manual_verification",
+            "status": "Ready",
+            "depends": [
+              "aitasks#1747_6"
+            ],
+            "gates_pending": []
+          },
+          "rationale": "Manual verification of the probe sweep; meaningful only once t1747_6 has landed."
+        }
+      ]
+    },
+    {
+      "wave_id": "w6-merge-lock",
+      "ordinal": 6,
+      "title": "Merge lock",
+      "purpose": "Tidy the merge broker and close the last merge path that is unprotected by the merge lock. Serialized because all three edit aitask_merge_task.sh.",
+      "entries": [
+        {
+          "entry_id": "e-1589",
+          "task": "aitasks#1589",
+          "topic": "aitasks#1560",
+          "position": 1,
+          "classification": "core",
+          "confidence": "medium",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "low",
+            "followup_kind": "upstream_defect",
+            "status": "Ready",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Fixes the merge broker's vocabulary and usage exit — a small change that should precede the larger broker changes; after t1747_6 touches the same file."
+        },
+        {
+          "entry_id": "e-1593",
+          "task": "aitasks#1593",
+          "topic": "aitasks#1560",
+          "position": 2,
+          "classification": "core",
+          "confidence": "medium",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "medium",
+            "followup_kind": "risk_mitigation",
+            "status": "Ready",
+            "depends": [],
+            "gates_pending": []
+          },
+          "rationale": "Guards the published recovery mapping of the merge lock against drift, so t1592's new call site lands against a pinned contract."
+        },
+        {
+          "entry_id": "e-1592",
+          "task": "aitasks#1592",
+          "topic": "aitasks#1560",
+          "position": 3,
+          "classification": "core",
+          "confidence": "medium",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "high",
+            "status": "Ready",
+            "depends": [
+              "aitasks#1560_3"
+            ],
+            "gates_pending": []
+          },
+          "rationale": "Serializes the web-merge path behind the merge lock — the only merge path still unprotected; the largest item in the lane, so it goes last."
+        }
+      ]
+    },
+    {
+      "wave_id": "w7-helpers-and-coordination",
+      "ordinal": 7,
+      "title": "Shared helpers, metadata lock, parallel-agent advisory",
+      "purpose": "Land the remaining concurrency fixes in the shared Git helpers, metadata writers, and parallel-agent coordination.",
+      "entries": [
+        {
+          "entry_id": "e-1740",
+          "task": "aitasks#1740",
+          "topic": "aitasks#1599",
+          "position": 1,
+          "classification": "core",
+          "confidence": "medium",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "medium",
+            "followup_kind": "risk_mitigation",
+            "status": "Ready",
+            "depends": [],
+            "gates_pending": []
+          },
+          "rationale": "Reassess the crew worktree pull cleanup against the current shared crew pull helper. The per-lock-directory pull mutex remains in scope. It uses the task utility mutex helpers, so coordinate with t1678."
+        },
+        {
+          "entry_id": "e-1710",
+          "task": "aitasks#1710",
+          "topic": "aitasks#1599",
+          "position": 2,
+          "classification": "core",
+          "confidence": "medium",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "low",
+            "boardcol": "now",
+            "followup_kind": "risk_mitigation",
+            "status": "Ready",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Scopes aitask_archive.sh's commit pathspec — the same defect t1702 fixed elsewhere; archive is also a t1678 writer, so it follows it."
+        },
+        {
+          "entry_id": "e-1337",
+          "task": "aitasks#1337",
+          "topic": "aitasks#1312",
+          "position": 3,
+          "classification": "optional",
+          "confidence": "medium",
+          "snapshot": {
+            "priority": "low",
+            "effort": "low",
+            "followup_kind": "risk_mitigation",
+            "status": "Ready",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "A concurrent append race on labels.txt; low priority, and it touches task_utils.sh, so it sits at the end of that file's queue."
+        },
+        {
+          "entry_id": "e-1714",
+          "task": "aitasks#1714",
+          "topic": "aitasks#1599",
+          "position": 4,
+          "classification": "core",
+          "confidence": "medium",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "high",
+            "followup_kind": "risk_mitigation",
+            "status": "Ready",
+            "depends": [],
+            "gates_pending": []
+          },
+          "rationale": "A shared lock for metadata writes, turning a detect-and-refuse guard into real exclusion; its design overlaps t1678's lock (both use stale_lock.sh), so it comes after it."
+        },
+        {
+          "entry_id": "e-1984",
+          "task": "aitasks#1984",
+          "topic": "aitasks#1599",
+          "position": 5,
+          "classification": "core",
+          "confidence": "medium",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "high",
+            "followup_kind": "upstream_defect",
+            "status": "Ready",
+            "depends": [
+              "aitasks#1678"
+            ],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Prevent the diverged sync path from overwriting ignored files. It records a hard dependency on t1678 to exclude writers across the guarded operation. The earlier guarded pick-time recovery t1956 has landed."
+        },
+        {
+          "entry_id": "e-1343",
+          "task": "aitasks#1343",
+          "topic": "aitasks#1343",
+          "position": 6,
+          "classification": "hard_prerequisite",
+          "confidence": "medium",
+          "snapshot": {
+            "priority": "high",
+            "effort": "high",
+            "status": "Ready",
+            "depends": [
+              "aitasks#1275"
+            ],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "An advisory telling parallel agents whether their file sets collide. It extends the parallel-admission checker that t1688 reworked (now landed), and both t1344 and t1719 depend on it."
+        },
+        {
+          "entry_id": "e-1719",
+          "task": "aitasks#1719",
+          "topic": "aitasks#1719",
+          "position": 7,
+          "classification": "core",
+          "confidence": "medium",
+          "snapshot": {
+            "priority": "high",
+            "effort": "high",
+            "status": "Ready",
+            "depends": [
+              "aitasks#1343",
+              "aitasks#1569_4"
+            ],
+            "gates_pending": []
+          },
+          "rationale": "Swaps the admission checker's evidence backend to t1343's declared-claims store, turning an observed file surface into a reserved one. That closes the point-in-time race behind every 'CLEAR is not a guarantee' caveat. It recorded-depends on t1343 (t1569_4 has already landed), and it keeps the verdict contract unchanged."
+        },
+        {
+          "entry_id": "e-1344",
+          "task": "aitasks#1344",
+          "topic": "aitasks#1343",
+          "position": 8,
+          "classification": "core",
+          "confidence": "medium",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "medium",
+            "status": "Ready",
+            "depends": [
+              "aitasks#1343"
+            ],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Refines the conflict signal to be worktree-aware with line ranges; recorded depends on t1343."
+        }
+      ]
+    },
+    {
+      "wave_id": "w8-later",
+      "ordinal": 8,
+      "title": "Later / low priority",
+      "purpose": "Real but narrow defects and cleanups in the same area; none of them blocks another member, so they fill gaps between lanes.",
+      "entries": [
+        {
+          "entry_id": "e-1459",
+          "task": "aitasks#1459",
+          "topic": "aitasks#1459",
+          "position": 1,
+          "classification": "optional",
+          "confidence": "low",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "low",
+            "followup_kind": "upstream_defect",
+            "status": "Ready",
+            "depends": [],
+            "gates_pending": []
+          },
+          "rationale": "Anchor merges use task-wide, minute-resolution newer-wins, so a stale checkout can win a field it never edited; narrow, and independent of the lanes."
+        },
+        {
+          "entry_id": "e-1785",
+          "task": "aitasks#1785",
+          "topic": "aitasks#1733",
+          "position": 2,
+          "classification": "optional",
+          "confidence": "low",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "low",
+            "followup_kind": "upstream_defect",
+            "status": "Ready",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "A board-group merge guard that can check a stale driver target. It touches task_automerge.sh, so it goes after the sync lanes."
+        },
+        {
+          "entry_id": "e-1393",
+          "task": "aitasks#1393",
+          "topic": "aitasks#635",
+          "position": 3,
+          "classification": "optional",
+          "confidence": "low",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "medium",
+            "status": "Ready",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Step 9 never fetches the merge target on a non-resumed run; a workflow-level git issue, independent of the sync and lock lanes."
+        },
+        {
+          "entry_id": "e-1750",
+          "task": "aitasks#1750",
+          "topic": "aitasks#1599",
+          "position": 4,
+          "classification": "optional",
+          "confidence": "low",
+          "snapshot": {
+            "priority": "low",
+            "effort": "low",
+            "followup_kind": "risk_mitigation",
+            "status": "Ready",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Restructures a note hint that an allowlist leaves unguarded; low priority cleanup."
+        }
+      ]
+    },
+    {
+      "wave_id": "w9-verifications",
+      "ordinal": 9,
+      "title": "Standalone manual verifications",
+      "purpose": "Human checks of work that has already landed. They block nothing, and are worth running once the code they verify has stopped moving under the lanes above.",
+      "entries": [
+        {
+          "entry_id": "e-1742",
+          "task": "aitasks#1742",
+          "topic": "aitasks#1599",
+          "position": 1,
+          "classification": "optional",
+          "confidence": "medium",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "medium",
+            "followup_kind": "manual_verification",
+            "status": "Ready",
+            "depends": [
+              "aitasks#1727"
+            ],
+            "gates_pending": []
+          },
+          "rationale": "Verifies that task_sync auto-merges frontmatter conflicts. t1789, which fixed the flaky auto-merge loop tests, has landed, so the check no longer waits on it."
+        },
+        {
+          "entry_id": "e-1749",
+          "task": "aitasks#1749",
+          "topic": "aitasks#1599",
+          "position": 2,
+          "classification": "optional",
+          "confidence": "medium",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "medium",
+            "followup_kind": "manual_verification",
+            "status": "Ready",
+            "depends": [
+              "aitasks#1728"
+            ],
+            "gates_pending": []
+          },
+          "rationale": "Verifies the scoped ./ait git commit sites from t1728."
+        },
+        {
+          "entry_id": "e-1604",
+          "task": "aitasks#1604",
+          "topic": "aitasks#1599",
+          "position": 3,
+          "classification": "optional",
+          "confidence": "medium",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "low",
+            "followup_kind": "risk_mitigation",
+            "status": "Ready",
+            "depends": [
+              "aitasks#1599_1"
+            ],
+            "gates_pending": []
+          },
+          "rationale": "A soak check that claim commits carry no foreign paths; a lagging indicator, so later is better."
+        },
+        {
+          "entry_id": "e-1471",
+          "task": "aitasks#1471",
+          "topic": "aitasks#1471",
+          "position": 4,
+          "classification": "optional",
+          "confidence": "low",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "medium",
+            "followup_kind": "manual_verification",
+            "status": "Ready",
+            "depends": [
+              "aitasks#1465"
+            ],
+            "gates_pending": []
+          },
+          "rationale": "Verifies the lock PID-anchor follow-up; best run after the lock lane (t1715, t1390, t1747_6) settles."
+        },
+        {
+          "entry_id": "e-1476",
+          "task": "aitasks#1476",
+          "topic": "aitasks#1476",
+          "position": 5,
+          "classification": "optional",
+          "confidence": "low",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "medium",
+            "followup_kind": "manual_verification",
+            "status": "Ready",
+            "depends": [
+              "aitasks#1466"
+            ],
+            "gates_pending": []
+          },
+          "rationale": "Verifies the lock-acquire liveness gate; same reasoning as t1471."
+        },
+        {
+          "entry_id": "e-1497",
+          "task": "aitasks#1497",
+          "topic": "aitasks#1171",
+          "position": 6,
+          "classification": "optional",
+          "confidence": "low",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "medium",
+            "followup_kind": "manual_verification",
+            "status": "Ready",
+            "depends": [
+              "aitasks#1485"
+            ],
+            "gates_pending": []
+          },
+          "rationale": "Verifies the no-plan branch and lock fix from t1485."
+        },
+        {
+          "entry_id": "e-1513",
+          "task": "aitasks#1513",
+          "topic": "aitasks#1171",
+          "position": 7,
+          "classification": "optional",
+          "confidence": "low",
+          "snapshot": {
+            "priority": "medium",
+            "effort": "medium",
+            "followup_kind": "manual_verification",
+            "status": "Ready",
+            "depends": [
+              "aitasks#1507"
+            ],
+            "gates_pending": []
+          },
+          "rationale": "Verifies the conversion of the registry lock to the shared core; after t1678 and t1714 have also reworked locking."
+        }
+      ]
+    }
+  ],
+  "evidence": [
+    {
+      "evidence_id": "snapshot",
+      "source_type": "command_output",
+      "ref": "./.aitask-scripts/aitask_trail_gather.sh snapshot --scope task",
+      "observed_at": "2026-12-13T07:13:40Z",
+      "summary": "37 active members. Task 2494 has no recorded dependencies. The snapshot includes active stats child t1912_7."
+    },
+    {
+      "evidence_id": "prior-drift",
+      "source_type": "command_output",
+      "ref": "./.aitask-scripts/aitask_trail_gather.sh drift --trail art:trail-parallel-git-and-sync",
+      "observed_at": "2026-12-13T07:13:40Z",
+      "summary": "The prior version was stale. It reported two archived completions, one missing task, changed plan inputs and a related mitigation."
+    },
+    {
+      "evidence_id": "task-2494",
+      "source_type": "task_file",
+      "ref": "aitasks/t2494_fix_gate_dry_run_force_and_unscoped_data_pushes.md",
+      "observed_at": "2026-12-13T07:13:40Z",
+      "summary": "Records the unsafe default push and suggests restricting the shared operation to the task-data ref."
+    },
+    {
+      "evidence_id": "sync-push",
+      "source_type": "external",
+      "ref": ".aitask-scripts/aitask_sync.sh#_push_bound",
+      "observed_at": "2026-12-13T07:13:40Z",
+      "summary": "The standalone sync command names one destination ref and publishes against the checked remote commit."
+    },
+    {
+      "evidence_id": "task-1912",
+      "source_type": "task_file",
+      "ref": "aitasks/t1912_move_codeagent_stats_to_plumbing_branch.md",
+      "observed_at": "2026-12-13T07:13:40Z",
+      "summary": "Records the stats migration and the mitigation task for explicit push sites."
+    },
+    {
+      "evidence_id": "task-1912_7",
+      "source_type": "task_file",
+      "ref": "aitasks/t1912/t1912_7_stats_branch_retrospective.md",
+      "observed_at": "2026-12-13T07:13:40Z",
+      "summary": "Defines the retrospective and the required period of normal use before measurement."
+    },
+    {
+      "evidence_id": "plan-1912",
+      "source_type": "plan_file",
+      "ref": "aiplans/p1912_move_codeagent_stats_to_plumbing_branch.md",
+      "observed_at": "2026-12-13T07:13:40Z",
+      "summary": "The migration routes task-data publication through explicit workflow pushes."
+    },
+    {
+      "evidence_id": "task-2288",
+      "source_type": "task_file",
+      "ref": "aitasks/t2288_pin_rehomed_push_sites.md",
+      "observed_at": "2026-12-13T07:13:40Z",
+      "summary": "Tracks the presence of explicit task-data pushes at workflow exits after the stats migration."
+    },
+    {
+      "evidence_id": "crew-pull",
+      "source_type": "command_output",
+      "ref": "./.aitask-scripts/aitask_query_files.sh task-file 2028; .aitask-scripts/aitask_crew_addwork.sh; .aitask-scripts/aitask_crew_setmode.sh",
+      "observed_at": "2026-12-13T07:13:40Z",
+      "summary": "No task file was resolved. The current crew scripts still call crew_pull_rebase."
+    }
+  ],
+  "rendering_hints": {
+    "depth": "deep"
+  },
+  "exclusions": [
+    {
+      "task": "aitasks#1747_4",
+      "reason_code": "already_landed",
+      "reason": "Setup dirty-baseline probes are archived as done."
+    },
+    {
+      "task": "aitasks#1956",
+      "reason_code": "already_landed",
+      "reason": "Pick-time guarded pull recovery is archived as done."
+    },
+    {
+      "task": "aitasks#1791",
+      "reason_code": "other",
+      "reason": "The refresh found no active or archived task file. Completion is unverified."
+    },
+    {
+      "task": "aitasks#2288",
+      "reason_code": "non_blocking",
+      "reason": "Tracks whether migration workflows call the push helper. It can run independently of the change to the destination used by that helper."
+    }
+  ],
+  "observations": [
+    {
+      "observation_id": "push-destination",
+      "kind": "other",
+      "statement": "The standalone sync command already publishes one explicitly named ref. Task 2494 applies that destination constraint to a different entry point, the shared task-data push helper.",
+      "affects": [
+        "aitasks#2494"
+      ],
+      "evidence_refs": [
+        "task-2494",
+        "sync-push"
+      ]
+    },
+    {
+      "observation_id": "migration-push-sites",
+      "kind": "other",
+      "statement": "The stats migration moved publication at several workflow exits to explicit task-data pushes. Task 2288 tracks coverage of those call sites, which now benefit from the shared fix.",
+      "affects": [
+        "aitasks#1912",
+        "aitasks#2288",
+        "aitasks#2494"
+      ],
+      "evidence_refs": [
+        "plan-1912",
+        "task-2288",
+        "task-2494"
+      ]
+    },
+    {
+      "observation_id": "crew-pull-premise",
+      "kind": "stale_premise",
+      "statement": "The previous ordering described t2028 as in flight. Its task file could not be resolved during refresh. The active crew call sites use the shared pull helper, so review that implementation when scoping t1740.",
+      "affects": [
+        "aitasks#1740"
+      ],
+      "evidence_refs": [
+        "crew-pull"
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "from": "aitasks#1275",
+      "to": "aitasks#1343",
+      "type": "hard_depends",
+      "provenance": "fact"
+    },
+    {
+      "from": "aitasks#1343",
+      "to": "aitasks#1344",
+      "type": "hard_depends",
+      "provenance": "fact"
+    },
+    {
+      "from": "aitasks#1465",
+      "to": "aitasks#1471",
+      "type": "hard_depends",
+      "provenance": "fact"
+    },
+    {
+      "from": "aitasks#1466",
+      "to": "aitasks#1476",
+      "type": "hard_depends",
+      "provenance": "fact"
+    },
+    {
+      "from": "aitasks#1485",
+      "to": "aitasks#1497",
+      "type": "hard_depends",
+      "provenance": "fact"
+    },
+    {
+      "from": "aitasks#1507",
+      "to": "aitasks#1513",
+      "type": "hard_depends",
+      "provenance": "fact"
+    },
+    {
+      "from": "aitasks#1560_3",
+      "to": "aitasks#1592",
+      "type": "hard_depends",
+      "provenance": "fact"
+    },
+    {
+      "from": "aitasks#1599_1",
+      "to": "aitasks#1604",
+      "type": "hard_depends",
+      "provenance": "fact"
+    },
+    {
+      "from": "aitasks#1676",
+      "to": "aitasks#1678",
+      "type": "hard_depends",
+      "provenance": "fact"
+    },
+    {
+      "from": "aitasks#1677",
+      "to": "aitasks#1678",
+      "type": "hard_depends",
+      "provenance": "fact"
+    },
+    {
+      "from": "aitasks#1696",
+      "to": "aitasks#1715",
+      "type": "hard_depends",
+      "provenance": "fact"
+    },
+    {
+      "from": "aitasks#1343",
+      "to": "aitasks#1719",
+      "type": "hard_depends",
+      "provenance": "fact"
+    },
+    {
+      "from": "aitasks#1569_4",
+      "to": "aitasks#1719",
+      "type": "hard_depends",
+      "provenance": "fact"
+    },
+    {
+      "from": "aitasks#1725_4",
+      "to": "aitasks#1725_5",
+      "type": "hard_depends",
+      "provenance": "fact"
+    },
+    {
+      "from": "aitasks#1725_5",
+      "to": "aitasks#1725_6",
+      "type": "hard_depends",
+      "provenance": "fact"
+    },
+    {
+      "from": "aitasks#1725_6",
+      "to": "aitasks#1725_7",
+      "type": "hard_depends",
+      "provenance": "fact"
+    },
+    {
+      "from": "aitasks#1727",
+      "to": "aitasks#1742",
+      "type": "hard_depends",
+      "provenance": "fact"
+    },
+    {
+      "from": "aitasks#1747_4",
+      "to": "aitasks#1747_5",
+      "type": "hard_depends",
+      "provenance": "fact"
+    },
+    {
+      "from": "aitasks#1747_5",
+      "to": "aitasks#1747_6",
+      "type": "hard_depends",
+      "provenance": "fact"
+    },
+    {
+      "from": "aitasks#1747_6",
+      "to": "aitasks#1747_7",
+      "type": "hard_depends",
+      "provenance": "fact"
+    },
+    {
+      "from": "aitasks#1728",
+      "to": "aitasks#1749",
+      "type": "hard_depends",
+      "provenance": "fact"
+    },
+    {
+      "from": "aitasks#1725_4",
+      "to": "aitasks#1787",
+      "type": "hard_depends",
+      "provenance": "fact"
+    },
+    {
+      "from": "aitasks#1912_6",
+      "to": "aitasks#1912_7",
+      "type": "hard_depends",
+      "provenance": "fact"
+    },
+    {
+      "from": "aitasks#1678",
+      "to": "aitasks#1984",
+      "type": "hard_depends",
+      "provenance": "fact"
+    },
+    {
+      "from": "aitasks#2288",
+      "to": "aitasks#2494",
+      "type": "coordinates_with",
+      "provenance": "advisory",
+      "note": "Coverage of explicit push call sites complements scoping the shared push operation."
+    }
+  ]
+}
