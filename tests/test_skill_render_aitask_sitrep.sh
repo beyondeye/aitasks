@@ -109,7 +109,8 @@ echo "=== Test 2s: shortcodes and shortcode rules present ==="
 # Full headings: a bare '### `>t' prefix would also match `>tr`.
 SHORTCODES=('### `>t [c<N>]`' '### `>w [<direction>]`' '### `>d [<direction>]`'
             '### `>q [c<N>]`' '### `>tr [c<N>]`'
-            '### `>p`' '### `>n`' '### `>c`' '### `>?`')
+            '### `>p`' '### `>n`' '### `>c`' '### `>?`'
+            '### `>a <agent>`')
 # Show, refresh, dismiss and restore are the sitrep TUI's keys (t2211_5).
 NOT_SHORTCODES=('### `>s`' '### `>x' '### `>r`')
 SHORTCODE_RULES=(
@@ -135,7 +136,41 @@ SHORTCODE_RULES=(
     'summarised → `>d <direction>`, whatever its freshness reads. This rule'
     'Never claim an age for a triage item'
     'nothing: no item, no context, no Q&A entry.'
+    # t2416_2: the load-bearing rules of `>a` (one rendered line each).
+    'restart from step 1. Writes that already landed stay'
+    'and never run `complete` after a'
+    "skip steps 2 to 4 and step 5's (a) to (d), run step 5(e)"
+    '**Advance only on a complete visible chunk — walk its exact span.**'
+    'never below 256 (24576, 12288, … 384, then 256)'
+    '**Coverage must be recorded.**'
+    'the warning comes again, **stop before any proposal**'
+    '**Every item to close must still show the rev the'
+    'closures in (c) pass the approved rev, never a newer one.'
+    'proves the review was done, never that the list is complete'
+    '- origin: agent=<WINDOW> task=<TASK> date=<DATE> skill=aitask-sitrep'
+    'every item `>a`'
+    '**from both ends**: the id is the first field, the frozen time the last'
+    'letters, digits, `.`, `_` and `-` alone (as `agent-pick-42` is) and is'
+    'not `sitrep` itself, the fallback. Any other window (`-`, `sitrep`, or'
+    '(`agent=<WINDOW>`, never `agent=sitrep`; with neither, the passage'
+    'find them: the inventory is **incomplete** (say the attribution is'
+    'If the walk still fails at 256 bytes, **stop**: the review'
+    '`CHUNK:<id>|from=L0:0|of=0` then `CHUNK_END:<id>|eof`'
+    '"Read all N lines (B KiB, about K reads)?"'
+    '**Item identity is the underlying work, never the passage.**'
+    '**the title only finds candidates**'
+    "\`show\`'s \`LINK:\` lines (which include the items this batch closed)"
+    'only closed items (`items=none`) still yields their directions.'
+    '`paused` (the summary check held the write'
+    '**three distinct facts, never merged**'
+    '**It never means nothing is lost**'
+    '**The loss statement comes from fact 3, never from the badge.**'
+    'These three branches, with the `empty` and `missing` kinds, are the only'
+    'Never drop, restore or re-pick a frozen agent yourself'
 )
+# t2416_2: the >a verdict has no unconditional loss claim (the evidence
+# branches are its only loss wording).
+NOT_RULES=('are what a drop discards')
 for profile in "${PROFILES[@]}"; do
     sk="$($RENDER "$TEMPLATE" "$PROFILES_DIR/$profile.yaml" claude 2>&1)"
     for code in "${SHORTCODES[@]}"; do
@@ -146,6 +181,9 @@ for profile in "${PROFILES[@]}"; do
     done
     for line in "${SHORTCODE_RULES[@]}"; do
         assert_contains "$profile: rule text — '$line'" "$line" "$sk"
+    done
+    for line in "${NOT_RULES[@]}"; do
+        assert_not_contains "$profile: no rule text — '$line'" "$line" "$sk"
     done
 done
 

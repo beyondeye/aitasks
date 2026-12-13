@@ -29,6 +29,7 @@ No arguments; text after the command is your first request. You normally do not 
 | Shortcode | Capability |
 |-----------|------------|
 | `>t [c<N>]` | **Triage** — propose action and watch items from each harvested wrap-up, and the missed items of each unparsed-output review; ask once, then write them. A bare `>t` takes every open triage item as one batch; `>t c<N>` only that item |
+| `>a <agent>` | **Review one frozen agent** — before you drop a [frozen]({{< relref "/docs/workflows/freeze-and-restore-agents" >}}) agent: harvest it, read its linked triage and review items, read its whole kept output for follow-ups the harvest missed, then ask once before writing the items, closing the linked ones and recording the review. It ends with what a drop would keep and what it would lose. `<agent>` is a record id, a window name or a task id. See [Reviewing one frozen agent](#reviewing-one-frozen-agent) |
 | `>w [<direction>]` | **Situation text** — a few sentences per direction (a line of work that several items belong to): every one that needs it, or only `<direction>`. It is the long form of the direction's one-line summary, and it is not written while it would contradict that summary: the agent then offers `>d <direction>`. The crashed-agent items share the direction `crashed-agents` |
 | `>d [<direction>]` | **Work directions** — propose which items belong to which direction, a title, a one-line summary, the linked trails and a next step for each, and one ranked order with a reason per position; ask once, then save. `>d <direction>` summarizes only that direction again and leaves every rank as it is. Offers `/aitask-trail` for a direction whose tasks are in no trail of this project, and prints the `ait trails` command that shows a direction's tasks in a linked trail |
 | `>q [c<N>]` | **Ask anything** — answered from the items' sources; stale checks are called out (for a crashed-agent item, the age of its evidence). With `c<N>` the question is about that item. A question about a direction is answered from its items and trails as they are now, and a stale direction is called out first |
@@ -40,6 +41,25 @@ No arguments; text after the command is your first request. You normally do not 
 | `>?` | **Menu** |
 
 You can always ask in your own words instead.
+
+## Reviewing one frozen agent
+
+`>a <agent>` goes through one [frozen]({{< relref "/docs/workflows/freeze-and-restore-agents" >}}) agent's kept output, so that what is worth keeping is in the list before you drop the agent. `<agent>` is a record id, a window name or a task id (`t42` or `42`); when two frozen agents match, it asks which one.
+
+1. **Find the agent:** it reports the output's length and what is already known: whether the output has been harvested, its linked triage and review items, and whether this output was reviewed before.
+2. **Harvest:** it harvests that one agent. This is the one harvest the agent runs itself; every other harvest belongs to the sitrep TUI.
+3. **Linked items:** it reads the triage and review items linked to this agent, and only those.
+4. **Read the whole output:** in parts small enough to arrive whole. A part that arrives cut off is read again in a smaller size. When it cannot be read whole even at the smallest size, or when what it has read cannot be recorded, the review stops before any proposal and is not recorded. Above 256 KiB it first asks whether to read it all. It looks for follow-ups that were mentioned but never created, questions left to you, commits not yet pushed, manual steps, known breakage, and trails.
+5. **One proposal, one confirmation:** it checks each finding against the list and the repository, then asks once with the whole proposal. A finding is the same as an existing item only when it is the same work: the same task, the same push, the same trail, or the same action or decision. Sharing a passage of output is not enough. An item that tracks the same work is shown as covering the finding, and is never edited. If an item it would close changes before you answer, it writes nothing and asks again with a fresh proposal.
+6. **Write:** on your yes, it writes each item with the passage of output it rests on and the frozen agent's window name, closes the linked triage and review items, records that the review of this output is done, and then rewrites the situation text of the directions involved. A direction whose text it cannot rewrite safely is reported with `>d <direction>`. When a write fails, it reports what landed and does not record the review.
+7. **Verdict:** three separate facts, then what a drop would lose:
+   - whether the drop gate lets a drop through (the harvest has run over this output);
+   - whether the review is done: the whole output read and its proposal decided;
+   - what a drop keeps: an unparsed-output review that kept the whole output, and the passages the items point at.
+
+   With the whole output kept, a drop loses no text. When this run read the whole output and checked every item that may come from it, and the agent has a task or a plain window name (letters, digits, `.`, `_` and `-`, other than `sitrep`) its items can carry, a drop deletes the output, and the listed passages are the only parts of it an item points at. When this run did not read the whole output (a second `>a`, or a review that stopped early), or the agent has neither a task nor a plain window name, it lists the items that may hold parts of it and calls the rest unverified rather than lost or saved. A harvest having run is never taken as proof that nothing would be lost. It names `h` → **Drop** in `ait monitor` or a minimonitor, and `k`, `R` (restore) and `P` (re-pick) in the frozen-agent viewer.
+
+A second `>a` of the same output does not read it again: the review is recorded, so it only rewrites direction text that is still owed, then gives the verdict, in which what a drop would lose stays unverified. A review that was not recorded (declined, stopped, or a failed write) is done again from the start, and items that already landed are found instead of written twice. If the output changes while `>a` runs, for example because the agent was restored and frozen again, it stops and starts over; items already written stay.
 
 ## Requests from the sitrep TUI
 
@@ -57,7 +77,7 @@ A request carries no more authority than the same line typed by you. Before hand
 
 ## Done in the sitrep TUI, not here
 
-The list itself is shown in the sitrep TUI. Collecting and re-checking, dismissing an item and restoring a damaged list are its keys: **`r`**, **`x`** and **`R`** by default. When you ask the agent for one of them, it names the key instead of doing it.
+The list itself is shown in the sitrep TUI. Collecting and re-checking, dismissing an item and restoring a damaged list are its keys: **`r`**, **`x`** and **`R`** by default. When you ask the agent for one of them, it names the key instead of doing it. The one exception is `>a`: it harvests the one frozen agent it reviews.
 
 ## What it never does
 
@@ -69,6 +89,7 @@ The list itself is shown in the sitrep TUI. Collecting and re-checking, dismissi
 - Reclaim, unlock or pick a crashed task, or write its item: the crash check and the re-check own those items, and it names `/aitask-pick <N>` or `ait lock --unlock <N>` for you to run.
 - Suggest `git restore`, `git stash` or a checkout on a tree where a crashed agent's work may survive.
 - Dismiss an item or restore the list: those are the sitrep TUI's keys, pressed by you.
+- Drop, restore or re-pick a frozen agent: after `>a` it names the keys, and you press them.
 
 ## See also
 

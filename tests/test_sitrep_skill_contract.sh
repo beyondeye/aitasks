@@ -43,7 +43,19 @@
 #      anything is refused); the sitrep skill still makes the nested calls the
 #      rule serves, and task-workflow still carries the restart it must not
 #      override
-#   m  each of a, b, c (trail source), d, n and r is red against a broken copy
+#   g  one frozen agent (t2416_2), from the `>a` example blocks on frozen records
+#      built through the sessions CLI: show/harvest/read/retain/item/complete;
+#      certified is not saved (g1b); a multi-chunk read with the span walk and a
+#      clipped-chunk retry (g1); segmented long lines (g1c); what survives a
+#      drop (g1d); an empty capture to completion (g1e); a rerun (g2); item
+#      identity (g2b); direction resume (g2c, g2d); a recorded review is not a
+#      complete evidence list (g2e); clipping to the 256-byte floor (g1f); an
+#      unwritable coverage ledger (g1g); a linked item edited while the
+#      question is open (g2f); a taskless record's interrupted write found by
+#      its window (g2g); a window name holding '|' (g2h); a window named
+#      sitrep, the fallback itself (g2i); a linked case (g3); one trail named twice (g4);
+#      a declined batch (g5); a changed capture (g6)
+#   m  each of a, b, c (trail source), d, g, n and r is red against a broken copy
 #
 # Bodies run in the main shell, so the plain counters are enough.
 # Run: bash tests/test_sitrep_skill_contract.sh
@@ -652,6 +664,586 @@ assert_contains "the slug limit the skill states is the launcher's" \
     "longer than $DMAX characters" "$(cat "$SKILL")"
 
 # =============================================================================
+echo "=== g: one frozen agent, from the >a example blocks ==="
+# t2416_2. Frozen records are built with exactly the sessions-CLI calls of
+# tests/test_sitrep_focus.py::FocusCase.make_record (upsert -> freeze-begin ->
+# freeze-commit), in a repository shaped like FocusCase.new_repo (a
+# project_config and an ignored store: `focus retain` refuses an unignored one).
+SESS="$SCRIPTS/aitask_agent_sessions.sh"
+focus_repo() {   # focus_repo <name> -> path
+    local d="$TMP/$1"
+    mkdir -p "$d/aitasks/metadata"
+    : > "$d/aitasks/metadata/project_config.yaml"
+    printf '.aitask-sitrep/\n' > "$d/.gitignore"
+    git -C "$d" init -q
+    git -C "$d" add -A
+    git -C "$d" commit -q -m init
+    printf '%s' "$d"
+}
+mk_record() {   # mk_record <repo> <capture file> <window> <task> [nocapture] -> id
+    local out rid d nonce txt
+    out="$("$SESS" upsert --root "$1" --window "$3" --pane %9 --pane-pid "$$" \
+        --operation pick --task-id "$4" 2>&1)"
+    rid="$(sed -n 's/.*UPSERTED:\([0-9a-f]\{8\}\).*/\1/p' <<<"$out")"
+    d="$AITASKS_FROZEN_DIR/$rid"
+    mkdir -p "$d"
+    cp "$2" "$d/capture.txt"
+    cp "$2" "$d/capture.ansi"
+    txt="$d/capture.txt"; [[ "${5:-}" == nocapture ]] && txt=""
+    out="$("$SESS" freeze-begin "$rid" --owner-pid "$$" --capture-ansi "$d/capture.ansi" \
+        --capture-txt "$txt" --lines 10 2>&1)"
+    nonce="$(grep -oE '[0-9a-f]{8}[[:space:]]*$' <<<"$out" | tr -d '[:space:]')"
+    "$SESS" freeze-commit "$rid" --nonce "$nonce" --pane "" --pane-pid 0 >/dev/null 2>&1
+    printf '%s' "$rid"
+}
+show_of() { (cd "$S" && "$SR" focus show --id "$1" 2>/dev/null); }
+bind_rec() {   # bind_rec <id>: the SX_ID / SX_INSTANCE / SX_DIGEST / SX_WINDOW step 1 binds
+    local s; s="$(show_of "$1")"
+    export SX_ID="$1"
+    export SX_INSTANCE; SX_INSTANCE="$(sed -n 's/^INSTANCE://p' <<<"$s")"
+    export SX_DIGEST; SX_DIGEST="$(sed -n 's/^CAPTURE:\([0-9a-f-]*\)|.*/\1/p' <<<"$s")"
+    # Step 1 reads FOCUS_RECORD:<id>|<window>|<task>|<frozen_at> from both
+    # ends (a window may contain '|') and keeps a window only when it is a
+    # safe name; any other window binds `sitrep`.
+    REC_WINDOW="$(sed -n 's/^FOCUS_RECORD:[^|]*|\(.*\)|[^|]*|[^|]*$/\1/p' <<<"$s")"
+    REC_TASK="$(sed -n 's/^FOCUS_RECORD:.*|\([^|]*\)|[^|]*$/\1/p' <<<"$s")"
+    # `sitrep` is the fallback itself, so a window of that name is no name.
+    # REC_ATTRIB=yes when the items can carry a key that names this agent.
+    export SX_WINDOW=sitrep
+    [[ "$REC_WINDOW" =~ ^[A-Za-z0-9._-]+$ && "$REC_WINDOW" != - && "$REC_WINDOW" != sitrep ]] \
+        && SX_WINDOW="$REC_WINDOW"
+    REC_ATTRIB=no
+    [[ "$REC_TASK" != - || "$SX_WINDOW" != sitrep ]] && REC_ATTRIB=yes
+    return 0
+}
+# The skill's "complete visible chunk" rule: walk the exact span from the
+# cursor to next= (or eof). Prints OK, or BAD:<why>.
+span_walk() {   # span_walk <cursor> <<< chunk
+    "$AIT_PYTHON" -c '
+import re, sys
+cur = sys.argv[1].lstrip("L"); n, _, o = cur.partition(":"); want = (int(n), int(o or 0))
+lines = sys.stdin.read().splitlines()
+if not lines: print("BAD:empty"); sys.exit()
+h = re.match(r"CHUNK:[0-9a-f]+\|from=L(\d+):(\d+)\|of=(\d+)$", lines[0])
+e = re.match(r"CHUNK_END:[0-9a-f]+\|(?:next=L(\d+):(\d+)|eof)$", lines[-1])
+if not h or not e: print("BAD:frame"); sys.exit()
+total = int(h.group(3)); pos = (int(h.group(1)), int(h.group(2)))
+if total == 0:
+    print("OK" if pos == (0, 0) and len(lines) == 2 and e.group(1) is None else "BAD:empty_shape"); sys.exit()
+if pos != want: print("BAD:from"); sys.exit()
+for ln in lines[1:-1]:
+    m = re.match(r"L(\d+)(?:@(\d+)-(\d+)/(\d+))?\t", ln)
+    if not m: print("BAD:line"); sys.exit()
+    k = int(m.group(1))
+    if m.group(2) is None:
+        if pos != (k, 0): print("BAD:gap"); sys.exit()
+        pos = (k + 1, 0)
+    else:
+        s, en, ln_ = int(m.group(2)), int(m.group(3)), int(m.group(4))
+        if pos != (k, s): print("BAD:gap"); sys.exit()
+        pos = (k + 1, 0) if en == ln_ else (k, en)
+end = (total + 1, 0) if e.group(1) is None else (int(e.group(1)), int(e.group(2)))
+print("OK" if pos == end else "BAD:end")
+' "$1"
+}
+next_of() { sed -n 's/^CHUNK_END:[0-9a-f]*|next=\(L[0-9]*:[0-9]*\)$/\1/p' <<<"$1" | tail -1; }
+# Step 4's loop: read from 1 to eof, checking each chunk (the lines from CHUNK:
+# to CHUNK_END:) with the span walk. A failed walk halves the budget, never
+# below 256, and stops at 256 (READ_STOP=floor); a repeated
+# ledger_unwritable warning at one cursor stops it (READ_STOP=ledger).
+# FORCE_CLIP=1 treats every chunk as clipped. Sets CHUNKS, WALK_BAD,
+# READ_TEXT, READ_STOP, BUDGETS.
+chunk_of() { sed -n '/^CHUNK:/,/^CHUNK_END:/p' <<<"$1"; }
+read_all() {
+    local cur=1 c warned=""
+    export SX_BYTES="${1:-24576}"
+    CHUNKS=0; WALK_BAD=0; READ_TEXT=""; READ_STOP=""; BUDGETS=""
+    while :; do
+        export SX_CURSOR="$cur"
+        run_example "$SKILL" focus-read
+        BUDGETS+="$SX_BYTES "
+        [[ "$RC" == 0 ]] || { READ_STOP="rc$RC"; break; }
+        if [[ -n "${FORCE_CLIP:-}" || "$(span_walk "$cur" <<<"$(chunk_of "$OUT")")" != OK ]]; then
+            WALK_BAD=$((WALK_BAD + 1))
+            [[ "$SX_BYTES" -le 256 ]] && { READ_STOP=floor; break; }
+            SX_BYTES=$((SX_BYTES / 2)); [[ "$SX_BYTES" -lt 256 ]] && SX_BYTES=256
+            continue
+        fi
+        if grep -q '^FOCUS_WARN:.*|ledger_unwritable:' <<<"$OUT"; then
+            [[ "$warned" == "$cur" ]] && { READ_STOP=ledger; break; }
+            warned="$cur"; continue
+        fi
+        CHUNKS=$((CHUNKS + 1)); READ_TEXT+="$OUT"$'\n'
+        c="$(next_of "$OUT")"
+        [[ -z "$c" ]] && break
+        cur="$c"
+    done
+}
+# The retained lines a pointer `sources/<hex>.txt#L<a>-L<b>` names.
+passage_text() {
+    local f="${1%%#*}" r="${1##*#L}"
+    sed -n "${r%%-L*},${r##*-L}p" "$S/.aitask-sitrep/$f"
+}
+pointer_of() { sed -n 's/^FOCUS_RETAINED:[^|]*|\([^|]*\)|.*/\1/p' <<<"$1"; }
+
+# A mid-work capture with no banner: 900 lines, space-padded to ~120 bytes.
+CAP="$TMP/midwork.txt"
+"$AIT_PYTHON" - "$CAP" <<'PY'
+import sys
+rows = []
+for i in range(1, 901):
+    t = f"working on step {i:04d}"
+    if i == 120: t = "TODO: deploy the new index to staging by hand"
+    if i == 250: t = "QUESTION: keep the old cache flag or drop it?"
+    if i == 300: t = "Then the deploy must go out tonight,"
+    if i == 301: t = "and support must be told about the new limits."
+    rows.append(t.ljust(119))
+open(sys.argv[1], "w").write("\n".join(rows) + "\n")
+PY
+S="$(focus_repo s_focus)"
+R1="$(mk_record "$S" "$CAP" agent-pick-61 61)"
+export SX_AGENT=t61
+run_example "$SKILL" focus-show
+assert_eq "focus-show example: exit 0" "0" "$RC"
+assert_contains "... resolves the task id to the record" "FOCUS_RECORD:$R1|agent-pick-61|t61|" "$OUT"
+assert_contains "... uncertified before the harvest" "HARVEST:uncertified" "$OUT"
+assert_contains "... nothing read yet" "COVERAGE:0/900" "$OUT"
+bind_rec "$R1"
+run_example "$SKILL" focus-show-id
+assert_contains "focus-show-id example shows the same record" "INSTANCE:$SX_INSTANCE" "$OUT"
+run_example "$SKILL" focus-harvest
+assert_contains "focus-harvest example runs the harvest" "FOCUS_HARVEST:$R1|ran" "$OUT"
+
+echo "--- g1b: certified is not saved"
+SH="$(show_of "$R1")"
+assert_contains "the bannerless capture is certified" "HARVEST:certified|linked" "$SH"
+assert_contains "... and the drop gate's badge allows the drop" "BADGE:nothing" "$SH"
+assert_contains "... while the review is not done" "REVIEWED:no" "$SH"
+assert_eq "... and nothing of it was kept: no item" "NO_ITEMS" "$(cd "$S" && "$WR" list)"
+assert_eq "... and no retained source" "0" \
+    "$(find "$S/.aitask-sitrep/sources" -type f 2>/dev/null | wc -l | tr -d ' ')"
+
+echo "--- g1: the full read, several chunks"
+export SX_ITEMS=none
+run_example "$SKILL" focus-complete
+assert_contains "complete before reading is refused" "not_fully_read|missing=" "$OUT"
+export SX_CURSOR=1 SX_BYTES=24576
+run_example "$SKILL" focus-read
+C1="$OUT"
+assert_eq "chunk 1 passes the span walk" "OK" "$(span_walk 1 <<<"$C1")"
+K="$(next_of "$C1")"; K="${K#L}"; K="${K%%:*}"
+assert_eq "chunk 1 ends before L250 (finding B is past the boundary)" "yes" \
+    "$([[ "$K" -gt 120 && "$K" -lt 250 ]] && echo yes || echo no)"
+assert_contains "finding A is in chunk 1" "TODO: deploy the new index" "$C1"
+assert_not_contains "finding B is not in chunk 1" "QUESTION: keep the old cache" "$C1"
+export SX_CURSOR="L$K:0"
+run_example "$SKILL" focus-read
+C2="$OUT"
+assert_contains "finding B is in chunk 2" "QUESTION: keep the old cache" "$C2"
+CLIPPED="$(printf '%s\n' "$C2" | sed '40,60d')"
+assert_eq "a chunk clipped in the middle fails the span walk" "BAD:gap" \
+    "$(span_walk "L$K:0" <<<"$CLIPPED")"
+export SX_BYTES=12288
+run_example "$SKILL" focus-read
+assert_eq "the same cursor with half the bytes passes" "OK" "$(span_walk "L$K:0" <<<"$OUT")"
+read_all 24576
+assert_eq "the read loop takes 4+ chunks" "yes" "$([[ "$CHUNKS" -ge 4 ]] && echo yes || echo no)"
+assert_eq "... every one walks cleanly" "0" "$WALK_BAD"
+assert_contains "the show reads full coverage" "COVERAGE:900/900" "$(show_of "$R1")"
+
+export SX_RANGE=120-122
+run_example "$SKILL" focus-retain
+P1="$(pointer_of "$OUT")"
+assert_contains "focus-retain example keeps the passage" "|capture=L120-L122" "$OUT"
+assert_eq "... whose lines are capture L120-L122" "$(sed -n '120,122p' "$CAP")" "$(passage_text "$P1")"
+export SX_KIND=action SX_GROUP=now SX_TITLE="Deploy the new index to staging" \
+    SX_BACKGROUND="The frozen run left a manual deploy step." SX_TASK=t61 \
+    SX_DATE=2026-12-13 SX_DIRECTION=gx SX_POINTER="$P1" SX_RELATED=""
+EX="$(example "$SKILL" focus-item | sed '/^- related: $/d')"
+OUT="$(cd "$S" && bash -c "$EX" 2>&1)"
+A1="$(sed -n 's/^ADDED:\(c[0-9]*\)$/\1/p' <<<"$OUT")"
+assert_eq "focus-item example (no related line) adds the item" "yes" \
+    "$([[ "$A1" =~ ^c[0-9]+$ ]] && echo yes || echo no)"
+assert_contains "... with its capture pointer" "capture: $P1" "$(cd "$S" && "$WR" context "$A1")"
+export SX_ITEMS="$A1"
+run_example "$SKILL" focus-complete
+assert_contains "focus-complete example records the review" "FOCUS_COMPLETE:$R1|written|" "$OUT"
+assert_contains "... and show reads it done with its item" "|items=$A1" "$(show_of "$R1" | grep '^REVIEWED:done|')"
+
+echo "--- g2: a second run of the unchanged capture"
+TODO_BEFORE="$(cat "$S/.aitask-sitrep/todo.md")"
+run_example "$SKILL" focus-harvest
+assert_contains "the harvest does not run again" "FOCUS_HARVEST:$R1|already" "$OUT"
+run_example "$SKILL" focus-complete
+assert_contains "complete answers exists" "FOCUS_COMPLETE:$R1|exists|" "$OUT"
+assert_eq "the list is byte-identical across the rerun" "$TODO_BEFORE" "$(cat "$S/.aitask-sitrep/todo.md")"
+
+echo "--- g2b: item identity is the work, not the passage"
+export SX_RANGE=300-301
+run_example "$SKILL" focus-retain
+P2="$(pointer_of "$OUT")"
+for t in "Deploy tonight" "Notify support"; do
+    export SX_TITLE="$t" SX_POINTER="$P2" SX_RELATED="$A1"
+    run_example "$SKILL" focus-item
+done
+NS="$(cd "$S" && "$WR" list | grep -c "|Notify support$\||Deploy tonight$")"
+assert_eq "two findings in one passage are two items" "2" "$NS"
+NOTIFY="$(cd "$S" && "$WR" list | awk -F'|' '$NF=="Notify support" {sub(/^ITEM:/,"",$1); print $1}')"
+export SX_RANGE=299-301
+run_example "$SKILL" focus-retain
+assert_eq "shifted bounds give another pointer" "yes" "$([[ "$(pointer_of "$OUT")" != "$P2" ]] && echo yes || echo no)"
+CTX="$(cd "$S" && "$WR" context "$NOTIFY")"
+CP="$(sed -n 's/^  - capture: //p' <<<"$CTX")"
+assert_contains "the title candidate's origin names this agent's task" "task=t61 " "$CTX"
+assert_eq "... and its passage reads as lines of this capture" "yes" \
+    "$(grep -qF "$(passage_text "$CP" | head -1)" "$CAP" && echo yes || echo no)"
+# The same title from another agent: a passage retained from another capture.
+OTHER="$TMP/other.txt"; printf 'release 7: notify support about the outage\n' > "$OTHER"
+R9="$(mk_record "$S" "$OTHER" agent-pick-99 99)"
+SAVED=("$SX_ID" "$SX_INSTANCE" "$SX_DIGEST")
+bind_rec "$R9"; export SX_RANGE=1-1
+run_example "$SKILL" focus-retain
+P9="$(pointer_of "$OUT")"
+SX_ID="${SAVED[0]}"; SX_INSTANCE="${SAVED[1]}"; SX_DIGEST="${SAVED[2]}"
+O9="$(add_item --kind action --group now --title "Notify support" --derived agent --checked-at now \
+    --context-file - <<SITREP_CTX
+- background: Release 7 outage notice.
+- origin: agent=sitrep task=t99 date=2026-12-12 skill=aitask-sitrep
+- sources:
+  - capture: $P9
+SITREP_CTX
+)"
+CTX9="$(cd "$S" && "$WR" context "$O9")"
+assert_not_contains "a same-titled item of another task fails the origin check" "task=t61 " "$CTX9"
+assert_eq "... and its passage is not in this capture" "no" \
+    "$(grep -qF "$(passage_text "$P9")" "$CAP" && echo yes || echo no)"
+assert_eq "so both same-titled items stay, distinct" "2" \
+    "$(cd "$S" && "$WR" list | awk -F'|' '$NF=="Notify support"' | wc -l | tr -d ' ')"
+
+echo "--- g2c: the direction text resumes after the marker"
+assert_eq "the reviewed item names direction gx" "- direction: gx" \
+    "$(cd "$S" && "$WR" context "$A1" | grep '^- direction:')"
+assert_not_contains "no gx text names it yet: owed" "$A1" "$(block_of gx)"
+export SX_DIRECTION=gx SX_DIRECTION_REV; SX_DIRECTION_REV="$(dir_rev gx)"
+[[ "$SX_DIRECTION_REV" == - ]] && SX_DIRECTION_REV=absent
+export SX_SITUATION="$A1 is the staging deploy the frozen run left; $NOTIFY is still to tell support."
+run_example "$SKILL" situation
+assert_eq "situation example writes gx" "0" "$RC"
+assert_contains "... its text names the reviewed item" "$A1" "$(block_of gx)"
+SX_DIRECTION_REV=absent
+run_example "$SKILL" situation
+assert_contains "a stale rev writes nothing (an explicit outcome)" "STALE:gx|" "$OUT$(cat "$TMP/err")"
+
+echo "--- g2d: a closure-only batch, interrupted before the text"
+R2="$(mk_record "$S" "$PROJECT_DIR/tests/fixtures/sitrep_harvest/pick_complete_nofollowups.txt" agent-pick-42 42)"
+bind_rec "$R2"
+run_example "$SKILL" focus-harvest
+CT="$(show_of "$R2" | sed -n 's/^LINK:triage|\(c[0-9]*\)|open$/\1/p')"
+assert_eq "the wrap-up is linked as an open triage item" "yes" "$([[ "$CT" =~ ^c[0-9]+$ ]] && echo yes || echo no)"
+RT="$(rev_of "$CT")"; export SX_ASSIGNMENTS="$CT|$RT|gy"
+run_example "$SKILL" direction-assign
+export SX_DIRECTION=gy SX_DIRECTION_REV=absent SX_SITUATION="$CT is open: the wrap-up of t42."
+run_example "$SKILL" situation
+export SX_TRIAGE="$CT" SX_NEW_IDS="" SX_REV; SX_REV="$(rev_of "$CT")"
+EX="$(example "$SKILL" close | sed 's/triaged: /triaged: nothing to track/')"
+OUT="$(cd "$S" && bash -c "$EX" 2>&1)"
+assert_contains "the close example closes the linked item" "STATE:$CT|done|" "$OUT"
+read_all 24576
+export SX_ITEMS=none
+run_example "$SKILL" focus-complete
+assert_contains "complete records an empty batch" "FOCUS_COMPLETE:$R2|written|" "$OUT"
+SH="$(show_of "$R2")"
+assert_contains "the marker says items=none" "|items=none" "$SH"
+assert_contains "... yet show's links name the closed item" "LINK:triage|$CT|done" "$SH"
+assert_contains "... which is still a member of gy" "DIRECTION_MEMBER:gy|$CT|done|" \
+    "$(cd "$S" && "$WR" directions gy)"
+assert_contains "gy's text still names it: owed" "$CT" "$(block_of gy)"
+assert_contains "the badge reads triaged" "BADGE:triaged" "$SH"
+export SX_DIRECTION_REV; SX_DIRECTION_REV="$(dir_rev gy)"; export SX_SITUATION=""
+run_example "$SKILL" situation
+assert_not_contains "the done path's situation write clears it" "$CT" "$(block_of gy)"
+
+echo "--- g1d: what survives a drop"
+R3="$(mk_record "$S" "$PROJECT_DIR/tests/fixtures/sitrep_harvest/truncated_banner.txt" agent-pick-88 88)"
+bind_rec "$R3"
+run_example "$SKILL" focus-harvest
+SH="$(show_of "$R3")"
+CR="$(sed -n 's/^LINK:review|\(c[0-9]*\)|open$/\1/p' <<<"$SH")"
+HEX="$(triage_of "$CR" | sed -n 's/^REVIEW_CASE:\([0-9a-f]*\)|.*/\1/p')"
+assert_eq "the review case's hex is the capture digest's first 16 hex" "${SX_DIGEST:0:16}" "$HEX"
+CS="$(cd "$S" && "$SR" case show "$HEX" 2>/dev/null)"
+assert_contains "... its raw input reads ok" "INPUT:raw/$HEX.txt|ok" "$CS"
+assert_contains "... and its origin is this record" "|record=$R3|" "$CS"
+R4="$(mk_record "$S" "$CAP" agent-pick-64 64)"
+bind_rec "$R4"
+run_example "$SKILL" focus-harvest
+read_all 24576
+export SX_RANGE=120-122
+run_example "$SKILL" focus-retain
+P4="$(pointer_of "$OUT")"
+export SX_TITLE="Deploy staging (t64)" SX_TASK=t64 SX_POINTER="$P4" SX_RELATED=""
+EX="$(example "$SKILL" focus-item | sed '/^- related: $/d')"
+(cd "$S" && bash -c "$EX" >/dev/null 2>&1)
+SH="$(show_of "$R4")"
+assert_not_contains "an interrupted attempt leaves no link" "LINK:" "$SH"
+assert_contains "... and no marker" "REVIEWED:no" "$SH"
+ALLCTX="$(cd "$S" && "$WR" read context)"
+assert_contains "the early-exit scan finds the item by its origin task" "task=t64 " "$ALLCTX"
+assert_eq "... and its passage is in this capture" "yes" \
+    "$(grep -qF "$(passage_text "$P4" | head -1)" "$CAP" && echo yes || echo no)"
+: > "$TMP/empty.txt"
+RE="$(mk_record "$S" "$TMP/empty.txt" agent-pick-65 65)"
+RM="$(mk_record "$S" "$TMP/empty.txt" agent-pick-66 66 nocapture)"
+assert_contains "an empty capture reads nothing" "BADGE:nothing" "$(show_of "$RE")"
+assert_contains "... and is told apart as empty" "|bytes=0|lines=0|empty" "$(show_of "$RE")"
+assert_contains "a missing capture reads nothing too" "BADGE:nothing" "$(show_of "$RM")"
+assert_contains "... and is told apart as missing" "CAPTURE:-|bytes=0|lines=0|missing" "$(show_of "$RM")"
+
+echo "--- g1e: an empty capture, through to completion"
+bind_rec "$RE"
+run_example "$SKILL" focus-harvest
+assert_contains "nothing to harvest" "FOCUS_HARVEST:$RE|nothing_to_harvest" "$OUT"
+export SX_CURSOR=1 SX_BYTES=24576
+run_example "$SKILL" focus-read
+assert_eq "the empty shape, exactly" "CHUNK:$RE|from=L0:0|of=0
+CHUNK_END:$RE|eof" "$OUT"
+assert_eq "... which the span walk accepts" "OK" "$(span_walk 1 <<<"$OUT")"
+export SX_ITEMS=none
+run_example "$SKILL" focus-complete
+assert_contains "the empty batch completes" "FOCUS_COMPLETE:$RE|written|" "$OUT"
+SH="$(show_of "$RE")"
+assert_contains "... done" "REVIEWED:done|" "$SH"
+assert_contains "... with the eof read recorded" "COVERAGE:0/0|eof" "$SH"
+
+echo "--- g1c: a long line, served in segments"
+"$AIT_PYTHON" -c 'import sys; open(sys.argv[1],"w").write("head\n" + "x"*100000 + "\ntail\n")' "$TMP/long.txt"
+RL="$(mk_record "$S" "$TMP/long.txt" agent-pick-67 67)"
+bind_rec "$RL"
+read_all 24576
+assert_eq "every segment chunk walks cleanly" "0" "$WALK_BAD"
+assert_contains "a chunk ends inside the long line" "|next=L2:" "$READ_TEXT"
+export SX_CURSOR=1
+run_example "$SKILL" focus-read
+L1C="$OUT"
+assert_contains "... with a valid mid-line end" "|next=L2:" "$L1C"
+assert_eq "dropping a served line fails the walk" "BAD:gap" \
+    "$(span_walk 1 <<<"$(grep -v '^L1	' <<<"$L1C")")"
+FORGED="$("$AIT_PYTHON" -c '
+import re, sys
+s = sys.stdin.read()
+print(re.sub(r"^(L2@\d+-)(\d+)(/)", lambda m: m.group(1) + str(int(m.group(2)) - 1) + m.group(3), s, flags=re.M), end="")' <<<"$L1C")"
+assert_eq "a segment one byte short of next= fails the walk" "BAD:end" "$(span_walk 1 <<<"$FORGED")"
+SX_CURSOR="$(next_of "$L1C")"; export SX_CURSOR SX_BYTES=12288
+run_example "$SKILL" focus-read
+assert_eq "a mid-line cursor read again with half the bytes passes" "OK" "$(span_walk "$SX_CURSOR" <<<"$OUT")"
+
+echo "--- g1f: clipping down to the 256-byte floor"
+FORCE_CLIP=1 read_all 24576
+assert_eq "the budget halves to 384, then is clamped to 256" \
+    "24576 12288 6144 3072 1536 768 384 256 " "$BUDGETS"
+assert_eq "... and the read stops there, incomplete" "floor" "$READ_STOP"
+export SX_CURSOR=1 SX_BYTES=256
+run_example "$SKILL" focus-read
+assert_eq "the helper accepts the 256-byte floor" "0" "$RC"
+export SX_BYTES=192
+run_example "$SKILL" focus-read
+assert_eq "... and refuses the unclamped 192 with a usage error" "2" "$RC"
+
+echo "--- g1g: coverage that cannot be recorded"
+if [[ "$(id -u)" == 0 ]]; then
+    echo "SKIP: g1g needs a directory root cannot write (as test_sitrep_focus.py)"
+else
+R7="$(mk_record "$S" "$CAP" agent-pick-69 69)"
+bind_rec "$R7"
+run_example "$SKILL" focus-harvest
+chmod a-w "$AITASKS_FROZEN_DIR/$R7"
+export SX_CURSOR=1 SX_BYTES=24576
+run_example "$SKILL" focus-read
+assert_eq "an unwritable ledger still serves the chunk: exit 0" "0" "$RC"
+assert_contains "... with the ledger warning after it" "FOCUS_WARN:$R7|ledger_unwritable:" "$OUT"
+assert_eq "... and the chunk itself walks cleanly" "OK" "$(span_walk 1 <<<"$(chunk_of "$OUT")")"
+read_all 24576
+assert_eq "the repeated warning stops the read before any proposal" "ledger" "$READ_STOP"
+chmod u+w "$AITASKS_FROZEN_DIR/$R7"
+assert_contains "no coverage was recorded" "COVERAGE:0/900" "$(show_of "$R7")"
+export SX_ITEMS=none
+run_example "$SKILL" focus-complete
+assert_contains "so complete refuses it" "not_fully_read|missing=" "$OUT"
+fi
+
+echo "--- g2e: a recorded review does not prove the evidence list complete"
+bind_rec "$R1"
+export SX_RANGE=400-401
+run_example "$SKILL" focus-retain
+PO="$(pointer_of "$OUT")"
+assert_eq "a passage retained by a failed write stays in the store" "yes" \
+    "$([[ -f "$S/.aitask-sitrep/${PO%%#*}" ]] && echo yes || echo no)"
+assert_not_contains "... with no item pointing at it" "$PO" "$(cd "$S" && "$WR" read context)"
+SH="$(show_of "$R1")"
+assert_contains "the review still reads done, its marker unchanged" "REVIEWED:done|" "$SH"
+assert_contains "... naming only the item of its own batch" "|items=$A1" "$SH"
+assert_contains "an item of a later batch has an origin naming the task" "task=t61 " \
+    "$(cd "$S" && "$WR" context "$NOTIFY")"
+assert_not_contains "... and is outside the marker" "$NOTIFY" "$(grep '^REVIEWED:' <<<"$SH")"
+
+echo "--- g3: a linked review case and a wrap-up"
+bind_rec "$R3"
+export SX_CASE="$HEX" SX_OUTCOME=nothing_missed SX_GAP="banner cut off by the capture" \
+    SX_NEW_IDS="" SX_TRIAGE="$CR" SX_REV; SX_REV="$(rev_of "$CR")"
+run_example "$SKILL" case-review
+assert_contains "case-review closes the linked review" "STATE:$CR|done|" "$OUT"
+SH="$(show_of "$R3")"
+assert_contains "show reads the review link closed" "LINK:review|$CR|done" "$SH"
+assert_not_contains "the badge no longer reads review_pending" "BADGE:review_pending" "$SH"
+
+echo "--- g4: one trail named several times"
+R5="$(mk_record "$S" "$PROJECT_DIR/tests/fixtures/sitrep_harvest/trail_mention.txt" agent-pick-99b 99)"
+bind_rec "$R5"
+run_example "$SKILL" focus-harvest
+CT5="$(show_of "$R5" | sed -n 's/^LINK:triage|\(c[0-9]*\)|open$/\1/p')"
+TH="art:trail-example-plan-1"
+assert_contains "the linked triage item reports the trail unwatched" "TRAIL_UNWATCHED:$TH" "$(triage_of "$CT5")"
+export SX_HANDLE="$TH" SX_TASK=t99 SX_TRIAGES="$CT5" SX_PASSAGE; SX_PASSAGE="$(field "$(triage_of "$CT5")" PASSAGE)"
+export SX_DIRECTION=gz
+run_example "$SKILL" trail-watch
+assert_contains "one trail watch for the handle" "ADDED:" "$OUT"
+assert_contains "triage now reports it watched" "TRAIL_WATCHED:$TH|" "$(triage_of "$CT5")"
+# Only a watch's own context counts (the triage item carries the handle too).
+NW=0
+for w in $(cd "$S" && "$WR" list | awk -F'|' '$3=="watch" {sub(/^ITEM:/,"",$1); print $1}'); do
+    grep -qx "  - trail: $TH" <<<"$(cd "$S" && "$WR" context "$w")" && NW=$((NW + 1))
+done
+assert_eq "exactly one watch carries the handle" "1" "$NW"
+
+echo "--- g2f: a linked item edited while the question is open"
+AREV="$(rev_of "$CT5")"
+export SX_ASSIGNMENTS="$CT5|$AREV|gz"
+run_example "$SKILL" direction-assign
+assert_eq "the fresh rev differs from the one the question showed: rebuild" "yes" \
+    "$([[ "$(rev_of "$CT5")" != "$AREV" ]] && echo yes || echo no)"
+export SX_TRIAGE="$CT5" SX_NEW_IDS="" SX_REV="$AREV"
+EX="$(example "$SKILL" close | sed 's/triaged: /triaged: nothing to track/')"
+OUT="$(cd "$S" && bash -c "$EX" 2>&1)"
+assert_contains "a closure with the approved rev is refused" "STALE:$CT5|" "$OUT"
+assert_contains "... and the item stays open" "|open|" "$(cd "$S" && "$WR" list | grep "^ITEM:$CT5|")"
+
+echo "--- g2g: a taskless record, an interrupted write, then a retry"
+R8="$(mk_record "$S" "$CAP" agent-explore-7 "")"
+bind_rec "$R8"
+SH="$(show_of "$R8")"
+assert_contains "a record with no task shows - for it, and its window" \
+    "FOCUS_RECORD:$R8|agent-explore-7|-|" "$SH"
+assert_eq "step 1 binds the window" "agent-explore-7" "$SX_WINDOW"
+assert_eq "... which names this agent" "yes" "$REC_ATTRIB"
+run_example "$SKILL" focus-harvest
+read_all 24576
+export SX_RANGE=600-602
+run_example "$SKILL" focus-retain
+P8="$(pointer_of "$OUT")"
+# The task field of FOCUS_RECORD: is "-", so step 5 leaves task= out.
+export SX_TASK="$REC_TASK"
+assert_eq "... the bound task field is -" "-" "$SX_TASK"
+export SX_TITLE="Rotate the explore cache key" SX_POINTER="$P8" SX_RELATED=""
+EX="$(example "$SKILL" focus-item | sed -e '/^- related: $/d' -e 's/ task=- / /')"
+OUT="$(cd "$S" && bash -c "$EX" 2>&1)"
+A8="$(sed -n 's/^ADDED:\(c[0-9]*\)$/\1/p' <<<"$OUT")"
+assert_eq "the interrupted attempt's item landed" "yes" "$([[ "$A8" =~ ^c[0-9]+$ ]] && echo yes || echo no)"
+C8="$(cd "$S" && "$WR" context "$A8")"
+assert_contains "... its origin names the frozen agent's window" "agent=agent-explore-7 " "$C8"
+assert_not_contains "... and no task" "task=" "$(grep 'origin:' <<<"$C8")"
+SH="$(show_of "$R8")"
+assert_not_contains "... with no link" "LINK:" "$SH"
+assert_contains "... and no marker" "REVIEWED:no" "$SH"
+# The retry's candidate scan: items whose origin names the window.
+FOUND="$(cd "$S" && "$WR" read context | awk -v w="agent=agent-explore-7" '
+    /^### c[0-9]+$/ {id=$2} index($0, w" ") || $0 ~ (w"$") {print id}' | sort -u)"
+assert_contains "the retry's scan finds the item by the window" "$A8" "$FOUND"
+assert_eq "... and its passage is in this capture, so it is listed" "yes" \
+    "$(grep -qF "$(passage_text "$P8" | head -1)" "$CAP" && echo yes || echo no)"
+REX="$(example "$SKILL" focus-item)"
+assert_contains "the focus-item example writes the window, not agent=sitrep" \
+    "origin: agent=agent-explore-7 " "$REX"
+
+echo "--- g2h: a taskless record whose window name holds a '|'"
+R9="$(mk_record "$S" "$CAP" 'review|ops' "")"
+SH="$(show_of "$R9")"
+assert_contains "the record is accepted and shown with its raw window" \
+    "FOCUS_RECORD:$R9|review|ops|-|" "$SH"
+assert_eq "a positional split would read the window's tail as the task" "ops" \
+    "$(cut -d'|' -f3 <<<"$(grep '^FOCUS_RECORD:' <<<"$SH")")"
+bind_rec "$R9"
+assert_eq "read from both ends, the window is whole" "review|ops" "$REC_WINDOW"
+assert_eq "... and the task is -" "-" "$REC_TASK"
+assert_eq "... and no usable name: <WINDOW> binds sitrep" "sitrep" "$SX_WINDOW"
+assert_eq "... so with no task the inventory can never be complete" "no" "$REC_ATTRIB"
+run_example "$SKILL" focus-harvest
+read_all 24576
+export SX_RANGE=700-701
+run_example "$SKILL" focus-retain
+P9="$(pointer_of "$OUT")"
+export SX_TASK="$REC_TASK" SX_TITLE="Check the ops review queue" SX_POINTER="$P9" SX_RELATED=""
+EX="$(example "$SKILL" focus-item | sed -e '/^- related: $/d' -e 's/ task=- / /')"
+OUT="$(cd "$S" && bash -c "$EX" 2>&1)"; RC=$?
+assert_eq "the focus-item write succeeds" "0" "$RC"
+A9="$(sed -n 's/^ADDED:\(c[0-9]*\)$/\1/p' <<<"$OUT")"
+assert_contains "... with agent=sitrep and no task in its origin" "origin: agent=sitrep date=" \
+    "$(cd "$S" && "$WR" context "$A9")"
+RAW="$(sed 's/agent=sitrep /agent=review|ops /' <<<"$EX")"
+OUT="$(cd "$S" && bash -c "$RAW" 2>&1)"; RC=$?
+assert_eq "control: the raw window in the origin is refused" "2" "$RC"
+assert_contains "... because an origin value cannot hold '|'" "origin values must not contain '|'" "$OUT"
+
+echo "--- g2i: a taskless record whose window is named sitrep"
+R10="$(mk_record "$S" "$CAP" sitrep "")"
+SH="$(show_of "$R10")"
+assert_contains "the helper accepts the record" "FOCUS_RECORD:$R10|sitrep|-|" "$SH"
+bind_rec "$R10"
+assert_eq "the window is the fallback's own name: no usable name" "sitrep" "$SX_WINDOW"
+assert_eq "... so the inventory can never be complete" "no" "$REC_ATTRIB"
+run_example "$SKILL" focus-harvest
+read_all 24576
+export SX_RANGE=710-711
+run_example "$SKILL" focus-retain
+P10="$(pointer_of "$OUT")"
+export SX_TASK="$REC_TASK" SX_TITLE="Clear the sitrep-window backlog" SX_POINTER="$P10" SX_RELATED=""
+EX="$(example "$SKILL" focus-item | sed -e '/^- related: $/d' -e 's/ task=- / /')"
+OUT="$(cd "$S" && bash -c "$EX" 2>&1)"
+A10="$(sed -n 's/^ADDED:\(c[0-9]*\)$/\1/p' <<<"$OUT")"
+assert_contains "an interrupted write lands with agent=sitrep" "origin: agent=sitrep date=" \
+    "$(cd "$S" && "$WR" context "$A10")"
+SH="$(show_of "$R10")"
+assert_not_contains "... no link" "LINK:" "$SH"
+assert_contains "... and no marker" "REVIEWED:no" "$SH"
+# A retry cannot find it by origin: agent=sitrep is carried by every
+# fallback item (g2h's included), so it names no agent.
+SITREP_ITEMS="$(cd "$S" && "$WR" read context | awk '
+    /^### c[0-9]+$/ {id=$2} /origin: agent=sitrep / {print id}' | sort -u | wc -l)"
+assert_eq "agent=sitrep is shared by items of different records" "yes" \
+    "$([[ "$SITREP_ITEMS" -ge 2 ]] && echo yes || echo no)"
+
+echo "--- g5: a declined batch writes no marker"
+R6="$(mk_record "$S" "$CAP" agent-pick-68 68)"
+bind_rec "$R6"
+run_example "$SKILL" focus-harvest
+B6="$(show_of "$R6" | grep '^BADGE:')"
+read_all 24576
+SH="$(show_of "$R6")"
+assert_contains "after the full read, without complete, the review is not done" "REVIEWED:no" "$SH"
+assert_contains "... and the badge is unchanged" "$B6" "$SH"
+
+echo "--- g6: a capture changed after binding"
+"$AIT_PYTHON" -c 'import sys; f=open(sys.argv[1],"r+b"); f.truncate(0); f.write(b"rewritten\n")' \
+    "$AITASKS_FROZEN_DIR/$R6/capture.txt"
+export SX_RANGE=1-1
+run_example "$SKILL" focus-retain
+assert_eq "retain on the old binding: exit 3" "3" "$RC"
+assert_eq "... no pointer" "" "$(pointer_of "$OUT")"
+export SX_ITEMS=none
+run_example "$SKILL" focus-complete
+assert_eq "complete on the old binding: exit 3" "3" "$RC"
+assert_not_contains "... and no marker" "REVIEWED:done" "$(show_of "$R6")"
+
+# =============================================================================
 echo "=== m: each check is red against a broken copy ==="
 mutant() { cp "$SKILL" "$TMP/m.md"; "$AIT_PYTHON" -c "$1" "$TMP/m.md"; }
 mutant 'import sys; p=sys.argv[1]; s=open(p).read(); open(p,"w").write(s.replace("aitask_sitrep.sh root","aitask_nope.sh root",1))'
@@ -703,6 +1295,14 @@ assert_eq "r: a TUI code whose capability heading is gone is reported" "NO_CAPAB
 mutant 'import sys; p=sys.argv[1]; s=open(p).read(); open(p,"w").write(s.replace("- `>n` — what to do now (`>n`).","- `>n` — what to do now (`>n`).\n- `>x c<N>` — dismiss that item.",1))'
 assert_eq "r: a documented code the TUI does not type is reported" "STALE_DOC_CODE:>x" \
     "$(check_requests "$TMP/m.md")"
+# g: the focus examples are what section g runs; a removed block or an unknown
+# focus verb is reported.
+mutant 'import sys,re; p=sys.argv[1]; s=open(p).read(); open(p,"w").write(re.sub(r"<!-- sitrep-example:focus-complete -->.*?<!-- /sitrep-example -->\n","",s,count=1,flags=re.S))'
+assert_eq "g: a removed focus-complete example is reported" "NO_EXAMPLE:focus-complete" \
+    "$(example "$TMP/m.md" focus-complete)"
+mutant 'import sys; p=sys.argv[1]; s=open(p).read(); open(p,"w").write(s.replace("aitask_sitrep.sh focus show","aitask_sitrep.sh focsu show",1))'
+assert_contains "b: an unknown focus verb is reported" "UNKNOWN_VERB:aitask_sitrep.sh:focsu" \
+    "$(check_verbs "$TMP/m.md")"
 # c: a trail-watch example without its trail source is never selected by refresh.
 mutant 'import sys; p=sys.argv[1]; s=open(p).read(); open(p,"w").write(s.replace("  - trail: <HANDLE>\n","",1))'
 S="$(new_repo s_mutant)"

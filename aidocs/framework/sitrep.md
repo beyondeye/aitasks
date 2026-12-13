@@ -1326,6 +1326,47 @@ header of `lib/sitrep_focus.py`.
   never deleted. It is not a certification: `capture_harvested`, the badge and
   the reverse index never read it, and `drop` / `purge` remove it with the
   capture directory.
+- **The skill side (`>a`, `SKILL.md.j2`).** One approved batch per capture. The
+  read walks each chunk's exact span, from the cursor to
+  `next=L<n>:<off>` or eof (the empty capture's one answer is
+  `from=L0:0|of=0` then eof). A chunk that fails the walk is read again at the
+  same cursor with half the bytes, clamped to the helper's 256-byte minimum
+  (halving 24576 goes 384 → 192, which `read` refuses as a usage error); a
+  failure at 256 stops the review incomplete. A `FOCUS_WARN:…|ledger_unwritable`
+  chunk is served but not credited, so a repeated warning stops the review
+  before any proposal. Item identity is the underlying work: a task ref, a push ref, a
+  trail handle, or else the same action or decision. A title only finds
+  candidates, and a passage or a `related:` link is evidence, never identity.
+  The approval shows each item to close with its rev; step 5(a) requires the
+  fresh rev to equal it (else rebuild and ask again), and the closures pass the
+  approved rev, so a closure never lands on a version the user did not see.
+  The write order is items, then closures, then `complete`, then the direction
+  text. The direction step is resumable and re-runs on the `REVIEWED:done`
+  path. Its affected set comes from the marker's items and the receipt's
+  `LINK` items (so a closure-only batch keeps its directions), and what is
+  owed comes from the `>n` tier-4 checks. The drop verdict keeps three facts
+  apart: drop-gate eligibility, review completion, and what survives. A
+  certified receipt can retain nothing (`nothing_found`), so loss is derived
+  from verified evidence only: a review case whose hex is the digest's first
+  16 hex with `INPUT …|ok` and `record=<id>` is a raw copy. The marker proves
+  completion only: its `items=` are the ids of one `complete` call, so items of
+  an interrupted or adjusted earlier batch, and passages retained by a failed
+  write, lie outside it. The evidence candidates are therefore the `LINK`
+  items, the marker items and every item whose origin names the agent's task
+  or window. `>a` writes `agent=<window>` (not `agent=sitrep`) into every item
+  it adds, so a taskless record's earlier items stay findable. It reads
+  `FOCUS_RECORD:` from both ends (a window name may hold `|`, which shifts a
+  positional split) and keeps the window only when it is made of
+  `[A-Za-z0-9._-]` and is not `sitrep`, the fallback value itself; the writer
+  refuses whitespace and `|` in an origin value, so any other window falls
+  back to `agent=sitrep`, which never names an agent, and a record with neither
+  a task nor a usable window has no such key. The inventory is complete only
+  when the same run read the whole capture, checked each candidate's passage
+  against it, and the record has one of those keys. The done path and
+  every early exit list the candidates as possibly saved and call the rest
+  unverified. The contract test
+  `tests/test_sitrep_skill_contract.sh` section g runs each example block on
+  frozen records.
 
 ## The agent never harvests itself
 

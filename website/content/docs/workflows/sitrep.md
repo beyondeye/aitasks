@@ -38,9 +38,43 @@ The sitrep agent is advisory. It never picks a task, pushes, commits or edits co
 
    Where closing is offered, the dialog offers **Close agent** for a live agent, **Drop** for a frozen one (which also deletes its kept capture), and **Keep**. **Close agent** closes only the agent's own pane and its [shadow]({{< relref "/docs/workflows/shadow-agent" >}}) and [scratchpad]({{< relref "/docs/tuis/scratchpad" >}}) panes; other panes in the window stay, and a minimonitor companion closes itself once it is alone in the window. If the agent was frozen, restored or restarted while the dialog was open, nothing is closed and you are asked to press `h` again. On a live sitrep window, `h` harvests nothing and only offers to close it.
 
+   To read a frozen agent's whole output before you drop it, see [Review a frozen agent before dropping it](#review-a-frozen-agent-before-dropping-it).
+
    For a frozen agent, the dialog also has a **Sitrep** line saying whether it is safe to drop and where its follow-ups stand. Its row in the monitors shows the same thing in short. Until the state has been read, the row says `frozen`. After that it shows, in place of `frozen`, `unharvested` or `drop ok`, sometimes followed by `triage`, `triaged`, `closed`, `review` or `?`. If the state could not be read, it shows `sitrep ?`, which never means it is safe to drop. The words are explained in [Freeze and restore agents]({{< relref "/docs/workflows/freeze-and-restore-agents" >}}). Nothing has to be marked by hand: the state comes from what the harvest saved and from the list itself.
 
 While `ait monitor` or a minimonitor is open, every frozen agent's capture that no list holds is also harvested in the background, about every 10 minutes, so those agents can be dropped. The full monitor's title bar shows `sitrep N now` while the list has open Pick now items.
+
+## Review a frozen agent before dropping it
+
+The harvest keeps what an agent's wrap-up says. An agent frozen in the middle of
+its work has no wrap-up, so the harvest keeps little or nothing of its output
+(a trail it mentions, for example), even though its row then reads `drop ok`.
+Before you drop such an agent, have the sitrep agent read its whole output:
+
+1. Type `>a` with the frozen agent's task id, window name or record id:
+
+   ```
+   >a t42
+   ```
+
+   The agent harvests that one agent, reads its linked triage items and its
+   whole kept output, and checks each finding against the list. A very long
+   output is read only after you agree to it.
+2. Decide on its one proposal. It lists the items it would write, each with the
+   part of the output it comes from, the linked items it would close and the
+   directions whose text it would rewrite, and nothing is written until you say
+   yes. A finding the list already tracks is shown as covered by that item.
+   Change the proposal with **Let me adjust**, or decline it with **Not now**:
+   the review then stays unrecorded, and the next `>a` reads the output again.
+3. Read the verdict, then drop or keep the agent. The verdict says separately
+   whether a drop is allowed, whether the review is done, and what a drop
+   keeps, and from that what a drop would lose. If it would lose output you
+   have not reviewed, finish `>a` or keep the agent. Drop with `h` → **Drop**
+   in `ait monitor` or a minimonitor, or `k` in the frozen-agent viewer; the
+   sitrep agent never drops, restores or re-picks an agent itself.
+
+What `>a` reads, writes and reports, and what a second `>a` does, are on the
+skill page: [Reviewing one frozen agent]({{< relref "/docs/skills/aitask-sitrep" >}}#reviewing-one-frozen-agent).
 
 ## Work directions and implementation trails
 

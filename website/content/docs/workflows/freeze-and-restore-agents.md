@@ -104,6 +104,11 @@ the [monitor reference]({{< relref "/docs/tuis/monitor/reference" >}}).
    Until the state has been read, the row shows `frozen`. The badge is only a
    hint: a drop always checks again for itself.
 
+   `drop ok` says only that the harvest has run over the output. An agent frozen
+   in the middle of its work may have had little of it saved. To check the whole
+   output first, type `>a <agent>` to the sitrep agent; see
+   [Review a frozen agent before dropping it]({{< relref "/docs/workflows/sitrep" >}}#review-a-frozen-agent-before-dropping-it).
+
 The restored or re-picked agent runs in the viewer's pane.
 
 ## Re-pick with the earlier session's context
