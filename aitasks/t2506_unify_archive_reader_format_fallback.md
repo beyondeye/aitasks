@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2503
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-13 10:36
-updated_at: 2026-12-13 10:42
+updated_at: 2026-12-13 15:09
 ---
 
 ## Origin
@@ -38,3 +39,8 @@ So when both formats coexist (for example after a partial migration, or a `.tar.
 ## Suggested fix
 
 Decide one policy (most likely: read both numbered formats and both legacy archives everywhere, or guarantee at write/migration time that twins never coexist), apply it in every reader above, and add a test fixture with coexisting `.tar.zst`/`.tar.gz` bundles and both legacy archives.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-13T13:09:39Z status=pass attempt=1 type=human
