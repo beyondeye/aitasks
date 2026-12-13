@@ -833,3 +833,16 @@ Found while building steps 1–4. Each is also listed in `results_t2484.md`.
     (handle checks, constructor guard, cursor guard, per-read lateness), the
     pid-reuse case with every unwinder call timed, code-revision cases on a
     scratch git repository. 23 reverted-fix variants each fail their test.
+21. **Closed as partial (2026-12-13).** A fourth and fifth review round left the
+    binding of the privileged memory reads open as a design question, and the
+    user stopped the review loop. Done: method, self-test, isolated benchmark,
+    results file. Not done: live windows, hand-off notes, the follow-up
+    benchmark (step 5, step 7, mitigation `confirm_top_live_cause_on_isolated_bench`).
+    `live_capture.py` refuses live mode; the recorder was stopped; nothing was
+    ever installed under `/usr/local/lib/aitasks-t2484`. Open items are listed
+    in `results_t2484.md`, "Open before any live capture": (1) the first memory
+    read and every later one must be bound to the selected process; a seccomp
+    route that binds only the later reads was probed and does not meet that;
+    (2) `sizes` and `assign` need one feasibility rule per code revision.
+    Sampled monitors and controls must share the assignment's code revision
+    (done in the fourth round).
