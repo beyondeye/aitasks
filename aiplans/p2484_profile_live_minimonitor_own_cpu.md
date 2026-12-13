@@ -715,12 +715,23 @@ State on 2026-12-13 (session 1). A resumed session continues from here.
 - [x] Review of 2026-12-13 (six concerns, all valid) addressed; see deviations
   10–15. `live_capture.py` changed, so the bytes `9636a2cd…dec765` handed over at
   10:38 are superseded and must not be installed.
+- [x] Second and third review of 2026-12-13 (seven and two concerns, all valid)
+  addressed; see deviations 16–22. `live_capture.py` changed twice more; the bytes
+  `4ca3e5a8…` and `af536b79…` are superseded.
 - [x] Full self-test with the final `live_capture.py` bytes (pre-phase 1): passed
-  2026-12-13 11:35, sha256 `4ca3e5a8…8e75c42`, record in
-  `~/.cache/aitasks/t2484/selftest.json`; validated wait share for `mid`: 36%.
-- [x] Benchmark capture and comparison repeated with the final bytes (11:45,
-  largest synchronous-site difference 5.2 pp; results file, Validation).
-- [x] Recorder restarted 10:55 for the new line format (pid in `recorder.pid`).
+  2026-12-13 13:16, no failed case, sha256 `ab9bb535…c5ef5884`, record in
+  `~/.cache/aitasks/t2484/selftest.json`; validated wait share for `mid`: 37%.
+- [x] Benchmark capture and comparison repeated with the final bytes (13:17,
+  largest synchronous-site difference 5.2 pp; one of four targets failed the
+  crowding check at 0.79 against 0.80; results file, Validation).
+- [x] Recorder restarted 10:55, 12:13 and 13:00 (pid in `recorder.pid`). Only
+  snapshots from 13:00 carry a tracked code revision: six reference replays need
+  66 minutes of recorder-only data after that.
+- [ ] OPEN, user decision: (a) the memory reads stay by pid number behind the
+  handle checks and the pid-cursor guard, or a `/proc/<pid>/mem` unwinder is
+  written; (b) 36 of 41 aitasks monitors have an ambiguous code revision (two
+  closure files written 2026-12-13 09:04/09:11), so no aitasks window is feasible
+  until they are restarted; thinking_backend (7) and thinking_app (6) are.
 - [ ] Pre-phase 2: user review of `live_capture.py`, root-owned install, hash check.
   Targets are now `pid:start`; draw the assignment with `assign` just before the
   capture (the earlier `assign_w1.json` is stale).
@@ -800,3 +811,25 @@ Found while building steps 1–4. Each is also listed in `results_t2484.md`.
 15. **Recorder.** Worker threads are followed by thread id; an interval in
     which a thread was lost is unresolved for workers and totals; the busy
     trigger uses monitors present in both samples.
+16. **Second review, capture file.** Every unwinder call sits between two handle
+    checks; each read carries its sweep's slot number; `pid_max` recorded.
+17. **Second review, report.** A sampled block needs the capture's own socket
+    readings; a replay needs every monitor of the table; no worker or total
+    figure across a change of recorder line format; run-queue wait effects are
+    reported per role (not gating), with absolute figures when the baseline is
+    zero.
+18. **Code revision (second and third review).** The recorder computes the
+    static import closure of `minimonitor_app.py`, a content digest of it and
+    the time of its last write, for every grouping snapshot. A monitor started
+    before the last write is ambiguous; `assign` leaves it out; the report
+    needs one proven revision in every snapshot around a block. This replaces
+    the plan's "started before the last commit touching `monitor/`".
+19. **Third review, capture file.** The unwinder's construction is guarded like
+    a read. A pid-cursor guard withholds any memory read (and the construction)
+    while the kernel's pid cycle is within 32,768 numbers of the target; live
+    mode refuses to start within 262,144, or with `pid_max` under 4,194,304.
+    The reads remain by pid number; this is stated in the file and the results.
+20. **Self-test additions.** Deterministic capture-loop cases on a fake clock
+    (handle checks, constructor guard, cursor guard, per-read lateness), the
+    pid-reuse case with every unwinder call timed, code-revision cases on a
+    scratch git repository. 23 reverted-fix variants each fail their test.
