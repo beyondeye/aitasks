@@ -161,7 +161,7 @@ This is non-blocking — if it fails (e.g., no network, merge conflicts), it con
 
 Then check for existing pending tasks that overlap.
 
-Execute the **Related Task Discovery Procedure** (see `.claude/skills/task-workflow/related-task-discovery.md`) with:
+Execute the **Related Task Discovery Procedure** (see `.claude/skills/aitask-fold/related-task-discovery.md`) with:
 - **Matching context:** The exploration findings gathered in Step 2
 - **Purpose text:** "will be fully covered by the new task (they will be folded in and deleted after implementation)"
 - **Min eligible:** 1

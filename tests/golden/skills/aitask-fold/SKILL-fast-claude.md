@@ -39,7 +39,7 @@ This is non-blocking — if it fails (e.g., no network, merge conflicts), it con
 
 This step is only executed when no task IDs were provided as arguments.
 
-Execute the **Related Task Discovery Procedure** (see `.claude/skills/task-workflow/related-task-discovery.md`) with:
+Execute the **Related Task Discovery Procedure** (see `.claude/skills/aitask-fold/related-task-discovery.md`) with:
 - **Matching context:** (not used — fold uses "all" mode)
 - **Purpose text:** "fold together into a single task (minimum 2)"
 - **Min eligible:** 2

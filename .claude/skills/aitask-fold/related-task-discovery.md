@@ -1,6 +1,8 @@
 # Related Task Discovery Procedure
 
-This shared procedure finds pending tasks that overlap with a given context and presents them to the user for selection. It is referenced by aitask-explore (Step 2b), aitask-fold (Step 1), and aitask-contribution-review.
+This shared procedure finds pending tasks that overlap with a given context and presents them to the user for selection. It is referenced by aitask-explore (Step 2b), aitask-fold (Step 1), aitask-contribution-review, and aitask-note.
+
+It lives in `aitask-fold/`, not `task-workflow/`, because none of its users is a headless skill: a closure file renders into `<source-dir>-<profile>-/`, and the `task-workflow-remote-` dirs are committed headless prerenders, so a source here keeps every `remote` render of it in a gitignored dir (`aitask_skill_verify.sh` fails with `PRERENDER_LOCAL_LEAK` otherwise).
 
 ## Parameters
 

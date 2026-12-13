@@ -13,8 +13,10 @@
 #   1  - one or more failures (render error, empty output, missing/bad stub,
 #        broken transitive reference, render error in any closure leaf, a
 #        wrapper-set parity gap across the ported agent trees, a stale or
-#        orphaned headless prerender, or populated headless prerender dirs
-#        with no headless closure to verify them against)
+#        orphaned headless prerender, populated headless prerender dirs
+#        with no headless closure to verify them against, or a non-headless
+#        skill whose shipped headless-profile render writes into a committed
+#        headless prerender dir)
 #
 # Render check uses lib/skill_template.py directly (writes to stdout) instead
 # of aitask_skill_render.sh — verification is purely functional, no disk
@@ -118,6 +120,76 @@ _headless_dirs_guard() {
             "$p" >&2
         HD_GUARD_FAILURES=$((HD_GUARD_FAILURES + 1))
     done
+    return 0
+}
+
+# --- Local-closure leak guard (t2493) ---
+# A closure file renders into `<source-dir>-<profile>-/`, so a non-headless
+# skill (one without `prerender_for_headless`) that references a procedure under
+# task-workflow/ makes every `<headless-profile>` render of it write that file
+# into the committed task-workflow-<profile>- prerender dir, where it sits
+# untracked and PRERENDER_ORPHAN then flags it. This guard predicts that write
+# statically, before anyone runs aitask_skill_rerender.sh: it fails for each
+# target of a non-headless closure that lies in a prerender dir but that no
+# headless closure renders.
+#
+# Scope: the SHIPPED headless profiles only (top-level profiles/<p>.yaml, the
+# same discovery as headless_profiles). aitask_skill_render.sh resolves profiles
+# through aitask_scan_profiles.sh, where a per-user profiles/local/<p>.yaml
+# overrides the shipped one and may render other references into the same
+# dirs; that is not modelled here. What a rerender actually wrote, under any
+# profile, stays covered by the on-disk PRERENDER_ORPHAN guard above.
+#
+# Args: <headless targets complete 1|0> <headless targets file>
+#       <local targets complete 1|0> <local targets file>.
+# Local targets file lines: <skill>\t<agent>\t<profile>\t<path>.
+# Sets LEAK_GUARD_FAILURES to the number of failures it printed.
+LEAK_GUARD_FAILURES=0
+_local_leak_guard() {
+    local targets_ok="$1" targets_file="$2" local_ok="$3" local_file="$4"
+    local d rc=0 t skill agent hprofile path key dir hit src
+    local -a dirs=()
+    local -A target_set=() seen=()
+    LEAK_GUARD_FAILURES=0
+    # An incomplete set (already counted as a VERIFY_FAIL) supports no verdict.
+    (( targets_ok == 1 && local_ok == 1 )) || return 0
+    [[ -s "$local_file" ]] || return 0
+    ait_headless_prerender_dirs > "$VERIFY_TMP/leak_dirs" || rc=$?
+    while IFS= read -r d; do
+        # The list carries a trailing slash; strip it so the prefix match below
+        # and the source-dir derivation see a bare dir name.
+        d="${d%/}"
+        if [[ -n "$d" ]]; then dirs+=("$d"); fi
+    done < "$VERIFY_TMP/leak_dirs"
+    if (( rc != 0 || ${#dirs[@]} == 0 )); then
+        printf 'VERIFY_FAIL: local-closure leak guard got no prerender dir list (exit %d)\n' "$rc" >&2
+        LEAK_GUARD_FAILURES=1
+        return 0
+    fi
+    while IFS= read -r t; do
+        if [[ -n "$t" ]]; then target_set["$t"]=1; fi
+    done < "$targets_file"
+    while IFS=$'\t' read -r skill agent hprofile path; do
+        [[ -n "$path" ]] || continue
+        [[ -z "${target_set["$path"]+x}" ]] || continue
+        hit=""
+        for dir in "${dirs[@]}"; do
+            if [[ "$path" == "$dir/"* ]]; then hit="$dir"; break; fi
+        done
+        [[ -n "$hit" ]] || continue
+        # One line per (path, skill). Each agent root yields its own path, so a
+        # leaking procedure is named once per agent tree — three distinct files.
+        key="$path"$'\t'"$skill"
+        [[ -z "${seen["$key"]+x}" ]] || continue
+        seen["$key"]=1
+        # The source dir is the prerender dir's name minus `-<profile>-[<agent>-]`
+        # (authoring sources always live under .claude/skills/).
+        src="${hit##*/}"
+        src="${src%-"$hprofile"-*}"
+        printf 'PRERENDER_LOCAL_LEAK: %s: the shipped %s profile'"'"'s render of %s (agent=%s, not a headless skill) writes it into a committed headless prerender dir, but no headless closure renders it — a %s rerender leaves it untracked there; move its source out of .claude/skills/%s/, or make it part of a headless closure\n' \
+            "$path" "$hprofile" "$skill" "$agent" "$hprofile" "$src" >&2
+        LEAK_GUARD_FAILURES=$((LEAK_GUARD_FAILURES + 1))
+    done < "$local_file"
     return 0
 }
 
@@ -261,6 +333,9 @@ closures_discovered=0   # headless (prerender skill, profile, agent) walks attem
 targets_complete=1      # 0 once a discovery step or any walk-targets call failed
 TARGETS_FILE="$VERIFY_TMP/targets"
 : > "$TARGETS_FILE"
+local_targets_complete=1  # 0 once a non-headless walk-targets call failed
+LOCAL_TARGETS_FILE="$VERIFY_TMP/local_targets"
+: > "$LOCAL_TARGETS_FILE"
 if (( ${#DISCOVERY_ERRORS[@]} > 0 )); then
     _report_discovery_errors
     failures=$((failures + ${#DISCOVERY_ERRORS[@]}))
@@ -376,6 +451,26 @@ for tpl in "${templates[@]}"; do
                 fi
             done
         done
+    else
+        # Non-headless skill: collect where its shipped headless-profile renders
+        # land, for the local-closure leak guard after this loop (t2493).
+        for hprofile in "${headless_profiles[@]}"; do
+            for agent in "${agents[@]}"; do
+                if "$PYTHON" "$SKILL_TEMPLATE_PY" walk-targets "$tpl" "aitasks/metadata/profiles/${hprofile}.yaml" "$agent" "$REPO_ROOT" \
+                        > "$VERIFY_TMP/lt.out" 2> "$VERIFY_TMP/lt.err"; then
+                    while IFS= read -r _lt; do
+                        if [[ -n "$_lt" ]]; then
+                            printf '%s\t%s\t%s\t%s\n' "$skill" "$agent" "$hprofile" "$_lt" >> "$LOCAL_TARGETS_FILE"
+                        fi
+                    done < "$VERIFY_TMP/lt.out"
+                else
+                    printf 'VERIFY_FAIL: %s agent=%s profile=%s local closure targets unavailable — leak check skipped:\n%s\n' \
+                        "$skill" "$agent" "$hprofile" "$(cat "$VERIFY_TMP/lt.err")" >&2
+                    failures=$((failures + 1))
+                    local_targets_complete=0
+                fi
+            done
+        done
     fi
 done
 
@@ -416,6 +511,10 @@ fi
 # --- Headless prerender dir guard (t2430): orphans, or files with no closure ---
 _headless_dirs_guard "$closures_discovered" "$targets_complete" "$TARGETS_FILE"
 failures=$((failures + HD_GUARD_FAILURES))
+
+# --- Local-closure leak guard (t2493): non-headless renders into those dirs ---
+_local_leak_guard "$targets_complete" "$TARGETS_FILE" "$local_targets_complete" "$LOCAL_TARGETS_FILE"
+failures=$((failures + LEAK_GUARD_FAILURES))
 
 if (( failures > 0 )); then
     echo "aitask_skill_verify.sh: $failures failure(s)" >&2

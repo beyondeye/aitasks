@@ -536,7 +536,7 @@ assert_contains_re "6h. a note is never auto-actioned" \
 assert_contains_re "6i. from= is stated to be a claim" \
     '`from=` is a claim' "$skill_body"
 assert_contains "6j. it reuses Related Task Discovery rather than rematching" \
-    "task-workflow/related-task-discovery.md" "$skill_body"
+    "aitask-fold/related-task-discovery.md" "$skill_body"
 assert_contains "6k. it composes through the fused seam" "--with-live" "$skill_body"
 assert_contains "6l. delivery is delegated to the manifest's adapter" \
     "live_delivery/agents.txt" "$skill_body"

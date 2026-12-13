@@ -75,7 +75,7 @@ discovery.
    project or an incomplete analysis means "unknown", **never** "no related
    tasks".
 2. Execute the **Related Task Discovery Procedure** (see
-   `.claude/skills/task-workflow/related-task-discovery.md`) with:
+   `.claude/skills/aitask-fold/related-task-discovery.md`) with:
 
    - `matching_context` — the finding or context you are about to send
    - `purpose_text` — "receive this note as advisory context"

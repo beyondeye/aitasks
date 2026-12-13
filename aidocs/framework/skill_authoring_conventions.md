@@ -43,15 +43,35 @@ referencing a file, the old prerender stays behind, and the manifest ships every
 tracked file in those dirs. The verifier therefore also lists the files in the
 `lib/headless_prerenders.sh` dirs that exist on disk, tracked or
 untracked-not-ignored. Each one that no headless closure renders fails as
-`PRERENDER_ORPHAN:`. Delete it when a closure shrinks; nothing deletes it for
-you. Populated prerender dirs with no headless closure to check them against
-fail too, as `PRERENDER_FAIL: … no headless closure was discovered`. That
+`PRERENDER_ORPHAN:`. A leftover appears when a closure shrinks or when a
+procedure's source moves to another dir. Nothing deletes it for you: remove
+exactly the files the verifier names (`rm <path>`). Never `git clean` a
+prerender dir, which would also drop untracked files a headless closure does
+render and that are waiting to be committed. Populated prerender dirs with no
+headless closure to check them against fail too, as
+`PRERENDER_FAIL: … no headless closure was discovered`. That
 happens when no profile has `headless: true` or no template sets
 `prerender_for_headless`. A skill dir, template or profile the verifier cannot
 read fails the run as an incomplete discovery, and the verifier then gives
 neither verdict: a closure set missing one closure would call that closure's
 valid files orphans. The closure target list comes from the read-only
 `skill_template.py walk-targets <entry> <profile.yaml> <agent> <repo_root>`.
+
+A closure file renders into `<source-dir>-<profile>-/`, so the prerender dirs
+are shared with local renders. The `task-workflow-remote-` dir also receives
+the `remote` renders of every non-headless skill that references a
+`task-workflow/` procedure. A procedure that only non-headless skills reference
+must therefore not live in a dir whose `<dir>-<headless-profile>-` render is
+committed. Put it in its owning skill's dir instead, as
+`aitask-fold/related-task-discovery.md` does: its renders then land in a
+gitignored dir. The verifier checks this statically. It walks every
+non-headless template under each shipped headless profile and fails with
+`PRERENDER_LOCAL_LEAK:` for each target that lands in a prerender dir but that
+no headless closure renders. A rerender would leave that file untracked there.
+The check covers the shipped `profiles/<p>.yaml` only. `aitask_skill_render.sh`
+honours a per-user `profiles/local/<p>.yaml` override, which can render other
+references into the same dirs, and what a rerender actually wrote is covered
+only by the on-disk `PRERENDER_ORPHAN` guard.
 
 The verifier also walks each authoring template's dep closure
 to verify every transitive `.md` reference resolves and renders cleanly, and

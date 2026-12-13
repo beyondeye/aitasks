@@ -193,7 +193,7 @@ Use `AskUserQuestion`:
 
 ### Step 5b: Check for Overlapping Existing Tasks
 
-Execute the **Related Task Discovery Procedure** (see `.claude/skills/task-workflow/related-task-discovery.md`) with:
+Execute the **Related Task Discovery Procedure** (see `.claude/skills/aitask-fold/related-task-discovery.md`) with:
 - **Matching context:** The contribution's title, description, areas (`<areas>` from Step 1), file paths (`<file_paths>`), and change type (`<change_type>`)
 - **Purpose text:** "already cover this contribution's scope (they can be folded into the imported task or updated directly)"
 - **Min eligible:** 1
