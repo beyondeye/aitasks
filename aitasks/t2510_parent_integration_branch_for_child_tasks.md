@@ -9,7 +9,7 @@ active_gates: [risk_evaluated]
 active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
-children_to_implement: [t2510_1, t2510_2, t2510_3, t2510_4, t2510_5]
+children_to_implement: [t2510_1, t2510_2, t2510_3, t2510_4, t2510_5, t2510_6]
 assigned_to: dario-e@beyond-eye.com
 anchor: 600
 created_at: 2026-12-13 12:39
