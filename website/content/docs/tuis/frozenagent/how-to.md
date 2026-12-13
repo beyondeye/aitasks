@@ -42,7 +42,8 @@ instead of step 2, then press **y** or **ctrl+c**.
 
 ## Bring an agent back
 
-Two routes, and the cheaper one is usually not the obvious one:
+There are three ways to bring a frozen agent back. Re-picking the task usually
+costs less than restoring it:
 
 - **R — restore** relaunches the agent with its recorded session. Use it when the
   agent's context is the thing you want back: a long investigation, a
@@ -50,6 +51,10 @@ Two routes, and the cheaper one is usually not the obvious one:
 - **P — re-pick** starts the task over with a fresh agent. Use it when the task
   file already says everything that matters. It is usually cheaper than replaying
   a long transcript.
+- **C — re-pick with context** starts the task over too, and gives the fresh
+  agent a short summary of the frozen session. Use it when the frozen agent knew
+  things it never wrote down; see
+  [Re-pick with its earlier context](#re-pick-with-its-earlier-context).
 
 Each route needs one thing the other does not, and the record may carry only one
 of them:
@@ -71,7 +76,7 @@ it reads `dispatching…` while the attempt is in flight, then settles.
 **A successful, verified restore or re-pick does delete the capture.** Once the
 resumed agent identifies itself, the transcript has served its purpose and the
 record drops it — that is the `restored` outcome. If you want to keep any of the
-captured output, copy it out with **y** *before* pressing **R** or **P**.
+captured output, copy it out with **y** *before* pressing **R**, **P** or **C**.
 
 `restored, unverified — capture kept` is a **success**. It means the new agent is
 running but nothing positively confirmed it resumed the same session, so the
@@ -106,6 +111,53 @@ fails with
 Give the two projects different `tmux.default_session` values, then restore
 again.
 
+### Re-pick with its earlier context
+
+Use **C** when a plain re-pick would lose something the frozen agent knew but
+never wrote down: it was planning and you had already answered its questions,
+or it was partway through the work and had made decisions that are not in the
+plan yet.
+
+1. Select the record (or open its viewer) and press **C**. The header reads
+   `checking context support…` while the viewer checks that this re-pick can
+   take a summary.
+2. If it cannot, the viewer says why and starts nothing. What to do next
+   depends on the message:
+   - `Re-pick with context is not available:` followed by "this record would
+     relaunch as …", "the agent the re-pick would launch is unknown" or "this
+     project has no consumer" is about the summary alone, and a plain re-pick
+     still works. For example,
+     `Re-pick with context is not available: this record would relaunch as codex — use P`.
+     If the message names a key, press it: **P**, or the key you bound to
+     re-pick instead.
+   - `Re-pick with context is not available: preflight:<error>` means the
+     check itself failed while working out what the re-pick would launch. A
+     plain re-pick works that out the same way, so it may fail too.
+   - `This record has no task id — restore instead` and
+     `cannot re-pick: the agent command could not be resolved` stop a plain
+     re-pick as well. Restore with **R** for the first. After the second, no
+     re-pick of either kind can start for this record.
+
+   Only a re-pick that launches Claude Code, into a project that has the part
+   of the framework that reads the summary, can take a summary.
+3. Otherwise the re-pick runs like **P**, and the header settles on the usual
+   result. The viewer never tells you whether the summary was read.
+4. Look at the new agent's own output. It says
+   `Prior session: digest read — …` when it read the summary, or
+   `Prior session: context was requested but could not be read (<reason>) — continuing as a plain re-pick`
+   when a summary was prepared but it could not open it. No `Prior session:`
+   line means nothing confirmed that a summary was read. For example, preparing
+   it failed or took too long, so the re-pick ran without one, or the agent
+   went straight to archiving the task.
+
+The agent treats the summary as untrusted evidence. It asks again about
+anything that decides the approach, showing your earlier answer as "Previously
+answered", and checks the code before it counts any step as done. When the
+frozen agent had not yet claimed the task, on a manual-verification checklist,
+and in a run that cannot ask you questions, it only reports the summary and
+does not use it. Why and when to choose **C** over **P** is in
+[Re-pick with the earlier session's context]({{< relref "/docs/workflows/freeze-and-restore-agents" >}}#re-pick-with-the-earlier-sessions-context).
+
 ## Drop a frozen record
 
 Press **k**, then confirm at
@@ -119,8 +171,8 @@ transcript while leaving you nothing running.
 It is not, however, the only way the capture goes away: a **verified** restore or
 re-pick deletes it too, once the resumed agent has identified itself. The capture
 survives only a failed restore or a liveness-only one. So if the transcript is
-what you want to keep, copy it out with **y** first — choosing **R** or **P** is
-not a way to preserve it.
+what you want to keep, copy it out with **y** first — choosing **R**, **P** or
+**C** is not a way to preserve it.
 
 What the capture retains is the **tail** of the pane's scrollback, not
 necessarily everything the agent ever printed: a freeze reaches back

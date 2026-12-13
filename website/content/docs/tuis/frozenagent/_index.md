@@ -14,8 +14,9 @@ task-workflow summary, the list of tasks it spawned, the analysis it produced.
 
 The `ait frozenagent` TUI is what stands in for that agent. It takes over the
 agent's own pane in the agent's own tmux window, replays the captured output in
-place, and offers the three ways back: **restore** the session, **re-pick** the
-task, or **drop** the record for good.
+place, and offers the ways out: **restore** the session, **re-pick** the task
+(with or without a summary of the earlier session), or **drop** the record for
+good.
 
 These pages describe the viewer itself. For *when and why* to freeze an agent,
 restore it, re-pick its task or drop it, see
@@ -114,7 +115,7 @@ makes a copy work from a pane you cannot see.
 
 ## Restore, re-pick and drop
 
-Three ways out of a frozen record, none of which is reversible in the same way:
+Four ways out of a frozen record, none of which is reversible in the same way:
 
 - **R — restore.** Relaunches the agent with its recorded session, in the pane
   the viewer is occupying.
@@ -122,17 +123,21 @@ Three ways out of a frozen record, none of which is reversible in the same way:
   Often the cheaper choice: a new agent reads the task file rather than a long
   transcript. Only available when the record names a task — otherwise the viewer
   says `This record has no task id — restore instead`.
+- **C — re-pick with context.** A re-pick whose new agent also gets a short
+  summary of the frozen session: what it found, what you told it, what it had
+  decided. Worth it when the frozen agent knew things it never wrote down; see
+  [Re-pick with its earlier context]({{< relref "/docs/tuis/frozenagent/how-to" >}}#re-pick-with-its-earlier-context).
 - **k — drop.** Deletes the record *and* its capture, and closes the stand-in
   pane, leaving nothing running. It confirms first:
   `Drop the frozen record and its capture? This cannot be undone.` with a
-  **Drop** button. **R** and **P** do not confirm, because a failed attempt
-  keeps the capture and puts a new viewer back in the pane.
+  **Drop** button. **R**, **P** and **C** do not confirm, because a failed
+  attempt keeps the capture and puts a new viewer back in the pane.
 
 **The capture is not preserved by choosing restore or re-pick.** Once the resumed
 agent identifies itself, the record deletes the transcript — the `restored`
 outcome below. The capture survives only when the attempt fails, or when it
 succeeds unverified (`restored, unverified — capture kept`). If you want to keep
-part of the output, copy it with **y** before you press **R** or **P**.
+part of the output, copy it with **y** before you press **R**, **P** or **C**.
 
 While a restore is in flight the header reads `dispatching…`; a drop reads
 `dropping…`. When it settles you get one of:
@@ -161,7 +166,7 @@ across every project, under the header `frozen records: <n>`:
 |---|---|---|---|---|---|
 
 Fields the record does not carry show `—`. **Enter** opens the highlighted record
-in the viewer; **R**, **P** and **k** act on the highlighted row, and more than
+in the viewer; **R**, **P**, **C** and **k** act on the highlighted row, and more than
 one can be in flight at once. Opening a record from the list deliberately does
 *not* make that pane the record's stand-in — it is a reader, not a replacement.
 

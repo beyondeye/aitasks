@@ -64,7 +64,13 @@ the [monitor reference]({{< relref "/docs/tuis/monitor/reference" >}}).
      task file instead of replaying a long transcript. It costs fewer tokens and
      less time, and when the task file already says everything that matters it
      loses nothing. It needs a task id on the record.
-5. Press the key in the viewer. **R** and **P** belong to the viewer. From
+   - **C** (re-pick with context) is a re-pick whose new agent also gets a
+     short summary of the frozen session. The summary can leave things out,
+     and a re-pick the new agent confirms still deletes the capture, so copy
+     first (step 3). See
+     [Re-pick with the earlier session's context](#re-pick-with-the-earlier-sessions-context)
+     for when it is worth it.
+5. Press the key in the viewer. **R**, **P** and **C** belong to the viewer. From
    `ait monitor`, press **s** to switch to the frozen agent's window; from
    `ait minimonitor`, press **Tab** to move to the pane beside it. The monitors'
    own keys keep their usual meaning on a frozen agent.
@@ -100,6 +106,61 @@ the [monitor reference]({{< relref "/docs/tuis/monitor/reference" >}}).
 
 The restored or re-picked agent runs in the viewer's pane.
 
+## Re-pick with the earlier session's context
+
+A plain re-pick (**P**) already gets back most of what a task needs. The new
+agent reads the task file and any saved plan, the workflow resumes from the
+progress it recorded, and the code changes are in git. What it loses is
+whatever the frozen agent knew but never wrote down: what it found while
+exploring, the answers you gave to its questions, a draft plan it had not saved
+yet, and decisions it made partway through the work.
+
+**C** re-picks the task and hands the new agent a short summary of the frozen
+session, so some of that knowledge can carry forward. It is no guarantee: the
+summary is short and can leave out a particular answer or decision, and when it
+cannot be prepared the re-pick runs without it. Either way, a re-pick the new
+agent confirms deletes the capture, as with **P**. Copy anything you cannot
+afford to lose with **y** before you press **C**.
+
+Two situations where it pays off:
+
+- The agent was frozen while planning, after you had already answered its
+  questions about the approach.
+- The agent was frozen partway through implementing, after deciding things that
+  are not in the plan yet.
+
+Most of the time **P** is enough, and it stays the default.
+
+The summary is built from the end of the frozen agent's captured output and,
+for a Claude Code agent, from its session transcript. The new agent treats it
+as untrusted evidence about an earlier session, not as instructions:
+
+- It asks again anything that decides the approach or the scope, including
+  questions you already answered. Your earlier answer is shown next to the
+  matching option as "Previously answered", and is never chosen for you.
+- It checks the code before treating any step as done, whatever the summary
+  says.
+- It does not copy the summary's text into plans, task files, notes or commit
+  messages.
+
+Some runs only report the summary and do not use it: when the frozen agent had
+not yet claimed the task, when the task is a manual-verification checklist, and
+in a run that cannot ask you questions.
+
+How you know the summary was read:
+
+- The viewer shows its usual result (`restored`, `restored, unverified — capture
+  kept` and so on). It never says anything about the summary.
+- The new agent says so in its own output: `Prior session: digest read — …`,
+  followed by where the summary came from, when it was built and its size.
+- `Prior session: context was requested but could not be read (<reason>) —
+  continuing as a plain re-pick` means a summary was prepared, but the agent
+  could not open it, for example because it had expired.
+- No `Prior session:` line at all means nothing confirmed that a summary was
+  read. For example, preparing it failed or took too long, so the re-pick ran
+  without one, or the agent went straight to archiving the task or worked on a
+  different task.
+
 ## Before shutting down
 
 1. Press **Z** in `ait monitor` or `ait minimonitor`. It freezes every agent on
@@ -123,8 +184,8 @@ sessions when it is done. Which projects it acts on, and the
 [The `ait ide` frozen-agent check]({{< relref "/docs/tuis/frozenagent/reference" >}}#the-ait-ide-frozen-agent-check).
 
 To bring agents back one at a time instead, run `ait frozenagent`. It lists every
-frozen record across all projects, and **R** and **P** act on the highlighted
-row.
+frozen record across all projects, and **R**, **P** and **C** act on the
+highlighted row.
 
 ## What "unverified" means
 
@@ -152,6 +213,19 @@ The viewer's messages for these cases are listed in
   resume, or a CLI that is unknown or is not the one the restore would launch.
   The viewer says so and starts nothing. You can still re-pick the task with
   **P**.
+- A re-pick with context that cannot be supported is refused before anything
+  starts, with `Re-pick with context is not available: <why> — use P`. The
+  record and its capture are unchanged. When `<why>` names the agent the
+  re-pick would launch or a project with no consumer, a plain re-pick still
+  works: press the key the message names, if it shows one (it names your own
+  key if you rebound re-pick). When `<why>` is `preflight:<error>`, the check
+  itself failed while working out the launch, and a plain re-pick may fail the
+  same way. Which
+  re-picks are supported is under [Limits](#limits).
+- `Prior session: context was requested but could not be read` in the new
+  agent's output means the summary was prepared but the agent could not open
+  it. The agent carries on as a plain re-pick, so nothing needs fixing; answer
+  its questions as you would after **P**.
 - A refusal that names another window means an earlier restore's agent is
   still running there. Close that window first, then try again.
 - A session name held by another project stops a restore that would have to
@@ -183,6 +257,26 @@ The viewer's messages for these cases are listed in
 - The capture is the tail of the scrollback. `frozen.capture_max_lines`
   (50000 by default) sets how far back a freeze reaches. The capture of a pane
   with more history than that leaves out its earliest output.
+- Re-pick with context works only when the re-pick will launch Claude Code, into
+  a project whose framework includes the part that reads the summary. The check
+  is on the agent the re-pick will start: for a record that names no agent, that
+  is the project's default agent for picking tasks, whatever agent was frozen.
+  Anything else is refused with the reason, and **P** still works then. A
+  record with no task id, or one whose launch command cannot be resolved, cannot
+  be re-picked with or without context: follow what the viewer's message says
+  instead. `ait ide`
+  and a re-pick of every frozen agent at once offer only the plain re-pick.
+- The summary is a private file readable only by your user, kept outside any
+  git repository, and it is not redacted: it can quote anything the frozen session
+  showed. The new agent can read it for 7 days. The agent tries to delete it
+  when its run ends, but that attempt can leave it behind, for example once it
+  has expired. Whatever is left is deleted by the cleanup that runs after a
+  later restore or drop, but only when that cleanup succeeds and looks in the
+  same place the summary was written: a summary written while
+  `AITASKS_REPICK_CONTEXT_DIR` pointed elsewhere stays until a cleanup is run
+  against that location. So the file can stay on disk longer than 7 days. Where it
+  lives and every way it is removed are in
+  [Re-pick with context handoff]({{< relref "/docs/development/framework-session" >}}#re-pick-with-context-handoff).
 
 ## See also
 

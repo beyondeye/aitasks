@@ -3,8 +3,8 @@
 Contributor-only detail behind the framework session store. The public
 architecture (file locations and modes, the single-writer guarantee, record
 identity, the five states, operation leases, the session hook's recording
-rules, verified / unverified restores, cleanup reasons and the override
-variables) is on the website at
+rules, verified / unverified restores, cleanup reasons, the re-pick-with-context
+handoff store and the override variables) is on the website at
 `website/content/docs/development/framework-session.md`; the user-facing idea
 is `website/content/docs/concepts/framework-session.md`. Keep public facts
 there and only implementation detail here.
@@ -78,6 +78,129 @@ The same read captures an older Codex agent's session at freeze time.
 uses to keep every test off the real `~/.config/aitasks/` state. The
 end-to-end fixtures for frozen agents are `tests/lib/frozen_fixtures.sh` (see
 `testing_conventions.md`).
+
+## Re-pick with context: the handoff store
+
+`restore <id> --repick --with-context` (`lib/agent_restore.py`) hands the new
+agent a digest of the frozen session through a private store owned by
+`lib/repick_context.py`; the agent reads it with `aitask_repick_context.sh`
+and the task-workflow procedure `prior-session-context.md`. The public page
+documents the store's location, verbs, lifetime and overrides; this section
+records why it is built this way.
+
+### Why the handoff is not a session-store field
+
+- The session store is global across projects, and older framework copies
+  drop unknown record fields on write; an unknown `restore_mode` makes the
+  whole store unreadable to them. A new field or mode would break every older
+  project on the machine.
+- The re-pick's own acknowledgement destroys the source: `agent_sessions.upsert`
+  overwrites `codeagent_session_id` / `transcript_path` with the new session's
+  and drops the captures within seconds of the launch. So the digest is built
+  and published **before** the launch, under the restore's lease, from a
+  bounded re-read of the record.
+
+### Layout and publish
+
+```
+<root>/<record>/.staging-<nonce>-<token>/{capture,transcript}/{digest.md,meta.json}
+<root>/<record>/<nonce>/{digest.md,meta.json}        (published)
+```
+
+- Each attempt has its own nonce (the restore lease's `op_nonce`), so a
+  leftover from an earlier attempt can never block a later one: the agent finds
+  its handoff by `AITASK_RESTORE_RECORD` + `AITASK_RESTORE_NONCE`, never by
+  matching transcript text.
+- `prepare_context` runs a `build` child (the record arrives on a capped stdin
+  pipe; it does every read, format, hash and fsync) and a `publish` child (one
+  `rename`). The coordinator does no filesystem work and enforces one deadline,
+  `agent_frozen_ops.CONTEXT_BUILD_BUDGET`. Each build stage commits a complete
+  `digest.md` + `meta.json` pair with one directory rename, only when it has
+  usable content; `publish` prefers `transcript` over `capture`. Any failure
+  returns not-published and the re-pick goes ahead plain, with a
+  `WARNING:<id>|context: none (<why>)` line on stderr.
+- Staging is token-scoped (`CLAIMED:` proof gates publish and discard), and a
+  discard removes a published handoff only when its `meta.json` carries the
+  attempt's token.
+- Every access below the root goes through `O_NOFOLLOW|O_DIRECTORY|O_NONBLOCK`
+  directory fds, and file opens are `fstat`-checked, so an in-store symlink,
+  FIFO or swapped directory reads as `missing`. The root is refused when it, or
+  an ancestor, holds `.git` (`store_in_repo`), and `_open_root(create=True)`
+  `fchmod`s the root itself to `0700` — the reason the public page warns
+  against a shared override directory.
+
+### What rides the environment
+
+- Only the fixed token `AITASK_RESTORE_CONTEXT=1`, and only when a digest was
+  published. `respawn_if_stamped` splices every `-e NAME=value` unquoted into
+  tmux's `if-shell` branch, so nothing variable may ride there.
+- The store the coordinator wrote to is pinned onto the launch command as
+  `env AITASKS_REPICK_CONTEXT_DIR=<shlex-quoted path>` (`_pin_context_store`),
+  because the replacement runs in the tmux server's environment, not the
+  coordinator's. A relative store is joined to the coordinator's cwd with
+  `os.path.join` and **never normalised**: `abspath` would collapse `link/..`
+  lexically, while the store resolves with `realpath`, which follows the link
+  first.
+
+### The support gate
+
+`agent_restore.repick_launch` builds the re-pick command once and reads the
+launch agent from that command's own leading `env AITASK_AGENT_STRING=<v>`
+token (the wrapper prints it from the value it built the command with, t1850).
+`context_blocker` gates on that string — never on the record's stored kind,
+which only chooses the digest source — against `CONTEXT_CONSUMER_KINDS`
+(`("claudecode",)`) and `CONTEXT_CONSUMER_MARKERS` in the record's root. A
+second resolver call could name a different agent than the one launched.
+Adding a kind requires a live end-to-end check for that agent (t2392_5).
+
+### Cleanup rules
+
+- **Positive evidence only.** `_Attempt` keeps one `replacement` fact per
+  launch candidate. The handoff is discarded (detached, token-bound) only when
+  every candidate is `none` (nothing started) or `removed` (a started
+  replacement was removed by a guarded respawn); anything uncertain keeps it
+  for a replacement that may be reading it. Never route on error strings.
+- **Quarantine never deletes.** Removal moves the directory to
+  `.verifying-<owner>-<epoch>-<rand>-<orig>`, checks its (dev, inode), then
+  renames it `.releasing-*` and clears it through the verified fd. A
+  `.verifying-*` entry is restored once its owner is gone or
+  `QUARANTINE_GRACE` has passed; recovery restores, it never deletes.
+- **The sweep** (`spawn_sweep_detached`) is detached, self-limited (alarm armed
+  before any filesystem access, `SWEEP_DEADLINE`), and takes a non-blocking
+  lock. It is the last action of `restore` (every mode) and `drop`, after the
+  final result line, never before `restore-begin`. It inherits the caller's
+  environment, so it visits only that environment's store.
+- `status` / `show` / `leak-check` / `release` short-circuit on
+  `AITASK_RESTORE_CONTEXT` in the bash wrapper before any sourcing, so an
+  ordinary pick touches nothing. `release` runs the full read checks first and
+  is a `NOOP` when they refuse. `leak-check` exits 0 with
+  `NO_PRIOR_CONTEXT:<reason>` when no digest is readable (`expired` included):
+  a caller must test for `CLEAN`, never treat exit 0 as a passed check.
+
+### Trust boundary and the leak check
+
+The digest is untrusted historical evidence: the fixed header, the `> | `
+excerpt prefix and the origin tags exist so the consumer can quote it without
+obeying it (`prior-session-context.md` `## Trust rules`). `leak_check` flags a
+line holding a byte-exact run of `LEAK_RUN` (48) characters from any excerpt
+line, with no normalisation. It is a backstop, not a proof: a paraphrase, a
+re-wrapped line or a shorter quote passes it.
+
+### Tests
+
+- Test seams (`AITASKS_REPICK_CONTEXT_BUILD_DELAY` / `_BUILD_EXIT` /
+  `_PUBLISH_DELAY` / `_PUBLISH_MARK` / `_PIPE_SIZE` / `_SWEEP_*`) are honoured
+  only with `AITASKS_TEST_MODE=1`.
+- Every test that runs `restore` or `drop` must point
+  `AITASKS_REPICK_CONTEXT_DIR` at a fixture directory with no `.git` ancestor,
+  or the sweep those CLIs spawn reaches the real store; the live shell suites
+  export it, and `tests/test_agent_restore.py` stubs `_spawn_sweep` in
+  `setUpModule`.
+- Coverage: `tests/test_repick_context.py`, `tests/test_repick_context_cli.sh`,
+  the context classes in `tests/test_agent_restore.py` and
+  `tests/test_frozenagent_app.py`, the `m4c` / `m5c` sections of
+  `tests/test_frozen_reopen_live.sh`, and the consumer's
+  `tests/test_prior_session_context_procedure.sh`.
 
 ## Related contributor docs
 

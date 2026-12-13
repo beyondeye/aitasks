@@ -25,6 +25,7 @@ Every key below can be rebound — press **?** for the in-place editor, or open
 | `g` / `G` | Jump to the top / bottom | |
 | `R` | Restore the agent | No confirmation |
 | `P` | Re-pick the task | No confirmation; needs a task id on the record |
+| `C` | Re-pick the task with a summary of the frozen session | No confirmation; needs a task id; checked first and refused when unsupported (see [Re-pick with context](#re-pick-with-context)) |
 | `k` | Drop the record | Confirms — this deletes the capture |
 | `Enter` | Open the highlighted record | List mode only |
 | `j` | TUI switcher | |
@@ -32,11 +33,12 @@ Every key below can be rebound — press **?** for the in-place editor, or open
 | `q` | Quit | |
 
 The footer advertises only `Keys`, `Quit`, `Plain/ANSI`, `Markdown`, `Search`,
-`Restore`, `Re-pick` and `Drop`, plus `Copy` (`y` and `ctrl+c`) while something
-is selected; the rest are bound but unlisted.
+`Restore`, `Re-pick`, `Re-pick+ctx` and `Drop`, plus `Copy` (`y` and `ctrl+c`)
+while something is selected; the rest are bound but unlisted.
 
-While an operation is in flight on a record, that record's `R`, `P` and `k` are
-disabled rather than queued.
+While an operation is in flight on a record, that record's `R`, `P`, `C` and `k`
+are disabled rather than queued. This includes the support check `C` runs
+before it dispatches anything.
 
 ## Header fields
 
@@ -83,6 +85,37 @@ The new viewer that takes the pane after a failed restore shows the store's
 memory of it:
 `last restore failed: <reason> — capture kept`.
 
+### Re-pick with context
+
+`C` first checks in the background whether a re-pick with context can run for
+the record, so the viewer stays usable; the header note reads
+`checking context support…` meanwhile. When
+the check passes, the re-pick is dispatched as for `P` (`dispatching…`), and the
+outcome is one of the messages above. The viewer never reports whether the new
+agent read the summary; only the agent's own `Prior session:` line does (see
+[Re-pick with the earlier session's context]({{< relref "/docs/workflows/freeze-and-restore-agents" >}}#re-pick-with-the-earlier-sessions-context)).
+
+The check looks at the agent the re-pick will actually launch, read from the
+command the launch resolves: the record's own agent string, or, when the record
+names none, the destination project's default agent for the `pick` operation.
+When it refuses, nothing is dispatched and the record is unchanged. `<key>` is
+the key re-pick answers to in this running viewer (`P` unless rebound); when no
+key is bound to re-pick, the message ends `— re-pick without context` instead
+of `— use <key>`:
+
+| Message | Cause |
+|---|---|
+| `Re-pick with context is not available: this record would relaunch as <kind> — use <key>` | the re-pick would launch an agent other than Claude Code |
+| `Re-pick with context is not available: the agent the re-pick would launch is unknown — use <key>` | the resolved launch command names no agent |
+| `Re-pick with context is not available: this project has no consumer — use <key>` | the record's project is missing the helper or the workflow procedure that reads the summary; either one missing is enough |
+| `Re-pick with context is not available: preflight:<error> — use <key>` | the check itself raised an error while resolving the launch (`<error>` is its type name); a plain re-pick resolves it the same way and may fail too |
+| `This record has no task id — restore instead` | as for `P` |
+| `cannot re-pick: the agent command could not be resolved` | no launch command could be built |
+
+A dispatched re-pick spends at most 5 seconds preparing the summary before the
+agent launches, and the viewer waits that much longer before reporting a stall.
+If the summary cannot be prepared, the re-pick launches without it.
+
 ## Exit codes
 
 | Code | Cause |
@@ -117,6 +150,12 @@ within it reaches `restored, unverified — capture kept` however long the grace
 is: its CLI reports no session on startup, the session hook is not installed, or
 it is a Codex resume whose session cannot be read from the process. Nothing is
 lost in that case: the unverified outcome is the one that keeps the capture.
+
+The summary a re-pick with context prepares is stored outside the project, in
+`~/.config/aitasks/repick_context` by default; the `AITASKS_REPICK_CONTEXT_DIR`
+environment variable moves it. Read
+[Re-pick with context handoff]({{< relref "/docs/development/framework-session" >}}#re-pick-with-context-handoff)
+before setting it: the directory it names is made private to your user.
 
 ## The `ait ide` frozen-agent check
 
