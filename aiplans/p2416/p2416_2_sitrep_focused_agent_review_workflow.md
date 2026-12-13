@@ -658,3 +658,258 @@ TUI key. Send t2416_3 a note: the Requests section line for `>a` must land with
 its `AGENT_REQUESTS` entry (parity check r). Port follow-ups: the shared template
 already carries `>a` into Codex and OpenCode, so only a live-verification
 follow-up is worth suggesting.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-13 16:10)
+- **Requested by user:** four review concerns. All four were verified against
+  the code, all valid: (1) `REVIEWED:done` was treated as proof of a complete
+  evidence inventory; (2) the approval did not bind the linked items' revs;
+  (3) halving 24576 reaches 384 → 192, so the 256-byte stop was unreachable
+  (the helper refuses 192 with a usage error); (4) an unhandled
+  `FOCUS_WARN:…|ledger_unwritable` (the chunk is served, coverage is not
+  credited).
+- **Changes made:**
+  - **Template, step 4:**
+    - the budget halves but never drops below 256 (`24576, 12288, … 384, then
+      256`), and a walk that still fails at 256 stops the review as incomplete;
+    - the chunk is the span from `CHUNK:` to `CHUNK_END:`;
+    - a new rule, "Coverage must be recorded": read again once, and if the
+      ledger warning repeats, stop before any proposal.
+  - **Template, step 5:** the question shows each item to close with its rev.
+    In (a) the fresh rev must equal it, or the agent rebuilds the batch and
+    asks again; the closures pass the approved rev.
+  - **Template, step 6:**
+    - the candidates are the `LINK` items, the marker items, and every item
+      whose origin names this agent's task or window;
+    - the inventory is complete only when this run read the whole capture and
+      checked each candidate's passage;
+    - `REVIEWED:done` proves completion only, never a complete list, so the
+      done path and every early exit are incomplete;
+    - the complete branch now says that a drop deletes the capture and the
+      listed passages are the only parts an item points at (a passage
+      retained by a failed write stays in the store);
+    - fact 2 names unrecordable coverage.
+  - **Render pins:** updated.
+  - **Contract test:**
+    - `read_all` now clamps the budget, records `BUDGETS` and `READ_STOP`,
+      and stops on a repeated ledger warning;
+    - g1f: clipping down to the floor, with the budget sequence
+      `… 384 256`, the helper accepting 256 and refusing 192;
+    - g1g: an unwritable coverage ledger (chmod on the record directory): the
+      chunk is served with the warning, the read stops, coverage is 0, and
+      `complete` refuses;
+    - g2e: after `REVIEWED:done`, an orphan retained passage and a later
+      batch's item both lie outside the marker;
+    - g2f: a linked item edited between the proposal and the approval reads a
+      changed rev, and a closure with the approved rev gets `STALE`.
+  - **Docs:** the skill page (unrecordable coverage, re-asking when an item
+    changes, the inventory wording) and the aidocs paragraph.
+- **Files affected:**
+  - `.claude/skills/aitask-sitrep/SKILL.md.j2` and its 3 goldens;
+  - `tests/test_skill_render_aitask_sitrep.sh`;
+  - `tests/test_sitrep_skill_contract.sh`;
+  - `website/content/docs/skills/aitask-sitrep.md`;
+  - `aidocs/framework/sitrep.md`.
+- **Concern resolutions:**
+  - (1) fixed: template step 6, skill page step 7 and the rerun paragraph,
+    the aidocs paragraph, test g2e;
+  - (2) fixed: template step 5 and 5(a), skill page step 5, the aidocs
+    paragraph, test g2f;
+  - (3) fixed: template step 4, the aidocs paragraph, test g1f;
+  - (4) fixed: template step 4 and fact 2, skill page step 4, the aidocs
+    paragraph, test g1g.
+
+### Change Request 2 (2026-12-13 16:40)
+- **Requested by user:** two review concerns, both verified as valid.
+  - (1) [medium] On a taskless frozen record, `>a` items carried
+    `agent=sitrep` and no `task=`, so nothing named the frozen agent. An
+    interrupted write was then unfindable, and a later full read could
+    wrongly call the inventory complete.
+  - (2) [low, follow-up] g1g relied on `chmod a-w`, which root ignores.
+- **Changes made:**
+  - **Template:**
+    - the `focus-item` origin is now `agent=<WINDOW> task=<TASK> …`. In `>a`,
+      the push and trail-watch examples also write `agent=<WINDOW>`;
+    - a window of `-`, or one containing a space, is no usable name. This was
+      probed: the writer rejects `agent=my win` as `origin token 'win' is not
+      key=value`. The agent then writes `agent=sitrep`;
+    - the 5(b) identity check matches on the task or the window;
+    - the step 6 inventory is never complete for a record with neither key
+      (the attribution is missing);
+    - the candidate scan names `>a`'s own items too.
+  - **Render pins:** the new origin line and the attribution rule.
+  - **Contract tests:**
+    - `bind_rec` binds `SX_WINDOW` from `FOCUS_RECORD:`;
+    - new g2g, on a taskless record: `FOCUS_RECORD` shows `-` for the task,
+      step 1 binds the window, and the interrupted write lands with origin
+      `agent=agent-explore-7` and no `task=`, no LINK and `REVIEWED:no`. The
+      retry's scan finds the item by the window, and its passage is in the
+      capture. Before this fix, the window assertions in g2g failed against
+      the old `agent=sitrep` example;
+    - g1g is skipped under root, as `test_sitrep_focus.py` does.
+  - **Docs:** the skill page (step 6 says items name the window; the verdict
+    covers a record with neither a task nor a window) and the aidocs
+    paragraph.
+- **Files affected:**
+  - the template and its 3 goldens;
+  - `tests/test_skill_render_aitask_sitrep.sh` and
+    `tests/test_sitrep_skill_contract.sh`;
+  - `website/content/docs/skills/aitask-sitrep.md` and
+    `aidocs/framework/sitrep.md`.
+- **Concern resolutions:**
+  - (1) fixed: the template's focus-item block, step 5(b), step 6, the skill
+    page, the aidocs paragraph, test g2g;
+  - (2) fixed inline in g1g, which is cheap; no follow-up task is needed.
+
+### Change Request 3 (2026-12-13 17:05)
+- **Requested by user:** one review concern, verified as valid. A taskless
+  record with the window `review|ops` is accepted by the sessions CLI and
+  shown by `focus show`, but the todo writer refuses `|` in origin values
+  (exit 2, `origin values must not contain '|'`). The same name also shifts a
+  positional split of `FOCUS_RECORD:`, so `ops` is read as the task.
+- **Changes made:**
+  - **Template, step 1:** read `FOCUS_RECORD:` from both ends: the first
+    field is the id, the last two are the task and the frozen time, and the
+    window is everything between. Bind `<TASK>` there. Bind `<WINDOW>` only
+    when the window is made of `[A-Za-z0-9._-]`, otherwise to `sitrep`. This
+    is a whitelist, so it covers every value the writer rejects: whitespace,
+    `|` and the empty value.
+  - **Template, elsewhere:** the placeholder note uses the step 1 bindings.
+    The 5(b) identity check and the step 6 scan say that `agent=sitrep` names
+    no agent.
+  - **Contract tests:**
+    - `bind_rec` uses the same end-anchored split and safe-name rule, and
+      exports `REC_WINDOW` and `REC_TASK`;
+    - g2g takes its task from `REC_TASK`;
+    - new g2h, a taskless `review|ops` record. A positional split reads
+      `ops` as the task; the end-anchored read gives the whole window and
+      task `-`. `<WINDOW>` binds `sitrep`, and the `focus-item` write
+      succeeds with origin `agent=sitrep` and no task. The control (the raw
+      window in the origin) is refused with exit 2 and the writer's message.
+  - **Render pins and docs:** the skill page now says "plain window name",
+    and the aidocs paragraph names the rule and why.
+- **Files affected:**
+  - the template and its 3 goldens;
+  - both test files;
+  - `website/content/docs/skills/aitask-sitrep.md` and
+    `aidocs/framework/sitrep.md`.
+- **Concern resolution:** fixed in template step 1, the placeholder note,
+  5(b), step 6, test g2h, the skill page and the aidocs paragraph.
+
+### Change Request 4 (2026-12-13 17:20)
+- **Requested by user:** one review concern, verified as valid. A window
+  literally named `sitrep` passed the safe-name whitelist, but `agent=sitrep`
+  is also the fallback that names no agent. An interrupted write on a
+  taskless `sitrep` record therefore satisfied the "usable window" condition
+  while being unfindable.
+- **Changes made:**
+  - **Template, step 1:** the window must also not be `sitrep`, the
+    fallback itself. An `agent=sitrep` origin never names an agent, whatever
+    the record's window was.
+  - **Render pins:** updated.
+  - **Contract test:**
+    - `bind_rec` excludes `sitrep` and exports
+      `REC_ATTRIB=yes|no` (a task, or a usable window);
+    - g2g asserts `yes`, and g2h asserts `no`;
+    - new g2i, a taskless `sitrep` record. The helper accepts it, `<WINDOW>`
+      binds `sitrep`, and `REC_ATTRIB` is `no`, so the inventory is never
+      complete. The interrupted write lands with `agent=sitrep`, no LINK and
+      `REVIEWED:no`, and `agent=sitrep` is shared by items of different
+      records. Under the old rule, `REC_ATTRIB` would read `yes`.
+  - **Docs:** the skill page ("other than `sitrep`") and the aidocs
+    paragraph.
+- **Files affected:**
+  - the template and its 3 goldens;
+  - both test files;
+  - `website/content/docs/skills/aitask-sitrep.md` and
+    `aidocs/framework/sitrep.md`.
+- **Concern resolution:** fixed in template step 1, test g2i and both doc
+  pages.
+
+## Final Implementation Notes
+- **Actual work done:**
+  - **Template:** the `>a <agent>` capability in
+    `.claude/skills/aitask-sitrep/SKILL.md.j2`, steps 1–6 as planned, plus
+    seven example blocks: `focus-show`, `focus-show-id`, `focus-harvest`,
+    `focus-read`, `focus-retain`, `focus-item` and `focus-complete`. The
+    writing rules admit `focus harvest|retain|complete` for `>a` only. The
+    "Done in the sitrep TUI" section names the `>a` harvest exception, and a
+    guardrail paragraph says never drop, restore or re-pick.
+  - **Goldens:** regenerated (claude default/fast/remote).
+  - **Render test (2s):** the heading, the rule pins, and the old "are what a
+    drop discards" sentence pinned absent.
+  - **Contract test, section g** (g1, g1b–g1g, g2, g2b–g2i, g3–g6): every
+    `>a` example block is run against real frozen records built with the
+    same sessions-CLI calls as `FocusCase.make_record`. Two section-m mutants
+    were added (a removed `focus-complete` block, and the `focus` verb
+    misspelled).
+  - **Docs:** a capability row and a "Reviewing one frozen agent" section on
+    the skill reference page; a how-to section in `workflows/sitrep.md` with
+    three decision steps that links to the skill page; a pointer in
+    `freeze-and-restore-agents.md` step 6; the "skill side" paragraph in
+    `aidocs/framework/sitrep.md`.
+- **Deviations from plan:**
+  - In the doc review, the how-to section first restated the skill's steps
+    and rules. Per the doc guide (reference vs how-to), the rules moved to
+    the skill page, and the how-to keeps only the reader's decisions.
+  - `>a` items carry `agent=<WINDOW>` (the frozen agent's own window) rather
+    than `agent=sitrep` (Change Requests 2–4).
+- **Issues encountered:**
+  - **Walkthrough** (`skill_walkthrough_dryrun`), on real scratch records.
+    It found six gaps in the text, all fixed:
+    - the exit-1 / FOCUS_REFUSED / exit-2 FOCUS_RANGE handling during reads;
+    - `EXISTS` means reuse for ref items;
+    - the passage-only check for a record with no task;
+    - dropping a `related:` or `task:` line that has nothing to name;
+    - inventory completeness on the done path;
+    - an early-exit scan that also finds the harvest's own `agent=<window>`
+      items.
+  - **Step 8 review rounds:** seven concerns across four rounds, all verified
+    and fixed (see Post-Review Changes):
+    - `REVIEWED:done` proves completion, not a complete inventory;
+    - closures bind the approved revs;
+    - the 256-byte floor is clamped (the halving sequence reaches 192, which
+      the helper refuses);
+    - a `ledger_unwritable` warning stops the review before any proposal;
+    - the taskless attribution uses the window;
+    - `FOCUS_RECORD` is read from both ends, and only safe window names are
+      used;
+    - a window literally named `sitrep` is excluded;
+    - g1g skips under root.
+- **Key decisions:**
+  - `complete` runs before the direction text, and the direction step
+    re-derives its affected set (marker items plus `LINK` items) and re-runs
+    on the done path.
+  - The drop verdict keeps three facts apart and derives the loss only from
+    verified evidence (a raw-copy case matched by digest[:16] with
+    `INPUT ok` and `record=<id>`; retained passages). A certified harvest or
+    `BADGE:nothing` is never evidence.
+  - The Requests section was not touched: parity check (r) requires the
+    `>a` line to land together with its `AGENT_REQUESTS` entry (t2416_3).
+- **Documentation review:**
+  - `aidocs/framework/sitrep.md`: level findings:1, "the page sets no depth
+    field", left as is (no `aidocs/` page carries a depth field; aidocs is
+    the contributor design-doc surface, outside the site's reader-level
+    model); prose ok; reader not-run(untagged); claims ok.
+  - `website/content/docs/skills/aitask-sitrep.md`: level ok, prose ok,
+    reader not-run(not-beginner), claims ok.
+  - `website/content/docs/workflows/sitrep.md`: level ok, prose ok, reader
+    not-run(not-beginner), claims ok.
+  - `website/content/docs/workflows/freeze-and-restore-agents.md`: level ok,
+    prose ok, reader not-run(not-beginner), claims ok.
+  - No page was deleted or renamed. Six unrelated dirty doc pages from other
+    sessions were excluded at the user's choice.
+- **Upstream defects identified:** None
+- **Notes for sibling tasks:**
+  - **t2416_3:** the "Requests from the sitrep TUI" section must gain its
+    `>a` line in the same commit that adds `>a` to `AGENT_REQUESTS`
+    (`tests/test_sitrep_skill_contract.sh` check r fails otherwise). The TUI
+    should type `>a <record id>`: a record id is never ambiguous, so it skips
+    the `FOCUS_REFUSED:ambiguous` question.
+  - **Test helpers:** section g's helpers (`focus_repo`, `mk_record`,
+    `bind_rec` with its end-anchored `FOCUS_RECORD` split, `span_walk`,
+    `read_all` with clamping) can be reused.
+  - **Hazard:** the `FOCUS_REFUSED:ambiguous:<id>:<state>:<window>,…` list
+    is display-only; a window holding `,` or `:` makes it hard to split.
+    Show it to the user, never parse it.
