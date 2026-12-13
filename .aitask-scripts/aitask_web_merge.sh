@@ -506,11 +506,11 @@ data_upstream() {
 }
 
 # publish-data: push exactly the task-data branch's current commit to exactly
-# its upstream branch, and nothing else. `./ait git push` runs a bare push from
-# the data worktree, and the worktrees share one config, so a remote.<r>.push
-# refspec (or push.default=matching) set for the code would also push main
-# there, unchecked. Legacy mode keeps the task data on main: publish-main is the
-# push that publishes it, with its check.
+# its upstream branch, and nothing else. `./ait git push` also publishes only the
+# data ref, but it does not run the checks below, and in legacy mode (task data
+# on main) it is a plain push of main past publish-main's check. Legacy mode
+# keeps the task data on main: publish-main is the push that publishes it, with
+# its check.
 # --data-only: a caller that must never publish a code branch (aitask-wrap,
 # whose code commit stays local) gets a refusal instead of that fallback, and
 # the data worktree must pass ait_data_dir_for_checkout (the framework's own

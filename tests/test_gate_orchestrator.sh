@@ -570,6 +570,37 @@ EOF
 }
 
 # ============================================================
+# Test 10b: --gate with --dry-run is refused, and nothing runs (t2494)
+# ============================================================
+# The engine handled `gate is not None` first and returned _force_one(gate),
+# so a "preview" force-ran the verifier and appended to the ledger. The pair
+# is now refused before any state is read.
+test_gate_dry_run_refused() {
+    echo "=== Test 10b: --gate + --dry-run refused ==="
+    local d; d="$(new_fixture)"
+    local p; p="$(make_stub "$d" "stub_g" 0)"
+    cat > "$d/aitasks/metadata/gates.yaml" <<EOF
+gates:
+  g:
+    type: machine
+    verifier: $p
+EOF
+    write_task "$d" 105 "g"
+    local before after out rc=0
+    before="$(md5sum "$d/aitasks/t105_x.md" 2>/dev/null || shasum "$d/aitasks/t105_x.md")"
+    out="$(orch "$d" 105 --gate g --dry-run)" || rc=$?
+    after="$(md5sum "$d/aitasks/t105_x.md" 2>/dev/null || shasum "$d/aitasks/t105_x.md")"
+    assert_eq "--gate --dry-run exits 2 (usage refusal)" "2" "$rc"
+    assert_contains "--gate --dry-run names the conflict" "cannot be combined" "$out"
+    assert_eq "--gate --dry-run leaves the task file byte-identical" "$before" "$after"
+    assert_eq "--gate --dry-run ran no verifier (no pass block)" "0" "$(count_status "$d" 105 pass)"
+    # Order does not matter: the flags are popped by name.
+    rc=0; out="$(orch "$d" 105 --dry-run --gate g)" || rc=$?
+    assert_eq "--dry-run --gate (reversed) exits 2 too" "2" "$rc"
+    assert_eq "... and still appends nothing" "0" "$(count_status "$d" 105 pass)"
+}
+
+# ============================================================
 # Test 11: ait gates unlocked prints the unlocked set
 # ============================================================
 test_unlocked_cli() {
@@ -606,6 +637,7 @@ test_human_gate_freshness
 test_human_gate_no_repend
 test_human_gate_post_pass_stale
 test_gate_force
+test_gate_dry_run_refused
 test_unlocked_cli
 
 for dir in "${CLEANUP_DIRS[@]}"; do rm -rf "$dir"; done

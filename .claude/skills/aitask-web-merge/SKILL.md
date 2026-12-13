@@ -459,10 +459,9 @@ a plain push, so a remote that moved on refuses it, and with
   moved on). Show git's output, keep the web branch (6c will report
   `KEPT:`), and continue.
 
-**6b. Push aitask-data** — never with `./ait git push`, which runs a bare
-`git push` from the task-data worktree. The worktrees share one git config, so a
-`remote.<r>.push` refspec or `push.default=matching` set for the code would push
-`main` from there too, past the 6a check:
+**6b. Push aitask-data** — never with `./ait git push`. It pushes without the
+checks below, and in a project that keeps its task data on `main` it is a plain
+push of `main`, past the 6a check:
 
 ```bash
 ./.aitask-scripts/aitask_web_merge.sh publish-data

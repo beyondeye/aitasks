@@ -307,10 +307,10 @@ Parse the script output and handle structured lines:
 
 Publish the **task-data ref only**. Never run a bare `git push`: `main` is shared
 by every session in this checkout, so it would publish their local commits too.
-Never run `./ait git push` here either: it is a bare push from the task-data
-worktree, and that worktree shares the code checkout's git config, so a
-`remote.<name>.push` refspec or `push.default=matching` would publish `main`
-from there as well.
+Never run `./ait git push` here either: it has no data-only mode, so in a
+project that keeps its task data on `main` it is a plain push of `main`.
+`publish-data --data-only` re-checks the framework's own worktree and branch at
+push time, and refuses rather than fall back to a code branch.
 
 ```bash
 code_top=$(git rev-parse --show-toplevel) || code_top=""

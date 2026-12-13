@@ -35,8 +35,9 @@ Design notes:
 Stdlib only (mirrors ``gate_ledger.py``).
 
 CLI:
-    gate_orchestrator.py run      <task-file> [--task-id ID] [--gate NAME]
-                                  [--dry-run] [--max-parallel N] [--registry F]
+    gate_orchestrator.py run      <task-file> [--task-id ID] [--gate NAME | --dry-run]
+                                  [--max-parallel N] [--registry F]
+                                  (--gate with --dry-run is refused, exit 2)
     gate_orchestrator.py unlocked <task-file> [--registry F]
 """
 from __future__ import annotations
@@ -409,6 +410,15 @@ class Engine:
         return False
 
     def run(self, gate=None, dry_run=False) -> int:
+        # `--gate` force-runs one gate (dispatches its verifier and appends to
+        # the ledger), so a "preview" of it would be a lie (t2494). Refused
+        # before any state is read, so the answer never depends on the task.
+        if gate is not None and dry_run:
+            self.reports.append(
+                "--gate and --dry-run cannot be combined: --gate force-runs the "
+                "gate (runs its verifier and appends to the ledger). Use "
+                "--dry-run alone to preview what would be dispatched.")
+            return 2
         # `active` is the enforced set (t635_33). An empty set — no gates, an
         # opt-out, or a fully profile-filtered task — prints the same sentinel
         # line SKILL.md Step 9 branches on for the legacy inline fallback.

@@ -273,6 +273,22 @@ ait git push --batch          # same, plus one structured status line on stdout
 ait git -c core.sshCommand="ssh -i ~/.ssh/other" push   # config for every attempt
 ```
 
+When task data lives on the `aitask-data` branch, the push publishes that one
+branch and nothing else. It goes to the remote git would push to
+(`branch.aitask-data.pushRemote`, then `remote.pushDefault`, then the branch's
+upstream remote). A `remote.<name>.push` refspec set for your code branches does
+not make it publish `main` too. The push is refused before anything is sent
+when:
+
+- the data worktree is not on `aitask-data`;
+- `aitask-data` does not track `<remote>/aitask-data`;
+- git's own push settings would refuse a plain `git push`: for example
+  `push.default=nothing`, or a push-remote setting given an empty value;
+- `push.default=matching` is set and no `remote.<name>.push` refspec is
+  configured. Set `push.default=simple` in the repository to push task data.
+
+In legacy mode (task data on the current branch) it is a plain `git push`.
+
 Best-effort does not mean silent. The push is attempted up to three times, with
 a `pull --rebase` between attempts to absorb a remote that has moved. If every
 attempt fails, the command **still exits 0** but prints a warning naming how
@@ -287,13 +303,15 @@ one it leaves
 
 Recognised failure reasons, each with its own recovery hint: a dirty data
 worktree blocking the rebase fallback, a rebase stopped on conflicts, an
-unreachable remote, and a remote that has diverged. An unrecognised failure
-still warns and quotes git's own first line.
+unreachable remote, a remote that has diverged, and a refused push target. An
+unrecognised failure still warns and quotes git's own first line.
 
 Two cases stay deliberately quiet, because nothing is at risk: the repository
 has no git remote configured, or the push failed while there were no local
-commits to send. A repository whose git configuration cannot be read does not
-count as having no remote: the push is reported as failed, with git's message.
+commits to send. A refused push target is the exception: it warns even when
+there is nothing to send. A repository whose git configuration cannot be read
+does not count as having no remote: the push is reported as failed, with git's
+message.
 
 ### Batch Output Protocol
 
@@ -305,7 +323,7 @@ in all cases):
 | `PUSHED` | Local commits reached the remote |
 | `NOTHING` | Already up to date, nothing to push |
 | `NO_REMOTE` | No git remote configured |
-| `FAILED:<reason>:<count>` | Push failed; `<reason>` is one of `dirty_worktree`, `rebase_conflict`, `no_upstream`, `remote_unreachable`, `diverged`, `unknown`, and `<count>` is the unpushed commit count (`unknown` when it cannot be determined) |
+| `FAILED:<reason>:<count>` | Push failed; `<reason>` is one of `dirty_worktree`, `rebase_conflict`, `no_upstream`, `push_target_invalid`, `remote_unreachable`, `diverged`, `unknown`, and `<count>` is the unpushed commit count (`unknown` when it cannot be determined) |
 
 The commit count is read *after* the push attempts finish, so it reports how
 many commits are unpushed **now** — on a shared checkout another session can

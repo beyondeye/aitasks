@@ -2075,7 +2075,25 @@ task_push() {
     # later push can still succeed, and the uninspected worktree is a local
     # concern either way — while a successful push otherwise prints nothing.
     local unverified=""
+
+    # Push target preflight (t2494): resolve and check, in THIS shell, before
+    # anything is pushed or pulled. A refusal is terminal — no attempt, no
+    # retry pull — and its reason lives in this shell's globals, so --batch
+    # reports exactly it. The binding key pins the destination for the cycle.
+    if ! _task_push_target; then
+        _task_push_refused
+        return 0
+    fi
+    local bound_key="$_TASK_PUSH_KEY"
+
     for (( attempt=1; attempt<=max_attempts; attempt++ )); do
+        # Re-resolve per retry: the retry pull moved the tip, and the target
+        # must still be the one bound above. The first attempt reuses the
+        # preflight resolution — nothing has run since it.
+        if (( attempt > 1 )) && ! _task_push_check_bound "$bound_key"; then
+            _task_push_refused
+            return 0
+        fi
         if push_err="$(_task_push_once 2>&1)"; then
             if [[ "$before_count" == "0" ]]; then
                 TASK_PUSH_STATUS="up-to-date"
@@ -2091,8 +2109,20 @@ task_push() {
         # Accumulate every attempt's output: attempt 1 carries the real
         # blocker, later attempts only echo the state it left behind.
         if [[ $attempt -lt $max_attempts ]]; then
+            # Re-check BEFORE pulling (t2494): the failed attempt may itself have
+            # changed the target (a pre-push hook rewriting the upstream), and
+            # a pull from a changed upstream would import it. Then bind the pull
+            # to the upstream just checked, so it cannot read anything else.
+            if ! _task_push_check_bound "$bound_key"; then
+                _task_push_refused
+                return 0
+            fi
             local pull_rc=0
-            out="$(_task_pull_rebase 2>&1)" || pull_rc=$?
+            if [[ "$_TASK_PUSH_LEGACY" == 1 ]]; then
+                out="$(_task_pull_rebase 2>&1)" || pull_rc=$?
+            else
+                out="$(_task_pull_rebase "$_TASK_PUSH_UP_REMOTE" "$_TASK_PUSH_DST" 2>&1)" || pull_rc=$?
+            fi
             rebase_err+="${out}"$'\n'
             # Only a FAILED pull contributes to the blocker classification; see
             # the two-accumulator note above.
@@ -2175,9 +2205,213 @@ _task_push_git() {
     _ait_data_git ${AIT_PUSH_GIT_OPTS[@]+"${AIT_PUSH_GIT_OPTS[@]}"} "$@"
 }
 
-# Internal: single push attempt
+# --- The task-data push target (t2494) ----------------------------------------
+#
+# The data worktree shares the code checkout's git config, so a bare `git push`
+# from it obeys a remote.<r>.push refspec or push.default=matching set for the
+# CODE and publishes `main` too. Every push of the task data therefore names
+# exactly one ref, refs/heads/aitask-data, and is preceded by a check that the
+# worktree really is that branch, tracking <remote>/aitask-data.
+#
+# Two stages, because the two directions need different things:
+#   _task_data_upstream_check  INCOMING identity — what fetch / fast-forward /
+#                              pull need. Says nothing about push policy, so a
+#                              behind-only converge still fast-forwards under
+#                              push.default=nothing.
+#   _task_push_target          OUTGOING — the incoming check, then the push
+#                              destination and git's own push refusals.
+#
+# Both MUST run in the caller's shell, never inside $( ): their result is a set
+# of globals, and a refusal recorded in a subshell dies with it.
+#
+# Config is read the way git reads it:
+#   - branch.aitask-data.merge is genuinely multi-valued (pull, merge and
+#     @{upstream} consume the whole list), so it must hold exactly one value;
+#   - the scalar keys (.remote, .pushRemote, remote.pushDefault, push.default)
+#     are read at git's EFFECTIVE value — the last one, with a -c override from
+#     AIT_PUSH_GIT_OPTS winning — which is what `config --get` returns. Several
+#     values is the supported "saved default + per-call -c" shape, never an
+#     error.
+# Destination validation reads config only. A missing local tracking ref (a
+# fresh clone, a pruned ref) or a custom fetch mapping does not stop a correct
+# push, and the push restores the ref.
+#
+# Legacy mode (task data on the code branch) keeps its plain push: there the
+# push IS the code branch's push.
+_TASK_PUSH_LEGACY=""        # 1 in legacy mode; nothing else is set then
+_TASK_PUSH_UP_REMOTE=""     # the checked upstream remote (fetch / pull side)
+_TASK_PUSH_UP_KEY=""        # incoming binding identity
+_TASK_PUSH_REMOTE=""        # the push destination (git's precedence)
+_TASK_PUSH_SRC=""           # the commit refs/heads/aitask-data points at now
+_TASK_PUSH_DST=""           # refs/heads/aitask-data
+_TASK_PUSH_KEY=""           # outgoing binding identity: <up_remote>|<push_remote>
+_TASK_PUSH_REFUSAL=""       # reason code (no_upstream | push_target_invalid)
+_TASK_PUSH_REFUSAL_DETAIL="" # one line naming what is wrong
+
+_task_push_refuse() {
+    _TASK_PUSH_REFUSAL="$1"
+    _TASK_PUSH_REFUSAL_DETAIL="$2"
+}
+
+# _task_data_upstream_check -> 0 ok / 1 refused. Incoming identity only.
+_task_data_upstream_check() {
+    _TASK_PUSH_LEGACY=""; _TASK_PUSH_UP_REMOTE=""; _TASK_PUSH_UP_KEY=""
+    _TASK_PUSH_REFUSAL=""; _TASK_PUSH_REFUSAL_DETAIL=""
+    _ait_detect_data_worktree
+    if [[ "$_AIT_DATA_WORKTREE" == "." ]]; then
+        _TASK_PUSH_LEGACY=1
+        return 0
+    fi
+    local want="refs/heads/${AIT_DATA_BRANCH_NAME}" b="branch.${AIT_DATA_BRANCH_NAME}"
+    local head_ref remote merges
+    # The FULL symbolic ref: a tag named aitask-data cannot stand in for it.
+    head_ref="$(_task_push_git symbolic-ref --quiet HEAD 2>/dev/null)" || head_ref=""
+    if [[ "$head_ref" != "$want" ]]; then
+        _task_push_refuse push_target_invalid \
+            "the task-data worktree has ${head_ref:-a detached HEAD} checked out, not ${want}"
+        return 1
+    fi
+    remote="$(_task_push_git config --get "${b}.remote" 2>/dev/null)" || remote=""
+    merges="$(_task_push_git config --get-all "${b}.merge" 2>/dev/null)" || merges=""
+    if [[ -z "$remote" || -z "$merges" ]]; then
+        _task_push_refuse no_upstream "${AIT_DATA_BRANCH_NAME} has no upstream branch"
+        return 1
+    fi
+    if [[ "$merges" == *$'\n'* ]]; then
+        _task_push_refuse push_target_invalid \
+            "${b}.merge has more than one value ($(printf '%s' "$merges" | tr '\n' ' ' | sed 's/ $//'))"
+        return 1
+    fi
+    if [[ "$remote" == "." || "$merges" != "$want" ]]; then
+        _task_push_refuse push_target_invalid \
+            "${AIT_DATA_BRANCH_NAME} tracks ${remote}/${merges#refs/heads/}, not <remote>/${AIT_DATA_BRANCH_NAME}"
+        return 1
+    fi
+    _TASK_PUSH_UP_REMOTE="$remote"
+    _TASK_PUSH_UP_KEY="$remote"
+    return 0
+}
+
+# _task_push_target -> 0 resolved / 1 refused. Outgoing: incoming identity,
+# then the push destination and git's own refusals for a remote-less push.
+_task_push_target() {
+    _TASK_PUSH_REMOTE=""; _TASK_PUSH_SRC=""; _TASK_PUSH_DST=""; _TASK_PUSH_KEY=""
+    _task_data_upstream_check || return 1
+    [[ "$_TASK_PUSH_LEGACY" == 1 ]] && return 0
+    local want="refs/heads/${AIT_DATA_BRANCH_NAME}" b="branch.${AIT_DATA_BRANCH_NAME}"
+    local push_remote pushspecs mode src key rc
+    # git's own push-remote precedence for a remote-less `git push`, each key
+    # at its effective value: pushRemote, then remote.pushDefault, then the
+    # upstream remote. Only the REF SET is narrowed, never the repository.
+    # PRESENCE decides, not emptiness: a key that is set to an empty value
+    # (`-c branch.aitask-data.pushRemote=`) still wins, and git then has no
+    # push destination and refuses. `config --get` exits 1 only when the key is
+    # absent, so its status tells the two apart.
+    push_remote=""
+    for key in "${b}.pushRemote" remote.pushDefault; do
+        rc=0
+        push_remote="$(_task_push_git config --get "$key" 2>/dev/null)" || rc=$?
+        if [[ $rc -eq 0 ]]; then
+            if [[ -z "$push_remote" ]]; then
+                _task_push_refuse push_target_invalid \
+                    "${key} is set to an empty value, so git has no configured push destination"
+                return 1
+            fi
+            break
+        elif [[ $rc -ne 1 ]]; then
+            _task_push_refuse push_target_invalid "cannot read ${key} (git config exit ${rc})"
+            return 1
+        fi
+        push_remote=""
+    done
+    [[ -n "$push_remote" ]] || push_remote="$_TASK_PUSH_UP_REMOTE"
+    if [[ "$push_remote" == "." ]]; then
+        _task_push_refuse push_target_invalid \
+            "the push remote for ${AIT_DATA_BRANCH_NAME} is the local repository"
+        return 1
+    fi
+    # Preserve git's own REFUSALS. git consults push.default only when the push
+    # remote has no remote.<r>.push refspec; the effective mode (unset = simple)
+    # then decides. A configured push refspec is not a refusal: it is the very
+    # shape that leaked code branches, and only the data branch is published.
+    pushspecs="$(_task_push_git config --get-all "remote.${push_remote}.push" 2>/dev/null)" || pushspecs=""
+    if [[ -z "$pushspecs" ]]; then
+        mode="$(_task_push_git config --get push.default 2>/dev/null)" || mode=""
+        case "${mode:-simple}" in
+            nothing)
+                _task_push_refuse push_target_invalid \
+                    "push.default=nothing refuses a push with no refspec"
+                return 1 ;;
+            upstream|tracking)
+                if [[ "$push_remote" != "$_TASK_PUSH_UP_REMOTE" ]]; then
+                    _task_push_refuse push_target_invalid \
+                        "push.default=${mode} refuses pushing to '${push_remote}', which is not the upstream remote '${_TASK_PUSH_UP_REMOTE}'"
+                    return 1
+                fi ;;
+            # simple: central needs a same-name upstream (already required);
+            # triangular acts as current.
+            simple|current) ;;
+            # matching updates only branches that ALREADY exist at both ends,
+            # on every push URL of the remote. Emulating that faithfully would
+            # mean probing each effective push URL and binding the push to the
+            # probed tip (a probe followed by a push races the remote). The
+            # task-data push refuses the mode instead: it never creates or
+            # moves a branch git would not, and a one-line setting change
+            # (simple, current, or a push refspec) lifts it.
+            matching)
+                _task_push_refuse push_target_invalid \
+                    "push.default=matching is not supported for the task-data push (it would update only branches that already exist on every push URL of '${push_remote}'); set push.default=simple (or current) in this repository"
+                return 1 ;;
+            *)
+                _task_push_refuse push_target_invalid \
+                    "push.default has an unknown value '${mode}'"
+                return 1 ;;
+        esac
+    fi
+    src="$(_task_push_git rev-parse --verify --quiet "${want}^{commit}" 2>/dev/null)" || src=""
+    if [[ -z "$src" ]]; then
+        _task_push_refuse push_target_invalid "cannot read ${want}"
+        return 1
+    fi
+    _TASK_PUSH_REMOTE="$push_remote"
+    _TASK_PUSH_SRC="$src"
+    _TASK_PUSH_DST="$want"
+    _TASK_PUSH_KEY="${_TASK_PUSH_UP_REMOTE}|${push_remote}"
+    return 0
+}
+
+# _task_push_check_bound <bound_key> — re-resolve the outgoing target in the
+# caller's shell and require the same binding identity. 0 ok; 1 refused, with
+# the refusal globals set (a changed target is push_target_invalid).
+_task_push_check_bound() {
+    local bound="$1"
+    _task_push_target || return 1
+    [[ "$_TASK_PUSH_LEGACY" == 1 ]] && return 0
+    if [[ "$_TASK_PUSH_KEY" != "$bound" ]]; then
+        _task_push_refuse push_target_invalid \
+            "the push target changed during the push cycle (${bound} → ${_TASK_PUSH_KEY})"
+        return 1
+    fi
+    return 0
+}
+
+# Internal: single push attempt. It NEVER resolves anything: it pushes the
+# target its caller resolved in the caller's own shell just before (a $( )
+# subshell inherits those globals). Exit 3 is a fail-closed guard for a caller
+# that forgot to resolve.
 _task_push_once() {
-    _task_push_git push --quiet
+    if [[ "$_TASK_PUSH_LEGACY" == 1 ]]; then
+        _task_push_git push --quiet
+        return
+    fi
+    if [[ -z "$_TASK_PUSH_DST" || -z "$_TASK_PUSH_SRC" || -z "$_TASK_PUSH_REMOTE" ]]; then
+        echo "aitask: internal: task-data push target not resolved; nothing pushed" >&2
+        return 3
+    fi
+    # One ref only: the explicit refspec makes git ignore remote.<r>.push and
+    # push.default; no tag a push.followTags setting would add, no submodules.
+    _task_push_git push --quiet --no-follow-tags --no-recurse-submodules \
+        "$_TASK_PUSH_REMOTE" "${_TASK_PUSH_SRC}:${_TASK_PUSH_DST}"
 }
 
 # --- The data-worktree pull mutex (t1725_1) ---------------------------------
@@ -2545,7 +2779,13 @@ _ait_load_automerge() {
 # re-apply other live sessions' uncommitted edits in the shared worktree.
 # Without it the pull refuses on a dirty worktree, as under git's default.
 _task_pull_rebase() {
-    _ait_owned_pull "${AIT_RECONCILE_GIT_OPTS[@]}" pull --rebase --no-autostash --quiet
+    # Optional `<remote> <ref>` (t2494): task_push's retry passes the upstream it
+    # just checked, so the pull fetches and rebases onto exactly that ref and
+    # never reads branch.*.merge — a config change between the check and the
+    # pull (a pre-push hook, another session) cannot redirect it. task_sync
+    # passes nothing and keeps the configured upstream. _ait_owned_pull forwards
+    # the argv verbatim; its ownership evidence does not depend on argv shape.
+    _ait_owned_pull "${AIT_RECONCILE_GIT_OPTS[@]}" pull --rebase --no-autostash --quiet "$@"
 }
 
 # _ait_owned_pull [--own-merge] <git argv…> — the ONE implementation of the
@@ -2963,6 +3203,11 @@ _task_push_reason_hint() {
             # 'git branch' run at the repo root would retarget the CODE branch
             # instead, leaving every later sync failing.
             echo "task-data branch has no upstream; set one with './ait git branch --set-upstream-to=origin/<branch>' (or run 'ait setup' to repair the data branch)" ;;
+        # t2494: the data worktree is not the aitask-data branch tracking
+        # <remote>/aitask-data, or git's own push config refuses the push. The
+        # detail line names which; nothing was pushed or pulled.
+        push_target_invalid)
+            echo "the task-data push target is invalid or refused by git config (see the detail); check './ait git-health', and run 'ait setup' to repair the data branch" ;;
         remote_unreachable)
             echo "remote unreachable (network, auth, or no configured destination); retry '${retry_cmd}' once connectivity is restored" ;;
         diverged)
@@ -2987,6 +3232,22 @@ _task_push_warn() {
         warn "task data push failed (unpushed commit count unavailable) — ${hint}${detail}"
     elif [[ "$TASK_PUSH_UNPUSHED" != "0" ]]; then
         warn "${TASK_PUSH_UNPUSHED} commit(s) not pushed${upstream} — ${hint}${detail}"
+    fi
+}
+
+# Internal: the terminal outcome of a refused push target (t2494). Reads the
+# refusal globals _task_push_target / _task_push_check_bound set in THIS shell.
+# A refusal is a configuration problem, not "nothing at risk", so unlike
+# _task_push_warn it is never silent — not even at 0 unpushed commits.
+_task_push_refused() {
+    TASK_PUSH_STATUS="failed"
+    TASK_PUSH_REASON="${_TASK_PUSH_REFUSAL:-push_target_invalid}"
+    TASK_PUSH_UNPUSHED="$(_task_push_unpushed_count)"
+    local detail=" (${_TASK_PUSH_REFUSAL_DETAIL:-push target refused}; nothing further was pushed or pulled)"
+    if [[ "$TASK_PUSH_UNPUSHED" == "0" ]]; then
+        warn "task data push refused — $(_task_push_reason_hint "$TASK_PUSH_REASON")${detail}"
+    else
+        _task_push_warn "$detail"
     fi
 }
 
@@ -3057,8 +3318,25 @@ task_data_converge() {
         return 0
     fi
 
+    # Incoming identity (t2494): the fetch and the fast-forward below bring
+    # whatever the upstream holds into the shared data worktree, so the
+    # worktree must be aitask-data tracking exactly <remote>/aitask-data — an
+    # upstream re-pointed at origin/main would merge the code branch in. Push
+    # POLICY is deliberately not checked here: a behind-only converge publishes
+    # nothing, so push.default=nothing must not stop it. The outgoing check runs
+    # in the ahead arm, immediately before the push.
+    if ! _task_data_upstream_check; then
+        _task_converge_refused "$context"
+        return 0
+    fi
+    local bound_up="$_TASK_PUSH_UP_KEY" bound_push=""
+
     local pass fetch_err ahead behind ff_err push_err reason
     for (( pass=1; pass<=_AIT_CONVERGE_MAX_PASSES; pass++ )); do
+        if ! _task_converge_check_incoming "$bound_up"; then
+            _task_converge_refused "$context"
+            return 0
+        fi
         # A plain fetch never touches the worktree. This is the step the old
         # `pull --rebase` never reached, because it refused first.
         if ! fetch_err="$(_ait_data_git fetch --quiet 2>&1)"; then
@@ -3085,6 +3363,11 @@ task_data_converge() {
         fi
 
         if [[ "${behind:-0}" != "0" ]]; then
+            # Incoming identity again, right before the merge (t2494).
+            if ! _task_converge_check_incoming "$bound_up"; then
+                _task_converge_refused "$context"
+                return 0
+            fi
             if ff_err="$(_ait_data_git merge --ff-only --no-autostash --no-overwrite-ignore \
                     --quiet "$upstream" 2>&1)"; then
                 TASK_CONVERGE_STATUS="fast-forwarded"
@@ -3112,6 +3395,23 @@ task_data_converge() {
         fi
 
         if [[ "${ahead:-0}" != "0" ]]; then
+            # Outgoing (t2494): the push destination and git's push refusals,
+            # resolved in THIS shell right before the push. The first pass that
+            # pushes binds the key; a lost-race second pass must reproduce it.
+            if ! _task_push_target; then
+                _task_converge_refused "$context"
+                return 0
+            fi
+            if [[ "$_TASK_PUSH_LEGACY" != 1 ]]; then
+                if [[ -z "$bound_push" ]]; then
+                    bound_push="$_TASK_PUSH_KEY"
+                elif [[ "$_TASK_PUSH_KEY" != "$bound_push" ]]; then
+                    _task_push_refuse push_target_invalid \
+                        "the push target changed during the converge cycle (${bound_push} → ${_TASK_PUSH_KEY})"
+                    _task_converge_refused "$context"
+                    return 0
+                fi
+            fi
             if push_err="$(_task_push_once 2>&1)"; then
                 TASK_CONVERGE_STATUS="pushed"
                 TASK_CONVERGE_AHEAD="$(_task_push_unpushed_count)"
@@ -3159,6 +3459,31 @@ task_data_converge() {
 # Internal: emit the user-facing warning for a non-success converge cycle.
 # Mirrors _task_sync_warn (:354). Success statuses emit nothing.
 #   $1 = caller context, $2 = detail suffix (e.g. " (git: <line>)"), optional
+# Internal (t2494): re-run the incoming identity check in the caller's shell
+# and require the upstream bound at the start of the converge cycle.
+_task_converge_check_incoming() {
+    local bound="$1"
+    _task_data_upstream_check || return 1
+    [[ "$_TASK_PUSH_LEGACY" == 1 ]] && return 0
+    if [[ "$_TASK_PUSH_UP_KEY" != "$bound" ]]; then
+        _task_push_refuse push_target_invalid \
+            "the upstream changed during the converge cycle (${bound} → ${_TASK_PUSH_UP_KEY})"
+        return 1
+    fi
+    return 0
+}
+
+# Internal (t2494): the terminal outcome of a refused converge target. Nothing
+# further is merged into the worktree or pushed.
+_task_converge_refused() {
+    local context="${1:-}"
+    TASK_CONVERGE_STATUS="failed"
+    TASK_CONVERGE_REASON="${_TASK_PUSH_REFUSAL:-push_target_invalid}"
+    TASK_CONVERGE_AHEAD="$(_task_push_unpushed_count)"
+    TASK_CONVERGE_BEHIND="$(_task_sync_unpulled_count)"
+    _task_converge_warn "$context" " (${_TASK_PUSH_REFUSAL_DETAIL:-target refused}; nothing further was merged or pushed)"
+}
+
 _task_converge_warn() {
     local context="${1:-}" detail="${2:-}" upstream hint
     upstream="$(_task_push_upstream)"

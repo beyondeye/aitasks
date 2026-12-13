@@ -163,7 +163,24 @@ assert_next_commit_succeeds() {
 
 # Setup branch mode: move TEST_LOCAL into a .aitask-data subdirectory
 # Sets: TEST_MAIN_DIR (the parent directory to cd into)
+#
+# The data branch is the REAL one, aitask-data tracking origin/aitask-data
+# (t2494): task_push publishes only refs/heads/aitask-data and refuses any other
+# checkout. The clone's initial branch is renamed and re-published, and the bare
+# remote's HEAD moves to it, so every later second clone (advance_remote,
+# force_remote_conflict, the inline pc2 clones) checks out and pushes
+# aitask-data by default, exactly as before with the initial branch. The old
+# initial branch is deleted on both sides so nothing can silently keep
+# targeting it.
 setup_branch_mode() {
+    local init_branch
+    init_branch="$(git -C "$TEST_LOCAL" symbolic-ref --quiet --short HEAD)"
+    git -C "$TEST_LOCAL" branch -q -m "$init_branch" aitask-data
+    git -C "$TEST_LOCAL" push -q -u origin aitask-data 2>/dev/null
+    git --git-dir="$TEST_REMOTE" symbolic-ref HEAD refs/heads/aitask-data
+    git --git-dir="$TEST_REMOTE" update-ref -d "refs/heads/$init_branch"
+    git -C "$TEST_LOCAL" update-ref -d "refs/remotes/origin/$init_branch" 2>/dev/null
+    git -C "$TEST_LOCAL" remote set-head origin aitask-data 2>/dev/null
     TEST_MAIN_DIR="$TEST_TMPDIR/main_repo"
     mkdir -p "$TEST_MAIN_DIR"
     mv "$TEST_LOCAL" "$TEST_MAIN_DIR/.aitask-data"
@@ -3247,6 +3264,581 @@ assert_not_contains "67: abort fails -> no restore claimed" "worktree restored" 
 assert_eq "67: abort fails -> classified data_midop" "data_midop" "$(_task_push_classify "" "$SEAM_67")"
 
 unset -f _ait_data_git shaped_67 plant_67 ran_67 cleanup_67 aborted_67 left_67
+reload_task_utils
+
+# ============================================================================
+# t2494: the push publishes ONLY refs/heads/aitask-data, from a REAL linked
+# worktree. The data worktree shares the code checkout's git config — that
+# sharing IS the hazard (remote.<r>.push / push.default=matching set for the
+# code published `main` from .aitask-data) — so these cases use `git worktree
+# add`, not the moved-clone fixture. Each asserts local HEAD, the data
+# worktree's files and the remote refs it touches, before and after.
+# ============================================================================
+
+# setup_linked_data_worktree — bare origin holding `main` and an orphan
+# `aitask-data`; a clone on `main`; .aitask-data a linked worktree on
+# aitask-data tracking origin/aitask-data (the layout `ait setup` creates).
+# Sets LW_TMP, LW_ORIGIN, LW_REPO, LW_DATA.
+setup_linked_data_worktree() {
+    LW_TMP="$(mktemp -d "${TMPDIR:-/tmp}/ait_push_lw_XXXXXX")"
+    CLEANUP_DIRS+=("$LW_TMP")
+    LW_ORIGIN="$LW_TMP/origin.git"
+    LW_REPO="$LW_TMP/repo"
+    LW_DATA="$LW_REPO/.aitask-data"
+    git init -q --bare "$LW_ORIGIN"
+    git clone -q "$LW_ORIGIN" "$LW_REPO" 2>/dev/null
+    git -C "$LW_REPO" config user.email "test@test.com"
+    git -C "$LW_REPO" config user.name "Test"
+    echo "code" > "$LW_REPO/code.txt"
+    git -C "$LW_REPO" add code.txt
+    git -C "$LW_REPO" commit -q -m "code init"
+    git -C "$LW_REPO" branch -q -M main
+    git -C "$LW_REPO" push -q -u origin main 2>/dev/null
+    local empty_tree data_root
+    empty_tree="$(git -C "$LW_REPO" mktree < /dev/null)"
+    data_root="$(echo "ait: Initialize aitask-data branch" | git -C "$LW_REPO" commit-tree "$empty_tree")"
+    git -C "$LW_REPO" update-ref refs/heads/aitask-data "$data_root"
+    git -C "$LW_REPO" worktree add -q .aitask-data aitask-data 2>/dev/null
+    echo ".aitask-data/" >> "$LW_REPO/.git/info/exclude"
+    echo "data" > "$LW_DATA/data.txt"
+    git -C "$LW_DATA" add data.txt
+    git -C "$LW_DATA" commit -q -m "data init"
+    git -C "$LW_DATA" push -q -u origin aitask-data 2>/dev/null
+}
+
+lw_ref() { git --git-dir="$1" rev-parse -q --verify "refs/heads/$2" 2>/dev/null; }
+lw_head() { git -C "$LW_DATA" rev-parse HEAD 2>/dev/null; }
+lw_data_commit() {
+    echo "$1" > "$LW_DATA/$1"
+    git -C "$LW_DATA" add "$1"
+    git -C "$LW_DATA" commit -q -m "data $1"
+}
+lw_main_commit() {
+    echo "$1" > "$LW_REPO/$1"
+    git -C "$LW_REPO" add "$1"
+    git -C "$LW_REPO" commit -q -m "code $1"
+}
+# lw_advance <branch> <file> — another writer pushes <file> to origin/<branch>.
+lw_advance() {
+    local d
+    d="$(mktemp -d "$LW_TMP/adv_XXXXXX")"
+    git clone -q -b "$1" "$LW_ORIGIN" "$d/c" 2>/dev/null
+    git -C "$d/c" config user.email "o@test.com"
+    git -C "$d/c" config user.name "O"
+    echo "$2" > "$d/c/$2"
+    git -C "$d/c" add "$2"
+    git -C "$d/c" commit -q -m "remote $2"
+    git -C "$d/c" push -q origin "$1" 2>/dev/null
+}
+# lw_add_fork — a second bare remote `fork`, a copy of origin, fetched.
+lw_add_fork() {
+    LW_FORK="$LW_TMP/fork.git"
+    git clone -q --bare "$LW_ORIGIN" "$LW_FORK" 2>/dev/null
+    git -C "$LW_REPO" remote add fork "$LW_FORK"
+    git -C "$LW_REPO" fetch -q fork 2>/dev/null
+}
+lw_enter() {
+    pushd "$LW_REPO" > /dev/null || exit 1
+    reload_task_utils
+    _AIT_DATA_WORKTREE=".aitask-data"
+}
+lw_leave() { popd > /dev/null || exit 1; }
+
+echo "--- Test 68 (t2494): matching + push refspec publish only aitask-data ---"
+setup_linked_data_worktree
+git -C "$LW_REPO" config remote.origin.push refs/heads/main:refs/heads/main
+git -C "$LW_REPO" config push.default matching
+lw_main_commit main_local.txt
+lw_data_commit d68.txt
+O_MAIN="$(lw_ref "$LW_ORIGIN" main)"
+lw_enter
+task_push 2>/dev/null
+assert_eq "68: task_push pushed" "pushed" "$TASK_PUSH_STATUS"
+assert_eq "68: origin aitask-data == local data tip" "$(lw_head)" "$(lw_ref "$LW_ORIGIN" aitask-data)"
+assert_eq "68: origin main untouched" "$O_MAIN" "$(lw_ref "$LW_ORIGIN" main)"
+lw_leave
+# Control: the bare push the primitive used to run publishes `main`.
+lw_data_commit d68b.txt
+git -C "$LW_DATA" push -q 2>/dev/null
+assert_eq "68 control: a raw push from .aitask-data moves origin main" \
+    "$(git -C "$LW_REPO" rev-parse main)" "$(lw_ref "$LW_ORIGIN" main)"
+
+echo "--- Test 69 (t2494): a same-named tag cannot stand in for the branch ---"
+setup_linked_data_worktree
+git -C "$LW_DATA" tag aitask-data HEAD
+lw_data_commit d69.txt
+lw_enter
+task_push 2>/dev/null
+assert_eq "69: task_push pushed" "pushed" "$TASK_PUSH_STATUS"
+assert_eq "69: origin aitask-data is the branch tip, not the tag" \
+    "$(lw_head)" "$(lw_ref "$LW_ORIGIN" aitask-data)"
+lw_leave
+
+echo "--- Test 70 (t2494): data worktree checked out on main is refused ---"
+setup_linked_data_worktree
+git -C "$LW_REPO" checkout -q --detach
+git -C "$LW_DATA" checkout -q main
+echo "x" > "$LW_DATA/on_main.txt"
+git -C "$LW_DATA" add on_main.txt
+git -C "$LW_DATA" commit -q -m "on main"
+O_MAIN="$(lw_ref "$LW_ORIGIN" main)"; O_DATA="$(lw_ref "$LW_ORIGIN" aitask-data)"
+H70="$(lw_head)"
+lw_enter
+task_push 2>/dev/null
+assert_eq "70: failed" "failed" "$TASK_PUSH_STATUS"
+assert_eq "70: push_target_invalid" "push_target_invalid" "$TASK_PUSH_REASON"
+assert_eq "70: origin main untouched" "$O_MAIN" "$(lw_ref "$LW_ORIGIN" main)"
+assert_eq "70: origin aitask-data untouched" "$O_DATA" "$(lw_ref "$LW_ORIGIN" aitask-data)"
+assert_eq "70: local HEAD unchanged" "$H70" "$(lw_head)"
+lw_leave
+
+echo "--- Test 71 (t2494): aitask-data tracking origin/main: refused, no retry pull ---"
+setup_linked_data_worktree
+lw_advance main main_only.txt
+git -C "$LW_REPO" fetch -q origin 2>/dev/null
+git -C "$LW_REPO" config branch.aitask-data.merge refs/heads/main
+lw_data_commit d71.txt
+O_MAIN="$(lw_ref "$LW_ORIGIN" main)"; O_DATA="$(lw_ref "$LW_ORIGIN" aitask-data)"
+H71="$(lw_head)"
+lw_enter
+ERR71="$(task_push 2>&1)"; task_push 2>/dev/null
+assert_eq "71: failed / push_target_invalid" "failed/push_target_invalid" "$TASK_PUSH_STATUS/$TASK_PUSH_REASON"
+assert_contains "71: detail names the wrong upstream" "tracks origin/main" "$ERR71"
+assert_eq "71: local HEAD unchanged" "$H71" "$(lw_head)"
+assert_file_not_exists "71: main-only file never pulled in" "$LW_DATA/main_only.txt"
+assert_eq "71: origin main untouched" "$O_MAIN" "$(lw_ref "$LW_ORIGIN" main)"
+assert_eq "71: origin aitask-data untouched" "$O_DATA" "$(lw_ref "$LW_ORIGIN" aitask-data)"
+
+echo "--- Test 72 (t2494): the same through task_data_converge ---"
+task_data_converge 2>/dev/null
+assert_eq "72: converge failed / push_target_invalid" "failed/push_target_invalid" \
+    "$TASK_CONVERGE_STATUS/$TASK_CONVERGE_REASON"
+assert_eq "72: local HEAD unchanged (no fast-forward from main)" "$H71" "$(lw_head)"
+assert_file_not_exists "72: main-only file absent" "$LW_DATA/main_only.txt"
+assert_eq "72: origin main untouched" "$O_MAIN" "$(lw_ref "$LW_ORIGIN" main)"
+lw_leave
+
+echo "--- Test 73 (t2494): no upstream ---"
+setup_linked_data_worktree
+git -C "$LW_REPO" config --unset branch.aitask-data.merge
+lw_data_commit d73.txt
+O_DATA="$(lw_ref "$LW_ORIGIN" aitask-data)"; H73="$(lw_head)"
+lw_enter
+task_push 2>/dev/null
+assert_eq "73: failed / no_upstream" "failed/no_upstream" "$TASK_PUSH_STATUS/$TASK_PUSH_REASON"
+assert_eq "73: nothing pushed" "$O_DATA" "$(lw_ref "$LW_ORIGIN" aitask-data)"
+assert_eq "73: HEAD unchanged" "$H73" "$(lw_head)"
+lw_leave
+
+for lw_case in pushRemote pushDefault; do
+    echo "--- Test 74 (t2494): two remotes, $lw_case=fork keeps git's destination ---"
+    setup_linked_data_worktree
+    lw_add_fork
+    if [[ "$lw_case" == pushRemote ]]; then
+        git -C "$LW_REPO" config branch.aitask-data.pushRemote fork
+    else
+        git -C "$LW_REPO" config remote.pushDefault fork
+    fi
+    lw_data_commit d74.txt
+    O_DATA="$(lw_ref "$LW_ORIGIN" aitask-data)"
+    lw_enter
+    task_push 2>/dev/null
+    assert_eq "74/$lw_case: pushed" "pushed" "$TASK_PUSH_STATUS"
+    assert_eq "74/$lw_case: fork aitask-data is the local tip" "$(lw_head)" "$(lw_ref "$LW_FORK" aitask-data)"
+    assert_eq "74/$lw_case: origin aitask-data untouched" "$O_DATA" "$(lw_ref "$LW_ORIGIN" aitask-data)"
+    lw_leave
+    # Control: git's own remote-less push goes to fork too.
+    lw_data_commit d74b.txt
+    git -C "$LW_DATA" push -q 2>/dev/null
+    assert_eq "74/$lw_case control: a raw push also targets fork" "$(lw_head)" "$(lw_ref "$LW_FORK" aitask-data)"
+done
+
+for lw_order in main-first data-first; do
+    echo "--- Test 75 (t2494): multi-valued merge ($lw_order) is refused ---"
+    setup_linked_data_worktree
+    lw_advance main main_only.txt
+    git -C "$LW_REPO" fetch -q origin 2>/dev/null
+    git -C "$LW_REPO" config --unset-all branch.aitask-data.merge
+    if [[ "$lw_order" == main-first ]]; then
+        git -C "$LW_REPO" config --add branch.aitask-data.merge refs/heads/main
+        git -C "$LW_REPO" config --add branch.aitask-data.merge refs/heads/aitask-data
+    else
+        git -C "$LW_REPO" config --add branch.aitask-data.merge refs/heads/aitask-data
+        git -C "$LW_REPO" config --add branch.aitask-data.merge refs/heads/main
+    fi
+    lw_data_commit d75.txt
+    O_MAIN="$(lw_ref "$LW_ORIGIN" main)"; O_DATA="$(lw_ref "$LW_ORIGIN" aitask-data)"; H75="$(lw_head)"
+    lw_enter
+    ERR75="$(task_push 2>&1)"; task_push 2>/dev/null
+    assert_eq "75/$lw_order: push failed / push_target_invalid" "failed/push_target_invalid" "$TASK_PUSH_STATUS/$TASK_PUSH_REASON"
+    assert_contains "75/$lw_order: detail says more than one value" "more than one value" "$ERR75"
+    task_data_converge 2>/dev/null
+    assert_eq "75/$lw_order: converge failed / push_target_invalid" "failed/push_target_invalid" \
+        "$TASK_CONVERGE_STATUS/$TASK_CONVERGE_REASON"
+    assert_eq "75/$lw_order: HEAD unchanged" "$H75" "$(lw_head)"
+    assert_file_not_exists "75/$lw_order: main-only file absent" "$LW_DATA/main_only.txt"
+    assert_eq "75/$lw_order: origin main untouched" "$O_MAIN" "$(lw_ref "$LW_ORIGIN" main)"
+    assert_eq "75/$lw_order: origin aitask-data untouched" "$O_DATA" "$(lw_ref "$LW_ORIGIN" aitask-data)"
+    lw_leave
+done
+
+# A pre-push hook in the SHARED hooks dir that, on its first run only, runs
+# "$1" (a git config command) and rejects the push. Counts its runs.
+lw_install_hook() {
+    local hook="$LW_REPO/.git/hooks/pre-push"
+    LW_HOOK_LOG="$LW_TMP/hook_runs"
+    : > "$LW_HOOK_LOG"
+    cat > "$hook" <<HOOK
+#!/usr/bin/env bash
+echo run >> "$LW_HOOK_LOG"
+if [[ ! -e "$LW_TMP/hook_fired" ]]; then
+    : > "$LW_TMP/hook_fired"
+    $1
+    exit 1
+fi
+exit 0
+HOOK
+    chmod +x "$hook"
+}
+
+echo "--- Test 76 (t2494): target changed mid-cycle is caught before the retry pull ---"
+setup_linked_data_worktree
+lw_advance main main_only.txt
+lw_install_hook "git -C '$LW_REPO' config branch.aitask-data.merge refs/heads/main"
+lw_data_commit d76.txt
+O_MAIN="$(lw_ref "$LW_ORIGIN" main)"; O_DATA="$(lw_ref "$LW_ORIGIN" aitask-data)"; H76="$(lw_head)"
+lw_enter
+ERR76="$(task_push 2>&1 >/dev/null; task_push_report)"
+# The count is measured against the CONFIGURED upstream, which the hook just
+# re-pointed at origin/main: every commit of the orphan data history (root,
+# init, d76) is "not on origin/main". The warning says exactly that, and the
+# detail names the misconfiguration.
+assert_contains "76: batch line FAILED:push_target_invalid:3" "FAILED:push_target_invalid:3" "$ERR76"
+assert_contains "76: names the re-pointed upstream" "tracks origin/main" "$ERR76"
+assert_eq "76: HEAD unchanged" "$H76" "$(lw_head)"
+assert_file_not_exists "76: main-only file never pulled in" "$LW_DATA/main_only.txt"
+assert_eq "76: origin main untouched" "$O_MAIN" "$(lw_ref "$LW_ORIGIN" main)"
+assert_eq "76: origin aitask-data untouched" "$O_DATA" "$(lw_ref "$LW_ORIGIN" aitask-data)"
+assert_eq "76: the hook ran exactly once (no second attempt)" "1" "$(wc -l < "$LW_HOOK_LOG" | tr -d ' ')"
+lw_leave
+# Control: the pre-fix loop shape — push, then a config-driven pull with no
+# re-check — imports the code branch the hook pointed the upstream at.
+setup_linked_data_worktree
+lw_advance main main_only.txt
+lw_install_hook "git -C '$LW_REPO' config branch.aitask-data.merge refs/heads/main"
+lw_data_commit d76c.txt
+lw_enter
+_task_push_target
+_task_push_once >/dev/null 2>&1
+_task_pull_rebase >/dev/null 2>&1
+assert_file_exists "76 control: an unchecked config-driven retry pull imports main" "$LW_DATA/main_only.txt"
+lw_leave
+
+echo "--- Test 77 (t2494): late refusal reason belongs to the caller ---"
+setup_linked_data_worktree
+lw_add_fork
+lw_install_hook "git -C '$LW_REPO' config branch.aitask-data.pushRemote fork"
+lw_data_commit d77.txt
+O_DATA="$(lw_ref "$LW_ORIGIN" aitask-data)"; F_DATA="$(lw_ref "$LW_FORK" aitask-data)"
+lw_enter
+OUT77="$(task_push 2>&1 >/dev/null; task_push_report)"
+assert_contains "77: batch line FAILED:push_target_invalid:1" "FAILED:push_target_invalid:1" "$OUT77"
+assert_contains "77: detail names both binding keys" "origin|origin → origin|fork" "$OUT77"
+assert_eq "77: origin untouched" "$O_DATA" "$(lw_ref "$LW_ORIGIN" aitask-data)"
+assert_eq "77: fork untouched" "$F_DATA" "$(lw_ref "$LW_FORK" aitask-data)"
+lw_leave
+
+echo "--- Test 78 (t2494): the bound retry pull still reconciles ---"
+setup_linked_data_worktree
+lw_advance aitask-data remote_data.txt
+lw_data_commit d78.txt
+lw_enter
+task_push 2>/dev/null
+assert_eq "78: pushed after a retry" "pushed" "$TASK_PUSH_STATUS"
+assert_file_exists "78: the remote data commit was rebased in" "$LW_DATA/remote_data.txt"
+assert_eq "78: origin aitask-data is the local tip" "$(lw_head)" "$(lw_ref "$LW_ORIGIN" aitask-data)"
+lw_leave
+
+for lw_key in remote.pushDefault branch.aitask-data.pushRemote; do
+    echo "--- Test 79 (t2494): saved $lw_key=origin, -c $lw_key=fork wins ---"
+    setup_linked_data_worktree
+    lw_add_fork
+    git -C "$LW_REPO" config "$lw_key" origin
+    lw_data_commit d79.txt
+    O_DATA="$(lw_ref "$LW_ORIGIN" aitask-data)"
+    lw_enter
+    OUT79="$(task_git_push -c "$lw_key=fork" push --batch 2>/dev/null)"
+    assert_eq "79/$lw_key: PUSHED" "PUSHED" "$OUT79"
+    assert_eq "79/$lw_key: fork aitask-data is the local tip" "$(lw_head)" "$(lw_ref "$LW_FORK" aitask-data)"
+    assert_eq "79/$lw_key: origin untouched" "$O_DATA" "$(lw_ref "$LW_ORIGIN" aitask-data)"
+    lw_leave
+    lw_data_commit d79b.txt
+    git -C "$LW_DATA" -c "$lw_key=fork" push -q 2>/dev/null
+    assert_eq "79/$lw_key control: raw push with the same -c targets fork" "$(lw_head)" "$(lw_ref "$LW_FORK" aitask-data)"
+done
+
+echo "--- Test 80 (t2494): no local tracking ref ---"
+setup_linked_data_worktree
+git -C "$LW_REPO" update-ref -d refs/remotes/origin/aitask-data
+lw_data_commit d80.txt
+lw_enter
+task_push 2>/dev/null
+assert_eq "80: pushed" "pushed" "$TASK_PUSH_STATUS"
+assert_eq "80: origin aitask-data is the local tip" "$(lw_head)" "$(lw_ref "$LW_ORIGIN" aitask-data)"
+assert_success "80: the tracking ref exists again" \
+    "$(git -C "$LW_REPO" rev-parse -q --verify refs/remotes/origin/aitask-data >/dev/null; echo $?)"
+lw_leave
+
+echo "--- Test 81 (t2494): custom fetch mapping ---"
+setup_linked_data_worktree
+git -C "$LW_REPO" config --replace-all remote.origin.fetch '+refs/heads/aitask-data:refs/remotes/origin/task-mirror'
+git -C "$LW_REPO" fetch -q origin 2>/dev/null
+lw_data_commit d81.txt
+lw_enter
+task_push 2>/dev/null
+assert_eq "81: pushed" "pushed" "$TASK_PUSH_STATUS"
+assert_eq "81: origin aitask-data is the local tip" "$(lw_head)" "$(lw_ref "$LW_ORIGIN" aitask-data)"
+lw_advance aitask-data incoming81.txt
+task_data_converge 2>/dev/null
+assert_eq "81: converge fast-forwarded through origin/task-mirror" "fast-forwarded" "$TASK_CONVERGE_STATUS"
+assert_file_exists "81: incoming file present" "$LW_DATA/incoming81.txt"
+lw_leave
+
+echo "--- Test 82 (t2494): push.default=nothing without a push refspec is refused ---"
+setup_linked_data_worktree
+git -C "$LW_REPO" config push.default nothing
+lw_advance aitask-data incoming82.txt
+lw_data_commit d82.txt
+O_MAIN="$(lw_ref "$LW_ORIGIN" main)"; O_DATA="$(lw_ref "$LW_ORIGIN" aitask-data)"; H82="$(lw_head)"
+lw_enter
+ERR82="$(task_push 2>&1)"; task_push 2>/dev/null
+assert_eq "82: failed / push_target_invalid" "failed/push_target_invalid" "$TASK_PUSH_STATUS/$TASK_PUSH_REASON"
+assert_contains "82: detail names push.default=nothing" "push.default=nothing" "$ERR82"
+assert_eq "82: origin aitask-data untouched" "$O_DATA" "$(lw_ref "$LW_ORIGIN" aitask-data)"
+assert_eq "82: origin main untouched" "$O_MAIN" "$(lw_ref "$LW_ORIGIN" main)"
+assert_eq "82: HEAD unchanged" "$H82" "$(lw_head)"
+assert_file_not_exists "82: no retry pull ran" "$LW_DATA/incoming82.txt"
+lw_leave
+assert_exit_nonzero "82 control: git refuses the raw push too" git -C "$LW_DATA" push -q
+git -C "$LW_REPO" config --unset push.default
+lw_enter
+OUT82="$(task_git_push -c push.default=nothing push --batch 2>/dev/null)"
+assert_eq "82: -c push.default=nothing is honoured" "FAILED:push_target_invalid:1" "$OUT82"
+assert_eq "82: still nothing pushed" "$O_DATA" "$(lw_ref "$LW_ORIGIN" aitask-data)"
+lw_leave
+
+echo "--- Test 83 (t2494): push.default=upstream + pushRemote=fork is refused ---"
+setup_linked_data_worktree
+lw_add_fork
+git -C "$LW_REPO" config push.default upstream
+git -C "$LW_REPO" config branch.aitask-data.pushRemote fork
+lw_data_commit d83.txt
+O_DATA="$(lw_ref "$LW_ORIGIN" aitask-data)"; F_DATA="$(lw_ref "$LW_FORK" aitask-data)"; H83="$(lw_head)"
+lw_enter
+task_push 2>/dev/null
+assert_eq "83: failed / push_target_invalid" "failed/push_target_invalid" "$TASK_PUSH_STATUS/$TASK_PUSH_REASON"
+assert_eq "83: origin untouched" "$O_DATA" "$(lw_ref "$LW_ORIGIN" aitask-data)"
+assert_eq "83: fork untouched" "$F_DATA" "$(lw_ref "$LW_FORK" aitask-data)"
+assert_eq "83: HEAD unchanged" "$H83" "$(lw_head)"
+lw_leave
+assert_exit_nonzero "83 control: git refuses the raw push too" git -C "$LW_DATA" push -q
+
+echo "--- Test 84 (t2494): push.default=upstream, central, pushes ---"
+setup_linked_data_worktree
+git -C "$LW_REPO" config push.default upstream
+lw_data_commit d84.txt
+lw_enter
+task_push 2>/dev/null
+assert_eq "84: pushed" "pushed" "$TASK_PUSH_STATUS"
+assert_eq "84: origin aitask-data is the local tip" "$(lw_head)" "$(lw_ref "$LW_ORIGIN" aitask-data)"
+lw_leave
+
+echo "--- Test 85 (t2494): push.default=nothing + a push refspec is not a refusal ---"
+setup_linked_data_worktree
+git -C "$LW_REPO" config push.default nothing
+git -C "$LW_REPO" config remote.origin.push refs/heads/main:refs/heads/main
+lw_main_commit main85.txt
+lw_data_commit d85.txt
+O_MAIN="$(lw_ref "$LW_ORIGIN" main)"; O_DATA="$(lw_ref "$LW_ORIGIN" aitask-data)"
+lw_enter
+task_push 2>/dev/null
+assert_eq "85: pushed" "pushed" "$TASK_PUSH_STATUS"
+assert_eq "85: origin aitask-data is the local tip" "$(lw_head)" "$(lw_ref "$LW_ORIGIN" aitask-data)"
+assert_eq "85: origin main untouched" "$O_MAIN" "$(lw_ref "$LW_ORIGIN" main)"
+lw_leave
+# Control: git's own push follows the refspec, moving main and not the data.
+lw_data_commit d85b.txt
+D85="$(lw_ref "$LW_ORIGIN" aitask-data)"
+git -C "$LW_DATA" push -q 2>/dev/null
+assert_eq "85 control: a raw push moves origin main" "$(git -C "$LW_REPO" rev-parse main)" "$(lw_ref "$LW_ORIGIN" main)"
+assert_eq "85 control: ... and not aitask-data" "$D85" "$(lw_ref "$LW_ORIGIN" aitask-data)"
+
+for lw_policy in nothing upstream-fork; do
+    echo "--- Test 86 (t2494): behind-only converge under $lw_policy fast-forwards ---"
+    setup_linked_data_worktree
+    if [[ "$lw_policy" == nothing ]]; then
+        git -C "$LW_REPO" config push.default nothing
+    else
+        lw_add_fork
+        git -C "$LW_REPO" config push.default upstream
+        git -C "$LW_REPO" config branch.aitask-data.pushRemote fork
+        F_DATA="$(lw_ref "$LW_FORK" aitask-data)"
+    fi
+    lw_advance aitask-data incoming86.txt
+    O_MAIN="$(lw_ref "$LW_ORIGIN" main)"; O_DATA="$(lw_ref "$LW_ORIGIN" aitask-data)"
+    lw_enter
+    task_data_converge 2>/dev/null
+    assert_eq "86/$lw_policy: fast-forwarded" "fast-forwarded" "$TASK_CONVERGE_STATUS"
+    assert_file_exists "86/$lw_policy: incoming file present" "$LW_DATA/incoming86.txt"
+    assert_eq "86/$lw_policy: origin aitask-data unchanged" "$O_DATA" "$(lw_ref "$LW_ORIGIN" aitask-data)"
+    assert_eq "86/$lw_policy: origin main unchanged" "$O_MAIN" "$(lw_ref "$LW_ORIGIN" main)"
+    if [[ "$lw_policy" == upstream-fork ]]; then
+        assert_eq "86/$lw_policy: fork unchanged" "$F_DATA" "$(lw_ref "$LW_FORK" aitask-data)"
+    fi
+    lw_leave
+done
+
+echo "--- Test 87 (t2494): ahead-only converge under push.default=nothing is refused ---"
+setup_linked_data_worktree
+git -C "$LW_REPO" config push.default nothing
+lw_data_commit d87.txt
+O_DATA="$(lw_ref "$LW_ORIGIN" aitask-data)"; H87="$(lw_head)"
+lw_enter
+task_data_converge 2>/dev/null
+assert_eq "87: failed / push_target_invalid" "failed/push_target_invalid" "$TASK_CONVERGE_STATUS/$TASK_CONVERGE_REASON"
+assert_eq "87: origin untouched" "$O_DATA" "$(lw_ref "$LW_ORIGIN" aitask-data)"
+assert_eq "87: HEAD unchanged" "$H87" "$(lw_head)"
+lw_leave
+
+echo "--- Test 88 (t2494): behind-only converge still enforces incoming identity ---"
+setup_linked_data_worktree
+lw_advance aitask-data incoming88.txt
+git -C "$LW_REPO" config --add branch.aitask-data.merge refs/heads/main
+H88="$(lw_head)"
+lw_enter
+task_data_converge 2>/dev/null
+assert_eq "88: failed / push_target_invalid" "failed/push_target_invalid" "$TASK_CONVERGE_STATUS/$TASK_CONVERGE_REASON"
+assert_eq "88: HEAD unchanged" "$H88" "$(lw_head)"
+assert_file_not_exists "88: incoming file absent" "$LW_DATA/incoming88.txt"
+lw_leave
+
+for lw_empty in pushRemote-over-pushDefault pushDefault-only; do
+    echo "--- Test 90 (t2494): an explicitly empty $lw_empty override is refused, as git refuses it ---"
+    setup_linked_data_worktree
+    lw_add_fork
+    if [[ "$lw_empty" == pushRemote-over-pushDefault ]]; then
+        git -C "$LW_REPO" config remote.pushDefault fork
+        lw_cflag="branch.aitask-data.pushRemote="
+    else
+        lw_cflag="remote.pushDefault="
+    fi
+    lw_data_commit d90.txt
+    O_DATA="$(lw_ref "$LW_ORIGIN" aitask-data)"; F_DATA="$(lw_ref "$LW_FORK" aitask-data)"; H90="$(lw_head)"
+    lw_enter
+    OUT90="$(task_git_push -c "$lw_cflag" push --batch 2>/dev/null)"
+    assert_eq "90/$lw_empty: FAILED:push_target_invalid:1" "FAILED:push_target_invalid:1" "$OUT90"
+    assert_eq "90/$lw_empty: origin untouched" "$O_DATA" "$(lw_ref "$LW_ORIGIN" aitask-data)"
+    assert_eq "90/$lw_empty: fork untouched" "$F_DATA" "$(lw_ref "$LW_FORK" aitask-data)"
+    assert_eq "90/$lw_empty: HEAD unchanged" "$H90" "$(lw_head)"
+    lw_leave
+    assert_exit_nonzero "90/$lw_empty control: git refuses the raw push (no push destination)" \
+        git -C "$LW_DATA" -c "$lw_cflag" push -q
+done
+
+# push.default=matching with no push refspec is refused outright: git's
+# matching updates only branches that already exist on every push URL, and a
+# probe followed by a push can neither see every push URL nor rule out the
+# remote changing in between. Refusing never creates or moves a branch git
+# would not.
+echo "--- Test 91 (t2494): push.default=matching never creates aitask-data on a remote that lacks it ---"
+setup_linked_data_worktree
+lw_add_fork
+git --git-dir="$LW_FORK" update-ref -d refs/heads/aitask-data
+git -C "$LW_REPO" config push.default matching
+git -C "$LW_REPO" config branch.aitask-data.pushRemote fork
+lw_data_commit d91.txt
+O_DATA="$(lw_ref "$LW_ORIGIN" aitask-data)"; H91="$(lw_head)"
+lw_enter
+ERR91="$(task_push 2>&1)"; task_push 2>/dev/null
+assert_eq "91: failed / push_target_invalid" "failed/push_target_invalid" "$TASK_PUSH_STATUS/$TASK_PUSH_REASON"
+assert_contains "91: detail names the unsupported mode" "push.default=matching is not supported" "$ERR91"
+assert_eq "91: fork still has no aitask-data" "" "$(lw_ref "$LW_FORK" aitask-data)"
+assert_eq "91: origin untouched" "$O_DATA" "$(lw_ref "$LW_ORIGIN" aitask-data)"
+assert_eq "91: HEAD unchanged" "$H91" "$(lw_head)"
+lw_leave
+git -C "$LW_DATA" push -q 2>/dev/null
+assert_eq "91 control: git's own matching push does not create it either" "" "$(lw_ref "$LW_FORK" aitask-data)"
+
+echo "--- Test 92 (t2494): push.default=matching, branch present: refused, nothing moves ---"
+setup_linked_data_worktree
+git -C "$LW_REPO" config push.default matching
+lw_main_commit main92.txt
+lw_data_commit d92.txt
+O_MAIN="$(lw_ref "$LW_ORIGIN" main)"; O_DATA="$(lw_ref "$LW_ORIGIN" aitask-data)"; H92="$(lw_head)"
+lw_enter
+OUT92="$(task_git_push push --batch 2>/dev/null)"
+assert_eq "92: FAILED:push_target_invalid:1" "FAILED:push_target_invalid:1" "$OUT92"
+assert_eq "92: origin aitask-data untouched" "$O_DATA" "$(lw_ref "$LW_ORIGIN" aitask-data)"
+assert_eq "92: origin main untouched" "$O_MAIN" "$(lw_ref "$LW_ORIGIN" main)"
+assert_eq "92: HEAD unchanged" "$H92" "$(lw_head)"
+OUT92B="$(task_git_push -c push.default=simple push --batch 2>/dev/null)"
+assert_eq "92: -c push.default=simple lifts it" "PUSHED" "$OUT92B"
+assert_eq "92: ... and still only aitask-data moved" "$O_MAIN" "$(lw_ref "$LW_ORIGIN" main)"
+lw_leave
+# Control: git's own matching push publishes main — the defect itself.
+git -C "$LW_DATA" push -q 2>/dev/null
+assert_eq "92 control: a raw matching push publishes main" \
+    "$(git -C "$LW_REPO" rev-parse main)" "$(lw_ref "$LW_ORIGIN" main)"
+
+echo "--- Test 93 (t2494): split fetch / push URLs ---"
+# remote.origin.pushurl sends pushes to the fork while fetches still read
+# origin. The push destination is git's own: the push URL.
+setup_linked_data_worktree
+lw_add_fork
+git -C "$LW_REPO" config remote.origin.pushurl "$LW_FORK"
+lw_data_commit d93.txt
+O_DATA="$(lw_ref "$LW_ORIGIN" aitask-data)"
+lw_enter
+task_push 2>/dev/null
+assert_eq "93: pushed" "pushed" "$TASK_PUSH_STATUS"
+assert_eq "93: the push URL (fork) received the tip" "$(lw_head)" "$(lw_ref "$LW_FORK" aitask-data)"
+assert_eq "93: the fetch URL (origin) is untouched" "$O_DATA" "$(lw_ref "$LW_ORIGIN" aitask-data)"
+lw_leave
+# matching with a push URL that lacks the branch while the fetch URL has it:
+# refused, and the push URL never gets the branch.
+git --git-dir="$LW_FORK" update-ref -d refs/heads/aitask-data
+git -C "$LW_REPO" config push.default matching
+lw_data_commit d93b.txt
+lw_enter
+task_push 2>/dev/null
+assert_eq "93: matching with split URLs is refused" "failed/push_target_invalid" "$TASK_PUSH_STATUS/$TASK_PUSH_REASON"
+assert_eq "93: the push URL still has no aitask-data" "" "$(lw_ref "$LW_FORK" aitask-data)"
+lw_leave
+git -C "$LW_DATA" push -q 2>/dev/null
+assert_eq "93 control: git's own matching push does not create it at the push URL" "" "$(lw_ref "$LW_FORK" aitask-data)"
+
+echo "--- Test 89 (t2494): the retry pull is bound even when config changes after the re-check ---"
+# The re-check before the pull cannot see a change made between it and the
+# pull itself (another session, a hook the pull runs). Only the explicit
+# `<remote> <ref>` binding protects that window: re-point the upstream INSIDE
+# the pull wrapper, after the re-check, and the pull must still read aitask-data.
+setup_linked_data_worktree
+lw_advance main main_only.txt
+lw_advance aitask-data remote_data89.txt
+lw_data_commit d89.txt
+lw_enter
+eval "$(declare -f _ait_owned_pull | sed '1s/^_ait_owned_pull/_lw_orig_owned_pull/')"
+_ait_owned_pull() {
+    git -C "$LW_REPO" config branch.aitask-data.merge refs/heads/main
+    _lw_orig_owned_pull "$@"
+}
+task_push 2>/dev/null
+assert_file_not_exists "89: main-only file never pulled in" "$LW_DATA/main_only.txt"
+assert_file_exists "89: the bound pull brought the data commit" "$LW_DATA/remote_data89.txt"
+assert_eq "89: the re-pointed upstream is then refused" "failed/push_target_invalid" "$TASK_PUSH_STATUS/$TASK_PUSH_REASON"
+unset -f _ait_owned_pull _lw_orig_owned_pull
+lw_leave
+
 reload_task_utils
 
 # --- Summary ---

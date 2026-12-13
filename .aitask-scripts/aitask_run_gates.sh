@@ -8,7 +8,7 @@
 # skill, `aitask-resume`, and the autonomous lane (aitask-pickrem) call.
 #
 # Subcommands:
-#   run      <task-id> [--gate <name>] [--dry-run]   Run the orchestrator
+#   run      <task-id> [--gate <name> | --dry-run]  Run the orchestrator
 #   unlocked <task-id>                               Print the unlocked gate set
 #
 # `max_parallel_gates` is read from the active execution profile (default 2),
@@ -55,9 +55,11 @@ main() {
         --help|-h|"") cat <<'EOF'
 Usage: aitask_run_gates.sh <run|unlocked> <task-id> [options]
 
-  run      <task-id> [--gate <name>] [--dry-run]
+  run      <task-id> [--gate <name> | --dry-run]
         Run the gate orchestrator: dispatch unlocked machine-gate verifiers
         within their retry budgets, observe human gates, stop.
+        --gate force-runs one gate; --dry-run previews and runs nothing.
+        The two are refused together (exit 2).
   unlocked <task-id>
         Print the gates runnable right now, one per line.
 EOF

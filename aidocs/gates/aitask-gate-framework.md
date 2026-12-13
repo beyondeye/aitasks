@@ -263,12 +263,13 @@ A **stateful re-entrant skill**: safe to invoke repeatedly on the same task. Eac
 ### Invocation
 
 ```
-aitask-run-gates <task-id> [--gate <name>] [--dry-run]
+aitask-run-gates <task-id> [--gate <name> | --dry-run]
 ```
 
 - `<task-id>` is the only required argument.
 - `--gate <name>` runs a single gate (must be currently unlocked; ignores parallelism fan-out).
 - `--dry-run` reports the decision tree without executing any verifier.
+- `--gate` and `--dry-run` are mutually exclusive: the engine refuses the pair (exit 2) before reading any state, because a forced run cannot be previewed.
 
 ### Decision tree (re-entry)
 
