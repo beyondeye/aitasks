@@ -712,13 +712,20 @@ State on 2026-12-13 (session 1). A resumed session continues from here.
 - [x] `mm_probe.py` `MM_PROBE_PTRACER=1`, `bench.py arm --ptracer`, README rows.
 - [x] Real stacks from the isolated benchmark reviewed; class and row tables fixed
   against them; synchronous-site comparison run (step 4.2).
-- [ ] Full self-test with the final `live_capture.py` bytes (pre-phase 1).
-- [ ] Benchmark capture and comparison repeated with the final bytes.
-- [ ] Pre-phase 2: user review of `live_capture.py`, root-owned install, hash check.
+- [x] Full self-test with the final `live_capture.py` bytes (pre-phase 1): passed
+  2026-12-13 10:31, sha256 `9636a2cd…dec765`, record in
+  `~/.cache/aitasks/t2484/selftest.json`; validated wait share for `mid`: 34%.
+- [x] Benchmark capture and comparison repeated with the final bytes (largest
+  synchronous-site difference 5.5 pp; results file, Validation).
+- [ ] Pre-phase 2: user review of `live_capture.py`, root-owned install, hash check
+  (handed to the user 2026-12-13 10:38; assignment `assign_w1.json` drawn: aitasks,
+  frozen, seed 1, pids 16625,17329,18204,18383,19456,20911,21531,22270 — redraw
+  with `assign` if the capture is not taken soon).
 - [ ] Quiet-state windows (step 5.3). Captures taken: none.
 - [ ] Busy-state windows (step 5.4). Captures taken: none.
 - [ ] Other framework copies (step 5.5).
-- [ ] `results_t2484.md`, `live_t2484_<label>.json`.
+- [ ] `results_t2484.md` (method and validation written; live sections pending),
+  `live_t2484_<label>.json`.
 - [ ] Hand-offs (step 7), follow-up benchmark task (risk mitigation, Step 8d).
 
 ## Deviations from the approved plan
