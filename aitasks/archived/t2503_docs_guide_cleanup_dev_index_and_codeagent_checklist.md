@@ -5,7 +5,7 @@ risk_goal_achievement: medium
 effort: medium
 depends: []
 issue_type: documentation
-status: Implementing
+status: Done
 labels: [documentation]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
@@ -14,7 +14,8 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-12 22:23
-updated_at: 2026-12-13 08:57
+updated_at: 2026-12-13 10:37
+completed_at: 2026-12-13 10:37
 ---
 
 Bring two documentation pages in line with `aitasks/metadata/doc_update_guide.md`. These findings came out of t2499's Step 8 documentation review and predate that task's own edits.
@@ -59,3 +60,14 @@ Bring two documentation pages in line with `aitasks/metadata/doc_update_guide.md
 > **✅ gate:plan_approved** run=2026-12-13T06:57:39Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-13T08:28:25Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-13T08:37:21Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:e75bfc3de8485bd9
+
+> **✅ gate:risk_evaluated** run=2026-12-13T08:37:21Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2503/risk_evaluated_2026-12-13T08:37:21Z-risk_evaluated-a1.log`
