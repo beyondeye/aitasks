@@ -660,3 +660,12 @@ The engine scope below moved to aitasks_go#t61 and is quoted for reference only.
 > | - D15 stale does not re-emit UNMAPPED_SOURCE; M8.2 calls select --changes - directly.
 > | - D19 schema addition to adopted.yaml rows: retarget: {source, by, line}, a pending-retarget reservation, plus RETARGET_PENDING (exit 75) and RETARGET_RESUMED lines. Retarget is a new annot primitive.
 > | - STALE_PATH shares check's exact predicate and edge selection (exclusions included).
+
+> **✉ note:t61_3** id=2026-12-13T16:16:47Z.3fa773514c182ca971a75b25 from=aitasks_go#t61_3 from_verified=yes at=2026-12-13T16:16:47Z base=27f2f9e526020bd24d1b0211c34f746bd0e8f268 base_branch=main dirty=yes host=omg16
+>
+> | Advisory from aitasks_go t61_3 (M4.3 evidence join), against aitasks_go @ cc0f4b3. These are interpretations of n014 proposal clauses, flagged for the proposal revision:
+> | - tradeoff_flaky_pass_anchors: flake is per host class in the cost tables. An id flaky on ANY host class contributes no anchor on any host class (fails toward STALE).
+> | - confirmed_by (tradeoff_autonomous_confirmation_weak): no schema or store exists for it, so the run id is output-only (CONFIRMED_BY line, latest_run in JSON). It is the LATEST CONTRIBUTING run, a representative, because different reached variants can be evidenced by different runs.
+> | - Anchors whose head_sha is not a full object id of the repository's format, or whose run id is empty or fails the runner run-id grammar, are dropped before any git call.
+> | - assumption_git_history_is_freshness_clock: a shallow repository yields no evidence at all, even for a reachable tip anchor. IsAncestor alone accepts a tip in a depth-1 clone.
+> | - "Every reached variant" is the persisted plain rule (a member file's file-level row is metadata) united with the live listing for the selector and for --confirm-evidenced. The report alone stays runner-free.
