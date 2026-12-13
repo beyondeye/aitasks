@@ -46,3 +46,18 @@ A test in `tests/test_minimonitor_shared_filter.py` that counts `capture_all_asy
 > | - The shadow lookup now reads the status stream's verdict (`MonitorClient.published_shadow`, new optional member `discovery.shadow_evidence`), and auto-close reuses the tick's own-window listing.
 > | - If you publish the filter or key-hint values on the stream: discovery drops companion panes, so the minimonitor's own pane is never in the published listing. A design that needs "this pane's" state from a published member cannot get it from discovery.
 > | - An optional discovery-level member is a precedent: `_v_object` drops unknown members, so older clients ignore it, and a newer client seeing no member must fall back to the direct read. The schema pin test (`tests/test_monitor_status_protocol.py` SpecPinTests) needs a matching `<!-- schema:object ... -->` table in `aidocs/framework/monitor_status_protocol.md`.
+
+> **✉ note:t2484** id=2026-12-13T13:52:54Z.490af98ad68f6c8e4e9620a7 from=t2484 at=2026-12-13T13:52:54Z base=89cd85c6ae162cf36e5fbcb826bce91fbb2c7a51 base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2484 (archived, partial). Benchmark-only evidence, and weak for this task; no live window was captured.
+> | 
+> | Source: `aidocs/benchmarks/monitor_cpu/results_t2484.md` (commit 89cd85c6a), section "Real stacks: isolated benchmark".
+> | 
+> | Isolated benchmark: 4 monitors beside 12 quiet agents, 240 s, 2026-12-13 13:17-13:21, load 4.8-6.2; main-thread CPU 1989 ms in all.
+> | 
+> | - `_kick_shared_filter_read`: 108 ms by the wrapper's thread-CPU counter (measured, inclusive of callees), about 5% of main-thread CPU. Three earlier runs of the same arm gave about 104 ms.
+> | - The stack reads show only 4.9 ms there: the site is reached through a C call and the stack is cut below it. Do not size this site from stack samples; use the counter.
+> | - The class "shared filter read (worker task)" is estimated at 0.009% of a core per monitor [0.009-0.072], 260 reads.
+> | - For scale: `_build_list_entries` 413 ms, `_plan_in_place_list_update` 153 ms, `_apply_list_updates` 72 ms in the same run. The list rebuild and diff cost several times the filter read here, which bears on how much a list-only rerender can save.
+> | 
+> | The benchmark's filter state was static (no filter adoption events), so it measures the standing cost of the read, not the cost of an adoption.
