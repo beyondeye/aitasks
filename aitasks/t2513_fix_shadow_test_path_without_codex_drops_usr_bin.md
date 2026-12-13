@@ -12,8 +12,9 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2392
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-13 15:08
-updated_at: 2026-12-13 15:33
+updated_at: 2026-12-13 21:45
 ---
 
 ## Origin
@@ -37,3 +38,8 @@ t2392_5's full Python suite (`bash tests/run_all_python_tests.sh`) ended `PYTHON
 
 - **Shadow stub:** hide codex without removing whole system directories. For example, build a scratch bin dir of symlinks to everything the wrapper needs except `codex`, or keep `/usr/bin` and shadow `codex` with a stub that exits "not found", as the tests intend.
 - **Screenshots:** diagnose separately. It may belong to the owner of the `sitrep_window` recipe (`website/screenshots/`) rather than this task.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-13T19:45:17Z status=pass attempt=1 type=human
