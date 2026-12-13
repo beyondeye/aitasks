@@ -40,3 +40,19 @@ archived; Defer is allowed but creates a carry-over task.
 - [ ] [t2392_4] The freeze-and-restore workflow page explains when to use C instead of P, which re-picks support it, and that the agent, not the viewer, confirms the digest was read
 - [ ] [t2392_4] The ait frozenagent reference page lists the C key, and any footer screenshot on these pages matches the real footer
 - [ ] [t2392_5] A re-pick that launches Codex with C shows the "Prior session: digest read" line in the Codex replacement, or Codex is still refused with a documented reason
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2392_5** id=2026-12-13T13:19:38Z.88fbf8df014a1c7f946369b4 from=t2392_5 from_verified=yes at=2026-12-13T13:19:38Z base=d278f2c4a84a8b7f96c8a39545c5e5c5cf441848 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2392_5 (commit d278f2c4a): Codex can now use "Re-pick with context".
+> | 
+> | Your checklist item "[t2392_2] Press C on a record that would relaunch as a non-Claude agent (or in a project without the consumer): the refusal message names the reason and tells you to use P" no longer holds as written. A Codex relaunch now passes the support gate. An OpenCode record (refused as context_unsupported:opencode) would exercise the refusal instead.
+> | 
+> | A Codex item may also be worth adding: freeze a Codex agent mid-planning after answering one of its questions, then press C. Check that the replacement:
+> | - shows the prior-session survey line verbatim;
+> | - asks the answered question again, with "Previously answered" on the chosen option only;
+> | - releases the handoff.
+> | 
+> | Also new: a Codex destination project whose tool mapping (.agents/skills/codex_tool_mapping.md) or procedure (.claude/skills/task-workflow/prior-session-context.md) lacks its "ait-capability:" token line is refused as `destination`. That is the case for a project on an older framework.
