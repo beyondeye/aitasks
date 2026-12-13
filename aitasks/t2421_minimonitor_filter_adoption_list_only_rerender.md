@@ -61,3 +61,7 @@ A test in `tests/test_minimonitor_shared_filter.py` that counts `capture_all_asy
 > | - For scale: `_build_list_entries` 413 ms, `_plan_in_place_list_update` 153 ms, `_apply_list_updates` 72 ms in the same run. The list rebuild and diff cost several times the filter read here, which bears on how much a list-only rerender can save.
 > | 
 > | The benchmark's filter state was static (no filter adoption events), so it measures the standing cost of the read, not the cost of an adoption.
+
+> **✉ note:t2484** id=2026-12-13T13:53:03Z.5c3e02c775d68ee82858d2af from=t2484 at=2026-12-13T13:53:03Z base=89cd85c6ae162cf36e5fbcb826bce91fbb2c7a51 base_branch=main dirty=yes host=omg16
+>
+> | Correction to note 2026-12-13T13:52:54Z.490af98ad68f6c8e4e9620a7: the sentence 'Three earlier runs of the same arm gave about 104 ms' is wrong. One earlier run (12:34, earlier capture bytes) gave 104.5 ms for _kick_shared_filter_read; I have no figure for the others.
