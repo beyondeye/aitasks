@@ -1,5 +1,7 @@
 ---
 priority: low
+risk_code_health: medium
+risk_goal_achievement: medium
 effort: medium
 depends: [t2392_2, t2392_3]
 issue_type: feature
@@ -153,3 +155,5 @@ handoff nobody consumes.
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-13T08:43:42Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-13T11:15:39Z status=pass attempt=1 type=human
