@@ -6,7 +6,7 @@ issue_type: chore
 status: Ready
 labels: [documentation]
 created_at: 2026-04-20 10:12
-updated_at: 2026-12-13 00:21
+updated_at: 2026-12-13 12:35
 boardcol: backlog
 boardidx: 80
 artifacts:
@@ -42,6 +42,32 @@ remains the known-good reference for verifying website changes.
   selected dependencies.
 - Keep this task focused on website infrastructure. Leave unrelated website
   content changes to their own tasks.
+
+## Branch and worktree
+
+Other tasks edit website pages while this one runs, and each of them must run
+`check_links.py --build` from the main checkout after its edits. A half-done
+toolchain change in that checkout would break or skew their builds. So:
+
+- **Implement in a separate worktree, cut from `main`.** Do not pick with the
+  `fast` profile: it sets `create_worktree: false`. Pick with a profile that
+  asks, and choose a separate worktree with base branch `main`.
+- **Land on `main` once, when all the work is done.** `main` must never hold a
+  partial upgrade. Before the merge, rebase onto or merge the current `main`,
+  then run every acceptance check below again on that result, so the pages
+  other tasks added meanwhile are verified under the new toolchain too.
+- **The merge needs a clean main checkout.** Step 9 merges in the shared root
+  and stops with `DIRTY_TREE` when any tracked file there is modified. That is
+  common while other sessions are working. If it happens, take the in-flight
+  exit and merge later, when the root is clean. Do not stash or commit other
+  sessions' files to get past it.
+- **Prefer keeping this a single task.** The framework has no parent-level
+  integration branch: each child gets its own worktree and merges into its own
+  output branch at its own Step 9, and setting a child's output branch to a
+  shared t600 branch would make Step 9 check that branch out in the shared root.
+  If planning concludes a split is needed, do not start the first child until
+  the user has agreed how the children's work is collected on one branch and
+  merged into `main` only after the last child's acceptance checks pass.
 
 ## Acceptance criteria
 
