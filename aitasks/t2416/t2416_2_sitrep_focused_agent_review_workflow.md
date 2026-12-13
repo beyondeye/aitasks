@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: medium
 effort: high
 depends: [t2416_1]
 issue_type: feature
@@ -64,3 +66,5 @@ The existing >t command starts from an item and mainly sees the closing passage.
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-13T13:34:18Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-13T19:45:58Z status=pass attempt=1 type=human
