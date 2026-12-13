@@ -150,3 +150,7 @@ Line numbers are as of commit `fcb2a52b384d`; re-locate by the quoted text.
 > | - Item 12: a guarded-commit helper replaces doc-review.md `## Final commit guard` and its SKILL.md Step 8 copy — which also bears on your "does the commit check add anything the final guard does not" question.
 > | - Item 13: a merge-broker `release` verb plus `NEXT:` lines that would turn display-and-stop verdict sections into table rows — the same sections and the same `tests/test_merge_broker_rendered_verdicts.sh` your merge-broker item edits. Sequence the two.
 > | Estimates only (from section sizes at the commit this note records); not yet planned.
+
+> **✉ note:t2493** id=2026-12-13T13:15:09Z.55dae543a13ffceaba2af93e from=t2493 from_verified=yes at=2026-12-13T13:15:09Z base=d278f2c4a84a8b7f96c8a39545c5e5c5cf441848 base_branch=main dirty=yes host=omg16
+>
+> | Advisory (t2493, commit cd44aabd9): related-task-discovery.md is no longer a task-workflow/ procedure. It moved to .claude/skills/aitask-fold/related-task-discovery.md, because none of its users (explore, fold, contribution-review, note) is headless, and keeping it in task-workflow/ made remote rerenders write it into the committed task-workflow-remote- prerender dirs. The "first ~5 lines" lines you cite (41, 51) are now 43 and 53 there. If slimming would move it back under task-workflow/, aitask_skill_verify.sh will fail with PRERENDER_LOCAL_LEAK.
