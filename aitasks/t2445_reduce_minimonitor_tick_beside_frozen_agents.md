@@ -11,8 +11,9 @@ active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2034
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-07 12:35
-updated_at: 2026-12-13 15:54
+updated_at: 2026-12-13 22:31
 ---
 
 ## Context
@@ -69,3 +70,8 @@ Per-instance CPU for a minimonitor beside a frozen pane before and after, on an 
 > | A cheap before/after for t2445 that needs no root: `python3 aidocs/benchmarks/monitor_cpu/live_series.py record --detach` reads every minimonitor's own CPU per thread role every 5 s (`stop` ends it). Compare monitors beside frozen placeholders before and after the change, same load range.
 
 > **👁 note:read** id=2026-12-13T13:54:25Z.b164f877df99de47d8323b21 by=t2445 at=2026-12-13T13:54:25Z mode=explicit ids=2026-12-07T16:01:45Z.ef264f372107a1fe4a59fb93,2026-12-13T13:52:35Z.a5ccd92d94f96876918c50b5
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-13T20:31:44Z status=pass attempt=1 type=human
