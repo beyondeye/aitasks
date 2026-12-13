@@ -1,5 +1,5 @@
 ---
-priority: low
+priority: high
 effort: medium
 depends: []
 issue_type: enhancement
@@ -9,7 +9,7 @@ gates: [risk_evaluated]
 anchor: 2416
 followup_kind: risk_mitigation
 created_at: 2026-12-13 21:46
-updated_at: 2026-12-13 21:46
+updated_at: 2026-12-13 22:04
 ---
 
 ## Origin
@@ -20,13 +20,35 @@ Risk-mitigation ("after") follow-up for t2416_2, created at Step 8d after implem
 
 goal-achievement very long captures — "A very long capture (up to 50000 padded lines) may not fit in one session's context even with the confirmation and running findings list · severity: medium · → mitigation: sitrep_focus_long_capture_budget"
 
+## Measured (2026-12-13): the risk is the common case, not an edge case
+
+The 62 frozen captures in `~/.config/aitasks/frozen/*/capture.txt` on the developer machine:
+
+| | size |
+|---|---|
+| median | 208 KiB |
+| 75th percentile | 392 KiB |
+| 90th percentile | 637 KiB |
+| largest | 1.26 MB (12,484 lines) |
+
+- 25 of the 62 (40%) are over 256 KiB, the threshold where `>a` asks "Read all N lines?". 11 are over 512 KiB.
+- None comes near the 50,000-line capture cap (`DEFAULT_CAPTURE_MAX_LINES`, `.aitask-scripts/lib/agent_freeze.py`). The captures are long because the lines are wide, not because there are many of them.
+- Stripping trailing spaces saves only about 22% (the mean drops from 292 KB to 228 KB), so a whitespace-trimmed read cannot fix this alone.
+- The largest capture takes about 53 reads of 24 KiB, roughly 300k tokens at about 4 bytes per token.
+
+So a typical frozen agent either stops at the `>a` long-read question, or is read for hundreds of KiB into one session. The running findings list exists only in the agent's context, so it is lost if the session is compacted partway. Until this task lands, `>a` is not dependable on a typical agent.
+
 ## Goal
 
-The sitrep skill's `>a <agent>` capability (t2416_2) reads one frozen agent's whole capture through `ait sitrep focus read`, in chunks of 24576 bytes. It keeps a running findings list, and above 256 KiB it asks before reading. A capture near the frozen-capture ceiling (tens of thousands of padded lines) can still exhaust one agent session's context before the batch is proposed.
+Make `>a <agent>` (the sitrep skill, `.claude/skills/aitask-sitrep/SKILL.md.j2`, t2416_2) finish on captures of these sizes without depending on the session keeping every chunk in context.
 
-1. Measure real capture sizes: the distribution of bytes and lines across frozen records in `$AITASKS_FROZEN_DIR`, and how much of each is trailing-space padding versus text.
-2. Decide on a fix, and record the decision with the measurements. The candidates:
-   - a findings-first chunked mode, in which the agent writes its findings per chunk into a durable scratch list so the session can be compacted between chunks;
-   - a whitespace-trimmed `focus read` that strips trailing padding before byte budgeting while keeping exact line/segment coordinates for the span walk and for coverage;
-   - a documented size above which `>a` refuses and recommends another route.
-3. Implement the chosen option in the helper and/or the skill text, and extend `tests/test_sitrep_skill_contract.sh` section g and `tests/test_sitrep_focus.py` accordingly. The `>a` span-walk and coverage contract must stay intact: `complete` still requires every line covered.
+1. **Findings that survive compaction (primary).** The agent's per-chunk findings, each with its capture range (`L<a>-L<b>` or `L<n>@<s>-<e>`), are written to a durable per-record scratch list as they are found: an append verb of `ait sitrep focus`, or a file beside the coverage ledger, bound to the record's instance and capture digest. Step 5 builds its one batch from that list instead of from memory. A resumed or compacted session continues reading from the ledger's next uncovered cursor and does not re-read covered chunks. A STALE capture (digest or instance changed) discards the list.
+2. **Revisit the 256 KiB question.** With durable findings, decide whether the threshold should move or the question go away. Record the decision and the measurements above.
+3. **Optional: trim trailing padding** in `focus read`, as a secondary saving (about 22%), but only if exact line and segment coordinates stay intact for the span walk and coverage.
+4. **Tests:** extend `tests/test_sitrep_skill_contract.sh` section g and `tests/test_sitrep_focus.py`. Cover:
+   - a multi-chunk read whose findings are recovered from the durable list after a simulated session break;
+   - a STALE capture that discards the list;
+   - `complete` still requiring every line covered.
+
+   The `>a` span-walk and coverage contract must stay intact.
+5. **Docs:** update the skill page (`website/content/docs/skills/aitask-sitrep.md`, "Reviewing one frozen agent") and `aidocs/framework/sitrep.md` ("The skill side").
