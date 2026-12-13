@@ -5,7 +5,7 @@ risk_goal_achievement: medium
 effort: medium
 depends: []
 issue_type: performance
-status: Implementing
+status: Done
 labels: [minimonitor, monitor, performance]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -18,6 +18,7 @@ anchor: 2034
 implemented_with: claudecode/fable5_2
 created_at: 2026-12-09 20:29
 updated_at: 2026-12-13 15:49
+completed_at: 2026-12-13 15:49
 ---
 
 ## Context
@@ -46,3 +47,14 @@ Attribute the live per-instance own-process CPU of a subscribed minimonitor to i
 > **✅ gate:plan_approved** run=2026-12-13T07:27:38Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-13T13:43:40Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-13T13:49:18Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:179c0cd6ca98c9cd
+
+> **✅ gate:risk_evaluated** run=2026-12-13T13:49:18Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2484/risk_evaluated_2026-12-13T13:49:18Z-risk_evaluated-a1.log`
