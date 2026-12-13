@@ -364,10 +364,14 @@ def run_arm(a: argparse.Namespace) -> int:
             target = f"{shlex.quote(python_exe())} {shlex.quote(str(proj / '.aitask-scripts/monitor/minimonitor_app.py'))}"
             if a.abl:
                 raise Refuse("ablations need the probe launcher")
+            if a.ptracer:
+                raise Refuse("--ptracer needs the probe launcher")
         else:
             extra.update({"MM_PROBE_PROJ": str(proj), "MM_PROBE_OUT": str(probe_out),
                           "MM_PROBE_COUNTERS": "1" if a.launch == "probe1" else "0",
                           "MM_ABL": a.abl})
+            if a.ptracer:
+                extra["MM_PROBE_PTRACER"] = "1"
             target = f"{shlex.quote(python_exe())} {shlex.quote(str(HERE / 'mm_probe.py'))}"
         client_cmd = f"{env_prefix(pinned, extra)} {target}"
         clients: list[dict] = []
@@ -761,6 +765,8 @@ def main() -> int:
     r.add_argument("--panes", choices=("quiet", "changing"), default="changing")
     r.add_argument("--launch", choices=("plain", "probe0", "probe1"), default="plain")
     r.add_argument("--abl", default="", help="comma-separated ablation switches (mm_probe.py)")
+    r.add_argument("--ptracer", action="store_true",
+                   help="probe launches only: let live_capture.py --bench read the clients' stacks")
     r.add_argument("--frozen", action="store_true"); r.add_argument("--shadow", action="store_true")
     r.add_argument("--windows", type=int, default=2); r.add_argument("--window-s", type=float, default=60.0)
     r.add_argument("--kill-server-at", type=float, default=0.0,

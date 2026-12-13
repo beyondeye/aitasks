@@ -5,7 +5,9 @@ and per piece of repeated work. Built for t2437; results of that run are in
 [`results_t2437.md`](results_t2437.md). Later live-host measurements of
 monitor maintenance: [`results_t2443.md`](results_t2443.md) (before and after
 running it once per tmux server) and [`results_t2444.md`](results_t2444.md)
-(the cost of one complete maintenance pass).
+(the cost of one complete maintenance pass), and
+[`results_t2484.md`](results_t2484.md) (what a live minimonitor's own CPU is
+spent on).
 
 Nothing here edits a file under `.aitask-scripts/`. Counters and "what if this
 work were skipped" switches are applied from outside by a launcher wrapper.
@@ -31,6 +33,16 @@ work were skipped" switches are applied from outside by a launcher wrapper.
   guarded socket. `bench.py reap` removes servers left by a run that was killed.
 - `bench.py live` is read-only: it reads `/proc` of the live minimonitors and
   makes no tmux call.
+- `live_series.py` and `live_stacks.py` are read-only and unprivileged. The
+  only tmux call is one `list-panes` per live socket; a benchmark socket is
+  refused.
+- `live_capture.py` is the only file that runs as root. It reads `/proc` and
+  the targets' memory (`process_vm_readv`), never signals or stops a process,
+  starts no subprocess and opens no file for writing: its output goes to
+  stdout, which the caller's shell redirects. It runs only from a root-owned
+  copy, with `/usr/bin/python3 -I -S`, and admits only minimonitors of the
+  calling user that are not on a benchmark socket (at most 8). Without root it
+  accepts only benchmark clients (`--bench`) or the self-test fixture.
 
 ## Files
 
@@ -46,6 +58,9 @@ work were skipped" switches are applied from outside by a launcher wrapper.
 | `summarize.py` | Tables and verdicts from the arm files. `--selftest`. |
 | `maint_children.py` | Live-host measurement of maintenance CPU for a window: passes and their helpers by project and by who started them, plus helpers that are direct children of monitors on older framework copies. Read-only. |
 | `pass_trace.py` | Live-host trace of each maintenance pass of this checkout (or `--checkout`), optionally one tmux key (`--tmux-key`): its lifetime CPU and the part inside the window, whether that figure is final or a lower bound, wall time, each step in order, and drift calls by refresh root and worker. Also counts passes in which no maintenance step was seen. Read-only. |
+| `live_series.py` | Live host, unprivileged: `record` (own CPU and run-queue wait of every minimonitor per thread role every 5 s, subscription state every 15 s, grouping every 60 s), `groups`, `sizes` (which groups are large enough to sample), `assign` (sampled and control monitors for one capture), `stop`. Data in `~/.cache/aitasks/t2484/`. |
+| `live_capture.py` | Live host, root: measures every observed burst of on-CPU time of up to 8 minimonitors and reads their stacks inside the bursts. See "Live attribution" below. |
+| `live_stacks.py` | `report` (tables from a capture, the assignment and the recorder data), `compare` (a benchmark capture against the wrapper's counters), `--selftest`. |
 
 ## Run
 
@@ -70,6 +85,77 @@ $PY aidocs/benchmarks/monitor_cpu/bench.py arm --base "$B" --name try1 \
 
 `--launch` is `plain` (the real `minimonitor_app.py`), `probe0` (wrapper,
 counters off) or `probe1` (wrapper, counters on). `--abl` needs a probe launch.
+`--ptracer` (probe launches only) lets `live_capture.py --bench` read the
+clients' stacks without root.
+
+## Live attribution
+
+What the live minimonitors spend their own CPU on, without restarting or
+signalling them. Method, levels of evidence and limits are in
+[`results_t2484.md`](results_t2484.md).
+
+```bash
+D=aidocs/benchmarks/monitor_cpu
+python3 $D/live_series.py record --hours 12 --detach     # unprivileged recorder
+/usr/bin/python3 $D/live_stacks.py --selftest --out ~/.cache/aitasks/t2484/selftest.json
+python3 $D/live_series.py sizes                          # which groups can be sampled
+python3 $D/live_series.py assign --project aitasks --group frozen --label w1 --seed 1
+```
+
+Live captures are on hold: `live_capture.py` refuses live mode, because its
+stack reads are not bound to the selected process (below, and
+`results_t2484.md`, "Open before any live capture"). The commands that follow
+describe the intended procedure and do not run until that is resolved.
+
+`live_capture.py` is reviewed, then installed as a root-owned copy, and every
+capture runs that copy. The capture records the sha256 of its own bytes and
+`report` refuses a capture whose hash is not the checkout's:
+
+```bash
+sudo install -D -o root -g root -m 0644 $PWD/$D/live_capture.py \
+    /usr/local/lib/aitasks-t2484/live_capture.py
+sha256sum $D/live_capture.py /usr/local/lib/aitasks-t2484/live_capture.py
+sudo /usr/bin/python3 -I -S /usr/local/lib/aitasks-t2484/live_capture.py \
+    --on 60 --off 60 --cycles 5 --label w1 --pids <pid:start list printed by assign> \
+    > ~/.cache/aitasks/t2484/w1.capture.json
+python3 $D/live_stacks.py report --capture ~/.cache/aitasks/t2484/w1.capture.json \
+    --assign ~/.cache/aitasks/t2484/assign_w1.json \
+    --validated ~/.cache/aitasks/t2484/selftest.json
+python3 $D/live_series.py stop
+sudo rm -r /usr/local/lib/aitasks-t2484                  # when done
+```
+
+`assign` prints each target as `pid:start` (the process start time). The
+capture refuses a pid number that no longer belongs to that process and stops
+reading a target that exits. Run `assign` again if a capture is refused for
+that reason.
+
+The stack reads are not bound to the process. The capture holds a handle
+on each target's `/proc` directory, and its thread state and CPU counters are
+read through that handle. The stacks are not: the standard library's unwinder
+reads memory by pid number. Each such read is made only while the handle says
+the process exists and the kernel's pid cursor is far from the target, and
+its result is discarded when the handle says afterwards that the process is
+gone. A recorded read therefore came from the admitted process, but a read
+made in the instant after a target exits could touch another process that
+received its number.
+
+`assign` and `sizes` leave out a monitor that started before the last write
+to any file it can import: which code it runs cannot be told. `assign` fixes
+one code revision for the capture; the report uses a monitor, sampled or
+control, only in blocks where it provably ran that revision. When `sizes`
+leaves a monitor out for this reason, it prints each checkout's code revision
+and the time of that last write.
+
+A capture is 11 minutes: five 60 s blocks with sampling, each between two
+60 s blocks without. The sampler's effect on the monitors is checked against
+unsampled monitors of the same group, and needs 66 minutes of recorder data
+without a capture, taken within 6 hours of it.
+
+On a benchmark arm started with `--ptracer`, the same script runs without
+root: `live_capture.py --bench --on 120 --off 2 --cycles 1 --pids <clients>`,
+then `live_stacks.py report --capture FILE` and
+`live_stacks.py compare --capture FILE --probe-dir "$B/out/<arm>.probe"`.
 
 ## What an arm does
 

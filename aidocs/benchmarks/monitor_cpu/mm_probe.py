@@ -188,6 +188,12 @@ def main() -> None:
     if "a3" in abl:
         abl |= {"a3f", "a3k", "a3w", "a3c", "a3s"}
     check_only = os.environ.get("MM_PROBE_CHECK") == "1"
+    if os.environ.get("MM_PROBE_PTRACER") == "1":
+        # Opt-in (t2484): let an unprivileged sampler of the same user read this
+        # benchmark process's stacks under yama ptrace_scope=1.
+        # prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY)
+        import ctypes
+        ctypes.CDLL(None, use_errno=True).prctl(0x59616D61, ctypes.c_ulong(-1), 0, 0, 0)
 
     sys.path[:0] = [str(scripts), str(scripts / "lib")]
     sys.argv = [str(app_py)] + sys.argv[1:]
