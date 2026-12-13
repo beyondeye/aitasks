@@ -12,7 +12,7 @@ rework, no temporary inconsistency).
 > 1–23 cover registering a new agent; §24 lists the sites that depend on
 > an agent CLI's runtime behaviour, to re-audit when an existing agent's
 > CLI changes. It does
-> **not** cover installing the agent's CLI itself (that lives in the
+> not cover installing the agent's CLI itself (that lives in the
 > agent vendor's docs).
 
 ## Index
@@ -46,7 +46,7 @@ rework, no temporary inconsistency).
 
 ## 1. Writing skills for agents that share `.agents/skills/`
 
-Some agents target the same **physical skills directory** as another
+Some agents target the same physical skills directory as another
 existing agent. Today that is Codex CLI (`.agents/skills/`); when agy
 lands (t835) it will share that root too. Without disambiguation, two
 agents writing their rendered SKILL.md into the same directory would
@@ -62,20 +62,20 @@ Non-shared agents (claude, opencode) keep the simpler
 | Agent | `agent_skill_root` | Shared? | Rendered SKILL.md path |
 |-------|-------------------|---------|-----------------------|
 | claude | `.claude/skills` | no | `.claude/skills/<skill>-<profile>-/SKILL.md` |
-| codex | `.agents/skills` | **yes** | `.agents/skills/<skill>-<profile>-codex-/SKILL.md` |
+| codex | `.agents/skills` | yes | `.agents/skills/<skill>-<profile>-codex-/SKILL.md` |
 | opencode | `.opencode/skills` | no | `.opencode/skills/<skill>-<profile>-/SKILL.md` |
-| *new shared-root agent* | (same as another) | **yes** | `<root>/<skill>-<profile>-<agent>-/SKILL.md` |
+| *new shared-root agent* | (same as another) | yes | `<root>/<skill>-<profile>-<agent>-/SKILL.md` |
 
 The trailing hyphen is preserved on both forms so the single `*-/`
 gitignore glob per agent root still matches every rendered dir.
 
 ### 1b. Declare the shared-root flag
 
-The "shared root" set is an **explicit per-agent property** (kept in
+The "shared root" set is an explicit per-agent property (kept in
 sync alongside `agent_skill_root` so adding a new agent is a single
 diff in each file).
 
-1. **Bash** — `.aitask-scripts/lib/agent_skills_paths.sh`: add the new
+1. **Bash**, in `.aitask-scripts/lib/agent_skills_paths.sh`: add the new
    agent to both `agent_skill_root()` and `agent_shared_skills_root()`.
 
    ```bash
@@ -100,7 +100,7 @@ diff in each file).
    }
    ```
 
-2. **Python** — `.aitask-scripts/lib/skill_template.py`: add the
+2. **Python**, in `.aitask-scripts/lib/skill_template.py`: add the
    matching entries to `AGENT_ROOTS` and `AGENT_SHARED_SKILLS_ROOT`.
 
    ```python
@@ -121,7 +121,7 @@ diff in each file).
 `_render_dir_name(skill, profile_name, agent)` consults
 `AGENT_SHARED_SKILLS_ROOT` and automatically emits
 `<skill>-<profile>-<agent>-` for shared-root agents,
-`<skill>-<profile>-` otherwise — no other path-naming code needs to
+`<skill>-<profile>-` otherwise. No other path-naming code needs to
 special-case the new agent (the remaining per-agent sites are listed in
 §1c).
 
@@ -130,8 +130,8 @@ special-case the new agent (the remaining per-agent sites are listed in
 `.aitask-scripts/aitask_skill_rerender.sh` iterates a hardcoded list of
 agents. Add the new agent name to the `for agent in claude codex …`
 loop. The script already picks the correct find-glob and suffix-strip
-based on `agent_shared_skills_root` — no further changes inside the
-loop body.
+based on `agent_shared_skills_root`, so the loop body needs no further
+changes.
 
 ```bash
 for agent in claude codex agy opencode; do   # NEW agent inserted
@@ -139,36 +139,36 @@ for agent in claude codex agy opencode; do   # NEW agent inserted
 done
 ```
 
-**Hardcoded agent enums to update in lockstep.** The renderer driver
-loop is one of several places that hardcodes the full agent set. When
-adding (or retiring) an agent, update every site below — there is no
-single source of truth that all of them consult at runtime:
+The renderer driver loop is one of several places that hardcode the
+full agent set, and these hardcoded agent enums must be updated in
+lockstep. When adding (or retiring) an agent, update every site below.
+There is no single source of truth that all of them consult at runtime:
 
-- `.aitask-scripts/aitask_skill_render.sh` — `--agent` help text (the
+- `.aitask-scripts/aitask_skill_render.sh`: `--agent` help text (the
   list shown by `--help`).
-- `.aitask-scripts/aitask_skillrun.sh` — per-agent `CMD` `case`
+- `.aitask-scripts/aitask_skillrun.sh`: per-agent `CMD` `case`
   controlling how each agent's CLI is invoked (binary, model flag,
   argv shape).
-- `.aitask-scripts/aitask_skill_rerender.sh` — outer agent loop.
-- `.aitask-scripts/aitask_skill_verify.sh` — `agents=(...)` array
+- `.aitask-scripts/aitask_skill_rerender.sh`: outer agent loop.
+- `.aitask-scripts/aitask_skill_verify.sh`: `agents=(...)` array
   (render, walk and headless-prerender checks), `surfaces=(...)` array
   (stub checks), and the `_surface_agent()` / `_stub_path_for()` cases
   that map each stub surface to its agent and path.
-- `.aitask-scripts/aitask_audit_wrappers.sh` — the tree enum in
+- `.aitask-scripts/aitask_audit_wrappers.sh`: the tree enum in
   `cmd_discover()` and `cmd_parity()`, the `wrapper_path()` /
   `tree_root()` / `cmd_render_wrapper()` cases, and the Codex-hardcoded
   `render_agents_skill()` (details in §12).
-- `.aitask-scripts/lib/skill_template.py` — `AGENT_ROOTS`,
+- `.aitask-scripts/lib/skill_template.py`: `AGENT_ROOTS`,
   `AGENT_SHARED_SKILLS_ROOT`, `AGENT_ENTRY_PREREQ_FRAGMENTS` (per-agent
   entry-prereq fragment, used by `walk_closure()`; see §12b), the
   `FULL_PATH_REF_RE` regex alternation, and the parts-validity tuple in
   `_skill_name_from_source()`.
-- `.aitask-scripts/aitask_prune_retired_skills.sh` — the rendered-dir
+- `.aitask-scripts/aitask_prune_retired_skills.sh`: the rendered-dir
   prune loop over agent roots (`for agent in claude codex opencode`).
-- `.aitask-scripts/lib/headless_prerenders.sh` —
+- `.aitask-scripts/lib/headless_prerenders.sh`:
   `ait_headless_prerender_dirs()` and `ait_headless_extra_files()`
   (covered in §1e).
-- `.aitask-scripts/lib/agent_skills_paths.sh` — `agent_skill_root()`
+- `.aitask-scripts/lib/agent_skills_paths.sh`: `agent_skill_root()`
   and `agent_shared_skills_root()` cases (covered in §1b).
 
 ### 1d. Write the per-agent stub
@@ -194,12 +194,12 @@ invocation independent of its siblings on the same physical root, but
 its own file location has to be decided (agy: t835) before this step
 can be done.
 
-> **Don't substitute runtime checks for prerendering.** It is tempting
+> Don't substitute runtime checks for prerendering. It is tempting
 > to write a single shared stub body with `{% if agent == "agy" %}` /
 > `{% if agent == "codex" %}` branches. The framework explicitly
 > rejected that approach (recorded in
 > `aitasks/archived/t834_extend_profile_rendering_with_agent_suffix.md`). The per-agent
-> prerender is load-bearing — it is how each agent gets agent-specific
+> prerender is load-bearing: it is how each agent gets agent-specific
 > tool names, paths, and workflow branches without conditional bloat in
 > skill bodies. Extend the prerender mechanism; do not collapse to
 > runtime checks.
@@ -207,8 +207,8 @@ can be done.
 ### 1e. Pre-rendered headless variants (if applicable)
 
 Skills that ship as headless (`prerender_for_headless: true` in the
-`.j2`, paired with a `headless: true` profile — today: `aitask-pickrem`
-and `aitask-pickweb` with the `remote` profile) get their rendered
+`.j2`, paired with a `headless: true` profile; today these are
+`aitask-pickrem` and `aitask-pickweb` with the `remote` profile) get their rendered
 output committed to git so they work on machines where `ait setup` has
 not run.
 
@@ -223,7 +223,7 @@ When you add a new shared-root agent:
    and `ait-git-remote-<agent>-/` closures.
 
 2. Add the four agent-suffixed dirs to `ait_headless_prerender_dirs()` in
-   `.aitask-scripts/lib/headless_prerenders.sh` **and** to `.gitignore`'s
+   `.aitask-scripts/lib/headless_prerenders.sh` and to `.gitignore`'s
    negation block:
    ```
    !.agents/skills/aitask-pickrem-remote-<agent>-/
@@ -249,7 +249,7 @@ added there; the `PRERENDER_ORPHAN` guard covers only dirs listed by
 ### 1f. Regenerate tests and goldens
 
 Per `aidocs/framework/skill_authoring_conventions.md`, any change touching the
-rendering pipeline must regenerate goldens in the **same commit** as the
+rendering pipeline must regenerate goldens in the same commit as the
 source edit. Specifically:
 
 - The per-skill `tests/test_skill_render_aitask_*.sh` files assert
@@ -262,7 +262,7 @@ source edit. Specifically:
   makes (see §11a).
 - `tests/test_skill_template.sh` has explicit assertions for
   `agent_skill_dir`, `agent_shared_skills_root`, and `rewrite_ref` per
-  agent — extend them with the new agent's expected values.
+  agent; extend them with the new agent's expected values.
 - Pre-rewrite goldens in `tests/fixtures/skills/**` are agent-invariant
   and do NOT change.
 
@@ -283,7 +283,7 @@ bash tests/test_headless_prerender_delivery.sh
 ### 1g. Canonical reference
 
 The full canonical pattern for stubs lives in
-`aidocs/framework/stub-skill-pattern.md` — read it for the stub body templates per
+`aidocs/framework/stub-skill-pattern.md`. Read it for the stub body templates per
 agent surface, the resolver-key convention, the argument-forwarding
 contract, and the reference-resolution rules for `.j2` cross-skill
 refs. This section is the *adding-a-new-agent* checklist; that doc is
@@ -296,7 +296,7 @@ the *what each stub must look like* spec.
 The "agent identity layer" is the single source of truth for what agent
 names exist, which CLI binary each one shells out to, and which flag is
 used to pass the model id. Adding a new agent here is the prerequisite
-for everything below — `aitask_codeagent.sh`, `aitask_skillrun.sh`,
+for everything below: `aitask_codeagent.sh`, `aitask_skillrun.sh`,
 stats, the picker UI, and the verified/usage trackers all parse agent
 strings through this layer.
 
@@ -334,7 +334,7 @@ get_model_flag() {
 ```
 
 If the agent string format diverges (e.g. accepts a different model-id
-character set), update the regex in `parse_agent_string` too — but the
+character set), update the regex in `parse_agent_string` too. The
 default `^[a-z]+/[a-z0-9_]+$` covers most real CLIs.
 
 ### 2b. Other `SUPPORTED_AGENTS` arrays (kept in lockstep)
@@ -350,13 +350,13 @@ per-agent table or tuple, for a self-contained iteration list or lookup:
 | `.aitask-scripts/aitask_usage_update.sh` | Usage writer, mirror of verified_update (`bump-usage`) |
 | `.aitask-scripts/aitask_add_model.sh` | `add-json` / `promote-config` / `record-supersession` / `promote-default-agent-string` input validation. Holds only *manually registered* agents (today `claudecode codex`). A CLI-discovered agent like opencode is left out: registration and promotion (`add-json`, `promote-config`, `promote-default-agent-string`) refuse it in `validate_agent`, while `record-supersession` accepts it so its model lineage can be recorded (§10) |
 | `.aitask-scripts/lib/stats_data.py` | `load_model_cli_ids()` and `load_verified_rankings()` / `load_usage_rankings()` agent loops |
-| `.aitask-scripts/lib/config_utils.py` | `MODEL_FILES` — the per-agent registry path map (§3, §4) |
-| `.aitask-scripts/lib/agent_keys.py` | `AGENT_KEYS` — the pane agent key, i.e. the CLI binary basename (`claude`, `codex`, `opencode`); the pane-identity counterpart of `get_cli_binary` (§7) |
-| `.aitask-scripts/lib/agent_sessions.py` | `_ARGV0_AGENT_KIND` — argv0 → canonical agent name, used to recover blank session / freeze records |
+| `.aitask-scripts/lib/config_utils.py` | `MODEL_FILES`: the per-agent registry path map (§3, §4) |
+| `.aitask-scripts/lib/agent_keys.py` | `AGENT_KEYS`: the pane agent key, i.e. the CLI binary basename (`claude`, `codex`, `opencode`); the pane-identity counterpart of `get_cli_binary` (§7) |
+| `.aitask-scripts/lib/agent_sessions.py` | `_ARGV0_AGENT_KIND`: argv0 → canonical agent name, used to recover blank session / freeze records |
 
-Adding a new agent means adding it to **all** of these in the same
+Adding a new agent means adding it to all of these in the same
 commit (`aitask_add_model.sh` only if the agent's models are registered
-by hand) — the verifier (`./.aitask-scripts/aitask_skill_verify.sh`) does
+by hand). The verifier (`./.aitask-scripts/aitask_skill_verify.sh`) does
 not currently cross-check these arrays against each other; tests are
 the safety net (see §11).
 
@@ -366,9 +366,9 @@ the safety net (see §11).
 code-agent attribution flow calls to convert raw runtime metadata
 (`--agent claudecode --cli-id claude-opus-4-7`) into the canonical
 agent string (`claudecode/opus4_7`). Beyond the `SUPPORTED_AGENTS`
-update from §2b, no agent-specific branching exists — the script reads
+update from §2b, no agent-specific branching exists: the script reads
 `models_<agent>.json` and looks for an exact `cli_id` match. The only
-opt-in agent-specific behavior today is **opencode suffix matching**
+opt-in agent-specific behavior today is opencode suffix matching
 (a registry `cli_id` of `<provider>/<id>` matches a detected bare `<id>`); document any new normalization rule the
 new agent needs here if it deviates from the exact-match default.
 
@@ -379,7 +379,7 @@ new agent needs here if it deviates from the exact-match default.
 Each first-class agent has a `aitasks/metadata/models_<agent>.json`
 file listing the models the agent supports, along with `cli_id`,
 `name`, optional `status`, `notes`, and the per-skill `verified` starting
-scores. The usage and verified-score counters are **not** in this file:
+scores. The usage and verified-score counters are not in this file:
 they live on the `aitask-stats` branch as `<agent>.json`, keyed by model
 `name` (`model_stats_store.md`). The store accepts any agent name matching
 `[a-z][a-z0-9]*`, so a new agent needs no store change and no counter keys
@@ -395,17 +395,17 @@ When adding a new agent:
    "Unknown model …" once the file exists) until the file exists and
    names the model.
 2. The file is read by:
-   - `lib/agent_string.sh::get_cli_model_id` (jq) — translates a `name`
+   - `lib/agent_string.sh::get_cli_model_id` (jq): translates a `name`
      to the raw `cli_id` for invocation
    - `lib/config_utils.py::MODEL_FILES` (re-exported by
-     `lib/agent_model_picker.py`) — picker and headless catalog
+     `lib/agent_model_picker.py`): picker and headless catalog
      registration (`load_all_models`)
    - `lib/stats_data.py::load_model_cli_ids` and
      `load_verified_rankings` / `load_usage_rankings` (the rankings merge
      in the branch counters via `model_stats_store.overlay_rows`; any new
      reader of counters must do the same, never read them from the file)
    - `aitask_add_model.sh` for `add-json` mutation
-   - `lib/model_supersessions.json` / `lib/model_supersession.py` —
+   - `lib/model_supersessions.json` / `lib/model_supersession.py`:
      per-agent supersession lineage (the `ait upgrade` model-upgrade
      offers), written by `aitask_add_model.sh promote-config` and
      `record-supersession`; add
@@ -504,7 +504,7 @@ if match:
 ```
 
 Only add these branches if the default behavior produces ugly or
-ambiguous output — most agents do fine with the fallback.
+ambiguous output. Most agents do fine with the fallback.
 
 ---
 
@@ -575,7 +575,7 @@ and call it from §6a. Skip the helper if the bare `cli_id` is already
 human-readable.
 
 Also touch:
-- The header comment at the top of `aitask_codeagent.sh` — list the new
+- The header comment at the top of `aitask_codeagent.sh`: list the new
   agent in the "Supports Claude Code, …" sentence and the agent-string
   example.
 - The `--help` text near the bottom (`Agent string format: …`) and the
@@ -589,7 +589,7 @@ Also touch:
 --agent-string <a>/<m> -- <args>` to the right CLI invocation. Add a
 new branch to the `case "$PARSED_AGENT"` block that builds the per-agent
 launch command (mirror of §6c). The header docstring also lists the
-recognized agents — keep it in sync.
+recognized agents; keep it in sync.
 
 ---
 
@@ -625,10 +625,11 @@ authoring spec.
 ### 7b. Monitor readiness, composer geometry and workflow phase
 
 Prompt patterns only say "a dialog is up". Whether an agent pane is busy,
-at rest, or holding typed text — which gates the review loop, the shadow
-agent and Enter injection — is decided by per-agent screen geometry in
-four more modules. Each reads the agent's TUI as rendered by a specific
-CLI version, so every value here is **measured live**, never guessed.
+at rest, or holding typed text is decided by per-agent screen geometry in
+four more modules, and that state gates the review loop, the shadow
+agent and Enter injection. Each module reads the agent's TUI as rendered
+by a specific CLI version, so every value here is measured live, never
+guessed.
 
 - `.aitask-scripts/monitor/review_loop.py`
   - composer / working regexes and geometry constants (e.g.
@@ -637,24 +638,24 @@ CLI version, so every value here is **measured live**, never guessed.
   - `_<agent>_state()` and `_<agent>_ready()`, registered in
     `SHADOW_STATE_DETECTORS` and `SHADOW_READY_DETECTORS` (the
     minimonitor refuses to arm a shadow whose key is missing);
-  - `REVIEW_LOOP_AGENTS` — gated on a live boundary measurement ("measure,
+  - `REVIEW_LOOP_AGENTS`, gated on a live boundary measurement ("measure,
     then widen");
   - `PAYLOAD_GRAMMAR_AGENTS` plus a `_<agent>_payload()` branch in
     `composer_payload()`. The dispatch falls through to
     `_opencode_payload` for any key that is not claude or codex, so
     adding a key without its own branch silently uses OpenCode's grammar;
   - `NATIVE_DIALOG_BOUNDARIES` / `DELIBERATELY_UNANCHORED_KINDS` entries
-    for every prompt kind the agent can report — the completeness guard in
-    `tests/test_review_loop.py` enforces this.
-- `.aitask-scripts/lib/shadow_approval.py` — `RE_<AGENT>_*` lookups via
+    for every prompt kind the agent can report (the completeness guard in
+    `tests/test_review_loop.py` enforces this).
+- `.aitask-scripts/lib/shadow_approval.py`: `RE_<AGENT>_*` lookups via
   `_pattern(agent, name)` and the per-agent branches in `parse_capture()`
   for the question widget and permission dialog; without them the new
   agent's dialogs read as `no_dialog`.
-- `.aitask-scripts/lib/workflow_phase.py` — `QUESTION_BLOCK_BOUNDARIES` /
+- `.aitask-scripts/lib/workflow_phase.py`: `QUESTION_BLOCK_BOUNDARIES` /
   `QUESTION_BLOCK_STRATEGIES`, `QUESTION_WIDGET_KINDS` and
   `NATIVE_KIND_PHASE`; an agent with no entries degrades to the
   ledger-only phase.
-- `.aitask-scripts/monitor/agent_submit.py` — no per-agent table; it
+- `.aitask-scripts/monitor/agent_submit.py`: no per-agent table; it
   reaches the agent through `review_loop.shadow_state` /
   `review_loop.composer_payload` and its own `payload_matches`. Only the
   wrap / hyphen-break handling in `payload_matches` is agent-specific,
@@ -662,8 +663,8 @@ CLI version, so every value here is **measured live**, never guessed.
   `_<agent>_payload` in `review_loop.py` sets; revisit it if the new
   composer wraps differently.
 
-These are also the sites to re-measure when an **existing** agent's CLI
-changes its TUI (see §24).
+These are also the sites to re-measure when the CLI of an agent that is
+already supported changes its TUI (see §24).
 
 ---
 
@@ -697,12 +698,12 @@ root_map = {
 }
 ```
 
-The auto-rerender loop uses the **agent name passed to
-`aitask_skill_render.sh --agent`** (the short name like `claude`,
+The auto-rerender loop uses the agent name passed to
+`aitask_skill_render.sh --agent` (the short name like `claude`,
 `codex`), NOT the canonical `agent_string.sh` name (`claudecode`,
 `codex`, `opencode`). Match the convention used by the renderer.
 
-**Shared-root agents:** the rendered dir of an agent with
+For shared-root agents, the rendered dir of an agent with
 `AGENT_SHARED_SKILLS_ROOT` true is `aitask-pickrem-remote-<agent>-/`, but
 `_pickrem_rendered_paths` globs `<root>/aitask-pickrem-remote-/` for every
 agent, so it stages nothing for codex today (t2500 tracks the fix, which
@@ -732,7 +733,7 @@ Also update the comment one line above (`# AI Agent config directories
 
 If the new agent shares a directory with an existing one (e.g. agy
 shares `.agents/skills/` with codex), the existing `.agents/skills/*`
-branch already covers it — no edit needed here.
+branch already covers it, so no edit is needed here.
 
 If the agent has its own top-level instruction file (a `<NAME>.md` like
 `CLAUDE.md` / `AGENTS.md`), also add its basename to the instruction-file
@@ -759,10 +760,10 @@ CLI-discovered).
 Decide whether the new agent's models come from `aitask add-model`
 (manual) or from `aitask-refresh-code-models` (automated discovery) and
 document the choice in the help text alongside the existing opencode
-note. A CLI-discovered agent stays **out** of the array, like opencode, and
+note. A CLI-discovered agent stays out of the array, like opencode, and
 needs the matching special cases instead:
 
-- `validate_agent()` — the opencode carve-out and its refusal messages;
+- `validate_agent()`: the opencode carve-out and its refusal messages;
 - `cmd_record_supersession`'s `validate_agent "$agent" --allow-opencode`
   call: an internal argument, not a user flag, that lets a
   CLI-discovered agent's lineage be recorded;
@@ -805,7 +806,7 @@ bash tests/test_contribute.sh
 The §1 (skill rendering) layer carries an additional test footprint
 that is hit on every agent add/remove:
 
-**Per-skill render tests** — one file per user-invokable skill, each
+The per-skill render tests are one file per user-invokable skill, each
 hard-coding the full agent set:
 
 ```
@@ -835,7 +836,7 @@ are rewritten to the new agent's root. `test_skill_render_task_workflow.sh`
 has only the `AGENTS=` array and its `for agent in "${AGENTS[@]}"` loops,
 with no stub block; extending `AGENTS=` is enough there.
 
-**Framework-level skill tests** — touch the renderer / verifier itself:
+The framework-level skill tests touch the renderer / verifier itself:
 
 ```
 tests/test_skill_template.sh           # agent_skill_root / agent_shared_skills_root / rewrite_ref
@@ -853,8 +854,8 @@ or the stub-path mapping directly.
 
 ## 12. Wrapper templates (`aitask_audit_wrappers.sh`)
 
-For agents that ship as **wrappers around the Claude Code source of
-truth** (today: Codex CLI, OpenCode), `aitask_audit_wrappers.sh`
+For agents that ship as wrappers around the Claude Code source of
+truth (today: Codex CLI, OpenCode), `aitask_audit_wrappers.sh`
 renders and applies the per-agent stub `SKILL.md` (or `.md` command)
 from a template embedded in the script.
 
@@ -872,7 +873,7 @@ Adding a new agent that needs its own wrapper tree (e.g. a
 `<agent>/commands/<skill>.<ext>` flavor) requires:
 
 1. Add the tree name to the `tree in agents opencode-skill …` list in
-   `cmd_discover()` **and** in `cmd_parity()`.
+   `cmd_discover()` and in `cmd_parity()`.
 2. Add a `wrapper_path()` case mapping the tree to its on-disk path, and a
    `tree_root()` case naming the directory that holds it (both read a new
    `readonly TREE_<NAME>` constant), plus a `list_wrapper_skills()` case
@@ -881,7 +882,7 @@ Adding a new agent that needs its own wrapper tree (e.g. a
 3. Add a `render_<tree>_<kind>()` function emitting the stub body.
 4. Add a `cmd_render_wrapper()` case routing the tree to the renderer.
 
-**Cross-tree parity is the enforced invariant.** Every wrapper tree must carry
+Cross-tree parity is the enforced invariant: every wrapper tree must carry
 the same set of skills; `./.aitask-scripts/aitask_audit_wrappers.sh parity`
 reports `PARITY_GAP:<tree>:<skill>` when one tree is missing a skill the others
 have, and `ORPHAN:<skill>` when a wrapper has no source-of-truth
@@ -890,7 +891,7 @@ mandated pre-commit check) and asserted as Test 0 of
 `tests/test_opencode_setup.sh`. A tree whose root directory is absent is treated
 as "that agent is not installed here" and dropped from the comparison, so a
 Claude-only consumer project still passes. Wiring a new tree into `cmd_parity()`
-is therefore what makes it guarded rather than merely writable — skipping step 1
+is therefore what makes it guarded rather than merely writable; skipping step 1
 leaves the new tree free to drift silently (t1325).
 
 5. Add the tree to the Trees table in `usage()`.
@@ -905,7 +906,7 @@ leaves the new tree free to drift silently (t1325).
 `render_agents_skill()`, `render_opencode_skill()` and
 `render_opencode_command()` each branch on `_skill_is_templated()`. Templated skills (those with a
 `.claude/skills/<skill>/SKILL.md.j2` entry-point) emit a
-profile-aware **stub** (resolve profile → run renderer → Read-and-follow
+profile-aware stub (resolve profile → run renderer → Read-and-follow
 the per-profile rendered file). Non-templated skills emit a legacy
 "Source of Truth" stub pointing at the Claude SKILL.md, with optional
 per-agent "If you are <Agent> CLI: read <agent>_tool_mapping.md" lines.
@@ -929,12 +930,12 @@ When adding an agent, decide which template you need:
   agent needs a per-agent tool-mapping prereq doc, add an "**If you
   are <Agent> CLI:** read `.agents/skills/<agent>_tool_mapping.md`"
   line in `render_agents_skill()` (mirroring how Codex is wired
-  today) — see §16.
+  today); see §16.
 
 ### 12c. Stub-refresh discipline
 
-Editing any of the `render_*` functions affects **future renders only**
-— stubs already committed to git keep their old content. After such a
+Editing any of the `render_*` functions affects future renders only.
+Stubs already committed to git keep their old content. After such a
 change, re-apply each affected wrapper:
 
 ```bash
@@ -952,7 +953,7 @@ agent suffix changes.
 
 `aitask_audit_wrappers.sh::touchpoint_file()` enumerates the
 permission/policy files that gate aitasks helper scripts across
-supported agents. The numbering is **kept stable** even when
+supported agents. The numbering is kept stable even when
 touchpoints are retired so callers that pass numeric IDs don't
 silently shift to a different file.
 
@@ -970,9 +971,9 @@ Current touchpoints:
 
 When adding an agent:
 
-1. Pick the next free numeric ID (do **not** reuse a retired ID — keep
+1. Pick the next free numeric ID (do not reuse a retired ID; keep
    them stable too). Add the file path in `touchpoint_file()`.
-2. Add a matching case to `helper_present_in_touchpoint()` **and** to
+2. Add a matching case to `helper_present_in_touchpoint()` and to
    `helper_allowed_in_touchpoint()` (its ID → matcher-kind map), and teach
    `lib/allowlist_effective.py` the new kind if the file format is new.
 3. Add the apply-side helper (e.g. a per-agent `insert_…_line()`) and
@@ -980,29 +981,29 @@ When adding an agent:
 4. Add the ID to all three `for touchpoint in 1 3 4 6 7; do …` loops:
    two in `cmd_audit_helper_whitelist()` (the FORBIDDEN and MISSING
    passes) and one in `cmd_apply_helper_whitelist()`.
-   (`cmd_touchpoints()` needs no edit — it derives the live set by
+   (`cmd_touchpoints()` needs no edit: it derives the live set by
    probing `touchpoint_file()` up to `TOUCHPOINT_ID_MAX`; raise that
    constant only if an ID ever exceeds it.)
 5. Update the Touchpoints table in `usage()`, and the touchpoint table
    in `.claude/skills/aitask-audit-wrappers/SKILL.md` (pinned by Test 5 of
    the contract test in step 8).
 6. Update the `Current touchpoints:` block in this section.
-7. Update **both** halves of
+7. Update both halves of
    `aidocs/framework/aitasks_extension_points.md` "Adding a new helper
-   script": the touchpoint table **and the `N-touchpoint` count in the
-   prose sentence below it** (and the `1, 3, 4, 6, 7` ID list in that
+   script": the touchpoint table and the `N-touchpoint` count in the
+   prose sentence below it (and the `1, 3, 4, 6, 7` ID list in that
    section's prose). The count is the half that has silently
-   gone stale before — it survived the gemini retirement at 7 while the
+   gone stale before: it survived the gemini retirement at 7 while the
    table dropped to 5 (t1717).
 8. Update the live-ID list asserted by
    `tests/test_touchpoint_count_contract.sh`, which pins every surface
-   above against `aitask_audit_wrappers.sh touchpoints`. It fails until
-   you do — that is the point.
+   above against `aitask_audit_wrappers.sh touchpoints`. It is meant
+   to fail until you do.
 
-When **retiring** an agent's touchpoint(s): zero out the cases (no
-reuse) and drop the IDs from the iteration loops only — leave the
+When retiring an agent's touchpoint(s), zero out the cases (no
+reuse) and drop the IDs from the iteration loops only. Leave the
 numeric slots vacant. Steps 6-8 above apply unchanged: the
-`Current touchpoints:` block, the table **and its prose count** in
+`Current touchpoints:` block, the table and its prose count in
 `aitasks_extension_points.md`, and the guard test's live-ID list all
 shrink with the set. Skipping the prose count is exactly what left a
 stale "7-touchpoint" behind when gemini's two were retired.
@@ -1071,7 +1072,7 @@ Non-templated wrappers for codex (and future shared-root agents) read
 per-agent tool-mapping docs (and plan-mode prereq docs where an agent
 needs them) from `.agents/skills/`:
 
-- `.agents/skills/codex_tool_mapping.md` — codex-specific tool-name
+- `.agents/skills/codex_tool_mapping.md`: codex-specific tool-name
   translations from the Claude source (e.g., what `Read` maps to).
 
 `render_agents_skill()` emits "If you are <Agent> CLI: read
@@ -1093,7 +1094,7 @@ When adding an agent that needs per-agent prereqs:
    `ait_headless_extra_files()` in `.aitask-scripts/lib/headless_prerenders.sh`
    (today it ships `.agents/skills/codex_tool_mapping.md`).
 
-An agent with its **own** root keeps its helper docs there instead:
+An agent with a root of its own keeps its helper docs there instead:
 OpenCode's `.opencode/skills/opencode_tool_mapping.md` and
 `.opencode/skills/opencode_planmode_prereqs.md` are @-included by
 `render_opencode_skill()` / `render_opencode_command()`, and they have
@@ -1105,12 +1106,12 @@ the now-dangling references.
 
 ## 17. Setup CLI orchestration (`aitask_setup.sh`)
 
-`.aitask-scripts/aitask_setup.sh` runs `ait setup` for the user — it
+`.aitask-scripts/aitask_setup.sh` runs `ait setup` for the user. It
 detects which agent CLIs are installed on PATH and invokes a per-agent
 setup function for each one found (`setup_codex_cli`, via the
 `setup_codex_agent` wrapper; `setup_opencode`). Claude's
 `setup_claude_code` always runs. The lightest worked example is
-**`setup_opencode`**: skills + commands + instructions + one JSON
+`setup_opencode`: skills + commands + instructions + one JSON
 settings merge. Codex is the heaviest (SessionStart hook in
 `config.toml`, the `aitask_questions` server decision, `apply_codex_config`,
 `merge_codex_rules`, and the headless prerender sync +
@@ -1187,7 +1188,7 @@ it. (Codex's block is wrapped in `setup_codex_agent`, which also runs the
 ### 17e. Helper-doc copy-loop tuple
 
 If the new agent ships helper docs (§16), add them to the matching copy
-loop in its setup function — **one of three lockstep sites**; the sites,
+loop in its setup function. That loop is one of three lockstep sites; the sites,
 tuples and conditions are listed once, in §21.
 
 ### 17f. Agent_type docstring comment
@@ -1208,8 +1209,8 @@ auto-stage at the end of `ait setup`) and the dirty-baseline snapshot.
 If the new agent has a top-level runtime dotdir (e.g. `.codex/`,
 `.opencode/`) or a root-level instructions or config file (e.g.
 `AGENTS.md`, `CLAUDE.md`, `opencode.json`), append the corresponding
-entries here. The base list is **duplicated in
-`install.sh::_install_framework_paths()`** — see §18e and §22.
+entries here. The base list is duplicated in
+`install.sh::_install_framework_paths()` (see §18e and §22).
 
 ## 18. Install staging (`install.sh`)
 
@@ -1258,7 +1259,7 @@ install_seed_<agent>_config
 ### 18d. Helper-doc copy-loop tuple
 
 If the new agent ships helper docs (§16), add them to the copy loop in
-its staging function — **one of three lockstep sites**; see §21.
+its staging function. That loop is one of three lockstep sites; see §21.
 
 ### 18e. Framework-paths list (`_install_framework_paths`)
 
@@ -1268,8 +1269,8 @@ its staging function — **one of three lockstep sites**; see §21.
 additionally lists `install.sh` and the CI files. `install.sh` runs
 stand-alone via `curl|bash` before extraction and cannot source a shared
 helper, so the duplication is intentional.
-`tests/test_install_upgrade_dirty_baseline.sh` pins the two. **If you
-change one, change the other.**
+`tests/test_install_upgrade_dirty_baseline.sh` pins the two. If you
+change one, change the other.
 
 ### 18f. Headless prerender delivery
 
@@ -1295,7 +1296,7 @@ Modeled on the codex build step ("Build codex skills directory from
 .agents/skills"). For shared-root agents
 (those whose `agent_shared_skills_root` returns `true`, i.e. whose
 `agent_skill_root` is `.agents/skills`),
-the codex step already covers them — no additional step needed.
+the codex step already covers them, so no additional step is needed.
 
 For agents with their own root (current example: opencode, "Build
 opencode skills directory from .opencode/skills"): add a dedicated step
@@ -1308,15 +1309,15 @@ covered once they are listed there.
 
 ### 19b. Helper-doc copy-loop tuple
 
-The helper-doc copy loop inside the agent's build step is **one of
-three lockstep sites** — see §21.
+The helper-doc copy loop inside the agent's build step is one of
+three lockstep sites; see §21.
 
 ### 19c. Tarball assembly
 
 The "Create release tarball" step lists
 all staging dirs that get bundled into
 `aitasks-<version>.tar.gz`. If the new agent introduces new
-top-level staging dirs (rare — most agents reuse `codex_skills/` via
+top-level staging dirs (rare, since most agents reuse `codex_skills/` via
 the shared-root mechanism), add them to the `tar -czf ...` argument
 list.
 
@@ -1360,9 +1361,9 @@ and it is also policy touchpoint 6 (§13).
 
 ## 21. Helper-doc copy-loop fan-out (3 sites in lockstep)
 
-Per-agent helper docs (§16) are copied by **three independent copy
-loops per agent root**, which must carry the same file list. Adding a
-new agent that ships helper docs requires editing **all three** of its
+Per-agent helper docs (§16) are copied by three independent copy
+loops per agent root, which must carry the same file list. Adding a
+new agent that ships helper docs requires editing all three of its
 set; removing one requires the inverse. This section is the one place
 the sites are listed; §17e, §18d and §19b point here.
 
@@ -1370,7 +1371,7 @@ Shared root (`.agents/skills/codex_tool_mapping.md`):
 
 | Site | Loop |
 |------|------|
-| `.aitask-scripts/aitask_setup.sh::setup_codex_cli()` | `for doc in codex_tool_mapping.md; do` — runs only when the stored release headless manifest is genuinely absent (a rejected lookup skips it too); with a manifest, the file ships through `ait_headless_extra_files()` (§1e) |
+| `.aitask-scripts/aitask_setup.sh::setup_codex_cli()` | `for doc in codex_tool_mapping.md; do`, which runs only when the stored release headless manifest is genuinely absent (a rejected lookup skips it too); with a manifest, the file ships through `ait_headless_extra_files()` (§1e) |
 | `install.sh::install_codex_staging()` | (same tuple) |
 | `.github/workflows/release.yml` (codex build step) | (same tuple) |
 
@@ -1386,7 +1387,7 @@ OpenCode's own root (`.opencode/skills/opencode_tool_mapping.md`,
 Each shared-root loop has a preceding "shared helper docs (codex)"
 comment that must be kept in sync with the tuple.
 
-The three sites are intentionally independent — the workflow runs at
+The three sites are intentionally independent: the workflow runs at
 build time, the install script runs at install time, and `ait setup`
 runs at user-setup time. None can source a shared helper.
 
@@ -1397,15 +1398,15 @@ If the new agent has a top-level runtime directory (e.g., `.codex/`,
 and appear in user repos, two parallel `check_paths` arrays must
 include `.<agent>/`:
 
-- `.aitask-scripts/aitask_setup.sh::_ait_framework_paths()` — see §17g.
-- `install.sh::_install_framework_paths()` — see §18e.
+- `.aitask-scripts/aitask_setup.sh::_ait_framework_paths()` (see §17g).
+- `install.sh::_install_framework_paths()` (see §18e).
 
 If the agent also introduces a root-level instructions or config file
 (`AGENTS.md`, `CLAUDE.md`, `opencode.json`), add it to the same two
 arrays.
 
-**Agents that share `.agents/skills/` via the shared-root mechanism
-in §1 typically do NOT need their own dotdir** — their rendered
+Agents that share `.agents/skills/` via the shared-root mechanism
+in §1 typically do not need their own dotdir: their rendered
 skills live under `.agents/skills/<skill>-<profile>-<agent>-/` and
 the `.agents/` entry already covers them. The dotdir convention is
 for agents with their own private root (`.claude/`, `.codex/`,
@@ -1413,8 +1414,8 @@ for agents with their own private root (`.claude/`, `.codex/`,
 
 ## 23. User-facing documentation & skill-closure files
 
-Adding or retiring an agent touches a layer of **prose** that the
-sections above do not — README/CLAUDE.md, the Hugo website, internal
+Adding or retiring an agent touches a layer of prose that the
+sections above do not: README/CLAUDE.md, the Hugo website, internal
 `aidocs/` reference docs, and skill-closure `.md` files that enumerate
 agent names. These do not break the framework if missed, but they
 diverge from reality and confuse users. The first sweep (geminicli
@@ -1423,37 +1424,37 @@ adds/removes are mechanical.
 
 ### 23a. Top-level docs
 
-- `README.md` — three current-state mentions of the supported-agent
+- `README.md`: three current-state mentions of the supported-agent
   set (the tagline, the "Multi-agent support" feature blurb, and the
-  Code Agent Skills documentation link). Use the **genericization
-  rule** below.
-- `CLAUDE.md` — "Working on Skills / Custom Commands" section. Three
+  Code Agent Skills documentation link). Use the genericization
+  rule below.
+- `CLAUDE.md`: "Working on Skills / Custom Commands" section. Three
   load-bearing references per agent:
   1. The `The framework also supports …` sentence listing the
      non-Claude agents.
-  2. The bulleted **dotdir list** (`.codex/`, `.opencode/`, …) under
-     that sentence — per-agent stub-surface description.
+  2. The bulleted dotdir list (`.codex/`, `.opencode/`, …) under
+     that sentence: the per-agent stub-surface description.
   3. The `skill_authoring_conventions.md` pointer's agent-tree list
      (`.agents/skills/`, `.opencode/skills/`, `.opencode/commands/`).
      The per-agent surface table itself lives in
      `stub-skill-pattern.md` §3g (§23c), not in CLAUDE.md.
-- `CHANGELOG.md` — append a new entry under the next pending release
+- `CHANGELOG.md`: append a new entry under the next pending release
   recording the add/remove. Do NOT rewrite historical entries.
 
 ### 23b. Genericization rule (load-bearing for prose stability)
 
-When the supported-agent set appears in **marketing / introductory /
-blurb prose** (README taglines, website overview / getting-started /
-skills-index intros, in-paragraph examples), do **not** enumerate the
+When the supported-agent set appears in marketing / introductory /
+blurb prose (README taglines, website overview / getting-started /
+skills-index intros, in-paragraph examples), do not enumerate the
 full list. Use the agent-set-agnostic phrasing instead:
 
 - Preferred: `Claude Code and all other supported coding agents`
 - Acceptable (when one or two anchors carry editorial weight):
   `Claude Code, Codex, and all other supported coding agents`
 
-**Why:** every fixed enumeration in prose is a churn site each time the
-agent set changes. Marketing-style enumerations have no normative
-value — the agent set IS the documentation only when each agent
+The rule exists because every fixed enumeration in prose is a churn
+site each time the agent set changes. Marketing-style enumerations have
+no normative value: the agent set IS the documentation only when each agent
 contributes an agent-specific code path / instruction.
 
 Apply the literal-enumeration rule (NOT the genericization rule) where
@@ -1478,13 +1479,13 @@ the list IS the documentation:
 
 ### 23c. Internal `aidocs/` reference docs
 
-These describe the **current state of the codebase**; outdated entries
+These describe the current state of the codebase; outdated entries
 mislead readers and the dep-walker. Audit per-agent rows on every
 add/remove:
 
 | File | Surface | Edit on add/remove |
 |---|---|---|
-| `aidocs/framework/aitasks_extension_points.md` | Helper-script whitelist touchpoint table **and the `N-touchpoint` count in the prose sentence below it** | Add/remove per-agent rows and update the count in the same edit; renumber **only** by leaving retired slots vacant (numbering is stable, so the highest ID is not the count). |
+| `aidocs/framework/aitasks_extension_points.md` | Helper-script whitelist touchpoint table and the `N-touchpoint` count in the prose sentence below it | Add/remove per-agent rows and update the count in the same edit; renumber only by leaving retired slots vacant (numbering is stable, so the highest ID is not the count). |
 | `aidocs/framework/model_reference_locations.md` | Inventory tables (model registry, supported agents) | Add/remove rows for `aitasks/metadata/models_<agent>.json` and the seed mirror. |
 | `aidocs/framework/stub-skill-pattern.md` | §3g per-agent surface table, §3b/§3d stub-form subsections, the §3f "one stub per (skill, agent surface)" count, the dep-walker reference-resolution roots list | Add/remove a row, a subsection, and the bare agent-root reference (`.<agent>` literal). |
 | `aidocs/issue_type_vocabulary_duplication.md` | "agent-identification only" seed file list | Add/remove the `seed/<agent>_instructions.seed.md` entry. |
@@ -1493,7 +1494,7 @@ add/remove:
 ### 23d. Skill-closure `.md` files (Claude-Code source, fan-out via rerender)
 
 Procedure files inside `.claude/skills/` closures that hardcode the
-agent enumeration must be edited at the **source**
+agent enumeration must be edited at the source
 (`.claude/skills/<skill>/`). For a skill rendered per profile (one with a
 `SKILL.md.j2`, or a closure skill such as `task-workflow` that a templated
 skill reaches), then refresh every profile via
@@ -1504,33 +1505,33 @@ variant (`<.claude|.opencode|.agents>/skills/<skill>-<profile>-[<agent>-]/`).
 Current sites (canonical list; after a removal, grep for the retired
 agent's names to confirm none remain, see §23g):
 
-- `.claude/skills/task-workflow/model-self-detection.md` — the
+- `.claude/skills/task-workflow/model-self-detection.md`: the
   "MUST be one of these exact strings" agent-identifier list.
-- `.claude/skills/task-workflow/satisfaction-feedback.md` — same shape
+- `.claude/skills/task-workflow/satisfaction-feedback.md`: same shape
   (Step 2 self-detection fallback).
-- `.claude/skills/task-workflow/plan-externalization.md` — the
+- `.claude/skills/task-workflow/plan-externalization.md`: the
   "Other supported coding agents (OpenCode, Codex CLI, …) do not have an
   internal plan-mode file" enumeration.
-- `.claude/skills/aitask-add-model/SKILL.md` — `--agent` validation
+- `.claude/skills/aitask-add-model/SKILL.md`: `--agent` validation
   list and the agent-options AskUserQuestion.
-- `.claude/skills/aitask-refresh-code-models/SKILL.md` — agent
+- `.claude/skills/aitask-refresh-code-models/SKILL.md`: agent
   filename pattern example, the git-add command line listing each
   `models_<agent>.json`, the research-URL bullets, and the model-
   naming-convention examples.
-- `.claude/skills/aitask-audit-wrappers/SKILL.md` — wrapper-tree
+- `.claude/skills/aitask-audit-wrappers/SKILL.md`: wrapper-tree
   enumeration, helper-whitelist touchpoint table, and the per-phase
   apply commands.
-- `.claude/skills/aitask-shadow/approval-advice.md` — the per-agent
+- `.claude/skills/aitask-shadow/approval-advice.md`: the per-agent
   adapter table; `aitask-shadow/plan-challenge.md` and
-  `aitask-shadow/concern-format.md` — `{% if agent == "opencode" %}`
+  `aitask-shadow/concern-format.md`: `{% if agent == "opencode" %}`
   branches and OpenCode-specific rules.
-- `.claude/skills/aitask-refresh-code-models/supersession-lineages.md` —
+- `.claude/skills/aitask-refresh-code-models/supersession-lineages.md`:
   per-agent lineage rules.
-- `.claude/skills/aitask-learn-skill/generate.md` — per-agent tree
+- `.claude/skills/aitask-learn-skill/generate.md`: per-agent tree
   detection.
-- `.claude/skills/aitask-gate-template/SKILL.md` — the
+- `.claude/skills/aitask-gate-template/SKILL.md`: the
   `for tree in agents opencode-skill opencode-command` loop.
-- `.claude/skills/aitask-docs-review/SKILL.md` — per-agent enumeration.
+- `.claude/skills/aitask-docs-review/SKILL.md`: per-agent enumeration.
 
 `aitask-add-model`, `aitask-refresh-code-models` and
 `aitask-audit-wrappers` are non-templated: they need only the source
@@ -1540,13 +1541,13 @@ with no authoring template).
 
 **Fan-out rule:** one source edit × 3 profiles × N agents = up to
 `3 × N` closure refreshes per source edit (e.g., 9 for the current
-claude/codex/opencode set). Always invoke the rerender driver —
+claude/codex/opencode set). Always invoke the rerender driver;
 never hand-edit a rendered `*-/` directory.
 
 ### 23e. Golden snapshots — closure-edit trigger
 
 Per `aidocs/framework/skill_authoring_conventions.md` and the CLAUDE.md
-"Regenerate goldens after any `.md.j2` or closure edit" rule, **any**
+"Regenerate goldens after any `.md.j2` or closure edit" rule, any
 edit to a closure `.md` file requires regenerating its goldens in
 the same commit. For each affected procedure listed in
 `WRAPPED_FILES_VARYING` (regenerate all three profiles) or
@@ -1564,7 +1565,7 @@ done
 ```
 
 Confirm with `bash tests/test_skill_render_task_workflow.sh`. Its Test 0
-also fails on a missing **or orphaned** golden, so do not generate goldens
+also fails on a missing or orphaned golden, so do not generate goldens
 for procedures outside those two lists (of the §23d `task-workflow`
 files, only `satisfaction-feedback.md` is listed).
 
@@ -1637,9 +1638,9 @@ If the grep flags anything outside this list, the sweep is incomplete.
 
 ## 24. Runtime coupling: re-auditing after an agent CLI upgrade
 
-Sections 1–23 are a **registration** checklist: where an agent's name,
+Sections 1–23 are a registration checklist: where an agent's name,
 paths and assets must be listed. This section is the complementary
-**behaviour** checklist: the sites that depend on how an agent's CLI
+behaviour checklist: the sites that depend on how an agent's CLI
 actually behaves (its flags, its TUI rendering, its config and storage
 formats). A new major version of an existing agent's CLI can break
 these without any change to the framework's agent lists, so walk them
@@ -1651,14 +1652,14 @@ whenever a supported agent's CLI changes its major version or its TUI.
 | Launch argv (flags, prompt passing, model selection) | `get_cli_binary` / `get_model_flag` (`lib/agent_string.sh`), `build_invoke_command` (`aitask_codeagent.sh`), the per-agent `case` in `aitask_skillrun.sh`, headless invocations of the pre-rendered variants | §2a, §6c, §6d, §1e |
 | Resume support | the `raw` / `batch-review` arm's `--resume-session` handling, `lib/agent_restore.py` | §6c |
 | Model discovery and id format | `aitask_opencode_models.sh` (parses the CLI's model listing), the `cli_id` shapes keyed by `lib/stats_data.py`, the suffix match in `aitask_resolve_detected_agent.sh`, `lib/model_supersession.py` | §2c, §3, §5 |
-| Config, permission and rules formats | the seeds (§20c, §20d), the setup merge helpers (§17c), and the touchpoint readers in `lib/allowlist_effective.py` (§13) — a format change must keep reader and writer in step | §13, §17c, §20 |
-| Skill, command and instruction discovery | the agent's skill / command roots (§1, §16) and how `.<agent>/instructions.md` is loaded (§17b, §20a) — verify inside a live session, not only by listing files | §1, §16, §17b |
-| TUI rendering | prompt patterns (§7) and readiness / composer geometry (§7b) — **re-measure from live captures**; a stale working-indicator pattern makes a busy agent read as at rest, the fail-open direction for Enter injection | §7, §7b |
+| Config, permission and rules formats | the seeds (§20c, §20d), the setup merge helpers (§17c), and the touchpoint readers in `lib/allowlist_effective.py` (§13); a format change must keep reader and writer in step | §13, §17c, §20 |
+| Skill, command and instruction discovery | the agent's skill / command roots (§1, §16) and how `.<agent>/instructions.md` is loaded (§17b, §20a); verify inside a live session, not only by listing files | §1, §16, §17b |
+| TUI rendering | prompt patterns (§7) and readiness / composer geometry (§7b). Re-measure them from live captures: a stale working-indicator pattern makes a busy agent read as at rest, the fail-open direction for Enter injection | §7, §7b |
 | Process identity | `AGENT_KEYS` (binary basename) in `lib/agent_keys.py`, `_ARGV0_AGENT_KIND` in `lib/agent_sessions.py`; check that any helper process the CLI now spawns (e.g. a background server) is not classified as an agent pane | §2b, §7 |
 | Install detection | `_is_agent_installed` (`command -v`) cannot tell versions apart, and two installs can shadow each other on `PATH`; any version-dependent argv must probe the binary that will actually run | §17a |
 | Runtime dotdir dependencies | e.g. `.opencode/package.json` pinning a plugin SDK version | §22 |
 
-**Probe safely.** Run the new CLI under a throwaway `HOME` / `XDG_*`
+Probe safely: run the new CLI under a throwaway `HOME` / `XDG_*`
 sandbox and in its most isolated mode, and do not submit prompts unless a
 model call is intended. A CLI may start a per-user background service or
 migrate shared on-disk state (as OpenCode 2.x does with its session

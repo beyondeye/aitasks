@@ -125,7 +125,7 @@ The shim detects that no aitasks project exists, downloads the latest release, i
 
 - **[Command Reference](https://aitasks.io/docs/commands/)** — Complete CLI reference for all `ait` subcommands.
 
-- **[Development Guide](https://aitasks.io/docs/development/)** — Architecture overview, directory layout, library scripts, and release process.
+- **[Development Guide](https://aitasks.io/docs/development/)** — Framework architecture, task and plan file formats, and the rules of subsystems such as gates and the merge mutex.
 
 ## 📄 License
 This project is licensed under the Apache License 2.0 with the Commons Clause condition.

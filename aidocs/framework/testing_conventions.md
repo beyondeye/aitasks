@@ -219,3 +219,52 @@ data is tracked on the code branch, so the worktree checkout already has
 `aitasks/` and `aiplans/` as ordinary directories, and the helper links nothing
 (it prints `LEGACY_MODE`, `aitask_init_data.sh:141-146`). A legacy worktree
 without the links is therefore not broken.
+
+## Running the suites
+
+`CLAUDE.md` § "Testing" is the reference for running the tests: bash tests run
+one file at a time, the file-backed counter opt-in for subshell bodies
+(`assert_counters_init` / `assert_counters_load`), the Python runner's pytest
+and `unittest` backends, the verdict line and why piping hides the exit status,
+the `AIT_TEST_WORKERS` / `AIT_TEST_PARALLEL` knobs, the dev tier and its
+two-part opt-out, and `--test-dir` versus a positional path. This section adds
+what it does not cover.
+
+### Which interpreter runs the Python suite
+
+`tests/run_all_python_tests.sh` gets its interpreter from `require_ait_python`
+(`lib/python_resolve.sh`). That takes the first executable candidate in this
+order: `$AIT_PYTHON`, the aitask venv's `~/.aitask/venv/bin/python` (the usual case), the framework
+wrapper `~/.aitask/bin/python3`, then the system `python3`. A `$AIT_PYTHON` that
+is set but not executable is skipped without a warning. The chosen interpreter
+must then meet the framework's minimum Python version, or the runner stops with
+an error; it does not fall through to the next candidate. Whether pytest and the
+parallel lane are used depends on what that interpreter can import, so a stale
+`$AIT_PYTHON` is the first thing to check when the runner does not see the
+pytest or pytest-xdist you installed.
+
+### When a test crashes its worker
+
+The parallel lane passes `--max-worker-restart 0`, so a worker process that dies is not replaced (see the
+header of `tests/run_all_python_tests.sh` for why a restart hangs under
+`--dist loadfile`). The crashed test is reported as failed, and test files still
+queued at the moment of the crash do not run in that lane. A worker that dies
+while collecting tests fails the run too, even though no test failed:
+`tests/lib/pytest_xdist_lane.py` fails the session on xdist's worker-down event.
+The serial carve-out still runs afterwards, and a lane failure is never masked
+by a clean carve-out. `tests/test_python_runner_worker_crash.sh` pins this.
+
+### Syntax-checking every script
+
+`bash -n a.sh b.sh` checks only `a.sh`: bash
+treats the other paths as arguments to the first script, so a broken second file
+still exits 0. Check each file separately, and keep the status so a wrapper can
+detect a failure:
+
+```bash
+rc=0
+for f in .aitask-scripts/*.sh; do
+  bash -n "$f" || { echo "FAIL: $f"; rc=1; }
+done
+[ "$rc" -eq 0 ]
+```

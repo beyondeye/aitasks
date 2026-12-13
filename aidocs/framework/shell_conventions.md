@@ -277,3 +277,17 @@ portability quirks (BSD vs GNU tooling) live in
 > unavailable; `wc -l` padding; `mktemp --suffix`; `base64 -D` vs `-d`): see
 > `aidocs/framework/sed_macos_issues.md`. After fixing one such bug, sweep the
 > tree for the whole class — these footguns travel in families.
+
+## Linting
+
+The top-level command scripts are linted with
+[ShellCheck](https://www.shellcheck.net/). This command covers
+`.aitask-scripts/aitask_*.sh` only, not the libraries under
+`.aitask-scripts/lib/`:
+
+```bash
+shellcheck .aitask-scripts/aitask_*.sh
+```
+
+Install it with `brew install shellcheck` (macOS), `sudo apt install shellcheck`
+(Ubuntu / Debian) or `sudo pacman -S shellcheck` (Arch Linux).

@@ -32,5 +32,5 @@ These skills live under [Skills]({{< relref "/docs/skills" >}}) (their canonical
 ## See also
 
 - User-facing skills: [Skills overview]({{< relref "/docs/skills" >}})
-- Framework architecture: [Development Guide]({{< relref "/docs/development" >}})
+- Framework architecture: [Framework Architecture]({{< relref "/docs/development/architecture" >}})
 - Skill authoring conventions: see "WORKING ON SKILLS / CUSTOM COMMANDS" in [CLAUDE.md](https://github.com/dario-bs/aitasks/blob/main/CLAUDE.md)

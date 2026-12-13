@@ -22,6 +22,15 @@ only**.
   redirects explicitly in Post-Review Changes (they break silently if
   missed).
 
+## Which page a change updates
+
+`aitasks/metadata/doc_update_guide.md` § "Change-kind → doc-area map" says
+which documentation page each kind of change updates, including that a new
+page under `website/content/docs/workflows/` also needs a hand-written bullet
+in the body list of `workflows/_index.md` (§ "Known footgun"). When you add a
+new top-level docs section, also add a link to it in the Documentation section
+of the repository's `README.md`.
+
 ## Concept pages (`website/content/docs/concepts/`)
 
 The concept-page rules live in the configured doc guide,

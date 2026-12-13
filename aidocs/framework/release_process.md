@@ -11,9 +11,8 @@ or in the release tarball, so a project that installs aitasks never gets them.
 which `ait setup` installs in a GitHub project. The commands they call
 (`ait changelog`, `ait release-notify`, `ait zip-old` and their libraries under
 `.aitask-scripts/`) do ship. The user-facing release how-to for any project is the website's
-Releases workflow page (`website/content/docs/workflows/releases.md`); the
-contributor steps summarised for the site are in
-`website/content/docs/development/_index.md` ("Release Process").
+Releases workflow page (`website/content/docs/workflows/releases.md`). The
+steps for this repository are documented only here, never on the site.
 
 ## Order of a release
 
