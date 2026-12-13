@@ -74,3 +74,30 @@ one slice of it. The rules every slice must respect:
 - New `tests/test_integration_resolver.sh`: inheritance from the parent for a child id; `NONE` without the preview variable and for undeclared tasks; a **legacy-mode fixture** where a hand-edited declaration resolves `NONE`; `ensure` cuts from `integration_base` in a fixture where base differs from target, is idempotent across re-runs, and refuses STALE / LOCKED; a non-default `integration_branch` resolves and is removed by `remove --branch`.
 - `bash tests/test_task_worktree_helper.sh`, `bash tests/test_merge_lock_broker.sh`, `bash tests/test_merge_lock_concurrency.sh` pass unchanged.
 - `shellcheck` on the three scripts. Trace any fixture helper before reusing it for the linked-worktree layout.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2510** id=2026-12-13T16:08:57Z.14f2eb854c9e03f480e42fa4 from=t2510 at=2026-12-13T16:08:57Z base=27f2f9e526020bd24d1b0211c34f746bd0e8f268 base_branch=main dirty=yes host=omg16
+>
+> | Design change requested by the user on 2026-12-13, after the t2510 plan and this
+> | task's description/plan were written (advisory context for planning this task —
+> | re-verify against the parent plan before acting on it).
+> | 
+> | The two workflow-written records `integration_intent` and `integration_landed`
+> | are to be CONSOLIDATED INTO ONE frontmatter field. The parent plan
+> | (aiplans/p2510_parent_integration_branch_for_child_tasks.md) and this task's
+> | "Shared design" block still describe two fields and say "five fields"; treat
+> | that as superseded: four fields in total (integration_branch, integration_base,
+> | integration_target, plus the one record).
+> | 
+> | The user did not specify the field's name or encoding. One shape that keeps the
+> | semantics of the plan's Final merge steps 3-4 and the Reconcile rule is a single
+> | record carrying a state, e.g. `integration_landing: <intent|landed> <full sha> @
+> | YYYY-MM-DD HH:MM` — "intent" written before the fast-forward, rewritten in place
+> | to "landed" after it; reconcile promotes intent to landed when the target
+> | contains the commit, or clears the field when it does not. That shape is a
+> | suggestion from the planning session, not a decision: t2510_1 owns the field
+> | and should settle name and encoding with the user.
+> | 
+> | For this task specifically: any place resolve / final-status would report landed-ness reads the single record and its state, not a separate integration_landed key.
