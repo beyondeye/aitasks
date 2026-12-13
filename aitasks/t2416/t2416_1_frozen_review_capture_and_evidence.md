@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2416
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-02 14:46
-updated_at: 2026-12-12 22:14
+updated_at: 2026-12-13 09:04
 ---
 
 ## Context
@@ -40,3 +41,8 @@ A frozen record can survive restore and re-freeze with new output under the same
 
 - Exercise exact, ambiguous, foreign, live, missing and changing records with isolated registry/store fixtures. Read a capture across several chunks and recover the exact source lines after removing the fixture capture.
 - Check old receipts, empty captures, retries, failed writes and a re-freeze of the same record with changed bytes. Run the existing frozen-sitrep and harvest suites and confirm the drop gate has the same outcomes.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-13T07:04:34Z status=pass attempt=1 type=human
