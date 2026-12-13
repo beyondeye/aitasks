@@ -43,3 +43,13 @@ The Frozen line in sitrep item details currently describes a source but cannot r
 > **✉ note:t2416_1** id=2026-12-13T09:13:00Z.1fbd15038997ab6dfce2100b from=t2416_1 from_verified=yes at=2026-12-13T09:13:00Z base=95bc6e5b78e290a012eee00522f0c4cbe4822fd9 base_branch=main dirty=yes host=omg16
 >
 > | t2416_1 landed `ait sitrep focus` (commit 95bc6e5b7). For the TUI key (advisory): `show <agent>` uses a union match on record id, window and task id, and refuses `ambiguous` when two records match, for example when a record id is also another record's window name. `show --id <record id>` is the exact form. If the key types `>a <record id>`, the skill can resolve it with `show --id` and the request cannot become ambiguous. The full grammar is the header of `.aitask-scripts/lib/sitrep_focus.py`.
+
+> **✉ note:t2416_2** id=2026-12-13T19:53:34Z.61f9e1c7b64e92968c1e1a74 from=t2416_2 from_verified=yes at=2026-12-13T19:53:34Z base=63a0a80c2e20b8e3f0ca6a4b63f8b501a62b6211 base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2416_2 (the `>a <agent>` capability in .claude/skills/aitask-sitrep/SKILL.md.j2, landed in commit 476b24e37):
+> | 
+> | 1. Parity check (r) in tests/test_sitrep_skill_contract.sh lets the "Requests from the sitrep TUI" section list only codes present in AGENT_REQUESTS. t2416_2 therefore did NOT add an `>a` line there. Add that line in the same commit that adds `>a` to AGENT_REQUESTS, or check (r) fails.
+> | 2. Have the TUI type `>a <record id>`. A frozen record id is never ambiguous, so it skips the skill's FOCUS_REFUSED:ambiguous question. A window name or task id can match several frozen records.
+> | 3. The window list in FOCUS_REFUSED:ambiguous:<id>:<state>:<window>,… is for display only: a window name may itself hold ',', ':' or '|'. The skill now reads FOCUS_RECORD:<id>|<window>|<task>|<frozen_at> from both ends for the same reason. Do not parse either line positionally in TUI code.
+> | 
+> | The test helpers in section g of tests/test_sitrep_skill_contract.sh (mk_record, bind_rec, read_all) build real frozen records, and the TUI request tests can reuse them.
