@@ -21,6 +21,17 @@
 #                             mutex whatever follows its base; --backfill-links
 #                             re-harvests one that predates the link lines, so
 #                             its receipt records them (a store no-op)
+#   record <id> ... --expect-sha256 <64 hex> --expect-lease <8 hex>
+#                             FOCUS-ONLY (t2416_1; passed only by
+#                             `ait sitrep focus harvest`, which holds the
+#                             record lease): bind the harvest to that capture
+#                             digest and that lease through its writes --
+#                             checked in plan before any write, in apply
+#                             before the store is loaded, before EVERY writer
+#                             launch (lease) and before the receipt (lease).
+#                             Best effort against subsequent writes: a writer
+#                             already running finishes its one atomic write.
+#                             Failures: capture_changed / lease_lost.
 #   all [--root <path>]       every record holding capture text (any state),
 #                             each into its own repository's store; passes
 #                             --backfill-links to every record (maintenance)
@@ -60,6 +71,7 @@
 #         | HARVEST_NONE:<src>|no_capture|nothing_found|already_harvested
 #                                  |sitrep_agent
 #         | HARVEST_FAILED:<src>|<reason>
+#                                  (focus-only: capture_changed, lease_lost)
 # Exit codes: 0 success (incl. NONE), 1 at least one harvest failed, 2 usage.
 #
 # Wire lines of `crashed` (stdout, one per event; read lib/sitrep_crash.py's
@@ -163,6 +175,11 @@
 # `banner` would otherwise draw at random. AITASK_SITREP_HARVEST_FAULT=<point>
 # (case:raw, case:files, case:item, receipt) fails the harvest at that point;
 # AITASK_SITREP_RAW_MAX lowers the raw-input cap (bytes).
+# AITASK_SITREP_HARVEST_APPLY_PAUSE_FIFO pauses INSIDE the Python `apply record`
+# worker, after its expected-identity checks and before the store is loaded:
+# it writes `apply:validated <pid>` to `<fifo>.reached`, then blocks reading the
+# fifo; AITASK_SITREP_HARVEST_APPLY_PAUSE_IGNORE_TERM=1 makes that paused worker
+# ignore SIGTERM (a writer that outlives its wrapper, t2416_1).
 
 set -euo pipefail
 
@@ -342,6 +359,14 @@ cmd_record() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --force|--backfill-links) flags+=("$1") ;;
+            --expect-sha256)
+                [[ "${2:-}" =~ ^[0-9a-f]{64}$ ]] \
+                    || err_usage "--expect-sha256 must be 64 lowercase hex"
+                flags+=("$1" "$2"); shift ;;
+            --expect-lease)
+                [[ "${2:-}" =~ ^[0-9a-f]{8}$ ]] \
+                    || err_usage "--expect-lease must be 8 lowercase hex"
+                flags+=("$1" "$2"); shift ;;
             *) err_usage "unknown argument: $1" ;;
         esac
         shift

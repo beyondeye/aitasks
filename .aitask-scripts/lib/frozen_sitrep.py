@@ -58,6 +58,12 @@ is bound to the record's current instance. Every other verdict (unknown,
 unharvested, unlinked, nothing) is skipped, so a missing hint is the
 fail-closed direction; the index never raises.
 
+SECOND CONSUMER (t2416_1). lib/sitrep_focus.py (`ait sitrep focus`) builds
+its own :class:`Evidence` from a classify-first read and calls :func:`derive`,
+through the public names :class:`Changed`, :func:`read_versioned` and
+:func:`read_todo_states`. A change to the evidence or derive contract changes
+its `show` output too.
+
 Stdlib only; no monitor or Textual import (lib/ never reaches into a TUI).
 """
 
@@ -173,6 +179,27 @@ def _read_versioned(path: str):
     if len(data) != ver[1]:
         raise _Changed(path)
     return data, ver
+
+
+#: Public names for a second consumer (lib/sitrep_focus.py, t2416_1).
+Changed = _Changed
+read_versioned = _read_versioned
+
+
+def read_todo_states(store_dir: str) -> tuple:
+    """``(items {num: state}, version, sha256)`` of ``<store_dir>/todo.md``,
+    read once and uncached -- the ``todo_reader`` contract of :func:`derive`.
+
+    Raises :class:`Changed` on a short read, FileNotFoundError when todo.md is
+    absent, and OSError / UnicodeDecodeError / the parser's error otherwise.
+    """
+    path = os.path.join(store_dir, "todo.md")
+    data, ver = _read_versioned(path)
+    if data is None:
+        raise FileNotFoundError(path)
+    parsed = sitrep_todo.parse_todo(data.decode("utf-8"), path)
+    items = {n: it.state for n, it in parsed.items.items()}
+    return items, ver, hashlib.sha256(data).hexdigest()
 
 
 # --- evidence ------------------------------------------------------------------

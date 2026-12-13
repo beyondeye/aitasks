@@ -73,6 +73,19 @@ base certifies; a certified receipt without links still short-circuits `record`
 lock-free (Drop's pre-kill harvest), and only `record --backfill-links` (the
 maintenance `all` pass) re-harvests it to record its links.
 
+THE FOCUS-ONLY WRITE GUARD (t2416_1). `record <id> --expect-sha256 <digest>
+--expect-lease <nonce>` -- passed ONLY by `ait sitrep focus harvest`
+(lib/sitrep_focus.py), which holds the record lease -- binds the harvest to
+one frozen instance and one capture through its writes. `plan` checks both
+before any receipt write or `WORK:`; `apply` checks both before it loads the
+store, re-checks the lease (record `frozen`, `op_nonce` == the nonce, its
+`op_owner_pid` alive) before EVERY writer launch (`Store(guard=)`), and once
+more right before the receipt. A failure is `HARVEST_FAILED:<id>|
+capture_changed` or `|lease_lost`. The guard is best effort against
+SUBSEQUENT writes: a writer already launched when the lease goes away runs to
+completion (one atomic, dedup-keyed store write). Without the flags nothing
+changes -- Drop's pre-kill harvest, `all` and the monitor's `h` never pass them.
+
 THE SITREP AGENT'S OWN RECORD (t2175_4) is never harvested: a record whose
 window matches SITREP_WINDOW_RE gets its receipt and `HARVEST_NONE:<id>|
 sitrep_agent`. Its screen only echoes the store, so harvesting it would feed
@@ -84,6 +97,7 @@ Exit codes: 0 success, 1 harvest failed (nothing promised; no receipt), 2 usage.
 from __future__ import annotations
 
 import argparse
+import errno
 import glob
 import hashlib
 import json
@@ -219,6 +233,7 @@ LOCAL_TOKEN_RE = re.compile(r"^t?(" + TASK_ID + r")$")
 XREF_TOKEN_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)#t?(" + TASK_ID + r")$")
 RECORD_RE = re.compile(r"^[0-9a-f]{8}$")
 RUN_RE = re.compile(r"^[0-9a-f]{16}$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 #: Line 1 of each retained file harvest writes beside a passage. The canonical
 #: banner and the three identity-key kinds; `capture_file_kind` is the one
@@ -301,6 +316,11 @@ def is_sitrep_window(name) -> bool:
 
 class HarvestFailure(Exception):
     """Harvest cannot complete. The message is the wire reason."""
+
+
+class GuardFailure(HarvestFailure):
+    """The focus-only write guard refused (t2416_1): never downgraded to a
+    warning by an optional step, unlike other HarvestFailures."""
 
 
 @dataclass
@@ -770,9 +790,12 @@ def resolve_project(name: str) -> str:
 class Store:
     """The writer, plus a read-only index of what the store already points at."""
 
-    def __init__(self, root: str, store_dir: str):
+    def __init__(self, root: str, store_dir: str, guard=None):
         self.root = root
         self.dir = store_dir
+        #: Called before every writer launch (the focus-only lease guard,
+        #: t2416_1); None everywhere else.
+        self.guard = guard
         self.capture_owners = {}     # hex -> [item nums]
         self.trails = set()
         self.items = {}
@@ -810,6 +833,8 @@ class Store:
         return 0
 
     def run(self, args: list, stdin: bytes = b"") -> list:
+        if self.guard is not None:
+            self.guard()
         env = dict(os.environ, AITASK_SITREP_DIR=self.dir)
         try:
             p = subprocess.run([WRITER, *args], input=stdin, capture_output=True,
@@ -1156,6 +1181,8 @@ class Harvest:
                                    wrapup=self._passage_ptr(passage, rng),
                                    origin=self.origin(b.task, b.commit),
                                    budget=self.ns_budget)
+        except GuardFailure:
+            raise
         except HarvestFailure as e:
             self.emit(f"HARVEST_WARN:{label}|next_sibling_failed:{_one_line(str(e))}")
             return
@@ -1307,6 +1334,10 @@ def _receipt_base(data: bytes, store_dir: str) -> list:
             f"cert={HARVEST_CERT}"]
 
 
+#: Public name for lib/sitrep_focus.py (t2416_1): the same certification base.
+receipt_base = _receipt_base
+
+
 def receipt_text(data: bytes, store_dir: str, triage=(), review=()) -> str:
     """The receipt: the certification base, then the link lines (t2337)."""
     lines = _receipt_base(data, store_dir) + [f"links={RECEIPT_LINKS}"]
@@ -1359,6 +1390,66 @@ def write_receipt(path: str, data: bytes, store_dir: str, triage=(),
         except OSError:
             pass
         raise HarvestFailure(f"receipt_unwritable:{e.strerror or e}") from None
+
+
+def _owner_alive(pid) -> bool:
+    """agent_sessions._pid_alive's rule: only ESRCH proves death."""
+    try:
+        pid = int(pid or 0)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except OSError as e:
+        return e.errno != errno.ESRCH
+    return True
+
+
+def check_lease(args, rec) -> None:
+    """The focus-only lease guard (t2416_1); a no-op without --expect-lease."""
+    nonce = getattr(args, "expect_lease", "") or ""
+    if not nonce:
+        return
+    if rec is None or rec.get("state") != "frozen" or rec.get("op_nonce") != nonce \
+            or not _owner_alive(rec.get("op_owner_pid")):
+        raise GuardFailure("lease_lost")
+
+
+def check_expected(args, rec, data) -> None:
+    """Both focus-only checks (t2416_1): the lease, then the capture digest.
+    A no-op when neither --expect-* flag was given."""
+    check_lease(args, rec)
+    want = getattr(args, "expect_sha256", "") or ""
+    if want and (data is None or hashlib.sha256(data).hexdigest() != want):
+        raise GuardFailure("capture_changed")
+
+
+def lease_guard(args):
+    """The Store guard for --expect-lease, or None (t2416_1)."""
+    if not getattr(args, "expect_lease", ""):
+        return None
+    return lambda: check_lease(args, load_record(args.id))
+
+
+def apply_test_pause() -> None:
+    """Test seam (test-only): AITASK_SITREP_HARVEST_APPLY_PAUSE_FIFO=<fifo>
+    pauses `apply record` right after the expected-identity checks passed and
+    before the store is loaded: it writes `apply:validated <pid>` to
+    `<fifo>.reached`, then blocks reading one line from the fifo. With
+    AITASK_SITREP_HARVEST_APPLY_PAUSE_IGNORE_TERM=1 the paused worker ignores
+    SIGTERM, so a test can hold a writer alive through a group's TERM grace."""
+    fifo = os.environ.get("AITASK_SITREP_HARVEST_APPLY_PAUSE_FIFO", "")
+    if not fifo:
+        return
+    if os.environ.get("AITASK_SITREP_HARVEST_APPLY_PAUSE_IGNORE_TERM", "") == "1":
+        import signal  # noqa: E402 - test seam only
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    with open(fifo + ".reached", "w", encoding="utf-8") as fh:
+        fh.write(f"apply:validated {os.getpid()}\n")
+    with open(fifo, encoding="utf-8") as fh:
+        fh.readline()
 
 
 def fault_point(point: str) -> None:
@@ -1422,6 +1513,8 @@ def cmd_plan(args) -> int:
             if rec is None:
                 return _final(f"HARVEST_NONE:{args.id}|no_record")
             path, data = read_capture(rec)
+            # The focus-only guard, before every plan-phase write and WORK:.
+            check_expected(args, rec, data)
             if not data:
                 return _final(f"HARVEST_NONE:{args.id}|no_capture")
             if is_sitrep_window(rec.get("window")):
@@ -1502,15 +1595,19 @@ def cmd_apply(args) -> int:
         f"run-{args.run}" if args.source == "banner" else "capture")
     try:
         root = os.path.realpath(args.root_canonical)
-        store = Store(root, os.path.join(root, STORE_NAME))
+        store = Store(root, os.path.join(root, STORE_NAME),
+                      guard=lease_guard(args) if args.source == "record" else None)
         capture_path, captured_at = "", ""
         if args.source == "record":
             rec = load_record(args.id)
             if rec is None:
                 return _final(f"HARVEST_NONE:{label}|no_record")
             path, data = read_capture(rec)
+            # The focus-only guard, before the store is loaded or written.
+            check_expected(args, rec, data)
             if not data:
                 return _final(f"HARVEST_NONE:{label}|no_capture")
+            apply_test_pause()
             src = record_source(rec, data, root)
             capture_path = path
             captured_at = rec.get("frozen_at") or rec.get("state_at") or ""
@@ -1552,6 +1649,9 @@ def cmd_apply(args) -> int:
                 print(line)
         fault_point("receipt")
         if args.source == "record":
+            if getattr(args, "expect_lease", ""):
+                # The final write: the lease must still be ours (t2416_1).
+                check_lease(args, load_record(args.id))
             write_receipt(path, data, store.dir, h.triage_ids, review_ids)
         return _final(f"HARVESTED:{label}|added={h.added}|existing={h.existing}{review}")
     except HarvestFailure as e:
@@ -1568,6 +1668,8 @@ def build_parser() -> argparse.ArgumentParser:
         r.add_argument("id")
         r.add_argument("--force", action="store_true")
         r.add_argument("--backfill-links", action="store_true")
+        r.add_argument("--expect-sha256", default="")
+        r.add_argument("--expect-lease", default="")
         b = s.add_parser("banner")
         b.add_argument("--run", required=True)
         b.add_argument("--task", default="")
@@ -1593,6 +1695,12 @@ def main(argv=None) -> int:
         return 2
     if getattr(args, "id", None) is not None and not RECORD_RE.match(args.id):
         print("usage: record id must be 8 lowercase hex", file=sys.stderr)
+        return 2
+    if getattr(args, "expect_sha256", "") and not SHA256_RE.match(args.expect_sha256):
+        print("usage: --expect-sha256 must be 64 lowercase hex", file=sys.stderr)
+        return 2
+    if getattr(args, "expect_lease", "") and not RECORD_RE.match(args.expect_lease):
+        print("usage: --expect-lease must be 8 lowercase hex", file=sys.stderr)
         return 2
     if args.source == "capture":
         args.root_given = args.root

@@ -11,6 +11,7 @@
 #   ait sitrep case <verb> ...      (the review-case corpus; t2175_6)
 #   ait sitrep next-sibling <P> [--root <abs>]  (a parent's next-sibling record; t2414)
 #   ait sitrep tui [--root <path>]  (the sitrep TUI; t2211_1)
+#   ait sitrep focus show|read|retain|harvest|complete ... (one frozen agent; t2416_1)
 #
 # open (the default verb) focuses the repository's sitrep agent, or launches it
 # in its OWN tmux window `agent-sitrep` (`-<n>` when the session already holds
@@ -59,14 +60,27 @@
 # --parent <P>`: re-evaluate parent t<P>'s next-sibling record now (t2414; the
 # sitrep skill's `>ns`). Its wire lines are in that script's header.
 #
+# focus <verb> ... is lib/sitrep_focus.py: the focused review of ONE frozen
+# agent (the sitrep skill's `>a <agent>`, t2416_2). `show <agent>` resolves a
+# record id, window or task id to one settled frozen record of this repository
+# (`show --id <id>` takes the record id exactly, the rerun after an ambiguity)
+# and reports its capture identity (INSTANCE + sha256), harvest/link state,
+# coverage and review marker; `read` serves the capture in bounded chunks
+# (long lines in byte segments, with an explicit eof) and records coverage;
+# `retain` keeps capture lines through the store writer; `harvest` runs the
+# lease-bound, digest-guarded harvest of that one record; `complete` writes the
+# review marker after a full read. Every verb after `show` takes
+# `--instance T --digest D` and exits 3 (FOCUS_STALE) when either moved. The
+# full line grammar is that module's header.
+#
 # tui is `aitask_sitrep_tui.sh`: the read-only sitrep TUI over the same store
 # (grouped items, details with the context map, pointer following, Q&A log).
 #
 # Exit codes: 0 ok, 1 refused, 2 usage (incl. a `..` path; nothing read),
-# 4 store unusable.
+# 3 stale (focus only: the instance or digest moved), 4 store unusable.
 #
 # Callers: users (`ait sitrep`), the sitrep skill (`root`, `triage`, `case`,
-# `next-sibling`; hence the code-agent allow-list entries,
+# `next-sibling`, and `focus` for its `>a` action, t2416_2; hence the code-agent allow-list entries,
 # aidocs/framework/aitasks_extension_points.md),
 # and t2175_5's TUI keys (`S` in monitor / minimonitor / TUI switcher), which
 # run `open --root <r> --session <s>`. All tmux goes through the gateways
@@ -95,6 +109,7 @@ usage() {
     echo "       ait sitrep case list|show|read|review|replay|export|check-fixture ..." >&2
     echo "       ait sitrep next-sibling <P> [--root <abs>]" >&2
     echo "       ait sitrep tui [--root <path>]" >&2
+    echo "       ait sitrep focus show|read|retain|harvest|complete ... [--root <path>]" >&2
     exit 2
 }
 
@@ -108,6 +123,7 @@ case "${1:-}" in
         parent="$1"; shift
         exec "$SCRIPT_DIR/aitask_sitrep_harvest.sh" next-sibling --parent "$parent" "$@" ;;
     tui) shift; exec "$SCRIPT_DIR/aitask_sitrep_tui.sh" "$@" ;;
+    focus) shift; PY="$(require_ait_python)"; exec "$PY" "$SCRIPT_DIR/lib/sitrep_focus.py" "$@" ;;
     -h|--help) usage ;;
     ""|--*) ;;
     *) printf 'Error: unknown verb %s\n' "$1" >&2; usage ;;

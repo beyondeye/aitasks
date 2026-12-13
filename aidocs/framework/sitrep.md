@@ -23,6 +23,7 @@ User-facing pages: `website/content/docs/workflows/sitrep.md`,
 | review corpus | `aitask_sitrep_harvest.sh case` (= `ait sitrep case`) | `lib/sitrep_corpus.py` | uncertain output kept verbatim with diagnostics and one review item; list / show / read / review / replay / export |
 | next-sibling records | the harvest's hook; `aitask_sitrep_harvest.sh next-sibling --parent <P>` (= `ait sitrep next-sibling <P>`, the skill's `>ns`) | `lib/sitrep_next_sibling.py`, `lib/task_siblings.py` (shared with the monitor) | one record per parent with pending children: which child to pick next, its source, reason and evaluation time, with the initial recommendation kept as history |
 | crash detector | `aitask_sitrep_harvest.sh crashed` | `lib/sitrep_crash.py` | one `recover:t<N>` recovery item per task whose agent is gone (crashed / orphan / stale lock), with a retained evidence survey; written only through `recovery-apply` |
+| focused review | `ait sitrep focus <verb>` → `.aitask-scripts/aitask_sitrep.sh` | `lib/sitrep_focus.py` (stdlib; reuses `lib/frozen_sitrep.py`'s evidence and `lib/sitrep_harvest.py`'s writer route) | one frozen agent: resolve it, report its capture identity and harvest state, serve the whole capture in bounded chunks, keep passages, run its lease-bound harvest, record that the review is done |
 | refresh | `.aitask-scripts/aitask_sitrep_refresh.sh` | `lib/sitrep_refresh.py`, `lib/sitrep_direction.py` | deterministic re-check of task, push, trail and recovery items, then the freshness of every direction (Part 1 only); `snapshot` and `recheck` for a direction proposal |
 | window + facts | `ait sitrep` → `.aitask-scripts/aitask_sitrep.sh` | `open`: `monitor/sitrep_open.py` → `monitor/monitor_core.py` `spawn_sitrep`; `root` / `triage`: `lib/sitrep_cli.py` (stdlib; lib/ never imports the monitor package) | opens the sitrep agent in its own window; read-only facts for the skill |
 | TUI | `ait sitrep tui` → `.aitask-scripts/aitask_sitrep_tui.sh` | `sitrep_tui/` (`sitrep_tui_app.py`, `_model`, `_widgets`, `_actions`, `_requests`, `_trails`); delivery in `monitor/agent_request_delivery.py` | the list's read views, the deterministic actions (harvest + refresh, dismiss, restore, pick, board / trails jumps, push command), the guarded requests into the agent |
@@ -1239,6 +1240,93 @@ Recovery targets take turns by an advisory attempt ledger,
 `REFRESH_WARN:attempts_unwritable|<reason>` when it cannot be stamped), not by
 `checked_at`.
 
+## Focused review of one frozen agent
+
+`ait sitrep focus` is the mechanical half of the skill's `>a <agent>`: harvest
+one frozen agent, read its whole capture for follow-ups the harvest missed,
+keep evidence, and record that the review was done. The line grammar is in the
+header of `lib/sitrep_focus.py`.
+
+- **Resolution.** `show <agent>` takes a record id, a window name or a task id
+  (`t42` / `42`). Candidates are the records whose root canonicalizes to this
+  repository (`canonical_root`, so an `aiwork/` worktree is local). The match
+  is the union of exact keys with no precedence, because an 8-digit task id is
+  also a valid record id. Two candidates are `ambiguous`, listed as
+  `<id>:<state>:<window>` for a rerun with `show --id <id>`, the exact form,
+  which matches the record id only. A live record, a transitional state, a
+  held lease, the sitrep agent's own record, another repository's record and
+  an unreadable registry are each refused by name, never reported as
+  `not_found`. Every other verb takes the record id and resolves exactly
+  that record, so the record whose repository is checked is the one whose
+  capture is opened. The snapshot checks the record's repository again on
+  the record it reads and at the final recheck, because the record version
+  does not include the root.
+- **Instance and digest.** A record id survives restore + re-freeze, and the
+  freeze rewrites `capture.txt` in place. `show` reports `INSTANCE` (a hash of
+  id, `frozen_at` and the capture path; a stand-in respawn does not change it)
+  and the capture's full sha256. Every later verb takes both back and exits 3
+  (`FOCUS_STALE`) when either moved: the caller restarts from `show`.
+- **One snapshot.** Each verb reads under the badge's publish-gate discipline:
+  the record settled before and after, one versioned read of the capture, the
+  receipt read only for a non-empty capture, then every consumed version
+  re-checked (one retry, then `changed_during_read`). The capture is
+  classified first:
+  - `present`: at least one byte;
+  - `empty`: 0 bytes. The harvester writes no receipt for it and the drop gate
+    treats it as no text to lose, so completion needs an eof read instead of a
+    receipt. A leftover receipt beside it is never opened;
+  - `missing`: no capture path or no file, reported by `show` and refused by
+    every other verb;
+  - `unreadable`: refused everywhere, never taken for empty.
+
+  For a present capture, a receipt that names another store is refused
+  (`foreign_store`) whether or not it still certifies the current bytes.
+- **Chunked reads.** `read` serves at most `--max-lines` / `--max-bytes` per
+  chunk and ends with `next=L<n>:<off>` or `eof`. A line is never cut off: one
+  that does not fit is served in byte segments `L<n>@<s>-<e>/<len>`, split only
+  between characters, and the cursor resumes at the byte offset. The display is
+  reversible (`unescape`): backslash, control characters and invalid bytes are
+  escaped. Lines split on `\n` only, the store writer's rule, so a line number
+  means the same thing in `read`, `retain` and a pointer.
+- **The coverage ledger** `<capture.txt>.reviewing` records the served ranges,
+  bound to the digest and instance. A line counts once a whole-line entry
+  covers it or its segments cover every byte. `complete` refuses with the
+  unserved ranges until the whole capture is covered. A chunk counts only
+  after it was written and flushed to the caller; a failed delivery records
+  nothing. The ledger shows that every byte was served; whether the agent
+  analysed it is for the skill's approval step to judge. A ledger write failure still serves the chunk with a
+  warning; coverage then lags, so `complete` refuses (fail-safe).
+- **Retained passages.** `retain --lines <a>-<b>` (or one byte segment
+  `<n>@<s>-<e>`, for evidence inside a line above the writer's 64 KiB cap)
+  sends the exact bytes through the store writer and returns its pointer:
+  retained line k is capture line a+k-1. It refuses non-UTF-8, NUL, empty and
+  oversized passages before the writer, and a store that is not git-ignored.
+- **The bound harvest.** `harvest` takes the record lease, the same lease Drop
+  harvests under, so restore, the leased drop/close and reconcile are refused
+  while it runs. It passes `--expect-sha256` / `--expect-lease` to
+  `aitask_sitrep_harvest.sh record`: the harvest checks the digest and the
+  lease before any plan write and before apply loads the store, the lease (and
+  its owner being alive) before every writer launch, and the lease before the
+  receipt. A capture switched in between writes no item and no receipt. The
+  harvest runs in its own process group (`bounded_run.run_bounded`);
+  SIGINT/SIGTERM/SIGHUP become cancellation. The focus process owns the lease
+  and releases it itself, right after the ordinary bounded group shutdown and a
+  short advisory probe, then ends by the recorded signal. The per-launch guard
+  is best effort against later writes: after a SIGKILL of the focus process, a
+  writer already launched may finish its one atomic, dedup-keyed write.
+  Without the two flags the harvest is unchanged (Drop's pre-kill harvest,
+  `all`, the monitor's `h`). The nonce-less drop of an explicit user kill is
+  not excluded by the lease: it removes the capture, and the harvest then
+  fails and writes nothing for other bytes.
+- **The completion marker** `<capture.txt>.reviewed` is written atomically by
+  `complete` after the snapshot, the harvest (non-empty capture), the full
+  coverage and the named items (`--items c<N>,… | none`) are all checked. It
+  records the record, instance, digest, store, line count, items and time. A
+  marker for other bytes, another instance or another store is stale: ignored,
+  never deleted. It is not a certification: `capture_harvested`, the badge and
+  the reverse index never read it, and `drop` / `purge` remove it with the
+  capture directory.
+
 ## The agent never harvests itself
 
 Harvest skips any session record whose window matches `SITREP_WINDOW_RE`:
@@ -1642,6 +1730,7 @@ that set, and that rule, against the rendered skill.
 | `tests/test_sitrep_harvest.sh`, `tests/test_sitrep_harvest.py` | harvest, receipts (incl. the link lines and the legacy lock-free short-circuit / backfill), the drop/purge gates, the self-harvest skip; cases 22 and 23 of the `.sh`: next-sibling records end to end and the `next-sibling` verb |
 | `tests/test_sitrep_next_sibling.py`, `tests/test_task_siblings.py`, `tests/test_monitor_sibling_characterization.py` | next-sibling records: the evaluation rules, evidence, title fit, the git-order rule (incl. future-dated and diverged commits), the shared budget, attaching and renames, `related` ownership; the shared child scan and the picker-rule eligibility; the monitor's sibling values pinned byte for byte |
 | `tests/test_frozen_sitrep.py`, `tests/test_monitor_frozen_sitrep_badge.py`, `tests/test_agent_freeze.py` (`DropLegacyReceiptRealHarvestTests`) | the frozen-agent badge: receipt shapes vs `capture_harvested`, every state, the publish gate's races, the coalesced off-refresh pass, instance binding; the real Drop of a certified legacy receipt under a held harvest mutex |
+| `tests/test_sitrep_focus.py` | `ait sitrep focus` through the real CLI: resolution refusals, `show` shapes, chunked reads (reversible display, a finding inside a ~100 KB line read only through segment continuation), retain mapping and refusals, the bound harvest (a capture switched at the wrapper pause writes nothing, with a flagless pre-fix control; lease lost; timeout and SIGTERM/SIGHUP/SIGINT kill the whole group before the lease goes, with naive-runner and guard-only controls; coordinator SIGKILL stops later writes), completion, the capture kinds (empty without a receipt, unusable leftover receipts), gate parity with and without the ledger and marker, and the full `>a` sequence with an idempotent rerun |
 | `tests/test_sitrep_corpus.sh`, `tests/test_sitrep_corpus.py`, `tests/test_sitrep_corpus_fixtures.py` | the confidence check (every reason, per-occurrence pairing, negatives), legacy receipts, case files and provenance, faults, the replay / export loop, committed fixtures |
 | `tests/test_sitrep_crash.py`, `tests/test_sitrep_crash.sh` | the crash detector: the decision table per row (incl. the "unknown is not crashed" and other-host negative controls), the episode key, evidence extraction (phase, plan freshness, shared-tree attribution, overlaps), idempotence, the read-vs-dismiss race, end to end with real lock refs and real dead and live PIDs |
 | `tests/test_sitrep_refresh.sh`, `tests/test_sitrep_refresh.py`, `tests/test_monitor_sitrep_refresh.py` | refresh and its place in the maintenance pass; Tests 15 (recovery items), 16 (fairness under a stalled check, with a delete-the-ledger negative control), 23 (a real refresh under a maintenance claim) and 24 (a surviving writer keeps both claims) of the `.sh` |
