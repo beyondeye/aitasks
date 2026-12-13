@@ -1,9 +1,9 @@
 {
   "backend": "local",
   "created_at": 1792127914,
-  "current": "sha256:bcbecdae14842f63885149ff85fd5b8fe5cd0e1642300b84abc6021eda3de5ac",
+  "current": "sha256:45aa9f5a35b5802137957fa0d83b55ca9719b5981c54ab0783e4e47bd839ddb3",
   "handle": "art:trail-monitor-status-server",
-  "updated_at": 1797099313,
+  "updated_at": 1797170093,
   "versions": [
     "sha256:74962df13a48b93fdc114be2996c88df643ee0e0d96d9cd483dc61afb76e3893",
     "sha256:114a06605ef9aa163bab40dd5863e3f932cbf38ba9c6af4dc3ecbec043f3804e",
@@ -13,6 +13,7 @@
     "sha256:78a97b708b1b795b91717080a05ba9fbc775e7fada571c6508e86acd880cfabf",
     "sha256:d0cf0e7654178366576c64ce3198416b1f4491c5bcbff2607c0dd84e8074a5ad",
     "sha256:9391e034c7e7383e7526f05e1fdb3a8af268b74f8dcbad05892ba5e1585e9cd3",
-    "sha256:bcbecdae14842f63885149ff85fd5b8fe5cd0e1642300b84abc6021eda3de5ac"
+    "sha256:bcbecdae14842f63885149ff85fd5b8fe5cd0e1642300b84abc6021eda3de5ac",
+    "sha256:45aa9f5a35b5802137957fa0d83b55ca9719b5981c54ab0783e4e47bd839ddb3"
   ]
 }
