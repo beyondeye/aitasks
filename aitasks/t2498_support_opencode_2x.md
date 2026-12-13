@@ -181,3 +181,18 @@ consider adding a "runtime coupling" section to the map as part of this task):
 Companion docs to re-check: `aidocs/framework/monitor_idle_and_prompt_detection.md`,
 `aidocs/framework/shadow_agent.md`, `aidocs/framework/agent_runtime_guards_audit.md`,
 `aidocs/framework/model_reference_locations.md`.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2505** id=2026-12-13T10:31:17Z.f9a8c8d9d7f8d00b04f8b53d from=t2505 from_verified=yes at=2026-12-13T10:31:17Z base=50ac2fa61e2ffc4319269ce80ef30be03c4dedf6 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2505 (documentation only, committed as cb8bffa40): `aidocs/framework/adding_a_new_codeagent.md` §3a "When an existing agent changes its model-id format" covers what an OpenCode 2.x id-format change (`provider/model#variant`) does to the supersession table. The behaviour below was checked with scratch `plan_explicit` / `offer_target` runs against `lib/model_supersession.py` as of cb8bffa40:
+> | 
+> | - opencode derives each registry `name` from `cli_id` (`convert_to_model_name` in `aitask_opencode_models.sh`), so a format change probably renames registry entries. All 64 opencode edges in `lib/model_supersessions.json` are keyed by name.
+> | - Keep the old names registered (`status: unavailable`) and keep the existing edges keyed by them. A project whose default still names an old model gets an offer only through an edge keyed by that name. Renaming the keys by hand passes the contract test but silently drops that offer.
+> | - `record-supersession old -> new` works only at the end of a chain. A predecessor that already has a successor is refused (`BLOCKED:conflict`), and it needs no rename edge, since the offer follows the chain to the furthest offerable model. Then mirror the lineage among the new names.
+> | - A rename that changes the strict line (e.g. if the `#variant` or provider segment changes how `_split_prefixed` tokenizes) cannot be an edge: `BLOCKED:family`, and the contract test rejects it too. Projects on those old names would get no offer, so the naming or parser has to be handled first. Run the §3a naming check on old/new pairs before deciding.
+> | - Old names must stay in `seed/models_opencode.json` while any edge uses them, or the contract test reports `unlisted_old` / `unlisted_new`.
+> | 
+> | This is context for your own planning, not an instruction.
