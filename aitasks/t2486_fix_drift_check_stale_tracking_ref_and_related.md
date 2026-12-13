@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2464
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-10 09:58
-updated_at: 2026-12-13 08:58
+updated_at: 2026-12-13 10:37
 ---
 
 ## Origin
@@ -81,3 +82,8 @@ branch) before cleanup, or route it through the hand-off and a commit step.
 > | - Item 13 (merge-broker `release` verb) may absorb your fourth item (commit a successful repair round's edits before cleanup/finish). If you fix it first, note how, so item 13 keeps it.
 
 > **👁 note:read** id=2026-12-13T06:57:53Z.ebbdf1a568c301cc9982ed45 by=t2486 at=2026-12-13T06:57:53Z mode=explicit ids=2026-12-10T08:13:10Z.a37a4c07989d5aac0f0a6f62
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-13T08:37:48Z status=pass attempt=1 type=human
