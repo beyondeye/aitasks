@@ -5,7 +5,7 @@ risk_goal_achievement: medium
 effort: high
 depends: []
 issue_type: feature
-status: Implementing
+status: Done
 labels: [sitrep]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -16,7 +16,8 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2416
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-02 14:46
-updated_at: 2026-12-13 09:04
+updated_at: 2026-12-13 11:27
+completed_at: 2026-12-13 11:27
 ---
 
 ## Context
@@ -50,3 +51,14 @@ A frozen record can survive restore and re-freeze with new output under the same
 > **✅ gate:plan_approved** run=2026-12-13T07:04:34Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-13T09:12:25Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-13T09:27:28Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:856bf44ac276c438
+
+> **✅ gate:risk_evaluated** run=2026-12-13T09:27:28Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2416_1/risk_evaluated_2026-12-13T09:27:28Z-risk_evaluated-a1.log`
