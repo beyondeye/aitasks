@@ -11,12 +11,13 @@ active_gates: [risk_evaluated]
 active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
+risk_mitigation_tasks: [2512]
 assigned_to: dario-e@beyond-eye.com
 anchor: 2392
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-11 12:29
-updated_at: 2026-12-13 09:40
+updated_at: 2026-12-13 13:02
 ---
 
 ## Origin
