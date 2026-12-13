@@ -10,8 +10,9 @@ active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-13 09:03
-updated_at: 2026-12-13 09:16
+updated_at: 2026-12-13 10:41
 ---
 
 ## Goal
@@ -53,3 +54,8 @@ Documentation only, in `aidocs/framework/adding_a_new_codeagent.md`. Add a dedic
 
 - t835_1 (agy agent infrastructure) has a note about deciding agy's `STRICT_AGENTS` membership. The guide section should let a future agent author make that same decision without being told.
 - t2498 (OpenCode 2.x) already lists `lib/model_supersession.py` among the files to check.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-13T08:41:06Z status=pass attempt=1 type=human
