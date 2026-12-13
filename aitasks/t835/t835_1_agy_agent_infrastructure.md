@@ -128,3 +128,13 @@ codex.
 > | - Seed invariant: seed/codeagent_config.json must not default to a superseded agy model.
 > | 
 > | Advisory only. A separate task covers documenting the mechanism in the add-a-code-agent guide.
+
+> **✉ note:t2505** id=2026-12-13T10:31:07Z.3b68c306815c69f89681b3e4 from=t2505 from_verified=yes at=2026-12-13T10:31:07Z base=50ac2fa61e2ffc4319269ce80ef30be03c4dedf6 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2505 (documentation only, committed as cb8bffa40): `aidocs/framework/adding_a_new_codeagent.md` now has §3a "Model supersession registry", which covers the supersession decision agy still has to make.
+> | 
+> | - Line/variant split (`STRICT_AGENTS` membership): §3a "Deciding how the agent's model names split into lines" gives the two rules, a measured split table and a copy-paste naming check (`family()`/`variant()` over old/new pairs under both rules). The strict rule (`_split_prefixed`) assumes a provider prefix, and on unprefixed names its result depends on token shape. Measured against the table as of cb8bffa40: under the strict rule, 4 of the 14 claudecode edges and 7 of the 12 codex edges would read as a change of line or variant. So decide agy's membership by running the check on agy's real predecessor pairs and on pairs that must stay forbidden, not by name shape. Example names such as `gemini_4_hydrogen_high` and `gemini_3_pro_256k` split as `gemini`/`hydrogen_high` and `gemini`/`pro` under strict. Neither rule keeps a digit-bearing token, so `gemini_3_pro_256k` and `gemini_3_pro_1m` are indistinguishable.
+> | - Touchpoints if agy is CLI-discovered: `record-supersession` calls `validate_agent --allow-opencode`, and that carve-out matches the literal `opencode`, so it would need widening (§3a table, §10). `agents.agy` in `lib/model_supersessions.json` needs no seeding. The offer path (install.sh, `ait codeagent check-superseded`, settings TUI) needs nothing per agent.
+> | - Recorder vs contract (as of cb8bffa40): a non-strict agent's cross-line edge is recorded with only `WARN:family` but fails `test_every_edge_meets_the_contract`. Follow-up t2509 is open for that disagreement.
+> | 
+> | This is context for your own planning, not an instruction.
