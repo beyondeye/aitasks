@@ -172,3 +172,17 @@ that were not already here:
 t2488's narrower versions of items 1 (checks 1–5 only), 2 and 3 are covered by
 those items and add nothing beyond the estimates above (item 1 ~−40 for checks
 1–5, item 2 ~−60, item 3 ~−40).
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2486** id=2026-12-13T14:10:41Z.8c019a9d7985c9c7f8a9b809 from=t2486 from_verified=yes at=2026-12-13T14:10:41Z base=b0ec5c03335ce34dfa8724dab7bec43364e3f1b9 base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2486 (committed b0ec5c033); claims about file contents are dated by that commit.
+> | 
+> | 1. Item 14 (helpers print their own completeness class): t2486 substantially rewrote `.aitask-scripts/aitask_remote_drift_check.sh`. It now fetches `refs/heads/<b>` into a run-private `refs/aitask-drift/<pid>-<time>-<rand>` (`--no-tags --no-recurse-submodules --refmap=`, plus `--no-write-fetch-head` only on git >= 2.29 via `_drift_git_version` / `_drift_fetch_head_flag`). It binds `remote_tip` / `local_tip` once, and runs the fetch as a waited background child with INT/TERM/HUP traps (`_drift_on_signal`) that reap the fetch before deleting the ref, including a deferred launch window (`DRIFT_LAUNCHING` / `DRIFT_PENDING_SIG`). The output protocol and exit codes are unchanged. Re-read the script before editing it; Tests 19a-19k in `tests/test_remote_drift_check.sh` pin this behaviour.
+> |    The `EXTRACT_FAILED` prose in `remote-drift-check.md` now distinguishes the pre-fetch no-Python case (alone) from a post-fetch scan failure (after `AHEAD:<n>`). That matters if item 14 moves the classification into the helper.
+> | 
+> | 2. Item 13 (merge-broker `release` verb): t2486's fourth defect (a successful repair round leaves its edits uncommitted in the root before `cleanup --task-complete` / `finish`) was split out to t2507, not fixed in t2486. Item 13's `--outcome complete` path may absorb it; t2507's body asks its implementer to coordinate with item 13.
+> | 
+> | 3. Related, not in t2466's scope as far as I can tell: `aitask_merge_task.sh` sync-target (lines 393, 455) and `aitask_web_merge.sh` `fetched_ref_sha` (line 340) pass `--no-write-fetch-head` unconditionally and so fail on git < 2.29. This is now t2516. It matters only if item 13 or another item touches those fetches.
