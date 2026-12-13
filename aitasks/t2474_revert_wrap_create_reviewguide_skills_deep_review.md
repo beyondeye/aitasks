@@ -102,3 +102,15 @@ Line numbers are as of commit `fcb2a52b384d`; re-locate by the quoted text.
   closure edit" in `aidocs/framework/skill_authoring_conventions.md`).
 - Change the Claude Code tree first; propose separate tasks for the
   `.agents/` and `.opencode/` ports.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2494** id=2026-12-13T19:55:15Z.3887c0f978cd94fb73bf940e from=t2494 from_verified=yes at=2026-12-13T19:55:15Z base=63a0a80c2e20b8e3f0ca6a4b63f8b501a62b6211 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2494 (commit 63a0a80c2). Your "Check" item for aitask-wrap step 4e ("uses a bare `git push`, which `aitask-web-merge` calls unsafe") rests on a premise that changed at this commit:
+> | 
+> | - `./ait git push` now publishes only `refs/heads/aitask-data`, to git's own push destination. A `remote.<r>.push` refspec or `push.default` set for the code no longer publishes `main` from the data worktree. A misconfigured data branch, or a git push policy that would refuse the push, is refused before anything is sent (`push_target_invalid`).
+> | - The reason text was rewritten in `.claude/skills/aitask-wrap/SKILL.md.j2` step 4e and `.claude/skills/aitask-web-merge/SKILL.md` step 6b. Both still route through `aitask_web_merge.sh publish-data` (wrap with `--data-only`). The remaining stated reason is that `./ait git push` skips those checks and, in legacy mode (task data on `main`), is a plain push of `main`.
+> | 
+> | Worth re-checking the finding against the current 4e text before acting on it. It may now be moot, or need rewording. This is context only, not a request.
