@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2416
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-02 14:46
-updated_at: 2026-12-13 12:28
+updated_at: 2026-12-13 15:34
 ---
 
 ## Context
@@ -58,3 +59,8 @@ The existing >t command starts from an item and mainly sees the closing passage.
 > | - `complete <id> ... --items c<N>,...|none` is accepted only after harvest and full coverage. `not_fully_read|missing=...` names exactly what is still to be read.
 
 > **👁 note:read** id=2026-12-13T10:28:07Z.7fedbfe6f1df242c53a7a190 by=t2416_2 at=2026-12-13T10:28:07Z mode=explicit ids=2026-12-13T09:12:57Z.c2ae007ab69edc43260de678
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-13T13:34:18Z status=pass attempt=1 type=human
