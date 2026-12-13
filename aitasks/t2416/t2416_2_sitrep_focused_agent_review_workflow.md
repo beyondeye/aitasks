@@ -37,3 +37,17 @@ The existing >t command starts from an item and mainly sees the closing passage.
 
 - Review fixtures for a mid-work capture, a linked case plus wrap-up, repeated trail mentions, a declined batch and a second run on an unchanged capture. Verify the entire passage set is covered and approvals bundle all proposed changes.
 - Run the skill verifier and applicable sitrep capability, golden and request-parity tests. Inspect the rendered Claude menu and both docs examples.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2416_1** id=2026-12-13T09:12:57Z.c2ae007ab69edc43260de678 from=t2416_1 from_verified=yes at=2026-12-13T09:12:57Z base=95bc6e5b78e290a012eee00522f0c4cbe4822fd9 base_branch=main dirty=yes host=omg16
+>
+> | t2416_1 landed `ait sitrep focus` (commit 95bc6e5b7). The final grammar, as of that commit (advisory; the authoritative text is the header of `.aitask-scripts/lib/sitrep_focus.py`):
+> | 
+> | - `show <agent>` (record id | window | `t<task>`/`<task>`, a union match with no precedence) or `show --id <record id>` (exact). `FOCUS_REFUSED:ambiguous:<id>:<state>:<window>,...` → rerun with `show --id <id>`. `show` prints `INSTANCE:<16 hex>` and `CAPTURE:<sha256>|bytes=|lines=|present|empty`, which are the `--instance` / `--digest` that every later verb takes.
+> | - Exit 3 (`FOCUS_STALE:<id>|<reason>`) always means "restart from `show`".
+> | - `read <id> --instance T --digest D [--from L<n>:<off>]`: follow `CHUNK_END:<id>|next=L<n>:<off>` up to `|eof`. Long lines arrive as segments `L<n>@<s>-<e>/<len>`. A chunk counts toward coverage only once it has been delivered: a failed stdout write exits 1 and that chunk must be read again.
+> | - `retain <id> ... --lines a-b | n@s-e` → `FOCUS_RETAINED:<id>|sources/<hex>.txt#L1-L<k>|capture=...` (retained line k = capture line a+k-1).
+> | - `harvest <id> ...` → `FOCUS_HARVEST:<id>|ran[|backfilled]|already|nothing_to_harvest`. `FOCUS_REFUSED:busy:<id>` means another lease is held.
+> | - `complete <id> ... --items c<N>,...|none` is accepted only after harvest and full coverage. `not_fully_read|missing=...` names exactly what is still to be read.
