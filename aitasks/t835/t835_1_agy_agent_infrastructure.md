@@ -109,3 +109,22 @@ codex.
   through the `agy models` table (or falls back as designed).
 - `ait settings`: the agy model tab lists the real catalogue.
 - `grep -rn geminicli .aitask-scripts/` shows nothing new.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t835** id=2026-12-13T07:02:55Z.c4ee3d8cdadf2fb841aee1b4 from=t835 at=2026-12-13T07:02:55Z base=1910a13d289548f97448c91d16fae0024c80fecd base_branch=main dirty=yes host=omg16
+>
+> | Model supersession (lineage) is a touchpoint t835_1 does not list yet. When agy model names are decided, also decide agy's supersession tokenisation in .aitask-scripts/lib/model_supersession.py.
+> | 
+> | Measured on the current code (2026-12-13, HEAD 1910a13d2) with hypothetical agy-style names:
+> | - Default (non-STRICT) rule: claude_opus_5_5_high -> line "claude", variant ""; claude_sonnet_5_5_low -> "claude", "". So an opus->sonnet or a high->low edge would pass the same-line check.
+> | - STRICT_AGENTS rule (_split_prefixed): claude_opus_5_5_high -> ("claude_opus", "high"); gemini_4_hydrogen_high -> ("gemini", "hydrogen_high"). Line and effort tier then both have to match.
+> | 
+> | agy's catalogue (`agy models`) spans several vendors and carries effort in the slug, so adding "agy" to STRICT_AGENTS looks right. Things to check when you decide:
+> | - Gemini codenames end up inside the variant ("hydrogen_high"), so a codename change between versions would need `variant_change`.
+> | - aitask_add_model.sh record-supersession / validate_agent must accept agy (§10 of adding_a_new_codeagent.md).
+> | - .claude/skills/aitask-refresh-code-models/supersession-lineages.md needs an agy row.
+> | - Seed invariant: seed/codeagent_config.json must not default to a superseded agy model.
+> | 
+> | Advisory only. A separate task covers documenting the mechanism in the add-a-code-agent guide.
