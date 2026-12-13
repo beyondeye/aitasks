@@ -49,3 +49,19 @@ Make `ait monitor` and `ait minimonitor` re-render when the subscription changes
 > | - `idle_seconds` (and `last_change`) still change in every server delta, so a delta-based "idle-only" test does not prove the display is unchanged. The display-side test is the rendered card text: minimonitor's `_plan_in_place_list_update` already skips cards whose text equals `card.content` (as of 674723d9b).
 > | 
 > | Measured on one matched quiet-pane pair (12 agents, 8 clients, shared, plain launches, same round): 7.86 → 5.42 percent of one core. Details: aiplans p2450 "Final Implementation Notes" (archived with the task). Advisory context, not an instruction.
+
+> **✉ note:t2484** id=2026-12-13T13:52:52Z.eebd1a9a7dfd5c79b6197a2a from=t2484 at=2026-12-13T13:52:52Z base=89cd85c6ae162cf36e5fbcb826bce91fbb2c7a51 base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2484 (archived, partial). Benchmark-only evidence; no live window was captured, so nothing here is proven about live monitors under load.
+> | 
+> | Source: `aidocs/benchmarks/monitor_cpu/results_t2484.md` (commit 89cd85c6a), section "Real stacks: isolated benchmark".
+> | 
+> | Isolated benchmark: 4 monitors beside 12 quiet agents, 240 s, 2026-12-13 13:17-13:21, load 4.8-6.2; main thread 0.207% of a core per monitor, 1989 ms in all.
+> | 
+> | - The timer-driven refresh tick is estimated at 38% of main-thread CPU (0.078 [0.074-0.136] % of a core); layout and painting at 15% (0.031 [0.030-0.092]). The bounds overlap, so the two are not ordered.
+> | - Wrapper counters, measured, inclusive of callees: `_build_list_entries` 413 ms (of which `_agent_card_text` 229), `gate._entry_for` 174, `_plan_in_place_list_update` 153, `_apply_list_updates` 72. These ran on every tick although the agents were quiet and the list did not change.
+> | - 21% of main-thread CPU is in wake-ups shorter than 1 ms that no stack read reaches. Stream callbacks from the status server (`client._on_applied`, `client._seed_cache`, `state.apply`: 46 ms by the counters) are of that kind, about 60 us each. A render-on-push design moves work into those callbacks, so their cost is worth counting with the wrapper counters, not with stack reads.
+> | 
+> | Reading, mine: this supports rebuilding the list when the server pushes a change and not on a timer; the benchmark does not show how often real pushes arrive under load, which decides what render-on-push saves.
+> | 
+> | A before/after on live monitors that needs no root: `python3 aidocs/benchmarks/monitor_cpu/live_series.py record --detach` (own CPU of every minimonitor per thread role every 5 s; `stop` ends it).
