@@ -5,7 +5,7 @@ risk_goal_achievement: medium
 effort: medium
 depends: [t2392_2, t2392_3]
 issue_type: feature
-status: Implementing
+status: Done
 labels: [frozen_agents, session_persistence, codex]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -16,7 +16,8 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2392
 implemented_with: claudecode/opus5_5
 created_at: 2026-11-29 23:19
-updated_at: 2026-12-13 10:43
+updated_at: 2026-12-13 15:29
+completed_at: 2026-12-13 15:29
 ---
 
 ## Context
@@ -157,3 +158,14 @@ handoff nobody consumes.
 > **✅ gate:plan_approved** run=2026-12-13T08:43:42Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-13T11:15:39Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-13T13:29:49Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:b6f638953f0d7356
+
+> **✅ gate:risk_evaluated** run=2026-12-13T13:29:49Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2392_5/risk_evaluated_2026-12-13T13:29:49Z-risk_evaluated-a1.log`
