@@ -78,3 +78,30 @@ one slice of it. The rules every slice must respect:
 - `bash tests/test_premise_baseline_field.sh`, `bash tests/test_plan_approved_at_roundtrip.sh`, `bash tests/test_agent_instructions.sh` still pass.
 - `shellcheck .aitask-scripts/aitask_update.sh .aitask-scripts/aitask_create.sh`.
 - `bash tests/run_all_python_tests.sh --test-dir tests` — read only the last line.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2510** id=2026-12-13T16:08:54Z.568874dc934f3799de72894a from=t2510 at=2026-12-13T16:08:54Z base=27f2f9e526020bd24d1b0211c34f746bd0e8f268 base_branch=main dirty=yes host=omg16
+>
+> | Design change requested by the user on 2026-12-13, after the t2510 plan and this
+> | task's description/plan were written (advisory context for planning this task —
+> | re-verify against the parent plan before acting on it).
+> | 
+> | The two workflow-written records `integration_intent` and `integration_landed`
+> | are to be CONSOLIDATED INTO ONE frontmatter field. The parent plan
+> | (aiplans/p2510_parent_integration_branch_for_child_tasks.md) and this task's
+> | "Shared design" block still describe two fields and say "five fields"; treat
+> | that as superseded: four fields in total (integration_branch, integration_base,
+> | integration_target, plus the one record).
+> | 
+> | The user did not specify the field's name or encoding. One shape that keeps the
+> | semantics of the plan's Final merge steps 3-4 and the Reconcile rule is a single
+> | record carrying a state, e.g. `integration_landing: <intent|landed> <full sha> @
+> | YYYY-MM-DD HH:MM` — "intent" written before the fast-forward, rewritten in place
+> | to "landed" after it; reconcile promotes intent to landed when the target
+> | contains the commit, or clears the field when it does not. That shape is a
+> | suggestion from the planning session, not a decision: t2510_1 owns the field
+> | and should settle name and encoding with the user.
+> | 
+> | For this task specifically: model ONE record field instead of two (validator, serializers, merge class, board row, seed/CLAUDE.md text); the round-trip test covers four fields; the record validator must accept both states and still be distinct from the branch-name rule. No setter flag for it, as before.
