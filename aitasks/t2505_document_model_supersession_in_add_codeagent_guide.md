@@ -3,10 +3,11 @@ priority: medium
 effort: low
 depends: []
 issue_type: documentation
-status: Ready
+status: Implementing
 labels: [codeagent, documentation, models]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-13 09:03
-updated_at: 2026-12-13 09:03
+updated_at: 2026-12-13 09:16
 ---
 
 ## Goal
