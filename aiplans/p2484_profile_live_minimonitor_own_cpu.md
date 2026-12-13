@@ -689,10 +689,10 @@ still running, remove `~/.cache/aitasks/t2484/bench`, ask the user to run
 - The recorder is a detached process that outlives the session · severity: low · → mitigation: none (it stops by itself at its cap and is stopped at Step 9)
 
 ### Goal-achievement risk: medium
-- The busy state may not return soon, may not last a whole window, or may differ from the 2026-12-07/09 state (load 14–36), so the 1.5% figure may be explained only in part or reported as not reproduced · severity: medium · → mitigation: confirm_top_live_cause_on_isolated_bench
+- The busy state may not return soon, may not last a whole window, or may differ from the 2026-12-07/09 state (load 14–36), so the 1.5% figure may be explained only in part or reported as not reproduced · severity: medium · → mitigation: t2515
 - Under load the reads may come late and waiting grows, widening every bound · severity: low (residual — inline pre-phase validate_sampler_under_contention checks the bounds at four contention levels and sets the range beyond which a window gets totals only) · → mitigation: inline pre-phase validate_sampler_under_contention
-- The CPU of a burst is measured, but its division among classes is an estimate from randomly timed reads resting on two stated assumptions, and the split inside a class is a sample mix · severity: medium · → mitigation: confirm_top_live_cause_on_isolated_bench
-- A busy window may fail a sampler-effect check and stay at CPU totals · severity: medium · → mitigation: confirm_top_live_cause_on_isolated_bench
+- The CPU of a burst is measured, but its division among classes is an estimate from randomly timed reads resting on two stated assumptions, and the split inside a class is a sample mix · severity: medium · → mitigation: t2515
+- A busy window may fail a sampler-effect check and stay at CPU totals · severity: medium · → mitigation: t2515
 - Monitors that are not subscribed, or whose subscription cannot be verified over a block, are left out of the attribution and reduce the sample · severity: low · → mitigation: none (their CPU is reported apart)
 - At most 8 monitors per window, so small classes may stay "not ordered"; a split for live-agent neighbours (6) and shadow panes (4) is infeasible in today's quiet population · severity: low · → mitigation: none (reported as such; group CPU totals still come from the recorder)
 
