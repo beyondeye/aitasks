@@ -284,3 +284,33 @@ task-workflow Step 9.
 - timing: post-phase | name: old_git_compat_test | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: code-health — git < 2.29 compatibility | desc: Test 19e: an old-git wrapper (2.25.1, rejects --no-write-fetch-head) still yields the exact AHEAD/OVERLAP verdict, leaves no private ref and does not touch origin/<b>; plus a unit check of _drift_fetch_head_flag
 
 (Reassessed with both inline phases in place: code-health low, goal-achievement low.)
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-13)
+- **Requested by user:** (a) cancellation: a fetch still running under `bounded_run.py` could write the private ref after the EXIT trap deleted it (blocking); (b) 19c was gated on the helper's own version detector, so a detector regression skipped it (follow-up); (c) the `EXTRACT_FAILED` prose claimed it always precedes the fetch, but a scan failure after `AHEAD:<n>` is post-fetch (follow-up).
+- **Changes made:** (a) the fetch runs as a direct background child (`FETCH_PID`) that is waited on; INT/TERM/HUP traps (`_drift_on_signal`) forward the signal, wait until `bounded_run.py` has reaped its process group, then delete the ref and exit 128+n. Tests 19i (SIGTERM mid-fetch) and 19j (a TERM-ignoring fetch that writes the ref late). (b) 19c is gated on `git fetch -h` listing `write-fetch-head`. (c) `remote-drift-check.md` separates the pre-fetch no-Python case from the post-fetch scan failure; golden and remote prerenders regenerated.
+- **Files affected:** `.aitask-scripts/aitask_remote_drift_check.sh`, `tests/test_remote_drift_check.sh`, `.claude/skills/task-workflow/remote-drift-check.md`, `tests/golden/procs/task-workflow/remote-drift-check-default.md`, the three `task-workflow-remote*/remote-drift-check.md` prerenders.
+- **Concern resolutions:** (c) fixed in `remote-drift-check.md` (procedure, not a doc-guide page).
+
+### Change Request 2 (2026-12-13)
+- **Requested by user:** a signal between `… &` and `FETCH_PID=$!` found no PID, skipped the wait and deleted the ref too early (blocking).
+- **Changes made:** `DRIFT_LAUNCHING` marks the launch window; a signal in it is recorded (`DRIFT_PENDING_SIG`, first wins) and replayed once the PID is bound. The handler's `kill -0` poll loop was replaced by a single `wait` (signals are ignored there, so it cannot be interrupted, and a poll could spin on a recycled PID). Test 19k: a scratch copy of the helper signals itself right before `FETCH_PID=$!`.
+- **Files affected:** `.aitask-scripts/aitask_remote_drift_check.sh`, `tests/test_remote_drift_check.sh`.
+
+### Change Request 3 (2026-12-13)
+- **Requested by user:** 19k could signal before the TERM-ignoring fixture had armed its trap, killing the fixture itself (blocking).
+- **Changes made:** the injected line polls (bounded) for the wrapper's started marker, written after `trap '' TERM`, before signalling; `FETCH_PID` stays unassigned throughout.
+- **Files affected:** `tests/test_remote_drift_check.sh`.
+
+## Final Implementation Notes
+- **Actual work done:** Defect 1: `aitask_remote_drift_check.sh` fetches `refs/heads/<b>` into a run-private `refs/aitask-drift/<pid>-<time>-<rand>` with `--no-tags --no-recurse-submodules --refmap=` and, on git ≥ 2.29 only, `--no-write-fetch-head`; it binds `remote_tip` / `local_tip` once (both guarded), never reads or updates `origin/<b>`, and removes the private ref on every exit, including signal-driven cancellation (wait for the fetch first, launch window covered). Output protocol and exit codes are unchanged. Defect 2: `aitask-web-merge/SKILL.md` §3c captures `git rm`'s status with `|| rm_rc=$?`. Procedure prose in `remote-drift-check.md` and `merge-target-sync.md` updated; golden and the six committed remote prerenders refreshed through the pickrem/pickweb headless closures only. Tests 19a–19k added to `tests/test_remote_drift_check.sh`.
+- **Deviations from plan:** Defects 3 and 4 were planned as two new tasks. Defect 3 already had an owner, in-flight **t2493** (same root cause), so no duplicate was created; defect 4 became **t2507**. Post-review rounds added the cancellation design (Change Requests 1–3).
+- **Issues encountered:** Pre-phase control `prefix_control_19a`: the pre-fix helper reported `UP_TO_DATE` (rc 0) under a narrowed `remote.origin.fetch`, reproducing the defect; with the default mapping it reported the drift but advanced `origin/<b>`. Mutant controls (each in a scratch copy) were each caught by their targeted assertions: pre-fix helper (19a, 19b, 19e×3, 19f, 19g, 19h); no `--refmap=` (19b, 19e tracking); no `--no-recurse-submodules` (19f); unguarded `remote_tip` (19g); diff on `refs/heads/<b>` (19h); unconditional flag (19e×3); flag never passed (19c); detector returns empty (19c); no signal traps (19i, 19j×2, 19k×2); no wait before exit (19j×2, 19k×2); no launch-window deferral (19k×2). One live run returned `FETCH_FAILED` from a transient 10s network timeout; repeated runs returned `UP_TO_DATE` with no leftover ref.
+- **Key decisions:** Old git (Focal 2.25.1) keeps a working check: the version gate omits `--no-write-fetch-head` there and FETCH_HEAD is written as before but never read; an unparseable version also omits it (a flag old git rejects would turn the check into a silent `FETCH_FAILED`). Remote prerenders must be refreshed with `aitask_skill_render.sh aitask-pickrem|aitask-pickweb --profile remote`, never `aitask_skill_rerender.sh remote` (t2493). The handler ignores further signals while it reaps; `bounded_run.py`'s SIGKILL escalation bounds that wait.
+- **Documentation review:** No documentation changed (no task-owned page under `website/content/docs/` or `aidocs/`); nine dirty pages from other sessions were excluded by the user.
+- **Upstream defects identified:**
+  - `.aitask-scripts/aitask_merge_task.sh:393,455 — sync-target passes --no-write-fetch-head unconditionally, so "Sync now" always fails on git < 2.29 (Ubuntu Focal's 2.25.1, a documented install path)`
+  - `.aitask-scripts/aitask_web_merge.sh:340 — fetched_ref_sha passes --no-write-fetch-head unconditionally, so web-merge's remote verification always fails on git < 2.29`
+  - `.aitask-scripts/aitask_skill_rerender.sh — a remote rerender re-creates task-workflow-remote*/related-task-discovery.md (PRERENDER_ORPHAN); owned by t2493`
+  - `.claude/skills/task-workflow/merge-broker.md — the archival row after a successful repair round leaves the repair edits uncommitted in the root; owned by t2507`
