@@ -580,3 +580,116 @@ Archive through the standard Step 9 of task-workflow.
 - timing: pre-phase | name: probe_codex_env_and_sandbox | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: Codex sandbox / env-policy may block enabling Codex | desc: live probe that the restore env reaches Codex's shell and the helper's status/release run unprompted under workspace-write, before any code
 - timing: post-phase | name: gate_tests_negative_control | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: per-kind marker gate regression / vacuous gate tests | desc: run the new gate tests against HEAD's agent_restore.py from a scratch lib dir; they must fail there and pass on the change
 - timing: post-phase | name: parser_tests_negative_control | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: vacuous Codex parser tests | desc: run the Codex parser tests against HEAD's repick_context.py from a scratch lib dir; every Codex test must fail there
+
+## Final Implementation Notes
+
+- **Actual work done:**
+  - `CodexExtract` (a `ClaudeExtract` subclass) reads only `event_msg` / `item_completed`. `extract_transcript(path, extractor)` and `TRANSCRIPT_EXTRACTORS` are new, and `_cmd_build` picks the parser by record kind, so the source is `transcript:<kind>`.
+  - There are three synthetic Codex fixtures and a Codex survey section in `tests/data/repick_context/README.md`.
+  - `CONTEXT_CONSUMER_MARKERS` is a per-kind dict, and `CONTEXT_CONSUMER_KINDS = ("claudecode", "codex")`.
+  - The gate and parser tests cover all of this, and the `codex` refusal cases now use `opencode` / `agy`.
+  - Docs: the four website pages and `aidocs/framework/agent_session_store.md` "### The support gate" (per-kind markers, digest source, the bar for adding a kind, why OpenCode/agy stay out).
+  - Follow-up: t2508.
+- **Deviations from plan:**
+  - The live proof exposed two consumer problems, and the fix went outside the files the plan named:
+    1. The replacement paraphrased the survey line. `prior-session-context.md` now requires it verbatim; the three tracked remote renders were refreshed, and there is no golden for this procedure.
+    2. In run 2, Codex treated the re-pick as a restart. The tool mapping's outstanding-question rule made it resume the frozen session's open plan-approval question and skip Step 4 (no `status` / `show` / claim).
+  - The user chose to fix the mapping and re-run. `.agents/skills/codex_tool_mapping.md` now says a new skill invocation is not a restart and recovers a question only at its checkpoint, and `aidocs/codeagents/codex_questions.md` was updated to match.
+  - Runs 3 and 4 then passed. The plan's "re-run" became two full runs.
+- **Issues encountered:**
+  - No sandbox fix was needed, so no post-fix run happened.
+  - The scratch `.gitignore` initially came from this repo and ignored `aitasks/` and `aiplans/` (data-branch layout). It was filtered from run 2 on; the context checks do not depend on it.
+  - The live-run questions server state was pointed at a scratch dir through an `env` entry in the scratch `.codex/config.toml`'s MCP table, because MCP servers get a filtered env. No other config difference from the seed.
+- **Key decisions:**
+  - Gate test helpers accept the pre-per-kind tuple, so the negative control can import the module and separate new-shape failures from the unchanged ones.
+  - Codex question answers render in the order: Other text, multi labels, label plus note, text value, raw.
+- **Documentation review** (final state, after both review rounds):
+  - `development/framework-session.md` (advanced), `tuis/frozenagent/how-to.md` (intermediate), `tuis/frozenagent/reference.md` (advanced), `workflows/freeze-and-restore-agents.md` (intermediate) and `aidocs/codeagents/codex_questions.md` (advanced): level=ok, prose=ok, reader=not-run(not-beginner), claims=ok.
+  - `aidocs/framework/agent_session_store.md`: level=findings:1 (no `depth` field), left as it is because no `aidocs/framework` page carries one (0 of 36); prose=ok, reader=not-run(untagged), claims=ok.
+  - Fixes applied in the first round:
+    - the Codex rollout's "completed-item events" clause was cut from `framework-session.md` as contributor-only; the aidocs page states it;
+    - an em-dash connector in `agent_session_store.md` was rewritten.
+  - The capability-token requirement was added to the aidocs gate section, `framework-session.md` and the `reference.md` refusal row. No fact moved between pages, and no page was deleted or renamed.
+  - `check_links.py --build`: SWEEP: PASSED.
+- **Verification:**
+  - pytest on the three touched test files: 358 passed before review, 366 after both review rounds;
+  - `test_repick_context_cli.sh` 36/36, `test_prior_session_context_procedure.sh` 190/190, `aitask_skill_verify.sh` OK.
+  - Full Python suite: `PYTHON SUITE: FAILED (exit=1)` with 36 failures, none from this change:
+    - the 34 in `test_shadow_approval.py`, `test_shadow_rule_apply.py` and `test_shadow_q_harness.py` fail identically on a clean `git archive HEAD` tree (cause: see Upstream defects);
+    - `test_screenshots_session_live.py::…multi_pane_recipes_replay` fails on HEAD too (`sitrep_window` never shows `harvest`);
+    - `test_sitrep_focus.py::…naive_runner_orphan_writes` passes in isolation on both trees, a load flake.
+- **Post-review changes:** two review rounds, logged under `## Post-Review Changes` below.
+- **Upstream defects identified:**
+  - `tests/shadow_approval_stub.py:87-91` — `path_without_codex` drops every PATH directory holding a `codex`. On a host where codex is installed in `/usr/bin` (a system package), that removes `/usr/bin` itself, so the `#!/usr/bin/env bash` wrapper cannot find `bash` and exits 127. 34 tests in `test_shadow_approval.py` / `test_shadow_rule_apply.py` / `test_shadow_q_harness.py` fail this way at HEAD.
+  - `tests/test_screenshots_session_live.py` (`AgentsDatasetTests.test_the_shipped_multi_pane_recipes_replay`) — the `sitrep_window` recipe fails at step 2 (`'harvest' never appeared within 30s`) at HEAD too. The cause was not diagnosed.
+
+### Live evidence (metadata only; no digest or answer text)
+
+- **Versions:** codex-cli 0.177.3. Scratch projects were built from `git archive HEAD` (9657f829a for the probe and runs 1–2, 95bc6e5b7 for runs 3–4; 95bc6e5b7 touches only sitrep files) plus this task's working-tree files. `codex` was added to `CONTEXT_CONSUMER_KINDS` in the scratch copy only.
+- **Store class:** surrogate `~/.config/aitasks/repick_context_probe_t2392_5_<rand>`, mode 0700. It is not under `/tmp`, `$TMPDIR` (unset) or the workspace, has no `.git` ancestor, and has no `writable_roots` in the seed config. The probe's `/status` showed workspace-write with network and ask-for-approval coming from the project config.
+- **Pre-phase probe:**
+  - env var names `AITASK_RESTORE_CONTEXT`, `AITASK_RESTORE_RECORD`, `AITASK_RESTORE_NONCE`, `AITASKS_REPICK_CONTEXT_DIR`: present, values matched;
+  - `PRIOR_CONTEXT:8458c5a3|8cb94863|capture|…|348|none`;
+  - `RELEASED:8458c5a3|8cb94863`; the attempt directory was gone (outside check);
+  - no approval prompt (0 approval events in the rollout).
+- **Run 1:**
+  - seeded choice accepted before freeze (exact match): yes;
+  - record `codex`, rollout transcript, capture;
+  - `meta.json` sources `transcript:codex, capture`, 15159 bytes, truncation none;
+  - origins (i)–(iv) all true; the marker also appears under `[assistant]` and `[capture]`;
+  - the replacement ran status, then show, then claim; the reclaim was asked; the re-ask was pending with no answer and no selection, with "Previously answered" on the chosen option only, and the fresh other option was recorded;
+  - leak checks `LEAK:aiplans/p1_…|13` → rewritten → `CLEAN`, then `LEAK:-|1` → `CLEAN`;
+  - `RELEASED:c4e2a23d|36c0a1f1`, directory gone; 0 approval events;
+  - **survey line not verbatim** (paraphrased) → procedure fix.
+- **Run 2 (procedure fix):** origins (i)–(iv) all true, but the replacement resumed the frozen session's outstanding plan-approval question and never ran status or show → tool-mapping fix. The run was stopped and its handoff removed.
+- **Run 3 (both fixes):**
+  - accepted before freeze: yes; sources `transcript:codex, capture`, 14980 bytes, truncation none; origins (i)–(iv) all true;
+  - order: status, show, survey line (verbatim), claim, reclaim ask, greeting re-ask, plan-approval ask, release;
+  - re-ask: pending, no answer or selection, annotation on the chosen option only; the fresh other option was recorded;
+  - leak checks `CLEAN, CLEAN, LEAK:-|1, CLEAN`;
+  - `RELEASED:ba627da8|b0c00664`, directory gone; 0 approval events.
+- **Run 4 (stability):** same outcomes as run 3. 15541 bytes, truncation none, `RELEASED:25514888|73a9fe4e`, directory gone, 0 approval events.
+- **Negative controls** (scratch `git archive HEAD` trees, preflight resolved every module inside the scratch tree, target at HEAD):
+  - gate: 6 failed, all for the expected reason (`codex` not a consumer kind, or no per-kind marker map); the 9 unchanged-behaviour tests passed;
+  - parser: 15 failed, all for the expected reason (no `CodexExtract` / `_render_answer`; a codex record falls back to `capture`); the 59 Claude-side tests passed.
+- **Cleanup:**
+  - private tmux servers killed (sockets under the scratch `TMUX_TMPDIR`);
+  - every surrogate store removed;
+  - scratch projects and digest copies deleted;
+  - the scratch-path project-trust and hook-trust entries Codex added to `~/.codex/config.toml` removed (backup in the session scratchpad).
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-13)
+- **Requested by user:** three review concerns to verify and address:
+  - the Codex gate admits a destination with the pre-fix files;
+  - a failed command's exit status and output tail get clipped;
+  - an unapplied FileChange reaches the files and plan sections.
+- **Changes made:** all three verified and fixed:
+  1. **Pre-fix files passed the gate.** Confirmed: the four files copied from HEAD passed `context_blocker`.
+     - Added `CONTEXT_CONSUMER_CAPABILITIES`: versioned `ait-capability:` tokens that must appear in the destination's tool mapping (`repick-new-invocation-not-restart-v1`) and procedure (`repick-survey-line-verbatim-v1`).
+     - Each token is an HTML comment placed just before its rule, and the procedure is copied byte-identically to the three remote renders.
+     - Files are read with `O_NOFOLLOW`; a file must be regular and at most 512 KiB.
+     - New tests: tokens required, one test per missing token, the shipped files with the token lines removed are refused (the pre-fix control with real files), each token sits before its rule, a symlink is refused, and claudecode needs no token.
+     - The comments change no behaviour, so the live runs 3 and 4 still stand for the rule text.
+  2. **A clipped failed command lost its status and tail.** Fixed: `_command_error` clips the command to 240 chars, always keeps `(exit N)`, and keeps the END of the output inside `EXCERPT_CLIP`. Tests cover a long command, an argv command and verbose output.
+  3. **An unapplied FileChange counted as an edit.**
+     - Only `status == "completed"` counts as applied; any other status becomes an `apply_patch <status>: <paths>` tool error.
+     - A local survey found all 425 FileChange items in 600 rollouts `completed`. The fixture is synthetic: a `failed` FileChange added to `codex_basic.jsonl`, documented in the README.
+  - Negative controls (each fix reverted in a scratch tree): 2 parser tests and 3 gate tests fail as expected, and the 14 other gate tests pass.
+- **Files affected:** `.aitask-scripts/lib/agent_restore.py`, `.aitask-scripts/lib/repick_context.py`, `.agents/skills/codex_tool_mapping.md`, `.claude/skills/task-workflow/prior-session-context.md` (+ 3 render copies), `tests/test_agent_restore.py`, `tests/test_repick_context.py`, `tests/data/repick_context/codex_basic.jsonl`, `tests/data/repick_context/README.md`, `aidocs/framework/agent_session_store.md`, `website/content/docs/development/framework-session.md`, `website/content/docs/tuis/frozenagent/reference.md`.
+- **Concern resolutions:**
+  - Concern 1: fixed in the code, with the version requirement documented in the aidocs gate section, `development/framework-session.md` (support check) and the `tuis/frozenagent/reference.md` refusal row.
+  - Concerns 2 and 3: fixed in the code only; no page states the excerpt layout or the FileChange handling.
+
+### Change Request 2 (2026-12-13)
+- **Requested by user:** a capability token matched as a raw substring (low), so `…-v10` satisfied `…-v1`.
+- **Changes made:**
+  - Confirmed and fixed: the token must have no letter, digit, `_`, `-` or `.` directly before or after it.
+  - New test `test_a_token_must_match_completely`: the v10 / suffixed / dotted / prefixed variants are refused, and the shipped comment forms are accepted.
+  - With substring matching restored, the test fails in its variant loop and the 17 other gate tests pass.
+- **Files affected:** `.aitask-scripts/lib/agent_restore.py`, `tests/test_agent_restore.py`, `aidocs/framework/agent_session_store.md`.
+- **Concern resolutions:** fixed in `agent_restore.py`; the rule is documented in the aidocs gate section. The site pages name the exact token lines, which stay correct.
+- **Verification after both rounds:**
+  - 366 passed (the three test files), CLI 36/36, procedure 190/190, `aitask_skill_verify.sh` OK, `check_links.py --build` PASSED;
+  - the doc review was re-stamped: `SET:current`, `OPEN_FINDINGS:0`.
