@@ -11,8 +11,9 @@ active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-14 10:34
-updated_at: 2026-12-14 11:19
+updated_at: 2026-12-14 16:03
 ---
 
 ## Goal
@@ -90,3 +91,8 @@ Decisions taken with the user (2026-12-14):
 - Listing, board and roadmap order the five values correctly (tests cover the
   two new values on each ordering consumer).
 - Existing tasks are untouched and still valid.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-14T14:03:30Z status=pass attempt=1 type=human
