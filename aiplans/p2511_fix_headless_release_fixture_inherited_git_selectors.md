@@ -184,3 +184,64 @@ None identified.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-14)
+- **Requested by user:** three review concerns — (1) the fixture's EXIT trap
+  interpolated the mktemp path between single quotes, so a TMPDIR containing an
+  apostrophe broke it and left both list files behind; (2) the regression test's
+  `TMP="$(mktemp -d)"` was unchecked, so an allocation failure would build
+  fixtures at `/g1src`; (3) the newline-delimited `ls-files` listing quotes
+  non-ASCII/special paths (core.quotePath), which the filter then drops — the old
+  and new helpers both silently dropped a tracked `seed/café.txt`.
+- **Changes made:** literal trap `trap 'rm -f -- "$list" "$list.raw"' EXIT`
+  (expanded, quoted, at exit); `TMP` allocation checked (non-empty + directory)
+  before any fixture; NUL-delimited end to end (`ls-files -z`,
+  `read -r -d ''`, `printf '%s\0'`, `tar --null -T`). New case G8: tracked
+  non-ASCII and newline-named files plus an untracked non-ASCII file all ship,
+  and a TMPDIR named `it's tmp` is left empty. Controls: G8 fails against the
+  old helper (4 assertions) and against a copy with the single-quoted trap
+  (apostrophe-TMPDIR assertion); a read-only TMPDIR makes the test exit 1 with
+  "cannot allocate a scratch directory" and nothing is created at `/g1src`.
+- **Files affected:** tests/lib/headless_release_fixture.sh,
+  tests/test_headless_release_fixture_git_selectors.sh
+
+## Final Implementation Notes
+- **Actual work done:** New `tests/lib/git_selectors.sh` (`clear_git_local_env_vars`:
+  unsets every `git rev-parse --local-env-vars` name; fails closed on a failed or
+  empty listing and on any name still set afterwards, e.g. a readonly
+  selector). `hr_build_release_checkout` now runs in a subshell that clears
+  selectors first (caller env untouched) and checks every step: output
+  removal/creation plus an emptiness check, the source listing, the symlink
+  filter (skip = success), both sides of the tar pipe, init/add/commit; temp list
+  files are removed by a literal EXIT trap; the listing → filter → tar chain is
+  NUL-delimited. Both callers clear selectors before `enter_scratch_cwd` and stop
+  on a failed release checkout; t2493's inline block was replaced by the shared
+  function. Regression `tests/test_headless_release_fixture_git_selectors.sh`,
+  G1-G8, 40 assertions.
+- **Deviations from plan:** G8 (quoted path spellings, apostrophe TMPDIR) and the
+  NUL-delimited listing were added at review (Change Request 1). The tar status
+  array is named `tar_st`, not `st`: `shellcheck -x` follows the sourced lib
+  into `test_remote_rerender_prerender_clean.sh`, where a string `st` exists,
+  and reported SC2178/SC2128 there.
+- **Issues encountered:** The explicit standalone G7 control (old helper
+  commits `stale.txt`) was blocked by a safety check on an inline `rm` wrapper
+  in a `bash -c`; the full pre-fix run of the test already shows the old helper
+  exiting 0 and creating `.git` over the stale tree. The Step 8 commit check
+  first refused (`SCOPE:never_presented`) because the doc-review round's
+  `--mark-presented` step had been skipped; it was run and approval re-asked.
+- **Key decisions:** Did not move the clearing into `enter_scratch_cwd` (343
+  adopters; it would also drop harness `-c` settings via
+  `GIT_CONFIG_PARAMETERS` and reverse its deliberate refusal on an inherited
+  repo-resolving `GIT_DIR`) — offered as a separate follow-up instead.
+  Verification: new test 40/40; pre-fix control 25/40 fail (G1-G5, G7, G8;
+  G6 passes on both by design); partial-fix control (source listing keeps the
+  caller's index) fails exactly G1's `tracked.gen` assertion; single-quoted-trap
+  control fails G8's apostrophe assertion; read-only TMPDIR makes the test exit 1
+  before any fixture; both callers pass with a hostile `GIT_INDEX_FILE` and the
+  victim repo is unchanged; new files shellcheck-clean, edited tests have the
+  same findings as HEAD.
+- **Documentation review:** No documentation changed.
+- **Upstream defects identified:**
+  - `tests/test_cd_guard_lint.sh — fails on the live tree (2 of 92): unguarded / unconfined-andchain cd in tests/test_web_merge_cleanup.sh:69,137,315, tests/test_merge_lock_broker.sh:752-996, tests/test_codex_entrypoints_tool_mapping.sh:304, and no enter_scratch_cwd call in test_codex_entrypoints_tool_mapping.sh, test_tmpdir_guard.sh, test_web_merge_cleanup.sh (all committed at HEAD, untouched by this task)`
