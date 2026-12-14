@@ -58,17 +58,20 @@ Decisions settled during planning:
 
 ## Encoding (one suffix cell, styled independently of `◆`)
 
-| tally | char | colour |
-|---|---|---|
-| no complete block (none, or the newest block still streaming) | — (row as today) | — |
-| complete block, 0 actionable (metadata-only clean round, or informational only) | `0` | green |
-| 1–9 actionable | `1`..`9` | red if any `blocking`, else yellow |
-| ≥10 actionable | `+` | as above |
-| block present but not readable from the row (head-truncated, all markers malformed, empty, or soft-wrap reconstruction not trustworthy) | `?` | standard text colour (no colour token, only the freshness attribute) |
+| tally | char |
+|---|---|
+| no complete block (none, or the newest block still streaming) | — (row as today) |
+| complete block, 0 actionable (metadata-only clean round, or informational only) | `0` |
+| 1–9 actionable | `1`..`9` |
+| ≥10 actionable | `+` |
+| block present but not readable from the row (head-truncated, all markers malformed, empty, or soft-wrap reconstruction not trustworthy) | `?` |
 
-Freshness is carried by a **non-colour attribute**, so it survives themes and
-colourblind use: fresh = `bold`, stale = `dim`, unknown = `italic`. All three
-attributes are distinct. The `◆` keeps its activity colour.
+**Colour encodes freshness only** (user revision during implementation:
+severity colouring next to a count was confusing): fresh = `green`, stale =
+`red` (the stale banner's colour), unknown = `yellow`, for every character
+including `?`. Blocking vs follow-up is not shown on the row; the `c` picker
+shows it. No bold/dim/italic attributes. Constants:
+`CONCERN_STYLE_FRESH` / `CONCERN_STYLE_STALE` / `CONCERN_STYLE_UNKNOWN`.
 
 **The count uses the picker's semantics**: the parsed items for which
 `needs_addressing` holds, which is exactly what the minimonitor toast and the
@@ -443,6 +446,24 @@ count an informational item as actionable. Lost markers matter only when
    helper is block-age-only. Its status line should reuse
    `read_raw_concerns` / `shadow_concern_mark` for the count.
 
+### Added during implementation (user request): agent-line legend in `H`
+
+Minimonitor's `H` help listed keys only, with no legend for any row glyph or
+colour, so the new concern cell would have been undiscoverable. The user chose
+the full legend in this task:
+- `monitor_shared.agent_line_legend()` → `LegendEntry(title, lines)` blocks
+  (agent line shape, mark, state dot + status, shadow ◆, concern character +
+  freshness colours, idle detection), every sample built from the rows' own
+  constants/formatters so it cannot drift.
+- `minimonitor_keys.KeyHelpModal` renders it after the key entries under an
+  "Agent line legend" label, class `mm-help-legend` (kept off `mm-help-entry`,
+  whose count the key-parity test pins). No key names are hard-coded (keys are
+  rebindable).
+- Tests: mounted `HelpModalTests.test_ends_with_the_agent_line_legend`;
+  `AgentLineLegendTests` (every line parses in Textual and Rich; concern and
+  state colours are the cell/dot constants).
+- Docs: minimonitor reference `H` row and how-to step mention the legend.
+
 ### Post-phase (risk mitigations)
 
 1. [raw_tally_wrap_differential] In `tests/test_concern_parser.py`, add
@@ -511,3 +532,67 @@ current branch, with no merge.
 
 ### Planned mitigations
 - timing: post-phase | name: raw_tally_wrap_differential | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: goal-achievement risk 1 (raw-capture soft-wrap loss) | desc: differential test of read_raw_concerns on real-tmux goldens and a calibrated wrap simulator (widths 24–100) vs the joined parser — exact equality for all four fixtures, with pre-rejoin controls and an untrustworthy-width `?` case
+
+## Final Implementation Notes
+- **Actual work done:** Steps 0–7 as planned. Step 0 measured real tmux 3.8a
+  (5 fixtures × widths 80/40/32/31/30 × written/reflowed, `-p -e` and `-p -J`),
+  goldens + generator + README in `tests/data/concern_wrap/`; every model
+  assumption held (full-width soft rows, trailing-space trim → W-1, wide-char
+  push → W-1, reflowed == written). `concern_parser` gained
+  `fence_absence_is_evidence`, `_cell_width` (stdlib), `rejoin_soft_wraps`
+  (with the complete-structural-line guard), `round_identity`, `ConcernTally`,
+  `RawConcernView`, `read_raw_concerns`. `monitor_shared` gained the encoding
+  helper `shadow_concern_mark`, `format_shadow_glyph(concern=…)` and
+  `agent_line_legend()`. `minimonitor_app` renders the cell through the pure
+  `_next_concern_row_record` transition with per-followed-pane records (lazy
+  `_concern_rows()`, evicted in `_build_list_entries`). `monitor_app` uses the
+  shared predicate. Post-phase `raw_tally_wrap_differential` landed as
+  `RawTallyWrapDifferentialTests` (50 real-tmux goldens exact, calibrated
+  simulator checked against the goldens, sweep W 24–100 zero mismatches,
+  pre-rejoin controls, `?` uncertainty case, resize-race residual pin).
+- **Deviations from plan:**
+  1. **Colour = freshness only** (user request mid-implementation: severity
+     colours on a count were confusing). Green current / red stale (the stale
+     banner's colour) / yellow unknown, for every character including `?`; no
+     bold/dim/italic, no severity colouring (the picker shows severity).
+     Constants `CONCERN_STYLE_FRESH/STALE/UNKNOWN`.
+  2. **Agent-line legend in minimonitor's `H` help** (user request, scoped into
+     this task): `agent_line_legend()` built from the rows' own constants,
+     rendered after the key entries (`mm-help-legend`); docs mention it.
+  3. **Newer streaming round on a narrow pane drops the carried record**
+     (review finding): a capture below 24 columns that names a different round
+     than the record no longer keeps the old count.
+  4. The composited style test asserts RGB (Textual composites `dim` as a
+     colour blend, and later green→red); it clears `NO_COLOR` for its run.
+  5. `_ConcernRowRecord` state is created lazily (test hosts build the app
+     without `__init__`).
+- **Issues encountered:** Textual's DimFilter turns `dim` into a colour blend
+  (found by probing composited segments); `NO_COLOR=1` makes Textual's
+  monochrome filter grey both colours (fixed with the t2331 env-isolation
+  pattern); four review rounds' findings (streaming-round carry, NO_COLOR,
+  legend `<t>` wording, stale style vocabulary in test names) all verified and
+  fixed. Doc review corrected two wrong claims (minimonitor `c` acts on the
+  followed agent, never a list card; the monitor-reference count is concerns
+  that need addressing).
+- **Key decisions:** count = picker semantics (lost-marker diagnostics never
+  added); identity = validated round header, unknown identity = same feedback;
+  block-age-only staleness (no per-row tmux); `?` instead of a guessed count
+  whenever the rejoin is untrustworthy; one-tick shrink race documented, not
+  fixed (needs a per-shadow tmux read).
+- **Verification:** affected files all pass, including under `NO_COLOR=1`
+  (test_concern_parser, test_monitor_shadow_status, test_minimonitor_row_budget,
+  test_minimonitor_key_hints_modes, test_monitor_completed_status,
+  test_textual_markup_colours, test_shadow_seam, test_monitor_concern_action,
+  test_minimonitor_concern_action). Mutants caught: header guard, preserve
+  rule, rebind, strict identity, carry-false, newer-round drop, stale-bold,
+  stale-green. Full suite: FAILED only on test_sitrep_focus (passes alone,
+  65/65), test_agent_restore outcome-table staging (passes alone) and the
+  screenshots sitrep_window recipe ('harvest' never appeared) — none touch
+  monitor code; the sitrep TUI has other sessions' uncommitted edits.
+  `check_links.py --build` passes.
+- **Documentation review:** aidocs/framework/shadow_agent.md,
+  tuis/minimonitor/reference.md, tuis/minimonitor/how-to.md,
+  tuis/monitor/reference.md — each level=ok prose=ok
+  reader=not-run(not-beginner) claims=ok, no unresolved findings (two wrong
+  claims corrected during the round, see above).
+- **Upstream defects identified:** None
