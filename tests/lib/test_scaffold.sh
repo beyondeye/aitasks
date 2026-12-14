@@ -54,6 +54,10 @@ if [[ -z "${_AIT_TEST_SCAFFOLD_LOADED:-}" ]]; then
         # derive the vocabulary -- so BOTH must be present or the bridge fails
         # closed and every --followup-kind validation rejects.
         cp "$PROJECT_DIR/.aitask-scripts/lib/followup_kinds_sh.sh" "$repo_dir/.aitask-scripts/lib/"
+        # integration_fields.sh is sourced at startup by aitask_create.sh and
+        # aitask_update.sh (t2510_1): every update preflights the files it will
+        # rewrite. Its Python half is task_yaml, copied below.
+        cp "$PROJECT_DIR/.aitask-scripts/lib/integration_fields.sh" "$repo_dir/.aitask-scripts/lib/"
         # The Python half goes through the CLOSURE copier, not a bare `cp`:
         # followup_kinds.py grew a `from record_protocol import …` in t1468_5,
         # and a hand-maintained copy list would have left the bridge failing

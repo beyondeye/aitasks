@@ -17,6 +17,8 @@ source "$SCRIPT_DIR/lib/atomic_write.sh"
 source "$SCRIPT_DIR/lib/stale_lock.sh"
 # shellcheck source=lib/followup_kinds_sh.sh
 source "$SCRIPT_DIR/lib/followup_kinds_sh.sh"
+# shellcheck source=lib/integration_fields.sh
+source "$SCRIPT_DIR/lib/integration_fields.sh"
 
 TASK_DIR="aitasks"
 ARCHIVED_DIR="aitasks/archived"
@@ -47,6 +49,10 @@ BATCH_ALSO_BLOCKS_DEPENDENTS=""
 BATCH_COMMIT=false
 BATCH_SILENT=false
 BATCH_PARENT=""
+# Parent-only integration declaration (t2510_1; lib/integration_fields.sh).
+BATCH_INTEGRATION_BRANCH=""
+BATCH_INTEGRATION_BASE=""
+BATCH_INTEGRATION_TARGET=""
 BATCH_NO_SIBLING_DEP=false
 BATCH_ASSIGNED_TO=""
 BATCH_ANCHOR=""
@@ -63,6 +69,7 @@ BATCH_AUTO_MERGE=false
 # creation-time seed. _SET distinguishes an explicit "" from "not passed".
 BATCH_PREMISE_BASELINE=""
 BATCH_PREMISE_BASELINE_SET=false
+_INTEGRATION_FLAG_SEEN=false   # any --integration-* flag, even ""
 
 # Draft/finalize mode variables
 BATCH_FINALIZE=""
@@ -215,6 +222,9 @@ parse_args() {
             --gates) BATCH_GATES="$2"; shift 2 ;;
             --also-blocks-dependents) BATCH_ALSO_BLOCKS_DEPENDENTS="$2"; shift 2 ;;
             --parent|-P) BATCH_PARENT="$2"; shift 2 ;;
+            --integration-branch) BATCH_INTEGRATION_BRANCH="$2"; _INTEGRATION_FLAG_SEEN=true; shift 2 ;;
+            --integration-base) BATCH_INTEGRATION_BASE="$2"; _INTEGRATION_FLAG_SEEN=true; shift 2 ;;
+            --integration-target) BATCH_INTEGRATION_TARGET="$2"; _INTEGRATION_FLAG_SEEN=true; shift 2 ;;
             # --project is handled in main() before parse_args (cross-repo
             # redirect); never reaches here.
             --no-sibling-dep) BATCH_NO_SIBLING_DEP=true; shift ;;
@@ -268,6 +278,44 @@ resolve_topic_root() {
         cur="$next"
     done
     printf '%s\n' "$cur"
+}
+
+# emit_integration_declaration -- the three integration lines, when declared.
+emit_integration_declaration() {
+    [[ -n "$BATCH_INTEGRATION_BRANCH" ]] && echo "integration_branch: $BATCH_INTEGRATION_BRANCH"
+    [[ -n "$BATCH_INTEGRATION_BASE" ]] && echo "integration_base: $BATCH_INTEGRATION_BASE"
+    [[ -n "$BATCH_INTEGRATION_TARGET" ]] && echo "integration_target: $BATCH_INTEGRATION_TARGET"
+    return 0
+}
+
+# validate_create_integration_flags -- the --integration-* flags (t2510_1).
+# Read-only; runs before any file (task, draft, labels.txt, the parent's
+# --add-child rewrite, the child lock) is touched.
+validate_create_integration_flags() {
+    local n=0 flag val gate_msg rc
+    [[ -n "$BATCH_INTEGRATION_BRANCH" ]] && n=$((n + 1))
+    [[ -n "$BATCH_INTEGRATION_BASE" ]] && n=$((n + 1))
+    [[ -n "$BATCH_INTEGRATION_TARGET" ]] && n=$((n + 1))
+    [[ $n -eq 0 ]] && return 0
+    if [[ -n "$BATCH_PARENT" ]]; then
+        die "integration branches are declared on parent tasks only (--parent creates a child task)"
+    fi
+    if [[ -n "${BATCH_XDEPREPO:-}" ]]; then
+        die "integration branches cannot be declared on a cross-repo task (--xdeprepo)"
+    fi
+    gate_msg=$(integration_setter_gate) || die "$gate_msg"
+    for flag in branch base target; do
+        case "$flag" in
+            branch) val="$BATCH_INTEGRATION_BRANCH" ;;
+            base) val="$BATCH_INTEGRATION_BASE" ;;
+            target) val="$BATCH_INTEGRATION_TARGET" ;;
+        esac
+        [[ -n "$val" ]] || continue
+        rc=0
+        integration_branch_name_ok "$val" || rc=$?
+        [[ $rc -eq 0 ]] || die "$(integration_branch_name_error "integration-$flag" "$rc")"
+    done
+    [[ $n -eq 3 ]] || die "integration_branch, integration_base and integration_target are set together: all three or none"
 }
 
 # Resolve the topic-anchor (group key) for the task being created from the
@@ -787,6 +835,9 @@ create_draft_file() {
         if [[ -n "$RESOLVED_ANCHOR" ]]; then
             echo "anchor: $RESOLVED_ANCHOR"
         fi
+        # Only write the integration declaration if present (t2510_1);
+        # validate_create_integration_flags checked it before any write.
+        emit_integration_declaration
         # Only write followup_kind (auto-spawned follow-up provenance) if present
         if [[ -n "$BATCH_FOLLOWUP_KIND" ]]; then
             echo "followup_kind: $BATCH_FOLLOWUP_KIND"
@@ -2291,6 +2342,9 @@ create_task_file() {
         if [[ -n "$RESOLVED_ANCHOR" ]]; then
             echo "anchor: $RESOLVED_ANCHOR"
         fi
+        # Only write the integration declaration if present (t2510_1);
+        # validate_create_integration_flags checked it before any write.
+        emit_integration_declaration
         # Only write followup_kind (auto-spawned follow-up provenance) if present
         if [[ -n "$BATCH_FOLLOWUP_KIND" ]]; then
             echo "followup_kind: $BATCH_FOLLOWUP_KIND"
@@ -2432,6 +2486,9 @@ run_batch_mode() {
         fi
         BATCH_PREMISE_BASELINE="$_pb_canon"
     fi
+
+    # The integration declaration (t2510_1): before any file is created.
+    validate_create_integration_flags
 
     # Resolve the topic-anchor (--anchor/--followup-of/--parent) into
     # RESOLVED_ANCHOR before any file is created; validates the target exists.
@@ -2734,6 +2791,14 @@ main() {
     # reader rejects, silently disabling the check).
     if [[ "$BATCH_PREMISE_BASELINE_SET" == true && "$BATCH_MODE" != true ]]; then
         die "--premise-baseline requires --batch --commit (it is an internal creation input; drafts are never seeded)"
+    fi
+
+    # The --integration-* flags are validated (gate, legacy, names, parent,
+    # xdeprepo) only in run_batch_mode, and create_draft_file emits whatever the
+    # globals hold, so the interactive flow would write them unvalidated. Same
+    # pre-split refusal as --premise-baseline. A "" value counts: it is a flag.
+    if [[ "$BATCH_MODE" != true && "$_INTEGRATION_FLAG_SEEN" == true ]]; then
+        die "--integration-branch/--integration-base/--integration-target require --batch"
     fi
 
     # Handle batch mode

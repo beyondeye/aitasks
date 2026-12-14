@@ -53,7 +53,7 @@ from topic_semantics import _bare_topic_id
 
 from board_widgets import (
     LoadingOverlay, PickerItem, TaskCard, _followup_glyph_text,
-    _followup_marker, _plan_approved_marker, _pr_indicator,
+    _followup_marker, _integration_rows, _plan_approved_marker, _pr_indicator,
 )
 from board_task_model import Task
 from board_task_manager import TaskManager, _task_git_cmd
@@ -1850,6 +1850,16 @@ class TaskDetailScreen(ShortcutsMixin, ModalScreen):
         if plan_marker:
             out.append(ReadOnlyField(
                 f"[b]Plan approved:[/b] {escape(plan_marker)}", classes="meta-ro"))
+        # Integration fields (t2510_1): raw values only, no verdict -- whether
+        # they are consistent is the classifier's call, not the board's.
+        # Workflow-written landing, gated setters for the rest, so read-only.
+        int_decl, int_landing = _integration_rows(meta)
+        if int_decl:
+            out.append(ReadOnlyField(
+                f"[b]Integration:[/b] {escape(int_decl)}", classes="meta-ro"))
+        if int_landing:
+            out.append(ReadOnlyField(
+                f"[b]Integration landing:[/b] {escape(int_landing)}", classes="meta-ro"))
         dates = []
         if meta.get("created_at"):
             dates.append(f"[b]Created:[/b] {meta['created_at']}")
