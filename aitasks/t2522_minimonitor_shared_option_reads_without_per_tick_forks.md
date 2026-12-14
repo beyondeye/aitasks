@@ -3,13 +3,14 @@ priority: medium
 effort: medium
 depends: []
 issue_type: performance
-status: Ready
+status: Implementing
 labels: [minimonitor, performance]
-file_references: [.aitask-scripts/monitor/shared_server_option.py, aidocs/benchmarks/monitor_cpu/results_t2445.md]
 premise_baseline: 72eef9496bd32d6c219fa912e8dd5dc548e7f096 @ 2026-12-13 23:45
+file_references: [.aitask-scripts/monitor/shared_server_option.py, aidocs/benchmarks/monitor_cpu/results_t2445.md]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2034
 created_at: 2026-12-13 23:45
-updated_at: 2026-12-13 23:45
+updated_at: 2026-12-14 15:12
 ---
 
 ## Context
