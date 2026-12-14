@@ -10,11 +10,12 @@ active_gates: [risk_evaluated]
 active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
+children_to_implement: [t2520_1]
 assigned_to: dario-e@beyond-eye.com
 anchor: 2416
 followup_kind: risk_mitigation
 created_at: 2026-12-13 21:46
-updated_at: 2026-12-13 22:09
+updated_at: 2026-12-14 15:41
 ---
 
 ## Origin
