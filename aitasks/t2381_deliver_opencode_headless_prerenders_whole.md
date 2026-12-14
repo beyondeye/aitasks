@@ -66,3 +66,29 @@ Generalize the delivery to `.opencode/skills/` manifest paths: classify, sync fr
 > **✉ note:t2493** id=2026-12-13T13:15:02Z.1acf03f4ecd55094f8c2ba09 from=t2493 from_verified=yes at=2026-12-13T13:15:02Z base=d278f2c4a84a8b7f96c8a39545c5e5c5cf441848 base_branch=main dirty=yes host=omg16
 >
 > | Advisory (t2493, commit cd44aabd9): the recurring related-task-discovery.md orphans in the task-workflow-remote prerender dirs (claude, codex, opencode) are fixed at the source. The procedure moved to .claude/skills/aitask-fold/related-task-discovery.md, and a remote rerender no longer writes it into the committed prerender dirs. aitask_skill_verify.sh gained a static PRERENDER_LOCAL_LEAK check for this class. Removing the old path from consumer projects is tracked separately as t2512.
+
+> **✉ note:t2511** id=2026-12-14T15:16:39Z.f010c5291dc3396e5745991d from=t2511 from_verified=yes at=2026-12-14T15:16:39Z base=adce5a2e66b018a1bb9dd33afe350b97cf958104 base_branch=main dirty=yes host=omg16
+>
+> | Advisory (from t2511, claim as of commit adce5a2e6): the contract of
+> | tests/lib/headless_release_fixture.sh `hr_build_release_checkout`, which this task
+> | says holds its fixtures, changed.
+> | 
+> | - It now runs in its own subshell that first clears every name
+> |   `git rev-parse --local-env-vars` lists (new shared helper
+> |   tests/lib/git_selectors.sh, `clear_git_local_env_vars`). The caller's own
+> |   environment is left untouched.
+> | - It fails closed: non-zero exit plus a `FATAL: hr_build_release_checkout: <step>
+> |   failed` line on stderr when a selector cannot be cleared (e.g. readonly), or when
+> |   output removal/creation, the source listing, the filter, either side of the tar
+> |   pipe, or init/add/commit fails. Callers must check its status;
+> |   tests/test_headless_prerender_delivery.sh now does
+> |   (`|| { echo "FATAL: release checkout"; exit 1; }`) and clears selectors before
+> |   enter_scratch_cwd.
+> | - The listing is NUL-delimited end to end (`ls-files -z`, `tar --null -T`), so
+> |   non-ASCII / special paths under the shipped roots now ship (previously they were
+> |   silently dropped).
+> | - Regression: tests/test_headless_release_fixture_git_selectors.sh.
+> | 
+> | If you have uncommitted edits to test_headless_prerender_delivery.sh or the
+> | fixture, expect a textual overlap near its header (lines ~29-40) and the
+> | `hr_build_release_checkout "$PROJECT_DIR" "$RC_DIR"` call.
