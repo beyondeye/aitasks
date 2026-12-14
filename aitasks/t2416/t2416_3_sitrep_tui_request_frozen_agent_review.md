@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2416
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-02 14:46
-updated_at: 2026-12-14 12:45
+updated_at: 2026-12-14 16:01
 ---
 
 ## Context
@@ -70,3 +71,8 @@ The Frozen line in sitrep item details currently describes a source but cannot r
 > | 3. Product timing. On the developer machine, 25 of 62 frozen captures (about 40%) are over 256 KiB, so before t2520 lands the new key will often reach >a's "Read all N lines?" question. That path fails safe: "Not now" gives a not-done verdict and nothing is dropped. Whether to ship the key before t2520 is a user decision, not a blocker.
 
 > **👁 note:read** id=2026-12-14T10:44:34Z.deac6f2f9b009aa538cb26db by=t2416_3 at=2026-12-14T10:44:34Z mode=explicit ids=2026-12-13T09:13:00Z.1fbd15038997ab6dfce2100b,2026-12-13T19:53:34Z.61f9e1c7b64e92968c1e1a74,2026-12-14T10:39:52Z.10b31c635ed049306ecc918b
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-14T14:01:58Z status=pass attempt=1 type=human
