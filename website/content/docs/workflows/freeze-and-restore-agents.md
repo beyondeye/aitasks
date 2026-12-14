@@ -144,7 +144,11 @@ as untrusted evidence about an earlier session, not as instructions:
   questions you already answered. Your earlier answer is shown next to the
   matching option as "Previously answered", and is never chosen for you.
 - It checks the code before treating any step as done, whatever the summary
-  says.
+  says. When it resumes a task that is already being implemented, it shows you
+  a table before it changes any code: each plan step, what it found in the
+  code, and whether that step counts as done. A step that exists only as
+  uncommitted changes counts as done after the agent has checked it again in
+  the new session.
 - It does not copy the summary's text into plans, task files, notes or commit
   messages.
 

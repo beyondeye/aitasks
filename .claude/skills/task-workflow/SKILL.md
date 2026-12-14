@@ -703,7 +703,7 @@ so a resumed session consumes the marker with no extra wiring.
 
 **Follow the approved plan** (the implementation body; Re-entry Routing's `IMPLEMENT` route resumes at item 1):
 
-1. **Prior-session reconciliation:** if `prior_session.state` is `read` and `prior_session_reconciled` is not set, execute `prior-session-context.md` `## Implement reconciliation` before changing any code. Otherwise this item is a no-op.
+1. **Prior-session reconciliation:** if `prior_session.state` is `read` and `prior_session_reconciled` is not set, execute `prior-session-context.md` `## Implement reconciliation` before changing any code (its reconciliation table is a required, visible output: show it in your reply before the first code change; a summary sentence does not replace it). Otherwise this item is a no-op.
 2. Follow the approved plan, working in the directory specified in the plan metadata.
 
 Update the external plan file as you progress:

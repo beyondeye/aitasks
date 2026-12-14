@@ -157,6 +157,23 @@ assert_contains "reconciliation: done needs sufficient current evidence" "a step
 assert_contains "reconciliation: uncommitted alone is never done" "Uncommitted presence alone, or a digest saying it is finished, never makes a step done" "$recon"
 assert_contains "reconciliation: uncommitted reported separately" '"present, uncommitted — unverified"' "$recon"
 assert_contains "reconciliation: every route enters at item 1" "Re-entry Routing's \`IMPLEMENT\` resume" "$recon"
+# t2519: the table is a required, visible output with a fixed template, a
+# Verdict -> Status mapping and one tally per table snapshot.
+assert_contains "reconciliation: table is a required visible output" "**Show the reconciliation table in your reply** — a required, visible output, before the first tool call that changes code." "$recon"
+assert_contains "reconciliation: survey and banner do not replace the table" "the crash-recovery survey and the re-entry banner do not replace it" "$recon"
+assert_contains "reconciliation: template header row" "| # | Plan step | Current-code evidence | Where | History | Verdict | Status | Prior session reported |" "$recon"
+assert_contains "reconciliation: mapping committed -> done" '| `present` | `committed` | `done` |' "$recon"
+assert_contains "reconciliation: mapping uncommitted -> unverified" '| `present` | `uncommitted` | `present, uncommitted — unverified` (counted as *unverified*) |' "$recon"
+assert_contains "reconciliation: mapping absent" '| `absent` | — | `absent` |' "$recon"
+assert_contains "reconciliation: mapping unknown" '| `unknown` | — | `unknown` |' "$recon"
+assert_contains "reconciliation: tally line" "Reconciliation: <n> done · <n> unverified · <n> absent · <n> unknown (of <rows> rows)" "$recon"
+assert_contains "reconciliation: tally counts the table above it" "counts the **Status column of the table directly above it**" "$recon"
+assert_contains "reconciliation: final tally applies the re-verified lines" "The final tally (below) counts the same rows with every \`Re-verified:\` line applied to them; no second table is shown." "$recon"
+assert_contains "reconciliation: rows are exactly the inspected steps" "**Rows:** exactly the steps item 2 inspected" "$recon"
+assert_contains "reconciliation: every plan step gets a row" "Every plan step gets its row, whatever the digest says about it." "$recon"
+assert_contains "reconciliation: pending-only steps outside the plan get no row" "A step outside the plan that the digest mentions only as pending or planned gets no row" "$recon"
+assert_contains "reconciliation: re-verified line" "\`Re-verified: step <n> → done\`" "$recon"
+assert_contains "reconciliation: after-re-verification tally" "\`Reconciliation after re-verification: <n> done · <n> unverified · <n> absent · <n> unknown (of <rows> rows)\`" "$recon"
 
 leak="$(section "$PROC" "## Leak check" "## " 2>/dev/null | flat)"
 assert_contains "leak check: anything else is unchecked" "**Anything else is unchecked, never clean (fail closed).**" "$leak"
@@ -338,6 +355,7 @@ for p in "${PROFILES[@]}"; do
     item2="$(awk -v a="${item1n:-0}" 'NR > a && NF { print; exit }' "$f")"
     assert_contains "[$p] block item 1 is the reconciliation" '1. **Prior-session reconciliation:**' "$item1"
     assert_contains "[$p] item 1 runs the procedure section" '`## Implement reconciliation` before changing any code' "$item1"
+    assert_contains "[$p] item 1 makes the table a required visible output" "its reconciliation table is a required, visible output" "$item1"
     assert_contains "[$p] block item 2 follows the plan" "2. Follow the approved plan, working in the directory" "$item2"
     assert_eq "[$p] one implementation start in Step 7" "1" \
         "$(lines "$f" "$s7" "$s8" | grep -cF 'Follow the approved plan, working in the directory')"

@@ -171,9 +171,55 @@ missing.
    `<sha>`", "absent — added in `<sha>`, reverted in `<sha>`", "unknown —
    replaced in `<sha>` by a different shape". A change that is in a commit but
    not in the current code is not `present`.
-3. **Show one table:** plan step · current-code evidence · committed or
-   uncommitted · history · verdict · what the prior session reported. The
-   current tree and the plan decide:
+3. **Show the reconciliation table in your reply** — a required, visible
+   output, before the first tool call that changes code. It goes in the reply
+   text the user reads: thinking, a collapsed tool result or a one-line summary
+   does not count, and the crash-recovery survey and the re-entry banner do not
+   replace it. Show it even when there is only one step or every row has the
+   same verdict. Use this template:
+
+   ```markdown
+   Prior-session reconciliation — t<task_id>
+
+   | # | Plan step | Current-code evidence | Where | History | Verdict | Status | Prior session reported |
+   |---|-----------|-----------------------|-------|---------|---------|--------|------------------------|
+   | 1 | <step, short> | <location inspected and what is there> | committed `<sha>` · uncommitted · — | <history note, or —> | present · absent · unknown | <status> | <short paraphrase, or "not mentioned"> |
+
+   Reconciliation: <n> done · <n> unverified · <n> absent · <n> unknown (of <rows> rows)
+   ```
+
+   - **Rows:** exactly the steps item 2 inspected — one per plan step, plus one
+     per step the digest reports as done or in progress that the plan does not
+     name (`Plan step` = "(not in plan) <what>"). Every plan step gets its row,
+     whatever the digest says about it. A step outside the plan that the digest
+     mentions only as pending or planned gets no row: it was not inspected, so
+     it has no verdict.
+     `Prior session reported` is your own short paraphrase, never pasted digest
+     text.
+   - **Verdict** is the inspection result of item 2, unchanged. **Status** is
+     what the workflow may rely on, mapped from it — exhaustively:
+
+     | Verdict | Where | Status |
+     |---|---|---|
+     | `present` | `committed` | `done` |
+     | `present` | `uncommitted` | `present, uncommitted — unverified` (counted as *unverified*) |
+     | `absent` | — | `absent` |
+     | `unknown` | — | `unknown` |
+
+     No digest claim changes a Status.
+   - **What each tally counts.** The first tally line counts the **Status
+     column of the table directly above it**. The final tally (below) counts the
+     same rows with every `Re-verified:` line applied to them; no second table
+     is shown. Either way its counts sum to the row count it names.
+   - **Re-verification.** Re-verify every *unverified* row (the rule below)
+     before relying on it, then show one line per row,
+     `Re-verified: step <n> → done` (or `→ unknown` / `→ absent`, with the
+     reason), followed by **one** final tally over the same rows with the
+     updated statuses:
+     `Reconciliation after re-verification: <n> done · <n> unverified · <n> absent · <n> unknown (of <rows> rows)`.
+     With no unverified rows, nothing extra is shown.
+
+   The current tree and the plan decide:
    - a step is **done** only when its verdict is `present` **and** the current
      evidence suffices: the change is in a commit, or — for `uncommitted` work —
      you re-verified it in this session (read the whole hunk against the plan
