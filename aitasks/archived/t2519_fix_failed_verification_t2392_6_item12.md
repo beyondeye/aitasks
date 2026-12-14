@@ -5,7 +5,7 @@ risk_goal_achievement: medium
 effort: medium
 depends: [t2392_3]
 issue_type: bug
-status: Implementing
+status: Done
 labels: [verification, bug]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
@@ -17,7 +17,8 @@ anchor: 2392
 followup_kind: verification_failure
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-13 17:48
-updated_at: 2026-12-14 18:41
+updated_at: 2026-12-14 18:42
+completed_at: 2026-12-14 18:42
 ---
 
 ## Failed verification item from t2392_3
@@ -87,3 +88,14 @@ Reproduce the failure locally (see the commits and files above, and the origin a
 > **✅ gate:plan_approved** run=2026-12-14T11:27:21Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-14T16:40:06Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-14T16:42:06Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:32eccf96c4717986
+
+> **✅ gate:risk_evaluated** run=2026-12-14T16:42:06Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2519/risk_evaluated_2026-12-14T16:42:06Z-risk_evaluated-a1.log`
