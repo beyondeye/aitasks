@@ -5,203 +5,254 @@ Sibling Tasks: aitasks/t2462/t2462_1_*.md, aitasks/t2462/t2462_3_*.md, aitasks/t
 Archived Sibling Plans: aiplans/archived/p2462/p2462_*_*.md
 Base branch: main
 Output branch: main
+plan_verified:
+  - claudecode/opus5_5 @ 2026-12-14 17:48
 ---
 
-# t2462_2 — viewer q closes own standin
+# t2462_2 — viewer `q` closes its own stand-in
 
-This plan is extracted from the approved parent plan `aiplans/p2462_frozen_viewers_open_close_dialog.md`, which was reviewed through eight rounds of concerns; its "Review concerns" table is reproduced at the end. The design decisions below are binding. Line numbers were measured on 2026-12-09 and may have drifted; re-locate them by symbol name.
+## Context
 
-## Viewer lifecycle (the contract every child implements)
+Today `q` in a frozen-agent viewer (`ait frozenagent --record <id>`) calls
+`App.exit()`. The pane stays as a dead pane (`remain-on-exit`), and a monitor's
+reconcile respawns it within one maintenance interval, so quitting a viewer
+never sticks. The user decided (parent plan, decisions 3 and 4) that `q` in the
+record's **own** stand-in closes the viewer through the engine verb `close`
+that t2462_1 landed (`agent_freeze.close_record`). Close removes the viewer and
+its managed minimonitor and keeps the record `frozen` with its location
+cleared, so reconcile has nothing to resurrect. `q` anywhere else (list mode,
+a record opened from the list, a stray viewer the record does not track) still
+quits.
 
-| Event | Viewer pane | Its minimonitor | Record |
-|---|---|---|---|
-| **Open**: `reopen <id>` from F or `ait ide` | Fresh window, or an adopted stranded viewer (existing `_fresh` / `_adopt`) | Started by `agent_restore._spawn_companion` → `maybe_spawn_minimonitor`. This is the normal launch path: it honours `tmux.minimonitor.auto_spawn` and the occupancy and lock gates, and arms the viewer pane's `pane-died` cleanup hook (`attach_companion_cleanup_hook`) | `frozen`, location set (`standin-respawned`) |
-| **Close**: `close <id>` from F, or `q` in the stand-in | Stamp-guarded `kill-pane` | Guarded kill of the window's managed minimonitor when no other real occupant remains. The window goes with its last pane | `frozen`, location cleared, lease released |
-| **Viewer process dies** (crash, or killed from outside; there is no key for this — Ctrl+C is the copy shortcut, `copy_or_quit_hint`, and stays so) | Dead pane (`remain-on-exit`), still stamped | Kept: `aitask_companion_cleanup.sh` abstains for a dying frozen pane by design | `frozen`. The census reports **`exited`** right away. F's *Open* restarts it in place at once; otherwise a monitor's reconcile respawns it within one maintenance interval |
-| **Drop** (`k`) | Killed | Goes with the window (existing drop) | Deleted |
+The design decisions are binding and come from
+`aiplans/p2462_frozen_viewers_open_close_dialog.md` (decisions 3 and 4, the
+viewer lifecycle table and the review concerns). They are not repeated here.
 
-`kill-pane` fires no `pane-died`, so close cannot rely on the hook. It removes
-the minimonitor explicitly. The hook still covers every exit that does fire
-it.
+## Plan verification (2026-12-14, against HEAD 4952425ef)
 
-## Design decisions
+The design holds. Re-located symbols and the findings that refine the steps:
 
-### 3. `q` closes the record's own stand-in (user decision)
+| # | Finding | Effect |
+|---|---|---|
+| V1 | `frozenagent_app.py`: `_TMUX` :87, `POLL_INTERVAL` :100, `BINDINGS` `q → quit` :226, `_header_text` :570, `check_action` :972, `_run_frozen` :990, `_refuse_if_pending` :1014, `_poll_drop` :1209, `_finish` :1236. `agent_sessions.py`: `load` :585, `load_safe` :605, `SessionsView` :1679, `drop_verdict` :1847, `DROP_OBSERVE_CEILING` :1844. | Located by symbol. |
+| V2 | `_open_selected` sets `_list_mode = False` and `_record_id = rid`, so after a list open a viewer looks exactly like a `--record` launch. | Add `self._launched_with_record = record_id is not None` in `__init__`. It is the only "launched with `--record`" signal `q` reads. |
+| V3 | The engine's stamp is `@aitask_frozen` (`monitor_core.FROZEN_OPTION`), not the app's `@aitask_standin_ready`. `close_record` checks `pane_id == expect_pane` under its lease and answers `CLOSE_REFUSED:<id>|not_tracked_pane`, but `run-shell -b` stdout is unreadable. | The stamp read uses `FROZEN_OPTION`. `close_verdict` gets an `expect_pane` argument so it can see a record that now tracks another pane, the only observable sign of `not_tracked_pane`. |
+| V4 | `check_action` already dims restore / re-pick / re-pick+ctx / drop for **any** op in `_pending[rid]`, whatever its name. | No `check_action` edit is needed: `_pending[rid] = "close"` dims them. A test pins it. `quit` is deliberately **not** dimmed: a second `q` must give the in-flight notice, and a dimmed binding runs nothing. |
+| V5 | `agent_frozen_ops.probe_pane_strict(pane)` (t2462_1) already gives the strict `present` / `gone` / `unknown` read. | The poll reuses it for its pane probe instead of a new tmux format. |
+| V6 | `App.action_quit` is `async` in Textual 8.2.7 (`self.exit()`). | The override is `async def action_quit`. |
+| V7 | `tests/test_frozen_close_live.sh` runs reopen/close in an isolated project with `auto_spawn: false` and a stub `ait minimonitor` companion; its stand-in is `fake_standin.sh` through `AITASKS_FROZEN_STANDIN_CMD`. `tests/test_frozenagent_standin_stamp.sh` runs the real viewer but against the real repo root, where `reopen` would auto-spawn a real minimonitor and arm the raw-tmux `pane-died` hook. | The live `q` case goes in `test_frozen_close_live.sh`, with the real viewer selected for that one reopen by `AITASKS_FROZEN_STANDIN_CMD="$PROJECT_DIR/ait frozenagent --record <id>"`. |
+| V8 | **Review: confirmed by running it.** `load()` reads with `read_text(encoding="utf-8")`. An invalid-UTF-8 store raises `UnicodeDecodeError`, which is neither `MalformedSessionsError` nor `OSError`, so it escapes `load()`, `load_safe()` and therefore `SessionsView`. The viewer's header refresh would raise. | `load()` maps `UnicodeDecodeError` to `MalformedSessionsError` at the source (step 1a). Every reader then classifies it as unreadable. Blast radius, checked: the store CLI maps `MalformedSessionsError` to exit 4 (`_EXIT_CODES`, pinned by `test_agent_sessions_contract_call_sites.py`), so an invalid-bytes store exits 4 instead of with a traceback. `SessionsView` and `load_safe` consumers (monitor, minimonitor, `sitrep_crash`) see an empty store instead of an exception. `sitrep_focus._registry` and `frozen_sitrep` already catch broad `Exception`, so they are unchanged. |
+| V9 | **Review: confirmed.** `_header_text` returns `record <id> not found` as soon as `SessionsView` returns `None`, before it uses `_header_note`. `SessionsView` maps an unreadable store to an empty one. So a poll that ends with "outcome unknown" would leave a persistent, false "not found" header behind a transient toast. | `_header_text` tells the two apart with a strict read on its `None` branch only (step 2). |
+| V10 | **Review: confirmed against `close_record`'s step 3.** A pane that is present **without our stamp** (re-stamped between `q`'s check and the engine preflight) is treated as a stale location: the engine writes `CLOSED:<id>|already_gone` and leaves the pane running. A surviving viewer would then read `pane_id == ""` and report "viewer closed". | Rule 5 of `close_verdict` asks the pane probe before claiming a closure (step 1b). |
+| V12 | **Review: confirmed against the store.** A lease carries `op_nonce` / `op_owner_pid` / `op_started_at` but not the verb that took it. A drop dispatched from another viewer holds it while it harvests, with the record still `frozen`, and this close was then refused (`in_flight`). | Rule 4 keeps its wait policy. Its ceiling message is neutral, `"record still busy — this close is unconfirmed; viewer kept"`: it names neither this close ("still running") nor another operation as the owner. |
+| V13 | **Review: confirmed.** In the first revision the `None` branch kept only the strict read's status. A store repaired or atomically replaced between the cached read and the strict read gives `("ok", rec)` with the record present, yet the header would still render `not found`. | `_header_text` renders from the strict read's record when it has one (step 2). Test row 19. |
+| V11 | **Review: confirmed.** The first draft never initialised the per-close `elapsed` state, and its poll tests passed `elapsed` in directly. A refused close would have raised `NameError` on the first real timer tick, and no test would have run that tick. | Step 2 initialises it before scheduling. Test row 12 drives the **scheduled** callback end to end. |
 
-`FrozenAgentApp.action_quit` is overridden; the action id stays `quit`, which
-is persisted and shared-scope. **When all of these hold:**
-- the app was launched with `--record`;
-- `$TMUX_PANE`'s `@aitask_frozen` equals the record id (one
-  `display-message` through `_TMUX`);
-- a **strict** read of the record shows state `frozen` **and
-  `pane_id == $TMUX_PANE`** (the record tracks *this* pane);
-
-then:
-
-1. dispatch `run-shell -b <frozen.sh> close <id> --expect-pane $TMUX_PANE`.
-   The engine re-validates under its lease (decision 1, step 3b), so a change
-   between this check and the dispatch is refused, never acted on;
-2. set `_pending[id]="close"`;
-3. show "Closing viewer — record kept…";
-4. start the outcome poll.
-
-A successful close kills the pane, and the app with it. If the app survives,
-the poll settles with a verdict and the viewer **stays open**, saying why
-(for example "a restore is in flight"). A second `q` while the close is
-pending notifies "close in flight — wait for it to finish". It names no exit
-key.
-
-**The full `q` decision table, evaluated at `q` time:**
-
-| Evidence | `q` does |
-|---|---|
-| launched with `--record`, the stamp equals the id, a strict read is `ok`, state `frozen`, `pane_id == $TMUX_PANE` | close with `--expect-pane` (above) |
-| the stamp equals the id, but the **strict read is unreadable** | **stays open**: "could not read the session store — not closing; try q again" |
-| the stamp equals the id, but **the stamp read itself failed** (tmux unreachable) | **stays open**: "tmux could not be read — not closing" |
-| the stamp equals the id, the read is ok, but the state is not `frozen` | **stays open**: "record is `<state>` — a restore is in progress" |
-| the stamp equals the id and the read is ok, but `pane_id ≠ $TMUX_PANE` (a stranded or stale viewer the record does not track) | plain quit |
-| the stamp equals the id and the read is ok, but the record is missing (dropped) | plain quit |
-| no stamp / list mode / a record opened from the list (`_open_selected`) | plain quit |
-
-A confirmed stand-in is therefore never sent through a plain quit, which
-would leave a dead pane for reconcile to resurrect.
-
-If the engine answers `not_tracked_pane` (a race), the verdict says so, and
-the next `q` takes the plain-quit route.
-
-**Ctrl+C is not changed.** It stays the copy shortcut (`copy_or_quit_hint`),
-and no doc or help text calls it an exit.
-
-### 4. Outcome evidence for the viewer's poll
-
-- The store is read strictly with a new
-  `agent_sessions.read_record_strict(id) -> ("ok"|"unreadable", rec)`. It uses
-  `load()`, never `SessionsView` / `load_safe`, which turns an unreadable store
-  into an empty one.
-- A new pure function, `agent_sessions.close_verdict(status, rec, elapsed, *,
-  grace, pane_probe)`, judges the outcome. The order is the design:
-  1. **unreadable**: keep polling; past the grace, "could not read the session
-     store — outcome unknown".
-  2. **`rec` is None from a verified read**: "record no longer exists".
-  3. **state is not `frozen`**: "record is now `<state>` (a restore took over)
-     — not closed". Pane evidence is not consulted.
-  4. **a live lease**: keep polling, up to the ceiling.
-  5. **`pane_id == ""`**: "viewer closed — record kept".
-  6. **past the grace, `pane_probe == "gone"`**: "viewer closed but its
-     location was not recorded — reopen from F or run close again". A retry
-     gives `CLOSED|already_gone`.
-  7. **past the grace, `pane_probe == "unknown"`**: "tmux could not be read —
-     outcome unknown".
-  8. **past the grace, otherwise**: "close did not complete (refused or
-     failed) — record unchanged".
-
-## Child 2 — t2462_2 viewer: `q` closes its own stand-in
+## Implementation
 
 Files:
-- `frozenagent/frozenagent_app.py`
-- `lib/agent_sessions.py`
+- `.aitask-scripts/lib/agent_sessions.py`
+- `.aitask-scripts/frozenagent/frozenagent_app.py`
 - `tests/test_frozenagent_app.py`
+- `tests/test_frozen_close_verdict.py` (new)
+- `tests/test_frozen_close_live.sh`
 
-1. Add `read_record_strict` and `close_verdict` (decision 4) to
-   `agent_sessions.py`, next to `drop_verdict`.
-2. Add `_own_standin_pane() -> str | None` to `FrozenAgentApp`. It returns
-   `$TMUX_PANE` only when all of these hold, evaluated **at `q` time** with
-   no caching:
-   - launched with `--record`, and not list-opened;
-   - `display-message -p -t $TMUX_PANE '#{@aitask_frozen}'` through `_TMUX`
-     equals the id;
-   - `read_record_strict` gives `("ok", rec)` with `rec.state == "frozen"`
-     and `rec.pane_id == $TMUX_PANE`.
-3. Override `action_quit` per decision 3, keeping the action id `quit`:
-   - `_refuse_if_pending`;
-   - `_run_frozen(["close", rid, "--expect-pane", pane])`;
-   - `_pending[rid]="close"`;
-   - the header note;
-   - `set_interval(POLL_INTERVAL, _poll_close)`.
+### Pre-phase (risk mitigations)
 
-   `_poll_close` uses `read_record_strict` and `close_verdict`. It probes the
-   pane (one `display-message`) only past the grace and only for a frozen
-   record, then calls `_finish`.
+1. [live_prefix_control_4c] Write live case 4c (step 5 below) in `tests/test_frozen_close_live.sh` before touching the app. Run `bash tests/test_frozen_close_live.sh` against the unmodified `frozenagent_app.py`. Record in the Final Implementation Notes that 4c fails as expected: after `q`, `pane_id` stays set, and the pane is dead with `remain-on-exit`. Every other case must stay green. After steps 1-2, the same run must pass.
 
-   Add `"close"` to the `check_action` pending tuple wherever restore and
-   drop are dimmed, so restore, re-pick and drop wait for the close.
-4. The footer and help label of `q` stay "Quit". The meaning in a stand-in is
-   documented in Child 4, and the confirm-free behaviour is deliberate:
-   nothing is deleted.
-5. **Tests:**
-   - A stamped stand-in tracked by the record: `q` dispatches
-     `["run-shell","-b", "... close <id> --expect-pane <TMUX_PANE>"]` and does
-     not call `exit()`.
-   - List mode: `q` exits with no dispatch.
-   - A list-opened record: `q` exits with no dispatch.
-   - The stamp no longer matches at `q` time (restore re-stamp): `q` exits
-     with no dispatch.
-   - **A stamped pane that the record no longer tracks** (`@aitask_frozen ==
-     id`, but `rec.pane_id` is another pane, i.e. a stranded or stale viewer):
-     `q` exits with **no** close dispatch.
-   - **The stamp is confirmed but the strict read fails** (malformed store at
-     `q` time): the viewer **stays open**, the message names the unreadable
-     store, there is no dispatch and no `exit()`, and a later `q` after the
-     store is fixed closes it.
-   - The stamp read fails (`_TMUX` reports unreachable): stays open, no
-     dispatch.
-   - The stamp is confirmed and the state is `restoring`: stays open with the
-     restore message.
-   - The in-flight notice text does not mention Ctrl+C or any exit key.
-   - The engine answers `not_tracked_pane` (simulated by the record moving
-     after dispatch): the verdict names it, the guard is released, and the
-     next `q` quits plainly.
-   - **Ctrl+C is unchanged:** with a selection it copies; without one it
-     shows the quit hint; it never dispatches close and never exits (existing
-     copy-key tests stay green).
-   - A refused close: the record is unchanged. After the grace a warning is
-     shown, the viewer stays, and the guard is released.
-   - A store made unreadable mid-poll (malformed JSON): never "record no
-     longer exists"; past the grace, "outcome unknown".
-   - A concurrent restore (the record flips to `restoring`): the "restore
-     took over" verdict, even though the pane is gone.
-   - A second `q` while pending gives the in-flight notice.
-   - `close_verdict` / `read_record_strict` unit tests.
-   - `FooterCopyKeysTests` unchanged.
-   - **Live**, in `test_frozen_close_live.sh` or
-     `test_frozenagent_standin_stamp.sh`, with the **real** viewer as the
-     stand-in:
-     - `send-keys q` removes the viewer pane and its minimonitor;
-     - the record is `frozen` with an empty `pane_id`;
-     - a later `reconcile` does not resurrect it;
-     - `reopen` brings both back.
+### 1. `agent_sessions.py`
 
-## Verification (whole parent, for context)
+**1a. `load()`: invalid UTF-8 is malformed (V8).** Add a branch to the `try` around `target.read_text(encoding="utf-8")`:
 
-- Unit tests:
-  - `python3 -m pytest tests/test_agent_freeze.py tests/test_agent_reopen.py
-    tests/test_agent_frozen_ops.py tests/test_frozenagent_app.py
-    tests/test_monitor_frozen_filter.py
-    tests/test_minimonitor_key_hints_modes.py
-    tests/test_minimonitor_top_chrome_render.py
-    tests/test_shortcut_overrides_survive.py`, plus the dialog tests;
-  - `bash tests/test_shortcuts_registry_coverage.sh`.
-- Shell and live:
-  - `bash tests/test_frozen_dry_run_wrapper.sh`;
-  - `bash tests/test_frozen_close_live.sh`;
-  - re-run `bash tests/test_frozen_reopen_live.sh`,
-    `bash tests/test_freeze_engine_live.sh` and
-    `bash tests/test_frozenagent_standin_stamp.sh`;
-  - `bash tests/test_no_raw_tmux.sh`;
-  - `shellcheck .aitask-scripts/aitask_frozen.sh`.
-- Docs: `python3 website/check_links.py --build`.
-- Manual check, by the manual-verification sibling:
-  1. freeze agents in two repos;
-  2. open `F` in the minimonitor at 40 columns; close one repo's viewers and
-     see the windows and minimonitors go and the records stay;
-  3. open them again and see them land with their minimonitors in the right
-     sessions;
-  4. press `q` in a stand-in: it closes, and is still closed 10+ minutes
-     later;
-  5. `kill -KILL` a stand-in's process from another shell: F shows it
-     `exited`, and Open restarts it in place with one minimonitor;
-  6. press Ctrl+C with a selection in a viewer: it copies, and does not
-     exit.
+```python
+except UnicodeDecodeError as exc:
+    raise MalformedSessionsError(f"{target} is not valid UTF-8: {exc}") from exc
+```
+
+Add it before the `OSError` branch. The order does not matter, because `UnicodeDecodeError` is a `ValueError`. Add one sentence to the docstring.
+
+**1b. Two new functions next to `drop_verdict`:**
+
+```python
+#: How long a viewer watches a close whose lease is still held by a live owner.
+CLOSE_OBSERVE_CEILING = 60.0
+
+def read_record_strict(record_id, path=None) -> tuple[str, SessionRecord | None]:
+    """("ok", rec|None) from `load()`; ("unreadable", None) on
+    MalformedSessionsError (now including invalid UTF-8) / OSError. Never
+    `load_safe` / SessionsView, which turn an unreadable store into an empty
+    one (= "record gone")."""
+
+def close_verdict(status, rec, elapsed, *, grace, expect_pane,
+                  pane_probe=None, ceiling=CLOSE_OBSERVE_CEILING,
+                  pid_alive=None) -> tuple[bool, str, bool]:
+```
+
+`(done, message, warn)`, the same shape as `drop_verdict`. `pane_probe` is a
+zero-argument callable that returns `"present" | "gone" | "unknown"`; `None`
+reads as `"unknown"`. It is called **at most once per call, and only at rule 5
+or rule 7**. It is never called for an unreadable store, a missing or
+non-frozen record, a live lease, or a moved record. The rules, in order:
+
+1. `status == "unreadable"`: before `grace`, not done. Past it: `(True, "could not read the session store — outcome unknown", True)`.
+2. `rec is None`: `"record no longer exists"`, warn.
+3. `rec.state != frozen`: `"record is now <state> (a restore took over) — not closed"`, warn. Pane evidence is not consulted.
+4. A live lease (`op_nonce` and `pid_alive(op_owner_pid)`): not done until `ceiling`. Then: `"record still busy — this close is unconfirmed; viewer kept"`, warn. The wait policy is unchanged, but the message says only what is observable (V12): a live owner holds the lease. A lease does not say whose it is. It may be this close, still running, or a drop from another viewer that is harvesting for up to 120 s, in which case the engine answered `CLOSE_REFUSED|in_flight`. So the message names neither.
+5. `rec.pane_id == ""` (location cleared). The probe decides what to claim (V10):
+   - `gone`: `"viewer closed — record kept"`, no warn;
+   - `present`: `"record location cleared, but this viewer was left open — q now quits it"`, warn. The engine took the stale-location path; the next `q` plain-quits, because `pane_id ≠ $TMUX_PANE`;
+   - `unknown`: `"record location cleared — whether this viewer closed is unknown"`, warn.
+6. `rec.pane_id != expect_pane` (the engine's `not_tracked_pane`): `"record now tracks another viewer (<pane>) — not closed"`, warn. A later `q` plain-quits.
+7. Past `grace`:
+   - `gone`: `"viewer closed but its location was not recorded — reopen from F or run close again"`, warn;
+   - `unknown`: `"tmux could not be read — outcome unknown"`, warn;
+   - otherwise: `"close did not complete (refused or failed) — record unchanged"`, warn.
+8. Before `grace`: not done.
+
+Rule 6 is an addition to the parent's order (V3). It is definitive with no
+grace: `q` dispatched only after a strict read showed `pane_id == expect_pane`,
+so any other non-empty value is a real move. Rule 5's probe likewise needs no
+grace, because the cleared location is already the engine's final write.
+
+### 2. `frozenagent_app.py`
+
+- Import `FROZEN_OPTION` from `monitor.monitor_core` (next to `STANDIN_READY_OPTION`).
+- Add the constant `CLOSE_GRACE = 10.0`, next to `DROP_GRACE`.
+- `__init__`: `self._launched_with_record = record_id is not None` (V2).
+- `_quit_route() -> tuple[str, str]` is evaluated at `q` time with no caching. It replaces the parent's `_own_standin_pane() -> str | None`, because the table has three outcomes, not two. Rows, in order:
+
+  | Evidence | Route |
+  |---|---|
+  | list mode, not launched with `--record`, no record id, or no `$TMUX_PANE` | `("quit", "")` |
+  | `_TMUX.run(["display-message","-p","-t",pane,"#{@aitask_frozen}"])` rc ≠ 0 (including the unreachable −1) | `("stay", "tmux could not be read — not closing")` |
+  | the stamp (first line, stripped) ≠ record id | `("quit", "")` |
+  | `read_record_strict` is `unreadable` (malformed JSON or invalid bytes) | `("stay", "could not read the session store — not closing; try q again")` |
+  | the record is missing | `("quit", "")` |
+  | state ≠ `frozen` | `("stay", "record is <state> — a restore is in progress")` |
+  | `rec.pane_id != pane` | `("quit", "")` |
+  | otherwise | `("close", pane)` |
+
+- `async def action_quit(self)`. The action id stays `quit` and the binding is unchanged.
+  1. If `self._pending.get(rid) == "close"`: notify `"close in flight — wait for it to finish"` (warning) and return. The text names no exit key.
+  2. `route, detail = self._quit_route()`.
+     - `quit`: `self.exit()`.
+     - `stay`: `_set_note(rid, detail)`, then notify it as a warning with `markup=False` (the state comes off the record), then return.
+     - `close`:
+       1. `_refuse_if_pending(rid, "close")`, which covers a restore or drop that this viewer started;
+       2. `_pending[rid] = "close"`;
+       3. `_run_frozen(["close", rid, "--expect-pane", pane])`;
+       4. `_set_note(rid, "Closing viewer — record kept…")`;
+       5. `refresh_bindings()`;
+       6. **initialise the per-close state first (V11):** `elapsed = {"t": 0.0}`;
+       7. `self._op_timers[rid] = self.set_interval(POLL_INTERVAL, partial(self._poll_close, rid, pane, elapsed))`. This uses `functools.partial` (already imported), so the bound state is explicit.
+- `_poll_close(rid, pane, elapsed)`:
+  1. `elapsed["t"] += POLL_INTERVAL`;
+  2. `status, rec = agent_sessions.read_record_strict(rid)`;
+  3. call `close_verdict(status, rec, elapsed["t"], grace=CLOSE_GRACE, expect_pane=pane, pane_probe=lambda: agent_frozen_ops.probe_pane_strict(pane)[0])`;
+  4. when done: `self._view.invalidate()`, then `_finish(rid, note, warn=warn)`. `_finish` stops the timer, pops `_pending`, sets the note, refreshes the header and bindings. The invalidate comes first, so `_finish`'s header refresh reads the current store.
+
+  A successful close kills this pane, and the app with it. If the app survives, the poll settles, the viewer stays open with the reason, and a later `q` re-evaluates from scratch.
+- `_header_text`, on the `rec is None` branch only (V9): `status, srec = agent_sessions.read_record_strict(self._record_id)`.
+  - `unreadable`: render `record <id> · session store unreadable`, plus ` · <_header_note>` when a note is set. Every field is `markup_escape`d.
+  - `ok` with `srec` present: the store was repaired or replaced between the two reads (V13). Call `self._view.invalidate()`, so the next cached read catches up, and render the normal header from `srec`. The rest of the method uses this `rec`, so it is one code path, not a copy.
+  - `ok` with `srec` `None`: the existing `record <id> not found`.
+
+  The strict read runs only when the cached view has no record. That path is event-driven and rare, so it costs nothing on the normal path. It also corrects the pre-existing drop path's header for an unreadable store.
+- `check_action` is unchanged (V4). The footer and help label of `q` stay "Quit". Ctrl+C (`copy_or_quit_hint`) is untouched.
+- Docstring on `action_quit`: the three routes, why a confirmed stand-in never takes a plain quit (it would leave a dead pane for reconcile to resurrect), and why no confirmation is asked (nothing is deleted).
+
+### 3. Tests: `tests/test_frozenagent_app.py`
+
+Add the class `QuitClosesStandinTests(_AppCase)`. Its fake is a `FakeTmux` subclass that answers `display-message` with a configurable `(rc, stamp)` and answers every other call with `(0, "")`.
+- `TMUX_PANE="%9"` matches the fixture record's `pane_id`.
+- The `exit` calls are recorded by wrapping `app.exit`.
+- `agent_frozen_ops.probe_pane_strict` is patched in this module's namespace wherever a poll can reach it.
+- Rows 13-17 drive `_poll_close` directly (as `DropOutcomeTests` does). Row 12 drives the **scheduled** timer.
+- Helpers: `_bad_bytes()` writes `b"\xff\xfe{"` to the store; `_bad_json()` writes `"{not json"`.
+
+Rows:
+1. A stamped stand-in tracked by its record: `q` dispatches `["run-shell","-b", "<FROZEN_SH> close <id> --expect-pane %9"]` and does not exit. `_pending[id] == "close"`, and the header reads "Closing viewer — record kept…".
+2. List mode: `q` exits with no dispatch.
+3. A list-opened record (stamp = id, `TMUX_PANE` set): `q` exits with no dispatch.
+4. Stamp mismatch at `q` time (stamp = another id): exits, no dispatch.
+5. A stamped pane the record no longer tracks (`pane_id = "%77"`): exits, no close dispatch.
+6. Stamp confirmed, strict read fails. Run it twice, with `_bad_json()` and with `_bad_bytes()`. Each time:
+   - the viewer stays, with no dispatch and no `exit()`, and nothing raises;
+   - the toast and the **visible header** (`_header_plain`) name the unreadable store, and the header does not say `not found`;
+   - after the store is rewritten, `q` closes.
+7. The stamp read fails (rc −1): stays with the tmux message, no dispatch.
+8. Stamp confirmed, state `restoring`: stays with the restore message.
+9. A second `q` while pending: the in-flight notice, no second dispatch, no exit. Neither that notice nor the header note mentions `ctrl` or `Ctrl+C`.
+10. While pending, `check_action` dims `restore` / `repick` / `repick_context` / `drop` and leaves `quit` enabled.
+11. `not_tracked_pane` (the record moves to `%77` after dispatch): the verdict names the other viewer, the guard and timer are released, and the next `q` exits plainly with no second dispatch.
+12. **A refused close, through the real scheduled timer (V11).** Setup:
+    - `patch.object(app_mod, "POLL_INTERVAL", 0.05)` and `patch.object(app_mod, "CLOSE_GRACE", 0.2)`;
+    - the probe answers `present`, and the record stays unchanged (the fake tmux runs no engine).
+
+    Press `q`, then `await pilot.pause(0.05)` in a loop (≤ 3 s) until `_pending` no longer holds the id. Assert:
+    - no exception surfaced (the app is still running);
+    - the header note reads "close did not complete…";
+    - `_pending` and `_op_timers` no longer hold the id;
+    - **a retry `q` dispatches a second close**: two `run-shell` argvs in total.
+13. A store that becomes unreadable mid-poll. Run it twice, with `_bad_json()` and `_bad_bytes()`. Each time:
+    - before the grace it is still pending and the verdict is never "record no longer exists";
+    - past the grace the note reads "outcome unknown";
+    - after `_finish` the **visible header** reads `session store unreadable · could not read the session store — outcome unknown` and not `not found` (V9).
+14. A concurrent restore (the record flips to `restoring` with `pane_id ""`): "restore took over", even though the location is empty; the probe is not called.
+15. Location cleared and the probe answers `gone`: "viewer closed — record kept".
+16. **Location cleared and the probe answers `present`** (the engine's stale-location path, V10): the note says the location was cleared but this viewer was left open, warn. The next `q` exits plainly with no second dispatch.
+17. Location cleared and the probe answers `unknown`: the "whether this viewer closed is unknown" note.
+18. Ctrl+C in a confirmed stand-in: with nothing selected it shows the quit hint; it never dispatches close and never exits.
+19. **Header recovery (V13):** patch `app._view.by_id` to return `None` while the store holds the record (a cached miss followed by a successful strict read). `_header_text()` renders the record's normal header (window, task, state), not `not found`, and the view is invalidated.
+20. **A busy record at the ceiling (V12):** a frozen record whose lease is held by a live owner that is not this close (`op_owner_pid = os.getpid()`), with `elapsed` at `CLOSE_OBSERVE_CEILING`. The note equals exactly `"record still busy — this close is unconfirmed; viewer kept"`. It contains neither "still running" nor "another operation". The guard is released.
+
+`FooterCopyKeysTests` and the copy-key classes stay unchanged and green.
+
+### 4. Tests: `tests/test_frozen_close_verdict.py` (new)
+
+Pure unit tests:
+- `load` (V8): an invalid-UTF-8 store raises `MalformedSessionsError`, not `UnicodeDecodeError`; `load_safe` returns an empty store; `SessionsView.by_id` returns `None` without raising.
+- `read_record_strict`: ok with the record, ok-missing, a missing file (ok, None), malformed JSON (unreadable), invalid bytes (unreadable), a directory path (unreadable).
+- `close_verdict`: every rule in order, including:
+  - an unreadable store at and past `grace`;
+  - "not frozen" winning over an empty `pane_id`;
+  - a live lease before and after `ceiling`, with the exact message `"record still busy — this close is unconfirmed; viewer kept"` pinned (assertEqual, so the parenthetical cannot come back);
+  - a dead-owner lease falling through;
+  - rule 5 with each probe answer, before the grace;
+  - rule 6;
+  - each rule-7 probe answer past the grace.
+
+  A counting callable asserts that the probe is called exactly once at rules 5 and 7. It must not be called for: unreadable, missing, not frozen, a live lease, rule 6, or rule 8 (before the grace).
+
+### 5. Tests: live case in `tests/test_frozen_close_live.sh`
+
+Add section `4c: q in the record's own real stand-in` after 4b, before 5, while the server still has session A's `home` window:
+- `qid="$(seed agent-q)"`;
+- `viewer="$(AITASKS_FROZEN_STANDIN_CMD="$PROJECT_DIR/ait frozenagent --record $qid" open_viewer "$qid")"`, which waits for the real app's `@aitask_standin_ready`;
+- `mm="$(add_companion "$viewer")"` and `W="$(win_of "$viewer")"`;
+- `tm send-keys -t "$viewer" q`, then poll up to 15 s for `record_field "$qid" pane_id` to be empty.
+
+Assertions:
+- viewer gone, companion gone, window gone;
+- `assert_record "4c" "$qid" ""`;
+- the capture is kept;
+- `reconcile` output does not contain `STANDIN:$qid`;
+- `census_kind` is `gone`;
+- `open_viewer "$qid"` (fake stand-in) brings it back with `census_kind` `open`;
+- a final `close "$qid"` cleans up.
+
+The pre-fix control is the pre-phase step `live_prefix_control_4c`.
+
+## Verification
+
+- `python3 -m pytest tests/test_frozenagent_app.py tests/test_frozen_close_verdict.py tests/test_frozen_restore_verdict.py tests/test_frozenagent_restore_poll_characterization.py tests/test_shortcut_overrides_survive.py`
+- `python3 -m pytest tests/test_agent_sessions.py tests/test_agent_sessions_contract_call_sites.py tests/test_agent_sessions_transitions.py tests/test_agent_sessions_observation.py` (the `load()` change, V8)
+- `bash tests/test_shortcuts_registry_coverage.sh`
+- `bash tests/test_frozen_close_live.sh` (case 4c, plus every existing case still green)
+- `bash tests/test_frozenagent_standin_stamp.sh` (the real viewer still stamps; list mode still quits)
+- `bash tests/test_no_raw_tmux.sh`
+- `shellcheck tests/test_frozen_close_live.sh`
 
 ## Step 9 (Post-Implementation)
 
@@ -211,25 +262,12 @@ Follow the normal Step 9: review, commit, archival, and merge to main (current b
 
 ### Code-health risk: low
 - The `action_quit` override changes a shared-scope action's behaviour in one app only; the action id stays `quit` · severity: low · → mitigation: none (shortcut-override and copy-key tests stay green)
+- `load()` now classifies invalid UTF-8 as `MalformedSessionsError`. This is a shared reader change: the store CLI exits 4 instead of with a traceback, and `SessionsView` / `load_safe` readers see an empty store instead of an exception. Every consumer was checked (V8) · severity: low · → mitigation: none (the store's existing test files run in Verification)
 
 ### Goal-achievement risk: medium
 - `q` changes meaning in a stand-in, from "exit, and get resurrected later" to "close, keep the record". Users who relied on `q` to restart a stuck viewer lose that; F's *Open* is the replacement and the docs explain it · severity: medium · → mitigation: none (a user decision; documented in t2462_4; covered by the manual-verification sibling)
+- A confirmed stand-in whose tmux stamp read or store read fails stays open on `q` by design (fail closed). Until tmux or the store recovers, the user closes the window through tmux or F · severity: low · → mitigation: none (the message names the reason and says to retry; tested by rows 6 and 7)
+- The unit tests fake tmux and the store; only a real server proves that `q` in a real viewer closes it and that reconcile does not resurrect it · severity: low (residual — addressed by inline pre-phase live_prefix_control_4c) · → mitigation: inline pre-phase live_prefix_control_4c
 
-## Review concerns: what carries over after the rescope
-
-| Concern | Status |
-|---|---|
-| Window collapse / companion identity / occupant count / minimonitor process type | Kept, for close's associated-minimonitor cleanup (decision 2). |
-| Close after partial failure | Kept (decision 1, step 5; Child 1 tests). |
-| Viewer outcome evidence / poll always runs | Kept, now for `q` (decisions 3-4, Child 2). |
-| Current-root eligibility | Kept (decision 6). |
-| Dead viewer census (round 5) | The census kind `exited` (tracked + `claim.dead`), with survivor still decided first. Open on an exited viewer respawns it in place under the lease, with a re-classification, through the core shared with reconcile. Tested before any reconcile, in unit and live tests. |
-| Quit target pane (round 5) | `q` sends `close <id> --expect-pane $TMUX_PANE` only when the stamp matches and a strict read shows that the record tracks this pane. The engine re-validates `rec.pane_id == expected` under the lease before any kill. F passes the census pane the same way. A stamped but untracked pane is tested in both the engine and the viewer. |
-| Ctrl+C shortcut (round 5) | Ctrl+C stays `copy_or_quit_hint`, and every "hard exit" claim is removed. Crash recovery is tested by an external `kill -KILL` in an isolated tmux. |
-| Stale recovery snapshot (round 6) | `respawn_if_stamped(require_dead=True)` puts `#{pane_dead}` in the same guarded dispatch, before the ready-mark clear and the respawn. The new `pane-live` miss leads reconcile to `KEEP|pane_live` with no write. Tested in unit (old observation, then a live pane at the pause) and live (paused reconcile, then F restart) (decision 1c). |
-| Restore rollback regression (round 8) | Confirmed: `_respawn_standin` is also called from `_reconcile_freezing`, `_reconcile_restoring` (session-mismatch rollback over a live restore process) and `_reconcile_aborting`. `require_dead` is now a keyword with no default, True only for frozen-viewer recovery (reconcile and reopen). The other three callers keep today's dispatch byte-for-byte. Covered by `ReconcileRestoringTests` unchanged, new live-pane rollback rows, and a call-site pin. |
-| Unknown tmux outcome (round 7) | In `require_dead` mode, `pane-gone` means verified absence only. A failed pre-read, or a failed or unparseable after-read following the dispatch, returns `unknown`. The core then keeps the location, writes nothing and releases the lease. Reconcile reports `RECONCILE_FAILED|outcome unknown`, and reopen reports `REOPEN_FAILED`. Tested: an unreadable after-read after the dispatch leaves the location in place (decision 1c, Child 1 tests). |
-| Restart race live test (round 7) | A new `pause_at("reconcile_pre_lease")` sits between the dead-pane observation and the lease. The live test pauses there, lets `reopen` finish, resumes reconcile, and asserts that the viewer pid and stored pane are unchanged. A unit row covers the same ordering. |
-| Restart outcome contract (round 6) | The core returns distinct outcomes. Reopen spawns the companion and reports `REOPENED` only on `respawned` (verified respawn plus store write). Pane disappearing after classification is tested (decision 1b table). |
-| Quit when check fails (round 6) | A confirmed stamp with an unreadable store, an unreachable tmux, or a non-frozen state keeps the viewer open with the reason. The in-flight hint names no exit key. Tested (decision 3 table, Child 2). |
-| Explicit companion spawn, companion spawn eligibility, hand-started process control | Removed by the user's rescope. Opening uses the normal launch path; F has no companion actions; hand-started minimonitors are never touched. |
+### Planned mitigations
+- timing: pre-phase | name: live_prefix_control_4c | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: goal-achievement — `q` actually closes a real stand-in and stays closed | desc: write live case 4c first and record its failure against the unmodified viewer, then require it to pass after the change
