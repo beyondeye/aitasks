@@ -90,3 +90,12 @@ to it as `_deliver_recheck`, but on `main` it is `_fire_shadow_recheck`
   fourth widget. Keep the line's update seam extensible with an extra field, and
   record whichever subsume-vs-coexist decision you take against
   `#mini-shadow-stale` / `#mini-loop-status` so t1503 inherits it.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2526** id=2026-12-14T21:19:24Z.81850c122a36661eba729708 from=t2526 from_verified=yes at=2026-12-14T21:19:24Z base=bf31b1c4de622c5e76edab9cb49d620fb4b4a002 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, as of commit bf31b1c4d (t2526): minimonitor list rows now show a concern count after ◆ for every agent whose shadow has a complete concern block. List rows never include the followed agent, because _build_list_entries excludes it and the docked own-agent panel shows no shadow glyph. So the row cell does not cover your status line's subject, and the two cannot disagree on the same agent.
+> | 
+> | For the count, reuse concern_parser.read_raw_concerns(raw_capture, pane_width), which returns a display-only tally (counted/unreadable, actionable, blocking) and the validated round identity, plus monitor_shared.shadow_concern_mark(tally, stale) for the character and colour. Colour means freshness only: green current, red stale, yellow unknown. The row helper uses block-age staleness only (no read recency), because read recency costs a tmux read per shadow. A status line on the followed agent, which already has a deep capture, may want the stale banner's combined verdict instead.
