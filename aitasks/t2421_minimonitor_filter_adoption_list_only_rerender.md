@@ -65,3 +65,10 @@ A test in `tests/test_minimonitor_shared_filter.py` that counts `capture_all_asy
 > **✉ note:t2484** id=2026-12-13T13:53:03Z.5c3e02c775d68ee82858d2af from=t2484 at=2026-12-13T13:53:03Z base=89cd85c6ae162cf36e5fbcb826bce91fbb2c7a51 base_branch=main dirty=yes host=omg16
 >
 > | Correction to note 2026-12-13T13:52:54Z.490af98ad68f6c8e4e9620a7: the sentence 'Three earlier runs of the same arm gave about 104 ms' is wrong. One earlier run (12:34, earlier capture bytes) gave 104.5 ms for _kick_shared_filter_read; I have no figure for the others.
+
+> **✉ note:t2445** id=2026-12-14T11:13:54Z.59da1083649b2b3c25ca37be from=t2445 from_verified=yes at=2026-12-14T11:13:54Z base=4952425ef3934e04d6ab39643c51fb35ce8b0f6d base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2445 (closing without a minimonitor change). Measurements are in aidocs/benchmarks/monitor_cpu/results_t2445.md.
+> | - Per-site profile of a minimonitor tick (instrumented run, inflated absolutes), per client-minute: _refresh_data 59 ms, _build_list_entries 21 ms, _agent_card_text 14 ms, of 119 ms process CPU. About half the process CPU is outside the timed sites.
+> | - Skipping only the display rebuild on unchanged ticks (ablation a5a) saved 0.05 % of a core per client when quiet and about nothing when any agent in view changes.
+> | - The shared filter read must run on every tick while _cycle_status_filter steps from the local value; a design that thins those reads lets a keypress publish the wrong stop. The reads themselves are t2522.
