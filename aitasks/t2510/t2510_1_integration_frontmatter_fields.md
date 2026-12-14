@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 600
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-13 17:53
-updated_at: 2026-12-13 18:16
+updated_at: 2026-12-14 11:22
 ---
 
 ## Context
@@ -112,3 +113,8 @@ one slice of it. The rules every slice must respect:
 > | For this task specifically: model ONE record field instead of two (validator, serializers, merge class, board row, seed/CLAUDE.md text); the round-trip test covers four fields; the record validator must accept both states and still be distinct from the branch-name rule. No setter flag for it, as before.
 
 > **👁 note:read** id=2026-12-13T16:16:01Z.a58ad4a34a18874b482c4368 by=t2510_1 at=2026-12-13T16:16:01Z mode=explicit ids=2026-12-13T16:08:54Z.568874dc934f3799de72894a
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-14T09:22:22Z status=pass attempt=1 type=human
