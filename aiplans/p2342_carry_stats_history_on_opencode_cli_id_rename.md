@@ -408,3 +408,152 @@ Standard archival through the task workflow's Step 9 (current-branch mode, no me
 ### Planned mitigations
 - timing: post-phase | name: fixture_copier_sweep | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: code-health — new startup source breaks script-copying fixtures | desc: run every test that copies or runs aitask_opencode_models.sh and add python_resolve.sh to any fixture missing it
 - timing: post-phase | name: data_branch_layout_case | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: goal-achievement — move lands in a different store under the .aitask-data layout | desc: H9 history test with the registry in a .aitask-data worktree behind an aitasks symlink
+
+## Implementation Notes
+
+**Status:** Steps 1–8 and both post-phase mitigations are implemented.
+
+**Deviations from the plan:**
+- `bump_usage` / `record_verified` keep their `(new_blob, value)` return and take
+  `cli_id=` only. The CLI's render resolves the target itself
+  (`mss.resolve_model` on the same base blob inside the leased render, on every
+  attempt), so no caller changed shape.
+- The migration absorb routes legacy rows through a new store helper,
+  `route_legacy(blob, legacy, cli_ids)`, and `registry_cli_ids()` in
+  `model_stats_migrate.py`. Two legacy rows routed onto one name fail closed as
+  `Failed("renamed:legacy_route_collision:<name>")` instead of being summed.
+- Routed totals: `_read_registry` and `_identity_legacy` replace the planned
+  `_read_legacy_rows`. The semantics are the same: a unique `cli_id` row, else
+  `identity_unresolved`.
+- Writers read the row's cli_id through a new `model_row_cli_id` in
+  `lib/verified_update_lib.sh`. It prints nothing when the name's rows disagree,
+  and the write is then not routed.
+- Refresh messages never end with a printed command. `die` appends a colour
+  reset to the last line, which ended up inside the last argument of a captured
+  command; H14b caught this.
+- `RENAME_HELD` and both refusals print the command on its own line, followed by
+  a closing "Then re-run …" sentence.
+
+**Mitigations:**
+- `fixture_copier_sweep`: the only copiers of the script are the three
+  `test_opencode_models_*` fixtures (all now copy `python_resolve.sh`) and the
+  new history test. `tests/lib/test_scaffold.sh` already copied the lib, and
+  `test_metadata_writer_inventory.py` passes.
+- `data_branch_layout_case`: H9 in `tests/test_opencode_models_history.sh`.
+
+**Controls:**
+- With `OPENCODE_MODELS_SCRIPT` pointing at the pre-fix script (HEAD
+  `4952425ef`), all H1 assertions fail (40 passed / 65 failed overall).
+- With `resolve_model` mutated to the identity, all four paused-writer tests
+  and the routing tests fail.
+- With `route_legacy` mutated to the identity, the migrate routing test fails.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-14)
+- **Requested by user:** seven review findings. Five were blocking, and all seven were verified as valid:
+  1. The writers read the registry twice (validate, then cli_id). A rename
+     swapped in between those reads produced an unrouted write under the old name.
+  2. Any failure of the git work-tree probe was treated as "not git", so the
+     row was renamed without moving its history.
+  3. The migration paired counters and cli_ids by different row rules, so a
+     later same-name row lent its identity to an earlier row's counters.
+  4. The `--cli-id` validator rejected spaces, which registration accepts.
+  5. A routed total with no registry file reported a number instead of `unknown`.
+  6. The docs gave no recovery for a dropped forwarding record (follow-up).
+  7. The routing target was resolved twice per attempt (follow-up).
+- **Changes made:**
+  1. `model_row_identity` in `lib/verified_update_lib.sh` does ONE jq read that
+     both validates the row and yields its cli_id. `ensure_model_exists` in both
+     writers sets `MODEL_ROW_CLI_ID` from it (`model_row_cli_id` removed).
+     Control-character cli_ids are not routed.
+  2. `detect_stats_store`: a probe failure counts as `none` only when there is
+     no `.git` entry on the registry's physical path and `GIT_DIR` is unset.
+     Otherwise it is `unknown`: the refresh dies before writing, and the final
+     swap check treats it like git.
+  3. `mss.registry_counter_rows` returns `{name: (stats, cli_id of that same
+     row)}`, and `registry_counters` is derived from it. The migration uses
+     `legacy_counter_rows` (`registry_cli_ids` removed).
+  4. `CLI_ID_RE = SKILL_RE`: any non-empty value without control characters.
+  5. `_identity_legacy` raises `TotalUnavailable("identity_unresolved")` when
+     there is no registry.
+  6. The aidoc's "Mixed versions" section now covers both cases: record kept
+     (`--adopt-source`) and record dropped (`--adopt-destination`).
+  7. `_write` resolves the target once per attempt and passes it to the
+     renderer. The counter helpers are called with the resolved name.
+- **Files affected:** `lib/verified_update_lib.sh`, `aitask_usage_update.sh`,
+  `aitask_verified_update.sh`, `aitask_opencode_models.sh`,
+  `lib/model_stats_store.py`, `lib/model_stats_migrate.py`,
+  `aitask_model_stats.py`, `aidocs/framework/model_stats_store.md`, and the tests.
+- **Regression tests and controls:**
+  - Writer race through both shell entry points (a jq shim swaps the registry
+    after the first read). Control: rebuilding the writer with the old two-read
+    form lands the write under the old name (`old:1, new:0`).
+  - Spaced cli_id in both writers and the CLI.
+  - H18 (a git shim fails only `--is-inside-work-tree`). Control: the old rule
+    fails H18 (3 assertions).
+  - Migrate same-row identity. Control: the old pairing rule fails it.
+  - Routed total with no registry is `unknown`.
+  - Dropped-record recovery with `adopt_destination`.
+
+### Change Request 2 (2026-12-14)
+- **Requested by user:** `resolve_model` validated the forwarding map before
+  checking for a cli_id, so the CLI's already-resolved call to the counter
+  helpers (no cli_id) validated the map a second time per attempt.
+- **Changes made:** `resolve_model` returns at once when no cli_id is given.
+  Instrumenting `bump-usage` and `record-verified` now shows one map validation
+  per write.
+- **Files affected:** `.aitask-scripts/lib/model_stats_store.py`
+
+## Final Implementation Notes
+- **Actual work done:**
+  - When `aitask_opencode_models.sh` makes a cli_id-keyed rename, it now moves
+    the row's aitask-stats history before the registry swap, with
+    `aitask_model_stats.py rename-model`. That is one leased commit: the
+    counters move, and an identity-bound forwarding record
+    `renamed[old]={to,cli_id}` is written.
+  - Counter writers pass the row's cli_id (`--cli-id`, read in the same registry
+    read that validates the row), and the store routes them through the record
+    inside the leased render.
+  - The refresh reads one registry snapshot for both guards and the rename
+    tuples, checks the live registry before each move, re-checks at the CAS
+    swap, and prints shell-safe recovery commands that name the owning project.
+  - The migration absorb keeps the map and routes legacy rows by the identity
+    of the row that supplied their counters.
+  - The merge and reserved tests pin `TASK_DIR` and gain the outside-sentinel
+    check.
+  - Docs: an aidoc "Renames" section and one paragraph on the website's
+    model-lists page.
+- **Deviations from plan:** listed under "Implementation Notes" and in the two
+  Change Requests above. In short: the store keeps its 2-tuple returns, the CLI
+  resolves the target once and passes it in, messages never end with a
+  command line, a probe failure in a git path stops the refresh, and the writers
+  do a single-read identity lookup.
+- **Issues encountered:**
+  - `die` appends a colour reset to the message's last line, which corrupted a
+    copied command (H14b).
+  - The python3 shim resolves through `$HOME`, so the tests pin `AIT_PYTHON`.
+  - Review round 1 found two separate-read races (writer registry reads, and
+    migration counters vs cli_id), an over-broad non-git fallback, an
+    over-strict cli_id validator and an unknown-total gap; all are fixed, each
+    with a regression test and a pre-fix control.
+- **Key decisions:**
+  - The stats move and the registry swap stay as two writes, never made atomic.
+    Every interrupted state is finished by a re-run (record → `RENAME_DONE`).
+  - Ownership is never assumed: both adopt flags are explicit operator
+    assertions.
+  - There is no set-aside for foreign destination history (proposed as a
+    follow-up).
+  - The full Python suite's remaining failures were attributed to other
+    sessions' uncommitted board/task_levels/sitrep edits and to load flakes
+    (purity, repick, screenshots), which pass when rerun alone.
+- **Documentation review:**
+  - `aidocs/framework/model_stats_store.md`: level=findings:1, prose=ok,
+    reader=not-run(untagged), claims=ok.
+  - `website/content/docs/installation/updating-model-lists.md`:
+    level=findings:1, prose=ok, reader=not-run(untagged), claims=ok.
+  - The one finding on each page is a missing `depth` tag that predates this
+    task. It is left as is, because choosing a page level is outside t2342.
+  - A wrong claim was corrected during review: older counter writers keep the
+    map, and only an older migration drops it.
+- **Upstream defects identified:** None
