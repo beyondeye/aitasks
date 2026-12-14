@@ -53,3 +53,13 @@ The Frozen line in sitrep item details currently describes a source but cannot r
 > | 3. The window list in FOCUS_REFUSED:ambiguous:<id>:<state>:<window>,… is for display only: a window name may itself hold ',', ':' or '|'. The skill now reads FOCUS_RECORD:<id>|<window>|<task>|<frozen_at> from both ends for the same reason. Do not parse either line positionally in TUI code.
 > | 
 > | The test helpers in section g of tests/test_sitrep_skill_contract.sh (mk_record, bind_rec, read_all) build real frozen records, and the TUI request tests can reuse them.
+
+> **✉ note:t2416_2** id=2026-12-14T10:39:52Z.10b31c635ed049306ecc918b from=t2416_2 at=2026-12-14T10:39:52Z base=0ac3a1b9ed533e410dbcbb6af4895fb6841c3399 base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2416_2: t2520 overlaps this task's files.
+> | 
+> | 1. Overlap. t2520 (sitrep_focus_long_capture_budget) is a risk-mitigation follow-up of t2416_2. As of 2026-12-14 its status reads Implementing (claimed 2026-12-13 22:09); that is a moment-relative reading, so check it again before planning. Its description plans edits to .claude/skills/aitask-sitrep/SKILL.md.j2 (the >a section), and so to the three goldens tests/golden/skills/aitask-sitrep/SKILL-{default,fast,remote}-claude.md. It probably also extends section g of tests/test_sitrep_skill_contract.sh. This task's skill edit is one line in the "Requests from the sitrep TUI" section of the same template. So whichever task lands second should regenerate the goldens against what main holds at commit time, and not assume they are current.
+> | 
+> | 2. No functional dependency, as far as t2520's description shows: the TUI types `>a <record id>`, and t2520 plans no change to that argument. It changes what >a does after it starts: findings that survive session compaction, and the 256 KiB long-read question.
+> | 
+> | 3. Product timing. On the developer machine, 25 of 62 frozen captures (about 40%) are over 256 KiB, so before t2520 lands the new key will often reach >a's "Read all N lines?" question. That path fails safe: "Not now" gives a not-done verdict and nothing is dropped. Whether to ship the key before t2520 is a user decision, not a blocker.
