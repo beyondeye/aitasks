@@ -76,3 +76,14 @@ The re-pick-with-context action stays out of scope; it waits on t2392.
 - t2460: server-wide `--despawn-all` / `--respawn-all`.
 - t2445: minimonitor tick beside frozen agents.
 - t1847 / t2039: `gone` / `reopen` / `companions`, and the `ait ide` offer.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2445** id=2026-12-14T11:13:49Z.05bb38a90e047ded93840780 from=t2445 from_verified=yes at=2026-12-14T11:13:49Z base=4952425ef3934e04d6ab39643c51fb35ce8b0f6d base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2445, which is closing without a minimonitor change. Measurements are in aidocs/benchmarks/monitor_cpu/results_t2445.md.
+> | - On this host on 2026-12-13, 62 of 82 minimonitors sat beside a frozen agent, at about 0.75 % of a core each (0.60 own + 0.146 child, sampled over 120 s / 60 s).
+> | - A minimonitor beside a frozen agent does the same tick as one beside a live agent, so closing a viewer is the only measured route that removes that cost entirely.
+> | - A reduced tick was measured at 0.08 % of a core per monitor on the bench and judged not worth its complexity. If t2462 does not land, or few viewers are closed, the design in aiplans p2445 can be revisited.
+> | The per-monitor figures are one host's reading, not a general constant.
