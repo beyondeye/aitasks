@@ -108,8 +108,8 @@ Also keep: one user approval for the whole batch; exact evidence references;
 
 ## Scope check before planning
 
-This is a large task. Re-read the memory of t2520's planning
-(four rejected plan revisions) and consider splitting it into children by
+This is a large task: t2520's plan was sent back five times, each round
+finding new gaps in the batch design. Consider splitting it into children by
 concern group (store + pages; identity + approval; skill text). If the
 benchmark task (`sitrep_focus_review_quality_benchmark`) exists, use it to
 decide whether a stored batch improves review quality enough to justify the
