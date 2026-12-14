@@ -345,3 +345,41 @@ has a control that fails when its condition is removed.
 - **Step 0 answer "implement":** Step 8 commits the app change and tests as
   `performance:` (t2445), then the plan file. Step 9 archives.
 - t2522 carries the general shared-option reads.
+
+## Final Implementation Notes
+- **Actual work done:** measurement only; the minimonitor was not changed.
+  - Benchmark tooling under `aidocs/benchmarks/monitor_cpu/`: ablations `a11`
+    (tick skipped beside a frozen agent) and `a12` (reduced-tick proxy) in
+    `mm_probe.py`, with activation counters and a flush on skipped ticks;
+    `client_meta` in `bench.py`; `summarize.py --groups / --pair / --profile`;
+    `run_matrix.py --only-extra`; `rounds_t2445.json`.
+  - `results_t2445.md`: standalone and incremental upper bounds for four
+    designs, a per-site profile by neighbour group, the inproc baseline, host
+    scaling, the proxy rounds and the decision.
+  - t2522 was created for the shared-option reads (D4).
+- **Deviations from plan:** step 0 of this plan ran; steps 1–6 did not. The
+  user closed the task at step 0's go/no-go question. An earlier,
+  measurement-only plan (commit `72eef9496`) preceded this one, and this plan
+  replaced it after the user chose a small D1.
+- **Issues encountered:**
+  - Keeping the shared filter read on reduced ticks is required for
+    correctness (`_cycle_status_filter` steps from the local value), and it
+    cut the achievable saving from the 0.27 % bound to 0.08 % per monitor.
+  - The bench reads own CPU about 3× lower than live monitors (0.18 % against
+    0.60 %), so bench-scaled savings understate live ones. Child CPU agrees.
+  - The first results draft said 44 valid windows; the count is 42. Corrected
+    in the documentation review.
+- **Key decisions:**
+  - Closed without an app change: 0.05 cores at bench scale (0.16 under the
+    live-ratio assumption) for 62 monitors does not justify a second writer of
+    `_own_identity_confirmed`.
+  - The post-phase `live_before_after` was not run: it measures an
+    implementation that was not built.
+  - A reduced-tick design, should the population grow, is specified in this
+    plan and needs the step 1 viewer-signal check first.
+- **Documentation review:** `aidocs/benchmarks/monitor_cpu/README.md` and
+  `aidocs/benchmarks/monitor_cpu/results_t2445.md`: level=findings:1, prose=ok,
+  reader=not-run(untagged), claims=ok. Unresolved finding on each: no `depth`
+  level set; left as it is, because pages under `aidocs/benchmarks` carry no
+  frontmatter and the level field is read on the site pages.
+- **Upstream defects identified:** None
