@@ -4,262 +4,344 @@ Base branch: main
 Output branch: main
 ---
 
-# t2445 — Measurement phase: is a frozen-specific tick reduction worth it?
+# t2445 — Reduced tick beside a frozen agent (small D1)
 
 ## Context
 
-t2445 asks whether minimonitors beside frozen-agent placeholders waste enough
-CPU to justify special handling. Three review rounds turned the candidate
-design into the following:
-- a dormancy state machine with five probe outcomes;
-- read sequence numbers in `SharedServerOption`;
-- a re-armable filter gate;
-- served-mode conditions.
+The measurement phase is done and committed (`72eef9496`,
+`aidocs/benchmarks/monitor_cpu/results_t2445.md`). What it found:
 
-The measured benefit does not yet support that. The latest live reading
-(`results_t2484.md:417`) is 30 such monitors at 0.120 cores in total. If half
-their main-thread work disappeared, that would save about 0.04 cores, before
-counting subprocess and tmux CPU.
+- A minimonitor beside a frozen agent does exactly a live monitor's tick. On
+  this host 62 of 82 monitors are in that position, at about 0.46 cores.
+- Skipping those ticks entirely (`a11`) removes 0.27 % of a core per monitor
+  on the bench: 0.13 own CPU and 0.14 for the 3 tmux forks.
+- The general designs do not replace it: skipping unchanged ticks saves about
+  nothing while any agent in view is busy.
 
-**This plan is the measurement phase only. It ends with a decision.** No
-minimonitor app code changes. The decision is to be taken from measured
-absolute savings, including subprocess, tmux and status-server CPU, in
-three ways:
-- set against the complexity each design adds;
-- with priority to general improvements that t2224 (render on push) and
-  t2421 (list-only rerender) can reuse;
-- accounting for t2462 (frozen viewers open/close dialog), which reduces how
-  many frozen viewers stay open.
+The user chose a **deliberately small** D1, plus a separate general task for
+the shared-option reads (created: t2522).
 
-t2445 stays open until that decision.
+**This plan replaces the dormancy state machine reviewed earlier.** It adds no
+input hook, no stream listener and no timer. It does not change the shared
+filter or key-hint code.
 
-**Designs to compare** (as upper bounds from remove-the-work ablations in
-`aidocs/benchmarks/monitor_cpu/mm_probe.py`):
+## Design
 
-| Design | Ablation | Scope | Status |
-|---|---|---|---|
-| D1 frozen-specific dormancy (the reviewed plan) | **new `a11`**: after the first full refresh, skip every tick while the followed agent is frozen | beside-frozen clients only | upper bound: it also ignores visibility, so it skips at least as much as the real design would |
-| D2 upkeep/display split: skip display rebuild when nothing displayed changed | `a5a` (existing) | every client | general; reusable by t2224, t2421 |
-| D3 skip the whole refresh when nothing displayed changed | `a5b` (existing) | every client | general, broader bound for D2 |
-| D4 no per-tick shared filter / key-hint reads (centralize them) | `a3f,a3k` (existing) | every client | general |
+Beside a frozen agent, in a window nobody views, most ticks skip the display
+rebuild and the upkeep. They keep the three tmux queries a tick makes today.
 
-The bench workload has quiet agents or changing agents. On a quiet workload
-D1–D3 overlap. On a **changing** workload, D2 and D3 skip little, while D1
-still skips every tick beside a frozen agent. That pair shows what the
-frozen-specific design adds on top of the general one.
+| | Full tick (today, unchanged) | Reduced tick (new) |
+|---|---|---|
+| Own-window listing, identity confirmation | yes | yes, the same two statements |
+| Shared filter read, shared key-hint read | yes | **yes, unchanged** |
+| List, cards, gates, marks, capture read, maintenance, auto-close | yes | no |
+| tmux forks | 3 | 3 |
+
+**The shared reads stay.** A filter keypress steps from the local value once
+the first read has answered (`_cycle_status_filter`). Skipping reads would let
+a peer's change go unseen and make the next keypress publish the wrong stop.
+With the reads kept, a peer's change is adopted within one tick as today, and
+the adoption triggers a full refresh. The two forks go away for every monitor
+when t2522 lands.
+
+**So the saving is own CPU only.** The estimate is about 0.08 % of a core per
+beside-frozen monitor on the bench, roughly 30 % of the `a11` bound. Step 0
+measures it before any app code is written.
+
+### When a tick may be reduced
+
+**Armed by a completed full refresh.** While the app follows a frozen agent
+and is subscribed, the full refresh issues its own-window listing in an
+extended format: the same single query, plus `window_active_clients` and each
+pane's `@aitask_frozen`. The refresh arms reduced ticks only if all of this
+holds at its end:
+
+- the listing validated, and the identity is confirmed;
+- no client views the window (`window_active_clients` is `0`);
+- the window holds exactly two panes: this one and the followed agent's;
+- that pane's `@aitask_frozen` is non-empty and equals the `frozen_record_id`
+  of the snapshot this refresh displayed;
+- the own card shows frozen (`_own_frozen_state is not None`);
+- the client is subscribed (`ClientMode.SERVER`), and no modal is open.
+
+The refresh stores that listing as the **baseline**: window id, index, name,
+pane ids, viewer count and the frozen values.
+
+**Each reduced tick re-checks.** It issues the same extended listing and is
+quiet only if the listing equals the baseline exactly, the client is still
+subscribed and no modal is open. Otherwise the same tick runs the full
+refresh.
+
+Consequences:
+- A change made right after the full refresh is caught by the first reduced
+  tick: a pane swap, a new frozen record, a rename.
+- A viewed window is never armed, so it is never probed twice. Its ticks stay
+  at three forks.
+- A tick that leaves the reduced phase issues the listing twice: once per
+  transition.
+
+**Bound.** At most 9 reduced ticks follow a full refresh
+(`QUIET_FULL_REFRESH_EVERY = 10`), so a full refresh runs every 30 s at the
+default tick. That keeps the upkeep alive.
+
+**Any refresh request ends the reduced phase.** Every `_refresh_data` call
+clears the budget and the baseline on entry: a key action, the scan worker, a
+filter or key-hint adoption.
+
+### How each task requirement is met
+
+| Requirement | How |
+|---|---|
+| No visible staleness | A viewed window never has reduced ticks. After a client switches to an unviewed one, the next tick (≤ 3 s) is full. Until then the list can be up to 30 s old. This is the one accepted limit |
+| Restore returns to normal cadence at once | Restore re-spawns the agent in the same pane and unsets `@aitask_frozen`. The next reduced tick sees the difference from the baseline and runs the full refresh: ≤ 1 tick, as today |
+| Keyboard actions immediate, identity fresh | Actions are untouched. Identity is re-checked on every tick, so a confirmation is never older than one tick, as today |
+| Shared filter and key hints fresh | Both reads run on every tick, as today |
+| Timers accounted for | See the table below |
+
+| Timer or periodic work | Effect |
+|---|---|
+| Refresh interval (`set_interval`) | unchanged: one timer, same period |
+| Freeze/restore poll (`_FROZEN_POLL_INTERVAL`, 1 s) | unchanged. It runs only during a flow the user started in this pane, which needs a viewer |
+| Frozen sitrep badge (`_kick_frozen_sitrep`) | kicked from full refreshes only: every 30 s while unviewed, every tick once viewed |
+| Maintenance dispatch | from full refreshes only. A pass already runs once per tmux server (t2443) |
+| Filter-sync and scroll-lock one-shots | unchanged: user flows |
+
+### In-process (fallback) mode is excluded
+
+In fallback the tick itself scans the panes, and a change is timestamped when
+it is observed. Reduced ticks would distort other agents' idle times. All 82
+live monitors are subscribed, so the exclusion costs nothing today.
 
 ## Steps
 
-### M0. Tooling (benchmark only — `aidocs/benchmarks/monitor_cpu/`)
+### 0. Measure a proxy first, then ask (`aidocs/benchmarks/monitor_cpu/` only)
 
-1. `mm_probe.py`: add ablation `a11` to `ABLATIONS` ("tick skipped while the
-   followed agent is frozen, after the first full refresh; upper bound for
-   frozen-window dormancy").
-   - **Where it goes.** It is implemented **inside the existing `refresh`
-     wrapper** (`mm_probe.py` ~line 411), next to the `a5b` skip, so that the
-     tick counters still see every timer tick. Patching `_tick_refresh` would
-     bypass the counters and the flush.
-   - **The skip.** On a timer tick (`scan=False`, no `_request_scan`), with
-     `self._own_frozen_state is not None` and `_probe_rendered >= 1`, it bumps
-     `ticks_skipped_frozen` and returns.
-   - **The flush.** Before returning it runs the same
-     `P.flush()`-when-10-s-due check the `finally` runs. The `a5b` early
-     return gets that flush check too, a fix to an existing gap: today a
-     skipped interval persists no record.
-   - **Activation counter.** Independently of any switch (whenever `counters
-     or abl`), it bumps `ticks_eligible_frozen` on every timer tick where
-     **exactly the `a11` pre-skip conditions** hold: a timer tick,
-     `_own_frozen_state is not None`, and `_probe_rendered >= 1`. Activation is
-     therefore observable apart from the skip, and the expected count needs
-     no initialization offset.
-   - **Order.** The `a11` check runs **before** `a5b`'s. In combined arms,
-     each skipped tick is attributed to exactly one switch.
-   - **A bound, not the design.** The ablation has no visibility check: the
-     real design would skip only in windows nobody views.
-2. `summarize.py`: add a grouping by the arm's `beside_frozen` flag
-   (`bench.py:383`). It must **keep the existing accounting** (`summarize.py`
-   ~line 40):
-   - **Per-client figure:**
-     - in shared mode, `own_pct + child_pct`. A shared client's
-       `persistent_pct` is the status server itself, which is excluded,
-       exactly as `summarize.py` already does;
-     - in inproc mode, `own_pct + child_pct + persistent_pct`, where the
-       persistent child is the client's own control client.
-   - **Whole-arm total:** reuse the existing total function unchanged:
-     clients, plus tmux, plus the status server and its children, each counted
-     **once**. The grouping only re-slices the client part, and a self-check
-     asserts that the groups sum to the existing client total.
-   - `own_pct` is also reported on its own per group, because the live
-     0.40 %/monitor reading (`results_t2484.md`) is own-process CPU only.
+The saving estimate fell when the shared reads were kept. So the achievable
+figure is measured before any app code.
 
-### M1. Baseline and noise (shared mode, quiet, `--frozen`)
+- **`mm_probe.py`: ablation `a12`.** On a timer tick beside a frozen agent, 9
+  of every 10 ticks run only what a reduced tick would: both read kicks, then
+  the withdraw-and-confirm of `_update_own_window_info`.
+  - It counts `ticks_reduced`.
+  - It sits in the existing wrapper, before `a11` and `a5b`, with the same
+    flush check.
+- **Two rounds**, quiet and changing, all arms concurrent,
+  `--frozen --launch probe0`: `baseA`, `baseB`, `a12`, `a11`, `a3f,a3k`,
+  `a3f,a3k,a12`.
+- **Report** (`summarize.py --groups --pair`), against each workload's A/A
+  floor:
+  - `a12` per beside-frozen client and for the whole arm, and as a share of
+    `a11` from the same round;
+  - `a3f,a3k` minus `a3f,a3k,a12`: what D1 still saves once the option reads
+    are gone. This is a **proxy** for D1's value after t2522, whose real
+    implementation is pending;
+  - host scaling as in `results_t2445.md`, with the t2462 halving;
+  - activation from counters, by neighbour group.
+- Append the section to `results_t2445.md` and commit the tooling and results.
+- **Stop and ask the user**, with the table: implement steps 1–6, or close
+  t2445 on the measurements. No app code before the answer.
 
-1. Build the template from a scratch detached worktree at HEAD
-   (`bench.py snapshot`, the t2450 method).
-2. Run **one A/A pair per workload**, each pair concurrently:
-   ```
-   bench.py arm --base <tpl> --name t2445_aa_<quiet|changing>_<a|b> --agents 12 \
-       --clients 8 --mode shared --panes <quiet|changing> --frozen --launch probe0
-   ```
-   Use `--launch probe0`, so that every comparison arm shares the probe
-   launcher with zero ablations; `plain` cannot carry ablations.
-   - Each workload's A/A matched-window difference gives its own floors: one
-     for the **whole-arm total**, one for each **per-group** mean.
-   - Every M2 claim is judged against the floor of its **own** workload.
-   - t2437's same-round spreads (quiet 0.11, changing 0.17,
-     `results_t2437.md:69`) are reported alongside as a cross-check only.
-4. **Profile of frozen-neighbour instances (task §Verify first 2; diagnosis
-   only).**
-   - Run one arm with `--launch probe1 --frozen --panes quiet --mode shared`.
-     It records the existing timing sites (the `_refresh_data` wrapper and the
-     `mm_probe.py` site list at ~line 55: `_kick_shared_filter_read`,
-     `_build_list_entries`, gate lookups and the others).
-   - Report per-site counts and CPU **grouped by `beside_frozen`**, frozen
-     neighbours separately from live ones.
-   - Carry the `results_t2484.md` caveats: inclusive counters that span an
-     `await` include other tasks' CPU and are not comparable; work outside the
-     sites is unmeasured; the instrumented run's absolute CPU is inflated.
-   - This run is **excluded from every savings comparison**. It only names
-     reusable targets, for example what the D2 split would skip.
-3. Inproc baseline (`--mode inproc`, quiet, the same flags), grouped by
-   `beside_frozen`. This is descriptive only: section 1 of the task asks for
-   it, and no savings are claimed from it. D1 would not apply in inproc mode
-   (no shared server), and the figure says what that exclusion leaves on the
-   table.
+### 1. Check the viewer signal on a real tmux server (one-off, before any app code)
 
-### M2. Ablation pairs (each run concurrently with a base arm, matched windows)
+The unit tests feed simulated viewer counts and the bench has no attached
+client. Neither shows that `window_active_clients` sees a real viewer. A false
+`0` would leave a viewed monitor rebuilding only every 30 s.
 
-All arms use the same flags as M1 plus `--abl <x>`:
+- **Setup.** A private socket (`tmux -L ait_t2445_vis_<pid> -f /dev/null`),
+  with `TMUX` and `TMUX_PANE` stripped from every call. Only that server is
+  killed at the end.
+- **Query.** The exact one the app will issue:
+  `list-panes -t <pane> -F OWN_WINDOW_QUIET_FORMAT`.
+- **Cases.** Each is read for a window with two panes:
 
-**Standalone pairs** (base vs one design):
+  | Case | Expected viewer count |
+  |---|---|
+  | Detached session | `0` |
+  | A client attached directly, this window current | `≥ 1` |
+  | The same client, another window current | `0` |
+  | A client attached through a grouped session (`new-session -t`), this window current there | `≥ 1` |
+  | That grouped client, another window current | `0` |
+  | Two clients viewing the window, then one leaves | `2`, then `1` |
 
-| Pair | Workload | Answers |
-|---|---|---|
-| base vs `a11` | quiet, changing | D1 standalone bound |
-| base vs `a5a` | quiet, changing | D2 standalone bound |
-| base vs `a5b` | quiet, changing | D3 standalone bound |
-| base vs `a3f,a3k` | quiet | D4 standalone bound |
+  The clients are real attached clients on a pty, not control-mode clients.
+- **Also read:** `#{@aitask_frozen}` per pane, set on one pane and unset on
+  the other.
+- **Record** the tmux version and the table in `results_t2445.md`.
+- **If any case reads a false `0`: stop and report.** The signal is then not
+  usable as planned, and no app code is written on it.
 
-**Incremental pairs** (D1's marginal bound once a general design is in place,
-measured directly, never by subtracting standalone figures):
+### 2. Extended listing (`.aitask-scripts/monitor/minimonitor_app.py`)
 
-| Pair | Workload | Answers |
-|---|---|---|
-| `a5a` vs `a5a,a11` | quiet, changing | what D1 adds on top of D2 |
-| `a5b` vs `a5b,a11` | quiet, changing | what D1 adds on top of D3 |
+Read first, as `CLAUDE.md` requires: `aidocs/framework/tui_conventions.md`,
+`aidocs/framework/tmux_gateway.md`, `aidocs/framework/testing_conventions.md`.
 
-The removed work overlaps between designs, and `a11` touches only
-beside-frozen clients while `a5a` and `a5b` touch every client. That is why
-standalone figures are never subtracted from each other. The existing
-comma-separated `MM_ABL` mechanism carries the combined arms.
+- Add `OWN_WINDOW_QUIET_FORMAT`: `#{window_active_clients}`, a tab,
+  `#{@aitask_frozen}`, a tab, then the existing `OWN_WINDOW_LISTING_FORMAT`.
+  The new fields lead, so `window_name` stays last.
+- Add `split_quiet_listing(stdout)`. It strips the two leading fields from
+  every record and returns the remaining text, the viewer count and a
+  `{pane_id: frozen value}` map.
+  - It returns `None` when a record lacks the two leading fields, or when the
+    records disagree on the viewer count.
+  - A viewer field that is not all digits yields "unknown", which never arms.
+    An old tmux expands an unknown format to an empty string.
+- `parse_own_window_listing` and `OWN_WINDOW_LISTING_FORMAT` are **not
+  changed**. The remaining text goes through the existing parser.
+- `_update_own_window_info(self, *, quiet_facts: bool = False)`: with the flag
+  it issues the extended format, splits, then validates as today. It stores
+  this query's facts in `_own_window_quiet_facts`, or `None` on any failure.
+- `_refresh_data` passes `quiet_facts=True` only while
+  `_own_frozen_state is not None` and the mode is `SERVER`. Otherwise the
+  query is byte-for-byte today's.
+  - The mode is read with `getattr(self._monitor, "mode", None)`, so a test
+    double without it never changes format.
+  - Two suites build a `SERVER`-mode monitor
+    (`test_minimonitor_startup_input_latency.py`,
+    `test_minimonitor_tick_shadow_lookup.py`). Check whether either follows a
+    frozen agent. If so, its fake answers the requested format.
 
-How each pair is read:
-- **Saving.** The saving is the first arm minus the second, as a whole-arm
-  total and per group. It is valid only for matched windows with ≥ 75 %
-  overlap, and it counts only above **that workload's** A/A floor.
-- **Upper bounds only.** Every figure is labelled an **upper bound from a
-  remove-the-work ablation**, never an achievable production saving. `a11`
-  ignores visibility and upkeep, and `a5a`/`a5b` skip on bench-defined
-  eligibility.
-- **Reporting.** Standalone and incremental bounds are reported in separate
-  tables.
-- **Bench scale.** Everything is first stated at bench scale: 8 clients, 4 of
-  them beside frozen, one shared server.
+### 3. The reduced tick (same file)
 
-### M3. Scale to this host, and the t2462 adjustment
+- Extract the body of `_refresh_data`'s `finally` (reset `_refresh_inflight`,
+  `_maybe_retick_for_filter`, `_maybe_rerun_refresh`) into
+  `_end_refresh_round()`.
+- `_refresh_data`:
+  - on entry, before its guards: `_quiet_ticks_left = 0` and
+    `_quiet_baseline = None`;
+  - at the end of a completed round: if every arming condition holds, store
+    the baseline and set `_quiet_ticks_left = QUIET_FULL_REFRESH_EVERY - 1`.
+    A round that returned early never arms.
+- Add `async def _quiet_tick(self) -> bool`:
+  1. Return `False` if `_refresh_inflight` is set, there is no monitor, the
+     mode is not `SERVER` or a modal is open.
+  2. Set `_refresh_inflight`. Withdraw `_own_identity_confirmed` **before the
+     first await** (the t2227 rule).
+  3. Kick both shared reads, exactly as the full refresh does.
+  4. `ok = await self._update_own_window_info(quiet_facts=True)`.
+  5. Quiet iff `ok` and this query's facts equal the baseline. **Only then**
+     set `_own_identity_confirmed = True`. Otherwise it stays withdrawn, and
+     the full refresh that follows confirms against its own listing.
+  6. `finally: self._end_refresh_round()`, so a scan request or a filter key
+     that arrived during the await is re-dispatched as after a full tick.
+- `_tick_refresh`:
+  ```python
+  if self._quiet_ticks_left > 0:
+      self._quiet_ticks_left -= 1
+      if await self._quiet_tick():
+          return
+  await self._refresh_data(scan=False)
+  ```
 
-- Population: read it live with `live_series.py` snapshot grouping (monitors
-  beside frozen, beside live, with a shadow, per framework copy). Use the
-  latest recorder data if a recorder is running; otherwise take one
-  snapshot.
-- Scale **client-side** savings per eligible subscribed client only:
-  - D1: monitors beside frozen agents that are subscribed to a shared server;
-  - D2, D3 and D4: every subscribed monitor.
+### 4. Tests (`tests/test_minimonitor_quiet_tick.py`, new)
 
-  Monitors that scan in-process are excluded from every extrapolation.
-- **Shared costs are not multiplied.** The status server's and tmux's shift
-  is a per-server figure at bench scale (one server, 8 clients). Report it
-  once, per server, with the assumption stated, for example "assumes the
-  server-side shift is proportional to subscribed clients, observed at 8".
-  Never multiply it by the number of monitors.
-- Cross-check the bench's beside-frozen **`own_pct`** against the live
-  0.40 %/monitor, which is own-process CPU only. The cross-check uses no
-  child or server CPU.
-- **t2462.** Read its task file, then state how many frozen-viewer
-  minimonitors would remain if users close the viewers they do not watch.
-  - The fraction is not measurable now. Give D1's host-level saving for the
-    current population and for a hypothetical reduced one: "if half the
-    frozen viewers were closed". Mark the reduced figure as an assumption.
+Trace the fixtures of `tests/test_minimonitor_own_identity_renumber.py` and
+`tests/test_minimonitor_shared_filter.py` before reusing them. Each wake cause
+has a control that fails when its condition is removed.
 
-### M4. Results and decision brief
+- **Parser:** leading fields stripped; a tab in a name survives; a short
+  record → `None`; an empty or non-digit viewer field → unknown.
+- **Quiet:** conditions hold → no display rebuild, no capture read, one
+  `list-panes` and two `show-options`.
+- **Identity:** the confirmation is `False` while the reduced tick's query is
+  awaited (mirrors `RefreshWithdrawsConfirmationTests`). It stays `False`
+  after a failed query and after a non-quiet answer.
+- **Wake, full refresh in the same tick.** Each cause is tested twice: on the
+  first reduced tick after a full refresh, and between two reduced ticks.
+  - a viewer appears;
+  - `@aitask_frozen` emptied (restore);
+  - the frozen value changed;
+  - the followed pane swapped for another frozen pane;
+  - a third pane;
+  - window renamed;
+  - window renumbered;
+  - query failed.
+- **Wake, other causes:** mode not `SERVER`; modal open; the 10th tick.
+- **Viewed window:** with a viewer present over several ticks, every tick is
+  full and issues exactly one `list-panes` and two `show-options`. No reduced
+  tick is attempted.
+- **Shared filter:** a peer publishes `PLAN` during reduced ticks. This
+  monitor adopts it within one tick, and an immediate `Shift+Right` then
+  publishes `IMPLEMENT`, not `active`. Control: with the reduced tick's read
+  kick removed, the test fails.
+- **Reset:** any `_refresh_data` call clears the budget and the baseline,
+  including one the re-entrancy guard drops.
+- **Rerun:** a scan request arriving during the reduced tick's await is
+  re-dispatched.
+- **Fallback negative control:** in-process mode never takes the reduced path
+  and never issues the extended format.
 
-- Write `aidocs/benchmarks/monitor_cpu/results_t2445.md`:
-  - method, arms, windows and load range;
-  - the A/A floor;
-  - for each design, its saving as a whole-arm total and per group, its
-    host-scaled saving and the t2462 adjustment;
-  - a **complexity column**:
-    - D1: the reviewed dormancy plan (state machine, identity re-confirmation,
-      filter gate with read sequence numbers, served-mode rule);
-    - D2/D3: the upkeep/display split, reusable by t2224 and t2421;
-    - D4: centralized shared-option reads, in tension with t2422 only if it
-      adds state.
-- Add a README pointer line.
-- Then **stop and ask the user** (`AskUserQuestion`), with the table in the
-  question text and one recommended option. The options are:
-  1. Close t2445 without an app change, and create a general task (D2/D3,
-     and/or D4) or fold it into t2224/t2421.
-  2. Keep t2445 open for D1, re-planned as a smaller design, only if M2
-     shows substantial extra savings over D2/D3.
-  3. Other.
+### 5. Measure the implementation (`aidocs/benchmarks/monitor_cpu/`)
 
-  No follow-up task is created and no app code is changed before that
-  answer.
+- Two templates:
+  - **before:** `bench.py snapshot` of HEAD;
+  - **after:** a second snapshot, with the changed framework file copied in
+    from the working tree. The results record its sha256 and `git diff --stat`.
+- One round per workload, all arms concurrent, `--frozen --launch probe0`:
+  - before × 2 (the A/A floor) and after × 2;
+  - before and after with `a3f,a3k` on both: D1's remaining benefit once the
+    option reads are gone, the same proxy as step 0.
+- One `probe1` arm on the after template for activation evidence
+  (`summarize.py --profile`): beside-frozen clients show about 2
+  `_build_list_entries` calls per minute against 20. Beside-live clients are
+  unchanged.
+- The bench has no attached client, so it cannot show the viewed-window case.
+  Step 4's query-count test covers that.
+- Append an "After the change" section to `results_t2445.md`, comparing with
+  step 0's `a12` proxy.
+
+### 6. Documentation
+
+- `website/content/docs/tuis/minimonitor/reference.md`: one short paragraph
+  beside the refresh and auto-close text. It says that a subscribed
+  minimonitor beside a frozen agent, in a window no client views, rebuilds its
+  display on every 10th tick and only checks its window and the shared
+  settings on the others. Current-state wording
+  (`aidocs/framework/documentation_conventions.md`).
+- Run `python3 check_links.py --build` in `website/`.
 
 ## Verification
 
-- `bench.py selfcheck` / `run_arm.sh --selfcheck` passes before the runs.
-- Every reported window is `valid` (no reject reasons), and every pair
-  overlaps ≥ 75 %.
-- **Activation evidence for `a11`, from the counters, never from the CPU
-  shift.** Check it in every standalone and combined arm, per client:
-All the counts below are **counter deltas over the steady measurement
-window**, between the first and last flushed records inside it, so
-initialization falls outside the window.
-  - **Beside-frozen clients:** Δ`ticks_skipped_frozen` equals
-    Δ`ticks_eligible_frozen`, and both are non-zero.
-  - **Beside-live clients:** both deltas are `0`.
-  - **Combined arms:** `ticks_skipped_whole` (`a5b`) and
-    `ticks_skipped_frozen` never count the same tick. The order rule
-    guarantees this, and the deltas must sum to at most Δ`ticks_timer`.
-  - **Persistence:** flushed records span the window with no gap greater than
-    the flush interval plus one tick plus scheduling tolerance, that is
-    10 s + 3 s + 2 s = **15 s**. A flush is checked only when a callback runs,
-    so a regular 3 s tick normally flushes at about 12 s.
-
-  Interpreting the result:
-  - An activated switch with a small saving is a **valid result**, and it is
-    reported as such.
-  - A beside-live CPU shift is reported against its A/A floor. On its own it
-    proves no leakage while the counters show `0` skips for those clients.
-- `website/check_links.py` is not needed: no website page changes.
+- Step 0: `summarize.py --selftest`, `run_arm.sh --selfcheck`; valid windows;
+  pairs ≥ 75 % overlap; `a12` active only beside frozen agents.
+- Step 1: every case of the viewer table reads as expected on the real tmux
+  server, including the grouped-session viewer. The table is in
+  `results_t2445.md`.
+- `python3 tests/test_minimonitor_quiet_tick.py`, then the neighbouring
+  suites: `test_minimonitor_own_identity_renumber.py`,
+  `test_minimonitor_auto_close_guard.py`, `test_minimonitor_shared_filter.py`,
+  `test_minimonitor_startup_input_latency.py`,
+  `test_minimonitor_tick_shadow_lookup.py`.
+- `bash tests/run_all_python_tests.sh` (includes the live minimonitor
+  modules). Read the last line only.
+- `bash tests/test_no_raw_tmux.sh`: the query goes through `tmux_run_async`.
+- Restore latency: the "`@aitask_frozen` emptied" tests prove the full refresh
+  runs in the same tick.
 
 ## Risk
 
-### Code-health risk: low
-None identified. Only the benchmark tooling under
-`aidocs/benchmarks/monitor_cpu/` changes, and no framework or app code.
+### Code-health risk: medium
+- The reduced tick is a second writer of `_own_identity_confirmed`, the flag
+  that gates kills, keystrokes and launches (t2227). · severity: medium ·
+  → mitigation: none (in-plan: it takes the same guard, withdraws before its
+  first await, confirms only on an exact baseline match and is pinned by the
+  identity tests of step 4)
 
 ### Goal-achievement risk: medium
-- The bench workload (12 fake agents, `@aitask_frozen` set on a quiet fake
-  agent, no attached clients) may not represent the live host, so a
-  bench-scale saving may mis-state the host-level one. · severity: medium ·
-  → mitigation: none (the M3 cross-check against the live 0.40 %/monitor;
-  any disagreement is reported, not reconciled away)
+- The saving is an estimate, and the bench reads own CPU about 3× lower than
+  live monitors do. · severity: medium · → mitigation: inline post-phase
+  live_before_after
+
+### Post-phase (risk mitigations)
+- **live_before_after:** record every monitor's own CPU with
+  `live_series.py record --detach` for 10 minutes, and compare the
+  beside-frozen group with this session's reading (0.60 % own, 0.146 %
+  child). The comparison holds only for monitors started on the new code, so
+  the results say how many those are.
 
 ## Step 9 reference
 
-The decision in M4 decides what follows:
-- **Close:** Step 8 commits the tooling and results (`performance:` type,
-  as t2444 did), then Step 9 archival.
-- **Continue:** a re-plan of t2445 before any implementation.
+- **Step 0 answer "close":** Step 8 commits nothing further (the tooling and
+  results are already committed in step 0), then Step 9 archives.
+- **Step 0 answer "implement":** Step 8 commits the app change and tests as
+  `performance:` (t2445), then the plan file. Step 9 archives.
+- t2522 carries the general shared-option reads.
