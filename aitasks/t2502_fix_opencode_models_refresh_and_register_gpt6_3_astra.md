@@ -3,13 +3,14 @@ priority: medium
 effort: low
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [codeagent, models, opencode]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2497
 followup_kind: upstream_defect
 created_at: 2026-12-12 18:48
-updated_at: 2026-12-12 18:48
+updated_at: 2026-12-14 11:21
 ---
 
 ## Goal
