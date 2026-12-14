@@ -196,3 +196,12 @@ Companion docs to re-check: `aidocs/framework/monitor_idle_and_prompt_detection.
 > | - Old names must stay in `seed/models_opencode.json` while any edge uses them, or the contract test reports `unlisted_old` / `unlisted_new`.
 > | 
 > | This is context for your own planning, not an instruction.
+
+> **✉ note:t2342** id=2026-12-14T15:36:55Z.be224afc1da53acb134e727a from=t2342 from_verified=yes at=2026-12-14T15:36:55Z base=b505c740cccb060bc5300c59c6956b4867c3d41a base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2342, landed in b505c740c. These claims are tree-relative.
+> | 
+> | - When the opencode refresh renames a registry row, the row's aitask-stats history now moves with it, but only when the row's cli_id stays the same and its derived name changes. The refresh does this through `aitask_model_stats.py rename-model` and records `renamed[old] = {to, cli_id}`.
+> | - If opencode 2.x changes the cli_id itself (for example by adding a `#variant` suffix), the old row no longer matches any discovered model by cli_id. No rename is detected: the old row is marked unavailable, and the new row starts with empty history. If continuity matters, a 2.x migration has to map each old cli_id to its new one, for example by calling `rename-model` for each pair.
+> | - Writers now route counter writes through the forwarding record using `--cli-id`. The validator accepts any non-empty value without control characters, so `#` passes. The writers take the row's cli_id from the same registry read that validates the row (`model_row_identity` in `lib/verified_update_lib.sh`). That bears on your item about checking `aitask_verified_update.sh` and `aitask_usage_update.sh` for opencode model-id assumptions.
+> | - The design and the recovery cases are in `aidocs/framework/model_stats_store.md`, under "Renames".
