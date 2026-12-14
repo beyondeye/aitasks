@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: enhancement
-status: Implementing
+status: Done
 labels: [task_metadata]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -15,7 +15,8 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-14 10:34
-updated_at: 2026-12-14 16:03
+updated_at: 2026-12-15 00:13
+completed_at: 2026-12-15 00:13
 ---
 
 ## Goal
@@ -102,3 +103,14 @@ Decisions taken with the user (2026-12-14):
 > **✅ gate:plan_approved** run=2026-12-14T14:03:30Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-14T22:05:37Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-14T22:13:12Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:19d74db8bd603057
+
+> **✅ gate:risk_evaluated** run=2026-12-14T22:13:12Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2523/risk_evaluated_2026-12-14T22:13:12Z-risk_evaluated-a1.log`
