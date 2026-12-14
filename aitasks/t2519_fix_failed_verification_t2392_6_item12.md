@@ -11,12 +11,13 @@ active_gates: [risk_evaluated]
 active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
+risk_mitigation_tasks: [2538]
 assigned_to: dario-e@beyond-eye.com
 anchor: 2392
 followup_kind: verification_failure
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-13 17:48
-updated_at: 2026-12-14 13:27
+updated_at: 2026-12-14 18:41
 ---
 
 ## Failed verification item from t2392_3
