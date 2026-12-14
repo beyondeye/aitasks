@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 1159
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-14 11:15
-updated_at: 2026-12-14 11:16
+updated_at: 2026-12-14 17:50
 ---
 
 ## Goal
@@ -172,3 +173,8 @@ same block:
 - Render-level check in a real 40-column minimonitor (composited strip), with
   a shadow that has emitted a block, before and after the followed agent moves on.
 - Update both docs pages above. Run `website/check_links.py --build`.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-14T15:50:17Z status=pass attempt=1 type=human
