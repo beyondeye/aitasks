@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: medium
+risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: bug
@@ -44,3 +46,5 @@ Separately, `tests/test_opencode_models_collision.sh` pins `TASK_DIR=aitasks` in
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-14T13:37:45Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-14T15:35:03Z status=pass attempt=1 type=human
