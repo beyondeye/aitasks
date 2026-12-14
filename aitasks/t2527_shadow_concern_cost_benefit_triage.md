@@ -5,6 +5,10 @@ depends: []
 issue_type: feature
 status: Implementing
 labels: [shadow, shadow-concern, minimonitor]
+active_gates: [risk_evaluated]
+active_gates_filtered: []
+active_gates_profile: fast
+active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-14 12:05
 updated_at: 2026-12-14 12:25
