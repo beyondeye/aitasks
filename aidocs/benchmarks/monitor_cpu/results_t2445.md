@@ -1,8 +1,8 @@
-# t2445 — Is a frozen-specific tick reduction worth it?
+# Is a frozen-specific tick reduction worth it? (t2445)
 
 Measurement phase only: no minimonitor code was changed. It compares a
 frozen-window dormancy (D1) with three general designs (D2–D4) as
-**remove-the-work upper bounds**, then scales them to this host.
+remove-the-work upper bounds, then scales them to this host.
 
 ## Method
 
@@ -12,12 +12,12 @@ frozen-window dormancy (D1) with three general designs (D2–D4) as
   concurrently (`run_matrix.py --only-extra --extra rounds_t2445.json`).
 - **Framework code:** HEAD `63a0a80c2`. The template is a `git archive` of
   HEAD, so uncommitted edits elsewhere were not measured.
-- **Host:** 24 CPUs, load during the rounds 1.3–4.4. All 44 windows were valid.
+- **Host:** 24 CPUs, load during the rounds 1.3–4.4. All 42 windows were valid.
   Every matched pair overlapped by at least 75 %.
 - **Tables:**
   `summarize.py --out B/out --groups --pair A:B …` and
   `summarize.py --out B/out --profile t2445_diag_probe1_q`.
-- **Units:** all bench figures are **% of one core**. "Client" means
+- **Units:** all bench figures are % of one core. "Client" means
   own + child CPU. In shared mode a client's persistent child is the status
   server, which is counted once, in "server".
 
@@ -55,13 +55,13 @@ as the mean of the two baselines.
 
 | Design | Workload | Whole-arm total | Per frozen client (own / client) | Per live client (own / client) | tmux | server |
 |---|---|---|---|---|---|---|
-| D1 `a11` | quiet | **1.14** | 0.13 / **0.27** | 0.00 / 0.00 | −0.09 | 0 |
-| D1 `a11` | changing | **1.14** | 0.13 / **0.27** | 0.00 / 0.00 | −0.11 | 0 |
+| D1 `a11` | quiet | 1.14 | 0.13 / 0.27 | 0.00 / 0.00 | −0.09 | 0 |
+| D1 `a11` | changing | 1.14 | 0.13 / 0.27 | 0.00 / 0.00 | −0.11 | 0 |
 | D2 `a5a` | quiet | 0.28 | 0.04 / 0.05 | 0.04 / 0.04 | −0.01 | 0 |
 | D2 `a5a` | changing | −0.07 (noise) | 0 | 0 | 0 | 0 |
-| D3 `a5b` | quiet | **2.18** | 0.12 / **0.26** | 0.12 / **0.25** | −0.20 | 0 |
+| D3 `a5b` | quiet | 2.18 | 0.12 / 0.26 | 0.12 / 0.25 | −0.20 | 0 |
 | D3 `a5b` | changing | −0.16 (noise) | 0 | 0 | 0 | 0 |
-| D4 `a3f,a3k` | quiet | **0.94** | 0.02 / **0.11** | 0.02 / **0.11** | −0.10 | 0 |
+| D4 `a3f,a3k` | quiet | 0.94 | 0.02 / 0.11 | 0.02 / 0.11 | −0.10 | 0 |
 
 ## Incremental upper bounds (D1 on top of a general design, measured directly)
 
@@ -69,8 +69,8 @@ as the mean of the two baselines.
 |---|---|---|---|---|
 | `a5a` → `a5a,a11` | quiet | 1.01 | 0.23 | 0.00 |
 | `a5a` → `a5a,a11` | changing | 1.17 | 0.27 | 0.01 |
-| `a5b` → `a5b,a11` | quiet | **0.01** | 0.01 | 0.00 |
-| `a5b` → `a5b,a11` | changing | **1.17** | **0.27** | 0.00 |
+| `a5b` → `a5b,a11` | quiet | 0.01 | 0.01 | 0.00 |
+| `a5b` → `a5b,a11` | changing | 1.17 | 0.27 | 0.00 |
 
 **What this shows:**
 - **Quiet workload.** When nothing in view changes, D3 already removes almost
@@ -104,7 +104,7 @@ as the mean of the two baselines.
     (Textual's own work);
   - absolute figures from an instrumented run are inflated.
 
-A frozen neighbour gives the monitor **nothing less to do**: its tick is a
+A frozen neighbour gives the monitor nothing less to do: its tick is a
 live monitor's tick.
 
 ## Inproc baseline (descriptive only)
@@ -125,7 +125,7 @@ live monitor's tick.
 **Live CPU per beside-frozen monitor:**
 - own CPU 0.60 % over 120 s (median 0.59);
 - reaped-child CPU 0.146 % over 60 s;
-- the group as a whole: 37.2 % own plus 9.1 % child, about **0.46 cores**.
+- the group as a whole: 37.2 % own plus 9.1 % child, about 0.46 cores.
 - Beside-live monitors: 0.72 % own and 0.56 % child.
 
 **Cross-check against the bench.**
@@ -133,7 +133,7 @@ live monitor's tick.
 - **Own CPU does not:** the bench reads 0.18 against 0.60 live (t2484 measured
   0.40 with 30 monitors). The bench lists 12 agents and has no attached
   terminal; live monitors list up to 82, and the cost of building lists and
-  cards grows with that. The gap is reported, not reconciled: bench-scale
+  cards grows with that. The gap is left unexplained beyond that: bench-scale
   own-CPU savings understate the live ones.
 
 **Host-level upper bounds.**
@@ -144,10 +144,10 @@ live monitor's tick.
 
 | Design | Eligible | Bench-scaled (cores) | Live-ratio-scaled (cores) | tmux, per-client assumption (cores) |
 |---|---|---|---|---|
-| D1 | 62 beside frozen | 62 × 0.27 % = **0.17** | 62 × (0.72 × 0.60 + 0.146) % = **0.36** | ≈ 0.015 |
+| D1 | 62 beside frozen | 62 × 0.27 % = 0.17 | 62 × (0.72 × 0.60 + 0.146) % = 0.36 | ≈ 0.015 |
 | D3 | 82, only while nothing in view changes | 82 × 0.26 % = 0.21 | – | ≈ 0.02 |
 | D3 | 82, any agent in view busy | ≈ 0 | ≈ 0 | 0 |
-| D4 | 82 | 82 × 0.11 % = **0.09** | 82 × ⅔ × 0.146 % ≈ 0.08 (beside frozen) | ≈ 0.01 |
+| D4 | 82 | 82 × 0.11 % = 0.09 | – | ≈ 0.01 |
 
 How the live-ratio column is built:
 - it applies the bench's removed fraction of own CPU (0.13 / 0.18 = 72 %) to
@@ -155,7 +155,7 @@ How the live-ratio column is built:
 - it applies the bench's removed fraction of child CPU (all of it) to live
   child CPU.
 
-It is an assumption, not a measurement.
+It is an assumption.
 
 **t2462 (frozen viewers open/close dialog).**
 - **What t2462 does:** it removes a closed viewer's minimonitor entirely, about
@@ -172,7 +172,7 @@ It is an assumption, not a measurement.
 | Design | What it adds | Reuse |
 |---|---|---|
 | D1 as reviewed | dormancy state machine (5 probe outcomes), identity re-confirmation on wake, a filter gate re-armed by read sequence numbers in `SharedServerOption`, a served-mode rule | frozen windows only |
-| D1 small (not yet designed) | for example a longer tick interval beside a frozen agent when no client views the window, with upkeep and identity checks unchanged | frozen windows only |
+| D1 small (the reduced tick measured below) | a second writer of the identity flag that gates actions, an extended own-window listing, a per-tick baseline comparison | frozen windows only |
 | D2 / D3 | upkeep/display split | t2224 (render on push), t2421 (list-only rerender). It saves only when nothing in view changes |
 | D4 | one shared read of the filter and key-hint options instead of 2 forks per monitor per tick | every monitor. In tension with t2422 only if it adds client state |
 
@@ -193,17 +193,17 @@ clients 0 of 0. The largest gap between flushes was 12.0 s.
 
 | Pair | Workload | Whole-arm total | Per frozen client (own / client) | Per live client |
 |---|---|---|---|---|
-| base − `a12` | quiet | 0.28 | 0.08 / **0.08** | 0.00 |
-| base − `a12` | changing | 0.32 | 0.08 / **0.08** | 0.00 |
+| base − `a12` | quiet | 0.28 | 0.08 / 0.08 | 0.00 |
+| base − `a12` | changing | 0.32 | 0.08 / 0.08 | 0.00 |
 | base − `a11` (bound, same rounds) | quiet | 1.18 | 0.13 / 0.27 | 0.00 |
 | base − `a11` (bound, same rounds) | changing | 1.09 | 0.12 / 0.26 | 0.00 |
 | `a3f,a3k` − `a3f,a3k,a12` | quiet | 0.39 | 0.09 / 0.09 | 0.00 |
 | `a3f,a3k` − `a3f,a3k,a12` | changing | 0.25 | 0.08 / 0.06 | 0.00 |
 
-- The reduced tick saves **0.08 % of a core per beside-frozen monitor**, all
+- The reduced tick saves 0.08 % of a core per beside-frozen monitor, all
   of it own CPU. That is 30 % of the `a11` bound, and the same in both
   workloads.
-- The last two rows are a **proxy** for D1's value once t2522 has removed the
+- The last two rows are a proxy for D1's value once t2522 has removed the
   option reads, whose real implementation is pending: 0.06–0.09 %. D1 and D4
   remove different work, so the two add up.
 
@@ -215,4 +215,16 @@ clients 0 of 0. The largest gap between flushes was 12.0 s.
 | Live-ratio: 62 × (0.08 / 0.18 × 0.60 %) | 0.16 | 0.08 |
 
 The live-ratio row applies the bench's removed share of own CPU to the live
-own CPU. It is an assumption, not a measurement.
+own CPU. It is an assumption.
+
+## Decision
+
+t2445 is closed without a change to the minimonitor. The reduced tick would
+save 0.05 cores on this host at bench scale (0.16 under the live-ratio
+assumption), and it would add a second writer of the identity flag that gates
+kills, keystrokes and launches.
+
+- The shared-option reads (D4) are t2522: about 0.09 cores, on every monitor,
+  in both workloads.
+- t2462 lets users close frozen viewers, which removes their monitors
+  entirely.
