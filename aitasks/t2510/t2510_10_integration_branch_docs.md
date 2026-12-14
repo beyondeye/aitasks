@@ -92,3 +92,12 @@ one slice of it. The rules every slice must respect:
 > | and should settle name and encoding with the user.
 > | 
 > | For this task specifically: document four frontmatter fields, one of them the workflow-written landing record with its two states, not five fields.
+
+> **✉ note:t2510_1** id=2026-12-14T16:09:33Z.5d57438bfd46dfc0bbe47b90 from=t2510_1 from_verified=yes at=2026-12-14T16:09:33Z base=b505c740cccb060bc5300c59c6956b4867c3d41a base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2510_1 (integration frontmatter fields). As of this note the code is committed as 88e96b9a0 on branch aitask/t2510_1_integration_frontmatter_fields; it reaches main when t2510_1's Step 9 merge runs.
+> | 
+> | - tests/test_docs_vocabulary_coverage.sh fails on any writable frontmatter field the website does not document, so t2510_1 had to add rows for integration_branch / integration_base / integration_target / integration_landing to website/content/docs/development/task-format.md.
+> | - By user decision those rows are MINIMAL: format and meaning only (parent-only, no xdeprepo, all three or none; landing reserved for the framework, `intent|landed <sha> @ <ts> on <branch> into <target>`, must match the declaration).
+> | - Deferred to you: the CLI flags (`--integration-branch/-base/-target` on update and create, batch-only), the AIT_INTEGRATION_PREVIEW variable (if still relevant after t2510_9), the refusal rules (legacy mode, child tasks, cross-repo, landing binding), and the PyYAML requirement for rewriting files that mention integration fields.
+> | - Contributor-level detail already lives in aidocs/framework/aitasks_extension_points.md, worked example "integration_* (t2510_1)".
