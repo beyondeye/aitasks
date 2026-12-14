@@ -86,8 +86,6 @@ Decisions already taken with the user — do not reopen:
 - Codex and OpenCode render this skill from the same template (their trees
   hold stubs only), so there are no port tasks.
 
-## Design (the contract — copied from the approved parent plan)
-
 ## Design
 
 One file beside the coverage ledger, `<capture.txt>.findings`, bound to the

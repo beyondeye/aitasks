@@ -83,8 +83,6 @@ batch revision). That is a separate follow-up task
 - `fcntl.flock` use elsewhere under `.aitask-scripts/lib/` (grep `flock`) for
   the bounded-wait lock pattern.
 
-## Design (the contract — copied from the approved parent plan)
-
 ## Design
 
 One file beside the coverage ledger, `<capture.txt>.findings`, bound to the
