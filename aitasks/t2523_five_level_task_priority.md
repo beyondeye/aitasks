@@ -3,11 +3,12 @@ priority: medium
 effort: medium
 depends: []
 issue_type: enhancement
-status: Ready
+status: Implementing
 labels: [task_metadata]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-14 10:34
-updated_at: 2026-12-14 10:34
+updated_at: 2026-12-14 11:19
 ---
 
 ## Goal
