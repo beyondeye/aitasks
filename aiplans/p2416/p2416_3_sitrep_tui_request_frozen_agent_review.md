@@ -443,3 +443,136 @@ delivery (`monitor/agent_request_delivery.py`).
 
 Record the reviewed change and the verification outcome. Then follow Step 9 to
 clean up and archive the child and, when eligible, the parent t2416.
+
+## Final Implementation Notes
+
+- **Actual work done:** All plan steps 1–8 and both inline mitigations landed as planned.
+  - `frozen_sitrep.scan(record_ids=)` and `verify_source`.
+  - The `>a {record}` request with 8-hex validation.
+  - The `v` key on item details (`check_action` `FROZEN_ACTIONS` branch).
+  - `FrozenSourceDialog` (the picker).
+  - `_frozen_review_precheck`: a fresh store read, then the verifier.
+  - `_after_frozen_refusal`.
+  - `CHANGED_DEFAULT_ACTIONS` (with the `MOVED_DEFAULT_ACTIONS` alias), plus `_settle_detail_scope` for `DETAIL_ONLY_ACTIONS` only.
+  - The generic `stale_target` message.
+  - The skill request section and its goldens.
+  - Docs: reference, skill page, workflow page, aidocs.
+- **Deviations from plan:**
+  - The TUI review tests live in a new module, `tests/test_sitrep_tui_frozen_review.py`, which also holds the `v` saved-shortcut cases. They were not added to `test_sitrep_tui_requests.py`, which only gained the `BuildRequestTests` and `BindingTests` additions.
+  - `tests/test_sitrep_skill_contract.sh`: the `STALE_DOC_CODE` mutant anchored on the old last list line, `>n … (>n).`. Since `>a` is now the last line, the anchor was retargeted to `>n … (>n);`.
+  - The details-scope step also skips a binding the user remapped themselves, mirroring the app/shared rule.
+- **Issues encountered:**
+  - The delivery-level submit tests need a composer capture that shows the `>a` line. They build it as `SHORT.replace(REQ, LINE)`.
+- **Review rounds 2 and 3 (see Post-Review Changes):** the plan's single pre-paste proof was widened to a re-proof before every Enter.
+  - `deliver_sitrep_request(enter_check=)` stops the submit loop at its synchronous `pre_enter` checkpoint.
+  - The new result is `typed_not_submitted:stale_target`. It is claimed only when that attempt's read proved the composer holds exactly the request: `agent_submit.Observation.payload_matches` is computed before the checkpoint, with no await.
+  - Without that proof the result is `typed_not_submitted` (`composer_changed:stale_target:<reason>`) on attempt 0, and `unknown` (`stale_target_after_enter:<reason>`) after an Enter.
+  - `is_stale_result` runs the TUI's stale refresh for all three. `agent_submit.py` is therefore touched too. Its other caller, the minimonitor, behaves the same: `test_minimonitor_concern_action.py` (275 tests) and `test_submit_labels_pinned.py` pass.
+- **Key decisions:**
+  - `verify_source` builds a fresh index on every call, so it never shares the scanner's tracker across threads.
+  - The precheck checks the item rev before the verifier, so a rewritten item refuses without a registry read.
+- **Mutation checks:** each one was caught by the new TUI tests:
+  - no details-scope step;
+  - no rev check;
+  - a precheck that ignores the verifier;
+  - review missing from the changed defaults.
+- **Full-suite run:** `PYTHON SUITE: FAILED` with four failures. One was mine and is fixed; three are not this task's:
+  - **`test_sitrep_tui_frozen_review.py::SavedShortcutTests::test_shared_switcher_on_v_moves_review_to_j`** (fixed).
+    - Cause: the test depended on test order. `test_settings_shortcuts_tab.py` calls `keybinding_registry._reset_for_tests()`, which drops the `("shared", "tui_switcher")` registration that `tui_switcher` makes at import. Without it, a `shared` override is never applied.
+    - Fix: both saved-shortcut helpers (`with_overrides` here, `make_app_with` in `test_sitrep_tui_requests.py`) now re-register `TuiSwitcherMixin.SWITCHER_BINDINGS` under `shared`. This also hardens the existing `test_shared_switcher_on_N…` cases, which had the same latent dependency.
+    - Verified by running `test_settings_shortcuts_tab.py` first in the same process.
+  - **`test_board_fixture_harness.py`**: the sweep flags the untracked `tests/test_board_priority_cycle.py`, which is another session's in-flight t2523 work.
+  - **`test_sitrep_focus.py::…naive_runner_orphan_writes`**: a timing flake; the file passes alone (65 passed).
+  - **`test_screenshots_session_live.py` `sitrep_window`**: also fails at HEAD in a detached control worktree, so it predates this change (see below).
+- **Documentation review:** reader tests did not run on any page: none of the four is at the beginner level, and the aidocs page has no level.
+
+  | Page | level | prose | reader | claims |
+  |---|---|---|---|---|
+  | `aidocs/framework/sitrep.md` | findings:1 | ok | not-run(untagged) | ok |
+  | `website/content/docs/skills/aitask-sitrep.md` | ok | ok | not-run(not-beginner) | ok |
+  | `website/content/docs/tuis/sitrep/reference.md` | ok | ok | not-run(not-beginner) | ok |
+  | `website/content/docs/workflows/sitrep.md` | ok | ok | not-run(not-beginner) | ok |
+
+  - The rows above are the final review, after rounds 2 and 3. The aidocs and reference pages were re-reviewed in each round, and the workflow page's claims were re-stamped.
+  - The one aidocs level finding (no `depth`) was left as it is: aidocs pages carry no `depth`.
+  - Two wording fixes were applied: "the frozen agent" in the reference Frozen bullet, and "press `v` while they show the agent's Frozen line" in the workflow.
+  - `reference.md` also holds a t2523 hunk (the Pri/Eff row). It is not part of this task and is committed apart from this task's hunks.
+- **Upstream defects identified:**
+  - `website/screenshots/scenes/sitrep_window.yaml:22-24 — the recipe's step 2 waits for 'harvest' in the sitrep TUI pane, and it never appears within 30s; this fails at HEAD too (tests/test_screenshots_session_live.py::AgentsDatasetTests::test_the_shipped_multi_pane_recipes_replay)`
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-14 15:40)
+- **Requested by user:** three review concerns, all verified as valid.
+  1. **(blocking)** The app/shared fallback key was checked only against the app's key map. With `sitrep_tui: open_item: v`, review moved to `enter`, which the details' unchanged priority `open_link` owns. The footer showed Open, and Enter never reviewed.
+  2. **(blocking)** The aidocs settle paragraph still said "Only the two moved defaults".
+  3. **(follow-up)** `FrozenSourceDialog._fit_list` duplicated `TrailPickerDialog._fit_list`.
+- **Changes made:**
+  1. Added `_detail_bindings()` and `_detail_keys()`: every Item details binding, saved overrides resolved and unchanged defaults included. The app/shared step now places a `DETAIL_ONLY_ACTIONS` action on its fallback key only when that key is also free among the details' keys; otherwise the action is unbound with the `>a` notice. `_settle_detail_scope` reuses `_detail_bindings()`. A real-key regression test covers `open_item: v`: review is unbound, the notice is shown, and neither Enter nor `v` reviews. It failed with the new check disabled.
+  2. Rewrote the aidocs paragraph: the three changed defaults, and the details-key condition on the fallback. Also added the case to the reference page's Shortcut scope paragraph ("in the TUI or on the item details (`Enter` there is **Open**)").
+  3. Extracted `fit_picker_list(screen, list_selector)` into `sitrep_tui_widgets.py`; both pickers call it. Added `PickerTests` for the frozen picker: rows and Enter, click selects only, Esc and Cancel, short-pane fit at 10/12/16/30 rows. The trail picker tests still pass.
+- **Files affected:**
+  - `.aitask-scripts/sitrep_tui/sitrep_tui_actions.py`
+  - `.aitask-scripts/sitrep_tui/sitrep_tui_widgets.py`
+  - `.aitask-scripts/sitrep_tui/sitrep_tui_trails.py`
+  - `tests/test_sitrep_tui_frozen_review.py`
+  - `aidocs/framework/sitrep.md`
+  - `website/content/docs/tuis/sitrep/reference.md`
+- **Concern resolutions:**
+  - aidocs paragraph: fixed (`aidocs/framework/sitrep.md` "Saved shortcuts win their key").
+  - Reference shortcut wording: fixed (Shortcut scope paragraph).
+  - Docs re-reviewed: `SET:current`, `OPEN_FINDINGS:0`; `check_links.py` passed.
+
+### Change Request 2 (2026-12-14 16:20)
+- **Requested by user:** (blocking) the selected source was proven only before the paste. A source replaced after the paste, or before a retried Enter, was still submitted. Revalidate before each Enter for frozen reviews, keep the typed-but-unsent outcome, and warn when validation fails.
+- **Changes made:**
+  - **Delivery.** `deliver_sitrep_request(..., enter_check=None)` takes the same contract as `precheck`. It is awaited after the `after_paste` pause and in `before_retry`, so it runs ahead of each attempt's drain and reads. The verdict feeds `agent_submit`'s synchronous `pre_enter` checkpoint, preserving its rule that nothing is awaited between the last read and the Enter.
+  - **New outcome.** A reason, or a raise (`precheck_error`), stops the loop before any Enter: `TYPED_STALE` = `typed_not_submitted:stale_target`, with a warning message saying the request waits in the composer. The mapping is `STOPPED` on attempt 0, or on a retry whose composer still reads BUSY; anything else is `unknown` with detail `stale_target_after_enter:<reason>`.
+  - **TUI.** `v` passes `_frozen_review_precheck` as both `precheck` and `enter_check`. The deliver seam forwards it, and `on_stale` also runs for `TYPED_STALE` (`STALE_CODES`). `report_request` shows it as a warning and opens the result panel.
+  - **Docs.** Reference: the re-check paragraph and a result-table row. Aidocs: the `v` paragraph, submission step 3 and the result table.
+- **Tests:**
+  - Delivery (`FakeMon`):
+    - stale after the paste → no Enter, checked right after the paste;
+    - stale before the retry → exactly one Enter;
+    - a raising check fails closed;
+    - a passing check submits with exactly one check;
+    - the real store with the TUI's own precheck, item rewritten at `after_paste` → `TYPED_STALE`, no Enter.
+  - TUI: a source dropped after the paste → `typed` but not `submitted`, a warning toast, the result panel and a rescan. `FakeDeliver` gained `enter_check`, `during_submit` and `submitted`.
+  - Mutation checks: removing the TUI's `enter_check`, or the delivery's checkpoint, makes the tests fail.
+  - The live tmux delivery test, `test_submit_labels_pinned.py` and the agent_submit tests pass.
+- **Files affected:**
+  - `.aitask-scripts/monitor/agent_request_delivery.py`
+  - `.aitask-scripts/sitrep_tui/sitrep_tui_actions.py`
+  - `.aitask-scripts/sitrep_tui/sitrep_tui_app.py`
+  - `tests/test_sitrep_request_delivery.py`
+  - `tests/test_sitrep_tui_requests.py`
+  - `tests/test_sitrep_tui_frozen_review.py`
+  - `website/content/docs/tuis/sitrep/reference.md`
+  - `aidocs/framework/sitrep.md`
+- **Concern resolutions:**
+  - The reference and aidocs pages now describe the re-check before every Enter and the new result. Fixed: re-reviewed, `SET:current`, `check_links.py` passed.
+  - The remaining window is the few tmux calls between a check and the Enter it guards (the drain and the reads). It is stated in aidocs.
+
+### Change Request 3 (2026-12-14 16:50)
+- **Requested by user:** (blocking) a `STOPPED` on a retry was mapped to `TYPED_STALE` whenever the composer read BUSY, without proving it held the request. A new draft (`claude_history_draft`) after a swallowed Enter would be reported as "the request is waiting". Keep `UNKNOWN` after a prior Enter unless the payload matches exactly, do not claim the request waits when the composer changed (attempt 0 included), and add regression coverage and docs.
+- **Changes made:**
+  - **`agent_submit.Observation.payload_matches`** (new, default `None`). It is computed before the checkpoint from the attempt's own reads, with no await, so agent_submit's ordering invariant holds. Non-stopping callers behave the same: the same reads and the same proof, reused.
+  - **Delivery `STOPPED` mapping:**
+    - payload proven → `TYPED_STALE`;
+    - attempt 0, not proven → `typed_not_submitted` with detail `composer_changed:stale_target:<reason>`;
+    - after an Enter, not proven → `unknown` with detail `stale_target_after_enter:<reason>`.
+  - **TUI.** `is_stale_result` runs `on_stale` for all three.
+  - **Docs.** The reference re-check paragraph and result row, the aidocs submission step and the result table.
+- **Tests:**
+  - A regression test covers the user's words appended on attempt 0 → `typed_not_submitted` with `composer_changed:stale_target:…` and no Enter.
+  - It also covers a `claude_history_draft` on the retry after a swallowed Enter → `unknown`, `stale_target_after_enter:…`, exactly one Enter.
+  - Pre-fix control: the old BUSY-is-enough mapping fails the test.
+  - `test_minimonitor_concern_action.py` (275), the agent_submit tests and the label-pinning tests pass.
+- **Files affected:**
+  - `.aitask-scripts/monitor/agent_submit.py`
+  - `.aitask-scripts/monitor/agent_request_delivery.py`
+  - `.aitask-scripts/sitrep_tui/sitrep_tui_actions.py`
+  - `tests/test_sitrep_request_delivery.py`
+  - `website/content/docs/tuis/sitrep/reference.md`
+  - `aidocs/framework/sitrep.md`
+- **Concern resolutions:** fixed in the reference result row and re-check paragraph, and in aidocs submission step 3 and the result table. The pages were re-reviewed (`SET:current`) and `check_links.py` passed.
