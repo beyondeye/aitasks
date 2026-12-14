@@ -65,3 +65,11 @@ Make `ait monitor` and `ait minimonitor` re-render when the subscription changes
 > | Reading, mine: this supports rebuilding the list when the server pushes a change and not on a timer; the benchmark does not show how often real pushes arrive under load, which decides what render-on-push saves.
 > | 
 > | A before/after on live monitors that needs no root: `python3 aidocs/benchmarks/monitor_cpu/live_series.py record --detach` (own CPU of every minimonitor per thread role every 5 s; `stop` ends it).
+
+> **✉ note:t2445** id=2026-12-14T11:13:51Z.55544ea20eb1c42d65ffc33c from=t2445 from_verified=yes at=2026-12-14T11:13:51Z base=4952425ef3934e04d6ab39643c51fb35ce8b0f6d base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2445 (closing without a minimonitor change). Measurements are in aidocs/benchmarks/monitor_cpu/results_t2445.md.
+> | - Skipping a minimonitor refresh when nothing displayed changed (ablation a5b) saved 0.26 % of a core per client in the quiet bench workload and about nothing in the changing one.
+> | - Reason: every minimonitor lists all agents in view (_build_list_entries), so one busy agent makes every monitor's snapshot differ on each tick.
+> | - The 3 tmux forks per tick (list-panes, 2 show-options) are polled, not pushed, and account for the client's child CPU (about 0.14 %). The option reads are t2522.
+> | If this task's saving estimate assumes idle ticks are common on a busy host, that assumption may not hold. Bench figures: 12 agents, 8 clients, no attached terminal.
