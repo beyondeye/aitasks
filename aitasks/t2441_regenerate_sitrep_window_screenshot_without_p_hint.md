@@ -3,12 +3,13 @@ priority: low
 effort: low
 depends: []
 issue_type: documentation
-status: Ready
+status: Implementing
 labels: [sitrep, minimonitor, website]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2418
 followup_kind: carry_over
 created_at: 2026-12-07 11:48
-updated_at: 2026-12-07 11:48
+updated_at: 2026-12-14 18:47
 ---
 
 ## Context
