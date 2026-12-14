@@ -115,12 +115,19 @@ Entry point                     Input shape                    Purpose
                                                                round header, as a :class:`BlockMeta`, or
                                                                ``None`` when absent (t1159_1). Never yields
                                                                concerns; fail-open on malformed headers.
+:func:`read_raw_concerns`       **raw tick capture + the        **display count and round identity only**
+                                pane's width** (``-p -e``,     (t2526) — soft wraps are rebuilt by
+                                NOT wrap-joined, ANSI-bearing) :func:`rejoin_soft_wraps`, then the newest
+                                                               block is COUNTED the way the picker counts.
+                                                               Never yields ``Concern`` objects, so nothing
+                                                               it reads can be forwarded.
 =============================== ============================== ==========================================
 """
 from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 from datetime import datetime, timezone
 from typing import NamedTuple
 
@@ -1164,6 +1171,237 @@ def concern_block_signature(raw_text: str) -> str | None:
         return None
     normalized = re.sub(r"\s+", " ", region).strip()
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
+
+
+def fence_absence_is_evidence(pane_width: int) -> bool:
+    """May a raw capture of a pane this wide be read as "no block here"?
+
+    The single home of the narrow-pane rule (t2526, extracted from the two
+    inline copies in ``monitor_app``). Below :data:`_SENTINEL_SAFE_COLS` a fence
+    can soft-wrap, so a raw capture that shows no block is **uninformative**:
+    the caller must carry its previous reading forward rather than clear it.
+    At or above it, absence is evidence (the block scrolled out or was never
+    there).
+    """
+    return pane_width >= _SENTINEL_SAFE_COLS
+
+
+# -- Raw-capture reading for the minimonitor row (t2526) ----------------------
+#
+# The row's concern cell is read from the tick capture the snapshot already
+# holds (`capture-pane -p -e`, no `-J`), so N agents cost zero extra tmux calls.
+# That capture is NOT wrap-joined: tmux soft-wraps a long line into rows and
+# prints each row on its own line. Read as-is, a wrap inside a trailer loses
+# the disposition (an informational item turns actionable, a blocking one loses
+# its blocking disposition) and a wrap inside the `Round:` header clips `reviewed_at` — all
+# reproduced. So the rows are rebuilt first, by `rejoin_soft_wraps`.
+#
+# The model it relies on was MEASURED on real tmux (3.8a), not assumed — the
+# goldens and their generator are `tests/data/concern_wrap/`:
+#
+#   - a soft-wrapped row fills exactly W cells;
+#   - without `-N`/`-J`, trailing spaces are trimmed, so a wrap that fell on a
+#     space leaves a row of W-1 cells;
+#   - a double-width character that does not fit is pushed to the next row,
+#     which also leaves the row at W-1;
+#   - a line reflowed by a resize captures exactly like one written at that
+#     width (the way a shadow pane really acquires soft wraps).
+
+# A row that begins one of these always starts a new logical line: a marker
+# (either accepted glyph + `[`), a fence, or the round header. A continuation
+# row produced by a soft wrap essentially never begins with one of them, and
+# getting it wrong the other way — gluing a new item onto the previous one —
+# would lose a whole concern.
+_STRUCTURAL_START = re.compile(
+    rf"^\s*(?:[{re.escape(_MARKER_GLYPHS)}]\s+\[|{re.escape(_OPEN)}|{re.escape(_CLOSE)}|Round:)"
+)
+_WHOLE_FENCE = re.compile(rf"^\s*(?:{re.escape(_OPEN)}|{re.escape(_CLOSE)})\s*$")
+
+
+def _cell_width(text: str) -> int:
+    """Terminal cells ``text`` occupies — dependency-free, deliberately.
+
+    ``monitor_core`` imports this module under a headless contract: both load
+    with Rich and Textual unavailable, and a ``rich.cells`` import here would
+    break that. stdlib ``unicodedata`` gives the same answer for everything a
+    shadow pane prints: combining marks 0, East Asian Wide / Fullwidth 2,
+    everything else 1 — so East Asian *Ambiguous* (``◆``) counts as 1, the
+    convention minimonitor's row-budget block states for a non-CJK terminal.
+    """
+    width = 0
+    for ch in text:
+        if unicodedata.combining(ch):
+            continue
+        width += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+    return width
+
+
+def _is_complete_header(line: str) -> bool:
+    """True when ``line`` is, by itself, a whole and VALID round header.
+
+    The header grammar ends at the ``Z`` of ``reviewed_at``, so nothing can
+    continue such a line — and :data:`_META_LINE` is permissive enough
+    (``at`` is ``.*?``) to accept a header with stray prose glued onto it. A
+    rejoin that glued them would turn a malformed review into a certified
+    clean round. Hence the epoch validation, not just the match.
+    """
+    match = _META_LINE.match(line)
+    if match is None or not match.group("at"):
+        return False
+    return parse_reviewed_at_epoch(match.group("at")) is not None
+
+
+def rejoin_soft_wraps(text: str, pane_width: int) -> str | None:
+    """Rebuild the logical lines of an ANSI-stripped, non-``-J`` capture.
+
+    Returns ``None`` when the reconstruction cannot be trusted — ``pane_width``
+    below 1, or any row WIDER than ``pane_width`` (the capture and the reported
+    width disagree: the pane grew between discovery and capture). The caller
+    must then refuse to count rather than guess.
+
+    Walks the rows tracking the width of the previous RAW row (never the joined
+    line — a joined line is wider than the pane by construction). For each next
+    row, in order:
+
+    1. it starts a structural line (:data:`_STRUCTURAL_START`) → new line;
+    2. the logical line so far is already complete — a whole fence, or a
+       complete valid header (:func:`_is_complete_header`) → new line. Without
+       this, a header exactly W (or W-1) wide is glued to a following hard line
+       of stray prose, and :func:`is_metadata_only_block` certifies the result
+       as a clean round (reproduced at W = 31 and 32);
+    3. previous row is exactly ``W`` cells → soft wrap mid-row: join with ``""``;
+    4. previous row is ``W-1`` and the next row starts with a double-width
+       character → the character was pushed: join with ``""``;
+    5. previous row is ``W-1`` and does not end in an intra-token break → a wrap
+       on a space that tmux trimmed: join with ``" "``, which is what ``-J``
+       produces. Were the row really a hard line, a space is also what
+       :func:`_join_sep` would put back for a body continuation;
+    6. otherwise → new line, and the parser's own continuation rule applies.
+
+    **Residuals.** A HARD line exactly ``W`` or ``W-1`` cells wide followed by
+    plain prose is joined as though it wrapped — a body-text difference only,
+    since structural starts always break. And a pane that SHRANK between
+    discovery and capture reports a width larger than its rows were wrapped at:
+    no row reaches ``W`` or ``W-1``, nothing is joined, and that one tick reads
+    the text unrepaired (dispositions can be lost) until the next correctly
+    sized refresh. Detecting it would need the real width — a tmux read per
+    shadow, which is exactly what reading the tick capture avoids.
+    """
+    if pane_width < 1:
+        return None
+    rows = text.split("\n")
+    widths = [_cell_width(row) for row in rows]
+    if any(w > pane_width for w in widths):
+        return None
+    lines: list[str] = [rows[0]]
+    for prev_width, prev_row, row in zip(widths, rows, rows[1:]):
+        current = lines[-1]
+        if (_STRUCTURAL_START.match(row) or _WHOLE_FENCE.match(current)
+                or _is_complete_header(current)):
+            lines.append(row)
+        elif prev_width == pane_width:
+            lines[-1] = current + row
+        elif (prev_width == pane_width - 1 and row
+              and _cell_width(row[0]) == 2):
+            lines[-1] = current + row
+        elif (prev_width == pane_width - 1 and prev_row
+              and not _INTRA_TOKEN_BREAK.search(prev_row[-2:])):
+            lines[-1] = current + " " + row
+        else:
+            lines.append(row)
+    return "\n".join(lines)
+
+
+def round_identity(text: str) -> "tuple[int, str] | None":
+    """The newest block's VALIDATED ``(round, reviewed_at)``, or ``None``.
+
+    The freshness key :class:`BlockMeta` documents (t1448), with one addition:
+    ``reviewed_at`` must pass :func:`parse_reviewed_at_epoch`.
+    :func:`parse_block_meta` returns it verbatim and unvalidated, so a header
+    clipped by a wrap reads as a DIFFERENT key (``…10:00:00`` against
+    ``…10:00:00Z``, measured at width 30) — and a caller comparing keys would
+    take one review for two. A damaged header must read as "identity unknown",
+    never as a new identity.
+    """
+    meta = parse_block_meta(text)
+    if meta is None or parse_reviewed_at_epoch(meta.reviewed_at) is None:
+        return None
+    return (meta.round, meta.reviewed_at)
+
+
+class ConcernTally(NamedTuple):
+    """What the minimonitor row says about the newest block (t2526).
+
+    ``state`` is ``"counted"`` (the counts are the picker's own) or
+    ``"unreadable"`` (a block is present but the row cannot read it). Counts
+    are zero for ``"unreadable"``.
+    """
+
+    state: str
+    actionable: int = 0
+    blocking: int = 0
+
+
+TALLY_COUNTED = "counted"
+TALLY_UNREADABLE = "unreadable"
+_UNREADABLE = ConcernTally(TALLY_UNREADABLE)
+
+
+class RawConcernView(NamedTuple):
+    """One read of a raw shadow capture: tally, identity, and the text both
+    were derived from (rejoined, or merely stripped when the rejoin was not
+    trustworthy) so the caller's block-age check reads the SAME text."""
+
+    tally: ConcernTally | None   # None = no complete block to report
+    identity: "tuple[int, str] | None"
+    text: str
+
+
+def read_raw_concerns(raw_text: str, pane_width: int) -> RawConcernView:
+    """Count the newest block of a raw tick capture, for display only (t2526).
+
+    Fourth capture shape in the tier table: the raw ``-p -e`` capture plus the
+    pane's width. Soft wraps are rebuilt (:func:`rejoin_soft_wraps`) and the
+    block is then read with the same grammar as the picker. It never returns
+    ``Concern`` objects, so nothing read here can be forwarded.
+
+    Tally:
+
+    - ``None`` — no complete block: none at all, or the newest one is still
+      streaming (the :func:`concern_block_signature` rule);
+    - ``unreadable`` — a block is present but cannot be read from here: its
+      head is clipped, the rejoin was untrustworthy, or nothing parsed (all
+      markers malformed, stray prose, an empty block);
+    - ``counted(0, 0)`` — a certified clean round (:func:`is_metadata_only_block`);
+    - ``counted(actionable, blocking)`` — the PICKER's count: parsed items for
+      which :func:`needs_addressing` holds. :func:`unrecovered_markers`
+      diagnostics are deliberately NOT added — the scanner admits false
+      positives there (a continuation beginning ``— [optional]`` is joined into
+      the item AND reported as lost), and the toast does not count them either.
+    """
+    stripped = strip_ansi(raw_text)
+    joined = rejoin_soft_wraps(stripped, pane_width)
+    text = joined if joined is not None else stripped
+    identity = round_identity(text)
+    region = _last_block_region(text, require_close=True)
+    if region is None:
+        tally = _UNREADABLE if block_head_truncated(text) else None
+        return RawConcernView(tally, identity, text)
+    if joined is None:
+        return RawConcernView(_UNREADABLE, None, text)
+    items = _scan_items(region)[0]
+    if not items:
+        tally = (ConcernTally(TALLY_COUNTED) if is_metadata_only_block(text)
+                 else _UNREADABLE)
+        return RawConcernView(tally, identity, text)
+    return RawConcernView(
+        ConcernTally(
+            TALLY_COUNTED,
+            actionable=sum(1 for c in items if needs_addressing(c)),
+            blocking=sum(1 for c in items if c.disposition == "blocking"),
+        ),
+        identity, text,
+    )
 
 
 def concern_marker_line(c: Concern) -> str:

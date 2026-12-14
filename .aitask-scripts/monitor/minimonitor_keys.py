@@ -35,6 +35,8 @@ from textual.widgets import Label, Static
 
 from guarded_dismiss import GuardedModalScreen
 
+from monitor.monitor_shared import agent_line_legend
+
 
 class HintSeg(NamedTuple):
     """One ``keys:label`` segment of a hint line.
@@ -310,8 +312,9 @@ KEY_HELP: tuple[HelpEntry, ...] = (
               "(minimonitor_key_hints in aitasks/metadata/userconfig.yaml), so "
               "every new minimonitor opens the same way."),
     HelpEntry(("show_key_help",), "Key help",
-              "Opens this list. Scroll with the arrow keys or Page Up / Page "
-              "Down; Esc, q or this key closes it."),
+              "Opens this list, which ends with a legend of the colours and "
+              "glyphs on an agent line. Scroll with the arrow keys or Page Up "
+              "/ Page Down; Esc, q or this key closes it."),
     # Source: how-to.md — "How to Quit"
     HelpEntry(("quit",), "Quit",
               "Closes minimonitor and its pane; the rest of the tmux session is "
@@ -497,6 +500,15 @@ class KeyHelpModal(GuardedModalScreen):
         width: 100%;
         margin-bottom: 1;
     }
+    KeyHelpModal #mm-help-legend-title {
+        width: 100%;
+        text-style: bold;
+        margin-bottom: 1;
+    }
+    KeyHelpModal .mm-help-legend {
+        width: 100%;
+        margin-bottom: 1;
+    }
     KeyHelpModal #mm-help-footer {
         width: 100%;
         height: auto;
@@ -526,6 +538,16 @@ class KeyHelpModal(GuardedModalScreen):
                             "  ", entry.title, "\n", entry.description,
                         ),
                         classes="mm-help-entry",
+                    )
+                # The agent-line legend (t2526): what every glyph and colour on
+                # a list row means, built from the rows' own style constants.
+                # Trusted markup only (no user text), so parsing it is safe.
+                yield Label("Agent line legend", id="mm-help-legend-title")
+                for block in agent_line_legend():
+                    yield Static(
+                        Content.from_markup(
+                            f"[bold]{block.title}[/]\n" + "\n".join(block.lines)),
+                        classes="mm-help-legend",
                     )
             # Content, never a str: a str is parsed as markup, and a key rebound
             # to `[` would be read as a tag.

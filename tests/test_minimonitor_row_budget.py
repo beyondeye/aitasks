@@ -11,13 +11,15 @@ four directions:
   made them agents; ``agent_display_name`` and ``classify_pane`` share one
   matcher, and an agreement table runs both against a real ``TmuxMonitor``.
 * **Every glyph combination fits.** A render-string matrix over mark x shadow
-  (absent / ``◆`` / ``◆!``) x compare mode x override x status x name x width.
+  (absent / ``◆`` / ``◆`` + concern cell) x compare mode x override x status x
+  name x width.
 * **The composited screen agrees.** The AC's check: the REAL ``MiniMonitorApp``
   (real compose, real CSS, only its tmux-facing collaborators stubbed) renders
-  the widest combination — ``◆!`` forced, because production minimonitor never
-  passes ``has_concerns`` — at width 40, both with the list's scrollbar hidden
-  and visible. A widget's render string cannot show that the compositor wrapped
-  or clipped a row; the screen can.
+  the widest combination — ``◆+``, produced by the PRODUCTION concern tally
+  (t2526) from a real shadow capture, not forced — at width 40, both with the
+  list's scrollbar hidden and visible. A widget's render string cannot show
+  that the compositor wrapped or clipped a row; the screen can. The concern
+  cell's freshness styling is checked on the composited segments too.
 
 Run: python3 tests/test_minimonitor_row_budget.py
 """
@@ -76,14 +78,22 @@ _NAMES = [
     "agent-",                          # prefix only: nothing left to strip to
 ]
 
-_REAL_SHADOW_GLYPH = ms.format_shadow_glyph
+# A complete block with 12 follow-up concerns: the production tally renders
+# it `◆+`, the widest shadow cell minimonitor shows (t2526).
+_REVIEWED_AT = "2026-12-14T10:00:00Z"
+_MANY_CONCERNS = "\n".join([
+    "===AITASK-CONCERNS===", f"Round: 1 @ {_REVIEWED_AT}",
+    *(f"- [medium | r{i}] item {i}. Disposition: follow-up." for i in range(12)),
+    "===END-CONCERNS===",
+])
 
 
-def _shadow_with_concerns(shadow_snap, **_kw):
-    """`◆!` — the widest shadow glyph. Production minimonitor never asks for
-    it (only `ait monitor` passes `has_concerns`), so the worst case has to be
-    forced to be measured at all."""
-    return _REAL_SHADOW_GLYPH(shadow_snap, has_concerns=True)
+def _shadow_snap(concern: bool):
+    """A bound shadow; with ``concern`` its capture holds `_MANY_CONCERNS`."""
+    return SimpleNamespace(
+        awaiting_input=False, is_idle=True,
+        content=_MANY_CONCERNS if concern else "",
+        pane=SimpleNamespace(pane_id="%99", width=80))
 
 
 def _plain(markup: str) -> str:
@@ -106,17 +116,19 @@ def _snap(pane_id="%1", *, window_name="agent-pick-1351_12", window_index="1",
 
 
 def _row_app(*, width=_TARGET_WIDTH, mark=agent_marks.KIND_NONE,
-             compare="stripped", override=False, shadow=True, completed=()):
+             compare="stripped", override=False, shadow=True, completed=(),
+             concern=False):
     """`__new__` stub: enough for `_agent_card_text`'s line 1 (no task, so no
     title / gate rows)."""
     app = mm.MiniMonitorApp.__new__(mm.MiniMonitorApp)
     app._target_width = width
     app._completed_pane_ids = frozenset(completed)
-    shadow_snap = SimpleNamespace(awaiting_input=False, is_idle=True)
+    shadow_snap = _shadow_snap(concern)
     app._monitor = SimpleNamespace(
         get_compare_mode=lambda pid: compare,
         is_compare_mode_overridden=lambda pid: override,
         get_shadow_snapshot=lambda pid: shadow_snap if shadow else None,
+        get_last_change_wall=lambda pid: None,
         agent_prefixes=list(_PREFIXES),
     )
     app._task_cache = SimpleNamespace(
@@ -217,21 +229,18 @@ class AgentRowMatrixTests(unittest.TestCase):
         for mark, shadow, compare, override, (status, done), name, width in product:
             app = _row_app(width=width, mark=mark, compare=compare,
                            override=override, shadow=shadow != "absent",
-                           completed={"%1"} if done else ())
+                           completed={"%1"} if done else (),
+                           concern=shadow == "concern")
             snap = _snap(window_name=name, status=status)
-            patcher = (mock.patch.object(mm, "format_shadow_glyph",
-                                         _shadow_with_concerns)
-                       if shadow == "concern" else mock.patch.object(
-                           mm, "format_shadow_glyph", mm.format_shadow_glyph))
             with self.subTest(mark=mark, shadow=shadow, compare=compare,
                               override=override, status=status, name=name,
-                              width=width), patcher:
+                              width=width):
                 plain = _line1(app, snap)
                 budget = mm._row_budget(width)
                 self.assertLessEqual(cell_len(plain), budget,
                                      f"{cell_len(plain)} > {budget}: {plain!r}")
                 if shadow == "concern":
-                    self.assertIn("◆!", plain)
+                    self.assertIn("◆+", plain)
                 prefix_cells = {"absent": 6, "diamond": 8, "concern": 9}[shadow]
                 room = budget - prefix_cells - 2 - ms.PANE_STATUS_MAX_CELLS
                 self._check_name(plain, name, room)
@@ -292,9 +301,10 @@ class NameFloorTests(unittest.TestCase):
     """The budget the NEXT always-on glyph must fit inside."""
 
     def test_widest_live_row_leaves_the_floor(self):
-        app = _row_app(mark=agent_marks.KIND_PRIORITY, override=True)
-        with mock.patch.object(mm, "format_shadow_glyph", _shadow_with_concerns):
-            plain = _line1(app, _snap(window_name="agent-" + "x" * 60))
+        app = _row_app(mark=agent_marks.KIND_PRIORITY, override=True,
+                       concern=True)
+        plain = _line1(app, _snap(window_name="agent-" + "x" * 60))
+        self.assertIn("◆+", plain)
         self.assertTrue(plain.endswith("PROMPT 240m"), plain)
         # Measure the rendered name ITSELF — the one `x…` run on the row. Row
         # width minus an assumed prefix would not do: clipping keeps the row
@@ -304,10 +314,10 @@ class NameFloorTests(unittest.TestCase):
         self.assertGreaterEqual(cell_len(names[0]), mm._MIN_NAME_CELLS, plain)
 
     def test_common_launch_name_survives_the_worst_case(self):
-        app = _row_app(mark=agent_marks.KIND_PRIORITY, override=True)
-        with mock.patch.object(mm, "format_shadow_glyph", _shadow_with_concerns):
-            plain = _line1(app, _snap())
-        self.assertEqual(plain, "★ ● ◆! ≈ pick-1351_12  PROMPT 240m")
+        app = _row_app(mark=agent_marks.KIND_PRIORITY, override=True,
+                       concern=True)
+        plain = _line1(app, _snap())
+        self.assertEqual(plain, "★ ● ◆+ ≈ pick-1351_12  PROMPT 240m")
 
 
 class FrozenBadgeNameFloorTests(unittest.TestCase):
@@ -482,8 +492,8 @@ def _task_info(title: str) -> TaskInfo:
 class _WorstCaseHost(sp._RefreshHost):
     """The real `MiniMonitorApp` rendering N copies of the widest row.
 
-    Every card: priority mark, a bound shadow (rendered `◆!` by the caller's
-    patch), compare mode overridden, `PROMPT 240m`, a double-width task title
+    Every card: priority mark, a bound shadow whose real capture the
+    production tally renders `◆+` (t2526), compare mode overridden, `PROMPT 240m`, a double-width task title
     and a full gate+phase row — three rows per card, none of which may wrap.
     """
 
@@ -492,10 +502,14 @@ class _WorstCaseHost(sp._RefreshHost):
 
     def __init__(self, count: int) -> None:
         super().__init__([f"%{i}" for i in range(count)])
-        shadow_snap = SimpleNamespace(awaiting_input=False, is_idle=True)
+        shadow_snap = _shadow_snap(True)
+        #: The followed agent's last change — the block age's other operand.
+        #: Tests move it to drive the concern cell from fresh to stale.
+        self.last_change: float | None = None
         self._monitor.get_compare_mode = lambda pid: "stripped"
         self._monitor.is_compare_mode_overridden = lambda pid: True
         self._monitor.get_shadow_snapshot = lambda pid: shadow_snap
+        self._monitor.get_last_change_wall = lambda pid: self.last_change
         self._monitor.agent_prefixes = list(_PREFIXES)
         self._task_cache = SimpleNamespace(
             get_task_id=lambda w: "1351",
@@ -554,8 +568,7 @@ class CompositedRowTests(unittest.TestCase):
                         lines, cards, expected,
                         app.screen.find_widget(container).region)
 
-        with mock.patch.object(mm, "format_shadow_glyph", _shadow_with_concerns):
-            return asyncio.run(run())
+        return asyncio.run(run())
 
     def _assert_no_row_wraps_or_clips(self, count: int, height: int,
                                       scrollbar: bool):
@@ -566,7 +579,7 @@ class CompositedRowTests(unittest.TestCase):
                          "this scenario exists to measure")
         self.assertEqual(len(cards), count)
         screen = "\n".join(lines)
-        self.assertIn("◆!", screen, "precondition: the widest glyph rendered")
+        self.assertIn("◆+", screen, "precondition: the widest glyph rendered")
         checked = 0
         for pane_id, height, region in cards:
             with self.subTest(pane_id=pane_id):
@@ -597,8 +610,69 @@ class CompositedRowTests(unittest.TestCase):
     def test_common_name_renders_whole_on_screen(self):
         lines = self._render(3, 40)[2]
         self.assertTrue(
-            any("★ ● ◆! ≈ pick-1351_12  PROMPT 240m" in ln for ln in lines),
+            any("★ ● ◆+ ≈ pick-1351_12  PROMPT 240m" in ln for ln in lines),
             "\n".join(lines))
+
+
+def _cell_segment(app):
+    """The composited segment holding the concern cell (the char after the
+    first `◆+` on screen), with its row's text — or ``None``."""
+    for strip in app.screen._compositor.render_strips():
+        segments = list(strip)
+        text = "".join(seg.text for seg in segments)
+        at = text.find("◆+")
+        if at < 0:
+            continue
+        pos = 0
+        for seg in segments:
+            if pos <= at + 1 < pos + len(seg.text):
+                return seg, text
+            pos += len(seg.text)
+    return None
+
+
+class CompositedConcernStyleTests(unittest.TestCase):
+    """The concern cell's freshness on the COMPOSITED screen (t2526): the same
+    block goes from current (green) to stale (red) when the agent's last
+    change passes its `reviewed_at`. Colour is the cell's only freshness
+    signal, so the test reads it off the composited segment, not the markup."""
+
+    def setUp(self):
+        # Textual reads NO_COLOR when an App is constructed and installs a
+        # monochrome line filter (green and red both become #5c5c5c), so the
+        # RGB assertions must not depend on the launching terminal — the
+        # test_concern_picker_modal.py pattern (t2331). patch.dict with no
+        # values snapshots os.environ and restores it on cleanup.
+        patcher = mock.patch.dict(os.environ)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("NO_COLOR", None)
+
+    def test_same_block_goes_from_green_to_red(self):
+        from monitor.concern_parser import parse_reviewed_at_epoch
+        epoch = parse_reviewed_at_epoch(_REVIEWED_AT)
+
+        async def run():
+            app = _WorstCaseHost(3)
+            app.last_change = epoch - 100.0
+            async with app.run_test(size=(_TARGET_WIDTH, 40)) as pilot:
+                await app._refresh_data()
+                await _settle(pilot)
+                fresh = _cell_segment(app)
+                app.last_change = epoch + 100.0
+                await app._refresh_data()
+                await _settle(pilot)
+                return fresh, _cell_segment(app)
+
+        fresh, stale = asyncio.run(run())
+        self.assertIsNotNone(fresh, "precondition: the cell is on screen")
+        self.assertIsNotNone(stale, "the cell must stay on screen when stale")
+        (f_seg, _f_row), (s_seg, s_row) = fresh, stale
+        self.assertEqual((f_seg.text, s_seg.text), ("+", "+"))
+        self.assertLessEqual(cell_len(s_row.rstrip()), _TARGET_WIDTH)
+        f_rgb, s_rgb = f_seg.style.color.triplet, s_seg.style.color.triplet
+        self.assertGreater(f_rgb.green, f_rgb.red, f"fresh not green: {f_rgb}")
+        self.assertGreater(s_rgb.red, s_rgb.green, f"stale not red: {s_rgb}")
 
 
 class ScrollbarConstantTests(unittest.TestCase):

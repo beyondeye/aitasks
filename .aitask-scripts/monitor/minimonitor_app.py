@@ -91,6 +91,7 @@ from monitor.monitor_shared import (  # noqa: E402
     format_pane_status, PANE_STATUS_MAX_CELLS, format_awaiting_terms,
     awaiting_evidence,
     format_section_header, format_session_divider, format_shadow_glyph,
+    shadow_concern_mark,
     format_state_dot, is_task_completed, closes_current_pane,
     pane_still_holds_task, UNREADABLE_TASK_STATUS,
     format_shadow_stale_banner, format_staleness_detail, markup_literal,
@@ -100,7 +101,7 @@ from monitor.monitor_shared import (  # noqa: E402
 )
 from monitor.concern_parser import (  # noqa: E402
     block_head_truncated, block_region, build_clipboard_payload,
-    contains_block_evidence,
+    contains_block_evidence, fence_absence_is_evidence, read_raw_concerns,
     has_concern_block, has_invalid_round_header, is_metadata_only_block,
     needs_addressing,
     parse_block_meta, parse_concerns, unrecovered_markers,
@@ -181,6 +182,72 @@ class ReadRecency(NamedTuple):
 #: Read recency before anything has been resolved. Module-level so the property
 #: default and the no-shadow reset are literally the same value.
 _UNKNOWN_RECENCY = ReadRecency(None, None)
+
+
+class _ConcernRowRecord(NamedTuple):
+    """What a list row last showed for its agent's shadow feedback (t2526).
+
+    Carried across ticks per FOLLOWED pane so the concern cell keeps a standing
+    stale verdict when this tick cannot read one. ``feedback_key`` is the
+    validated round identity (``concern_parser.round_identity``) — never the
+    block signature, which a mid-word reflow re-hashes — and holds the last
+    KNOWN key: an unreadable header never overwrites it.
+    """
+
+    shadow_pane: str
+    feedback_key: "tuple[int, str] | None"
+    tally: object          # concern_parser.ConcernTally
+    stale: bool | None
+
+
+def _next_concern_row_record(
+    record: "_ConcernRowRecord | None", shadow_pane: str,
+    feedback_key: "tuple[int, str] | None", tally, stale_now: bool | None,
+    absence_is_evidence: bool,
+) -> "tuple[_ConcernRowRecord | None, object, bool | None]":
+    """One tick of a row's concern-cell state: ``(record, tally, stale)``.
+
+    Pure, so the transition table is testable without an app. The stale rule
+    is ``MiniMonitorApp._record_combined_staleness``'s preserve rule, restated
+    for a second retained verdict: never clear a standing ``True`` on "cannot
+    tell"; let a ``False`` become ``None`` (less certain is an escalation);
+    record an explicit ``True`` / ``False`` as given.
+
+    - A record bound to another shadow pane is dropped first (rebind): a new
+      shadow never inherits a tally or a verdict.
+    - ``tally`` present (authoritative): new feedback only on POSITIVE evidence
+      — both keys known and different. A missing key reads as the same
+      feedback, so an unreadable header can never discard a standing warning
+      (the cost is a false "stale", the fail-safe direction).
+    - ``tally`` absent on a narrow pane (``absence_is_evidence`` false): the
+      fences may have wrapped, so carry the record's tally forward, keeping a
+      standing ``True`` and degrading ``False`` to unknown — UNLESS the capture
+      positively names a different round (both keys known and different): that
+      is a new block still being written, and the previous round's count no
+      longer describes the shadow's feedback, so the record is dropped exactly
+      as a wide pane would drop it.
+    - ``tally`` absent on a wide pane: the block is gone — drop the record.
+    """
+    if record is not None and record.shadow_pane != shadow_pane:
+        record = None
+    if tally is None:
+        newer_round = (record is not None and feedback_key is not None
+                       and record.feedback_key is not None
+                       and record.feedback_key != feedback_key)
+        if absence_is_evidence or record is None or newer_round:
+            return None, None, None
+        stale = True if record.stale is True else None
+        return record._replace(stale=stale), record.tally, stale
+    same = record is not None and (
+        record.feedback_key is None or feedback_key is None
+        or record.feedback_key == feedback_key)
+    if same and stale_now is None and record.stale is True:
+        stale = True
+    else:
+        stale = stale_now
+    key = feedback_key if feedback_key is not None else (
+        record.feedback_key if same else None)
+    return _ConcernRowRecord(shadow_pane, key, tally, stale), tally, stale
 
 
 #: Phase sources that are THIS tick's observation of the followed pane (t2283):
@@ -270,8 +337,9 @@ def parse_own_window_listing(
 # Row 1 at the default width, per shape (`␠` = one space):
 #
 #     live    <mark>␠<dot>[␠<shadow>]␠<glyph>␠<name>␠␠<status>
-#             prefix 6 | 8 with ◆ | 9 with ◆! (◆! is `ait monitor`'s; this pane
-#             never asks for it, but would pay for it automatically)
+#             prefix 6 | 8 with ◆ | 9 with ◆ + its concern cell (t2526: one
+#             char — a count, `0`, `+` or `?` — the same single cell
+#             `ait monitor`'s ◆! takes, and paid for automatically)
 #             status reserved at PANE_STATUS_MAX_CELLS = 11 (`PROMPT 240m`)
 #             name = 36 − prefix − 2 − 11 = 17 | 15 | 14
 #     parked  P␠<name>␠␠parked          name = 36 − 2 − 8      = 26
@@ -1837,6 +1905,9 @@ class MiniMonitorApp(
         # Ns ago" from a step that no longer computes the verdict itself; a
         # loose second attribute could desync from it.
         self._shadow_read_recency: ReadRecency = ReadRecency(None, None)
+        # Per-row concern-cell state (t2526), keyed by FOLLOWED pane id — see
+        # `_shadow_concern_mark`. Evicted in `_build_list_entries`.
+        self._concern_row_state: dict[str, _ConcernRowRecord] = {}
         # COMBINED verdict (read recency joined with block age) — what every
         # user-facing surface reads. Kept separate from the read-recency
         # verdict above so each keeps one meaning and one provenance.
@@ -3259,6 +3330,55 @@ class MiniMonitorApp(
                 done.add(pane_id)
         return frozenset(done)
 
+    def _concern_rows(self) -> "dict[str, _ConcernRowRecord]":
+        """The per-row concern-cell records, created on first use: test hosts
+        build the app without ``__init__`` and must still render rows."""
+        rows = self.__dict__.get("_concern_row_state")
+        if rows is None:
+            rows = self._concern_row_state = {}
+        return rows
+
+    def _shadow_concern_mark(self, followed_pane: str, shadow_snap):
+        """The concern cell for a list row's shadow, or ``None`` (t2526).
+
+        Zero tmux traffic: the tally is read from the raw tick capture the
+        snapshot already holds (``read_raw_concerns`` rebuilds its soft wraps
+        from the pane width), and freshness is BLOCK AGE only —
+        ``get_last_change_wall`` is an in-process lookup (served by
+        ``MonitorClient`` too). Read recency is deliberately not used: it costs
+        a tmux option read per shadow per tick. The verdict carried across
+        ticks follows :func:`_next_concern_row_record`.
+        """
+        pane = getattr(shadow_snap, "pane", None)
+        shadow_pane = getattr(pane, "pane_id", None)
+        width = getattr(pane, "width", 0) or 0
+        content = getattr(shadow_snap, "content", None)
+        rows = self._concern_rows()
+        if shadow_pane is None or not isinstance(content, str):
+            rows.pop(followed_pane, None)
+            return None
+        view = read_raw_concerns(content, width)
+        stale_now = None
+        if view.tally is not None:
+            last_change = None
+            monitor = self._monitor
+            if monitor is not None and hasattr(monitor, "get_last_change_wall"):
+                with contextlib.suppress(Exception):
+                    last_change = monitor.get_last_change_wall(followed_pane)
+            age = compute_block_age_staleness(
+                view.text, last_change, self._shadow_freshness_eps())
+            stale_now = age.stale if age.applicable else None
+        record, tally, stale = _next_concern_row_record(
+            rows.get(followed_pane), shadow_pane,
+            view.identity, view.tally, stale_now,
+            fence_absence_is_evidence(width),
+        )
+        if record is None:
+            rows.pop(followed_pane, None)
+        else:
+            rows[followed_pane] = record
+        return shadow_concern_mark(tally, stale)
+
     def _agent_card_text(self, snap: PaneSnapshot) -> str:
         """Build the compact card text (status line + optional task title) for
         a general-list agent row (``_build_list_entries`` is the only caller).
@@ -3327,9 +3447,11 @@ class MiniMonitorApp(
             # Shadow-status glyph (t1133): second colored glyph right after
             # the agent's own dot when a shadow is bound; "" keeps
             # non-shadowed rows unchanged.
-            shadow = format_shadow_glyph(
-                self._monitor.get_shadow_snapshot(snap.pane.pane_id)
-            )
+            # The concern cell (t2526) follows it, in its own style run.
+            shadow_snap = self._monitor.get_shadow_snapshot(snap.pane.pane_id)
+            concern = (None if shadow_snap is None else
+                       self._shadow_concern_mark(snap.pane.pane_id, shadow_snap))
+            shadow = format_shadow_glyph(shadow_snap, concern=concern)
 
         # Leftmost: a durable user annotation, deliberately outside the live
         # state cluster (dot / shadow / compare-mode), and first to survive
@@ -3942,6 +4064,17 @@ class MiniMonitorApp(
                     # `active` (as the old `P` view kept them), hidden under
                     # every other stop, header included.
                     others.append(s)
+
+        # Concern-cell records (t2526) live only for panes still listed as
+        # live rows: a vanished, parked, frozen or now-followed pane never
+        # calls `_shadow_concern_mark`, so its record would otherwise go stale.
+        live_ids = {
+            s.pane.pane_id for s in self._snapshots.values()
+            if s.pane.pane_id != own_pane_id and not (s.parked or s.frozen)
+        }
+        rows = self._concern_rows()
+        for stale_id in [k for k in rows if k not in live_ids]:
+            del rows[stale_id]
 
         sort_key = lambda s: pane_sort_key(s.pane)  # noqa: E731
         agents.sort(key=sort_key)

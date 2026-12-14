@@ -720,6 +720,38 @@ re-toast, and that is correct — a toast announces arrival, not ageing. `ait
 monitor` has no continuous banner, so its picker is the sole owner there; the `!`
 badge's clearing edge is t1448's.
 
+**The list-row concern cell (t2526).** Each minimonitor list row with a bound
+shadow shows one character after `◆`: the count of concerns that need
+addressing (blocking + follow-up, the picker's own count), `0` for a clean
+round, `+` for ten or more, and `?` for a block the row cannot read. Its colour
+says only the feedback's freshness: green current, red stale (the stale banner's
+colour), yellow unknown. Severity is deliberately not colour-coded on the row,
+so each channel carries one meaning; the picker shows it. The encoding lives once, in
+`monitor_shared.shadow_concern_mark`, which `format_shadow_glyph(concern=…)`
+renders. `ait monitor` keeps `◆!` (t1448 can adopt the helper).
+- **Zero extra tmux traffic.** The tally is read from the raw tick capture the
+  shadow snapshot already holds (`concern_parser.read_raw_concerns`, which
+  rebuilds tmux soft wraps from the pane width; measured against real tmux in
+  `tests/data/concern_wrap/`). Freshness is **block age only**:
+  `compute_block_age_staleness` against `get_last_change_wall`, an in-process
+  lookup. Read recency is deliberately not used on rows, because it costs a tmux
+  option read per shadow per tick. The residual: a shadow that read the pane
+  before the agent's change but wrote its block after it reads fresh.
+- **A retained verdict, under the same preserve rule.** The cell keeps a record
+  per followed pane (`minimonitor_app._next_concern_row_record`): a standing
+  stale verdict survives a tick that cannot tell (a narrow pane whose fences
+  wrapped, an unreadable last change), a current one degrades to unknown. The
+  feedback key is the validated round identity (`concern_parser.round_identity`),
+  not the block signature, which a reflow re-hashes. An unreadable header is
+  "same feedback", never "new feedback", so it can only keep a warning, not
+  drop one. A different shadow pane starts from nothing, and so does a narrow
+  capture that positively names a different round still being written (the
+  old count no longer describes the shadow's feedback).
+- **One-tick resize residual.** A pane that shrank between discovery and
+  capture reports a width larger than its rows were wrapped at, so that tick's
+  rejoin repairs nothing and a count can be misread until the next refresh. A
+  row wider than the reported width (the opposite race) reads `?`.
+
 **The banner's two suppressions** (t1573). Both live in
 `MiniMonitorApp._record_banner_staleness`, in front of the single preserve rule
 in `_record_combined_staleness` (which is unchanged — each suppression is an

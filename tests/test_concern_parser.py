@@ -4402,6 +4402,419 @@ class TestEffortOverStripIsAnAcceptedLimit(unittest.TestCase):
         self.assertEqual(c.effort, "")
 
 
+# -- Raw tick capture -> row tally (t2526) -------------------------------------
+#
+# `read_raw_concerns` reads the RAW `capture-pane -p -e` text (not `-J`), so it
+# first rebuilds soft wraps from the pane width. These tests pin the rejoin
+# rules, the guards, the picker-semantics count, and — in
+# `RawTallyWrapDifferentialTests` — exact agreement with the joined parser on
+# real-tmux captures (`tests/data/concern_wrap/`) and a calibrated simulator.
+
+from concern_parser import (  # noqa: E402
+    ConcernTally,
+    RawConcernView,
+    _cell_width,
+    fence_absence_is_evidence,
+    read_raw_concerns,
+    rejoin_soft_wraps,
+    round_identity,
+    strip_ansi,
+)
+
+_WRAP_DIR = os.path.join(os.path.dirname(__file__), "data", "concern_wrap")
+_WRAP_FIXTURES = ("mixed", "clean", "followup", "stray")
+_WRAP_WIDTHS = (80, 40, 32, 31, 30)
+_COUNTED = "counted"
+_UNREADABLE = "unreadable"
+
+
+def _wrap_read(name: str) -> str:
+    with open(os.path.join(_WRAP_DIR, name), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def _tmux_wrap(text: str, width: int) -> str:
+    """tmux's soft-wrap capture shape, as MEASURED (see the goldens' README):
+    fill ``width`` cells; a double-width char that does not fit moves to the
+    next row; every row loses its trailing spaces (no ``-N``)."""
+    out = []
+    for line in text.split("\n"):
+        row, cells = "", 0
+        rows = []
+        for ch in line:
+            w = _cell_width(ch)
+            if cells + w > width:
+                rows.append(row)
+                row, cells = "", 0
+            row += ch
+            cells += w
+        rows.append(row)
+        out.extend(r.rstrip(" ") for r in rows)
+    return "\n".join(out)
+
+
+def _reference(joined: str):
+    """What the joined (``-J``) parser says: the toast / picker count, the
+    clean-round verdict, and the validated identity."""
+    if block_region(joined) is None or not has_any_complete_block(joined):
+        return None
+    items = parse_concerns(joined)
+    if items:
+        tally = ConcernTally(
+            _COUNTED, sum(1 for c in items if needs_addressing(c)),
+            sum(1 for c in items if c.disposition == "blocking"))
+    elif is_metadata_only_block(joined):
+        tally = ConcernTally(_COUNTED)
+    else:
+        tally = ConcernTally(_UNREADABLE)
+    return tally, round_identity(joined)
+
+
+def has_any_complete_block(text: str) -> bool:
+    return concern_block_signature(text) is not None
+
+
+def _unrejoined(raw: str):
+    """The same reading WITHOUT the rejoin — the pre-t2526 shape."""
+    text = strip_ansi(raw)
+    items = parse_concerns(text)
+    if items:
+        tally = ConcernTally(
+            _COUNTED, sum(1 for c in items if needs_addressing(c)),
+            sum(1 for c in items if c.disposition == "blocking"))
+    elif is_metadata_only_block(text):
+        tally = ConcernTally(_COUNTED)
+    else:
+        tally = ConcernTally(_UNREADABLE)
+    return tally, round_identity(text)
+
+
+class TestCellWidth(unittest.TestCase):
+    def test_widths(self):
+        self.assertEqual(_cell_width("abc"), 3)
+        self.assertEqual(_cell_width("漢字"), 4)
+        self.assertEqual(_cell_width("é"), 1)  # combining acute: 0
+        self.assertEqual(_cell_width("◆"), 1)       # East Asian Ambiguous
+
+
+class TestFenceAbsenceIsEvidence(unittest.TestCase):
+    def test_boundary(self):
+        self.assertFalse(fence_absence_is_evidence(23))
+        self.assertTrue(fence_absence_is_evidence(24))
+
+
+class TestRejoinSoftWraps(unittest.TestCase):
+    def test_full_width_row_joins_without_separator(self):
+        self.assertEqual(rejoin_soft_wraps("abcde\nfg", 5), "abcdefg")
+
+    def test_one_short_row_joins_with_a_space(self):
+        self.assertEqual(rejoin_soft_wraps("abcd\nefg", 5), "abcd efg")
+
+    def test_one_short_row_then_wide_char_joins_without_separator(self):
+        self.assertEqual(rejoin_soft_wraps("abcd\n漢x", 5), "abcd漢x")
+
+    def test_one_short_row_ending_in_intra_token_break_keeps_its_newline(self):
+        self.assertEqual(rejoin_soft_wraps("ab-c-\nfg", 6), "ab-c-\nfg")
+
+    def test_shorter_row_is_a_hard_line(self):
+        self.assertEqual(rejoin_soft_wraps("abc\nfg", 5), "abc\nfg")
+
+    def test_structural_start_always_breaks(self):
+        full = "x" * 40
+        for start in ("- [high | r] body.", "• [low | r] body.", OPEN, CLOSE,
+                      "Round: 1 @ 2026-12-14T10:00:00Z"):
+            with self.subTest(start=start):
+                self.assertEqual(rejoin_soft_wraps(f"{full}\n{start}", 40),
+                                 f"{full}\n{start}")
+
+    def test_untrustworthy_width_returns_none(self):
+        self.assertIsNone(rejoin_soft_wraps("abc", 0))
+        self.assertIsNone(rejoin_soft_wraps("abcdef\nab", 5))
+
+
+class TestRejoinCompleteStructuralLineGuard(unittest.TestCase):
+    """A complete line is never glued to the next row (t2526 review round 5).
+
+    ``HEADER`` is 31 cells: at W = 31 it fills the row, at W = 32 it is one
+    short — the two shapes the join rules would otherwise glue to a following
+    hard line of stray prose, which ``_META_LINE`` then accepts whole."""
+
+    PROSE = "stray prose the scanner drops"
+
+    def _text(self):
+        return block(HEADER, self.PROSE)
+
+    def test_header_then_prose_stays_two_lines(self):
+        self.assertEqual(len(HEADER), 31)
+        for w in (31, 32):
+            with self.subTest(width=w):
+                self.assertEqual(rejoin_soft_wraps(self._text(), w), self._text())
+
+    def test_header_then_prose_reads_unreadable_not_clean(self):
+        for w in (31, 32):
+            with self.subTest(width=w):
+                view = read_raw_concerns(self._text(), w)
+                self.assertEqual(view.tally, ConcernTally(_UNREADABLE))
+                self.assertFalse(is_metadata_only_block(view.text))
+
+    def test_control_unguarded_glue_certifies_clean(self):
+        """Proves the case bites: glued the way the plain W / W-1 rules would
+        glue it, the strict clean-round check accepts the result."""
+        for sep in ("", " "):
+            with self.subTest(sep=repr(sep)):
+                glued = block(HEADER + sep + self.PROSE)
+                self.assertTrue(is_metadata_only_block(glued))
+
+    def test_whole_fence_exactly_width_wide_is_never_glued(self):
+        self.assertEqual((len(OPEN), len(CLOSE)), (21, 18))
+        for fence, w in ((OPEN, 21), (CLOSE, 18)):
+            with self.subTest(fence=fence):
+                text = f"{fence}\nsome prose"
+                self.assertEqual(rejoin_soft_wraps(text, w), text)
+
+
+class TestRoundIdentity(unittest.TestCase):
+    def test_valid_header(self):
+        self.assertEqual(round_identity(block(HEADER)),
+                         (2, "2026-08-11T14:03:27Z"))
+
+    def test_clipped_header_is_unknown_not_a_new_key(self):
+        """The measured width-30 shape, NOT rejoined: the ``Z`` is on the next
+        row, so ``parse_block_meta`` returns a different, wrong key."""
+        clipped = block("Round: 1 @ 2026-12-14T10:00:00", "Z")
+        self.assertEqual(parse_block_meta(clipped).reviewed_at,
+                         "2026-12-14T10:00:00")
+        self.assertIsNone(round_identity(clipped))
+
+    def test_no_header(self):
+        self.assertIsNone(round_identity(block("- [high | x] body.")))
+        self.assertIsNone(round_identity("no block"))
+
+
+class TestReadRawConcerns(unittest.TestCase):
+    W = 200
+
+    def read(self, text, width=None):
+        return read_raw_concerns(text, self.W if width is None else width)
+
+    def test_no_block(self):
+        self.assertIsNone(self.read("just prose").tally)
+
+    def test_streaming_newest_block_shows_nothing(self):
+        stream = "\n".join([OPEN, HEADER, "- [high | x] body. Disposition: blocking."])
+        self.assertIsNone(self.read(stream).tally)
+
+    def test_clean_round(self):
+        view = self.read(block(HEADER))
+        self.assertEqual(view.tally, ConcernTally(_COUNTED))
+        self.assertEqual(view.identity, (2, "2026-08-11T14:03:27Z"))
+
+    def test_informational_only_counts_zero(self):
+        view = self.read(block(HEADER,
+                               "- [low | n] fyi. Disposition: informational."))
+        self.assertEqual(view.tally, ConcernTally(_COUNTED, 0, 0))
+
+    def test_mixed_dispositions(self):
+        view = self.read(block(
+            HEADER,
+            "- [high | a] one. Disposition: blocking.",
+            "- [medium | b] two. Disposition: follow-up.",
+            "- [low | c] three. Disposition: informational.",
+            "- [medium | d] four, no trailer.",
+        ))
+        # No trailer = follow-up by default; informational is not counted.
+        self.assertEqual(view.tally, ConcernTally(_COUNTED, 3, 1))
+
+    def test_all_malformed_is_unreadable(self):
+        view = self.read(block(HEADER, "- [nonsense] body", "- [also bad"))
+        self.assertEqual(view.tally, ConcernTally(_UNREADABLE))
+
+    def test_empty_block_is_unreadable(self):
+        self.assertEqual(self.read(block()).tally, ConcernTally(_UNREADABLE))
+
+    def test_head_truncated_is_unreadable(self):
+        text = "- [high | a] one. Disposition: blocking.\n" + CLOSE
+        self.assertTrue(block_head_truncated(text))
+        self.assertEqual(self.read(text).tally, ConcernTally(_UNREADABLE))
+
+    def test_ansi_coloured_capture(self):
+        text = (f"\x1b[1m{OPEN}\x1b[0m\n{HEADER}\n"
+                "\x1b[31m- [high | a] one. Disposition: blocking.\x1b[0m\n"
+                f"\x1b[1m{CLOSE}\x1b[0m")
+        self.assertEqual(self.read(text).tally, ConcernTally(_COUNTED, 1, 1))
+
+    def test_last_block_wins(self):
+        text = (block("Round: 1 @ 2026-08-11T14:00:00Z",
+                      "- [high | a] old. Disposition: blocking.")
+                + "\n" + block(HEADER))
+        view = self.read(text)
+        self.assertEqual(view.tally, ConcernTally(_COUNTED))
+        self.assertEqual(view.identity[0], 2)
+
+    def test_untrustworthy_rejoin_with_block_is_unreadable(self):
+        text = block(HEADER, "- [high | a] one. Disposition: blocking.")
+        view = read_raw_concerns(text, 10)  # rows wider than the width
+        self.assertEqual(view.tally, ConcernTally(_UNREADABLE))
+        self.assertIsNone(view.identity)
+
+    def test_ambiguous_continuation_follows_picker_semantics(self):
+        """Reproduced: the continuation is joined into the item AND reported as
+        lost. The row counts like the picker — 0 — not 1."""
+        text = block(
+            HEADER,
+            "- [low | n] Worth knowing.",
+            "— [optional] Details. Disposition: informational.",
+        )
+        self.assertNotEqual(unrecovered_markers(text), [])  # control: it fires
+        self.assertEqual(self.read(text).tally, ConcernTally(_COUNTED, 0, 0))
+
+    def test_count_equals_the_picker_count_with_a_malformed_marker(self):
+        # The broken marker comes FIRST: placed after an item it would be a
+        # continuation of that item's body, not a lost marker.
+        text = block(
+            HEADER,
+            "- [broken marker",
+            "- [high | a] one. Disposition: blocking.",
+            "- [low | b] two. Disposition: informational.",
+        )
+        self.assertNotEqual(unrecovered_markers(text), [])
+        picker = sum(1 for c in parse_concerns(text) if needs_addressing(c))
+        self.assertEqual(self.read(text).tally.actionable, picker)
+        self.assertEqual(picker, 1)
+
+    def test_returns_no_concern_objects(self):
+        view = self.read(block(HEADER, "- [high | a] one. Disposition: blocking."))
+        self.assertIsInstance(view, RawConcernView)
+        self.assertFalse(any(isinstance(v, (Concern, list)) for v in view))
+
+
+class TestRawConcernsHeadlessImport(unittest.TestCase):
+    """``monitor_core`` imports ``concern_parser`` under a headless contract:
+    both must load, and the row reader must run, with Rich and Textual
+    unavailable (the rejoin measures width with stdlib ``unicodedata``)."""
+
+    def test_imports_and_reads_without_rich_or_textual(self):
+        import subprocess
+        scripts = os.path.join(os.path.dirname(__file__), "..", ".aitask-scripts")
+        code = textwrap.dedent(f"""
+            import importlib.abc, sys
+            class Block(importlib.abc.MetaPathFinder):
+                def find_spec(self, name, path=None, target=None):
+                    if name.split(".")[0] in ("rich", "textual"):
+                        raise ImportError("blocked: " + name)
+                    return None
+            sys.meta_path.insert(0, Block())
+            sys.path[:0] = [{scripts!r}, {os.path.join(scripts, "lib")!r},
+                            {os.path.join(scripts, "monitor")!r}]
+            import monitor.concern_parser as cp
+            import monitor.monitor_core  # noqa: F401
+            text = "\\n".join([{OPEN!r}, {HEADER!r},
+                               "- [high | a] one. Disposition: blocking.",
+                               {CLOSE!r}])
+            v = cp.read_raw_concerns(text, 80)
+            assert v.tally == cp.ConcernTally("counted", 1, 1), v
+            assert not any(m.split(".")[0] in ("rich", "textual")
+                           for m in sys.modules)
+            print("HEADLESS_OK")
+        """)
+        out = subprocess.run([sys.executable, "-I", "-c", code],
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("HEADLESS_OK", out.stdout)
+
+
+class RawTallyWrapDifferentialTests(unittest.TestCase):
+    """Post-phase risk mitigation ``raw_tally_wrap_differential`` (t2526).
+
+    The row's reading of a RAW capture must equal the joined parser's reading
+    of the same pane: tally state, actionable, blocking, the validated round
+    identity and the clean-round verdict. Real tmux first (goldens generated
+    by ``tests/data/concern_wrap/generate.sh``), then a simulator that is
+    checked against those goldens before it sweeps every width 24..100.
+    """
+
+    def _goldens(self):
+        for name in _WRAP_FIXTURES + ("wide",):
+            for w in _WRAP_WIDTHS:
+                for mode in ("written", "reflowed"):
+                    stem = f"{name}_{w}_{mode}"
+                    yield (name, w, mode, _wrap_read(stem + ".raw"),
+                           _wrap_read(stem + ".joined"))
+
+    def test_real_tmux_goldens_match_the_joined_parser(self):
+        seen = 0
+        for name, w, mode, raw, joined in self._goldens():
+            with self.subTest(fixture=name, width=w, mode=mode):
+                view = read_raw_concerns(raw, w)
+                self.assertEqual((view.tally, view.identity), _reference(joined))
+                self.assertEqual(is_metadata_only_block(view.text),
+                                 is_metadata_only_block(joined))
+                seen += 1
+        self.assertEqual(seen, 5 * 5 * 2)
+
+    def test_reflowed_capture_equals_written_capture(self):
+        """The measured fact the simulator relies on."""
+        for name in _WRAP_FIXTURES + ("wide",):
+            for w in _WRAP_WIDTHS:
+                with self.subTest(fixture=name, width=w):
+                    self.assertEqual(
+                        strip_ansi(_wrap_read(f"{name}_{w}_reflowed.raw")).rstrip("\n"),
+                        strip_ansi(_wrap_read(f"{name}_{w}_written.raw")).rstrip("\n"))
+
+    def test_simulator_reproduces_the_goldens(self):
+        for name in _WRAP_FIXTURES + ("wide",):
+            fixture = _wrap_read(f"fixtures/{name}.txt").rstrip("\n")
+            for w in _WRAP_WIDTHS:
+                with self.subTest(fixture=name, width=w):
+                    golden = strip_ansi(_wrap_read(f"{name}_{w}_written.raw"))
+                    self.assertEqual(_tmux_wrap(fixture, w), golden.rstrip("\n"))
+
+    def test_simulated_sweep_matches_at_every_width(self):
+        mismatches = []
+        for name in _WRAP_FIXTURES + ("wide",):
+            fixture = _wrap_read(f"fixtures/{name}.txt").rstrip("\n")
+            expected = _reference(fixture)
+            for w in range(24, 101):
+                view = read_raw_concerns(_tmux_wrap(fixture, w), w)
+                if (view.tally, view.identity) != expected:
+                    mismatches.append((name, w, view.tally, view.identity))
+        self.assertEqual(mismatches, [])
+
+    def test_controls_differ_without_the_rejoin(self):
+        """The sweep is not vacuous: unrepaired, the raw text reads WRONG at the
+        reproduced widths."""
+        # `followup` at 40 is deliberately absent: a lost trailer there still
+        # defaults to follow-up, so the unrepaired reading happens to agree.
+        for name, w in (("mixed", 40), ("mixed", 30), ("clean", 30),
+                        ("followup", 30)):
+            with self.subTest(fixture=name, width=w):
+                raw = _wrap_read(f"{name}_{w}_written.raw")
+                joined = _wrap_read(f"{name}_{w}_written.joined")
+                self.assertNotEqual(_unrejoined(raw), _reference(joined))
+        # Control on the control: at 80 nothing wraps, so they agree.
+        raw = _wrap_read("mixed_80_written.raw")
+        self.assertEqual(_unrejoined(raw),
+                         _reference(_wrap_read("mixed_80_written.joined")))
+
+    def test_rows_wider_than_the_width_read_unreadable(self):
+        raw = _wrap_read("mixed_80_written.raw")
+        view = read_raw_concerns(raw, 40)
+        self.assertEqual(view.tally, ConcernTally(_UNREADABLE))
+        self.assertIsNone(view.identity)
+
+    def test_resize_race_shrinking_pane_is_a_known_one_tick_residual(self):
+        """Pins today's behaviour for the documented residual: 40-column rows
+        read with a stale width of 80 join nothing, so the reading can be wrong
+        — but the identity is never a DIFFERENT valid key, and the correctly
+        sized read agrees with the reference."""
+        raw = _wrap_read("mixed_40_written.raw")
+        ref = _reference(_wrap_read("mixed_40_written.joined"))
+        stale_width = read_raw_concerns(raw, 80)
+        self.assertIn(stale_width.identity, (None, ref[1]))
+        right = read_raw_concerns(raw, 40)
+        self.assertEqual((right.tally, right.identity), ref)
+
+
 # NOTE: this guard must stay the LAST statement in the file. `unittest.main()`
 # only sees classes already defined when it runs, so a class appended after it
 # is silently invisible to `python3 tests/test_concern_parser.py` while pytest

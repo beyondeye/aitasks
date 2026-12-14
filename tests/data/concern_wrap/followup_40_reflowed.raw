@@ -1,0 +1,63 @@
+===AITASK-CONCERNS===
+Round: 3 @ 2026-12-14T12:00:00Z
+- [medium | parser module] Multi-block a
+ccumulation is undefined when two rounds
+ interleave in one capture window. Dispo
+sition: follow-up.
+- [low | tests] The new helper has no ne
+gative control for an empty region. Disp
+osition: follow-up.
+===END-CONCERNS===
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

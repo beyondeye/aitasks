@@ -1157,9 +1157,11 @@ def compute_block_age_staleness(
     caller that computes the tri-state and presents it immediately — both
     ``monitor_app`` sites, and the picker modal on either app — has no prior
     state to preserve and simply renders what it got; ``None`` is its own
-    presentation there, not a decision. Minimonitor does retain a verdict (its
-    live banner), and centralizes every such write in
-    ``MiniMonitorApp._record_combined_staleness`` so the rule exists once.
+    presentation there, not a decision. Minimonitor retains two verdicts: its
+    live banner, whose every write goes through
+    ``MiniMonitorApp._record_combined_staleness``, and each list row's concern
+    cell (t2526), whose every write goes through
+    ``minimonitor_app._next_concern_row_record`` — the same rule, one home each.
 
     ``eps`` is the caller's refresh epsilon — the same value the read-recency
     compare uses, absorbing up-to-one-tick change-detection lag.

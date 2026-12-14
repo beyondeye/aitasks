@@ -61,7 +61,8 @@ from monitor.monitor_shared import (  # noqa: E402
     MonitorClient, build_monitor_client,
 )
 from monitor.concern_parser import (  # noqa: E402
-    _SENTINEL_SAFE_COLS, block_head_truncated, block_region,
+    block_head_truncated, block_region,
+    fence_absence_is_evidence,
     build_clipboard_payload, concern_block_signature, concern_marker_line,
     has_invalid_round_header, is_metadata_only_block, needs_addressing,
     parse_block_meta, parse_concerns,
@@ -1331,7 +1332,7 @@ class MonitorApp(
                 # block from the cheap detector (_SENTINEL_SAFE_COLS = 24: the
                 # fences are 21 and 18 chars), so anything wider genuinely has
                 # none and needs no subprocess.
-                if shadow_snap.pane.width >= _SENTINEL_SAFE_COLS:
+                if fence_absence_is_evidence(shadow_snap.pane.width):
                     return
                 if self._concern_tick % 2 == 0:
                     return  # probe every other tick
@@ -2588,7 +2589,7 @@ class MonitorApp(
                     or followed in self._frozen_pane_ids):
                 continue
             sig = concern_block_signature(snap.content)
-            if sig is None and snap.pane.width < _SENTINEL_SAFE_COLS:
+            if sig is None and not fence_absence_is_evidence(snap.pane.width):
                 # Below _SENTINEL_SAFE_COLS the fences themselves can wrap, so
                 # "no signature" is uninformative, not evidence of absence. Carry
                 # forward whatever the Step-5 probe last established — rebuilding

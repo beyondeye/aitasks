@@ -1,0 +1,60 @@
+The shadow reviewed the plan and found two things worth raising.
+===AITASK-CONCERNS===
+Round: 1 @ 2026-12-14T10:00:00Z
+- [high | step 7 guard] The guard re-runs the claim and double-commits when the
+lock is already held. Disposition: blocking.
+- [low | notes] Worth knowing only, nothing to change in the plan. Disposition:
+informational.
+- [medium | docs] The reference page still says the marker never shows a suffix.
+ Disposition: follow-up.
+===END-CONCERNS===
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

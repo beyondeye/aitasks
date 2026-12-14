@@ -541,5 +541,439 @@ class MountedCardRenderTests(unittest.TestCase):
         asyncio.run(runner())
 
 
+# -- Minimonitor concern cell (t2526) -----------------------------------------
+
+import dataclasses  # noqa: E402
+import re  # noqa: E402
+import subprocess  # noqa: E402
+from unittest import mock  # noqa: E402
+
+from monitor.concern_parser import (  # noqa: E402
+    ConcernTally, concern_block_signature, parse_block_meta, read_raw_concerns,
+    parse_reviewed_at_epoch, strip_ansi,
+)
+from monitor.minimonitor_app import (  # noqa: E402
+    _ConcernRowRecord, _next_concern_row_record,
+)
+from monitor.monitor_shared import (  # noqa: E402
+    ShadowConcernMark, shadow_concern_mark,
+)
+
+_WRAP = REPO_ROOT / "tests" / "data" / "concern_wrap"
+_OPEN, _CLOSE = "===AITASK-CONCERNS===", "===END-CONCERNS==="
+_AT = "2026-12-14T10:00:00Z"
+_AT_EPOCH = parse_reviewed_at_epoch(_AT)
+_STALE_CHANGE = _AT_EPOCH + 100.0   # the agent changed after the block
+_FRESH_CHANGE = _AT_EPOCH - 100.0   # the block came after the agent's change
+_CELL = re.compile(re.escape(SHADOW_GLYPH) + r"\[/\]\[([^\]]+)\]([^\[])\[/\]")
+
+
+def _concern_block(round_no=1, at=_AT, *items):
+    header = [] if round_no is None else [f"Round: {round_no} @ {at}"]
+    return "\n".join([_OPEN, *header, *items, _CLOSE])
+
+
+_TWO_BLOCKING = _concern_block(
+    1, _AT,
+    "- [high | a] one. Disposition: blocking.",
+    "- [medium | b] two. Disposition: follow-up.",
+)
+
+
+def _golden(stem: str) -> str:
+    return (_WRAP / f"{stem}.raw").read_text(encoding="utf-8")
+
+
+def _shadow(content: str, width: int = 80, pane_id: str = "%9") -> PaneSnapshot:
+    pane = dataclasses.replace(_pane(pane_id, shadow_target="%1"), width=width)
+    return PaneSnapshot(pane=pane, content=content, timestamp=0.0,
+                        idle_seconds=10.0, is_idle=True, awaiting_input=False,
+                        awaiting_input_kind="")
+
+
+def _soft_wrap(text: str, width: int) -> str:
+    """tmux's raw capture shape for ASCII text (measured in
+    tests/data/concern_wrap/): rows of ``width`` cells, trailing spaces
+    trimmed."""
+    rows = []
+    for line in text.split("\n"):
+        while len(line) > width:
+            rows.append(line[:width].rstrip(" "))
+            line = line[width:]
+        rows.append(line)
+    return "\n".join(rows)
+
+
+class _FakeConcernMonitor(_FakeShadowLookupMonitor):
+    """Adds the in-process last-change lookup the row's block age reads."""
+
+    def __init__(self, shadow_by_followed, last_change=None):
+        super().__init__(shadow_by_followed)
+        self.last_change = last_change
+
+    def get_last_change_wall(self, pane_id):
+        return self.last_change
+
+
+class _ConcernRowHarness:
+    def setUp(self):
+        self.agent = _snapshot(_pane("%1", window_name="agent-t42"))
+        self.shadows: dict = {}
+        self.app = MiniMonitorApp(session="demo", project_root=REPO_ROOT)
+        self.mon = _FakeConcernMonitor(self.shadows)
+        self.app._monitor = self.mon
+
+    def tick(self, content, width=80, last_change=None, pane_id="%9"):
+        """One render of the agent's row with the shadow showing ``content``;
+        returns ``(char, style)`` of the concern cell, or ``None``."""
+        self.shadows["%1"] = _shadow(content, width, pane_id)
+        self.mon.last_change = last_change
+        row = self.app._agent_card_text(self.agent)
+        m = _CELL.search(row)
+        return None if m is None else (m.group(2), m.group(1))
+
+    def record(self):
+        return self.app._concern_rows().get("%1")
+
+
+class ConcernCellFormatterTests(unittest.TestCase):
+    def setUp(self):
+        self.shadow = _snapshot(_pane("%9", shadow_target="%1"), idle=True)
+
+    def test_character_encodes_the_count(self):
+        cases = [
+            (ConcernTally("counted"), "0"),
+            (ConcernTally("counted", 1, 0), "1"),
+            (ConcernTally("counted", 9, 1), "9"),
+            (ConcernTally("counted", 10, 0), "+"),
+            (ConcernTally("counted", 12, 3), "+"),
+            (ConcernTally("unreadable"), "?"),
+        ]
+        for tally, char in cases:
+            with self.subTest(tally=tally):
+                self.assertEqual(shadow_concern_mark(tally, False).char, char)
+        self.assertIsNone(shadow_concern_mark(None, True))
+
+    def test_colour_encodes_freshness_only(self):
+        """One meaning per channel: severity never changes the colour."""
+        for tally in (ConcernTally("counted"), ConcernTally("counted", 3, 0),
+                      ConcernTally("counted", 3, 3), ConcernTally("unreadable")):
+            with self.subTest(tally=tally):
+                self.assertEqual(
+                    [shadow_concern_mark(tally, s).style for s in (False, True, None)],
+                    ["green", "red", "yellow"])
+
+    def test_concern_cell_has_its_own_style_run(self):
+        mark = ShadowConcernMark("2", "red")
+        self.assertEqual(format_shadow_glyph(self.shadow, concern=mark),
+                         f"[yellow]{SHADOW_GLYPH}[/][red]2[/]")
+
+    def test_default_is_byte_identical_and_none_shadow_is_empty(self):
+        self.assertEqual(format_shadow_glyph(self.shadow, concern=None),
+                         f"[yellow]{SHADOW_GLYPH}[/]")
+        self.assertEqual(
+            format_shadow_glyph(None, concern=ShadowConcernMark("2", "red")),
+            "")
+
+    def test_both_flags_raise(self):
+        with self.assertRaises(ValueError):
+            format_shadow_glyph(self.shadow, has_concerns=True,
+                                concern=ShadowConcernMark("1", "green"))
+
+
+class AgentLineLegendTests(unittest.TestCase):
+    """The ``H`` help's agent-line legend (t2526) is built from the rows' own
+    constants, so its colours are the colours the rows render."""
+
+    def test_every_line_parses_in_textual_and_rich(self):
+        from textual.content import Content
+        from monitor.monitor_shared import agent_line_legend
+        for block in agent_line_legend():
+            for line in block.lines:
+                with self.subTest(line=line):
+                    Content.from_markup(line)
+                    Text.from_markup(line)
+
+    def test_concern_colours_are_the_cell_constants(self):
+        from textual.content import Content
+        from monitor import monitor_shared as ms
+        block = next(b for b in ms.agent_line_legend()
+                     if b.title.startswith("Concerns"))
+        styles = {str(span.style) for line in block.lines
+                  for span in Content.from_markup(line).spans}
+        self.assertTrue({ms.CONCERN_STYLE_FRESH, ms.CONCERN_STYLE_STALE,
+                         ms.CONCERN_STYLE_UNKNOWN} <= styles, styles)
+        plain = "\n".join(Text.from_markup(line).plain for line in block.lines)
+        for char in ("0", ms.CONCERN_CHAR_MANY, ms.CONCERN_CHAR_UNREADABLE):
+            self.assertIn(char, plain)
+
+    def test_state_colours_are_the_dot_constants(self):
+        from textual.content import Content
+        from monitor import monitor_shared as ms
+        block = next(b for b in ms.agent_line_legend()
+                     if b.title.startswith("State dot"))
+        styles = {str(span.style) for line in block.lines
+                  for span in Content.from_markup(line).spans}
+        self.assertTrue({ms.STATE_STYLE_ACTIVE, ms.STATE_STYLE_PROMPT,
+                         ms.STATE_STYLE_MAYBE, ms.STATE_STYLE_IDLE,
+                         ms.STATE_STYLE_DONE} <= styles, styles)
+        # `<t>` is idle_seconds — time since the output last changed, NOT time
+        # in the status (a quiet, just-archived agent reads `DONE 83m`).
+        plain = " ".join(Text.from_markup(line).plain for line in block.lines)
+        self.assertIn("since the pane's output last changed", plain)
+        self.assertIn("not how long it has had that status", plain)
+
+
+class ConcernCellRowRenderTests(_ConcernRowHarness, unittest.TestCase):
+    def test_row_shows_count_after_the_shadow_glyph(self):
+        self.shadows["%1"] = _shadow(_TWO_BLOCKING)
+        self.mon.last_change = _FRESH_CHANGE
+        row = self.app._agent_card_text(self.agent)
+        self.assertIn(f"[yellow]{SHADOW_GLYPH}[/][green]2[/] ", row)
+        plain = Text.from_markup(row).plain
+        self.assertIn(f"{SHADOW_GLYPH}2 ", plain)
+        self.assertLess(plain.index(SHADOW_GLYPH), plain.index("agent-t42"))
+
+    def test_shadow_without_a_block_is_unchanged(self):
+        self.shadows["%1"] = _shadow("just prose, no block")
+        row = self.app._agent_card_text(self.agent)
+        self.assertIn(f"[yellow]{SHADOW_GLYPH}[/] ", row)
+        self.assertIsNone(_CELL.search(row))
+
+    def test_row_without_a_shadow_is_unchanged(self):
+        row = self.app._agent_card_text(self.agent)
+        self.assertNotIn(SHADOW_GLYPH, row)
+        self.assertEqual(self.app._concern_rows(), {})
+
+    def test_freshness_from_block_age(self):
+        self.assertEqual(self.tick(_TWO_BLOCKING, last_change=_FRESH_CHANGE),
+                         ("2", "green"))
+        self.assertEqual(self.tick(_TWO_BLOCKING, last_change=_STALE_CHANGE),
+                         ("2", "red"))
+        self.app._concern_rows().clear()
+        self.assertEqual(self.tick(_TWO_BLOCKING, last_change=None),
+                         ("2", "yellow"))
+
+    def test_parked_and_frozen_rows_have_no_cell(self):
+        self.shadows["%1"] = _shadow(_TWO_BLOCKING)
+        for flag in ("parked", "frozen"):
+            with self.subTest(flag=flag):
+                snap = dataclasses.replace(self.agent, **{flag: True})
+                row = self.app._agent_card_text(snap)
+                self.assertIsNone(_CELL.search(row))
+                self.assertNotIn(SHADOW_GLYPH, row)
+
+
+class ConcernRowRecordTests(_ConcernRowHarness, unittest.TestCase):
+    """The carried verdict, driven across ticks through the real row render."""
+
+    def _standing_stale(self):
+        self.assertEqual(self.tick(_TWO_BLOCKING, last_change=_STALE_CHANGE),
+                         ("2", "red"))
+
+    def test_stale_then_narrow_pane_stays_stale(self):
+        self._standing_stale()
+        self.assertEqual(self.tick("lost fences", width=20), ("2", "red"))
+
+    def test_stale_then_unreadable_last_change_stays_stale(self):
+        self._standing_stale()
+        self.assertEqual(self.tick(_TWO_BLOCKING, last_change=None),
+                         ("2", "red"))
+
+    def test_current_then_unknown_escalates_to_unknown(self):
+        self.assertEqual(self.tick(_TWO_BLOCKING, last_change=_FRESH_CHANGE),
+                         ("2", "green"))
+        self.assertEqual(self.tick("lost fences", width=20), ("2", "yellow"))
+        self.assertEqual(self.tick(_TWO_BLOCKING, last_change=_FRESH_CHANGE),
+                         ("2", "green"))
+        self.assertEqual(self.tick(_TWO_BLOCKING, last_change=None),
+                         ("2", "yellow"))
+
+    def test_actual_reflow_stays_stale_with_its_identity(self):
+        """Real-tmux reflowed goldens: the same review re-captured narrower,
+        with this tick's age unknowable. Both traps are asserted first."""
+        wide = _golden("mixed_80_written")
+        for w in (30, 40):
+            with self.subTest(width=w):
+                self.app._concern_rows().clear()
+                narrow = _golden(f"mixed_{w}_reflowed")
+                self.assertNotEqual(concern_block_signature(narrow),
+                                    concern_block_signature(wide))
+                if w == 30:
+                    self.assertEqual(
+                        parse_block_meta(strip_ansi(narrow)).reviewed_at,
+                        "2026-12-14T10:00:00")
+                self.assertEqual(self.tick(wide, 80, _STALE_CHANGE),
+                                 ("2", "red"))
+                key = self.record().feedback_key
+                self.assertEqual(key, (1, _AT))
+                self.assertEqual(self.tick(narrow, w, None), ("2", "red"))
+                self.assertEqual(self.record().feedback_key, key)
+
+    def test_untrustworthy_width_shows_question_mark_and_stays_stale(self):
+        self.assertEqual(self.tick(_golden("mixed_80_written"), 80,
+                                   _STALE_CHANGE), ("2", "red"))
+        # Rows 30 wide reported at 29: the rejoin refuses; the clipped header
+        # is identity-unknown, so it never resets the standing verdict.
+        self.assertEqual(self.tick(_golden("mixed_30_reflowed"), 29, None),
+                         ("?", "red"))
+        self.assertEqual(self.record().feedback_key, (1, _AT))
+
+    def test_replacement_resets(self):
+        self._standing_stale()
+        later = "2026-12-14T10:10:00Z"
+        newer = _concern_block(3, later, "- [high | a] x. Disposition: blocking.")
+        self.assertEqual(self.tick(newer, last_change=_STALE_CHANGE),
+                         ("1", "green"))
+
+    def test_unknown_identity_never_resets(self):
+        self._standing_stale()
+        headerless = _concern_block(
+            None, _AT, "- [high | a] one. Disposition: blocking.",
+            "- [medium | b] two. Disposition: follow-up.")
+        self.assertEqual(self.tick(headerless, last_change=None),
+                         ("2", "red"))
+        self.assertEqual(self.record().feedback_key, (1, _AT))
+        self.assertEqual(self.tick(_TWO_BLOCKING, last_change=None),
+                         ("2", "red"))
+        newer = _concern_block(2, "2026-12-14T10:10:00Z",
+                               "- [low | a] x. Disposition: follow-up.")
+        self.assertEqual(self.tick(newer, last_change=_STALE_CHANGE),
+                         ("1", "green"))
+
+    def test_rebind_resets(self):
+        self._standing_stale()
+        self.assertEqual(self.tick(_TWO_BLOCKING, last_change=None, pane_id="%8"),
+                         ("2", "yellow"))
+
+    def test_resize_race_recovers_next_tick_without_tmux(self):
+        """The documented one-tick residual: a pane that shrank to 40 after
+        discovery still reports 80. The reading may be wrong for that tick,
+        but a standing stale verdict survives, and the next correctly sized tick agrees
+        with the reference — with no process spawned in between."""
+        spawned = []
+        def deny(*a, **k):
+            spawned.append(a)
+            raise AssertionError("row render must not spawn processes")
+        with mock.patch.object(subprocess, "run", deny), \
+                mock.patch.object(subprocess, "Popen", deny):
+            self._standing_stale()
+            raced = self.tick(_golden("mixed_40_written"), 80, None)
+            self.assertIsNotNone(raced)
+            self.assertEqual(raced[1], "red")
+            self.assertEqual(self.tick(_golden("mixed_40_written"), 40, None),
+                             ("2", "red"))
+            self.assertEqual(self.record().feedback_key, (1, _AT))
+        self.assertEqual(spawned, [])
+
+    def test_newer_streaming_round_on_narrow_pane_drops_the_old_count(self):
+        """A completed clean round 1, then round 2 still being written, on a
+        pane narrower than the fence-safe width. The row must not keep round
+        1's `0`: the capture positively names a different round."""
+        round1 = _concern_block(1, _AT)
+        round2_streaming = "\n".join([
+            _OPEN, "Round: 2 @ 2026-12-14T10:05:00Z",
+            "- [high | x] a concern still being written"])
+        for w in (20, 23):
+            with self.subTest(width=w):
+                self.app._concern_rows().clear()
+                self.assertEqual(
+                    self.tick(_soft_wrap(round1, w), w, _FRESH_CHANGE),
+                    ("0", "green"))
+                both = _soft_wrap(round1 + "\n" + round2_streaming, w)
+                view = read_raw_concerns(both, w)  # preconditions: the traps
+                self.assertIsNone(view.tally)
+                self.assertEqual(view.identity, (2, "2026-12-14T10:05:00Z"))
+                self.assertIsNone(self.tick(both, w, _FRESH_CHANGE))
+                self.assertIsNone(self.record())
+        # Control: at 24 the absence is already evidence.
+        self.app._concern_rows().clear()
+        self.tick(_soft_wrap(round1, 24), 24, _FRESH_CHANGE)
+        self.assertIsNone(self.tick(
+            _soft_wrap(round1 + "\n" + round2_streaming, 24), 24, _FRESH_CHANGE))
+
+    def test_narrow_pane_without_a_round_still_carries(self):
+        """The carry rule stays for genuinely uninformative absence."""
+        self.assertEqual(self.tick(_concern_block(1, _AT), 80, _FRESH_CHANGE),
+                         ("0", "green"))
+        self.assertEqual(self.tick("fences wrapped away", 20), ("0", "yellow"))
+
+    def test_evidential_absence_drops_the_record(self):
+        self._standing_stale()
+        self.assertIsNone(self.tick("block scrolled away", width=80))
+        self.assertIsNone(self.record())
+        self.assertIsNone(self.tick("still nothing", width=20))
+
+    def test_build_evicts_rows_no_longer_live(self):
+        self._standing_stale()
+        self.app._snapshots = {}
+        self.app._build_list_entries()
+        self.assertEqual(self.app._concern_rows(), {})
+
+
+class NextConcernRowRecordTests(unittest.TestCase):
+    """The pure transition table behind the row (same rows as above)."""
+
+    T = ConcernTally("counted", 2, 1)
+    K = (1, _AT)
+
+    def step(self, record, tally=T, key=K, stale_now=None, evidence=True,
+             shadow="%9"):
+        return _next_concern_row_record(record, shadow, key, tally,
+                                        stale_now, evidence)
+
+    def rec(self, stale, key=K, shadow="%9"):
+        return _ConcernRowRecord(shadow, key, self.T, stale)
+
+    def test_first_sighting_takes_stale_now(self):
+        for s in (True, False, None):
+            self.assertEqual(self.step(None, stale_now=s)[2], s)
+
+    def test_preserve_rule(self):
+        self.assertIs(self.step(self.rec(True), stale_now=None)[2], True)
+        self.assertIsNone(self.step(self.rec(False), stale_now=None)[2])
+        self.assertIs(self.step(self.rec(True), stale_now=False)[2], False)
+
+    def test_replacement_needs_two_known_differing_keys(self):
+        self.assertIsNone(self.step(self.rec(True), key=(2, _AT))[2])
+        self.assertIs(self.step(self.rec(True), key=None)[2], True)
+        self.assertIs(self.step(self.rec(True, key=None), key=(2, _AT))[2], True)
+
+    def test_last_known_key_is_kept(self):
+        record, _, _ = self.step(self.rec(True), key=None)
+        self.assertEqual(record.feedback_key, self.K)
+
+    def test_rebind_drops_the_record(self):
+        record, _, stale = self.step(self.rec(True, shadow="%8"))
+        self.assertIsNone(stale)
+        self.assertEqual(record.shadow_pane, "%9")
+
+    def test_uninformative_absence_carries(self):
+        record, tally, stale = self.step(self.rec(True), tally=None,
+                                         evidence=False)
+        self.assertEqual((tally, stale), (self.T, True))
+        _, _, stale = self.step(self.rec(False), tally=None, evidence=False)
+        self.assertIsNone(stale)
+        self.assertEqual(self.step(None, tally=None, evidence=False),
+                         (None, None, None))
+
+    def test_evidential_absence_drops(self):
+        self.assertEqual(self.step(self.rec(True), tally=None, evidence=True),
+                         (None, None, None))
+
+    def test_narrow_absence_naming_a_newer_round_drops(self):
+        self.assertEqual(
+            self.step(self.rec(True), tally=None, key=(2, _AT), evidence=False),
+            (None, None, None))
+        # Same round, or a round that cannot be read: still carried.
+        self.assertEqual(
+            self.step(self.rec(True), tally=None, key=self.K, evidence=False)[1:],
+            (self.T, True))
+        self.assertEqual(
+            self.step(self.rec(True), tally=None, key=None, evidence=False)[1:],
+            (self.T, True))
+
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

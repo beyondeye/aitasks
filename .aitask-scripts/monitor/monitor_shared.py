@@ -322,9 +322,125 @@ def format_state_dot(snap: PaneSnapshot, completed: bool = False) -> str:
 SHADOW_GLYPH = "◆"  # ◆
 SHADOW_CONCERN_GLYPH = "!"  # appended to ◆ when the shadow has fresh concerns
 
+# Concern cell (t2526): the one suffix cell minimonitor renders after ◆ for a
+# shadow whose newest block is complete. The CHARACTER says what the block asks
+# of you (a count, `0`, `+` or `?`); its COLOUR says only whether that feedback
+# still describes the agent's current state. One meaning per channel: severity
+# is deliberately not colour-coded on the row (the `c` picker shows it). Stale
+# is red to match the stale banner (`#mini-shadow-stale`, `$error`). Every name
+# is valid in both Rich and Textual markup (tests/test_textual_markup_colours.py,
+# Rule B).
+CONCERN_STYLE_FRESH = "green"     # block written after the agent's last change
+CONCERN_STYLE_STALE = "red"       # the agent changed after the block was written
+CONCERN_STYLE_UNKNOWN = "yellow"  # freshness cannot be read this tick
+CONCERN_CHAR_MANY = "+"           # 10 or more actionable concerns
+CONCERN_CHAR_UNREADABLE = "?"     # a block is there; the row cannot read it
+
+
+class ShadowConcernMark(NamedTuple):
+    """The concern cell's one character and its style."""
+
+    char: str
+    style: str
+
+
+def shadow_concern_mark(tally, stale: "bool | None") -> "ShadowConcernMark | None":
+    """The concern cell for a ``concern_parser.ConcernTally`` — the ONE place
+    the encoding lives (t2526; t1448 can adopt it for ``ait monitor``).
+
+    ``tally`` ``None`` (no complete block) -> ``None``: the row shows ``◆``
+    alone, byte-identical to before. The character is the picker's count of
+    concerns that need addressing (blocking + follow-up, never informational):
+    ``1``..``9``, ``+`` for ten or more, ``0`` for a clean round, ``?`` for a
+    block the row cannot read. ``stale`` (``True`` / ``False`` / ``None`` =
+    unknown) alone picks the colour.
+    """
+    if tally is None:
+        return None
+    style = (CONCERN_STYLE_UNKNOWN if stale is None
+             else CONCERN_STYLE_STALE if stale else CONCERN_STYLE_FRESH)
+    if tally.state != "counted":
+        char = CONCERN_CHAR_UNREADABLE
+    elif tally.actionable <= 9:
+        char = str(tally.actionable)
+    else:
+        char = CONCERN_CHAR_MANY
+    return ShadowConcernMark(char, style)
+
+
+class LegendEntry(NamedTuple):
+    """One block of the agent-line legend: a heading and its sample lines."""
+
+    title: str
+    lines: tuple[str, ...]
+
+
+def agent_line_legend() -> tuple[LegendEntry, ...]:
+    """What each glyph and colour on a live agent line means (t2526).
+
+    Shown at the end of minimonitor's ``H`` help. Every sample is built from
+    the SAME constants and formatters the rows render with, so the legend
+    cannot drift from the screen. Markup only — no user text is interpolated,
+    so the strings are safe to parse.
+    """
+    done = f"[{STATE_STYLE_DONE}]"
+    stripped = format_compare_mode_glyph("stripped", False)
+    raw_own = format_compare_mode_glyph("raw", True)
+    return (
+        LegendEntry("Agent line", (
+            f"{format_mark_glyph(agent_marks.KIND_PRIORITY)} [green]●[/] "
+            f"[yellow]{SHADOW_GLYPH}[/][{CONCERN_STYLE_FRESH}]2[/] {stripped} "
+            "name  [green]Active[/]",
+            "mark · state dot · shadow + concerns · idle detection · "
+            "name · status",
+        )),
+        LegendEntry("Mark", (
+            f"{format_mark_glyph(agent_marks.KIND_PRIORITY)}  prioritized",
+            f"{format_mark_glyph(agent_marks.KIND_NONE)}  not marked",
+            f"{format_mark_glyph(agent_marks.KIND_PARKED)}  parked: not "
+            "watched, the row ends in 'parked'",
+            f"{format_frozen_prefix(agent_marks.KIND_NONE)} frozen: no agent "
+            "process; the row ends in 'frozen' or its sitrep state",
+        )),
+        LegendEntry("State dot and status", (
+            f"[{STATE_STYLE_ACTIVE}]● Active[/]  producing output",
+            f"[{STATE_STYLE_PROMPT}]● PROMPT[/]  waiting for your input",
+            f"[{STATE_STYLE_MAYBE}]{MAYBE_DOT} {MAYBE_LABEL}[/]  a question "
+            "may be waiting here",
+            f"[{STATE_STYLE_IDLE}]● IDLE[/]  no output for a while",
+            f"{done}● DONE[/]  its task is finished",
+            "The time after the status is how long since the pane's "
+            "output last changed, not how long it has had that status.",
+        )),
+        LegendEntry(f"Shadow {SHADOW_GLYPH}", (
+            f"A shadow agent is bound to this agent. {SHADOW_GLYPH} takes the "
+            "shadow's own state colour, as the dot above.",
+        )),
+        LegendEntry(f"Concerns, after {SHADOW_GLYPH}", (
+            "1-9  concerns that need addressing (informational not counted)",
+            f"{CONCERN_CHAR_MANY}    ten or more",
+            "0    reviewed, nothing to address",
+            f"{CONCERN_CHAR_UNREADABLE}    a block the row cannot read "
+            "(switch to that agent and open its concern picker)",
+            "The colour says whether the feedback is still current:",
+            f"[{CONCERN_STYLE_FRESH}]2[/]  green: written after the agent "
+            "last changed",
+            f"[{CONCERN_STYLE_STALE}]2[/]  red: stale, the agent changed since",
+            f"[{CONCERN_STYLE_UNKNOWN}]2[/]  yellow: cannot tell yet",
+            "No character: no complete concern block yet.",
+        )),
+        LegendEntry("Idle detection", (
+            f"{stripped}  compares output with colour codes stripped",
+            f"{format_compare_mode_glyph('raw', False)}  compares output exactly",
+            f"{raw_own}  yellow: this agent has its own mode, not the "
+            "default (see Idle-detection mode above)",
+        )),
+    )
+
 
 def format_shadow_glyph(
-    shadow_snap: PaneSnapshot | None, *, has_concerns: bool = False
+    shadow_snap: PaneSnapshot | None, *, has_concerns: bool = False,
+    concern: ShadowConcernMark | None = None,
 ) -> str:
     """Colored ``◆`` for a bound shadow's state, or ``""`` when the agent has
     no live shadow — callers render nothing (no placeholder), keeping
@@ -340,11 +456,22 @@ def format_shadow_glyph(
     unchanged, and applied INSIDE the ``None`` guard so a non-shadowed row stays
     byte-identical whatever the flag says. It shares the state colour rather
     than adding a span: one marker, one style run.
+
+    ``concern`` (t2526) appends minimonitor's concern cell
+    (:func:`shadow_concern_mark`) in its OWN style run, so ``◆`` keeps its
+    activity colour. Same guard placement and the same byte-identical default
+    as ``has_concerns``. The cell has one meaning per call: passing both raises
+    ``ValueError``.
     """
+    if has_concerns and concern is not None:
+        raise ValueError("format_shadow_glyph: pass has_concerns or concern, not both")
     if shadow_snap is None:
         return ""
     body = SHADOW_GLYPH + (SHADOW_CONCERN_GLYPH if has_concerns else "")
-    return f"[{_state_color(shadow_snap)}]{body}[/]"
+    glyph = f"[{_state_color(shadow_snap)}]{body}[/]"
+    if concern is None:
+        return glyph
+    return f"{glyph}[{concern.style}]{concern.char}[/]"
 
 
 # Prioritized-agent mark (t1326): the user's own durable annotation, shaped

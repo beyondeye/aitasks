@@ -1,0 +1,62 @@
+===AITASK-CONCERNS===
+Round: 4 @ 2026-12-14T13:15:00Z
+- [medium | 表示] 漢字の説明が長い場合に
+折り返しが発生し、行末の全角文字が次の行
+に送られる。 Disposition: blocking.
+- [low | 備考] 参考情報のみ。 Dispositio
+n: informational.
+===END-CONCERNS===
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

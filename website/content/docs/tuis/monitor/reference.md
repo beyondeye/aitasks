@@ -135,7 +135,7 @@ The first row reads, from the left:
 |------|------|---------|
 | Mark | `★`, `P` or dim `☆` | Prioritized, parked, or neither ([Agent marks](#agent-marks)). The column is always present, so rows never shift when a mark changes |
 | State dot | `●`, or a hollow `○` beside `ASKED?` | Coloured like the status badge |
-| Shadow marker | `◆` or `◆!` | Shown only when a shadow agent is bound to the pane, coloured by the shadow's own status with the badge colours below. `◆!` means the shadow's newest concern block has not been opened with `c` yet ([The shadow concern picker](#the-shadow-concern-picker)). Opening the picker clears it, whether or not you confirm. A clean round clears it once that agent is selected, and so does a `c` that reports a complete block it cannot parse |
+| Shadow marker | `◆` or `◆!` | Shown only when a shadow agent is bound to the pane, coloured by the shadow's own status with the badge colours below. `◆!` means the shadow's newest concern block has not been opened with `c` yet ([The shadow concern picker](#the-shadow-concern-picker)). Opening the picker clears it, whether or not you confirm. A clean round clears it once that agent is selected, and so does a `c` that reports a complete block it cannot parse. Minimonitor shows a concern count in that place instead ([List cards]({{< relref "/docs/tuis/minimonitor/reference" >}}#list-cards)) |
 | Idle-detection glyph | `≈` or `=` | How the pane's output is compared to tell whether it changed: `≈` ignores colour and other terminal escape codes, `=` compares it exactly. Dim when the pane follows `tmux.monitor.compare_mode_default`, yellow when `d` gave it its own mode |
 | Window | `<window index>:<window name> (<pane index>)` | |
 | Status badge | see below | |
@@ -491,7 +491,7 @@ The rest of [minimonitor]({{< relref "/docs/tuis/minimonitor/reference" >}}#shad
 
 - **Row layout.** Minimonitor always uses the multi-line row form, because its companion pane is narrow. Monitor uses the one-line form and switches to the multi-line form only where the measured row is too narrow.
 - **Staleness.** Both show the staleness warning inside the picker. Minimonitor also keeps a staleness banner in its own pane; monitor has none, so the picker is where monitor shows it.
-- **Offers.** Minimonitor shows a toast for each fresh block of the agent it follows. Monitor puts `◆!` on the card of every agent whose shadow's newest concern block you have not opened with `c`, and shows the toast only for the selected agent.
+- **Offers.** Minimonitor shows a toast for each fresh block of the agent it follows. Monitor puts `◆!` on the card of every agent whose shadow's newest concern block you have not opened with `c`, and shows the toast only for the selected agent. Minimonitor's list cards instead show how many concerns in each shadow's newest block need addressing, whether or not you have opened it.
   - The toast reads `Shadow raised N concern(s) — press 'c' to pick`. N counts the concerns that need addressing; informational ones are counted separately, as `(+M informational)` after `concern(s)`.
   - Minimonitor appends `(round N)` when the block carries a round header. Monitor's toast names no round; the picker's context line shows it.
   - Both append `(⚠ STALE — agent moved on)` when the agent has produced output since the shadow last read it, and `(⚠ freshness unknown)` when that cannot be told.

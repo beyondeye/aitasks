@@ -41,7 +41,7 @@ The **followed agent** is the pane minimonitor follows in its own tmux window, n
 | `m` | Switch to the full monitor window, with the followed agent's card focused | Followed agent |
 | `j` | Open the TUI switcher | Global |
 | `x` | Collapse the [key hints](#key-hints) to one line, or expand them | Global |
-| `H` | Open the full key help: every key with a short explanation | Global |
+| `H` | Open the full key help: every key with a short explanation, then a legend of the glyphs and colours on an agent's card | Global |
 | `?` | Open the shortcut editor to rebind keys | Global |
 | `q` | Quit minimonitor | Global |
 
@@ -63,11 +63,20 @@ The pinned card shows the window name with its agent prefix, the mark and the wo
 
 #### List cards
 
-The list holds every other agent, then an `other (N)` section for other panes, in the [pane order]({{< relref "/docs/tuis/monitor/reference" >}}#pane-order) monitor uses. Only the `other` section has a header; the agents above it have none. In the multi-session view each session's agents follow a `── <session_name> ──` divider, and inside the `other` section each session's panes follow one too. Status badges, dot colours, the `<t>` time and the shadow marker mean what they mean on monitor's [agent cards]({{< relref "/docs/tuis/monitor/reference" >}}#agent-cards). Minimonitor's shadow marker is `◆` only: it never shows `!`.
+The list holds every other agent, then an `other (N)` section for other panes, in the [pane order]({{< relref "/docs/tuis/monitor/reference" >}}#pane-order) monitor uses. Only the `other` section has a header; the agents above it have none. In the multi-session view each session's agents follow a `── <session_name> ──` divider, and inside the `other` section each session's panes follow one too. Status badges, dot colours, the `<t>` time and the shadow marker mean what they mean on monitor's [agent cards]({{< relref "/docs/tuis/monitor/reference" >}}#agent-cards). Minimonitor never shows `◆!`. Instead, once the shadow's newest concern block is complete, one character follows `◆`:
+
+| Character | Meaning |
+|-----------|---------|
+| `1` to `9` | That many concerns need addressing. Informational concerns are not counted |
+| `+` | Ten or more concerns need addressing |
+| `0` | The review found nothing to address |
+| `?` | A block is there, but the card cannot read it, for example because it is cut off at the top or its markers are malformed. To read it, switch to that agent with `s` and press `c` in the minimonitor there |
+
+The character's colour says whether the feedback is still current: green when the block was written after the agent last changed, red when the agent has changed since (the feedback is stale), and yellow when that cannot be told yet. The colour does not say how serious the concerns are; the concern picker in that agent's own minimonitor shows it. While the shadow is still writing a block, or has written none, `◆` stands alone. When the shadow's pane is narrower than 24 columns, a block's fences can wrap out of what the card reads. The card then keeps the character it last read, red if the feedback was stale and yellow otherwise, until it reads a block again or the capture shows a different round being written.
 
 A live agent's card has up to three lines:
 
-1. `<mark> <dot> [◆] <≈ or => <name>  <status>`. The name is the window name without the agent prefix that classified it, shortened with `…` when it does not fit.
+1. `<mark> <dot> [◆[<c>]] <≈ or => <name>  <status>`, where `<c>` is the concern character described above. The name is the window name without the agent prefix that classified it, shortened with `…` when it does not fit.
 2. The task title, dimmed, when the window name carries a task ID and the task file can be read.
 3. The workflow phase and gate summary, merged onto one line without labels.
 

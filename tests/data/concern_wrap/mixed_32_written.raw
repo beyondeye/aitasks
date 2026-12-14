@@ -1,0 +1,60 @@
+The shadow reviewed the plan and
+ found two things worth raising.
+===AITASK-CONCERNS===
+Round: 1 @ 2026-12-14T10:00:00Z
+- [high | step 7 guard] The guar
+d re-runs the claim and double-c
+ommits when the lock is already
+held. Disposition: blocking.
+- [low | notes] Worth knowing on
+ly, nothing to change in the pla
+n. Disposition: informational.
+- [medium | docs] The reference
+page still says the marker never
+ shows a suffix. Disposition: fo
+llow-up.
+===END-CONCERNS===
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

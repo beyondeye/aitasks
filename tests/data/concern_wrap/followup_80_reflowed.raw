@@ -1,0 +1,60 @@
+===AITASK-CONCERNS===
+Round: 3 @ 2026-12-14T12:00:00Z
+- [medium | parser module] Multi-block accumulation is undefined when two rounds
+ interleave in one capture window. Disposition: follow-up.
+- [low | tests] The new helper has no negative control for an empty region. Disp
+osition: follow-up.
+===END-CONCERNS===
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
