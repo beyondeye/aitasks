@@ -1,0 +1,70 @@
+---
+priority: medium
+effort: medium
+depends: [t2525_2]
+issue_type: feature
+status: Ready
+labels: [sitrep]
+gates: [risk_evaluated]
+anchor: 2525
+created_at: 2026-12-14 10:35
+updated_at: 2026-12-14 10:35
+---
+
+## Goal
+
+Let a priority decision the user explained once shape later assessments,
+without turning a temporary concern into a permanent assumption.
+
+## What to build
+
+- A **standing preference** record: a statement of what matters ("edge cases in
+  archive handling matter right now"), with an optional **scope** (a label, a
+  task family / anchor, a sitrep direction, a subsystem) and an optional
+  **expiry condition** (a date, a task or direction completing, a trail
+  finishing).
+- **Promotion**, two routes:
+  - explicit — during the walk-through of child 2 (or any time) the user says
+    "make this a standing direction" and it is recorded immediately;
+  - proposed — when sitrep sees the same reasoning in several user decisions it
+    proposes a standing preference; it is recorded only when the user agrees.
+- **Use**: the assessments of child 2 and 4 read the preferences that are in
+  scope and not expired, apply them, and name them in the reasoning ("raised
+  because of your standing preference …"). A preference that applies lowers
+  the "depends on user preference" rank of that question.
+- **Expiry**: an expired preference is no longer applied; assessments that were
+  based on it become stale (marked, refreshed on request). Expired preferences
+  are surfaced for the user to renew or drop, never silently deleted.
+
+## Decisions already taken (see the parent task)
+
+- The reasoning always stays on the task's own history (child 1); a standing
+  preference is an addition, never a replacement.
+- Proposed promotion needs repetition AND user agreement; explicit promotion is
+  immediate.
+- Scope and expiry are optional but first-class.
+
+## Points the plan must settle
+
+- **Where it lives.** A sitrep "direction" today is a *line of work* (slug,
+  rank, trails, next, situation text — `sitrep.md` "Directions"), not a
+  statement of preference. Decide between a new record kind in the sitrep
+  store and an extension of the direction record (e.g. preferences attached to
+  a direction, plus direction-less ones). The user called these "standing
+  directions"; keep the user-facing wording consistent with whatever is chosen.
+  Written only through the store's locked writer.
+- Which expiry conditions are checkable by code at refresh time; a free-text
+  condition that code cannot check must be shown to the user as "check by
+  hand", not treated as never expiring.
+- What "the same reasoning repeatedly" means in evidence terms (e.g. the same
+  reason kind on the same label / anchor in N user decisions): code reports
+  the candidates, the agent judges and proposes.
+- TUI display and editing of preferences in the sitrep TUI.
+
+## Acceptance
+
+- A preference can be created by explicit promotion, with and without scope
+  and expiry.
+- An in-scope, unexpired preference is named in a later assessment's
+  reasoning; an out-of-scope or expired one is not applied.
+- Expiry marks dependent assessments out of date.

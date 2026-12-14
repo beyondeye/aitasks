@@ -6,7 +6,7 @@ issue_type: feature
 status: Ready
 labels: [sitrep, task_metadata]
 gates: [risk_evaluated]
-children_to_implement: [t2525_1, t2525_2]
+children_to_implement: [t2525_1, t2525_2, t2525_3]
 created_at: 2026-12-14 10:34
 updated_at: 2026-12-14 10:35
 ---
