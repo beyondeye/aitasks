@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: medium
+risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: enhancement
@@ -88,8 +90,10 @@ Decisions taken with the user (2026-12-14):
 - A task can be created and updated with each of the five values, in batch and
   interactive mode; an invalid value is still refused.
 - Effort and risk fields still refuse `medium-low` / `medium-high`.
-- Listing, board and roadmap order the five values correctly (tests cover the
-  two new values on each ordering consumer).
+- Listing and roadmap order the five values correctly (tests cover the two new
+  values on each ordering consumer). The board keeps its manual card order
+  (`boardidx`); it colours and edits all five values, with the selected value
+  visible at narrow widths (decided with the user, 2026-12-14).
 - Existing tasks are untouched and still valid.
 
 ## Gate Runs
