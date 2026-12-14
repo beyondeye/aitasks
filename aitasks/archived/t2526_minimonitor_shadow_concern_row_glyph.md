@@ -5,7 +5,7 @@ risk_goal_achievement: medium
 effort: medium
 depends: []
 issue_type: feature
-status: Implementing
+status: Done
 labels: [minimonitor, shadow, aitask_monitormini, tui]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -16,7 +16,8 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 1159
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-14 11:15
-updated_at: 2026-12-14 17:50
+updated_at: 2026-12-14 23:19
+completed_at: 2026-12-14 23:19
 ---
 
 ## Goal
@@ -182,3 +183,14 @@ same block:
 > **✅ gate:plan_approved** run=2026-12-14T15:50:17Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-14T21:17:38Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-14T21:19:40Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:d7d90c244673e74b
+
+> **✅ gate:risk_evaluated** run=2026-12-14T21:19:40Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2526/risk_evaluated_2026-12-14T21:19:40Z-risk_evaluated-a1.log`
