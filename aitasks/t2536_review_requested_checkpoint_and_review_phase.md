@@ -3,11 +3,12 @@ priority: medium
 effort: high
 depends: []
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [gates, minimonitor, task_workflow, aitask_board]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-14 18:04
-updated_at: 2026-12-14 18:04
+updated_at: 2026-12-14 18:06
 ---
 
 ## Context
