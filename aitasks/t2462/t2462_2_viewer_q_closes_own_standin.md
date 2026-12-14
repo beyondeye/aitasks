@@ -3,12 +3,13 @@ priority: medium
 effort: medium
 depends: [t2462_1]
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [frozen_agents, tmux]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2462
 created_at: 2026-12-09 12:55
-updated_at: 2026-12-09 12:55
+updated_at: 2026-12-14 13:30
 ---
 
 ## Context
