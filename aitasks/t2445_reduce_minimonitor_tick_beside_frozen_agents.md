@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: medium
+risk_goal_achievement: medium
 effort: medium
 depends: [2444]
 issue_type: performance
@@ -13,7 +15,7 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2034
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-07 12:35
-updated_at: 2026-12-13 22:31
+updated_at: 2026-12-14 12:26
 ---
 
 ## Context
@@ -75,3 +77,5 @@ Per-instance CPU for a minimonitor beside a frozen pane before and after, on an 
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-13T20:31:44Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-14T11:04:50Z status=pass attempt=1 type=human
