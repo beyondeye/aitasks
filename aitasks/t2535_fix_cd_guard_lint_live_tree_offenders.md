@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2392
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-14 16:17
-updated_at: 2026-12-14 17:46
+updated_at: 2026-12-14 18:17
 ---
 
 ## Origin
@@ -56,3 +57,8 @@ chain to a subshell the scanner accepts (see `tests/lib/cd_guard_scan.py` and
 `aidocs/framework/testing_conventions.md`), and add
 `. tests/lib/scratch_cwd.sh; enter_scratch_cwd` to the three files that change
 cwd without it. Re-run `bash tests/test_cd_guard_lint.sh` and each touched test.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-14T16:17:41Z status=pass attempt=1 type=human
