@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+import agent_sessions
 import sitrep_todo as st
 from monitor import agent_request_delivery as delivery
 
@@ -20,9 +21,9 @@ from monitor import agent_request_delivery as delivery
 class AgentRequest:
     """One request key: the Textual ``action``, its default ``key``, the footer
     ``label``, and the ``template`` typed into the agent (``{cid}``,
-    ``{direction}``, ``{text}`` are filled from the item / the ask dialog /
-    the direction in view). ``bare``: the store-wide line typed when the
-    template's ``{direction}`` has no value (``>d`` for the Directions tab's
+    ``{direction}``, ``{text}``, ``{record}`` are filled from the item / the
+    ask dialog / the direction in view / the frozen source chosen). ``bare``:
+    the store-wide line typed when the template's ``{direction}`` has no value (``>d`` for the Directions tab's
     empty state and its "no direction" row, t2335_5); empty means such a
     request cannot be built."""
 
@@ -42,6 +43,8 @@ AGENT_REQUESTS = (
     AgentRequest("request_directions", "D", "Summarise", ">d {direction}", bare=">d"),
     # t2391: the list-level advisor; it took `n` from Pick advice (now `N`).
     AgentRequest("request_what_now", "n", "What now", ">n"),
+    # t2416_3: a focused review of one frozen source agent (`>a`, t2416_2).
+    AgentRequest("request_frozen_review", "v", "Review frozen", ">a {record}"),
 )
 REQUESTS_BY_ACTION = {r.action: r for r in AGENT_REQUESTS}
 #: The requests that act on the selected item (the rest are store-wide).
@@ -50,6 +53,9 @@ ITEM_REQUESTS = frozenset({"request_triage", "request_ask", "request_situation",
 #: The requests that act on the direction in view (the Directions tab or a
 #: direction's details, t2335_5).
 DIRECTION_REQUESTS = frozenset({"request_directions"})
+#: The requests that act on a frozen source agent an item's details show
+#: (t2416_3): on those details only, never the main list.
+FROZEN_REQUESTS = frozenset({"request_frozen_review"})
 
 #: Longest question the ask dialog accepts (a 300-char line was measured to land
 #: in all three agents' composers as typed text, no paste placeholder).
@@ -102,14 +108,15 @@ def item_direction(store: "st.TodoStore | None", item: "st.Item | None") -> str:
 
 def build_request(req: AgentRequest, item: "st.Item | None" = None,
                   store: "st.TodoStore | None" = None, text: str = "",
-                  direction: "str | None" = None) -> str:
+                  direction: "str | None" = None, record: str = "") -> str:
     """The line ``req`` types, or ``""`` when it cannot be built safely.
 
     Store and user text are only ever FORMAT ARGUMENTS (braces in them stay
     literal), and the finished line must pass the delivery's one-line rule.
     ``direction``: the direction in view (the Directions tab, t2335_5); it
     replaces the item's and must be a valid slug. An empty one builds the
-    request's ``bare`` form when it has one.
+    request's ``bare`` form when it has one. ``record``: a frozen record id,
+    typed only when it is a canonical 8-hex id (``agent_sessions.valid_id``).
     """
     if direction is not None and direction and not st.DIRECTION_RE.match(direction):
         return ""
@@ -126,6 +133,10 @@ def build_request(req: AgentRequest, item: "st.Item | None" = None,
         return ""
     if "{text}" in template and (not fields["text"] or ask_text_error(text)):
         return ""
+    if "{record}" in template:
+        if not agent_sessions.valid_id(record):
+            return ""
+        fields["record"] = record
     line = template.format(**fields)
     if not line.startswith(">") or delivery.request_line_error(line):
         return ""

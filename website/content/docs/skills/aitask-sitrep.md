@@ -63,7 +63,7 @@ A second `>a` of the same output does not read it again: the review is recorded,
 
 ## Requests from the sitrep TUI
 
-The sitrep TUI types one of these lines into the agent when you press a request key: `t`, `a`, `w` or `T` on an item, `D` on the **Directions** tab, or `n` and `N` for the whole list:
+The sitrep TUI types one of these lines into the agent when you press a request key: `t`, `a`, `w` or `T` on an item, `v` on an item's details that show a frozen agent, `D` on the **Directions** tab, or `n` and `N` for the whole list:
 
 - `>t c<N>` — triage that item;
 - `>q c<N> <question>` — answer a question about that item;
@@ -71,7 +71,8 @@ The sitrep TUI types one of these lines into the agent when you press a request 
 - `>tr c<N>` — report that trail watch;
 - `>p` — what to pick next (`N`);
 - `>d <direction>` — summarise that direction again, or a bare `>d` to propose the directions (`D`);
-- `>n` — what to do now (`n`).
+- `>n` — what to do now (`n`);
+- `>a <record id>` — review that frozen agent before it is dropped (`v`). The agent resolves the id with the exact record form, never by window or task name.
 
 A request carries no more authority than the same line typed by you. Before handling one, the agent re-reads the list, because the TUI may have changed it since. It answers a request about an item that no longer fits (gone, already triaged, not a trail watch) by saying what it found, and writing nothing. Every write still waits for your confirmation.
 

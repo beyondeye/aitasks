@@ -1433,7 +1433,8 @@ code, and these are the only lines it types:
 - `>p` — what to pick next (`>p`);
 - `>d <direction>` — re-summarise that direction (`>d`);
 - `>d` — propose the directions (`>d`);
-- `>n` — what to do now (`>n`).
+- `>n` — what to do now (`>n`);
+- `>a <record id>` — review that frozen agent before it is dropped (`>a`).
 
 A TUI request is the user typing the same line: it carries no more authority
 than typed input, so every write is still confirmed with the user first,
@@ -1459,7 +1460,12 @@ Then check the request on that fresh read:
   listed whenever a `recover:` item, in any state, names no other direction
   (see `>w`). The TUI's `w` key types `>w crashed-agents` for a recovery item;
 - `>d <direction>` — a direction `directions` lists (`directions <direction>`
-  does not answer `NOT_FOUND:`); a bare `>d` and `>n` need no check.
+  does not answer `NOT_FOUND:`); a bare `>d` and `>n` need no check;
+- `>a <record id>` — no `list` check: `>a` step 1 checks it. The TUI always
+  types an 8-hex record id, so resolve it with
+  `./.aitask-scripts/aitask_sitrep.sh focus show --id <record id>`, the exact
+  form, never the union match, which could also find a window or a task with
+  that name.
 
 On a failed check (an id `list` does not show, the wrong kind or state, an
 unknown direction), say what the fresh read shows and write nothing. A write to an

@@ -63,6 +63,7 @@ does not run in a pane of the aitasks tmux server.
 | `r` | Refresh | As on the main list | As on the main list |
 | `x` `p` `b` `z` `P` | | As on the main list, for this item | As on the main list |
 | `t` `a` `w` `T` `n` `N` | | As on the main list, for this item | As on the main list |
+| `v` | Review frozen | Request: `>a <record id>` for a frozen agent the **Frozen** line names; with several, a picker opens first | The agent runs and the details show a **Frozen** line |
 
 On a details screen, `z` uses the highlighted trail row; with none highlighted
 it opens the task's only trail, or a picker when there are several.
@@ -106,6 +107,7 @@ Dialogs have no footer; `Escape` cancels each of them.
 | Label filter | `Space` checks a label, `Enter` applies; **Apply** / **Clear** / **Cancel** |
 | Ask | A one-line question field (`Enter` asks), **Ask** / **Cancel** |
 | Trail picker | `Enter` on a trail opens it; **Cancel** |
+| Frozen agent picker | `Enter` on an agent asks the sitrep agent to review it; **Cancel** |
 | Direction trail | **Open trail** / **Cancel**; the focus starts on **Cancel** |
 | Request to type yourself | **Copy** / **Close** |
 | Result panel | **Close** |
@@ -133,9 +135,17 @@ saved on one of those two keys keeps it. For example, with Pick advice saved
 on `n`, `n` still sends `>p`, and What now moves to the default key of the
 action you rebound, here `N`. When that key is in use too, the request has no
 key: the TUI says so when it starts, and you type its code (`>n`, `>p`) in the
-agent or bind it with `?`. No other key moves this way. When both shortcuts
-belong to this TUI, the shortcut editor marks them as a collision until you
-rebind one.
+agent or bind it with `?`. When both shortcuts belong to this TUI, the
+shortcut editor marks them as a collision until you rebind one.
+
+**Review frozen** on `v` (item details) moves the same way when a shortcut you
+saved in `sitrep_tui` or `shared` takes `v`. It also moves when you saved an
+**Item details** shortcut (`sitrep_tui.detail`) on `v`: it then goes to the
+default key of that details action, for example `Escape` after you put Back on
+`v`. When that key is in use too, in the TUI or on the item details (`Enter`
+there is **Open**), it has no key: the TUI says so when it starts, and you type
+`>a` in the agent. An Item details shortcut never moves `n` or `N`,
+which also work on the main list. No other key moves this way.
 
 ## The main list
 
@@ -330,8 +340,10 @@ The title is `c<N> · <title>`. The body, in order:
   naming its window, task and freeze time. To drop it, press `h` (Harvest) on
   its card in `ait monitor` or `ait minimonitor`. If the card is missing (for
   example after a tmux restart), run `ait frozenagent`, open the agent with
-  Enter and press `k` (Drop). The line is display only: the sitrep TUI never
-  drops anything itself.
+  Enter and press `k` (Drop). The sitrep TUI never drops anything itself, but
+  `v` asks the sitrep agent to review the frozen agent first
+  (`>a <record id>`): with one **Frozen** line it is sent at once, with several
+  a picker asks which one.
   - It is checked when the details open, again about every 5 seconds while they
     stay open, and again each time you return to them.
   - It shows nothing when the agent's record cannot be read or is changing.
@@ -383,6 +395,7 @@ harvest's identity receipts (KEY sources) stay in the store but are not listed.
 | `n` | `>n` | The whole list |
 | `N` | `>p` | The whole list |
 | `D` | `>d <direction>`, or `>d` | The highlighted direction; `>d` on the "in no direction" line or when there is no direction yet |
+| `v` | `>a <record id>` | A frozen agent the item's **Frozen** line names (item details only) |
 
 These are the request lines the [`/aitask-sitrep`]({{< relref "/docs/skills/aitask-sitrep" >}})
 skill documents. The question in the ask dialog is one line of at most 300
@@ -401,6 +414,18 @@ direction whose name makes `>d <name>` longer than 400 characters is never
 typed: a dialog says why and shows the line to type yourself, with a **Copy**
 button.
 
+`v` re-checks the item and the agent you chose against fresh reads, also just
+before it types and again before every Enter. When the item changed, or the
+agent was dropped, restored or frozen again meanwhile, nothing is typed
+(`refused:stale_target`); when that happened after the request was typed, no
+Enter is pressed (`typed_not_submitted:stale_target` when the input box still
+holds exactly the request).
+Either way the details show the new state and the **Frozen** line is checked
+again. The key appears
+only on an item the frozen agent is linked to. To review an agent that has no
+such item (for example one frozen in the middle of its work), type `>a` in the
+sitrep agent yourself.
+
 Supported agents are Claude Code, Codex CLI and OpenCode, whose input boxes the
 TUI knows how to read. Any other agent is refused before anything is typed.
 
@@ -416,6 +441,7 @@ only for `unknown`.
 | `typed_not_submitted` | "Typed into the sitrep agent but NOT submitted — check its composer" | Typed, not submitted. Detail `composer_changed`: the input box no longer equals the request. `submit_unconfirmed`: the Enter's effect could not be confirmed while the request was still there | Read the whole input box; submit only when it holds exactly the request |
 | `typed_not_submitted:in_mode` | "Typed into the sitrep agent but NOT submitted: its pane is in a tmux mode (e.g. scrolled back). The request is waiting in its composer — leave the mode and press Enter there" | Typed, not submitted | Leave copy mode, read the input box, then press Enter |
 | `typed_not_submitted:mode_unreadable` | "Typed into the sitrep agent but NOT submitted: its pane mode could not be read. The request is waiting in its composer" | Typed, not submitted | Read the input box, then press Enter if it holds exactly the request |
+| `typed_not_submitted:stale_target` | "Typed into the sitrep agent but NOT submitted: the request's target changed after it was typed. The request is waiting in its composer — clear it there, or check the target and press Enter yourself" | Typed, not submitted (`v` only), and the input box still holds exactly the request. The detail says what changed, as for `stale_target`. When the input box no longer holds exactly the request, the result is `typed_not_submitted` (no Enter was pressed yet, detail `composer_changed:stale_target:<what changed>`) or `unknown` (an earlier Enter may have sent it, detail `stale_target_after_enter:<what changed>`) | Clear the input box, look at the item and its **Frozen** line, then press `v` again |
 | `skipped` | "Not sent: the sitrep agent pane changed just before typing (nothing typed)" | Nothing | Press the key again |
 | `refused:<reason>` | "Not sent: …" with the reason below | Nothing submitted; nothing typed except for `identity_changed` | Remove the reason, then press the key again |
 | `unknown` | "Could not verify what happened — look at the sitrep agent pane" | **May have been submitted**, including after the Enter was sent | Read the agent's conversation before you retry |
@@ -435,7 +461,7 @@ Refusal reasons:
 | `frozen` | the sitrep agent is frozen |
 | `dispatch_failed` | the request could not be handed to tmux (nothing typed) |
 | `invalid_request` | the request is not a single plain line |
-| `stale_target` | the direction changed since the key was pressed — nothing typed. Look at its new state, then press `D` again |
+| `stale_target` | the request's target changed since the key was pressed — nothing typed. Look at the new state of the direction (`D`) or of the item and its **Frozen** line (`v`), then press the key again |
 
 ### Recovering from a result
 

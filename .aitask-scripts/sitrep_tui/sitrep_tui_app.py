@@ -13,7 +13,9 @@ details also list the trails its task is in (``sitrep_tui_trails``, t2211_10):
 a ``Trails`` line, and one links row per trail that Enter opens in
 ``ait trails`` with the task's card focused. A question item's details say
 when its source agent is still frozen -- a ``Frozen`` line naming how to drop
-it, display only (``frozen_sitrep.FrozenSourceIndex``, t2350). A one-row tab strip above the list
+it (``frozen_sitrep.FrozenSourceIndex``, t2350); its ``v`` key (t2416_3) asks the
+sitrep agent to review that agent first (``>a <record id>``), with a picker when
+there are several, re-proved right before it is typed. A one-row tab strip above the list
 (t2334, ``sitrep_tui_widgets.ItemTabStrip``) shows one item type at a time --
 All / Triage / Tasks / Recovery / Watches (``sitrep_tui_model.LIST_TABS``) --
 switched with left / right or a click; the grouping, ``d`` and the label filter
@@ -292,6 +294,11 @@ class ItemDetailScreen(_OpenLinkMixin, ShortcutsMixin, GuardedDismissMixin, Scre
     def wants_frozen_sources(self) -> bool:
         return self._frozen_wanted
 
+    @property
+    def frozen_sources(self) -> tuple:
+        """The frozen sources the Frozen lines show now (t2416_3's `v` key)."""
+        return self._frozen
+
     # composition -----------------------------------------------------------
 
     def compose(self) -> ComposeResult:
@@ -475,6 +482,11 @@ class ItemDetailScreen(_OpenLinkMixin, ShortcutsMixin, GuardedDismissMixin, Scre
             self.query_one("#sd-body", Static).update(
                 self.body_content(model.resolve_now(), reuse_review=True))
         except Exception:  # noqa: BLE001 - not composed yet / closing
+            pass
+        try:
+            # t2416_3: the review key comes and goes with the Frozen lines.
+            self.app.refresh_bindings()
+        except Exception:  # noqa: BLE001 - no app yet / closing
             pass
 
     def on_screen_resume(self) -> None:
@@ -849,6 +861,9 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
 
     _shortcuts_scope = "sitrep_tui"
     TITLE = "ait sitrep tui"
+    #: The Item details scope a DETAIL_ONLY_ACTIONS binding is settled against
+    #: (t2416_3, ``_settle_detail_scope``).
+    DETAIL_SCOPE = (ItemDetailScreen._shortcuts_scope, tuple(ItemDetailScreen.BINDINGS))
     harvest_progress = reactive("", init=False)
 
     CSS = """
@@ -899,12 +914,12 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
                  reload_interval: float = RELOAD_INTERVAL, *, runner=None,
                  roles_probe=None, own_session=None,
                  startup_harvest: bool = False, trails_scan=None,
-                 deliver=None, frozen_scan=None) -> None:
+                 deliver=None, frozen_scan=None, frozen_verify=None) -> None:
         super().__init__()
         self._init_actions(runner=runner, roles_probe=roles_probe,
                            own_session=own_session, startup_harvest=startup_harvest,
                            trails_scan=trails_scan, deliver=deliver,
-                           frozen_scan=frozen_scan)
+                           frozen_scan=frozen_scan, frozen_verify=frozen_verify)
         self.current_tui_name = "sitrep_tui"
         self.root = root
         self.store_dir = store_dir
@@ -1458,6 +1473,14 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
                 return False
             if not self.request_available():
                 return False
+            if action in actions.FROZEN_ACTIONS:
+                # t2416_3: only on an item's details that show a frozen
+                # source, with a verifier to re-prove it before typing.
+                if not (isinstance(top, ItemDetailScreen) and top.frozen_sources
+                        and self._frozen_verify is not None
+                        and self._item_action_ok(action, self._current_action_item())):
+                    return False
+                return None if self._request_inflight else True
             if (action in actions.ITEM_ACTIONS
                     and not self._item_action_ok(action, self._current_action_item())):
                 return False
@@ -1613,7 +1636,8 @@ def main(argv: "list | None" = None) -> int:
     SitrepTuiApp(root, os.path.join(root, sh.STORE_NAME), roles_probe=probe,
                  own_session=own_session, startup_harvest=True,
                  trails_scan=trails_model.scan_membership, deliver=deliver,
-                 frozen_scan=frozen_sitrep.FrozenSourceIndex().scan).run()
+                 frozen_scan=frozen_sitrep.FrozenSourceIndex().scan,
+                 frozen_verify=frozen_sitrep.verify_source).run()
     return 0
 
 
@@ -1639,10 +1663,10 @@ def _tmux_seams(root: str, pane: str, tmux_env: str) -> tuple:
         from monitor import monitor_core
         return monitor_core.find_sitrep_roles(_gw(), root)
 
-    async def deliver(line: str, precheck=None):
+    async def deliver(line: str, precheck=None, enter_check=None):
         from monitor import agent_request_delivery
         return await agent_request_delivery.deliver_sitrep_request(
-            _gw(), root, line, precheck=precheck)
+            _gw(), root, line, precheck=precheck, enter_check=enter_check)
 
     return probe, (lambda: alu.pane_session(pane)), deliver
 

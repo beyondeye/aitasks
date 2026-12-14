@@ -56,7 +56,10 @@ and inverts the verdicts that carry links (:data:`LINKED_STATES`), keeping a
 record only when its receipt's ``store=`` is the asking store and its verdict
 is bound to the record's current instance. Every other verdict (unknown,
 unharvested, unlinked, nothing) is skipped, so a missing hint is the
-fail-closed direction; the index never raises.
+fail-closed direction; the index never raises. The TUI's review key
+(t2416_3, `>a <record id>`) re-proves the source the user chose through
+:func:`verify_source` -- a fresh one-record scan, the delivery's last step
+before the paste.
 
 SECOND CONSUMER (t2416_1). lib/sitrep_focus.py (`ait sitrep focus`) builds
 its own :class:`Evidence` from a classify-first read and calls :func:`derive`,
@@ -560,19 +563,24 @@ class FrozenSourceIndex:
     def __init__(self, sessions_path=None, *, tracker=None) -> None:
         self._tracker = tracker or FrozenSitrepTracker(sessions_path)
 
-    def scan(self, store_dir: str) -> dict:
+    def scan(self, store_dir: str, record_ids=None) -> dict:
         """``{item num: (FrozenSource, ...)}`` for the store ``store_dir``.
 
+        ``record_ids``: derive only these records (t2416_3's one-record
+        verification); None, the default, scans every frozen record.
         Never raises: any failure is ``{}`` -- nothing shown, never a guess.
         """
         try:
-            return self._scan(store_dir)
+            return self._scan(store_dir, record_ids)
         except Exception:  # noqa: BLE001 - decoration only; absent is fail-closed
             return {}
 
-    def _scan(self, store_dir: str) -> dict:
+    def _scan(self, store_dir: str, record_ids=None) -> dict:
         want = os.path.realpath(store_dir)
         recs = self._tracker.frozen_records()
+        if record_ids is not None:
+            only = frozenset(record_ids)
+            recs = [r for r in recs if r.id in only]
         verdicts = self._tracker.states([r.id for r in recs])
         kept = []
         for rec in recs:
@@ -609,6 +617,35 @@ class FrozenSourceIndex:
                     out.setdefault(int(m.group(1)), []).append(src)
         return {num: tuple(sorted(srcs, key=lambda s: (s.frozen_at, s.record_id)))
                 for num, srcs in out.items()}
+
+
+#: ``verify_source`` refusals (every one means "do not type the request").
+VERIFY_GONE = "not_frozen_or_unlinked"
+VERIFY_INSTANCE = "instance_changed"
+VERIFY_ERROR = "verify_error"
+
+
+def verify_source(store_dir: str, num: int, record_id: str, instance,
+                  sessions_path=None) -> str:
+    """``""`` when item ``num`` of ``store_dir`` still has the frozen source
+    ``record_id`` at the frozen ``instance`` it was chosen at, else the reason.
+
+    The sitrep TUI's review key (t2416_3) calls this as the delivery's last
+    step before the paste. A FRESH index (its own tracker and cache) is built
+    on every call: it runs in a worker thread beside the TUI's scanner and
+    never shares that scanner's tracker. Never raises; every failure refuses.
+    """
+    try:
+        found = FrozenSourceIndex(sessions_path).scan(
+            store_dir, record_ids={record_id}).get(num, ())
+        mine = [s for s in found if s.record_id == record_id]
+        if not mine:
+            return VERIFY_GONE
+        if not any(s.state.instance == tuple(instance) for s in mine):
+            return VERIFY_INSTANCE
+        return ""
+    except Exception:  # noqa: BLE001 - an unproven source is never typed
+        return VERIFY_ERROR
 
 
 def describe_source(src: FrozenSource) -> str:

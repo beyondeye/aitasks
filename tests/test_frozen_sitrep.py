@@ -20,6 +20,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / ".aitask-scripts" / "lib"))
@@ -474,6 +475,19 @@ class ReverseIndexTests(_TrackerCase):
         self.assertEqual(sorted(srcs, key=lambda s: (s.frozen_at, s.record_id)),
                          list(srcs))
 
+    def test_the_unfiltered_scan_is_unchanged_by_the_record_filter(self):
+        """t2416_3 post-phase pin: no filter scans every record (both
+        sources, as before the filter existed); a filter derives only its
+        own."""
+        rid2 = self._two_linked()
+        full = self.scan()[3]
+        self.assertEqual({self.rid, rid2}, {s.record_id for s in full})
+        self.assertEqual(full, self.index().scan(str(self.store), None)[3])
+        only = self.index().scan(str(self.store), record_ids={self.rid})[3]
+        self.assertEqual([self.rid], [s.record_id for s in only])
+        self.assertEqual([s for s in full if s.record_id == self.rid], list(only))
+        self.assertEqual({}, self.index().scan(str(self.store), record_ids=set()))
+
     def _two_linked(self) -> str:
         """This record and a second one, both linked to c3; returns the second id."""
         self.receipt(triage=[3])
@@ -544,6 +558,65 @@ class ReverseIndexTests(_TrackerCase):
         self.assertEqual({}, self.scan(index))
         os.chmod(self.sessions, mode)
         self.assertEqual([3], list(self.scan(index)))       # readable again: back
+
+
+class VerifySourceTests(_TrackerCase):
+    """t2416_3: the review key's last check before the paste -- a FRESH
+    one-record scan proving the chosen record still links the item at the
+    frozen instance it was chosen at."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.receipt(triage=[3])
+        self.todo(_item(3, "open"))
+
+    def instance(self) -> tuple:
+        (src,) = fs.FrozenSourceIndex(self.sessions).scan(str(self.store))[3]
+        return src.state.instance
+
+    def verify(self, num=3, rid=None, instance=None, store=None) -> str:
+        return fs.verify_source(str(store or self.store), num, rid or self.rid,
+                                instance if instance is not None else self.instance(),
+                                sessions_path=self.sessions)
+
+    def test_a_linked_source_verifies(self):
+        self.assertEqual("", self.verify())
+
+    def test_another_instance_is_refused(self):
+        rid, pane, pid = self.instance()
+        self.assertEqual(fs.VERIFY_INSTANCE, self.verify(instance=(rid, pane, pid + 1)))
+
+    def test_gone_or_unlinked_is_refused(self):
+        inst = self.instance()
+        self.assertEqual(fs.VERIFY_GONE, self.verify(num=4, instance=inst))
+        self.assertEqual(fs.VERIFY_GONE, self.verify(rid="fedcba98", instance=inst))
+        other = self.tmp / "other" / ".aitask-sitrep"
+        other.mkdir(parents=True)
+        self.assertEqual(fs.VERIFY_GONE, self.verify(store=other, instance=inst))
+        rec = self.sf.by_id(self.rid)
+        rec.state = agent_sessions.STATE_FREEZING       # mid-operation meanwhile
+        agent_sessions.dump(self.sf, self.sessions)
+        self.assertEqual(fs.VERIFY_GONE, self.verify(instance=inst))
+
+    def test_a_broken_scan_is_a_refusal_never_a_raise(self):
+        with mock.patch.object(fs.FrozenSourceIndex, "scan",
+                               side_effect=RuntimeError("boom")):
+            self.assertEqual(fs.VERIFY_ERROR, self.verify(instance=("a", "b", 1)))
+
+    def test_it_derives_only_the_named_record(self):
+        rid2, cap2 = self._add_frozen_linked()
+        index = fs.FrozenSourceIndex(self.sessions)
+        out = index.scan(str(self.store), record_ids={rid2})
+        self.assertEqual([rid2], [s.record_id for s in out[3]])
+        self.assertEqual(1, index._tracker.derives)
+
+    _add_frozen = ReverseIndexTests._add_frozen
+
+    def _add_frozen_linked(self):
+        rid2, cap2 = self._add_frozen("agent-pick-8", b"other output\n")
+        Path(str(cap2) + agent_sessions.HARVEST_RECEIPT_SUFFIX).write_text(
+            sitrep_harvest.receipt_text(b"other output\n", str(self.store), [3], []))
+        return rid2, cap2
 
 
 class SessionsViewCtimeTests(unittest.TestCase):

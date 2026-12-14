@@ -62,6 +62,9 @@ SUBMITTED = "submitted"
 TYPED = "typed_not_submitted"
 TYPED_IN_MODE = "typed_not_submitted:in_mode"
 TYPED_MODE_UNREADABLE = "typed_not_submitted:mode_unreadable"
+#: The caller's ``enter_check`` (t2416_3) found the request's target changed
+#: AFTER the paste: the line is in the composer, and no Enter was pressed.
+TYPED_STALE = "typed_not_submitted:stale_target"
 SKIPPED = "skipped"
 UNKNOWN = "unknown"
 REFUSED = "refused"
@@ -80,7 +83,8 @@ R_FROZEN = "frozen"
 R_DISPATCH_FAILED = "dispatch_failed"
 R_INVALID_REQUEST = "invalid_request"
 #: The caller's ``precheck`` (the last step before the paste) found that the
-#: request's target changed while the delivery ran (t2335_5).
+#: request's target changed while the delivery ran: a direction (t2335_5) or a
+#: frozen source agent and its item (t2416_3).
 R_STALE_TARGET = "stale_target"
 
 #: Longest request line typed into an agent (a template plus the user's text).
@@ -94,6 +98,9 @@ _MESSAGES = {
                     "leave the mode and press Enter there"),
     TYPED_MODE_UNREADABLE: ("Typed into the sitrep agent but NOT submitted: its pane mode "
                             "could not be read. The request is waiting in its composer"),
+    TYPED_STALE: ("Typed into the sitrep agent but NOT submitted: the request's target "
+                  "changed after it was typed. The request is waiting in its composer — "
+                  "clear it there, or check the target and press Enter yourself"),
     SKIPPED: "Not sent: the sitrep agent pane changed just before typing (nothing typed)",
     UNKNOWN: "Could not verify what happened — look at the sitrep agent pane",
 }
@@ -109,7 +116,7 @@ _REFUSALS = {
     R_FROZEN: "the sitrep agent is frozen",
     R_DISPATCH_FAILED: "the request could not be handed to tmux (nothing typed)",
     R_INVALID_REQUEST: "the request is not a single plain line",
-    R_STALE_TARGET: "the direction changed since the key was pressed — nothing typed",
+    R_STALE_TARGET: "the request's target changed since the key was pressed — nothing typed",
 }
 
 
@@ -265,7 +272,8 @@ async def _pause(pause, phase: str) -> None:
 
 async def deliver_sitrep_request(monitor, root: str, text: str, *, roles=None,
                                  resolve_agent=None, pause=None, sleep=asyncio.sleep,
-                                 nonce=None, precheck=None) -> DeliveryResult:
+                                 nonce=None, precheck=None,
+                                 enter_check=None) -> DeliveryResult:
     """Type ``text`` into the sitrep agent of ``root`` and submit it, guarded.
 
     ``monitor`` is duck-typed: ``tmux_run``, ``tmux_run_async``,
@@ -281,6 +289,21 @@ async def deliver_sitrep_request(monitor, root: str, text: str, *, roles=None,
     that reason as the detail, nothing typed. One that raises is the same
     refusal (detail ``precheck_error``): an unproven target is never typed.
     Without it every call is exactly as before.
+
+    ``enter_check`` (t2416_3): the same contract, re-proving the target before
+    every Enter -- awaited once after the paste (after the ``after_paste``
+    pause) and again before each retried Enter (after ``before_retry``), i.e.
+    before that attempt's drain and reads. Its verdict reaches the submit
+    loop's synchronous ``pre_enter`` checkpoint, so nothing is awaited between
+    the attempt's last read and its Enter (agent_submit's invariant). A reason
+    (or a raise, ``precheck_error``) stops the loop with no Enter:
+    ``typed_not_submitted:stale_target`` with the reason as the detail -- the
+    line is in the composer, unsent -- when that attempt's read proved the
+    composer holds exactly the line. Otherwise the stop is
+    ``typed_not_submitted`` (detail ``composer_changed:stale_target:<reason>``)
+    before any Enter, and ``unknown`` (``stale_target_after_enter:<reason>``)
+    after one. The few tmux calls between the check and the Enter (the drain
+    and the reads) are not covered.
     """
     roles = roles or monitor_core.find_sitrep_roles
     resolve_agent = resolve_agent or agent_key_for
@@ -347,12 +370,33 @@ async def deliver_sitrep_request(monitor, root: str, text: str, *, roles=None,
         return await asyncio.to_thread(
             monitor_core.guarded_send_key, monitor, ident, "Enter", nonce())
 
+    stale = {"reason": ""}
+
+    async def recheck():
+        if enter_check is None:
+            return
+        try:
+            reason = await enter_check()
+        except Exception:  # noqa: BLE001 - fail closed: never submit unproven
+            reason = "precheck_error"
+        stale["reason"] = str(reason or "")
+
+    await recheck()
+
     async def before_retry():
         await _pause(pause, "before_retry")
+        await recheck()
+
+    def checkpoint(where, _obs):
+        # Synchronous: it only reads the verdict the awaited recheck stored.
+        if where == "pre_enter" and stale["reason"]:
+            return stale["reason"]
+        return None
 
     out = await agent_submit.submit_typed_text(
         monitor, pane, agent, text, send_enter=send_enter, sleep=sleep,
-        before_retry=before_retry)
+        before_retry=before_retry,
+        checkpoint=checkpoint if enter_check is not None else None)
     return _delivery_result(out, text)
 
 
@@ -395,5 +439,18 @@ def _delivery_result(out: "agent_submit.SubmitOutcome", text: str) -> DeliveryRe
         return DeliveryResult(UNKNOWN, "composer_changed_after_enter", text)
     if kind == s.EXHAUSTED:
         return DeliveryResult(TYPED, "submit_unconfirmed", text)
-    # STOPPED needs a checkpoint, and this caller passes none.
+    if kind == s.STOPPED:
+        # Only the enter_check checkpoint stops, and only before an Enter. The
+        # request is "waiting in its composer" ONLY when this attempt's read
+        # proved the composer holds exactly it (``payload_matches``) -- a busy
+        # composer may hold the user's edit or, after an earlier Enter, a new
+        # draft while ours already went.
+        obs = out.obs
+        if obs is not None and obs.payload_matches is True:
+            return DeliveryResult(TYPED_STALE, str(out.stop), text)
+        if out.attempt == 0:
+            # No Enter was ever pressed: typed and unsent, but the composer
+            # no longer shows exactly the request.
+            return DeliveryResult(TYPED, f"composer_changed:stale_target:{out.stop}", text)
+        return DeliveryResult(UNKNOWN, f"stale_target_after_enter:{out.stop}", text)
     return DeliveryResult(UNKNOWN, f"submit_{kind}", text)

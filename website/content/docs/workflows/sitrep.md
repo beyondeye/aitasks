@@ -60,6 +60,11 @@ Before you drop such an agent, have the sitrep agent read its whole output:
    The agent harvests that one agent, reads its linked triage items and its
    whole kept output, and checks each finding against the list. A very long
    output is read only after you agree to it.
+
+   When the agent is linked to an item of the list, you can also open that
+   item's details in the sitrep TUI and press `v` while they show the agent's
+   **Frozen** line: the TUI types `>a` with the agent's record id for you. An agent frozen in the
+   middle of its work usually has no such item, so type `>a` yourself.
 2. Decide on its one proposal. It lists the items it would write, each with the
    part of the output it comes from, the linked items it would close and the
    directions whose text it would rewrite, and nothing is written until you say

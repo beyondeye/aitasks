@@ -23,7 +23,7 @@ from textual.widgets import Button, OptionList, Static
 from textual.widgets.option_list import Option
 
 from guarded_dismiss import GuardedModalScreen
-from sitrep_tui.sitrep_tui_widgets import SelectOnClickList
+from sitrep_tui.sitrep_tui_widgets import SelectOnClickList, fit_picker_list
 from trail_membership import (  # noqa: F401 - re-exported for the app and tests
     IN, LOOKING, NONE, OFF, UNKNOWN, TASK_TRAILS_LOOKING, TASK_TRAILS_OFF,
     Membership, TaskTrails, TrailRef, membership_from_export, scan_membership,
@@ -85,14 +85,7 @@ class TrailPickerDialog(GuardedModalScreen):
         self._fit_list()
 
     def _fit_list(self) -> None:
-        box = self.query_one(Container)
-        chrome = box.styles.gutter.height
-        for selector in (".dlg-title", ".dlg-buttons"):
-            height = self.query_one(selector).styles.height
-            chrome += int(height.value) if height is not None and height.is_cells else 1
-        lst = self.query_one("#tp-list", OptionList)
-        lst.styles.max_height = max(3, self.size.height - chrome)
-        self.call_after_refresh(lst.scroll_to_highlight)
+        fit_picker_list(self, "#tp-list")
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         event.stop()

@@ -59,12 +59,17 @@ class FakeDeliver:
     Like the real delivery it awaits a ``precheck`` (t2335_5) at its
     after-readiness point and types nothing when it returns a reason;
     ``during_readiness`` (async) runs inside the readiness window, before it.
-    ``typed`` holds the lines that got past the precheck."""
+    ``typed`` holds the lines that got past the precheck. An ``enter_check``
+    (t2416_3) is awaited after the "paste", after ``during_submit`` (async):
+    a reason is ``typed_not_submitted:stale_target``; ``submitted`` holds the
+    lines that got past it too."""
 
     def __init__(self, code: str = delivery.SUBMITTED, detail: str = "", hold: bool = False):
         self.lines: list = []
         self.typed: list = []
+        self.submitted: list = []
         self.prechecked: list = []
+        self.during_submit = None
         self.code = code
         self.detail = detail
         self.during_readiness = None
@@ -72,7 +77,7 @@ class FakeDeliver:
         if not hold:
             self.release.set()
 
-    async def __call__(self, line: str, precheck=None):
+    async def __call__(self, line: str, precheck=None, enter_check=None):
         self.lines.append(line)
         self.prechecked.append(precheck is not None)
         await self.release.wait()
@@ -87,6 +92,16 @@ class FakeDeliver:
                 return delivery.DeliveryResult(
                     f"{delivery.REFUSED}:{delivery.R_STALE_TARGET}", stale, line)
         self.typed.append(line)
+        if enter_check is not None:
+            if self.during_submit is not None:
+                await self.during_submit()
+            try:
+                stale = await enter_check()
+            except Exception:  # noqa: BLE001 - fails closed, as the real one
+                stale = "precheck_error"
+            if stale:
+                return delivery.DeliveryResult(delivery.TYPED_STALE, stale, line)
+        self.submitted.append(line)
         return delivery.DeliveryResult(self.code, self.detail, line)
 
 
@@ -164,6 +179,19 @@ class BuildRequestTests(unittest.TestCase):
         self.assertEqual(reqs.build_request(by["request_situation"], direction=""), "")
         self.assertEqual(reqs.build_request(by["request_situation"], direction="beta"),
                          ">w beta")
+
+    def test_the_frozen_review_line(self):
+        """t2416_3: only a canonical 8-hex record id is ever typed."""
+        r = reqs.REQUESTS_BY_ACTION["request_frozen_review"]
+        self.assertEqual((r.key, r.template), ("v", ">a {record}"))
+        self.assertIn(r.action, reqs.FROZEN_REQUESTS)
+        self.assertNotIn(r.action, reqs.ITEM_REQUESTS, "never on the main list")
+        self.assertEqual(reqs.build_request(r, record="0123abcd"), ">a 0123abcd")
+        self.assertEqual(reqs.build_request(r, self.item(), record="0123abcd"), ">a 0123abcd")
+        for bad in ("", "0123ABCD", "0123abc", "0123abcd9", "0123abcd x", "{cid}xxxx",
+                    "0123abc\n"):
+            with self.subTest(repr(bad)):
+                self.assertEqual(reqs.build_request(r, record=bad), "")
 
     def test_unbuildable_requests_are_empty(self):
         by = reqs.REQUESTS_BY_ACTION
@@ -263,6 +291,10 @@ class BindingTests(_ReqCase):
                     self.assertTrue(self.shown(app, "request_what_now"))
                     await pilot.press("escape")
                     await pilot.pause()
+            with self.subTest(where="review frozen: details with a source only"):
+                # No frozen scan here: the key is never shown, main or details.
+                self.select(app, self.ids["question"])
+                self.assertFalse(self.shown(app, "request_frozen_review"))
             with self.subTest(where="viewer screens"):
                 await pilot.press("l")
                 await pilot.pause()
@@ -845,6 +877,12 @@ class SavedShortcutTests(_ReqCase):
 
     def make_app_with(self, overrides: dict):
         import keybinding_registry
+        # The switcher registers its "shared" binding at import; a module that
+        # ran earlier in this process may have cleared the registry
+        # (`_reset_for_tests`), and without that registration a `shared`
+        # override is never applied. Re-establish it, as the import does.
+        from tui_switcher import TuiSwitcherMixin
+        keybinding_registry.register_app_bindings("shared", TuiSwitcherMixin.SWITCHER_BINDINGS)
         patcher = mock.patch.object(keybinding_registry, "load_user_overrides",
                                     return_value=overrides)
         patcher.start()

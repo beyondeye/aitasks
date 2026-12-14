@@ -161,3 +161,23 @@ class ItemTabStrip(Static):
         if tab_id is not None:
             event.stop()
             self.post_message(self.Selected(tab_id))
+
+
+def fit_picker_list(screen, list_selector: str,
+                    chrome_selectors=(".dlg-title", ".dlg-buttons")) -> None:
+    """Fit a picker dialog's option list to the rows the screen leaves.
+
+    The pickers (the trail picker, the frozen-agent picker) put a title, the
+    list and docked buttons in one ``Container``: the list gets the screen's
+    height minus that box's gutter and the chrome rows (a chrome widget with
+    no cell height counts as 1), at least 3, and the highlight is scrolled back
+    into view after the refresh. Called on mount and on every resize."""
+    from textual.containers import Container
+    box = screen.query_one(Container)
+    chrome = box.styles.gutter.height
+    for selector in chrome_selectors:
+        height = screen.query_one(selector).styles.height
+        chrome += int(height.value) if height is not None and height.is_cells else 1
+    lst = screen.query_one(list_selector, OptionList)
+    lst.styles.max_height = max(3, screen.size.height - chrome)
+    screen.call_after_refresh(lst.scroll_to_highlight)

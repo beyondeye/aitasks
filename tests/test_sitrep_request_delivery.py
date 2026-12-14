@@ -998,5 +998,228 @@ class PrecheckTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(mon.stdin, [])
 
 
+
+class FrozenReviewDeliveryTests(unittest.IsolatedAsyncioTestCase):
+    """t2416_3: `>a <record id>` through the real delivery. A stale source
+    types nothing (no buffer, no paste, no Enter); an unsupported agent is
+    refused before anything; the TUI's real precheck over a real store
+    refuses an item rewritten during readiness even while the record stays
+    live."""
+
+    LINE = ">a 0123abcd"
+    #: The composer capture with THIS line typed (the proof reads it back).
+    SHORT_A = SHORT.replace(REQ, LINE)
+    setUp = PrecheckTests.setUp
+    run_ = PrecheckTests.run_
+
+    async def test_a_stale_source_types_nothing(self):
+        mon = FakeMon([REST, REST], modes=[False], acks=["sent"])
+
+        async def precheck():
+            return "instance_changed"
+
+        res = await self.run_(mon, precheck=precheck, text=self.LINE)
+        self.assertEqual((res.code, res.detail), (f"refused:{d.R_STALE_TARGET}",
+                                                  "instance_changed"))
+        for ev in ("load-buffer", "paste", "enter"):
+            self.assertNotIn(ev, mon.events)
+        self.assertEqual(mon.stdin, [])
+        self.assertIn("the request's target changed", res.message())
+
+    async def test_a_passing_precheck_submits_the_line(self):
+        mon = FakeMon([REST, REST, self.SHORT_A, POST_ENTER], modes=[False, False],
+                      acks=["sent", "sent"])
+
+        async def precheck():
+            return ""
+
+        res = await self.run_(mon, precheck=precheck, text=self.LINE)
+        self.assertEqual((res.code, res.request), (d.SUBMITTED, self.LINE))
+
+    async def test_an_unsupported_agent_is_refused_before_anything(self):
+        mon = FakeMon([REST, REST], modes=[False], acks=["sent"])
+        res = await d.deliver_sitrep_request(
+            mon, ROOT, self.LINE, roles=lambda m, r: (True, PANE, None),
+            resolve_agent=lambda t: "gemini", pause=lambda phase: _nosleep(0),
+            sleep=_nosleep, nonce=lambda: "0" * 16)
+        self.assertEqual(res.code, "refused:not_ready:unknown")
+        self.assertEqual(mon.events, ["identity"])
+
+    async def run_checked(self, mon, enter_check, precheck=None, pause=None):
+        counter = iter(range(1, 100))
+        pauses = []
+
+        async def record(phase):
+            pauses.append(phase)
+            if pause is not None:
+                await pause(phase)
+
+        res = await d.deliver_sitrep_request(
+            mon, ROOT, self.LINE, roles=lambda m, r: (True, PANE, None),
+            resolve_agent=lambda t: "claude", pause=record, sleep=_nosleep,
+            nonce=lambda: f"{next(counter):016x}", precheck=precheck,
+            enter_check=enter_check)
+        return res, pauses
+
+    async def test_a_target_changed_after_the_paste_gets_no_enter(self):
+        """The paste is done; the source is replaced before the Enter: typed,
+        NOT submitted, and the reason is the detail."""
+        mon = FakeMon([REST, REST, self.SHORT_A], modes=[False, False],
+                      acks=["sent", "sent"])
+        calls = []
+
+        async def enter_check():
+            calls.append(list(mon.events))
+            return "instance_changed"
+
+        res, _p = await self.run_checked(mon, enter_check)
+        self.assertEqual((res.code, res.detail), (d.TYPED_STALE, "instance_changed"))
+        self.assertIn("paste", mon.events)
+        self.assertNotIn("enter", mon.events)
+        self.assertIn("NOT submitted", res.message())
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][-1], "paste", "checked right after the paste, before any read")
+
+    async def test_a_target_changed_before_the_retry_gets_no_second_enter(self):
+        """The first Enter is swallowed (the composer still holds exactly the
+        line); the source changes before the retry: no second Enter."""
+        mon = FakeMon([REST, REST, self.SHORT_A, self.SHORT_A, self.SHORT_A],
+                      modes=[False, False, False], acks=["sent", "sent", "sent"])
+        answers = iter(["", "not_frozen_or_unlinked"])
+
+        async def enter_check():
+            return next(answers)
+
+        res, pauses = await self.run_checked(mon, enter_check)
+        self.assertEqual((res.code, res.detail), (d.TYPED_STALE, "not_frozen_or_unlinked"))
+        self.assertEqual(mon.events.count("enter"), 1)
+        self.assertEqual(pauses, ["after_readiness", "after_paste", "before_retry"])
+
+    async def test_a_stale_stop_on_a_changed_composer_claims_nothing_waiting(self):
+        """Review regression: a busy composer that no longer holds exactly the
+        request is never reported as "the request is waiting"."""
+        # Attempt 0, the user's words appended to ours: typed, unsent, changed.
+        appended = APPENDED.replace(REQ, self.LINE)
+        mon = FakeMon([REST, REST, appended], modes=[False, False], acks=["sent", "sent"])
+
+        async def stale():
+            return "instance_changed"
+
+        res, _p = await self.run_checked(mon, stale)
+        self.assertEqual((res.code, res.detail),
+                         (d.TYPED, "composer_changed:stale_target:instance_changed"))
+        self.assertNotIn("enter", mon.events)
+        # After an Enter that looked swallowed, a NEW draft (ours may have
+        # gone): unknown, never "typed, waiting".
+        _a, _w, _req, draft = fx("claude_history_draft")
+        mon = FakeMon([REST, REST, self.SHORT_A, self.SHORT_A, draft],
+                      modes=[False, False, False], acks=["sent", "sent", "sent"])
+        answers = iter(["", "instance_changed"])
+
+        async def later():
+            return next(answers)
+
+        res, _p = await self.run_checked(mon, later)
+        self.assertEqual((res.code, res.detail),
+                         (d.UNKNOWN, "stale_target_after_enter:instance_changed"))
+        self.assertEqual(mon.events.count("enter"), 1)
+
+    async def test_a_raising_enter_check_fails_closed(self):
+        mon = FakeMon([REST, REST, self.SHORT_A], modes=[False, False],
+                      acks=["sent", "sent"])
+
+        async def enter_check():
+            raise RuntimeError("boom")
+
+        res, _p = await self.run_checked(mon, enter_check)
+        self.assertEqual((res.code, res.detail), (d.TYPED_STALE, "precheck_error"))
+        self.assertNotIn("enter", mon.events)
+
+    async def test_a_passing_enter_check_submits_once_checked(self):
+        mon = FakeMon([REST, REST, self.SHORT_A, POST_ENTER], modes=[False, False],
+                      acks=["sent", "sent"])
+        calls = []
+
+        async def enter_check():
+            calls.append(1)
+            return ""
+
+        res, _p = await self.run_checked(mon, enter_check)
+        self.assertEqual((res.code, res.request), (d.SUBMITTED, self.LINE))
+        self.assertEqual(calls, [1], "one check per Enter attempt")
+
+    async def test_an_item_rewritten_during_readiness_with_the_real_store(self):
+        import shutil
+        import tempfile
+        import test_sitrep_tui_app as base
+        from sitrep_tui import sitrep_tui_app as appmod
+        tmp = tempfile.TemporaryDirectory(prefix="sitrep_frozen_precheck_")
+        self.addCleanup(tmp.cleanup)
+        shutil.copytree(base._Fixture.template(), tmp.name, symlinks=True,
+                        dirs_exist_ok=True)
+        root = Path(tmp.name) / "repo"
+        store_dir = root / ".aitask-sitrep"
+        num = base._Fixture.facts["ids"]["question"]
+        verified = []
+
+        def verify(store, n, rid, instance):
+            verified.append((n, rid, tuple(instance)))
+            return ""                              # the record stays live
+
+        app = appmod.SitrepTuiApp(str(root), str(store_dir), frozen_verify=verify)
+        from sitrep_tui import sitrep_tui_model as model
+        seen_rev = model.load_snapshot(str(store_dir)).store.items[num].rev
+        inst = ("0123abcd", "%5", 4242)
+
+        async def write_during(phase):
+            if phase == "after_readiness":
+                base.writer(root, "set-state", f"c{num}", "open", "--outcome", "touched")
+
+        async def precheck():
+            return await app._frozen_review_precheck(num, seen_rev, "0123abcd", inst)
+
+        for writes in (False, True):
+            with self.subTest(writes=writes):
+                verified.clear()
+                mon = FakeMon([REST, REST, self.SHORT_A, POST_ENTER], modes=[False, False],
+                              acks=["sent", "sent"])
+                res = await self.run_(mon, precheck=precheck, text=self.LINE,
+                                      pause=write_during if writes else None)
+                if not writes:
+                    self.assertEqual(res.code, d.SUBMITTED)
+                    self.assertEqual(verified, [(num, "0123abcd", inst)])
+                    continue
+                self.assertEqual(res.code, f"refused:{d.R_STALE_TARGET}")
+                self.assertTrue(res.detail.startswith(f"item_rev_moved:{seen_rev}->"),
+                                res.detail)
+                self.assertEqual(verified, [], "the rev check refuses first")
+                for ev in ("paste", "enter"):
+                    self.assertNotIn(ev, mon.events)
+                self.assertEqual(mon.stdin, [])
+
+        with self.subTest("rewritten after the paste, as the enter_check"):
+            verified.clear()
+            seen_rev = model.load_snapshot(str(store_dir)).store.items[num].rev
+
+            async def write_after_paste(phase):
+                if phase == "after_paste":
+                    base.writer(root, "set-state", f"c{num}", "open", "--outcome",
+                                "touched again")
+
+            async def check():
+                return await app._frozen_review_precheck(num, seen_rev, "0123abcd", inst)
+
+            mon = FakeMon([REST, REST, self.SHORT_A, POST_ENTER], modes=[False, False],
+                          acks=["sent", "sent"])
+            res, _p = await self.run_checked(mon, check, precheck=check,
+                                             pause=write_after_paste)
+            self.assertEqual(res.code, d.TYPED_STALE)
+            self.assertTrue(res.detail.startswith(f"item_rev_moved:{seen_rev}->"),
+                            res.detail)
+            self.assertIn("paste", mon.events)
+            self.assertNotIn("enter", mon.events)
+            self.assertEqual(len(verified), 1, "the precheck passed the record once")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

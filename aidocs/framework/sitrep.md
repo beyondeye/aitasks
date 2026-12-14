@@ -5,7 +5,7 @@ agent windows can be closed without losing their follow-up information (follow-u
 tasks, "push main", a trail's next wave). It is advisory-only: the sitrep agent
 never picks a task, pushes, commits, edits code, or types into another pane. The
 one pane anything types into is the sitrep agent's own, and only from the sitrep
-TUI when the user presses a request key (`t` `a` `w` `T` `n` `N` `D`). That delivery is
+TUI when the user presses a request key (`t` `a` `w` `T` `n` `N` `D` `v`). That delivery is
 guarded: it refuses a busy or moded agent, uses an identity-checked, acked paste,
 and proves the composer before every Enter
 (`.aitask-scripts/monitor/agent_request_delivery.py`).
@@ -808,27 +808,50 @@ How-text keys and the re-export the skill-parity test imports all come from it.
 | `n` | `>n` | store-wide (t2391; it took `n` from Pick advice) |
 | `N` | `>p` | store-wide |
 | `D` | `>d <direction>`, or `>d` | the Directions tab or a direction's details: the highlighted direction, or the store-wide `>d` on the "in no direction" line and the empty state |
+| `v` | `>a <record id>` | an item's details only (`FROZEN_REQUESTS`), while they show a `Frozen` line, `frozen_verify` is wired and the item is a question (t2416_3) |
 
 **Saved shortcuts win their key** (`_settle_displaced_defaults`, t2391). The
 registry applies a saved override with no collision check, and the mixin's
 relink appends it to the key's live bucket, where a default binding already on
 that key fires first. The editor refuses such a collision, so it arises only
-when a default moves (t2391 moved Pick advice to `N` and gave `n` to What
-now). Right after the mixin builds the live map, a binding whose effective key
-(`self.BINDINGS`, any scope the registry resolved, `shared` included) differs
-from its class default is *remapped*. Only the two moved defaults
-(`MOVED_DEFAULT_ACTIONS`: `request_what_now`, `request_pick_advice`) are
-settled. When one of them is not remapped and a remapped binding now holds its
-default key, it is removed from that key. It moves to the remapped binding's
-own default key when nothing is bound there any more (Textual's bindings
-count), else it is unbound. Every other collision is left exactly as the
-mixin built it: with a saved `shared.tui_switcher: r`, Refresh (whose default
+when a default moves or is introduced (t2391 moved Pick advice to `N` and gave
+`n` to What now; t2416_3 added Review frozen on `v`). Right after the mixin
+builds the live map, a binding whose effective key (`self.BINDINGS`, any scope
+the registry resolved, `shared` included) differs from its class default is
+*remapped*. Only the changed defaults are settled:
+`CHANGED_DEFAULT_ACTIONS` (`MOVED_DEFAULT_ACTIONS` stays its alias), the
+defaults that were moved or introduced after users could save shortcuts --
+`request_what_now`, `request_pick_advice` and `request_frozen_review`. When one
+of them is not remapped and a remapped binding now holds its default key, it is
+removed from that key. It moves to the remapped binding's own default key when
+nothing is bound there any more (Textual's bindings count), else it is unbound.
+For `request_frozen_review` that fallback key must also be free among the Item
+details' effective keys, unchanged defaults included: a saved `open_item: v`
+frees `enter` in the app's map, but on the details `enter` is the screen's own
+Open (a priority binding), so review is unbound there instead of shadowed.
+
+Review frozen (`v`, t2416_3) acts only on an item's details, where the details screen's own bindings fire first, and
+the editor checks collisions within one scope only. So a saved
+`sitrep_tui.detail` shortcut on `v` would shadow it silently there. A second
+step, `_settle_detail_scope`, settles **only** `DETAIL_ONLY_ACTIONS`
+(`request_frozen_review`) against the details scope (`DETAIL_SCOPE`: the
+details' bindings resolved through `keybinding_registry.resolve_key`). It
+applies the same rule, but its fallback key must be free in the app's live map
+*and* among the details' effective keys (e.g. `close: v` moves review to
+`escape`), else review is unbound with a notice naming `>a`. What now and Pick
+advice never consult the details scope: they are global keys that also act on
+the main list, so a details-only shortcut on `n` moves nothing.
+
+Every other collision is left exactly as the mixin built it: with a saved `shared.tui_switcher: r`, Refresh (whose default
 never moved) stays first on `r` and keeps firing there. `key_for` / `action_keys` read
 `self._displaced`, so the footer and the How texts name the key that really
 fires. An unbound request gets a startup notice naming its typed code. The
 shortcut editor still shows the registry's view, with the pair highlighted as
-colliding. `SavedShortcutTests` in `tests/test_sitrep_tui_requests.py` presses
-the keys for each case.
+colliding. `SavedShortcutTests` in `tests/test_sitrep_tui_requests.py` (`n` /
+`N`) and `tests/test_sitrep_tui_frozen_review.py` (`v`: app, shared and details
+scopes, the occupied fallback, a fallback held by an unchanged details key
+(`open_item: v`), and a details-only `close: n` that moves nothing)
+press the keys for each case.
 
 They apply only when `request_available()` holds (the TUI runs in a pane of the
 gateway server and the agent state is `running`). One request is in flight at
@@ -838,8 +861,23 @@ compares the direction's rev as drawn (or as its details opened) with the
 polled store, and again with a fresh read of the store from a `precheck` the
 delivery awaits as its last step before the paste (after the readiness drain);
 a mismatch or an unreadable store is `refused:stale_target` with nothing typed,
-then the ordered reload and a "press D again" toast. The few tmux calls after
-the precheck are not covered; the skill re-reads the store on every request.
+then the ordered reload and a "press D again" toast. `v` (t2416_3) uses the
+same seam. Its source comes from the screen's `Frozen` lines (one is sent at
+once, several go through `FrozenSourceDialog`), but those lines are only what
+the user chose from, never proof: a covered screen gets no scans, and a resume
+clears them. `_frozen_review_precheck` is the one authority: a fresh
+`model.load_snapshot` (item gone, rev moved from the details as opened, kind no
+longer `question`), then `frozen_verify` (`frozen_sitrep.verify_source`, a
+fresh one-record index: the chosen record still links the item at the instance
+it was chosen at). A reason is `refused:stale_target`; `on_stale` reloads, then
+closes or replaces the details, or withholds the `Frozen` line until a fresh
+scan. `v` also passes the same callable as the delivery's `enter_check`: it is
+awaited after the paste and before each retried Enter, and its verdict reaches
+`agent_submit`'s synchronous `pre_enter` checkpoint, so a source dropped or
+re-frozen after the paste is never submitted
+(`typed_not_submitted:stale_target`, `on_stale` runs too). The few tmux calls
+between a check and the paste or Enter it guards are not covered; the skill
+re-reads the store on every request.
 The store's slug grammar is unbounded and the delivery's line is not: a slug
 that makes `>d <slug>` longer than `REQUEST_MAX_CHARS` is never typed, and
 `ManualRequestDialog` shows the line to type by hand (Copy / Close). The
@@ -858,7 +896,7 @@ three observed phases:
 1. **Readiness.** Two captures `COMPOSER_DRAIN_SECONDS` (0.5 s) apart must both
    show an empty, idle composer (`readiness_verdict` over `shadow_state`), and
    the pane must not be in a tmux mode. Otherwise the request is refused and
-   nothing is typed. A caller's optional `precheck` (t2335_5, `D`) is awaited
+   nothing is typed. A caller's optional `precheck` (t2335_5, `D`; t2416_3, `v`) is awaited
    next, after the `after_readiness` pause, as the last step before the paste.
 2. **Guarded paste.** The text goes to tmux on stdin (`load-buffer -`; argv
    mangles a trailing `;`, `TmuxClient.run_with_input`), then ONE
@@ -870,7 +908,13 @@ three observed phases:
    current composer's **complete payload** must equal the request
    (`review_loop.composer_payload`, `payload_matches`; only justified display
    wraps are allowed), and the pane mode is the last read. The Enter itself is
-   guarded and acked (`guarded_send_key`). After it, `READY` / `WORKING` →
+   guarded and acked (`guarded_send_key`). A caller's optional `enter_check`
+   (t2416_3, `v`) is awaited after the paste and before each retry, ahead of
+   that attempt's reads; a reason stops the loop at its synchronous
+   `pre_enter` checkpoint, with no Enter (`typed_not_submitted:stale_target`
+   only when that attempt proved the composer holds exactly the request; the
+   checkpoint's `Observation` carries that proof as `payload_matches`).
+   After the Enter, `READY` / `WORKING` →
    submitted. A composer that still holds exactly the request → a swallowed
    Enter (retry). Anything else → `unknown`, because the request may have gone
    and "not submitted" would invite a duplicate.
@@ -906,6 +950,7 @@ Results (`DeliveryResult`; user wording from `.message()`):
 | `submitted` | the post-Enter capture is idle or working | yes / yes |
 | `typed_not_submitted` | detail `composer_changed` (the first pre-Enter proof failed) or `submit_unconfirmed` (retries exhausted with the request still in the composer) | yes / no |
 | `typed_not_submitted:in_mode` / `:mode_unreadable` | the last pre-Enter read found a mode / could not read it, or the guarded Enter skipped on `pane_in_mode` | yes / no |
+| `typed_not_submitted:stale_target` | the caller's `enter_check` (t2416_3, `v`) returned a reason, or raised (`precheck_error`), after the paste: the submit loop's checkpoint stopped before an Enter, and that attempt's read proved the composer holds exactly the request (`Observation.payload_matches`, computed before the checkpoint with no await). Without that proof the stop is `typed_not_submitted` (detail `composer_changed:stale_target:<reason>`) on attempt 0, and `unknown` (`stale_target_after_enter:<reason>`) after an Enter, since ours may already have gone | yes / no |
 | `refused:not_ready:<dialog\|draft\|working\|unknown\|in_mode\|mode_unreadable>` | readiness failed (an agent without a measured grammar is `not_ready:unknown`, detail `agent:<key>`) | no / no |
 | `refused:identity_changed` | the guarded Enter skipped on run identity | **yes** (into the replaced run) / no |
 | `refused:<no_agent\|frozen\|dispatch_failed\|invalid_request>` | before the paste | no / no |
@@ -1538,7 +1583,8 @@ the store, so nothing is marked by hand:
 
 **Reverse index (t2350).** The sitrep TUI asks the same question from the other
 side: a question item's details carry a `Frozen` line per frozen record linked
-to it. It is display only and names no pane.
+to it. It names no pane; its `v` key (t2416_3) asks the sitrep agent for
+`>a <record id>` (see "Requests into the agent").
 
 - **Source.** `frozen_sitrep.FrozenSourceIndex.scan(store_dir)` runs the
   tracker above over `SessionsView.frozen()` and inverts the verdicts in
@@ -1566,6 +1612,12 @@ to it. It is display only and names no pane.
   `ait frozenagent` list mode → Enter → `k` (Drop). List mode does not stamp its
   pane. It never names `ait frozenagent --record <id>`, which stamps its own
   pane as the record's stand-in.
+- **One-record verification (t2416_3).** `scan(store_dir, record_ids=…)`
+  derives only the named records; `None`, the default, is the full scan above.
+  `verify_source(store_dir, num, record_id, instance)` builds a fresh index (it
+  runs in a worker thread beside the scanner, so it never shares its tracker)
+  and answers `""`, `not_frozen_or_unlinked`, `instance_changed` or
+  `verify_error`; it never raises.
 
 **`S`.** The selected agent's root and session, else the app's own; the switcher
 uses its selected session. Result lines map to a toast; nothing is claimed for
@@ -1784,6 +1836,7 @@ that set, and that rule, against the rendered skill.
 | `tests/test_sitrep_tui_app.py` | the TUI's read views over a fixture store built through the real writer: snapshots and last-good-parse, the What-to-do / How texts (incl. `test_recovery_guidance_per_category`), columns, pointers and the Markdown viewer, details, the Q&A screens, reload, header, click-selects |
 | `tests/test_sitrep_tui_actions.py` | the actions (`r`, `x`, `R`, `A`, `p`, `b`, `P`) through the real writer: re-resolution against the current store, `STALE` handling, restore `--if-damaged`, the agent state; task metadata, the Created column, the `d` toggle and the label filter; `CrashDetectorStepTests` (the `r` crash step) and `RecoverPickTests` (`p` on recovery items) |
 | `tests/test_sitrep_tui_requests.py` | the request keys, app side: `AGENT_REQUESTS` as the one table, availability, one in flight, re-checks, the ask dialog, the result panel; saved shortcuts against the moved defaults (`SavedShortcutTests`, real key presses) |
+| `tests/test_sitrep_tui_frozen_review.py` | `v` on an item's details: where it shows, one source / the picker / Cancel, a source dropped while the picker covers the details, a valid choice during a gated resume scan, an item rewritten during readiness, a re-frozen record, a missing or busy agent, saved shortcuts on `v` |
 | `tests/test_sitrep_request_delivery.py`, `tests/sitrep_request_fixtures.py` | delivery without tmux: the readiness table per `shadow_state`, the dispatch ack, the composer-payload proof over real captured composers of claude / codex / opencode, every result code |
 | `tests/test_sitrep_request_delivery_live.sh` | delivery against a real tmux server and a scripted Claude-shaped agent: respawns, freezes, copy-mode and user typing interleaved between the phases |
 | `tests/test_sitrep_tui_trails.py`, `tests/test_sitrep_tui_trails_actions.py` | trail membership (fail-closed `unknown`, partial scans), the trail picker, `z` and the details' trail rows |

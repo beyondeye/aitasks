@@ -3,7 +3,9 @@
 
 A question item's details show a ``Frozen`` line per frozen record linked to
 it (``frozen_sitrep.FrozenSourceIndex`` -- stubbed here as the ``frozen_scan``
-seam, optionally gated per call by Events). Display only: no key, no action.
+seam, optionally gated per call by Events). The line itself is display only;
+its review key (`v`, t2416_3) needs a verifier and a running sitrep agent, and
+lives in tests/test_sitrep_tui_frozen_review.py.
 
 Built on ``tests/test_sitrep_tui_actions.py``'s fixture and ``_Case`` (helpers
 only), as the trails tests are.
@@ -245,6 +247,8 @@ class DetailsLineTests(_FrozenCase):
             self.assertNotIn("Frozen ", self.body(screen))
 
     async def test_no_binding_is_added(self):
+        """With no verifier and no sitrep agent (these apps have neither) the
+        Frozen line adds no key: the review key (t2416_3) needs both."""
         q = self.ids["question"]
         keys = []
         for scan in (None, Scan({q: (source(),)})):

@@ -53,7 +53,8 @@ from textual.binding import Binding
 from textual.containers import Container, VerticalScroll
 from textual.content import Content
 from rich.text import Text
-from textual.widgets import Button, Input, SelectionList, Static
+from textual.widgets import Button, Input, OptionList, SelectionList, Static
+from textual.widgets.option_list import Option
 from textual.widgets.selection_list import Selection
 
 import agent_launch_utils as alu
@@ -72,10 +73,23 @@ from sitrep_tui import sitrep_tui_directions as dirs
 from sitrep_tui import sitrep_tui_model as model
 from sitrep_tui import sitrep_tui_requests as reqs
 from sitrep_tui import sitrep_tui_trails as trails_model
+from sitrep_tui.sitrep_tui_widgets import SelectOnClickList, fit_picker_list
 from tui_clipboard import copy_to_system_clipboard
 
 #: The delivery result of a request whose precheck found its target changed.
 STALE_TARGET_CODE = f"{delivery.REFUSED}:{delivery.R_STALE_TARGET}"
+#: The results after which the request's view is refreshed (``on_stale``):
+#: refused before the paste, or typed and stopped before the Enter (t2416_3).
+STALE_CODES = frozenset({STALE_TARGET_CODE, delivery.TYPED_STALE})
+#: The details of the other stops on a stale target: the composer no longer
+#: showed exactly the request (before any Enter, or after one).
+STALE_DETAIL_PREFIXES = ("composer_changed:stale_target:", "stale_target_after_enter:")
+
+
+def is_stale_result(result: "delivery.DeliveryResult") -> bool:
+    """True when the delivery stopped because the request's target changed."""
+    return (result.code in STALE_CODES
+            or (result.detail or "").startswith(STALE_DETAIL_PREFIXES))
 
 WRITER_SH = model.SCRIPTS_DIR / "aitask_sitrep_todo.sh"
 HARVEST_SH = model.SCRIPTS_DIR / "aitask_sitrep_harvest.sh"
@@ -103,6 +117,8 @@ REQUEST_ACTIONS = frozenset(r.action for r in reqs.AGENT_REQUESTS)
 #: Requests that act on the direction in view (t2335_5): the Directions tab
 #: and a direction's details.
 DIRECTION_ACTIONS = reqs.DIRECTION_REQUESTS
+#: Requests that act on a frozen source an item's details show (t2416_3).
+FROZEN_ACTIONS = reqs.FROZEN_REQUESTS
 #: Main-screen actions added by this module.
 MAIN_ACTIONS = frozenset({"restore_store", "respawn_agent"})
 #: Store-wide actions shown on the main list AND on an item's details (the
@@ -122,10 +138,20 @@ ACTION_BINDINGS = (
     ("respawn_agent", "A", "Respawn agent"),
     *((r.action, r.key, r.label) for r in reqs.AGENT_REQUESTS),
 )
-#: The actions whose default key t2391 moved (What now took `n`, Pick advice
-#: went to `N`). Only these are settled against a saved shortcut on their new
-#: key (`_settle_displaced_defaults`); a later default move adds its actions.
-MOVED_DEFAULT_ACTIONS = frozenset({"request_what_now", "request_pick_advice"})
+#: The actions whose default key was MOVED or INTRODUCED after users could save
+#: shortcuts: t2391 moved What now to `n` and Pick advice to `N`; t2416_3 added
+#: Review frozen on `v`. Only these are settled against a saved shortcut on
+#: their default key (`_settle_displaced_defaults`); a later default move or a
+#: new default key adds its action.
+CHANGED_DEFAULT_ACTIONS = frozenset({"request_what_now", "request_pick_advice",
+                                     "request_frozen_review"})
+#: The name t2391 gave the set (still read by tests and aidocs).
+MOVED_DEFAULT_ACTIONS = CHANGED_DEFAULT_ACTIONS
+#: Changed defaults that act ONLY on an item's details: a saved Item details
+#: (`sitrep_tui.detail`) shortcut on their key would shadow them there, so they
+#: are also settled against that scope. What now / Pick advice act on the main
+#: list too, so a details-only shortcut never moves them.
+DETAIL_ONLY_ACTIONS = frozenset({"request_frozen_review"})
 #: NEXT_STEPS placeholder -> action.
 _KEY_PLACEHOLDERS = {"k_pick": "pick_task", "k_board": "open_in_board",
                      "k_push": "show_push", "k_dismiss": "dismiss_item",
@@ -139,7 +165,8 @@ _ACTION_LABEL = {"pick_task": "Pick", "open_in_board": "Open in board",
                  "request_triage": "Triage", "request_ask": "Ask the agent",
                  "request_situation": "Situation text",
                  "request_trail_refresh": "Trail refresh",
-                 "request_directions": "Summarise"}
+                 "request_directions": "Summarise",
+                 "request_frozen_review": "Review frozen agent"}
 
 
 def writer_env() -> dict:
@@ -614,6 +641,83 @@ class LabelFilterDialog(GuardedModalScreen):
         self.dismiss(None)
 
 
+def frozen_source_label(src) -> str:
+    """One picker row: who, task and freeze time, and the record id typed."""
+    who = src.window or src.record_id
+    bits = [f"t{src.task_id}"] if src.task_id else []
+    if src.frozen_at:
+        bits.append(f"frozen {src.frozen_at}")
+    head = f"{who} ({', '.join(bits)})" if bits else who
+    return f"{head} — record {src.record_id}"
+
+
+class FrozenSourceDialog(GuardedModalScreen):
+    """Choose which of an item's frozen source agents to review (t2416_3).
+    Returns the chosen ``FrozenSource`` from THIS dialog's snapshot, or None
+    (Cancel / Esc). A click only selects a row; Enter chooses it. Choosing
+    proves nothing: the delivery's precheck re-proves the source.
+
+    Geometry as ``TrailPickerDialog``: docked buttons, the list fitted to the
+    rows the screen leaves (``fit_picker_list``, shared with it)."""
+
+    DEFAULT_CSS = """
+    FrozenSourceDialog { align: center middle; }
+    FrozenSourceDialog > Container {
+        width: 90%; max-width: 110; min-width: 24; height: auto; max-height: 100%;
+        background: $surface; border: thick $accent; padding: 0 1;
+    }
+    FrozenSourceDialog .dlg-title { text-style: bold; color: $accent; height: 1;
+                                    text-wrap: nowrap; text-overflow: ellipsis; }
+    FrozenSourceDialog #fs-list { height: auto; margin: 0; }
+    FrozenSourceDialog .dlg-buttons { dock: bottom; height: 3; width: 100%;
+                                      layout: horizontal; align: center middle; }
+    FrozenSourceDialog .dlg-buttons Button { width: auto; min-width: 10; margin: 0 1; }
+    """
+    BINDINGS = [Binding("escape", "cancel", "Cancel", show=False)]
+
+    def __init__(self, cid: str, sources) -> None:
+        super().__init__()
+        self.cid = cid
+        self.sources = tuple(sources)
+
+    def compose(self) -> ComposeResult:
+        with Container():
+            yield Static(Content(f"Review which frozen agent of {self.cid}?"),
+                         classes="dlg-title")
+            yield SelectOnClickList(
+                *(Option(Text(frozen_source_label(s)), id=f"fs:{i}")
+                  for i, s in enumerate(self.sources)),
+                id="fs-list")
+            with Container(classes="dlg-buttons"):
+                yield Button("Cancel", variant="default", id="fs-cancel")
+
+    def on_mount(self) -> None:
+        self._fit_list()
+        lst = self.query_one("#fs-list", OptionList)
+        lst.highlighted = 0 if self.sources else None
+        lst.focus()
+
+    def on_resize(self, event) -> None:
+        self._fit_list()
+
+    def _fit_list(self) -> None:
+        fit_picker_list(self, "#fs-list")
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        event.stop()
+        _kind, _, idx = (event.option.id or "").partition(":")
+        try:
+            self.dismiss(self.sources[int(idx)])
+        except (ValueError, IndexError):
+            self.dismiss(None)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(None)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
 class AskAgentDialog(GuardedModalScreen):
     """One question about an item for the sitrep agent (t2211_4).
 
@@ -692,10 +796,14 @@ class SitrepActionsMixin:
 
     def _init_actions(self, runner=None, roles_probe=None, own_session=None,
                       startup_harvest: bool = False, trails_scan=None,
-                      deliver=None, frozen_scan=None) -> None:
+                      deliver=None, frozen_scan=None, frozen_verify=None) -> None:
         #: sync (root) -> trails_model.Membership; None: no trail lookup (the
         #: test default -- a real scan spawns an export subprocess).
         self._trails_scan = trails_scan
+        #: sync (store_dir, num, record id, instance) -> "" or a refusal
+        #: reason (t2416_3, ``frozen_sitrep.verify_source``): the review key's
+        #: last check before the paste. None: no review key.
+        self._frozen_verify = frozen_verify
         #: sync (store_dir) -> {item num: (FrozenSource, ...)} (t2350); None:
         #: no frozen-source hint (the test default).
         self._frozen_scan = frozen_scan
@@ -766,8 +874,9 @@ class SitrepActionsMixin:
 
         A binding is *remapped* when its effective key (``self.BINDINGS``, every
         scope the registry resolved, ``shared`` included) differs from its class
-        default. Only a binding whose default MOVED (``MOVED_DEFAULT_ACTIONS``)
-        can be displaced: when it is NOT remapped and its default key is a
+        default. Only a binding whose default MOVED or was INTRODUCED
+        (``CHANGED_DEFAULT_ACTIONS``) can be displaced: when it is NOT remapped
+        and its default key is a
         remapped binding's effective key, it leaves that key, and takes the
         remapping binding's own default key when nothing is bound there any
         more (Textual's own bindings count), else it is unbound. Every other
@@ -776,6 +885,9 @@ class SitrepActionsMixin:
         changed.
         ``self._displaced`` records ``{action: new key or ""}`` for the key
         texts; an unbound request gets a startup notice naming its typed code.
+
+        Then, for ``DETAIL_ONLY_ACTIONS`` alone (t2416_3), the same rule
+        against the Item details scope: see ``_settle_detail_scope``.
         """
         self._displaced = {}
         self._displaced_notices = []
@@ -792,7 +904,7 @@ class SitrepActionsMixin:
             if d.key != e.key:
                 winners.setdefault(e.key, (d, e))
         for d, e in pairs:
-            if d.action not in MOVED_DEFAULT_ACTIONS:
+            if d.action not in CHANGED_DEFAULT_ACTIONS:
                 continue
             if d.key != e.key or d.key not in winners:
                 continue
@@ -805,19 +917,98 @@ class SitrepActionsMixin:
             else:
                 mapping.pop(d.key, None)
             target = win_default.key
-            if target not in mapping:
+            # A details-only action also needs the key free on the details,
+            # where the screen's own bindings fire first -- ALL of them, the
+            # unchanged defaults included (`enter` is the details' Open).
+            if target not in mapping and not (d.action in DETAIL_ONLY_ACTIONS
+                                              and target in self._detail_keys()):
                 mapping[target] = [dataclasses.replace(e, key=target)]
                 self._displaced[d.action] = target
                 continue
             self._displaced[d.action] = ""
-            req = reqs.REQUESTS_BY_ACTION.get(d.action)
-            if req is not None:
-                code = req.bare or req.template.split()[0]
-                self._displaced_notices.append(
-                    f"{d.description}: its key {d.key} is taken by your saved "
-                    f"shortcut for {win_effective.description or win_effective.action}"
-                    f", and {target} is in use too. Type {code} in the sitrep agent, "
-                    "or bind it with ?.")
+            self._unbound_notice(d, win_effective, target)
+        self._settle_detail_scope(mapping, pairs)
+
+    def _detail_bindings(self) -> list:
+        """``[(default binding, effective key), ...]`` of the Item details
+        screen (the host's ``DETAIL_SCOPE``), every binding included: saved
+        overrides resolved through the registry, unchanged defaults as they
+        are. Empty when the host names no details scope."""
+        scope, dbindings = getattr(type(self), "DETAIL_SCOPE", ("", ()))
+        if not scope:
+            return []
+        import keybinding_registry
+        out = []
+        for b in dbindings:
+            action, key = getattr(b, "action", None), getattr(b, "key", None)
+            if not action or not key:
+                continue
+            try:
+                eff = keybinding_registry.resolve_key(scope, action, key) or key
+            except Exception:  # noqa: BLE001 - an unreadable override moves nothing
+                eff = key
+            out.append((b, eff))
+        return out
+
+    def _detail_keys(self) -> set:
+        return {eff for _b, eff in self._detail_bindings()}
+
+    def _unbound_notice(self, d, winner, target: str) -> None:
+        req = reqs.REQUESTS_BY_ACTION.get(d.action)
+        if req is not None:
+            code = req.bare or req.template.split()[0]
+            self._displaced_notices.append(
+                f"{d.description}: its key {d.key} is taken by your saved "
+                f"shortcut for {winner.description or winner.action}"
+                f", and {target} is in use too. Type {code} in the sitrep agent, "
+                "or bind it with ?.")
+
+    def _settle_detail_scope(self, mapping: dict, pairs: list) -> None:
+        """A saved Item details shortcut wins its key over a ``DETAIL_ONLY_ACTIONS``
+        binding (t2416_3). Those act only on an item's details, where the
+        details screen's own bindings fire first, and the shortcut editor
+        blocks a collision only within one scope -- so a saved
+        ``sitrep_tui.detail`` shortcut on `v` would silently shadow Review
+        frozen. The rule is the app/shared one: the action leaves the key and
+        takes the winning binding's default key when that key is free in the
+        app's live map AND among the details' effective keys, else it is
+        unbound with a startup notice. What now / Pick advice never come here:
+        they act on the main list too, so a details-only shortcut must not
+        move them. The host names the details scope as ``DETAIL_SCOPE``
+        (``(scope, bindings)``); without it this is a no-op. (The app/shared
+        step already keeps a details-only action off every details key,
+        unchanged defaults included, so only a REMAPPED details binding can
+        hold its key here.)"""
+        detail = self._detail_bindings()
+        if not detail:
+            return
+        detail_keys = {eff for _b, eff in detail}
+        for d, e in pairs:
+            if d.action not in DETAIL_ONLY_ACTIONS:
+                continue
+            if d.action not in self._displaced and d.key != e.key:
+                continue                  # the user's own remap: never displaced
+            current = self._displaced.get(d.action, e.key)
+            if not current:
+                continue                  # already unbound by the app/shared step
+            winner = next((b for b, eff in detail if eff == current and eff != b.key),
+                          None)
+            if winner is None:
+                continue
+            live = [b for b in mapping.get(current, []) if b.action == d.action]
+            rest = [b for b in mapping.get(current, []) if b.action != d.action]
+            if rest:
+                mapping[current] = rest
+            else:
+                mapping.pop(current, None)
+            target = winner.key
+            if target not in mapping and target not in detail_keys:
+                base = live[0] if live else e
+                mapping[target] = [dataclasses.replace(base, key=target)]
+                self._displaced[d.action] = target
+                continue
+            self._displaced[d.action] = ""
+            self._unbound_notice(dataclasses.replace(d, key=current), winner, target)
 
     def action_keys(self) -> dict:
         """The effective keys for the NEXT_STEPS placeholders (user overrides
@@ -880,6 +1071,9 @@ class SitrepActionsMixin:
             return bool(reqs.item_direction(self.store, item))
         if action == "request_trail_refresh":
             return model.classify(item, self._checks.get(item.num)) == "watch"
+        if action == "request_frozen_review":
+            # The items whose details scan for frozen sources at all (t2350).
+            return item.kind == "question"
         return False
 
     def _current_action_item(self) -> "st.Item | None":
@@ -1196,6 +1390,9 @@ class SitrepActionsMixin:
     def action_request_directions(self) -> None:
         self._start_request("request_directions")
 
+    def action_request_frozen_review(self) -> None:
+        self._start_request("request_frozen_review")
+
     def _start_request(self, action: str) -> None:
         """Re-check everything the binding gate checked, then build and send."""
         req = reqs.REQUESTS_BY_ACTION[action]
@@ -1207,6 +1404,9 @@ class SitrepActionsMixin:
             return
         if action in reqs.DIRECTION_REQUESTS:
             self._start_direction_request(req, screen)
+            return
+        if action in reqs.FROZEN_REQUESTS:
+            self._start_frozen_review(req, screen)
             return
         item = None
         if action in reqs.ITEM_REQUESTS:
@@ -1246,37 +1446,42 @@ class SitrepActionsMixin:
 
     def _send_request(self, req: "reqs.AgentRequest", item, text: str,
                       direction: "str | None" = None, precheck=None,
-                      on_stale=None) -> None:
+                      on_stale=None, record: str = "", enter_check=None) -> None:
         """Build ``req``'s line and deliver it. ``precheck`` (an async callable,
         t2335_5) goes to the delivery, which awaits it as its last step before
-        the paste; ``on_stale`` (async) runs when it refused."""
+        the paste; ``enter_check`` (t2416_3) likewise before every Enter;
+        ``on_stale`` (async) runs when either refused."""
         if not self._request_ok_now():
             return
-        line = reqs.build_request(req, item, self.store, text, direction=direction)
+        line = reqs.build_request(req, item, self.store, text, direction=direction,
+                                  record=record)
         if not line:
             what = (item.cid if item is not None
-                    else (direction or "this store"))
+                    else (f"record {record}" if record else (direction or "this store")))
             self.notify(f"{req.label}: no request can be built for {what}",
                         severity="warning", markup=False)
             return
         self._request_inflight = True
         self.refresh_bindings()
-        self.run_worker(self._deliver_flow(req, line, precheck, on_stale),
+        self.run_worker(self._deliver_flow(req, line, precheck, on_stale, enter_check),
                         group="sitrep-request", exit_on_error=False)
 
     async def _deliver_flow(self, req: "reqs.AgentRequest", line: str,
-                            precheck=None, on_stale=None) -> None:
+                            precheck=None, on_stale=None, enter_check=None) -> None:
         try:
-            if precheck is None:
+            if precheck is None and enter_check is None:
                 result = await self._deliver(line)
-            else:
+            elif enter_check is None:
                 result = await self._deliver(line, precheck=precheck)
+            else:
+                result = await self._deliver(line, precheck=precheck,
+                                             enter_check=enter_check)
         except Exception as e:  # noqa: BLE001 - reported, never a crash or a "sent"
             result = delivery.DeliveryResult(delivery.UNKNOWN, f"error: {e}", line)
         finally:
             self._request_inflight = False
             self.refresh_bindings()
-        if on_stale is not None and result.code == STALE_TARGET_CODE:
+        if on_stale is not None and is_stale_result(result):
             # Before the result panel: the refresh replaces the details only
             # while they are the active screen.
             try:
@@ -1378,6 +1583,110 @@ class SitrepActionsMixin:
         else:
             self.notify(f"{slug} changed since the row was drawn — press {key} again",
                         severity="warning", markup=False)
+
+    # -- the frozen-source review (t2416_3) -----------------------------------------
+    #
+    # `v` on an item's details types `>a <record id>` for one frozen source the
+    # details show; with several, the user picks one first. The screen's Frozen
+    # lines are what the user CHOSE FROM, never proof: while a modal covers the
+    # details, scans update only the active screen, and a resume clears the
+    # lines until a fresh scan lands. The one authority is the delivery's
+    # precheck -- a fresh store read (the item's rev as the details show it)
+    # and a fresh one-record frozen scan (the record at the chosen instance),
+    # right before the paste.
+
+    def _start_frozen_review(self, req: "reqs.AgentRequest", screen) -> None:
+        if self._frozen_verify is None or getattr(screen, "item_num", None) is None:
+            return
+        item = self._resolve_action_item(req.action)
+        if item is None:
+            return
+        sources = tuple(getattr(screen, "frozen_sources", ()))
+        if not sources:
+            self.notify(f"{item.cid}: no frozen source agent is shown — nothing sent",
+                        severity="warning", markup=False)
+            return
+        num, seen_rev = item.num, screen.item_rev
+        if len(sources) == 1:
+            self._send_frozen_review(req, screen, num, seen_rev, sources[0])
+            return
+
+        def on_result(src) -> None:
+            if src is not None:
+                self._send_frozen_review(req, screen, num, seen_rev, src)
+
+        self.push_screen(FrozenSourceDialog(item.cid, sources), on_result)
+
+    def _send_frozen_review(self, req: "reqs.AgentRequest", screen, num: int,
+                            seen_rev: int, src) -> None:
+        """Fast checks against the polled store, then the guarded send. The
+        source itself is proved only by the precheck."""
+        who = src.window or src.record_id
+        if self.screen is not screen:
+            self.notify(f"{who}: the details it was chosen on are closed — not sent",
+                        severity="warning", markup=False)
+            return
+        cur = (self.store.items.get(num)
+               if self.store is not None and not self.todo_error else None)
+        if cur is None or cur.rev != seen_rev or not self._item_action_ok(req.action, cur):
+            self.notify(f"c{num} changed while the agent was being chosen — not sent",
+                        severity="warning", markup=False)
+            return
+        rid, instance = src.record_id, src.state.instance
+
+        async def precheck() -> str:
+            return await self._frozen_review_precheck(num, seen_rev, rid, instance)
+
+        async def on_stale() -> None:
+            await self._after_frozen_refusal(screen, num, seen_rev)
+
+        # The same fresh proof before the paste AND before every Enter: a
+        # source dropped or re-frozen after the paste is never submitted.
+        self._send_request(req, None, "", record=rid, precheck=precheck,
+                           on_stale=on_stale, enter_check=precheck)
+
+    async def _frozen_review_precheck(self, num: int, seen_rev: int, record_id: str,
+                                      instance) -> str:
+        """The delivery's check before the paste and before every Enter
+        (``precheck`` and ``enter_check``): ``""`` when item ``num``
+        still has the rev the details showed AND ``record_id`` is still its
+        frozen source at ``instance``, else the reason. Both are FRESH reads
+        (never the polled store, never the scanner's map); the snapshot is
+        never applied, as in ``_direction_precheck``."""
+        snap = await asyncio.to_thread(model.load_snapshot, self.store_dir)
+        if snap is None or snap.store is None or snap.todo_error:
+            err = (snap.todo_error if snap is not None else "") or "no store"
+            return f"store_unreadable:{err}"
+        cur = snap.store.items.get(num)
+        if cur is None:
+            return "item_gone"
+        if cur.rev != seen_rev:
+            return f"item_rev_moved:{seen_rev}->{cur.rev}"
+        if cur.kind != "question":
+            return "item_kind_changed"
+        verify = self._frozen_verify
+        if verify is None:
+            return "no_verifier"
+        reason = await asyncio.to_thread(verify, self.store_dir, num, record_id, instance)
+        return str(reason or "")
+
+    async def _after_frozen_refusal(self, screen, num: int, seen_rev: int) -> None:
+        """A `v` was refused as stale: reload through the one ordered path, then
+        refresh the details the request came from (only while they are the
+        active screen) -- closed when the item is gone, reopened when its rev
+        moved, else the Frozen lines withheld until a fresh scan lands."""
+        await self._reload_now()
+        if self.screen is not screen:
+            return
+        cur = (self.store.items.get(num)
+               if self.store is not None and not self.todo_error else None)
+        if cur is None:
+            await self._close_details(screen)
+        elif cur.rev != seen_rev:
+            await self._replace_details(screen, num)
+        else:
+            screen.set_frozen_sources(())
+            screen.frozen_min_seq = self.request_frozen_sources()
 
     def report_request(self, req: "reqs.AgentRequest", result: "delivery.DeliveryResult") -> None:
         """Toast every outcome; anything but ``submitted`` also opens the result

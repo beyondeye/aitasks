@@ -193,12 +193,19 @@ OUTCOME_KINDS = (PRE_NOT_BUSY, PRE_UNPROVABLE, PRE_CHANGED, PRE_MODE_UNREADABLE,
 
 @dataclass(frozen=True)
 class Observation:
-    """What one attempt's pre-Enter reads saw (``state``: a ``SHADOW_*``)."""
+    """What one attempt's pre-Enter reads saw (``state``: a ``SHADOW_*``).
+
+    ``payload_matches`` (t2416_3): whether the composer's complete displayed
+    payload is exactly the text -- ``True`` / ``False`` for a ``SHADOW_BUSY``
+    read whose payload could be read, ``None`` otherwise. Computed from the
+    attempt's reads with no await, before the checkpoint, so a caller that
+    stops the loop can tell its request still waiting from a changed draft."""
 
     attempt: int
     state: str
     in_mode: "bool | None"
     mode_name: str
+    payload_matches: "bool | None" = None
 
 
 @dataclass(frozen=True)
@@ -242,17 +249,19 @@ async def submit_typed_text(monitor, pane: str, agent: str, text: str, *,
         # The mode is the LAST read before every Enter (t2001).
         in_mode, mode_name = await monitor_core.query_pane_mode(monitor, pane)
         state = review_loop.shadow_state(tail, agent)
-        obs = Observation(attempt, state, in_mode, mode_name)
+        payload = (review_loop.composer_payload(tail, agent, width)
+                   if state == review_loop.SHADOW_BUSY else None)
+        matches = None if payload is None else payload_matches(payload, text)
+        obs = Observation(attempt, state, in_mode, mode_name, matches)
         if checkpoint is not None:
             stop = checkpoint("pre_enter", obs)
             if stop is not None:
                 return SubmitOutcome(STOPPED, attempt, state, obs, stop=stop)
         if state != review_loop.SHADOW_BUSY:
             return SubmitOutcome(PRE_NOT_BUSY, attempt, state, obs)
-        payload = review_loop.composer_payload(tail, agent, width)
         if payload is None:
             return SubmitOutcome(PRE_UNPROVABLE, attempt, state, obs)
-        if not payload_matches(payload, text):
+        if not matches:
             return SubmitOutcome(PRE_CHANGED, attempt, state, obs)
         if in_mode is None:
             return SubmitOutcome(PRE_MODE_UNREADABLE, attempt, state, obs)
