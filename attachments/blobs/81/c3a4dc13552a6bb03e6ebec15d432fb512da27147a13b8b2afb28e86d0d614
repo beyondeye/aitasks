@@ -1,0 +1,578 @@
+{
+ "schema_version": "1.1.0",
+ "trail_id": "trail-sitrep-followups",
+ "title": "Sitrep follow-ups and follow-up priority assessment",
+ "owner": "aitasks#2211",
+ "scope": {
+  "kind": "multi_topic",
+  "topics": [
+   "aitasks#2175",
+   "aitasks#2523",
+   "aitasks#2524",
+   "aitasks#2525"
+  ],
+  "selection_note": "Topic t2175 (root archived 2026-11-05), widened on 2026-12-14 at the user's request with the topics of t2523, t2524 and t2525 (follow-up priority assessment, created that day). Owned by t2211, chosen by the user."
+ },
+ "generation": {
+  "generated_at": "2026-12-14T08:45:12Z",
+  "generator": {
+   "agent_string": "claudecode/opus5_5",
+   "skill": "aitask-trail"
+  },
+  "input_digest": "a1fb0e8d8afca9d0",
+  "inputs": [
+   {
+    "ref": "aitasks:aiplans/p2211_sitrep_two_pane_window_with_sitrep_tui.md",
+    "kind": "plan_file"
+   },
+   {
+    "ref": "aitasks#2182",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2208",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2211",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2211_7",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2216",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2231",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2312",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2313",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2314",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2386",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2394",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2395",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2402",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2447",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2523",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2524",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2525",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2525_1",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2525_2",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2525_3",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2525_4",
+    "kind": "task_file"
+   }
+  ]
+ },
+ "freshness": {
+  "state": "current",
+  "checked_at": "2026-12-14T08:45:12Z"
+ },
+ "narrative": {
+  "problem_statement": "t2211 is down to its checks, t2175 has gathered eight new follow-ups, and the follow-up priority assessment work (t2523, t2524, t2525) has just been created. In which order should the 21 members land?",
+  "recommendation_summary": "Close t2211 with t2216 and t2211_7. Then t2523 and t2524 in parallel, then the t2525 chain (t2525_1 → _2 → _3 → _4). t2402 and t2447 are already in flight; the W5 follow-ups can land any time.",
+  "overview": "Pick t2216 (already Implementing) and t2211_7 next: every implementation child of t2211 has landed since the last version (t2211_4 guarded requests, t2211_5 slimmed skill, t2211_6 docs), so only the live smoke and the manual verification remain, and the parent archives with t2211_7. t2199 (codex/opencode port) and t2269 (handle regex) also landed and left the trail.\n\nThe new work is the follow-up priority assessment. t2523 (five-level priority) and t2524 (cached plain-words description) are independent and can run in parallel; t2525 records hard depends on both, and its children are a chain: the reasoning record (t2525_1), then the harvest assessment and question walk-through (t2525_2) — the part that answers the original need — then standing preferences (t2525_3) and on-request assessment and sweeps (t2525_4). t2386 is an optional small fix next to where t2524 will show the description in minimonitor.\n\nt2402 and t2447 are being implemented by other agents; t2402 touches the sitrep TUI key map that W4's new shortcuts extend, so W4 should start from its landed code. The W5 follow-ups (t2312–t2314 shadow dispatch hardening, t2394/t2395 tmux targeting, t2208, t2231, t2182) block nothing here; they are exactly the kind of list t2525 exists to triage, so they are a natural first scoped sweep once t2525_4 lands. Outside the trail: t2470 (sitrep skill disclosure review) restructures the same skill template W4 adds shortcut text to, and t1569 (backlog roadmap) ranks the same follow-up backlog.",
+  "method_note": "Lite trail. Membership, statuses and depends edges come from the gatherer snapshot; the t2525 chain and t2525's depends on t2523/t2524 are recorded in the task files, every other ordering is advisory and taken from member task descriptions. Not verified: file-level overlap between t2524's minimonitor key and t2312–t2314 or t2386; whether t2402's key-map change conflicts with W4's planned shortcut codes; whether t2470 will land before W4; whether real codex/opencode captures exist yet for t2182; availability of a macOS host for t2231."
+ },
+ "waves": [
+  {
+   "wave_id": "w1",
+   "ordinal": 1,
+   "title": "Now: close out the two-pane window",
+   "purpose": "Finish t2211: the live review smoke and the manual verification, after which the parent archives.",
+   "entries": [
+    {
+     "entry_id": "w1-2216",
+     "task": "aitasks#2216",
+     "topic": "aitasks#2175",
+     "position": 1,
+     "classification": "core",
+     "snapshot": {
+      "status": "Implementing",
+      "priority": "medium",
+      "effort": "medium",
+      "followup_kind": "risk_mitigation",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Live smoke of the real sitrep skill on an unparsed-output review. It was specified against the slimmed skill, which landed with t2211_5, so nothing blocks it; already Implementing.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "w1-2211-7",
+     "task": "aitasks#2211_7",
+     "topic": "aitasks#2175",
+     "position": 2,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "followup_kind": "manual_verification",
+      "depends": [
+       "aitasks#2211_6"
+      ],
+      "gates_pending": []
+     },
+     "rationale": "Manual verification of the two-pane window. Its only depends edge, t2211_6, has landed.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "w1-2211",
+     "task": "aitasks#2211",
+     "topic": "aitasks#2175",
+     "position": 3,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "high",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Parent; archives with its last child t2211_7.",
+     "confidence": "high"
+    }
+   ],
+   "why_now": "Every implementation child of t2211 has landed; only checks remain, and t2216 is already in progress."
+  },
+  {
+   "wave_id": "w2",
+   "ordinal": 2,
+   "title": "In flight elsewhere",
+   "purpose": "Fixes another agent is already implementing; tracked so nothing here collides with them.",
+   "entries": [
+    {
+     "entry_id": "w2-2402",
+     "task": "aitasks#2402",
+     "topic": "aitasks#2175",
+     "position": 1,
+     "classification": "coordination_only",
+     "snapshot": {
+      "status": "Implementing",
+      "priority": "medium",
+      "effort": "low",
+      "followup_kind": "upstream_defect",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Implementing. Fixes a saved shortcut override losing its key when a default moves; touches the sitrep TUI key map, which W4's new sitrep shortcuts will also extend.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "w2-2447",
+     "task": "aitasks#2447",
+     "topic": "aitasks#2175",
+     "position": 2,
+     "classification": "coordination_only",
+     "snapshot": {
+      "status": "Implementing",
+      "priority": "medium",
+      "effort": "low",
+      "followup_kind": "upstream_defect",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Implementing. Makes the payload wrap checks fail closed on uncertain character widths; independent of the rest of the trail.",
+     "confidence": "high"
+    }
+   ]
+  },
+  {
+   "wave_id": "w3",
+   "ordinal": 3,
+   "title": "Foundations for follow-up priority assessment",
+   "purpose": "The two standalone pieces t2525 depends on: a finer priority scale and a stored plain-words description.",
+   "entries": [
+    {
+     "entry_id": "w3-2523",
+     "task": "aitasks#2523",
+     "topic": "aitasks#2523",
+     "position": 1,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Five-level priority (low, medium-low, medium, medium-high, high). t2525 records it as a depends; the assessment recommends levels on this scale.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "w3-2524",
+     "task": "aitasks#2524",
+     "topic": "aitasks#2524",
+     "position": 2,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Cached plain-words description, written on first `>t`, marked stale, shown in minimonitor, board and trails. t2525 records it as a depends; harvest assessment writes through its store.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "w3-2386",
+     "task": "aitasks#2386",
+     "topic": "aitasks#2175",
+     "position": 3,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "low",
+      "followup_kind": "upstream_defect",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Fixes the minimonitor task-info read crashing on a non-UTF-8 task file. That read is next to where t2524 will show the description; the overlap is inferred from the descriptions, not checked in code.",
+     "confidence": "medium"
+    }
+   ],
+   "why_now": "t2525 records hard depends on both; t2524's shadow and display parts are useful on their own before the sitrep work starts."
+  },
+  {
+   "wave_id": "w4",
+   "ordinal": 4,
+   "title": "Sitrep follow-up priority assessment",
+   "purpose": "Sitrep assesses each generated follow-up at harvest, queues the priority question, records the reasoning and history, and extends to standing preferences and backlog sweeps.",
+   "entries": [
+    {
+     "entry_id": "w4-2525-1",
+     "task": "aitasks#2525_1",
+     "topic": "aitasks#2525",
+     "position": 1,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "high",
+      "effort": "medium",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Priority reasoning record: reason kinds in frontmatter, dated history in a separate store, recommendation vs. decision. Everything later writes through it.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "w4-2525-2",
+     "task": "aitasks#2525_2",
+     "topic": "aitasks#2525",
+     "position": 2,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "high",
+      "effort": "high",
+      "depends": [
+       "aitasks#2525_1"
+      ],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Assessment at harvest plus the question walk-through shortcut; the core of the user's request.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "w4-2525-3",
+     "task": "aitasks#2525_3",
+     "topic": "aitasks#2525",
+     "position": 3,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "depends": [
+       "aitasks#2525_2"
+      ],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Standing preferences with scope and expiry, read by later assessments.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "w4-2525-4",
+     "task": "aitasks#2525_4",
+     "topic": "aitasks#2525",
+     "position": 4,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "depends": [
+       "aitasks#2525_3"
+      ],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "On-request assessment of any task and scoped backlog sweeps.",
+     "confidence": "high"
+    },
+    {
+     "entry_id": "w4-2525",
+     "task": "aitasks#2525",
+     "topic": "aitasks#2525",
+     "position": 5,
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "high",
+      "effort": "high",
+      "depends": [
+       "aitasks#2523",
+       "aitasks#2524"
+      ],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Parent; archives with its last child.",
+     "confidence": "high"
+    }
+   ],
+   "why_now": "Starts once t2523 and t2524 land; the four children are a hard chain."
+  },
+  {
+   "wave_id": "w5",
+   "ordinal": 5,
+   "title": "Any time: tmux/shadow hardening and other follow-ups",
+   "purpose": "Independent follow-ups from earlier reviews; none blocks another wave.",
+   "entries": [
+    {
+     "entry_id": "w5-2312",
+     "task": "aitasks#2312",
+     "topic": "aitasks#2175",
+     "position": 1,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "low",
+      "effort": "medium",
+      "followup_kind": "risk_mitigation",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Guarded prompt write for the shadow (residual of t2309). Shares the minimonitor shadow prompt code with t2313 and t2314.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "w5-2313",
+     "task": "aitasks#2313",
+     "topic": "aitasks#2175",
+     "position": 2,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "followup_kind": "risk_mitigation",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Live race test for the guarded shadow dispatch, replacing fake-only proof.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "w5-2314",
+     "task": "aitasks#2314",
+     "topic": "aitasks#2175",
+     "position": 3,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "followup_kind": "risk_mitigation",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Bound the synchronous guarded dispatch so a tmux stall cannot block the minimonitor.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "w5-2394",
+     "task": "aitasks#2394",
+     "topic": "aitasks#2175",
+     "position": 4,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "low",
+      "followup_kind": "upstream_defect",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Pin the switch target session in tmux session groups (monitor, minimonitor, applink and sitrep jumps).",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "w5-2395",
+     "task": "aitasks#2395",
+     "topic": "aitasks#2175",
+     "position": 5,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Give the monitor's cross-session jump a client source.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "w5-2208",
+     "task": "aitasks#2208",
+     "topic": "aitasks#2175",
+     "position": 6,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "low",
+      "followup_kind": "upstream_defect",
+      "depends": [],
+      "gates_pending": []
+     },
+     "rationale": "Helper-whitelist audit decision awareness; not sitrep work.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "w5-2231",
+     "task": "aitasks#2231",
+     "topic": "aitasks#2175",
+     "position": 7,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "low",
+      "effort": "low",
+      "followup_kind": "risk_mitigation",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "macOS tar exclusion check; needs a macOS host.",
+     "confidence": "medium"
+    },
+    {
+     "entry_id": "w5-2182",
+     "task": "aitasks#2182",
+     "topic": "aitasks#2175",
+     "position": 8,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "low",
+      "effort": "low",
+      "followup_kind": "risk_mitigation",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Harvest other agents' captures; still waits on real codex/opencode captures (not re-checked).",
+     "confidence": "low"
+    }
+   ]
+  }
+ ],
+ "evidence": [
+  {
+   "evidence_id": "ev-snapshot",
+   "source_type": "command_output",
+   "ref": "./.aitask-scripts/aitask_trail_gather.sh snapshot --scope multi_topic --owner aitasks#2211 --allow-archived-owner 2175 2523 2524 2525",
+   "observed_at": "2026-12-14T08:45:12Z",
+   "summary": "21 active members across topics t2175, t2523, t2524, t2525; owner aitasks#2211; digest a1fb0e8d8afca9d0. Since the last version t2211_4, t2211_5, t2211_6, t2199 and t2269 archived; t2312, t2313, t2314, t2386, t2394, t2395, t2402, t2447 joined t2175; t2523, t2524, t2525 and t2525_1..4 added by the scope widening."
+  }
+ ],
+ "rendering_hints": {
+  "depth": "lite"
+ }
+}
