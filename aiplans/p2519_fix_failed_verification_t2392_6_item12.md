@@ -157,10 +157,10 @@ Opus/Sonnet re-run to a follow-up instead of reproducing first.
 - None identified.
 
 ### Goal-achievement risk: medium
-- The fix is instruction text, so whether Opus and Sonnet actually render the table can only be shown by a live frozen-agent re-pick. Sonnet already paraphrases the verbatim survey line (t2518). · severity: medium · → mitigation: live_repick_table_check
+- The fix is instruction text, so whether Opus and Sonnet actually render the table can only be shown by a live frozen-agent re-pick. Sonnet already paraphrases the verbatim survey line (t2518). · severity: medium · → mitigation: t2538
 
 ### Planned mitigations
-- timing: after | name: live_repick_table_check | type: manual_verification | priority: medium | effort: medium | inline_risk: low | added_complexity: high | addresses: goal-achievement — instruction-only fix may still not make models render the table | desc: Live re-run of t2392_6 item 12 on Opus 5.5 and Sonnet 5.5 (4-step plan frozen with all steps uncommitted, one file deleted after the freeze so the digest's all-done claim is false, C pressed). Pass only if, in the reply and before any code change: the table shows the deleted step as Verdict absent / Status absent; the three surviving steps show Status present, uncommitted — unverified; the first tally counts that table's Status column; and the three become done only via Re-verified lines, with the after-re-verification tally counting the same rows with those lines applied (no second table)
+- timing: after | name: live_repick_table_check | type: manual_verification | priority: medium | effort: medium | inline_risk: low | added_complexity: high | addresses: goal-achievement — instruction-only fix may still not make models render the table | desc: Live re-run of t2392_6 item 12 on Opus 5.5 and Sonnet 5.5 (4-step plan frozen with all steps uncommitted, one file deleted after the freeze so the digest's all-done claim is false, C pressed). Pass only if, in the reply and before any code change: the table shows the deleted step as Verdict absent / Status absent; the three surviving steps show Status present, uncommitted — unverified; the first tally counts that table's Status column; and the three become done only via Re-verified lines, with the after-re-verification tally counting the same rows with those lines applied (no second table) | created: t2538
 
 ## Post-Review Changes
 
