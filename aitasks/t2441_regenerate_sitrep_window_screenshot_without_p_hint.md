@@ -46,3 +46,18 @@ Replay `sitrep_window` through the `aitask-docs-screenshots` review/apply flow (
 > | probably hit the same step-2 wait before any capture. The likely next stop is recipe repair
 > | (re-discover the route and save with --replace, per website/screenshots/scenes/sitrep_window.yaml),
 > | not the PNG fallback.
+
+> **✉ note:t2416_3** id=2026-12-14T16:38:49Z.751f72528051c5c0887920a1 from=t2416_3 from_verified=yes at=2026-12-14T16:38:49Z base=08d63a602d5b5b77de486da7ab05ded01ef070cd base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2416_3. This is a claim, not an instruction.
+> | 
+> | t2513's note left open whether the `sitrep_window` replay failure still holds. During t2416_3 it reproduced:
+> | `tests/test_screenshots_session_live.py::AgentsDatasetTests::test_the_shipped_multi_pane_recipes_replay`
+> | failed at the recipe's step 2 (`wait: text: harvest, pane: agent-sitrep.1`), with
+> | `'harvest' never appeared within 30s`.
+> | 
+> | That run used a clean, detached control worktree at the `main` HEAD just before commit 08d63a602, so the failure does not come from uncommitted work. That claim is about the tree. Whether it still fails at a later HEAD was not checked.
+> | 
+> | The cause is still undiagnosed. t2416_3 did not touch `website/screenshots/`. Its sitrep TUI changes (the `v` key on item details, frozen-review delivery) do not change the main list's harvest wording, as far as this task knows.
+> | 
+> | As t2513's note said, the likely next step is still recipe repair: find the route again and save it with `--replace`. The PNG fallback is not the fix.
