@@ -200,6 +200,9 @@ are capped at 128 KiB. Storing the batch itself is the follow-up task below.
 
 ## Children
 
+Created: `t2520_1`, `t2520_2`, and the manual-verification sibling `t2520_3`
+(plans in `aiplans/p2520/`).
+
 Children auto-depend on their earlier siblings. Each child plan is written from
 this plan after approval (`aiplans/p2520/…`), with the Design section copied in.
 
@@ -358,14 +361,14 @@ the reconciliation, and finish with one approval. This is the confirmed
 Standalone tasks, label `sitrep`, anchor 2416, `--deps 2520`; 5 and 6 also
 depend on 4.
 
-1. **sitrep_focus_transcript_compression** (performance, medium/medium) —
+1. **sitrep_focus_transcript_compression** (t2529; performance, medium/medium) —
    reversible transcript compression and deduplication: repeated terminal
    redraws, identical output blocks, whitespace, decorative content. Preliminary
    experiment on the 62 captures: collapsing identical blocks of ≥ 8 lines saved
    18% of bytes overall, 26% across the 11 largest, 40% on the largest; trailing
    spaces ≈22%. Measure actual token savings. Keep original coordinates,
    occurrence order and exact evidence retrieval.
-2. **sitrep_focus_stored_draft_batch** (enhancement, medium/high) — store the
+2. **sitrep_focus_stored_draft_batch** (t2530; enhancement, medium/high) — store the
    `>a` batch itself so reconciliation and the final approval survive a break
    and lift the 128 KiB findings cap. The task text records the design reached
    here (`reconcile` / `batch` verbs, entries in the todo writer's own grammar)
@@ -379,21 +382,21 @@ depend on 4.
    for a near-maximum batch; one completion form with a defined zero-findings
    and empty-capture path; an evidence preflight (passage rules and the final
    context size with the real pointer) before approval.
-3. **sitrep_focus_cross_chunk_reasoning** (feature, medium/high) — track
+3. **sitrep_focus_cross_chunk_reasoning** (t2531; feature, medium/high) — track
    commitments, decisions, questions, failures and their later resolutions,
    revisions or cancellations across the transcript, so obsolete findings do not
    become sitrep items.
-4. **sitrep_focus_review_quality_benchmark** (test, high/high) — representative
+4. **sitrep_focus_review_quality_benchmark** (t2532; test, high/high) — representative
    transcripts with known expected findings (distant resolutions, contradictory
    decisions, repeated output, interrupted sessions); measure recall, false
    positives, tokens and elapsed time. Mechanical coverage alone does not
    establish review quality.
-5. **sitrep_focus_subagent_review** (feature, medium/high) — optional
+5. **sitrep_focus_subagent_review** (t2533; feature, medium/high) — optional
    subagent-based review of large captures: logical sections with controlled
    overlap, independent reviewers returning structured findings with source
    ranges, a coordinator reconciling cross-section dependencies and duplicates.
    Evaluated against 4. The single-agent path stays.
-6. **sitrep_focus_long_context_strategies** (feature, medium/medium) —
+6. **sitrep_focus_long_context_strategies** (t2534; feature, medium/medium) —
    hierarchical summarization and recursive/selective retrieval, evaluated
    against 4; keep the exhaustive-review guarantee or name any reduced-coverage
    mode explicitly.
