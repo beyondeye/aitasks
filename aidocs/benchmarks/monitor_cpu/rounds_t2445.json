@@ -165,5 +165,95 @@
     "mode": "inproc"
    }
   ]
+ ],
+ [
+  "t2445_q_proxy",
+  [
+   {
+    "name": "t2445_qprx_baseA",
+    "panes": "quiet",
+    "frozen": true,
+    "launch": "probe0"
+   },
+   {
+    "name": "t2445_qprx_a12",
+    "panes": "quiet",
+    "frozen": true,
+    "launch": "probe0",
+    "abl": "a12"
+   },
+   {
+    "name": "t2445_qprx_a11",
+    "panes": "quiet",
+    "frozen": true,
+    "launch": "probe0",
+    "abl": "a11"
+   },
+   {
+    "name": "t2445_qprx_a3f+a3k",
+    "panes": "quiet",
+    "frozen": true,
+    "launch": "probe0",
+    "abl": "a3f,a3k"
+   },
+   {
+    "name": "t2445_qprx_a3f+a3k+a12",
+    "panes": "quiet",
+    "frozen": true,
+    "launch": "probe0",
+    "abl": "a3f,a3k,a12"
+   },
+   {
+    "name": "t2445_qprx_baseB",
+    "panes": "quiet",
+    "frozen": true,
+    "launch": "probe0"
+   }
+  ]
+ ],
+ [
+  "t2445_c_proxy",
+  [
+   {
+    "name": "t2445_cprx_baseA",
+    "panes": "changing",
+    "frozen": true,
+    "launch": "probe0"
+   },
+   {
+    "name": "t2445_cprx_a12",
+    "panes": "changing",
+    "frozen": true,
+    "launch": "probe0",
+    "abl": "a12"
+   },
+   {
+    "name": "t2445_cprx_a11",
+    "panes": "changing",
+    "frozen": true,
+    "launch": "probe0",
+    "abl": "a11"
+   },
+   {
+    "name": "t2445_cprx_a3f+a3k",
+    "panes": "changing",
+    "frozen": true,
+    "launch": "probe0",
+    "abl": "a3f,a3k"
+   },
+   {
+    "name": "t2445_cprx_a3f+a3k+a12",
+    "panes": "changing",
+    "frozen": true,
+    "launch": "probe0",
+    "abl": "a3f,a3k,a12"
+   },
+   {
+    "name": "t2445_cprx_baseB",
+    "panes": "changing",
+    "frozen": true,
+    "launch": "probe0"
+   }
+  ]
  ]
 ]

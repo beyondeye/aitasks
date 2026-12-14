@@ -175,3 +175,44 @@ It is an assumption, not a measurement.
 | D1 small (not yet designed) | for example a longer tick interval beside a frozen agent when no client views the window, with upkeep and identity checks unchanged | frozen windows only |
 | D2 / D3 | upkeep/display split | t2224 (render on push), t2421 (list-only rerender). It saves only when nothing in view changes |
 | D4 | one shared read of the filter and key-hint options instead of 2 forks per monitor per tick | every monitor. In tension with t2422 only if it adds client state |
+
+## Reduced-tick proxy (`a12`), measured before any app code
+
+The small D1 keeps both shared-option reads and the own-window listing on
+every tick, so it keeps all three forks. `a12` emulates that: beside a frozen
+agent, 9 of every 10 eligible ticks run only the two read kicks and the
+listing. Two rounds (`t2445_q_proxy`, `t2445_c_proxy`), six concurrent arms
+each, same template and flags as above. All 24 windows were valid.
+
+**Noise floors of these rounds:** whole arm 0.01 (quiet) and 0.02 (changing);
+per-group client mean ≤ 0.01.
+
+**Activation (counters, steady window):** in all four arms carrying `a12`,
+beside-frozen clients reduced 128 of 144 eligible ticks and beside-live
+clients 0 of 0. The largest gap between flushes was 12.0 s.
+
+| Pair | Workload | Whole-arm total | Per frozen client (own / client) | Per live client |
+|---|---|---|---|---|
+| base − `a12` | quiet | 0.28 | 0.08 / **0.08** | 0.00 |
+| base − `a12` | changing | 0.32 | 0.08 / **0.08** | 0.00 |
+| base − `a11` (bound, same rounds) | quiet | 1.18 | 0.13 / 0.27 | 0.00 |
+| base − `a11` (bound, same rounds) | changing | 1.09 | 0.12 / 0.26 | 0.00 |
+| `a3f,a3k` − `a3f,a3k,a12` | quiet | 0.39 | 0.09 / 0.09 | 0.00 |
+| `a3f,a3k` − `a3f,a3k,a12` | changing | 0.25 | 0.08 / 0.06 | 0.00 |
+
+- The reduced tick saves **0.08 % of a core per beside-frozen monitor**, all
+  of it own CPU. That is 30 % of the `a11` bound, and the same in both
+  workloads.
+- The last two rows are a **proxy** for D1's value once t2522 has removed the
+  option reads, whose real implementation is pending: 0.06–0.09 %. D1 and D4
+  remove different work, so the two add up.
+
+**This host (62 monitors beside a frozen agent):**
+
+| Scaling | Cores | With half the viewers closed (t2462, an assumption) |
+|---|---|---|
+| Bench-scaled: 62 × 0.08 % | 0.05 | 0.025 |
+| Live-ratio: 62 × (0.08 / 0.18 × 0.60 %) | 0.16 | 0.08 |
+
+The live-ratio row applies the bench's removed share of own CPU to the live
+own CPU. It is an assumption, not a measurement.

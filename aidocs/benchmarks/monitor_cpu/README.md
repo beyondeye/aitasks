@@ -239,6 +239,7 @@ shows is an upper bound, and several switches break behaviour.
 | `a9` | client tick 6 s instead of 3 s | update latency |
 | `a10` | the per-second count in the status badge: whole minutes from 60 s | the badge's resolution |
 | `a11` | every timer tick while the followed agent is frozen, after the first full refresh (t2445; counted as `ticks_eligible_frozen` / `ticks_skipped_frozen`, checked before `a5b`) | all upkeep, identity checks and display updates beside a frozen agent; no visibility check |
+| `a12` | beside a frozen agent, on 9 of every 10 eligible ticks: everything except the two shared-option read kicks and the own-window listing (t2445; counted as `ticks_reduced`, checked before `a11`) | display updates and upkeep for up to 9 ticks |
 
 The shipped badge shows whole minutes from 60 s (t2450), so on a scratch
 project that includes it `a10` is a no-op: below 60 s and from 60 to 999 s it

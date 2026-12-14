@@ -47,6 +47,8 @@ ABLATIONS = {
     "a10": "status badge elapsed time in whole minutes from 60 s (not every second up to 999 s)",
     "a11": "timer tick skipped while the followed agent is frozen, after the first full refresh "
            "(upper bound for frozen-window dormancy: no visibility check, no upkeep)",
+    "a12": "reduced tick proxy beside a frozen agent: 9 of every 10 eligible ticks run only the "
+           "two shared-option read kicks and the own-window listing (t2445 small D1)",
 }
 
 #: Pane-record members that change without anything on screen changing.
@@ -435,6 +437,20 @@ def main() -> None:
                 P.bump("ticks_eligible")
             if frozen_eligible:
                 P.bump("ticks_eligible_frozen")
+        # a12 (t2445): what a reduced tick would still do, on 9 of every 10
+        # eligible ticks: both shared-option read kicks and the own-window
+        # listing with its withdraw-then-confirm. The 10th falls through to the
+        # full refresh. Checked before a11 and a5b (one switch per tick).
+        if frozen_eligible and "a12" in abl:
+            self._probe_a12 = getattr(self, "_probe_a12", 0) + 1
+            if self._probe_a12 % 10:
+                P.bump("ticks_reduced")
+                self._own_identity_confirmed = False
+                self._kick_shared_filter_read()
+                self._key_hints_share.kick_read()
+                self._own_identity_confirmed = await self._update_own_window_info()
+                flush_if_due()
+                return None
         # a11 before a5b, so a combined arm attributes each skipped tick to one switch.
         if frozen_eligible and "a11" in abl:
             P.bump("ticks_skipped_frozen")

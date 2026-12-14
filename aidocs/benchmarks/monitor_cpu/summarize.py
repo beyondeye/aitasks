@@ -147,12 +147,13 @@ def a11_activation(r: dict, gap_limit: float = 15.0) -> dict:
     ws = [w for w in r.get("windows", []) if w.get("valid")]
     meta = {str(c["pid"]): bool(c["beside_frozen"]) for c in r.get("client_meta", [])}
     out = {g: {"clients": 0, "missing": 0, "timer": 0, "eligible": 0, "skipped": 0, "whole": 0,
-               "max_gap": 0.0} for g in GROUPS}
+               "reduced": 0, "max_gap": 0.0} for g in GROUPS}
     if not ws:
         return out
     t0, t1 = ws[0]["t0"], ws[-1]["t1"]
     keys = (("timer", "ticks_timer"), ("eligible", "ticks_eligible_frozen"),
-            ("skipped", "ticks_skipped_frozen"), ("whole", "ticks_skipped_whole"))
+            ("skipped", "ticks_skipped_frozen"), ("whole", "ticks_skipped_whole"),
+            ("reduced", "ticks_reduced"))
     for pid, frozen in meta.items():
         g = out["frozen" if frozen else "live"]
         g["clients"] += 1
@@ -247,13 +248,14 @@ def groups_report(out_dir: Path, pairs: list[tuple[str, str]]) -> str:
                      f2(c["status_server"]), f2(c["tmux"]),
                      f"{g['frozen']['n']}: {f2(g['frozen']['own'])} / {f2(g['frozen']['client'])}",
                      f"{g['live']['n']}: {f2(g['live']['own'])} / {f2(g['live']['client'])}",
-                     f"{act['frozen']['skipped']:.0f}/{act['frozen']['eligible']:.0f}",
-                     f"{act['live']['skipped']:.0f}/{act['live']['eligible']:.0f}",
+                     f"{act['frozen']['skipped']:.0f}+{act['frozen']['reduced']:.0f}/{act['frozen']['eligible']:.0f}",
+                     f"{act['live']['skipped']:.0f}+{act['live']['reduced']:.0f}/{act['live']['eligible']:.0f}",
                      f"{max(x['max_gap'] for x in act.values()):.1f}",
                      c["windows"]])
     md.append(table(["arm", "mode", "panes", "abl", "total", "server", "tmux",
                      "frozen n: own / client", "live n: own / client",
-                     "a11 frozen skip/elig", "a11 live skip/elig", "max flush gap s", "windows"], rows))
+                     "frozen a11 skipped + a12 reduced / eligible", "live a11 skipped + a12 reduced / eligible",
+                     "max flush gap s", "windows"], rows))
     for a_name, b_name in pairs:
         if a_name not in arms or b_name not in arms:
             md.append(f"Pair {a_name} − {b_name}: arm missing.\n")
@@ -587,7 +589,7 @@ def activity(r: dict, sw: str) -> tuple[float | None, str]:
     keys = {"a5a": "ticks_skipped_redraw", "a5b": "ticks_skipped_whole", "a1": "a1_server_set_used",
             "a2": "a2_clear_skipped", "a3f": "a3f_skipped", "a3k": "a3k_skipped", "a3w": "a3w_skipped",
             "a3c": "a3c_skipped", "a3s": "a3s_skipped", "a3": "a3w_skipped",
-            "a11": "ticks_skipped_frozen"}
+            "a11": "ticks_skipped_frozen", "a12": "ticks_reduced"}
     if sw == "a4":
         run, skip = tot.get("a4_seed_run", 0), tot.get("a4_seed_skipped", 0)
         share = skip / (run + skip) if run + skip else 0.0
