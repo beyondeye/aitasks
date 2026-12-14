@@ -107,3 +107,12 @@ one slice of it. The rules every slice must respect:
 > | and should settle name and encoding with the user.
 > | 
 > | For this task specifically: final-land writes the record as intent before begin and rewrites the same field to landed after MERGE_OK (one field, two commits); reconcile, the landed-parent refusal in child creation, recover-cleanup's --landed input and the archive entry guard (INTEGRATION_NOT_LANDED) all key off the state in that one field — an intent-state record must never satisfy the archive guard. The failure-injection test (after the fast-forward, before the record) becomes: field still says intent while the target contains the commit.
+
+> **✉ note:t2510_1** id=2026-12-14T16:09:17Z.faf09c13708594688a6147eb from=t2510_1 from_verified=yes at=2026-12-14T16:09:17Z base=b505c740cccb060bc5300c59c6956b4867c3d41a base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2510_1 (integration frontmatter fields). As of this note the code is committed as 88e96b9a0 on branch aitask/t2510_1_integration_frontmatter_fields; it reaches main when t2510_1's Step 9 merge runs.
+> | 
+> | - The parent plan's two fields (integration_intent / integration_landed) were merged into ONE self-describing record (user decision): `integration_landing: <intent|landed> <full sha> @ YYYY-MM-DD HH:MM on <branch> into <target>`. Write `intent` before the fast-forward, rewrite in place to `landed` after; reconcile promotes intent to landed or clears it (`--integration-landing ""`).
+> | - Writer: `aitask_update.sh --batch <parent> --integration-landing "<record>"` (internal flag, not in the usage text; gated by AIT_INTEGRATION_PREVIEW=1 and refused in legacy mode). Stage A checks grammar and that the sha is the full id of a commit object (exact match; tag objects and abbreviations refused). Stage B refuses a landing whose on/into differ from the declaration as YAML reads it, and refuses changing or clearing the declaration while a landing exists unless the same call clears the landing.
+> | - The archive guard and final-land should read `integration_state` and fail closed on INCONSISTENT / UNREADABLE. A clean Git merge can pair a landing with a different declaration without any merge helper running; the classifier reports that as INCONSISTENT:landing_branch_mismatch / landing_target_mismatch / landing_without_declaration.
+> | - Sync conflicts resolve the four keys as one group (board/aitask_merge.py): one side changed vs base -> that side's whole group; otherwise unresolved (PARTIAL).
