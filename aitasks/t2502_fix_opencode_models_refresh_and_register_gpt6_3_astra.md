@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2497
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-12 18:48
-updated_at: 2026-12-14 11:21
+updated_at: 2026-12-14 18:54
 ---
 
 ## Goal
@@ -90,3 +91,8 @@ Code (script fix + `seed/models_opencode.json` + `.aitask-scripts/lib/model_supe
 > | - If your parser rewrite changes how names are derived from a cli_id (`convert_to_model_name`), every existing row becomes a rename, and the refresh will move its history. That may be correct, but it is visible: `--dry-run` prints `[RENAME]` lines.
 > | - The new `tests/test_opencode_models_history.sh` pins this behaviour (H1–H18). Run it alongside the merge and reserved tests.
 > | - The merge and reserved tests now pin `TASK_DIR=aitasks` in `run_refresh` and check an outside-sentinel registry. That was the second defect t2342 fixed, so the item in your task to "check" those tests may already be partly covered.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-14T16:54:04Z status=pass attempt=1 type=human
