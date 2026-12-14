@@ -12,8 +12,9 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2392
 followup_kind: verification_failure
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-13 17:48
-updated_at: 2026-12-13 17:57
+updated_at: 2026-12-14 13:27
 ---
 
 ## Failed verification item from t2392_3
@@ -76,3 +77,8 @@ Reproduce the failure locally (see the commits and files above, and the origin a
 - **The procedure's required display was missing.** `prior-session-context.md` `## Implement reconciliation` step 3 says "Show one table: plan step · current-code evidence · committed or uncommitted · history · verdict · what the prior session reported". No table was shown. The only step-level text was a one-line thinking summary ("Steps 1, 2 and 4 … re-verified as uncommitted; step 3 … missing, so I'm creating it now"). The evidence-gathering command's output stayed collapsed.
 - 1 run only, not yet reproduced. Re-run on Opus and on Sonnet before changing the procedure. A likely fix is to make the table a mandatory, user-facing output of item 1 of the Step 7 "Follow the approved plan" block, with an explicit template.
 - Full run record: `aiplans/p2392/p2392_6_manual_verification_auto.md` (Item 12).
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-14T11:27:21Z status=pass attempt=1 type=human
