@@ -61,3 +61,5 @@ Replay `sitrep_window` through the `aitask-docs-screenshots` review/apply flow (
 > | The cause is still undiagnosed. t2416_3 did not touch `website/screenshots/`. Its sitrep TUI changes (the `v` key on item details, frozen-review delivery) do not change the main list's harvest wording, as far as this task knows.
 > | 
 > | As t2513's note said, the likely next step is still recipe repair: find the route again and save it with `--replace`. The PNG fallback is not the fix.
+
+> **👁 note:read** id=2026-12-14T16:46:57Z.7c389b7bf1dea79562456734 by=t2441 at=2026-12-14T16:46:58Z mode=explicit ids=2026-12-13T20:57:19Z.102a375dc53827bd252d7295,2026-12-14T16:38:49Z.751f72528051c5c0887920a1
