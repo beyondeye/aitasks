@@ -1,0 +1,88 @@
+---
+priority: high
+effort: high
+depends: [t2525_1]
+issue_type: feature
+status: Ready
+labels: [sitrep]
+gates: [risk_evaluated]
+anchor: 2525
+created_at: 2026-12-14 10:35
+updated_at: 2026-12-14 10:35
+---
+
+## Goal
+
+When sitrep harvests a finished run, assess each follow-up task that run
+generated, and give the user a shortcut that walks through the resulting
+questions.
+
+## Part 1 — assessment at harvest
+
+For every follow-up task the harvested run created (harvest already gives each
+its own task item — reuse that link, do not re-derive it from prose):
+
+- a plain-words description, saved through the writer of t2524 (reuse a fresh
+  one if it exists);
+- a **recommended priority** on the five-level scale of t2523, with reason
+  kinds and a short explanation, recorded as an agent recommendation through
+  the writer of child 1;
+- the evidence it used, recorded as the assessment's basis: tasks in flight,
+  recently completed work, directions, and any earlier user reasoning on this
+  task or standing preference that applied (child 3 adds the latter);
+- for each assessment, three sortable facts: does it disagree with the nominal
+  priority (and by how many levels), how uncertain is it, and how much does the
+  answer depend on the user's own preferences rather than on facts.
+
+"The agent never harvests itself" stays true: decide where the assessment runs
+(a step the sitrep agent performs on the harvested items, as triage does, vs.
+anything in the harvest script) and say why. The harvest script must stay free
+of model calls.
+
+The result is a **pending question** per follow-up in the sitrep todo list —
+nothing is asked at harvest time.
+
+## Part 2 — the walk-through shortcut
+
+A new sitrep shortcut (pick a free code; `>t` and `>a` are taken) that goes
+through the pending priority questions:
+
+- order: disagreement first, then uncertainty, then dependence on user
+  preference;
+- one follow-up at a time: plain-words description, nominal priority,
+  recommended priority and the reasoning FIRST, then the question — phrased
+  about what matters to the user ("is solving this edge case for <specific
+  problem> actually important for you?"), with the recommendation as the
+  default answer;
+- the answer is recorded as a user decision (child 1); the task's priority and
+  reason kinds change only on that confirmation; the pending item is closed;
+- the user can stop midway; the rest stay pending;
+- follow-ups where recommendation and nominal priority agree and nothing
+  depends on preference may be offered as one batch to confirm.
+
+## Decisions already taken (see the parent task)
+
+- Automatic at harvest, questions queued — asking in the harvest turn and
+  asking only on disagreement were both rejected.
+- Propose, then apply after confirmation — never automatic, never display-only.
+- Stale assessments are shown marked and refreshed on request.
+
+## Points the plan must settle
+
+- The item kind / shape of a pending priority question in the store, and how
+  the sitrep TUI shows it (`sitrep.md` "The sitrep TUI").
+- Staleness basis: what change in flight / task file / directions invalidates
+  an assessment, decided by code.
+- The walk-through uses `AskUserQuestion`: the recommendation and reasoning
+  must be inside the question text (same-turn prose may not render).
+- Follow-ups in other registered projects: out of scope unless trivial.
+- Put the shortcut's text in its own procedure file (t2470).
+
+## Acceptance
+
+- After harvesting a run that created follow-ups, each has a saved description,
+  a recorded recommendation and a pending question; no task file changed.
+- The shortcut presents them in the stated order and applies a priority only
+  after a confirmation.
+- A follow-up archived or picked before the walk-through is skipped and its
+  item closed.
