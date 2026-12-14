@@ -717,3 +717,213 @@ At Step 8e, offer `/aitask-note` to:
 - t2510_5 (`final-land` and `reconcile` write the one bound record; the archive
   guard reads the classifier);
 - t2510_9 (activation opens the gate and documents the flags).
+
+## Final Implementation Notes
+
+- **Actual work done:** all of steps 1–6 as planned. New `lib/integration_fields.sh`
+  (gate, name/landing validators, commit check, legacy detection, classifier
+  `integration_state`, fast-path check, agreement preflight); `aitask_update.sh` positionals
+  37–40, four `--integration-*` flags, stage A (`validate_integration_flag_values`)
+  and stage B (`validate_integration_request`), `parent_rewrite_target` +
+  `batch_resulting_status`, preflight before any side effect (batch, interactive,
+  parent) with a `write_task_file` backstop; `aitask_create.sh` three flags on
+  `create_task_file` / `create_draft_file`; group merge in `board/aitask_merge.py`;
+  `_integration_rows` + two detail rows on the board; fold no-op comment; docs
+  (seed + three regenerated mirrors, `CLAUDE.md`, extension-points worked example).
+- **Deviations from the plan:**
+  - **Startup sourcing, not lazy.** The preflight runs on every update, so the
+    library is sourced at startup by update and create, and added to
+    `tests/lib/test_scaffold.sh::setup_fake_aitask_repo` (the
+    source-on-startup ↔ scaffold rule). No fixture copies update/create without
+    the scaffold (grep-checked); the 125 shell tests that touch update/create were
+    re-run.
+  - **The preflight is an agreement check, not the planned "simple form"
+    grammar** (Change Request 2). The simple-form proof was patched twice
+    (`value_closed`, then an anchor/tag rule and a quote scanner) and still let
+    a quote opened on the next line through, while refusing valid files (an
+    apostrophe in a flow list). The shipped preflight compares the two readers:
+    `task_yaml` on the file versus `task_yaml` on the lines the writer would emit
+    from `parse_yaml_frontmatter`'s view. Fast path without Python: no
+    `integration` text and no backslash in the frontmatter.
+  - **`website/content/docs/development/task-format.md` got four field rows.**
+    `tests/test_docs_vocabulary_coverage.sh` fails any writable-but-undocumented
+    field and has no exemption mechanism; the rows are minimal (t2510_10 still
+    owns the user docs). They add no links.
+  - **Interactive mode** has no test seam; its ordering is pinned structurally
+    (line order of preflight vs label registration vs rename inside
+    `run_interactive_mode`).
+- **Issues encountered:**
+  - `handle_child_task_completion`'s new early exit `[[ -n "$parent_file" ]] || return`
+    returned 1 under `set -e`, so every non-child `--status Done` exited 1 after
+    writing and skipped `--commit` (caught by `test_update_label_staging.sh` and
+    `test_verification_stale.sh`). Fixed with explicit `return 0`; regression
+    added (parent `--status Done --commit` exits 0 and commits), mutant-checked.
+  - The roundtrip fixture first excluded `aitasks` via `.git/info/exclude`, which
+    is shared by all worktrees and so hid `aitasks/` inside the data worktree,
+    making `--commit` a silent no-op. Replaced by a tracked `.gitignore` on main.
+  - `task_utils.sh` resolves sibling libraries through the caller's
+    `SCRIPT_DIR`; test helpers that source it from a test file must set it.
+- **Red control (unmodified tree):** `test_integration_fields_roundtrip.sh` Part A
+  4 passed / 10 failed — every durability and create-serializer assertion red.
+  The Python durability tests were **green** pre-change (board writers are
+  generic YAML round-trips), which is expected, not a vacuous control.
+  Mutants: preflight-always-OK → 46 failures; parent preflight using
+  `$BATCH_STATUS` instead of the resulting status → exactly the two round-6
+  already-Done cases fail; pre-change `aitask_merge.py` → sync scenario 2's clean
+  path asserts the classifier verdict (fails on the old driver as expected).
+- **Preflight measurement (shipped code):** of 1324 task files under `aitasks/`
+  (active + archived), 13 mention `integration` in their frontmatter and take
+  the parser route; 0 of them are refused. The rest take the fast path. Plan
+  files are never written by `write_task_file`.
+- **Verification (final):** `test_integration_fields_roundtrip.sh` 286/286,
+  `test_integration_fields_sync.sh` 27/27, `test_integration_fields_board_roundtrip.py`
+  18/18, premise/plan_approved/sync/fold/label-staging/verification-stale and
+  `test_agent_instructions.sh` green, shellcheck clean on new files (remaining
+  warnings in update/fold_mark pre-exist at HEAD). Pre-existing failures,
+  identical on an untouched HEAD checkout: `test_find_files.sh`,
+  `test_plan_approved_marker_contract.sh` (rendered skills absent in a worktree),
+  `test_setup_failopen_probes.sh`.
+
+### Notes for sibling tasks
+
+- **Fields:** `integration_branch|base|target` (all three or none, parent-only,
+  no `xdeprepo`) and `integration_landing` =
+  `<intent|landed> <full sha> @ YYYY-MM-DD HH:MM on <branch> into <target>`,
+  lowercase hex, workflow-written only (`--integration-landing` is internal).
+  The parent plan's two-field (`integration_intent` / `integration_landed`)
+  wording no longer applies.
+- **Library** `lib/integration_fields.sh`: `integration_state`,
+  `integration_landing_parse [--fields]`, `integration_branch_name_ok` (rc 1
+  grammar / 2 ref-format / 3 YAML-mangled / 4 verifier unavailable),
+  `integration_commit_exists` (`cat-file -t` = commit, never the `^{commit}`
+  peel), `ait_task_data_is_legacy` (0 legacy / 1 branch / 2 unknown),
+  `integration_setter_gate`, `integration_preflight [--interprets]`.
+- **Classifier contract:** read the mode only through `integration_state`.
+  `INCONSISTENT:*` and `UNREADABLE:*` are never "landed", never "free", never
+  `NONE` — every consumer (resolver, archive guard, final-land, child creation)
+  refuses with the reason. A clean Git merge can produce a mixed pair; only the
+  classifier catches it.
+- **Gate:** `AIT_INTEGRATION_PREVIEW=1`; activation (t2510_9) opens it and
+  documents the flags. Legacy mode is always refused.
+- **No-PyYAML limitation:** with the gate off and nothing interpreting the
+  metadata, the plain shell path runs; canonical lines are preserved, other
+  YAML spellings of the keys are not guaranteed.
+
+- **Key decisions:** one self-describing landing record instead of two fields
+  (user choice); the four keys merge as one identity-preserving group; the
+  classifier is the only read path; the shell YAML reader is not extended (round 6
+  narrowing) — the preflight compares `task_yaml` against the line parser's own
+  output, with a gate-off fallback when PyYAML is missing.
+- **Documentation review:** `website/content/docs/development/task-format.md`:
+  level=ok prose=ok reader=not-run(not-beginner) claims=ok.
+  `aidocs/framework/aitasks_extension_points.md`: level=findings:1 prose=ok
+  reader=not-run(untagged) claims=ok; the finding (no `depth` field) is left as
+  is, because no `aidocs/` page carries one and the guide's level model governs
+  the site. No page was deleted or renamed.
+- **Upstream defects identified:**
+  - .aitask-scripts/aitask_update.sh:2599 — normalize_premise_baseline checks git cat-file -e <oid>^{commit}, which peels an annotated tag object id and accepts it as a commit, and also accepts a 40-digit prefix of a 64-digit commit id in a SHA-256 repository (no exact full-id match)
+  - .aitask-scripts/aitask_update.sh:2396 — the followup_kind / manual_verification invariant runs after add_labels_csv_to_file (2319), so a call it refuses has already modified labels.txt
+  - tests/test_verification_stale.sh:406 — assert_not_contains "997" fails whenever a generated commit sha happens to contain 997 (sha-dependent flake, seen once in the sweep, passes on rerun)
+  - .aitask-scripts/aitask_update.sh:510 — the line-oriented parse_yaml_frontmatter skips quoted or escaped keys, so write_task_file silently drops them on any rewrite, for every field
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-14 11:40)
+- **Requested by user:** verify and address seven review concerns.
+- **Changes made:**
+  1. Interactive `aitask_create.sh` reached `create_draft_file` with unvalidated
+     `--integration-*` values (confirmed). Now refused before the mode split
+     (`_INTEGRATION_FLAG_SEEN`, same pattern as `--premise-baseline`); tested in
+     branch and legacy fixtures.
+  2. `value_closed` accepted `&a "…` (confirmed) and, by the same reasoning, an
+     unbalanced flow value ending in `]`. Replaced by a quote/bracket scanner;
+     anchored or tagged values are not simple. Writer regression: three
+     swallowing shapes are refused and stay `NONE`. Re-measured: 0 of 1314 task
+     files non-simple.
+  3. `integration_commit_exists` accepted a 40-digit prefix in a SHA-256 repo
+     (confirmed). Now requires `rev-parse` of the name to equal the name, then
+     the commit type. SHA-256 unit test (prefix refused, full id accepted).
+  4. The classifier accepted `HEAD` (confirmed). `integration_state` now runs
+     `git check-ref-format --branch` on the three branch-valued fields of a
+     `DECLARED`/`LANDING` verdict; tests for a HEAD branch and a HEAD target.
+  5. The seed example's inline comments made the documented lines non-simple
+     (confirmed). Comments moved to their own lines in the seed and `CLAUDE.md`;
+     mirrors regenerated; a test copies the seed's three lines into a task and
+     updates it.
+  6. Website scope: user chose minimal rows (format and meaning only); the CLI
+     flags, the preview variable and the refusal rules are left to t2510_10.
+  7. Merge group key simplified to raw values with a missing sentinel (the
+     malformed check already runs first); `import json` dropped. Applied now
+     rather than as a follow-up because the code is not yet committed.
+  Every fix was mutant-checked: removing it fails its regression.
+- **Files affected:** `.aitask-scripts/aitask_create.sh`,
+  `.aitask-scripts/lib/integration_fields.sh`, `.aitask-scripts/board/aitask_merge.py`,
+  `seed/aitasks_agent_instructions.seed.md`, `AGENTS.md`, `.codex/instructions.md`,
+  `.opencode/instructions.md`, `CLAUDE.md`, `website/content/docs/development/task-format.md`,
+  `aidocs/framework/aitasks_extension_points.md`, `tests/test_integration_fields_roundtrip.sh`,
+  `tests/test_integration_fields_board_roundtrip.py`.
+- **Concern resolutions:** 5 fixed (seed, mirrors, `CLAUDE.md`); 6 fixed
+  (task-format.md trimmed, CLI guidance deferred to t2510_10 via Step 8e note);
+  the worked example in `aitasks_extension_points.md` records 1–4.
+
+### Change Request 2 (2026-12-14 12:40)
+- **Requested by user:** verify and address three more review concerns.
+- **Changes made:**
+  1. A quote opened on the line after `extra:` swallowed a column-0
+     integration trio that the writer then promoted (confirmed: NONE → DECLARED).
+  2. An apostrophe in a flow list (`[docs/O'Brien.md]`) made a canonical
+     declared parent unrewritable (confirmed). Both are the same defect class
+     as round 5's: a syntactic "simple form" proof of YAML. Replaced it with an
+     agreement check (see Deviations). `integration_frontmatter_simple` and the
+     `present` glue mode are gone; `agree` mode and
+     `integration_frontmatter_unmentioned` replace them;
+     `integration_preflight_or_die` supplies the line parser's view from a
+     subshell. "Needs the parser" is now a non-empty integration value or a
+     cross-repo flag, so `""` clears keep the no-PyYAML fallback (stage B still
+     runs on them). Tests: 7 disagree and 4 agree cases through the real
+     updater, including both reproductions; fast-path unit cases; the
+     unbalanced-flow swallow case is now an expected success (the line parser
+     rejoins the flow list, so both readers agree and nothing is promoted); a
+     BOM-prefixed file and an unparseable frontmatter without `integration` no
+     longer refuse (neither reader sees an integration key; that is the
+     writer's pre-existing behaviour). Mutants: accept DISAGREE (61 failures),
+     drop the writer view (38), fast path for everything (72), parent not
+     preflighted (4).
+  3. The merge comment now describes the shipped rule order (follow-up
+     disposition applied now; the code is uncommitted).
+- **Files affected:** `.aitask-scripts/lib/integration_fields.sh`,
+  `.aitask-scripts/aitask_update.sh`, `.aitask-scripts/board/aitask_merge.py`,
+  `aidocs/framework/aitasks_extension_points.md`,
+  `tests/test_integration_fields_roundtrip.sh`.
+- **Concern resolutions:** the preservation bullet of the worked example in
+  `aitasks_extension_points.md` was rewritten for the agreement check.
+
+### Change Request 3 (2026-12-14 13:30)
+- **Requested by user:** verify and address three more review concerns.
+- **Changes made:**
+  1. A fully CRLF file took the fast path (`---\r` is not `---`), while YAML
+     reads its declaration through Python's universal newlines; a `--priority`
+     update turned DECLARED into NONE (confirmed). The fast path now splits
+     lines with `tr '\r' '\n'` (process substitution, because awk exits early
+     and a SIGPIPE'd `tr` would fail a caller's pipefail), so such a file goes
+     to the agreement check and is refused.
+  2. Stage B compared a landing's `on`/`into` against the raw line value of a
+     quoted `integration_branch: "aitask/x"`, refusing a matching landing
+     (confirmed). 3. A quoted `"xdeprepo":` key is invisible to the line parser,
+     so a declaration passed stage B and the rewrite dropped the cross-project
+     setting (confirmed). Fix for both: on agreement the glue prints what YAML
+     read for the four keys and `xdeprepo` (`AGREE:<\x1f-separated>`; `S<text>`
+     string, `X` other, empty absent); `integration_preflight_or_die --capture`
+     stores it as `PARSED_*`, and stage B (including the landing-exists rule)
+     judges parsed values for every field the call does not set. Without a
+     parser read (fast path, no-PyYAML fallback) the parsed values are the line
+     parser's own.
+  Tests: quoted declaration + matching landing accepted and bound, same-value
+  re-set keeps the landing; quoted `xdeprepo` + declaration refused with the
+  task, `labels.txt` and tree byte-identical; fully CRLF declared task refused
+  and still DECLARED. Mutants: fast path without universal newlines (5
+  failures), xdeprepo from the line parser (3), stage B on raw values (6).
+- **Files affected:** `.aitask-scripts/lib/integration_fields.sh`,
+  `.aitask-scripts/aitask_update.sh`, `aidocs/framework/aitasks_extension_points.md`,
+  `tests/test_integration_fields_roundtrip.sh`.
+- **Measurement:** unchanged, 1324 task files, 13 on the parser route, 0 refused.
