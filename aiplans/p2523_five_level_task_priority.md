@@ -325,3 +325,45 @@ Checked and found not affected:
 
 ### Planned mitigations
 - timing: post-phase | name: final_priority_sweep | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: missed priority consumer (code-health) | desc: re-run the inventory grep after implementation and resolve every task-priority hit
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-14 15:10)
+- **Requested by user:** the other tasks' interfering changes were committed, so apply the two held-back lines.
+- **Changes made:** `CLAUDE.md` task-format line widened to `priority: high|medium-high|medium|medium-low|low`; `website/content/docs/tuis/sitrep/reference.md` Pri/Eff row lists `mhi` / `mlo` (both files were clean at HEAD when edited).
+- **Files affected:** `CLAUDE.md`, `website/content/docs/tuis/sitrep/reference.md`
+
+### Change Request 2 (2026-12-14 16:05)
+- **Requested by user:** verify and address five review concerns.
+- **Changes made:**
+  1. (high) `TaskCard._priority_border_color` raised `TypeError` on an unhashable hand-edited priority (`priority: [medium-high]`), killing board startup. Now returns gray for any non-string value. New `MalformedPriorityTests` (list / mapping / int priority + a well-formed control; detail dialog opens on a list priority), with the pre-fix control reproducing the crash. Roadmap (`_clean` → `str`) and sitrep (`_one_line`) already coerce to text, so they had no such hazard.
+  2. `aitask-create` Step 3a second question ("How low is the priority?") gained the NON-SKIPPABLE banner (data-recording prompt, `skill_authoring_conventions.md` § "Mark workflow-defined AskUserQuestion prompts as NON-SKIPPABLE").
+  3. Sitrep: `mhi` / `mlo` now priority-only (`_PRIORITY_SHORT`); effort keeps `_LEVEL_SHORT` and the 3-letter fallback (`medium-high` effort → `med`). Test added; reference row describes the two fields separately.
+  4. `task_priority_lines[_asc]` derive from `TASK_PRIORITY_LEVELS`; new `task_priority_lines_default_first` (medium, then descending) drives both import pickers. Tests pin the orders and that a changed list changes every picker.
+  5. Board how-to: "the row hides the position first and then the `Priority:` label".
+- **Files affected:** `board/board_widgets.py`, `tests/test_board_priority_cycle.py`, `.claude/skills/aitask-create/SKILL.md`, `sitrep_tui/sitrep_tui_model.py`, `tests/test_sitrep_tui_actions.py`, `website/content/docs/tuis/sitrep/reference.md`, `lib/task_utils.sh`, `aitask_issue_import.sh`, `aitask_pr_import.sh`, `tests/test_task_levels.sh`, `website/content/docs/tuis/board/how-to.md`
+
+### Change Request 3 (2026-12-14 16:40)
+- **Requested by user:** the `__main__` guard in `tests/test_board_priority_cycle.py` sat before `MalformedPriorityTests`, so direct execution skipped it.
+- **Changes made:** moved the guard to the end of the file; direct run covers all 16 tests.
+- **Files affected:** `tests/test_board_priority_cycle.py`
+
+## Final Implementation Notes
+- **Actual work done:** Priority widened to five levels (`low`, `medium-low`, `medium`, `medium-high`, `high`) as planned; effort and both risk fields stay at three. Separate priority enum in bash (`TASK_PRIORITY_LEVELS`, `is_valid_task_priority`, derived emitters) and Python (`task_levels.PRIORITY_LEVELS` / `PRIORITY_RANK`). Validators (create, update, chatlink payload + `relay_payload.py` argparse, both trail schema copies), orderers (`aitask_ls.sh` scores 1–5, `roadmap_policy.PRIORITY_BAND = PRIORITY_RANK`), displays (board border colours incl. darkorange / darkkhaki, sitrep `mhi` / `mlo`), pickers (create / update / import fzf, board detail CycleField), skills (`aitask-create` two-step question, `task-creation-batch.md`, `aitask-explorechat`), four agent-instruction copies + `CLAUDE.md`, aidocs and 8 website pages. Board CycleField gained opt-in `adaptive=True` (Priority only): one segment list drives render, measurement and clicks; layouts full row → label+arrows+counter → label+arrows → arrows+value → value → truncated value; only the arrows act in compact layouts.
+- **Deviations from plan:** Width source is `content_size.width` (plan said `content_region.width`; same value, and 0 before layout still selects the full row). The aitask-trail `.j2` needed no change (names no values). Board ordering stays manual by user decision (acceptance reworded on 2026-12-14).
+- **Issues encountered:** (1) The new board test imported board modules directly; `test_board_fixture_harness.py`'s live-tree sweep requires going through `board_fixture` — rerouted via `self.ab`. (2) The sitrep reference page and `CLAUDE.md` held another session's uncommitted hunks; edits were withheld until those landed (Change Request 1). (3) Full Python suite: remaining failures not from this change — `test_screenshots_session_live.py::AgentsDatasetTests::test_the_shipped_multi_pane_recipes_replay` fails identically on unmodified HEAD (scratch-worktree control: `sitrep_window` step 2 `'harvest' never appeared within 30s`); `test_sitrep_focus.py::HarvestTimeoutTests::test_pre_fix_control_naive_runner_orphan_writes` fails only under the parallel lane and passes in isolation (65 passed).
+- **Key decisions:** Trail schema version NOT bumped: widening an enum is backward-compatible, and bumping the `1.1.0` const would invalidate stored trails. `chatlink/relay.py` keeps a local `PAYLOAD_PRIORITIES` (stdlib-only module), pinned to `task_levels.PRIORITY_LEVELS` by `test_chatlink_relay.sh`. Unknown / absent priority keeps its old fallback everywhere (ls Medium, roadmap 0, board gray). Final priority sweep (post-phase mitigation `final_priority_sweep`): every remaining `high|medium|low` hit is out of scope — effort/risk (`task_levels_lines`, `LEVELS`), shadow-concern priority (`aitask-shadow*` skills, `monitor/concern_*`, frozen benchmark renders), obsolete-relations bands (`obsolete_cli.py`, `relations_schema.py`), Claude effort levels, `aidocs/codeagents/opencode_tools.md` (OpenCode's own todo tool); the two other `_priority_border_color` overrides (`aitask_board.py` in-flight groups, `board_trail_view.py` always gray) do not read priority.
+- **Documentation review:** 10 pages, all stamped this run.
+  - `website/content/docs/development/task-format.md` — level ok, prose ok, reader not-run(not-beginner), claims ok.
+  - `website/content/docs/commands/task-management.md` — ok / ok / not-run(not-beginner) / claims ok.
+  - `website/content/docs/commands/issue-integration.md` — ok / ok / not-run(not-beginner) / claims ok.
+  - `website/content/docs/commands/pr-import.md` — ok / ok / not-run(not-beginner) / claims ok.
+  - `website/content/docs/tuis/board/how-to.md` — ok / ok / not-run(not-beginner) / claims ok.
+  - `website/content/docs/tuis/board/reference.md` — ok / ok / not-run(not-beginner) / claims ok.
+  - `website/content/docs/tuis/sitrep/reference.md` — ok / ok / not-run(not-beginner) / claims ok.
+  - `website/content/docs/tuis/board/_index.md` — level ok, prose ok, reader subagent (2 passes: pass 1 found the five-colour list unneeded and medium-high/medium-low guessed terms, so the sentence now gives the red-to-gray range and links the reference table), claims ok. Unresolved, each left as it is: two-end colour range (deliberate, full list in reference); sync bullet reads self-contradictory, "select" means both cursor card and marked set, views / In-Flight / column-vs-status unexplained, no what-is-aitasks / prerequisites / refresh / troubleshooting — all pre-existing content outside this change.
+  - `aidocs/chat/qa_relay_protocol.md`, `aidocs/framework/background_work_roadmap.md` — level findings:1 (no `depth`), prose ok, reader not-run(untagged), claims ok; left as it is: aidocs design docs sit outside the site's level model.
+- **Upstream defects identified:**
+  - `website/content/docs/tuis/board/_index.md` (Working with tasks, sync bullet) — "A sync first commits your uncommitted task changes, though it leaves some uncommitted" reads as self-contradictory to a new reader (fresh-reader test, 2 runs).
+  - `tests/test_screenshots_session_live.py::AgentsDatasetTests::test_the_shipped_multi_pane_recipes_replay` — fails on unmodified HEAD: the `sitrep_window` recipe's step 2 waits for `'harvest'`, which never appears within 30s.
+- **Follow-up suggestions (not created):** port the `aitask-create` / `aitask-explorechat` skill text to Codex (`.agents/skills/`) and OpenCode (`.opencode/skills/`); opt the board Type row into `adaptive=True` (it clips at 80 columns today); clarify the board overview's sync and select/mark wording.
