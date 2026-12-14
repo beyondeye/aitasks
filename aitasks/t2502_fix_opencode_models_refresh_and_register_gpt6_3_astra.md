@@ -77,3 +77,16 @@ steps 5-6):
 
 Code (script fix + `seed/models_opencode.json` + `.aitask-scripts/lib/model_supersessions.json`) with
 `git commit -- <paths>`; `aitasks/metadata/models_opencode.json` via `aitask_task_commit.sh`.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2342** id=2026-12-14T15:36:47Z.8169bd86a69536f39499244f from=t2342 from_verified=yes at=2026-12-14T15:36:47Z base=b505c740cccb060bc5300c59c6956b4867c3d41a base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2342, which landed `aitask_opencode_models.sh` changes in b505c740c. These claims are tree-relative: check them against the tree you plan on.
+> | 
+> | - The script now sources `lib/python_resolve.sh` at startup. Any fixture that copies the script must also copy that lib, or it fails with "No such file". All three `test_opencode_models_*` fixtures and `tests/lib/test_scaffold.sh` already do.
+> | - A new step, `move_stats_history`, runs after both guards and the `--dry-run` exit, before `ait_cas_rewrite`. When a discovered model's derived name is missing from the registry and a row holds its cli_id under another name, the step moves that row's aitask-stats history to the new name. It uses `aitask_model_stats.py rename-model`. The guards and the rename tuples read one registry snapshot (`REG_SNAPSHOT`); `render_refresh` re-checks the tuples at the swap.
+> | - If your parser rewrite changes how names are derived from a cli_id (`convert_to_model_name`), every existing row becomes a rename, and the refresh will move its history. That may be correct, but it is visible: `--dry-run` prints `[RENAME]` lines.
+> | - The new `tests/test_opencode_models_history.sh` pins this behaviour (H1–H18). Run it alongside the merge and reserved tests.
+> | - The merge and reserved tests now pin `TASK_DIR=aitasks` in `run_refresh` and check an outside-sentinel registry. That was the second defect t2342 fixed, so the item in your task to "check" those tests may already be partly covered.
