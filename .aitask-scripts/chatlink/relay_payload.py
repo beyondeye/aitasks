@@ -33,7 +33,8 @@ import argparse
 import sys
 from pathlib import Path
 
-from chatlink.relay import RelayError, SessionDir, TaskPayload
+from chatlink.relay import (PAYLOAD_LEVELS, PAYLOAD_PRIORITIES, RelayError,
+                            SessionDir, TaskPayload)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -46,10 +47,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--name", required=True,
                    help="task name slug ([a-z0-9_], ≤ 64)")
     p.add_argument("--title", required=True, help="task title (≤ 120 chars)")
-    p.add_argument("--priority", required=True,
-                   choices=("high", "medium", "low"))
-    p.add_argument("--effort", required=True,
-                   choices=("high", "medium", "low"))
+    p.add_argument("--priority", required=True, choices=PAYLOAD_PRIORITIES)
+    p.add_argument("--effort", required=True, choices=PAYLOAD_LEVELS)
     p.add_argument("--issue-type", required=True,
                    help="issue type slug (gateway checks it against "
                         "task_types.txt)")

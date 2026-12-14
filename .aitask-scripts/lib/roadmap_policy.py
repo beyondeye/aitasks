@@ -43,6 +43,7 @@ from dataclasses import dataclass, field
 import parallel_admission as pa
 import parallel_admission_vocab as vocab
 import roadmap_premise as premise
+import task_levels
 
 __all__ = [
     "AXIS_BAND", "RANK", "PREMISE_CEILING", "PREMISE_BAND", "PRIORITY_BAND",
@@ -78,7 +79,9 @@ PREMISE_CEILING = {premise.FRESH: "high",
 
 PREMISE_BAND = {premise.FRESH: 2, premise.SKIP: 1, premise.ASK_STALE: 0}
 
-PRIORITY_BAND = {"high": 2, "medium": 1, "low": 0}
+# low=0 … high=4 over the five-level priority enum (t2523), read from the one
+# shared rank so a new level cannot be mis-ranked here. Unknown -> 0.
+PRIORITY_BAND = dict(task_levels.PRIORITY_RANK)
 
 # (max age in days, band). First match wins; anything older scores 0.
 RECENCY_BUCKETS = ((7, 3), (30, 2), (90, 1))

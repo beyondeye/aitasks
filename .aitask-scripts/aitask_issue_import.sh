@@ -1145,7 +1145,7 @@ interactive_import_issue() {
 
     # Priority selection
     local priority
-    priority=$(printf "medium\nhigh\nlow" | fzf --prompt="Priority: " --height=10 --no-info --header="Select priority")
+    priority=$(task_priority_lines_default_first | fzf --prompt="Priority: " --height=10 --no-info --header="Select priority")
     priority="${priority:-medium}"
 
     # Effort selection
@@ -1338,7 +1338,8 @@ Batch mode required flags (one of):
 Batch mode options:
   --batch                  Enable batch mode (required for non-interactive)
   --source, -S PLATFORM    Source platform: github, gitlab, bitbucket (auto-detected from git remote)
-  --priority, -p LEVEL     Override priority: high, medium (default), low
+  --priority, -p LEVEL     Override priority: high, medium-high, medium (default),
+                           medium-low, low
   --effort, -e LEVEL       Override effort: low, medium (default), high
   --type, -t TYPE          Override issue type (see aitasks/metadata/task_types.txt, default: auto-detect)
   --status, -s STATUS      Override status (default: Ready)

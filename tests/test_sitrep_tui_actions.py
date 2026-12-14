@@ -1328,6 +1328,29 @@ class TaskMetaTests(_Case):
         weird = model.TaskMeta("1", "p", "[bold]urgent[/]", "x" * 30)
         self.assertLessEqual(len(model.pri_eff_cell(weird)), model.PRI_EFF_W)
 
+    def test_five_priority_levels_get_distinct_short_forms(self):
+        """t2523: medium-high / medium-low must not collapse to `med` (the
+        3-char fallback), and the widest pair still fits the column."""
+        shorts = {}
+        for prio in ("high", "medium-high", "medium", "medium-low", "low"):
+            for eff in ("high", "medium", "low"):
+                cell = model.pri_eff_cell(model.TaskMeta("1", "p", prio, eff))
+                self.assertLessEqual(len(cell), model.PRI_EFF_W, cell)
+                self.assertEqual(cell.count("/"), 1, cell)
+                shorts.setdefault(prio, cell.split("/")[0])
+        self.assertEqual(shorts, {"high": "hi", "medium-high": "mhi",
+                                  "medium": "med", "medium-low": "mlo",
+                                  "low": "lo"})
+
+    def test_effort_keeps_the_three_level_short_forms(self):
+        """t2523: `mhi` / `mlo` are priority-only. Effort has three levels, so
+        a hand-typed five-level value there keeps the old 3-letter fallback."""
+        cell = lambda p, e: model.pri_eff_cell(model.TaskMeta("1", "p", p, e))
+        self.assertEqual(cell("medium", "medium-high"), "med/med")
+        self.assertEqual(cell("medium", "medium-low"), "med/med")
+        self.assertEqual(cell("medium-high", "low"), "mhi/lo")
+        self.assertEqual(cell("medium-low", "high"), "mlo/hi")
+
     def test_lookup_active_archived_child_missing(self):
         self.assertEqual(model.task_meta(self.root, "10"),
                          model.TaskMeta("10", "aitasks/t10_demo.md", "high", "low", "Ready"))

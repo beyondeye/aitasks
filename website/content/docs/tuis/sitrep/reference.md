@@ -215,7 +215,7 @@ shows its count, `(0)` included.
 |--------|-------|
 | Item | The item id (`c<N>`) |
 | Checked | `—` (never checked), `just now`, `Nm ago`, `Nh ago`, `Nd ago`, `Ny ago`, `long ago`; `invalid` for an unreadable time, `future` for one more than a minute ahead. For a crash-recovery item it is the age of its evidence: the crash check and the re-check write it only when the evidence changes |
-| Pri/Eff | The task's priority and effort as `hi`, `med` or `lo` (other values cut to three letters, an empty one `?`), e.g. `hi/med`; `—` when the task file is not found; blank for an item that names no task of this repository |
+| Pri/Eff | The task's priority as `hi`, `mhi` (medium-high), `med`, `mlo` (medium-low) or `lo`, then its effort as `hi`, `med` or `lo` (any other value cut to three letters, an empty one `?`), e.g. `mhi/med`; `—` when the task file is not found; blank for an item that names no task of this repository |
 | Created | The task's `created_at`: `HH:MM` when it is today (`today` for a date without a time), `MM-DD` in the current year, `YYYY-MM-DD` otherwise; `—` when the file is missing or has no `created_at`, `?` when it cannot be read; blank for an item that names no task of this repository |
 | What to do | The item's "What to do" line (below), cut to the pane's width |
 

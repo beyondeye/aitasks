@@ -34,7 +34,7 @@ When the board opens, the keys act on the cards; **Tab** moves between the cards
 
 {{< static-img src="imgs/aitasks_board_card_annotated.svg" alt="A single task card with callouts on each of its fields" caption="The parts of a task card." >}}
 
-A card starts with the task's number and title. Its border colour shows the task's priority: red for high, yellow for medium and gray for low. In the In-Flight view, which shows work already under way, the colour means something else (see [In-Flight cards]({{< relref "/docs/tuis/board/reference" >}}#in-flight-lanes-and-workflow-phases)). The lines below appear only when they apply, for example:
+A card starts with the task's number and title. Its border colour shows the task's priority, from red for the highest to gray for the lowest; the reference lists [every colour]({{< relref "/docs/tuis/board/reference" >}}#priority-color-coding). In the In-Flight view, which shows work already under way, the colour means something else (see [In-Flight cards]({{< relref "/docs/tuis/board/reference" >}}#in-flight-lanes-and-workflow-phases)). The lines below appear only when they apply, for example:
 
 - the task's **status**, such as Ready or Implementing, which says how far the work has got.
 - a lock line with the email the lock was taken under. A [lock]({{< relref "/docs/concepts/locks" >}}#what-it-is) marks a task as taken by one person or one coding agent (an AI program that runs in your terminal and writes code), so others leave it alone. Locks are advisory: anyone can remove someone else's lock, and the board asks them to confirm first.

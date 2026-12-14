@@ -33,6 +33,7 @@ import itertools
 import subprocess
 import threading
 from datetime import datetime
+from typing import NamedTuple
 
 from rich.markup import escape
 from rich.text import Text
@@ -48,7 +49,7 @@ from followup_kinds import (
     FOLLOWUP_KINDS, label_for, marker_for, normalize_followup_kind,
 )
 from shortcuts_mixin import ShortcutsMixin
-from task_levels import LEVELS_ASCENDING
+from task_levels import LEVELS_ASCENDING, PRIORITY_LEVELS_ASCENDING
 from topic_semantics import _bare_topic_id
 
 from board_widgets import (
@@ -63,8 +64,38 @@ from board_workflow_phase import (
 )
 
 
+class _CycleSeg(NamedTuple):
+    """One drawn piece of an adaptive CycleField row.
+
+    ``text`` is the plain text (its length is the cell width), ``markup`` is
+    what render() emits for it, and ``target`` says what a click on it does:
+    ``None`` (inert), ``"prev"``, ``"next"`` or an option index.
+    """
+    text: str
+    markup: str
+    target: object = None
+
+
 class CycleField(Static):
-    """A focusable widget that cycles through predefined options with Left/Right keys."""
+    """A focusable widget that cycles through predefined options with Left/Right keys.
+
+    ``adaptive=True`` (t2523, the board's Priority row) keeps the selected value
+    visible when the full option row is wider than the widget: render, width
+    measurement and click mapping all derive from one segment list
+    (``_layout``), so what is measured is what is drawn and what is clickable.
+    Layouts in precedence order -- value > arrows > label > counter:
+
+    1. the full row (today's layout; every option is a click target);
+    2. ``  Priority:  ◀ medium-high ▶  4/5``;
+    3. ``  Priority:  ◀ medium-high ▶``;
+    4. ``◀ medium-high ▶`` -- so at any width >= ``max(len(opt)) + 4`` every
+       value keeps both mouse arrows and a click can never strand the row;
+    5. the value alone; 6. the value truncated with ``…``.
+
+    In the compact layouts only the arrows act; label, value, counter and
+    padding are inert. Non-adaptive fields keep the original full-row code
+    path unchanged.
+    """
 
     can_focus = True
 
@@ -76,18 +107,80 @@ class CycleField(Static):
             self.value = value
 
     def __init__(self, label: str, options: list, current: str, field_key: str,
-                 id: str = None):
+                 id: str = None, adaptive: bool = False):
         super().__init__(id=id)
         self.label = label
         self.options = options
         self.field_key = field_key
         self.current_index = options.index(current) if current in options else 0
+        self.adaptive = adaptive
 
     @property
     def current_value(self) -> str:
         return self.options[self.current_index]
 
+    # --- adaptive layout (t2523) -------------------------------------------
+
+    def _full_segments(self) -> list:
+        segs = [_CycleSeg(f"  {self.label}:  ", f"  {escape(self.label)}:  "),
+                _CycleSeg("◀", "[dim]◀[/]", "prev"),
+                _CycleSeg(" ", " ")]
+        for i, opt in enumerate(self.options):
+            if i:
+                segs.append(_CycleSeg(" | ", " | "))
+            text = f" {opt} "
+            markup = (f"[bold reverse] {escape(opt)} [/]"
+                      if i == self.current_index else f" {escape(opt)} ")
+            segs.append(_CycleSeg(text, markup, i))
+        segs += [_CycleSeg(" ", " "), _CycleSeg("▶", "[dim]▶[/]", "next")]
+        return segs
+
+    def _compact_layouts(self) -> list:
+        value = self.current_value
+        label = _CycleSeg(f"  {self.label}:  ", f"  {escape(self.label)}:  ")
+        arrows = [_CycleSeg("◀", "[dim]◀[/]", "prev"),
+                  _CycleSeg(" ", " "),
+                  _CycleSeg(value, f"[bold reverse]{escape(value)}[/]"),
+                  _CycleSeg(" ", " "),
+                  _CycleSeg("▶", "[dim]▶[/]", "next")]
+        counter_text = f"  {self.current_index + 1}/{len(self.options)}"
+        counter = _CycleSeg(counter_text, f"[dim]{counter_text}[/]")
+        return [
+            [label, *arrows, counter],
+            [label, *arrows],
+            arrows,
+            [_CycleSeg(value, f"[bold reverse]{escape(value)}[/]")],
+        ]
+
+    @staticmethod
+    def _seg_width(segs) -> int:
+        return sum(len(s.text) for s in segs)
+
+    def _layout(self, width: int) -> list:
+        """The segments drawn at content ``width``. Width <= 0 means "not laid
+        out yet" (e.g. render() before mount) and selects the full row."""
+        full = self._full_segments()
+        if not self.adaptive or width <= 0 or self._seg_width(full) <= width:
+            return full
+        for segs in self._compact_layouts():
+            if self._seg_width(segs) <= width:
+                return segs
+        value = self.current_value
+        text = (value[:width - 1] + "…") if width > 1 else "…"
+        return [_CycleSeg(text, f"[bold reverse]{escape(text)}[/]")]
+
+    def _avail_width(self) -> int:
+        return self.content_size.width
+
+    def on_resize(self, event) -> None:
+        if self.adaptive:
+            self.refresh()
+
+    # -----------------------------------------------------------------------
+
     def render(self) -> str:
+        if self.adaptive:
+            return "".join(s.markup for s in self._layout(self._avail_width()))
         parts = []
         for i, opt in enumerate(self.options):
             if i == self.current_index:
@@ -109,6 +202,17 @@ class CycleField(Static):
 
     def _option_index_at(self, cx):
         """Map content x-coordinate to option index, -1 for left arrow, -2 for right arrow."""
+        if self.adaptive:
+            pos = 0
+            for seg in self._layout(self._avail_width()):
+                if pos <= cx < pos + len(seg.text):
+                    if seg.target == "prev":
+                        return -1
+                    if seg.target == "next":
+                        return -2
+                    return seg.target
+                pos += len(seg.text)
+            return None
         prefix_len = len(f"  {self.label}:  \u25c0 ")
         if cx == prefix_len - 2:
             return -1
@@ -151,9 +255,14 @@ class CycleField(Static):
 
     def on_focus(self):
         self.add_class("cycle-focused")
+        if self.adaptive:
+            # The focus style's thick left border takes a content cell.
+            self.refresh()
 
     def on_blur(self):
         self.remove_class("cycle-focused")
+        if self.adaptive:
+            self.refresh()
 
 
 class ReadOnlyField(Static):
@@ -1918,9 +2027,11 @@ class TaskDetailScreen(ShortcutsMixin, ModalScreen):
                     yield ReadOnlyField(f"[b]Status:[/b] {meta.get('status', 'Ready')}", classes="meta-ro")
                     yield ReadOnlyField(f"[b]Type:[/b] {meta.get('issue_type', 'feature')}", classes="meta-ro")
                 else:
-                    yield CycleField("Priority", list(LEVELS_ASCENDING),
+                    # Five values (t2523): adaptive, so the selected one stays
+                    # visible when the full row does not fit the dialog.
+                    yield CycleField("Priority", list(PRIORITY_LEVELS_ASCENDING),
                                      meta.get("priority", "medium"), "priority",
-                                     id="cf_priority")
+                                     id="cf_priority", adaptive=True)
                     yield CycleField("Effort", list(LEVELS_ASCENDING),
                                      meta.get("effort", "medium"), "effort",
                                      id="cf_effort")

@@ -375,6 +375,30 @@ class RankingTests(unittest.TestCase):
                           {"%s#100" % PROJECT: "CLEAR"}).entries[0]
         self.assertEqual(a.sort_key, b.sort_key)
 
+    def test_priority_band_ranks_all_five_levels_strictly(self):
+        """t2523: the two new levels sit between their neighbours, and an
+        unknown value keeps ranking lowest."""
+        import task_levels
+        bands = [rp.PRIORITY_BAND[p] for p in task_levels.PRIORITY_LEVELS]
+        self.assertEqual(bands, sorted(bands, reverse=True))
+        self.assertEqual(len(set(bands)), 5)
+        self.assertEqual(rp.PRIORITY_BAND.get("urgent", 0), rp.PRIORITY_BAND["low"])
+
+    def test_priority_is_the_tie_break_across_the_five_levels(self):
+        """Candidates that differ ONLY in priority order high -> low. Ids are
+        in reverse priority order, so the canonical-id tie-break alone would
+        produce the opposite order."""
+        levels = ("low", "medium-low", "medium", "medium-high", "high")
+        ids = ("100", "200", "300", "400", "500")
+        members, origins, verdicts = [], [], {}
+        for task_id, prio in zip(ids, levels):
+            members += member(task_id, priority=prio)
+            origins.append(origin_fact(task_id, "9" + task_id))
+            verdicts["%s#%s" % (PROJECT, task_id)] = "CLEAR"
+        entries = build_roadmap(members, origins, verdicts).entries
+        self.assertEqual([e.candidate.task_id for e in entries],
+                         ["500", "400", "300", "200", "100"])
+
     def test_child_ids_sort_numerically_not_lexically(self):
         members = member("1569_9") + member("1569_10")
         origins = [origin_fact("1569_9", "1"), origin_fact("1569_10", "1")]
@@ -538,6 +562,30 @@ class TrailEncodingTests(unittest.TestCase):
         for key in ("followup_kind", "priority", "effort", "boardcol"):
             self.assertNotIn(key, snapshot)
         self._assert_valid(document)
+
+    def test_every_priority_level_validates_in_a_snapshot(self):
+        """t2523: the trail schema's priority enum carries all five levels,
+        and effort stays three -- a five-level effort is still refused."""
+        for prio in ("high", "medium-high", "medium", "medium-low", "low"):
+            with self.subTest(priority=prio):
+                roadmap = build_roadmap(member("100", priority=prio),
+                                        [origin_fact("100", "9000")],
+                                        {"%s#100" % PROJECT: "CLEAR"})
+                document = rp.to_trail(roadmap.entries, "trail-backlog-roadmap",
+                                       "T", "%s#1569" % PROJECT, SCOPE,
+                                       GENERATION, FRESHNESS, NARRATIVE,
+                                       EVIDENCE)
+                snapshot = document["waves"][0]["entries"][0]["snapshot"]
+                self.assertEqual(snapshot["priority"], prio)
+                self._assert_valid(document)
+        roadmap = build_roadmap(member("100", effort="medium-high"),
+                                [origin_fact("100", "9000")],
+                                {"%s#100" % PROJECT: "CLEAR"})
+        document = rp.to_trail(roadmap.entries, "trail-backlog-roadmap", "T",
+                               "%s#1569" % PROJECT, SCOPE, GENERATION,
+                               FRESHNESS, NARRATIVE, EVIDENCE)
+        issues = trail_schema.validate_trail(document, expect_depth="deep")
+        self.assertTrue(issues, "control: a five-level effort must be refused")
 
     def test_a_stale_premise_produces_the_observation_the_contract_names(self):
         ref = "%s#100" % PROJECT

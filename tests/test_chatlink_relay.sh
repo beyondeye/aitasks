@@ -447,6 +447,21 @@ check("payload: bad priority enum rejected",
 check("payload: bad effort enum rejected",
       raises(ValidationError,
              TaskPayload(**payload_kwargs(effort="huge")).validate))
+# t2523: priority has five levels; effort keeps three.
+for _prio in ("high", "medium-high", "medium", "medium-low", "low"):
+    check("payload: priority %s accepted" % _prio,
+          not raises(ValidationError,
+                     TaskPayload(**payload_kwargs(priority=_prio)).validate))
+check("payload: five-level value refused for effort",
+      raises(ValidationError,
+             TaskPayload(**payload_kwargs(effort="medium-high")).validate))
+sys.path.insert(0, str(root / ".aitask-scripts" / "lib"))
+import task_levels as _tl
+check("payload: PAYLOAD_PRIORITIES mirrors task_levels.PRIORITY_LEVELS",
+      relay_mod.PAYLOAD_PRIORITIES == _tl.PRIORITY_LEVELS,
+      repr(relay_mod.PAYLOAD_PRIORITIES))
+check("payload: PAYLOAD_LEVELS (effort) mirrors task_levels.LEVELS",
+      relay_mod.PAYLOAD_LEVELS == _tl.LEVELS, repr(relay_mod.PAYLOAD_LEVELS))
 check("payload: bad issue_type rejected",
       raises(ValidationError,
              TaskPayload(**payload_kwargs(issue_type="Bug!")).validate))

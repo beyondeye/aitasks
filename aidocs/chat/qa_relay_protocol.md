@@ -223,7 +223,8 @@ agent never creates the task and never touches git — the gateway commits.
 | `session_id` | relay session-id charset/length rules; derived from the session dir name |
 | `name` | slug `[a-z0-9_]`, ≤ 64 |
 | `title` | non-empty, ≤ 120 chars |
-| `priority`, `effort` | ∈ {`high`, `medium`, `low`} |
+| `priority` | ∈ {`high`, `medium-high`, `medium`, `medium-low`, `low`} |
+| `effort` | ∈ {`high`, `medium`, `low`} |
 | `issue_type` | slug `[a-z0-9_]`, ≤ 64 |
 | `labels` | list of slugs `[a-z0-9_-]`, each ≤ 64 (may be empty) |
 | `description` | non-empty markdown, ≤ 64 KiB (UTF-8 bytes) |

@@ -32,7 +32,7 @@ Usage: $(basename "$0") [OPTIONS] [NUMBER]
 Scans the '$TASK_DIR' subdirectory for markdown task files (t<number>_<name>.md),
 parses their metadata, and lists them ordered by:
   1. Status (Unblocked tasks first)
-  2. Priority (High -> Low)
+  2. Priority (High -> Medium-High -> Medium -> Medium-Low -> Low)
   3. Effort   (Low -> High)
 
 ARGUMENTS:
@@ -76,7 +76,7 @@ METADATA FORMAT:
   Missing properties default to 'Medium'.
 
     ---
-    priority: high|medium|low
+    priority: high|medium-high|medium|medium-low|low
     effort: high|medium|low
     depends: [1, 3, 5]
     issue_type: bug|chore|documentation|enhancement|feature|manual_verification|
@@ -469,7 +469,9 @@ is_dep_unverified() {
 # 2. Parsing Functions
 
 # Global variables set by parse functions
-p_score=2
+# Priority sort score: high=1, medium-high=2, medium=3, medium-low=4, low=5
+# (t2523). Missing or unknown values rank as medium.
+p_score=3
 e_score=2
 blocked=0
 # Set alongside `blocked` when the dependency scan could not run: the task has
@@ -535,9 +537,11 @@ parse_yaml_frontmatter() {
             case "$key" in
                 priority)
                     case "$value" in
-                        high)   p_score=1; p_text="High" ;;
-                        medium) p_score=2; p_text="Medium" ;;
-                        low)    p_score=3; p_text="Low" ;;
+                        high)        p_score=1; p_text="High" ;;
+                        medium-high) p_score=2; p_text="Medium-High" ;;
+                        medium)      p_score=3; p_text="Medium" ;;
+                        medium-low)  p_score=4; p_text="Medium-Low" ;;
+                        low)         p_score=5; p_text="Low" ;;
                     esac
                     ;;
                 risk_code_health)
@@ -714,7 +718,7 @@ parse_task_metadata() {
 
     # Reset to defaults
     depends_key_present=0
-    p_score=2; p_text="Medium"
+    p_score=3; p_text="Medium"
     risk_code_health_text=""
     risk_goal_achievement_text=""
     e_score=2; e_text="Medium"

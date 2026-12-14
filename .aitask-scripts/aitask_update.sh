@@ -179,7 +179,7 @@ Batch mode (for automation):
   TASK_NUMBER            Task number to update (required in batch mode)
 
 Metadata options (batch mode):
-  --priority, -p LEVEL   Priority: high, medium, low
+  --priority, -p LEVEL   Priority: high, medium-high, medium, medium-low, low
   --risk-code-health LEVEL
                          Code-health risk: high, medium, low (planning output;
                          use "" to clear). Display-only — not a sort dimension.
@@ -1414,7 +1414,7 @@ Exit - discard changes"
 
 interactive_update_priority() {
     local current="$1"
-    task_levels_lines | fzf --prompt="Priority (current: $current): " --height=10 --no-info --header="Select new priority"
+    task_priority_lines | fzf --prompt="Priority (current: $current): " --height=10 --no-info --header="Select new priority"
 }
 
 interactive_update_risk_code_health() {
@@ -1994,8 +1994,8 @@ run_batch_mode() {
 
     # Validate enum values
     if [[ -n "$BATCH_PRIORITY" ]]; then
-        is_valid_task_level "$BATCH_PRIORITY" \
-            || die "Invalid priority: $BATCH_PRIORITY (must be high, medium, or low)"
+        is_valid_task_priority "$BATCH_PRIORITY" \
+            || die "Invalid priority: $BATCH_PRIORITY (must be high, medium-high, medium, medium-low, or low)"
     fi
 
     # Validate risk fields only when a non-empty value is supplied ("" clears).

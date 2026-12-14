@@ -43,7 +43,7 @@ ait pr-import --batch --pr 42 --no-diff --no-reviews  # Import without diff (fas
 | `--source, -S PLATFORM` | Source platform: `github`, `gitlab`, `bitbucket` (auto-detected from git remote) |
 | `--repo OWNER/REPO` | GitLab/Bitbucket repo override for cross-repo imports |
 | `--data-only` | Write intermediate data file only, don't create task |
-| `--priority, -p LEVEL` | Override priority: `high`, `medium` (default), `low` |
+| `--priority, -p LEVEL` | Override priority: `high`, `medium-high`, `medium` (default), `medium-low`, `low` |
 | `--effort, -e LEVEL` | Override effort: `low`, `medium` (default), `high` |
 | `--type, -t TYPE` | Override issue type (default: auto-detect from PR labels) |
 | `--status, -s STATUS` | Override status (default: `Ready`) |

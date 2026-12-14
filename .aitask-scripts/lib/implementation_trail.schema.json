@@ -397,7 +397,7 @@
           "required": ["status"],
           "properties": {
             "status": { "type": "string" },
-            "priority": { "type": "string", "enum": ["high", "medium", "low"] },
+            "priority": { "type": "string", "enum": ["high", "medium-high", "medium", "medium-low", "low"] },
             "effort": { "type": "string", "enum": ["high", "medium", "low"] },
             "boardcol": { "type": "string" },
             "depends": {

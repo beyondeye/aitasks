@@ -14,7 +14,7 @@ Create new task files with YAML frontmatter metadata. Supports standalone and pa
 
 0. **Draft management** — If drafts exist in `aitasks/new/`, a menu appears: select a draft to continue editing, finalize (assign real ID and commit), or delete — or create a new task
 1. **Parent selection** — Choose "None - create standalone task" or select an existing task as parent from a fzf list of all tasks (shown with status/priority/effort metadata)
-2. **Priority** — Select via fzf: high, medium, low
+2. **Priority** — Select via fzf: high, medium-high, medium, medium-low, low
 3. **Effort** — Select via fzf: low, medium, high
 4. **Issue type** — Select via fzf from `aitasks/metadata/task_types.txt` (bug, chore, documentation, enhancement, feature, manual_verification, performance, refactor, style, test)
 5. **Status** — Select via fzf: Ready, Editing, Implementing, Postponed
@@ -53,7 +53,7 @@ echo "Long description" | ait create --batch --name "my_task" --desc-file -
 | `--name, -n NAME` | Task name (required, auto-sanitized) |
 | `--desc, -d DESC` | Task description text |
 | `--desc-file FILE` | Read description from file (use `-` for stdin) |
-| `--priority, -p LEVEL` | high, medium, low (default: medium) |
+| `--priority, -p LEVEL` | high, medium-high, medium, medium-low, low (default: medium) |
 | `--effort, -e LEVEL` | low, medium, high (default: medium) |
 | `--type, -t TYPE` | Issue type from task_types.txt (default: feature) |
 | `--status, -s STATUS` | Ready, Editing, Implementing, Postponed (default: Ready) |
@@ -155,7 +155,7 @@ ait ls --boardcol now 15        # Tasks in the board's "now" column
 | `--all-levels` | Show all tasks including children (flat list) |
 | `--tree` | Hierarchical tree view with children indented under parents |
 
-**Sort order** (unblocked tasks first, then): priority (high > medium > low) → effort (low > medium > high). Issue type, follow-up kind and the deferred-plan marker are shown in `-v` output but are not sort dimensions.
+**Sort order** (unblocked tasks first, then): priority (high > medium-high > medium > medium-low > low) → effort (low > medium > high). Issue type, follow-up kind and the deferred-plan marker are shown in `-v` output but are not sort dimensions.
 
 **Deferred approved plans.** A task stopped at the planning checkpoint with "Approve and stop here" keeps its plan and returns to `Ready`, so it otherwise looks untouched. `-v` renders it as `Plan: approved <YYYY-MM-DD HH:MM>`; the plain listing stays filename-only, so `--plan-approved` is how you find these without `-v`. The marker is cleared as soon as it stops being true — implementation starts, the plan is replanned or aborted, the task is decomposed into children, or a remote-drift stop requires re-verification. The board surfaces the same state as a `· Planned` card qualifier and a dedicated In-Flight lane — see [In-Flight Lanes and Workflow Phases]({{< relref "/docs/tuis/board/reference" >}}#in-flight-lanes-and-workflow-phases).
 
@@ -233,7 +233,7 @@ ait update --batch 10 --remove-child t10_1      # Remove child from parent
 | Option | Description |
 |--------|-------------|
 | `--batch` | Enable batch mode |
-| `--priority, -p LEVEL` | high, medium, low |
+| `--priority, -p LEVEL` | high, medium-high, medium, medium-low, low |
 | `--effort, -e LEVEL` | low, medium, high |
 | `--status, -s STATUS` | Ready, Editing, Implementing, Postponed, Done |
 | `--type TYPE` | Issue type from task_types.txt |

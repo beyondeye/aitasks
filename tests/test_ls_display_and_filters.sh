@@ -453,6 +453,39 @@ assert_exit_nonzero_rc "empty task_types.txt rejects 'chore' (outside fallback)"
 assert_contains "empty task_types.txt fallback names only bug/feature/refactor" \
     "bug,feature,refactor" "$out"
 
+# --- Five-level priority ordering and display (t2523) -------------------
+#
+# A separate tree so the five tasks differ ONLY in priority: same effort, all
+# Ready, no deps. Their filenames are deliberately in REVERSE priority order,
+# so a sort that ignored priority (or ranked the two new values as the
+# "Medium" default) could not produce the expected order by accident.
+PRIO_REPO="$TMPROOT/prio_repo"
+mkdir -p "$PRIO_REPO/aitasks/metadata"
+touch "$PRIO_REPO/aitasks/metadata/project_config.yaml"
+printf '%s\n' bug feature > "$PRIO_REPO/aitasks/metadata/task_types.txt"
+n=50
+for p in low medium-low medium medium-high high; do
+    cat > "$PRIO_REPO/aitasks/t${n}_${p//-/_}.md" <<EOF
+---
+priority: $p
+effort: medium
+status: Ready
+issue_type: feature
+---
+$p task
+EOF
+    n=$((n + 1))
+done
+
+prio_out=$( cd "$PRIO_REPO" && "$LS" -v 99 2>&1 )
+prio_order=$(printf '%s\n' "$prio_out" | sed -n 's/^\(t[0-9]*\)_.*/\1/p' | tr '\n' ' ')
+assert_eq "priority sort: high > medium-high > medium > medium-low > low" \
+    "t54 t53 t52 t51 t50 " "$prio_order"
+assert_contains "medium-high displays as Medium-High" \
+    "t53_medium_high.md [Status: Ready, Priority: Medium-High," "$prio_out"
+assert_contains "medium-low displays as Medium-Low" \
+    "t51_medium_low.md [Status: Ready, Priority: Medium-Low," "$prio_out"
+
 # --- Summary ------------------------------------------------------------
 
 echo

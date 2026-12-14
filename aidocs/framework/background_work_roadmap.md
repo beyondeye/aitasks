@@ -80,7 +80,7 @@ risk, so it reorders within a risk band and never across one.
 | premise validity | freshness weight 1 |
 | in-flight area affinity | strong but **advisory** |
 | recency | freshness weight 2 |
-| `priority` | weak, transparent tie-break only — on auto-spawned follow-ups it is mostly a seam default |
+| `priority` | weak, transparent tie-break only — on auto-spawned follow-ups it is mostly a seam default. Band `low`=0 … `high`=4 over the five levels (`task_levels.PRIORITY_RANK`); an unknown value scores 0 |
 | `effort` | a background-capacity constraint, **not value**; absent from the sort key |
 | `followup_kind` | **not ordering-relevant**; never read by the scorer |
 

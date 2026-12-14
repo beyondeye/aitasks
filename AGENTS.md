@@ -10,7 +10,7 @@ Task files use YAML frontmatter with these fields:
 
 ```yaml
 ---
-priority: high|medium|low
+priority: high|medium-high|medium|medium-low|low
 effort: high|medium|low
 depends: [1, 3]
 issue_type: bug|feature|enhancement|chore|documentation|performance|refactor|style|test|manual_verification

@@ -74,7 +74,7 @@ When a merge does not finish, its message says whether to run it again. To colla
 1. Focus a task card and press **Enter** to open the task detail dialog.
 2. Move between fields with **Up** / **Down**.
 3. On Priority, Effort, Status or Type, press **Left** / **Right** to cycle through the options, or click an option. The current option is shown in bold reverse text, between the `◀` and `▶` arrows.
-   - **Priority:** low ↔ medium ↔ high
+   - **Priority:** low ↔ medium-low ↔ medium ↔ medium-high ↔ high. When the window is too narrow for all five, the row shows only the selected priority between `◀` and `▶`, followed by its position, such as `4/5`. As the window narrows further, the row hides the position first and then the `Priority:` label. Click an arrow or use **Left** / **Right** to change the priority.
    - **Effort:** low ↔ medium ↔ high
    - **Status:** Ready → Editing → Implementing → Postponed (cycles)
    - **Type:** Loaded from `aitasks/metadata/task_types.txt` (a new project starts with these: bug, chore, documentation, enhancement, feature, manual_verification, performance, refactor, style, test)

@@ -3792,9 +3792,10 @@ read_valid_task_types() {
 
 # --- Task level enum (single source of truth) ---
 
-# Canonical task level enum (high/medium/low), shared by priority, effort, and
-# the two risk fields (risk_code_health, risk_goal_achievement). Single bash
-# source of truth — Python mirror: .aitask-scripts/lib/task_levels.py.
+# Canonical task level enum (high/medium/low), shared by effort and the two
+# risk fields (risk_code_health, risk_goal_achievement). Priority has its own
+# five-level enum below (t2523). Single bash source of truth — Python mirror:
+# .aitask-scripts/lib/task_levels.py.
 TASK_LEVELS="high medium low"   # canonical, severity-descending
 
 # Return 0 if $1 is a valid task level, non-zero otherwise (empty => invalid).
@@ -3809,6 +3810,40 @@ is_valid_task_level() {
 # Emit the levels one-per-line for interactive pickers (e.g. fzf).
 task_levels_lines()     { printf '%s\n' high medium low; }   # canonical (desc)
 task_levels_lines_asc() { printf '%s\n' low medium high; }   # ascending
+
+# Task PRIORITY enum: five levels (t2523). Only `priority` uses it — effort and
+# the risk fields stay on TASK_LEVELS above. The three original names keep
+# their meaning, so existing task files stay valid. Every consumer that ranks
+# priority (aitask_ls.sh sort scores, roadmap_policy.PRIORITY_BAND, board
+# colours, sitrep short forms) must place medium-high / medium-low between
+# their neighbours. Python mirror: task_levels.PRIORITY_LEVELS.
+TASK_PRIORITY_LEVELS="high medium-high medium medium-low low"   # descending
+
+# Return 0 if $1 is a valid task priority, non-zero otherwise (empty => invalid).
+is_valid_task_priority() {
+    local val="$1" level
+    for level in $TASK_PRIORITY_LEVELS; do
+        [[ "$val" == "$level" ]] && return 0
+    done
+    return 1
+}
+
+# Emit the priorities one-per-line for interactive pickers (e.g. fzf), derived
+# from TASK_PRIORITY_LEVELS so the pickers and the validator cannot drift.
+task_priority_lines() {   # descending
+    local level
+    for level in $TASK_PRIORITY_LEVELS; do printf '%s\n' "$level"; done
+}
+task_priority_lines_asc() {   # ascending
+    local level out=""
+    for level in $TASK_PRIORITY_LEVELS; do out="$level"$'\n'"$out"; done
+    printf '%s' "$out"
+}
+# Import pickers offer the default first: medium, then the rest in descending order.
+task_priority_lines_default_first() {
+    printf '%s\n' medium
+    task_priority_lines | grep -vx medium
+}
 
 # --- Helper: read status of a folded task ---
 read_task_status() {

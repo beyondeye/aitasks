@@ -50,7 +50,10 @@ MINT_RETRIES = 16
 ANSWER_STATUSES = ("answered", "timeout", "cancelled")
 
 # Task-payload limits (contract 7)
-PAYLOAD_LEVELS = ("high", "medium", "low")
+PAYLOAD_LEVELS = ("high", "medium", "low")      # effort
+# Task priority: five levels (t2523). A local copy because this module must
+# stay stdlib-only; tests pin it to task_levels.PRIORITY_LEVELS.
+PAYLOAD_PRIORITIES = ("high", "medium-high", "medium", "medium-low", "low")
 PAYLOAD_NAME_MAX = 64        # task name slug
 PAYLOAD_TITLE_MAX = 120
 PAYLOAD_DESCRIPTION_MAX = 64 * 1024   # bytes, UTF-8
@@ -395,7 +398,7 @@ class TaskPayload:
             raise ValidationError(
                 f"invalid title (non-empty, ≤ {PAYLOAD_TITLE_MAX} chars): "
                 f"{self.title!r}")
-        if self.priority not in PAYLOAD_LEVELS:
+        if self.priority not in PAYLOAD_PRIORITIES:
             raise ValidationError(f"invalid priority: {self.priority!r}")
         if self.effort not in PAYLOAD_LEVELS:
             raise ValidationError(f"invalid effort: {self.effort!r}")

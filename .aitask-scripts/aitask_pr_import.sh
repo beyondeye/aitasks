@@ -1219,7 +1219,7 @@ interactive_import_pr() {
 
     # Priority selection
     local priority
-    priority=$(printf "medium\nhigh\nlow" | fzf --prompt="Priority: " --height=10 --no-info --header="Select priority")
+    priority=$(task_priority_lines_default_first | fzf --prompt="Priority: " --height=10 --no-info --header="Select priority")
     priority="${priority:-medium}"
 
     # Effort selection
@@ -1413,7 +1413,8 @@ Batch mode options:
   --source, -S PLATFORM  Source platform: github, gitlab, bitbucket (auto-detected)
   --repo OWNER/REPO      GitLab/Bitbucket repo override for cross-repo imports
   --data-only            Only write intermediate data file, don't create task
-  --priority, -p LEVEL   Override priority: high, medium (default), low
+  --priority, -p LEVEL   Override priority: high, medium-high, medium (default),
+                         medium-low, low
   --effort, -e LEVEL     Override effort: low, medium (default), high
   --type, -t TYPE        Override issue type (default: auto-detect from labels)
   --status, -s STATUS    Override status (default: Ready)

@@ -49,11 +49,31 @@ Display to user: "Task will be created as a draft. Real task ID assigned on fina
 Use the `AskUserQuestion` tool to gather task metadata:
 
 **3a. Priority:**
+
+Priority has five levels: `high`, `medium-high`, `medium`, `medium-low`, `low`.
+`AskUserQuestion` takes at most 4 options, so the two levels below `medium`
+share one option that asks a second question.
+
 - Question: "What is the priority of this task?"
 - Options:
   - "High" (description: "Critical or time-sensitive task")
+  - "Medium-high" (description: "Matters soon, but not urgent")
   - "Medium" (description: "Normal priority task")
-  - "Low" (description: "Nice-to-have, can wait")
+  - "Lower than medium" (description: "Choose medium-low or low next")
+- If "Lower than medium", ask a second question.
+
+  **⚠️ NON-SKIPPABLE — Auto mode and execution profiles do NOT bypass this prompt.**
+  The first answer leaves the priority open between `medium-low` and `low`; this
+  answer is the value the task file records, so never pick one for the user.
+  Execution profiles (currently: none covers it), auto mode / 'work without
+  stopping' directives and generic 'be brief' / 'don't ask' instructions do not
+  cover it. The only valid skip is the user having already named `medium-low` or
+  `low` in chat; then record that value without asking.
+
+  - Question: "How low is the priority?"
+  - Options:
+    - "Medium-low" (description: "Worth doing, no rush")
+    - "Low" (description: "Nice-to-have, can wait")
 
 **3b. Effort:**
 - Question: "What is the estimated effort for this task?"
@@ -187,7 +207,7 @@ updated_at: <YYYY-MM-DD HH:MM>
 For child tasks, also include `parent: <parent_num>` in the frontmatter.
 
 Where:
-- `<priority>` = `high`, `medium`, or `low`
+- `<priority>` = `high`, `medium-high`, `medium`, `medium-low`, or `low`
 - `<effort>` = `low`, `medium`, or `high`
 - `<dependencies>` = comma-separated task IDs
 
@@ -270,7 +290,7 @@ Flags:
 - `--name, -n NAME` — Task name (required, will be sanitized)
 - `--desc, -d DESC` — Task description
 - `--desc-file FILE` — Read description from file (use `-` for stdin)
-- `--priority, -p LEVEL` — high/medium/low (default: medium)
+- `--priority, -p LEVEL` — high/medium-high/medium/medium-low/low (default: medium)
 - `--effort, -e LEVEL` — low/medium/high (default: medium)
 - `--type, -t TYPE` — Issue type (default: feature)
 - `--status, -s STATUS` — Ready/Editing/Implementing/Postponed (default: Ready)

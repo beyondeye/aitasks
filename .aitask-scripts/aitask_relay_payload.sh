@@ -10,7 +10,8 @@
 #
 # Usage:
 #   aitask_relay_payload.sh --relay-dir <session_dir> \
-#       --name <slug> --title "<title>" --priority high|medium|low \
+#       --name <slug> --title "<title>" \
+#       --priority high|medium-high|medium|medium-low|low \
 #       --effort high|medium|low --issue-type <type> \
 #       [--labels a,b,c] --description-file <path|->
 #

@@ -94,7 +94,8 @@ Batch mode (for automation):
   --name, -n NAME        Task name (required, will be sanitized)
   --desc, -d DESC        Task description
   --desc-file FILE       Read description from file (use - for stdin)
-  --priority, -p LEVEL   Priority: high, medium, low (default: medium)
+  --priority, -p LEVEL   Priority: high, medium-high, medium, medium-low, low
+                         (default: medium)
   --effort, -e LEVEL     Effort: low, medium, high (default: medium)
   --type, -t TYPE        Issue type (see aitasks/metadata/task_types.txt, default: feature)
   --status, -s STATUS    Status: Ready, Editing, Implementing, Postponed (default: Ready)
@@ -1289,7 +1290,7 @@ list_drafts() {
 # --- Step 2: Metadata Collection ---
 
 select_priority() {
-    task_levels_lines | fzf --prompt="Priority: " --height=10 --no-info --header="Select task priority"
+    task_priority_lines | fzf --prompt="Priority: " --height=10 --no-info --header="Select task priority"
 }
 
 select_effort() {
@@ -2379,8 +2380,8 @@ run_batch_mode() {
     [[ -z "$BATCH_DESC" ]] && die "Batch mode requires --desc or --desc-file"
 
     # Validate enum values
-    is_valid_task_level "$BATCH_PRIORITY" \
-        || die "Invalid priority: $BATCH_PRIORITY (must be high, medium, or low)"
+    is_valid_task_priority "$BATCH_PRIORITY" \
+        || die "Invalid priority: $BATCH_PRIORITY (must be high, medium-high, medium, medium-low, or low)"
 
     is_valid_task_level "$BATCH_EFFORT" \
         || die "Invalid effort: $BATCH_EFFORT (must be low, medium, or high)"

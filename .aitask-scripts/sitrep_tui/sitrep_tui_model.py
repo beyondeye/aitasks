@@ -538,7 +538,7 @@ def tab_counts(store: "st.TodoStore | None", checks: "dict | None" = None) -> di
 #: (heading, width) of the main list's columns; the last one takes the rest.
 #: header_text and row_text both build from it, so they align by construction.
 #: Width of the "Pri/Eff" cell: the referenced task's priority / effort,
-#: shortened (`med/med` is the widest).
+#: shortened (`med/med`, `mhi/med` and `mlo/med` are the widest).
 PRI_EFF_W = 7
 #: Width of the "Created" cell: the referenced task's creation time (t2211_9).
 #: ``YYYY-MM-DD`` (an earlier year) is the widest value.
@@ -586,7 +586,11 @@ def row_text(item: "st.Item", now: _dt.datetime, cid_w: int = COLUMNS[0][1],
 # live in the task FILE, not in the store. Read-only, never raises, and every
 # value is plain text (a hand-edited frontmatter is untrusted input).
 
+# Effort keeps three levels; priority has five (t2523), so only the priority
+# column knows `mhi` / `mlo`. A value outside a field's own vocabulary takes
+# the 3-letter fallback (a hand-typed `medium-high` effort shows `med`).
 _LEVEL_SHORT = {"high": "hi", "medium": "med", "low": "lo"}
+_PRIORITY_SHORT = {**_LEVEL_SHORT, "medium-high": "mhi", "medium-low": "mlo"}
 #: Largest frontmatter read (the head of the task file).
 _META_READ_BYTES = 64 * 1024
 
@@ -705,8 +709,8 @@ def created_text(meta: "TaskMeta | None | bool") -> str:
     return (meta.created_at if meta else "") or "unknown"
 
 
-def _short_level(value: str) -> str:
-    return _LEVEL_SHORT.get(value, (value[:3] if value else "?"))
+def _short_level(value: str, table: dict = _LEVEL_SHORT) -> str:
+    return table.get(value, (value[:3] if value else "?"))
 
 
 def pri_eff_cell(meta: "TaskMeta | None | bool") -> str:
@@ -716,7 +720,8 @@ def pri_eff_cell(meta: "TaskMeta | None | bool") -> str:
         return ""
     if meta is False:
         return "—"
-    return f"{_short_level(meta.priority)}/{_short_level(meta.effort)}"[:PRI_EFF_W]
+    return (f"{_short_level(meta.priority, _PRIORITY_SHORT)}/"
+            f"{_short_level(meta.effort)}")[:PRI_EFF_W]
 
 
 def find_task_file(root: str, task_id: str) -> "tuple | None":

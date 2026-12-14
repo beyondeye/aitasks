@@ -109,7 +109,9 @@ Build the task-creation fields from findings + answers:
 
 - **name**: slug `[a-z0-9_]`, ≤ 64 chars (e.g. `fix_login_timeout`).
 - **title**: one line, ≤ 120 chars.
-- **priority / effort**: `high|medium|low`, from severity and blast radius.
+- **priority**: `high|medium-high|medium|medium-low|low`, from severity and
+  blast radius.
+- **effort**: `high|medium|low`.
 - **issue_type**: pick from `aitasks/metadata/task_types.txt` if readable in
   this workspace; otherwise use `bug`.
 - **labels**: only labels present in `aitasks/metadata/labels.txt` if

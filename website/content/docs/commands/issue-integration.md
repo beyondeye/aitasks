@@ -22,7 +22,7 @@ Import GitHub/GitLab/Bitbucket issues as AI task files. Supports interactive sel
 4. **Issue preview** — Shows title and first 30 lines of body (truncated warning if longer). Confirm Import/Skip via fzf
 5. **Task name** — Auto-generated from issue title (lowercase, sanitized). Editable with free text entry
 6. **Labels** — Two-phase: first review each issue label individually (keep/skip via fzf), then iterative add loop (select from existing labels in `labels.txt`, add new label, or done)
-7. **Priority** — fzf selection: high, medium, low
+7. **Priority** — fzf selection: high, medium-high, medium, medium-low, low
 8. **Effort** — fzf selection: low, medium, high
 9. **Issue type** — Auto-detected from issue labels. On GitHub and GitLab a label matches only when it is exactly one of these words, ignoring case, and the first rule that matches wins: `bug` → bug; `refactor`, `refactoring`, `tech-debt`, `cleanup` → refactor; `test`, `testing`, `tests` → test; `style`, `styling`, `formatting`, `lint`, `linting` → style; `chore`, `maintenance`, `housekeeping`, `deps`, `dependencies` → chore; `documentation`, `docs` → documentation; `performance`, `perf`, `optimization` → performance; otherwise → feature
 10. **Create & commit** — Creates task file via `aitask_create.sh`, then prompts Y/n to commit to git
@@ -43,7 +43,7 @@ ait issue-import --batch --all --parent 53 --skip-duplicates
 | `--range START-END` | Import issues in a number range (e.g., 5-10) |
 | `--all` | Import all open issues |
 | `--source, -S PLATFORM` | Source platform: `github`, `gitlab`, `bitbucket` (auto-detected from git remote) |
-| `--priority, -p LEVEL` | Override priority: high, medium (default), low |
+| `--priority, -p LEVEL` | Override priority: high, medium-high, medium (default), medium-low, low |
 | `--effort, -e LEVEL` | Override effort: low, medium (default), high |
 | `--type, -t TYPE` | Override issue type (default: auto-detect from labels) |
 | `--status, -s STATUS` | Override status (default: Ready) |

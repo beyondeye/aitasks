@@ -469,11 +469,22 @@ class TaskCard(Static):
             elif total_children > 0:
                 yield Label(f"\U0001f476 {total_children} children", classes="task-info")
 
+    # Border colour per task priority (t2523: five levels). Anything else --
+    # absent, `low`, or a hand-typed unknown -- draws gray.
+    _PRIORITY_BORDER_COLORS = {
+        "high": "red",
+        "medium-high": "darkorange",
+        "medium": "yellow",
+        "medium-low": "darkkhaki",
+    }
+
     def _priority_border_color(self):
-        priority = self.task_data.metadata.get('priority', 'normal')
-        if priority == "high": return "red"
-        if priority == "medium": return "yellow"
-        return "gray"
+        priority = self.task_data.metadata.get('priority')
+        # A hand-edited value can be any YAML type (`priority: [high]`); an
+        # unhashable one would raise in the dict lookup during card mount.
+        if not isinstance(priority, str):
+            return "gray"
+        return self._PRIORITY_BORDER_COLORS.get(priority, "gray")
 
     def _idle_border_style(self):
         return "dashed" if self.is_child else "solid"

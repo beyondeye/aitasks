@@ -33,7 +33,7 @@ Detailed description of what needs to be done.
 
 | Field | Values | Description |
 |-------|--------|-------------|
-| `priority` | `high`, `medium`, `low` | Task priority for sorting |
+| `priority` | `high`, `medium-high`, `medium`, `medium-low`, `low` | Task priority for sorting |
 | `effort` | `low`, `medium`, `high` | Estimated implementation effort |
 | `depends` | `[1, 4]` | List of task numbers this depends on |
 | `xdeprepo` | project name | The one linked project this task coordinates with, as a logical name from the registry. Set with `ait create --xdeprepo` / `ait update --xdeprepo`. Setting it alone declares an intent to coordinate without blocking, and is what opts the task into paired cross-repo planning. See [Cross-repo references]({{< relref "/docs/concepts/cross-repo-references" >}}) for what a cross-repo reference is and [Cross-project dependencies]({{< relref "/docs/workflows/cross_project_dependencies" >}}) for the workflow |

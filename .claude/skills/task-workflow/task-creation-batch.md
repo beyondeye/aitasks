@@ -9,7 +9,7 @@ Creates a task using `aitask_create.sh` in batch mode.
 | `mode` | yes | `parent` or `child` |
 | `name` | yes | Short snake_case task name (will be sanitized by the script) |
 | `description` | yes | Task description content (markdown, can be multi-line) |
-| `priority` | yes | `high`, `medium`, or `low` |
+| `priority` | yes | `high`, `medium-high`, `medium`, `medium-low`, or `low` |
 | `effort` | yes | `low`, `medium`, or `high` |
 | `issue_type` | yes | `bug`, `feature`, `enhancement`, `chore`, `documentation`, `manual_verification`, `performance`, `refactor`, `style`, or `test` |
 | `labels` | yes | Comma-separated labels (e.g., `"ui,backend"`) |
