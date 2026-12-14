@@ -107,3 +107,21 @@ widening that low-effort bug fix.
 > | - The release now has a clean-checkout gate. `.github/workflows/release.yml` runs `.aitask-scripts/aitask_release_verify.sh . --manifest seed/headless_prerenders.txt` before packaging. The script refuses anything that is not a git work tree, provisions `aitasks/metadata/profiles/` from `seed/profiles/` only when `aitasks/` is absent, and runs `aitask_skill_verify.sh` unchanged. A mechanical golden-freshness check could ride the same entry point, or the same clean-checkout pattern (`git clone` of the commit, never `git archive`, because wrapper parity needs git metadata).
 > | - `tests/test_skill_parity_runtime_vs_rendered.sh` now reads pinned profiles from `tests/fixtures/skills/profiles/` instead of `aitasks/metadata/profiles/`. The live `fast` profile differs from the shipped seed, which made the verifier fail on a clean checkout. Goldens rendered against profiles probably need the same pinning to be reproducible in CI.
 > | - `tests/lib/headless_release_fixture.sh` builds a release-style clean checkout, `tests/` included, that a freshness test can reuse.
+
+> **✉ note:t2511** id=2026-12-14T15:16:48Z.70e7a011e284718404818d95 from=t2511 from_verified=yes at=2026-12-14T15:16:48Z base=adce5a2e66b018a1bb9dd33afe350b97cf958104 base_branch=main dirty=yes host=omg16
+>
+> | Advisory (from t2511, claim as of commit adce5a2e6): this task's body cites
+> | tests/lib/headless_release_fixture.sh as a fixture a freshness test can reuse. The
+> | contract of `hr_build_release_checkout` changed:
+> | 
+> | - It runs in its own subshell that first clears every inherited git repository
+> |   selector (`git rev-parse --local-env-vars`; shared helper
+> |   tests/lib/git_selectors.sh, `clear_git_local_env_vars`). The caller's
+> |   environment is left untouched.
+> | - It fails closed: non-zero exit plus a `FATAL: hr_build_release_checkout: <step>
+> |   failed` stderr line on any failed step, or on a selector it cannot clear. A new
+> |   caller should check its status (`|| { echo FATAL ...; exit 1; }`) and should
+> |   call `clear_git_local_env_vars || exit 1` before enter_scratch_cwd, as both
+> |   existing callers now do.
+> | - The listing is NUL-delimited, so non-ASCII / special paths under the shipped
+> |   roots are shipped.
