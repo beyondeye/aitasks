@@ -3,10 +3,11 @@ priority: medium
 effort: high
 depends: []
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [shadow, shadow-concern, minimonitor]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-14 12:05
-updated_at: 2026-12-14 12:05
+updated_at: 2026-12-14 12:25
 ---
 
 ## Goal
