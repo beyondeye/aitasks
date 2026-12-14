@@ -3,13 +3,14 @@ priority: medium
 effort: low
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [frozen_agents, tmux]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2462
 followup_kind: upstream_defect
 created_at: 2026-12-11 14:57
-updated_at: 2026-12-11 14:57
+updated_at: 2026-12-14 13:29
 ---
 
 ## Origin
