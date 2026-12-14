@@ -101,3 +101,14 @@ one slice of it. The rules every slice must respect:
 > | and should settle name and encoding with the user.
 > | 
 > | For this task specifically: any place resolve / final-status would report landed-ness reads the single record and its state, not a separate integration_landed key.
+
+> **✉ note:t2510_1** id=2026-12-14T16:09:08Z.3ce32d5cc814a87ee370a1ac from=t2510_1 from_verified=yes at=2026-12-14T16:09:08Z base=b505c740cccb060bc5300c59c6956b4867c3d41a base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2510_1 (integration frontmatter fields). As of this note the code is committed as 88e96b9a0 on branch aitask/t2510_1_integration_frontmatter_fields; it reaches main when t2510_1's Step 9 merge runs.
+> | 
+> | - Read the mode ONLY through `integration_state <task_file>` (.aitask-scripts/lib/integration_fields.sh, source lazily after task_utils.sh). It parses with lib/task_yaml (never a line reader) and prints exactly one line: NONE | DECLARED:<branch>|<base>|<target> | LANDING:<intent|landed>|<sha>|<ts>|<branch>|<base>|<target> | INCONSISTENT:<reason> | UNREADABLE:<reason>.
+> | - INCONSISTENT and UNREADABLE are never NONE, never "free", never "landed": the resolver should refuse with the reason (fix = human edit through the setters). UNREADABLE:parser_unavailable means no python3/PyYAML.
+> | - DECLARED/LANDING already passed `git check-ref-format --branch` on all three names (HEAD etc. come back INCONSISTENT:malformed_branch:<field>).
+> | - Reusable helpers: `ait_task_data_is_legacy` (legacy = <main root>/aitasks is a real dir) and `integration_setter_gate` (legacy refusal first, then AIT_INTEGRATION_PREVIEW=1).
+> | - Fields are parent-only; a declaration on a child file classifies as INCONSISTENT:declared_on_child; a declaration plus xdeprepo is INCONSISTENT:cross_repo.
+> | Details: "Notes for sibling tasks" in aiplans/archived/p2510/p2510_1_*.md once archived.
