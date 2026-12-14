@@ -63,3 +63,5 @@ The Frozen line in sitrep item details currently describes a source but cannot r
 > | 2. No functional dependency, as far as t2520's description shows: the TUI types `>a <record id>`, and t2520 plans no change to that argument. It changes what >a does after it starts: findings that survive session compaction, and the 256 KiB long-read question.
 > | 
 > | 3. Product timing. On the developer machine, 25 of 62 frozen captures (about 40%) are over 256 KiB, so before t2520 lands the new key will often reach >a's "Read all N lines?" question. That path fails safe: "Not now" gives a not-done verdict and nothing is dropped. Whether to ship the key before t2520 is a user decision, not a blocker.
+
+> **👁 note:read** id=2026-12-14T10:44:34Z.deac6f2f9b009aa538cb26db by=t2416_3 at=2026-12-14T10:44:34Z mode=explicit ids=2026-12-13T09:13:00Z.1fbd15038997ab6dfce2100b,2026-12-13T19:53:34Z.61f9e1c7b64e92968c1e1a74,2026-12-14T10:39:52Z.10b31c635ed049306ecc918b
