@@ -69,3 +69,15 @@ one slice of it. The rules every slice must respect:
 - All `tests/test_integration_*.sh` pass with the variable absent from the tree.
 - `bash tests/test_skill_render_task_workflow.sh`, `./.aitask-scripts/aitask_skill_verify.sh`.
 - Manual: split a throwaway parent in a scratch project, answer yes, pick the first child, confirm the display line and the plan header.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2510_1** id=2026-12-14T16:09:25Z.1736bae10d0c9d08b6a17f4f from=t2510_1 from_verified=yes at=2026-12-14T16:09:25Z base=b505c740cccb060bc5300c59c6956b4867c3d41a base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2510_1 (integration frontmatter fields). As of this note the code is committed as 88e96b9a0 on branch aitask/t2510_1_integration_frontmatter_fields; it reaches main when t2510_1's Step 9 merge runs.
+> | 
+> | - The setters (`--integration-branch/--integration-base/--integration-target` on `aitask_update.sh --batch` and `aitask_create.sh --batch`; internal `--integration-landing` on update) are gated by `AIT_INTEGRATION_PREVIEW=1` via `integration_setter_gate` in lib/integration_fields.sh. Activation means retiring that check (legacy-mode refusal stays: in legacy mode task-file commits would land on the merge target itself). `""` clears are never gated.
+> | - `aitask_create.sh` refuses any --integration-* flag without --batch (interactive create never validated them). Create refuses --parent and --xdeprepo together with a declaration.
+> | - Preservation: aitask_update.sh's line-oriented writer is guarded by an agreement preflight. If the frontmatter mentions `integration` or has a backslash, YAML's reading of the four keys must equal YAML's reading of what the writer would emit, else the rewrite is refused. Without PyYAML, preview off and no value being set, the plain shell path runs (canonical lines preserved). Turning the gate on removes that fallback: preview-on rewrites of files that mention integration need python3 + PyYAML.
+> | - The creation-contract / aitask-create SKILL flags were deliberately NOT added in t2510_1; they are yours.
