@@ -21,6 +21,29 @@ model_registration_hint() {
     esac
 }
 
+# model_row_identity <models_file> <model_name> — ONE read of the registry
+# that both validates the model and names its identity. Prints `MISSING` when
+# no row is named <model_name>, else `FOUND:<cli_id>`, the cli_id empty when
+# the name's rows disagree or carry none usable (one without control
+# characters). Returns non-zero when the file cannot be read.
+#
+# The writers pass the cli_id as --cli-id, so a forwarding record a model rename
+# left on aitask-stats (t2342) routes the write to the model's new name; an
+# empty cli_id means the write is never routed. The check and the identity must
+# come from the same read: a rename swapping the registry between two reads
+# would validate the old row and then find no identity for it, and the write
+# would land, unrouted, under the old name.
+model_row_identity() {
+    jq -r --arg model "$2" '
+        [.models[] | select(.name == $model)] as $rows
+        | if ($rows | length) == 0 then "MISSING" else
+            "FOUND:" + ([$rows[].cli_id | strings
+                         | select(length > 0 and (test("[[:cntrl:]]") | not))]
+                        | unique | if length == 1 then .[0] else "" end)
+          end
+    ' "$1"
+}
+
 # Out-param of model_stats_write (a global, because the caller must not run the
 # function in $( ): the CLI's stderr has to reach the caller's stderr).
 MODEL_STATS_LINE=""

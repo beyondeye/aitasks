@@ -317,6 +317,65 @@ assert_contains "usage: opencode hint names /aitask-refresh-code-models" "/aitas
 assert_not_contains "usage: opencode hint does not offer add-model as the route" "register it with /aitask-add-model" "$out_oc"
 rm -rf "$TFB"
 
+echo "--- Test routing: a renamed model's write lands under its new name (t2342) ---"
+# The writer passes the registry row's cli_id (--cli-id), so the forwarding
+# record a rename left on aitask-stats routes this write to the new name.
+TR="$(setup_repo)"
+cli_tr="$(jq -r '.models[] | select(.name == "opus4_6") | .cli_id' "$TR/aitasks/metadata/models_claudecode.json")"
+(cd "$TR" && python3 ./.aitask-scripts/aitask_model_stats.py rename-model --agent claudecode \
+    --from opus4_6 --to opus_next --cli-id "$cli_tr" --root "$TR" >/dev/null)
+out_tr=$(usage "$TR" --skill pick --date 2026-03-11 2>&1)
+assert_contains "usage routing: the line still names the validated model" "UPDATED:claudecode/opus4_6:pick:1" "$out_tr"
+assert_eq "usage routing: the write is under the new name" "1" \
+    "$(git -C "$TR" show refs/heads/aitask-stats:claudecode.json | jq -r '.models.opus_next.usagestats.pick.all_time.runs // 0')"
+assert_eq "usage routing: nothing under the old name" "false" \
+    "$(git -C "$TR" show refs/heads/aitask-stats:claudecode.json | jq -r '.models | has("opus4_6")')"
+rm -rf "$TR"
+
+echo "--- Test routing race: the registry is renamed right after the writer reads it (t2342) ---"
+# A jq shim swaps in the renamed registry (opus4_6 -> opus_next, same cli_id)
+# right after the writer's first read of it. The writer must take the row's
+# check AND its cli_id from that one read, so the write still routes.
+TS="$(setup_repo)"
+cli_ts="$(jq -r '.models[] | select(.name == "opus4_6") | .cli_id' "$TS/aitasks/metadata/models_claudecode.json")"
+(cd "$TS" && python3 ./.aitask-scripts/aitask_model_stats.py rename-model --agent claudecode \
+    --from opus4_6 --to opus_next --cli-id "$cli_ts" --root "$TS" >/dev/null)
+mkdir -p "$TS/bin"
+REAL_JQ_TS="$(command -v jq)"
+cat > "$TS/bin/jq" <<EOF_JQ
+#!/usr/bin/env bash
+"$REAL_JQ_TS" "\$@"; rc=\$?
+case "\$*" in
+    *models_claudecode.json*)
+        if [[ ! -e "$TS/swapped" ]]; then
+            touch "$TS/swapped"
+            "$REAL_JQ_TS" '(.models[] | select(.name == "opus4_6") | .name) = "opus_next"' \
+                "$TS/aitasks/metadata/models_claudecode.json" > "$TS/renamed.json"
+            mv "$TS/renamed.json" "$TS/aitasks/metadata/models_claudecode.json"
+        fi ;;
+esac
+exit \$rc
+EOF_JQ
+chmod +x "$TS/bin/jq"
+out_ts=$(PATH="$TS/bin:$PATH" usage "$TS" --skill pick --date 2026-03-11 2>&1)
+assert_contains "usage race: recorded" "UPDATED:claudecode/opus4_6:pick:1" "$out_ts"
+assert_eq "usage race: the shim did swap the registry" "yes" "$([[ -e "$TS/swapped" ]] && echo yes || echo no)"
+assert_eq "usage race: the write routed to the new name" "1" \
+    "$(git -C "$TS" show refs/heads/aitask-stats:claudecode.json | jq -r '.models.opus_next.usagestats.pick.all_time.runs // 0')"
+assert_eq "usage race: nothing under the old name" "false" \
+    "$(git -C "$TS" show refs/heads/aitask-stats:claudecode.json | jq -r '.models | has("opus4_6")')"
+rm -rf "$TS"
+
+echo "--- Test cli_id with a space: a registered alias still records ---"
+TA="$(setup_repo)"
+jq '(.models[] | select(.name == "opus4_6") | .cli_id) = "custom alias"' \
+    "$TA/aitasks/metadata/models_claudecode.json" > "$TA/alias.json"
+mv "$TA/alias.json" "$TA/aitasks/metadata/models_claudecode.json"
+out_ta=$(usage "$TA" --skill pick --date 2026-03-11 2>&1); rc_ta=$?
+assert_exit_zero_rc "usage: alias cli_id exits 0" "$rc_ta"
+assert_contains "usage: alias cli_id recorded" "UPDATED:claudecode/opus4_6:pick:1" "$out_ta"
+rm -rf "$TA"
+
 # =====================================================================
 # The bridge to the stats CLI (lib/verified_update_lib.sh model_stats_write)
 # =====================================================================

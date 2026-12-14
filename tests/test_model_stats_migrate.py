@@ -671,6 +671,57 @@ class TestNoRemote(NoRemoteBase):
         self.assertEqual((wt / REG).read_bytes(), edited)
 
 
+class TestRenamedRecords(NoRemoteBase):
+    """The absorb keeps a model rename's forwarding records and routes a legacy
+    row whose cli_id matches one, as a counter write would (t2342)."""
+
+    def test_absorb_keeps_the_map_and_routes_the_legacy_row(self):
+        other = {"name": "sonnet", "cli_id": "claude-sonnet", "usagestats": {"pick": usage(2)}}
+        root, _ = self.local_project(registry(runs=3, extra_rows=[other]))
+        # opus was renamed to opus_next on the stats branch (its registry row is
+        # still named opus here); sonnet's record is for another cli_id.
+        path = mss.agent_path("claudecode")
+
+        def render(read):
+            blob = mss.parse_blob(read(path))
+            blob, _ = mss.move_model(blob, "opus", "opus_next", "claude-opus")
+            blob, _ = mss.move_model(blob, "sonnet", "sonnet_x", "claude-other")
+            return {path: mss.render_blob(blob)}, None
+
+        mss.write(root, render, message="renames")
+        out = self.migrate(root)
+        self.assertTrue(out[0].startswith("MIGRATED:"), out)
+        top = ors.toplevel(root)
+        blob = mss.parse_blob(ors.read_file(top, ors.resolve(top, mss.L_REF), path))
+        self.assertEqual(blob["renamed"]["opus"], {"to": "opus_next", "cli_id": "claude-opus"})
+        self.assertEqual(blob["models"]["opus_next"]["usagestats"]["pick"]["all_time"]["runs"], 3)
+        self.assertNotIn("opus", blob["models"])
+        self.assertEqual(blob["models"]["sonnet"]["usagestats"]["pick"]["all_time"]["runs"], 2)
+
+
+class TestRenamedIdentityFromTheCountingRow(NoRemoteBase):
+    """Two rows share a name: model B's counters with B's cli_id, then model A's
+    row with no counters. A's forwarding record must not route B's runs."""
+
+    def test_later_row_without_counters_lends_no_identity(self):
+        b_row = {"name": "dup", "cli_id": "model-b", "usagestats": {"pick": usage(7)}}
+        a_row = {"name": "dup", "cli_id": "model-a", "notes": "n"}
+        root, _ = self.local_project(registry(runs=1, extra_rows=[b_row, a_row]))
+        path = mss.agent_path("claudecode")
+
+        def render(read):
+            blob, _ = mss.move_model(mss.parse_blob(read(path)), "dup", "dup_a", "model-a")
+            return {path: mss.render_blob(blob)}, None
+
+        mss.write(root, render, message="rename A")
+        out = self.migrate(root)
+        self.assertTrue(out[0].startswith("MIGRATED:"), out)
+        top = ors.toplevel(root)
+        blob = mss.parse_blob(ors.read_file(top, ors.resolve(top, mss.L_REF), path))
+        self.assertNotIn("dup_a", blob["models"])
+        self.assertEqual(blob["models"]["dup"]["usagestats"]["pick"]["all_time"]["runs"], 7)
+
+
 class TestStripScratchHygiene(NoRemoteBase):
     """The no-remote strip leaves nothing in TMPDIR on any exit route (t2319).
 

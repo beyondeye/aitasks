@@ -20,6 +20,8 @@ source "$SCRIPT_DIR/lib/terminal_compat.sh"
 source "$SCRIPT_DIR/lib/atomic_write.sh"
 # shellcheck source=lib/registry_cas.sh
 source "$SCRIPT_DIR/lib/registry_cas.sh"
+# shellcheck source=lib/python_resolve.sh
+source "$SCRIPT_DIR/lib/python_resolve.sh"
 
 # --- Constants ---
 METADATA_DIR="${TASK_DIR:-aitasks}/metadata"
@@ -319,9 +321,11 @@ $reserved_existing
 #   (d) a cli_id repeats in the registry under different names (the merge keeps
 #       one row and drops the other).
 # One matching row per side, and the cli_id-keyed rename (registry
-# legacy_name/<id> -> discovered derived_name/<id>), break none of these.
-# The advice never says to rename: renaming or removing a row does not move the
-# aitask-stats history recorded under its name.
+# legacy_name/<id> -> discovered derived_name/<id>), break none of these: that
+# rename is the one case this refresh moves the aitask-stats history for itself
+# (move_stats_history below, before the registry swap).
+# The advice never says to rename by hand: renaming or removing a row does not
+# move the aitask-stats history recorded under its name.
 
 # collision_guard_message <registry_file> — print the refusal message when any
 # of (a)-(d) holds; print nothing when clean. <registry_file> may be "" (no
@@ -373,17 +377,304 @@ collision_guard_message() {
     ' <<< "$discovered"
 }
 
-reserved_msg="$(reserved_guard_message "$METADATA_FILE")" || die "Failed to read $METADATA_FILE"
+# --- Registry snapshot ---
+# Every preflight decision (both guards, the pre-write merge and dry-run, and
+# the history renames) reads ONE copy of the registry, so the rename tuples the
+# history moves act on come from exactly the rows the guards checked. Writers
+# replace the file by rename, so the copy is one consistent version. Before each
+# history move the live file must still equal it (move_stats_history), and the
+# swap re-runs every check on its own snapshot (render_refresh).
+REG_SNAPSHOT=""
+trap 'rm -f -- ${REG_SNAPSHOT:+"$REG_SNAPSHOT"}' EXIT
+if [[ -e "$METADATA_FILE" ]]; then
+    REG_SNAPSHOT="$(mktemp "${TMPDIR:-/tmp}/ait_opencode_registry.XXXXXX")" \
+        || die "Failed to create a temporary file"
+    cp -- "$METADATA_FILE" "$REG_SNAPSHOT" || die "Failed to read $METADATA_FILE"
+fi
+
+reserved_msg="$(reserved_guard_message "$REG_SNAPSHOT")" || die "Failed to read $METADATA_FILE"
 if [[ -n "$reserved_msg" ]]; then
     die "$reserved_msg"
 fi
-collision_msg="$(collision_guard_message "$METADATA_FILE")" || die "Failed to read $METADATA_FILE"
+collision_msg="$(collision_guard_message "$REG_SNAPSHOT")" || die "Failed to read $METADATA_FILE"
 if [[ -n "$collision_msg" ]]; then
     die "$collision_msg"
 fi
 
+# --- Stats history of renamed rows (t2342) ---
+# The cli_id-keyed rename in merge_with_existing (registry legacy_name/<id> ->
+# discovered derived_name/<id>) moves the row's inline fields with it. Its
+# usage/verification history lives on the aitask-stats branch, keyed by the
+# model name, so it is moved too: `aitask_model_stats.py rename-model` moves the
+# counters and records an identity-bound forwarding (old -> new for <id>) in one
+# leased commit, which also routes a writer that validated the old name before
+# the registry swap. The stats move runs FIRST and the registry swap second; the
+# two are never atomic, and every interrupted state is finished by a re-run
+# (aidocs/framework/model_stats_store.md, "Renames").
+
+# history_renames <registry_file> — print `old<TAB>new<TAB>cli_id` for every
+# discovered model whose derived name is not in <registry_file> while one of
+# its rows holds the model's cli_id under another name (the rename
+# merge_with_existing makes). <registry_file> may be "" (no registry yet).
+history_renames() {
+    local registry_file="$1"
+    [[ -n "$registry_file" && -f "$registry_file" ]] || return 0
+    jq -r --slurpfile regdoc "$registry_file" '
+        ($regdoc[0].models // []) as $reg |
+        ($reg | map(.name)) as $names |
+        .[] | . as $d |
+        select(($names | index($d.name)) == null) |
+        ($reg | map(select((.cli_id | type) == "string" and .cli_id == $d.cli_id
+                           and .name != $d.name)) | first) as $row |
+        select($row != null) |
+        "\($row.name)\t\($d.name)\t\($d.cli_id)"
+    ' <<< "$discovered"
+}
+
+# The history moves this run recorded, as history_renames lines (each with a
+# trailing newline). STATS_STORE is `git`, `none` when the registry is provably
+# not in a git repository (no aitask-stats branch exists to move anything on),
+# or `unknown` when git could not answer for a path that looks like one.
+MOVED_RENAMES=""
+STATS_STORE="git"
+
+# git_marker_above <dir> — whether <dir> (physically) or any parent holds a
+# `.git` entry, or GIT_DIR is set: the evidence that a failed git probe is a
+# failure, not a non-git directory. An unresolvable <dir> counts as git (the
+# caller then stops rather than skip a history move).
+git_marker_above() {
+    local d
+    [[ -n "${GIT_DIR:-}" ]] && return 0
+    d="$(cd "$1" 2>/dev/null && pwd -P)" || return 0
+    while :; do
+        [[ -e "$d/.git" ]] && return 0
+        [[ "$d" == "/" ]] && return 1
+        d="$(dirname "$d")"
+    done
+}
+
+# detect_stats_store — set STATS_STORE from the registry's location.
+detect_stats_store() {
+    local probe="" rc=0
+    probe="$(git -C "$METADATA_DIR" rev-parse --is-inside-work-tree 2>/dev/null)" || rc=$?
+    if (( rc == 0 )) && [[ "$probe" == "true" ]]; then
+        STATS_STORE="git"
+    elif git_marker_above "$METADATA_DIR"; then
+        STATS_STORE="unknown"
+    else
+        STATS_STORE="none"
+    fi
+}
+
+# tuple_listed <list> <line> — whether <line> is one of <list>'s lines.
+tuple_listed() {
+    [[ $'\n'"$1" == *$'\n'"$2"$'\n'* ]]
+}
+
+# earlier_rows_sentence — what this run already changed on the stats branch.
+earlier_rows_sentence() {
+    if [[ -z "$MOVED_RENAMES" ]]; then
+        echo "No earlier row of this run changed the stats branch."
+        return 0
+    fi
+    local old new cli list=""
+    while IFS=$'\t' read -r old new cli; do
+        [[ -n "$old" ]] || continue
+        list+="${list:+, }$old -> $new"
+    done <<< "$MOVED_RENAMES"
+    echo "Already recorded in this run (kept; the re-run finishes them): $list."
+}
+
+# abs_common_dir <dir> — the absolute physical git common dir of <dir>'s
+# repository, or nothing. git prints it relative to the directory it ran in
+# (`.git` at a top level, absolute from a linked worktree), so it is resolved
+# inside that same directory, never against the caller's cwd.
+abs_common_dir() {
+    (
+        cd "$1" 2>/dev/null || exit 0
+        common="$(git rev-parse --git-common-dir 2>/dev/null)" || exit 0
+        [[ -n "$common" ]] || exit 0
+        cd "$common" 2>/dev/null && pwd -P
+    ) || true
+}
+
+# owning_project_root — the root of the project that owns this registry: the
+# directory holding its `ait` whose repository shares the registry's git
+# common dir (the clone whose aitask-stats branch the move used). Nothing when
+# it cannot be established.
+owning_project_root() {
+    local md_abs reg_common cand
+    md_abs="$(cd "$METADATA_DIR" 2>/dev/null && pwd -L)" || return 0
+    reg_common="$(abs_common_dir "$METADATA_DIR")"
+    [[ -n "$reg_common" ]] || return 0
+    # 1. The lexical layout <root>/<TASK_DIR>/metadata (also the .aitask-data
+    #    worktree, reached through the aitasks symlink); 2. the clone the
+    #    registry's repository belongs to (a symlink into a separate clone).
+    for cand in "$(dirname "$(dirname "$md_abs")")" "$(dirname "$reg_common")"; do
+        if [[ -x "$cand/ait" && "$(abs_common_dir "$cand")" == "$reg_common" ]]; then
+            echo "$cand"
+            return 0
+        fi
+    done
+    return 0
+}
+
+# project_command <verb> — a shell-safe `cd <owning root> && ./ait <verb>`, or
+# the instruction to run it in the owning project when its root is unknown.
+project_command() {
+    local root
+    root="$(owning_project_root)"
+    if [[ -n "$root" ]]; then
+        printf 'cd %q && ./ait %s' "$root" "$1"
+    else
+        printf "run './ait %s' from the project that owns %s" "$1" "$METADATA_FILE"
+    fi
+}
+
+# adopt_command <old> <new> <cli_id> <--adopt-source|--adopt-destination> —
+# the shell-safe rename-model command a refusal prints. It carries the same
+# explicit store root as the automatic move, so it never depends on the cwd.
+adopt_command() {
+    local py md_abs cmd
+    py="$(resolve_python)"
+    md_abs="$(cd "$METADATA_DIR" 2>/dev/null && pwd -P)" || md_abs="$METADATA_DIR"
+    cmd="$(printf '%q ' "${py:-python3}" "$SCRIPT_DIR/aitask_model_stats.py" rename-model \
+        --agent opencode --from "$1" --to "$2" --cli-id "$3" "$4" --root "$md_abs")"
+    echo "${cmd% }"
+}
+
+# rename_refusal_message <kind> <old> <new> <cli_id> — the refusal for an
+# ownership the stats store could not prove (model_stats_store.move_model).
+# A printed command is never a message's last line: die appends a colour reset
+# there, which a captured or copied command would carry into its last argument.
+rename_refusal_message() {
+    local kind="$1" old="$2" new="$3" cli="$4" msg
+    msg="Refusing to rename $old -> $new ($cli) in $METADATA_FILE: the registry was not written, and this row's aitask-stats history was not changed.
+$(earlier_rows_sentence)"
+    case "$kind" in
+        destination)
+            msg+="
+$new already has aitask-stats history that cannot be attributed to $cli.
+  If that history is this model's, adopt it, then re-run this refresh:
+    $(adopt_command "$old" "$new" "$cli" --adopt-destination)
+  If it belongs to a removed model, it must be resolved by hand first (aidocs/framework/model_stats_store.md, \"Renames\"); the refresh stays refused until then."
+            ;;
+        source)
+            msg+="
+$old was renamed to $new earlier, and history recorded under $old since then cannot be attributed to $cli.
+  First sync the owning project, then re-run this refresh: if its registry was stale, the rename disappears after the sync:
+    $(project_command sync)
+  If the refresh still refuses and the history is this model's (written by an older framework version), adopt it:
+    $(adopt_command "$old" "$new" "$cli" --adopt-source)
+  Then re-run this refresh."
+            ;;
+    esac
+    printf '%s\n' "$msg"
+}
+
+# registry_still_snapshot — the live registry still equals REG_SNAPSHOT.
+registry_still_snapshot() {
+    if [[ -n "$REG_SNAPSHOT" ]]; then
+        cmp -s -- "$REG_SNAPSHOT" "$METADATA_FILE"
+    else
+        [[ ! -e "$METADATA_FILE" ]]
+    fi
+}
+
+# move_stats_history — move the history of every rename REG_SNAPSHOT implies,
+# one leased stats commit per row. Dies (registry untouched) on anything but a
+# recorded move; sets MOVED_RENAMES / STATS_STORE.
+move_stats_history() {
+    local renames py idx=0 old new cli out hook="${AIT_OPENCODE_BEFORE_MOVE_HOOK:-}"
+    detect_stats_store
+    renames="$(history_renames "$REG_SNAPSHOT")" || die "Failed to read $METADATA_FILE"
+    [[ -n "$renames" ]] || return 0
+    case "$STATS_STORE" in
+        none)
+            info "$METADATA_DIR is not in a git repository: no aitask-stats history to move for the renamed rows"
+            return 0
+            ;;
+        unknown)
+            die "Could not tell whether $METADATA_DIR is in a git work tree ('git rev-parse --is-inside-work-tree' failed there, yet a .git entry is on its path), so the aitask-stats history of the renamed rows cannot be moved. Nothing was written; fix git there and re-run."
+            ;;
+    esac
+    py="$(resolve_python)"
+    [[ -n "$py" ]] || die "Python 3 is required to move the aitask-stats history of renamed rows (run 'ait setup'). Nothing was written."
+    while IFS=$'\t' read -r old new cli; do
+        [[ -n "$old" ]] || continue
+        idx=$((idx + 1))
+        if [[ -n "$hook" ]]; then
+            # Test seam (mirrors AIT_CAS_BEFORE_SWAP_HOOK): runs right before
+            # this move's identity check.
+            AIT_OPENCODE_MOVE_INDEX="$idx" bash "$hook" >&2 \
+                || die "AIT_OPENCODE_BEFORE_MOVE_HOOK failed"
+        fi
+        # The tuple is only as good as the registry it came from.
+        if ! registry_still_snapshot; then
+            if [[ -z "$MOVED_RENAMES" ]]; then
+                die "$METADATA_FILE changed during the refresh, before any history was moved. Nothing was written; re-run the refresh."
+            fi
+            die "$METADATA_FILE changed during the refresh; the remaining history moves were not made and the registry was not written. $(earlier_rows_sentence) Re-run the refresh."
+        fi
+        out="$("$py" "$SCRIPT_DIR/aitask_model_stats.py" rename-model --agent=opencode \
+            --from="$old" --to="$new" --cli-id="$cli" --root="$METADATA_DIR")" || true
+        case "$out" in
+            RENAMED:*|RENAME_DONE:*)
+                MOVED_RENAMES+="$old"$'\t'"$new"$'\t'"$cli"$'\n'
+                info "aitask-stats history of $old moved to $new ($cli): ${out#*|}"
+                ;;
+            RENAME_HELD:*)
+                die "Refusing to rename $old -> $new ($cli) in $METADATA_FILE yet: its aitask-stats history move is recorded locally but cannot be published to origin (${out##*|}). The registry was not written.
+$(earlier_rows_sentence)
+  Publish the stats branch:
+    $(project_command setup)
+  Then re-run this refresh with the same TASK_DIR."
+                ;;
+            STATS_ERROR:destination_owner_unproven:*)
+                die "$(rename_refusal_message destination "$old" "$new" "$cli")"
+                ;;
+            STATS_ERROR:source_owner_unproven:*)
+                die "$(rename_refusal_message source "$old" "$new" "$cli")"
+                ;;
+            *)
+                die "Could not move the aitask-stats history of $old -> $new ($cli): ${out:-no output}. The registry was not written.
+$(earlier_rows_sentence) Re-run the refresh."
+                ;;
+        esac
+    done <<< "$renames"
+}
+
+# final_rename_message <registry_file> — at the swap: refuse a rename this run
+# did not move, and a moved rename the registry no longer makes (unless a
+# concurrent refresh completed it: <new> holds the cli_id and nothing else does).
+final_rename_message() {
+    local file="$1" final line old new cli
+    final="$(history_renames "$file")" || return 1
+    while IFS= read -r line; do
+        [[ -n "$line" ]] || continue
+        if ! tuple_listed "$MOVED_RENAMES" "$line"; then
+            IFS=$'\t' read -r old new cli <<< "$line"
+            printf '%s\n' "Refusing to update $METADATA_FILE: it changed during the refresh and now renames $old -> $new ($cli), whose aitask-stats history this run did not move. The registry was not swapped; re-run the refresh. $(earlier_rows_sentence)"
+            return 0
+        fi
+    done <<< "$final"
+    while IFS=$'\t' read -r old new cli; do
+        [[ -n "$old" ]] || continue
+        tuple_listed "$final"$'\n' "$old"$'\t'"$new"$'\t'"$cli" && continue
+        if jq -e --arg n "$new" --arg c "$cli" '
+                (.models // []) as $m
+                | ($m | any(.name == $n and .cli_id == $c))
+                  and ($m | all(.cli_id != $c or .name == $n))' "$file" >/dev/null 2>&1; then
+            continue
+        fi
+        printf '%s\n' "Refusing to update $METADATA_FILE: it changed during the refresh. The aitask-stats history of $old was already recorded under $new for $cli, but the registry no longer makes that rename. The registry was not swapped; re-run the refresh so it starts from the current registry."
+        return 0
+    done <<< "$MOVED_RENAMES"
+    return 0
+}
+
 # --- Merge with existing ---
-merged=$(merge_with_existing "$discovered" "$METADATA_FILE")
+merged=$(merge_with_existing "$discovered" "$REG_SNAPSHOT")
 
 unavailable_count=$(jq '
     .models | map(select(.status == "unavailable")) | length
@@ -407,17 +698,29 @@ if [[ "$DRY_RUN" == "true" ]]; then
         end
     ' <<< "$merged"
 
+    dry_renames="$(history_renames "$REG_SNAPSHOT")"
+    if [[ -n "$dry_renames" ]]; then
+        echo ""
+        while IFS=$'\t' read -r old new cli; do
+            echo "  [RENAME] $old -> $new ($cli): its aitask-stats history moves too (ownership of existing history under $new is checked on the real run)"
+        done <<< "$dry_renames"
+    fi
+
     echo ""
     info "Total: $total_count models ($model_count active, $unavailable_count unavailable)"
     exit 0
 fi
+
+move_stats_history
 
 # --- Write output ---
 # Render for ait_cas_rewrite: re-merge from the snapshot it hands us. Runs once
 # per attempt, so a row a concurrent writer changed is merged, never erased.
 # Must return, never die (registry_cas.sh); GUARD_MSG tells the caller why.
 # Both guards re-run on every snapshot, so a guarded row a concurrent writer
-# lands between the pre-write check and the swap is still refused.
+# lands between the pre-write check and the swap is still refused; so does the
+# rename check (final_rename_message), so no rename is swapped in whose history
+# this run did not move.
 #
 # RENDERED_REGISTRY keeps the exact bytes this render produced. ait_atomic_render
 # runs the render in this shell ("$@" > tmp), and each retry overwrites it, so
@@ -432,6 +735,13 @@ render_refresh() {
     [[ -z "$GUARD_MSG" ]] || return 1
     GUARD_MSG="$(collision_guard_message "$1")" || return 1
     [[ -z "$GUARD_MSG" ]] || return 1
+    # The renames this snapshot implies must be exactly the history moves this
+    # run made (no store, no moves: only the proven non-git fallback accepts
+    # them all; an undetermined store refuses like a git one).
+    if [[ "$STATS_STORE" != "none" ]]; then
+        GUARD_MSG="$(final_rename_message "$1")" || return 1
+        [[ -z "$GUARD_MSG" ]] || return 1
+    fi
     merged="$(merge_with_existing "$discovered" "$1")" || return 1
     # Consistent formatting: 2-space indent, sorted by name
     rendered="$(jq --indent 2 '.models |= sort_by(.name)' <<< "$merged")" || return 1
@@ -461,6 +771,9 @@ unavailable_count=$(jq '
 ' <<< "$merged")
 total_count=$(jq '.models | length' <<< "$merged")
 success "Updated $METADATA_FILE ($total_count models: $model_count active, $unavailable_count unavailable)"
+if [[ -n "$MOVED_RENAMES" ]]; then
+    info "Renamed rows carry their aitask-stats history now: commit $METADATA_FILE. If this registry change is discarded, re-run the refresh to finish the rename."
+fi
 
 # --- Sync to seed if requested ---
 # The seed never carries stats counters (t1912_5): they live on the

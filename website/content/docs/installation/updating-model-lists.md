@@ -42,6 +42,8 @@ bash .aitask-scripts/aitask_opencode_models.sh --sync-seed
 
 The helper preserves `verified` scores and the `unavailable` status marker on models the local CLI cannot currently see. `--sync-seed` leaves any usage and score counters out of the seed copy.
 
+When OpenCode reports a model you already have under a new name, the helper renames its row and moves the model's usage and score history to the new name. Sometimes the run stops before it renames any row: for example, when that history cannot be published to your git remote yet, or when the new name already holds history the helper cannot attribute to this model. The message says what to do. Do that, run the helper again, then commit `aitasks/metadata/models_opencode.json`.
+
 ## Adding a single known model
 
 When you already know a model's `cli_id` (e.g., a vendor just announced a specific variant), skip web research and use [`/aitask-add-model`]({{< relref "/docs/skills/aitask-add-model" >}}):

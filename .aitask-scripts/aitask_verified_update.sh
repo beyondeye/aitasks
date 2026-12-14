@@ -167,13 +167,20 @@ models_file_for_agent() {
 }
 
 # Read-only: the registry decides which models exist; nothing here writes it.
+# The validated row's cli_id, set by ensure_model_exists from the same read.
+MODEL_ROW_CLI_ID=""
 ensure_model_exists() {
     local models_file="$1"
     local model_name="$2"
 
-    if ! jq -e --arg model "$model_name" 'any(.models[]; .name == $model)' "$models_file" >/dev/null; then
+    local found=""
+    # One read gives both the check and the row's cli_id (MODEL_ROW_CLI_ID):
+    # see model_row_identity in lib/verified_update_lib.sh.
+    found="$(model_row_identity "$models_file" "$model_name")" || found=""
+    if [[ "$found" != FOUND:* ]]; then
         die "Model '$model_name' not found in $models_file — $(model_registration_hint "$PARSED_AGENT"), then re-run. Nothing was recorded."
     fi
+    MODEL_ROW_CLI_ID="${found#FOUND:}"
 }
 
 main() {
@@ -192,6 +199,7 @@ main() {
 
     local args=(--agent "$PARSED_AGENT" --model "$PARSED_MODEL" --skill "$SKILL_NAME" --score "$SCORE")
     [[ -n "$DATE_OVERRIDE" ]] && args+=(--date "$DATE_OVERRIDE")
+    [[ -n "$MODEL_ROW_CLI_ID" ]] && args+=(--cli-id "$MODEL_ROW_CLI_ID")
 
     # Not in $( ): MODEL_STATS_LINE is an out-param, and the CLI's stderr must
     # reach ours.

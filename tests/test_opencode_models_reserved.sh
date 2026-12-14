@@ -37,6 +37,7 @@ setup_fixture() {
     cp "$PROJECT_DIR/.aitask-scripts/lib/atomic_write.sh" "$FIX/.aitask-scripts/lib/"
     cp "$PROJECT_DIR/.aitask-scripts/lib/registry_cas.sh" "$FIX/.aitask-scripts/lib/"
     cp "$PROJECT_DIR/.aitask-scripts/lib/model_stats_strip.jq" "$FIX/.aitask-scripts/lib/"
+    cp "$PROJECT_DIR/.aitask-scripts/lib/python_resolve.sh" "$FIX/.aitask-scripts/lib/"
     printf '%s\n' "$listing" > "$FIX/listing.txt"
     cat > "$FIX/bin/opencode" <<EOF
 #!/usr/bin/env bash
@@ -45,9 +46,20 @@ EOF
     chmod +x "$FIX/bin/opencode"
 }
 
+# TASK_DIR is pinned: the script reads its registry from ${TASK_DIR:-aitasks},
+# so an inherited TASK_DIR would point every refresh at a real registry.
 run_refresh() {
-    (cd "$FIX" && PATH="$FIX/bin:$PATH" bash ./.aitask-scripts/aitask_opencode_models.sh --sync-seed "$@" 2>&1)
+    (cd "$FIX" && TASK_DIR=aitasks PATH="$FIX/bin:$PATH" bash ./.aitask-scripts/aitask_opencode_models.sh --sync-seed "$@" 2>&1)
 }
+
+# Isolation sentinel: an inherited TASK_DIR naming an outside registry must
+# never be touched by any refresh below (checked at the end).
+SENTINEL="$(mktemp -d)"
+mkdir -p "$SENTINEL/metadata"
+printf '%s\n' '{"models": [{"name": "opencode_sentinel", "cli_id": "opencode/sentinel", "notes": "s", "status": "active", "verified": {"pick": 1}}]}' \
+    > "$SENTINEL/metadata/models_opencode.json"
+cp "$SENTINEL/metadata/models_opencode.json" "$SENTINEL/snapshot.json"
+export TASK_DIR="$SENTINEL"
 
 EXISTING_OK='{
   "models": [
@@ -144,6 +156,11 @@ assert_eq "opencode/unregistered-foo keeps its derived name (not a conflict)" "o
         "$FIX/aitasks/metadata/models_opencode.json")"
 assert_file_exists "seed synced on a clean run" "$FIX/seed/models_opencode.json"
 rm -rf "$FIX"
+
+echo "=== Isolation: the inherited TASK_DIR registry was never touched ==="
+rc=0; cmp -s "$SENTINEL/snapshot.json" "$SENTINEL/metadata/models_opencode.json" || rc=$?
+assert_exit_zero_rc "outside registry named by the inherited TASK_DIR is byte-identical" "$rc"
+rm -rf "$SENTINEL"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed, $TOTAL total"

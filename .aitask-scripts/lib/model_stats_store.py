@@ -19,6 +19,12 @@ Layout (schema 1)
                             Present => readers use the branch only; absent =>
                             legacy file counters + branch counters.
 
+``<agent>.json`` may also carry ``"renamed": {"<old>": {"to": "<new>",
+"cli_id": "<id>"}}`` — identity-bound forwarding records left by a model rename
+(t2342, ``move_model``). Readers ignore it; writers resolve their target through
+it (``resolve_model``), and every writer must keep it (never rebuild the blob
+from ``models`` alone).
+
 Refs
 ----
 ``refs/heads/aitask-stats`` is the one ref readers read, and only this module
@@ -206,14 +212,17 @@ def _stats_map(blob: dict, model: str, key: str) -> dict:
     return stats
 
 
-def bump_usage(blob: dict, model: str, skill: str, today: date):
+def bump_usage(blob: dict, model: str, skill: str, today: date, *, cli_id=None):
     """One usage run; returns ``(new_blob, month_runs)``.
 
     Port of the former jq ``render_usage_bump`` of ``aitask_usage_update.sh``.
-    The input is not mutated.
+    ``model`` is resolved through the blob's forwarding records first
+    (``resolve_model``; only a matching ``cli_id`` routes). The input is not
+    mutated.
     """
     p = current_periods(today)
     blob = copy.deepcopy(blob)
+    model = resolve_model(blob, model, cli_id)
     stats = _stats_map(blob, model, "usagestats")
     existing = stats.get(skill)
     if isinstance(existing, dict) and "all_time" in existing:
@@ -247,19 +256,22 @@ def bump_usage(blob: dict, model: str, skill: str, today: date):
     return blob, m_runs
 
 
-def record_verified(blob: dict, model: str, skill: str, score_100, today: date):
+def record_verified(blob: dict, model: str, skill: str, score_100, today: date, *,
+                    cli_id=None):
     """One verified score (already mapped: raw 1-5 x 20); returns
     ``(new_blob, all_time_average)``.
 
     Port of the former jq ``render_verified_update`` of
     ``aitask_verified_update.sh`` without its ``verified[skill]`` write:
     ``verified`` stays a registry prior on the task-data branch (t1912
-    decision 4). The input is not mutated.
+    decision 4). ``model`` is resolved through the forwarding records first
+    (``resolve_model``). The input is not mutated.
     """
     if isinstance(score_100, bool) or not isinstance(score_100, (int, float)):
         raise StatsError("malformed_score")
     p = current_periods(today)
     blob = copy.deepcopy(blob)
+    model = resolve_model(blob, model, cli_id)
     stats = _stats_map(blob, model, "verifiedstats")
     existing = stats.get(skill)
     if isinstance(existing, dict) and "runs" in existing and "all_time" not in existing:
@@ -471,6 +483,157 @@ def absorb_models(legacy: dict, branch: dict) -> dict:
                 row[key] = copy.deepcopy(brow[key])
         out[model] = row
     return out
+
+
+# ------------------------------------------------------------------ renames
+#
+# A registry rename (t2342: the opencode refresh's cli_id-keyed rename) moves a
+# model's counters to its new name and leaves an identity-bound forwarding
+# record in the same commit:
+#
+#     "renamed": {"<old>": {"to": "<new>", "cli_id": "<cli_id>"}}
+#
+# Readers ignore the map (they key on registry names). Writers resolve their
+# target through it (``resolve_model``) inside the leased render, so a writer
+# that validated ``old`` before the registry swap lands under ``new`` — on every
+# retry. Only a writer whose ``cli_id`` matches the record is routed: a
+# different model that later registers the old name keeps its own history.
+
+RENAMED_KEY = "renamed"
+
+
+def _renamed_map(blob: dict) -> dict:
+    renamed = blob.get(RENAMED_KEY)
+    if renamed is None:
+        return {}
+    if not isinstance(renamed, dict):
+        raise StatsError("malformed_renamed")
+    for name, rec in renamed.items():
+        if not (isinstance(rec, dict) and isinstance(rec.get("to"), str) and rec["to"]
+                and isinstance(rec.get("cli_id"), str) and rec["cli_id"]):
+            raise StatsError("malformed_renamed")
+    return renamed
+
+
+def resolve_model(blob: dict, model: str, cli_id) -> str:
+    """The name a write for ``model`` lands under.
+
+    Follows ``renamed[model]`` while the record's ``cli_id`` equals ``cli_id``.
+    An empty or missing ``cli_id`` never routes. Raises ``StatsError``
+    (``malformed_renamed`` / ``rename_cycle``).
+    """
+    if not cli_id:
+        # Nothing routes without an identity, so the map is not even read: the
+        # CLI resolves once and calls the counter helpers with that target and
+        # no cli_id, and this path must not validate the map a second time.
+        return model
+    renamed = _renamed_map(blob)
+    if not renamed:
+        return model
+    seen = set()
+    current = model
+    while True:
+        rec = renamed.get(current)
+        if rec is None or rec["cli_id"] != cli_id:
+            return current
+        if current in seen or len(seen) > len(renamed):
+            raise StatsError("rename_cycle")
+        seen.add(current)
+        current = rec["to"]
+
+
+def route_legacy(blob: dict, legacy: dict, cli_ids: dict) -> dict:
+    """``legacy`` (``{name: counters}``) re-keyed through the forwarding records.
+
+    The migration absorb's routing: a registry row whose ``cli_id``
+    (``cli_ids[name]``) matches a record lands under the record's target, as a
+    counter write would. Keeps ``legacy``'s order. Two rows landing on one name
+    raise ``StatsError("legacy_route_collision:<name>")`` — summing them would
+    merge two models. Without records the result equals ``legacy``.
+    """
+    out: dict = {}
+    for name, counters in legacy.items():
+        target = resolve_model(blob, name, cli_ids.get(name))
+        if target in out:
+            raise StatsError(f"legacy_route_collision:{target}")
+        out[target] = counters
+    return out
+
+
+def move_model(blob: dict, old: str, new: str, cli_id: str, *,
+               adopt_source=False, adopt_destination=False):
+    """Move ``old``'s counters to ``new`` and record the forwarding.
+
+    Returns ``(new_blob, outcome)``; the input is not mutated. Outcomes:
+
+    - ``moved`` / ``merged`` — ``old`` had counters; ``merged`` when ``new``
+      had some too (skills on both sides summed, ``absorb_models``);
+    - ``recorded`` — nothing to move; only the forwarding record is written
+      (a writer that validated ``old`` must still land under ``new``);
+    - ``done`` — this rename's record already exists and ``old`` has no
+      counters: nothing to write.
+
+    Ownership is proven, never assumed (raises ``StatsError``, input intact):
+
+    - ``rename_conflict:<old>-><to>`` — ``old`` already forwards elsewhere (or
+      for another ``cli_id``);
+    - ``source_owner_unproven:<old>`` — this rename's record exists, yet
+      ``old`` holds counters again: another model may have taken the name and
+      written there unrouted. ``adopt_source`` is the operator's assertion
+      that they are this model's;
+    - ``destination_owner_unproven:<new>`` — ``new`` holds counters and no
+      record of this rename proves they are this model's.
+      ``adopt_destination`` is the operator's assertion.
+    """
+    if not (isinstance(old, str) and isinstance(new, str) and old and new) or old == new:
+        raise StatsError("rename_invalid")
+    if not isinstance(cli_id, str) or not cli_id:
+        raise StatsError("rename_invalid")
+    models = blob.get("models")
+    if not isinstance(models, dict):
+        raise StatsError("malformed_blob:models")
+    renamed = _renamed_map(blob)
+    rec = renamed.get(old)
+    ours = rec is not None and rec["to"] == new and rec["cli_id"] == cli_id
+    if rec is not None and not ours:
+        raise StatsError(f"rename_conflict:{old}->{rec['to']}")
+    for name in (old, new):
+        if name in models and not isinstance(models[name], dict):
+            raise StatsError("malformed_model_entry")
+    if ours and old in models and not adopt_source:
+        raise StatsError(f"source_owner_unproven:{old}")
+    if not ours and new in models and not adopt_destination:
+        raise StatsError(f"destination_owner_unproven:{new}")
+
+    if old not in models and ours:
+        return blob, "done"
+
+    out = copy.deepcopy(blob)
+    out_models = out["models"]
+    if old in out_models:
+        src = out_models[old]
+        if new in out_models:
+            outcome = "merged"
+            out_models[new] = absorb_models({new: src}, {new: out_models[new]})[new]
+            del out_models[old]
+        else:
+            outcome = "moved"
+            # The moved entry takes old's position (order is content: render_blob).
+            out["models"] = OrderedDict(
+                (new if name == old else name, entry) for name, entry in out_models.items())
+    else:
+        outcome = "recorded"
+
+    new_renamed = OrderedDict()
+    for name, r in renamed.items():
+        if name == new and r["cli_id"] == cli_id:
+            continue  # a rename back: new is this model's live name again
+        if r["to"] == old and r["cli_id"] == cli_id:
+            r = {"to": new, "cli_id": cli_id}  # chain compression
+        new_renamed[name] = dict(r)
+    new_renamed[old] = {"to": new, "cli_id": cli_id}
+    out[RENAMED_KEY] = new_renamed
+    return out, outcome
 
 
 # =============================================================== git: write
@@ -940,19 +1103,57 @@ def _read_legacy(root, agent, metadata_path=None, *, strict=False) -> dict:
     re-resolving it through ``_layout`` would cost a fresh writer process three
     more ``rev-parse`` calls for an answer it already has.
     """
+    data = _read_registry(root, agent, metadata_path, strict=strict)
+    return {} if data is None else registry_counters(data)
+
+
+def _read_registry(root, agent, metadata_path=None, *, strict=False):
+    """The parsed ``models_<agent>.json`` under ``root`` (verbatim), or None.
+
+    None means "no counters": a missing file always, and an unreadable or
+    invalid one unless ``strict`` (then ``TotalUnavailable``).
+    """
     path = metadata_dir(root, metadata_path) / f"models_{check_agent(agent)}.json"
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
     except FileNotFoundError:
-        return {}
+        return None
     except (OSError, ValueError) as exc:
         if strict:
             raise TotalUnavailable(f"legacy_unreadable:{type(exc).__name__}") from None
-        return {}
-    if strict and not isinstance(data, dict):
-        raise TotalUnavailable("legacy_unreadable:not_an_object")
-    return registry_counters(data)
+        return None
+    if not isinstance(data, dict):
+        if strict:
+            raise TotalUnavailable("legacy_unreadable:not_an_object")
+        return None
+    return data
+
+
+def _identity_legacy(root, agent, target, cli_id, metadata_path=None) -> dict:
+    """Legacy counters of a routed write, keyed by its ``target``.
+
+    A write routed by a forwarding record targets ``new`` while this checkout's
+    registry row for the model may still be named ``old`` and still carry the
+    model's legacy counters. They belong to the identity, not to the name: take
+    them from the ONE row whose ``cli_id`` matches, whatever its name. No row
+    or several, or no registry at all -> ``TotalUnavailable`` (the complete
+    total cannot be stated).
+    """
+    data = _read_registry(root, agent, metadata_path, strict=True)
+    if data is None:
+        # No registry, so no row can be shown to carry this identity's legacy
+        # counters: unknown, exactly as for a registry with no matching row.
+        raise TotalUnavailable("identity_unresolved")
+    rows = data.get("models")
+    matches = [row for row in (rows if isinstance(rows, list) else [])
+               if isinstance(row, dict) and isinstance(row.get("name"), str)
+               and row.get("cli_id") == cli_id]
+    if len(matches) != 1:
+        raise TotalUnavailable("identity_unresolved")
+    counters = registry_counters({"models": matches})
+    stats = counters.get(matches[0]["name"])
+    return {target: stats} if stats else {}
 
 
 def registry_counters(data) -> dict:
@@ -963,6 +1164,19 @@ def registry_counters(data) -> dict:
     before a migration is exactly what the migration absorbs. Only dict values
     count; a later duplicate row name replaces an earlier one.
     """
+    return {name: stats for name, (stats, _cli) in registry_counter_rows(data).items()}
+
+
+def registry_counter_rows(data) -> dict:
+    """``{model: (stats, cli_id or None)}`` — ``registry_counters`` with the
+    identity of the ONE row that supplied each model's counters.
+
+    Same row rule as ``registry_counters`` (which is derived from this): only
+    rows with dict counters count, and a later duplicate name replaces an
+    earlier one. The ``cli_id`` comes from that same row, never from another
+    row of the name, so a rename's forwarding record can route the counters
+    without attributing one model's runs to another's identity (t2342).
+    """
     rows = data.get("models") if isinstance(data, dict) else None
     out: dict = {}
     for row in rows if isinstance(rows, list) else []:
@@ -970,7 +1184,9 @@ def registry_counters(data) -> dict:
             continue
         stats = {k: row[k] for k in STATS_KEYS if isinstance(row.get(k), dict)}
         if stats:
-            out[row["name"]] = copy.deepcopy(stats)
+            cli = row.get("cli_id")
+            out[row["name"]] = (copy.deepcopy(stats),
+                                cli if isinstance(cli, str) and cli else None)
     return out
 
 
@@ -990,7 +1206,7 @@ def load_agent_stats(project_root, agent, *, metadata_path=None) -> dict:
 
 
 def effective_total(project_root, agent, model, key, skill, today, committed_models,
-                    commit, *, metadata_path=None):
+                    commit, *, metadata_path=None, routed_from=None, cli_id=None):
     """The total readers now show for one skill, right after a write.
 
     Computed from the write's own snapshot, never from the loader: the loader is
@@ -1005,6 +1221,10 @@ def effective_total(project_root, agent, model, key, skill, today, committed_mod
     -> the all-time average (jq half-up rounding). Raises ``TotalUnavailable``
     whenever the honest answer is "unknown" (never 0, never the branch-only
     value).
+
+    ``routed_from`` (with ``cli_id``) marks a write a forwarding record routed
+    from ``routed_from`` to ``model``: the legacy counters then come from the
+    registry row of that identity, whatever its name (``_identity_legacy``).
     """
     if key not in STATS_KEYS:
         raise TotalUnavailable("unknown_key")
@@ -1020,7 +1240,12 @@ def effective_total(project_root, agent, model, key, skill, today, committed_mod
     # resolved (a failed resolution is TotalUnavailable above, never the
     # loaders' raw-root fallback), so it is read verbatim with no second
     # lookup. An explicit metadata_path is still used verbatim.
-    legacy = {} if marked else _read_legacy(top, agent, metadata_path, strict=True)
+    if marked:
+        legacy = {}
+    elif routed_from is not None and routed_from != model:
+        legacy = _identity_legacy(top, agent, model, cli_id, metadata_path)
+    else:
+        legacy = _read_legacy(top, agent, metadata_path, strict=True)
     merged = merge_stats(legacy, committed_models or {})
     entry = _normalize(((merged.get(model) or {}).get(key) or {}).get(skill))
     if not entry:

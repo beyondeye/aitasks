@@ -203,6 +203,13 @@ def legacy_counters(blob) -> dict:
     return {} if blob is None else mss.registry_counters(_parse_registry(blob))
 
 
+def legacy_counter_rows(blob) -> dict:
+    """``{name: (counters, cli_id or None)}`` — each name's legacy counters
+    with the identity of the very row that supplied them
+    (``mss.registry_counter_rows``), the pairs ``route_legacy`` routes."""
+    return {} if blob is None else mss.registry_counter_rows(_parse_registry(blob))
+
+
 def count_runs(counters: dict) -> int:
     total = 0
     for row in counters.values():
@@ -509,7 +516,9 @@ def _absorb(ctx: Context, agent, s1, gate):
     path = registry_path(agent)
     (source,) = parents(ctx.top, s1)
     blob = ors.read_file(ctx.top, source, path)
-    legacy = legacy_counters(blob)
+    rows = legacy_counter_rows(blob)
+    legacy = {name: stats for name, (stats, _cli) in rows.items()}
+    cli_ids = {name: cli for name, (_stats, cli) in rows.items()}
     runs = count_runs(legacy)
     marker = mss.marker_blob(
         agent=agent, migration_id=strip_of(ctx.top, s1).mid, strip_commit=s1,
@@ -528,10 +537,16 @@ def _absorb(ctx: Context, agent, s1, gate):
             if named == s1:
                 return None, ("noop", 0)
             raise MarkerMismatch()
-        models = mss.parse_blob(read(mss.agent_path(agent)))["models"]
-        merged = mss.absorb_models(legacy, models)
-        return ({mss.agent_path(agent): mss.render_blob({"schema": mss.SCHEMA,
-                                                         "models": merged}),
+        base = mss.parse_blob(read(mss.agent_path(agent)))
+        # Rows a model rename forwarded (t2342) land under the record's target,
+        # as a counter write would; the forwarding map itself is kept.
+        try:
+            routed = mss.route_legacy(base, legacy, cli_ids)
+        except mss.StatsError as exc:
+            raise Failed(f"renamed:{exc.reason}") from None
+        out = dict(base)
+        out["models"] = mss.absorb_models(routed, base["models"])
+        return ({mss.agent_path(agent): mss.render_blob(out),
                  mss.marker_path(agent): marker},
                 ("migrated", runs))
 

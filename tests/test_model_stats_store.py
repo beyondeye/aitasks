@@ -1107,5 +1107,362 @@ class TestEffectiveTotal(IsolatedGit):
         self.assertTrue(out.startswith("STATS_ERROR:"), out)
 
 
+
+# ================================================================= renames (t2342)
+
+def _usage(blob, model, skill="pick"):
+    return blob["models"][model]["usagestats"][skill]["all_time"]["runs"]
+
+
+def _with_usage(*pairs):
+    """A blob with ``runs`` usage runs under each (model, runs) pair."""
+    blob = mss.empty_blob()
+    for model, runs in pairs:
+        for _ in range(runs):
+            blob, _ = mss.bump_usage(blob, model, "pick", D("2026-11-12"))
+    return blob
+
+
+class TestMoveModel(unittest.TestCase):
+    def test_recorded_without_counters(self):
+        blob, outcome = mss.move_model(mss.empty_blob(), "old", "new", "oc/x")
+        self.assertEqual(outcome, "recorded")
+        self.assertEqual(blob["models"], {})
+        self.assertEqual(blob["renamed"], {"old": {"to": "new", "cli_id": "oc/x"}})
+
+    def test_moved_keeps_the_position(self):
+        src = _with_usage(("a", 1), ("old", 2), ("z", 1))
+        blob, outcome = mss.move_model(src, "old", "new", "oc/x")
+        self.assertEqual(outcome, "moved")
+        self.assertEqual(list(blob["models"]), ["a", "new", "z"])
+        self.assertEqual(_usage(blob, "new"), 2)
+        # The rendered key order is content: the moved entry keeps its slot.
+        self.assertLess(mss.render_blob(blob).index(b'"new"'), mss.render_blob(blob).index(b'"z"'))
+
+    def test_input_not_mutated(self):
+        src = _with_usage(("old", 2))
+        snap = copy.deepcopy(src)
+        mss.move_model(src, "old", "new", "oc/x")
+        self.assertEqual(src, snap)
+
+    def test_destination_of_unknown_ownership_is_refused(self):
+        for src in (_with_usage(("new", 1)), _with_usage(("old", 2), ("new", 1))):
+            snap = copy.deepcopy(src)
+            with self.assertRaises(mss.StatsError) as cm:
+                mss.move_model(src, "old", "new", "oc/x")
+            self.assertEqual(cm.exception.reason, "destination_owner_unproven:new")
+            self.assertEqual(src, snap)
+
+    def test_adopt_destination_merges(self):
+        blob, outcome = mss.move_model(_with_usage(("old", 2), ("new", 1)), "old", "new",
+                                       "oc/x", adopt_destination=True)
+        self.assertEqual(outcome, "merged")
+        self.assertEqual(_usage(blob, "new"), 3)
+        self.assertNotIn("old", blob["models"])
+
+    def test_two_identities_recreated_source_is_refused(self):
+        blob, _ = mss.move_model(_with_usage(("old", 2)), "old", "new", "oc/x")
+        # Model Y took the name `old`; its writes are not routed (other cli_id).
+        for _ in range(3):
+            blob, _ = mss.bump_usage(blob, "old", "pick", D("2026-11-12"), cli_id="oc/y")
+        self.assertEqual(_usage(blob, "old"), 3)
+        snap = copy.deepcopy(blob)
+        with self.assertRaises(mss.StatsError) as cm:
+            mss.move_model(blob, "old", "new", "oc/x")
+        self.assertEqual(cm.exception.reason, "source_owner_unproven:old")
+        self.assertEqual(blob, snap)
+        self.assertEqual(_usage(blob, "new"), 2)   # Y's runs never reach new
+        adopted, outcome = mss.move_model(blob, "old", "new", "oc/x", adopt_source=True)
+        self.assertEqual(outcome, "merged")
+        self.assertEqual(_usage(adopted, "new"), 5)
+
+    def test_done_writes_nothing(self):
+        blob, _ = mss.move_model(_with_usage(("old", 2)), "old", "new", "oc/x")
+        again, outcome = mss.move_model(blob, "old", "new", "oc/x")
+        self.assertEqual(outcome, "done")
+        self.assertEqual(again, blob)
+
+    def test_rename_conflicts(self):
+        blob, _ = mss.move_model(mss.empty_blob(), "old", "new", "oc/x")
+        for args in (("old", "other", "oc/x"), ("old", "new", "oc/y")):
+            with self.assertRaises(mss.StatsError) as cm:
+                mss.move_model(blob, *args)
+            self.assertEqual(cm.exception.reason, "rename_conflict:old->new")
+
+    def test_chain_is_compressed(self):
+        blob, _ = mss.move_model(_with_usage(("a", 1)), "a", "b", "oc/x")
+        blob, _ = mss.move_model(blob, "b", "c", "oc/x")
+        self.assertEqual(blob["renamed"], {"a": {"to": "c", "cli_id": "oc/x"},
+                                           "b": {"to": "c", "cli_id": "oc/x"}})
+        self.assertEqual(mss.resolve_model(blob, "a", "oc/x"), "c")
+
+    def test_rename_back_keeps_another_clis_record(self):
+        blob, _ = mss.move_model(_with_usage(("a", 1)), "a", "b", "oc/x")
+        blob["renamed"]["q"] = {"to": "a", "cli_id": "oc/other"}
+        back, outcome = mss.move_model(blob, "b", "a", "oc/x")
+        self.assertEqual(outcome, "moved")
+        self.assertNotIn("a", back["renamed"])       # a is x's live name again
+        self.assertEqual(back["renamed"]["b"], {"to": "a", "cli_id": "oc/x"})
+        self.assertEqual(back["renamed"]["q"], {"to": "a", "cli_id": "oc/other"})
+
+    def test_dropped_record_recovers_with_adopt_destination(self):
+        # An older migration dropped the map; OLD was recreated beside NEW.
+        blob, _ = mss.move_model(_with_usage(("old", 2)), "old", "new", "oc/x")
+        del blob["renamed"]
+        blob, _ = mss.bump_usage(blob, "old", "pick", D("2026-11-12"))
+        for kw in ({}, {"adopt_source": True}):
+            with self.assertRaises(mss.StatsError) as cm:
+                mss.move_model(blob, "old", "new", "oc/x", **kw)
+            self.assertEqual(cm.exception.reason, "destination_owner_unproven:new")
+        out, outcome = mss.move_model(blob, "old", "new", "oc/x", adopt_destination=True)
+        self.assertEqual((outcome, _usage(out, "new")), ("merged", 3))
+        self.assertEqual(out["renamed"], {"old": {"to": "new", "cli_id": "oc/x"}})
+
+    def test_invalid(self):
+        for args in (("a", "a", "c"), ("", "b", "c"), ("a", "b", "")):
+            with self.assertRaises(mss.StatsError):
+                mss.move_model(mss.empty_blob(), *args)
+
+
+class TestRouting(unittest.TestCase):
+    def setUp(self):
+        self.blob, _ = mss.move_model(_with_usage(("old", 2)), "old", "new", "oc/x")
+
+    def test_matching_cli_routes(self):
+        out, v = mss.bump_usage(self.blob, "old", "pick", D("2026-11-12"), cli_id="oc/x")
+        self.assertEqual((v, _usage(out, "new")), (3, 3))
+        self.assertNotIn("old", out["models"])
+        out, v = mss.record_verified(self.blob, "old", "pick", 100, D("2026-11-12"),
+                                     cli_id="oc/x")
+        self.assertIn("verifiedstats", out["models"]["new"])
+        self.assertNotIn("old", out["models"])
+
+    def test_other_or_no_cli_does_not_route(self):
+        for cli in ("oc/y", None, ""):
+            out, v = mss.bump_usage(self.blob, "old", "pick", D("2026-11-12"), cli_id=cli)
+            self.assertEqual((v, _usage(out, "old")), (1, 1), cli)
+
+    def test_no_map_is_byte_identical(self):
+        src = _with_usage(("m", 1))
+        plain, _ = mss.bump_usage(src, "m", "pick", D("2026-11-13"))
+        routed, _ = mss.bump_usage(src, "m", "pick", D("2026-11-13"), cli_id="oc/x")
+        self.assertEqual(mss.render_blob(plain), mss.render_blob(routed))
+
+    def test_malformed_and_cycle(self):
+        bad = mss.empty_blob()
+        bad["renamed"] = {"a": {"to": "b"}}
+        with self.assertRaises(mss.StatsError) as cm:
+            mss.resolve_model(bad, "a", "x")
+        self.assertEqual(cm.exception.reason, "malformed_renamed")
+        cyc = mss.empty_blob()
+        cyc["renamed"] = {"a": {"to": "b", "cli_id": "x"}, "b": {"to": "a", "cli_id": "x"}}
+        with self.assertRaises(mss.StatsError) as cm:
+            mss.resolve_model(cyc, "a", "x")
+        self.assertEqual(cm.exception.reason, "rename_cycle")
+
+    def test_counter_rows_take_the_identity_of_the_counting_row(self):
+        # A later same-name row without counters never lends its identity.
+        data = {"models": [{"name": "m", "cli_id": "B", "usagestats": {"pick": usage_entry(7)}},
+                           {"name": "m", "cli_id": "A"}]}
+        self.assertEqual(mss.registry_counter_rows(data)["m"][1], "B")
+        self.assertEqual(mss.registry_counters(data), {"m": {"usagestats": {"pick": usage_entry(7)}}})
+
+    def test_route_legacy(self):
+        routed = mss.route_legacy(self.blob, {"old": {"u": 1}, "z": {"u": 2}},
+                                  {"old": "oc/x", "z": "oc/z"})
+        self.assertEqual(routed, {"new": {"u": 1}, "z": {"u": 2}})
+        with self.assertRaises(mss.StatsError):
+            mss.route_legacy(self.blob, {"old": {"u": 1}, "new": {"u": 2}},
+                             {"old": "oc/x", "new": "oc/x"})
+
+
+def _rename(root, old="old", new="new", cli="oc/x", **kw):
+    """rename-model's leased write, without the CLI."""
+    path = mss.agent_path("opencode")
+
+    def render(read):
+        blob, outcome = mss.move_model(mss.parse_blob(read(path)), old, new, cli, **kw)
+        return (None if outcome == "done" else {path: mss.render_blob(blob)}), outcome
+
+    return mss.write(root, render, message="move").value
+
+
+class TestRenameRaces(IsolatedGit):
+    """A writer that validated the old name before the rename lands, exactly
+    once, under the new name — the routing runs inside the leased render."""
+
+    def use(self, root):
+        return mss.update(root, "opencode", lambda b: mss.bump_usage(
+            b, "old", "pick", D("2026-11-12"), cli_id="oc/x"))
+
+    def blob(self, root, ref=mss.L_REF):
+        top = ors.toplevel(root)
+        return mss.parse_blob(ors.read_file(top, ors.resolve(top, ref), "opencode.json"))
+
+    def origin_blob(self):
+        return mss.parse_blob(ors.read_file(self.remote, ors.resolve(self.remote, "refs/heads/aitask-stats"),
+                                            "opencode.json"))
+
+    def paused(self, writer_root, point, during):
+        fired = []
+
+        def hook(p, **ctx):
+            if p == point and not fired:
+                fired.append(True)
+                during()
+
+        with mock.patch.object(mss, "_test_hook", hook), \
+                mock.patch.object(mss, "_jitter", lambda attempt: None):
+            value = self.use(writer_root)
+        self.assertTrue(fired)
+        return value
+
+    def check(self, blob, runs):
+        self.assertEqual(_usage(blob, "new"), runs)
+        self.assertNotIn("old", blob["models"])
+        self.assertEqual(blob["renamed"], {"old": {"to": "new", "cli_id": "oc/x"}})
+
+    def test_remote_with_history(self):
+        a, b = self.repo("a"), self.repo("b")
+        self.use(a)
+        self.use(a)
+        value = self.paused(a, "after_pin", lambda: self.assertEqual(_rename(b), "moved"))
+        self.assertEqual(value, 3)
+        self.check(self.origin_blob(), 3)
+
+    def test_remote_first_write(self):
+        a, b = self.repo("a"), self.repo("b")
+        value = self.paused(a, "after_pin", lambda: self.assertEqual(_rename(b), "recorded"))
+        self.assertEqual(value, 1)
+        self.check(self.origin_blob(), 1)
+
+    def test_no_remote_with_history(self):
+        a = self.repo("a", remote=False)
+        self.use(a)
+        value = self.paused(a, "after_render", lambda: self.assertEqual(_rename(a), "moved"))
+        self.assertEqual(value, 2)
+        self.check(self.blob(a), 2)
+
+    def test_no_remote_first_write(self):
+        a = self.repo("a", remote=False)
+        value = self.paused(a, "after_render", lambda: self.assertEqual(_rename(a), "recorded"))
+        self.assertEqual(value, 1)
+        self.check(self.blob(a), 1)
+
+
+class TestRenameCli(IsolatedGit):
+    def setUp(self):
+        super().setUp()
+        self.cli = _load_cli()
+
+    def run_cli(self, *args):
+        import contextlib
+        import io
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = self.cli.main(list(args))
+        return rc, out.getvalue(), err.getvalue()
+
+    def rename(self, root, *extra, old="old", new="new", cli="oc/x"):
+        return self.run_cli("rename-model", "--root", str(root), "--agent", "opencode",
+                            "--from", old, "--to", new, "--cli-id", cli, *extra)
+
+    def use(self, root, model="old", cli="oc/x"):
+        args = ["bump-usage", "--root", str(root), "--agent", "opencode", "--model", model,
+                "--skill", "pick", "--date", "2026-11-12"]
+        if cli is not None:
+            args += ["--cli-id", cli]
+        return self.run_cli(*args)
+
+    def test_lines(self):
+        root = self.repo("r")
+        self.assertEqual(self.rename(root)[:2], (0, "RENAMED:opencode/old->new|recorded\n"))
+        tip = ors.resolve(self.remote, "refs/heads/aitask-stats")
+        self.assertEqual(self.rename(root)[:2],
+                         (0, "RENAME_DONE:opencode/old->new|already_recorded\n"))
+        self.assertEqual(ors.resolve(self.remote, "refs/heads/aitask-stats"), tip)
+        rc, out, _ = self.rename(root, old="x_old", new="new2")
+        self.assertEqual(out, "RENAMED:opencode/x_old->new2|recorded\n")
+
+    def test_moved_and_refusals(self):
+        root = self.repo("r")
+        self.use(root, model="old", cli=None)
+        self.use(root, model="new", cli=None)
+        rc, out, _ = self.rename(root)
+        self.assertEqual((rc, out), (1, "STATS_ERROR:destination_owner_unproven:new\n"))
+        rc, out, _ = self.rename(root, "--adopt-destination")
+        self.assertEqual((rc, out), (0, "RENAMED:opencode/old->new|merged\n"))
+        self.use(root, model="old", cli="oc/y")
+        rc, out, _ = self.rename(root)
+        self.assertEqual((rc, out), (1, "STATS_ERROR:source_owner_unproven:old\n"))
+        rc, out, _ = self.rename(root, cli="oc/z")
+        self.assertEqual((rc, out), (1, "STATS_ERROR:rename_conflict:old->new\n"))
+
+    def test_registered_cli_id_with_a_space_is_accepted(self):
+        root = self.repo("r", remote=False)
+        rc, out, _ = self.use(root, model="m", cli="custom alias")
+        self.assertEqual((rc, out), (0, "UPDATED:opencode/m:pick:1\n"))
+
+    def test_usage_errors(self):
+        root = self.repo("r", remote=False)
+        for args in (("--from", "a", "--to", "a", "--cli-id", "c"),
+                     ("--from", "A-b", "--to", "a", "--cli-id", "c"),
+                     ("--from", "a", "--to", "b", "--cli-id", "c\td")):
+            rc, out, _ = self.run_cli("rename-model", "--root", str(root), "--agent",
+                                      "opencode", *args)
+            self.assertEqual(rc, 2, args)
+            self.assertTrue(out.startswith("STATS_ERROR:usage:"), out)
+        rc, out, _ = self.use(root, cli="bad\x01id")
+        self.assertEqual(rc, 2)
+
+    def test_held_when_a_marker_cannot_be_published(self):
+        root = self.repo("r", remote=False)
+        self.use(root)
+        top = ors.toplevel(root)
+        base = ors.resolve(top, mss.L_REF)
+        commit = ors.build_commit(top, base, {mss.marker_path("opencode"): b"{}\n"},
+                                  "marker", ident=mss.IDENT)
+        self.assertEqual(ors.cas_local(top, mss.L_REF, commit, base), "OK")
+        git(root, "remote", "add", "origin", str(self.remote))
+        rc, out, _ = self.rename(root)
+        self.assertEqual((rc, out),
+                         (0, "RENAME_HELD:opencode/old->new|unvalidated_markers:opencode\n"))
+        self.assertIsNone(ors.resolve(self.remote, "refs/heads/aitask-stats"))
+        # Recorded locally: a retry finds the record, never "no old entry".
+        rc, out, _ = self.rename(root)
+        self.assertEqual(out, "RENAME_HELD:opencode/old->new|unvalidated_markers:opencode\n")
+
+    # ------------------------------------------------------- routed totals
+    def legacy(self, root, rows):
+        write_legacy(root, rows, agent="opencode")
+
+    def test_routed_total_includes_the_identity_rows_legacy_counters(self):
+        root = self.repo("t", remote=False)
+        self.legacy(root, [{"name": "old", "cli_id": "oc/x", "usagestats": {"pick": usage_entry(2)}}])
+        self.rename(root)
+        rc, out, err = self.use(root)
+        self.assertEqual((rc, out), (0, "UPDATED:opencode/old:pick:3\n"), err)
+
+    def test_routed_total_without_a_registry_is_unknown(self):
+        root = self.repo("n", remote=False)
+        self.rename(root)
+        rc, out, err = self.use(root)
+        self.assertEqual((rc, out), (0, "UPDATED:opencode/old:pick:unknown\n"), err)
+
+    def test_routed_total_without_a_unique_identity_row_is_unknown(self):
+        for rows in ([{"name": "old", "cli_id": "oc/other",
+                       "usagestats": {"pick": usage_entry(2)}}],
+                     [{"name": "old", "cli_id": "oc/x"}, {"name": "dup", "cli_id": "oc/x"}]):
+            root = self.repo("u", remote=False)
+            self.legacy(root, rows)
+            self.rename(root)
+            rc, out, err = self.use(root)
+            self.assertEqual((rc, out), (0, "UPDATED:opencode/old:pick:unknown\n"), err)
+            blob = mss.parse_blob(ors.read_file(root, ors.resolve(root, mss.L_REF),
+                                                "opencode.json"))
+            self.assertEqual(_usage(blob, "new"), 1)   # the write itself stands
+            shutil.rmtree(root)
+
+
 if __name__ == "__main__":
     unittest.main()

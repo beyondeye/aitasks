@@ -3,10 +3,17 @@
 
 Verbs (single-line structured stdout, diagnostics on stderr):
 
-  bump-usage      --agent A --model M --skill S [--date YYYY-MM-DD]
+  bump-usage      --agent A --model M --skill S [--date YYYY-MM-DD] [--cli-id C]
                   -> UPDATED:<A>/<M>:<S>:<month runs>
   record-verified --agent A --model M --skill S --score 1-5 [--date YYYY-MM-DD]
+                  [--cli-id C]
                   -> UPDATED:<A>/<M>:<S>:<all-time average, 0-100>
+
+                  --cli-id is the registry row's cli_id. With it, a forwarding
+                  record left by a rename of M for the same cli_id routes the
+                  write to the model's new name (the line still echoes M, and
+                  the value is the new name's total, legacy counters taken from
+                  the registry row of that cli_id). Without it nothing routes.
 
                   UPDATED: always means the write is recorded. The value is the
                   total every reader now shows (legacy file counters + branch,
@@ -26,6 +33,21 @@ Verbs (single-line structured stdout, diagnostics on stderr):
                                     --root defaults to F's directory
   show                           -> BRANCH:/MARKER: header, then one line per
                                     agent/model/stats key/skill
+  rename-model    --agent A --from OLD --to NEW --cli-id C
+                  [--adopt-source] [--adopt-destination]
+                  Move OLD's counters to NEW and record the identity-bound
+                  forwarding OLD -> NEW for C, in one leased commit (a record
+                  is written even with no counters to move). One line:
+                    RENAMED:<A>/<OLD>-><NEW>|moved|merged|recorded
+                    RENAME_DONE:<A>/<OLD>-><NEW>|already_recorded (no commit)
+                    RENAME_HELD:<A>/<OLD>-><NEW>|<reason>  (origin configured,
+                        but the record cannot be published yet; exit 0)
+                  Refusals (nothing written, exit 1):
+                    STATS_ERROR:destination_owner_unproven:<NEW>
+                    STATS_ERROR:source_owner_unproven:<OLD>
+                    STATS_ERROR:rename_conflict:<OLD>-><other>
+                  --adopt-* are the operator's assertion that the refused
+                  history is this model's (model_stats_store.move_model).
   migrate         [--agent A] [--dry-run] [--timeout SECONDS]
                   One-time move of the legacy models_<agent>.json counters into
                   aitask-stats (lib/model_stats_migrate.py has the protocol).
@@ -61,6 +83,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(_HERE, "lib"))
 
 import model_stats_store as mss  # noqa: E402
+import orphan_ref_store as ors  # noqa: E402
 
 MODEL_RE = re.compile(r"[a-z0-9_]+")
 # Any non-empty skill the counter writers have always accepted (it is only ever
@@ -69,6 +92,11 @@ MODEL_RE = re.compile(r"[a-z0-9_]+")
 # `UPDATED:<agent>/<model>:<skill>:<value>` result every caller parses.
 SKILL_RE = re.compile(r"[^\x00-\x1f\x7f]+")
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+# A registry cli_id (e.g. `opencode/foo-bar`, or a registered alias with a
+# space): any non-empty value without control characters, the rule SKILL_RE
+# applies too — it is only ever compared, never parsed, and a value registration
+# accepted must never stop an ordinary counter write.
+CLI_ID_RE = SKILL_RE
 
 
 class UsageError(Exception):
@@ -122,7 +150,14 @@ def _write(args, key, render, message) -> int:
     committed = {}
 
     def fn(blob):
-        new_blob, value = render(blob, today)
+        # Resolved once per attempt, on that attempt's base, inside the leased
+        # write: a retry after a lost race re-resolves on the re-read tip, so a
+        # rename that landed meanwhile routes this write to the model's new name
+        # (t2342). The render writes under exactly this target and the reported
+        # total is computed for it.
+        target = mss.resolve_model(blob, args.model, args.cli_id)
+        committed["target"] = target
+        new_blob, value = render(blob, today, target)
         # The last call is the committed attempt: update() returns right after
         # that attempt's push (or local CAS) succeeds.
         committed["models"] = copy.deepcopy(new_blob.get("models") or {})
@@ -140,8 +175,11 @@ def _write(args, key, render, message) -> int:
         elif res.local_ref == "DIVERGED" or res.local_ref.startswith("ERROR:"):
             _warn(f"recorded on origin, but the local {mss.L_REF} was not advanced "
                   f"({res.local_ref}); run 'aitask_model_stats.py refresh' or './ait sync'")
-        total = mss.effective_total(args.root, args.agent, args.model, key, args.skill,
-                                    today, committed.get("models"), res.commit)
+        target = committed.get("target", args.model)
+        total = mss.effective_total(args.root, args.agent, target, key, args.skill,
+                                    today, committed.get("models"), res.commit,
+                                    routed_from=args.model if target != args.model else None,
+                                    cli_id=args.cli_id)
         text = f"{head}{total}"
     except Exception as exc:  # noqa: BLE001 - see the docstring
         reason = exc.reason if isinstance(exc, mss.StatsError) else type(exc).__name__
@@ -151,23 +189,88 @@ def _write(args, key, render, message) -> int:
     return 0
 
 
+def _cli_id(value, flag="--cli-id"):
+    if value is not None and not CLI_ID_RE.fullmatch(value):
+        raise UsageError(f"invalid {flag}: {value!r}")
+    return value
+
+
 def cmd_bump_usage(args) -> int:
     _target(args)
+    _cli_id(args.cli_id)
     return _write(
         args, "usagestats",
-        lambda blob, today: mss.bump_usage(blob, args.model, args.skill, today),
+        lambda blob, today, target: mss.bump_usage(blob, target, args.skill, today),
         f"ait: Update usage count {args.agent}/{args.model} {args.skill}")
 
 
 def cmd_record_verified(args) -> int:
     _target(args)
+    _cli_id(args.cli_id)
     if not re.fullmatch(r"[1-5]", args.score or ""):
         raise UsageError("--score must be an integer from 1 to 5")
     mapped = int(args.score) * 20
     return _write(
         args, "verifiedstats",
-        lambda blob, today: mss.record_verified(blob, args.model, args.skill, mapped, today),
+        lambda blob, today, target: mss.record_verified(blob, target, args.skill, mapped,
+                                                        today),
         f"ait: Update verified score {args.agent}/{args.model} {args.skill}")
+
+
+def cmd_rename_model(args) -> int:
+    """Move a model's counters to its new name and record the forwarding.
+
+    One leased write (``model_stats_store.move_model`` in the render, so every
+    retry re-reads the tip). Moves and no-ops both use the store's
+    ``(changes, value)`` render contract: a ``done`` rename returns no changes,
+    so nothing is committed or pushed.
+    """
+    if not mss.AGENT_RE.fullmatch(args.agent or ""):
+        raise UsageError(f"invalid --agent: {args.agent!r}")
+    for flag, value in (("--from", args.old), ("--to", args.new)):
+        if not MODEL_RE.fullmatch(value or ""):
+            raise UsageError(f"invalid {flag}: {value!r}")
+    if args.old == args.new:
+        raise UsageError("--from and --to must differ")
+    if not args.cli_id:
+        raise UsageError("--cli-id is required")
+    _cli_id(args.cli_id)
+    path = mss.agent_path(args.agent)
+
+    def render(read):
+        blob, outcome = mss.move_model(mss.parse_blob(read(path)), args.old, args.new,
+                                       args.cli_id, adopt_source=args.adopt_source,
+                                       adopt_destination=args.adopt_destination)
+        if outcome == "done":
+            return None, outcome
+        return {path: mss.render_blob(blob)}, outcome
+
+    res = mss.write(args.root, render,
+                    message=f"ait: Move {args.agent} stats {args.old} -> {args.new}")
+    outcome = res.value
+    pair = f"{args.agent}/{args.old}->{args.new}"
+    held = res.local_ref.startswith("HELD_LOCAL:")
+    # Bounded publication: the caller renames its registry only once the
+    # record is on origin. A held write, or a "done" whose base may be a local
+    # history origin never saw, is published here; a history carrying an
+    # unvalidated migration marker cannot be, and is reported as held.
+    if (held or outcome == "done") and ors.remote_url(
+            ors.toplevel(args.root), "origin") is not None:
+        try:
+            mss.publish(args.root)
+        except mss.StatsError as exc:
+            if exc.reason.startswith("unvalidated_markers:"):
+                _line(f"RENAME_HELD:{pair}|{exc.reason}")
+                return 0
+            raise
+    elif res.local_ref == "DIVERGED" or res.local_ref.startswith("ERROR:"):
+        _warn(f"recorded on origin, but the local {mss.L_REF} was not advanced "
+              f"({res.local_ref}); run 'aitask_model_stats.py refresh' or './ait sync'")
+    if outcome == "done":
+        _line(f"RENAME_DONE:{pair}|already_recorded")
+    else:
+        _line(f"RENAMED:{pair}|{outcome}")
+    return 0
 
 
 def cmd_refresh(args) -> int:
@@ -254,6 +357,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--model", required=True)
         p.add_argument("--skill", required=True)
         p.add_argument("--date")
+        p.add_argument("--cli-id")
         if name == "record-verified":
             p.add_argument("--score", required=True)
     p = add("refresh", cmd_refresh)
@@ -265,6 +369,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--file", required=True)
     p.set_defaults(root=None)
     add("show", cmd_show)
+    p = add("rename-model", cmd_rename_model)
+    p.add_argument("--agent", required=True)
+    p.add_argument("--from", dest="old", required=True)
+    p.add_argument("--to", dest="new", required=True)
+    p.add_argument("--cli-id", required=True)
+    p.add_argument("--adopt-source", action="store_true")
+    p.add_argument("--adopt-destination", action="store_true")
     p = add("migrate", cmd_migrate)
     p.add_argument("--agent")
     p.add_argument("--dry-run", action="store_true")
@@ -278,7 +389,7 @@ def main(argv=None) -> int:
         args = parser.parse_args(argv)
         if not getattr(args, "func", None):
             raise UsageError("a verb is required: bump-usage, record-verified, "
-                             "refresh, export, overlay, show, migrate")
+                             "refresh, export, overlay, show, migrate, rename-model")
         return args.func(args)
     except UsageError as exc:
         _line(f"STATS_ERROR:usage:{str(exc).replace(chr(10), ' ')}")

@@ -14,6 +14,7 @@ there. The module docstrings are authoritative and this page points at them:
 | Model registry rows: `name`, `cli_id`, `notes`, `status`, `verified` | `aitasks/metadata/models_<agent>.json` on the task-data branch |
 | Counters: `usagestats`, `verifiedstats` | `<agent>.json` on the orphan branch `aitask-stats` |
 | Per-agent cutover marker | `migrations/<agent>.json` on `aitask-stats` |
+| Model-rename forwarding records | `renamed` in `<agent>.json` on `aitask-stats` (see "Renames") |
 
 `<agent>.json` is `{"schema": 1, "models": {"<model name>": {"usagestats": {…},
 "verifiedstats": {…}}}}`. The per-skill entries keep the writers' bucket shape
@@ -58,7 +59,9 @@ The counter writers are `aitask_usage_update.sh` and
 `aitask_verified_update.sh`. Their CLI, validation and registry check (they
 only read the registry) are unchanged shell. They write through
 `model_stats_write` in `lib/verified_update_lib.sh`, which calls
-`aitask_model_stats.py bump-usage` / `record-verified`. Output:
+`aitask_model_stats.py bump-usage` / `record-verified`, passing the registry
+row's `cli_id` as `--cli-id` (see "Renames"). The row's check and its `cli_id`
+come from one read of the registry (`model_row_identity`). Output:
 `UPDATED:<agent>/<model>:<skill>:<value>` always means recorded. `<value>` is
 the total readers now show, or the literal `unknown`. A failed write prints
 `STATS_ERROR:<reason>` and exits non-zero. Each writer's `--help` states this
@@ -94,6 +97,97 @@ diverged ref where it is. It runs:
 
 TUIs and the other readers never refresh. `tests/test_model_stats_refresh_routes.sh`
 pins the routes.
+
+## Renames
+
+A model's counters are keyed by its registry name, so when a registry row is
+renamed its history moves with it. Today only the OpenCode refresh renames rows,
+in its cli_id-keyed rename (`aitask_opencode_models.sh`: registry `legacy_foo` /
+`opencode/foo` → discovered `opencode_foo`). It moves the history with:
+
+```bash
+aitask_model_stats.py rename-model --agent A --from OLD --to NEW --cli-id C \
+    [--adopt-source] [--adopt-destination] [--root R]
+```
+
+One leased commit (`model_stats_store.move_model` inside the render, so every
+retry re-reads the tip) moves `OLD`'s counters to `NEW` and writes an
+identity-bound **forwarding record** into `<agent>.json`:
+
+```json
+"renamed": {"OLD": {"to": "NEW", "cli_id": "C"}}
+```
+
+- **Records without counters.** The record is written even when `OLD` has no
+  counters (`RENAMED:…|recorded`): a writer that validated `OLD` before the registry swap
+  must still land under `NEW`, including for the model's first count.
+- **Routing.** Counter writes resolve their target through the records inside
+  the leased render (`resolve_model`), so a writer paused across the rename lands
+  exactly once under `NEW`. Only a writer whose `--cli-id` matches the record is
+  routed; a different model that later registers the name `OLD` keeps its own
+  history. Writers without a `cli_id` are never routed. Readers ignore the map.
+  Every blob rewrite keeps it, including the migration absorb, which also routes
+  a legacy registry row whose `cli_id` matches a record.
+- **Ownership.** A move needs evidence that the history belongs to this model.
+  Before the record exists, the history
+  under `OLD` is what readers attribute to this row, so it moves. After it,
+  counters under `OLD` again have no owner evidence (another model may have taken
+  the name and written there, unrouted), so the move stops with
+  `STATS_ERROR:source_owner_unproven:OLD`. Counters already under `NEW` are
+  merged only when this rename's own record exists; otherwise the move stops
+  with `STATS_ERROR:destination_owner_unproven:NEW`, even when `OLD` has none.
+  `--adopt-source` / `--adopt-destination` are the operator's assertion that the
+  refused history is this model's; the tool cannot verify it. A destination that
+  belongs to a removed model has no automatic resolution: move or delete that
+  history by hand (a plumbing commit on `aitask-stats`, as `move_model` builds)
+  before the refresh can rename the row. Every stop happens before either store
+  changes.
+- `RENAME_DONE:…|already_recorded` — the record exists and `OLD` has no
+  counters: nothing is committed.
+- `RENAME_HELD:…|<reason>` (exit 0) — origin is configured but the record cannot
+  be published yet (the local history carries a migration marker only the
+  migration may publish). Without a remote, a record on the local ref is final.
+- **Routed totals.** The `UPDATED:` line keeps the requested name; its value is
+  `NEW`'s total, with legacy counters (unmarked agents) taken from the one
+  registry row whose `cli_id` matches, whatever its name. No registry, no such
+  row, or several → `unknown`.
+
+The refresh moves the stats first and swaps the registry second; the two are
+never atomic. It reads one registry snapshot for both guards and the rename
+tuples, checks the live registry still equals it before each move, and at the swap
+refuses a rename it did not move or a moved rename the registry no longer makes.
+It accepts a concurrent refresh that completed the same rename: `NEW` holds the
+same `cli_id` and no other row does. When the registry is provably outside any
+git repository (git says so, and no `.git` entry is on its path) there is no
+store and the rename is accepted as is; when git cannot answer for a path that
+does carry a `.git` entry, the refresh stops before writing. Interrupted states:
+
+| State | Recovery |
+|---|---|
+| Move failed (origin unreachable, …) | Re-run the refresh |
+| `RENAME_HELD` | `./ait setup` in the project that owns the registry (the message names it), then re-run with the same `TASK_DIR` |
+| Destination or source refused | Adopt with the printed command when the history is this model's, otherwise resolve it by hand; then re-run. For a refused source, sync the owning project first: a stale registry there also causes this refusal, and the sync clears it |
+| Record on origin, registry edit failed or discarded | Re-run from any checkout (`RENAME_DONE`, nothing counted twice) |
+| Registry renamed but not committed | Commit it |
+
+The refusal text lists the rows this run already recorded; they stay recorded,
+and the re-run finishes them.
+
+**Mixed versions.** A checkout on an older framework does not route. Its counter
+writers keep the `renamed` map, which they copy with the rest of the blob, but
+they write under `OLD` and so recreate it. Its migration absorb rebuilds the blob
+from `models` alone and drops the map. A recreated entry is never merged without
+the operator, and the recovery depends on whether the record survived:
+
+- **Record kept** (an older counter writer recreated `OLD`): the move is refused
+  as `source_owner_unproven`. The operator who knows the history under `OLD` is
+  this model's recovers with `rename-model … --adopt-source`.
+- **Record dropped** (an older migration rewrote the blob): nothing proves the
+  earlier move, so the counters already under `NEW` read as foreign and the move
+  is refused as `destination_owner_unproven`; `--adopt-source` is refused the
+  same way. The operator who knows both histories are this model's recovers with
+  `rename-model … --adopt-destination`, which merges `OLD` into `NEW` and writes
+  the record again. The refresh prints that command in this case.
 
 ## Migration (legacy registry counters → `aitask-stats`)
 
@@ -152,7 +246,8 @@ Other registry writers keep counters out:
 | `.aitask-scripts/lib/orphan_ref_store.py` | Plumbing primitives shared with other orphan-branch stores |
 | `.aitask-scripts/lib/model_stats_migrate.py` | Migration protocol |
 | `.aitask-scripts/aitask_model_stats_strip.sh`, `.aitask-scripts/lib/model_stats_strip.jq` | No-remote strip |
-| `.aitask-scripts/aitask_model_stats.py` | CLI |
+| `.aitask-scripts/aitask_model_stats.py` | CLI (`bump-usage`, `record-verified`, `refresh`, `export`, `overlay`, `show`, `migrate`, `rename-model`) |
+| `.aitask-scripts/aitask_opencode_models.sh` | OpenCode refresh: moves a renamed row's history (`rename-model`) before the registry swap |
 | `.aitask-scripts/lib/verified_update_lib.sh` | Writers' bridge (`model_stats_write`) |
 
 Tests: `tests/test_model_stats_store.py`, `test_model_stats_windows.py`,
@@ -160,5 +255,6 @@ Tests: `tests/test_model_stats_store.py`, `test_model_stats_windows.py`,
 `test_model_stats_refresh_routes.sh`, `test_model_stats_migrate.py`,
 `test_setup_model_stats_migration.sh`, `test_stats_writers_leave_task_data.sh`,
 `test_usage_update.sh`, `test_verified_update.sh`,
-`test_verified_update_flags.sh` and `test_stats_readers_golden.py` (with
-`tests/golden/stats_readers/`).
+`test_verified_update_flags.sh`, `test_stats_readers_golden.py` (with
+`tests/golden/stats_readers/`) and `test_opencode_models_history.sh` (renames
+end to end).

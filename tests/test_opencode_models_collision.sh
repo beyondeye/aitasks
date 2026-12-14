@@ -64,7 +64,7 @@ setup_fixture() {
     mkdir -p "$FIX/.aitask-scripts/lib" "$FIX/bin" "$FIX/aitasks/metadata" "$FIX/seed"
     cp "$SCRIPT_UNDER_TEST" "$FIX/.aitask-scripts/aitask_opencode_models.sh"
     local lib
-    for lib in terminal_compat.sh registry_cas.sh model_stats_strip.jq; do
+    for lib in terminal_compat.sh registry_cas.sh model_stats_strip.jq python_resolve.sh; do
         cp "$PROJECT_DIR/.aitask-scripts/lib/$lib" "$FIX/.aitask-scripts/lib/"
     done
     cp "$ATOMIC_LIB_UNDER_TEST" "$FIX/.aitask-scripts/lib/atomic_write.sh"
