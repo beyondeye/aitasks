@@ -8,6 +8,12 @@
 #   It stands in for the clean CI checkout release.yml runs in, tests/ included:
 #   aitask_skill_verify.sh runs its runtime-vs-rendered parity stage only when
 #   tests/test_skill_parity_runtime_vs_rendered.sh and its fixtures are present.
+#   Runs in a subshell that first clears every inherited git repository selector
+#   (tests/lib/git_selectors.sh), so neither the source listing nor the scratch
+#   repository's add/commit can touch a caller's index or repository, and the
+#   caller's own environment is left as it was (t2511). Fails closed: returns
+#   non-zero, with a FATAL line on stderr, when a selector cannot be cleared or
+#   any step fails -- before <out_dir> is touched in the first case.
 #
 # hr_build_tarball <release_checkout> <out.tar.gz> [<version>]
 #   The release.yml layout: ait, CHANGELOG.md, .aitask-scripts/, packaging/,
@@ -16,18 +22,44 @@
 #   plus codex_tool_mapping.md). <version>, when given, replaces VERSION so an
 #   upgrade has framework changes to commit.
 
+# shellcheck source=tests/lib/git_selectors.sh
+. "$(dirname "${BASH_SOURCE[0]}")/git_selectors.sh"
+
 hr_build_release_checkout() {
-    local src="$1" out="$2" list
-    rm -rf "$out"; mkdir -p "$out"
-    list="$(mktemp)"
-    git -C "$src" ls-files -co --exclude-standard -- \
-        ait CHANGELOG.md .aitask-scripts packaging seed .claude/skills .agents/skills .opencode tests \
-        | while IFS= read -r f; do [[ -f "$src/$f" && ! -L "$src/$f" ]] && printf '%s\n' "$f"; done > "$list"
-    tar -C "$src" -cf - -T "$list" | tar -xf - -C "$out"
-    rm -f "$list"
-    git -C "$out" init -q -b main
-    git -C "$out" add -A
-    git -C "$out" -c user.email=t@t -c user.name=t -c commit.gpgsign=false commit -q -m "release input"
+    local src="$1" out="$2"
+    (
+        _hr_fail() { echo "FATAL: hr_build_release_checkout: $1 failed" >&2; exit 1; }
+        clear_git_local_env_vars || exit 1
+        local list tar_st
+        list="$(mktemp)" || _hr_fail "mktemp"
+        # Literal trap: the paths are expanded, quoted, at exit, so any TMPDIR
+        # spelling (an apostrophe included) is removed.
+        trap 'rm -f -- "$list" "$list.raw"' EXIT
+        rm -rf "$out" || _hr_fail "removing $out"
+        mkdir -p "$out" || _hr_fail "creating $out"
+        [[ -d "$out" && -z "$(ls -A "$out")" ]] || _hr_fail "emptying $out"
+        # NUL-delimited end to end: a newline listing quotes non-ASCII and
+        # special paths (core.quotePath), which the filter would then miss.
+        git -C "$src" ls-files -z -co --exclude-standard -- \
+            ait CHANGELOG.md .aitask-scripts packaging seed .claude/skills .agents/skills .opencode tests \
+            > "$list.raw" || _hr_fail "listing $src"
+        # Symlinks and tracked-but-deleted paths are skipped on purpose; the
+        # skip is a success, only a failed write is not.
+        local f
+        while IFS= read -r -d '' f; do
+            if [[ -f "$src/$f" && ! -L "$src/$f" ]]; then
+                printf '%s\0' "$f" || _hr_fail "writing the file list"
+            fi
+        done < "$list.raw" > "$list" || _hr_fail "filtering the file list"
+        tar -C "$src" -cf - --null -T "$list" | tar -xf - -C "$out"
+        tar_st=("${PIPESTATUS[@]}")
+        [[ "${tar_st[0]}" -eq 0 && "${tar_st[1]}" -eq 0 ]] \
+            || _hr_fail "copying the release inputs (tar ${tar_st[0]}/${tar_st[1]})"
+        git -C "$out" init -q -b main || _hr_fail "git init"
+        git -C "$out" add -A || _hr_fail "git add"
+        git -C "$out" -c user.email=t@t -c user.name=t -c commit.gpgsign=false commit -q -m "release input" \
+            || _hr_fail "git commit"
+    )
 }
 
 hr_build_tarball() {

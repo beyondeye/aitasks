@@ -25,19 +25,11 @@ set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-# Clear every inherited git repository selector (GIT_DIR, GIT_INDEX_FILE,
-# GIT_WORK_TREE, GIT_CONFIG_PARAMETERS, ...) before any git call, including enter_scratch_cwd's own repository check
-# (an inherited absolute GIT_DIR makes it see a repo). The fixture's
-# `git -C <scratch> add -A` would otherwise write the caller's index or
-# repository. git itself names the set; an empty or failed listing refuses to
-# run rather than guess.
-if ! _git_local_vars="$(git rev-parse --local-env-vars)" || [[ -z "$_git_local_vars" ]]; then
-    echo "FATAL: git rev-parse --local-env-vars failed; refusing to run with possibly inherited git selectors"
-    exit 1
-fi
-while IFS= read -r _v; do
-    if [[ -n "$_v" ]]; then unset "$_v"; fi
-done <<< "$_git_local_vars"
+# Clear every inherited git repository selector before any git call, including
+# enter_scratch_cwd's own repository check (an inherited absolute GIT_DIR makes
+# it see a repo); fails closed (tests/lib/git_selectors.sh, t2511).
+. "$PROJECT_DIR/tests/lib/git_selectors.sh"
+clear_git_local_env_vars || exit 1
 # Start from an empty read-only dir, never the invoking one (t1826).
 . "$PROJECT_DIR/tests/lib/scratch_cwd.sh"
 enter_scratch_cwd
@@ -82,7 +74,7 @@ run_in() { local d="$1"; shift; (cd "$d" && "$@"); }
 # way aitask_release_verify.sh provisions them.
 make_checkout() {
     local d="$1"
-    hr_build_release_checkout "$PROJECT_DIR" "$d"
+    hr_build_release_checkout "$PROJECT_DIR" "$d" || { echo "FATAL: release checkout $d"; exit 1; }
     cp "$PROJECT_DIR/.gitignore" "$d/.gitignore"
     git -C "$d" add .gitignore
     gc "$d" -m "project ignore rules"

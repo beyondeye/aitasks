@@ -29,6 +29,10 @@ set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+# Clear inherited git repository selectors before any git call, including
+# enter_scratch_cwd's own repository check (t2511, tests/lib/git_selectors.sh).
+. "$PROJECT_DIR/tests/lib/git_selectors.sh"
+clear_git_local_env_vars || exit 1
 . "$PROJECT_DIR/tests/lib/scratch_cwd.sh"
 enter_scratch_cwd
 
@@ -48,7 +52,7 @@ echo "=== headless prerender delivery (t2365) ==="
 
 # --- release input + tarballs ------------------------------------------------
 RC_DIR="$TMP/release"
-hr_build_release_checkout "$PROJECT_DIR" "$RC_DIR"
+hr_build_release_checkout "$PROJECT_DIR" "$RC_DIR" || { echo "FATAL: release checkout"; exit 1; }
 TARBALL="$TMP/aitasks.tar.gz"
 TARBALL_NEW="$TMP/aitasks-new.tar.gz"
 hr_build_tarball "$RC_DIR" "$TARBALL" || { echo "FATAL: tarball"; exit 1; }
