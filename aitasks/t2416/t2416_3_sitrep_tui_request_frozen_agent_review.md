@@ -3,12 +3,13 @@ priority: medium
 effort: medium
 depends: [t2416_2]
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [sitrep]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2416
 created_at: 2026-12-02 14:46
-updated_at: 2026-12-02 14:46
+updated_at: 2026-12-14 12:44
 ---
 
 ## Context
