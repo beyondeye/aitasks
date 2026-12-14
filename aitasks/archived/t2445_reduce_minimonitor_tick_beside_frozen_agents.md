@@ -5,7 +5,7 @@ risk_goal_achievement: medium
 effort: medium
 depends: [2444]
 issue_type: performance
-status: Implementing
+status: Done
 labels: [minimonitor, frozen_agents, performance]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
@@ -15,7 +15,8 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2034
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-07 12:35
-updated_at: 2026-12-14 12:26
+updated_at: 2026-12-14 13:14
+completed_at: 2026-12-14 13:14
 ---
 
 ## Context
@@ -79,3 +80,14 @@ Per-instance CPU for a minimonitor beside a frozen pane before and after, on an 
 > **✅ gate:plan_approved** run=2026-12-13T20:31:44Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-14T11:04:50Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-14T11:14:06Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:b7e8fba5c1ba3294
+
+> **✅ gate:risk_evaluated** run=2026-12-14T11:14:06Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2445/risk_evaluated_2026-12-14T11:14:06Z-risk_evaluated-a1.log`
