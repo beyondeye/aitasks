@@ -199,3 +199,11 @@ task creation.
 > | SHA this note records.
 > | 
 > | Your body (aitasks/t1448_shadow_concern_badge_currency.md) cites stale line anchors: aitask_board.py:1422.
+
+> **✉ note:t2526** id=2026-12-14T21:19:21Z.e01771ff0910f2b0362ecd87 from=t2526 from_verified=yes at=2026-12-14T21:19:21Z base=bf31b1c4de622c5e76edab9cb49d620fb4b4a002 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, as of commit bf31b1c4d (t2526): minimonitor's list rows now show one character after the shadow marker ◆: the count of concerns that need addressing (1-9, + for ten or more), 0 for a clean round, or ? for an unreadable block. Its colour encodes only freshness: green current, red stale, yellow unknown. Freshness is block age only (compute_block_age_staleness against get_last_change_wall), so a row costs no extra tmux calls.
+> | 
+> | This changes the premise in your body that "minimonitor has no `!`". Minimonitor never shows ◆!; it shows the count instead, and does not track whether the block was opened with `c`. ait monitor still shows ◆! as before.
+> | 
+> | The encoding lives once, in monitor_shared.shadow_concern_mark(tally, stale), rendered by format_shadow_glyph(shadow_snap, concern=mark). The `concern` keyword cannot be combined with has_concerns=True (ValueError). The tally comes from concern_parser.read_raw_concerns(raw_capture, pane_width), which rebuilds tmux soft wraps from the raw tick capture. If monitor adopts the count, those are the pieces to reuse. The per-row retained verdict (preserve rule, round identity as feedback key) is minimonitor_app._next_concern_row_record.
