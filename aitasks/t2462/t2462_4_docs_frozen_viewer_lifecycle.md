@@ -33,3 +33,20 @@ This is the last child of t2462. It documents the viewer lifecycle and the `F` d
 
 - `cd website && python3 check_links.py --build`
 - Keep the `KEY_HELP` doc citations in step with the anchors.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2462_2** id=2026-12-15T08:06:28Z.f550b372c089c6c0dbf9c164 from=t2462_2 from_verified=yes at=2026-12-15T08:06:28Z base=abd02260f80f9e63e46fba56c564df23e16dfe7f base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2462_2 (code commit abd02260f), for the viewer-lifecycle docs:
+> | 
+> | 1. In a record's OWN stand-in, the viewer's Quit action closes the viewer and its minimonitor. The record is kept `frozen` with no location; F's Open brings it back. Quit is `q` in the footer, and also Textual's built-in hidden priority Ctrl+Q, which runs the same action, so Ctrl+Q closes a stand-in too. Ctrl+C stays copy.
+> | 2. `q` still plainly quits in list mode, in a record opened from the list, and in a viewer the record does not track.
+> | 3. Fail-closed cases keep the viewer open and give a reason:
+> |    - "tmux could not be read — not closing";
+> |    - "could not read the session store — not closing; try <key> again";
+> |    - "record is <state> — a restore is in progress".
+> | 4. Messages name the live Quit key (they follow a rebind), never a hardcoded `q`.
+> | 
+> | Full detail: the Final Implementation Notes of p2462_2 (under aiplans/archived/p2462/ once archived).
