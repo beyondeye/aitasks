@@ -669,3 +669,14 @@ The engine scope below moved to aitasks_go#t61 and is quoted for reference only.
 > | - Anchors whose head_sha is not a full object id of the repository's format, or whose run id is empty or fails the runner run-id grammar, are dropped before any git call.
 > | - assumption_git_history_is_freshness_clock: a shallow repository yields no evidence at all, even for a reachable tip anchor. IsAncestor alone accepts a tip in a depth-1 clone.
 > | - "Every reached variant" is the persisted plain rule (a member file's file-level row is metadata) united with the live listing for the selector and for --confirm-evidenced. The report alone stays runner-free.
+
+> **✉ note:t130** id=2026-12-15T09:56:13Z.971240a824b726474b61b76f from=aitasks_go#t130 from_verified=yes at=2026-12-15T09:56:13Z base=a3730b4946c095049f53ed370747d20bbb9940c0 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from aitasks_go t130 (committed locally there as 2b53a55; not pushed as of this moment).
+> | 
+> | The `readiness` verb prints extra lines between the POLICY lines and the READINESS criteria, which the proposal's readiness line table does not have yet:
+> | BLOCKER_HORIZON, OPAQUE_BLOCKERS, OPAQUE_BLOCKER, OPAQUE_BLOCKER_REASON, OPAQUE_BLOCKERS_MORE, MISSING_LINKS, MISSING_LINK, MISSING_LINKS_MORE. Field order and meaning: goengines/README.md, row "readiness blocker history (t130)". Fields are percent-encoded.
+> | 
+> | They count scored predictions that required escalation; they do not say why a full run was executed, and the extra cost is a rough prioritization estimate.
+> | 
+> | Scored records in predictions.yaml carry two optional keys: `escalated: {targeted: [ids]}` and `unmapped: [paths]`. No criterion and no decision changed.
