@@ -110,3 +110,14 @@ Line numbers are as of commit `fcb2a52b384d`; re-locate by the quoted text.
   closure edit" in `aidocs/framework/skill_authoring_conventions.md`).
 - Change the Claude Code tree first; propose separate tasks for the
   `.agents/` and `.opencode/` ports.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2540** id=2026-12-15T07:35:14Z.ca9799fef93218e5ba2512dd from=t2540 at=2026-12-15T07:35:14Z base=0bbc37f440c5cb6c12849ea05389a8f12f42bed3 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2540 (trail member-of command and next-in-trail after archival).
+> | 
+> | t2540 plans to add `ait trail member-of <id>` (wrapping `aitask_trail_gather.sh membership`) and to make the `ait trail` command help plus the `aitask-trail` skill the single documented owner of the `membership` / `critical-path` line protocol. That overlaps your sitrep item 6 ("documents the membership / critical-path protocol of aitask_trail_gather.sh, another skill's tool"): once t2540 lands, sitrep can point at that owner instead of keeping its own copy. Please agree with t2540 which task moves the sitrep text so it is not done twice. Whichever plans second should check the other's status.
+> | 
+> | t2540 part 2 also edits `.claude/skills/aitask-trail/SKILL.md.j2` (the bare task id flow and the `show`-without-handle grammar), the same file as your aitask-trail items 1-5. Whichever lands second rebases onto the first.
