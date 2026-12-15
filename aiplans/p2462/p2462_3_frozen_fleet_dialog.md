@@ -1,219 +1,426 @@
 ---
 Task: t2462_3_frozen_fleet_dialog.md
 Parent Task: aitasks/t2462_frozen_viewers_open_close_dialog.md
-Sibling Tasks: aitasks/t2462/t2462_1_*.md, aitasks/t2462/t2462_2_*.md, aitasks/t2462/t2462_4_*.md
+Sibling Tasks: aitasks/t2462/t2462_1_*.md, aitasks/t2462/t2462_2_*.md, aitasks/t2462/t2462_4_*.md, aitasks/t2462/t2462_5_*.md
 Archived Sibling Plans: aiplans/archived/p2462/p2462_*_*.md
 Base branch: main
 Output branch: main
+plan_verified:
+  - claudecode/opus5_5 @ 2026-12-15 13:17
 ---
 
-# t2462_3 — frozen fleet dialog
+# t2462_3 — the `F` frozen fleet dialog (verified 2026-12-15)
 
-This plan is extracted from the approved parent plan `aiplans/p2462_frozen_viewers_open_close_dialog.md`, which was reviewed through eight rounds of concerns; its "Review concerns" table is reproduced at the end. The design decisions below are binding. Line numbers were measured on 2026-12-09 and may have drifted; re-locate them by symbol name.
+## Context
 
-## Viewer lifecycle (the contract every child implements)
+t2462 lets the user open and close frozen agents' viewer windows per repository
+without deleting the records. t2462_1 shipped the engine verbs
+(`census --root|--all-roots`, `close <id> --expect-pane %N`, `reopen <id>` that
+restarts an exited viewer in place), and t2462_2 made `q` in a stand-in close it.
+This child adds the user-facing surface: `F` in monitor and minimonitor opens a
+dialog that lists every frozen record grouped by repository with its viewer
+state, and opens or closes the viewers of the marked roots / records.
 
-| Event | Viewer pane | Its minimonitor | Record |
-|---|---|---|---|
-| **Open**: `reopen <id>` from F or `ait ide` | Fresh window, or an adopted stranded viewer (existing `_fresh` / `_adopt`) | Started by `agent_restore._spawn_companion` → `maybe_spawn_minimonitor`. This is the normal launch path: it honours `tmux.minimonitor.auto_spawn` and the occupancy and lock gates, and arms the viewer pane's `pane-died` cleanup hook (`attach_companion_cleanup_hook`) | `frozen`, location set (`standin-respawned`) |
-| **Close**: `close <id>` from F, or `q` in the stand-in | Stamp-guarded `kill-pane` | Guarded kill of the window's managed minimonitor when no other real occupant remains. The window goes with its last pane | `frozen`, location cleared, lease released |
-| **Viewer process dies** (crash, or killed from outside; there is no key for this — Ctrl+C is the copy shortcut, `copy_or_quit_hint`, and stays so) | Dead pane (`remain-on-exit`), still stamped | Kept: `aitask_companion_cleanup.sh` abstains for a dying frozen pane by design | `frozen`. The census reports **`exited`** right away. F's *Open* restarts it in place at once; otherwise a monitor's reconcile respawns it within one maintenance interval |
-| **Drop** (`k`) | Killed | Goes with the window (existing drop) | Deleted |
+Design decisions 5-7 of the parent plan (`aiplans/p2462_frozen_viewers_open_close_dialog.md`)
+are binding.
 
-`kill-pane` fires no `pane-died`, so close cannot rely on the hook. It removes
-the minimonitor explicitly. The hook still covers every exit that does fire
-it.
+## Verification of the original plan against the current tree
 
-## Design decisions
+Checked against t2462_1 / t2462_2 as shipped:
 
-### 5. Census (`agent_reopen.py`), for F only
+- **Census wire (`lib/agent_reopen.py:census`)** matches decision 5:
+  `CENSUS_ROOT:<state>|<name>|<open>|<exited>|<closed>|<stranded>|<survivor>|<errors>|<root>`,
+  `CENSUS:<id>|<kind>|<pane>|<window>|<task_id>|<frozen_at>|<root>` (kinds
+  `open|exited|gone|stranded|survivor`; pane `-` unless open/exited),
+  `CENSUS_ERROR:<id>|<reason>|<root>` / `CENSUS_ERROR:<id>|root_unprintable`,
+  `CENSUS_COUNT:<n>`. Store failure prints `CENSUS_ERROR:*|store unreadable`, rc 1.
+  It lists **only `frozen` records**, and when tmux cannot be listed every record
+  becomes `CENSUS_ERROR:<id>|tmux_unreachable|<root>` with rc 0 and
+  `CENSUS_COUNT:0`. A live run on this host confirmed the shape (`task_id` is
+  bare, e.g. `2258_16`, and may be empty).
+- **Verbs:** `reopen <id> [--session NAME]` → `REOPENED:` / `REOPEN_SKIPPED:` /
+  `REOPEN_FAILED:`; `close <id> --expect-pane %N` (pane must match `^%[0-9]+$`).
+- **Close semantics (`agent_frozen_ops.close_minimonitor`):** a managed
+  minimonitor is removed only when no other real occupant remains in the window;
+  a hand-started monitor (no managed marker) is never a candidate; the window
+  goes only with its last pane.
+- **Reusable pieces:** `GuardedModalScreen` (`lib/guarded_dismiss.py`),
+  `mark_markup` (`lib/mark_glyphs.py`), the `_RejectedRow` pattern,
+  `_apply_measured_width_tier` / `_clip_cells` (`monitor/monitor_shared.py`),
+  `FreezeConfirmDialog(confirm_label=…)`, `_run_frozen_cmd`,
+  `_frozen_detached_args`, `_FROZEN_DROP_GRACE = 10.0`, `TaskInfoCache`
+  (`monitor/monitor_core.py`), `agent_sessions.read_record_strict` (t2462_2:
+  `("ok", rec|None)` / `("unreadable", None)`, never `load_safe`).
+- **Deviations from the original text (needed by the tree):**
+  - `_short_frozen_stamp` lives in `minimonitor_app.py`, which the dialog cannot
+    import. Move it to `monitor_shared.short_frozen_stamp`; `minimonitor_app`
+    keeps `_short_frozen_stamp` as an import alias (one call site). Clip with
+    `monitor_shared._clip_cells` (same contract as minimonitor's `_clip`).
+  - The dialog module imports `monitor_shared` at import time (the
+    `minimonitor_keys.py` precedent); the mixin imports the dialog lazily inside
+    its methods, so there is no cycle.
+  - Titles: one `TaskInfoCache(Path(root))` per root, `get_task_info(task_id)`,
+    off the UI thread.
+  - The outcome poll re-runs `census --all-roots`, and resolves ids the census
+    no longer lists through `read_record_strict` (below).
+  - `run-shell` expands tmux formats in its command before the shell runs it
+    (reproduced in review: a `--session trial-#I` argument arrived as
+    `trial-0`). The shared builder escapes `#` → `##` in the payload.
+  - `lib/shortcut_scopes.py` needs no change (the dialog owns no
+    `_shortcuts_scope`, like `RejectedStoreModal`; both app modules are listed).
 
-There are no companion fields.
+## Implementation
 
+### Pre-phase (risk mitigations)
+
+1. [measure_hint_band_rows] Before touching `minimonitor_keys.py`, measure the
+   minimonitor `#mini-key-hints` rendered height (the method in the band's
+   comment block: render the app at (W, 30), remove the `short` class, read the
+   region height / `_key_hints_desired_rows()`) at widths 15, 18, 22 and 40 on
+   the unmodified tree, and record the numbers. After step 4, measure again: width
+   15 must stay ≤ 29 and width 40 must stay at 10. If width 15 goes over, shorten
+   the label (`F:frozen` → `F:fleet`) or move the segment to the shortest line, and
+   measure again; never raise the budget. Record both rows in the band's history
+   table and in Final Implementation Notes.
+
+### 0. `lib/agent_sessions.py` — one strict load for many ids
+
+Add `read_records_strict(record_ids, path=None) -> tuple[str, dict[str,
+SessionRecord | None]]`: ONE `load(path)`; `("ok", {id: sf.by_id(id)})`, or
+`("unreadable", {})` on `MalformedSessionsError` / `OSError` (the same handling
+as `read_record_strict`). `read_record_strict(id, path)` delegates to it
+(`status, recs = read_records_strict([id], path)`; `return status,
+recs.get(id)`), so its contract and its tests (`tests/test_frozen_close_verdict.py`)
+are unchanged.
+
+### 1. Pure layer — new `.aitask-scripts/monitor/frozen_fleet_dialog.py`
+
+```python
+class CensusRecord(NamedTuple):   # id, kind, pane, window, task_id, frozen_at, root, root_state
+class CensusRoot(NamedTuple):     # state, name, counts, root, records, errors: tuple[(id, reason)]
+class Census(NamedTuple):         # roots, unprintable: tuple[str, ...], ok: bool, problem: str
+class FleetChoice(NamedTuple):    # action: "open" | "close" | "reread", records
+class Target(NamedTuple):         # record, argv
 ```
-census --root <path> | --all-roots
-CENSUS_ROOT:<state>|<name>|<open>|<exited>|<closed>|<stranded>|<survivor>|<errors>|<root>
-CENSUS:<id>|<kind>|<pane>|<window>|<task_id>|<frozen_at>|<root>
-CENSUS_ERROR:<id>|<reason>|<root>
-CENSUS_COUNT:<n>
-```
 
-- It is built on `_classified(None)` and `root_states()`, with one store read
-  and one claims listing.
-- `kind` is `open`, `exited`, `stranded`, `gone` or `survivor`. It is
-  `classify_record`'s kind, refined: `tracked` with `claim.dead` →
-  **`exited`**, other `tracked` → `open`. Survivor is still decided first,
-  inside `classify_record`. The kind is claim-based, so a stale `pane_id`
-  with no viewer reads `gone`.
-- `<pane>` is the tracked claim's pane for `open` / `exited` records and `-`
-  otherwise. F passes it as `--expect-pane`.
-- The root is the last field and verbatim; text goes through `_field()`.
-- Factor the grouping and `root_unprintable` handling shared with
-  `gone_all_roots` into one helper.
+- `parse_census(text) -> Census`: fixed split counts so `|` inside the root
+  survives (`CENSUS_ROOT` → `split("|", 8)`, `CENSUS` → `split("|", 6)`,
+  `CENSUS_ERROR` → `split("|", 2)`). A `CENSUS:` line must follow a
+  `CENSUS_ROOT:` with the same root. `ok=False` with a `problem` for: a
+  `CENSUS_ERROR:*|…` line, a malformed line, an unknown kind, a record whose root
+  differs from its group, a missing or wrong `CENSUS_COUNT`. Per-id
+  `CENSUS_ERROR` lines stay `ok=True` and attach to their root (or to
+  `unprintable`).
+- `census_readings(census) -> dict[id, str]`: per id, its census kind, or
+  `"error:<reason>"` for a per-id `CENSUS_ERROR` (including
+  `root_unprintable`). An id in neither is **absent** (not in the dict).
+- `canonical(root) = os.path.realpath(root)`.
+- `root_actionable(state, root, current_root) := state == "ok" or canonical(root) == canonical(current_root)` — the `_ide_frozen_actionable` rule; the only predicate used to render, toggle and dispatch.
+- `record_selectable(rec, current_root) := root_actionable(...) and rec.kind != "survivor"`.
+- `plan_dispatch(records, action, *, current_root, session) -> (targets, skipped)`
+  re-checks `record_selectable`, then:
+  - open: `["reopen", id]` (+ `["--session", session]` only when
+    `canonical(rec.root) == canonical(current_root)` and `session`) for `gone`,
+    `stranded`, `exited`; `open` → skipped `"already open"`.
+  - close: `["close", id, "--expect-pane", pane]` for `open` / `exited` with a pane
+    matching `^%[0-9]+$` (else `"viewer pane unknown"`); `gone` →
+    `"already closed"`; `stranded` → `"stranded — open adopts it"`.
+  - not selectable → `"survivor"` or `"root not actionable"`.
+- `expected_kind(action)`: open → `"open"`, close → `"gone"`.
+- `fleet_grace(n) = min(60.0, _FROZEN_DROP_GRACE + 2.0 * n)`.
+- `settle(action, target_ids, readings, strict) -> dict[id, Verdict]`, where
+  `strict` is the `read_records_strict` answer for the absent ids (or a
+  `("deadline"|"timeout", {})` marker), and where
+  `Verdict` is one of `moved`, `pending` (old kind still read), `transient`
+  (per-id census error, or the census itself unreadable), `absent_frozen`
+  (absent from the census but the strict read still shows it `frozen`: the
+  census raced a write, keep polling), `deleted` (strict read `("ok", None)`),
+  `not_frozen:<state>` (strict read shows another state, e.g. a concurrent
+  restore), `unknown` (strict read `unreadable`). Terminal verdicts: `moved`,
+  `deleted`, `not_frozen:*`. Everything else keeps the poll going until the
+  deadline. Absence alone is **never** read as deletion.
+- `summarize_outcome(action, targets, skipped, verdicts, *, deadline_hit) -> (text, warn)`:
+  headline `Opened k/n viewer(s)` / `Closed k/n viewer(s)` (k = `moved`), then
+  one line per root name: moved count; `not yet moved` (pending /
+  absent_frozen); `outcome unknown (<reason>)` (transient / unknown, and a
+  deadline that cut a read short); `no longer frozen (<state>)`; `record no
+  longer exists`; skipped with reasons. `warn` unless every target moved and
+  nothing was skipped. Plain text (`markup=False`).
+- `resolve_titles(records) -> {id: title}`: one `TaskInfoCache(Path(root))` per
+  root; empty task_id or any exception → `""`.
+- `close_confirmation(n, own_window) -> (title, Content)`, `own_window` ∈
+  `{"no", "yes", "unknown"}`. Short copy, because it must fit the existing
+  `FreezeConfirmDialog` at **40×20** (measured in review: the longer draft made
+  the own-window variant 23 rows tall and pushed the title off-screen):
+  - title `Close <n> viewer(s)?`;
+  - body: "Records are kept; Open in F brings them back. A viewer's minimonitor
+    closes too unless another agent shares its window. Hand-started monitors
+    stay.";
+  - `yes` adds "A selected viewer is in this window — this TUI may close."
+    `unknown` adds "Could not check this window." Never a definite "closes too".
+  - This copy is final only when the 40×20 mount test below passes for all three
+    variants; if it does not, shorten further (never shrink the buttons or drop
+    the warning).
 
-### 6. One root-eligibility rule
+### 2. `FrozenFleetModal(GuardedModalScreen)` (same module, own `DEFAULT_CSS`)
 
-`root_actionable(state, root, current_root) := state == "ok" or
-canonical(root) == canonical(current_root)`. This is the
-`ide_frozen_offer.sh` `_ide_frozen_actionable` rule. It is the only predicate
-used to render, toggle and dispatch.
+- Constructor: `(census, titles, *, current_root)`. Selection is a set of record
+  ids held by the modal.
+- Layout: `#fleet-dialog` (`width: 90%; max-width: 80; min-width: 24;
+  height: 90%`, thick `$accent` border, `padding: 0 1`), header
+  `Frozen agents (<n>)`, `VerticalScroll#fleet-list`, docked `#fleet-help`
+  (height auto, so it wraps in xnarrow).
+- Rows: `_FleetRow(Static)` base (focusable only when selectable; `_RejectedRow`
+  focus CSS; up/down move to the next *focusable* row and `scroll_visible`;
+  space toggles), subclasses `_FleetRootRow` and `_FleetRecordRow`. `render()`
+  returns `rich.text.Text` (user text never parsed as markup), two lines, each
+  clipped with `_clip_cells` to the row's measured content width (no clip while
+  width is 0); `on_resize` refreshes.
+  - Root, selectable: `<mark> <name>` / `   <o> open · <e> exited · <m> closed`
+    (+ `· <s> stranded`, `· <k> unreadable` when non-zero). Mark is checked when
+    every selectable record of the root is selected.
+  - Root, not actionable: dim `  <name>` / dim `   <state> — not selectable`.
+  - Record: `  <mark> t<task_id> <title>` (window name when no task_id) /
+    `    <open|exited|closed|stranded|survivor> · <window> · <MM-DD HH:MMZ>`.
+    Non-selectable records are dim and unmarked.
+  - Per-id errors and `unprintable` ids → dim, non-selectable rows
+    (`<id> · <reason>`).
+- Keys (screen `BINDINGS`, row `on_key` for space): space toggles the focused
+  row (a root row selects / clears all its selectable records); `a` all ↔ none;
+  `o` / `c` dismiss `FleetChoice("open"|"close", selected records)` (an empty
+  selection notifies "Nothing marked — Space marks a row" and stays); `r`
+  dismisses `FleetChoice("reread", ())`; `escape` / `q` dismiss `None`.
+- Help: full `Space mark · a all · o open · c close · r reload · q back`;
+  compact (xnarrow) `Space mark  a all` / `o open  c close` / `r reload  q back`,
+  via `_apply_measured_width_tier(self, 44, "fleet-help", …)` from `on_mount`
+  and `on_resize`. The first selectable row gets focus on mount.
 
-### 7. Dispatch and titles
+### 3. Mixin — `AgentMarksMixin` in `monitor/monitor_shared.py`
 
-- Dispatch is one `run-shell -b` per action, with the per-id commands joined by
-  ` ; ` and each `shlex.join`ed.
-- Open: `reopen <id>`, plus `--session <followed session>` for the current
-  root only; other roots open in their own session. An exited viewer is
-  respawned in place (decision 1b).
-- Close: `close <id> --expect-pane <census pane>`.
-- Titles are resolved in the TUI with `TaskInfoCache`.
+- Move `_short_frozen_stamp` here as `short_frozen_stamp`.
+- Constants: `_FLEET_CENSUS_TIMEOUT = 20.0`, `_FLEET_POLL_INTERVAL = 2.0`.
+  Timing seams on the class: `_fleet_clock = staticmethod(time.monotonic)`,
+  `_fleet_sleep = staticmethod(asyncio.sleep)`,
+  `_fleet_wait = staticmethod(asyncio.wait_for)` (bounds the strict read), and
+  `_fleet_strict_read = staticmethod(agent_sessions.read_records_strict)`.
+- **One lifecycle token, reserved synchronously, released only by its owner.**
+  Class floors `_fleet_offering: bool = False` and `_fleet_token: object | None
+  = None`.
+  - `_fleet_reserve() -> object | None`: returns a new token and stores it when
+    `_fleet_token is None`, else `None`. No `await` between the check and the
+    set (one event loop, so it is atomic).
+  - `_fleet_release(token)`: clears `_fleet_token` only when it `is` the token.
+- **Offer (serialized):** `action_frozen_fleet()` refuses with "The frozen
+  viewers dialog is already open" while `_fleet_offering`; otherwise sets it and
+  calls `_dispatch_frozen_fleet_offer()` (sync seam → `run_worker(
+  self._offer_frozen_fleet(), group="frozen-ops", exit_on_error=False)`).
+  `_offer_frozen_fleet()` reads the census (`_read_fleet_census()` →
+  `_run_frozen_cmd(["census", "--all-roots"], timeout=_FLEET_CENSUS_TIMEOUT)` +
+  `parse_census`); not ok or rc≠0 → error toast naming the problem; nothing at
+  all → "No frozen agents"; otherwise titles via `asyncio.to_thread`, then
+  `push_screen(FrozenFleetModal(...), self._on_frozen_fleet_choice)`. A
+  `try/finally` clears `_fleet_offering` on every exit that does not push the
+  modal; the choice callback clears it once the modal is dismissed (`reread`
+  re-offers and keeps it).
+- `_on_frozen_fleet_choice(choice)`: `None` → nothing; `reread` → re-offer;
+  otherwise **reserve here, synchronously, before any await**: no token →
+  warning "A frozen-viewer batch is still running — wait for its report",
+  nothing else. With a token, run worker `_handle_fleet_choice(choice, token)`.
+- `async _handle_fleet_choice(choice, token)` owns the token until it hands it
+  to the poll; every other exit releases it (`try/except BaseException` →
+  release and re-raise, so a cancelled worker cannot wedge it):
+  - `plan_dispatch(..., current_root=str(self._project_root),
+    session=self._session)`; no targets → toast with the skip reasons, release;
+  - open → `_start_fleet_batch(action, targets, skipped, token)`;
+  - close → `own = await self._own_window_pane_ids()` (`tmux_run_async(
+    ["list-panes", "-t", self._own_pane_id, "-F", "#{pane_id}"])`; `None` when
+    unreadable; empty set when `_own_pane_id` is unset), `own_window` = `yes` /
+    `unknown` / `no`, then `push_screen(FreezeConfirmDialog(*close_confirmation(
+    …), confirm_label="Close"), cb)`. `cb(False)` releases; `cb(True)` calls
+    `_start_fleet_batch(..., token)`. The token stays reserved while the dialog
+    is open, so no other batch can start underneath it.
+- `_start_fleet_batch(action, targets, skipped, token)`: if
+  `self._fleet_token is not token` (defensive) → refuse. Dispatch failure →
+  error toast + release. Success → toast "Opening|Closing <n> viewer(s)…", run
+  worker `_poll_census_outcome(action, targets, skipped, token)`.
+- **Detached builder (shared by drop and the batch):**
+  `_frozen_detached_args(argv)` becomes a wrapper over
+  `_frozen_detached_batch_args(argvs)`:
+  `["run-shell", "-b", "-t", tmux_session_scope_target(self._session),
+  " ; ".join(shlex.join([str(_FROZEN_SH), *a]) for a in argvs).replace("#", "##")]`.
+  The `-t` target stays a separate argv element and is not escaped (targets are
+  not format-expanded). For a single command with no `#` the result is
+  byte-identical to today's (the drop test pins it). `_run_frozen_detached_batch
+  (argvs) -> bool` mirrors `_run_frozen_detached`.
+- `async _poll_census_outcome(action, targets, skipped, token)`, in `try/finally`
+  that releases the token and `call_later(self._refresh_data)`:
+  - `deadline = clock() + fleet_grace(len(targets))`.
+  - Loop: `remaining = deadline - clock()`; `≤ 0` → stop. Sleep
+    `min(_FLEET_POLL_INTERVAL, remaining)`. Recompute `remaining`; `≤ 0` → stop.
+    Census with `timeout=min(_FLEET_CENSUS_TIMEOUT, remaining)`; a timed-out or
+    unparsable read makes every unsettled target `transient` for this round.
+  - For the ids absent from the census readings: recompute `remaining`; `≤ 0` →
+    those ids read `unknown` (deadline) and the loop stops. Otherwise
+    `await self._fleet_wait(asyncio.to_thread(self._fleet_strict_read, ids),
+    timeout=remaining)` — **one** strict store load for all absent ids. A
+    timeout or an `("unreadable", …)` answer makes those ids `unknown`. (A
+    timed-out thread finishes in the background; its result is discarded.)
+  - `settle(...)`; stop when every target is terminal.
+  - Report `summarize_outcome(..., deadline_hit=…)` (warning severity when
+    `warn`). Both the sleep and each read's timeout are clamped to the
+    remaining budget, so the poll ends at the grace (plus the runner's kill
+    latency) and the token is never held past it.
 
-## Child 3 — t2462_3 the `F` dialog (monitor + minimonitor)
+### 4. Bindings and key surfaces
 
-Files:
-- new `monitor/frozen_fleet_dialog.py`
-- `monitor_shared.py`
-- `monitor_app.py`
-- `minimonitor_app.py`
-- `minimonitor_keys.py`
-- `lib/shortcut_scopes.py` (if the drift guard requires it)
-- tests
+- `monitor_app.py`: `Binding("F", "frozen_fleet", "Frozen")` after `Z`.
+- `minimonitor_app.py`: `Binding("F", "frozen_fleet", "Frozen viewers",
+  show=False)` after `Z`.
+- `minimonitor_keys.py`: `HintSeg(("frozen_fleet",), "frozen")` on the freeze
+  line (`f:freeze  Z:all  h:harvest  F:frozen` = 36 cells ≤ 38), a `KEY_HELP`
+  entry after `freeze_all` ("Frozen viewers": lists frozen agents by project
+  with whether each viewer is open, exited or closed, and opens or closes the
+  marked ones; records are kept, and Open brings a closed viewer back), and the
+  band-height history row measured in the pre-phase.
 
-1. **Pure layer:**
-   - `parse_census`;
-   - `root_actionable`;
-   - `record_selectable` (actionable root, not a survivor);
-   - `plan_dispatch(selection, action, *, current_root, session) -> (argvs,
-     skipped)`, which re-checks `record_selectable`:
-     - **open**: `reopen <id>` for `gone`, `stranded` **and `exited`**
-       records (an exited one restarts in place), plus `--session` only for
-       the current root;
-     - **close**: `close <id> --expect-pane <pane>` for `open` and `exited`
-       records;
-     - **immediate** skip reasons: `already open`, `already closed`,
-       `stranded — open adopts it`, `root not actionable`, `survivor`;
-   - `expected_kind(action)`: open waits on `open`, close on `gone`.
-2. **`FrozenFleetModal(GuardedModalScreen)`, with its own `DEFAULT_CSS`.**
-   - **Rows:** mark-glyph rows (the `_RejectedRow` pattern, `mark_markup`),
-     always expanded. Rendering and toggling use the same predicates.
-     - Root row, line 1: `☐ <name>`. Line 2: `<n> open · <e> exited ·
-       <m> closed`, or `<state> — not selectable`.
-     - Record row, line 1: `  ☐ t<id> <title…>`. Line 2:
-       `<open|exited|closed|stranded|survivor> · <window> · <MM-DD HH:MMZ>`
-       (`_short_frozen_stamp`).
-     - Clip with `_clip`. Width follows `FreezeConfirmDialog`, plus an
-       `xnarrow` class.
-   - **Keys:**
-     - space: toggle;
-     - `a`: all / none;
-     - `o`: open selected;
-     - `c`: close selected;
-     - `r`: re-read;
-     - `escape` / `q`: dismiss.
+### 5. Tests
 
-     A docked help line wraps in xnarrow.
-3. **Mixin, in `AgentMarksMixin`:**
-   - `action_frozen_fleet` runs a census worker (read-only subprocess via
-     `_run_frozen_cmd`) and resolves titles off the UI thread, then pushes the
-     modal.
-   - Close asks for confirmation (`FreezeConfirmDialog(confirm_label="Close")`)
-     with the count, and warns when this TUI's own window is among the
-     targets.
-   - Dispatch goes through `_run_frozen_detached_batch` (`run-shell -b -t
-     <session scope>`).
-   - `_poll_census_outcome` runs until every target has moved, or until the
-     grace (`_FROZEN_DROP_GRACE + 2s × n`, capped at 60s) runs out. It reports
-     per root, including the immediate skips and the targets "not yet moved".
-     A second dispatch while one is polling is refused.
-4. **Bindings:**
-   - `Binding("F", "frozen_fleet", "Frozen")` in both apps; `show=False` in the
-     minimonitor.
-   - `minimonitor_keys.py`: a `HintSeg` on the freeze line (≤ 38 cells) and a
-     `KEY_HELP` entry.
-5. **Tests:**
-   - `parse_census` and `plan_dispatch`:
-     - an unregistered current root is selectable and dispatched, with
-       `--session`;
-     - a non-ok foreign root is neither;
-     - a survivor is neither;
-     - a stranded record under close gets the immediate reason;
-     - **an exited record** is shown as `exited` (not open), is dispatched
-       for open (`reopen <id>`), and is dispatched for close with its pane as
-       `--expect-pane`;
-     - a root with spaces is quoted.
-   - The modal at 40 and 80 columns: no clipped border, and rendering agrees
-     with `plan_dispatch`.
-   - Mixin: the argv and the poll messages.
-   - Key dispatch in both apps.
-   - Parity lists:
-     - `test_monitor_frozen_filter.py`
-     - `test_shortcut_overrides_survive.py`
-     - `test_minimonitor_key_hints_modes.py`
-     - `test_minimonitor_top_chrome_render.py`
-     - `test_minimonitor_concern_action.py:3548`
-     - `test_shortcuts_registry_coverage.sh`
+- New `tests/test_frozen_fleet_dialog.py`:
+  - `parse_census`: the real wire sample; a root containing `|` and spaces; a
+    malformed line, unknown kind, root mismatch, missing / wrong count and
+    `CENSUS_ERROR:*|store unreadable` → `ok=False`; a census of **only**
+    `tmux_unreachable` errors with `CENSUS_COUNT:0` is `ok=True` and
+    `census_readings` maps each id to `error:tmux_unreachable`.
+  - `plan_dispatch`: an unregistered current root is selectable and dispatched
+    with `--session`; a foreign `ok` root opens without `--session`; a non-ok
+    foreign root and a survivor are neither; a stranded record under close gets
+    `stranded — open adopts it`; an **exited** record shows `exited`, opens as
+    `reopen <id>`, closes with its pane as `--expect-pane`; `already open` /
+    `already closed`; a malformed pane is skipped.
+  - `settle`: moved; pending; per-id error → transient (not terminal); absent +
+    strict `frozen` → `absent_frozen` (not terminal); absent + strict `None` →
+    `deleted`; absent + strict `restoring` / `live` → `not_frozen:<state>`;
+    absent + `unreadable` → `unknown`.
+  - `settle` with `("deadline", {})` / `("timeout", {})` → absent ids `unknown`.
+  - `fleet_grace`, `expected_kind`, `summarize_outcome` (all moved; not yet
+    moved; unknown; no longer frozen; deleted; skipped).
+  - `close_confirmation` text: `no` makes no own-window claim; `yes` says "may
+    close", never "closes too"; `unknown` says it could not check; the body
+    qualifies minimonitor cleanup and keeps hand-started monitors.
+  - **Close confirmation fit:** mount the real `FreezeConfirmDialog(
+    *close_confirmation(n, v), confirm_label="Close")` with `App.run_test` at
+    **40×20** (the existing narrow confirmation size) for `v` in `no` / `yes` /
+    `unknown`, with a 2-digit `n`. Assert that the dialog region, the header
+    (full title including the count), the details (including the warning line)
+    and both buttons lie fully inside the screen (`y ≥ 0`, bottom ≤ 20).
+- `tests/test_agent_sessions*.py` / `test_frozen_close_verdict.py`:
+  `read_records_strict` does one `load` for several ids (patch `load` with a
+  counter: 3 ids → 1 call), maps a missing id to `None`, and answers
+  `("unreadable", {})` for a malformed store and an `OSError`;
+  `read_record_strict` is unchanged (its existing tests pass).
+  - Modal via `App.run_test` at (40, 30) and (80, 30): the dialog region lies
+    inside the screen (no clipped border); every row is exactly two lines; the
+    focusable rows equal `record_selectable` (and actionable roots); space /
+    `a` / root-row toggle; `o` / `c` dismiss with the selected records; an empty
+    selection stays open; `r` → reread; `q` / escape → `None`; xnarrow at 40,
+    not at 80.
+- `tests/test_monitor_frozen_filter.py` (`BOTH_APPS`):
+  - `F` binds `frozen_fleet` in both apps;
+  - the existing drop argv test still passes unchanged (single-form
+    compatibility); a new row: a script path containing `#` reaches the payload
+    as `##`, and the `-t` target is unchanged;
+  - an open choice → one `run-shell -b -t =demo: …` whose payload, after
+    `##`→`#`, `shlex`-splits into `reopen <id> --session demo ; reopen <id2>`;
+  - close pushes `FreezeConfirmDialog` with confirm label `Close`; confirming
+    dispatches `close <id> --expect-pane %5`; cancelling releases the token.
+    Confirmation text for (a) a target pane in this TUI's window (`may close`)
+    and (b) an own window holding only a hand-started monitor beside an
+    unrelated pane (no own-window line, no definite claim);
+  - **overlapping choices:** choice A reaches its confirmation and is held
+    open; choice B is refused with nothing dispatched; confirming A dispatches;
+    A's poll finishing releases; a stale `_fleet_release(old_token)` does not
+    clear a newer reservation; a cancelled `_handle_fleet_choice` releases;
+  - a second `F` while an offer is in flight is refused; census failure →
+    error toast, no modal, `_fleet_offering` cleared;
+  - `_poll_census_outcome` with a controlled clock and a no-op sleep and
+    scripted census replies: (1) a successful census with **only**
+    `tmux_unreachable` errors, then a recovered census with the moved kinds →
+    success toast, not "no longer exists"; (2) a target absent from the census
+    with the strict read showing `restoring` → "no longer frozen (restoring)",
+    never "record no longer exists"; (3) a stalled final census: the fake
+    asserts its `timeout` ≤ the remaining budget, advances the fake clock by
+    exactly that `timeout` (so it lands **on** the deadline, never past it) and
+    returns the runner's timeout error → "outcome unknown", total clock time
+    == `fleet_grace(n)`; (4) a stalled strict fallback: the census omits two
+    target ids, the fake `_fleet_wait` asserts its `timeout` equals the
+    recomputed remaining budget, advances the clock by it and raises
+    `TimeoutError` → both ids "outcome unknown", clock time ≤ grace; (5) a
+    multi-id fallback: three absent ids are resolved by **one**
+    `_fleet_strict_read` call per round (call counter), and a missing id reads
+    "record no longer exists" only from that strict `("ok", …)` answer. The
+    token is released in every case.
+- `tests/test_shortcut_overrides_survive.py`: `frozen_fleet` registered in both
+  scopes and its override resolves.
+- Parity files that pass by construction once step 4 lands, re-run:
+  `test_minimonitor_key_hints_modes.py`, `test_minimonitor_top_chrome_render.py`,
+  `test_minimonitor_concern_action.py` (`test_key_hints_surface_every_binding`),
+  `bash tests/test_shortcuts_registry_coverage.sh`.
 
-## Verification (whole parent, for context)
+### Post-phase (risk mitigations)
 
-- Unit tests:
-  - `python3 -m pytest tests/test_agent_freeze.py tests/test_agent_reopen.py
-    tests/test_agent_frozen_ops.py tests/test_frozenagent_app.py
-    tests/test_monitor_frozen_filter.py
-    tests/test_minimonitor_key_hints_modes.py
-    tests/test_minimonitor_top_chrome_render.py
-    tests/test_shortcut_overrides_survive.py`, plus the dialog tests;
-  - `bash tests/test_shortcuts_registry_coverage.sh`.
-- Shell and live:
-  - `bash tests/test_frozen_dry_run_wrapper.sh`;
-  - `bash tests/test_frozen_close_live.sh`;
-  - re-run `bash tests/test_frozen_reopen_live.sh`,
-    `bash tests/test_freeze_engine_live.sh` and
-    `bash tests/test_frozenagent_standin_stamp.sh`;
-  - `bash tests/test_no_raw_tmux.sh`;
-  - `shellcheck .aitask-scripts/aitask_frozen.sh`.
-- Docs: `python3 website/check_links.py --build`.
-- Manual check, by the manual-verification sibling:
-  1. freeze agents in two repos;
-  2. open `F` in the minimonitor at 40 columns; close one repo's viewers and
-     see the windows and minimonitors go and the records stay;
-  3. open them again and see them land with their minimonitors in the right
-     sessions;
-  4. press `q` in a stand-in: it closes, and is still closed 10+ minutes
-     later;
-  5. `kill -KILL` a stand-in's process from another shell: F shows it
-     `exited`, and Open restarts it in place with one minimonitor;
-  6. press Ctrl+C with a selection in a viewer: it copies, and does not
-     exit.
+1. [live_batch_dispatch_probe] Add `tests/test_frozen_fleet_batch_live.sh`
+   (`tests/lib/tmux_isolation.sh` → `require_isolated_tmux`, private socket,
+   `trap` cleanup). A stub host with the real `_frozen_detached_batch_args`,
+   `_FROZEN_SH` patched to a stub script in a directory whose path contains a
+   space and a `#`; the stub appends its `"$@"` (one argument per line, then a
+   separator) to a log file. Rows, each against a real isolated session:
+   1. the session is named `trial-#I`; two argvs, both with
+      `--session trial-#I`, one with an argument containing a space, and a pane
+      argument `%5`. Assert both commands ran in order with exactly those
+      arguments (`trial-#I` and `%5` verbatim) and the job started in that
+      session (the `-t` target resolved).
+   2. the single-command form (`drop <id>`) runs with exact arguments.
+   3. **control:** the same payload without the `#` escape delivers
+      `trial-<n>` instead of `trial-#I`, so the assertion is falsifiable.
+   Bounded wait for the log, no sleeps beyond a poll loop. Run it with
+   `bash tests/test_no_raw_tmux.sh` (the test drives tmux through its own
+   isolated socket, like the other `*_live.sh` tests).
 
-## Step 9 (Post-Implementation)
+## Upstream defect to hand off
 
-Follow the normal Step 9: review, commit, archival, and merge to main (current branch, no worktree). The parent archives when the last child is archived.
+`frozenagent/frozenagent_app.py:_run_frozen` builds its own
+`run-shell -b <shlex.join(...)>` and has the same `#` format-expansion exposure
+(a script path or a `--session` value containing `#`). Not fixed here (another
+module, different owner); offered as a follow-up at Step 8 through the upstream
+follow-up procedure, with the `##` escape and the live probe as the pattern.
+
+## Verification
+
+- `python3 -m pytest tests/test_frozen_fleet_dialog.py tests/test_frozen_close_verdict.py tests/test_monitor_frozen_filter.py tests/test_shortcut_overrides_survive.py tests/test_minimonitor_key_hints_modes.py tests/test_minimonitor_top_chrome_render.py tests/test_minimonitor_concern_action.py tests/test_minimonitor_own_task_info.py`
+- `bash tests/test_frozen_fleet_batch_live.sh`, `bash tests/test_shortcuts_registry_coverage.sh`, `bash tests/test_no_raw_tmux.sh`
+- `bash tests/run_all_python_tests.sh --test-dir tests` (verdict from the last line)
+- Manual (owned by t2462_5): F at 40 columns, close one repo's viewers, reopen.
 
 ## Risk
 
 ### Code-health risk: low
-- A new modal plus a mixin action in the shared `AgentMarksMixin`; parity lists must all be updated · severity: low · → mitigation: none (parity tests enumerate every list)
+- A new modal plus mixin actions in the shared `AgentMarksMixin`; the detached builder is refactored to serve the batch and now escapes `#`, and `_short_frozen_stamp` moves to `monitor_shared` · severity: low · → mitigation: none (the existing drop-argv test pins the single form; a new row pins the escape; parity tests enumerate every binding list)
+- The minimonitor key-hint band has 2 rows of headroom at width 15 (27 of 29); `F:frozen` may cost one · severity: low (residual — measured before and after by inline pre-phase measure_hint_band_rows) · → mitigation: inline pre-phase measure_hint_band_rows
+- The batch lifecycle (offer flag, owner token, deadline-bounded poll) adds state to the shared mixin · severity: low · → mitigation: none (overlap, cancellation and stale-release tests)
+- `agent_sessions.read_record_strict` (used by the viewer's `q` close poll) now delegates to the new `read_records_strict` · severity: low · → mitigation: none (its existing tests in `test_frozen_close_verdict.py` pin the contract unchanged)
 
 ### Goal-achievement risk: medium
-- The dialog has to fit about 36 usable columns in the minimonitor · severity: medium · → mitigation: none (width tests at 40 and 80 columns, and the manual sibling)
-- Opening relies on `maybe_spawn_minimonitor`'s normal policy, so `auto_spawn: false` opens a viewer with no minimonitor (intended, documented) · severity: low · → mitigation: none
-- Outcome polling after a detached batch can exceed the grace on a slow multi-root open · severity: low · → mitigation: none (the grace scales; the message says "not yet moved")
+- The dialog and its close confirmation have to fit a 40-column minimonitor (about 36 usable columns; the confirmation at 40×20) · severity: medium · → mitigation: none (modal tests at 40 and 80 columns, the 40×20 confirmation mount test for all three variants, and the manual sibling t2462_5)
+- tmux format expansion in the `run-shell` payload (`#` in a session name or path) would corrupt dispatched arguments · severity: low (residual — escaped in the shared builder and exercised against a real isolated tmux by inline post-phase live_batch_dispatch_probe) · → mitigation: inline post-phase live_batch_dispatch_probe
+- The outcome report could misstate a result when the census cannot classify a record or the record leaves `frozen` · severity: low (residual — per-id errors are transient, absence is resolved by a strict store read, and the deadline reports "unknown") · → mitigation: none (settle / poll tests)
+- Opening relies on `maybe_spawn_minimonitor`'s normal policy, so `auto_spawn: false` opens a viewer with no minimonitor (intended, documented by t2462_4) · severity: low · → mitigation: none
+- A slow multi-root batch can exceed the grace · severity: low · → mitigation: none (the grace scales with the target count, capped at 60 s; the report says "not yet moved" / "outcome unknown")
 
-## Review concerns: what carries over after the rescope
+### Planned mitigations
+- timing: pre-phase | name: measure_hint_band_rows | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: code-health — key-hint band row budget at width 15 | desc: Measure the minimonitor key-hint band height at widths 15/18/22/40 before and after adding F, keeping width 15 ≤ 29 rows and width 40 at 10
+- timing: post-phase | name: live_batch_dispatch_probe | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: goal-achievement — batched run-shell -b quoting and tmux format expansion under real tmux | desc: Isolated-tmux test running the real batch argv (session trial-#I, spaced and #-bearing paths, %N pane) against a stub script, asserting exact per-command argv, plus the single form and a falsifying unescaped control
 
-| Concern | Status |
-|---|---|
-| Window collapse / companion identity / occupant count / minimonitor process type | Kept, for close's associated-minimonitor cleanup (decision 2). |
-| Close after partial failure | Kept (decision 1, step 5; Child 1 tests). |
-| Viewer outcome evidence / poll always runs | Kept, now for `q` (decisions 3-4, Child 2). |
-| Current-root eligibility | Kept (decision 6). |
-| Dead viewer census (round 5) | The census kind `exited` (tracked + `claim.dead`), with survivor still decided first. Open on an exited viewer respawns it in place under the lease, with a re-classification, through the core shared with reconcile. Tested before any reconcile, in unit and live tests. |
-| Quit target pane (round 5) | `q` sends `close <id> --expect-pane $TMUX_PANE` only when the stamp matches and a strict read shows that the record tracks this pane. The engine re-validates `rec.pane_id == expected` under the lease before any kill. F passes the census pane the same way. A stamped but untracked pane is tested in both the engine and the viewer. |
-| Ctrl+C shortcut (round 5) | Ctrl+C stays `copy_or_quit_hint`, and every "hard exit" claim is removed. Crash recovery is tested by an external `kill -KILL` in an isolated tmux. |
-| Stale recovery snapshot (round 6) | `respawn_if_stamped(require_dead=True)` puts `#{pane_dead}` in the same guarded dispatch, before the ready-mark clear and the respawn. The new `pane-live` miss leads reconcile to `KEEP|pane_live` with no write. Tested in unit (old observation, then a live pane at the pause) and live (paused reconcile, then F restart) (decision 1c). |
-| Restore rollback regression (round 8) | Confirmed: `_respawn_standin` is also called from `_reconcile_freezing`, `_reconcile_restoring` (session-mismatch rollback over a live restore process) and `_reconcile_aborting`. `require_dead` is now a keyword with no default, True only for frozen-viewer recovery (reconcile and reopen). The other three callers keep today's dispatch byte-for-byte. Covered by `ReconcileRestoringTests` unchanged, new live-pane rollback rows, and a call-site pin. |
-| Unknown tmux outcome (round 7) | In `require_dead` mode, `pane-gone` means verified absence only. A failed pre-read, or a failed or unparseable after-read following the dispatch, returns `unknown`. The core then keeps the location, writes nothing and releases the lease. Reconcile reports `RECONCILE_FAILED|outcome unknown`, and reopen reports `REOPEN_FAILED`. Tested: an unreadable after-read after the dispatch leaves the location in place (decision 1c, Child 1 tests). |
-| Restart race live test (round 7) | A new `pause_at("reconcile_pre_lease")` sits between the dead-pane observation and the lease. The live test pauses there, lets `reopen` finish, resumes reconcile, and asserts that the viewer pid and stored pane are unchanged. A unit row covers the same ordering. |
-| Restart outcome contract (round 6) | The core returns distinct outcomes. Reopen spawns the companion and reports `REOPENED` only on `respawned` (verified respawn plus store write). Pane disappearing after classification is tested (decision 1b table). |
-| Quit when check fails (round 6) | A confirmed stamp with an unreadable store, an unreachable tmux, or a non-frozen state keeps the viewer open with the reason. The in-flight hint names no exit key. Tested (decision 3 table, Child 2). |
-| Explicit companion spawn, companion spawn eligibility, hand-started process control | Removed by the user's rescope. Opening uses the normal launch path; F has no companion actions; hand-started minimonitors are never touched. |
+## Step 9 (Post-Implementation)
+
+Normal Step 9: review, commit, archival, merge to main (current branch, no
+worktree). The parent archives when its last child archives.
