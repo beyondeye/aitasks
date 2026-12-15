@@ -3,11 +3,12 @@ priority: high
 effort: high
 depends: []
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [task-workflow, git, worktree, merge-broker]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-15 11:47
-updated_at: 2026-12-15 11:47
+updated_at: 2026-12-15 12:16
 ---
 
 ## Problem
