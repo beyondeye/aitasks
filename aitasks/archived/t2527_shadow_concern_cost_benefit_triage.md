@@ -5,7 +5,7 @@ risk_goal_achievement: medium
 effort: high
 depends: []
 issue_type: feature
-status: Implementing
+status: Done
 labels: [shadow, shadow-concern, minimonitor]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
@@ -14,7 +14,8 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 implemented_with: claudecode/fable5_2
 created_at: 2026-12-14 12:05
-updated_at: 2026-12-15 12:40
+updated_at: 2026-12-15 18:51
+completed_at: 2026-12-15 18:51
 ---
 
 ## Goal
@@ -137,3 +138,14 @@ concern but do not offer a smaller way to get most of its value.
 > **✅ gate:plan_approved** run=2026-12-15T10:39:59Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-15T16:15:07Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-15T16:50:58Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:ae33c2fcbd995451
+
+> **✅ gate:risk_evaluated** run=2026-12-15T16:50:58Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2527/risk_evaluated_2026-12-15T16:50:58Z-risk_evaluated-a1.log`
