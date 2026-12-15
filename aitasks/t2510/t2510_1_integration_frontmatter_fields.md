@@ -122,3 +122,5 @@ one slice of it. The rules every slice must respect:
 > **✅ gate:plan_approved** run=2026-12-14T09:22:22Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-14T16:07:57Z status=pass attempt=1 type=human
+
+> **✅ gate:merge_approved** run=2026-12-15T07:09:00Z status=pass attempt=1 type=human
