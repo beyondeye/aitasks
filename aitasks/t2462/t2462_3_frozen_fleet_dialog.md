@@ -3,12 +3,13 @@ priority: medium
 effort: high
 depends: [t2462_2]
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [frozen_agents, minimonitor, monitor, ui]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2462
 created_at: 2026-12-09 12:55
-updated_at: 2026-12-09 12:55
+updated_at: 2026-12-15 10:08
 ---
 
 ## Context
