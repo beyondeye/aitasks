@@ -538,3 +538,46 @@ for each edge.
   - all five opencode suites pass (249 + 35 + 23 + 90 + 138);
   - `tests/test_atomic_write_sh.sh` and `tests/test_atomic_task_file_writes.sh` pass;
   - shellcheck clean.
+
+## Final Implementation Notes
+- **Actual work done:**
+  - `aitask_opencode_models.sh` discovers models through a version-gated command: on OpenCode 2.x `opencode api model.list --param location[directory]=$PWD` (cli_id = `providerID/id`), on 1.x `models --verbose`.
+    - Both feed one lossless `{cli_id, name, context}` record shape. One jq `derive_name` / `build_rows` replaces `convert_to_model_name` / `process_model`.
+    - The legacy path is byte-identical to HEAD on a mixed differential listing (odd ids, missing name, invalid JSON, malformed limit, numeric-string context).
+    - An empty discovery is refused on both paths.
+  - Reviewed refresh: `--dump-discovery`, `--from-discovery`, and `--write-receipt` / `--receipt`. The receipt is checked at these points:
+    - the discovery bytes;
+    - early refusal on a changed registry, before any history move;
+    - an output preflight before history moves;
+    - a late refusal inside `render_refresh` that names the recorded rename tuples;
+    - a seed render check, then the seed write's last-moment callback.
+  - `--dry-run` is a field-level report over the union of names, with an optional seed section.
+  - The live refresh was published through the receipt path after your approval:
+    - 177 rows (108 active); the 3 GPT-6.3 Astra rows are active in both files;
+    - the registry and seed hash to the receipt values; the seed equals strip(registry); name parity holds; the active set equals `opencode models` (108).
+  - Supersession edges recorded:
+    - `openai_gpt_6_2_astra` → `openai_gpt_6_3_astra`;
+    - `openai_gpt_6_2_astra_fast` → `openai_gpt_6_3_astra_fast`;
+    - `opencode_gpt_6_2_astra` → `opencode_gpt_6_3_astra`.
+
+    No 6.3 ultrafast or flex ids exist. The upgrade check offers all three 6.3 targets, including the chain `6_astra_fast` → `6_3_astra_fast`. The negative control (a registry without the 6.3 rows) stops at `6_2_astra_fast`.
+- **Deviations from plan:**
+  - The new history cases are numbered H19–H21, because H18 already existed.
+  - A reviewed publish whose seed is held exits non-zero ("registry published, seed not"), so the seed-only retry route is explicit.
+  - The website example shows the reviewed path without `--sync-seed` and explains adding it to both the preview and the publish, because the seed copy exists only in the framework repository. The page gained `depth: [intermediate]`.
+  - Three post-review change requests hardened the output and seed writers (see Post-Review Changes). That added `refuse_output_alias` / `write_output` / `output_publish_check`, a backward-compatible `AIT_ATOMIC_DEST` exposure in `lib/atomic_write.sh` (documented in `shell_conventions.md`), the seed-first callback with a live-seed compare, the `seed/` precondition, and presence-aware field diffs.
+- **Issues encountered:**
+  - The unquoted test-stub heredocs expanded `${1:-}` at write time; fixed by escaping it.
+  - A first attempt at the new history cases reused `$T/h18`, which was already taken.
+  - The `model_reference_locations.md` line reference moved three times as the script grew (now 291).
+- **Key decisions:**
+  - An empty discovery has no override.
+  - The raw `model.list` response, which carries account headers, is never printed or persisted. A test plants a header and checks that it is absent from every output.
+  - Hashes reuse `artifact_sha256`, and every hash is taken from a private copy.
+  - All compare-then-rename checks are documented as optimistic, never as locks.
+- **Documentation review:**
+  - `website/content/docs/installation/updating-model-lists.md`: level=ok, prose=ok, reader=not-run(not-beginner), claims=ok. Prose fixes this task made: "the discovery" became "the captured file", precise refusal wording, and an explicit `--sync-seed` pairing.
+  - `aidocs/framework/adding_a_new_codeagent.md`, `model_reference_locations.md`, `model_stats_store.md` and `shell_conventions.md`: level=findings:1, prose=ok, reader=not-run(untagged), claims=ok. The one finding, "no depth field", is left as is: aidocs/ holds contributor-only design docs outside the site's reader-level model, and 240 of 241 aidocs pages set none.
+  - No pages were deleted or renamed.
+- **Upstream defects identified:**
+  - `.aitask-scripts/aitask_opencode_models.sh:1285-1288` — the CAS-exhaustion and CAS-failure messages after `move_stats_history` say "Nothing was written" even when `MOVED_RENAMES` is non-empty (aitask-stats history already moved). Only the guard path (`GUARD_MSG` / `final_rename_message`) distinguishes this case (pre-existing from t2342).
