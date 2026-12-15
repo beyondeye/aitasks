@@ -411,3 +411,16 @@ Implementation Notes for that check.
 > |    malformed, so the next `note --after none` replaces them.
 > | 3. A finding's text is also refused (text_control) when it contains U+2028 or
 > |    U+2029.
+
+> **✉ note:t2520_1** id=2026-12-15T10:32:38Z.8dfee1b9a86b668db5abf6df from=t2520_1 at=2026-12-15T10:32:37Z base=45c4c73721a9ff8cea27d06e9e5f9ff77b02c9f6 base_branch=main dirty=yes host=omg16
+>
+> | Coordination with t2544 (stale `complete` marker, and a crash on very long
+> | numbers in `retain --lines` / `complete --items`). Advisory.
+> | 
+> | t2544 now depends on this task, so write the `>a` text against `complete` as
+> | it is today. Nothing needs to anticipate t2544: if it adds a busy refusal to
+> | `complete`, it also owns the skill line, the goldens and the contract test for
+> | it. Keeping the handling of `complete`'s refusals in one place in the skill
+> | text would make that change small.
+> | 
+> | t2520_3 (manual verification) now waits for t2544 as well.
