@@ -3,7 +3,7 @@ priority: medium
 effort: medium
 depends: []
 issue_type: bug
-status: Implementing
+status: Ready
 labels: [documentation]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -11,7 +11,6 @@ active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 children_to_implement: [t2517_1, t2517_2]
-assigned_to: dario-e@beyond-eye.com
 anchor: 2503
 followup_kind: upstream_defect
 created_at: 2026-12-13 17:33
