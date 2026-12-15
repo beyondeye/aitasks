@@ -27,6 +27,7 @@ from concern_parser import (  # noqa: E402
     block_region,
     build_clipboard_payload,
     concern_block_signature,
+    concern_marker_line,
     contains_any_concern_block,
     contains_block_evidence,
     has_concern_block,
@@ -4813,6 +4814,177 @@ class RawTallyWrapDifferentialTests(unittest.TestCase):
         self.assertIn(stale_width.identity, (None, ref[1]))
         right = read_raw_concerns(raw, 40)
         self.assertEqual((right.tally, right.identity), ref)
+
+
+class TestTriageBlockConventions(unittest.TestCase):
+    """The cost-benefit triage (``>ct``, t2527) changes convention, not grammar.
+
+    It re-emits the shadow's own block with ids and tags in ``region`` and a
+    copied ``Round:`` header. These tests pin that the **unchanged** parser and
+    payload builder carry that, and the two consumer facts the procedure's rules
+    exist because of.
+    """
+
+    TRIAGE_DOC = os.path.join(
+        TestProducerShortRegionRule.SHADOW_DIR, "concern-triage.md"
+    )
+    HEADER = "Round: 2 @ 2026-08-11T14:03:27Z"
+    GUARD = (
+        "- [high | Step 7 ownership guard] Resume commits twice. Improves: "
+        "correctness(high). Worsens: simplicity(high). Effort: high. "
+        "Disposition: blocking."
+    )
+    CHEAP = (
+        "- [medium | verification] The write is never read back. Improves: "
+        "verification(medium). Worsens: nothing. Effort: low. "
+        "Disposition: follow-up."
+    )
+    NAMING = (
+        "- [low | naming] Two names for one thing. Improves: "
+        "maintainability(low). Worsens: simplicity(medium). Effort: medium. "
+        "Disposition: follow-up."
+    )
+    RETENTION = (
+        "- [high | retention] Old rows are kept forever. Improves: goal(high). "
+        "Worsens: simplicity(medium). Effort: medium. Disposition: blocking."
+    )
+    SCOPE = "Scope: do only the early return; do not add a state table."
+
+    def _original(self):
+        return block(self.HEADER, self.GUARD, self.CHEAP, self.NAMING,
+                     self.RETENTION)
+
+    def _triaged(self):
+        return block(
+            self.HEADER,
+            self.GUARD.replace("Step 7 ownership guard", "1 swap Step 7 guard"),
+            "- [high | 1a rec early return] Resume commits twice; return early. "
+            + self.SCOPE + " Improves: correctness(high). Worsens: nothing. "
+            "Effort: low. Disposition: blocking.",
+            self.CHEAP.replace("| verification]", "| 2 verification]"),
+            self.NAMING.replace("| naming]", "| 3 drop naming]"),
+            self.RETENTION.replace("| retention]", "| 4 ask retention]"),
+        )
+
+    def _doc(self):
+        with open(self.TRIAGE_DOC, encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_ids_and_tags_parse_as_ordinary_regions(self):
+        text = self._triaged()
+        concerns = parse_concerns(text)
+        self.assertEqual(
+            [(c.priority, c.region) for c in concerns],
+            [
+                ("high", "1 swap Step 7 guard"),
+                ("high", "1a rec early return"),
+                ("medium", "2 verification"),
+                ("low", "3 drop naming"),
+                ("high", "4 ask retention"),
+            ],
+        )
+        for concern in concerns:
+            with self.subTest(region=concern.region):
+                self.assertEqual(
+                    _trailer_shape_violations(concern, require_disposition=True),
+                    [],
+                )
+        self.assertEqual(unrecovered_markers(text), [])
+
+    def test_original_bodies_survive_the_relabel(self):
+        before = [c.body for c in parse_concerns(self._original())]
+        after = [c.body for c in parse_concerns(self._triaged())
+                 if not c.region.startswith("1a ")]
+        self.assertEqual(after, before)
+
+    def test_copied_header_still_re_offers_the_block(self):
+        """Same ``(round, reviewed_at)``, different payload and signature."""
+        before, after = self._original(), self._triaged()
+        self.assertIsNotNone(parse_block_meta(before))
+        self.assertEqual(parse_block_meta(after), parse_block_meta(before))
+        self.assertNotEqual(
+            build_clipboard_payload(parse_concerns(after)),
+            build_clipboard_payload(parse_concerns(before)),
+        )
+        self.assertNotEqual(
+            concern_block_signature(after), concern_block_signature(before)
+        )
+
+    def test_scope_sentence_reaches_the_followed_agent(self):
+        chosen = [c for c in parse_concerns(self._triaged())
+                  if c.region.startswith("1a ")]
+        self.assertEqual(len(chosen), 1)
+        self.assertIn(self.SCOPE, build_clipboard_payload(chosen))
+        self.assertIn(self.SCOPE, chosen[0].display_body())
+
+    def test_an_id_prefix_changes_the_marker_line(self):
+        """Why the triage consults the store itself.
+
+        The picker's spin-off duplicate guard (``monitor_shared.py``) is an
+        exact ``concern_marker_line`` match, region included. A relabelled row
+        is therefore a different line, so the guard cannot recognise it and the
+        procedure's own store consult is what covers the case. If this ever
+        fails, that consult may have become redundant; do not just flip it.
+        """
+        plain = parse_concerns(block(self.CHEAP))[0]
+        labelled = parse_concerns(
+            block(self.CHEAP.replace("| verification]", "| 2 verification]"))
+        )[0]
+        self.assertEqual(plain.body, labelled.body)
+        self.assertNotEqual(
+            concern_marker_line(plain), concern_marker_line(labelled)
+        )
+
+    def test_prose_alone_leaves_the_old_block_on_offer(self):
+        """Why a changed suppression result always produces a block."""
+        before = self._original()
+        prose_only = before + "\n\nNothing costly is left to triage.\n"
+        self.assertEqual(parse_concerns(prose_only), parse_concerns(before))
+
+        filtered = prose_only + block(
+            self.HEADER, self.CHEAP.replace("| verification]", "| 2 verification]")
+        )
+        self.assertEqual(
+            [c.region for c in parse_concerns(filtered)], ["2 verification"]
+        )
+
+        emptied = prose_only + block(self.HEADER)
+        self.assertEqual(parse_concerns(emptied), [])
+        self.assertTrue(is_metadata_only_block(emptied))
+        self.assertEqual(parse_block_meta(emptied), parse_block_meta(before))
+
+    def test_the_docs_worked_example_obeys_its_own_rules(self):
+        """The example is what an agent copies: one shared remedy, two
+        originals pointing at it, every region inside the 30-char budget."""
+        items = _example_item_lines(self._doc())
+        concerns = parse_concerns(block(self.HEADER, *items))
+        self.assertEqual(len(concerns), len(items))
+        regions = [c.region for c in concerns]
+        self.assertIn("2a rec covers 2,5", regions)
+        self.assertEqual(
+            [r.split()[0] for r in regions if " swap see 2a " in r], ["2", "5"]
+        )
+        self.assertEqual(sum(" rec " in r for r in regions), 1)
+        for concern in concerns:
+            with self.subTest(region=concern.region):
+                self.assertLessEqual(len(concern.region), 30)
+                self.assertEqual(
+                    _trailer_shape_violations(concern, require_disposition=True),
+                    [],
+                )
+                self.assertEqual(
+                    " rec " in concern.region, "Scope: do only" in concern.body
+                )
+
+    def test_the_triage_is_deliberately_not_a_producer(self):
+        """It delegates the block rules to the producer it re-emits. Giving it a
+        rules list of its own must be a visible choice, not a drift."""
+        marker = TestProducerShortRegionRule.PRODUCER_MARKER
+        flat = " ".join(self._doc().split())
+        self.assertNotIn(marker, flat)
+        self.assertNotIn(
+            "concern-triage.md", TestProducerShortRegionRule.KNOWN_PRODUCERS
+        )
 
 
 # NOTE: this guard must stay the LAST statement in the file. `unittest.main()`

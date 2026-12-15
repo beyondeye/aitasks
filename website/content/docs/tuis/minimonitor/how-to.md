@@ -95,6 +95,8 @@ When the shadow interrogates a plan, reviews an implementation or diagnoses erro
    - or leave it unmarked.
 
    **R** lists what is already rejected for this task and lets you bring entries back.
+
+   After a [cost-benefit triage]({{< relref "/docs/skills/aitask-shadow" >}}#cost-benefit-triage) (`>ct` in the shadow's pane), each row starts with an id and sometimes a tag: `3a rec` is a recommended alternative for concern 3, and `3 swap` is the original it would replace. Forward one row per concern. **r** rejects the whole concern even on a `swap` row; to turn down only its expensive remedy, answer the question in the shadow's pane.
 4. To change the text before it is copied, press **e** ([How to Edit the Payload Before It Is Copied](#how-to-edit-the-payload-before-it-is-copied)).
 5. Press **Enter** to confirm, then paste the clipboard into the followed agent. The forwarded concerns are copied with a short preamble. Rejections and spin-offs are saved only now, and **Esc** discards all of it.
 

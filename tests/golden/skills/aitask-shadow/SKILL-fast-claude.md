@@ -232,8 +232,9 @@ the followed agent's screen (Step 1) and `>?` reprints the Step 0 capability
 list.
 
 - **Form** — `>` followed by a registered code: one or two letters (`>e`,
-  `>px`), `>i` with an optional tier digit (`>i3`), or `>r` with an optional
-  review code (`>rpc`, `>ri3`). The registered codes are exactly the tokens
+  `>px`), `>i` with an optional tier digit (`>i3`), `>r` with an optional
+  review code (`>rpc`, `>ri3`), or `>ct` optionally followed by concern ids
+  (`>ct 2 5`, `>ct 3a`). The registered codes are exactly the tokens
   that open the bullets below plus `>f` and `>?`; nothing else is a code.
 - **The `>` is required.** A bare letter or word is always prose, never a code
   — a message of just `t` is a message, not a request for the task summary.
@@ -398,6 +399,21 @@ costs one short sentence, never a refusal.
   If the ask names a round ("recheck round 3"), use that N in the header;
   otherwise increment your own count. Say in one line which sub-procedure you
   re-ran and which round this is.
+- `>ct` — **Cost-benefit triage of your own concerns** ("triage the concerns",
+  "is there a cheaper way to fix this?", "is this worth it?") → read and follow
+  `concern-triage.md`. It takes your latest concern block, challenges what each
+  costly concern asks for, proposes cheaper alternatives, and re-emits the
+  block. Concern ids after the code limit it to those concerns. It is not a
+  review round, so it does not compose with `>r`; a bare `>r` after it re-runs
+  the review that produced the triaged block.
+
+  **Offer it after a costly round.** When the block you just emitted for `>pc`,
+  `>pa`, `>d` or `>i` (a recheck included) holds at least one concern with
+  `Effort` medium or higher, or `Worsens: simplicity` medium or higher (an
+  unstated magnitude counts), add one line after the closing fence offering
+  `>ct`. It is the one thing that may
+  follow a block those reviews call their final output. That line is all you do:
+  **never run it unasked.**
 - `>ps` — **Socratic questioning of a plan** ("ask me questions about this",
   "make me think it through") → read and follow `plan-socratic.md`.
 - `>pa` — **Surface a plan's assumptions** ("what is this assuming?", "what has

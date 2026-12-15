@@ -152,6 +152,7 @@ CAPABILITIES=(
     "spawn-learn-skill.md"
     "task-summarize.md"
     "plan-decisions.md"
+    "concern-triage.md"
 )
 
 # Refusal wording within a few lines of a phase mention. Deliberately narrow:

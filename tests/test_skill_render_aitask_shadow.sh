@@ -80,6 +80,7 @@ PROC_FILES_AGENT_GATED=(
 PROC_FILES_INVARIANT=(
     approval-advice
     concern-format
+    concern-triage
     impl-review-angles
     plan-decisions
     plan-explain
@@ -267,7 +268,7 @@ done
 echo "=== Test 2s: shortcodes present, rule text intact, bare form absent ==="
 SHORTCODES=(
     '`>e`' '`>q`' '`>qd`' '`>t`' '`>pd`' '`>px`' '`>pc`' '`>i`' '`>i1`' '`>i4`' '`>r`'
-    '`>rpc`' '`>ri`' '`>ri3`' '`>rpa`' '`>rd`' '`>ps`' '`>pa`' '`>ap`' '`>d`' '`>l`'
+    '`>rpc`' '`>ri`' '`>ri3`' '`>rpa`' '`>rd`' '`>ps`' '`>pa`' '`>ct`' '`>ap`' '`>d`' '`>l`'
     '`>f`' '`>?`'
 )
 SHORTCODE_RULES=(
@@ -279,6 +280,7 @@ SHORTCODE_RULES=(
     '`task-summarize.md`'
     '`plan-decisions.md`'
     '`approval-advice.md`'
+    '`concern-triage.md`'
     '`>?` reprints this list'
 )
 for profile in "${PROFILES[@]}"; do
@@ -293,6 +295,76 @@ for profile in "${PROFILES[@]}"; do
         "exactly a code and nothing else" "$sk"
     assert_not_contains "$profile: no bare-code routing (bare code wording)" \
         "bare code" "$sk"
+done
+
+# === Test 2c: the cost-benefit triage keeps its load-bearing rules (t2527) ===
+#
+# The triage is prompt text with no code behind it, so a silent edit can drop a
+# rule without any behaviour test noticing. Compared on whitespace-collapsed text
+# because the rules are hand-wrapped.
+
+echo "=== Test 2c: >ct triage rules present in the rendered procedure ==="
+TRIAGE_RULES=(
+    '**On request only.** Never run it unasked'
+    'Consult the rejection store, before selecting anything'
+    'Never read an error as "nothing was rejected"'
+    'when unsure **keep the concern and say why**'
+    '**If the consult removed any row, you always emit a block**'
+    'When every row was removed, emit the metadata-only block'
+    'If nothing was selected **and** step 2 removed nothing'
+    'Naming one variant selects its whole family'
+    'is retired, never reused'
+    '**At most two alternatives per family**'
+    '**At most one `rec` per family.**'
+    'Never invent a weaker variant'
+    "counts as the family's recommendation"
+    'Count the shared remedy once'
+    'Then put shared rows right, now, before selecting anything'
+    'Coverage follows the problem, not the row'
+    'even when its home concern is the one that left'
+    'that original row goes and `covers` is unchanged'
+    'take out of `do only` any work that served only the settled concern'
+    'keep every `do not add` limit'
+    'No row may point to an id that is not in the block'
+    'A recommendation to stop reviewing never covers them.'
+    'line character for character'
+    '`Scope: do only <X>; do not add <Y>.`'
+    '`r` in the concern picker rejects the whole concern, problem included'
+    'still exists: `>ct 2` then selects'
+    'Nothing is written to the rejection store without an explicit answer'
+    '⚠️ NON-SKIPPABLE — Auto mode and execution profiles do NOT bypass this prompt.'
+    'The only valid skip is the user having said in chat what to record'
+    'must make sense on its own'
+    'the problem, the remedy being declined, the cheaper row you recommend'
+    'Make further calls until every original was offered'
+    '"Record nothing" speaks only for its own question'
+    'write them once, after the last answer'
+    'pass every original as one option list'
+    '`Declined remedy only:`'
+    '--producer triage'
+)
+OFFER_RULES=(
+    '**Offer it after a costly round.**'
+    '**never run it unasked.**'
+    'so it does not compose with `>r`'
+)
+# Step 3 can end the triage early, so the shared-row rule must be stated before it.
+ct_src="$SKILL_DIR/concern-triage.md"
+line_of() { grep -nF -- "$1" "$ct_src" | head -1 | cut -d: -f1; }
+share_at="$(line_of 'Then put shared rows right, now')"
+select_at="$(line_of '## 3. Select what to triage')"
+assert_eq "shared-row reconciliation precedes the no-selection shortcut" "yes" \
+    "$([[ -n "$share_at" && -n "$select_at" && "$share_at" -lt "$select_at" ]] && echo yes || echo no)"
+for profile in "${PROFILES[@]}"; do
+    ct="$($RENDER "$SKILL_DIR/concern-triage.md" "$PROFILES_DIR/$profile.yaml" claude 2>&1 \
+        | sed 's/^> //' | tr -s '[:space:]' ' ')"
+    for line in "${TRIAGE_RULES[@]}"; do
+        assert_contains "$profile: triage rule — '$line'" "$line" "$ct"
+    done
+    sk="$($RENDER "$TEMPLATE" "$PROFILES_DIR/$profile.yaml" claude 2>&1 | tr -s '[:space:]' ' ')"
+    for line in "${OFFER_RULES[@]}"; do
+        assert_contains "$profile: entry point — '$line'" "$line" "$sk"
+    done
 done
 
 # === Test 2q: >q / >qd are "help me decide what to do now" in every state (t2094, t2368) ===

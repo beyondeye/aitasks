@@ -69,11 +69,11 @@ below.
 ## The skill (`/aitask-shadow`)
 
 Source: `.claude/skills/aitask-shadow/` — the `SKILL.md.j2` authoring template
-plus twelve sub-procedure `.md` files (six `plan-*.md`, `impl-challenge.md`,
-`impl-review-angles.md`, `concern-format.md`, `round-preamble.md`,
-`spawn-learn-skill.md`, `task-summarize.md`). The inventory is pinned by Test 0
-of `tests/test_skill_render_aitask_shadow.sh`, which derives it from disk — the
-count here is prose and can go stale; the test cannot.
+plus its sub-procedure `.md` files (the `plan-*.md` family, `impl-challenge.md`,
+`impl-review-angles.md`, `concern-format.md`, `concern-triage.md`,
+`round-preamble.md`, `spawn-learn-skill.md`, `task-summarize.md`,
+`approval-advice.md`). The inventory is pinned by Test 0 of
+`tests/test_skill_render_aitask_shadow.sh`, which derives it from disk.
 
 It is **user-invocable** (`user-invocable: true`) **and profile-aware** — the
 canonical stub + `.md.j2` pair of `aidocs/framework/stub-skill-pattern.md`,
@@ -83,7 +83,7 @@ follows from the spawn path (a spawned agent CLI can only be triggered
 non-headlessly by a slash command on argv, and a freshly spawned shadow has no
 parent skill to read-and-follow a non-invocable one), but that argues **only**
 for `user-invocable: true` — it never implied staticness. `aitask-explore` is
-likewise both user-invocable and templated. The conversion also means the twelve
+likewise both user-invocable and templated. The conversion also means the
 sub-procedures are rendered into the Codex and OpenCode trees, which the former
 "Source of Truth" redirects never reached.
 
@@ -200,6 +200,12 @@ free-form ask once it is running decides which capability applies:
     pick from, and offer to spin chosen ones into `/aitask-explore` fix-tasks.
     On-request only — never offered proactively. (Detailed signal list lives in
     the sub-procedure, not here.)
+  - `concern-triage.md` (`>ct`, t2527) — the cost-benefit triage of the shadow's
+    own latest concern block: a verdict per costly concern, cheaper alternatives,
+    a whole-task view, and the block re-emitted for the same picker. On request
+    only; the entry point adds a one-line offer after a round that raised a
+    costly concern. A re-emitter, not a concern producer. See "Cost-benefit
+    triage" below.
   - `approval-advice.md` (`>ap`, t2419) — explain a followed Codex agent's
     command-approval dialog and, for a narrow command recovered exactly, a
     checked `prefix_rule`; the save is a command the user runs. Not a concern
@@ -210,7 +216,8 @@ free-form ask once it is running decides which capability applies:
   `>qd` the same decision as a full comparison with pros and cons, `>t` the
   task in plain words, `>pd` the plan's design decisions with their pros and cons,
   `>px` / `>pc` / `>ps` / `>pa` explain / challenge / socratic /
-  assumptions on the plan, `>i` review the implementation, `>r` recheck, `>ap`
+  assumptions on the plan, `>i` review the implementation, `>r` recheck, `>ct`
+  triage the shadow's own concerns (optionally followed by concern ids), `>ap`
   command-approval advice (not `>pa`), `>d` diagnose, `>l` learn a skill — plus `>f` (refetch, Step 1) and `>?` (reprint
   the list). The rules, stated once in Step 3's "Shortcodes" subsection: the
   `>` is **always required** (a bare `t` is prose, never a code — there is no
@@ -1553,6 +1560,46 @@ already-spun-off check reads the store before creating, so two monitors bound to
 the same task (a full monitor and a minimonitor, say) can both see "not yet spun
 off" and each create a draft. The cost is one extra *unfinalized* draft, owned by
 no task id and removable with `rm`.
+
+### Cost-benefit triage
+
+`>ct` (`concern-triage.md`, t2527) is the second anti-bloat answer, beside the
+spin-off arm: a valid concern forwarded as written is addressed in full, and each
+round then adds mechanism to answer the last one. The trailers price a concern
+but offer no smaller way to get its value. The triage is **skill-only**: the
+grammar, `concern_parser.py`, the picker and the rejection-store helper are
+unchanged. The conventions are in `concern-format.md` ("Triage blocks"); the
+reasons behind them:
+
+- **Ids and tags ride in `region`.** It is free text, it is the picker row's
+  title, and it is never a key. The cost is up to about 8 of the 30 region
+  characters, so long labels are shortened. Tags are words because the Codex and
+  OpenCode renderers rewrite markdown punctuation.
+- **The `Round:` header is copied.** A triage reads nothing new from the followed
+  agent. A fresh timestamp would clear the block-age warning without a review,
+  and a new N would shift the round the auto-recheck loop derives. The changed
+  payload alone re-offers the picker, since minimonitor keys on
+  `(round, reviewed_at, payload)`.
+- **Block rules are delegated.** The procedure re-reads the originating
+  producer's rules list and states its differences. It is deliberately not in
+  `KNOWN_PRODUCERS`: those guards pin rules that are false for a triage (a
+  shell-sourced timestamp, a snapshot, the preamble), and a fifth copy is the
+  drift they exist to contain.
+- **The store is consulted before selection.** The spin-off duplicate guard in
+  `monitor_shared.py` matches whole canonical marker lines, region included, so
+  an id prefix defeats it. Re-emitting a concern spun off since the original
+  block would let it be spun off twice. A consult that removes a row always
+  yields a block, metadata-only when nothing is left, because the last block wins.
+- **`Declined remedy only:` entries.** The picker's `r` stores the whole concern.
+  Pressed on an expensive original it would suppress a valid problem. The triage
+  therefore asks which remedies to decline and writes a self-describing entry
+  (`--producer triage`); producers match by meaning, so none of them changed. The
+  protection against pressing `r` on a `swap` row is wording (the tag, a fixed
+  sentence, the docs), not a guard.
+
+Deferred: grouped selection in the picker (marking one variant would unmark its
+siblings), a picker key for the triage, a picker-side guard on `r`, and any
+auto-recheck wiring.
 
 ### Where the shadow's own patterns live
 

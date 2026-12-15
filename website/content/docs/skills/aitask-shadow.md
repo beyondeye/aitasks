@@ -48,6 +48,7 @@ Every capability has a shortcode, a shorter spelling of the same ask. The greeti
 | `>pa` | Surface the plan's assumptions |
 | `>i` | Review the implementation; `>i1` Quick, `>i2` Default, `>i3` Advanced, `>i4` Deep pick the tier |
 | `>r` | A new round of the last review; `>rpc`, `>ri` (`>ri3` for the tier), `>rpa`, `>rd` name which review |
+| `>ct` | Weigh the shadow's own concerns against their cost and propose cheaper alternatives; `>ct 2 5` limits it to those concerns |
 | `>ap` | Explain a command approval and whether a reusable approval rule is safe (Codex) |
 | `>d` | Diagnose skill or helper errors |
 | `>l` | Learn a skill from what the agent just did |
@@ -242,6 +243,32 @@ Findings are listed `blocking` first, then `follow-up`, then `informational`, by
 
 Every finding in the prose list ends with an `In plain words:` line, one or two sentences for a reader who will not open the plan or the code. It restates that finding's full text, so the two never say different things. It names outcomes, not files or functions, and it never appears inside the concern block.
 
+## Cost-benefit triage
+
+A concern can be right and still ask for too much. `>ct` takes the shadow's latest concern block, checks whether each costly concern is worth what it asks for, and looks for a smaller change that keeps most of the value. It then prints the block again with the alternatives and a recommendation, so you can forward the version you prefer from the same picker.
+
+It runs only when you ask. After a review that raised a costly concern, the shadow adds one line offering it. A concern is costly when its effort, or what it would cost in simplicity, is medium or higher or not stated. `>ct` takes the costly concerns and passes the others through; `>ct 2 5` takes exactly those two.
+
+For each concern it takes, the shadow recommends accepting it as written, choosing a cheaper remedy, rejecting it, or answering a question first. It adds at most two alternatives per concern, each with its effort, the value it keeps, the risk it leaves and the existing code or pending task it could reuse. When nothing cheaper would work, it says so and why. It then judges the recommended set against what the task is worth, and says when to simplify, undo an earlier addition or stop reviewing. Unresolved correctness risks are always listed separately.
+
+Each row of the new block starts with an id, followed by a tag when the concern was triaged:
+
+| Row | Meaning |
+|---|---|
+| `1 verification` | Concern 1, passed through unchanged |
+| `3 swap resume guard` | The problem in concern 3 stands, but another row is the recommended remedy |
+| `3a rec early return` | An alternative for concern 3, recommended |
+| `4 drop naming` | The shadow recommends rejecting concern 4 |
+| `5 ask retention` | You have something to decide first |
+
+An alternative that solves several concerns appears once and names them (`2a rec covers 2,5`); the other rows point to it (`5 swap see 2a owner line`). Each alternative also states its scope, so the receiving agent does not build the expensive version anyway. Forward one row per concern: the picker does not stop you from marking both an original and its alternative.
+
+You can triage a triaged block again. `>ct 3a` reconsiders concern 3 and all its alternatives, and `>ct` alone takes only the concerns still open. Ids keep their meaning: a letter is never reused for a different remedy.
+
+**Declining a remedy is different from rejecting a concern.** **r** in the picker rejects the whole concern, problem included. To decline only the expensive remedy of a `swap` row, answer the question the shadow asks after the block. The shadow records only what you select there and prints the block again without those rows. Later reviews can still raise the problem with a cheaper remedy.
+
+A triage is not a review round. It keeps the round number and time of the block it read, and `>r` after it re-runs the review that produced that block.
+
 ## Recheck rounds
 
 Each run of `>pc`, `>pa`, `>d` or `>i` is a numbered round. A recheck (`>r`, `>r<code>`, "recheck", "look again", or minimonitor's [auto-recheck loop]({{< relref "/docs/tuis/minimonitor/how-to" >}}#how-to-run-the-auto-recheck-loop) sending `refetch and recheck round N`) reads the screen again and runs a full new round of the review, never a prose follow-up. It always emits a fresh concern block, including when the findings are unchanged or the round is clean, so the newest block on the pane is never a stale one. A recheck that names a round ("recheck round 3") takes that number; otherwise the shadow counts its own rounds from 1, and a restarted shadow starts again at 1. The shadow says in one line which review it re-ran and which round this is.
@@ -273,7 +300,7 @@ For a plan, the shadow prefers the plan file saved under `aiplans/`, then the ag
 
 ## The concern block
 
-`>pc`, `>pa`, `>d` and `>i` end their output with a **concern block**: a copy of the same findings in a fixed format, which the concern picker in minimonitor and monitor reads so you can forward a subset without retyping. The shadow still prints its prose findings above it, and nothing comes after the block, except that `>d` then asks which of its concerns to turn into fix tasks.
+`>pc`, `>pa`, `>d` and `>i` end their output with a **concern block**: a copy of the same findings in a fixed format, which the concern picker in minimonitor and monitor reads so you can forward a subset without retyping. The shadow still prints its prose findings above it, and nothing comes after the block, with three exceptions: `>d` asks which of its concerns to turn into fix tasks, a review with a costly concern adds one line offering `>ct`, and [`>ct`](#cost-benefit-triage), which prints a block of its own, may ask what to record as declined.
 
 The block opens with a `===AITASK-CONCERNS===` line and closes with an `===END-CONCERNS===` line. Between them, a round header and one line per concern, for example:
 
@@ -283,7 +310,7 @@ Round: 2 @ 2026-08-11T14:03:27Z
 - [low | accepted risk] The plan accepted the unlocked counter, and the only other writer is behind the same mutex. Improves: robustness(low). Worsens: nothing. Effort: low. Disposition: informational. Verified: CONFIRMED.
 ```
 
-- **Review label.** The line directly above the opening fence names the producer: `Review: plan challenge`, `Review: plan assumptions`, `Review: error diagnosis` or `Review: implementation`.
+- **Review label.** The line directly above the opening fence names the producer: `Review: plan challenge`, `Review: plan assumptions`, `Review: error diagnosis` or `Review: implementation`. A block printed by `>ct` reads `Review: concern triage`.
 - **Fences.** `===AITASK-CONCERNS===` opens the block and `===END-CONCERNS===` closes it. Minimonitor's automatic offer fires only on a block with its closing fence.
 - **Round header.** The first line inside the fences is `Round: <N> @ <UTC timestamp>`. The round and the time together identify a round, because a restarted shadow counts from 1 again.
 - **Items.** One concern per line, `- [priority | region] body`. `priority` is `high`, `medium` or `low`, equal to the priority the vector derives. `region` names the plan area, code location (`file.ext:LINE`), skill, helper or review axis (`unmitigated risk`, `unjustified deviation`, `pending narration`), and is kept to about 30 characters. The body carries the full framing, and ends with its trailer: `Improves:`, `Worsens:` (or `Worsens: nothing.`) and `Effort:` sentences, then `Disposition:`, then for Advanced and Deep `Verified:`. Plan, diagnosis and implementation concerns all carry the vector and disposition; only implementation concerns in Advanced and Deep carry a verdict.
@@ -296,6 +323,7 @@ The picker forwards each concern's body unchanged, trailer included, so the rece
 
 When you reject a concern in the [concern picker]({{< relref "/docs/tuis/monitor/reference" >}}#the-shadow-concern-picker), or spin it off into its own draft task, it is recorded for that task in `.aitask-shadow/<task_id>/rejected.md`, the same local, git-ignored, archive-pruned directory that holds the round snapshots. Before each concern block, the shadow consults that store and drops every fresh concern that is substantively the same as a recorded one, even when it has been reworded. Rejected and spun-off concerns are suppressed alike.
 
+- **A declined remedy suppresses only that remedy.** An entry recorded by [`>ct`](#cost-benefit-triage) that opens `Declined remedy only:` leaves the problem open, so a later review can raise it with a cheaper remedy.
 - **Reported.** When it drops one or more, the prose before the block says `Suppressed N previously-rejected concern(s).`
 - **Fail-open.** When the shadow cannot tell whether a fresh concern matches a recorded one, it keeps the concern and says why.
 - **Skipped, never assumed empty.** When the shadow has no task id, or cannot read the store, it emits every concern and says that suppression was skipped. An error is never read as "nothing was rejected".

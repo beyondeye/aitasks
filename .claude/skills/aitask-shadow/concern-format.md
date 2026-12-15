@@ -118,6 +118,10 @@ consumer locates the block by a substring search for the opening fence and
 reads only what follows it, so the label stays outside the region even when a
 renderer reflows it onto the fence's own row. No consumer displays it today.
 
+The cost-benefit triage writes a fifth label, `Review: concern triage`, on the
+block it re-emits. It is not in the table because `concern-triage.md` is not a
+review producer (see "Triage blocks").
+
 ### Concern markers
 
 - One concern per line of the form `- [priority | region] body`.
@@ -576,6 +580,21 @@ elsewhere, so re-raising it is noise. Do **not** branch on the producer — `lis
 output is deliberately producer-blind, because the entry records a judgement
 about the concern, not about which round or key raised it.
 
+**The picker's `r` always rejects the whole concern.** It stores the row's
+canonical marker line, so the next round drops the *problem*, not just the
+remedy the row proposed. That holds for a triaged row too (see "Triage blocks").
+
+**Remedy-only entries.** The cost-benefit triage (`concern-triage.md`) records
+what the user confirms with `--producer triage`, in two shapes. A rejected
+concern is its canonical marker line, like a picker rejection. A declined
+*remedy* is a marker line whose body opens with the fixed phrase
+`Declined remedy only:`, names the remedy, and says the problem still stands.
+Read that entry literally: it suppresses a re-proposal of **that remedy**, never
+the concern. A fresh concern on the same problem with a materially cheaper
+remedy is not "substantively the same", so it is kept. No helper or producer
+change is involved: `list` output is prompt context, matched by meaning, and the
+entry says what it means.
+
 **Matching is semantic, and the shadow agent performs it — not the parser.**
 Bodies are re-worded between review rounds, so no consumer-side hash can serve
 as a cross-round identity: `Concern` carries no id, and `region` is a display
@@ -628,6 +647,46 @@ producer (bolded emit directive + rules-list bullet), guarded by
 retain the pre-round "omit the block when clean" wording, which the
 metadata-only clean-round block replaced.
 
+## Triage blocks
+
+`concern-triage.md` (`>ct`) reads the shadow's own latest block and re-emits it
+with cheaper alternatives and a recommendation per concern. The result is an
+ordinary concern block: the grammar, the parser and the picker are unchanged.
+What differs is convention only, and the procedure owns the full rules.
+
+- **Ids and tags live in the region.** `region` is free text and never a key, so
+  it carries a prefix: `<n> <label>` for a concern passed through,
+  `<n> <tag> <label>` for a triaged original, `<n><letter> <tag> <label>` for an
+  alternative. The whole region still obeys the short-region rule. The tags are
+  a closed set:
+
+  | tag | meaning |
+  |---|---|
+  | `rec` | the triage recommends forwarding this row |
+  | `swap` | the problem stands, but another row is the recommended remedy |
+  | `drop` | the triage recommends rejecting the concern itself |
+  | `ask` | the user has a decision to make first |
+
+- **Families and stable ids.** A family is an original and its alternatives. Ids
+  keep their meaning across repeated triages: originals are never renumbered and
+  a letter is never reused for a different remedy. One remedy that covers several
+  families is one row (`2a rec covers 2,5`), which the covered originals point to
+  (`5 swap see 2a …`).
+- **The round header is copied, not new.** A triage reads nothing new from the
+  followed agent, so it is not a round: same N, same timestamp. Block age stays
+  truthful and the auto-recheck loop still derives the next N correctly, while
+  the changed payload re-offers the picker.
+- **The other block rules come from the producer that emitted the original
+  block.** The procedure re-reads that producer's rules list instead of carrying
+  a fifth copy.
+- **The store is consulted before anything is selected.** The user may have
+  rejected or spun off a concern since the original block. The picker's own
+  already-spun-off check compares whole marker lines, and the id prefix changes
+  the line, so that check cannot recognise a triaged row. When the consult
+  removes a row the triage always emits a block, metadata-only if nothing is
+  left: the last block wins, so prose alone would leave the resolved concern on
+  offer.
+
 ## Where it lives
 
 - **Producer:** the `.claude/skills/aitask-shadow/` plan-review sub-procedures
@@ -635,6 +694,8 @@ metadata-only clean-round block replaced.
   `plan-assumptions.md`, `plan-diagnose-errors.md`. These live **only** in the
   Claude tree; the `.agents/` and `.opencode/` shadow trees carry a `SKILL.md`
   wrapper only (no mirrored sub-procedure files).
+- **Re-emitter, not a producer:** `concern-triage.md`. It runs no review and
+  finds no concerns; it re-emits a producer's block (see "Triage blocks").
 - **Parser:** `.aitask-scripts/monitor/concern_parser.py` — pure (`Concern`,
   `BlockMeta`, `parse_concerns`, `parse_block_meta`, `parse_reviewed_at_epoch`,
   `is_metadata_only_block`, `has_invalid_round_header`, `has_concern_block`,

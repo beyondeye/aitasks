@@ -62,6 +62,8 @@ A challenge of the plan (`>pc`), an assumptions check (`>pa`), an error diagnosi
 
 Nothing is copied or saved until you confirm, and **Esc** discards your marks. A concern you reject or spin off is recorded for the task, and the shadow stops raising it in later rounds, even reworded; it tells you how many it held back. Press **R** in the picker to see what is recorded and bring an entry back. Spun-off concerns become draft tasks in `aitasks/new/`; finalize the ones you want with `ait create`. The picker's rows, keys and messages are listed in [The shadow concern picker]({{< relref "/docs/tuis/monitor/reference" >}}#the-shadow-concern-picker), and the steps per TUI are on [minimonitor's]({{< relref "/docs/tuis/minimonitor/how-to" >}}#how-to-pick-shadow-concerns) and [monitor's]({{< relref "/docs/tuis/monitor/how-to" >}}#how-to-pick-shadow-concerns) how-to pages.
 
+When the concerns are right but ask for too much, type `>ct` in the shadow's pane before you pick. The shadow looks for cheaper alternatives, recommends one per concern, and prints the list again for the same picker. To turn down an expensive remedy and keep the problem open, answer the shadow's question instead of pressing **r**, which rejects the whole concern. The row ids and tags are explained under [Cost-benefit triage]({{< relref "/docs/skills/aitask-shadow" >}}#cost-benefit-triage).
+
 ## Advisory only
 
 The shadow never sends keystrokes or answers into the followed agent's pane, not even an answer it just suggested. Forwarded concerns reach the agent only when you paste them. The shadow is an ordinary coding agent with its usual tools: staying out of the followed pane is a rule of its skill, and no sandbox enforces it.
