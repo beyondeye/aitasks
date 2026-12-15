@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: medium
 effort: high
 depends: []
 issue_type: feature
@@ -12,7 +14,7 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 implemented_with: claudecode/fable5_2
 created_at: 2026-12-14 12:05
-updated_at: 2026-12-15 12:39
+updated_at: 2026-12-15 12:40
 ---
 
 ## Goal
@@ -133,3 +135,5 @@ concern but do not offer a smaller way to get most of its value.
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-15T10:39:59Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-15T16:15:07Z status=pass attempt=1 type=human
