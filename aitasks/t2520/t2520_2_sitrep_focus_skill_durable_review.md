@@ -424,3 +424,5 @@ Implementation Notes for that check.
 > | text would make that change small.
 > | 
 > | t2520_3 (manual verification) now waits for t2544 as well.
+
+> **👁 note:read** id=2026-12-15T10:51:51Z.bb38f54b13d24980abb0c643 by=t2520_2 at=2026-12-15T10:51:51Z mode=explicit ids=2026-12-15T07:53:53Z.3fc5740562ba43c66872ea5c,2026-12-15T09:33:44Z.cf17a5070d351023b95c8bfe,2026-12-15T10:32:38Z.8dfee1b9a86b668db5abf6df
