@@ -3,11 +3,12 @@ priority: medium
 effort: medium
 depends: []
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [shadow, minimonitor, board, trails, task_metadata]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-14 10:34
-updated_at: 2026-12-14 10:34
+updated_at: 2026-12-15 09:37
 ---
 
 ## Goal
