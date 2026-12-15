@@ -282,7 +282,7 @@ echo "=== Test 7: coordinator <-> monitor parity on a REAL window ==="
 #
 # Only the BASH producer needs those hooks. The monitor's
 # `kill_agent_pane_smart` (with its kills stubbed) and the coordinator's
-# `_other_real_agents` are both hook-free, so the half that this task actually
+# `agent_frozen_ops.other_real_agents` are both hook-free, so the half that this task actually
 # introduced — a NEW call site enumerating panes differently (from the pane,
 # not from a stored window name) — can be checked here, on an isolated server,
 # every run. The bash<->monitor half is unchanged by this task and stays with
@@ -324,8 +324,9 @@ PYEOF
     coord="$(PYTHONPATH="$PROJECT_DIR/.aitask-scripts:$PROJECT_DIR/.aitask-scripts/lib" \
         AIT_P_TARGET="$target" "$AITASK_PYTHON" - <<'PYEOF'
 import os
-import agent_freeze
-others = agent_freeze._other_real_agents(os.environ["AIT_P_TARGET"])
+import agent_frozen_ops
+# t2462_1 moved the coordinator's rule from `agent_freeze._other_real_agents`.
+others = agent_frozen_ops.other_real_agents(os.environ["AIT_P_TARGET"])
 print("pane" if others is None else ("window" if others == 0 else "pane"))
 PYEOF
 )"

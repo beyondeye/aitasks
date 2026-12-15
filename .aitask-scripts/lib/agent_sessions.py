@@ -586,13 +586,18 @@ def load(path: str | os.PathLike | None = None) -> SessionsFile:
     """Read the store, raising on corruption. **The write path uses this.**
 
     A missing or empty file is not corruption -- it is an empty store, which is
-    exactly what the first-ever upsert should build on.
+    exactly what the first-ever upsert should build on. Bytes that are not valid
+    UTF-8 ARE corruption: they raise :class:`MalformedSessionsError` like bad
+    JSON, never a bare ``UnicodeDecodeError`` that would escape
+    :func:`load_safe` and every reader built on it (t2462_2).
     """
     target = sessions_path(path)
     try:
         text = target.read_text(encoding="utf-8")
     except FileNotFoundError:
         return _empty()
+    except UnicodeDecodeError as exc:
+        raise MalformedSessionsError(f"{target} is not valid UTF-8: {exc}") from exc
     except IsADirectoryError as exc:
         raise MalformedSessionsError(f"{target} is a directory") from exc
     except OSError as exc:
@@ -1876,6 +1881,113 @@ def drop_verdict(
         return False, "", False
     if elapsed >= drop_grace:
         return True, "drop failed — record kept", True
+    return False, "", False
+
+
+#: How long a viewer watches a close whose record is still leased by a live
+#: owner. Close itself never harvests, so this is generous; the lease may also
+#: belong to someone else's drop, which harvests for up to 120 s.
+CLOSE_OBSERVE_CEILING = 60.0
+
+
+def read_record_strict(
+    record_id: str, path: str | os.PathLike | None = None,
+) -> "tuple[str, SessionRecord | None]":
+    """``("ok", rec | None)`` or ``("unreadable", None)``.
+
+    The outcome reader for a dispatched ``close`` (t2462_2). It reads through
+    :func:`load`, never :func:`load_safe` / :class:`SessionsView`, which turn an
+    unreadable store into an EMPTY one — indistinguishable from "the record was
+    deleted". A missing file is a readable empty store (``("ok", None)``).
+    """
+    try:
+        sf = load(path)
+    except (MalformedSessionsError, OSError):
+        return "unreadable", None
+    return "ok", sf.by_id(record_id)
+
+
+def close_verdict(
+    status: str,
+    rec: "SessionRecord | None",
+    elapsed: float,
+    *,
+    grace: float,
+    expect_pane: str,
+    pane_probe=None,
+    ceiling: float = CLOSE_OBSERVE_CEILING,
+    pid_alive=None,
+    quit_key: str = "",
+) -> tuple[bool, str, bool]:
+    """What a ``close <id> --expect-pane <pane>`` dispatched by a viewer has done.
+
+    ``(done, message, warn)``, like :func:`drop_verdict`. The coordinator's
+    ``CLOSED:`` / ``CLOSE_REFUSED:`` line goes to a detached job, so the store
+    (read strictly: ``status`` comes from :func:`read_record_strict`) and, for a
+    frozen record, the viewer's own pane are the only observables.
+
+    ``pane_probe`` is a zero-argument callable answering ``"present"`` /
+    ``"gone"`` / ``"unknown"`` for ``expect_pane``; ``None`` reads as
+    ``"unknown"``. It is called at most once, and only when the store alone
+    cannot say what happened (rules 5 and 7). ``quit_key`` is the key the
+    caller's Quit action answers to right now (the user may have rebound it);
+    "" names the action instead. THE ORDER IS THE DESIGN:
+
+    1. unreadable store: keep waiting; past ``grace``, outcome unknown — never
+       "record gone", which is what an empty-store reader would conclude;
+    2. no record: it was dropped meanwhile;
+    3. not ``frozen``: a restore took over. Pane evidence is not consulted;
+    4. a live lease: keep waiting, up to ``ceiling``. The lease does not say
+       whose it is — this close, or another viewer's drop that refused it — so
+       the message claims neither;
+    5. location cleared: the probe decides. ``close`` also clears the location
+       of a pane it found WITHOUT the record's stamp and left running (its
+       stale-location path), so an empty ``pane_id`` alone is not a closure;
+    6. the record tracks another pane: the engine's ``not_tracked_pane``;
+    7. past ``grace``: the location is unchanged, so the probe says whether the
+       viewer is gone anyway, unreadable, or still there (refused or failed);
+    8. otherwise keep waiting.
+    """
+    def probe() -> str:
+        if pane_probe is None:
+            return "unknown"
+        return pane_probe()
+
+    if status != "ok":
+        if elapsed >= grace:
+            return True, "could not read the session store — outcome unknown", True
+        return False, "", False
+    if rec is None:
+        return True, "record no longer exists", True
+    if rec.state != STATE_FROZEN:
+        return (True, f"record is now {rec.state} (a restore took over) — not closed",
+                True)
+    alive = pid_alive or _pid_alive
+    if rec.op_nonce and alive(rec.op_owner_pid):
+        if elapsed >= ceiling:
+            return True, "record still busy — this close is unconfirmed; viewer kept", True
+        return False, "", False
+    if rec.pane_id == "":
+        seen = probe()
+        if seen == "gone":
+            return True, "viewer closed — record kept", False
+        if seen == "present":
+            how = f"{quit_key} now quits it" if quit_key else "Quit now exits it"
+            return (True, "record location cleared, but this viewer was left open"
+                          f" — {how}", True)
+        return (True, "record location cleared — whether this viewer closed is unknown",
+                True)
+    if rec.pane_id != expect_pane:
+        return (True, f"record now tracks another viewer ({rec.pane_id}) — not closed",
+                True)
+    if elapsed >= grace:
+        seen = probe()
+        if seen == "gone":
+            return (True, "viewer closed but its location was not recorded — reopen"
+                          " from F or run close again", True)
+        if seen == "unknown":
+            return True, "tmux could not be read — outcome unknown", True
+        return True, "close did not complete (refused or failed) — record unchanged", True
     return False, "", False
 
 

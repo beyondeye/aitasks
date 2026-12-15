@@ -29,6 +29,9 @@
 #      no lease; reconcile does not respawn it; the census says `gone`
 #   3  reopen brings it back
 #   4  viewer + live agent + companion: only the viewer goes
+#   4b two managed companions in the window
+#   4c `q` in the record's own REAL stand-in (t2462_2): viewer, companion and
+#      window gone; record frozen with no location; reconcile leaves it closed
 #   5  a pane split in at the minimonitor dispatch: the gate fails, nothing is
 #      killed; the retry keeps the window for the new pane
 #   6  a companion moved to its own window: `minimonitor:none`, untouched
@@ -257,6 +260,42 @@ assert_eq "4b: first companion gone" "gone" "$(gone "$mm")"
 assert_eq "4b: second companion gone" "gone" "$(gone "$mm2")"
 assert_eq "4b: window gone" "gone" "$(window_alive "$W")"
 assert_record "4b" "$id" ""
+
+# --- 4c ---------------------------------------------------------------------------
+# t2462_2: the REAL viewer (`ait frozenagent --record`), not the fake stand-in,
+# so the key press goes through the app's own `q` route and its detached
+# `run-shell -b … close <id> --expect-pane <pane>` dispatch. Before that change
+# `q` only exited: the pane stayed dead (remain-on-exit) with the location set,
+# which is what reconcile resurrected.
+section "4c: q in the record's own real stand-in"
+qid="$(seed agent-q)"
+# The seam is a shell command line: quote the launcher so a checkout path with
+# spaces stays one word.
+viewer="$(AITASKS_FROZEN_STANDIN_CMD="$(printf '%q' "$PROJECT_DIR/ait") frozenagent --record $qid" \
+    open_viewer "$qid")"
+mm="$(add_companion "$viewer")"
+W="$(win_of "$viewer")"
+tm send-keys -t "$viewer" q
+i=0
+while [ -n "$(record_field "$qid" pane_id)" ] && [ "$i" -lt 150 ]; do
+    sleep 0.1; i=$((i + 1))
+done
+assert_eq "4c: viewer gone" "gone" "$(gone "$viewer")"
+assert_eq "4c: companion gone" "gone" "$(gone "$mm")"
+assert_eq "4c: window gone with its last pane" "gone" "$(window_alive "$W")"
+assert_record "4c" "$qid" ""
+assert_eq "4c: the capture is kept" "captured" "$(cat "$AITASKS_FROZEN_DIR/$qid/c.txt")"
+out="$("$FROZEN_SH" reconcile 2>&1)"
+# Positive evidence first: reconcile reached the frozen-record branch for THIS
+# record and kept it with no location. A RECONCILE_FAILED line (which reconcile
+# can print with exit 0) would also lack STANDIN:, so absence alone proves nothing.
+assert_contains "4c: reconcile keeps it closed" "KEEP:$qid|pane_gone" "$out"
+assert_not_contains "4c: reconcile does not respawn it" "STANDIN:$qid" "$out"
+assert_eq "4c: census says gone" "gone" "$(census_kind "$qid")"
+viewer="$(open_viewer "$qid")"
+assert_eq "4c: reopen brings it back" "open" "$(census_kind "$qid")"
+out="$(close "$qid" --expect-pane "$viewer")"
+assert_eq "4c: cleanup close" "CLOSED:$qid|$viewer|minimonitor:none" "$out"
 
 # --- 5 ----------------------------------------------------------------------------
 section "5: the window changes at the minimonitor dispatch"

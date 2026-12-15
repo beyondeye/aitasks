@@ -38,6 +38,7 @@ import asyncio
 import json
 import os
 import shutil
+import shlex
 import sys
 import tempfile
 import unittest
@@ -2468,6 +2469,9 @@ class RestorePreflightTests(_AppCase):
             self.assertEqual(app._active_key("copy_or_quit_hint"), "Ctrl+C")
             self.assertEqual(app._active_key("no_such_action"), "",
                              "an action with no installed binding names no key")
+            # `quit` also answers Textual's hidden priority ctrl+q; the
+            # footer's key is the one a message names (t2462_2).
+            self.assertEqual(app._active_key("quit"), "q")
 
     async def test_a_markup_shaped_kind_is_shown_verbatim(self):
         """The kind comes off the record as stored; it must never be parsed."""
@@ -2620,6 +2624,409 @@ class StampTests(_AppCase):
         self.assertEqual(
             [c for c in self.tmux.calls if c and c[0] == "set-option"], []
         )
+
+
+class StampTmux(FakeTmux):
+    """`display-message` answers ``(stamp_rc, stamp)``; everything else (0, "")."""
+
+    def __init__(self, stamp: str = "", stamp_rc: int = 0) -> None:
+        super().__init__()
+        self.stamp = stamp
+        self.stamp_rc = stamp_rc
+
+    def run(self, args, timeout=None):
+        self.calls.append(list(args))
+        if args and args[0] == "display-message":
+            return (self.stamp_rc, self.stamp + "\n" if self.stamp_rc == 0 else "")
+        return (0, "")
+
+
+class QuitClosesStandinTests(_AppCase):
+    """`q` in the record's own stand-in closes it; elsewhere it quits (t2462_2).
+
+    The `q` decision is evaluated at press time from three pieces of evidence:
+    the launch mode, the pane's `@aitask_frozen` stamp, and a STRICT store read.
+    A confirmed stand-in never takes a plain quit, which would leave a dead pane
+    for reconcile to resurrect.
+    """
+
+    PANE = "%9"   # the fixture record's pane_id
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.tmux = StampTmux(stamp=self.RECORD_ID)
+        self.app_mod._TMUX = self.tmux
+        os.environ["TMUX_PANE"] = self.PANE
+        self.addCleanup(lambda: os.environ.pop("TMUX_PANE", None))
+        self.probe_calls: list[str] = []
+        self.probe_answer = "present"
+
+        def probe(pane):
+            self.probe_calls.append(pane)
+            return (self.probe_answer, None)
+
+        import agent_frozen_ops
+        p = patch.object(agent_frozen_ops, "probe_pane_strict", probe)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def instrument(self, app) -> None:
+        self.notes: list[str] = []
+        self.exits: list[int] = []
+        original_notify = app.notify
+        original_exit = app.exit
+
+        def notify(message, **kwargs):
+            self.notes.append(str(message))
+            return original_notify(message, **kwargs)
+
+        def exit_(*a, **k):
+            self.exits.append(1)
+            return original_exit(*a, **k)
+
+        app.notify = notify
+        app.exit = exit_
+
+    def closes(self) -> list[list[str]]:
+        """Each dispatched close as the argv the shell will run (parsed, so a
+        checkout path with spaces still compares equal)."""
+        out = []
+        for c in self.tmux.run_shell_argvs():
+            self.assertEqual(c[:2], ["run-shell", "-b"])
+            argv = shlex.split(c[2])
+            if argv[1:2] == ["close"]:
+                out.append(argv)
+        return out
+
+    def expected_close(self) -> list[str]:
+        return [str(self.app_mod.FROZEN_SH), "close", self.RECORD_ID,
+                "--expect-pane", self.PANE]
+
+    def rewrite(self, **over) -> None:
+        ansi = str(self.fx.frozen / self.RECORD_ID / "capture.ansi")
+        txt = str(self.fx.frozen / self.RECORD_ID / "capture.txt")
+        self.fx.write([_record(self.RECORD_ID, capture_ansi=ansi,
+                               capture_txt=txt, **over)])
+
+    def bad_json(self) -> None:
+        self.fx.store.write_text("{not json")
+
+    def bad_bytes(self) -> None:
+        self.fx.store.write_bytes(b"\xff\xfe{")
+
+    # ── routes ───────────────────────────────────────────────────────────
+
+    async def test_q_in_a_tracked_standin_dispatches_close_and_stays(self):
+        app = self.make_app()
+        self.instrument(app)
+        async with app.run_test(size=(120, 20)) as pilot:
+            await pilot.press("q")
+            await pilot.pause()
+            self.assertEqual(self.closes(), [self.expected_close()])
+            self.assertEqual(self.exits, [])
+            self.assertEqual(app._pending.get(self.RECORD_ID), "close")
+            self.assertIn("Closing viewer — record kept…", _header_plain(app))
+
+    async def test_list_mode_q_quits_without_dispatch(self):
+        app = self.make_app(None)
+        self.instrument(app)
+        async with app.run_test(size=(100, 20)) as pilot:
+            await pilot.press("q")
+            await pilot.pause()
+        self.assertEqual(self.exits, [1])
+        self.assertEqual(self.closes(), [])
+
+    async def test_a_list_opened_record_q_quits_without_dispatch(self):
+        """Even with a matching stamp: a list open is not that record's stand-in."""
+        app = self.make_app(None)
+        self.instrument(app)
+        async with app.run_test(size=(100, 20)) as pilot:
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertEqual(app._record_id, self.RECORD_ID)
+            await pilot.press("q")
+            await pilot.pause()
+        self.assertEqual(self.exits, [1])
+        self.assertEqual(self.closes(), [])
+
+    async def test_a_stamp_for_another_record_quits(self):
+        self.tmux.stamp = "deadbeef"
+        app = self.make_app()
+        self.instrument(app)
+        async with app.run_test(size=(100, 20)) as pilot:
+            await pilot.press("q")
+            await pilot.pause()
+        self.assertEqual(self.exits, [1])
+        self.assertEqual(self.closes(), [])
+
+    async def test_a_stamped_pane_the_record_does_not_track_quits(self):
+        """A stranded or stale viewer: stamp matches, `pane_id` is another pane."""
+        self.rewrite(pane_id="%77")
+        app = self.make_app()
+        self.instrument(app)
+        async with app.run_test(size=(100, 20)) as pilot:
+            await pilot.press("q")
+            await pilot.pause()
+        self.assertEqual(self.exits, [1])
+        self.assertEqual(self.closes(), [])
+
+    async def test_an_unreadable_store_keeps_the_viewer_open(self):
+        for corrupt in (self.bad_json, self.bad_bytes):
+            with self.subTest(corrupt=corrupt.__name__):
+                self.rewrite()
+                self.tmux.calls.clear()
+                app = self.make_app()
+                self.instrument(app)
+                async with app.run_test(size=(140, 20)) as pilot:
+                    await pilot.pause()
+                    corrupt()
+                    await pilot.press("q")
+                    await pilot.pause()
+                    self.assertEqual(self.exits, [])
+                    self.assertEqual(self.closes(), [])
+                    self.assertTrue(any("could not read the session store" in n
+                                        for n in self.notes), self.notes)
+                    header = _header_plain(app)
+                    self.assertIn("session store unreadable", header)
+                    self.assertIn("could not read the session store", header)
+                    self.assertNotIn("not found", header)
+                    # Repaired: the next q closes.
+                    self.rewrite()
+                    await pilot.press("q")
+                    await pilot.pause()
+                    self.assertEqual(self.closes(), [self.expected_close()])
+                    self.assertEqual(self.exits, [])
+
+    async def test_a_rebound_quit_key_is_the_one_the_messages_name(self):
+        """Both "press it again" messages name the key Quit answers to in THIS
+        viewer — a hardcoded `q` would point at a key that does nothing."""
+        import keybinding_registry
+        overrides = patch.object(keybinding_registry, "load_user_overrides",
+                                 return_value={"frozenagent": {"quit": "z"}})
+        overrides.start()
+        self.addCleanup(overrides.stop)
+        self.probe_answer = "present"
+        app = self.make_app()
+        self.instrument(app)
+        async with app.run_test(size=(160, 20)) as pilot:
+            self.assertEqual(app._active_key("quit"), "z")
+            self.bad_json()
+            await pilot.press("z")
+            await pilot.pause()
+            self.assertIn("could not read the session store — not closing; "
+                          "try z again", self.notes)
+            self.rewrite()
+            await pilot.press("q")
+            await pilot.pause()
+            self.assertEqual(self.closes(), [], "q is no longer Quit here")
+            await pilot.press("z")
+            await pilot.pause()
+            self.assertEqual(self.closes(), [self.expected_close()])
+            self.rewrite(pane_id="", pane_pid=0)
+            app._poll_close(self.RECORD_ID, self.PANE, {"t": 0.0})
+            await pilot.pause()
+            self.assertIn("left open — z now quits it", app._header_note)
+            self.assertNotIn(" q ", app._header_note)
+
+    async def test_an_unreachable_tmux_keeps_the_viewer_open(self):
+        self.tmux.stamp_rc = -1
+        app = self.make_app()
+        self.instrument(app)
+        async with app.run_test(size=(140, 20)) as pilot:
+            await pilot.press("q")
+            await pilot.pause()
+            self.assertEqual(self.exits, [])
+            self.assertEqual(self.closes(), [])
+            self.assertIn("tmux could not be read — not closing", self.notes)
+
+    async def test_a_restore_in_progress_keeps_the_viewer_open(self):
+        self.rewrite(state="restoring", op_nonce="0a0b0c0d", op_owner_pid=os.getpid())
+        app = self.make_app()
+        self.instrument(app)
+        async with app.run_test(size=(140, 20)) as pilot:
+            await pilot.press("q")
+            await pilot.pause()
+            self.assertEqual(self.exits, [])
+            self.assertEqual(self.closes(), [])
+            self.assertIn("record is restoring — a restore is in progress", self.notes)
+
+    async def test_a_second_q_while_pending_names_no_exit_key(self):
+        app = self.make_app()
+        self.instrument(app)
+        async with app.run_test(size=(120, 20)) as pilot:
+            await pilot.press("q")
+            await pilot.pause()
+            await pilot.press("q")
+            await pilot.pause()
+            self.assertEqual(len(self.closes()), 1)
+            self.assertEqual(self.exits, [])
+            self.assertIn("close in flight — wait for it to finish", self.notes)
+            for text in (*self.notes, app._header_note):
+                self.assertNotIn("ctrl", text.lower())
+
+    async def test_pending_close_dims_the_record_actions_but_not_quit(self):
+        app = self.make_app()
+        self.instrument(app)
+        async with app.run_test(size=(120, 20)) as pilot:
+            await pilot.press("q")
+            await pilot.pause()
+            for action in ("restore", "repick", "repick_context", "drop"):
+                self.assertIsNone(app.check_action(action, ()), action)
+            self.assertTrue(app.check_action("quit", ()))
+
+    # ── the outcome poll ─────────────────────────────────────────────────
+
+    async def test_not_tracked_pane_is_reported_and_the_next_q_quits(self):
+        app = self.make_app()
+        self.instrument(app)
+        async with app.run_test(size=(140, 20)) as pilot:
+            await pilot.press("q")
+            await pilot.pause()
+            self.rewrite(pane_id="%77")          # the record moved after dispatch
+            app._poll_close(self.RECORD_ID, self.PANE, {"t": 0.0})
+            await pilot.pause()
+            self.assertIn("record now tracks another viewer (%77)", app._header_note)
+            self.assertNotIn(self.RECORD_ID, app._pending)
+            self.assertNotIn(self.RECORD_ID, app._op_timers)
+            await pilot.press("q")
+            await pilot.pause()
+        self.assertEqual(len(self.closes()), 1)
+        self.assertEqual(self.exits, [1])
+
+    async def test_a_refused_close_settles_through_the_scheduled_timer(self):
+        """The real `set_interval` callback, not a hand-fed poll: it must carry
+        its own state, settle, release the guard and allow a retry."""
+        self.probe_answer = "present"
+        with patch.object(self.app_mod, "POLL_INTERVAL", 0.05), \
+                patch.object(self.app_mod, "CLOSE_GRACE", 0.2):
+            app = self.make_app()
+            self.instrument(app)
+            async with app.run_test(size=(140, 20)) as pilot:
+                await pilot.press("q")
+                await pilot.pause()
+                for _ in range(60):
+                    if self.RECORD_ID not in app._pending:
+                        break
+                    await pilot.pause(0.05)
+                self.assertNotIn(self.RECORD_ID, app._pending)
+                self.assertNotIn(self.RECORD_ID, app._op_timers)
+                self.assertIn("close did not complete", app._header_note)
+                self.assertTrue(app.is_running)
+                await pilot.press("q")
+                await pilot.pause()
+                self.assertEqual(len(self.closes()), 2)
+                self.assertEqual(self.exits, [])
+
+    async def test_a_store_unreadable_mid_poll_is_never_a_missing_record(self):
+        grace = self.app_mod.CLOSE_GRACE
+        step = self.app_mod.POLL_INTERVAL
+        for corrupt in (self.bad_json, self.bad_bytes):
+            with self.subTest(corrupt=corrupt.__name__):
+                self.rewrite()
+                self.tmux.calls.clear()
+                self.probe_calls.clear()
+                app = self.make_app()
+                self.instrument(app)
+                async with app.run_test(size=(160, 20)) as pilot:
+                    await pilot.press("q")
+                    await pilot.pause()
+                    corrupt()
+                    app._poll_close(self.RECORD_ID, self.PANE, {"t": 0.0})
+                    self.assertIn(self.RECORD_ID, app._pending)
+                    self.assertNotIn("no longer exists", app._header_note)
+                    app._poll_close(self.RECORD_ID, self.PANE, {"t": grace - step})
+                    await pilot.pause()
+                    self.assertNotIn(self.RECORD_ID, app._pending)
+                    self.assertIn("outcome unknown", app._header_note)
+                    header = _header_plain(app)
+                    self.assertIn(
+                        "session store unreadable · could not read the session "
+                        "store — outcome unknown", header)
+                    self.assertNotIn("not found", header)
+                    self.assertEqual(self.probe_calls, [])
+
+    async def test_a_concurrent_restore_took_over(self):
+        app = self.make_app()
+        self.instrument(app)
+        async with app.run_test(size=(140, 20)) as pilot:
+            await pilot.press("q")
+            await pilot.pause()
+            self.rewrite(state="restoring", pane_id="", pane_pid=0)
+            app._poll_close(self.RECORD_ID, self.PANE, {"t": 0.0})
+            await pilot.pause()
+            self.assertIn("restore took over", app._header_note)
+            self.assertEqual(self.probe_calls, [])
+
+    async def _cleared(self, answer: str):
+        self.probe_answer = answer
+        app = self.make_app()
+        self.instrument(app)
+        async with app.run_test(size=(160, 20)) as pilot:
+            await pilot.press("q")
+            await pilot.pause()
+            self.rewrite(pane_id="", pane_pid=0)
+            app._poll_close(self.RECORD_ID, self.PANE, {"t": 0.0})
+            await pilot.pause()
+            note = app._header_note
+            self.assertNotIn(self.RECORD_ID, app._pending)
+            if answer == "present":
+                await pilot.press("q")
+                await pilot.pause()
+        return note
+
+    async def test_location_cleared_and_pane_gone_is_a_closure(self):
+        note = await self._cleared("gone")
+        self.assertEqual(note, "viewer closed — record kept")
+
+    async def test_location_cleared_but_this_pane_left_open(self):
+        """The engine's stale-location path: it cleared the location without
+        killing a pane that lacked the stamp. Never claim a closure then."""
+        note = await self._cleared("present")
+        self.assertIn("record location cleared, but this viewer was left open", note)
+        self.assertEqual(len(self.closes()), 1)
+        self.assertEqual(self.exits, [1])    # the next q plain-quits
+
+    async def test_location_cleared_with_unknown_pane_state(self):
+        note = await self._cleared("unknown")
+        self.assertIn("whether this viewer closed is unknown", note)
+
+    async def test_ctrl_c_in_a_confirmed_standin_never_closes(self):
+        app = self.make_app()
+        self.instrument(app)
+        async with app.run_test(size=(120, 20)) as pilot:
+            await pilot.press("ctrl+c")
+            await pilot.pause()
+            self.assertTrue(any("to quit the app" in n for n in self.notes),
+                            self.notes)
+            self.assertEqual(self.closes(), [])
+            self.assertEqual(self.exits, [])
+
+    async def test_header_uses_the_strict_record_after_a_cached_miss(self):
+        app = self.make_app()
+        async with app.run_test(size=(160, 20)) as pilot:
+            await pilot.pause()
+            with patch.object(app._view, "by_id", return_value=None):
+                text = app._header_text()
+            self.assertNotIn("not found", text)
+            self.assertIn("agent-pick-1705", text)
+            self.assertFalse(app._view._loaded)
+
+    async def test_a_busy_record_at_the_ceiling_is_unconfirmed(self):
+        import agent_sessions
+        app = self.make_app()
+        self.instrument(app)
+        async with app.run_test(size=(160, 20)) as pilot:
+            await pilot.press("q")
+            await pilot.pause()
+            self.rewrite(op_nonce="0e0f0a0b", op_owner_pid=os.getpid())
+            app._poll_close(self.RECORD_ID, self.PANE,
+                            {"t": agent_sessions.CLOSE_OBSERVE_CEILING})
+            await pilot.pause()
+            self.assertEqual(app._header_note,
+                             "record still busy — this close is unconfirmed; viewer kept")
+            self.assertNotIn(self.RECORD_ID, app._pending)
+            self.assertEqual(self.probe_calls, [])
 
 
 class CliTests(unittest.TestCase):

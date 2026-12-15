@@ -74,7 +74,11 @@ import agent_sessions  # noqa: E402
 from agent_launch_utils import compact_root  # noqa: E402
 from frozenagent.capture_log import CaptureLog  # noqa: E402
 from monitor.ansi_utils import strip_ansi  # noqa: E402
-from monitor.monitor_core import STANDIN_READY_OPTION, TaskInfoCache  # noqa: E402
+from monitor.monitor_core import (  # noqa: E402
+    FROZEN_OPTION,
+    STANDIN_READY_OPTION,
+    TaskInfoCache,
+)
 from multirow_footer import MultiRowFooter  # noqa: E402
 from shortcut_labels import display_form  # noqa: E402
 from shortcuts_mixin import ShortcutsMixin  # noqa: E402
@@ -95,6 +99,11 @@ DISPATCH_GRACE = 10.0
 
 #: How long to wait for a dispatched `drop` to remove the record.
 DROP_GRACE = 10.0
+
+#: How long `q`'s dispatched `close` may leave the record unchanged before the
+#: viewer concludes it did not complete (t2462_2). A successful close kills this
+#: pane — and the app — well before that.
+CLOSE_GRACE = 10.0
 
 #: Poll cadence for both outcome paths.
 POLL_INTERVAL = 1.0
@@ -255,6 +264,10 @@ class FrozenAgentApp(TuiSwitcherMixin, ShortcutsMixin, App):
         #: None => list mode. A stand-in always has a record id.
         self._record_id = record_id
         self._list_mode = record_id is None
+        #: Launched as a record's stand-in (`--record`). Never set by opening a
+        #: record from the list, which also clears `_list_mode` and sets
+        #: `_record_id` — this is the only flag `q` can tell the two apart by.
+        self._launched_with_record = record_id is not None
         self._view = agent_sessions.SessionsView()
 
         # Capture content. `_lines` is the ANSI-stripped mirror used for search,
@@ -572,7 +585,20 @@ class FrozenAgentApp(TuiSwitcherMixin, ShortcutsMixin, App):
             return f"frozen records: {len(self._rows)}"
         rec = self._record()
         if rec is None:
-            return f"record {markup_escape(self._record_id or '')} not found"
+            # The cached view maps an UNREADABLE store to an empty one, so its
+            # None cannot tell "gone" from "unreadable" (t2462_2). Ask strictly,
+            # on this rare path only; a store repaired or replaced between the
+            # two reads yields the record, and the normal header follows.
+            status, rec = agent_sessions.read_record_strict(self._record_id or "")
+            rid = markup_escape(self._record_id or "")
+            if status != "ok":
+                line = f"record {rid} · session store unreadable"
+                if self._header_note:
+                    line += f" · {markup_escape(self._header_note)}"
+                return line
+            if rec is None:
+                return f"record {rid} not found"
+            self._view.invalidate()
         title = self._task_title(rec)
         task = f"t{rec.task_id}" + (f" {title}" if title else "") if rec.task_id else "(no task)"
         state = self._header_note or self._persisted_note(rec) or rec.state
@@ -1005,11 +1031,20 @@ class FrozenAgentApp(TuiSwitcherMixin, ShortcutsMixin, App):
         takes effect only at the next launch, so the registry can name a key
         that does nothing here. A single character is shown as typed:
         `display_form` capitalises it, and in Textual `z` and `Z` differ.
+
+        A key the footer shows wins over a hidden one: `quit` also answers
+        Textual's built-in priority `ctrl+q`, but the key a user knows — and
+        may have rebound — is the footer's (t2462_2).
         """
+        hidden = ""
         for key, active in self.screen.active_bindings.items():
-            if active.binding.action == action:
-                return key if len(key) == 1 else display_form(key)
-        return ""
+            if active.binding.action != action:
+                continue
+            shown = key if len(key) == 1 else display_form(key)
+            if active.binding.show:
+                return shown
+            hidden = hidden or shown
+        return hidden
 
     def _refuse_if_pending(self, rid: str, what: str) -> bool:
         if rid in self._pending:
@@ -1227,6 +1262,99 @@ class FrozenAgentApp(TuiSwitcherMixin, ShortcutsMixin, App):
             # List mode still owns its own repaint — the verdict says *what*
             # happened, never what this app should redraw.
             self._reload_list()
+
+    # ── q: close the record's own stand-in (t2462_2) ───────────────────────
+
+    def _quit_route(self) -> tuple[str, str]:
+        """What `q` does now: ``("quit", "")``, ``("stay", why)`` or
+        ``("close", pane)``. Evaluated at every press, never cached.
+
+        ``close`` only when all of these hold: launched with ``--record`` (not a
+        record opened from the list), ``$TMUX_PANE`` carries this record's
+        ``@aitask_frozen`` stamp, and a STRICT read shows the record ``frozen``
+        and tracking exactly this pane. When the stamp matches but the evidence
+        cannot be read, the viewer stays open rather than take a plain quit —
+        that would leave a dead pane for reconcile to resurrect.
+        """
+        rid = self._record_id
+        pane = os.environ.get("TMUX_PANE", "")
+        if self._list_mode or not self._launched_with_record or not rid or not pane:
+            return "quit", ""
+        rc, out = _TMUX.run(["display-message", "-p", "-t", pane,
+                             f"#{{{FROZEN_OPTION}}}"])
+        if rc != 0:
+            return "stay", "tmux could not be read — not closing"
+        if out.split("\n", 1)[0].strip() != rid:
+            return "quit", ""
+        status, rec = agent_sessions.read_record_strict(rid)
+        if status != "ok":
+            again = self._active_key("quit") or "Quit"
+            return "stay", f"could not read the session store — not closing; try {again} again"
+        if rec is None:
+            return "quit", ""
+        if rec.state != agent_sessions.STATE_FROZEN:
+            return "stay", f"record is {rec.state} — a restore is in progress"
+        if rec.pane_id != pane:
+            return "quit", ""
+        return "close", pane
+
+    async def action_quit(self) -> None:
+        """`q`. In the record's own stand-in it CLOSES the viewer; elsewhere it quits.
+
+        The action id stays ``quit`` (persisted, shared-scope). Three routes, see
+        :meth:`_quit_route`:
+
+        * quit — list mode, a record opened from the list, a stray viewer the
+          record does not track, or a dropped record;
+        * close — `close <id> --expect-pane $TMUX_PANE`, dispatched detached
+          because it kills this very pane. It removes the window's minimonitor
+          and this viewer and keeps the record `frozen` with no location, so
+          reconcile has nothing to resurrect. No confirmation: nothing is
+          deleted, and F's Open brings it back;
+        * stay — the stamp matches but tmux or the store could not be read, or a
+          restore is in progress. A plain quit there would leave a dead pane.
+
+        The engine re-validates the pane under its lease, so a change between
+        this check and the dispatch is refused, never acted on.
+        """
+        rid = self._record_id
+        if rid is not None and self._pending.get(rid) == "close":
+            self.notify("close in flight — wait for it to finish", severity="warning")
+            return
+        route, detail = self._quit_route()
+        if route == "quit" or rid is None:
+            self.exit()
+            return
+        if route == "stay":
+            self._set_note(rid, detail)
+            self.notify(detail, severity="warning", markup=False)
+            return
+        if self._refuse_if_pending(rid, "close"):
+            return
+        pane = detail
+        self._pending[rid] = "close"
+        self._run_frozen(["close", rid, "--expect-pane", pane])
+        self._set_note(rid, "Closing viewer — record kept…")
+        self.refresh_bindings()
+        elapsed = {"t": 0.0}
+        self._op_timers[rid] = self.set_interval(
+            POLL_INTERVAL, partial(self._poll_close, rid, pane, elapsed))
+
+    def _poll_close(self, rid: str, pane: str, elapsed: dict) -> None:
+        """`q`'s close outcome. Only reached when this app survived the dispatch:
+        a successful close kills the pane and the app with it."""
+        elapsed["t"] += POLL_INTERVAL
+        status, rec = agent_sessions.read_record_strict(rid)
+        done, note, warn = agent_sessions.close_verdict(
+            status, rec, elapsed["t"],
+            grace=CLOSE_GRACE, expect_pane=pane,
+            pane_probe=lambda: agent_frozen_ops.probe_pane_strict(pane)[0],
+            quit_key=self._active_key("quit"),
+        )
+        if not done:
+            return
+        self._view.invalidate()
+        self._finish(rid, note, warn=warn)
 
     def _set_note(self, rid: str, note: str) -> None:
         if rid == self._record_id and not self._list_mode:
