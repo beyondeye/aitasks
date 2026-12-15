@@ -64,7 +64,10 @@ portability quirks (BSD vs GNU tooling) live in
   check runs after the content is staged and is the last thing before the
   rename. A failing check publishes nothing and returns 3. A check made before
   an ordinary write call would leave the whole staging step inside the race
-  window.
+  window. A check about where the write lands reads `AIT_ATOMIC_DEST`, the
+  pathname the rename uses (its directory resolved once, before staging); it
+  never re-resolves the caller's spelling of the path, which a link swapped in
+  meanwhile can point elsewhere.
   **Renderers must not rely on `set -e`.** Bash disables errexit inside a
   function whose exit status is being tested, so a mid-renderer failure followed
   by a successful command commits a partial file — guard every fallible command

@@ -8,8 +8,8 @@
 # t1912_4), any future field — belongs to someone else and must survive,
 # including a write that lands while discovery is still running.
 #
-# Runs the real script against a stub `opencode` on PATH that prints canned
-# `opencode models --verbose` output. OPENCODE_MODELS_SCRIPT overrides the
+# Runs the real script against a stub `opencode` on PATH that reports version
+# 1.14.0 and prints canned OpenCode 1.x `opencode models --verbose` output. OPENCODE_MODELS_SCRIPT overrides the
 # script under test (used to show these cases fail on the pre-fix merge), and
 # REGISTRY_CAS_LIB the compare-and-swap lib (t1928 negative control). Tests 6-8
 # drive the lib's AIT_CAS_BEFORE_SWAP_HOOK seam to land a write after the merge.
@@ -48,10 +48,12 @@ setup_fixture() {
     cp "$CAS_LIB_UNDER_TEST" "$FIX/.aitask-scripts/lib/registry_cas.sh"
     cp "$PROJECT_DIR/.aitask-scripts/lib/model_stats_strip.jq" "$FIX/.aitask-scripts/lib/"
     cp "$PROJECT_DIR/.aitask-scripts/lib/python_resolve.sh" "$FIX/.aitask-scripts/lib/"
+    cp "$PROJECT_DIR/.aitask-scripts/lib/artifact_utils.sh" "$FIX/.aitask-scripts/lib/"
     printf '%s\n' "$listing" > "$FIX/listing.txt"
     printf '%s\n' "$hook" > "$FIX/hook.sh"
     cat > "$FIX/bin/opencode" <<EOF
 #!/usr/bin/env bash
+[[ "\${1:-}" == --version ]] && { echo "1.14.0"; exit 0; }
 bash "$FIX/hook.sh"
 cat "$FIX/listing.txt"
 EOF

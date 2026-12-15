@@ -619,7 +619,7 @@ does not arise for it.
 The line and variant split and every edge use registry `name`s, so a
 change that only alters the `cli_id` (the raw id passed to the CLI)
 leaves the table alone. A change that renames registry entries does not.
-opencode derives each `name` from its `cli_id` (`convert_to_model_name`
+opencode derives each `name` from its `cli_id` (the jq `derive_name`
 in `aitask_opencode_models.sh`), so an id-format change such as OpenCode
 2.x's `provider/model#variant` (t2498) renames its models. For renamed
 models:
@@ -1895,7 +1895,7 @@ whenever a supported agent's CLI changes its major version or its TUI.
 |---|---|---|
 | Launch argv (flags, prompt passing, model selection) | `get_cli_binary` / `get_model_flag` (`lib/agent_string.sh`), `build_invoke_command` (`aitask_codeagent.sh`), the per-agent `case` in `aitask_skillrun.sh`, headless invocations of the pre-rendered variants | §2a, §6c, §6d, §1e |
 | Resume support | the `raw` / `batch-review` arm's `--resume-session` handling, `lib/agent_restore.py` | §6c |
-| Model discovery and id format | `aitask_opencode_models.sh` (parses the CLI's model listing), the `cli_id` shapes keyed by `lib/stats_data.py`, the suffix match in `aitask_resolve_detected_agent.sh`, `lib/model_supersession.py` (the line and variant split of model names) | §2c, §3, §3a, §5 |
+| Model discovery and id format | `aitask_opencode_models.sh`, which picks its discovery command from the `opencode --version` major: on 2.x `opencode api model.list --param location[directory]=$PWD` (the server's model list, an API surface OpenCode marks experimental; `cli_id` = `providerID/id`, never `modelID`), on 1.x `opencode models --verbose`. Both feed one record shape and one name rule, and an empty discovery is refused. Re-probe the command and the `id` field on each major; the `cli_id` shapes keyed by `lib/stats_data.py`, the suffix match in `aitask_resolve_detected_agent.sh`, `lib/model_supersession.py` (the line and variant split of model names) | §2c, §3, §3a, §5 |
 | Config, permission and rules formats | the seeds (§20c, §20d), the setup merge helpers (§17c), and the touchpoint readers in `lib/allowlist_effective.py` (§13); a format change must keep reader and writer in step | §13, §17c, §20 |
 | Skill, command and instruction discovery | the agent's skill / command roots (§1, §16) and how `.<agent>/instructions.md` is loaded (§17b, §20a); verify inside a live session, not only by listing files | §1, §16, §17b |
 | TUI rendering | prompt patterns (§7) and readiness / composer geometry (§7b). Re-measure them from live captures: a stale working-indicator pattern makes a busy agent read as at rest, the fail-open direction for Enter injection | §7, §7b |

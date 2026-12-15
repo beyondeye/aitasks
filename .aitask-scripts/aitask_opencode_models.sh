@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # aitask_opencode_models.sh - Discover OpenCode models via CLI and update model config
 #
-# Uses `opencode models --verbose` to discover available models from connected
-# providers and updates aitasks/metadata/models_opencode.json.
+# Discovers the models of the connected providers and updates
+# aitasks/metadata/models_opencode.json. The discovery command depends on the
+# installed OpenCode major version (`opencode --version`):
+#   2.x and later: `opencode api model.list` — the server's model list, scoped to
+#                  this project with location[directory]=$PWD
+#   1.x:           `opencode models --verbose`
 #
 # Usage (there is no `ait` subcommand for this script; the
 # /aitask-refresh-code-models skill runs it the same way):
@@ -10,6 +14,13 @@
 #   bash .aitask-scripts/aitask_opencode_models.sh --dry-run    # Show what would change without writing
 #   bash .aitask-scripts/aitask_opencode_models.sh --list       # List discovered model names
 #   bash .aitask-scripts/aitask_opencode_models.sh --sync-seed  # Also update seed/models_opencode.json
+#
+# Reviewed refresh (discover once, review, publish exactly what was reviewed):
+#   ... --dump-discovery <file>                                       # capture the discovered rows
+#   ... --from-discovery <file> --dry-run [--sync-seed] --write-receipt <receipt>   # preview
+#   ... --from-discovery <file> --receipt <receipt> [--sync-seed]      # publish
+# The receipt binds the discovery file, the registry before/after and (with
+# --sync-seed) the seed before/after; the publish refuses when any differs.
 
 set -euo pipefail
 
@@ -22,6 +33,8 @@ source "$SCRIPT_DIR/lib/atomic_write.sh"
 source "$SCRIPT_DIR/lib/registry_cas.sh"
 # shellcheck source=lib/python_resolve.sh
 source "$SCRIPT_DIR/lib/python_resolve.sh"
+# shellcheck source=lib/artifact_utils.sh
+source "$SCRIPT_DIR/lib/artifact_utils.sh"
 
 # --- Constants ---
 METADATA_DIR="${TASK_DIR:-aitasks}/metadata"
@@ -34,6 +47,32 @@ MAX_SWAP_ATTEMPTS=5
 DRY_RUN=false
 LIST_ONLY=false
 SYNC_SEED=false
+DUMP_DISCOVERY=""
+FROM_DISCOVERY=""
+WRITE_RECEIPT=""
+RECEIPT=""
+
+usage() {
+    echo "Usage: bash .aitask-scripts/aitask_opencode_models.sh [--dry-run] [--list] [--sync-seed]"
+    echo "       [--dump-discovery <file> | --from-discovery <file> [--write-receipt <file> | --receipt <file>]]"
+    echo ""
+    echo "Discover OpenCode models via CLI and update model config."
+    echo ""
+    echo "Options:"
+    echo "  --dry-run                 Show what would change, field by field, without writing"
+    echo "  --list                    List discovered model names only"
+    echo "  --sync-seed               Also update seed/models_opencode.json"
+    echo "  --dump-discovery <file>   Write the discovered rows to <file> and stop (nothing else is written)"
+    echo "  --from-discovery <file>   Use the rows in <file> (from --dump-discovery) instead of calling opencode"
+    echo "  --write-receipt <file>    With --dry-run --from-discovery: record what the preview showed"
+    echo "  --receipt <file>          With --from-discovery: publish only what that receipt's preview showed"
+    echo "  -h, --help                Show this help"
+}
+
+# need_value <option> <value...> — the option's argument, or die.
+need_value() {
+    [[ $# -ge 2 && -n "$2" ]] || die "$1 needs a file argument"
+}
 
 # --- Argument parsing ---
 while [[ $# -gt 0 ]]; do
@@ -41,68 +80,330 @@ while [[ $# -gt 0 ]]; do
         --dry-run)  DRY_RUN=true; shift ;;
         --list)     LIST_ONLY=true; shift ;;
         --sync-seed) SYNC_SEED=true; shift ;;
-        -h|--help)
-            echo "Usage: bash .aitask-scripts/aitask_opencode_models.sh [--dry-run] [--list] [--sync-seed]"
-            echo ""
-            echo "Discover OpenCode models via CLI and update model config."
-            echo ""
-            echo "Options:"
-            echo "  --dry-run     Show what would change without writing"
-            echo "  --list        List discovered model names only"
-            echo "  --sync-seed   Also update seed/models_opencode.json"
-            echo "  -h, --help    Show this help"
-            exit 0
-            ;;
+        --dump-discovery) need_value "$@"; DUMP_DISCOVERY="$2"; shift 2 ;;
+        --from-discovery) need_value "$@"; FROM_DISCOVERY="$2"; shift 2 ;;
+        --write-receipt)  need_value "$@"; WRITE_RECEIPT="$2"; shift 2 ;;
+        --receipt)        need_value "$@"; RECEIPT="$2"; shift 2 ;;
+        -h|--help) usage; exit 0 ;;
         *) die "Unknown option: $1" ;;
     esac
 done
 
-# --- Check prerequisites ---
-if ! command -v opencode &>/dev/null; then
-    die "opencode binary not found. Install OpenCode first: https://opencode.ai"
+# --- Option combinations ---
+if [[ -n "$DUMP_DISCOVERY" ]]; then
+    if [[ -n "$FROM_DISCOVERY" || -n "$WRITE_RECEIPT" || -n "$RECEIPT" \
+          || "$LIST_ONLY" == "true" || "$DRY_RUN" == "true" || "$SYNC_SEED" == "true" ]]; then
+        die "--dump-discovery only captures the discovered rows; it cannot be combined with other options"
+    fi
+fi
+if [[ -n "$WRITE_RECEIPT" && "$DRY_RUN" != "true" ]]; then
+    die "--write-receipt records a preview: it needs --dry-run"
+fi
+if [[ -n "$RECEIPT" && "$DRY_RUN" == "true" ]]; then
+    die "--receipt publishes a reviewed preview: it cannot be combined with --dry-run"
+fi
+if [[ -n "$WRITE_RECEIPT" && -n "$RECEIPT" ]]; then
+    die "--write-receipt and --receipt cannot be combined"
+fi
+if [[ ( -n "$WRITE_RECEIPT" || -n "$RECEIPT" ) && -z "$FROM_DISCOVERY" ]]; then
+    die "A receipt binds a captured discovery: --write-receipt and --receipt need --from-discovery"
+fi
+if [[ -n "$RECEIPT" && "$LIST_ONLY" == "true" ]]; then
+    die "--receipt cannot be combined with --list"
 fi
 
+# --- Output paths never alias a managed file ---
+# --write-receipt and --dump-discovery write wherever they are told. An output
+# path is refused when it is, or resolves to, the registry, the seed or (for the
+# receipt) the discovery file being read: the same file by inode (-ef: a hard
+# link, or a symlink's target), the same path once the directory part is
+# resolved (a relative or ".." spelling, a symlinked directory), or a symlink /
+# directory itself. The check runs twice: before anything runs (so a bad path
+# costs nothing), and again as the output writer's last-moment check, after the
+# output is staged and immediately before its rename (write_output) — a path
+# replaced while discovery or the preview ran is caught there. Like every
+# check-then-rename here it is optimistic; the writer's rename never writes
+# through a link, so a link swapped in after the last check is replaced, not
+# followed.
+
+# canon_path <path> — <path> with its directory part resolved physically; fails
+# when that directory does not exist.
+canon_path() {
+    local dir base
+    dir="$(dirname -- "$1")"
+    base="$(basename -- "$1")"
+    dir="$(cd -- "$dir" 2>/dev/null && pwd -P)" || return 1
+    printf '%s/%s\n' "$dir" "$base"
+}
+
+# output_alias_check <output> <protected>... — 0 when <output> aliases none of
+# the <protected> paths (empty entries are skipped); otherwise 1, with the
+# reason in ALIAS_REASON. Runs in this shell (never inside $( )).
+ALIAS_REASON=""
+output_alias_check() {
+    local out="$1" prot out_canon prot_canon
+    shift
+    ALIAS_REASON=""
+    if [[ -L "$out" ]]; then
+        ALIAS_REASON="$out is a symbolic link; give a regular file path"
+        return 1
+    fi
+    if [[ -d "$out" ]]; then
+        ALIAS_REASON="$out is a directory; give a file path"
+        return 1
+    fi
+    if ! out_canon="$(canon_path "$out")"; then
+        ALIAS_REASON="the directory of $out does not exist"
+        return 1
+    fi
+    for prot in "$@"; do
+        [[ -n "$prot" ]] || continue
+        if [[ -e "$out" && -e "$prot" && "$out" -ef "$prot" ]]; then
+            ALIAS_REASON="$out is the same file as $prot; write it somewhere else"
+            return 1
+        fi
+        prot_canon="$(canon_path "$prot")" || continue
+        if [[ "$out_canon" == "$prot_canon" ]]; then
+            ALIAS_REASON="$out is the same path as $prot; write it somewhere else"
+            return 1
+        fi
+    done
+    return 0
+}
+
+# refuse_output_alias <option> <output> <protected>... — die on an alias.
+refuse_output_alias() {
+    local opt="$1"
+    shift
+    output_alias_check "$@" || die "$opt: $ALIAS_REASON. Nothing was written."
+}
+
+# write_output <option> <output> <content> <protected>... — publish <content>
+# (plus a newline) at <output> through the atomic no-follow writer. The
+# destination is resolved ONCE, physically (OUTPUT_PHYS), and checked; the
+# writer stages beside it and renames to it. The writer's last-moment check
+# (output_publish_check) validates the exact pathname the rename uses
+# (AIT_ATOMIC_DEST, atomic_write.sh): it must be OUTPUT_PHYS, still resolve to
+# itself (no directory on it became a link), and alias no protected path.
+OUTPUT_PHYS=""
+write_output() {
+    local opt="$1" out="$2" content="$3" rc=0
+    shift 3
+    OUTPUT_PHYS="$(canon_path "$out")" \
+        || die "$opt: the directory of $out does not exist. Nothing was written."
+    output_alias_check "$OUTPUT_PHYS" "$@" \
+        || die "$opt: $ALIAS_REASON (the path changed while this run was working). Nothing was written."
+    AIT_ATOMIC_DEST=""
+    ait_atomic_write_text_nofollow_if "$OUTPUT_PHYS" "$content" output_publish_check "$@" || rc=$?
+    case "$rc" in
+        0) return 0 ;;
+        3) die "$opt: $ALIAS_REASON (the path changed while this run was working). Nothing was written to it." ;;
+        *) die "$opt: failed to write $out" ;;
+    esac
+}
+
+# output_publish_check <protected>... — the writer's last-moment check on the
+# pathname its rename uses. Optimistic like every check-then-rename here.
+output_publish_check() {
+    local dest="${AIT_ATOMIC_DEST:-}" now
+    if [[ -z "$dest" || "$dest" != "$OUTPUT_PHYS" ]]; then
+        ALIAS_REASON="the destination resolved to ${dest:-an unknown path}, not $OUTPUT_PHYS"
+        return 1
+    fi
+    if ! now="$(canon_path "$dest")" || [[ "$now" != "$dest" ]]; then
+        ALIAS_REASON="a directory on $dest changed (it now resolves to ${now:-nothing})"
+        return 1
+    fi
+    output_alias_check "$dest" "$@"
+}
+
+# A reviewed seed write needs the seed directory: a receipt never promises a
+# seed it cannot write, and a publish never starts one it cannot finish.
+if [[ ( -n "$WRITE_RECEIPT" || -n "$RECEIPT" ) && "$SYNC_SEED" == "true" && ! -d "seed" ]]; then
+    die "--sync-seed: the seed/ directory does not exist here, so a reviewed seed write is impossible; preview and publish without --sync-seed. Nothing was written."
+fi
+
+if [[ -n "$WRITE_RECEIPT" ]]; then
+    refuse_output_alias --write-receipt "$WRITE_RECEIPT" "$METADATA_FILE" "$SEED_FILE" "$FROM_DISCOVERY"
+fi
+if [[ -n "$DUMP_DISCOVERY" ]]; then
+    refuse_output_alias --dump-discovery "$DUMP_DISCOVERY" "$METADATA_FILE" "$SEED_FILE"
+fi
+
+# --- Check prerequisites ---
 if ! command -v jq &>/dev/null; then
     die "jq is required but not found"
 fi
 
-# --- Name conversion ---
+if [[ -z "$FROM_DISCOVERY" ]] && ! command -v opencode &>/dev/null; then
+    die "opencode binary not found. Install OpenCode first: https://opencode.ai"
+fi
+
+# --- Private temporary files ---
+# Every temp this run creates is listed here and removed on exit. Hashes are
+# always taken from a private copy, so the bytes hashed are the bytes used.
+# Templates start with ait_opencode_ (never aitask_opencode_seed_, which names
+# the seed staging temp).
+TMP_FILES=()
+cleanup_tmp() {
+    if (( ${#TMP_FILES[@]} > 0 )); then
+        rm -f -- "${TMP_FILES[@]}"
+    fi
+}
+trap cleanup_tmp EXIT
+
+# new_tmp <var> <tag> — create a private temp file and store its path in <var>.
+# Must run in this shell (never inside $( )), or the cleanup list loses it.
+new_tmp() {
+    local _path
+    _path="$(mktemp "${TMPDIR:-/tmp}/ait_opencode_$2.XXXXXX")" \
+        || die "Failed to create a temporary file"
+    TMP_FILES+=("$_path")
+    printf -v "$1" '%s' "$_path"
+}
+
+# One scratch file for hashing in-memory text (see sha_text).
+HASH_TMP=""
+new_tmp HASH_TMP hash
+
+# sha_text <text> — the hash of printf '%s\n' <text>: the bytes the registry
+# swap (ait_cas_rewrite of render_refresh's printf '%s\n') and the seed writer
+# (atomic_write.sh, printf '%s\n') publish. Prints sha256:<hex>; fails (never
+# dies in this shell) when hashing fails.
+sha_text() {
+    printf '%s\n' "$1" > "$HASH_TMP" || return 1
+    artifact_sha256 "$HASH_TMP"
+}
+
+# sha_path_copy <path> <scratch> — the hash of <path> taken from a private copy
+# in <scratch>, or `absent` when <path> does not exist. Fails when the copy
+# cannot be made.
+sha_path_copy() {
+    if [[ ! -e "$1" ]]; then
+        echo "absent"
+        return 0
+    fi
+    cp -- "$1" "$2" 2>/dev/null || return 1
+    artifact_sha256 "$2"
+}
+
+# --- Name derivation (the one definition) ---
 # opencode/claude-opus-4-6 → opencode_claude_opus_4_6
 # openai/gpt-5.3-codex     → openai_gpt_5_3_codex
+#
+# provider = the text before the first '/', raw = the text after it (both are
+# the whole id when it has no '/'), and every '-' and '.' in raw becomes '_'.
+# All providers get their own explicit prefix so runtime/model attribution stays
+# aligned with the provider-qualified cli_id.
 #
 # Not injective: '-', '.' and '_' all become '_', so opencode/foo-bar,
 # opencode/foo.bar and opencode/foo_bar derive the same name. Rows (and the
 # aitask-stats history) are keyed by name, so the row-identity guard below
 # (collision_guard_message) refuses any run where that would merge two models.
-convert_to_model_name() {
-    local cli_id="$1"
-    local provider="${cli_id%%/*}"
-    local raw="${cli_id#*/}"
-    local base="${raw//[-.]/_}"
+# shellcheck disable=SC2016  # a jq program: $p / $pr are jq variables
+JQ_DERIVE_NAME='
+def derive_name:
+    split("/") as $p
+    | (if ($p | length) == 1 then [$p[0], $p[0]] else [$p[0], ($p[1:] | join("/"))] end) as $pr
+    | "\($pr[0])_\($pr[1] | gsub("[-.]"; "_"))";
+'
 
-    # All providers get their own explicit prefix so runtime/model attribution
-    # stays aligned with the provider-qualified cli_id.
-    echo "${provider}_${base}"
+# build_rows — read a JSON array of discovery records {cli_id, name, context}
+# (name: string or null; context: number or null) on stdin and print the
+# registry rows. Fields stay JSON values from the parser to the registry, so an
+# empty name or one holding a tab, newline or backslash survives exactly.
+build_rows() {
+    jq -c "$JQ_DERIVE_NAME"'
+        map(
+            .cli_id as $id
+            | ($id | split("/") | .[0]) as $provider
+            | (.name // "") as $display
+            | {
+                "name": ($id | derive_name),
+                "cli_id": $id,
+                "notes": (if .context == null
+                          then "\($display) (\($provider) provider)"
+                          else "\($display) (\(.context / 1000 | floor)k context, \($provider) provider)"
+                          end),
+                "status": "active",
+                "verified": {"pick": 0, "explain": 0, "batch-review": 0, "work-report": 0, "trail": 0}
+              })'
 }
 
 # --- Discover models ---
-discover_models() {
+
+# opencode_major_version — the major number of `opencode --version` (prints
+# `opencode v2.5.1` on 2.x, a bare `1.14.0` on 1.x). Dies when the output names
+# no version: the discovery command depends on it.
+opencode_major_version() {
+    local out=""
+    out="$(opencode --version </dev/null 2>/dev/null)" || out=""
+    if [[ "$out" =~ ([0-9]+)\.[0-9]+\.[0-9]+ ]]; then
+        echo "${BASH_REMATCH[1]}"
+        return 0
+    fi
+    die "Could not read the OpenCode version from 'opencode --version', so the discovery command cannot be chosen. Nothing was written."
+}
+
+# discover_models_api <major> — OpenCode 2.x: the server's model list for this
+# project. Prints the discovery records. The raw response carries account
+# headers, so it is never printed, and no error message includes it.
+discover_models_api() {
+    local major="$1" raw=""
+    raw="$(opencode api model.list --param "location[directory]=$PWD" </dev/null 2>/dev/null)" \
+        || die "Failed to run 'opencode api model.list' (OpenCode ${major}.x) — run it by hand to see the error. Nothing was written."
+    [[ -n "${raw//[[:space:]]/}" ]] \
+        || die "'opencode api model.list' printed nothing. Nothing was written."
+    jq -s -c '
+        if length != 1 then error("expected one JSON document") else .[0] end
+        | if (type == "object" and (.data | type) == "array") then .data else error("no data array") end
+        | map(
+            if type == "object"
+               and (.providerID | type) == "string" and (.providerID | length) > 0
+               and (.id | type) == "string" and (.id | length) > 0
+            then {
+                cli_id: "\(.providerID)/\(.id)",
+                name: (try (.name | if . == null or . == false then null else tostring end) catch null),
+                context: (try (.limit.context | if type == "number" then . else null end) catch null)
+            }
+            else error("entry without providerID/id") end)
+    ' <<< "$raw" 2>/dev/null \
+        || die "Unexpected 'opencode api model.list' output (not one JSON object with a data array, or an entry without providerID/id). Nothing was written."
+}
+
+# legacy_record <cli_id> <json_block> — one discovery record from a
+# `--verbose` block. name and context are extracted independently, so a
+# malformed one never drops the other; a block that is not JSON at all keeps
+# the id with no metadata.
+legacy_record() {
+    jq -c --arg id "$1" '{
+        cli_id: $id,
+        name: (try (.name | if . == null or . == false then null else tostring end) catch null),
+        context: (try (.limit.context
+                       | if type == "number" then .
+                         elif type == "string" then (tonumber? // null)
+                         else null end) catch null)
+    }' <<< "$2" 2>/dev/null \
+        || jq -cn --arg id "$1" '{cli_id: $id, name: null, context: null}'
+}
+
+# discover_models_legacy — OpenCode 1.x: parse `opencode models --verbose`
+# (an id line, then that model's JSON block). Prints the discovery records.
+discover_models_legacy() {
     local verbose_output
     verbose_output=$(opencode models --verbose 2>/dev/null) || die "Failed to run 'opencode models --verbose'"
 
     local current_cli_id=""
     local json_block=""
     local in_json=false
-
-    # Build a JSON array of discovered models
-    local models_json="[]"
+    local records=""
 
     while IFS= read -r line; do
         # Model ID line: starts with a provider prefix (e.g., opencode/ or openai/)
         if [[ "$line" =~ ^[a-zA-Z]+/ ]] && [[ "$in_json" == "false" ]]; then
-            # Process previous model if we have one
+            # Record the previous model if we have one
             if [[ -n "$current_cli_id" ]] && [[ -n "$json_block" ]]; then
-                models_json=$(process_model "$current_cli_id" "$json_block" "$models_json")
+                records+="$(legacy_record "$current_cli_id" "$json_block")"$'\n'
             fi
             current_cli_id="$line"
             json_block=""
@@ -130,49 +431,154 @@ discover_models() {
         fi
     done <<< "$verbose_output"
 
-    # Process last model
+    # Record the last model
     if [[ -n "$current_cli_id" ]] && [[ -n "$json_block" ]]; then
-        models_json=$(process_model "$current_cli_id" "$json_block" "$models_json")
+        records+="$(legacy_record "$current_cli_id" "$json_block")"$'\n'
     fi
 
-    echo "$models_json"
+    jq -s -c '.' <<< "$records"
 }
 
-# Process a single model's verbose JSON into our format
-process_model() {
-    local cli_id="$1"
-    local json_block="$2"
-    local models_array="$3"
-
-    local name
-    name=$(convert_to_model_name "$cli_id")
-
-    local display_name context_limit
-    display_name=$(echo "$json_block" | jq -r '.name // empty' 2>/dev/null) || display_name=""
-    context_limit=$(echo "$json_block" | jq -r '.limit.context // empty' 2>/dev/null) || context_limit=""
-
-    local provider_id
-    provider_id="${cli_id%%/*}"
-
-    local notes="$display_name"
-    if [[ -n "$context_limit" ]]; then
-        local ctx_k=$(( context_limit / 1000 ))
-        notes="${notes} (${ctx_k}k context, ${provider_id} provider)"
+# discover_models — the registry rows of the models OpenCode reports, through
+# the discovery command of the installed major version.
+discover_models() {
+    local major records
+    major="$(opencode_major_version)" || exit 1
+    if (( major >= 2 )); then
+        records="$(discover_models_api "$major")" || exit 1
     else
-        notes="${notes} (${provider_id} provider)"
+        records="$(discover_models_legacy)" || exit 1
     fi
+    build_rows <<< "$records"
+}
 
-    # Add to models array
-    jq --arg name "$name" \
-       --arg cli_id "$cli_id" \
-       --arg notes "$notes" \
-       '. + [{
-           "name": $name,
-           "cli_id": $cli_id,
-           "notes": $notes,
-           "status": "active",
-           "verified": {"pick": 0, "explain": 0, "batch-review": 0, "work-report": 0, "trail": 0}
-        }]' <<< "$models_array"
+# load_discovery_file <file> — the rows of a --dump-discovery file. The file is
+# copied once into a private temp; DISC_SHA is the hash of that copy, and the
+# rows are parsed from that same copy, so the bytes checked against a receipt
+# are the bytes used. Sets DISC_ROWS and DISC_SHA.
+DISC_ROWS=""
+DISC_SHA=""
+load_discovery_file() {
+    local file="$1" copy=""
+    [[ -f "$file" ]] || die "--from-discovery: $file is not a file. Nothing was written."
+    new_tmp copy disc
+    cp -- "$file" "$copy" || die "--from-discovery: cannot read $file. Nothing was written."
+    DISC_SHA="$(artifact_sha256 "$copy")" || die "--from-discovery: cannot hash $file. Nothing was written."
+    jq -e -s "$JQ_DERIVE_NAME"'
+        length == 1 and (.[0] | type == "array" and length > 0
+            and all(.[]; type == "object"
+                and (.name | type) == "string" and (.cli_id | type) == "string"
+                and (.notes | type) == "string" and (.status | type) == "string"
+                and (.verified | type) == "object"
+                and .name == (.cli_id | derive_name)))
+    ' "$copy" >/dev/null 2>&1 \
+        || die "--from-discovery: $file is not a non-empty array of discovered rows (name, cli_id, notes, status, verified; each name derived from its cli_id). Nothing was written."
+    DISC_ROWS="$(jq -c '.' "$copy")" || die "--from-discovery: cannot read $file. Nothing was written."
+}
+
+# --- Receipt ---
+# key=value lines written by --write-receipt; every value is sha256:<hex>, or
+# `absent` for a file that did not exist (registry_before, seed_before), or
+# yes/no (sync_seed).
+RCPT_DISCOVERY=""
+RCPT_REGISTRY_BEFORE=""
+RCPT_REGISTRY_AFTER=""
+RCPT_SYNC_SEED=""
+RCPT_SEED_BEFORE=""
+RCPT_SEED_AFTER=""
+
+load_receipt() {
+    local file="$1" line key value seen=" "
+    [[ -f "$file" ]] || die "--receipt: $file is not a file. Nothing was written."
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ -n "$line" ]] || continue
+        [[ "$line" == *=* ]] || die "--receipt: malformed line in $file: $line. Nothing was written."
+        key="${line%%=*}"
+        value="${line#*=}"
+        [[ "$seen" != *" $key "* ]] || die "--receipt: duplicate key '$key' in $file. Nothing was written."
+        seen+="$key "
+        case "$key" in
+            discovery|registry_after|seed_after)
+                artifact_validate_hash "$value" \
+                    || die "--receipt: '$key' is not a sha256 hash in $file. Nothing was written." ;;
+            registry_before|seed_before)
+                [[ "$value" == absent ]] || artifact_validate_hash "$value" \
+                    || die "--receipt: '$key' is not a sha256 hash in $file. Nothing was written." ;;
+            sync_seed)
+                [[ "$value" == yes || "$value" == no ]] \
+                    || die "--receipt: 'sync_seed' must be yes or no in $file. Nothing was written." ;;
+            *) die "--receipt: unknown key '$key' in $file. Nothing was written." ;;
+        esac
+        case "$key" in
+            discovery)       RCPT_DISCOVERY="$value" ;;
+            registry_before) RCPT_REGISTRY_BEFORE="$value" ;;
+            registry_after)  RCPT_REGISTRY_AFTER="$value" ;;
+            sync_seed)       RCPT_SYNC_SEED="$value" ;;
+            seed_before)     RCPT_SEED_BEFORE="$value" ;;
+            seed_after)      RCPT_SEED_AFTER="$value" ;;
+        esac
+    done < "$file"
+    [[ -n "$RCPT_DISCOVERY" && -n "$RCPT_REGISTRY_BEFORE" && -n "$RCPT_REGISTRY_AFTER" && -n "$RCPT_SYNC_SEED" ]] \
+        || die "--receipt: $file lacks discovery, registry_before, registry_after or sync_seed. Nothing was written."
+    if [[ "$RCPT_SYNC_SEED" == yes ]]; then
+        [[ -n "$RCPT_SEED_BEFORE" && -n "$RCPT_SEED_AFTER" ]] \
+            || die "--receipt: $file records sync_seed=yes without seed_before and seed_after. Nothing was written."
+    else
+        [[ -z "$RCPT_SEED_BEFORE" && -z "$RCPT_SEED_AFTER" ]] \
+            || die "--receipt: $file records seed hashes with sync_seed=no. Nothing was written."
+    fi
+    local want=no
+    [[ "$SYNC_SEED" == "true" ]] && want=yes
+    [[ "$RCPT_SYNC_SEED" == "$want" ]] \
+        || die "--receipt: the preview ran with sync_seed=$RCPT_SYNC_SEED but this run has sync_seed=$want; publish with the same --sync-seed setting. Nothing was written."
+}
+
+# render_registry_text <merged> — the registry text this refresh publishes:
+# 2-space indent, rows sorted by name. The one renderer for the dry-run
+# receipt, the pre-write output check and render_refresh.
+render_registry_text() {
+    jq --indent 2 '.models |= sort_by(.name)' <<< "$1"
+}
+
+# field_report <label> <before_file> <after_json> — a field-level diff over the
+# union of row names: [ADD] / [REMOVE] / [STATUS] / [NOTES] / [FIELD] lines and
+# a [SAME] count, or "no <label> change". <before_file> may be "" (no file).
+field_report() {
+    local label="$1" before="$2" after="$3"
+    local -a before_input=(--argjson bdoc '[{"models": []}]')
+    if [[ -n "$before" && -f "$before" ]]; then
+        before_input=(--slurpfile bdoc "$before")
+    fi
+    # A key's presence is compared as well as its value: jq reads a missing key
+    # as null, so an explicit null and an absent key would otherwise look equal.
+    # (absent) marks a missing key in the report.
+    jq -r "${before_input[@]}" --arg label "$label" '
+        def rows: (.models // []) | map({key: .name, value: .}) | from_entries;
+        def differs($o; $w; $k): (($o | has($k)) != ($w | has($k))) or ($o[$k] != $w[$k]);
+        def shown($x; $k): if ($x | has($k)) then ($x[$k] | tojson) else "(absent)" end;
+        def plain($x; $k): if ($x | has($k)) then ($x[$k] | if type == "string" then . else tojson end) else "(absent)" end;
+        ($bdoc[0] | rows) as $bm |
+        (rows) as $am |
+        (([$bm | keys[]] + [$am | keys[]]) | unique) as $names |
+        [ $names[] as $n
+          | if ($bm | has($n) | not) then
+                ["  [ADD] \($n) (\($am[$n].cli_id)): \($am[$n].notes | tojson)"]
+            elif ($am | has($n) | not) then
+                ["  [REMOVE] \($n) (\($bm[$n].cli_id)): \($bm[$n].notes | tojson)"]
+            else
+                $bm[$n] as $o | $am[$n] as $w
+                | (if differs($o; $w; "status") then ["  [STATUS] \($n): \(plain($o; "status")) -> \(plain($w; "status"))"] else [] end)
+                  + (if differs($o; $w; "notes") then ["  [NOTES] \($n): \(shown($o; "notes")) -> \(shown($w; "notes"))"] else [] end)
+                  + [ (($o | keys) + ($w | keys)) | unique | .[]
+                      | select(. != "status" and . != "notes") as $k
+                      | select(differs($o; $w; $k))
+                      | "  [FIELD] \($n).\($k): \(shown($o; $k)) -> \(shown($w; $k))" ]
+            end ] as $per |
+        ($per | map(select(length > 0)) | add // []) as $changes |
+        ($per | map(select(length == 0)) | length) as $same |
+        if ($changes | length) == 0 then "  no \($label) change (\($same) rows)"
+        else ($changes[], "  [SAME] \($same) rows unchanged") end
+    ' <<< "$after"
 }
 
 # --- Merge with existing config ---
@@ -251,11 +657,43 @@ merge_with_existing() {
 
 # --- Main ---
 
-info "Discovering OpenCode models..."
-discovered=$(discover_models)
+if [[ -n "$RECEIPT" ]]; then
+    load_receipt "$RECEIPT"
+fi
+
+if [[ -n "$FROM_DISCOVERY" ]]; then
+    info "Reading the discovered OpenCode models from $FROM_DISCOVERY..."
+    load_discovery_file "$FROM_DISCOVERY"
+    discovered="$DISC_ROWS"
+else
+    info "Discovering OpenCode models..."
+    discovered=$(discover_models)
+fi
+
+# Receipt check 1: the discovery file is the one the preview read.
+if [[ -n "$RECEIPT" && "$DISC_SHA" != "$RCPT_DISCOVERY" ]]; then
+    die "--receipt: the discovery file is not the one previewed ($FROM_DISCOVERY hashes to $DISC_SHA, the receipt records $RCPT_DISCOVERY). Nothing was written."
+fi
 
 model_count=$(jq 'length' <<< "$discovered")
+
+# --- Empty-discovery guard (fails closed BEFORE any write) ---
+# An empty discovery would mark every registry row unavailable. Nothing here
+# can tell a provider-less setup from a listing that failed silently, so an
+# empty discovery is never published; rows are edited by hand in the rare case
+# that every provider really was disconnected.
+if (( model_count == 0 )); then
+    die "OpenCode reported no models (no connected provider, or the listing failed silently). Refusing to mark every row of $METADATA_FILE unavailable. Nothing was written."
+fi
 info "Found $model_count models from connected providers"
+
+# --- Dump mode ---
+if [[ -n "$DUMP_DISCOVERY" ]]; then
+    dump_text="$(jq --indent 2 '.' <<< "$discovered")" || die "Failed to render $DUMP_DISCOVERY"
+    write_output --dump-discovery "$DUMP_DISCOVERY" "$dump_text" "$METADATA_FILE" "$SEED_FILE"
+    success "Wrote $model_count discovered models to $DUMP_DISCOVERY (nothing else was written)"
+    exit 0
+fi
 
 # --- List mode ---
 if [[ "$LIST_ONLY" == "true" ]]; then
@@ -265,7 +703,7 @@ fi
 
 # --- Reserved-name guard (fails closed BEFORE any write) ---
 # Names starting with this prefix are reserved for agent-string fallbacks of
-# unregistered models (aitask_resolve_detected_agent.sh). convert_to_model_name
+# unregistered models (aitask_resolve_detected_agent.sh). derive_name
 # copies the provider verbatim, so a provider literally named "unregistered"
 # would derive one. Renaming cannot escape it (any in-grammar rename is some
 # other provider's derived name) and skipping/deleting would lose models and
@@ -311,7 +749,7 @@ $reserved_existing
 # usage/verification history on the aitask-stats branch (lib/model_stats_store.py)
 # is keyed by model name too. So the merge is only sound when every name and
 # every cli_id names one model. Refuse when:
-#   (a) a name repeats in the discovered set (convert_to_model_name is not
+#   (a) a name repeats in the discovered set (derive_name is not
 #       injective: opencode/foo-bar and opencode/foo.bar both derive
 #       opencode_foo_bar);
 #   (b) a name repeats in the registry (even with one cli_id — the rows can hold
@@ -385,11 +823,27 @@ collision_guard_message() {
 # history move the live file must still equal it (move_stats_history), and the
 # swap re-runs every check on its own snapshot (render_refresh).
 REG_SNAPSHOT=""
-trap 'rm -f -- ${REG_SNAPSHOT:+"$REG_SNAPSHOT"}' EXIT
 if [[ -e "$METADATA_FILE" ]]; then
-    REG_SNAPSHOT="$(mktemp "${TMPDIR:-/tmp}/ait_opencode_registry.XXXXXX")" \
-        || die "Failed to create a temporary file"
+    new_tmp REG_SNAPSHOT registry
     cp -- "$METADATA_FILE" "$REG_SNAPSHOT" || die "Failed to read $METADATA_FILE"
+fi
+
+# snapshot_sha — the hash of REG_SNAPSHOT, or `absent` when there is no registry.
+snapshot_sha() {
+    if [[ -n "$REG_SNAPSHOT" ]]; then
+        artifact_sha256 "$REG_SNAPSHOT"
+    else
+        echo "absent"
+    fi
+}
+
+# Receipt check 2 (early refusal): the registry is the one the preview read.
+# Runs before the guards and before any aitask-stats history move.
+if [[ -n "$RECEIPT" ]]; then
+    reg_before_sha="$(snapshot_sha)" || die "Failed to hash $METADATA_FILE"
+    if [[ "$reg_before_sha" != "$RCPT_REGISTRY_BEFORE" ]]; then
+        die "--receipt: $METADATA_FILE changed since the preview (the receipt records $RCPT_REGISTRY_BEFORE, it now hashes to $reg_before_sha). Nothing was written (no history was moved); re-run the preview."
+    fi
 fi
 
 reserved_msg="$(reserved_guard_message "$REG_SNAPSHOT")" || die "Failed to read $METADATA_FILE"
@@ -682,21 +1136,21 @@ unavailable_count=$(jq '
 
 total_count=$(jq '.models | length' <<< "$merged")
 
+# The exact registry text this refresh would publish (from the snapshot the
+# guards checked), and — when a seed render is needed now — its seed.
+rendered_registry="$(render_registry_text "$merged")" || die "Failed to render $METADATA_FILE"
+seed_render=""
+if [[ "$SYNC_SEED" == "true" && ( "$DRY_RUN" == "true" || -n "$RECEIPT" ) ]]; then
+    seed_render="$(jq -f "$SCRIPT_DIR/lib/model_stats_strip.jq" <<< "$rendered_registry")" \
+        || die "Failed to render $SEED_FILE"
+fi
+
 # --- Dry run mode ---
 if [[ "$DRY_RUN" == "true" ]]; then
     info "Dry run — showing what would be written to $METADATA_FILE"
     echo ""
-
-    # Show new models
-    jq -r --argjson disc "$discovered" '
-        ($disc | map(.name)) as $disc_names |
-        .models[] |
-        if .status == "unavailable" then
-            "  [UNAVAILABLE] \(.name) (\(.cli_id))"
-        else
-            "  [ACTIVE] \(.name) (\(.cli_id))"
-        end
-    ' <<< "$merged"
+    echo "Registry ($METADATA_FILE):"
+    field_report registry "$REG_SNAPSHOT" "$rendered_registry"
 
     dry_renames="$(history_renames "$REG_SNAPSHOT")"
     if [[ -n "$dry_renames" ]]; then
@@ -706,9 +1160,58 @@ if [[ "$DRY_RUN" == "true" ]]; then
         done <<< "$dry_renames"
     fi
 
+    seed_before_sha=""
+    if [[ "$SYNC_SEED" == "true" ]]; then
+        echo ""
+        seed_copy=""
+        new_tmp seed_copy seedcopy
+        seed_before_sha="$(sha_path_copy "$SEED_FILE" "$seed_copy")" || die "Failed to read $SEED_FILE"
+        if [[ ! -d "seed" ]]; then
+            echo "Seed: seed/ directory not found — the seed would not be synced"
+        elif [[ "$seed_before_sha" == absent ]]; then
+            echo "Seed ($SEED_FILE, not present yet):"
+            field_report seed "" "$seed_render"
+        else
+            echo "Seed ($SEED_FILE):"
+            field_report seed "$seed_copy" "$seed_render"
+        fi
+    fi
+
     echo ""
     info "Total: $total_count models ($model_count active, $unavailable_count unavailable)"
+
+    if [[ -n "$WRITE_RECEIPT" ]]; then
+        receipt_text="discovery=$DISC_SHA"
+        receipt_text+=$'\n'"registry_before=$(snapshot_sha)" || die "Failed to hash $METADATA_FILE"
+        receipt_text+=$'\n'"registry_after=$(sha_text "$rendered_registry")" || die "Failed to hash the rendered registry"
+        if [[ "$SYNC_SEED" == "true" ]]; then
+            receipt_text+=$'\n'"sync_seed=yes"$'\n'"seed_before=$seed_before_sha"
+            receipt_text+=$'\n'"seed_after=$(sha_text "$seed_render")" || die "Failed to hash the rendered seed"
+        else
+            receipt_text+=$'\n'"sync_seed=no"
+        fi
+        write_output --write-receipt "$WRITE_RECEIPT" "$receipt_text" "$METADATA_FILE" "$SEED_FILE" "$FROM_DISCOVERY"
+        echo ""
+        echo "Receipt ($WRITE_RECEIPT):"
+        printf '  %s\n' "${receipt_text//$'\n'/$'\n'  }"
+    fi
     exit 0
+fi
+
+# Receipt check 2b (output preflight): the bytes this run would publish are the
+# bytes the preview showed. Still before any aitask-stats history move, so a
+# changed script, renderer or input is refused while nothing is recorded yet.
+if [[ -n "$RECEIPT" ]]; then
+    reg_after_sha="$(sha_text "$rendered_registry")" || die "Failed to hash the rendered registry"
+    if [[ "$reg_after_sha" != "$RCPT_REGISTRY_AFTER" ]]; then
+        die "--receipt: the rendered registry differs from the preview (the script or its inputs changed). Nothing was written (no history was moved); re-run the preview."
+    fi
+    if [[ "$RCPT_SYNC_SEED" == yes ]]; then
+        seed_after_sha="$(sha_text "$seed_render")" || die "Failed to hash the rendered seed"
+        if [[ "$seed_after_sha" != "$RCPT_SEED_AFTER" ]]; then
+            die "--receipt: the rendered seed differs from the preview (the script or its inputs changed). Nothing was written (no history was moved); re-run the preview."
+        fi
+    fi
 fi
 
 move_stats_history
@@ -744,7 +1247,29 @@ render_refresh() {
     fi
     merged="$(merge_with_existing "$discovered" "$1")" || return 1
     # Consistent formatting: 2-space indent, sorted by name
-    rendered="$(jq --indent 2 '.models |= sort_by(.name)' <<< "$merged")" || return 1
+    rendered="$(render_registry_text "$merged")" || return 1
+    # Receipt check 3 (late refusal): this snapshot is the registry the preview
+    # read, and the render is the text it showed. It runs after the guards and
+    # final_rename_message, so their specific explanations win; when it fires
+    # after this run already recorded history moves, it says so.
+    if [[ -n "$RECEIPT" ]]; then
+        local snap_sha out_sha
+        if [[ -n "$1" ]]; then
+            snap_sha="$(artifact_sha256 "$1")" || return 1
+        else
+            snap_sha="absent"
+        fi
+        out_sha="$(sha_text "$rendered")" || return 1
+        if [[ "$snap_sha" != "$RCPT_REGISTRY_BEFORE" || "$out_sha" != "$RCPT_REGISTRY_AFTER" ]]; then
+            if [[ -z "$MOVED_RENAMES" ]]; then
+                GUARD_MSG="--receipt: $METADATA_FILE changed since the preview; the registry was not swapped and nothing was written. Re-run the preview."
+            else
+                GUARD_MSG="--receipt: $METADATA_FILE changed since the preview; the registry was not swapped. The aitask-stats history of these renames was already recorded: $(earlier_rows_sentence)
+Re-run the preview against the current registry and publish it; that refresh finishes the recorded renames (aidocs/framework/model_stats_store.md, \"Renames\")."
+            fi
+            return 1
+        fi
+    fi
     RENDERED_REGISTRY="$rendered"
     printf '%s\n' "$rendered"
 }
@@ -801,22 +1326,77 @@ registry_unchanged() {
     [[ "$live" == "$RENDERED_REGISTRY" ]]
 }
 
+# seed_publish_ok — the seed write's precondition, checked after staging and
+# immediately before the rename: (with --receipt) the live seed is still the one
+# the preview diffed against, and the registry still holds the bytes this run
+# swapped in. The slow step comes first: the live seed is copied and the COPY is
+# hashed against the receipt. The final compares then run back to back, right
+# before the rename: the live seed against that verified copy (or still absent),
+# and the registry against the swapped bytes. So neither the hashing nor a
+# replacement of the live seed while it was hashed sits unnoticed between a
+# compare and the rename. SEED_HOLD names the check that failed. Like the
+# registry swap this is optimistic (compare, then rename): a writer landing
+# between the final compares and the rename can still be overwritten.
+SEED_HOLD=""
+SEED_CHECK_COPY=""
+seed_publish_ok() {
+    SEED_HOLD=""
+    if [[ -n "$RECEIPT" ]]; then
+        local live_sha
+        live_sha="$(sha_path_copy "$SEED_FILE" "$SEED_CHECK_COPY")" || live_sha="unreadable"
+        if [[ "$live_sha" != "$RCPT_SEED_BEFORE" ]]; then
+            SEED_HOLD="seed"
+            return 1
+        fi
+        # Final seed compare: the live seed is still the verified copy.
+        if [[ "$live_sha" == absent ]]; then
+            if [[ -e "$SEED_FILE" ]]; then
+                SEED_HOLD="seed"
+                return 1
+            fi
+        elif ! cmp -s -- "$SEED_FILE" "$SEED_CHECK_COPY"; then
+            SEED_HOLD="seed"
+            return 1
+        fi
+    fi
+    if ! registry_unchanged; then
+        SEED_HOLD="registry"
+        return 1
+    fi
+    return 0
+}
+
+seed_synced=true
 if [[ "$SYNC_SEED" == "true" ]]; then
     if [[ -d "seed" ]]; then
+        seed_synced=false
+        [[ -z "$RECEIPT" ]] || new_tmp SEED_CHECK_COPY seedcheck
         seed_content=""
         seed_content="$(jq -f "$SCRIPT_DIR/lib/model_stats_strip.jq" <<< "$RENDERED_REGISTRY")" || seed_content=""
         if [[ -z "$seed_content" ]]; then
             warn "Could not render $SEED_FILE without stats counters — seed not synced"
+        elif [[ -n "$RECEIPT" && "$(sha_text "$seed_content" || echo unhashable)" != "$RCPT_SEED_AFTER" ]]; then
+            warn "The $SEED_FILE render differs from the preview — seed not synced; re-run the preview and publish"
         else
             seed_rc=0
-            ait_atomic_write_text_nofollow_if "$SEED_FILE" "$seed_content" registry_unchanged || seed_rc=$?
-            case "$seed_rc" in
-                0) success "Synced to $SEED_FILE (stats counters stripped)" ;;
-                3) warn "$METADATA_FILE changed after this refresh wrote it (a concurrent refresh or writer) — $SEED_FILE not synced; re-run with --sync-seed" ;;
+            ait_atomic_write_text_nofollow_if "$SEED_FILE" "$seed_content" seed_publish_ok || seed_rc=$?
+            case "$seed_rc:$SEED_HOLD" in
+                0:*) seed_synced=true; success "Synced to $SEED_FILE (stats counters stripped)" ;;
+                3:seed) warn "$SEED_FILE changed since the preview — not replaced; re-run the preview (it shows the seed diff again) and publish" ;;
+                3:*) warn "$METADATA_FILE changed after this refresh wrote it (a concurrent refresh or writer) — $SEED_FILE not synced; re-run with --sync-seed" ;;
                 *) warn "Could not write $SEED_FILE — seed not synced" ;;
             esac
         fi
     else
         warn "seed/ directory not found — skipping seed sync"
+        # A reviewed publish checked seed/ before writing; one that vanished
+        # since leaves the publication incomplete.
+        [[ -z "$RECEIPT" ]] || seed_synced=false
     fi
+fi
+
+# A reviewed publish that could not sync the seed is incomplete: the registry
+# holds the approved bytes, the seed lags until a re-run publishes it.
+if [[ -n "$RECEIPT" && "$seed_synced" != "true" ]]; then
+    die "--receipt: $METADATA_FILE was published, but $SEED_FILE was not (see the warning above). Re-run the preview: it shows the remaining seed change."
 fi

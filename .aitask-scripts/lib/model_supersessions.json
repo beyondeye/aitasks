@@ -372,6 +372,18 @@
       "opencode_gpt_6_astra": {
         "by": "opencode_gpt_6_2_astra",
         "source": "record-supersession 2026-11-18"
+      },
+      "openai_gpt_6_2_astra": {
+        "by": "openai_gpt_6_3_astra",
+        "source": "record-supersession 2026-12-15"
+      },
+      "openai_gpt_6_2_astra_fast": {
+        "by": "openai_gpt_6_3_astra_fast",
+        "source": "record-supersession 2026-12-15"
+      },
+      "opencode_gpt_6_2_astra": {
+        "by": "opencode_gpt_6_3_astra",
+        "source": "record-supersession 2026-12-15"
       }
     }
   }

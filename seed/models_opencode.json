@@ -95,7 +95,7 @@
       "name": "openai_gpt_5_3_codex_spark",
       "cli_id": "openai/gpt-5.3-codex-spark",
       "notes": "GPT-5.3 Codex Spark (128k context, openai provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "batch-review": 0,
         "pick": 0,
@@ -108,7 +108,7 @@
       "name": "openai_gpt_5_4",
       "cli_id": "openai/gpt-5.4",
       "notes": "GPT-5.4 (1050k context, openai provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "batch-review": 0,
         "pick": 95,
@@ -121,7 +121,7 @@
       "name": "openai_gpt_5_4_fast",
       "cli_id": "openai/gpt-5.4-fast",
       "notes": "GPT-5.4 Fast (1050k context, openai provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "pick": 0,
         "explain": 0,
@@ -134,7 +134,7 @@
       "name": "openai_gpt_5_4_flex",
       "cli_id": "openai/gpt-5.4-flex",
       "notes": "GPT-5.4 Flex (1050k context, openai provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "pick": 0,
         "explain": 0,
@@ -147,7 +147,7 @@
       "name": "openai_gpt_5_4_mini",
       "cli_id": "openai/gpt-5.4-mini",
       "notes": "GPT-5.4 mini (400k context, openai provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "pick": 0,
         "explain": 0,
@@ -160,7 +160,7 @@
       "name": "openai_gpt_5_4_mini_fast",
       "cli_id": "openai/gpt-5.4-mini-fast",
       "notes": "GPT-5.4 mini Fast (400k context, openai provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "pick": 0,
         "explain": 0,
@@ -173,7 +173,7 @@
       "name": "openai_gpt_5_4_mini_flex",
       "cli_id": "openai/gpt-5.4-mini-flex",
       "notes": "GPT-5.4 mini Flex (400k context, openai provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "pick": 0,
         "explain": 0,
@@ -186,7 +186,7 @@
       "name": "openai_gpt_5_5",
       "cli_id": "openai/gpt-5.5",
       "notes": "GPT-5.5 (400k context, openai provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "batch-review": 0,
         "pick": 0,
@@ -199,7 +199,7 @@
       "name": "openai_gpt_5_5_fast",
       "cli_id": "openai/gpt-5.5-fast",
       "notes": "GPT-5.5 Fast (400k context, openai provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "pick": 0,
         "explain": 0,
@@ -212,7 +212,7 @@
       "name": "openai_gpt_5_5_flex",
       "cli_id": "openai/gpt-5.5-flex",
       "notes": "GPT-5.5 Flex (400k context, openai provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "pick": 0,
         "explain": 0,
@@ -264,7 +264,7 @@
       "name": "openai_gpt_5_6_luna_flex",
       "cli_id": "openai/gpt-5.6-luna-flex",
       "notes": "GPT-5.6 Luna Flex (400k context, openai provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "pick": 0,
         "explain": 0,
@@ -277,7 +277,7 @@
       "name": "openai_gpt_5_6_sol",
       "cli_id": "openai/gpt-5.6-sol",
       "notes": "GPT-5.6 Sol (400k context, openai provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "batch-review": 0,
         "pick": 0,
@@ -290,7 +290,7 @@
       "name": "openai_gpt_5_6_sol_fast",
       "cli_id": "openai/gpt-5.6-sol-fast",
       "notes": "GPT-5.6 Sol Fast (400k context, openai provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "pick": 0,
         "explain": 0,
@@ -303,7 +303,7 @@
       "name": "openai_gpt_5_6_sol_flex",
       "cli_id": "openai/gpt-5.6-sol-flex",
       "notes": "GPT-5.6 Sol Flex (400k context, openai provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "pick": 0,
         "explain": 0,
@@ -316,7 +316,7 @@
       "name": "openai_gpt_5_6_terra",
       "cli_id": "openai/gpt-5.6-terra",
       "notes": "GPT-5.6 Terra (400k context, openai provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "batch-review": 0,
         "pick": 0,
@@ -329,7 +329,7 @@
       "name": "openai_gpt_5_6_terra_fast",
       "cli_id": "openai/gpt-5.6-terra-fast",
       "notes": "GPT-5.6 Terra Fast (400k context, openai provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "pick": 0,
         "explain": 0,
@@ -342,7 +342,7 @@
       "name": "openai_gpt_5_6_terra_flex",
       "cli_id": "openai/gpt-5.6-terra-flex",
       "notes": "GPT-5.6 Terra Flex (400k context, openai provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "pick": 0,
         "explain": 0,
@@ -367,7 +367,7 @@
     {
       "name": "openai_gpt_6_1_sol",
       "cli_id": "openai/gpt-6.1-sol",
-      "notes": "GPT-6.1 Sol (1050k context, openai provider)",
+      "notes": "GPT-6.1 Sol (628k context, openai provider)",
       "status": "active",
       "verified": {
         "pick": 0,
@@ -380,7 +380,7 @@
     {
       "name": "openai_gpt_6_1_sol_fast",
       "cli_id": "openai/gpt-6.1-sol-fast",
-      "notes": "GPT-6.1 Sol Fast (1050k context, openai provider)",
+      "notes": "GPT-6.1 Sol Fast (628k context, openai provider)",
       "status": "active",
       "verified": {
         "pick": 0,
@@ -394,7 +394,7 @@
       "name": "openai_gpt_6_1_sol_flex",
       "cli_id": "openai/gpt-6.1-sol-flex",
       "notes": "GPT-6.1 Sol Flex (1050k context, openai provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "pick": 0,
         "explain": 0,
@@ -406,7 +406,7 @@
     {
       "name": "openai_gpt_6_1_sol_ultrafast",
       "cli_id": "openai/gpt-6.1-sol-ultrafast",
-      "notes": "GPT-6.1 Sol Ultrafast (1050k context, openai provider)",
+      "notes": "GPT-6.1 Sol Ultrafast (628k context, openai provider)",
       "status": "active",
       "verified": {
         "pick": 0,
@@ -419,7 +419,7 @@
     {
       "name": "openai_gpt_6_1_terra",
       "cli_id": "openai/gpt-6.1-terra",
-      "notes": "GPT-6.1 Terra (1050k context, openai provider)",
+      "notes": "GPT-6.1 Terra (628k context, openai provider)",
       "status": "active",
       "verified": {
         "pick": 0,
@@ -432,7 +432,7 @@
     {
       "name": "openai_gpt_6_1_terra_fast",
       "cli_id": "openai/gpt-6.1-terra-fast",
-      "notes": "GPT-6.1 Terra Fast (1050k context, openai provider)",
+      "notes": "GPT-6.1 Terra Fast (628k context, openai provider)",
       "status": "active",
       "verified": {
         "pick": 0,
@@ -446,7 +446,7 @@
       "name": "openai_gpt_6_1_terra_flex",
       "cli_id": "openai/gpt-6.1-terra-flex",
       "notes": "GPT-6.1 Terra Flex (1050k context, openai provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "pick": 0,
         "explain": 0,
@@ -458,7 +458,7 @@
     {
       "name": "openai_gpt_6_2_astra",
       "cli_id": "openai/gpt-6.2-astra",
-      "notes": "GPT-6.2 Astra (1050k context, openai provider)",
+      "notes": "GPT-6.2 Astra (400k context, openai provider)",
       "status": "active",
       "verified": {
         "pick": 0,
@@ -471,7 +471,7 @@
     {
       "name": "openai_gpt_6_2_astra_fast",
       "cli_id": "openai/gpt-6.2-astra-fast",
-      "notes": "GPT-6.2 Astra Fast (1050k context, openai provider)",
+      "notes": "GPT-6.2 Astra Fast (400k context, openai provider)",
       "status": "active",
       "verified": {
         "pick": 0,
@@ -484,7 +484,7 @@
     {
       "name": "openai_gpt_6_2_astra_ultrafast",
       "cli_id": "openai/gpt-6.2-astra-ultrafast",
-      "notes": "GPT-6.2 Astra Ultrafast (1050k context, openai provider)",
+      "notes": "GPT-6.2 Astra Ultrafast (400k context, openai provider)",
       "status": "active",
       "verified": {
         "pick": 0,
@@ -497,7 +497,7 @@
     {
       "name": "openai_gpt_6_2_sol",
       "cli_id": "openai/gpt-6.2-sol",
-      "notes": "GPT-6.2 Sol (1050k context, openai provider)",
+      "notes": "GPT-6.2 Sol (628k context, openai provider)",
       "status": "active",
       "verified": {
         "pick": 0,
@@ -510,7 +510,7 @@
     {
       "name": "openai_gpt_6_2_sol_fast",
       "cli_id": "openai/gpt-6.2-sol-fast",
-      "notes": "GPT-6.2 Sol Fast (1050k context, openai provider)",
+      "notes": "GPT-6.2 Sol Fast (628k context, openai provider)",
       "status": "active",
       "verified": {
         "pick": 0,
@@ -523,7 +523,33 @@
     {
       "name": "openai_gpt_6_2_sol_ultrafast",
       "cli_id": "openai/gpt-6.2-sol-ultrafast",
-      "notes": "GPT-6.2 Sol Ultrafast (1050k context, openai provider)",
+      "notes": "GPT-6.2 Sol Ultrafast (628k context, openai provider)",
+      "status": "active",
+      "verified": {
+        "pick": 0,
+        "explain": 0,
+        "batch-review": 0,
+        "work-report": 0,
+        "trail": 0
+      }
+    },
+    {
+      "name": "openai_gpt_6_3_astra",
+      "cli_id": "openai/gpt-6.3-astra",
+      "notes": "GPT-6.3 Astra (400k context, openai provider)",
+      "status": "active",
+      "verified": {
+        "pick": 0,
+        "explain": 0,
+        "batch-review": 0,
+        "work-report": 0,
+        "trail": 0
+      }
+    },
+    {
+      "name": "openai_gpt_6_3_astra_fast",
+      "cli_id": "openai/gpt-6.3-astra-fast",
+      "notes": "GPT-6.3 Astra Fast (400k context, openai provider)",
       "status": "active",
       "verified": {
         "pick": 0,
@@ -536,7 +562,7 @@
     {
       "name": "openai_gpt_6_astra",
       "cli_id": "openai/gpt-6-astra",
-      "notes": "GPT-6 Astra (1050k context, openai provider)",
+      "notes": "GPT-6 Astra (400k context, openai provider)",
       "status": "active",
       "verified": {
         "pick": 0,
@@ -549,7 +575,7 @@
     {
       "name": "openai_gpt_6_astra_fast",
       "cli_id": "openai/gpt-6-astra-fast",
-      "notes": "GPT-6 Astra Fast (1050k context, openai provider)",
+      "notes": "GPT-6 Astra Fast (400k context, openai provider)",
       "status": "active",
       "verified": {
         "pick": 0,
@@ -563,7 +589,7 @@
       "name": "openai_gpt_6_astra_flex",
       "cli_id": "openai/gpt-6-astra-flex",
       "notes": "GPT-6 Astra Flex (1050k context, openai provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "pick": 0,
         "explain": 0,
@@ -575,7 +601,7 @@
     {
       "name": "openai_gpt_6_astra_ultrafast",
       "cli_id": "openai/gpt-6-astra-ultrafast",
-      "notes": "GPT-6 Astra Ultrafast (1050k context, openai provider)",
+      "notes": "GPT-6 Astra Ultrafast (400k context, openai provider)",
       "status": "active",
       "verified": {
         "pick": 0,
@@ -588,7 +614,7 @@
     {
       "name": "openai_gpt_6_luna",
       "cli_id": "openai/gpt-6-luna",
-      "notes": "GPT-6 Luna (1050k context, openai provider)",
+      "notes": "GPT-6 Luna (400k context, openai provider)",
       "status": "active",
       "verified": {
         "pick": 0,
@@ -601,7 +627,7 @@
     {
       "name": "openai_gpt_6_luna_fast",
       "cli_id": "openai/gpt-6-luna-fast",
-      "notes": "GPT-6 Luna Fast (1050k context, openai provider)",
+      "notes": "GPT-6 Luna Fast (400k context, openai provider)",
       "status": "active",
       "verified": {
         "pick": 0,
@@ -615,7 +641,7 @@
       "name": "openai_gpt_6_luna_flex",
       "cli_id": "openai/gpt-6-luna-flex",
       "notes": "GPT-6 Luna Flex (1050k context, openai provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "pick": 0,
         "explain": 0,
@@ -627,7 +653,7 @@
     {
       "name": "openai_gpt_6_sol",
       "cli_id": "openai/gpt-6-sol",
-      "notes": "GPT-6 Sol (1050k context, openai provider)",
+      "notes": "GPT-6 Sol (400k context, openai provider)",
       "status": "active",
       "verified": {
         "pick": 0,
@@ -640,7 +666,7 @@
     {
       "name": "openai_gpt_6_sol_fast",
       "cli_id": "openai/gpt-6-sol-fast",
-      "notes": "GPT-6 Sol Fast (1050k context, openai provider)",
+      "notes": "GPT-6 Sol Fast (400k context, openai provider)",
       "status": "active",
       "verified": {
         "pick": 0,
@@ -654,6 +680,19 @@
       "name": "openai_gpt_6_sol_flex",
       "cli_id": "openai/gpt-6-sol-flex",
       "notes": "GPT-6 Sol Flex (1050k context, openai provider)",
+      "status": "unavailable",
+      "verified": {
+        "pick": 0,
+        "explain": 0,
+        "batch-review": 0,
+        "work-report": 0,
+        "trail": 0
+      }
+    },
+    {
+      "name": "opencode_amazon_ergo_1_0",
+      "cli_id": "opencode/amazon-ergo-1.0",
+      "notes": "Amazon Ergo 1.0 (1048k context, opencode provider)",
       "status": "active",
       "verified": {
         "pick": 0,
@@ -667,7 +706,7 @@
       "name": "opencode_beam_free",
       "cli_id": "opencode/beam-free",
       "notes": "Beam Free (1048k context, opencode provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "pick": 0,
         "explain": 0,
@@ -875,7 +914,7 @@
       "name": "opencode_claude_sonnet_4_5",
       "cli_id": "opencode/claude-sonnet-4-5",
       "notes": "Claude Sonnet 4.5 (1000k context, opencode provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "batch-review": 0,
         "pick": 0,
@@ -926,7 +965,7 @@
     {
       "name": "opencode_deepseek_v4_1_flash",
       "cli_id": "opencode/deepseek-v4.1-flash",
-      "notes": "DeepSeek V4.1 Flash 1017 (1000k context, opencode provider)",
+      "notes": "DeepSeek V4.1 Flash 1214 (1000k context, opencode provider)",
       "status": "active",
       "verified": {
         "pick": 0,
@@ -940,6 +979,19 @@
       "name": "opencode_deepseek_v4_1_flash_free",
       "cli_id": "opencode/deepseek-v4.1-flash-free",
       "notes": "DeepSeek V4.1 Flash Free (200k context, opencode provider)",
+      "status": "active",
+      "verified": {
+        "pick": 0,
+        "explain": 0,
+        "batch-review": 0,
+        "work-report": 0,
+        "trail": 0
+      }
+    },
+    {
+      "name": "opencode_deepseek_v4_1_flash_ultra_fast",
+      "cli_id": "opencode/deepseek-v4.1-flash-ultra-fast",
+      "notes": "DeepSeek V4.1 Flash Ultra Fast (1000k context, opencode provider)",
       "status": "active",
       "verified": {
         "pick": 0,
@@ -1031,6 +1083,19 @@
       "name": "opencode_flint_40b_free",
       "cli_id": "opencode/flint-40b-free",
       "notes": "Flint 40B Free (262k context, opencode provider)",
+      "status": "unavailable",
+      "verified": {
+        "pick": 0,
+        "explain": 0,
+        "batch-review": 0,
+        "work-report": 0,
+        "trail": 0
+      }
+    },
+    {
+      "name": "opencode_flint_v1_1_free",
+      "cli_id": "opencode/flint-v1.1-free",
+      "notes": "Flint 1.1 Free (262k context, opencode provider)",
       "status": "active",
       "verified": {
         "pick": 0,
@@ -1044,7 +1109,7 @@
       "name": "opencode_gemini_3_1_pro",
       "cli_id": "opencode/gemini-3.1-pro",
       "notes": "Gemini 3.1 Pro Preview (1048k context, opencode provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "batch-review": 0,
         "pick": 0,
@@ -1122,7 +1187,7 @@
       "name": "opencode_gemini_3_flash",
       "cli_id": "opencode/gemini-3-flash",
       "notes": "Gemini 3 Flash (1048k context, opencode provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "batch-review": 0,
         "pick": 0,
@@ -1184,6 +1249,19 @@
       }
     },
     {
+      "name": "opencode_gemini_4_neon",
+      "cli_id": "opencode/gemini-4-neon",
+      "notes": "Gemini 4 Neon (1048k context, opencode provider)",
+      "status": "active",
+      "verified": {
+        "pick": 0,
+        "explain": 0,
+        "batch-review": 0,
+        "work-report": 0,
+        "trail": 0
+      }
+    },
+    {
       "name": "opencode_glm_4_6",
       "cli_id": "opencode/glm-4.6",
       "notes": "GLM-4.6 (204k context, opencode provider)",
@@ -1213,7 +1291,7 @@
       "name": "opencode_glm_5",
       "cli_id": "opencode/glm-5",
       "notes": "GLM-5 (204k context, opencode provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "batch-review": 0,
         "pick": 0,
@@ -1226,7 +1304,7 @@
       "name": "opencode_glm_5_1",
       "cli_id": "opencode/glm-5.1",
       "notes": "GLM-5.1 (204k context, opencode provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "pick": 0,
         "explain": 0,
@@ -1239,7 +1317,7 @@
       "name": "opencode_glm_5_2",
       "cli_id": "opencode/glm-5.2",
       "notes": "GLM-5.2 (1000k context, opencode provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "pick": 0,
         "explain": 0,
@@ -1587,6 +1665,19 @@
       }
     },
     {
+      "name": "opencode_gpt_6_3_astra",
+      "cli_id": "opencode/gpt-6.3-astra",
+      "notes": "GPT-6.3 Astra (1050k context, opencode provider)",
+      "status": "active",
+      "verified": {
+        "pick": 0,
+        "explain": 0,
+        "batch-review": 0,
+        "work-report": 0,
+        "trail": 0
+      }
+    },
+    {
       "name": "opencode_gpt_6_astra",
       "cli_id": "opencode/gpt-6-astra",
       "notes": "GPT-6 Astra (1050k context, opencode provider)",
@@ -1707,7 +1798,7 @@
       "name": "opencode_inkling_2_small_free",
       "cli_id": "opencode/inkling-2-small-free",
       "notes": "Inkling 2 Small Free (1048k context, opencode provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "pick": 0,
         "explain": 0,
@@ -1720,7 +1811,7 @@
       "name": "opencode_kimi_k2_5",
       "cli_id": "opencode/kimi-k2.5",
       "notes": "Kimi K2.5 (262k context, opencode provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "batch-review": 0,
         "pick": 0,
@@ -1733,7 +1824,7 @@
       "name": "opencode_kimi_k2_6",
       "cli_id": "opencode/kimi-k2.6",
       "notes": "Kimi K2.6 (262k context, opencode provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "pick": 0,
         "explain": 0,
@@ -1746,7 +1837,7 @@
       "name": "opencode_kimi_k2_7_code",
       "cli_id": "opencode/kimi-k2.7-code",
       "notes": "Kimi K2.7 Code (262k context, opencode provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "pick": 0,
         "explain": 0,
@@ -1759,6 +1850,19 @@
       "name": "opencode_kimi_k3",
       "cli_id": "opencode/kimi-k3",
       "notes": "Kimi K3 (1048k context, opencode provider)",
+      "status": "active",
+      "verified": {
+        "pick": 0,
+        "explain": 0,
+        "batch-review": 0,
+        "work-report": 0,
+        "trail": 0
+      }
+    },
+    {
+      "name": "opencode_kimi_k3_1_pro",
+      "cli_id": "opencode/kimi-k3.1-pro",
+      "notes": "Kimi K3.1 Pro (1048k context, opencode provider)",
       "status": "active",
       "verified": {
         "pick": 0,
@@ -1798,7 +1902,7 @@
       "name": "opencode_longcat_2_5_free",
       "cli_id": "opencode/longcat-2.5-free",
       "notes": "LongCat 2.5 Free (1000k context, opencode provider)",
-      "status": "active",
+      "status": "unavailable",
       "verified": {
         "pick": 0,
         "explain": 0,
@@ -1928,6 +2032,19 @@
       "name": "opencode_muse_ember_1_0",
       "cli_id": "opencode/muse-ember-1.0",
       "notes": "Muse Ember 1.0 (1048k context, opencode provider)",
+      "status": "active",
+      "verified": {
+        "pick": 0,
+        "explain": 0,
+        "batch-review": 0,
+        "work-report": 0,
+        "trail": 0
+      }
+    },
+    {
+      "name": "opencode_muse_ember_1_1_free",
+      "cli_id": "opencode/muse-ember-1.1-free",
+      "notes": "Muse Ember 1.1 Free (1048k context, opencode provider)",
       "status": "active",
       "verified": {
         "pick": 0,
@@ -2107,6 +2224,19 @@
       }
     },
     {
+      "name": "opencode_qwen3_8_omni_flash",
+      "cli_id": "opencode/qwen3.8-omni-flash",
+      "notes": "Qwen3.8 Omni Flash (1000k context, opencode provider)",
+      "status": "active",
+      "verified": {
+        "pick": 0,
+        "explain": 0,
+        "batch-review": 0,
+        "work-report": 0,
+        "trail": 0
+      }
+    },
+    {
       "name": "opencode_ring_2_6_1t_free",
       "cli_id": "opencode/ring-2.6-1t-free",
       "notes": "Ring 2.6 1T Free (262k context, opencode provider)",
@@ -2124,6 +2254,32 @@
       "cli_id": "opencode/space-bunny-free",
       "notes": "Space Bunny Free (1048k context, opencode provider)",
       "status": "unavailable",
+      "verified": {
+        "pick": 0,
+        "explain": 0,
+        "batch-review": 0,
+        "work-report": 0,
+        "trail": 0
+      }
+    },
+    {
+      "name": "opencode_subq_savant_1_4_free",
+      "cli_id": "opencode/subq-savant-1.4-free",
+      "notes": "SubQ Savant 1.4 Free (4194k context, opencode provider)",
+      "status": "active",
+      "verified": {
+        "pick": 0,
+        "explain": 0,
+        "batch-review": 0,
+        "work-report": 0,
+        "trail": 0
+      }
+    },
+    {
+      "name": "opencode_tidepool_alpha_free",
+      "cli_id": "opencode/tidepool-alpha-free",
+      "notes": "Tidepool Alpha Free (1048k context, opencode provider)",
+      "status": "active",
       "verified": {
         "pick": 0,
         "explain": 0,

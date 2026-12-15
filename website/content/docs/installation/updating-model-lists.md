@@ -3,6 +3,7 @@ title: "Updating Model Lists"
 linkTitle: "Updating Model Lists"
 weight: 65
 description: "Refresh the supported AI code-agent model lists used by ait codeagent, the Settings TUI, and verified-score stats"
+depth: [intermediate]
 ---
 
 Each project keeps its own copy of the supported AI code-agent model lists in `aitasks/metadata/models_<agent>.json`. Refresh these files when vendors release new coding-capable models, rename existing ones, or deprecate old variants.
@@ -36,11 +37,23 @@ When you only need to refresh the OpenCode list (e.g., after connecting a new pr
 
 ```bash
 bash .aitask-scripts/aitask_opencode_models.sh            # discover and update
-bash .aitask-scripts/aitask_opencode_models.sh --dry-run  # show diff only
+bash .aitask-scripts/aitask_opencode_models.sh --dry-run  # show the changes, field by field
 bash .aitask-scripts/aitask_opencode_models.sh --sync-seed
 ```
 
-The helper preserves `verified` scores and the `unavailable` status marker on models the local CLI cannot currently see. `--sync-seed` leaves any usage and score counters out of the seed copy.
+The helper asks the local OpenCode which models your connected providers offer. It preserves `verified` scores and the `unavailable` status marker on models the local CLI cannot currently see. `--sync-seed` leaves any usage and score counters out of the seed copy. If OpenCode reports no models at all, the helper stops and changes nothing: it never marks every model `unavailable`.
+
+To review a refresh before it is written, capture OpenCode's answer once in a file, preview it, and then publish exactly what you previewed:
+
+```bash
+bash .aitask-scripts/aitask_opencode_models.sh --dump-discovery discovered.json
+bash .aitask-scripts/aitask_opencode_models.sh --from-discovery discovered.json \
+    --dry-run --write-receipt receipt.txt
+bash .aitask-scripts/aitask_opencode_models.sh --from-discovery discovered.json \
+    --receipt receipt.txt
+```
+
+The preview lists every model it would add and every status, notes or other field it would change. The receipt records what the preview read and what it would write. If the captured file or the model list changed after the preview, the publish changes neither file and asks you to preview again. To update the seed copy as well, add `--sync-seed` to both the preview and the publish: the preview then lists the seed copy's changes too, and the publish refuses a receipt made with a different `--sync-seed` setting. If only the seed copy changed after the preview, the publish updates the model list and leaves the seed copy alone; preview and publish again to update it.
 
 When OpenCode reports a model you already have under a new name, the helper renames its row and moves the model's usage and score history to the new name. Sometimes the run stops before it renames any row: for example, when that history cannot be published to your git remote yet, or when the new name already holds history the helper cannot attribute to this model. The message says what to do. Do that, run the helper again, then commit `aitasks/metadata/models_opencode.json`.
 

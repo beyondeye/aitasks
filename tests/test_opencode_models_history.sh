@@ -9,6 +9,8 @@
 # rename-model`: counters + an identity-bound forwarding record, one leased
 # commit) and swaps the registry second. These cases run the real script in
 # real git repositories with a bare origin, against a stub `opencode`.
+# H19-H21 cover the reviewed refresh (t2502, --from-discovery / --receipt):
+# which refusals happen before any history move and which after.
 #
 # OPENCODE_MODELS_SCRIPT overrides the script under test. Negative control: run
 # this file with it pointing at the pre-t2342 script — H1 then fails (the
@@ -57,7 +59,7 @@ cp "$SENTINEL/metadata/models_opencode.json" "$SENTINEL/snapshot.json"
 export TASK_DIR="$SENTINEL"
 
 REGISTRY="aitasks/metadata/models_opencode.json"
-LIBS=(terminal_compat.sh atomic_write.sh registry_cas.sh python_resolve.sh model_stats_strip.jq
+LIBS=(terminal_compat.sh atomic_write.sh registry_cas.sh python_resolve.sh model_stats_strip.jq artifact_utils.sh
       model_stats_store.py orphan_ref_store.py bounded_run.py model_stats_windows.py
       model_stats_migrate.py)
 
@@ -74,7 +76,7 @@ new_project() {
     for lib in "${LIBS[@]}"; do
         cp "$PROJECT_DIR/.aitask-scripts/lib/$lib" "$dir/.aitask-scripts/lib/"
     done
-    printf '#!/usr/bin/env bash\ncat "%s/listing.txt"\n' "$dir" > "$dir/bin/opencode"
+    printf '#!/usr/bin/env bash\n[[ "${1:-}" == --version ]] && { echo "1.14.0"; exit 0; }\ncat "%s/listing.txt"\n' "$dir" > "$dir/bin/opencode"
     printf '#!/usr/bin/env bash\nexit 0\n' > "$dir/ait"
     chmod +x "$dir/bin/opencode" "$dir/ait"
     if [[ "${2:-}" != "noorigin" ]]; then
@@ -83,7 +85,8 @@ new_project() {
     fi
 }
 
-# listing <cli_id>... — the `opencode models --verbose` output for these ids.
+# listing <cli_id>... — the OpenCode 1.x `opencode models --verbose` output for
+# these ids (the stub reports version 1.14.0).
 listing() {
     local id
     for id in "$@"; do
@@ -443,6 +446,97 @@ rc=0; out="$(AIT_CAS_BEFORE_SWAP_HOOK="$T/h17_hook.sh" run_refresh "$P")" || rc=
 assert_exit_zero_rc "H17 refresh exits 0" "$rc"
 assert_eq "H17 new name once" "opencode_foo" "$(reg_names "$P/$REGISTRY")"
 assert_eq "H17 history not doubled" "2" "$(runs "$P" opencode_foo)"
+
+# ------------------------------------------------------------------ H19..H21
+# Reviewed refreshes (t2502): discovery captured once, previewed with a receipt,
+# published with --receipt. Each project renames legacy_foo -> opencode_foo and
+# holds an unrelated row (opencode_bar) a concurrent writer can edit.
+
+# reviewed_project <dir> — the rename fixture, its discovery and receipt
+# (<dir>/disc.json, <dir>/receipt.txt), previewed with any extra args.
+reviewed_project() {
+    local dir="$1"; shift
+    new_project "$dir"
+    mkdir -p "$dir/seed"
+    listing opencode/foo opencode/bar > "$dir/listing.txt"
+    write_registry "$dir/$REGISTRY" "$(row legacy_foo opencode/foo)" "$(row opencode_bar opencode/bar)"
+    bump "$dir" legacy_foo opencode/foo 2
+    run_refresh "$dir" --dump-discovery "$dir/disc.json" >/dev/null
+    run_refresh "$dir" --from-discovery "$dir/disc.json" --dry-run --write-receipt "$dir/receipt.txt" "$@" >/dev/null
+}
+
+# edit_bar <registry> — the unrelated concurrent edit (a field the merge keeps).
+edit_bar() {
+    jq --indent 2 '(.models[] | select(.name == "opencode_bar") | .verified.pick) = 99' "$1" > "$1.tmp" \
+        && mv "$1.tmp" "$1"
+}
+
+echo "=== H19: a registry edited after the preview is refused before any history moves ==="
+P="$T/h19"; reviewed_project "$P"
+edit_bar "$P/$REGISTRY"
+cp "$P/$REGISTRY" "$T/h19.edited"
+rc=0; out="$(run_refresh "$P" --from-discovery "$P/disc.json" --receipt "$P/receipt.txt")" || rc=$?
+assert_exit_nonzero_rc "H19 publish refuses" "$rc"
+assert_contains "H19 says nothing moved" "Nothing was written (no history was moved)" "$out"
+rc=0; cmp -s "$T/h19.edited" "$P/$REGISTRY" || rc=$?
+assert_exit_zero_rc "H19 registry is the edited file" "$rc"
+assert_eq "H19 history still under the old name" "2" "$(runs "$P" legacy_foo)"
+assert_eq "H19 nothing under the new name" "false" "$(has_model "$P" opencode_foo)"
+
+echo "=== H20: a registry edited at the swap is refused after the moves, and says so ==="
+P="$T/h20"; reviewed_project "$P"
+cat > "$T/h20_hook.sh" <<EOF
+[[ -e "$T/h20.done" ]] && exit 0
+touch "$T/h20.done"
+jq --indent 2 '(.models[] | select(.name == "opencode_bar") | .verified.pick) = 99' "$P/$REGISTRY" > "$T/h20.json"
+mv "$T/h20.json" "$P/$REGISTRY"
+cp "$P/$REGISTRY" "$T/h20.hooked"
+EOF
+rc=0; out="$(AIT_CAS_BEFORE_SWAP_HOOK="$T/h20_hook.sh" run_refresh "$P" --from-discovery "$P/disc.json" --receipt "$P/receipt.txt")" || rc=$?
+assert_exit_nonzero_rc "H20 publish refuses" "$rc"
+assert_contains "H20 names the recorded tuple" "legacy_foo -> opencode_foo" "$out"
+assert_contains "H20 says the history was recorded" "history of these renames was already recorded" "$out"
+assert_not_contains "H20 never claims nothing was written" "othing was written" "$out"
+rc=0; cmp -s "$T/h20.hooked" "$P/$REGISTRY" || rc=$?
+assert_exit_zero_rc "H20 registry not swapped" "$rc"
+assert_eq "H20 history moved" "2" "$(runs "$P" opencode_foo)"
+run_refresh "$P" --from-discovery "$P/disc.json" --dry-run --write-receipt "$P/receipt2.txt" >/dev/null
+rc=0; out="$(run_refresh "$P" --from-discovery "$P/disc.json" --receipt "$P/receipt2.txt")" || rc=$?
+assert_exit_zero_rc "H20 re-reviewed publish exits 0" "$rc"
+assert_eq "H20 rename finished" "opencode_bar,opencode_foo" "$(reg_names "$P/$REGISTRY")"
+assert_eq "H20 concurrent edit kept" "99" \
+    "$(jq -r '.models[] | select(.name == "opencode_bar") | .verified.pick' "$P/$REGISTRY")"
+assert_eq "H20 history not doubled" "2" "$(runs "$P" opencode_foo)"
+
+# tamper <receipt> <key> — replace <key>'s hash with a different valid hash.
+tamper() {
+    sed -i "s/^$2=sha256:.*/$2=sha256:$(printf '0%.0s' {1..64})/" "$1"
+}
+
+for variant in registry seed; do
+    echo "=== H21 ($variant): rendered output differing from the preview is refused before any history moves ==="
+    P="$T/h21_$variant"
+    if [[ "$variant" == seed ]]; then
+        reviewed_project "$P" --sync-seed
+        tamper "$P/receipt.txt" seed_after
+        args=(--sync-seed)
+    else
+        reviewed_project "$P"
+        tamper "$P/receipt.txt" registry_after
+        args=()
+    fi
+    cp "$P/$REGISTRY" "$T/h21.before"
+    tip_local="$(tip "$P")"; tip_origin="$(tip "$P.origin.git")"
+    rc=0; out="$(run_refresh "$P" --from-discovery "$P/disc.json" --receipt "$P/receipt.txt" "${args[@]}")" || rc=$?
+    assert_exit_nonzero_rc "H21 ($variant) publish refuses" "$rc"
+    assert_contains "H21 ($variant) output-preflight message" "differs from the preview" "$out"
+    assert_contains "H21 ($variant) says nothing moved" "no history was moved" "$out"
+    rc=0; cmp -s "$T/h21.before" "$P/$REGISTRY" || rc=$?
+    assert_exit_zero_rc "H21 ($variant) registry byte-identical" "$rc"
+    assert_eq "H21 ($variant) history still under the old name" "2" "$(runs "$P" legacy_foo)"
+    assert_eq "H21 ($variant) stats tip unchanged (local)" "$tip_local" "$(tip "$P")"
+    assert_eq "H21 ($variant) stats tip unchanged (origin)" "$tip_origin" "$(tip "$P.origin.git")"
+done
 
 # ------------------------------------------------------------------ H9
 echo "=== H9: data-branch layout (.aitask-data worktree behind an aitasks symlink) ==="

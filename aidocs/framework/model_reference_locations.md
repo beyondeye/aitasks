@@ -81,7 +81,7 @@ rule.)
 | `.aitask-scripts/aitask_update.sh` | 127 | Help text: `Agent string that implemented this task (e.g., "claudecode/opus4_6"; use "" to clear)` | `informational_only` |
 | `.aitask-scripts/aitask_crew_init.sh` | 48, 49, 57 | Help-text examples of `--add-type` arguments | `informational_only` |
 | `.aitask-scripts/aitask_brainstorm_init.sh` | 126–130 | Default fallback values passed to `_get_brainstorm_agent_string` — these ARE live defaults (used when config + hardcoded both miss) | `needed_for_promote` (brainstorm ops) |
-| `.aitask-scripts/aitask_opencode_models.sh` | 61 | Comment giving an example of the name-derivation rule | `informational_only` |
+| `.aitask-scripts/aitask_opencode_models.sh` | 291 | Comment giving an example of the name-derivation rule (`derive_name`) | `informational_only` |
 | `.aitask-scripts/aitask_verified_update.sh` | 48 | Help text (`--cli-id` example) | `informational_only` |
 | `.aitask-scripts/aitask_usage_update.sh` | 47 | Help text (`--cli-id` example) | `informational_only` |
 

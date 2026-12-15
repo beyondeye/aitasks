@@ -3,7 +3,7 @@
 # whose merge would fold two models into one row, and seeds only from the
 # registry bytes its guards checked (t1885).
 #
-# convert_to_model_name is not injective (opencode/foo-bar and opencode/foo.bar
+# derive_name is not injective (opencode/foo-bar and opencode/foo.bar
 # both derive opencode_foo_bar), merge_with_existing selects rows through
 # `add`-built name/cli_id maps that keep the last of a repeated key, and the
 # aitask-stats history is keyed by name. The row-identity guard refuses:
@@ -45,11 +45,13 @@ TOTAL=0
 REAL_JQ="$(command -v jq)"
 REAL_MKTEMP="$(command -v mktemp)"
 REAL_MV="$(command -v mv)"
+REAL_CP="$(command -v cp)"
 STRIP_JQ="$PROJECT_DIR/.aitask-scripts/lib/model_stats_strip.jq"
 REGISTRY="aitasks/metadata/models_opencode.json"
 SEED="seed/models_opencode.json"
 
-# listing <cli_id>... — canned `opencode models --verbose` output.
+# listing <cli_id>... — canned OpenCode 1.x `opencode models --verbose` output
+# (the stub reports version 1.14.0).
 listing() {
     local id
     for id in "$@"; do
@@ -64,13 +66,14 @@ setup_fixture() {
     mkdir -p "$FIX/.aitask-scripts/lib" "$FIX/bin" "$FIX/aitasks/metadata" "$FIX/seed"
     cp "$SCRIPT_UNDER_TEST" "$FIX/.aitask-scripts/aitask_opencode_models.sh"
     local lib
-    for lib in terminal_compat.sh registry_cas.sh model_stats_strip.jq python_resolve.sh; do
+    for lib in terminal_compat.sh registry_cas.sh model_stats_strip.jq python_resolve.sh artifact_utils.sh; do
         cp "$PROJECT_DIR/.aitask-scripts/lib/$lib" "$FIX/.aitask-scripts/lib/"
     done
     cp "$ATOMIC_LIB_UNDER_TEST" "$FIX/.aitask-scripts/lib/atomic_write.sh"
     printf '%s' "$1" > "$FIX/listing.txt"
     cat > "$FIX/bin/opencode" <<'EOF'
 #!/usr/bin/env bash
+[[ "${1:-}" == --version ]] && { echo "1.14.0"; exit 0; }
 cat "${LISTING_FILE:-$FIXTURE_DIR/listing.txt}"
 EOF
     # Injection points for $FIX/inject.sh, one-shot (inject.done), selected by
@@ -121,14 +124,35 @@ if [[ "${1:-}" == --help && "${INJECT_AT:-strip}" == probe && -z "${INJECT_ACTIV
 fi
 exec "$REAL_MV" "$@"
 EOF
-    chmod +x "$FIX/bin/opencode" "$FIX/bin/jq" "$FIX/bin/mktemp" "$FIX/bin/mv"
+    # cp wrapper: injection points while a reviewed publish copies the live seed
+    # into its private hash temp (seed_publish_ok, t2502), i.e. while the seed
+    # write's last-moment check runs: "seedcheck" before the copy, "seedcopied"
+    # after it (the copy is then hashed: a change here lands during the hash).
+    cat > "$FIX/bin/cp" <<'EOF'
+#!/usr/bin/env bash
+point="${INJECT_AT:-strip}"
+if [[ ( "$point" == seedcheck || "$point" == seedcopied ) && -z "${INJECT_ACTIVE:-}" \
+      && -f "$FIXTURE_DIR/inject.sh" && ! -e "$FIXTURE_DIR/inject.done" ]]; then
+    case "$*" in
+        *seed/models_opencode.json*ait_opencode_seedcheck.*)
+            if [[ "$point" == seedcopied ]]; then
+                "$REAL_CP" "$@" || exit $?
+            fi
+            : > "$FIXTURE_DIR/inject.done"
+            INJECT_ACTIVE=1 bash "$FIXTURE_DIR/inject.sh" >&2
+            [[ "$point" == seedcopied ]] && exit 0 ;;
+    esac
+fi
+exec "$REAL_CP" "$@"
+EOF
+    chmod +x "$FIX/bin/opencode" "$FIX/bin/jq" "$FIX/bin/mktemp" "$FIX/bin/mv" "$FIX/bin/cp"
 }
 
 # TASK_DIR is pinned: the script reads its registry from ${TASK_DIR:-aitasks},
 # so an inherited TASK_DIR would point every refresh here (and the nested one in
 # inject.sh, which inherits this environment) at a real registry.
 run_refresh() {
-    (cd "$FIX" && TASK_DIR=aitasks FIXTURE_DIR="$FIX" REAL_JQ="$REAL_JQ" REAL_MKTEMP="$REAL_MKTEMP" REAL_MV="$REAL_MV" PATH="$FIX/bin:$PATH" \
+    (cd "$FIX" && TASK_DIR=aitasks FIXTURE_DIR="$FIX" REAL_JQ="$REAL_JQ" REAL_MKTEMP="$REAL_MKTEMP" REAL_MV="$REAL_MV" REAL_CP="$REAL_CP" PATH="$FIX/bin:$PATH" \
         bash ./.aitask-scripts/aitask_opencode_models.sh "$@" 2>&1)
 }
 
@@ -232,6 +256,7 @@ rc=0; out=$(run_refresh --dry-run) || rc=$?
 assert_exit_nonzero_rc "T4 dry-run exits non-zero" "$rc"
 assert_contains "T4 dry-run names the collision" "opencode_foo_bar" "$out"
 assert_not_contains "T4 dry-run shows no plan" "[ACTIVE]" "$out"
+assert_not_contains "T4 dry-run shows no field report" "[ADD]" "$out"
 rm -rf "$FIX"
 
 # --- Test 5: a colliding row lands inside the CAS window ---
@@ -401,6 +426,80 @@ assert_eq "T6b row takes the derived name and keeps verified" "65" \
 assert_eq "T6b old name is gone" "0" \
     "$("$REAL_JQ" -r '[.models[] | select(.name == "legacy_foo_bar")] | length' "$FIX/$REGISTRY")"
 rm -rf "$FIX"
+
+echo "=== Test 18: a seed edited after a reviewed publish staged it is not replaced ==="
+# t2502: with --receipt the seed write's last-moment check also compares the
+# live seed with the one the preview diffed against. The edit lands right after
+# the staging temp is created (INJECT_AT=stage), inside the optimistic window.
+if [[ "$FIXED_SCRIPT" == true ]]; then
+    setup_fixture "$(listing opencode/foo opencode/bar)"
+    write_registry "[$(row opencode_foo opencode/foo 50)]"
+    "$REAL_JQ" -f "$STRIP_JQ" "$FIX/$REGISTRY" > "$FIX/$SEED"
+    run_refresh --dump-discovery "$FIX/disc.json" >/dev/null
+    run_refresh --from-discovery "$FIX/disc.json" --dry-run --sync-seed --write-receipt "$FIX/receipt.txt" >/dev/null
+    cat > "$FIX/inject.sh" <<EOF
+"$REAL_JQ" '.models += [{"name": "hand_added", "cli_id": "hand/added", "notes": "h", "status": "active", "verified": {}}]' \
+    "$FIX/$SEED" > "$FIX/seed.edit" && cp "$FIX/seed.edit" "$FIX/$SEED"
+EOF
+    rc=0; out=$(INJECT_AT=stage run_refresh --from-discovery "$FIX/disc.json" --receipt "$FIX/receipt.txt" --sync-seed) || rc=$?
+    assert_exit_nonzero_rc "T18 publish reports the held seed" "$rc"
+    assert_file_exists "T18 the injection ran at the stage point" "$FIX/inject.done"
+    assert_eq "T18 registry published" "opencode/bar,opencode/foo" \
+        "$("$REAL_JQ" -r '[.models[].cli_id] | sort | join(",")' "$FIX/$REGISTRY")"
+    rc=0; cmp -s "$FIX/seed.edit" "$FIX/$SEED" || rc=1
+    assert_exit_zero_rc "T18 seed keeps the edit" "$rc"
+    assert_contains "T18 the seed warning, not the registry one" "changed since the preview — not replaced" "$out"
+    assert_eq "T18 no staging temp left behind" "" \
+        "$(find "$FIX/seed" -name '.models_opencode.json.*' -print)"
+    rm -rf "$FIX"
+fi
+
+echo "=== Test 19: a registry update while the seed is validated holds the seed ==="
+# t2502: seed_publish_ok hashes the live seed first and compares the registry
+# last, so a registry write landing during the seed hash is still seen.
+if [[ "$FIXED_SCRIPT" == true ]]; then
+    setup_fixture "$(listing opencode/foo opencode/bar)"
+    write_registry "[$(row opencode_foo opencode/foo 50)]"
+    "$REAL_JQ" -f "$STRIP_JQ" "$FIX/$REGISTRY" > "$FIX/$SEED"
+    cp "$FIX/$SEED" "$FIX/seed.orig"
+    run_refresh --dump-discovery "$FIX/disc.json" >/dev/null
+    run_refresh --from-discovery "$FIX/disc.json" --dry-run --sync-seed --write-receipt "$FIX/receipt.txt" >/dev/null
+    cat > "$FIX/inject.sh" <<EOF
+"$REAL_JQ" '(.models[] | select(.name == "opencode_foo") | .verified.pick) = 99' \
+    "$FIX/$REGISTRY" > "$FIX/injected.json" && "$REAL_CP" "$FIX/injected.json" "$FIX/$REGISTRY"
+EOF
+    rc=0; out=$(INJECT_AT=seedcheck run_refresh --from-discovery "$FIX/disc.json" --receipt "$FIX/receipt.txt" --sync-seed) || rc=$?
+    assert_exit_nonzero_rc "T19 publish reports the held seed" "$rc"
+    assert_file_exists "T19 the injection ran during the seed check" "$FIX/inject.done"
+    rc=0; cmp -s "$FIX/seed.orig" "$FIX/$SEED" || rc=1
+    assert_exit_zero_rc "T19 seed not replaced" "$rc"
+    assert_contains "T19 the registry warning" "changed after this refresh wrote it" "$out"
+    assert_eq "T19 the concurrent registry write survives" "99" \
+        "$("$REAL_JQ" -r '.models[] | select(.name == "opencode_foo") | .verified.pick' "$FIX/$REGISTRY")"
+    rm -rf "$FIX"
+fi
+
+echo "=== Test 20: a seed replaced while its copy is hashed is not overwritten ==="
+# t2502: the live seed is compared with the verified copy right before the
+# rename, so an edit landing after the copy was taken is still seen.
+if [[ "$FIXED_SCRIPT" == true ]]; then
+    setup_fixture "$(listing opencode/foo opencode/bar)"
+    write_registry "[$(row opencode_foo opencode/foo 50)]"
+    "$REAL_JQ" -f "$STRIP_JQ" "$FIX/$REGISTRY" > "$FIX/$SEED"
+    run_refresh --dump-discovery "$FIX/disc.json" >/dev/null
+    run_refresh --from-discovery "$FIX/disc.json" --dry-run --sync-seed --write-receipt "$FIX/receipt.txt" >/dev/null
+    cat > "$FIX/inject.sh" <<EOF
+"$REAL_JQ" '.models += [{"name": "hand_added", "cli_id": "hand/added", "notes": "h", "status": "active", "verified": {}}]' \
+    "$FIX/$SEED" > "$FIX/seed.edit" && "$REAL_CP" "$FIX/seed.edit" "$FIX/$SEED"
+EOF
+    rc=0; out=$(INJECT_AT=seedcopied run_refresh --from-discovery "$FIX/disc.json" --receipt "$FIX/receipt.txt" --sync-seed) || rc=$?
+    assert_exit_nonzero_rc "T20 publish reports the held seed" "$rc"
+    assert_file_exists "T20 the injection ran after the seed copy" "$FIX/inject.done"
+    rc=0; cmp -s "$FIX/seed.edit" "$FIX/$SEED" || rc=1
+    assert_exit_zero_rc "T20 seed keeps the concurrent edit" "$rc"
+    assert_contains "T20 the seed warning" "changed since the preview — not replaced" "$out"
+    rm -rf "$FIX"
+fi
 
 echo "=== Isolation: the inherited TASK_DIR registry was never touched ==="
 rc=0; cmp -s "$SENTINEL/snapshot.json" "$SENTINEL/metadata/models_opencode.json" || rc=$?

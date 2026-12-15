@@ -168,6 +168,7 @@ does carry a `.git` entry, the refresh stops before writing. Interrupted states:
 | `RENAME_HELD` | `./ait setup` in the project that owns the registry (the message names it), then re-run with the same `TASK_DIR` |
 | Destination or source refused | Adopt with the printed command when the history is this model's, otherwise resolve it by hand; then re-run. For a refused source, sync the owning project first: a stale registry there also causes this refusal, and the sync clears it |
 | Record on origin, registry edit failed or discarded | Re-run from any checkout (`RENAME_DONE`, nothing counted twice) |
+| Reviewed publish (`--receipt`) refused at the swap after its moves | Re-run the preview against the current registry and publish it; the recorded renames still show as `[RENAME]` lines, and that refresh finishes them. A receipt refused before the moves (changed registry, changed rendered output) recorded nothing |
 | Registry renamed but not committed | Commit it |
 
 The refusal text lists the rows this run already recorded; they stay recorded,

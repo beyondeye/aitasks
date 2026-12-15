@@ -8,7 +8,7 @@
 # (which would lose their verified scores / usage history).
 #
 # Runs the real script against a stub `opencode` on PATH that prints canned
-# `opencode models --verbose` output.
+# OpenCode 1.x `opencode models --verbose` output (the stub reports 1.14.0).
 # Run: bash tests/test_opencode_models_reserved.sh
 
 set -u
@@ -38,9 +38,11 @@ setup_fixture() {
     cp "$PROJECT_DIR/.aitask-scripts/lib/registry_cas.sh" "$FIX/.aitask-scripts/lib/"
     cp "$PROJECT_DIR/.aitask-scripts/lib/model_stats_strip.jq" "$FIX/.aitask-scripts/lib/"
     cp "$PROJECT_DIR/.aitask-scripts/lib/python_resolve.sh" "$FIX/.aitask-scripts/lib/"
+    cp "$PROJECT_DIR/.aitask-scripts/lib/artifact_utils.sh" "$FIX/.aitask-scripts/lib/"
     printf '%s\n' "$listing" > "$FIX/listing.txt"
     cat > "$FIX/bin/opencode" <<EOF
 #!/usr/bin/env bash
+[[ "\${1:-}" == --version ]] && { echo "1.14.0"; exit 0; }
 cat "$FIX/listing.txt"
 EOF
     chmod +x "$FIX/bin/opencode"

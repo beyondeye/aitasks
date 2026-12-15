@@ -216,6 +216,10 @@ ait_atomic_write_text_nofollow() {
 # longer held" (3) from a write failure (1). Use it when the content is only
 # valid while some other file still holds what it was derived from: checking
 # before the call leaves the whole staging step inside the race window.
+# The check can read AIT_ATOMIC_DEST: the destination pathname exactly as the
+# rename will use it (its directory resolved physically, once, before staging),
+# so a check about WHERE the write lands validates the path the rename uses,
+# not a spelling of it that a swapped link may now resolve elsewhere.
 ait_atomic_write_text_nofollow_if() {
     _ait_atomic_nofollow_publish "$@"
 }
@@ -238,7 +242,9 @@ _ait_atomic_nofollow_publish() {
     chmod "$mode" "$tmp" || { ait_atomic_discard "$tmp"; return 1; }
     printf '%s\n' "$content" > "$tmp" || { ait_atomic_discard "$tmp"; return 1; }
     # The precondition is the last act before the rename: nothing else runs
-    # between them.
+    # between them. It sees the pathname the rename uses (see the _if header).
+    # shellcheck disable=SC2034  # read by the caller's check function
+    AIT_ATOMIC_DEST="$dest"
     if (( $# > 0 )) && ! "$@"; then
         ait_atomic_discard "$tmp"
         return 3
