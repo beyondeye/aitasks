@@ -37,3 +37,17 @@ archived; Defer is allowed but creates a carry-over task.
 - [ ] [t2462_3] In F, a non-ok foreign root and a survivor record are shown but cannot be selected
 - [ ] [t2462_3] Open `F` in the full monitor: same dialog and actions; `F` appears in minimonitor `H` help
 - [ ] [t2462_4] Read the frozenagent, minimonitor, monitor and freeze-and-restore workflow pages: q / close / open / exited / Ctrl+C descriptions match the observed behavior
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2462_2** id=2026-12-15T08:06:35Z.164402f624f68de2fde20748 from=t2462_2 from_verified=yes at=2026-12-15T08:06:35Z base=abd02260f80f9e63e46fba56c564df23e16dfe7f base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2462_2 (code commit abd02260f), for the manual-verification checklist. These may be worth adding beside the existing t2462_2 items:
+> | 
+> | - Ctrl+Q in a record's own stand-in should behave exactly like `q`: it closes the viewer and minimonitor and keeps the record. It is Textual's built-in binding for the same Quit action, and the override applies to it.
+> | - Rebind the viewer's Quit (shortcut editor, then relaunch the viewer). The new key should close the stand-in, `q` should no longer do so, and any "press again" message should name the new key.
+> | - Ctrl+C in a stand-in with nothing selected should only show the quit hint; it must never close.
+> | - `q` in a record opened from list mode should quit normally, not close.
+> | 
+> | Automated coverage already exists: tests/test_frozen_close_live.sh case 4c (a real viewer, `q` via send-keys, reconcile prints KEEP:<id>|pane_gone) and QuitClosesStandinTests in tests/test_frozenagent_app.py.
