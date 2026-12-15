@@ -148,10 +148,18 @@ class _Host:
     def _kill_target_state(self, pane_id):
         return "live"           # prove the RULE, not the liveness check
 
+    def _is_frozen(self, snap):
+        return snap.frozen
+
+    def _frozen_sitrep_state(self, snap):
+        return None
+
     def _launch_pick(self, target_id, target_root, kill_pane_id, *,
-                     close_check=None):
+                     close_check=None, drop_target=None):
         self.log.append(("launch_pick", target_id, kill_pane_id))
         self.close_checks.append(close_check)
+        if drop_target is not None:
+            self.log.append(("drop_target", drop_target))
 
     def _refresh_data(self):
         pass

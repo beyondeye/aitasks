@@ -56,6 +56,8 @@ from monitor.monitor_shared import (  # noqa: E402
     format_pane_status, format_awaiting_terms, is_maybe_awaiting,
     format_session_divider, format_shadow_glyph, format_state_dot,
     is_task_completed, closes_current_pane, pane_still_holds_task,
+    FrozenDropTarget, frozen_drop_target, frozen_sitrep_badge_text,
+    wants_frozen_drop,
     uncertified_round_block_msg, unparsed_concerns_msg,
     format_staleness_detail, markup_literal,
     MonitorClient, build_monitor_client,
@@ -84,7 +86,7 @@ from shortcuts_mixin import ShortcutsMixin  # noqa: E402
 from tui_clipboard import copy_to_system_clipboard  # noqa: E402
 
 import subprocess  # noqa: E402
-from agent_launch_utils import resolve_dry_run_command, resolve_agent_string, TmuxLaunchConfig, launch_in_tmux, maybe_spawn_minimonitor, mark_monitor_pane, tmux_session_scope_target, tmux_session_target, unmark_monitor_pane, load_tmux_defaults  # noqa: E402
+from agent_launch_utils import resolve_dry_run_command, resolve_agent_string, TmuxLaunchConfig, launch_in_tmux, launch_in_tmux_identified, maybe_spawn_minimonitor, mark_monitor_pane, tmux_session_scope_target, tmux_session_target, unmark_monitor_pane, load_tmux_defaults  # noqa: E402
 from agent_command_screen import AgentCommandScreen, build_pick_screen  # noqa: E402
 from tmux_exec import TMUX_CLIENT_FLAGS, TmuxClient, tmux_text_kwargs  # noqa: E402
 
@@ -3931,9 +3933,14 @@ class MonitorApp(
             return
         suggested_id, suggested_title, suggested_kind = result
         parent_id = self._task_cache.get_parent_id(task_id) or task_id
+        # A FROZEN focused agent is never closed by the launch path (t2057), so
+        # the dialog must not promise it (t2528): it is kept unless the user
+        # ticks the opt-in drop of exactly this instance.
+        frozen = self._is_frozen(snap)
+        drop_target = frozen_drop_target(snap) if frozen else None
         # The dialog's close warning is a promise: a pane it says is kept stays
         # open whatever a later re-read finds (t2426).
-        may_close = closes_current_pane(
+        may_close = (not frozen) and closes_current_pane(
             task_id, current_info.status if current_info else None)
 
         self.push_screen(
@@ -3941,15 +3948,23 @@ class MonitorApp(
                 task_id, current_title, current_status,
                 suggested_id, suggested_title, parent_id,
                 suggested_followup_kind=suggested_kind,
+                current_frozen_label=(
+                    f"t{task_id} · {snap.pane.window_name}" if frozen else None),
+                frozen_badge=frozen_sitrep_badge_text(
+                    self._frozen_sitrep_state(snap)) if frozen else "",
+                offer_drop=drop_target is not None,
             ),
             callback=lambda r: self._on_next_sibling_result(
-                r, may_close=may_close, pane_id=pane_id, task_id=task_id),
+                r, may_close=may_close, pane_id=pane_id, task_id=task_id,
+                drop_target=drop_target),
         )
 
-    def _on_next_sibling_result(self, result: tuple[str, str] | None,
+    def _on_next_sibling_result(self, result: tuple | None,
                                 *, may_close: bool = True,
                                 pane_id: str | None = None,
-                                task_id: str | None = None) -> None:
+                                task_id: str | None = None,
+                                drop_target: FrozenDropTarget | None = None,
+                                ) -> None:
         """Callback after next-sibling dialog.
 
         ``pane_id`` / ``task_id`` are the pane and task the dialog was opened
@@ -3958,13 +3973,19 @@ class MonitorApp(
         dialog is open (auto-switch, a click), and the choice belongs to the
         pane the dialog described, never to whichever card is focused now
         (t2426). ``None`` falls back to the focused pane.
+
+        ``drop_target`` is the frozen instance captured when the dialog opened;
+        it is forwarded only for a result carrying ``DROP_FROZEN`` (t2528).
         """
         if result is None:
             return
-        action, payload = result
+        # Indexed, never unpacked: a ticked drop box adds a third element.
+        action, payload = result[0], result[1]
+        drop = drop_target if wants_frozen_drop(result) else None
         if action == "pick":
             self._launch_pick_for_sibling(payload, may_close=may_close,
-                                          pane_id=pane_id, task_id=task_id)
+                                          pane_id=pane_id, task_id=task_id,
+                                          drop_target=drop)
             return
         # action == "choose": payload is parent_id; open the sibling picker.
         if pane_id is None:
@@ -3987,14 +4008,17 @@ class MonitorApp(
         def _on_picked(sib_id: str | None) -> None:
             if sib_id:
                 self._launch_pick_for_sibling(sib_id, may_close=may_close,
-                                              pane_id=pane_id, task_id=task_id)
+                                              pane_id=pane_id, task_id=task_id,
+                                              drop_target=drop)
 
         self.push_screen(ChooseSiblingModal(payload, siblings), callback=_on_picked)
 
     def _launch_pick_for_sibling(self, target_id: str, *,
                                  may_close: bool = True,
                                  pane_id: str | None = None,
-                                 task_id: str | None = None) -> None:
+                                 task_id: str | None = None,
+                                 drop_target: FrozenDropTarget | None = None,
+                                 ) -> None:
         """Launch `/aitask-pick <target_id>` for the focused pane's session.
 
         Kills the current pane first if the current task is a parent split
@@ -4010,6 +4034,11 @@ class MonitorApp(
         was opened for; without them it acts on the focused pane. The bound
         pane is revalidated: if it is gone nothing launches, and if it no
         longer holds ``task_id`` it is not closed.
+
+        ``drop_target`` (t2528): the frozen instance the user opted to drop. It
+        is dispatched only after the new agent's launch, once that pane has
+        been seen running (:meth:`_drop_after_startup`); a failed launch drops
+        nothing.
         """
         if pane_id is None:
             pane_id = self._focused_pane_id
@@ -4065,7 +4094,13 @@ class MonitorApp(
 
         def on_pick_result(pick_result):
             if isinstance(pick_result, TmuxLaunchConfig):
-                _, err = launch_in_tmux(screen.full_command, pick_result)
+                launched = None
+                if drop_target is not None:
+                    new_pane, new_pid, err = launch_in_tmux_identified(
+                        screen.full_command, pick_result)
+                    launched = (new_pane, new_pid)
+                else:
+                    _, err = launch_in_tmux(screen.full_command, pick_result)
                 if err:
                     # tmux's stderr names the session (t2017).
                     self.notify(f"Launch failed: {err}", severity="error",
@@ -4074,6 +4109,8 @@ class MonitorApp(
                 if pick_result.new_window:
                     maybe_spawn_minimonitor(pick_result.session, pick_result.window)
                 self.notify(f"Launched agent for t{target_id}")
+                if drop_target is not None and self._monitor is not None:
+                    self._drop_after_startup(launched, target_id, drop_target)
             self.call_later(self._refresh_data)
 
         self.push_screen(screen, on_pick_result)

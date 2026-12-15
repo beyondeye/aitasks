@@ -16,7 +16,10 @@ the scripted fakes it models the facts close decides on:
 * killing a window's last pane removes the window, and a session's last window
   removes the session; the server is "gone" when no session is left;
 * ``new-session`` / ``set-option`` / ``show-options`` / ``set-hook`` for the
-  keepalive, including a ``;``-chained command queue.
+  keepalive, including a ``;``-chained command queue;
+* SERVER-scoped user options (``set-option -s`` / ``-su``, ``show-options
+  -sqv``) for the instance-bound drop's kill acknowledgement (t2528); they die
+  with the server — :meth:`restart_server`.
 
 Every call is recorded in ``calls`` (argv lists) for order assertions.
 """
@@ -42,6 +45,8 @@ class WindowTmux:
         self.windows: dict[str, str] = {}
         #: session id -> {"name": ..., options...}.
         self.sessions: dict[str, dict[str, str]] = {}
+        #: Server-scoped options (``set-option -s``), lost on a restart.
+        self.server_options: dict[str, str] = {}
         self.calls: list[list[str]] = []
         self._next_pane = 900
         self._next_window = 90
@@ -102,6 +107,17 @@ class WindowTmux:
     @property
     def alive(self) -> bool:
         return bool(self.sessions)
+
+    def restart_server(self, server_pid: str = "8888") -> None:
+        """A tmux server restart: every pane, window, session and server
+        option is gone, a new server answers with a new ``#{pid}``, and one
+        fresh session exists so the server is reachable."""
+        self.panes.clear()
+        self.windows.clear()
+        self.sessions.clear()
+        self.server_options.clear()
+        self.server_pid = server_pid
+        self.add_window(self.add_session("restarted"))
 
     # -- formats --------------------------------------------------------------
 
@@ -302,6 +318,14 @@ class WindowTmux:
         return 0, ""
 
     def _v_set_option(self, args):
+        if "-s" in args or "-su" in args:
+            if not self.alive:
+                return 1, ""
+            if "-su" in args:
+                self.server_options.pop(args[-1], None)
+            else:
+                self.server_options[args[-2]] = args[-1]
+            return 0, ""
         target = self._target(args)
         name, value = args[-2], args[-1]
         if "-p" in args or "-pu" in args:
@@ -320,6 +344,10 @@ class WindowTmux:
         return 0, ""
 
     def _v_show_options(self, args):
+        if "-sqv" in args:
+            if not self.alive:
+                return 1, ""
+            return 0, self.server_options.get(args[-1], "") + "\n"
         target = self._target(args)
         name = args[-1]
         if "-pqv" in args:

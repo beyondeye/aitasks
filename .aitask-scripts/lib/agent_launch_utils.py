@@ -2445,32 +2445,12 @@ def launch_in_tmux(command: str, config: TmuxLaunchConfig) -> tuple[int | None, 
     That is a quieter failure than the false-crash bug this replaced (t1465),
     so change the launch shape only with that contract in mind.
     """
-    cwd_args = ["-c", config.cwd] if config.cwd else []
     if config.new_session:
-        # Create new session with a window, then switch to it. When this is the
-        # first session (no server yet), the server is spawned inside a
-        # persistent session.slice service so it survives an app.slice teardown
-        # (t956) — see TmuxClient.new_session_argv. ``new-session -d`` does not
-        # support ``-P``, so query pane_pid from list-panes after creation. The
-        # gateway returns the full argv (incl. any systemd-run/setsid prefix and
-        # the socket flag), so it goes straight to Popen, not client.spawn —
-        # with the gateway's spawn env, so the pane's PATH does not depend on
-        # ours (t1689; ``None`` = inherit).
-        tmux_cmd = _TMUX.new_session_argv(
-            config.session, config.window, command, cwd_args, config.cwd,
-        )
-        proc = subprocess.Popen(encode_tmux_argv(tmux_cmd),
-                                stderr=subprocess.PIPE, env=_TMUX.spawn_env())
-        proc.wait()
-        if proc.returncode != 0:
-            stderr = decode_tmux_output(proc.stderr.read()) if proc.stderr else ""
-            return None, f"tmux new-session failed: {stderr}"
+        err = _spawn_new_session(command, config)
+        if err is not None:
+            return None, err
         pane_pid = _query_first_pane_pid(config.session, config.window)
-        # Try to switch client (works if we're inside tmux)
-        if os.environ.get("TMUX"):
-            _TMUX.spawn(
-                ["switch-client", "-t", tmux_session_target(config.session)]
-            )
+        _switch_to_new_session(config)
         return pane_pid, None
     elif config.new_window:
         rc, out = _TMUX.run(_new_window_argv(command, config, "#{pane_pid}"))
@@ -2484,6 +2464,109 @@ def launch_in_tmux(command: str, config: TmuxLaunchConfig) -> tuple[int | None, 
             return None, f"tmux split-window failed (rc={rc})"
         _select_split_window(config)
         return _parse_pane_pid(out), None
+
+
+def _spawn_new_session(command: str, config: TmuxLaunchConfig) -> str | None:
+    """Create ``config``'s session + window running ``command``; error or None.
+
+    When this is the first session (no server yet), the server is spawned
+    inside a persistent session.slice service so it survives an app.slice
+    teardown (t956) — see TmuxClient.new_session_argv. ``new-session -d`` does
+    not support ``-P``, so callers query the pane from list-panes afterwards.
+    The gateway returns the full argv (incl. any systemd-run/setsid prefix and
+    the socket flag), so it goes straight to Popen, not client.spawn — with the
+    gateway's spawn env, so the pane's PATH does not depend on ours (t1689;
+    ``None`` = inherit).
+    """
+    cwd_args = ["-c", config.cwd] if config.cwd else []
+    tmux_cmd = _TMUX.new_session_argv(
+        config.session, config.window, command, cwd_args, config.cwd,
+    )
+    proc = subprocess.Popen(encode_tmux_argv(tmux_cmd),
+                            stderr=subprocess.PIPE, env=_TMUX.spawn_env())
+    proc.wait()
+    if proc.returncode != 0:
+        stderr = decode_tmux_output(proc.stderr.read()) if proc.stderr else ""
+        return f"tmux new-session failed: {stderr}"
+    return None
+
+
+def _switch_to_new_session(config: TmuxLaunchConfig) -> None:
+    """Switch the client to the new session (works only inside tmux)."""
+    if os.environ.get("TMUX"):
+        _TMUX.spawn(
+            ["switch-client", "-t", tmux_session_target(config.session)]
+        )
+
+
+def launch_in_tmux_identified(
+    command: str, config: TmuxLaunchConfig,
+) -> tuple[str | None, int | None, str | None]:
+    """:func:`launch_in_tmux`, returning the new pane's id as well as its pid.
+
+    Returns ``(pane_id, pane_pid, error)`` with :func:`launch_split_pane`'s
+    contract: each field validated on its own (``%<n>`` / a positive int, else
+    ``None``), ``error`` set only when tmux itself refused the launch. The same
+    side effects as :func:`launch_in_tmux` (``switch-client`` for a new
+    session, the window select for a split).
+
+    For a caller that must later prove the agent it launched is still the one
+    running in that pane (t2528's opt-in frozen drop): a pid alone cannot say
+    which pane it is in. The identity therefore always comes from the launch
+    operation's own ``-P`` reply — the window and split placements delegate to
+    :func:`launch_window_pane` / :func:`launch_split_pane`.
+
+    A **new-session** placement is identified from ``new-session -P``'s own
+    reply too, never by listing the new window's panes afterwards: a listing
+    cannot tell the launched pane from one a ``session-created`` /
+    ``after-new-session`` hook split in first — a pane that may outlive an
+    agent that already exited. That reply exists only when a server is
+    already running: :func:`_new_session_identified` then issues the same
+    attach launch the gateway's ``new_session_argv`` would, plus ``-P -F``.
+    With no server, the launch goes through the gateway's persistent
+    first-server rungs (a systemd service, ``setsid``) whose reply does not
+    reach us, and the result is ``(None, None, None)`` — launched,
+    unidentified, the caller's cue to withhold anything it would base on the
+    new pane. The same unwrapped-command contract as :func:`launch_in_tmux`
+    applies (t1465): the pane's pid must be the agent.
+    """
+    if config.new_session:
+        pane_id, pane_pid, err = _new_session_identified(command, config)
+        if err is not None:
+            return None, None, err
+        _switch_to_new_session(config)
+        return pane_id, pane_pid, None
+    if config.new_window:
+        return launch_window_pane(command, config)
+    return launch_split_pane(command, config)
+
+
+def _new_session_identified(
+    command: str, config: TmuxLaunchConfig,
+) -> tuple[str | None, int | None, str | None]:
+    """Create ``config``'s session; ``(pane_id, pane_pid, error)`` from its reply.
+
+    Server running: ``new-session -d -P -F`` through the gateway's ``run`` —
+    the same argv, spawn env and ``tmux`` spelling as ``new_session_argv``'s
+    attach rung (both build it with the gateway's ``_launch`` rules), plus the
+    print flags; ``cwd`` is passed only when set, as that rung does. No server:
+    :func:`_spawn_new_session`'s persistent rungs, unidentified. A reply that
+    does not parse leaves its field ``None``, which also withholds a drop.
+    ``rc == -1`` (timeout or no tmux) is an error even though a timed-out
+    launch may have created the session: the caller then keeps what it would
+    otherwise drop.
+    """
+    rc, out = _TMUX.run(["list-sessions", "-F", "#{session_name}"])
+    if not (rc == 0 and any(line for line in out.splitlines())):
+        err = _spawn_new_session(command, config)
+        return None, None, err
+    cwd_args = ["-c", config.cwd] if config.cwd else []
+    rc, out = _TMUX.run(
+        ["new-session", "-d", "-P", "-F", _PANE_ID_PID_FORMAT,
+         "-s", config.session, "-n", config.window, *cwd_args, command])
+    if rc != 0:
+        return None, None, f"tmux new-session failed (rc={rc})"
+    return (*_parse_pane_id_pid(out), None)
 
 
 def _new_window_argv(command: str, config: TmuxLaunchConfig,

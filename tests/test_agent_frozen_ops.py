@@ -64,6 +64,8 @@ PROMISED_CALLABLES = (
     "keepalive_stop", "respawn_standin_in_place",
     # t1783: the kill-side twin of the atomic respawn, for `drop`.
     "kill_if_stamped",
+    # t2528: the instance-bound drop's identity read and acknowledged kill.
+    "standin_identity", "kill_standin_acked",
     # t1883: the window-name primitives restore and reopen share.
     "window_facts", "find_pane_by_window_name", "window_name_condition",
     "kill_window_read", "kill_window_if", "rename_window_if_stamped",
@@ -78,6 +80,8 @@ PROMISED_VALUES = (
     "PRE_READ_FORMAT", "TMUX_UNREACHABLE_MARK",
     # t1883: the one window-facts read both coordinators parse.
     "WINDOW_FACT_FORMAT", "WINDOW_FACT_KEYS",
+    # t2528
+    "KILL_ACK_OPTION_PREFIX",
 )
 
 #: Engine modules that import the shared surface. `agent_restore` joins this
@@ -1204,6 +1208,104 @@ class KillIfStampedWindowBindingTests(_SwapMixin, unittest.TestCase):
         with self.assertRaises(ValueError):
             ops.kill_if_stamped("%104", option="@aitask_frozen", expect="x",
                                 window_id="@7}")
+
+
+class StandinIdentityTests(_SwapMixin, unittest.TestCase):
+    """t2528: is the pane still the approved stand-in? One strict read."""
+
+    _Seq = RespawnIfStampedTests._Seq
+
+    def _id(self, answer):
+        self.swap_tmux(self._Seq([answer]))
+        return ops.standin_identity("%104", "abc123", 5151)
+
+    def test_verdicts(self):
+        good = "%104\tabc123\t5151\t0\t@7\t9999\n"
+        cases = [
+            ((0, good), ("match", "@7")),
+            ((0, good.replace("abc123", "other1")), ("mismatch", "")),
+            ((0, good.replace("5151", "5152")), ("mismatch", "")),
+            ((0, good.replace("\t0\t@7", "\t1\t@7")), ("mismatch", "")),
+            ((0, "\t\t\t\t\t9999\n"), ("mismatch", "")),  # verified gone
+            ((1, ""), ("unknown", "")),
+            ((ops.TMUX_UNREACHABLE, ""), ("unknown", "")),
+            ((0, "%104\tabc123\t5151\n"), ("unknown", "")),  # short reply
+            ((0, good.replace("@7", "x7")), ("unknown", "")),
+            ((0, good.replace("9999", "")), ("unknown", "")),
+        ]
+        for answer, want in cases:
+            with self.subTest(answer=answer):
+                self.assertEqual(want, self._id(answer))
+
+
+class KillStandinAckedTests(_SwapMixin, unittest.TestCase):
+    """t2528: the pane-only kill whose success is a server-scoped ack."""
+
+    _Seq = RespawnIfStampedTests._Seq
+
+    def _kill(self, answers, **kw):
+        tmux = self.swap_tmux(self._Seq(answers))
+        kw.setdefault("record_id", "abc123")
+        kw.setdefault("pid", 5151)
+        kw.setdefault("window_id", "@7")
+        return ops.kill_standin_acked("%104", **kw), tmux
+
+    GONE = (0, "\t9999\n")
+
+    def test_dispatch_binds_stamp_pid_and_window_and_acks_last(self):
+        (verdict, _), tmux = self._kill([(0, ""), (0, "1\n"), (0, ""),
+                                         self.GONE])
+        self.assertEqual("killed", verdict)
+        dispatch = tmux.calls[0]
+        self.assertEqual(["if-shell", "-F", "-t", "%104"], dispatch[:4])
+        self.assertEqual(
+            "#{&&:#{==:#{@aitask_frozen},abc123},"
+            "#{&&:#{==:#{pane_pid},5151},#{==:#{window_id},@7}}}", dispatch[4])
+        kill, ack = dispatch[5].split(" ; ")
+        self.assertEqual("kill-pane -t %104", kill)
+        self.assertRegex(ack, r"^set-option -s @aitask_kill_ack_[0-9a-f]{16} 1$")
+        name = ack.split()[2]
+        self.assertEqual(["show-options", "-sqv", name], tmux.calls[1])
+        self.assertEqual(["set-option", "-su", name], tmux.calls[2])
+        self.assertNotIn("kill-window", " ".join(" ".join(c) for c in tmux.calls))
+
+    def test_verdict_table(self):
+        cases = [
+            ([(0, ""), (0, "\n")], ("not-fired", "no ack")),
+            ([(1, ""), (0, "\n")], ("not-fired", "no ack")),
+            ([(0, ""), (0, "1\n"), (0, ""), (0, "%104\t9999\n")],
+             ("unverified", "pane still present")),
+            ([(0, ""), (0, "1\n"), (0, ""), (1, "")],
+             ("unverified", "after-read unknown")),
+            ([(0, ""), (1, "")], ("unverified", "ack unreadable")),
+            ([(ops.TMUX_UNREACHABLE, "")], ("unknown", "tmux unreachable")),
+            ([(0, ""), (ops.TMUX_UNREACHABLE, "")],
+             ("unknown", "tmux unreachable")),
+        ]
+        for answers, want in cases:
+            with self.subTest(answers=answers):
+                self.assertEqual(want, self._kill(answers)[0])
+
+    def test_each_call_uses_a_fresh_ack(self):
+        names = set()
+        for _ in range(3):
+            _, tmux = self._kill([(0, ""), (0, "\n")])
+            names.add(tmux.calls[0][5].split(" ; ")[1].split()[2])
+        self.assertEqual(3, len(names))
+
+    def test_bad_arguments_are_refused_before_any_dispatch(self):
+        for kw in ({"window_id": "7"}, {"pid": 0}, {"pid": True},
+                   {"record_id": "a b"}):
+            with self.subTest(kw=kw):
+                tmux = self.swap_tmux(self._Seq([(0, "")]))
+                with self.assertRaises(ValueError):
+                    ops.kill_standin_acked(
+                        "%104", **{"record_id": "abc123", "pid": 5151,
+                                   "window_id": "@7", **kw})
+                self.assertEqual([], tmux.calls)
+        with self.assertRaises(ValueError):
+            ops.kill_standin_acked("104", record_id="abc123", pid=1,
+                                   window_id="@7")
 
 
 class StrictPaneReadTests(_SwapMixin, unittest.TestCase):

@@ -24,11 +24,16 @@
 #                             (refused with RESTORE_FAILED:<id>|context_unsupported:…
 #                             when the relaunched agent or project cannot read it)
 #   restore --all [--repick]  relaunch every frozen agent, sequentially
-#   drop <id> [--skip-harvest]
+#   drop <id> [--skip-harvest] [--expect-pane %N --expect-standin-pid N]
 #                             harvest the capture into the sitrep store, then
 #                             remove the record, its capture, and its stand-in
 #                             (refused with DROP_REFUSED:<id>|harvest:… when the
-#                             harvest fails; --skip-harvest discards explicitly)
+#                             harvest fails; --skip-harvest discards explicitly).
+#                             The expect pair binds the drop to one frozen
+#                             instance: refused (not_frozen / instance_changed)
+#                             unless the record is still frozen in that pane
+#                             with that stand-in pid, and only that pane is
+#                             killed — never its window
 #   close <id> [--expect-pane %N] | close <id> <id>... | close --root <path>
 #                             close a frozen agent's viewer: its window's
 #                             managed minimonitor, then the viewer pane. The
@@ -111,7 +116,7 @@ Usage: aitask_frozen.sh freeze <pane_id>
        aitask_frozen.sh freeze --all [--dry-run]
        aitask_frozen.sh restore <id> [--repick [--with-context]] [--session NAME]
        aitask_frozen.sh restore --all [--repick] [--session NAME]
-       aitask_frozen.sh drop <id> [--skip-harvest]
+       aitask_frozen.sh drop <id> [--skip-harvest] [--expect-pane %N --expect-standin-pid N]
        aitask_frozen.sh close <id> [--expect-pane %N]
        aitask_frozen.sh close <id> <id>...
        aitask_frozen.sh close --root <path>
@@ -157,8 +162,12 @@ case "$1" in
         # coordinator present, so nothing it depends on may reach toward
         # `agent_restore`. It harvests the capture into the sitrep store before
         # anything is killed and refuses when that fails (t2175_2);
-        # `--skip-harvest` is the explicit discard.
-        [ $# -eq 2 ] || { [ $# -eq 3 ] && [ "$3" = "--skip-harvest" ]; } || usage
+        # `--skip-harvest` is the explicit discard. `--expect-pane` +
+        # `--expect-standin-pid` bind the drop to the frozen instance a pick
+        # flow approved (t2528). The module owns the full grammar (it rejects a
+        # lone or repeated expect flag and a malformed value); this gate only
+        # rejects the bare verb, as `close` / `gone` do.
+        [ $# -ge 2 ] || usage
         ;;
     close)
         # The FREEZE module, beside `drop`, for the same reason: no import of

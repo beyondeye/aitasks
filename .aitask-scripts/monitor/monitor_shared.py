@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 
 # Set up import paths before any local imports
@@ -639,6 +640,80 @@ def format_frozen_sitrep_badge(state: "str | None") -> str:
     if state is None:
         return ""
     return " " + _frozen_sitrep_badge_markup(state)
+
+
+# --- opt-in frozen drop from the pick flows (t2528) ----------------------------
+#
+# Minimonitor `n` / `p` and monitor `n` may also retire a FROZEN outgoing agent
+# — opt-in, never default, and only through the leased, instance-bound
+# `aitask_frozen.sh drop … --expect-pane … --expect-standin-pid …`, never
+# `kill_agent_pane_smart` (t2057). The pieces below are shared by both apps.
+
+#: A pick dialog's third result element when its "drop frozen" box is ticked.
+#: A distinct element, never a reuse of the kill payload's bool, so no kill
+#: tick can ever be read as a drop.
+DROP_FROZEN = "drop_frozen"
+
+
+@dataclass(frozen=True)
+class FrozenDropTarget:
+    """The exact frozen instance a user approved for dropping.
+
+    ``(record_id, pane_id, standin_pid)`` — `frozen_sitrep.instance_of`'s
+    identity. A record id alone is not enough: a restore + re-freeze keeps it,
+    and an in-place restore leaves the same pane and stand-in pid on a record
+    that is now ``live``. The coordinator re-checks all three.
+    """
+
+    pane_id: str
+    record_id: str
+    standin_pid: int
+
+
+def frozen_drop_target(snap) -> "FrozenDropTarget | None":
+    """The drop target for a frozen snapshot, or None when it cannot be named.
+
+    The snapshot's ``pane_pid`` IS the stand-in's process (``freeze_commit``
+    records it as ``standin_pid``). Any missing field means no drop is offered.
+    """
+    if snap is None or not snap.frozen:
+        return None
+    record_id = snap.frozen_record_id or ""
+    pane_id = snap.pane.pane_id or ""
+    try:
+        pid = int(snap.pane.pane_pid or 0)
+    except (TypeError, ValueError):
+        pid = 0
+    if not record_id or not pane_id or pid <= 0:
+        return None
+    return FrozenDropTarget(pane_id=pane_id, record_id=record_id,
+                            standin_pid=pid)
+
+
+def wants_frozen_drop(result) -> bool:
+    """True only for a pick-dialog result carrying :data:`DROP_FROZEN`."""
+    return (isinstance(result, tuple) and len(result) == 3
+            and result[2] == DROP_FROZEN)
+
+
+def frozen_sitrep_badge_text(state: "str | None") -> str:
+    """The sitrep badge as PLAIN text ("" for no verdict), for dialog bodies
+    that render ``Content`` rather than markup (t2017)."""
+    if state is None:
+        return ""
+    return "".join(text for text, _style in FROZEN_SITREP_BADGES[state])
+
+
+def frozen_drop_detail_text(drop: bool) -> str:
+    """The one-row line under the "drop frozen" checkbox (≤ 28 cells)."""
+    return "DELETES its capture, no undo" if drop else "keeps its captured output"
+
+
+#: Startup evidence for the incoming agent before a frozen drop: one sample
+#: every ``_STARTUP_SAMPLE`` s for ``_STARTUP_DWELL`` s, then one more read
+#: immediately before dispatch. A bound, not a health check.
+_STARTUP_SAMPLE = 0.5
+_STARTUP_DWELL = 5.0
 
 
 # Repo/session divider (t1449): in multi-session mode each tmux session is one
@@ -1807,11 +1882,148 @@ class AgentMarksMixin:
             self.notify("That frozen pane carries no record id",
                         severity="warning")
             return
-        if not self._run_frozen_detached(["drop", record_id]):
+        # The BARE drop (no expectations): `k` in both apps and the sitrep
+        # harvest-and-close (`sitrep_close.py`) keep exactly this dispatch.
+        self._drop_frozen_record(record_id, expect=None)
+
+    def _drop_frozen_record(self, record_id: str, *,
+                            expect: "FrozenDropTarget | None") -> bool:
+        """Dispatch a drop of ``record_id`` and watch its outcome.
+
+        ``expect`` (t2528, the pick flows only) binds it to one frozen instance:
+        `drop … --expect-pane <pane> --expect-standin-pid <pid>`, which the
+        coordinator refuses unless the record is still frozen in that pane with
+        that stand-in, and which closes only that pane. ``None`` is the bare
+        `drop <id>`. False when the dispatch itself failed (already reported).
+        """
+        argv = ["drop", record_id]
+        if expect is not None:
+            argv += ["--expect-pane", expect.pane_id,
+                     "--expect-standin-pid", str(expect.standin_pid)]
+        if not self._run_frozen_detached(argv):
             self.notify("Could not dispatch the drop", severity="error")
-            return
+            return False
         self.notify("Dropping…")
         self._poll_frozen_outcome(record_id)
+        return True
+
+    def _frozen_drop_veto(self, target: "FrozenDropTarget") -> "str | None":
+        """A cheap UI pre-check before an opt-in drop; a warning, or None.
+
+        The live ``@aitask_frozen`` of the approved pane must still name the
+        approved record. Advisory only — the coordinator re-checks the full
+        instance (record state, pane, stand-in pid) under its lease.
+        """
+        ok, value = self._monitor.get_pane_option_sync(target.pane_id,
+                                                       FROZEN_OPTION)
+        if not ok:
+            return ("Could not confirm the frozen agent — not dropped; "
+                    "drop it with k")
+        if value != target.record_id:
+            return ("The frozen agent is no longer frozen as that agent — "
+                    "not dropped")
+        return None
+
+    def _drop_after_startup(self, launched, label: str,
+                            target: "FrozenDropTarget") -> None:
+        """Drop ``target`` once the incoming agent is seen running (t2528).
+
+        ``launched`` is the new pane's ``(pane_id, pane_pid)`` from the launch's
+        own reply (`launch_in_tmux_identified`), or None. A launch that tmux
+        accepted is not an agent that started: the pane is sampled every
+        ``_STARTUP_SAMPLE`` s for ``_STARTUP_DWELL`` s and must answer with the
+        SAME pane id and pid and not be dead every time, then once more right
+        before dispatch. Anything else keeps the frozen agent. If this app goes
+        away meanwhile its timer dies with it and nothing is dropped.
+        """
+        pane_id, pane_pid = launched if launched else (None, None)
+        if (not isinstance(pane_id, str) or not re.fullmatch(r"%[0-9]+", pane_id)
+                or not isinstance(pane_pid, int) or pane_pid <= 0):
+            self.notify("Could not confirm the new agent started — frozen "
+                        "agent kept; drop it with k", severity="warning",
+                        markup=False)
+            return
+        state = {"pane_id": pane_id, "pane_pid": pane_pid, "elapsed": 0.0,
+                 "label": label, "target": target, "timer": None,
+                 "done": False}
+        state["timer"] = self.set_interval(
+            _STARTUP_SAMPLE, lambda: self._startup_tick(state))
+
+    async def _startup_sample_ok(self, state: dict) -> bool:
+        """One read of the incoming pane: same id, same pid, not dead.
+
+        Through the async gateway: this runs every ``_STARTUP_SAMPLE`` s, and a
+        stalled tmux must not freeze the app for the read's timeout — a failed
+        read is simply a bad sample, which keeps the frozen agent.
+        """
+        rc, out = await self._monitor.tmux_run_async(
+            ["display-message", "-p", "-t", state["pane_id"],
+             "#{pane_id}\t#{pane_pid}\t#{pane_dead}"])
+        if rc != 0:
+            return False
+        parts = (out.splitlines() or [""])[0].split("\t")
+        if len(parts) != 3:
+            return False
+        found, pid, dead = (part.strip() for part in parts)
+        return (found == state["pane_id"] and pid == str(state["pane_pid"])
+                and dead == "0")
+
+    async def _startup_tick(self, state: dict) -> str:
+        """One startup sample; the drop once the dwell is survived.
+
+        Async, so the interval timer awaits each tick before scheduling the
+        next: a slow read delays the following sample, it never overlaps it.
+        Returns what happened (for the tests, which drive it without a timer):
+        ``"wait"``, ``"not_running"``, ``"vetoed"``, ``"dispatched"``,
+        ``"dispatch_failed"``, or ``"done"`` for a tick after the end.
+        """
+        if state["done"]:
+            return "done"
+
+        def stop_timer() -> None:
+            # Timer.stop() cancels the task running THIS callback, so it is
+            # only ever called with no await left before the return (t2528
+            # review: stopping before the final read cancelled the read and
+            # the drop with it).
+            timer = state.get("timer")
+            if timer is not None:
+                try:
+                    timer.stop()
+                except Exception:  # noqa: BLE001 - already stopped
+                    pass
+
+        def not_running() -> str:
+            state["done"] = True
+            self.notify(f"The new agent for t{state['label']} is not running "
+                        "(exited, replaced or unverifiable) — frozen agent kept",
+                        severity="warning", markup=False)
+            stop_timer()
+            return "not_running"
+
+        if not await self._startup_sample_ok(state):
+            return not_running()
+        if state["done"]:  # finished while this read was in flight
+            return "done"
+        state["elapsed"] += _STARTUP_SAMPLE
+        if state["elapsed"] < _STARTUP_DWELL:
+            return "wait"
+        # Dwell survived. Mark done first so no other tick acts, but keep the
+        # timer running until the recheck, veto and dispatch are over.
+        state["done"] = True
+        try:
+            # The recheck immediately before dispatch.
+            if not await self._startup_sample_ok(state):
+                return not_running()
+            target = state["target"]
+            veto = self._frozen_drop_veto(target)
+            if veto:
+                self.notify(veto, severity="warning", markup=False)
+                return "vetoed"
+            if self._drop_frozen_record(target.record_id, expect=target):
+                return "dispatched"
+            return "dispatch_failed"
+        finally:
+            stop_timer()
 
     def _hand_off_focus_before_hiding(self) -> None:
         """Hook: move focus off a card that the parked filter is about to hide.
@@ -2699,26 +2911,32 @@ class TaskDetailDialog(ModalScreen):
         ``action_toggle_plan`` — which queries ``#task-detail-header`` and
         ``#task-detail-scroll`` — is inherited verbatim.
         """
-        info = self._info
-        # The title sits directly before `[/]`, so it is a `$variable`; the
-        # meta line is frontmatter with no markup at all, so it is plain
-        # Content and cannot be parsed (t2017).
-        yield Static(
+        yield self._title_widget()
+        yield self._meta_widget()
+        yield VerticalScroll(self._body_widget(), id="task-detail-scroll")
+
+    def _title_widget(self) -> Static:
+        # The title sits directly before `[/]`, so it is a `$variable` (t2017).
+        return Static(
             Content.from_markup("[bold]t$task_id: $title[/]",
-                                task_id=info.task_id, title=info.title),
+                                task_id=self._info.task_id,
+                                title=self._info.title),
             id="task-detail-header",
         )
-        yield Static(
+
+    def _meta_widget(self) -> Static:
+        # Frontmatter with no markup at all: plain Content, never parsed (t2017).
+        info = self._info
+        return Static(
             Content(
                 f"Priority: {info.priority}  Effort: {info.effort}  "
                 f"Type: {info.issue_type}  Status: {info.status}"
             ),
             id="task-detail-meta",
         )
-        yield VerticalScroll(
-            Markdown(info.body or "*No content*"),
-            id="task-detail-scroll",
-        )
+
+    def _body_widget(self) -> Markdown:
+        return Markdown(self._info.body or "*No content*")
 
     def compose(self) -> ComposeResult:
         with Container(id="task-detail-dialog"):
@@ -2743,8 +2961,13 @@ class TaskDetailDialog(ModalScreen):
         label = "Plan" if self._showing_plan else "Task"
 
         scroll = self.query_one("#task-detail-scroll", VerticalScroll)
+        # Only the Markdown body is swapped (t2528): the pick dialog's narrow
+        # variant keeps its decision lines, title and meta in this scroll too,
+        # and they must survive every toggle. For `i` / `I` the scroll holds
+        # just the one Markdown, so this is the same swap as before.
         for child in list(scroll.children):
-            child.remove()
+            if isinstance(child, Markdown):
+                child.remove()
         scroll.mount(Markdown(content or "*No content*"))
 
         header = self.query_one("#task-detail-header", Static)
@@ -2908,11 +3131,28 @@ class TaskPickConfirmDialog(TaskDetailDialog):
     /* Repays the row the footer no longer steals (t1563): the last stacked
        button's bottom margin is a separator with nothing after it. */
     TaskPickConfirmDialog.narrow #pick-buttons Button:last-of-type { margin: 0; }
-    TaskPickConfirmDialog.narrow #pick-kill {
+    TaskPickConfirmDialog.narrow #pick-kill, TaskPickConfirmDialog.narrow #pick-drop {
         width: 1fr;
         height: 1;
         border: none;
     }
+    #pick-drop-detail { color: $warning; text-style: bold; margin: 0 0 1 0; }
+    #pick-frozen { color: $warning; margin: 0 0 1 0; }
+    #pick-decision { width: 100%; height: auto; }
+
+    /* Narrow BODY / DOCK model (t2528). Everything the user decides ON —
+       eligibility, the running line, the frozen target and its sitrep badge,
+       the title, the meta — lives in the focusable body scroll; the dialog's
+       only other child is the docked controls wrapper, whose rows are fixed
+       (margin 1 + checkbox 1 + detail 1 + 3 buttons + footer 1 = 7). At 40x16
+       the dialog's content area is 10 rows, so the scroll keeps 3 and nothing
+       the user decides on can be pushed off the top by the dock: as separate
+       flow widgets a wrapped title ate the scroll's rows and the dock overlapped
+       it. The buttons drop their separating margins to fit the budget. */
+    TaskPickConfirmDialog.narrow #task-detail-scroll { height: 1fr; min-height: 3; }
+    TaskPickConfirmDialog.narrow #pick-buttons Button { margin: 0; }
+    TaskPickConfirmDialog.narrow #pick-kill-detail,
+    TaskPickConfirmDialog.narrow #pick-drop-detail { margin: 0; }
     """
 
     def __init__(
@@ -2923,9 +3163,18 @@ class TaskPickConfirmDialog(TaskDetailDialog):
         already_running: str | None = None,
         blocking: list["DepVerdict"] | None = None,
         narrow: bool = False,
+        drop_target_label: str | None = None,
+        drop_badge: str = "",
     ) -> None:
         super().__init__(info)
+        if kill_target_label is not None and drop_target_label is not None:
+            # A frozen target is dropped, a live one killed; one dialog never
+            # offers both (t2528).
+            raise ValueError("kill_target_label and drop_target_label "
+                             "are mutually exclusive")
         self._kill_target_label = kill_target_label
+        self._drop_target_label = drop_target_label
+        self._drop_badge = drop_badge
         self._already_running = already_running
         self._blocking = list(blocking or [])
         self._narrow = narrow
@@ -2963,6 +3212,10 @@ class TaskPickConfirmDialog(TaskDetailDialog):
         return f"{verb} {self._kill_target_label}"
 
     def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
+        if event.checkbox.id == "pick-drop":
+            self.query_one("#pick-drop-detail", Static).update(
+                Content(frozen_drop_detail_text(event.value)))
+            return
         if event.checkbox.id != "pick-kill":
             return
         self.query_one("#pick-kill-detail", Static).update(
@@ -2986,70 +3239,94 @@ class TaskPickConfirmDialog(TaskDetailDialog):
             lines.append(f"⛔ blocked by {blockers}")
         return lines
 
+    def _decision_widgets(self) -> ComposeResult:
+        """What the user decides ON: eligibility, the running line, the frozen
+        target and its sitrep badge. All plain text (t2017)."""
+        eligibility = self._eligibility_lines()
+        if eligibility:
+            # Plain text with a frontmatter status in it (t2017).
+            yield Static(Content("\n".join(eligibility)), id="pick-eligibility")
+        if self._already_running:
+            yield Static(Content(self._already_running), id="pick-running")
+        if self._drop_target_label is not None:
+            lines = [f"Followed agent is frozen: {self._drop_target_label}"]
+            if self._drop_badge:
+                lines.append(f"sitrep: {self._drop_badge}")
+            yield Static(Content("\n".join(lines)), id="pick-frozen")
+
+    def _control_widgets(self) -> ComposeResult:
+        """The destructive checkbox, its detail and the buttons."""
+        if self._kill_target_label is not None:
+            # Short label on purpose: ToggleButton is `text-wrap: nowrap;
+            # text-overflow: ellipsis`, so a long one is silently clipped
+            # *inside* the dialog — invisible to a region-fit test. The detail
+            # goes in its own Static below.
+            yield Checkbox("kill followed agent", value=False, id="pick-kill")
+            yield Static(Content(self._kill_detail_text(False)),
+                         id="pick-kill-detail")
+        if self._drop_target_label is not None:
+            # Unticked by default, always (t2528): the drop deletes the only
+            # copy of the frozen agent's output.
+            yield Checkbox("drop frozen agent", value=False, id="pick-drop")
+            yield Static(Content(frozen_drop_detail_text(False)),
+                         id="pick-drop-detail")
+        with Container(id="pick-buttons"):
+            if self.has_eligibility_warning:
+                yield Button("Launch anyway", variant="warning",
+                             id="btn-pick-ok")
+            else:
+                yield Button("OK", variant="primary", id="btn-pick-ok")
+            if self.offers_column_action:
+                # No trailing "…": no Button in this framework uses one, and
+                # the narrow pane charges a column for it.
+                yield Button("Move to column", variant="default",
+                             id="btn-pick-column")
+            yield Button("Cancel", variant="default", id="btn-pick-cancel")
+
+    def _footer_widget(self) -> Static:
+        plan_hint = ""
+        if self._info.plan_content:
+            # The base's wording is 34 columns with the cancel hint; the narrow
+            # footer is 30 wide and `height: 1`, so it clipped to "p: switch"
+            # and the affordance was unreadable (t1563).
+            plan_hint = ("  [dim]p: plan/task[/]" if self._narrow
+                         else "  [dim]p: switch plan/task[/]")
+        return Static(f"[dim]q/Esc: cancel[/]{plan_hint}",
+                      id="task-detail-footer")
+
     def compose(self) -> ComposeResult:
         if self._narrow:
             self.add_class("narrow")
+            yield from self._compose_narrow()
+            return
         with Container(id="task-detail-dialog"):
             yield from self._detail_widgets()
             # One docked wrapper, not two docked siblings — see the
             # #pick-bottom-dock CSS comment above (t1563).
             with Container(id="pick-bottom-dock"):
                 with Container(id="pick-confirm-row"):
-                    eligibility = self._eligibility_lines()
-                    if eligibility:
-                        yield Static(
-                            # Plain text with a frontmatter status in it,
-                            # like the two Statics below (t2017).
-                            Content("\n".join(eligibility)),
-                            id="pick-eligibility",
-                        )
-                    if self._already_running:
-                        yield Static(Content(self._already_running),
-                                     id="pick-running")
-                    if self._kill_target_label is not None:
-                        # Short label on purpose: ToggleButton is `text-wrap:
-                        # nowrap; text-overflow: ellipsis`, so a long one is
-                        # silently clipped *inside* the dialog — invisible to a
-                        # region-fit test. The detail goes in its own wrapping
-                        # Static below.
-                        yield Checkbox(
-                            "kill followed agent", value=False, id="pick-kill"
-                        )
-                        yield Static(
-                            Content(self._kill_detail_text(False)),
-                            id="pick-kill-detail",
-                        )
-                    with Container(id="pick-buttons"):
-                        if self.has_eligibility_warning:
-                            yield Button(
-                                "Launch anyway", variant="warning",
-                                id="btn-pick-ok",
-                            )
-                        else:
-                            yield Button("OK", variant="primary", id="btn-pick-ok")
-                        if self.offers_column_action:
-                            # No trailing "…": no Button in this framework uses
-                            # one, and the narrow pane charges a column for it.
-                            yield Button(
-                                "Move to column", variant="default",
-                                id="btn-pick-column",
-                            )
-                        yield Button(
-                            "Cancel", variant="default", id="btn-pick-cancel"
-                        )
-                plan_hint = ""
-                if self._info.plan_content:
-                    # The base's wording is 34 columns with the cancel hint; the
-                    # narrow footer is 30 wide and `height: 1`, so it clipped to
-                    # "p: switch" and the affordance was unreadable (t1563).
-                    plan_hint = (
-                        "  [dim]p: plan/task[/]" if self._narrow
-                        else "  [dim]p: switch plan/task[/]"
-                    )
-                yield Static(
-                    f"[dim]q/Esc: cancel[/]{plan_hint}",
-                    id="task-detail-footer",
-                )
+                    yield from self._decision_widgets()
+                    yield from self._control_widgets()
+                yield self._footer_widget()
+
+    def _compose_narrow(self) -> ComposeResult:
+        """Exactly two children: the body scroll and the docked controls.
+
+        The title and meta are the base's own widgets (same ids, so the
+        inherited ``action_toggle_plan`` still finds the header) but laid out
+        INSIDE the scroll, after the decision lines and before the body.
+        """
+        with Container(id="task-detail-dialog"):
+            with VerticalScroll(id="task-detail-scroll"):
+                with Container(id="pick-decision"):
+                    yield from self._decision_widgets()
+                yield self._title_widget()
+                yield self._meta_widget()
+                yield self._body_widget()
+            with Container(id="pick-bottom-dock"):
+                with Container(id="pick-confirm-row"):
+                    yield from self._control_widgets()
+                yield self._footer_widget()
 
     def on_mount(self) -> None:
         # Confirm-mode only. The base's default AUTO_FOCUS lands on the
@@ -3065,6 +3342,11 @@ class TaskPickConfirmDialog(TaskDetailDialog):
             kill = False
             if self._kill_target_label is not None:
                 kill = self.query_one("#pick-kill", Checkbox).value
+            if (self._drop_target_label is not None
+                    and self.query_one("#pick-drop", Checkbox).value):
+                # A distinct third element, never the kill bool (t2528).
+                self.dismiss(("pick", False, DROP_FROZEN))
+                return
             self.dismiss(("pick", kill))
             return
         if event.button.id == "btn-pick-column":
@@ -3260,7 +3542,14 @@ class KillConfirmDialog(ModalScreen):
 
 
 class NextSiblingDialog(ModalScreen):
-    """Dialog for picking next sibling task."""
+    """Dialog for picking next sibling task.
+
+    Dismisses ``("pick", suggested_id)``, ``("choose", parent_id)`` or None.
+    With a frozen current agent (``current_frozen_label``, t2528) it offers an
+    unticked "drop frozen agent" box, and a ticked box appends
+    :data:`DROP_FROZEN` as a third element to either action. A frozen pane is
+    never described as killed: the launch path keeps it.
+    """
 
     BINDINGS = [Binding("escape", "dismiss_dialog", "Close", show=False)]
 
@@ -3269,14 +3558,36 @@ class NextSiblingDialog(ModalScreen):
     #next-sib-dialog { width: 70%; height: auto; background: $surface; border: thick $warning; padding: 1 2; }
     #next-sib-header { text-style: bold; color: $warning; margin: 0 0 1 0; }
     #next-sib-details { margin: 0 0 1 0; }
+    #next-sib-frozen { color: $warning; margin: 0 0 1 0; }
+    #next-sib-status { color: $warning; margin: 0 0 1 0; }
+    #next-sib-drop-detail { color: $warning; text-style: bold; margin: 0 0 1 0; }
     #next-sib-buttons { width: 100%; height: auto; layout: horizontal; }
     #next-sib-buttons Button { margin: 0 1; }
 
-    /* Narrow variant (minimonitor companion pane, ~40 cols): three buttons
-       cannot fit horizontally, so widen the dialog and stack them vertically. */
-    NextSiblingDialog.narrow #next-sib-dialog { width: 90%; min-width: 30; }
+    /* Narrow variant (minimonitor companion pane, ~40 cols), t2528: the same
+       BODY / DOCK model as TaskPickConfirmDialog.narrow. The header is the
+       dialog's border title; the Current / Suggested lines, the frozen target
+       and its badge are a focusable body scroll; the status line, the drop box
+       and three borderless one-row buttons are ONE docked wrapper (t1563) of
+       at most 7 rows, so the body is what gives up space on a short pane —
+       before, the flow-laid dialog was 28 rows tall and clipped its own
+       buttons at 40x20. */
+    NextSiblingDialog.narrow #next-sib-dialog {
+        width: 90%; min-width: 30; height: 90%;
+        border-title-color: $warning; border-title-style: bold;
+    }
+    NextSiblingDialog.narrow #next-sib-body { height: 1fr; min-height: 3; }
+    NextSiblingDialog.narrow #next-sib-bottom-dock {
+        dock: bottom; width: 100%; height: auto;
+    }
+    NextSiblingDialog.narrow #next-sib-details,
+    NextSiblingDialog.narrow #next-sib-status,
+    NextSiblingDialog.narrow #next-sib-drop-detail { margin: 0; }
+    NextSiblingDialog.narrow #next-sib-drop { width: 1fr; height: 1; border: none; }
     NextSiblingDialog.narrow #next-sib-buttons { layout: vertical; height: auto; }
-    NextSiblingDialog.narrow #next-sib-buttons Button { width: 1fr; margin: 0 0 1 0; }
+    NextSiblingDialog.narrow #next-sib-buttons Button {
+        width: 1fr; height: 1; border: none; margin: 0;
+    }
     """
 
     def __init__(
@@ -3289,6 +3600,9 @@ class NextSiblingDialog(ModalScreen):
         parent_id: str,
         narrow: bool = False,
         suggested_followup_kind: str = "",
+        current_frozen_label: str | None = None,
+        frozen_badge: str = "",
+        offer_drop: bool = True,
     ) -> None:
         super().__init__()
         self._current_task_id = current_task_id
@@ -3299,51 +3613,133 @@ class NextSiblingDialog(ModalScreen):
         self._parent_id = parent_id
         self._narrow = narrow
         self._suggested_followup_kind = suggested_followup_kind
+        self._current_frozen_label = current_frozen_label
+        self._frozen_badge = frozen_badge
+        self._offer_drop = offer_drop
+
+    @property
+    def current_is_frozen(self) -> bool:
+        """A frozen current agent: never described as killed (t2528)."""
+        return self._current_frozen_label is not None
+
+    @property
+    def offers_frozen_drop(self) -> bool:
+        """The drop box is shown only when the caller could name the frozen
+        instance (``offer_drop``); a frozen pane is kept either way."""
+        return self.current_is_frozen and self._offer_drop
+
+    def _status_text(self) -> str:
+        """What happens to the current agent's pane, in plain words (or "")."""
+        if self.current_is_frozen:
+            # The launch path keeps a frozen pane (t2057); only the opt-in box
+            # below retires it, through the leased drop (t2528).
+            if not self.offers_frozen_drop:
+                return "Current agent is frozen — kept; drop it with k"
+            return "Current agent is frozen — kept unless dropped"
+        # The launch paths' own rule, so the warning and the act agree; an
+        # Unreadable current task never closes (t2426).
+        if closes_current_pane(self._current_task_id, self._current_status):
+            if "_" not in self._current_task_id:
+                return "Parent agent pane will be killed (parent is split into children)"
+            return "Current agent pane will be killed (task is Done)"
+        if self._current_status == UNREADABLE_TASK_STATUS:
+            return "Current agent pane will be kept (its task file is unreadable)"
+        return ""
+
+    def _details_widget(self) -> Static:
+        # Task titles and status are `$variables` (t2017), the
+        # `KillConfirmDialog` pattern: substituted after tokenizing, so they
+        # are literal whatever follows them. Only framework markup (including
+        # `_followup_prefix`) stays in the template.
+        variables = {
+            "cur_id": self._current_task_id,
+            "cur_title": self._current_title,
+            "cur_status": self._current_status,
+            "sug_id": self._suggested_id,
+            "sug_title": self._suggested_title,
+        }
+        lines = [
+            "Current:   [bold]t$cur_id[/]: $cur_title  (Status: $cur_status)",
+            f"Suggested: {_followup_prefix(self._suggested_followup_kind)}"
+            "[bold]t$sug_id[/]: $sug_title",
+        ]
+        status = self._status_text()
+        if status and not self._narrow:
+            lines.append("\n[yellow]$status_line[/]")
+            variables["status_line"] = status
+        return Static(Content.from_markup("\n".join(lines), **variables),
+                      id="next-sib-details")
+
+    def _frozen_widgets(self) -> ComposeResult:
+        if not self.current_is_frozen:
+            return
+        lines = [f"Frozen: {self._current_frozen_label}"]
+        if self._frozen_badge:
+            lines.append(f"sitrep: {self._frozen_badge}")
+        yield Static(Content("\n".join(lines)), id="next-sib-frozen")
+
+    def _drop_widgets(self) -> ComposeResult:
+        if not self.offers_frozen_drop:
+            return
+        # Unticked by default, always: the drop deletes the only copy of the
+        # frozen agent's output.
+        yield Checkbox("drop frozen agent", value=False, id="next-sib-drop")
+        yield Static(Content(frozen_drop_detail_text(False)),
+                     id="next-sib-drop-detail")
+
+    def _button_widgets(self) -> ComposeResult:
+        with Container(id="next-sib-buttons"):
+            yield Button(f"Pick t{self._suggested_id}", variant="warning", id="btn-pick-suggested")
+            yield Button("Choose sibling", variant="primary", id="btn-choose-sibling")
+            yield Button("Cancel", variant="default", id="btn-cancel")
 
     def compose(self) -> ComposeResult:
         if self._narrow:
             self.add_class("narrow")
-        # The launch paths' own rule, so the warning and the act agree; an
-        # Unreadable current task never closes (t2426).
-        is_parent_with_children = "_" not in self._current_task_id
-        will_kill = closes_current_pane(self._current_task_id, self._current_status)
+            dialog = Container(id="next-sib-dialog")
+            dialog.border_title = "Pick Next Sibling"
+            with dialog:
+                with VerticalScroll(id="next-sib-body"):
+                    yield self._details_widget()
+                    yield from self._frozen_widgets()
+                with Container(id="next-sib-bottom-dock"):
+                    status = self._status_text()
+                    if status:
+                        yield Static(Content(status), id="next-sib-status")
+                    yield from self._drop_widgets()
+                    yield from self._button_widgets()
+            return
         with Container(id="next-sib-dialog"):
             yield Static("[bold yellow]Pick Next Sibling[/]", id="next-sib-header")
-            # Task titles and status are `$variables` (t2017), the
-            # `KillConfirmDialog` pattern: substituted after tokenizing, so
-            # they are literal whatever follows them. Only framework markup
-            # (including `_followup_prefix`) stays in the template.
-            variables = {
-                "cur_id": self._current_task_id,
-                "cur_title": self._current_title,
-                "cur_status": self._current_status,
-                "sug_id": self._suggested_id,
-                "sug_title": self._suggested_title,
-            }
-            lines = [
-                "Current:   [bold]t$cur_id[/]: $cur_title  (Status: $cur_status)",
-                f"Suggested: {_followup_prefix(self._suggested_followup_kind)}"
-                "[bold]t$sug_id[/]: $sug_title",
-            ]
-            if will_kill:
-                if is_parent_with_children:
-                    lines.append("\n[yellow]Parent agent pane will be killed (parent is split into children)[/]")
-                else:
-                    lines.append("\n[yellow]Current agent pane will be killed (task is Done)[/]")
-            elif self._current_status == UNREADABLE_TASK_STATUS:
-                lines.append("\n[yellow]Current agent pane will be kept (its task file is unreadable)[/]")
-            yield Static(Content.from_markup("\n".join(lines), **variables),
-                         id="next-sib-details")
-            with Container(id="next-sib-buttons"):
-                yield Button(f"Pick t{self._suggested_id}", variant="warning", id="btn-pick-suggested")
-                yield Button("Choose sibling", variant="primary", id="btn-choose-sibling")
-                yield Button("Cancel", variant="default", id="btn-cancel")
+            yield self._details_widget()
+            yield from self._frozen_widgets()
+            yield from self._drop_widgets()
+            yield from self._button_widgets()
+
+    def on_mount(self) -> None:
+        # Enter from the untouched dialog picks the suggested sibling. Without
+        # this the default AUTO_FOCUS lands on the first focusable widget: the
+        # narrow body scroll (Enter does nothing) or, wide, the destructive
+        # drop checkbox (Enter would tick it). Tab still reaches both.
+        self.query_one("#btn-pick-suggested", Button).focus()
+
+    def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
+        if event.checkbox.id != "next-sib-drop":
+            return
+        self.query_one("#next-sib-drop-detail", Static).update(
+            Content(frozen_drop_detail_text(event.value)))
+
+    def _with_drop(self, result: tuple) -> tuple:
+        if (self.offers_frozen_drop
+                and self.query_one("#next-sib-drop", Checkbox).value):
+            return (*result, DROP_FROZEN)
+        return result
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "btn-pick-suggested":
-            self.dismiss(("pick", self._suggested_id))
+            self.dismiss(self._with_drop(("pick", self._suggested_id)))
         elif event.button.id == "btn-choose-sibling":
-            self.dismiss(("choose", self._parent_id))
+            self.dismiss(self._with_drop(("choose", self._parent_id)))
         else:
             self.dismiss(None)
 

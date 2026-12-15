@@ -103,6 +103,8 @@ def _snap(pane_id: str, window_index: str = "1", session: str = "s1",
             window_name=window_name or f"agent-pick-{window_index}",
             category=PaneCategory.AGENT,
             frozen_record=record,
+            # The stand-in's pid for a frozen pane (t2528's drop target).
+            pane_pid=4242,
         ),
         # Completed rather than defaulted (t1705_7): `_is_frozen` reads
         # `snap.frozen` strictly, so an incomplete double RAISES here — which is
@@ -227,9 +229,14 @@ def _mk_app(infos, snapshots=(), pane_to_task=None, monitor=True):
     app.push_screen = lambda screen, callback=None: app.spy_pushed.append(
         (screen, callback)
     )
-    app._launch_pick = lambda tid, root, kill: app.spy_launch.append(
-        (tid, root, kill)
-    )
+    app.spy_drop = []
+
+    def _launch_pick(tid, root, kill, *, drop_target=None):
+        app.spy_launch.append((tid, root, kill))
+        # Kept apart so the many 3-tuple assertions above stay exact (t2528).
+        app.spy_drop.append(drop_target)
+
+    app._launch_pick = _launch_pick
 
     # Board-column seam (t1377_2). `_run_board_column_cmd` is the injectable
     # subprocess boundary; `column_cmd_results` is a queue of (rc, out) pairs
@@ -1261,12 +1268,14 @@ class NarrowRenderTests(unittest.TestCase):
                            "restore/re-pick", "kill followed agent", "OK",
                            "Cancel"):
                 self.assertIn(needle, text)
-            # Negative control: the first, longer wording overflowed exactly
-            # this way, so the assertions above can fail.
+            # The first, longer wording overflowed the DOCK upward at 40x20
+            # (t2057). Since t2528 the narrow dialog keeps every decision line
+            # at the top of the body scroll, outside the dock, so even that
+            # wording now renders in full instead of being clipped.
             long_note = ("⚠ t1310 has a frozen agent in this session, window "
                          "1:agent-pick-1310 — restore or re-pick it from its "
                          "viewer (R / P)")
-            self.assertNotIn("has a frozen agent", await flat_at(long_note))
+            self.assertIn("has a frozen agent", await flat_at(long_note))
         self._run(runner())
 
     def test_kill_detail_states_the_checkbox_effect_in_words(self):

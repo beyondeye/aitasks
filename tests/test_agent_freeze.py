@@ -4921,5 +4921,314 @@ class RespawnCallSitePinTests(unittest.TestCase):
         self.assertEqual([True, False], got)
 
 
+
+# --- the instance-bound drop (t2528) -------------------------------------------
+
+
+class BoundDropTests(_CloseCase):
+    """`drop <id> --expect-pane … --expect-standin-pid …`: only the approved
+    frozen instance, only its pane, and only on a positive kill acknowledgement.
+
+    The world is close's: the viewer `%1` (stand-in pid 5151) shares its
+    window with a managed minimonitor, and a bystander pane lives elsewhere.
+    """
+
+    PID = 5151
+
+    def drop(self, **kw):
+        kw.setdefault("expect_pane", VIEWER)
+        kw.setdefault("expect_standin_pid", self.PID)
+        return agent_freeze.drop_record(self.rid, **kw)
+
+    def assert_record_kept(self):
+        rec = self.rec()
+        self.assertIsNotNone(rec, "the record survives")
+        self.assertEqual("", rec.op_nonce, "and the lease is released")
+        self.assertNotIn("store drop", self.log, "no store delete")
+
+    def kill_dispatches(self):
+        return [c for c in self.world.calls
+                if c and c[0] == "if-shell" and "kill" in c[-1]]
+
+    # -- the happy path ------------------------------------------------------
+
+    def test_matching_instance_is_dropped_pane_only(self):
+        self.assertEqual(f"DROPPED:{self.rid}", self.drop())
+        self.assertIsNone(self.rec(), "record deleted")
+        self.assertNotIn(VIEWER, self.world.panes, "viewer closed")
+        self.assertIn(self.mm, self.world.panes,
+                      "the minimonitor is left to its own solitude auto-close")
+        self.assertNotIn("kill-window",
+                         [c[0] for c in self.world.calls if c],
+                         "never kill-window")
+        (dispatch,) = self.kill_dispatches()
+        cond, branch = dispatch[-2], dispatch[-1]
+        self.assertEqual(
+            f"#{{&&:#{{==:#{{{agent_freeze.FROZEN_OPTION}}},{self.rid}}},"
+            f"#{{&&:#{{==:#{{pane_pid}},{self.PID}}},"
+            f"#{{==:#{{window_id}},{self.win}}}}}}}", cond)
+        pieces = branch.split(" ; ")
+        self.assertEqual(f"kill-pane -t {VIEWER}", pieces[0])
+        self.assertTrue(pieces[-1].startswith(
+            "set-option -s " + agent_frozen_ops.KILL_ACK_OPTION_PREFIX),
+            "the ack is the branch's LAST command")
+        self.assertEqual({}, self.world.server_options, "ack unset after read")
+
+    def test_skip_harvest_is_forwarded(self):
+        self.assertEqual(f"DROPPED:{self.rid}", self.drop(skip_harvest=True))
+        self.assertEqual([], self.harvest_calls)
+
+    def test_ack_name_is_unique_per_call(self):
+        names = set()
+        real = agent_frozen_ops.secrets.token_hex
+        self._patch(agent_frozen_ops.secrets, "token_hex",
+                    lambda n: (names.add(real(n)) or sorted(names)[-1]))
+        for _ in range(3):
+            agent_frozen_ops.kill_standin_acked(
+                "%424242", record_id=self.rid, pid=1, window_id="@1")
+        self.assertEqual(3, len(names))
+
+    # -- refused before anything is touched (0c) -----------------------------
+
+    def test_completed_in_place_restore_is_refused_before_harvest(self):
+        rec = self.rec()
+        rec.state = agent_sessions.STATE_LIVE   # restore_confirm's result
+        self.world.panes[VIEWER][agent_freeze.FROZEN_OPTION] = ""
+        self.assertEqual(f"DROP_REFUSED:{self.rid}|not_frozen", self.drop())
+        self.assertEqual([], self.harvest_calls, "harvest never ran")
+        self.assert_record_kept()
+        self.assertIn(VIEWER, self.world.panes)
+        self.assertEqual([], self.kill_dispatches())
+
+    def test_same_id_refreeze_is_refused(self):
+        line = self.drop(expect_standin_pid=4321)
+        self.assertEqual(f"DROP_REFUSED:{self.rid}|instance_changed", line)
+        self.assertEqual([], self.harvest_calls)
+        self.assert_record_kept()
+
+    def test_other_pane_is_refused(self):
+        line = self.drop(expect_pane="%77")
+        self.assertEqual(f"DROP_REFUSED:{self.rid}|instance_changed", line)
+        self.assert_record_kept()
+
+    def test_live_pane_facts_must_match(self):
+        for key, value in ((agent_freeze.FROZEN_OPTION, "deadbeef"),
+                           ("pane_pid", "6000"), ("pane_dead", "1")):
+            with self.subTest(key=key):
+                saved = self.world.panes[VIEWER][key]
+                self.world.panes[VIEWER][key] = value
+                try:
+                    line = self.drop()
+                finally:
+                    self.world.panes[VIEWER][key] = saved
+                self.assertEqual(
+                    f"DROP_REFUSED:{self.rid}|instance_changed", line)
+                self.assert_record_kept()
+        self.assertEqual([], self.kill_dispatches())
+
+    def test_viewer_gone_is_refused(self):
+        self.world.panes.pop(VIEWER)
+        self.assertEqual(f"DROP_REFUSED:{self.rid}|instance_changed",
+                         self.drop())
+        self.assert_record_kept()
+
+    def test_unreachable_tmux_fails_without_touching_anything(self):
+        self.world.display_override[VIEWER] = (1, "")
+        self.assertEqual(f"DROP_FAILED:{self.rid}|instance:unverified",
+                         self.drop())
+        self.assertEqual([], self.harvest_calls)
+        self.assert_record_kept()
+
+    # -- revalidated after harvest (0d) --------------------------------------
+
+    def _during_harvest(self, change):
+        real = agent_freeze._harvest_record
+
+        def _harvest(record_id, timeout):
+            out = real(record_id, timeout)
+            change()
+            return out
+        self._patch(agent_freeze, "_harvest_record", _harvest)
+
+    def test_viewer_lost_during_harvest(self):
+        self._during_harvest(lambda: self.world._v_kill_pane(
+            ["kill-pane", "-t", VIEWER]))
+        self.assertEqual(f"DROP_REFUSED:{self.rid}|instance_changed",
+                         self.drop())
+        self.assert_record_kept()
+        self.assertEqual([], self.kill_dispatches())
+
+    def test_viewer_unstamped_during_harvest(self):
+        self._during_harvest(lambda: self.world.panes[VIEWER].__setitem__(
+            agent_freeze.FROZEN_OPTION, ""))
+        self.assertEqual(f"DROP_REFUSED:{self.rid}|instance_changed",
+                         self.drop())
+        self.assert_record_kept()
+        self.assertIn(VIEWER, self.world.panes)
+
+    def test_viewer_pid_replaced_during_harvest(self):
+        self._during_harvest(lambda: self.world.panes[VIEWER].__setitem__(
+            "pane_pid", "6001"))
+        self.assertEqual(f"DROP_REFUSED:{self.rid}|instance_changed",
+                         self.drop())
+        self.assert_record_kept()
+        self.assertIn(VIEWER, self.world.panes)
+
+    def test_record_restored_during_harvest(self):
+        self._during_harvest(lambda: setattr(
+            self.store.sf.by_id(self.rid), "state", agent_sessions.STATE_LIVE))
+        self.assertEqual(f"DROP_REFUSED:{self.rid}|not_frozen", self.drop())
+        self.assertIn(VIEWER, self.world.panes)
+
+    # -- the acknowledged kill (5 / 0e) --------------------------------------
+
+    def test_viewer_killed_out_of_band_before_dispatch(self):
+        self.pauses["drop_expect_pre_kill"] = lambda: self.world._v_kill_pane(
+            ["kill-pane", "-t", VIEWER])
+        line = self.drop()
+        self.assertEqual(f"DROP_FAILED:{self.rid}|kill:not-fired:no ack", line)
+        self.assert_record_kept()
+
+    def test_server_restart_before_readback(self):
+        self.world.on_verb["show-options"] = lambda w: w.restart_server()
+        line = self.drop()
+        self.assertEqual(f"DROP_FAILED:{self.rid}|kill:not-fired:no ack", line)
+        self.assert_record_kept()
+
+    def test_condition_mismatch_at_dispatch(self):
+        self.world.before_dispatch = lambda w: w.panes[VIEWER].__setitem__(
+            "pane_pid", "6002")
+        line = self.drop()
+        self.assertEqual(f"DROP_FAILED:{self.rid}|kill:not-fired:no ack", line)
+        self.assertIn(VIEWER, self.world.panes)
+        self.assert_record_kept()
+
+    def test_viewer_moved_to_another_window_after_revalidation(self):
+        other = self.world.add_window(self.sid)
+        self.world.add_pane(other, pane_pid="7100")
+        self.pauses["drop_expect_pre_kill"] = (
+            lambda: self.world.move_pane(VIEWER, other))
+        line = self.drop()
+        self.assertEqual(f"DROP_FAILED:{self.rid}|kill:not-fired:no ack", line)
+        self.assertIn(VIEWER, self.world.panes, "not killed in its new window")
+        self.assert_record_kept()
+
+    def test_kill_refused_leaves_everything(self):
+        self.world.kill_ok = False
+        line = self.drop()
+        self.assertEqual(f"DROP_FAILED:{self.rid}|kill:not-fired:no ack", line)
+        self.assertIn(VIEWER, self.world.panes)
+        self.assert_record_kept()
+
+    def _join_at(self, stage):
+        elsewhere = self.world.add_window(self.world.add_session("incoming"))
+        incoming = self.world.add_pane(elsewhere, pane_pid="7200")
+        self.pauses[stage] = lambda: self.world.move_pane(incoming, self.win)
+        self.assertEqual(f"DROPPED:{self.rid}", self.drop())
+        self.assertNotIn(VIEWER, self.world.panes)
+        self.assertIn(incoming, self.world.panes, "the joined pane survives")
+        self.assertIn(self.mm, self.world.panes, "and so does the minimonitor")
+
+    def test_pane_joined_after_revalidation_survives(self):
+        self._join_at("drop_expect_post_revalidate")
+
+    def test_pane_joined_right_before_the_kill_survives(self):
+        self._join_at("drop_expect_pre_kill")
+
+    def test_viewer_as_the_last_pane_holds_the_server_for_the_readback(self):
+        self.world._v_kill_pane(["kill-pane", "-t", self.bystander])
+        self.world._v_kill_pane(["kill-pane", "-t", self.mm])
+        self.assertEqual(f"DROPPED:{self.rid}", self.drop())
+        verbs = [c[0] for c in self.world.calls if c]
+        ack_read = max(i for i, v in enumerate(verbs) if v == "show-options"
+                       and "-sqv" in self.world.calls[i])
+        keepalive = next(i for i, c in enumerate(self.world.calls)
+                         if ";" in c and c[0] == "new-session")
+        self.assertLess(keepalive, ack_read, "keepalive up before the kill")
+
+    def test_keepalive_failure_kills_nothing(self):
+        self.world._v_kill_pane(["kill-pane", "-t", self.bystander])
+        self.world._v_kill_pane(["kill-pane", "-t", self.mm])
+        self.world.new_session_rc = 1
+        line = self.drop()
+        self.assertTrue(line.startswith(f"DROP_FAILED:{self.rid}|keepalive:"),
+                        line)
+        self.assertIn(VIEWER, self.world.panes)
+        self.assert_record_kept()
+
+    # -- the bare drop is unchanged -------------------------------------------
+
+    def test_bare_drop_takes_no_new_step(self):
+        """The bare path's own behaviour is pinned by `DropVerbTests` on the
+        scripted fake; here only that it never reaches the t2528 helpers."""
+        seen = []
+        self._patch(agent_frozen_ops, "standin_identity",
+                    lambda *a: seen.append(a) or ("match", self.win))
+        self._patch(agent_frozen_ops, "kill_standin_acked",
+                    lambda *a, **k: seen.append(k) or ("killed", ""))
+        agent_freeze.drop_record(self.rid)
+        self.assertEqual([], seen)
+        self.assertEqual([], [c for c in self.world.calls
+                              if c and c[0] == "show-options" and "-sqv" in c])
+
+    def test_one_expectation_without_the_other_is_a_programming_error(self):
+        with self.assertRaises(ValueError):
+            agent_freeze.drop_record(self.rid, expect_pane=VIEWER)
+        with self.assertRaises(ValueError):
+            agent_freeze.drop_record(self.rid, expect_standin_pid=self.PID)
+
+
+class DropGrammarTests(unittest.TestCase):
+    """`drop <id> [--skip-harvest] [--expect-pane %N --expect-standin-pid N]`."""
+
+    RID = "7f3a2c1d"
+
+    def parse(self, *argv):
+        return agent_freeze._parse_drop_args(list(argv))
+
+    def test_the_old_grammar_is_unchanged(self):
+        self.assertEqual((self.RID, False, "", 0), self.parse(self.RID))
+        self.assertEqual((self.RID, True, "", 0),
+                         self.parse(self.RID, "--skip-harvest"))
+        # A non-canonical id still reaches drop_record, as it always did.
+        self.assertEqual(("x", False, "", 0), self.parse("x"))
+
+    def test_expect_pair(self):
+        self.assertEqual(
+            (self.RID, False, "%12", 345),
+            self.parse(self.RID, "--expect-pane", "%12",
+                       "--expect-standin-pid", "345"))
+        self.assertEqual(
+            (self.RID, True, "%12", 345),
+            self.parse(self.RID, "--expect-standin-pid", "345",
+                       "--skip-harvest", "--expect-pane", "%12"))
+
+    def test_usage_errors(self):
+        for argv in (
+            (),
+            (self.RID, "--expect-pane", "%12"),
+            (self.RID, "--expect-standin-pid", "3"),
+            (self.RID, "--expect-pane", "%12", "--expect-pane", "%13",
+             "--expect-standin-pid", "3"),
+            (self.RID, "--expect-pane", "12", "--expect-standin-pid", "3"),
+            (self.RID, "--expect-pane", "%12", "--expect-standin-pid", "0"),
+            (self.RID, "--expect-pane", "%12", "--expect-standin-pid", "-3"),
+            (self.RID, "--expect-pane", "%12", "--expect-standin-pid", "x"),
+            (self.RID, "--expect-pane", "%12", "--expect-standin-pid"),
+            (self.RID, "--skip-harvest", "--skip-harvest"),
+            (self.RID, "--bogus"),
+            ("not-an-id", "--expect-pane", "%12", "--expect-standin-pid", "3"),
+        ):
+            with self.subTest(argv=argv):
+                self.assertIsNone(self.parse(*argv))
+
+    def test_main_exits_2_on_a_usage_error(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = agent_freeze.main(["drop", self.RID, "--expect-pane", "%1"])
+        self.assertEqual(2, rc)
+        self.assertIn("--expect-standin-pid", err.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

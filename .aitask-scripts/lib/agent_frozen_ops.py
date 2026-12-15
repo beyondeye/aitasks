@@ -1340,6 +1340,118 @@ def _pre_read_verdict(pane_id: str) -> tuple[str, str, str]:
     return "unknown", "", ""
 
 
+# --- the instance-bound drop (t2528) ------------------------------------------
+#
+# An opt-in drop from a pick flow names the EXACT frozen instance the user
+# approved: ``(record id, pane id, stand-in pid)`` — `frozen_sitrep.instance_of`.
+# A record id alone is not that: a restore + re-freeze keeps it, and an in-place
+# restore leaves the stored pane and stand-in pid behind while the pane now runs
+# a live agent. These two helpers are the live-pane half of that check and the
+# kill it licenses; the store half lives in `agent_freeze.drop_record`.
+
+#: Prefix of the per-call, SERVER-scoped acknowledgement
+#: :func:`kill_standin_acked`'s matched branch writes as its last command.
+KILL_ACK_OPTION_PREFIX = "@aitask_kill_ack_"
+
+
+def standin_identity(pane_id: str, record_id: str, pid: int
+                     ) -> tuple[str, str]:
+    """Is ``pane_id`` still the approved stand-in? ``(verdict, window_id)``.
+
+    One strict read (:func:`_strict_pane_read`, whose ``gone`` is positive
+    evidence only). ``"match"`` — present, stamped ``record_id``, running
+    ``pid`` and not dead; ``window_id`` is the pane's window then, and empty
+    otherwise. ``"mismatch"`` — verified gone, or present with any of those
+    three facts different (a restore, a re-freeze, a recycled ``%N``).
+    ``"unknown"`` — tmux unreachable or an unreadable answer: decide nothing.
+    """
+    verdict, values = _strict_pane_read(
+        pane_id, [f"#{{{FROZEN_OPTION}}}", "#{pane_pid}", "#{pane_dead}",
+                  "#{window_id}"])
+    if verdict == "gone":
+        return "mismatch", ""
+    if verdict != "present" or len(values) != 5:
+        return "unknown", ""
+    stamp, pane_pid, dead, window_id, _server = values
+    if not _WINDOW_ID_RE.fullmatch(window_id):
+        return "unknown", ""
+    if stamp != record_id or int_or_zero(pane_pid) != pid or dead != "0":
+        return "mismatch", ""
+    return "match", window_id
+
+
+def kill_standin_acked(pane_id: str, *, record_id: str, pid: int,
+                       window_id: str) -> tuple[str, str]:
+    """Close the approved stand-in pane — and ONLY that pane. ``(verdict, why)``.
+
+    For the instance-bound drop (t2528). It differs from :func:`kill_if_stamped`
+    in the two ways that drop needs, and leaves that function untouched:
+
+    * **Pane only.** It never issues ``kill-window`` and takes no window flag.
+      Drop's window rule decides ``kill-window`` from a separate sibling count
+      (:func:`other_real_agents`), and a pane joined to the window between that
+      count and the dispatch keeps the viewer's stamp and pid — so the guard
+      fires and the window takes the newcomer with it (reproduced on tmux
+      3.8a). The window instead closes with its last pane, and a minimonitor
+      left alone retires itself (`MiniMonitorApp._check_auto_close`).
+    * **Positive evidence.** ``kill_if_stamped`` answers ``gone`` from its
+      pre-read before dispatching anything, and a later "absent" cannot say
+      the absence was ours or on the same server. Here the matched branch ends
+      with ``set-option -s <ack> 1``: the LAST command, so — an ``if-shell``
+      sequence stops at a failing command — the ack proves the condition
+      matched AND the kill succeeded. It is server-scoped, so it survives the
+      killed pane (a pane option cannot) and dies with a restarted server,
+      which makes it the same-server evidence too. The option name carries a
+      fresh token, so concurrent drops cannot read each other's ack.
+
+    The condition binds the stamp, the stand-in pid and ``window_id`` (a viewer
+    moved since the caller's read is not killed in its new window).
+
+    Verdicts: ``"killed"`` (ack seen, and a strict read says the pane is
+    gone), ``"not-fired"`` (no ack: the pane vanished first, a condition
+    mismatch, or a server restart), ``"unverified"`` (ack seen but the pane
+    still answers, or the after-read is unreadable), ``"unknown"`` (tmux
+    unreachable). Only ``"killed"`` licenses deleting anything.
+
+    Measured on tmux 3.8a (private server, t2528 spike): ``set-option -s @x``
+    accepts a user option at server scope; the branch's trailing set-option
+    runs after its ``kill-pane`` of the very target; ``show-options -sqv`` on
+    an unset option is rc 0 and empty; an ``if-shell -t`` on a gone pane is
+    rc 1 and runs nothing.
+    """
+    if not _PANE_ID_RE.fullmatch(pane_id):
+        raise ValueError(f"not a tmux pane id: {pane_id!r}")
+    if not _WINDOW_ID_RE.fullmatch(window_id):
+        raise ValueError(f"not a tmux window id: {window_id!r}")
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        raise ValueError(f"not a positive pid: {pid!r}")
+    if not _PLAIN_NAME_RE.fullmatch(record_id):
+        raise ValueError(f"not a record id: {record_id!r}")
+    ack = f"{KILL_ACK_OPTION_PREFIX}{secrets.token_hex(8)}"
+    condition = (f"#{{&&:#{{==:#{{{FROZEN_OPTION}}},{record_id}}},"
+                 f"#{{&&:#{{==:#{{pane_pid}},{pid}}},"
+                 f"#{{==:#{{window_id}},{window_id}}}}}}}")
+    branch = f"kill-pane -t {pane_id} ; set-option -s {ack} 1"
+    pause_at("kill_acked_dispatch")
+    rc, _ = run(["if-shell", "-F", "-t", pane_id, condition, branch])
+    if rc == TMUX_UNREACHABLE:
+        return "unknown", "tmux unreachable"
+    rc, out = run(["show-options", "-sqv", ack])
+    if rc == TMUX_UNREACHABLE:
+        return "unknown", "tmux unreachable"
+    if rc != 0:
+        return "unverified", "ack unreadable"
+    if out.strip() != "1":
+        return "not-fired", "no ack"
+    run(["set-option", "-su", ack])          # best-effort; a leftover is inert
+    after, _values = _strict_pane_read(pane_id, [])
+    if after == "gone":
+        return "killed", ""
+    if after == "present":
+        return "unverified", "pane still present"
+    return "unverified", "after-read unknown"
+
+
 # --- the last-pane keepalive (t2462_1) ----------------------------------------
 #
 # A viewer's `q` runs `close` as a detached `run-shell -b` job. When the panes

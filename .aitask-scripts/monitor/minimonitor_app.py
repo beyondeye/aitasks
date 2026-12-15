@@ -94,6 +94,8 @@ from monitor.monitor_shared import (  # noqa: E402
     shadow_concern_mark,
     format_state_dot, is_task_completed, closes_current_pane,
     pane_still_holds_task, UNREADABLE_TASK_STATUS,
+    FrozenDropTarget, frozen_drop_target, frozen_sitrep_badge_text,
+    wants_frozen_drop,
     format_shadow_stale_banner, format_staleness_detail, markup_literal,
     phase_mark,
     uncertified_round_block_msg, unparsed_concerns_msg,
@@ -134,6 +136,7 @@ from agent_launch_utils import (  # noqa: E402
     resolve_agent_string,
     TmuxLaunchConfig,
     launch_in_tmux,
+    launch_in_tmux_identified,
     maybe_spawn_minimonitor,
     mark_monitor_pane,
     tmux_session_target,
@@ -4942,9 +4945,15 @@ class MiniMonitorApp(
         parent_id = self._task_cache.get_parent_id(task_id) or task_id
 
         pane_id = snap.pane.pane_id
+        # A FROZEN followed agent is never closed by the launch path (t2057),
+        # so the dialog must not promise it (t2528): it is kept, unless the
+        # user ticks the opt-in drop, which retires exactly this instance
+        # through the leased drop once the next agent is running.
+        frozen = self._is_frozen(snap)
+        drop_target = frozen_drop_target(snap) if frozen else None
         # The dialog's close warning is a promise: a pane it says is kept stays
         # open whatever a later re-read finds (t2426).
-        may_close = closes_current_pane(
+        may_close = (not frozen) and closes_current_pane(
             task_id, current_info.status if current_info else None)
         self.push_screen(
             NextSiblingDialog(
@@ -4952,21 +4961,32 @@ class MiniMonitorApp(
                 suggested_id, suggested_title, parent_id,
                 narrow=True,
                 suggested_followup_kind=suggested_kind,
+                current_frozen_label=(
+                    f"t{task_id} · {snap.pane.window_name}" if frozen else None),
+                frozen_badge=frozen_sitrep_badge_text(
+                    self._frozen_sitrep_state(snap)) if frozen else "",
+                offer_drop=drop_target is not None,
             ),
             callback=lambda r: self._on_own_next_result(
-                r, pane_id, task_id, sess, may_close=may_close),
+                r, pane_id, task_id, sess, may_close=may_close,
+                drop_target=drop_target),
         )
 
     def _on_own_next_result(
-        self, result: tuple[str, str] | None, pane_id: str, task_id: str, sess: str,
+        self, result: tuple | None, pane_id: str, task_id: str, sess: str,
         *, may_close: bool = True,
+        drop_target: FrozenDropTarget | None = None,
     ) -> None:
         if result is None:
             return
-        action, payload = result
+        # Indexed, never unpacked: a ticked drop box adds a third element.
+        action, payload = result[0], result[1]
+        # Only the dialog's own DROP_FROZEN element, and only with the instance
+        # captured when the dialog opened (t2528).
+        drop = drop_target if wants_frozen_drop(result) else None
         if action == "pick":
             self._launch_pick_for_own(payload, pane_id, task_id, sess,
-                                      may_close=may_close)
+                                      may_close=may_close, drop_target=drop)
             return
         # action == "choose": payload is parent_id; open the sibling picker.
         siblings = self._task_cache.find_ready_siblings(task_id, sess)
@@ -4977,7 +4997,8 @@ class MiniMonitorApp(
         def _on_picked(sib_id: str | None) -> None:
             if sib_id:
                 self._launch_pick_for_own(sib_id, pane_id, task_id, sess,
-                                          may_close=may_close)
+                                          may_close=may_close,
+                                          drop_target=drop)
 
         self.push_screen(
             ChooseSiblingModal(payload, siblings, narrow=True), callback=_on_picked
@@ -4986,6 +5007,7 @@ class MiniMonitorApp(
     def _launch_pick_for_own(
         self, target_id: str, pane_id: str, task_id: str, sess: str,
         *, may_close: bool = True,
+        drop_target: FrozenDropTarget | None = None,
     ) -> None:
         """Launch ``/aitask-pick <target_id>`` for the followed agent's session.
 
@@ -5024,6 +5046,7 @@ class MiniMonitorApp(
             close_check=(
                 (lambda: self._sibling_close_veto(pane_id, task_id, sess))
                 if should_kill else None),
+            drop_target=drop_target,
         )
 
     def _sibling_close_veto(
@@ -5058,6 +5081,7 @@ class MiniMonitorApp(
     def _launch_pick(
         self, target_id: str, target_root: Path, kill_pane_id: str | None,
         *, close_check: Callable[[], str | None] | None = None,
+        drop_target: FrozenDropTarget | None = None,
     ) -> None:
         """Open the launch dialog for ``/aitask-pick <target_id>`` and run it.
 
@@ -5078,6 +5102,11 @@ class MiniMonitorApp(
         same moment, before the liveness check: it returns a warning to show
         instead of killing, or ``None``. Only ``n`` passes one (t2426); ``p``'s
         kill is the box the user ticked in the dialog itself.
+
+        ``drop_target`` (t2528) is the frozen instance the user opted to drop.
+        The launch then reports the new pane's id as well as its pid, and the
+        drop is dispatched only by :meth:`_drop_after_startup`, once that pane
+        has been seen running for a few seconds — never on a failed launch.
         """
         if self._monitor is None:
             return
@@ -5095,7 +5124,13 @@ class MiniMonitorApp(
             if isinstance(pick_result, TmuxLaunchConfig):
                 # 1. Launch the incoming agent FIRST (new window) so it survives
                 #    even if killing the current window tears down this app.
-                _, err = launch_in_tmux(screen.full_command, pick_result)
+                launched = None
+                if drop_target is not None:
+                    new_pane, new_pid, err = launch_in_tmux_identified(
+                        screen.full_command, pick_result)
+                    launched = (new_pane, new_pid)
+                else:
+                    _, err = launch_in_tmux(screen.full_command, pick_result)
                 if err:
                     # tmux's stderr names the session (t2017).
                     self.notify(f"Launch failed: {err}", severity="error",
@@ -5142,6 +5177,10 @@ class MiniMonitorApp(
                             "live — launched without kill",
                             severity="warning",
                         )
+                # 3. The opt-in frozen drop (t2528): only once the incoming
+                #    agent is seen running, and only that frozen instance.
+                if drop_target is not None and self._monitor is not None:
+                    self._drop_after_startup(launched, target_id, drop_target)
             self.call_later(self._refresh_data)
 
         self.push_screen(screen, on_pick_result)
@@ -5197,11 +5236,29 @@ class MiniMonitorApp(
         already = self._find_running_agent_line(target_id, sess)
 
         kill_label = None
-        # No kill offer on a FROZEN followed agent: its pane holds the stand-in
+        # No KILL offer on a FROZEN followed agent: its pane holds the stand-in
         # viewer, and `kill_agent_pane_smart`'s frozen path is unleased and
-        # deletes the capture without a word. Retiring it is `k`'s job — the
-        # leased drop, behind a warning that names what is lost (t2054).
+        # deletes the capture without a word (t2054). A frozen agent gets the
+        # opt-in DROP instead (t2528): the leased, instance-bound
+        # `aitask_frozen.sh drop`, run only once the new agent is running.
         kill_offered = snap is not None and not self._is_frozen(snap)
+        drop_target = None
+        drop_label = None
+        drop_badge = ""
+        if snap is not None and self._is_frozen(snap):
+            drop_target = frozen_drop_target(snap)
+            if drop_target is not None:
+                frozen_id = self._task_cache.get_task_id_for_pane(snap.pane)
+                frozen_status = "unknown"
+                if frozen_id:
+                    self._task_cache.invalidate(frozen_id, sess)
+                    frozen_info = self._task_cache.get_task_info(frozen_id, sess)
+                    if frozen_info:
+                        frozen_status = frozen_info.status
+                drop_label = (f"t{frozen_id or '?'} · {frozen_status} · "
+                              f"{snap.pane.window_name}")
+                drop_badge = frozen_sitrep_badge_text(
+                    self._frozen_sitrep_state(snap))
         if kill_offered:
             own_id = self._task_cache.get_task_id_for_pane(snap.pane)
             own_info = None
@@ -5227,9 +5284,12 @@ class MiniMonitorApp(
                 already_running=already,
                 blocking=blocking,
                 narrow=True,
+                drop_target_label=drop_label,
+                drop_badge=drop_badge,
             ),
             callback=lambda result: self._on_pick_confirmed(
-                result, target_id, target_root, pane_id, sess
+                result, target_id, target_root, pane_id, sess,
+                drop_target=drop_target,
             ),
         )
 
@@ -5260,9 +5320,10 @@ class MiniMonitorApp(
             window = f"window {snap.pane.window_index}:{snap.pane.window_name}"
             if self._is_frozen(snap):
                 if frozen_line is None:
-                    # Kept as short as the live line: the dialog's docked
-                    # area does not scroll, so at 40x20 a longer note pushes
-                    # its own first lines — the word "frozen" — off the top.
+                    # Kept as short as the live line. It once sat in the
+                    # dialog's docked area, where a longer note pushed the
+                    # word "frozen" off the top at 40x20 (t2057); since t2528
+                    # it is in the body scroll, but short still reads first.
                     frozen_line = (
                         f"⚠ t{target_id} frozen in {window} — "
                         "restore/re-pick in its viewer"
@@ -5278,10 +5339,13 @@ class MiniMonitorApp(
         target_root: Path,
         pane_id: str | None,
         sess: str,
+        *,
+        drop_target: FrozenDropTarget | None = None,
     ) -> None:
         if not result:
             return
-        action, payload = result
+        # Indexed, never unpacked: a ticked drop box adds a third element.
+        action, payload = result[0], result[1]
         if action == "column":
             # The seam is a subprocess and this is a synchronous push_screen
             # callback, so the work has to move onto a worker.
@@ -5302,7 +5366,17 @@ class MiniMonitorApp(
                     "Followed agent no longer exists — launching without kill",
                     severity="warning",
                 )
-        self._launch_pick(target_id, target_root, kill_pane_id)
+        drop = None
+        if wants_frozen_drop(result) and drop_target is not None:
+            if drop_target.pane_id in self._snapshots:
+                drop = drop_target
+            else:
+                self.notify(
+                    "Followed agent no longer exists — launching without drop",
+                    severity="warning",
+                )
+        self._launch_pick(target_id, target_root, kill_pane_id,
+                          drop_target=drop)
 
     async def _run_board_column_cmd(self, args: list[str]) -> tuple[int, str]:
         """Run the headless board-column seam off the event loop.

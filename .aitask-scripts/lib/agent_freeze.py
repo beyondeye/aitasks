@@ -1700,7 +1700,8 @@ def _standin_preflight(record_id: str, pane_id: str, *, probe=None,
     return must_kill, verdict, facts, None
 
 
-def drop_record(record_id: str, *, skip_harvest: bool = False) -> str:
+def drop_record(record_id: str, *, skip_harvest: bool = False,
+                expect_pane: str = "", expect_standin_pid: int = 0) -> str:
     """Remove a frozen record, its capture, and its stand-in pane.
 
     THE ORDER IS THE DESIGN. `drop` deletes the only copy of an agent's output,
@@ -1752,7 +1753,17 @@ def drop_record(record_id: str, *, skip_harvest: bool = False) -> str:
     gates the verb, and a recycled `%N` is never killed. Losing a replaceable
     viewer is the right trade against losing the only copy of a session's
     output; do not "fix" it by reordering the store write ahead of the kill.
+
+    ``expect_pane`` + ``expect_standin_pid`` (given together, t2528) make this
+    an INSTANCE-BOUND drop: see :func:`_drop_record_bound`. Without them every
+    step above is exactly as it always was.
     """
+    if bool(expect_pane) != bool(expect_standin_pid):
+        raise ValueError("expect_pane and expect_standin_pid go together")
+    if expect_pane:
+        return _drop_record_bound(record_id, skip_harvest=skip_harvest,
+                                  expect_pane=expect_pane,
+                                  expect_standin_pid=expect_standin_pid)
     lease = _Lease(record_id)
     try:
         _drop_fail_at("claim")
@@ -1846,6 +1857,216 @@ def drop_record(record_id: str, *, skip_harvest: bool = False) -> str:
     except frozen_ops.StageFailure as exc:
         _release()
         return f"DROP_FAILED:{record_id}|{exc.stage}"
+
+
+def _parse_drop_args(rest: list[str]
+                     ) -> tuple[str, bool, str, int] | None:
+    """``drop <id> [--skip-harvest] [--expect-pane %N --expect-standin-pid N]``.
+
+    ``(record_id, skip_harvest, expect_pane, expect_standin_pid)``, or None for
+    a usage error. Without the expect flags this accepts exactly what the
+    grammar always did (`<id>` or `<id> --skip-harvest`, in that order). The
+    two expect flags come together, each once, with a ``%N`` pane id and a
+    positive pid, and then the record id must be canonical (it reaches a tmux
+    format string).
+    """
+    if not rest:
+        return None
+    record_id, tail = rest[0], rest[1:]
+    if not tail:
+        return record_id, False, "", 0
+    if tail == ["--skip-harvest"]:
+        return record_id, True, "", 0
+    skip = False
+    expect: dict[str, str] = {}
+    i = 0
+    while i < len(tail):
+        arg = tail[i]
+        if arg == "--skip-harvest" and not skip:
+            skip = True
+            i += 1
+            continue
+        if arg in ("--expect-pane", "--expect-standin-pid") and arg not in expect:
+            if i + 1 >= len(tail):
+                return None
+            expect[arg] = tail[i + 1]
+            i += 2
+            continue
+        return None
+    if set(expect) != {"--expect-pane", "--expect-standin-pid"}:
+        return None
+    pane, pid_text = expect["--expect-pane"], expect["--expect-standin-pid"]
+    if not re.fullmatch(r"%[0-9]+", pane):
+        return None
+    if not re.fullmatch(r"[1-9][0-9]*", pid_text):
+        return None
+    if not agent_sessions.valid_id(record_id):
+        return None
+    return record_id, skip, pane, int(pid_text)
+
+
+def _bound_store_check(record_id: str, rec: dict | None, expect_pane: str,
+                       expect_standin_pid: int) -> str | None:
+    """The store half of the instance check: a failure line, or None on match."""
+    if not rec:
+        return f"DROP_FAILED:{record_id}|no_record"
+    if rec.get("state", "") != agent_sessions.STATE_FROZEN:
+        return f"DROP_REFUSED:{record_id}|not_frozen"
+    if (rec.get("pane_id", "") != expect_pane
+            or frozen_ops.int_or_zero(rec.get("standin_pid"))
+            != expect_standin_pid):
+        return f"DROP_REFUSED:{record_id}|instance_changed"
+    return None
+
+
+def _bound_live_check(record_id: str, expect_pane: str,
+                      expect_standin_pid: int) -> tuple[str | None, str]:
+    """``(failure line | None, window_id)`` from `frozen_ops.standin_identity`."""
+    verdict, window_id = frozen_ops.standin_identity(
+        expect_pane, record_id, expect_standin_pid)
+    if verdict == "match":
+        return None, window_id
+    if verdict == "mismatch":
+        return f"DROP_REFUSED:{record_id}|instance_changed", ""
+    return f"DROP_FAILED:{record_id}|instance:unverified", ""
+
+
+def _drop_record_bound(record_id: str, *, skip_harvest: bool,
+                       expect_pane: str, expect_standin_pid: int) -> str:
+    """The INSTANCE-BOUND drop (t2528): only the frozen viewer the user approved.
+
+    An opt-in drop from a pick flow is approved against ``(record id, pane id,
+    stand-in pid)`` — the identity `frozen_sitrep.instance_of` uses — and runs
+    seconds later in a detached job. A record id alone cannot carry that
+    approval: a restore + re-freeze keeps it, and an IN-PLACE restore sets the
+    record ``live`` with the very same ``pane_id`` / ``standin_pid`` and clears
+    the stamp. The bare path would then see nothing to kill and delete a live
+    agent's record and its retained capture. So, on top of the bare drop's
+    claim / harvest / survivor scan / nonce-gated store write:
+
+      0c. **after the claim, before harvest**: the store record is ``frozen``
+          with ``pane_id == expect_pane`` and ``standin_pid ==
+          expect_standin_pid``, and the live pane is that instance
+          (`frozen_ops.standin_identity`: stamped, same pid, not dead).
+          ``not_frozen`` / ``instance_changed`` refuse; an unreadable tmux
+          fails. Nothing has been touched yet.
+      0d. **after harvest** (which can take seconds): the same two checks
+          again, then the survivor scan, and the preflight must say
+          ``must_kill``. A lost or unstamped viewer refuses here — it never
+          falls through to the store delete, as a bare drop's stale location
+          does.
+      4a. the last-pane **keepalive** (close's, t2462_1), so the kill's ack can
+          always be read back.
+      5.  **pane-only, acknowledged kill** (`frozen_ops.kill_standin_acked`):
+          never ``kill-window``, bound to the stamp, the stand-in pid and the
+          window the 0d read saw. A window left holding only its minimonitor
+          is that app's to close (its solitude auto-close).
+      0e. **only a ``killed`` verdict** reaches the bound helpers and the
+          store write; anything else is ``DROP_FAILED`` with the record, the
+          capture and the window untouched.
+
+    What the lease covers between those reads: restore and re-freeze both need
+    it, and the nonce-gated store write aborts if it was taken over. What it
+    cannot cover — the tmux side changing — is what 0d and the kill's own
+    condition re-read.
+    """
+    lease = _Lease(record_id)
+    try:
+        _drop_fail_at("claim")
+        nonce = lease()
+    except _LeaseUnavailable as exc:
+        if exc.line.startswith("LEASE_HELD:"):
+            return f"DROP_REFUSED:{record_id}|in_flight"
+        return f"DROP_FAILED:{record_id}|claim:{exc.line}"
+    except frozen_ops.StageFailure as exc:
+        return f"DROP_FAILED:{record_id}|{exc.stage}"
+
+    def _release() -> None:
+        frozen_ops.store("lease-release", record_id, "--nonce", nonce)
+
+    def _instance(stage: str) -> tuple[str | None, str]:
+        _drop_fail_at(stage)
+        fail = _bound_store_check(record_id, frozen_ops.store_show(record_id),
+                                  expect_pane, expect_standin_pid)
+        if fail is not None:
+            return fail, ""
+        return _bound_live_check(record_id, expect_pane, expect_standin_pid)
+
+    keep = None
+    try:
+        # 0c.
+        line, _window = _instance("expect")
+        if line is not None:
+            _release()
+            return line
+
+        if not skip_harvest:
+            ok, why = _harvest_record(record_id,
+                                      _harvest_timeout(HARVEST_TIMEOUT_DROP))
+            if not ok:
+                _release()
+                return f"DROP_REFUSED:{record_id}|harvest:{why}"
+        frozen_ops.pause_at("drop_expect_post_harvest")
+
+        # 0d.
+        line, window_id = _instance("preflight")
+        if line is not None:
+            _release()
+            return line
+        must_kill, _verdict, _facts, fail = _standin_preflight(
+            record_id, expect_pane, probe=frozen_ops.probe_pane_strict,
+            unknown_detail="preflight:pane state unverified")
+        if fail is not None:
+            _release()
+            kind, detail = fail
+            verb = "DROP_REFUSED" if kind == "refused" else "DROP_FAILED"
+            return f"{verb}:{record_id}|{detail}"
+        if not must_kill:
+            _release()
+            return f"DROP_REFUSED:{record_id}|instance_changed"
+        frozen_ops.pause_at("drop_expect_post_revalidate")
+
+        # 4a.
+        keep, why = _close_keepalive(record_id, nonce, expect_pane,
+                                     include_target=True)
+        if why:
+            _release()
+            return f"DROP_FAILED:{record_id}|keepalive:{why}"
+
+        # 5.
+        _drop_fail_at("kill")
+        frozen_ops.pause_at("drop_expect_pre_kill")
+        verdict, why = frozen_ops.kill_standin_acked(
+            expect_pane, record_id=record_id, pid=expect_standin_pid,
+            window_id=window_id)
+
+        # 0e.
+        _drop_fail_at("verify")
+        if verdict != "killed":
+            _release()
+            return f"DROP_FAILED:{record_id}|kill:{verdict}:{why}"
+        kill_bound_helpers(frozen_ops.run, expect_pane,
+                           frozen_option=FROZEN_OPTION)
+
+        frozen_ops.pause_at("drop_pre_store")
+        _drop_fail_at("store")
+        rc, out = frozen_ops.store(
+            "drop", record_id, "--nonce", nonce,
+            *(["--skip-harvest"] if skip_harvest else []))
+        if rc == EXIT_NONCE_MISMATCH:
+            return f"DROP_ABORTED:{record_id}|raced"
+        if rc == EXIT_HARVEST_REQUIRED:
+            _release()
+            return f"DROP_REFUSED:{record_id}|harvest:required"
+        if rc != 0:
+            _release()
+            return f"DROP_FAILED:{record_id}|store:{out.strip()}"
+        return f"DROPPED:{record_id}"
+    except frozen_ops.StageFailure as exc:
+        _release()
+        return f"DROP_FAILED:{record_id}|{exc.stage}"
+    finally:
+        frozen_ops.keepalive_stop(keep)
 
 
 # --- close (t2462_1) ----------------------------------------------------------
@@ -2264,12 +2485,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if ok else 1
 
     if verb == "drop":
-        skip = len(rest) == 2 and rest[1] == "--skip-harvest"
-        if len(rest) != 1 and not skip:
-            print("usage: agent_freeze.py drop <record-id> [--skip-harvest]",
+        parsed = _parse_drop_args(rest)
+        if parsed is None:
+            print("usage: agent_freeze.py drop <record-id> [--skip-harvest] "
+                  "[--expect-pane %N --expect-standin-pid N]",
                   file=sys.stderr)
             return 2
-        line = drop_record(rest[0], skip_harvest=skip)
+        record_id, skip, expect_pane, expect_pid = parsed
+        line = drop_record(record_id, skip_harvest=skip,
+                           expect_pane=expect_pane,
+                           expect_standin_pid=expect_pid)
         print(line)
         sys.stdout.flush()
         _spawn_context_sweep()          # the last action, never waited for

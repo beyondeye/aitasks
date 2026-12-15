@@ -19,6 +19,7 @@ from agent_launch_utils import (  # noqa: E402
     TmuxLaunchConfig,
     _parse_pane_pid,
     launch_in_tmux,
+    launch_in_tmux_identified,
     launch_window_pane,
     tmux_session_target,
     tmux_window_target,
@@ -152,6 +153,154 @@ class TestLaunchWindowPane(unittest.TestCase):
                                  legacy[:fmt] + legacy[fmt + 1:])
                 self.assertIn("new-window", argv)
                 self.assertIs("-d" in argv, not select_window)
+
+
+class TestLaunchInTmuxIdentified(unittest.TestCase):
+    """`launch_in_tmux_identified` (t2528): `launch_in_tmux` that also returns
+    the pane id, for the pick flows' opt-in frozen drop."""
+
+    def _config(self, **kw):
+        base = dict(session="testsess", window="testwin", new_session=False,
+                    new_window=True, cwd="/p1")
+        base.update(kw)
+        return TmuxLaunchConfig(**base)
+
+    def _run(self, config, out, rc=0, launcher=launch_in_tmux_identified):
+        calls = []
+
+        def fake_run(argv, **kwargs):
+            calls.append(argv)
+            return _FakeRunResult(rc, out, "")
+
+        with patch.object(subprocess, "run", side_effect=fake_run), \
+             patch.object(subprocess, "Popen"):
+            res = launcher("echo hi", config)
+        return res, calls
+
+    def test_window_and_split_argv_match_launch_in_tmux_but_for_the_format(self):
+        for config in (self._config(),
+                       self._config(new_window=False),
+                       self._config(new_window=False, split_before=True,
+                                    split_size=12)):
+            with self.subTest(new_window=config.new_window):
+                (pane, pid, err), calls = self._run(config, "%9\t999\n")
+                self.assertEqual(("%9", 999, None), (pane, pid, err))
+                _res, legacy_calls = self._run(config, "999\n",
+                                               launcher=launch_in_tmux)
+                argv, legacy = calls[0], legacy_calls[0]
+                fmt = argv.index("-F") + 1
+                self.assertEqual("#{pane_id}\t#{pane_pid}", argv[fmt])
+                self.assertEqual("#{pane_pid}", legacy[fmt])
+                self.assertEqual(argv[:fmt] + argv[fmt + 1:],
+                                 legacy[:fmt] + legacy[fmt + 1:])
+                # Same side effects after the launch (the split's select).
+                self.assertEqual(calls[1:], legacy_calls[1:])
+
+    def test_fields_are_validated_on_their_own(self):
+        for out, want in (("%9\t999\n", ("%9", 999)), ("x\t999", (None, 999)),
+                          ("%9\tabc", ("%9", None)), ("", (None, None)),
+                          ("%9\t0", ("%9", None))):
+            with self.subTest(out=out):
+                (pane, pid, err), _ = self._run(self._config(), out)
+                self.assertEqual(want, (pane, pid))
+                self.assertIsNone(err)
+
+    def test_failure_returns_error(self):
+        for config, verb in ((self._config(), "new-window"),
+                             (self._config(new_window=False), "split-window")):
+            with self.subTest(verb=verb):
+                (pane, pid, err), _ = self._run(config, "", rc=1)
+                self.assertEqual((None, None), (pane, pid))
+                self.assertIn(f"tmux {verb} failed (rc=1)", err or "")
+
+    def _new_session(self, *, server_running, reply="%7\t777\n",
+                     new_session_rc=0):
+        """Drive a new-session launch; ``(result, run argvs, Popen argvs)``."""
+        class _FakePopen:
+            returncode = 0
+            stderr = None
+
+            def wait(self):
+                pass
+
+        runs = []
+
+        def fake_run(argv, **kwargs):
+            runs.append([a.decode() if isinstance(a, bytes) else a
+                         for a in argv])
+            if "list-sessions" in runs[-1]:
+                return _FakeRunResult(0 if server_running else 1,
+                                      "main\n" if server_running else "", "")
+            if "new-session" in runs[-1]:
+                return _FakeRunResult(new_session_rc, reply, "")
+            # Anything else (a pane listing) would answer with a hook pane.
+            return _FakeRunResult(0, "%5\t42424\n", "")
+
+        with patch.object(subprocess, "Popen",
+                          return_value=_FakePopen()) as popen, \
+             patch.object(subprocess, "run", side_effect=fake_run), \
+             patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("TMUX", None)
+            res = launch_in_tmux_identified(
+                "echo hi", self._config(new_session=True))
+        popens = [[a.decode() if isinstance(a, bytes) else a
+                   for a in c.args[0]] for c in popen.call_args_list]
+        return res, runs, popens
+
+    def test_new_session_on_a_running_server_is_identified_by_its_reply(self):
+        """The id comes from `new-session -P`'s own reply, never a listing:
+        a hook-split pane would head a listing and outlive the agent (t2528
+        review). The launch is the gateway's attach rung plus `-P -F`."""
+        res, runs, popens = self._new_session(server_running=True)
+        self.assertEqual(("%7", 777, None), res)
+        self.assertFalse(any("list-panes" in a for a in runs), runs)
+        (launch,) = [a for a in runs if "new-session" in a]
+        verb = launch.index("new-session")
+        self.assertEqual(
+            ["new-session", "-d", "-P", "-F", "#{pane_id}\t#{pane_pid}",
+             "-s", "testsess", "-n", "testwin", "-c", "/p1", "echo hi"],
+            launch[verb:])
+        self.assertEqual([], popens, "not the persistent first-server rungs")
+
+    def test_new_session_without_a_server_is_launched_unidentified(self):
+        """No server: the gateway's persistent rungs, whose reply never
+        reaches us — launched, but ``(None, None, None)``, so a drop is
+        withheld; still no pane listing."""
+        res, runs, popens = self._new_session(server_running=False)
+        self.assertEqual((None, None, None), res)
+        self.assertFalse(any("list-panes" in a for a in runs), runs)
+        self.assertFalse(any("new-session" in a for a in runs), runs)
+        self.assertTrue(any("new-session" in a for a in popens), popens)
+        self.assertFalse(any("-P" in a for a in popens), popens)
+
+    def test_new_session_unparseable_reply_withholds_the_identity(self):
+        for reply, want in (("", (None, None)), ("%7\tx", ("%7", None))):
+            with self.subTest(reply=reply):
+                (pane, pid, err), _r, _p = self._new_session(
+                    server_running=True, reply=reply)
+                self.assertEqual(want, (pane, pid))
+                self.assertIsNone(err)
+
+    def test_new_session_refused_on_a_running_server_is_an_error(self):
+        (pane, pid, err), _r, _p = self._new_session(
+            server_running=True, new_session_rc=1, reply="")
+        self.assertEqual((None, None), (pane, pid))
+        self.assertIn("tmux new-session failed (rc=1)", err or "")
+
+    def test_new_session_failure_is_still_an_error(self):
+        class _FailPopen:
+            returncode = 1
+            stderr = None
+
+            def wait(self):
+                pass
+
+        with patch.object(subprocess, "Popen", return_value=_FailPopen()), \
+             patch.object(subprocess, "run"):
+            pane, pid, err = launch_in_tmux_identified(
+                "echo hi", self._config(new_session=True))
+        self.assertEqual((None, None), (pane, pid))
+        self.assertIn("tmux new-session failed", err or "")
 
 
 class TestLaunchInTmuxSplitWindow(unittest.TestCase):
