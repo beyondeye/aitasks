@@ -36,6 +36,10 @@ PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$PROJECT_DIR/tests/lib/asserts.sh"
 # shellcheck source=lib/framework_copy.sh
 . "$PROJECT_DIR/tests/lib/framework_copy.sh"
+# Start from an empty read-only dir, never the invoking one (t1826).
+# shellcheck source=lib/scratch_cwd.sh
+. "$PROJECT_DIR/tests/lib/scratch_cwd.sh"
+enter_scratch_cwd
 
 MARK='.agents/skills/codex_tool_mapping.md'
 FRAG="$PROJECT_DIR/.aitask-scripts/skill_templates/_codex_entry_prereq.md"
@@ -100,7 +104,8 @@ else assert_eq "A scan covered wrappers and stubs" "checked>stubs>0" "checked=$c
 
 echo ""
 echo "--- B: the stub generator ---"
-gen="$("$PROJECT_DIR/.aitask-scripts/aitask_audit_wrappers.sh" render-wrapper agents aitask-pick 2>&1)"
+# The generator resolves its repo root from the cwd (`git rev-parse`), as `ait` runs it.
+gen="$(cd "$PROJECT_DIR" && "$PROJECT_DIR/.aitask-scripts/aitask_audit_wrappers.sh" render-wrapper agents aitask-pick 2>&1)"
 printf '%s\n' "$gen" > "$TMP/gen.md"
 assert_contains "B generator output carries the fragment verbatim" "$(cat "$FRAG")" "$gen"
 frag_line="$(grep -nF "$MARK" "$TMP/gen.md" | head -1 | cut -d: -f1)"
@@ -301,7 +306,7 @@ echo ""
 echo "--- R4: upgrade fixture (install.sh --force, the ait upgrade route) ---"
 STAGE="$TMP/stage"; LIST="$TMP/list"; TARBALL="$TMP/aitasks-test.tar.gz"
 mkdir -p "$STAGE"
-(cd "$PROJECT_DIR" && git ls-files -co --exclude-standard -- \
+(cd "$PROJECT_DIR" || exit 1; git ls-files -co --exclude-standard -- \
     ait CHANGELOG.md .aitask-scripts packaging seed .claude/skills \
     | while IFS= read -r f; do [[ -f "$f" ]] && printf '%s\n' "$f"; done) > "$LIST"
 (cd "$PROJECT_DIR" && tar -cf - -T "$LIST") | tar -xf - -C "$STAGE"

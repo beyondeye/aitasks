@@ -19,6 +19,10 @@ PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$PROJECT_DIR/tests/lib/asserts.sh"
 # shellcheck source=lib/proc_fixtures.sh
 . "$PROJECT_DIR/tests/lib/proc_fixtures.sh"
+# Start from an empty read-only dir, never the invoking one (t1826).
+# shellcheck source=lib/scratch_cwd.sh
+. "$PROJECT_DIR/tests/lib/scratch_cwd.sh"
+enter_scratch_cwd
 PASS=0; FAIL=0; TOTAL=0
 
 WRAPPER="$PROJECT_DIR/tests/run_shell_test.sh"

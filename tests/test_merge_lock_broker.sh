@@ -749,7 +749,9 @@ new_sync_repo() {
         git remote add origin ../o.git
         git push -q origin main release
         git fetch -q origin
-        cd .. && git clone -q o.git w && cd w || exit 1
+        cd .. || exit 1
+        git clone -q o.git w || exit 1
+        cd w || exit 1
         git config user.email t@t; git config user.name t
         git checkout -q release; git checkout -q main
     ) >/dev/null 2>&1
@@ -757,7 +759,7 @@ new_sync_repo() {
 }
 # advance <base> <branch> <name> — one new commit on origin/<branch>, via w.
 advance() {
-    ( cd "$1/w" && git checkout -q "$2" && git pull -q --ff-only origin "$2" &&
+    ( cd "$1/w" || exit 1; git checkout -q "$2" && git pull -q --ff-only origin "$2" &&
       printf '%s\n' "$3" > "$3.txt" && git add -A && git commit -qm "$3" &&
       git push -q origin "$2" ) >/dev/null 2>&1
 }
@@ -793,7 +795,7 @@ assert_eq "S1: no private ref left behind" "0" "$(sync_refs "$L")"
 echo "--- Case S2: already up to date / local ahead ---"
 out="$(broker "$L" "$AS1" sync-target 901 release)"
 assert_eq "S2: a second run is SYNC_UP_TO_DATE" "SYNC_UP_TO_DATE:$tip" "$out"
-( cd "$L" && git checkout -q release && printf 'loc\n' > loc.txt && git add -A &&
+( cd "$L" || exit 1; git checkout -q release && printf 'loc\n' > loc.txt && git add -A &&
   git commit -qm loc && git checkout -q main ) >/dev/null 2>&1
 ahead="$(rev "$L" refs/heads/release)"
 out="$(broker "$L" "$AS1" sync-target 901 release)"
@@ -844,7 +846,8 @@ SB6="$(new_sync_repo s6)"; L6="$SB6/l"
     git checkout -q -b side main; printf 'side\n' > f.txt; git commit -qam side
     git checkout -q main
     git worktree add -q ../lw release
-    cd ../lw && git rebase side
+    cd ../lw || exit 1
+    git rebase side
 ) >/dev/null 2>&1
 advance "$SB6" release r2
 before="$(rev "$L6" refs/heads/release)"
@@ -933,7 +936,7 @@ new_wt_repo() {
     ( cd "$r" && git worktree add -q "$r/aiwork/tclean" aitask/tclean ) >/dev/null 2>&1
     printf '%s' "$r"
 }
-root_dirty() { ( cd "$1" && git status --porcelain -uno | grep -c . || true ); }
+root_dirty() { ( cd "$1" || exit 1; git status --porcelain -uno | grep -c . || true ); }
 
 echo "--- Case H0: control - finish with a repair left in the root strands it ---"
 free_lock
@@ -993,7 +996,7 @@ assert_contains "H3: refused as an apply failure" "REPAIR_APPLY_FAILED:" "$out"
 assert_file_exists "H3: ...naming a patch that exists" "${out##*:}"
 assert_eq "H3: the root keeps the repair" "repaired" "$(cat "$RH3/shared.txt")"
 # never rolled back: the count reports what the failed apply left in the tree
-h3_left="$( cd "$RH3/aiwork/tclean" && git status --porcelain --untracked-files=all -- shared.txt | grep -c . || true )"
+h3_left="$( cd "$RH3/aiwork/tclean" || exit 1; git status --porcelain --untracked-files=all -- shared.txt | grep -c . || true )"
 h3_n="${out#REPAIR_APPLY_FAILED:}"; h3_n="${h3_n%%:*}"
 assert_eq "H3: the verdict's count matches the worktree state" "$h3_left" "$h3_n"
 assert_eq "H3: the 3-way conflict is reported and left in place, not deleted" "1" "$h3_n"

@@ -32,6 +32,9 @@ TOTAL=0
 . "$PROJECT_DIR/tests/lib/asserts.sh"
 # sed_inplace: BSD/macOS sed needs a suffix argument for -i (shell conventions).
 . "$PROJECT_DIR/.aitask-scripts/lib/terminal_compat.sh"
+# Start from an empty read-only dir, never the invoking one (t1826).
+. "$PROJECT_DIR/tests/lib/scratch_cwd.sh"
+enter_scratch_cwd
 
 ROOT="$(mktemp -d)"
 trap 'rm -rf "$ROOT"' EXIT
@@ -66,7 +69,7 @@ setup() {
     git init --quiet --bare -b main "$ROOT/origin.git"
     git clone --quiet "$ROOT/origin.git" "$SEED" 2>/dev/null
     (
-        cd "$SEED"
+        cd "$SEED" || exit 1
         echo base > code.txt && git add . && git commit --quiet -m init && git push --quiet origin main
         git checkout --quiet --orphan aitask-data && git rm -rq --quiet -f . && mkdir -p aitasks/t5 aiplans/p5
         echo "status: Implementing" > aitasks/t1_x.md; echo "# plan t1" > aiplans/p1_x.md
@@ -134,7 +137,8 @@ publish_all() { git -C "$L" push --quiet origin main; git -C "$D" push --quiet o
 # seed_data <cmds>: run <cmds> in the seed clone on the current remote aitask-data, then push.
 seed_data() {
     (
-        cd "$SEED" && git fetch --quiet origin && git checkout --quiet aitask-data
+        cd "$SEED" || exit 1
+        git fetch --quiet origin && git checkout --quiet aitask-data
         git reset --quiet --hard origin/aitask-data
         eval "$*"
         git push --quiet origin aitask-data
@@ -312,7 +316,8 @@ assert_eq "S: refuses a directory at the destination" "PLAN_COPY_FAILED:write_fa
 assert_eq "S: nothing was moved inside that directory" "0" "$(ls -A "$ROOT/adir" | wc -l | tr -d ' ')"
 # A tip whose plan path is a tree, not a file.
 (
-    cd "$SEED" && git checkout --quiet main && git checkout --quiet -b treeplan
+    cd "$SEED" || exit 1
+    git checkout --quiet main && git checkout --quiet -b treeplan
     mkdir -p .aitask-data-updated/plan_t3.md && echo x > .aitask-data-updated/plan_t3.md/x
     git add -A && git commit --quiet -m "tree at the plan path" && git push --quiet origin treeplan
 )
