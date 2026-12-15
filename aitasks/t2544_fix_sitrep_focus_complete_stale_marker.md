@@ -1,7 +1,7 @@
 ---
 priority: medium
 effort: low
-depends: []
+depends: [t2520_2]
 issue_type: bug
 status: Ready
 labels: [sitrep]
@@ -9,7 +9,7 @@ gates: [risk_evaluated]
 anchor: 2416
 followup_kind: upstream_defect
 created_at: 2026-12-15 12:09
-updated_at: 2026-12-15 12:09
+updated_at: 2026-12-15 12:32
 ---
 
 ## Origin
@@ -33,3 +33,11 @@ Line numbers are those of commit b0a2cf3c8.
 ## Suggested fix
 
 Run `complete`'s checks and its marker write inside `_locked_binding`, which takes the record's focus lock and checks the binding again under it; a lock timeout should be a refusal like `note`'s `busy_review`. Bound the digit runs in `LINES_RE`, `SEGMENT_RE` and `ITEM_RE`, so oversized numbers are usage errors. `FocusLockTests` in `tests/test_sitrep_focus.py` has the stale-writer tests and controls to copy.
+
+## Coordination with t2520
+
+Order: t2520_2, then this task, then t2520_3 (enforced by `depends`).
+
+- **t2520_2** (`>a` in the sitrep skill) is written against today's `complete`, which has no lock refusal. This task lands after it, so this task owns the skill change: if `complete` gains a busy refusal, add its handling to `>a` in `.claude/skills/aitask-sitrep/SKILL.md.j2`, regenerate the goldens, and extend `tests/test_sitrep_skill_contract.sh`. Re-read the `complete` step there first, because t2520_2 rewrites the text around it.
+- **t2520_3** (manual verification) checks `REVIEWED:done` after a live review, so it waits for this task and tests the fixed `complete`.
+- **t2545** removes lock files when a record is deleted. If `complete` takes the focus lock by then, its held-lock argument must cover `complete` too.

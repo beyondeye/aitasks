@@ -1,16 +1,16 @@
 ---
 priority: medium
 effort: medium
-depends: [t2520_2]
+depends: [t2520_2, t2544]
 issue_type: manual_verification
 status: Ready
 labels: [verification, manual]
-verifies: [2520_1, 2520_2]
+verifies: [t2520_1, t2520_2]
 premise_baseline: 4952425ef3934e04d6ab39643c51fb35ce8b0f6d @ 2026-12-14 15:43
 anchor: 2416
 followup_kind: manual_verification
 created_at: 2026-12-14 15:43
-updated_at: 2026-12-14 15:43
+updated_at: 2026-12-15 12:32
 ---
 
 ## Manual Verification Task
