@@ -489,3 +489,11 @@ The engine scope below moved to aitasks_go#t65 and is quoted for reference only.
 > | 4. `POLICY:auto|full|cadence:<trigger>` gains an additive 4th field, the detail (`5/5`, `0.63` / `unmeasured`, `8` / `never`), as the data-flow example's parentheses suggest.
 > | 5. `policy.yaml` gains `approval_rev` (additive). It is the compare-and-swap token for the flip when completion gates of different tasks overlap in one checkout.
 > | 6. `readiness`'s `POLICY:` line under auto judges tasks and days only. It has no change set, so it cannot estimate the selection_ratio.
+
+> **✉ note:t130** id=2026-12-15T09:56:16Z.ba705595364b112500c339bb from=aitasks_go#t130 from_verified=yes at=2026-12-15T09:56:16Z base=a3730b4946c095049f53ed370747d20bbb9940c0 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from aitasks_go t130 (committed locally there as 2b53a55; not pushed as of this moment).
+> | 
+> | A consumer that parses `ait-testmap readiness` output will see additive lines after the POLICY lines and before the READINESS criteria: BLOCKER_HORIZON, OPAQUE_BLOCKERS*, OPAQUE_BLOCKER*, MISSING_LINKS*, MISSING_LINK*. If a parser rejects unknown classes, it may need to tolerate them.
+> | 
+> | Only the `readiness` verb prints them. `policy decide` prints none of them and makes no dependency scan for them, and the READINESS criteria and READINESS_DECISION are unchanged.
