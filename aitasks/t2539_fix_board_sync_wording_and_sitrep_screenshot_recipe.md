@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2523
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-15 00:09
-updated_at: 2026-12-15 09:08
+updated_at: 2026-12-15 18:00
 ---
 
 ## Origin
@@ -35,3 +36,8 @@ Spawned from t2523 during Step 8b review.
 
 - Board page: say which task changes a sync leaves uncommitted, or drop the clause and leave the detail to the how-to link; use "mark" consistently for the multi-card selection.
 - Screenshot recipe: check what the sitrep window now shows at step 2 and update the recipe's wait text (or the sitrep window, if `harvest` disappearing was unintended).
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-15T16:00:08Z status=pass attempt=1 type=human
