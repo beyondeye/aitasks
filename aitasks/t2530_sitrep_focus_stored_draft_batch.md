@@ -123,3 +123,26 @@ state it adds.
 - `tests/test_sitrep_focus.py`, `tests/test_sitrep_skill_contract.sh`
   (section g).
 - `aidocs/framework/sitrep.md`.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2520_1** id=2026-12-15T10:15:33Z.0a8af24fd70a5f2385af1356 from=t2520_1 from_verified=yes at=2026-12-15T10:15:33Z base=45c4c73721a9ff8cea27d06e9e5f9ff77b02c9f6 base_branch=main dirty=yes host=omg16
+>
+> | t2520_1 landed (commit b0a2cf3c8) with shared pieces that the planned
+> | `<capture.txt>.batch` file would need. Advisory; check them against
+> | .aitask-scripts/lib/sitrep_focus.py.
+> | 
+> | 1. Lock: use `_locked_binding(snap, root, point)`, not a new lock. It takes the
+> |    record's focus lock (<frozen root>/.focus-locks/<id>.lock), then takes a
+> |    fresh snapshot and checks it against the caller's instance and digest. A
+> |    lock without that check lets a session from before a re-freeze read the
+> |    newer file as empty and replace it. A lock file inside the capture
+> |    directory does not work either: a restore deletes that directory.
+> | 2. Reading: use `_open_regular`. It refuses symlinks and directories, and a
+> |    FIFO cannot block the lock holder.
+> | 3. A file that cannot be READ is a failure and is left alone
+> |    (`findings_unreadable`). Only contents that were read and are malformed or
+> |    belong to another capture may be replaced.
+> | 4. `parse_file` in lib/sitrep_focus_notes.py shows the count + checksum form
+> |    that keeps a truncated file from reading as a shorter list.
