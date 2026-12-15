@@ -622,3 +622,46 @@ record it in Final Implementation Notes and send a second note.
 ### Planned mitigations
 - timing: after | name: sitrep_focus_lock_prune | type: enhancement | priority: low | effort: low | inline_risk: medium | added_complexity: low | addresses: code-health — focus lock files under <frozen root>/.focus-locks/ are never removed, one empty file per reviewed record | desc: remove a record's focus lock file (<frozen root>/.focus-locks/<id>.lock, written by lib/sitrep_focus.py) when the record itself is deleted (agent_sessions drop / purge), never on restore or re-freeze; show why a lock still held at that moment cannot let a writer replace newer coverage (the record is gone, so the re-check under the lock fails), and test it
 - timing: post-phase | name: real_capture_served_prefix_smoke | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: goal-achievement — served-prefix / segment-cursor math on real wide-line captures could refuse a legitimate note | desc: in-process smoke over scratch copies of the 5 largest real frozen captures plus the one with the longest line, under the helper-default and the skill's read budgets: after every chunk, served_prefix equals the chunk's next cursor and the shared validator accepts it as --through; segment coverage reported per budget
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-15 11:33)
+- **Requested by user:** five review concerns on `lib/sitrep_focus.py`. Each was reproduced by a failing regression test before it was fixed; all five were valid.
+- **Changes made:**
+  1. *Read failure replaced the findings list (high).* `read_findings` now raises `FOCUS_FAILED:<id>|findings_unreadable:<err>` when the file exists but cannot be read; `note` writes nothing, `notes` fails the same way, `show` prints `NOTED:unreadable`. Contents that were read and are malformed or stale are still discarded and replaceable.
+  2. *Redirected `.focus-locks` (high).* `_focus_lock` opens the directory with `O_DIRECTORY | O_NOFOLLOW`, uses `fchmod`, and creates the lock file relative to that descriptor. A symlinked directory gives `ledger_unwritable` / `findings_unwritable`, and its target is untouched.
+  3. *Redirected `sources/` (medium).* `_retained_bytes` opens `sources/` without following a symlink and the file through that descriptor, and checks the opened file is regular. `O_NONBLOCK` keeps a FIFO from blocking it.
+  4. *Oversized pointer numbers (low).* More digits than any retained file has lines is `pointer_unreadable`, before `int()`.
+  5. *Infinite lock timeout (low).* `_lock_timeout` needs a finite positive value, else the default.
+- **Files affected:** `.aitask-scripts/lib/sitrep_focus.py`, `tests/test_sitrep_focus.py` (6 new tests), `aidocs/framework/sitrep.md`.
+- **Concern resolutions:** documentation of 1, 2 and 3 fixed in `aidocs/framework/sitrep.md`, "Focused review of one frozen agent"; 4 and 5 need no documentation change.
+
+### Change Request 2 (2026-12-15 11:56)
+- **Requested by user:** one review concern (low): a FIFO at the findings path made `note` wait while it held the focus lock, so a competing `read` was `ledger_unwritable:busy`. Reproduced (the new test timed out) before the fix.
+- **Changes made:** one helper, `_open_regular` (`O_NOFOLLOW | O_NONBLOCK`, then a regular-file check on the open descriptor), now opens the findings file, the retained evidence file and the coverage ledger. A FIFO, directory or symlink at the findings path is `findings_unreadable` and is left alone. The ledger was included because `note` reads it under the same lock; a ledger that is not a regular file still reads as no coverage, and the next `read` replaces it.
+- **Files affected:** `.aitask-scripts/lib/sitrep_focus.py`, `tests/test_sitrep_focus.py` (1 new test), `aidocs/framework/sitrep.md`.
+- **Concern resolutions:** documented in `aidocs/framework/sitrep.md`, the findings list's *Integrity* point.
+
+## Final Implementation Notes
+
+- **Actual work done:** `ait sitrep focus` gained `note`, `notes` and `locate`, and `show` prints `NOTED:`. The findings format, limits, validation and paging are in the new pure module `lib/sitrep_focus_notes.py`. `lib/sitrep_focus.py` owns the files, the record-keyed lock (`<frozen root>/.focus-locks/<id>.lock`), `_locked_binding` (lock, then a fresh snapshot checked against the caller's binding) for both the ledger and the findings file, `served_prefix`, the shared `valid_cursor`, and the `locate` matching. Docs: three bullets in `aidocs/framework/sitrep.md`. Tests: 41 new ones in `tests/test_sitrep_focus.py` (106 in the file, all passing); `tests/test_sitrep_skill_contract.sh` passes unchanged (277).
+- **Deviations from plan:**
+  - The plan said every consumer of `focus show` was key-based. `ContractE2ETests.test_full_sequence` held a list of every allowed output line, so `NOTED` was added to it.
+  - Finding text also refuses U+2028 / U+2029 (`text_control`): many readers split lines on them.
+  - After review: `findings_unreadable:<err>` and `NOTED:unreadable` are new outputs, and an OS read failure is no longer treated as a discardable list. See Post-Review Changes.
+  - `notes --from` on a discarded list pages it as an empty list without a `FINDINGS_DISCARDED:` line, as the wire block shows. Only the metadata form names the reason.
+- **Issues encountered:** none beyond the review findings above. Each was reproduced by a failing test before it was fixed.
+- **Key decisions:**
+  - The `--findings-file` input is read before the lock is taken, so waiting on stdin never holds it. An unreadable input file is a usage error (exit 2).
+  - A findings file whose `through=` is not a valid cursor of the bound capture is `unreadable`, even with a correct checksum.
+  - A `.reviewing` ledger that cannot be read still reads as no coverage and is replaced by the next `read`. Losing it only costs reading the capture again.
+- **Post-phase smoke `real_capture_served_prefix_smoke`:** passed. 61 frozen captures on the machine; the 5 largest were walked (782,491 to 1,187,636 bytes; 8,564 to 12,933 lines) under 300/32768 and 400/24576, 10 walks, 29 to 52 chunks each. After every chunk `served_prefix` equalled the chunk's `next` and `valid_cursor` accepted it. The capture with the longest line (687 bytes) was already one of the five. **No real walk produced a segment chunk under either budget**, so for both budgets this smoke is whole-line evidence only. The segment evidence is the committed synthetic walk (`NotesUnitTests.test_every_chunk_end_is_a_valid_note_cursor`). The smoke ran once, before the review fixes; those did not touch chunking, `served_prefix` or `valid_cursor`.
+- **Documentation review:** `aidocs/framework/sitrep.md`: level=findings:1 (no `depth`, like every page under `aidocs/framework/`; left as it is), prose=findings:1 (only this task's bullets were checked, the rest predates the task; left as it is), reader=not-run(untagged), claims=ok. No page was deleted or renamed.
+- **Upstream defects identified:**
+  - `.aitask-scripts/lib/sitrep_focus.py:1055 — write_marker / cmd_complete write the .reviewed marker from a snapshot taken before the write and without the focus lock, so a stale complete can replace a newer review's marker (it then reads REVIEWED:stale and complete must be run again)`
+  - `.aitask-scripts/lib/sitrep_focus.py:1406 — retain --lines and complete --items (line 1443) call int() on an unbounded digit string, so a number over 4300 digits ends in a ValueError traceback instead of a refusal`
+- **Notes for sibling tasks:**
+  - t2520_2 was sent two notes with the wire changes: the outcomes after a `read` chunk, the wider `pointer_unreadable`, the count and checksum discard, `findings_unreadable`, `NOTED:unreadable`, and U+2028 / U+2029.
+  - `findings_discarded` / `FINDINGS_DISCARDED` means the next `note --after none` replaces the list. `findings_unreadable` means stop and report: the stored findings may be intact.
+  - `walk_page` in `tests/test_sitrep_focus.py` is the reference rule for accepting a page. The skill text should state the same rule.
+  - Resume from `notes` `through=`, never from the ledger. On `not_served|…|served=<S>`, read again from `<S>` without a note in between, then repeat the same note.
