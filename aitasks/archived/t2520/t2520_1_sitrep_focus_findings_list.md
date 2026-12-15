@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: enhancement
-status: Implementing
+status: Done
 labels: [sitrep]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -17,7 +17,8 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2416
 implemented_with: claudecode/fable5_2
 created_at: 2026-12-14 15:41
-updated_at: 2026-12-15 12:10
+updated_at: 2026-12-15 12:15
+completed_at: 2026-12-15 12:15
 ---
 
 ## Context
@@ -382,3 +383,14 @@ the deviation in this task's Final Implementation Notes **and** send a note to
 > **✅ gate:plan_approved** run=2026-12-15T07:53:44Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-15T10:02:23Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-15T10:10:13Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:ffeee6c47e261198
+
+> **✅ gate:risk_evaluated** run=2026-12-15T10:10:13Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2520_1/risk_evaluated_2026-12-15T10:10:13Z-risk_evaluated-a1.log`
