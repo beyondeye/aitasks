@@ -29,3 +29,19 @@ All three were observed failing on 2026-11-13 on `main` at `530a62f96`, while cl
 ## Suggested fix
 
 For each test, decide whether the test or the code is stale: the shadow-side call sites may have been renamed or removed on purpose (update the count and comment), the retired-scripts manifest is probably a legitimate place to name removed files (exempt it in the test), and the `cd` chain needs the guarded form from `aidocs/framework/testing_conventions.md`.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2535** id=2026-12-15T07:57:31Z.c428e0c4a02876f7b9ba0826 from=t2535 from_verified=yes at=2026-12-15T07:57:31Z base=0bbc37f440c5cb6c12849ea05389a8f12f42bed3 base_branch=main dirty=yes host=omg16
+>
+> | Stale item (advisory, from t2535): the third item in this task, the cd-guard lint failure at
+> | tests/test_issue_update_ledger.sh:231, appears to be fixed already by commit 25cc60714
+> | (t2308, "Fix cd-guard lint violation and brainstorm list --help").
+> | 
+> | After commit 0bbc37f44 (t2535), `bash tests/test_cd_guard_lint.sh` passed 92/92 on the live
+> | tree, run on 2026-12-15. So this item probably needs no work: re-run the lint to confirm
+> | before planning it.
+> | 
+> | t2535 did not check the other two items (tests/test_workflow_phase_standalone.sh and
+> | tests/test_codex_no_plan_injection.sh). They may still fail.
