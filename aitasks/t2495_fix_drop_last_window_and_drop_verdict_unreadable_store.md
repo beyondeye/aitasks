@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2462
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-11 14:57
-updated_at: 2026-12-14 13:29
+updated_at: 2026-12-15 12:39
 ---
 
 ## Origin
@@ -40,3 +41,8 @@ drop removes a **window** (`kill-window`) instead of panes, so its removal set i
 
 1. drop: compute `keepalive_needed` over drop's removal set before the `kill-window` dispatch, wrap the kill, the helper sweep and the `drop` write in `keepalive_start` / `finally: keepalive_stop`, and add a live case mirroring close's case 9 (with its control).
 2. Poll verdicts: read through `read_record_strict` (or an equivalent strict read) so an unreadable store is "unknown / keep polling", never "dropped".
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-15T10:39:33Z status=pass attempt=1 type=human
