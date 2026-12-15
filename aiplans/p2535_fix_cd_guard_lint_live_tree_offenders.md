@@ -78,3 +78,18 @@ Commit with `bug: Fix cd-guard lint live-tree offenders (t2535)`, then archive p
 
 ### Goal-achievement risk: low
 - None identified.
+
+## Final Implementation Notes
+
+- **Actual work done:** All planned cd-guard fixes (sections A/B) applied as written, including the separate `git clone -q o.git w || exit 1` guard at `test_merge_lock_broker.sh` (review concern 1). `enter_scratch_cwd` added to `test_codex_entrypoints_tool_mapping.sh`, `test_tmpdir_guard.sh` and `test_web_merge_cleanup.sh`, with a `# shellcheck source=lib/scratch_cwd.sh` directive in the two files that already use source directives.
+- **Deviations from plan:** One extra edit. With `enter_scratch_cwd` in place, `test_codex_entrypoints_tool_mapping.sh` section B failed 3/43. Its generator, `aitask_audit_wrappers.sh render-wrapper`, finds its repo root with `git rev-parse --show-toplevel` on the cwd. So the test had silently depended on being started from inside the repo, which is exactly the hidden cwd dependency the helper is meant to remove. The fix runs the generator as `ait` does, `$(cd "$PROJECT_DIR" && …)`, an accepted subshell-andchain. After the fix the file passes 43/43.
+- **Issues encountered:** none beyond the above.
+- **Key decisions:** The cd failures at L936/L996 of the broker test now exit the subshell with status 1 rather than falling through to `|| true` with status 0. The output stays empty, and callers read only the output.
+- **Documentation review:** No documentation changed. Three pages from another session's monitor/shadow work (`aidocs/framework/shadow_agent.md`, `website/content/docs/tuis/minimonitor/reference.md`, `website/content/docs/tuis/monitor/reference.md`) were classified `UNKNOWN` and excluded at the user's Doc scope answer. The doc set was empty.
+- **Upstream defects identified:** None
+- **Verification:** `cd_guard_scan.py --check` and `--helper-order` both exit 0, and `test_cd_guard_lint.sh` passes 92/92. Each touched test was compared against a baseline taken before the edits:
+  - `test_web_merge_cleanup.sh`: 151/151 before and after.
+  - `test_merge_lock_broker.sh`: 260/260 before and after.
+  - `test_codex_entrypoints_tool_mapping.sh`: 43/43 before and after.
+  - `test_tmpdir_guard.sh`: 279/279 before and after.
+  - Shellcheck: no new findings except one SC1091 "not following" note for each added source line.
