@@ -13,8 +13,9 @@ premise_baseline: 72eef9496bd32d6c219fa912e8dd5dc548e7f096 @ 2026-12-13 23:45
 file_references: [.aitask-scripts/monitor/shared_server_option.py, aidocs/benchmarks/monitor_cpu/results_t2445.md]
 assigned_to: dario-e@beyond-eye.com
 anchor: 2034
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-13 23:45
-updated_at: 2026-12-14 15:12
+updated_at: 2026-12-15 17:56
 ---
 
 ## Context
@@ -74,3 +75,8 @@ per server tick and carry them in the stream each client already receives.
   implementation, both workloads, matched windows
   (`run_matrix.py --only-extra --extra <rounds>`, `summarize.py --groups
   --pair`). Report the saving against the `a3f,a3k` bound.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-15T15:56:24Z status=pass attempt=1 type=human
