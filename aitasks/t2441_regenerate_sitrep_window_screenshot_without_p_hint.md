@@ -12,8 +12,9 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2418
 followup_kind: carry_over
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-07 11:48
-updated_at: 2026-12-14 18:47
+updated_at: 2026-12-15 17:43
 ---
 
 ## Context
@@ -68,3 +69,8 @@ Replay `sitrep_window` through the `aitask-docs-screenshots` review/apply flow (
 > | As t2513's note said, the likely next step is still recipe repair: find the route again and save it with `--replace`. The PNG fallback is not the fix.
 
 > **👁 note:read** id=2026-12-14T16:46:57Z.7c389b7bf1dea79562456734 by=t2441 at=2026-12-14T16:46:58Z mode=explicit ids=2026-12-13T20:57:19Z.102a375dc53827bd252d7295,2026-12-14T16:38:49Z.751f72528051c5c0887920a1
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-15T15:43:13Z status=pass attempt=1 type=human
