@@ -5,7 +5,7 @@ risk_goal_achievement: medium
 effort: high
 depends: []
 issue_type: feature
-status: Implementing
+status: Done
 labels: [task-workflow, git]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -16,7 +16,8 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 600
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-13 17:53
-updated_at: 2026-12-14 11:22
+updated_at: 2026-12-15 12:15
+completed_at: 2026-12-15 12:15
 ---
 
 ## Context
@@ -124,3 +125,14 @@ one slice of it. The rules every slice must respect:
 > **✅ gate:review_approved** run=2026-12-14T16:07:57Z status=pass attempt=1 type=human
 
 > **✅ gate:merge_approved** run=2026-12-15T07:09:00Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-15T10:13:06Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:f6683bfa59254dfc
+
+> **✅ gate:risk_evaluated** run=2026-12-15T10:13:06Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2510_1/risk_evaluated_2026-12-15T10:13:06Z-risk_evaluated-a1.log`

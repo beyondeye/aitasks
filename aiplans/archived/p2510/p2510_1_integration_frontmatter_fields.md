@@ -927,3 +927,24 @@ At Step 8e, offer `/aitask-note` to:
   `.aitask-scripts/aitask_update.sh`, `aidocs/framework/aitasks_extension_points.md`,
   `tests/test_integration_fields_roundtrip.sh`.
 - **Measurement:** unchanged, 1324 task files, 13 on the parser route, 0 refused.
+
+### Post-merge verification (2026-12-15)
+
+- Merged into `main` at `45c4c7372` through the broker, after `main` had moved
+  on by t2523 (five priority levels; 10 shared files), t2535, t2526, t2462_2,
+  t2502, t2520_1. The texts merged cleanly; the combined tree was tested under
+  the held reservation.
+- Gates: `risk_evaluated` pass. On the merged tree:
+  `test_integration_fields_roundtrip.sh`, `test_integration_fields_sync.sh`,
+  premise-baseline (field + seeding), `test_plan_approved_at_roundtrip.sh`,
+  `test_agent_instructions.sh`, `test_sync_branch_mode_automerge.sh` (171/171),
+  t2523's `test_priority_five_levels.sh`, `test_task_levels.sh` (36/36),
+  `test_ls_display_and_filters.sh` all pass; pytest
+  `test_integration_fields_board_roundtrip.py` + `test_aitask_merge.py` +
+  `test_board_persistence_seam.py` 168 passed, `test_board_priority_cycle.py` +
+  `test_roadmap_policy.py` 78 passed. `shellcheck -S warning`: only the
+  pre-existing SC2034 (`ORIGINAL_ARGS`) in `aitask_update.sh`.
+- The Step 9 merge was first blocked (`DIRTY_TREE`) by other sessions'
+  uncommitted root files; it ran once those were committed, the last being the
+  `ait setup`-written `[mcp_servers.aitask_questions]` registration in
+  `.codex/config.toml`, committed at the user's request (`88025c004`).
