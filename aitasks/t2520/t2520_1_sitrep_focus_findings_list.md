@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2416
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-14 15:41
-updated_at: 2026-12-14 16:05
+updated_at: 2026-12-15 09:53
 ---
 
 ## Context
@@ -371,3 +372,8 @@ Steps and tests (from the approved plan):
 implementation has to deviate from any output line or refusal reason, record
 the deviation in this task's Final Implementation Notes **and** send a note to
 `t2520_2` (`./ait note 2520_2 --from 2520_1 --text "…"`).
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-15T07:53:44Z status=pass attempt=1 type=human
