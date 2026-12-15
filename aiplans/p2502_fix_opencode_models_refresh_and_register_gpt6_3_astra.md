@@ -502,3 +502,15 @@ for each edge.
 
 ### Planned mitigations
 - timing: pre-phase | name: real_api_fixture | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: test canned API JSON drifting from the real model.list shape | desc: capture a sanitized real opencode v2.5.1 model.list response (6.3 Astra entries, headers/settings stripped) as the discovery test's canned data
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-15 08:00)
+- **Requested by user:** four review concerns (receipt/dump output aliasing, seed-callback ordering, a `--sync-seed` receipt without `seed/`, null-vs-absent in the field report), each verified before editing.
+- **Resolutions (each item verified, all four valid):**
+  1. **Output aliasing — fixed.** `refuse_output_alias` refuses a `--write-receipt` path aliasing the registry, seed or `--from-discovery` file, and a `--dump-discovery` path aliasing the registry or seed. It catches the same inode (`-ef`: hard links, symlink targets), the same physically resolved path (`..`, symlinked dirs, an absent seed path), and output paths that are a symlink, a directory, or in a missing directory. It runs before anything is written. Covered by discovery T19 (16 refusal routes, discovery file byte-checked).
+  2. **Seed callback order — fixed.** `seed_publish_ok` now hashes the live seed first and compares the registry last, so the hash work never sits between the registry compare and the rename. Covered by collision T19 (a new `cp`-wrapper injection point `INJECT_AT=seedcheck`); a mutant with the old order exits 0 and installs the stale seed, as reported.
+  3. **Reviewed seed without `seed/` — fixed.** `--write-receipt` / `--receipt` with `--sync-seed` refuse up front when `seed/` is missing (no receipt written, nothing published); a `seed/` that disappears mid-publish marks the publication incomplete (non-zero). Unreviewed `--sync-seed` keeps its warn-and-exit-0 behaviour. Covered by discovery T20.
+  4. **Null vs absent — fixed.** `field_report` compares key presence and value and prints `(absent)` for a missing key (also for status/notes). Covered by discovery T21.
+- **Changed files:** `.aitask-scripts/aitask_opencode_models.sh`, `tests/test_opencode_models_discovery.sh`, `tests/test_opencode_models_collision.sh`, `aidocs/framework/model_reference_locations.md` (line reference 173 → 226).
+- **Verification:** all five suites pass (222 + 35 + 23 + 86 + 138); a combined mutant reverting fixes 1, 3 and 4 fails T19/T20/T21 (38 assertions); shellcheck clean. The published registry/seed are unaffected (none of the fixes changes the rendered bytes).
