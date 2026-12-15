@@ -99,6 +99,7 @@ macos
 manual
 manual_verification
 memories
+merge-broker
 metadata
 metrics
 minimonitor
