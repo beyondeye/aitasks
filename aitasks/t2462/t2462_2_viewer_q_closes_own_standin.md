@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2462
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-09 12:55
-updated_at: 2026-12-14 13:30
+updated_at: 2026-12-15 09:09
 ---
 
 ## Context
@@ -59,3 +60,8 @@ This is the second child of t2462. Today, `q` in a frozen-agent viewer (`ait fro
 
 - `python3 -m pytest tests/test_frozenagent_app.py`. Every row of the table is covered, plus a mid-poll unreadable store, a concurrent restore, and `FooterCopyKeysTests` unchanged.
 - Live: `send-keys q` in a real viewer removes the viewer and its minimonitor; the record is `frozen` with an empty `pane_id`; reconcile does not resurrect it; reopen brings it back.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-15T07:09:45Z status=pass attempt=1 type=human
