@@ -92,6 +92,49 @@ this skill.
 - This change applies to all task-workflow profiles, and regenerating the
   goldens and prerenders is part of it (`skill_authoring_conventions.md`).
 
+## Coordination with sitrep (avoid duplicate work)
+
+The "what comes next in the trail" question already belongs to sitrep. The
+workflow block must be a thin, one-shot report that feeds sitrep. It must not be
+a second trail tracker. What sitrep already does (checked 2026-12-15):
+- **Harvest** (`lib/sitrep_harvest.py`, `TRAIL_RE` / `trail_handles`) scans a
+  finished agent's closing output for `art:trail-…` handles. It proposes one
+  trail watch per handle ("Trail <HANDLE>: follow its next wave"), and nothing
+  for a handle that is already watched.
+- **Refresh** (`lib/sitrep_refresh.py`, `trail_verdict` and `check_trail`)
+  re-checks every watched trail: "next wave k/N" plus its drift.
+- **Skill** (`aitask-sitrep/SKILL.md.j2`, the trail evidence step) runs
+  `membership` and then `critical-path --trail <h> --highlight <ids>`. The
+  latter already emits `FRESHNESS:`, `NEXT:<ref>|<waves>|<freshness>` and a
+  `released=` count (tasks unblocked by the highlighted ones).
+
+Rules for this task:
+1. **No new "next" logic.** The workflow block is built from `membership` plus
+   `critical-path --highlight <archived id>`, the same primitives and verdicts
+   sitrep uses. Do not compute next members or drift a second way. If
+   `critical-path` cannot answer "what does archiving X release / what is next
+   in X's wave" in the needed form, extend that verb, which both consumers then
+   share. Do not write a workflow-only variant.
+2. **Print the trail handle verbatim** (`art:trail-…`) in the block, so sitrep
+   harvest picks it up as it does any closing-message handle. Check that the
+   block lands inside the passage harvest reads. Also check that re-archiving
+   members of an already-watched trail stays silent (`TRAIL_WATCHED` means no
+   new proposal), so the workflow adds no sitrep noise.
+3. **The workflow never writes sitrep state.** It does not create or update
+   items or watches; tracking, advice and ranking remain sitrep's.
+4. **One owner for the `aitask_trail_gather.sh` protocol docs.** Part 2 makes
+   the `ait trail` command help and the `aitask-trail` skill the owner of the
+   `membership` / `critical-path` protocol. t2470 item 6 (sitrep documents
+   "another skill's tool") then points sitrep at that owner. Agree with t2470
+   which task moves the sitrep text, so it is not done twice. A note has been
+   sent to t2470.
+5. **File overlap with t2470.** Its `aitask-trail` items (the `--with-inflight`
+   contract, the restated grammar, the run summary split) edit the same
+   `SKILL.md.j2` as part 2. Whichever task lands second rebases onto the first.
+   Check t2470's status at planning time.
+6. Also check the t2525 chain (t2525_2 changes harvest), so the handle
+   detection that rule 2 relies on is not changed underneath it.
+
 ## Out of scope
 - Mentions in CLAUDE.md, AGENTS.md or `seed/aitasks_agent_instructions.seed.md`.
 - Ports to Codex or OpenCode. Claude Code first, per CLAUDE.md; suggest port
@@ -109,7 +152,12 @@ should track the title, and if it should, handle that separately.
   line protocol and in `--format human`. A task in no trail gives `NO_TRAIL:`.
 - The `aitask-trail` skill documents the command. Its bare task id flow offers
   the existing trail before creating a new one.
-- After a trail member is archived, the workflow's last output names the trail,
-  the next members and the drift verdict. A task in no trail gets no extra
-  output.
+- After a trail member is archived, the workflow's last output names the trail
+  (its handle verbatim), the next members and the drift verdict. These come from
+  `membership` + `critical-path`, with no workflow-only computation. A task in
+  no trail gets no extra output.
+- Sitrep harvest of that closing output proposes a trail watch for an
+  unwatched trail, and nothing for a trail that is already watched.
+- The `membership` / `critical-path` protocol is documented in one owner, and
+  sitrep points to it. That ownership is settled with t2470.
 - Whitelists, help, tests and goldens are updated, and skill verify passes.
