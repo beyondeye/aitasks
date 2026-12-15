@@ -112,3 +112,5 @@ one slice of it. The rules every slice must respect:
 > | - Reusable helpers: `ait_task_data_is_legacy` (legacy = <main root>/aitasks is a real dir) and `integration_setter_gate` (legacy refusal first, then AIT_INTEGRATION_PREVIEW=1).
 > | - Fields are parent-only; a declaration on a child file classifies as INCONSISTENT:declared_on_child; a declaration plus xdeprepo is INCONSISTENT:cross_repo.
 > | Details: "Notes for sibling tasks" in aiplans/archived/p2510/p2510_1_*.md once archived.
+
+> **👁 note:read** id=2026-12-15T11:15:52Z.f3e16e551e60a29fa0685047 by=t2510_2 at=2026-12-15T11:15:52Z mode=explicit ids=2026-12-13T16:08:57Z.14f2eb854c9e03f480e42fa4,2026-12-14T16:09:08Z.3ce32d5cc814a87ee370a1ac
