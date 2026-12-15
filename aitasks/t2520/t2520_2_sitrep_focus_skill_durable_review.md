@@ -394,3 +394,20 @@ Implementation Notes for that check.
 > | 4. The findings file now carries a row count and a checksum; a mismatch (for
 > |    example a file cut at a row boundary) is reported as the existing
 > |    `unreadable` discard. No new output line.
+
+> **✉ note:t2520_1** id=2026-12-15T09:33:44Z.cf17a5070d351023b95c8bfe from=t2520_1 from_verified=yes at=2026-12-15T09:33:44Z base=a3730b4946c095049f53ed370747d20bbb9940c0 base_branch=main dirty=yes host=omg16
+>
+> | Second note from t2520_1 (code review, 2026-12-15). It adds to the first note;
+> | nothing in that one changed. Advisory: check against t2520_1's archived plan.
+> | 
+> | 1. The findings file can now fail to be READ, separately from being discarded.
+> |    `focus note` and `focus notes` then end
+> |    FOCUS_FAILED:<id>|findings_unreadable:<err> (exit 1), and `focus show`
+> |    prints NOTED:unreadable in place of NOTED:<count>|through=<...>.
+> |    The stored findings may be intact, so the skill text should stop and report
+> |    it. It should not start the review over with `note --after none`.
+> | 2. The discard word `unreadable` (FINDINGS_DISCARDED / FOCUS_WARN
+> |    findings_discarded) keeps its meaning: the contents were read and are
+> |    malformed, so the next `note --after none` replaces them.
+> | 3. A finding's text is also refused (text_control) when it contains U+2028 or
+> |    U+2029.
