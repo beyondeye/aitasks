@@ -1341,6 +1341,52 @@ header of `lib/sitrep_focus.py`.
   nothing. The ledger shows that every byte was served; whether the agent
   analysed it is for the skill's approval step to judge. A ledger write failure still serves the chunk with a
   warning; coverage then lags, so `complete` refuses (fail-safe).
+- **The findings list** `<capture.txt>.findings` (`note`, `notes`;
+  `lib/sitrep_focus_notes.py`) keeps the reviewer's findings (a range and one
+  line of text each, numbered, append-only) and how far the capture was
+  analysed, so a review survives a lost context. This cursor is separate from
+  the ledger: the ledger credits a chunk when it was delivered, and a session may
+  end before noting it. A resumed review continues from the findings' `through`
+  and reads at most the un-noted chunk again. `note` names the cursor it
+  continues from (`--after`, else `stale_cursor`), and `--through` may not pass
+  the ledger's served prefix (`not_served`, naming the position to read again).
+  `through=eof` closes the list. `complete` does not read this file.
+  - *Integrity.* The file is bound to the digest and instance and carries a row
+    count and a sha256 over its content, so a file cut at a row boundary or with
+    a changed row is `unreadable`, never a shorter list. It detects accidents,
+    not tampering. A discarded list (`digest`, `instance`, `unreadable`) is
+    reported by `notes` without `--from`, reads as empty, and is replaced by the
+    next `note --after none`. Those three are verdicts on contents that were
+    read. When the file cannot be read at all (permissions, an I/O error, or
+    something other than a regular file under that name), `note` and `notes`
+    fail with `findings_unreadable:<err>`, `show` prints `NOTED:unreadable`, and
+    the file is left as it is.
+  - *Size.* At most 2000 findings and 131072 bytes of rows, so one pass can hold
+    the whole list. `notes` prints one metadata line; `notes --from <k>` prints
+    one page of at most 24576 row bytes, never a cut row. A page is whole when
+    its header and footer are there, its rows are numbered contiguously from
+    `from=`, `rows=` equals the rows seen, and `next=` (or `eof`) follows.
+- **One lock for both side files.** Every write to `.reviewing` and `.findings`
+  happens inside `_locked_binding`: take the record's focus lock, take a fresh
+  snapshot and check it against the caller's instance and digest, then read,
+  change and write. Without the second check a stale writer reads a newer
+  reviewer's file as empty and replaces it. The lock is
+  `<frozen root>/.focus-locks/<record id>.lock`, outside the capture directory:
+  a restore deletes that directory and a re-freeze recreates it, so a lock file
+  inside it would not exclude a writer from before the restore. Never remove a
+  lock file while its record exists, for the same reason. A `.focus-locks` that
+  is a symlink is refused and nothing behind it is touched. A `note` that waits
+  longer than 10 s is refused `busy_review`. A `read` that waits that long
+  warns `ledger_unwritable:busy` and its chunk is not credited. `read` delivers
+  its chunk before it takes the lock, so it can end `FOCUS_STALE` or
+  `FOCUS_REFUSED` after a chunk: nothing was credited, and the caller discards
+  that chunk and restarts from `show`.
+- **`locate`** (read-only) tells whether a retained passage is in the bound
+  capture, for a resumed review that no longer has the text. Whole lines match
+  only whole lines. A one-line passage retained as a byte segment also matches
+  inside a line. The retained file must be a regular file in this store's own
+  `sources/` directory (neither may be a symlink), its bytes must hash to its
+  name, and the range must be in bounds; anything else is `pointer_unreadable`.
 - **Retained passages.** `retain --lines <a>-<b>` (or one byte segment
   `<n>@<s>-<e>`, for evidence inside a line above the writer's 64 KiB cap)
   sends the exact bytes through the store writer and returns its pointer:

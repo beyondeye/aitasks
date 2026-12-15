@@ -12,8 +12,11 @@ Run: python3 tests/test_sitrep_focus.py
 
 from __future__ import annotations
 
+import contextlib
 import errno
+import fcntl
 import hashlib
+import io
 import os
 import re
 import shutil
@@ -21,7 +24,9 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -33,6 +38,7 @@ sys.path.insert(0, str(SCRIPTS / "lib"))
 import agent_sessions  # noqa: E402
 import frozen_sitrep as fs  # noqa: E402
 import sitrep_focus as sfo  # noqa: E402
+import sitrep_focus_notes as fn  # noqa: E402
 import sitrep_harvest as sh  # noqa: E402
 import sitrep_todo  # noqa: E402
 
@@ -50,6 +56,8 @@ CLEAR_ENV = (
     "AITASK_SITREP_HARVEST_APPLY_PAUSE_IGNORE_TERM",
     "AITASK_SITREP_HARVEST_TIMEOUT", "AITASK_SITREP_HARVEST_FAULT",
     "AITASKS_STALE_OP_GRACE", "AITASKS_TEST_MODE", "AIT_BOUNDED_RUN_GRACE",
+    "AITASK_SITREP_FOCUS_PAUSE_FIFO", "AITASK_SITREP_FOCUS_PAUSE_AT",
+    "AITASK_SITREP_FOCUS_LOCK_TIMEOUT",
 )
 
 AS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
@@ -1364,7 +1372,7 @@ class ContractE2ETests(FocusCase):
         data = b"\n".join(lines)  # banner-less, no final newline
         rid = self.make_record(data, window="agent-pick-3", task="3")
         allowed = re.compile(
-            r"^(FOCUS_RECORD|INSTANCE|CAPTURE|HARVEST|BADGE|LINK|COVERAGE|REVIEWED|"
+            r"^(FOCUS_RECORD|INSTANCE|CAPTURE|HARVEST|BADGE|LINK|COVERAGE|NOTED|REVIEWED|"
             r"CHUNK|CHUNK_END|L[0-9]+|FOCUS_HARVEST|FOCUS_RETAINED|FOCUS_COMPLETE|"
             r"HARVESTED|HARVEST_NONE|HARVEST_ITEM|HARVEST_WARN)[:\t@]")
 
@@ -1398,6 +1406,1025 @@ class ContractE2ETests(FocusCase):
             self.assertIn("|written|" if run == 1 else "|exists|", out[0])
             s = self.show(rid)
             self.assertTrue(s["REVIEWED"].endswith(f"|items={cid}"))
+
+
+# =============================================================================
+# the findings list: note / notes / locate (t2520_1)
+# =============================================================================
+
+def cursor_of(chunk: list) -> str:
+    """The cursor a chunk ends at: `L<n>:<off>` or `eof`."""
+    end = [x for x in chunk if x.startswith("CHUNK_END:")][-1]
+    return "eof" if end.endswith("|eof") else end.split("next=", 1)[1]
+
+
+def walk_page(out: list, rid: str, cursor: int, of: int) -> tuple:
+    """The reader's rule for ONE page: ``(rows, next number | None)``, or
+    ValueError when the page cannot be proven whole."""
+    if len(out) < 2 or out[0] != f"FINDINGS_PAGE:{rid}|from={cursor}|of={of}":
+        raise ValueError("header")
+    m = re.match(rf"^FINDINGS_END:{rid}\|rows=([0-9]+)\|(?:next=([0-9]+)|eof)$", out[-1])
+    if not m:
+        raise ValueError("footer")
+    rows = out[1:-1]
+    for k, row in enumerate(rows, cursor):
+        if not row.startswith(f"FINDING:{k}|"):
+            raise ValueError("numbering")
+    if int(m.group(1)) != len(rows):
+        raise ValueError("rows")
+    after = cursor + len(rows)
+    if (int(m.group(2)) if m.group(2) else of + 1) != after:
+        raise ValueError("next")
+    return rows, (after if m.group(2) else None)
+
+
+class NotesCase(FocusCase):
+
+    def ifocus(self, verb: str, *args) -> tuple:
+        """The same entry point in process, for the many-case tables."""
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                rc = sfo.main([verb, *map(str, args), "--root", str(self.repo)])
+            except SystemExit as e:
+                rc = e.code
+        return rc, [x for x in buf.getvalue().split("\n") if x]
+
+    def note_args(self, rid, bound, after, through, findings=()) -> list:
+        fd, path = tempfile.mkstemp(dir=self.tmp, prefix="findings.")
+        with os.fdopen(fd, "wb") as fh:
+            for x in findings:
+                fh.write((x if isinstance(x, bytes) else x.encode()) + b"\n")
+        return [rid, *bound, "--after", after, "--through", through, "--findings-file", path]
+
+    def note(self, rid, bound, after, through, findings=()) -> tuple:
+        return self.ifocus("note", *self.note_args(rid, bound, after, through, findings))
+
+    def note_ok(self, rid, bound, after, through, findings=()) -> list:
+        rc, out = self.note(rid, bound, after, through, findings)
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(out[-1].startswith(f"FOCUS_NOTED:{rid}|through={through}|"), out)
+        return out
+
+    def meta(self, rid, bound) -> dict:
+        rc, out = self.ifocus("notes", rid, *bound)
+        self.assertEqual(rc, 0, out)
+        d = {"discarded": None}
+        if out[0].startswith("FINDINGS_DISCARDED:"):
+            d["discarded"] = out.pop(0).split("|")[1]
+        self.assertEqual(len(out), 1, out)
+        head, *fields = out[0].split("|")
+        self.assertEqual(head, f"FINDINGS:{rid}")
+        d.update(f.split("=", 1) for f in fields)
+        return d
+
+    def iread_all(self, rid, bound, *extra) -> list:
+        chunks, frm = [], "1"
+        while frm != "eof":
+            rc, out = self.ifocus("read", rid, *bound, "--from", frm, *extra)
+            self.assertEqual(rc, 0, out)
+            chunks.append(out)
+            frm = cursor_of(out)
+        return chunks
+
+    def findings_file(self, rid) -> Path:
+        return Path(str(self.cap(rid)) + sfo.FINDINGS_SUFFIX)
+
+    def ledger_file(self, rid) -> Path:
+        return Path(str(self.cap(rid)) + sfo.LEDGER_SUFFIX)
+
+    def lock_file(self, rid) -> Path:
+        return self.tmp / "frozen" / ".focus-locks" / f"{rid}.lock"
+
+    def snap(self, rid):
+        return sfo.snapshot(rid, str(self.repo), str(self.store()))
+
+    def refreeze(self, rid, data: bytes, at: str = "2031-01-01T00:00:00Z") -> None:
+        """Other bytes under the same record id, capture rewritten in place."""
+        self.rewrite_in_place(rid, data)
+        self.edit_record(rid, frozen_at=at)
+
+    def restore_and_refreeze(self, rid, data: bytes) -> None:
+        """The directory's real life: a restore removes it, a freeze makes it."""
+        agent_sessions.remove_captures(rid)
+        self.assertFalse(self.cap(rid).parent.exists())
+        agent_sessions.ensure_capture_dir(rid)
+        self.cap(rid).write_bytes(data)
+        self.edit_record(rid, frozen_at="2032-01-01T00:00:00Z")
+
+
+class FindingsTests(NotesCase):
+
+    LINES = b"".join(b"line %d\n" % i for i in range(1, 11))
+
+    def test_review_survives_a_session_break(self):
+        rid = self.make_record(self.LINES)
+        self.harvest_ok(rid)
+        bound = self.bind(rid)
+        rc, out = self.focus("read", rid, *bound, "--max-lines", "4")
+        self.assertEqual((rc, cursor_of(out)), (0, "L5:0"), out)
+        p = subprocess.run([str(SITREP), "focus", "note", rid, *bound, "--after", "none",
+                            "--through", "L5:0", "--findings-file", "-", "--root",
+                            str(self.repo)], env=self.env, capture_output=True, text=True,
+                           input="L1-L2 first | with a pipe\nL3@0-4 segment é\n", timeout=60)
+        self.assertEqual((p.returncode, p.stdout),
+                         (0, f"FOCUS_NOTED:{rid}|through=L5:0|added=2|count=2\n"), p.stderr)
+        del bound, out  # the session is gone; only the record id is kept
+        self.assertEqual(self.show(rid)["NOTED"], "2|through=L5:0")
+        bound = self.bind(rid)
+        m = self.meta(rid, bound)
+        self.assertEqual((m["count"], m["through"], m["state"]), ("2", "L5:0", "open"))
+        self.assertEqual(int(m["remaining"]), len(b"".join(
+            self.LINES.splitlines(keepends=True)[4:])))
+        rc, out = self.focus("read", rid, *bound, "--from", m["through"])
+        self.assertEqual((rc, cursor_of(out)), (0, "eof"), out)
+        self.note_ok(rid, bound, m["through"], "eof", ["L9-L10 last"])
+        rc, out = self.focus("notes", rid, *bound, "--from", "1")
+        rows = ["FINDING:1|L1-L2|first | with a pipe", "FINDING:2|L3@0-4|segment é",
+                "FINDING:3|L9-L10|last"]
+        self.assertEqual((rc, out), (0, [f"FINDINGS_PAGE:{rid}|from=1|of=3", *rows,
+                                         f"FINDINGS_END:{rid}|rows=3|eof"]))
+        m = self.meta(rid, bound)
+        self.assertEqual((m["state"], m["remaining"]), ("closed", "0"))
+        self.assertEqual(int(m["bytes"]), sum(len(r.encode()) + 1 for r in rows))
+        # A closed list takes no more notes.
+        self.assertEqual(self.note(rid, bound, "L5:0", "eof"),
+                         (1, ["FOCUS_REFUSED:stale_cursor|noted=eof"]))
+        rc, out = self.focus("complete", rid, *bound, "--items", "none")
+        self.assertEqual(rc, 0, out)
+
+    def test_refusals_write_nothing(self):
+        rid = self.make_record("alpha\nbéta\n\nlast line\n".encode())
+        bound = self.bind(rid)
+        self.iread_all(rid, bound)
+        self.assertEqual(self.note(rid, bound, "L2:0", "eof"),
+                         (1, ["FOCUS_REFUSED:stale_cursor|noted=none"]))
+        self.assertFalse(self.findings_file(rid).exists())
+        self.note_ok(rid, bound, "none", "L2:0", ["L1-L1 kept"])
+        before = self.findings_file(rid).read_bytes()
+        table = [
+            (("none", "eof"), 1, "FOCUS_REFUSED:stale_cursor|noted=L2:0"),
+            (("L2:0", "L2:0"), 1, "FOCUS_REFUSED:not_after|through=L2:0|noted=L2:0"),
+            (("L2:0", "L1:3"), 1, "FOCUS_REFUSED:not_after|through=L1:3|noted=L2:0"),
+            (("L2:0", "L9:0"), 2, f"FOCUS_RANGE:{rid}|through=L9:0|of=4"),
+            (("L2:0", "L2:2"), 2, f"FOCUS_RANGE:{rid}|through=L2:2|of=4"),  # inside é
+            (("L2:0", "L4:9"), 2, f"FOCUS_RANGE:{rid}|through=L4:9|of=4"),  # line end
+        ]
+        for (after, through), rc, line in table:
+            self.assertEqual(self.note(rid, bound, after, through), (rc, [line]))
+        bad = [
+            ("nonsense x", "range"), ("", "range"), ("L2 x", "range"), ("L0-L1 x", "range"),
+            ("L1@0-3", "text_empty"), ("L1-L1 ", "text_empty"), ("L1-L1    ", "text_empty"),
+            ("L1-L5 x", "out_of_range"), ("L3-L2 x", "out_of_range"),
+            ("L5@0-1 x", "out_of_range"), ("L1@3-3 x", "out_of_range"),
+            ("L1@0-6 x", "out_of_range"), ("L2@0-2 x", "out_of_range"),
+            ("L1-L4 x", "beyond_through"), ("L4@0-5 x", "beyond_through"),
+            ("L1-L1 a\tb", "text_control"), ("L1-L1 a\x7fb", "text_control"),
+            ("L1-L1 a\x85b", "text_control"), ("L1-L1 a b", "text_control"),
+            ("L1-L1 " + "é" * 251, "text_too_long"), (b"L1-L1 a\xff", "not_utf8"),
+        ]
+        for text, why in bad:
+            self.assertEqual(self.note(rid, bound, "L2:0", "L4:4", ["L1-L1 fine", text]),
+                             (1, [f"FOCUS_REFUSED:bad_finding|2|{why}"]), text)
+        self.assertEqual(self.findings_file(rid).read_bytes(), before)
+        # Control: the same cursor with findings at the very edges is accepted.
+        self.note_ok(rid, bound, "L2:0", "L4:4",
+                     ["L4@0-4 x", "L3-L3 x", "L1-L1 " + "é" * 250])
+
+    def test_not_served(self):
+        rid = self.make_record(self.LINES)
+        bound = self.bind(rid)
+        self.assertEqual(self.note(rid, bound, "none", "eof"),
+                         (1, ["FOCUS_REFUSED:not_served|through=eof|served=L1:0"]))
+        self.ifocus("read", rid, *bound, "--max-lines", "4")
+        self.assertEqual(self.note(rid, bound, "none", "L6:0"),
+                         (1, ["FOCUS_REFUSED:not_served|through=L6:0|served=L5:0"]))
+        self.note_ok(rid, bound, "none", "L5:0")
+
+    def test_usage_errors(self):
+        rid = self.make_record(b"x\n")
+        bound = self.bind(rid)
+        for verb, args in (
+                ("note", ["--after", "eof", "--through", "eof"]),
+                ("note", ["--after", "none", "--through", "none"]),
+                ("note", ["--after", "none", "--through", "2"]),
+                ("note", ["--after", "none", "--through", "eof", "--findings-file",
+                          str(self.tmp / "absent")]),
+                ("notes", ["--max-findings", "5"]),
+                ("notes", ["--from", "1", "--max-findings", "501"]),
+                ("locate", ["--pointer", "sources/zz.txt#L1"])):
+            self.assertEqual(self.ifocus(verb, rid, *bound, *args), (2, []), args)
+
+    def test_cursor_inside_a_line(self):
+        rid = self.make_record(b"a" * 1000 + b"\ntail\n")
+        bound = self.bind(rid)
+        rc, out = self.ifocus("read", rid, *bound, "--max-bytes", "256")
+        cur = cursor_of(out)
+        off = int(cur.split(":")[1])
+        self.assertGreater(off, 0)
+        for rng in (f"L1@0-{off + 1}", "L1-L1"):
+            self.assertEqual(self.note(rid, bound, "none", cur, [f"{rng} x"]),
+                             (1, ["FOCUS_REFUSED:bad_finding|1|beyond_through"]))
+        self.note_ok(rid, bound, "none", cur, [f"L1@10-{off} x"])
+        self.assertEqual(self.meta(rid, bound)["remaining"], str(1006 - off))
+
+    def test_empty_and_missing_captures(self):
+        rid = self.make_record(b"")
+        bound = self.bind(rid)
+        self.assertEqual(self.note(rid, bound, "none", "eof"),
+                         (1, ["FOCUS_REFUSED:not_served|through=eof|served=L1:0"]))
+        self.ifocus("read", rid, *bound)
+        self.note_ok(rid, bound, "none", "eof")
+        m = self.meta(rid, bound)
+        self.assertEqual((m["state"], m["count"], m["remaining"]), ("closed", "0", "0"))
+        gone = self.make_record(b"x\n", window="agent-pick-8", task="8")
+        bound = self.bind(gone)
+        self.cap(gone).unlink()
+        self.assertEqual(self.show(gone)["NOTED"], "0|through=none")
+        for verb, args in (("note", ["--after", "none", "--through", "eof"]), ("notes", []),
+                           ("locate", ["--pointer", "sources/" + "0" * 16 + ".txt#L1"])):
+            self.assertEqual(self.ifocus(verb, gone, *bound, *args),
+                             (1, [f"FOCUS_REFUSED:capture_missing:{gone}"]))
+
+    def test_changed_capture_discards_the_list(self):
+        rid = self.make_record(self.LINES)
+        old = self.bind(rid)
+        self.iread_all(rid, old)
+        self.note_ok(rid, old, "none", "eof", ["L1-L1 old"])
+        self.refreeze(rid, b"other\nbytes\n")
+        self.assertEqual(self.ifocus("notes", rid, *old),
+                         (3, [f"FOCUS_STALE:{rid}|instance_changed"]))
+        self.assertEqual(self.note(rid, old, "none", "eof")[0], 3)
+        self.assertEqual(self.show(rid)["NOTED"], "0|through=none")
+        bound = self.bind(rid)
+        self.assertEqual(self.meta(rid, bound)["discarded"], "digest")
+        self.iread_all(rid, bound)
+        out = self.note_ok(rid, bound, "none", "eof", ["L2-L2 new"])
+        self.assertEqual(out[0], f"FOCUS_WARN:{rid}|findings_discarded:digest")
+        self.assertEqual(self.meta(rid, bound)["discarded"], None)
+        # The same bytes frozen again are another instance.
+        self.edit_record(rid, frozen_at="2033-01-01T00:00:00Z")
+        self.assertEqual(self.meta(rid, self.bind(rid))["discarded"], "instance")
+
+    def test_damaged_file_is_unreadable_never_shorter(self):
+        rid = self.make_record(self.LINES)
+        bound = self.bind(rid)
+        self.iread_all(rid, bound)
+        self.note_ok(rid, bound, "none", "eof", ["L1-L1 one", "L2-L2 two", "L3-L3 three"])
+        good = self.findings_file(rid).read_text()
+        last = "L3-L3|three\n"
+        cases = {
+            "last row": good.replace(last, ""),
+            "all rows": good[:good.index("L1-L1|")],
+            "last row and count": good.replace(last, "").replace("count=3", "count=2"),
+            "changed row": good.replace("two", "2wo"),
+            "earlier through": good.replace("through=eof", "through=L5:0"),
+            "no final newline": good[:-1],
+            "trailing bytes": good + "L4-L4|four\n",
+            "not ours": "hello\n",
+            "empty": "",
+        }
+        for name, text in cases.items():
+            with self.subTest(name):
+                self.assertNotEqual(text, good)
+                self.findings_file(rid).write_text(text)
+                m = self.meta(rid, bound)
+                self.assertEqual((m["discarded"], m["count"], m["through"]),
+                                 ("unreadable", "0", "none"))
+                self.assertIn("NOTED:0|through=none", self.ifocus("show", rid)[1])
+                self.assertEqual(self.ifocus("notes", rid, *bound, "--from", "1"),
+                                 (0, [f"FINDINGS_PAGE:{rid}|from=1|of=0",
+                                      f"FINDINGS_END:{rid}|rows=0|eof"]))
+        self.findings_file(rid).write_text(good)     # control
+        self.assertEqual((self.meta(rid, bound)["discarded"], self.meta(rid, bound)["count"]),
+                         (None, "3"))
+        self.findings_file(rid).write_text("hello\n")
+        out = self.note_ok(rid, bound, "none", "eof", ["L4-L4 again"])
+        self.assertEqual(out[0], f"FOCUS_WARN:{rid}|findings_discarded:unreadable")
+        self.assertEqual(self.meta(rid, bound)["count"], "1")
+
+    def test_unwritable_directory(self):
+        if AS_ROOT:
+            self.skipTest("root ignores directory permissions")
+        rid = self.make_record(b"x\n")
+        bound = self.bind(rid)
+        self.iread_all(rid, bound)
+        self.cap(rid).parent.chmod(0o500)
+        try:
+            rc, out = self.note(rid, bound, "none", "eof")
+        finally:
+            self.cap(rid).parent.chmod(0o700)
+        self.assertEqual(rc, 1)
+        self.assertTrue(out[0].startswith(f"FOCUS_FAILED:{rid}|findings_unwritable:"), out)
+
+
+    def test_a_read_failure_never_replaces_the_list(self):
+        """Not being able to read the file says nothing about its contents:
+        only contents that were read and found malformed are replaced."""
+        rid = self.make_record(self.LINES)
+        bound = self.bind(rid)
+        self.iread_all(rid, bound)
+        self.note_ok(rid, bound, "none", "eof", ["L1-L1 one", "L2-L2 two"])
+        path = self.findings_file(rid)
+        good = path.read_bytes()
+        real = os.open
+
+        def failing(name, *args, **kw):
+            if str(name) == str(path):
+                raise OSError(errno.EIO, "Input/output error")
+            return real(name, *args, **kw)
+
+        def check(why):
+            failed = (1, [f"FOCUS_FAILED:{rid}|findings_unreadable:{why}"])
+            self.assertEqual(self.note(rid, bound, "none", "L2:0", ["L1-L1 x"]), failed)
+            self.assertEqual(self.ifocus("notes", rid, *bound), failed)
+            self.assertEqual(self.ifocus("notes", rid, *bound, "--from", 1), failed)
+            rc, out = self.ifocus("show", rid)
+            self.assertEqual(rc, 0, out)
+            self.assertIn("NOTED:unreadable", out)
+
+        with mock.patch.object(sfo.os, "open", failing):
+            check("Input/output error")
+        self.assertEqual(path.read_bytes(), good)
+        if not AS_ROOT:
+            path.chmod(0)                # the directory stays writable
+            try:
+                check("Permission denied")
+            finally:
+                path.chmod(0o600)
+        self.assertEqual(path.read_bytes(), good)
+        self.assertEqual(self.meta(rid, bound)["count"], "2")
+
+
+    def test_special_files_never_block_the_lock_holder(self):
+        rid = self.make_record(self.LINES)
+        bound = self.bind(rid)
+        self.iread_all(rid, bound)
+        args = self.note_args(rid, bound, "none", "eof", ["L1-L1 x"])
+        path, other = self.findings_file(rid), self.tmp / "target"
+        other.write_text("untouched\n")
+        failed = (1, [f"FOCUS_FAILED:{rid}|findings_unreadable:not a regular file"])
+        for make, undo in ((os.mkfifo, os.unlink), (os.mkdir, os.rmdir)):
+            make(path)
+            self.assertEqual(self.focus("note", *args, timeout=20), failed, make)
+            self.assertEqual(self.focus("notes", rid, *bound, timeout=20), failed, make)
+            rc, out = self.focus("show", rid, timeout=20)
+            self.assertIn("NOTED:unreadable", out)
+            undo(path)
+        path.symlink_to(other)
+        rc, out = self.focus("note", *args, timeout=20)
+        self.assertEqual(rc, 1, out)
+        self.assertTrue(out[0].startswith(f"FOCUS_FAILED:{rid}|findings_unreadable:"), out)
+        self.assertEqual(other.read_text(), "untouched\n")
+        path.unlink()
+        # `note` reads the ledger under the same lock: a FIFO there reads as
+        # no coverage, and the next `read` puts a real ledger back.
+        self.ledger_file(rid).unlink()
+        os.mkfifo(self.ledger_file(rid))
+        self.assertEqual(self.focus("note", *args, timeout=20),
+                         (1, ["FOCUS_REFUSED:not_served|through=eof|served=L1:0"]))
+        self.assertEqual(self.focus("read", rid, *bound, timeout=20)[0], 0)
+        self.assertEqual(self.focus("note", *args, timeout=20)[0], 0)
+
+
+class FindingsPagingTests(NotesCase):
+
+    def _closed(self, texts) -> tuple:
+        rid = self.make_record(b"x\ny\n")
+        bound = self.bind(rid)
+        self.iread_all(rid, bound)
+        self.note_ok(rid, bound, "none", "L2:0", [f"L1-L1 {t}" for t in texts])
+        return rid, bound
+
+    def _walk(self, rid, bound, of, budget) -> list:
+        rows, k = [], 1
+        while k is not None:
+            rc, out = self.ifocus("notes", rid, *bound, "--from", k, "--max-findings", budget)
+            self.assertEqual(rc, 0, out)
+            got, k = walk_page(out, rid, k, of)
+            self.assertTrue(1 <= len(got) <= budget)
+            self.assertLessEqual(sum(len(r.encode()) + 1 for r in got), fn.PAGE_MAX_BYTES)
+            rows += got
+        return rows
+
+    def test_list_at_the_byte_cap(self):
+        texts, used = [], 0
+        while True:
+            t = f"{len(texts):04d} " + "é" * 247      # 499 bytes
+            cost = fn.row_bytes(len(texts) + 1, ("L1-L1", t))
+            if used + cost > fn.MAX_LIST_BYTES:
+                break
+            texts.append(t)
+            used += cost
+        rid, bound = self._closed(texts)
+        want = [f"FINDING:{k}|L1-L1|{t}" for k, t in enumerate(texts, 1)]
+        for budget in (500, 100, 7):
+            self.assertEqual(self._walk(rid, bound, len(texts), budget), want)
+        self.assertEqual(self.meta(rid, bound)["bytes"], str(used))
+        rc, out = self.note(rid, bound, "L2:0", "eof", ["L1-L1 " + texts[0]])
+        self.assertEqual(rc, 1)
+        self.assertRegex(out[0], r"^FOCUS_REFUSED:findings_full\|bytes\|[0-9]+\|131072$")
+
+    def test_list_at_the_count_cap(self):
+        texts = [f"f{i}" for i in range(fn.MAX_FINDINGS)]
+        rid, bound = self._closed(texts)
+        self.assertEqual(self._walk(rid, bound, 2000, 500),
+                         [f"FINDING:{k}|L1-L1|{t}" for k, t in enumerate(texts, 1)])
+        rc, out = self.ifocus("notes", rid, *bound, "--from", 1)
+        self.assertEqual(len(out) - 2, fn.DEFAULT_PAGE_ROWS)
+        self.assertEqual(self.note(rid, bound, "L2:0", "eof", ["L1-L1 x"]),
+                         (1, ["FOCUS_REFUSED:findings_full|count|2001|2000"]))
+
+    def test_page_bounds_and_the_reference_walker(self):
+        rid, bound = self._closed(["a", "b", "c", "d"])
+        self.assertEqual(self.ifocus("notes", rid, *bound, "--from", 2, "--max-findings", 1),
+                         (0, [f"FINDINGS_PAGE:{rid}|from=2|of=4", "FINDING:2|L1-L1|b",
+                              f"FINDINGS_END:{rid}|rows=1|next=3"]))
+        self.assertEqual(self.ifocus("notes", rid, *bound, "--from", 5),
+                         (0, [f"FINDINGS_PAGE:{rid}|from=5|of=4",
+                              f"FINDINGS_END:{rid}|rows=0|eof"]))
+        for k in (0, 6):
+            self.assertEqual(self.ifocus("notes", rid, *bound, "--from", k),
+                             (2, [f"FOCUS_RANGE:{rid}|from={k}|of=4"]))
+        for budget in ("3", "500"):
+            page = self.ifocus("notes", rid, *bound, "--from", 1, "--max-findings", budget)[1]
+            walk_page(page, rid, 1, 4)           # control: the real page is accepted
+            for broken in (page[:2] + page[3:], page[1:], page[:-1],
+                           page[:-1] + [page[-1].replace("rows=", "rows=1")]):
+                with self.assertRaises(ValueError):
+                    walk_page(broken, rid, 1, 4)
+
+
+class FocusLockTests(NotesCase):
+    """One lock, and the binding checked again under it."""
+
+    OLD = b"old 1\nold 2\nold 3\nold 4\n"
+    NEW = b"new 1\nnew 2\n"
+    LONG = "60"
+
+    def paused(self, point: str) -> tuple:
+        fifo = self.fifo(f"pause-{point}")
+        return fifo, self.with_env(AITASK_SITREP_FOCUS_PAUSE_FIFO=str(fifo),
+                                   AITASK_SITREP_FOCUS_PAUSE_AT=point)
+
+    def finish(self, p) -> tuple:
+        out, err = p.communicate(timeout=90)
+        return p.returncode, [x for x in out.split("\n") if x], err
+
+    def still_waits(self, p, seconds: float = 0.8) -> None:
+        with self.assertRaises(subprocess.TimeoutExpired):
+            p.wait(timeout=seconds)
+
+    def start_waiting_note(self, args) -> subprocess.Popen:
+        """A `note` proven to be past its own start-up and at the lock."""
+        fifo, env = self.paused("note_prelock")
+        env["AITASK_SITREP_FOCUS_LOCK_TIMEOUT"] = self.LONG
+        p = self.focus_bg("note", *args, env=env)
+        self.wait_reached(fifo)
+        self.release(fifo)
+        return p
+
+    def read_chunk(self, p) -> list:
+        lines = []
+        while not lines or not lines[-1].startswith("CHUNK_END:"):
+            line = p.stdout.readline()
+            self.assertTrue(line, lines)
+            lines.append(line.rstrip("\n"))
+        return lines
+
+    # --- exclusion ------------------------------------------------------------
+
+    def test_second_note_waits_and_is_refused(self):
+        rid = self.make_record(self.OLD)
+        bound = self.bind(rid)
+        self.iread_all(rid, bound)
+        fifo, env = self.paused("note")
+        a = self.focus_bg("note", *self.note_args(rid, bound, "none", "L3:0", ["L1-L1 A"]),
+                          env=env)
+        self.wait_reached(fifo)
+        b = self.start_waiting_note(self.note_args(rid, bound, "none", "L2:0", ["L1-L1 B"]))
+        self.still_waits(b)
+        self.release(fifo)
+        self.assertEqual(self.finish(a)[0], 0)
+        self.assertEqual(self.finish(b)[:2], (1, ["FOCUS_REFUSED:stale_cursor|noted=L3:0"]))
+        self.assertIn("FINDING:1|L1-L1|A", self.ifocus("notes", rid, *bound, "--from", 1)[1])
+        self.assertTrue(self.lock_file(rid).is_file())
+        self.assertEqual(self.lock_file(rid).stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.lock_file(rid).parent.stat().st_mode & 0o777, 0o700)
+        self.assertFalse([x for x in os.listdir(self.cap(rid).parent) if "lock" in x])
+
+    def test_lock_timeout(self):
+        rid = self.make_record(self.OLD)
+        bound = self.bind(rid)
+        self.ifocus("read", rid, *bound, "--max-lines", "2")
+        self.env["AITASK_SITREP_FOCUS_LOCK_TIMEOUT"] = "0.3"
+        fd = os.open(self.lock_file(rid), os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual(self.note(rid, bound, "none", "L3:0"),
+                             (1, [f"FOCUS_REFUSED:busy_review:{rid}"]))
+            rc, out = self.ifocus("read", rid, *bound, "--from", "3")
+            self.assertEqual((rc, out[-1]),
+                             (0, f"FOCUS_WARN:{rid}|ledger_unwritable:busy"))
+            self.assertEqual(self.show(rid)["COVERAGE"], "2/4")
+        finally:
+            os.close(fd)
+        self.note_ok(rid, bound, "none", "L3:0")     # control: released
+
+    def test_lock_timeout_is_always_finite(self):
+        for raw, want in (("0.5", 0.5), ("1e999", 10.0), ("inf", 10.0), ("nan", 10.0),
+                          ("-1", 10.0), ("0", 10.0), ("x", 10.0), ("", 10.0)):
+            with mock.patch.dict(os.environ, AITASK_SITREP_FOCUS_LOCK_TIMEOUT=raw):
+                self.assertEqual(sfo._lock_timeout(), want, raw)
+
+    def test_redirected_lock_directory_is_refused(self):
+        rid = self.make_record(self.OLD)
+        bound = self.bind(rid)
+        target = self.tmp / "unrelated"
+        target.mkdir()
+        target.chmod(0o755)
+        locks = self.lock_file(rid).parent
+        locks.symlink_to(target)
+        rc, out = self.ifocus("read", rid, *bound)
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(out[-1].startswith(f"FOCUS_WARN:{rid}|ledger_unwritable:"), out)
+        rc, out = self.note(rid, bound, "none", "L1:0")
+        self.assertEqual(rc, 1, out)
+        self.assertTrue(out[0].startswith(f"FOCUS_FAILED:{rid}|findings_unwritable:"), out)
+        self.assertEqual(target.stat().st_mode & 0o777, 0o755)
+        self.assertEqual(os.listdir(target), [])
+        self.assertFalse(self.ledger_file(rid).exists() or self.findings_file(rid).exists())
+        locks.unlink()                   # control: a real directory works
+        self.iread_all(rid, bound)
+        self.note_ok(rid, bound, "none", "eof")
+
+    def test_two_reads_keep_both_ranges(self):
+        rid = self.make_record(self.OLD)
+        bound = self.bind(rid)
+        fifo, env = self.paused("ledger")
+        a = self.focus_bg("read", rid, *bound, "--max-lines", "2", env=env)
+        self.wait_reached(fifo)
+        b = self.focus_bg("read", rid, *bound, "--from", "3",
+                          env=self.with_env(AITASK_SITREP_FOCUS_LOCK_TIMEOUT=self.LONG))
+        self.read_chunk(b)
+        self.still_waits(b)
+        self.release(fifo)
+        self.assertEqual((self.finish(a)[0], self.finish(b)[0]), (0, 0))
+        self.assertEqual(self.show(rid)["COVERAGE"], "4/4")
+
+    # --- in-process races -----------------------------------------------------
+
+    def race(self, stale_call, fresh, *patches) -> tuple:
+        """Writer A runs ``stale_call`` and stops after it read the ledger;
+        ``fresh()`` returns writer B's call, which then runs. Returns
+        ``(B waited for A, errors)``."""
+        reached, go, errors = threading.Event(), threading.Event(), []
+
+        def pause(point):
+            if point == "ledger" and threading.current_thread().name == "A":
+                reached.set()
+                go.wait(30)
+
+        def run(call):
+            try:
+                call()
+            except Exception as e:  # noqa: BLE001 - reported to the test
+                errors.append(e)
+
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith("AITASK_SITREP_FOCUS_")}
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.dict(os.environ, env, clear=True))
+            stack.enter_context(mock.patch.object(sfo, "_pause", pause))
+            for p in patches:
+                stack.enter_context(p)
+            a = threading.Thread(target=run, args=(stale_call,), name="A", daemon=True)
+            a.start()
+            self.assertTrue(reached.wait(30))
+            b = threading.Thread(target=run, args=(fresh(),), name="B", daemon=True)
+            b.start()
+            b.join(1.5)
+            waited = b.is_alive()
+            self.before_release()
+            go.set()
+            a.join(30)
+            b.join(30)
+            self.assertFalse(a.is_alive() or b.is_alive())
+        return waited, errors
+
+    def before_release(self) -> None:
+        pass
+
+    def test_control_without_the_lock_a_range_is_lost(self):
+        @contextlib.contextmanager
+        def no_lock(_rid):
+            yield
+
+        snap = self.snap(self.make_record(self.OLD))
+        root = str(self.repo)
+        waited, errors = self.race(
+            lambda: sfo._record_served(snap, root, [1, 2], []),
+            lambda: (lambda: sfo._record_served(snap, root, [3, 4], [])),
+            mock.patch.object(sfo, "_focus_lock", no_lock))
+        self.assertEqual((waited, errors, sfo.coverage(snap)[0]), (False, [], 2))
+
+    # --- restore + re-freeze while a writer holds the lock --------------------
+
+    def test_reader_paused_across_a_refreeze(self):
+        rid = self.make_record(self.OLD)
+        bound = self.bind(rid)
+        fifo, env = self.paused("ledger")
+        a = self.focus_bg("read", rid, *bound, env=env)
+        self.wait_reached(fifo)                      # past the re-check, holding the lock
+        inode = self.lock_file(rid).stat().st_ino
+        self.restore_and_refreeze(rid, self.NEW)
+        self.assertEqual(self.lock_file(rid).stat().st_ino, inode)
+        new = self.bind(rid)
+        b = self.focus_bg("read", rid, *new, "--max-lines", "1",
+                          env=self.with_env(AITASK_SITREP_FOCUS_LOCK_TIMEOUT=self.LONG))
+        self.assertEqual(self.read_chunk(b)[1], "L1\tnew 1")
+        self.still_waits(b)
+        self.release(fifo)
+        self.assertEqual(self.finish(a)[0], 0)
+        self.assertEqual(self.finish(b)[0], 0)
+        self.assertEqual(self.ifocus("read", rid, *new, "--from", "2")[0], 0)
+        self.assertEqual(self.show(rid)["COVERAGE"], "2/2")
+        self.assertEqual(self.lock_file(rid).stat().st_ino, inode)
+
+    def test_note_paused_across_a_refreeze(self):
+        rid = self.make_record(self.OLD)
+        bound = self.bind(rid)
+        fifo, env = self.paused("note")
+        # Zero-advance: the one note that still passes the coverage check once
+        # the ledger is gone, so A really writes.
+        a = self.focus_bg("note", *self.note_args(rid, bound, "none", "L1:0"), env=env)
+        self.wait_reached(fifo)
+        self.restore_and_refreeze(rid, self.NEW)
+        new = self.bind(rid)
+        b = self.start_waiting_note(self.note_args(rid, new, "none", "L1:0"))
+        self.still_waits(b)
+        self.release(fifo)
+        self.assertEqual(self.finish(a)[:2],
+                         (3, [f"FOCUS_STALE:{rid}|instance_changed"]))
+        rc, out, _ = self.finish(b)
+        self.assertEqual((rc, out[0]), (0, f"FOCUS_WARN:{rid}|findings_discarded:digest"))
+        self.iread_all(rid, new)
+        self.note_ok(rid, new, "L1:0", "eof", ["L1-L1 one", "L2-L2 two"])
+        self.assertEqual(self.show(rid)["NOTED"], "2|through=eof")
+
+    def test_control_a_lock_in_the_capture_directory_does_not_exclude(self):
+        def run(*patches):
+            rid = self.make_record(self.OLD)
+            root, old, box = str(self.repo), self.snap(rid), {}
+
+            def fresh():
+                self.restore_and_refreeze(rid, self.NEW)
+                box["b"] = self.snap(rid)
+                return lambda: sfo._record_served(box["b"], root, [1, 2], [])
+
+            self.before_release = lambda: box.update(mid=sfo.coverage(box["b"])[0])
+            waited, errors = self.race(
+                lambda: sfo._record_served(old, root, [1, 2, 3, 4], []), fresh, *patches)
+            self.assertEqual(errors, [])
+            return waited, box["mid"], sfo.coverage(box["b"])[0]
+
+        in_dir = mock.patch.object(
+            sfo, "_lock_path", lambda rid: str(self.cap(rid)) + ".focus.lock")
+        # B does not wait, finishes 2/2, and A's late write takes it back to 0.
+        self.assertEqual(run(in_dir), (False, 2, 0))
+        # The record-keyed lock: B waits, so nothing is there yet; then 2/2.
+        self.assertEqual(run(), (True, 0, 2))
+
+    # --- a stale writer after fresh progress ----------------------------------
+
+    def test_stale_read_credits_nothing(self):
+        rid = self.make_record(self.OLD)
+        bound = self.bind(rid)
+        fifo, env = self.paused("ledger_prelock")
+        a = self.focus_bg("read", rid, *bound, env=env)
+        self.wait_reached(fifo)
+        self.refreeze(rid, self.NEW)
+        self.iread_all(rid, self.bind(rid))
+        before = self.ledger_file(rid).read_bytes()
+        self.release(fifo)
+        rc, out, _ = self.finish(a)
+        self.assertEqual((rc, out[-2:]), (3, [f"CHUNK_END:{rid}|eof",
+                                              f"FOCUS_STALE:{rid}|instance_changed"]))
+        self.assertEqual(self.ledger_file(rid).read_bytes(), before)
+        self.assertEqual(self.show(rid)["COVERAGE"], "2/2")
+
+    def test_stale_note_writes_nothing(self):
+        rid = self.make_record(self.OLD)
+        bound = self.bind(rid)
+        self.ifocus("read", rid, *bound, "--max-lines", "2")
+        fifo, env = self.paused("note_prelock")
+        a = self.focus_bg("note", *self.note_args(rid, bound, "none", "L3:0", ["L1-L1 A"]),
+                          env=env)
+        self.wait_reached(fifo)
+        self.refreeze(rid, self.NEW)
+        new = self.bind(rid)
+        self.iread_all(rid, new)
+        self.note_ok(rid, new, "none", "eof", ["L1-L1 one", "L2-L2 two"])
+        before = self.findings_file(rid).read_bytes()
+        self.release(fifo)
+        self.assertEqual(self.finish(a)[:2],
+                         (3, [f"FOCUS_STALE:{rid}|instance_changed"]))
+        self.assertEqual(self.findings_file(rid).read_bytes(), before)
+        self.assertEqual(self.show(rid)["NOTED"], "2|through=eof")
+
+    def _stale_and_fresh(self) -> tuple:
+        """``(rid, A's snapshot, B's bound args)``: B read and noted all."""
+        rid = self.make_record(self.OLD)
+        bound = self.bind(rid)
+        self.ifocus("read", rid, *bound, "--max-lines", "2")
+        old = self.snap(rid)
+        self.refreeze(rid, self.NEW)
+        new = self.bind(rid)
+        self.iread_all(rid, new)
+        self.note_ok(rid, new, "none", "eof", ["L1-L1 one", "L2-L2 two"])
+        return rid, old, new
+
+    def _no_recheck(self, old):
+        return mock.patch.object(sfo, "_rebind", lambda snap, root: old)
+
+    def test_control_ledger_write_without_the_recheck(self):
+        rid, old, _new = self._stale_and_fresh()
+        root, before = str(self.repo), self.ledger_file(rid).read_bytes()
+        with self.assertRaises(sfo.Stale):
+            sfo._record_served(old, root, [1, 2], [])
+        self.assertEqual(self.ledger_file(rid).read_bytes(), before)
+        with self._no_recheck(old):
+            self.assertEqual(sfo._record_served(old, root, [1, 2], []), "")
+        self.assertEqual(self.show(rid)["COVERAGE"], "0/2")
+
+    def test_control_note_without_the_recheck(self):
+        rid, old, new = self._stale_and_fresh()
+        root, before = str(self.repo), self.findings_file(rid).read_bytes()
+        zero = (old, root, fn.NONE, (1, 0), [])
+        with contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(sfo.Stale):
+                sfo._note_locked(*zero)
+            self.assertEqual(self.findings_file(rid).read_bytes(), before)
+            with self._no_recheck(old):
+                # An ordinary stale note is stopped by the coverage check: the
+                # stale snapshot reads B's ledger as empty. That is an accident
+                # of the shared ledger path, not the guard.
+                with self.assertRaises(sfo.Refused) as cm:
+                    sfo._note_locked(old, root, fn.NONE, (3, 0), [b"L1-L1 A"])
+                self.assertEqual(str(cm.exception), "not_served|through=L3:0|served=L1:0")
+                self.assertEqual(self.findings_file(rid).read_bytes(), before)
+                # The zero-advance note passes it, and replaces B's list.
+                self.assertEqual(sfo._note_locked(*zero), 0)
+        m = self.meta(rid, new)
+        self.assertEqual((m["discarded"], m["count"]), ("digest", "0"))
+
+
+class CoverageRepairTests(NotesCase):
+
+    def test_lost_chunk_is_named_and_read_again(self):
+        rid = self.make_record(b"".join(b"line %d\n" % i for i in range(1, 9)))
+        bound = self.bind(rid)
+        after = "none"
+        for frm in ("1", "3", "5"):
+            rc, out = self.ifocus("read", rid, *bound, "--from", frm, "--max-lines", "2")
+            cur = cursor_of(out)
+            self.note_ok(rid, bound, after, cur, [f"L{frm}-L{frm} f{frm}"])
+            after = cur
+        text = self.ledger_file(rid).read_text()
+        self.assertEqual(text.split("\n")[3:], ["L1-L6", ""])   # one merged entry
+        self.ledger_file(rid).write_text(text.replace("L1-L6", "L1-L2\nL5-L6"))
+        self.ifocus("read", rid, *bound, "--from", "7")
+        lost = (1, ["FOCUS_REFUSED:not_served|through=eof|served=L3:0"])
+        self.assertEqual(self.note(rid, bound, "L7:0", "eof", ["L7-L7 f7"]), lost)
+        if not AS_ROOT:
+            d = self.cap(rid).parent
+            d.chmod(0o500)
+            try:
+                rc, out = self.ifocus("read", rid, *bound, "--from", "3", "--max-lines", "2")
+                self.assertIn("ledger_unwritable:", out[-1])
+                self.assertEqual(self.note(rid, bound, "L7:0", "eof"), lost)
+            finally:
+                d.chmod(0o700)
+        self.ifocus("read", rid, *bound, "--from", "3", "--max-lines", "2")
+        self.note_ok(rid, bound, "L7:0", "eof", ["L7-L7 f7"])
+        rows = self.ifocus("notes", rid, *bound, "--from", 1)[1][1:-1]
+        self.assertEqual([r.split("|")[2] for r in rows], ["f1", "f3", "f5", "f7"])
+
+
+class LocateTests(NotesCase):
+
+    def retain(self, rid, bound, lines) -> str:
+        rc, out = self.ifocus("retain", rid, *bound, "--lines", lines)
+        self.assertEqual(rc, 0, out)
+        return out[0].split("|")[1]
+
+    def locate(self, rid, bound, ptr) -> str:
+        rc, out = self.ifocus("locate", rid, *bound, "--pointer", ptr)
+        self.assertEqual((rc, len(out)), (0, 1), out)
+        head = f"FOCUS_LOCATED:{rid}|{ptr}|"
+        self.assertTrue(out[0].startswith(head), out)
+        return out[0][len(head):]
+
+    def test_match_boundaries(self):
+        rid = self.make_record(b"not ready\nx\nready\n")
+        bound = self.bind(rid)
+        self.assertEqual(self.locate(rid, bound, self.retain(rid, bound, "3")),
+                         "found=1|first=L3-L3")          # never inside line 1
+        self.assertEqual(self.locate(rid, bound, self.retain(rid, bound, "1@4-9")),
+                         "found=2|first=L1@4-9")
+        two = self.retain(rid, bound, "2-3")
+        self.assertEqual(self.locate(rid, bound, two), "found=1|first=L2-L3")
+        base = two.split("#")[0]
+        self.assertEqual(self.locate(rid, bound, f"{base}#L2"), "found=1|first=L3-L3")
+        # A match that would cut a character is no match.
+        self.assertEqual(list(sfo.locate_passage(["aé".encode()], b"\xa9")), [])
+        self.assertEqual(list(sfo.locate_passage(["aé".encode()], "é".encode())),
+                         ["L1@1-3"])
+
+    def test_counts_and_other_captures(self):
+        rid = self.make_record(b"dup\na\ndup\n\n" + b"many\n" * 12)
+        bound = self.bind(rid)
+        self.assertEqual(self.locate(rid, bound, self.retain(rid, bound, "1")),
+                         "found=2|first=L1-L1")
+        self.assertEqual(self.locate(rid, bound, self.retain(rid, bound, "5")),
+                         "found=9+|first=L5-L5")
+        blank = self.retain(rid, bound, "4")
+        self.assertEqual(self.ifocus("locate", rid, *bound, "--pointer", blank),
+                         (1, ["FOCUS_REFUSED:empty_passage"]))
+        other = self.make_record(b"elsewhere\n", window="agent-pick-9", task="9")
+        ptr = self.retain(other, self.bind(other), "1")
+        self.assertEqual(self.locate(rid, bound, ptr), "found=0")
+        self.refreeze(rid, b"dup\n")
+        self.assertEqual(self.ifocus("locate", rid, *bound, "--pointer", ptr),
+                         (3, [f"FOCUS_STALE:{rid}|instance_changed"]))
+
+    def test_invalid_sources(self):
+        rid = self.make_record(b"one\ntwo\nthree\n")
+        bound = self.bind(rid)
+        ptr = self.retain(rid, bound, "1-2")
+        base = ptr.split("#")[0]
+        path = self.store() / base
+        good = path.read_bytes()
+        self.assertEqual(self.locate(rid, bound, ptr), "found=1|first=L1-L2")   # control
+
+        def refused(p=ptr):
+            self.assertEqual(self.ifocus("locate", rid, *bound, "--pointer", p),
+                             (1, [f"FOCUS_REFUSED:pointer_unreadable|{p}"]))
+
+        refused(f"{base}#L2-L1")
+        refused(f"{base}#L1-L3")
+        path.write_bytes(b"two\nthree\n")           # a passage this capture DOES hold
+        refused()
+        path.unlink()
+        refused()
+        path.mkdir()
+        refused()
+        path.rmdir()
+        (self.tmp / "same").write_bytes(good)
+        path.symlink_to(self.tmp / "same")
+        refused()
+        path.unlink()
+        path.write_bytes(good)
+        self.assertEqual(self.locate(rid, bound, ptr), "found=1|first=L1-L2")
+
+    def test_redirected_sources_directory(self):
+        rid = self.make_record(b"one\ntwo\n")
+        bound = self.bind(rid)
+        ptr = self.retain(rid, bound, "1")
+        self.assertEqual(self.locate(rid, bound, ptr), "found=1|first=L1-L1")
+        sources = self.store() / "sources"
+        elsewhere = self.tmp / "other-store-sources"
+        sources.rename(elsewhere)
+        sources.symlink_to(elsewhere)    # the right bytes, in another store
+        self.assertEqual(self.ifocus("locate", rid, *bound, "--pointer", ptr),
+                         (1, [f"FOCUS_REFUSED:pointer_unreadable|{ptr}"]))
+
+    def test_a_fifo_is_refused_without_waiting(self):
+        rid = self.make_record(b"one\n")
+        bound = self.bind(rid)
+        (self.store() / "sources").mkdir(parents=True)
+        name = "0" * 16
+        os.mkfifo(self.store() / "sources" / f"{name}.txt")
+        ptr = f"sources/{name}.txt#L1"
+        self.assertEqual(self.focus("locate", rid, *bound, "--pointer", ptr, timeout=30),
+                         (1, [f"FOCUS_REFUSED:pointer_unreadable|{ptr}"]))
+
+    def test_oversized_line_numbers(self):
+        rid = self.make_record(b"one\n")
+        bound = self.bind(rid)
+        base = self.retain(rid, bound, "1").split("#")[0]
+        big = "9" * 5000
+        for rng in (f"#L{big}", f"#L{big}-L1", f"#L1-L{big}", f"#L{big}-L{big}"):
+            self.assertEqual(self.ifocus("locate", rid, *bound, "--pointer", base + rng),
+                             (1, [f"FOCUS_REFUSED:pointer_unreadable|{base}{rng}"]))
+
+    def test_resumed_attempt_checks_a_written_item(self):
+        rid = self.make_record(b"start\nrotate the key\nend\n")
+        bound = self.bind(rid)
+        self.iread_all(rid, bound)
+        self.note_ok(rid, bound, "none", "eof", ["L2-L2 rotate the deploy key"])
+        other = self.make_record(b"rotate it\n", window="agent-pick-9", task="9")
+        foreign = self.retain(other, self.bind(other), "1")
+        row = self.ifocus("notes", rid, *bound, "--from", 1)[1][1]
+        mine = self.retain(rid, bound, row.split("|")[1].replace("L", ""))
+        for ptr in (mine, foreign):
+            p = self.add_item("Rotate the key", ptr)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        del bound, row                               # the break: only the id is kept
+        bound = self.bind(rid)
+        self.assertEqual(self.meta(rid, bound)["state"], "closed")
+        stored = re.findall(r"sources/[0-9a-f]{16}\.txt#L[0-9L-]+", self.todo_bytes().decode())
+        self.assertEqual(set(stored), {mine, foreign})
+        self.assertEqual(self.locate(rid, bound, mine), "found=1|first=L2-L2")
+        self.assertEqual(self.locate(rid, bound, foreign), "found=0")
+
+
+class CompleteUnchangedTests(NotesCase):
+
+    def test_only_the_ledger_gates_completion(self):
+        rid = self.make_record(b"a\nb\nc\n")
+        self.harvest_ok(rid)
+        bound = self.bind(rid)
+        self.iread_all(rid, bound)
+        self.note_ok(rid, bound, "none", "eof")
+        text = self.ledger_file(rid).read_text()
+        self.ledger_file(rid).write_text(text.replace("L1-L3", "L1-L2"))
+        self.assertEqual(self.ifocus("complete", rid, *bound, "--items", "none"),
+                         (1, ["FOCUS_REFUSED:not_fully_read|missing=L3-L3"]))
+        self.ledger_file(rid).write_text(text)
+        self.findings_file(rid).unlink()             # read, but nothing noted
+        rc, out = self.ifocus("complete", rid, *bound, "--items", "none")
+        self.assertEqual(rc, 0, out)
+
+
+class NotesUnitTests(unittest.TestCase):
+    """lib/sitrep_focus_notes.py and served_prefix on plain values."""
+
+    D, I = "a" * 64, "b" * 16
+
+    def test_round_trip(self):
+        for through, rows in ((fn.EOF, []), ((3, 7), [("L1-L2", "a | b"), ("L3@0-7", "é")])):
+            found = fn.Findings(through, rows)
+            data = fn.render_file(self.D, self.I, found).encode()
+            self.assertEqual(fn.parse_file(data, self.D, self.I), (found, ""))
+            self.assertEqual(fn.parse_file(data, "c" * 64, self.I), (None, "digest"))
+            self.assertEqual(fn.parse_file(data, self.D, "c" * 16), (None, "instance"))
+            for cut in range(len(data)):             # every truncation is refused
+                self.assertEqual(fn.parse_file(data[:cut], self.D, self.I),
+                                 (None, "unreadable"), cut)
+
+    def test_a_stored_none_is_malformed(self):
+        data = fn.render_file(self.D, self.I, fn.Findings()).encode()
+        self.assertEqual(fn.parse_file(data, self.D, self.I), (None, "unreadable"))
+
+    def test_position_order(self):
+        order = [fn.NONE, (1, 0), (1, 5), (2, 0), (10, 0), fn.EOF]
+        self.assertEqual(sorted(reversed(order), key=fn.pos_key), order)
+        self.assertEqual(fn.parse_cursor("L10:3"), (10, 3))
+        for bad in ("10:3", "L1", "L01:0", "L1:0\n", "eof", "L" + "9" * 5000 + ":0"):
+            self.assertIsNone(fn.parse_cursor(bad), bad[:20])
+
+    def _snap(self, data: bytes):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        rec = types.SimpleNamespace(id="0" * 8, capture_txt=os.path.join(d, "capture.txt"))
+        return sfo.Snapshot(rec=rec, kind="present", data=data, digest=self.D,
+                            total=sfo.line_count(data), instance=self.I, store_dir=d)
+
+    def test_served_prefix(self):
+        snap = self._snap(b"aaaa\n\nbbbb\ncc")
+        self.assertEqual(sfo.served_prefix(snap), (1, 0))
+        for whole, segs, want in (
+                ([3], [], (1, 0)), ([], [(1, 2, 4)], (1, 0)), ([], [(1, 0, 1)], (1, 1)),
+                ([], [(1, 1, 2)], (2, 0)), ([2], [], (4, 0)), ([], [(4, 0, 2)], fn.EOF)):
+            sfo.add_served(snap, whole, segs)
+            self.assertEqual(sfo.served_prefix(snap), want)
+        self.assertEqual(sfo.coverage(snap)[:2], (4, []))
+
+    def test_every_chunk_end_is_a_valid_note_cursor(self):
+        wide = ("é€😀" * 8000).encode()[:69999]
+        wide = wide[:wide.rindex("😀".encode())] + "😀".encode()
+        wide += b"z" * (70000 - len(wide))
+        data = b"\n".join([b"x" * 28000, wide, b"\xff\xfe\xc3\xe2\x82" * 200, b"",
+                           b"unterminated"])
+        lines = sfo.split_lines(data)
+        first = {}
+        for max_lines, max_bytes in ((300, 32768), (400, 24576), (400, 256)):
+            snap = self._snap(data)
+            at, segments = (1, 0), 0
+            while at is not None:
+                ch = sfo.serve_chunk(lines, *at, max_lines, max_bytes)
+                first.setdefault(max_bytes, ch)
+                segments += bool(ch.segments)
+                sfo.add_served(snap, ch.whole, ch.segments)
+                self.assertEqual(sfo.served_prefix(snap), ch.next or fn.EOF)
+                if ch.next:
+                    self.assertTrue(sfo.valid_cursor(lines, *ch.next), ch.next)
+                at = ch.next
+            self.assertGreater(segments, 0, max_bytes)
+        self.assertIn(1, first[32768].whole)
+        self.assertEqual((first[24576].whole, first[24576].segments[0][0]), ([], 1))
 
 
 if __name__ == "__main__":

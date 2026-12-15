@@ -53,6 +53,8 @@ WIRE (stdout; every verb takes --root <path>, default `.`)
     LINK:review|c<N>|<state>                 0+
     COVERAGE:<covered>/<total>[|eof]         (`|eof`: an empty capture's eof
                                              read is recorded)
+    NOTED:<count>|through=<L<n>:<off>|eof|none>   (the findings list, below)
+            | unreadable                     (it exists but cannot be read)
     REVIEWED:done|<at>|items=<csv|none> | no | stale|<digest|instance|store>
             | unreadable
   read <id> --instance T --digest D [--from <n>[:<off>]] [--max-lines L] [--max-bytes B]
@@ -62,7 +64,12 @@ WIRE (stdout; every verb takes --root <path>, default `.`)
                                     excluding "\\n"): a line that does not fit
                                     is served in segments, never cut off
     CHUNK_END:<id>|next=L<n>:<off>  | CHUNK_END:<id>|eof
-    FOCUS_WARN:<id>|ledger_unwritable:<err>   (chunk still served, exit 0)
+    FOCUS_WARN:<id>|ledger_unwritable:<err|busy>   (chunk still served, not
+                                    credited, exit 0)
+    After a delivered chunk the binding is checked again (ONE LOCK, below): a
+    FOCUS_STALE (exit 3) or FOCUS_REFUSED (exit 1) AFTER the chunk means the
+    capture moved while it was served. Nothing was credited: discard that
+    chunk and start again from `show`.
     Display is exact and reversible (:func:`unescape`): `\\` -> `\\\\`, C0
     controls but TAB and DEL -> `\\xNN`, C1 -> `\\u00NN`, an invalid byte ->
     `\\xNN` (always >= 0x80); segments split only between units. Defaults 300
@@ -74,6 +81,43 @@ WIRE (stdout; every verb takes --root <path>, default `.`)
     to the digest and instance: a line counts once a whole-line entry covers
     it or its segments cover [0, len). Lines (here and in `retain`) split on
     b"\\n" only, the store writer's rule.
+  note <id> --instance T --digest D --after <L<n>:<off>|none>
+       --through <L<n>:<off>|eof> [--findings-file <path|->]
+    Input: one finding per line, "<range> <text>"; <range> is L<a>-L<b> or
+    L<n>@<s>-<e>. No file: no findings, the cursor still advances.
+    FOCUS_WARN:<id>|findings_discarded:<digest|instance|unreadable>
+    FOCUS_NOTED:<id>|through=<T>|added=<k>|count=<total>
+    Refusals, in order, nothing written:
+      busy_review:<id>                    the focus lock is held
+      stale_cursor|noted=<P>              --after is not the recorded cursor
+      not_after|through=<T>|noted=<P>
+      not_served|through=<T>|served=<S>   `read` has not served all before T
+      bad_finding|<input line>|<range|out_of_range|beyond_through|text_empty|
+                                 text_control|text_too_long|not_utf8>
+      findings_full|<count|bytes>|<have>|<limit>
+    An invalid --through is FOCUS_RANGE (exit 2).
+    FOCUS_FAILED:<id>|findings_unwritable:<err> | findings_unreadable:<err>
+    (`unreadable` as a DISCARD: the contents were read and are malformed, so
+    the next note may replace them. FAILED findings_unreadable, here and in
+    `notes`: the file could not be read at all, and it is left alone.)
+  notes <id> --instance T --digest D                       metadata only
+    FINDINGS_DISCARDED:<id>|<digest|instance|unreadable>   (only when so)
+    FINDINGS:<id>|through=<L<n>:<off>|eof|none>|count=<k>|bytes=<list bytes>
+            |remaining=<unanalysed capture bytes>|state=<open|closed>
+  notes <id> --instance T --digest D --from <k> [--max-findings N]   one page
+    FINDINGS_PAGE:<id>|from=<k>|of=<count>
+    FINDING:<k>|<range>|<text>              numbered contiguously from <k>
+    FINDINGS_END:<id>|rows=<n>|next=<k+n>  | FINDINGS_END:<id>|rows=<n>|eof
+    1 <= from <= count+1 (count+1: an empty eof page), else FOCUS_RANGE
+    (exit 2). A discarded list pages as an empty one.
+  locate <id> --instance T --digest D --pointer sources/<16 hex>.txt#L<a>[-L<b>]
+    FOCUS_LOCATED:<id>|<pointer>|found=<n>|first=<L<a>-L<b> | L<n>@<s>-<e>>
+    FOCUS_LOCATED:<id>|<pointer>|found=0    (n above 9 is shown `9+`)
+    Is this retained passage in THIS capture? Whole lines match whole lines;
+    a one-line passage retained without its newline (a segment) also matches
+    inside a line, on unit boundaries. Refusals: pointer_unreadable|<pointer>
+    (no regular file of that name in this store, its bytes do not hash to its
+    name, or a reversed or out-of-bounds range), empty_passage.
   retain <id> --instance T --digest D --lines <a>[-<b>] | <n>@<s>-<e>
     FOCUS_RETAINED:<id>|sources/<hex>.txt#L1-L<k>|capture=L<a>-L<b>
     FOCUS_RETAINED:<id>|sources/<hex>.txt#L1-L1|capture=L<n>@<s>-<e>
@@ -123,19 +167,42 @@ after it was written and flushed to stdout; a failed delivery credits nothing
 and exits 1. It proves the bytes were served, not that they were analysed --
 the skill's approval step owns that.
 
+THE FINDINGS LIST `<capture.txt>.findings` (format, limits and paging:
+lib/sitrep_focus_notes.py) keeps what the reviewer found and how far the
+capture was ANALYSED, so a review survives a lost context. Its cursor is not
+the ledger's: the ledger credits a chunk once delivered, and a session may end
+between delivery and noting. Resume at the findings' `through`, which is never
+past what the ledger served. `complete` does not read this file.
+
+ONE LOCK. Every write to the ledger or the findings file happens inside
+:func:`_locked_binding`: the record's focus lock, then a FRESH snapshot checked
+against the caller's instance and digest, then read-modify-write. The lock is
+`<frozen root>/.focus-locks/<record id>.lock`, outside the capture directory:
+a restore deletes that directory and a re-freeze recreates it, and a lock file
+inside it would then be a different lock for the old and the new reviewer. It
+is never removed, for the same reason. AITASK_SITREP_FOCUS_LOCK_TIMEOUT
+overrides the 10 s wait. Readers take no lock (both files are replaced
+atomically). Test seam: AITASK_SITREP_FOCUS_PAUSE_FIFO with
+AITASK_SITREP_FOCUS_PAUSE_AT=<note|ledger|note_prelock|ledger_prelock>.
+
 Stdlib only; no monitor or Textual import.
 """
 
 from __future__ import annotations
 
 import argparse
+import errno
+import fcntl
 import hashlib
+import math
 import os
 import re
 import signal
+import stat
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -147,6 +214,7 @@ import agent_sessions  # noqa: E402
 import bounded_run  # noqa: E402
 import frozen_sitrep as fs  # noqa: E402
 import sitrep_cli  # noqa: E402
+import sitrep_focus_notes as fn  # noqa: E402
 import sitrep_harvest as sh  # noqa: E402
 import sitrep_todo as st  # noqa: E402
 
@@ -160,6 +228,8 @@ EXIT_LEASE_HELD = 8  # aitask_agent_sessions.sh (agent_frozen_ops.EXIT_LEASE_HEL
 
 LEDGER_SUFFIX = ".reviewing"
 MARKER_SUFFIX = ".reviewed"
+FINDINGS_SUFFIX = ".findings"
+LOCK_DIR = ".focus-locks"
 LEDGER_HEADER = "sitrep focused review ledger v1"
 MARKER_HEADER = "sitrep focused review v1"
 
@@ -174,6 +244,11 @@ HARVEST_TIMEOUT_DEFAULT = 180.0
 #: The advisory no-signal probe after the harvest's group shutdown (seconds).
 GROUP_PROBE_SETTLE = 3.0
 _PROBE_POLL = 0.1
+
+LOCK_TIMEOUT_DEFAULT = 10.0
+_LOCK_POLL = 0.05
+#: `locate` counts matches up to this many, then says `9+`.
+MAX_LOCATED = 9
 
 HARVEST_SH = os.path.join(sh.SCRIPTS_DIR, "aitask_sitrep_harvest.sh")
 SESSIONS_SH = sh.SESSIONS_SH
@@ -217,6 +292,10 @@ class Failed(Exception):
 
 class RangeRefused(Exception):
     """FOCUS_RANGE:..., exit 2."""
+
+
+class _Busy(Exception):
+    """The focus lock stayed held past the timeout."""
 
 
 def _one_line(s: str) -> str:
@@ -658,6 +737,17 @@ def resolve(arg: str, root: str):
     return rec
 
 
+def _open_regular(path: str, dir_fd: "int | None" = None):
+    """Open a regular file for reading bytes; OSError for anything else.
+    O_NONBLOCK and the check on the open descriptor: a FIFO under this name
+    must not block a caller that may hold the focus lock."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise OSError(errno.EINVAL, "not a regular file")
+    return os.fdopen(fd, "rb")
+
+
 # --- the coverage ledger --------------------------------------------------------
 
 def ledger_path(snap: Snapshot) -> str:
@@ -668,8 +758,8 @@ def read_ledger(snap: Snapshot) -> tuple:
     """``(whole intervals [(a, b)], segments {n: [(s, e)]})`` bound to this
     digest and instance; empty when absent, unreadable or for other bytes."""
     try:
-        with open(ledger_path(snap), encoding="utf-8") as fh:
-            lines = fh.read().split("\n")
+        with _open_regular(ledger_path(snap)) as fh:
+            lines = fh.read().decode("utf-8").split("\n")
     except (OSError, UnicodeDecodeError):
         return [], {}
     if lines[:3] != [LEDGER_HEADER, f"sha256={snap.digest}",
@@ -699,8 +789,11 @@ def _merge(intervals, adjacent: int) -> list:
 
 def add_served(snap: Snapshot, whole_lines: list, segments: list,
                eof_empty: bool = False) -> None:
-    """Merge one chunk's served ranges into the ledger (atomic replace)."""
+    """Merge one chunk's served ranges into the ledger (atomic replace).
+    Call it only inside :func:`_locked_binding`, with the snapshot that
+    yields: this read-modify-write neither locks nor checks the binding."""
     whole, segs = read_ledger(snap)
+    _pause("ledger")
     whole = whole + [(n, n) for n in whole_lines]
     if eof_empty:
         whole.append((0, 0))
@@ -755,6 +848,26 @@ def coverage(snap: Snapshot) -> tuple:
             missing += [f"L{n}@{s}-{e}" for s, e in gaps]
     close_run()
     return covered, missing, eof
+
+
+def served_prefix(snap: Snapshot):
+    """The first position the ledger does not cover, as ``(n, off)``, or
+    fn.EOF. Same rules as :func:`coverage`."""
+    whole, segs = read_ledger(snap)
+    lines = split_lines(snap.data)
+    if not lines:
+        return fn.EOF if any(a == 0 for a, _b in whole) else (1, 0)
+    for n, raw in enumerate(lines, 1):
+        if any(a <= n <= b for a, b in whole):
+            continue
+        pos = 0
+        for s, e in _merge(segs.get(n, []), 0):
+            if s > pos:
+                break
+            pos = max(pos, e)
+        if pos < len(raw) or not raw:
+            return n, pos
+    return fn.EOF
 
 
 def _missing_text(missing: list) -> str:
@@ -821,6 +934,124 @@ def _atomic_write(target: str, text: str) -> None:
         raise
 
 
+# --- the focus lock -------------------------------------------------------------
+
+def _pause(point: str) -> None:
+    """Test seam (see the module doc): announce ``point`` in
+    ``<fifo>.reached``, then block until one line is written to the fifo."""
+    fifo = os.environ.get("AITASK_SITREP_FOCUS_PAUSE_FIFO", "")
+    if not fifo or os.environ.get("AITASK_SITREP_FOCUS_PAUSE_AT", "") != point:
+        return
+    with open(fifo + ".reached", "w", encoding="utf-8") as fh:
+        fh.write(point + "\n")
+    with open(fifo, encoding="utf-8") as fh:
+        fh.readline()
+
+
+def _lock_timeout() -> float:
+    raw = os.environ.get("AITASK_SITREP_FOCUS_LOCK_TIMEOUT", "")
+    try:
+        value = float(raw) if raw else LOCK_TIMEOUT_DEFAULT
+    except ValueError:
+        return LOCK_TIMEOUT_DEFAULT
+    return value if math.isfinite(value) and value > 0 else LOCK_TIMEOUT_DEFAULT
+
+
+def _lock_path(rid: str) -> str:
+    """Keyed by record id and outside the capture directory, so it is the same
+    lock before and after a restore + re-freeze (see the module doc)."""
+    return os.path.join(os.path.realpath(agent_sessions.frozen_root()), LOCK_DIR,
+                        f"{rid}.lock")
+
+
+@contextmanager
+def _focus_lock(rid: str):
+    """Hold the record's focus lock; _Busy after the timeout. OSError when the
+    lock directory is redirected (a symlink): nothing behind it is touched."""
+    parent, name = os.path.split(_lock_path(rid))
+    os.makedirs(parent, mode=0o700, exist_ok=True)
+    dfd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            os.fchmod(dfd, 0o700)                # makedirs' mode is umasked
+        except OSError:
+            pass
+        fd = os.open(name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
+    finally:
+        os.close(dfd)
+    try:
+        deadline = time.monotonic() + _lock_timeout()
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise _Busy() from None
+            time.sleep(_LOCK_POLL)
+        yield
+    finally:
+        os.close(fd)                             # releases the lock
+
+
+def _rebind(snap: Snapshot, root: str) -> Snapshot:
+    """A fresh snapshot of ``snap``'s record, still bound to the same instance
+    and digest; Stale / Refused otherwise."""
+    cur = snapshot(snap.rec.id, root, snap.store_dir)
+    _require_capture(cur)
+    check_bound(cur, snap.instance, snap.digest)
+    return cur
+
+
+@contextmanager
+def _locked_binding(snap: Snapshot, root: str, point: str):
+    """The only way to write the ledger or the findings file: the focus lock,
+    then the binding checked again under it. A stale writer reads a newer
+    reviewer's file as empty ("other bytes") and would replace it; here it is
+    refused first, and newer progress can only land under the same lock."""
+    _pause(f"{point}_prelock")
+    with _focus_lock(snap.rec.id):
+        yield _rebind(snap, root)
+
+
+# --- the findings file ----------------------------------------------------------
+
+def findings_path(snap: Snapshot) -> str:
+    return snap.rec.capture_txt + FINDINGS_SUFFIX
+
+
+def read_findings(snap: Snapshot) -> tuple:
+    """``(fn.Findings, why)``: an empty list when there is no file (``why``
+    "") or when its contents were read and discarded (digest | instance |
+    unreadable). A file that could not be READ is Failed, never an empty list:
+    the error says nothing about the contents, and `note` would replace them."""
+    if snap.kind == "missing":
+        return fn.Findings(), ""
+    try:
+        with _open_regular(findings_path(snap)) as fh:
+            data = fh.read()
+    except FileNotFoundError:
+        return fn.Findings(), ""
+    except OSError as e:
+        raise Failed(snap.rec.id,
+                     f"findings_unreadable:{_one_line(e.strerror or e)}") from None
+    found, why = fn.parse_file(data, snap.digest, snap.instance)
+    if found is not None and found.through != fn.EOF \
+            and not valid_cursor(split_lines(snap.data), *found.through):
+        found, why = None, "unreadable"
+    return (fn.Findings(), why) if found is None else (found, "")
+
+
+def _remaining_bytes(snap: Snapshot, through) -> int:
+    """Capture bytes from ``through`` to the end."""
+    if through == fn.NONE:
+        return len(snap.data)
+    if through == fn.EOF or not snap.data:
+        return 0
+    n, off = through
+    return len(snap.data) - (line_spans(snap.data)[n - 1][0] + off)
+
+
 def write_marker(snap: Snapshot, items: str) -> str:
     at = _now_iso()
     text = "\n".join([
@@ -865,6 +1096,11 @@ def cmd_show(args, root: str, store_dir: str) -> int:
     else:
         covered, _missing, eof = coverage(snap)
         _out(f"COVERAGE:{covered}/{snap.total}" + ("|eof" if snap.total == 0 and eof else ""))
+    try:
+        found, _why = read_findings(snap)
+        _out(f"NOTED:{found.count}|through={fn.pos_text(found.through)}")
+    except Failed:
+        _out("NOTED:unreadable")
     state, fields = marker_state(snap)
     if state == "done":
         _out(f"REVIEWED:done|{fields['at']}|items={fields['items']}")
@@ -882,6 +1118,16 @@ def _parse_from(rid: str, value: str) -> tuple:
     return int(m.group(1)), int(m.group(2) or 0)
 
 
+def valid_cursor(lines: list, n: int, off: int) -> bool:
+    """Is ``(n, off)`` a place `read` can start from (and `note` can end at)?"""
+    if not lines:
+        return n <= 1 and off == 0
+    if not 1 <= n <= len(lines):
+        return False
+    raw = lines[n - 1]
+    return off == 0 or (off < len(raw) and is_boundary(raw, off))
+
+
 def cmd_read(args, root: str, store_dir: str) -> int:
     rid = args.id
     resolve_exact(rid, root)
@@ -891,20 +1137,14 @@ def cmd_read(args, root: str, store_dir: str) -> int:
     n, off = args.from_
     lines = split_lines(snap.data)
     total = len(lines)
-    rng = f"FOCUS_RANGE:{rid}|from={n}:{off}|of={total}"
+    if not valid_cursor(lines, n, off):
+        raise RangeRefused(f"FOCUS_RANGE:{rid}|from={n}:{off}|of={total}")
     if total == 0:
-        if n > 1 or off:
-            raise RangeRefused(rng)
         body = [f"CHUNK:{rid}|from=L0:0|of=0", f"CHUNK_END:{rid}|eof"]
         if not _deliver(body):
             return EXIT_REFUSED
-        warn = _record_served(snap, [], [], eof_empty=True)
+        warn = _record_served(snap, root, [], [], eof_empty=True)
     else:
-        if not 1 <= n <= total:
-            raise RangeRefused(rng)
-        length = len(lines[n - 1])
-        if off and (off >= length or not is_boundary(lines[n - 1], off)):
-            raise RangeRefused(rng)
         ch = serve_chunk(lines, n, off, args.max_lines, args.max_bytes)
         end = (f"CHUNK_END:{rid}|eof" if ch.next is None
                else f"CHUNK_END:{rid}|next=L{ch.next[0]}:{ch.next[1]}")
@@ -913,7 +1153,7 @@ def cmd_read(args, root: str, store_dir: str) -> int:
         # and flushed. A failed delivery records nothing (read again).
         if not _deliver(body):
             return EXIT_REFUSED
-        warn = _record_served(snap, ch.whole, ch.segments)
+        warn = _record_served(snap, root, ch.whole, ch.segments)
     if warn:
         _out(warn)
     return EXIT_OK
@@ -939,12 +1179,184 @@ def _deliver(lines: list) -> bool:
         return False
 
 
-def _record_served(snap, whole, segments, eof_empty: bool = False) -> str:
+def _record_served(snap, root: str, whole, segments, eof_empty: bool = False) -> str:
+    """Credit one delivered chunk. Returns the warning line when the ledger
+    could not be written; Stale / Refused (the binding moved) propagate."""
     try:
-        add_served(snap, whole, segments, eof_empty=eof_empty)
+        with _locked_binding(snap, root, "ledger") as cur:
+            add_served(cur, whole, segments, eof_empty=eof_empty)
+    except _Busy:
+        return f"FOCUS_WARN:{snap.rec.id}|ledger_unwritable:busy"
     except OSError as e:
         return f"FOCUS_WARN:{snap.rec.id}|ledger_unwritable:{_one_line(e.strerror or e)}"
     return ""
+
+
+def _read_findings_input(path: "str | None") -> list:
+    """The input lines of `note` (bytes), without the final newline's empty
+    tail. OSError when the file cannot be read."""
+    if path is None:
+        return []
+    if path == "-":
+        data = sys.stdin.buffer.read()
+    else:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    return split_lines(data)
+
+
+def _note_locked(snap: Snapshot, root: str, after, through, raw_lines: list) -> int:
+    """`note`'s read-validate-write; returns the new total. Nothing is written
+    unless every check passed."""
+    rid = snap.rec.id
+    with _locked_binding(snap, root, "note") as cur:
+        found, why = read_findings(cur)
+        _pause("note")
+        if why:
+            _out(f"FOCUS_WARN:{rid}|findings_discarded:{why}")
+        noted = fn.pos_text(found.through)
+        if after != found.through:
+            raise Refused(f"stale_cursor|noted={noted}")
+        want = fn.pos_text(through)
+        lines = split_lines(cur.data)
+        if through != fn.EOF and not valid_cursor(lines, *through):
+            raise RangeRefused(f"FOCUS_RANGE:{rid}|through={want}|of={len(lines)}")
+        if fn.pos_key(through) <= fn.pos_key(after):
+            raise Refused(f"not_after|through={want}|noted={noted}")
+        served = served_prefix(cur)
+        if fn.pos_key(served) < fn.pos_key(through):
+            raise Refused(f"not_served|through={want}|served={fn.pos_text(served)}")
+        rows = list(found.rows)
+        for k, raw in enumerate(raw_lines, 1):
+            try:
+                rows.append(fn.validate_finding(raw, lines, through, is_boundary))
+            except fn.BadFinding as e:
+                raise Refused(f"bad_finding|{k}|{e}") from None
+        new = fn.Findings(through, rows)
+        if new.count > fn.MAX_FINDINGS:
+            raise Refused(f"findings_full|count|{new.count}|{fn.MAX_FINDINGS}")
+        if new.size > fn.MAX_LIST_BYTES:
+            raise Refused(f"findings_full|bytes|{new.size}|{fn.MAX_LIST_BYTES}")
+        _atomic_write(findings_path(cur), fn.render_file(cur.digest, cur.instance, new))
+        return new.count
+
+
+def cmd_note(args, root: str, store_dir: str) -> int:
+    rid = args.id
+    try:
+        raw_lines = _read_findings_input(args.findings_file)
+    except OSError as e:
+        print(f"sitrep focus: cannot read --findings-file: {_one_line(e.strerror or e)}",
+              file=sys.stderr)
+        return EXIT_USAGE
+    resolve_exact(rid, root)
+    snap = snapshot(rid, root, store_dir)
+    _require_capture(snap)
+    check_bound(snap, args.instance, args.digest)
+    try:
+        total = _note_locked(snap, root, args.after, args.through, raw_lines)
+    except _Busy:
+        raise Refused(f"busy_review:{rid}") from None
+    except OSError as e:
+        raise Failed(rid, f"findings_unwritable:{_one_line(e.strerror or e)}") from None
+    post = snapshot(rid, root, store_dir)
+    check_bound(post, args.instance, args.digest)
+    _out(f"FOCUS_NOTED:{rid}|through={fn.pos_text(args.through)}"
+         f"|added={len(raw_lines)}|count={total}")
+    return EXIT_OK
+
+
+def cmd_notes(args, root: str, store_dir: str) -> int:
+    rid = args.id
+    resolve_exact(rid, root)
+    snap = snapshot(rid, root, store_dir)
+    _require_capture(snap)
+    check_bound(snap, args.instance, args.digest)
+    found, why = read_findings(snap)
+    if args.from_k is not None:
+        if not 1 <= args.from_k <= found.count + 1:
+            raise RangeRefused(f"FOCUS_RANGE:{rid}|from={args.from_k}|of={found.count}")
+        for line in fn.render_page(rid, found.rows, args.from_k,
+                                   args.max_findings or fn.DEFAULT_PAGE_ROWS):
+            _out(line)
+        return EXIT_OK
+    if why:
+        _out(f"FINDINGS_DISCARDED:{rid}|{why}")
+    _out(f"FINDINGS:{rid}|through={fn.pos_text(found.through)}|count={found.count}"
+         f"|bytes={found.size}|remaining={_remaining_bytes(snap, found.through)}"
+         f"|state={'closed' if found.through == fn.EOF else 'open'}")
+    return EXIT_OK
+
+
+def _retained_bytes(store_dir: str, hexname: str) -> "bytes | None":
+    """The retained file's bytes, or None unless it is what the store's writer
+    puts there: a regular file (no symlink) directly in this store's own
+    sources/ (no symlink either), within the size cap, whose bytes hash to its
+    name."""
+    try:
+        dfd = os.open(os.path.join(store_dir, "sources"),
+                      os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fh = _open_regular(f"{hexname}.txt", dir_fd=dfd)
+        finally:
+            os.close(dfd)
+        with fh:
+            data = fh.read(st.MAX_RETAIN_BYTES + 1)
+    except OSError:
+        return None
+    if len(data) > st.MAX_RETAIN_BYTES or sh.hex16(data) != hexname:
+        return None
+    return data
+
+
+def locate_passage(lines: list, passage: bytes):
+    """Yield every eligible match of ``passage`` in capture order (the rule is
+    in the module doc). A passage inside a longer line counts only when it was
+    retained as a segment, so a line `ready` is never found in `not ready`."""
+    want = split_lines(passage)
+    k = len(want)
+    segment = k == 1 and not passage.endswith(b"\n")
+    for i, raw in enumerate(lines):
+        if raw == want[0] and lines[i:i + k] == want:
+            yield f"L{i + 1}-L{i + k}"
+        elif segment:
+            s = raw.find(passage)
+            while s >= 0:
+                e = s + len(passage)
+                if is_boundary(raw, s) and is_boundary(raw, e):
+                    yield f"L{i + 1}@{s}-{e}"
+                s = raw.find(passage, s + 1)
+
+
+def cmd_locate(args, root: str, store_dir: str) -> int:
+    rid = args.id
+    resolve_exact(rid, root)
+    snap = snapshot(rid, root, store_dir)
+    _require_capture(snap)
+    check_bound(snap, args.instance, args.digest)
+    hexname, first_no, last_no = st.CAPTURE_RE.match(args.pointer).groups()
+    last_no = last_no or first_no
+    data = _retained_bytes(store_dir, hexname)
+    # A retained file has at most MAX_RETAIN_BYTES lines. Longer numbers are
+    # out of bounds, and int() raises on very long ones.
+    if data is None or max(len(first_no), len(last_no)) > len(str(st.MAX_RETAIN_BYTES)) \
+            or not int(first_no) <= int(last_no) <= line_count(data):
+        raise Refused(f"pointer_unreadable|{args.pointer}")
+    a, b = int(first_no), int(last_no)
+    passage = slice_lines(data, a, b)
+    if not any(split_lines(passage)):
+        raise Refused("empty_passage")
+    first = None
+    n = 0
+    for where in locate_passage(split_lines(snap.data), passage):
+        first = first or where
+        n += 1
+        if n > MAX_LOCATED:
+            break
+    shown = f"{MAX_LOCATED}+" if n > MAX_LOCATED else str(n)
+    _out(f"FOCUS_LOCATED:{rid}|{args.pointer}|found={shown}"
+         + (f"|first={first}" if first else ""))
+    return EXIT_OK
 
 
 def _store_ignored(root: str) -> bool:
@@ -1257,6 +1669,24 @@ def _from_arg(value: str) -> tuple:
     return _parse_from("", value)
 
 
+def _cursor_arg(name: str, word: str):
+    def conv(value: str):
+        if value == word:
+            return value
+        pos = fn.parse_cursor(value)
+        if pos is None:
+            raise argparse.ArgumentTypeError(f"{name} must be L<n>:<off> or {word}")
+        return pos
+    return conv
+
+
+def _pointer_arg(value: str) -> str:
+    if not st.CAPTURE_RE.match(value):
+        raise argparse.ArgumentTypeError(
+            "--pointer must be sources/<16 hex>.txt#L<a>[-L<b>]")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="ait sitrep focus", allow_abbrev=False)
     sub = ap.add_subparsers(dest="verb", required=True)
@@ -1269,7 +1699,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = verb("show")
     p.add_argument("agent", type=_agent, nargs="?")
     p.add_argument("--id", type=_record_id, default=None)
-    for name in ("read", "retain", "harvest", "complete"):
+    for name in ("read", "note", "notes", "locate", "retain", "harvest", "complete"):
         p = verb(name)
         p.add_argument("id", type=_record_id)
         p.add_argument("--instance", type=_instance, required=True)
@@ -1281,6 +1711,17 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--max-bytes",
                            type=_bounded_int(MIN_MAX_BYTES, CAP_MAX_BYTES, "--max-bytes"),
                            default=DEFAULT_MAX_BYTES)
+        elif name == "note":
+            p.add_argument("--after", type=_cursor_arg("--after", fn.NONE), required=True)
+            p.add_argument("--through", type=_cursor_arg("--through", fn.EOF), required=True)
+            p.add_argument("--findings-file", default=None)
+        elif name == "notes":
+            p.add_argument("--from", dest="from_k", default=None,
+                           type=_bounded_int(0, 10 ** 9, "--from"))
+            p.add_argument("--max-findings", default=None,
+                           type=_bounded_int(1, fn.CAP_PAGE_ROWS, "--max-findings"))
+        elif name == "locate":
+            p.add_argument("--pointer", type=_pointer_arg, required=True)
         elif name == "retain":
             p.add_argument("--lines", type=_lines_arg, required=True)
         elif name == "complete":
@@ -1288,7 +1729,8 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
-_VERBS = {"show": cmd_show, "read": cmd_read, "retain": cmd_retain,
+_VERBS = {"show": cmd_show, "read": cmd_read, "note": cmd_note, "notes": cmd_notes,
+          "locate": cmd_locate, "retain": cmd_retain,
           "harvest": cmd_harvest, "complete": cmd_complete}
 
 
@@ -1297,6 +1739,8 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     if args.verb == "show" and (args.agent is None) == (args.id is None):
         ap.error("show takes exactly one of <agent> or --id <record id>")
+    if args.verb == "notes" and args.max_findings is not None and args.from_k is None:
+        ap.error("--max-findings needs --from")
     rid = getattr(args, "id", "") or ""
     try:
         root, store_dir = local_root(args.root)

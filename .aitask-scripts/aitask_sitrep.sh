@@ -11,7 +11,7 @@
 #   ait sitrep case <verb> ...      (the review-case corpus; t2175_6)
 #   ait sitrep next-sibling <P> [--root <abs>]  (a parent's next-sibling record; t2414)
 #   ait sitrep tui [--root <path>]  (the sitrep TUI; t2211_1)
-#   ait sitrep focus show|read|retain|harvest|complete ... (one frozen agent; t2416_1)
+#   ait sitrep focus show|read|note|notes|locate|retain|harvest|complete ... (one frozen agent; t2416_1)
 #
 # open (the default verb) focuses the repository's sitrep agent, or launches it
 # in its OWN tmux window `agent-sitrep` (`-<n>` when the session already holds
@@ -109,7 +109,7 @@ usage() {
     echo "       ait sitrep case list|show|read|review|replay|export|check-fixture ..." >&2
     echo "       ait sitrep next-sibling <P> [--root <abs>]" >&2
     echo "       ait sitrep tui [--root <path>]" >&2
-    echo "       ait sitrep focus show|read|retain|harvest|complete ... [--root <path>]" >&2
+    echo "       ait sitrep focus show|read|note|notes|locate|retain|harvest|complete ... [--root <path>]" >&2
     exit 2
 }
 
