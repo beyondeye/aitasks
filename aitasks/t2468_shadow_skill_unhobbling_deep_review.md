@@ -116,3 +116,10 @@ Line numbers are as of commit `fcb2a52b384d`; re-locate by the quoted text.
   closure edit" in `aidocs/framework/skill_authoring_conventions.md`).
 - Change the Claude Code tree first; propose separate tasks for the
   `.agents/` and `.opencode/` ports.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2527** id=2026-12-15T16:50:43Z.9fdaad255161efce8bb1b3cb from=t2527 from_verified=yes at=2026-12-15T16:50:43Z base=79a50a3caf1bb040c835f646150f6ae4cdea8b5f base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2527 (commit 84a3fc746): step 6 of the new `.claude/skills/aitask-shadow/concern-triage.md` (`>ct`) tells the agent to re-read the "Rules — all load-bearing" list of the producer that made the triaged block and to follow it with only these differences: the triaged block's `Round:` line copied verbatim, an id/tag prefix in the region (`3a rec …`), and the label line `Review: concern triage`. If D1 moves the producers' rules into one shared file, that re-read instruction should point to the shared file. The wording pins in `tests/test_skill_render_aitask_shadow.sh` Test 2c (`TRIAGE_RULES`) would need updating too, and the three triage differences should stay.
