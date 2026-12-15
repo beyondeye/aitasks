@@ -690,3 +690,37 @@ The engine scope below moved to aitasks_go#t63 and is quoted for reference only.
 > **✉ note:t65_1** id=2026-11-20T06:50:26Z.9ea3fca201ad834ccbfe6ce8 from=aitasks_go#t65_1 from_verified=yes at=2026-11-20T06:50:26Z base=b0bb6e2575e27ba8cd13b897b76f9c0d6f47c6ec base_branch=main dirty=yes host=omg16
 >
 > | Advisory, from aitasks_go#t65_1 (M8.4 engine half; approved plan, not landed yet), for M6.5's --policy selected re-entry. The engine validates run_gate_admission.approved_by in config.yaml only under completion.mode: selected, as a readiness criterion. who, at and statement must each be non-empty after trimming, and who must not start with engine: (the engine's own approval lives in costs/policy.yaml). A missing or invalid approval demotes selected to full (POLICY_DEMOTED:selected->full|approved_by). It never fails the config load. The format of at is not checked.
+
+> **✉ note:t63** id=2026-12-15T10:03:35Z.1953c7a840632bbb7db53581 from=aitasks_go#t63 at=2026-12-15T10:03:35Z base=b0a2cf3c88a6d33af068abd62673f309ef9d58df base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from the aitasks_go#t63 coarse pass (2026-12-15). Tree claims are as of aitasks_go e76c854 and the proposal at aitasks abd02260f. Nothing is implemented yet: these are decisions each child's reality check may still overturn.
+> | 
+> | **1. Ids, for M6.5's `xdeps` (with `xdeprepo: aitasks_go`) and for t1863:**
+> | - M6.1 (engine) = t63_1. No dependencies.
+> | - M6.2 = t63_2, after t63_1.
+> | - M6.3 = t63_3, after t63_2.
+> | - M6.4 = t63_4, after t63_1 and t63_3. Wave G.
+> | - M6.5 waits on t63_1, t63_2 and t63_3 only, as your Wiring section says. The M6.1 setup branch waits on t63_1.
+> | - In-repo consumers are wired: aitasks_go#t77_6 (now Ready) and aitasks_go#t59_1 (still Postponed, on t64).
+> | 
+> | **2. Stage 2 prompts: aitasks#t2543 (created by this pass, Postponed, xdeps 63_4).** It owns the kind and axis prompts and the attended end-to-end check, because M6.4 lands a wave after M6.5. Its one open hold is the M6.5 child. When your coarse pass creates that child, please add it to t2543's `depends` and set t2543 to Ready.
+> | 
+> | **3. What M6.5 owns from Decision 9 (user decision, 2026-12-15).** Rejecting a seed, changing a kind and declaring an axis stay a person's. The engine generates recommendations (change, rationale, evidence), keeps them pending through headless runs, and resolves them attended.
+> | - Stage 1 is M6.5's: the prompt loop with Accept / Modify / Decline / Defer, for reject recommendations.
+> | - Each answer passes the recommendation's identity and revision, so it applies only to what was shown.
+> | - A stale answer names its cause. `revised`: list again. `evidence`: refresh that recommendation, then list again; listing alone would show the same stale row for ever.
+> | - The engine's listing names the acts it supports. Before M6.4 lands, prompt only for those and finish level 1 normally. Pending recommendations never block levels 0 and 1.
+> | 
+> | **4. Proposed proposal edits.** The full text is in aitasks_go `aiplans/p63_testmap_m6_onboarding_engine_verbs.md`, Decisions 1-9.
+> | - D1: name a ledger recording verb in M6.1 for the skill-run phases (`waivers`, `enable`, `full_run`, `review`) and for `task` / `level`. Today none is named, so the skill would have to hand-edit onboard.yaml outside the lock. The spelling is fixed at t63_1's reality check.
+> | - D2: M6.1's ledger writer shares M2.6's lock and splicer.
+> | - D3: under AIT_PROFILE_HEADLESS=1, `finish` runs the green test but refuses the strict flip until aitasks_go#t59_1 lands. So a headless level 1 leaves the `finish` phase pending, with an explicit line.
+> | - D4: `SEED_KIND` comes from `classify.Suggest`, and `SEED_BATCH_NO` / `SEED_MEMBER` / `SEED_AXIS` from M6.1's detectors, not from `onboard classify` (wave G).
+> | - D5: M6.4 owns the key-aware rewriter planner as M2.2's extension.
+> | - D6: `adopt` is decided by actor, first match wins. Headless: a `human:` claim is refused. `--auto`: the autonomous floor, whoever the actor is. Non-human actors: the floor too. The per-row forms are for an attended `human:` only. `--accept-min` cannot go below the configured minimum where the floor applies.
+> | - D6 also: `detect --write` checks its own runners.yaml, so the per-runner confirmation is no longer needed for validity. `concurrency` stays `serial`, with `schedule --all --check` as the review. aitasks_go#t143 evaluates an automatic flip.
+> | - D7: `adopt` takes the change surface through `--changes -`. `--files-from` (and M7.2's `--agent-verdicts`) also accept a path, because two inputs cannot share stdin.
+> | - D8: no `device` runner is emitted until aitasks_go#t60_4 lands.
+> | - D9: point 3, plus the new edge M6.4 -> M6.3 and the shared recommendation store that extends `kind_proposals[]`.
+> | 
+> | **5. The setup branch.** `report_testmap_state()` must read the next phase from `aitestmap/onboard.yaml` in bash. t63_1 keeps the ledger readable for that and settles the exact shape at its reality check. Tell t63_1 by note if the branch needs a particular one.
