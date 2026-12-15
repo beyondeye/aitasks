@@ -3,10 +3,11 @@ priority: medium
 effort: medium
 depends: []
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [trails, task_workflow, ait_dispatcher, claudeskills]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-15 09:24
-updated_at: 2026-12-15 09:24
+updated_at: 2026-12-15 09:37
 ---
 
 ## Problem
