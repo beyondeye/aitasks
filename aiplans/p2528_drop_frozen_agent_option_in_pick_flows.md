@@ -520,3 +520,171 @@ Two review rounds found these, all verified in the code:
 ### Planned mitigations
 - timing: post-phase | name: nextsib_narrow_fit_test | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: narrow dialog overflow of controls and decision text | desc: region-fit, visible-control and reachable-decision-text tests for both narrow dialogs at 40x16/40x20/40x50
 - timing: post-phase | name: result_unpack_audit | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: widened dialog result contract | desc: audit every dialog-result consumer for 2-tuple unpacks and test each with a 3-tuple drop result
+
+## Implementation notes (Step 7)
+
+All steps 1–7 and both post-phase mitigations are implemented. Deviations from
+the plan text:
+
+- **Spike result** (tmux 3.8a, private server): `set-option -s @x` accepts a
+  user option at server scope; the branch's trailing set-option runs after its
+  `kill-pane` of the very target; `show-options -sqv` on an unset option is rc 0
+  and empty; `if-shell -t` on a gone pane is rc 1 and runs nothing. No `-g`
+  fallback was needed. Recorded in `kill_standin_acked`'s docstring and pinned
+  by `tests/test_frozen_bound_drop_live.sh` Part A.
+- **`standin_identity` also returns `window_id`** (as the plan's step 4 said),
+  so the kill's window clause comes from the 0d read; no separate snapshot.
+- **Pause points**: `drop_expect_post_harvest`, `drop_expect_post_revalidate`,
+  `drop_expect_pre_kill` (plus `kill_acked_dispatch` inside the helper).
+- **Live coverage split**: the helper-level tmux facts (kill + ack,
+  out-of-band kill, pid/stamp mismatch, join → pane-only, moved viewer, server
+  option dies with a restart, `standin_identity`) run on a real private server
+  (`tests/test_frozen_bound_drop_live.sh`, 24 assertions). The coordinator-level
+  interval cases (join at `drop_expect_post_revalidate` and
+  `drop_expect_pre_kill`, lost / unstamped / pid-replaced during harvest,
+  server restart before readback, last-pane keepalive) run on the stateful
+  `WindowTmux` fake (`BoundDropTests`, 24 tests), which gained server-scoped
+  options and `restart_server()`. The bare drop's window-rule control on a live
+  join was not added; the residual is the follow-up task's to measure.
+- **Checkbox label** is the fixed `drop frozen agent`; the target
+  (`t<id> · <status> · <window>`) is a decision line in the body scroll, so the
+  nowrap label never truncates in the 30-cell narrow width.
+- **`NextSiblingDialog(offer_drop=…)`**: a frozen pane whose instance cannot
+  be named (missing pid / record) is still described as kept
+  ("kept; drop it with k") but gets no box — without it the dialog would fall
+  back to the "will be killed" text.
+- **`frozen_sitrep_badge_text`** added (plain-text badge for dialog bodies).
+- **Detail text** is `DELETES its capture, no undo` (28 cells; the em-dash form
+  was 29).
+- **Narrow button margins** are 0 in both dialogs, for every narrow use (the
+  7-row dock budget); the pre-existing t2057 negative control in
+  `test_minimonitor_pick_by_number.py` now asserts the long frozen note renders
+  in full, since decision lines moved out of the dock.
+- **`launch_in_tmux`'s new-session branch** was factored into
+  `_spawn_new_session` / `_switch_to_new_session`, shared by
+  `launch_in_tmux_identified`; behaviour unchanged (its tests pass untouched).
+- Minimonitor solitude auto-close is already covered by
+  `tests/test_minimonitor_auto_close_guard.py`
+  (`test_exit_requires_two_consecutive_verified_empty`); no new test needed.
+- Not run (refuse to run inside tmux by design; override is for dedicated CI
+  boxes): `test_cleanup_rule_parity.sh`, `test_frozen_agents_acceptance.sh`,
+  `test_restore_flows_live.sh`, `test_scratchpad_spawn_live.sh`.
+- **`n` flow tests are one class.** `NextFlowTests` runs each case on both apps
+  with `subTest`; a test-carrying `_NextFlow` base with two subclasses tripped
+  `test_collection_structure`'s inherited-test rule. A mutant disabling
+  monitor's drop forwarding failed 3 of its 5 tests.
+- **Full suite** (`run_all_python_tests.sh`, -n 4): 3 failures, none from this
+  change — the collection rule above (fixed); `test_sitrep_focus.py::
+  HarvestTimeoutTests::test_pre_fix_control_naive_runner_orphan_writes`
+  (timing control, passes alone 3/3); and
+  `test_screenshots_session_live.py::AgentsDatasetTests::test_the_shipped_multi_pane_recipes_replay`
+  (`sitrep_window|step 2|'harvest' never appeared within 30s`), which fails
+  identically on a clean HEAD 45c4c7372 worktree.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-15 12:10)
+- **Requested by user:** five review concerns — new-session pane identity
+  (blocking), sibling dialog initial focus (blocking), deletion wording in the
+  docs (blocking), synchronous startup polling (follow-up), duplicated pane
+  launchers (follow-up). All verified valid; all five addressed here.
+- **Changes made:**
+  1. `launch_in_tmux_identified` no longer lists panes after `new-session`
+     (a hook-split pane could be returned and outlive the real agent): a
+     new-session launch is launched but returns `(None, None, None)`, so the
+     drop is withheld with "frozen agent kept". `new-session -P` is not used
+     because the gateway's first-server rungs (systemd service / setsid) do not
+     return the reply. The window and split branches now delegate to
+     `launch_window_pane` / `launch_split_pane` (concern 5).
+  2. `NextSiblingDialog.on_mount` focuses **Pick**; Enter on the untouched
+     dialog (narrow 40×20 and wide, frozen and live) returns `("pick", id)`
+     with no drop; Tab still reaches the body and the drop box.
+  3. Docs: the drop deletes the kept capture; the harvest before it keeps
+     only items from the agent's wrap-up, if any; the exit check covers only
+     the startup check; a new-session launch always keeps the frozen agent.
+  4. `_startup_tick` / `_startup_sample_ok` are async and sample through
+     `tmux_run_async`; Textual awaits each tick before the next (probed: no
+     overlap). A tick that finishes while a read is in flight returns `done`.
+- **Files affected:** `.aitask-scripts/lib/agent_launch_utils.py`,
+  `.aitask-scripts/monitor/monitor_shared.py`,
+  `tests/test_launch_in_tmux_pane_pid.py`, `tests/test_pick_frozen_drop.py`,
+  `website/content/docs/tuis/{minimonitor,monitor}/{how-to,reference}.md`.
+- **Tests:** 92 affected modules 3353 passed; minimonitor pin live 10 passed.
+  Mutant (no `on_mount` focus) fails the Enter test.
+- **Concern resolutions:** deletion documentation — fixed (minimonitor and
+  monitor how-to and reference pages).
+
+### Change Request 2 (2026-12-15 13:00)
+- **Requested by user:** (1) startup timer cancellation — `finish()` stopped
+  the Textual timer before the final async read, and `Timer.stop()` cancels
+  the task running the callback, so no drop was ever dispatched (blocking);
+  (2) new-session drop support — identify a new session from
+  `new-session -P` on the running-server path instead of always withholding
+  (blocking). Both verified (probe: stop-then-await → `CancelledError`).
+- **Changes made:**
+  1. `_startup_tick` marks the state done after the dwell, then runs the
+     final read, veto and dispatch, and stops the timer in a `finally` with no
+     await after it; `not_running` stops it last too. New real-timer
+     regression (real `set_interval`, yielding gateway, shortened dwell);
+     re-adding the early stop fails it (nothing dispatched).
+  2. `_new_session_identified`: with a server running, the gateway's
+     `run(["new-session", "-d", "-P", "-F", fmt, …])` — the same argv, spawn
+     env and binary spelling as `new_session_argv`'s attach rung, plus the
+     print flags — and the identity comes from that reply. No server: the
+     persistent rungs, unidentified (fail-safe kept). `tmux_exec.py` was not
+     edited (another session's uncommitted t2522 hunk is in it).
+     Live Part L in `tests/test_frozen_bound_drop_live.sh`: an
+     `after-new-session` hook splits a long-running pane in front and the
+     launched command exits early; the launcher reports the launched pane and
+     pid (31/31). A mutant taking the first `list-panes` row fails L3/L4/L6.
+  3. Docs: the "new tmux session always keeps the frozen agent" sentences
+     were removed from the four pages (from a monitor the server is always
+     running, so the case is identified).
+- **Files affected:** `.aitask-scripts/lib/agent_launch_utils.py`,
+  `.aitask-scripts/monitor/monitor_shared.py`,
+  `tests/test_launch_in_tmux_pane_pid.py`, `tests/test_pick_frozen_drop.py`,
+  `tests/test_frozen_bound_drop_live.sh`,
+  `website/content/docs/tuis/{minimonitor,monitor}/{how-to,reference}.md`.
+- **Tests:** 93 modules (incl. `test_tmux_exec.py`) 3506 passed;
+  `test_no_raw_tmux.sh` 5/5; live drop test 31/31; link check passed.
+- **Concern resolutions:** none touched documentation facts beyond item 3
+  (fixed on the four pages).
+
+## Final Implementation Notes
+- **Actual work done:** An opt-in, unticked **drop frozen agent** box in
+  minimonitor `n` / `p` and monitor `n`. A ticked box launches the new agent
+  through `launch_in_tmux_identified` (pane id + pid from the launch's own
+  `-P` reply, for window, split and — on a running server — new-session
+  placements), samples that pane every 0.5 s for 5 s through the async
+  gateway, re-checks it, runs the UI veto, then dispatches
+  `aitask_frozen.sh drop <id> --expect-pane %N --expect-standin-pid N`.
+  The coordinator's bound path checks the instance in the store and live
+  before and after harvest, keeps a keepalive session, and retires the viewer
+  with an acknowledged, pane-only, window-bound kill
+  (`kill_standin_acked`); only `killed` reaches the store delete. The bare
+  drop (`k`, sitrep close, reconcile) is byte-identical. `NextSiblingDialog`
+  no longer promises a kill on a frozen pane, focuses **Pick** initially, and
+  both narrow dialogs keep decision text in a focusable scroll above a docked
+  control block of ≤7 rows.
+- **Deviations from plan:** listed under "Implementation notes (Step 7)" and
+  the two Post-Review change requests above. Notable: new-session identity
+  comes from `new-session -P` on a running server and stays unidentified
+  (drop withheld) with no server; the startup tick is async and stops its
+  timer only after dispatch; `n` flow tests are one `subTest` class.
+- **Issues encountered:** `Timer.stop()` inside its own async callback
+  cancels it at the next await (probed); a test-carrying base tripped
+  `test_collection_structure`; another session's uncommitted hunk in
+  `lib/tmux_exec.py` (t2522) ruled out a gateway edit, so the identified
+  new-session launch uses the gateway's public `run()`.
+- **Key decisions:** pane-only retirement with a server-scoped ack set by the
+  branch's last command; identity only ever from a launch reply, never a
+  listing; every unproven step keeps the capture.
+- **Documentation review:** minimonitor/how-to.md, monitor/how-to.md,
+  minimonitor/reference.md, monitor/reference.md (all intermediate/advanced)
+  and development/framework-session.md (advanced): level=ok prose=ok
+  reader=not-run(not-beginner) claims=ok, 0 unresolved, after three rounds
+  (round 2 corrected the deletion wording; round 3 removed the new-session
+  caveat). No page deleted or renamed.
+- **Upstream defects identified:**
+  - `.aitask-scripts/lib/agent_freeze.py:1703 — the bare drop_record path (k, sitrep harvest-and-close, reconcile) can delete a record that a completed in-place restore made live (standin_pid kept, lease_take accepts any state); refuse live in bare drops after checking those callers`
+  - `website/screenshots/scenes/sitrep_window.yaml:19-24 — the recipe's 'harvest' wait never appears within 30s, failing tests/test_screenshots_session_live.py on clean HEAD 45c4c7372 (a concurrent session had an uncommitted rewrite of these steps at commit time)`
