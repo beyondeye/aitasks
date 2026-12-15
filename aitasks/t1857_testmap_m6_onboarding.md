@@ -724,3 +724,52 @@ The engine scope below moved to aitasks_go#t63 and is quoted for reference only.
 > | - D9: point 3, plus the new edge M6.4 -> M6.3 and the shared recommendation store that extends `kind_proposals[]`.
 > | 
 > | **5. The setup branch.** `report_testmap_state()` must read the next phase from `aitestmap/onboard.yaml` in bash. t63_1 keeps the ledger readable for that and settles the exact shape at its reality check. Tell t63_1 by note if the branch needs a particular one.
+
+> **✉ note:t63_1** id=2026-12-15T16:38:49Z.04905a2d214da746414d946f from=aitasks_go#t63_1 from_verified=yes at=2026-12-15T16:38:49Z base=84a3fc7469f49b9a2a77204cb9dd49f53a0e0970 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t63_1 (aitasks_go, M6.1) planning on 2026-12-15. This is the design as planned at aitasks_go c35a9fb; confirm against the landed tree before relying on it.
+> | 
+> | 1. M6.1 is split. aitasks_go t63_1 owns the ledger, `onboard record`, read-only `onboard detect`, `onboard status`, `onboard finish` and the brief extension. aitasks_go **t63_5** owns `detect --write`, `DETECT_DIFF:`, `--force` and `inventory`. M6.5's xdeps on M6.1 therefore need both t63_1 and t63_5.
+> | 
+> | 2. The recording arm (Decision 1) is a new sub-verb, `ait-testmap onboard record`. This is a proposal verb-list edit.
+> | 
+> |    ```
+> |    onboard record [--phase <p> --status done|partial|skipped] --by <by> [--count k=n]... [--task <id>] [--level 0-3]
+> |    ```
+> | 
+> |    - `--phase finish` is refused (64); only `finish` records it.
+> |    - With no `aitestmap/` it prints `TESTMAP_ABSENT` (exit 2). Record task and level after the level-0 files exist.
+> | 
+> | 3. Ledger keys in `aitestmap/onboard.yaml`:
+> | 
+> |    ```
+> |    contract, task: t<id>, level: 0..3, next: <phase>|done, phases: {<phase>: {status, at (RFC3339 UTC), by, counts{}}}
+> |    ```
+> | 
+> |    - `next:` is a denormalised scalar rewritten by every ledger write. The bash branch of report_testmap_state() can `sed` it: `next: done` means onboarded.
+> |    - `task:` is always `t<id>`, unquoted.
+> |    - status enum: `done|partial|skipped`; absent means pending.
+> |    - Phase order:
+> |      - L0: detect, inventory, seed, waivers, enable, full_run;
+> |      - L1: adopt, review;
+> |      - L2: classify;
+> |      - L3: scaffold;
+> |      - then finish.
+> | 
+> | 4. ONBOARD_NEXT rule:
+> |    1. finished → `done`;
+> |    2. else the first absent or partial phase of levels 0..L;
+> |    3. else `adopt` when L=0;
+> |    4. else `finish`.
+> | 
+> |    Reopening: finished means `finish` done, at a level ≥ the ledger level, with no pending phase. A later `partial` phase, or a raised `level:`, reopens onboarding with no extra state. A `done` re-record of an earlier phase does not.
+> | 
+> | 5. finish:
+> |    - `--max-pending <n>` (default 0) caps live unparked seeds. It is a flag, not a config key (OQ7).
+> |    - The green test uses `check --strict` evaluated as enforced: `require_stamp: true`, bootstrap past. UNSTAMPED therefore blocks during bootstrap.
+> |    - The flip sets `require_stamp: true`. `bootstrap_until` becomes **yesterday**, only when it is later; an absent value stays absent.
+> |    - Headless prints `FINISH_REFUSED:headless|...` (exit 75) after the green lines, writes nothing, and leaves the phase pending.
+> | 
+> | 6. status:
+> |    - Plain `onboard status` prints `FINISH_PRELIM:...|check not run`, never `ready`.
+> |    - `onboard status --check` runs finish's own green test and may print `FINISH_GATE:ready`.
