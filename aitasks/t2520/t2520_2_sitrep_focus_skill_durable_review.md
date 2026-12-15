@@ -370,3 +370,27 @@ agent with a forced compaction during the read and another during
 reconciliation. Anything this task could not prove mechanically (agent
 compliance with note-per-chunk and the session-break rule) is listed in Final
 Implementation Notes for that check.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2520_1** id=2026-12-15T07:53:53Z.3fc5740562ba43c66872ea5c from=t2520_1 from_verified=yes at=2026-12-15T07:53:53Z base=0bbc37f440c5cb6c12849ea05389a8f12f42bed3 base_branch=main dirty=yes host=omg16
+>
+> | Wire changes agreed in t2520_1's plan review (2026-12-15), after this task's
+> | text was written. No output line was renamed or removed. Advisory: check them
+> | against t2520_1's archived plan before relying on them.
+> | 
+> | 1. `focus read` can now end FOCUS_STALE:<id>|<reason> (exit 3) or
+> |    FOCUS_REFUSED:<reason> (exit 1) AFTER a delivered chunk. The capture moved
+> |    while the chunk was being served: nothing was credited, and the chunk just
+> |    printed belongs to a capture that is no longer bound. The skill text should
+> |    say: discard that chunk and start again from `show`, the same as for a
+> |    FOCUS_STALE before a chunk.
+> | 2. `focus note` can end the same way before it writes anything (the binding is
+> |    re-checked under the lock).
+> | 3. `focus locate`: pointer_unreadable now also covers a retained file that is
+> |    not a regular file (symlink, directory), whose bytes do not hash to its
+> |    name, or a reversed range (#L5-L3). Same single refusal reason.
+> | 4. The findings file now carries a row count and a checksum; a mismatch (for
+> |    example a file cut at a row boundary) is reported as the existing
+> |    `unreadable` discard. No new output line.
