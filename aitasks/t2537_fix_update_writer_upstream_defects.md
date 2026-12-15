@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 600
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-14 18:08
-updated_at: 2026-12-15 12:22
+updated_at: 2026-12-15 19:03
 ---
 
 ## Origin
@@ -59,3 +60,8 @@ normalize_premise_baseline; move the followup_kind invariant above
 add_labels_csv_to_file; make the test assert against the neighbour's full sha;
 for quoted keys, consider extending the agreement preflight to all modeled
 fields (or refusing any frontmatter the line parser cannot fully model).
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-15T17:03:35Z status=pass attempt=1 type=human
