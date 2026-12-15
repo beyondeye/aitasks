@@ -522,3 +522,19 @@ for each edge.
   2. **Seed replaced while its copy is hashed — fixed.** `seed_publish_ok` keeps the verified copy. After the hash matches the receipt, the final compares run back to back right before the rename: first the live seed against that copy (`cmp`, or still absent when the receipt says `absent`), then the registry. Covered by collision T20 (the `cp` wrapper's new `seedcopied` point replaces the live seed after the copy); collision T19 still covers a registry update during validation. A mutant without the live compare exits 0 and overwrites the edit, as reported.
 - **Changed files:** `.aitask-scripts/aitask_opencode_models.sh`, `tests/test_opencode_models_discovery.sh`, `tests/test_opencode_models_collision.sh`, `aidocs/framework/model_reference_locations.md` (line reference 226 → 266).
 - **Verification:** all five suites pass (238 + 35 + 23 + 90 + 138); shellcheck clean; no temp-file leaks under the TMPDIR guard.
+
+### Change Request 3 (2026-12-15 09:20)
+- **Requested by user:** the output writer resolves the destination directory physically before staging and renames to that path, but `write_output`'s check validated the original pathname, so a link swapped between staging and the check could send the rename to the registry. Verified before editing (valid).
+- **Resolution — fixed.**
+  - `write_output` resolves the destination once (`OUTPUT_PHYS`, physical directory) and checks it.
+  - It passes that physical path to the writer.
+  - The writer's last-moment check `output_publish_check` validates the exact pathname the rename uses. `lib/atomic_write.sh` now exposes it to the check as `AIT_ATOMIC_DEST`, a backward-compatible addition documented in the `_if` header and in `aidocs/framework/shell_conventions.md`. The pathname must equal `OUTPUT_PHYS`, must still resolve to itself (no directory on it became a link) and must alias no protected path.
+  - Covered by discovery T23. New `mv` / `mktemp` wrapper hooks swap the path at the writer's probe (before it resolves) and restore it right after staging (before its check):
+    - (a) the linked output directory: the write lands at the destination resolved up front;
+    - (b) a directory on the path swapped for a link: refused, with no temp left behind.
+  - The previous round's `write_output` fails T23 and replaces the registry, as reported. Resolving once without `AIT_ATOMIC_DEST` would still miss (b).
+- **Changed files:** `.aitask-scripts/aitask_opencode_models.sh`, `.aitask-scripts/lib/atomic_write.sh`, `tests/test_opencode_models_discovery.sh`, `aidocs/framework/shell_conventions.md`, `aidocs/framework/model_reference_locations.md` (line reference 266 → 291).
+- **Verification:**
+  - all five opencode suites pass (249 + 35 + 23 + 90 + 138);
+  - `tests/test_atomic_write_sh.sh` and `tests/test_atomic_task_file_writes.sh` pass;
+  - shellcheck clean.
