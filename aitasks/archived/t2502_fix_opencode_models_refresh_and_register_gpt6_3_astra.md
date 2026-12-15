@@ -5,7 +5,7 @@ risk_goal_achievement: medium
 effort: low
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [codeagent, models, opencode]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -17,7 +17,8 @@ anchor: 2497
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-12 18:48
-updated_at: 2026-12-14 18:54
+updated_at: 2026-12-15 10:48
+completed_at: 2026-12-15 10:48
 ---
 
 ## Goal
@@ -100,3 +101,14 @@ Code (script fix + `seed/models_opencode.json` + `.aitask-scripts/lib/model_supe
 > **✅ gate:plan_approved** run=2026-12-14T16:54:04Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-15T08:43:34Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-15T08:48:33Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:ed21eeb14ede67c1
+
+> **✅ gate:risk_evaluated** run=2026-12-15T08:48:33Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2502/risk_evaluated_2026-12-15T08:48:33Z-risk_evaluated-a1.log`
