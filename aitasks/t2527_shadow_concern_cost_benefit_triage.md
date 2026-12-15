@@ -10,8 +10,9 @@ active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
+implemented_with: claudecode/fable5_2
 created_at: 2026-12-14 12:05
-updated_at: 2026-12-14 12:25
+updated_at: 2026-12-15 12:39
 ---
 
 ## Goal
@@ -127,3 +128,8 @@ concern but do not offer a smaller way to get most of its value.
   `aidocs/framework/skill_authoring_conventions.md` and
   `aidocs/framework/shadow_agent.md`, run `aitask_skill_verify.sh`, and
   regenerate goldens in the same commit.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-15T10:39:59Z status=pass attempt=1 type=human
