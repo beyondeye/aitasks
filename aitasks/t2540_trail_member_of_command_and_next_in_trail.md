@@ -166,3 +166,8 @@ should track the title, and if it should, handle that separately.
 - The `membership` / `critical-path` protocol is documented in one owner, and
   sitrep points to it. That ownership is settled with t2470.
 - Whitelists, help, tests and goldens are updated, and skill verify passes.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-15T15:30:00Z status=pass attempt=1 type=human
