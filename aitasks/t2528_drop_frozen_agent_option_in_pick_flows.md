@@ -11,8 +11,9 @@ active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-14 13:37
-updated_at: 2026-12-14 13:45
+updated_at: 2026-12-15 12:22
 ---
 
 ## Goal
@@ -108,3 +109,8 @@ decision rejected an explicit opt-in drop; only the silent unleased one.
 
 - t2462 (frozen viewers open/close dialog), t2416 (sitrep review of one frozen
   agent before drop), t1818 (FreezeConfirmDialog overflow).
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-15T10:22:53Z status=pass attempt=1 type=human
