@@ -17,10 +17,13 @@ steps:
     timeout: 60
     pane: agent-sitrep.1
 - wait:
-    text: harvest
+    text: refreshed
     pane: agent-sitrep.1
 - wait_gone:
-    text: harvest
+    text: 'Refreshed:'
+    pane: agent-sitrep.1
+- wait:
+    text: nothing to do now
     pane: agent-sitrep.1
 expect:
 - Sitrep for lumen
@@ -30,6 +33,8 @@ expect:
 - Watches 1
 - 'Decide: Should cached product images expire'
 - agent-sitrep
+- refreshed
+- nothing to do now
 illustrates: 'The sitrep window: the sitrep agent above, the sitrep TUI below it, and a full-height minimonitor on the right. The TUI shows its item-type tab bar with a count per tab (All, Triage, Tasks, Recovery, Watches) and the All tab''s list: a task to pick, an action, a question and a watch.'
 capture:
   window: agent-sitrep

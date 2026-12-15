@@ -1144,6 +1144,15 @@ class AgentsDatasetTests(LiveCase):
         staged = {line.split("|")[0][len("STAGED:"):]: Path(line.split("|", 1)[1])
                   for line in out.splitlines() if line.startswith("STAGED:")}
         self.assertEqual(sorted(staged), sorted(scenes))
+        # The startup harvest + refresh finished on the captured frame, and its
+        # toast is gone: the row tail the toast covers is visible again. Under
+        # this harness the toast can be clipped at the pane's right edge, so a
+        # wait on toast text alone could pass with the toast still on screen
+        # (t2539).
+        sitrep = sx.svg_plain_text(staged["sitrep_window"].read_text(encoding="utf-8"))
+        self.assertRegex(sitrep, r"refreshed \d\d:\d\d ok")
+        self.assertIn("nothing to do now", sitrep)
+        self.assertNotIn("Refreshed:", sitrep)
         layout = staged["monitor_layout_annotated"].read_text(encoding="utf-8")
         self.assertEqual(layout.count('class="shot-callout"'), 5)
         self.assertIn("Worth a test", sx.svg_plain_text(layout))
