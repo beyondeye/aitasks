@@ -34,6 +34,13 @@ premise_baseline: <sha> @ 2026-02-01 14:30   # commit the task's premise was las
                                  # known valid at (full commit id); read by the
                                  # advisory premise-staleness check. Set with
                                  # `ait update --premise-baseline`; absent ⇒ unchecked.
+# parent tasks only, all three or none: the integration branch, the branch it
+# is cut from, and the branch it lands on (no inline comment on these lines)
+integration_branch: aitask/t130_x
+integration_base: main
+integration_target: main
+# reserved for the framework, never hand-written; names what it was recorded for
+integration_landing: landed <sha> @ 2026-02-01 14:30 on aitask/t130_x into main
 issue: https://...        # linked issue tracker URL
 gates: [risk_evaluated]   # declared gate set (intent; [] = opt-out)
 active_gates: [risk_evaluated]      # framework-derived enforced set — never hand-edit

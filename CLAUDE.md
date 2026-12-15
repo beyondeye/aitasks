@@ -231,6 +231,13 @@ plan_approved_at: 2026-02-01 14:30   # plan approved, implementation deliberatel
 premise_baseline: <sha> @ 2026-02-01 14:30   # commit the premise was last known
                                  # valid at (full commit id; `ait update
                                  # --premise-baseline`); absent ⇒ premise unchecked
+# parent tasks only, all three or none: the integration branch, the branch it
+# is cut from, and the branch it lands on (no inline comment on these lines)
+integration_branch: aitask/t130_x
+integration_base: main
+integration_target: main
+# reserved for the framework, never hand-written; names what it was recorded for
+integration_landing: landed <sha> @ 2026-02-01 14:30 on aitask/t130_x into main
 issue: https://...        # linked issue tracker URL
 gates: [risk_evaluated]   # declared gate set (intent; [] = opt-out)
 active_gates: [risk_evaluated]   # + _filtered/_profile/_digest: framework-derived

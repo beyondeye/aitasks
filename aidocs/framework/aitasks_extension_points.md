@@ -336,6 +336,99 @@ no-op comment. Four things differ:
   sites that must **not** write it, and the writer's output read back through
   the shipped reader.
 
+**Worked example — `integration_*` (t2510_1):** four parent-only fields that
+declare a parent's integration branch: `integration_branch`, `integration_base`
+and `integration_target` (branch names, set by gated setters) and
+`integration_landing` (`<intent|landed> <full sha> @ <ts> on <branch> into
+<target>`, reserved for the workflow's landing step; its only writer is the
+internal, undocumented `--integration-landing` flag of `aitask_update.sh`).
+Everything lives in
+`lib/integration_fields.sh`, which `aitask_update.sh` and `aitask_create.sh`
+source at startup (so it is in `setup_fake_aitask_repo`). The update side is
+positional 37–40 with no tombstone; fold is a no-op comment. What differs from
+the earlier examples:
+
+- **The four keys are one unit.** The landing record names the branch and
+  target it was recorded against. The record and the declaration therefore
+  cannot be paired wrongly without the mismatch being detectable. Three layers
+  keep them consistent:
+  - **Write time:** `validate_integration_request` (stage B, below) refuses a
+    landing whose `on`/`into` differ from the declaration, and refuses any change
+    to the declaration while a landing exists unless the same call clears it.
+  - **Sync conflict path:** `aitask_merge.py` resolves the four keys as one
+    base-aware group (`_INTEGRATION_GROUP_FIELDS`), never per field. When both
+    sides changed the group, the result is unresolved (PARTIAL).
+  - **Read time:** a clean Git merge of edits on non-adjacent lines never
+    reaches the merge helper. The classifier `integration_state` therefore
+    reports `INCONSISTENT:<reason>`, and every consumer must fail closed on it
+    and on `UNREADABLE:<reason>`. Consumers read the four fields only through that
+    classifier.
+- **The group comparison is identity-preserving.** It does not use
+  `normalize_opaque_scalar`: that helper equates "absent" with every non-string
+  value, so a malformed list landing compared equal to no landing. Absent, `""`,
+  `None` and `False` are distinct group values. A group holding any non-string
+  value on any side is never auto-resolved.
+- **Branch-valued fields must survive YAML.** The board round-trips frontmatter
+  through PyYAML, which turns `yes` into `True`, `0755` into `493` and
+  `2026-12-13` into a date. `integration_branch_name_ok` therefore requires the
+  value to pass `git check-ref-format --branch` and to read back from
+  `task_yaml` as the identical string. The classifier applies the same Git
+  check on the read path, so a hand-written `HEAD` reads
+  `INCONSISTENT:malformed_branch:<field>`. A landing commit must be the
+  repository's full object id of a commit (`integration_commit_exists`): an
+  exact match, because Git resolves abbreviations, and in a SHA-256 repository
+  the first 40 digits of a commit id name that commit.
+- **The setters are gated.** `integration_setter_gate` refuses in legacy mode
+  first (task-file commits would land on the merge target itself), then unless
+  `AIT_INTEGRATION_PREVIEW=1`. A `""` clear always skips the gate, so an inert
+  hand-edited value can be removed. `aitask_create.sh` validates its flags only
+  in `run_batch_mode`, so it refuses them without `--batch` before the mode
+  split.
+- **Validation runs in two stages.** Stage A in `main()` checks the flag values.
+  Stage B in `run_batch_mode` checks the resulting task: parent-only, no
+  `xdeprepo`, all three or none, and the landing bound to the declaration. It
+  runs after the resulting `xdeprepo` is known and before label registration.
+  It triggers on `--xdeprepo` / `--xdeps` too, so a project-only update cannot
+  make a declared parent cross-repo. For every value the call does not set it
+  judges what YAML read (the preflight's `PARSED_*` capture), not the line
+  parser's raw text: a quoted `integration_branch: "aitask/x"` keeps its quotes
+  in the raw value, and a quoted `"xdeprepo":` key is invisible to the line
+  parser altogether.
+- **The line-oriented writer must not drop or invent what YAML sees.**
+  `aitask_update.sh` rebuilds frontmatter from the keys its line parser
+  recognises. A quoted or escaped key (`"integration\x5fbranch":`), or a key
+  behind a YAML-only line break (U+2028, U+2029, NEL, a lone CR), is invisible
+  to that parser and would be dropped. The reverse also happens: a column-0
+  `integration_*` line inside another value's multi-line quoted scalar is a key
+  to the line parser only, and a rewrite would promote it. `integration_preflight`
+  runs on every file a call will rewrite, before any side effect: the task, and
+  the parent when `parent_rewrite_target` says the call completes a child.
+  Interactive mode is preflighted before its edit loop.
+  - The check is agreement, not a grammar. `integration_preflight_or_die` takes
+    the writer's view by running `parse_yaml_frontmatter` in a subshell; the glue
+    parses the file with `task_yaml`, parses the lines the writer would emit from
+    that view, and allows the rewrite only when the four fields come out
+    identical (type-strict). Two earlier attempts to prove a "simple form"
+    syntactically each missed a YAML edge (an anchor in front of a quote, a quote
+    opened on the next line), and over-refused valid files (an apostrophe in a
+    flow list); comparing the two readers needs no YAML grammar in awk.
+  - Fast path, no Python: a frontmatter that contains neither the text
+    `integration` nor a backslash (an escape could spell the key) has no
+    integration key for either reader (`integration_frontmatter_unmentioned`).
+    It splits lines the way Python does (`\n`, `\r\n`, a lone `\r`), so a CRLF
+    file, which the line parser sees no frontmatter in but YAML reads, is
+    checked and refused. A call that sets a value or a cross-repo flag always
+    takes the parser.
+  - Without PyYAML, with the gate off and no value being set (a `""` clear is
+    not setting), the plain shell update path runs. Canonical lines are
+    preserved there. Hand-written metadata in another YAML form has no
+    preservation guarantee without PyYAML.
+- `tests/test_integration_fields_roundtrip.sh` pins durability on every writer,
+  the gate, the validators, stage B, the classifier and the preflight.
+  `tests/test_integration_fields_sync.sh` covers the field through a real
+  branch-mode `ait sync`. `tests/test_integration_fields_board_roundtrip.py`
+  covers the board writers, the group merge and the merge driver.
+
 ## Adding a code-agent session hook
 
 A **SessionStart hook** is how the framework learns a code agent's own session

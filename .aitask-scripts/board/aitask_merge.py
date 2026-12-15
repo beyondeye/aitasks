@@ -245,6 +245,74 @@ _BASE_AWARE_FIELDS = {
 }
 
 
+# Integration group (t2510_1): integration_branch / _base / _target /
+# _landing. The landing record names the branch and target it was recorded
+# against, so the four keys are ONE unit and are resolved as a group, base-aware:
+# equal groups -> take it; only one side changed the group relative to the base
+# -> take THAT SIDE'S WHOLE GROUP (absence included, so a clear survives);
+# anything else -> unresolved/PARTIAL, keeping the local group in the candidate.
+# Per-field resolution was the round-3 defect: a remote landing paired with a
+# local branch change produced a group neither side ever wrote.
+#
+# Two rules, in this order. First, a group holding any non-string value on ANY
+# side (local, remote or base) is never auto-resolved: the read-side classifier
+# (lib/integration_fields.sh integration_state) reports it as INCONSISTENT, and a
+# merge must not quietly pick a side of a group nobody can interpret. Only then
+# are groups compared, as raw strings with a missing-key sentinel, so a missing
+# key and "" differ. Not normalize_opaque_scalar: it equates "absent" with every
+# non-string value, so a base without a landing and a local side holding a
+# malformed LIST landing compared equal, and a remote target change silently won
+# the whole group, dropping the local edit (round 5).
+#
+# A clean Git merge (edits on non-adjacent lines) never reaches this helper;
+# that path is caught at read time by the same classifier.
+_INTEGRATION_GROUP_FIELDS = ("integration_branch", "integration_base",
+                             "integration_target", "integration_landing")
+
+
+_INTEGRATION_MISSING = object()
+
+
+def _integration_group_key(meta: dict | None) -> tuple:
+    """The group as compared. Only string or missing values reach this: a group
+    holding any other value is malformed and resolved unresolved before any
+    comparison, so a missing key and ``""`` stay distinct with no encoding."""
+    meta = meta or {}
+    return tuple(meta.get(k, _INTEGRATION_MISSING)
+                 for k in _INTEGRATION_GROUP_FIELDS)
+
+
+def _integration_group_malformed(meta: dict | None) -> bool:
+    return meta is not None and any(
+        k in meta and not isinstance(meta[k], str)
+        for k in _INTEGRATION_GROUP_FIELDS)
+
+
+def _resolve_integration_group(local_meta: dict, remote_meta: dict,
+                               base_meta: dict | None) -> tuple[dict | None, bool]:
+    """Return ``(source_meta, is_unresolved)``: the side whose WHOLE group the
+    merge takes (``None`` when no side has any group key), and whether the
+    group must be reported unresolved."""
+    if not any(k in m for m in (local_meta, remote_meta, base_meta or {})
+               for k in _INTEGRATION_GROUP_FIELDS):
+        return None, False
+    if any(_integration_group_malformed(m)
+           for m in (local_meta, remote_meta, base_meta)):
+        return local_meta, True
+    lk = _integration_group_key(local_meta)
+    rk = _integration_group_key(remote_meta)
+    if lk == rk:
+        return local_meta, False
+    if base_meta is None:
+        return local_meta, True
+    bk = _integration_group_key(base_meta)
+    if lk == bk:
+        return remote_meta, False   # only the remote changed the group
+    if rk == bk:
+        return local_meta, False    # only the local side changed the group
+    return local_meta, True
+
+
 def _parse_timestamp(ts) -> str:
     """Normalise a timestamp value to a comparable string."""
     return str(ts).strip() if ts else ""
@@ -378,9 +446,21 @@ def merge_frontmatter(
         if present:
             merged[key] = value
 
+    # Integration group (t2510_1): one base-aware unit, never mixed.
+    group_src, group_unresolved = _resolve_integration_group(
+        local_meta, remote_meta, base_meta)
+    if group_src is not None:
+        for k in _INTEGRATION_GROUP_FIELDS:
+            if k in group_src:
+                merged[k] = group_src[k]
+        if group_unresolved:
+            unresolved.extend(_INTEGRATION_GROUP_FIELDS)
+
     for key in all_keys:
         if key in _ACTIVE_TUPLE_FIELDS:
             continue  # resolved as a group above
+        if key in _INTEGRATION_GROUP_FIELDS:
+            continue  # resolved as a base-aware group above
         if key in _BASE_AWARE_FIELDS:
             continue  # resolved against the merge base above
         in_local = key in local_meta

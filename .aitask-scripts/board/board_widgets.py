@@ -597,6 +597,38 @@ def _plan_approved_marker(metadata):
     return "set (unreadable)"
 
 
+def _integration_rows(metadata):
+    """Raw display text for a parent's integration fields (t2510_1):
+    ``(declaration, landing)``, each a string or ``None`` when absent.
+
+    A render boundary only -- it makes NO verdict (declared / landed /
+    consistent): that is the read-side classifier's job
+    (`lib/integration_fields.sh integration_state`), which fails closed on
+    states this text would happily display. Total over type-honest values: a
+    present non-string renders as ``(unreadable)`` rather than vanishing, so a
+    broken field never looks like an absent one. Callers must still `escape()`
+    the result before handing it to a markup-parsing widget.
+    """
+    meta = metadata or {}
+
+    def text(key):
+        if key not in meta:
+            return None
+        v = meta[key]
+        if isinstance(v, str):
+            return v if v.strip() else None
+        return "(unreadable)"
+
+    branch = text("integration_branch")
+    base = text("integration_base")
+    target = text("integration_target")
+    declaration = None
+    if branch or base or target:
+        declaration = (f"{branch or '(missing)'} "
+                       f"({base or '(missing)'} \u2192 {target or '(missing)'})")
+    return declaration, text("integration_landing")
+
+
 def _status_badge_text(status, plan_marker) -> str:
     """The one authority for a card's status badge text (t1603_1).
 

@@ -13,6 +13,8 @@ source "$SCRIPT_DIR/lib/task_utils.sh"
 source "$SCRIPT_DIR/lib/atomic_write.sh"
 # shellcheck source=lib/followup_kinds_sh.sh
 source "$SCRIPT_DIR/lib/followup_kinds_sh.sh"
+# shellcheck source=lib/integration_fields.sh
+source "$SCRIPT_DIR/lib/integration_fields.sh"
 
 TASK_DIR="aitasks"
 # Consumed by labels_file_path() in lib/task_utils.sh; also staged by variable
@@ -101,6 +103,15 @@ BATCH_PLAN_APPROVED_AT=""
 BATCH_PLAN_APPROVED_AT_SET=false
 BATCH_PREMISE_BASELINE=""
 BATCH_PREMISE_BASELINE_SET=false
+# Parent-only integration fields (t2510_1; lib/integration_fields.sh).
+BATCH_INTEGRATION_BRANCH=""
+BATCH_INTEGRATION_BRANCH_SET=false
+BATCH_INTEGRATION_BASE=""
+BATCH_INTEGRATION_BASE_SET=false
+BATCH_INTEGRATION_TARGET=""
+BATCH_INTEGRATION_TARGET_SET=false
+BATCH_INTEGRATION_LANDING=""
+BATCH_INTEGRATION_LANDING_SET=false
 BATCH_BOARDCOL=""
 BATCH_BOARDCOL_SET=false
 BATCH_BOARDIDX=""
@@ -161,6 +172,10 @@ CURRENT_FILE_REFERENCES=""
 CURRENT_VERIFICATION_BASELINE=""
 CURRENT_PLAN_APPROVED_AT=""
 CURRENT_PREMISE_BASELINE=""
+CURRENT_INTEGRATION_BRANCH=""
+CURRENT_INTEGRATION_BASE=""
+CURRENT_INTEGRATION_TARGET=""
+CURRENT_INTEGRATION_LANDING=""
 
 # --- Helper Functions ---
 
@@ -233,6 +248,16 @@ Premise baseline (batch mode):
                          an abbreviation) are rejected, never resolved; pass
                          the output of `git rev-parse --verify <rev>^{commit}`.
                          Read by aitask_premise_stale.sh.
+
+Integration branch (batch mode, parent tasks only; preview):
+  --integration-branch BRANCH
+  --integration-base BRANCH
+  --integration-target BRANCH
+                         Declare the parent's integration branch, the branch it
+                         is cut from, and the branch it lands on. All three or
+                         none; "" clears. Not enabled yet (requires
+                         AIT_INTEGRATION_PREVIEW=1) and never in legacy mode;
+                         clearing is always allowed.
 
 Label options (batch mode):
   --labels, -l LABELS    Labels (comma-separated, replaces all existing labels).
@@ -408,6 +433,12 @@ parse_args() {
             --verification-baseline) BATCH_VERIFICATION_BASELINE="$2"; BATCH_VERIFICATION_BASELINE_SET=true; shift 2 ;;
             --plan-approved-at) BATCH_PLAN_APPROVED_AT="$2"; BATCH_PLAN_APPROVED_AT_SET=true; shift 2 ;;
             --premise-baseline) BATCH_PREMISE_BASELINE="$2"; BATCH_PREMISE_BASELINE_SET=true; shift 2 ;;
+            --integration-branch) BATCH_INTEGRATION_BRANCH="$2"; BATCH_INTEGRATION_BRANCH_SET=true; shift 2 ;;
+            --integration-base) BATCH_INTEGRATION_BASE="$2"; BATCH_INTEGRATION_BASE_SET=true; shift 2 ;;
+            --integration-target) BATCH_INTEGRATION_TARGET="$2"; BATCH_INTEGRATION_TARGET_SET=true; shift 2 ;;
+            # Internal: written by the workflow's final-land / reconcile
+            # (t2510_5), deliberately absent from the usage text.
+            --integration-landing) BATCH_INTEGRATION_LANDING="$2"; BATCH_INTEGRATION_LANDING_SET=true; shift 2 ;;
             --boardcol) BATCH_BOARDCOL="$2"; BATCH_BOARDCOL_SET=true; shift 2 ;;
             --boardidx) BATCH_BOARDIDX="$2"; BATCH_BOARDIDX_SET=true; shift 2 ;;
             --boardgroup) BATCH_BOARDGROUP="$2"; BATCH_BOARDGROUP_SET=true; shift 2 ;;
@@ -526,6 +557,10 @@ parse_yaml_frontmatter() {
     CURRENT_VERIFICATION_BASELINE=""
     CURRENT_PLAN_APPROVED_AT=""
     CURRENT_PREMISE_BASELINE=""
+    CURRENT_INTEGRATION_BRANCH=""
+    CURRENT_INTEGRATION_BASE=""
+    CURRENT_INTEGRATION_TARGET=""
+    CURRENT_INTEGRATION_LANDING=""
 
     # Read entire file content
     local file_content
@@ -638,6 +673,10 @@ parse_yaml_frontmatter() {
                 verification_baseline) CURRENT_VERIFICATION_BASELINE="$value" ;;
                 plan_approved_at) CURRENT_PLAN_APPROVED_AT="$value" ;;
                 premise_baseline) CURRENT_PREMISE_BASELINE="$value" ;;
+                integration_branch) CURRENT_INTEGRATION_BRANCH="$value" ;;
+                integration_base) CURRENT_INTEGRATION_BASE="$value" ;;
+                integration_target) CURRENT_INTEGRATION_TARGET="$value" ;;
+                integration_landing) CURRENT_INTEGRATION_LANDING="$value" ;;
             esac
         fi
     done < <(printf '%s\n' "$yaml_content" | join_yaml_flow_lists)
@@ -710,6 +749,9 @@ write_task_file() {
     # refused before any of the work below.
     assert_task_data_writable
     local file_path="$1"
+    # Backstop (t2510_1): every entry point preflights each file it will rewrite
+    # BEFORE its first side effect; a refusal here means a caller skipped that.
+    integration_preflight_or_die "$file_path"
     local priority="$2"
     local effort="$3"
     local deps="$4"
@@ -760,6 +802,12 @@ write_task_file() {
     # `--premise-baseline ""` removes the key, and an absent key is exactly "no
     # stored premise baseline" (aitask_premise_stale.sh reads SKIP).
     local premise_baseline="${36:-}"
+    # Appended for the same reason (t2510_1): the parent-only integration
+    # fields. Same no-tombstone shape: `--integration-* ""` removes the key.
+    local integration_branch="${37:-}"
+    local integration_base="${38:-}"
+    local integration_target="${39:-}"
+    local integration_landing="${40:-}"
 
     # Preserve the `attachments:` (t1030) and `artifacts:` (t1076_2) blocks
     # verbatim: write_task_file rebuilds frontmatter from a fixed field set and
@@ -870,6 +918,21 @@ write_task_file() {
         # main() validated. Omit-by-default, no tombstone: clearing removes the key.
         if [[ -n "$premise_baseline" ]]; then
             echo "premise_baseline: $premise_baseline"
+        fi
+        # Only write the integration fields if present (t2510_1). Values were
+        # validated by main() / validate_integration_request, or carried
+        # verbatim after integration_preflight confirmed YAML reads them the same.
+        if [[ -n "$integration_branch" ]]; then
+            echo "integration_branch: $integration_branch"
+        fi
+        if [[ -n "$integration_base" ]]; then
+            echo "integration_base: $integration_base"
+        fi
+        if [[ -n "$integration_target" ]]; then
+            echo "integration_target: $integration_target"
+        fi
+        if [[ -n "$integration_landing" ]]; then
+            echo "integration_landing: $integration_landing"
         fi
         # Only write risk_mitigation_tasks if present (list; omitted by default,
         # dropped on fold by aitask_fold_mark.sh)
@@ -1215,30 +1278,99 @@ process_file_references_operations() {
 }
 
 # Handle child task completion - update parent's children_to_implement
+# parent_rewrite_target <task_id> <resulting_status>
+# THE predicate for "this invocation rewrites the parent": a child task whose
+# resulting status is Done. Shared by handle_child_task_completion (the rewrite)
+# and the integration preflight (t2510_1), so the check made before any side
+# effect and the rewrite itself cannot drift apart.
+#   0 + path on stdout  -> the parent file that will be rewritten
+#   0 + no output       -> no parent rewrite (not a child, or not Done)
+#   1                   -> a rewrite is due but the parent file is missing
+parent_rewrite_target() {
+    local task_id="$1" status="$2" parent_file
+    [[ "$task_id" =~ ^([0-9]+)_([0-9]+)$ ]] || return 0
+    [[ "$status" == "Done" ]] || return 0
+    parent_file=$(ls "$TASK_DIR"/t"${BASH_REMATCH[1]}"_*.md 2>/dev/null | head -1 || true)
+    [[ -n "$parent_file" && -f "$parent_file" ]] || return 1
+    printf '%s\n' "$parent_file"
+}
+
+# batch_resulting_status -- the status this batch call leaves the task in. The
+# one expression run_batch_mode and its preflight both use: an already-Done
+# child edited without a status flag still rewrites its parent.
+batch_resulting_status() {
+    printf '%s\n' "${BATCH_STATUS:-$CURRENT_STATUS}"
+}
+
+# integration_preflight_or_die <file> [--interprets] -- see lib/integration_fields.sh.
+# The writer's view is what parse_yaml_frontmatter reads from <file>, i.e. exactly
+# what write_task_file re-emits; it is taken in a subshell so the caller's
+# CURRENT_* state is untouched. A parse that fails leaves the view empty, which
+# can only disagree with a YAML-visible declaration (fail closed).
+# --capture: also record what YAML read (PARSED_INTEGRATION_* / PARSED_XDEPREPO)
+# for stage B, which must compare parsed values: the raw line value keeps YAML
+# quoting ("aitask/x"), and the line parser cannot see a quoted "xdeprepo" key.
+# Without a parser-confirmed read (fast path, no-PyYAML fallback) the parsed
+# values are the line parser's own.
+PARSED_INTEGRATION_BRANCH="" PARSED_INTEGRATION_BASE="" PARSED_INTEGRATION_TARGET=""
+PARSED_INTEGRATION_LANDING="" PARSED_XDEPREPO=""
+integration_preflight_or_die() {
+    local file="$1" interprets=false capture=false _msg b="" base="" t="" l="" arg
+    shift
+    for arg in "$@"; do
+        case "$arg" in
+            --interprets) interprets=true ;;
+            --capture) capture=true ;;
+        esac
+    done
+    [[ -f "$file" ]] || return 0
+    { IFS= read -r b; IFS= read -r base; IFS= read -r t; IFS= read -r l; } < <(
+        parse_yaml_frontmatter "$file" >/dev/null 2>&1
+        printf '%s\n' "$CURRENT_INTEGRATION_BRANCH" "$CURRENT_INTEGRATION_BASE" \
+            "$CURRENT_INTEGRATION_TARGET" "$CURRENT_INTEGRATION_LANDING"
+    ) || true
+    _msg="$(integration_preflight "$file" "$interprets" "$b" "$base" "$t" "$l")" || die "$_msg"
+    [[ "$capture" == true ]] || return 0
+    PARSED_INTEGRATION_BRANCH="$b" PARSED_INTEGRATION_BASE="$base"
+    PARSED_INTEGRATION_TARGET="$t" PARSED_INTEGRATION_LANDING="$l"
+    PARSED_XDEPREPO="$CURRENT_XDEPREPO"
+    if [[ "$_msg" == PARSED:* ]]; then
+        local -a f=()
+        local i v
+        IFS=$'\x1f' read -r -a f <<< "${_msg#PARSED:}" || true
+        for i in 0 1 2 3 4; do
+            v="${f[$i]:-}"
+            case "$v" in
+                S*) v="${v#S}" ;;
+                X) v="<non-string>" ;;   # never equal to a valid branch name
+                *) v="" ;;
+            esac
+            case $i in
+                0) PARSED_INTEGRATION_BRANCH="$v" ;;
+                1) PARSED_INTEGRATION_BASE="$v" ;;
+                2) PARSED_INTEGRATION_TARGET="$v" ;;
+                3) PARSED_INTEGRATION_LANDING="$v" ;;
+                4) PARSED_XDEPREPO="$v" ;;
+            esac
+        done
+    fi
+}
+
 handle_child_task_completion() {
     local task_id="$1"
     local new_status="$2"
 
-    # Check if this is a child task
-    if [[ ! "$task_id" =~ ^([0-9]+)_([0-9]+)$ ]]; then
-        return  # Not a child task
+    local parent_file rc=0
+    parent_file=$(parent_rewrite_target "$task_id" "$new_status") || rc=$?
+    if [[ $rc -ne 0 ]]; then
+        warn "Parent task t${task_id%%_*} not found - cannot update children_to_implement"
+        return 0
     fi
+    # Explicit 0: a bare `return` would pass on the failed test's status, and
+    # under set -e that aborts every non-child --status Done after its write.
+    [[ -n "$parent_file" ]] || return 0  # not a child, or not completing
 
-    if [[ "$new_status" != "Done" ]]; then
-        return  # Not completing
-    fi
-
-    local parent_num="${BASH_REMATCH[1]}"
     local child_id="t${task_id}"
-
-    # Find parent file
-    local parent_file
-    parent_file=$(ls "$TASK_DIR"/t${parent_num}_*.md 2>/dev/null | head -1 || true)
-
-    if [[ -z "$parent_file" || ! -f "$parent_file" ]]; then
-        warn "Parent task t$parent_num not found - cannot update children_to_implement"
-        return
-    fi
 
     # Parse parent file
     local saved_priority="$CURRENT_PRIORITY"
@@ -1275,6 +1407,10 @@ handle_child_task_completion() {
     local saved_verification_baseline="$CURRENT_VERIFICATION_BASELINE"
     local saved_plan_approved_at="$CURRENT_PLAN_APPROVED_AT"
     local saved_premise_baseline="$CURRENT_PREMISE_BASELINE"
+    local saved_integration_branch="$CURRENT_INTEGRATION_BRANCH"
+    local saved_integration_base="$CURRENT_INTEGRATION_BASE"
+    local saved_integration_target="$CURRENT_INTEGRATION_TARGET"
+    local saved_integration_landing="$CURRENT_INTEGRATION_LANDING"
 
     parse_yaml_frontmatter "$parent_file"
 
@@ -1296,7 +1432,9 @@ handle_child_task_completion() {
         "$CURRENT_FOLLOWUP_KIND" \
         "$CURRENT_VERIFICATION_BASELINE" \
         "$CURRENT_PLAN_APPROVED_AT" \
-        "$CURRENT_PREMISE_BASELINE"
+        "$CURRENT_PREMISE_BASELINE" \
+        "$CURRENT_INTEGRATION_BRANCH" "$CURRENT_INTEGRATION_BASE" \
+        "$CURRENT_INTEGRATION_TARGET" "$CURRENT_INTEGRATION_LANDING"
 
     if [[ -z "$new_children" ]]; then
         success "All children of t$parent_num are complete! Parent can now be completed."
@@ -1339,6 +1477,10 @@ handle_child_task_completion() {
     CURRENT_VERIFICATION_BASELINE="$saved_verification_baseline"
     CURRENT_PLAN_APPROVED_AT="$saved_plan_approved_at"
     CURRENT_PREMISE_BASELINE="$saved_premise_baseline"
+    CURRENT_INTEGRATION_BRANCH="$saved_integration_branch"
+    CURRENT_INTEGRATION_BASE="$saved_integration_base"
+    CURRENT_INTEGRATION_TARGET="$saved_integration_target"
+    CURRENT_INTEGRATION_LANDING="$saved_integration_landing"
 }
 
 # Validate that parent cannot be completed with pending children
@@ -1676,6 +1818,14 @@ run_interactive_mode() {
     # Parse current values
     parse_yaml_frontmatter "$file_path"
 
+    # Before the edit loop, which registers labels and renames (t2510_1). The
+    # resulting status is not known yet, so the parent is checked whenever it
+    # COULD be rewritten.
+    integration_preflight_or_die "$file_path"
+    local _int_parent=""
+    _int_parent=$(parent_rewrite_target "${task_num#t}" Done) || _int_parent=""
+    [[ -n "$_int_parent" ]] && integration_preflight_or_die "$_int_parent"
+
     # New values (start with current)
     local new_priority="$CURRENT_PRIORITY"
     local new_risk_code_health="$CURRENT_RISK_CODE_HEALTH"
@@ -1843,7 +1993,9 @@ run_interactive_mode() {
         "$CURRENT_FOLLOWUP_KIND" \
         "$CURRENT_VERIFICATION_BASELINE" \
         "$CURRENT_PLAN_APPROVED_AT" \
-        "$CURRENT_PREMISE_BASELINE"
+        "$CURRENT_PREMISE_BASELINE" \
+        "$CURRENT_INTEGRATION_BRANCH" "$CURRENT_INTEGRATION_BASE" \
+        "$CURRENT_INTEGRATION_TARGET" "$CURRENT_INTEGRATION_LANDING"
 
     # Handle child task completion
     if [[ "$new_status" == "Done" ]]; then
@@ -1941,6 +2093,29 @@ run_batch_mode() {
     # Parse current values
     parse_yaml_frontmatter "$file_path"
 
+    # Integration preflight (t2510_1), before ANY side effect (label
+    # registration, rename, the task write, the parent rewrite): every file this
+    # call will rewrite with the line-oriented writer must be one it can
+    # preserve. --interprets exactly when validate_integration_request will run.
+    # _int_interprets: stage B runs (any integration flag, "" clears included, or
+    # a cross-repo flag). _int_needs_parser: the preflight must consult the YAML
+    # parser even without PyYAML's fallback -- a non-empty integration value, or a
+    # cross-repo flag. A "" clear does not: it keeps the no-parser fallback.
+    local _int_interprets="" _int_needs_parser=""
+    if [[ "$BATCH_INTEGRATION_BRANCH_SET" == true || "$BATCH_INTEGRATION_BASE_SET" == true \
+          || "$BATCH_INTEGRATION_TARGET_SET" == true || "$BATCH_INTEGRATION_LANDING_SET" == true \
+          || "$BATCH_XDEPREPO_SET" == true || "$BATCH_XDEPS_SET" == true ]]; then
+        _int_interprets="--interprets"
+    fi
+    if [[ -n "$BATCH_INTEGRATION_BRANCH$BATCH_INTEGRATION_BASE$BATCH_INTEGRATION_TARGET$BATCH_INTEGRATION_LANDING" \
+          || "$BATCH_XDEPREPO_SET" == true || "$BATCH_XDEPS_SET" == true ]]; then
+        _int_needs_parser="--interprets"
+    fi
+    integration_preflight_or_die "$file_path" $_int_needs_parser --capture
+    local _int_parent="" _int_prc=0
+    _int_parent=$(parent_rewrite_target "$BATCH_TASK_NUM" "$(batch_resulting_status)") || _int_prc=$?
+    [[ $_int_prc -eq 0 && -n "$_int_parent" ]] && integration_preflight_or_die "$_int_parent"
+
     # Check that at least one update is specified
     local has_update=false
     [[ -n "$BATCH_PRIORITY" ]] && has_update=true
@@ -1972,6 +2147,10 @@ run_batch_mode() {
     [[ "$BATCH_VERIFICATION_BASELINE_SET" == true ]] && has_update=true
     [[ "$BATCH_PLAN_APPROVED_AT_SET" == true ]] && has_update=true
     [[ "$BATCH_PREMISE_BASELINE_SET" == true ]] && has_update=true
+    [[ "$BATCH_INTEGRATION_BRANCH_SET" == true ]] && has_update=true
+    [[ "$BATCH_INTEGRATION_BASE_SET" == true ]] && has_update=true
+    [[ "$BATCH_INTEGRATION_TARGET_SET" == true ]] && has_update=true
+    [[ "$BATCH_INTEGRATION_LANDING_SET" == true ]] && has_update=true
     [[ "$BATCH_BOARDCOL_SET" == true ]] && has_update=true
     [[ "$BATCH_BOARDIDX_SET" == true ]] && has_update=true
     [[ "$BATCH_BOARDGROUP_SET" == true ]] && has_update=true
@@ -2095,7 +2274,8 @@ run_batch_mode() {
     if [[ "$BATCH_ALSO_BLOCKS_DEPENDENTS_SET" == true ]]; then
         new_abd="$BATCH_ALSO_BLOCKS_DEPENDENTS"
     fi
-    local new_status="${BATCH_STATUS:-$CURRENT_STATUS}"
+    local new_status
+    new_status=$(batch_resulting_status)
     local new_type="${BATCH_TYPE:-$CURRENT_TYPE}"
     local new_deps="${BATCH_DEPS:-$CURRENT_DEPS}"
     local new_description="${BATCH_DESC:-$CURRENT_DESCRIPTION}"
@@ -2130,6 +2310,33 @@ run_batch_mode() {
         validate_xdeps_pair
         BATCH_XDEPS="$_saved_batch_xdeps"
         BATCH_XDEPREPO="$_saved_batch_xdeprepo"
+    fi
+
+    # Integration fields (t2510_1). main() validated the flag VALUES (stage A);
+    # the rules on the RESULTING task (stage B) run here, after the resulting
+    # xdeprepo is known and before label registration, so a refusal writes
+    # nothing. They run whenever this call changes either side of an invariant.
+    local new_integration_branch="$CURRENT_INTEGRATION_BRANCH"
+    local new_integration_base="$CURRENT_INTEGRATION_BASE"
+    local new_integration_target="$CURRENT_INTEGRATION_TARGET"
+    local new_integration_landing="$CURRENT_INTEGRATION_LANDING"
+    [[ "$BATCH_INTEGRATION_BRANCH_SET" == true ]] && new_integration_branch="$BATCH_INTEGRATION_BRANCH"
+    [[ "$BATCH_INTEGRATION_BASE_SET" == true ]] && new_integration_base="$BATCH_INTEGRATION_BASE"
+    [[ "$BATCH_INTEGRATION_TARGET_SET" == true ]] && new_integration_target="$BATCH_INTEGRATION_TARGET"
+    [[ "$BATCH_INTEGRATION_LANDING_SET" == true ]] && new_integration_landing="$BATCH_INTEGRATION_LANDING"
+    if [[ -n "$_int_interprets" ]]; then
+        # Stage B judges the task YAML reads: parsed current values for every
+        # field this call does not set (the writer still re-emits the raw lines,
+        # which the preflight proved YAML reads the same way).
+        local _sb_x="$PARSED_XDEPREPO" _sb_b="$PARSED_INTEGRATION_BRANCH"
+        local _sb_ba="$PARSED_INTEGRATION_BASE" _sb_t="$PARSED_INTEGRATION_TARGET"
+        local _sb_l="$PARSED_INTEGRATION_LANDING"
+        [[ "$BATCH_XDEPREPO_SET" == true ]] && _sb_x="$new_xdeprepo"
+        [[ "$BATCH_INTEGRATION_BRANCH_SET" == true ]] && _sb_b="$BATCH_INTEGRATION_BRANCH"
+        [[ "$BATCH_INTEGRATION_BASE_SET" == true ]] && _sb_ba="$BATCH_INTEGRATION_BASE"
+        [[ "$BATCH_INTEGRATION_TARGET_SET" == true ]] && _sb_t="$BATCH_INTEGRATION_TARGET"
+        [[ "$BATCH_INTEGRATION_LANDING_SET" == true ]] && _sb_l="$BATCH_INTEGRATION_LANDING"
+        validate_integration_request "$_sb_x" "$_sb_b" "$_sb_ba" "$_sb_t" "$_sb_l"
     fi
 
     # Process verifies
@@ -2368,7 +2575,9 @@ run_batch_mode() {
         "$new_followup_kind" \
         "$new_verification_baseline" \
         "$new_plan_approved_at" \
-        "$new_premise_baseline"
+        "$new_premise_baseline" \
+        "$new_integration_branch" "$new_integration_base" \
+        "$new_integration_target" "$new_integration_landing"
 
     # Handle child task completion (update parent if needed)
     if [[ "$new_status" == "Done" ]]; then
@@ -2457,6 +2666,77 @@ normalize_premise_baseline() {
         die "Invalid --premise-baseline value: '$oid' is not a commit in this repository"
     fi
     BATCH_PREMISE_BASELINE="$oid @ $ts"
+}
+
+# validate_integration_request <xdeprepo> <branch> <base> <target> <landing>
+# Stage B (t2510_1): rules on the RESULTING task. Dies with an integration-
+# specific message; called before any side effect of the batch update.
+validate_integration_request() {
+    local xdeprepo="$1" branch="$2" base="$3" target="$4" landing="$5"
+    local n=0
+    [[ -n "$branch" ]] && n=$((n + 1))
+    [[ -n "$base" ]] && n=$((n + 1))
+    [[ -n "$target" ]] && n=$((n + 1))
+    if [[ $n -gt 0 || -n "$landing" ]]; then
+        if [[ "$BATCH_TASK_NUM" =~ ^t?[0-9]+_[0-9]+$ ]]; then
+            die "integration branches are declared on parent tasks only (t$BATCH_TASK_NUM is a child task)"
+        fi
+        if [[ -n "$xdeprepo" ]]; then
+            die "integration branches cannot be declared on a cross-repo task (xdeprepo: $xdeprepo); clear the integration fields or the cross-repo dependency"
+        fi
+    fi
+    if [[ $n -ne 0 && $n -ne 3 ]]; then
+        die "integration_branch, integration_base and integration_target are set together: all three or none"
+    fi
+    if [[ -n "$landing" ]]; then
+        [[ $n -eq 3 ]] || die "integration_landing requires a full integration declaration (branch, base, target)"
+        local fields l_branch l_target
+        fields=$(integration_landing_parse "$landing" --fields) \
+            || die "integration_landing is malformed: '$landing'"
+        l_branch=$(cut -d'|' -f4 <<<"$fields")
+        l_target=$(cut -d'|' -f5 <<<"$fields")
+        [[ "$l_branch" == "$branch" ]] \
+            || die "integration_landing records branch '$l_branch' but the task declares integration_branch '$branch'"
+        [[ "$l_target" == "$target" ]] \
+            || die "integration_landing records target '$l_target' but the task declares integration_target '$target'"
+    fi
+    if [[ -n "$PARSED_INTEGRATION_LANDING" ]] \
+        && ! [[ "$BATCH_INTEGRATION_LANDING_SET" == true && -z "$BATCH_INTEGRATION_LANDING" ]] \
+        && [[ "$branch" != "$PARSED_INTEGRATION_BRANCH" || "$base" != "$PARSED_INTEGRATION_BASE" \
+              || "$target" != "$PARSED_INTEGRATION_TARGET" ]]; then
+        die "the integration declaration cannot change while an integration_landing is recorded; clear it in the same call (--integration-landing \"\")"
+    fi
+}
+
+# validate_integration_flag_values -- stage A (t2510_1): the flag VALUES alone.
+# A "" clear skips the gate, so an inert hand-edited value can always be removed
+# (legacy mode included). Canonicalises a landing record in place.
+validate_integration_flag_values() {
+    local flag var setvar val gate_msg rc
+    for flag in branch base target; do
+        case "$flag" in
+            branch) var=BATCH_INTEGRATION_BRANCH ;;
+            base) var=BATCH_INTEGRATION_BASE ;;
+            target) var=BATCH_INTEGRATION_TARGET ;;
+        esac
+        setvar="${var}_SET"
+        val="${!var}"
+        [[ "${!setvar}" == true && -n "$val" ]] || continue
+        gate_msg=$(integration_setter_gate) || die "$gate_msg"
+        rc=0
+        integration_branch_name_ok "$val" || rc=$?
+        [[ $rc -eq 0 ]] || die "$(integration_branch_name_error "integration-$flag" "$rc")"
+    done
+    if [[ "$BATCH_INTEGRATION_LANDING_SET" == true && -n "$BATCH_INTEGRATION_LANDING" ]]; then
+        gate_msg=$(integration_setter_gate) || die "$gate_msg"
+        local canon sha
+        canon=$(integration_landing_parse "$BATCH_INTEGRATION_LANDING") \
+            || die "Invalid --integration-landing value: '$BATCH_INTEGRATION_LANDING' (expected '<intent|landed> <full sha> @ YYYY-MM-DD HH:MM on <branch> into <target>')"
+        sha=$(cut -d' ' -f2 <<<"$canon")
+        integration_commit_exists "$sha" \
+            || die "Invalid --integration-landing value: '$sha' is not a commit in this repository"
+        BATCH_INTEGRATION_LANDING="$canon"
+    fi
 }
 
 main() {
@@ -2603,6 +2883,11 @@ main() {
     if [[ "$BATCH_PREMISE_BASELINE_SET" == true && -n "$BATCH_PREMISE_BASELINE" ]]; then
         normalize_premise_baseline
     fi
+
+    # Validate the --integration-* flag values (t2510_1, stage A). Same placement
+    # rule: before any file is touched. The rules on the resulting task (stage
+    # B, validate_integration_request) run inside run_batch_mode.
+    validate_integration_flag_values
 
     # Validate --boardcol against the configured columns (t1377_1). An unknown
     # id used to be written verbatim, leaving the task in no column at all. Same

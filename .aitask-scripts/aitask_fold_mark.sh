@@ -414,6 +414,14 @@ fi
 # premise was reviewed at a commit nobody reviewed it at. The primary keeps its
 # own (or none), and the folded file is deleted at archival anyway.
 
+# integration_branch / _base / _target / _landing (t2510_1) are scalars that
+# describe THIS parent's integration branch and whether it landed, so they follow
+# the same rule: NOT merged on fold, and the fold never writes them. A folded
+# task's declaration names another task's branch; adopting it would point the
+# primary at a branch it never owned. The primary keeps its own (or none). The
+# parent rewrites this script triggers go through aitask_update.sh, which keeps
+# the primary's fields (lib/integration_fields.sh).
+
 # === Transaction boundary (t1668) ============================================
 # Everything below this line mutates. The fold's own file set and a snapshot of
 # every path in it are assembled FIRST, so any abort from here through Step 6
