@@ -271,3 +271,49 @@ Follow the normal Step 9: review, commit, archival, and merge to main (current b
 
 ### Planned mitigations
 - timing: pre-phase | name: live_prefix_control_4c | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: goal-achievement — `q` actually closes a real stand-in and stays closed | desc: write live case 4c first and record its failure against the unmodified viewer, then require it to pass after the change
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-15 10:40)
+- **Requested by user:** (1) two messages hardcoded `q` — "try q again" (unreadable store at `q` time) and "q now quits it" (location cleared, viewer left open) — and named a dead key once Quit was rebound; (2) live case 4c proved reconcile's outcome only by the ABSENCE of `STANDIN:<id>`, which a `RECONCILE_FAILED` line (printable with exit 0) also satisfies; (3) the live stand-in command and the unit test's expected close command were unquoted strings.
+- **Changes made:**
+  - `close_verdict` takes `quit_key=""`: with a key the left-open message ends "— <key> now quits it", without one "— Quit now exits it". The viewer passes `self._active_key("quit")`, and its unreadable-store stay message says "try <key> again" (fallback "Quit").
+  - `_active_key` now prefers a binding the footer SHOWS. `quit` also answers Textual's hidden priority `ctrl+q`, which `active_bindings` lists first, so it would have named Ctrl+Q instead of the footer's `q`/rebound key. Ctrl+Q also reaches the overridden `action_quit` (it is the Quit action), so it closes a stand-in too — consistent with Quit.
+  - Live 4c requires `KEEP:<id>|pane_gone` (reconcile's frozen-record branch for a cleared location, `agent_freeze._reconcile_frozen`) before the `STANDIN:` absence check; the stand-in seam quotes the launcher with `printf '%q'`.
+  - Unit tests compare the dispatched close as `shlex.split` argv; new row: Quit rebound to `z` — the messages name `z`, `q` dispatches nothing, `z` closes; verdict unit test for `quit_key`; `_active_key("quit") == "q"` pinned.
+- **Files affected:** `.aitask-scripts/lib/agent_sessions.py`, `.aitask-scripts/frozenagent/frozenagent_app.py`, `tests/test_frozenagent_app.py`, `tests/test_frozen_close_verdict.py`, `tests/test_frozen_close_live.sh`
+- **Verification:** unit suites 156/156 (app, verdict, shortcut overrides) plus the store suites; live close 134/134; stamp 28/28; raw-tmux and registry checks pass; shellcheck adds no finding over HEAD.
+
+## Final Implementation Notes
+- **Actual work done:** As planned.
+  - `agent_sessions.load()` reports invalid UTF-8 as `MalformedSessionsError`.
+  - New `read_record_strict` and `close_verdict` (rules 1-8, with an optional `quit_key` added after review).
+  - The viewer's `async action_quit` routes through `_quit_route` (quit / stay / close). It dispatches `close <id> --expect-pane $TMUX_PANE` with `run-shell -b` and polls the outcome with `_poll_close`.
+  - The `_header_text` None branch reads strictly, so an unreadable store is never shown as "not found", and a record the strict read finds is rendered normally.
+  - Tests: `QuitClosesStandinTests` (21 rows) in `tests/test_frozenagent_app.py`; the new `tests/test_frozen_close_verdict.py` (20 tests); live case 4c in `tests/test_frozen_close_live.sh`, with a real viewer, `q` sent by `send-keys`, and reconcile required to print `KEEP:<id>|pane_gone`.
+- **Pre-fix control (pre-phase `live_prefix_control_4c`):** recorded against the UNMODIFIED viewer. `bash tests/test_frozen_close_live.sh` → rc=1, 125 passed, 8 failed.
+  - All 4c failures matched the pre-fix behaviour: after `q` the viewer, companion and window stayed; `pane_id` stayed `%9`; reconcile printed `STANDIN:<id>` (it resurrected the viewer); the census said `open`; and the cleanup close got an empty viewer id.
+  - The one other failure, 8b "no orphan companion anywhere", was 4c's leftover companion.
+  - After the fix: 133/133, then 134/134 once the `KEEP:` assertion was added.
+- **Deviations from plan:**
+  - `_quit_route() -> (route, detail)` replaces the parent plan's `_own_standin_pane()`, because there are three outcomes.
+  - `check_action` is unchanged: any `_pending` op already dims the record actions.
+  - Rule 6 (`not_tracked_pane`, read from the store) was added.
+  - The `load()` UTF-8 fix was added.
+  - After review, `_active_key` prefers a binding the footer shows. `quit` also answers Textual's hidden priority `ctrl+q`, which `active_bindings` lists first.
+- **Issues encountered:**
+  - `tests/test_frozenagent_standin_stamp.sh` Test 7 was already failing (6 of 28) before this change. Its heredoc still called `agent_freeze._other_real_agents`, which t2462_1 had moved to `agent_frozen_ops.other_real_agents`. Fixed here (28/28).
+  - Lease fixtures need a canonical 8-hex `op_nonce`; anything else makes the store malformed.
+- **Key decisions:**
+  - Ctrl+Q also closes a stand-in. It is Textual's built-in binding for the same Quit action, so it reaches the overridden `action_quit`. That is consistent with `q`, and Ctrl+C stays copy.
+  - Fail closed: a confirmed stand-in whose stamp or store cannot be read stays open, with a message naming the live Quit key.
+  - Messages that tell the user to press Quit name the key from the running viewer's keymap, never a hardcoded `q`.
+- **Documentation review:** No documentation changed. Four documentation pages from another session's uncommitted opencode-models work were classified `UNKNOWN`; the user excluded them from this task's scope.
+- **Upstream defects identified:** None
+- **Notes for sibling tasks:**
+  - For t2462_4 (docs): `q` in a record's own stand-in (and Ctrl+Q, the same Quit action) closes the viewer and its minimonitor and keeps the record `frozen` with no location. F's Open brings it back.
+  - `q` in list mode, in a record opened from the list, or in a viewer the record does not track still quits.
+  - When tmux or the store cannot be read, or a restore is in progress, the viewer stays open and says why.
+  - Rule 7's message "reopen from F or run close again" names the monitor's F key literally.
+  - For the manual-verification sibling: press `q` in a real stand-in, then wait one monitor maintenance interval and confirm that it does not come back.
+  - `close_verdict` / `read_record_strict` are reusable by any UI that dispatches `close` detached.
