@@ -3,13 +3,14 @@ priority: high
 effort: medium
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [codexcli, codeagent, codex_questions]
-file_references: [.aitask-scripts/aitask_questions/server.py, tests/test_aitask_questions_mcp.py]
 premise_baseline: f7f06a2a43b9d0ba7bfaed5210959acd5d28540f @ 2026-12-16 09:39
+file_references: [.aitask-scripts/aitask_questions/server.py, tests/test_aitask_questions_mcp.py]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2281
 created_at: 2026-12-16 09:39
-updated_at: 2026-12-16 09:39
+updated_at: 2026-12-16 09:41
 ---
 
 ## Restore attended question dialogs in Codex on MCP 2026-07-28
