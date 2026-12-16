@@ -3,12 +3,13 @@ priority: medium
 effort: medium
 depends: []
 issue_type: performance
-status: Ready
+status: Implementing
 labels: [frozen_agents, monitor, minimonitor, ui]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2462
 followup_kind: review_finding
 created_at: 2026-12-16 12:10
-updated_at: 2026-12-16 12:10
+updated_at: 2026-12-16 18:16
 ---
 
 ## Problem
