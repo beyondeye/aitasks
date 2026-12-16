@@ -381,8 +381,14 @@ offer the close-engine follow-up for the overlap exposure.
       namespace), and the 180 s budget (186–203 s at load average 12–45).
     - The same classes fail on an unchanged `HEAD` export in the same
       namespace (154/159, probe B, C1×2, 7, 8), so they are environmental,
-      not t2495 regressions. A fully green acceptance run still needs a
-      normal non-tmux terminal on an idle box.
+      not t2495 regressions.
+    - **Gap explicitly accepted by the user at Step 8 review round 2.** No
+      fully green acceptance run is possible on this machine. Probe C1 is
+      broken on every GNU/Linux box: BSD `stat -f '%OLp'` comes first, GNU
+      stat prints filesystem info and exits 1, and the `||` fallback appends
+      `600` (reproduced outside the namespace; present since t1705_8). The
+      pause-seam probes and the time budget need an idle box. Follow-up:
+      t2555 (probe C1).
 - **Key decisions:** pane-only kill for the bare drop (t2528's rule) instead
   of the earlier `window_id` + `window_panes`-guarded `kill-window`. This
   removes the join-race class entirely. The keepalive is unconditional, because
