@@ -70,3 +70,5 @@ shows the observed-reap pattern.
 > **✅ gate:plan_approved** run=2026-12-16T10:27:05Z status=pass attempt=1 type=human
 >
 > Note: approval:32bb230fa8694046be2954e639ab2957:b28705f6b2216228
+
+> **✅ gate:review_requested** run=2026-12-16T10:31:02Z status=pass attempt=1 type=human
