@@ -3,11 +3,12 @@ priority: high
 effort: high
 depends: []
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [task_workflow, codeagent, concurrency, git]
+assigned_to: dario-e@beyond-eye.com
 anchor: 1343
 created_at: 2026-12-16 11:48
-updated_at: 2026-12-16 11:48
+updated_at: 2026-12-16 11:53
 ---
 
 ## Purpose
