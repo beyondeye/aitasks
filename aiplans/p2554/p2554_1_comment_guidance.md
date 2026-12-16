@@ -5,6 +5,8 @@ Sibling Tasks: aitasks/t2554/t2554_2_edit_hook_feasibility.md, aitasks/t2554/t25
 Archived Sibling Plans: aiplans/archived/p2554/p2554_*_*.md
 Base branch: main
 Output branch: main
+plan_verified:
+  - codex/gpt6_3_astra @ 2026-12-16 17:16
 ---
 
 # Explain decisions in comments across all distributed agent instructions
@@ -24,6 +26,8 @@ Parent task `aitasks/t2554_live_agent_edit_attribution_and_comment_policy.md` an
 
 Use `assemble_aitasks_instructions`, `insert_aitasks_instructions`, `update_claudemd_git_section` and `update_agentsmd` in `.aitask-scripts/aitask_setup.sh`. Read the current help source-trace rule and markerless CLAUDE.md exception first.
 
+This checkout has no installed instruction seeds under `aitasks/metadata/`, so assembly reads `seed/`. The three managed files match that output. In the disposable project, copy the real seeds into the metadata directory to exercise the installed path. Use the shared layer for AGENTS.md and managed CLAUDE.md, then include each agent's identification section for Codex and OpenCode. Keep this repository's CLAUDE.md markerless.
+
 ## Implementation
 
 1. [ ] Compare the shared seed, installed metadata seed and all managed blocks. Identify the setup source for each agent. Reuse the common seed and keep unrelated local or concurrent differences outside the change.
@@ -35,6 +39,14 @@ Use `assemble_aitasks_instructions`, `insert_aitasks_instructions`, `update_clau
 
 - Run `bash tests/test_agent_instructions.sh` and `git diff --check`. Assert the policy is present once per assembled agent, even on a second update.
 - Inspect the example in a managed installation and hand-maintained CLAUDE.md. Check that text outside the managed markers, commit formats and required help source traces survive.
+
+## Risk
+
+### Code-health risk: low
+- None identified.
+
+### Goal-achievement risk: low
+- None identified.
 
 ## Completion
 
