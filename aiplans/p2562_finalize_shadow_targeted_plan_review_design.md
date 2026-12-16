@@ -225,3 +225,15 @@ None identified.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Final Implementation Notes
+
+- **Actual work done:** Finalized the design and implementation handoff in this plan. The user approved the revised design at task-data commit `fb3a52bd2` and selected “Commit changes” at final review. Shadow implementation and the three-condition evaluation remain future work.
+- **Verification:** Read both t2554 revisions from task history and confirmed ten and six proposed children. Verified both export fixture hashes. Each editable message parsed as zero concerns alone and preserved the previous clean or populated block's signature, parsed rows and clipboard payload. Reproduced the loss of the original draft after an overwrite and the mixed rendering with five unique headings. These checks establish the fixture conditions and parser behavior. They do not measure a live agent's judgment.
+- **Deviations from plan:** None. The changes are confined to task data.
+- **Issues encountered:** A digest alone cannot restore a draft. A unique heading set can span revisions. The approved procedure distinguishes incomplete current input from a missing original. The evaluation adds a matched plain-language request to isolate the benefit of the procedure.
+- **Key decisions:** Keep `>pt` optional and independent of ordinary rounds. Use ordered qualitative criteria, protect requirements separately and leave forwarding to the user. Require both capture boundaries and limit comparisons to the evidence retained.
+- **Documentation review:** No documentation changed.
+- **Upstream defects identified:**
+  - `.claude/skills/aitask-shadow/round-preamble.md:172-182` — the existing heading test can accept an old complete rendering joined to a title-less newer tail with different headings. The targeted design requires verified boundaries. Existing round behavior is unchanged.
+  - `.aitask-scripts/aitask_questions/approval.py:99-100` — a plan-only review has no eligible code artifacts. The approval check requires a bound change and a reviewed code commit even though the workflow skips that commit for a design-only task.
