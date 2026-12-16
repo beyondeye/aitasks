@@ -105,6 +105,15 @@ SATISFIED_STATUSES = frozenset({"pass", "skip"})
 # (t1262). Mirrors TERMINAL_STATUSES in aitask_gate.sh.
 TERMINAL_STATUSES = frozenset({"pass", "fail", "skip", "error"})
 
+# Record-only OBSERVATION gates: workflow-recorded facts, never
+# sign-offs and never executed. They are excluded from every gate COUNT
+# (:func:`compact_gate_summary`), so neither recording one nor re-opening it
+# moves a task's "N/M pass" column. ``review_requested`` is recorded once per
+# session at task-workflow Step 8, immediately before the approval question;
+# it feeds the REVIEW display phase and the review hold
+# (:func:`review_hold_from_text`), never :func:`resume_point`.
+OBSERVATION_GATES = frozenset({"review_requested"})
+
 # Sentinel distinguishing "no digest supplied — compute one lazily" from an
 # explicitly supplied ``None`` (which means "unverifiable", a real answer).
 # Lives up here with the other module constants rather than beside the digest
@@ -210,6 +219,12 @@ class TaskGateState:
     active_gates: list[str] = field(default_factory=list)
     filtered_gates: list[str] = field(default_factory=list)
     stale_signed: list[str] = field(default_factory=list)
+    # The review cycle — see :func:`review_hold_from_text` for the three
+    # predicates and their lifetime table. ``resume_point`` is NOT derived from
+    # them: it stays the 3-state checkpoint contract.
+    review_requested: bool = False
+    review_hold: bool = False
+    review_approval_stale: bool = False
 
 
 # Re-exported from the shared substrate. These are moved VERBATIM, so the names
@@ -366,7 +381,10 @@ def compact_gate_summary(state: TaskGateState) -> str:
     a declared-based count would read ``0/0`` for every task. Runs of
     profile-filtered gates (``state.filtered_gates``, t635_33) are excluded:
     a failed historical run of a now-inactive gate must not surface as an
-    unmet gate in the at-a-glance column. Returns ``""`` when no counted gate
+    unmet gate in the at-a-glance column. Runs of record-only
+    :data:`OBSERVATION_GATES` are excluded too: they are observations,
+    not outcomes, so recording or re-opening one never moves the count.
+    Returns ``""`` when no counted gate
     runs are recorded, so callers can show no column for ungated tasks.
     Example output: ``"3/4 pass, 1 pending"``, ``"2/2 pass"``, or
     ``"1/3 pass, 1 pending, 1 failed"``.
@@ -378,7 +396,8 @@ def compact_gate_summary(state: TaskGateState) -> str:
     ``"3/4 pass, 1 stale"``. Inert for callers that pass no registry (they never
     populate ``stale_signed``).
     """
-    runs = [r for r in state.current.values() if r.name not in state.filtered_gates]
+    runs = [r for r in state.current.values()
+            if r.name not in state.filtered_gates and r.name not in OBSERVATION_GATES]
     if not runs:
         return ""
     stale = set(state.stale_signed)
@@ -2024,6 +2043,125 @@ def recorded_pass(task_file: str, gate: str) -> bool:
     return run is not None and run.status == "pass"
 
 
+# --- Review cycle --------------------------------------------------------
+
+@dataclass(frozen=True)
+class _ReviewCycle:
+    hold: bool
+    fresh: bool
+    approval_stale: bool
+
+
+def _review_cycle(runs: list[GateRun]) -> _ReviewCycle:
+    """Derive the three review-cycle predicates from the ORDERED block history.
+
+    ``runs`` is :func:`parse_gate_run_blocks` output — every block, in file
+    order. Positions in that list are the ordering; ``line_number`` is not
+    consulted.
+
+    * ``Lreq`` — position of the latest ``review_requested`` block whose status
+      is ``pass``; ``Lapp`` — the same for ``review_approved``.
+    * *outstanding* — ``Lreq`` exists and either no ``Lapp`` exists or
+      ``Lapp < Lreq``: the latest request has no approval pass after it.
+    * **hold** — ``Lreq`` exists and no approval STANDS after it: outstanding,
+      OR the current ``review_approved`` is not ``pass``. The second arm is an
+      approval that came after the request and was then explicitly re-opened
+      (an abort, or Step 8's new-cycle invalidation): that cycle's sign-off no
+      longer stands, so archival stays withheld until a new approval.
+      Ignores ``plan_approved``.
+    * **fresh** (display) — outstanding, AND the current ``plan_approved`` is
+      ``pass``, AND the current ``review_requested`` is ``pass``, AND that
+      current request block comes after the current ``plan_approved`` block.
+    * **approval_stale** — outstanding AND the current ``review_approved`` is
+      ``pass``: the current approval predates the latest request. The workflow
+      never writes this state (Step 8 re-opens an earlier approval before it
+      records a new request); it comes only from a hand edit or a failed write.
+
+    At ``POSTIMPL`` (which requires the current ``review_approved`` to be
+    ``pass``) the hold and ``approval_stale`` coincide.
+    """
+    last_pos: dict[str, int] = {}
+    l_req = l_app = None
+    for pos, run in enumerate(runs):
+        last_pos[run.name] = pos
+        if run.status == "pass":
+            if run.name == "review_requested":
+                l_req = pos
+            elif run.name == "review_approved":
+                l_app = pos
+    outstanding = l_req is not None and (l_app is None or l_app < l_req)
+
+    def current_status(gate: str) -> str | None:
+        pos = last_pos.get(gate)
+        return None if pos is None else runs[pos].status
+
+    hold = l_req is not None and (
+        outstanding or current_status("review_approved") != "pass")
+    fresh = (outstanding
+             and current_status("plan_approved") == "pass"
+             and current_status("review_requested") == "pass"
+             and last_pos["review_requested"] > last_pos["plan_approved"])
+    approval_stale = (outstanding
+                      and current_status("review_approved") == "pass")
+    return _ReviewCycle(hold=hold, fresh=fresh, approval_stale=approval_stale)
+
+
+def review_hold_from_text(text: str) -> bool:
+    """True while a recorded review request has no standing approval after it.
+
+    **Supported cross-module API**. The hold withholds pick-time
+    archival (task-workflow Step 3 Check 4, the aitask-pick in-flight label and
+    the board's archive advice) and nothing else — Step 8 and Step 9 never
+    consult it. Defined over the whole ordered history, independently of the
+    display phase:
+
+    ======================================================  ========  =========
+    event                                                   hold      display
+    ======================================================  ========  =========
+    first ``review_requested pass``                         set       REVIEW
+    re-entry ``review_requested pending`` re-open (any no.) kept      IMPLEMENT
+    plan re-approved after the request                      kept      IMPLEMENT
+    abort (``plan_approved fail`` + approval re-opened)     kept/set  PLAN
+    ``review_approved pass`` after the latest request       released  POSTIMPL
+    that approval re-opened (abort, Step 8 invalidation)    set       PLAN/IMPL
+    a new request after an earlier approval (new cycle)     set       REVIEW
+    ======================================================  ========  =========
+
+    Approving a plan is not approving an implementation, so ``plan_approved``
+    never touches the hold; commits are not ledger events and never do either.
+    """
+    return _review_cycle(parse_gate_run_blocks(text)).hold
+
+
+def review_requested_from_text(text: str) -> bool:
+    """Display freshness: the ledger shows a review request for THIS cycle.
+
+    **Supported cross-module API**; ``lib/workflow_phase.py`` turns it
+    into the ``REVIEW`` display phase. True when the latest request has no
+    approval pass after it, the current
+    ``plan_approved`` and ``review_requested`` runs are both ``pass``, and the
+    request comes after that plan approval. A re-approved plan, a re-opened
+    request (``pending``) and a re-opened plan all read false — the display goes
+    back to IMPLEMENT / PLAN while the hold (:func:`review_hold_from_text`)
+    stays. Never used to confirm a write: a missed best-effort ``plan_approved``
+    recording would make a landed request read false here.
+    """
+    return _review_cycle(parse_gate_run_blocks(text)).fresh
+
+
+def review_approval_stale_from_text(text: str) -> bool:
+    """True when the current ``review_approved`` pass predates the latest
+    ``review_requested`` pass (**supported cross-module API**).
+
+    Unreachable through the workflow (Step 8 invalidates a previous approval
+    before recording a request). Display and board treat it as the IMPLEMENT
+    stage, and task-workflow's Re-entry ``POSTIMPL`` route repairs it, so no
+    surface reports a task as past a review it has not had. ``resume_point``
+    is deliberately not changed by it.
+    """
+    return _review_cycle(parse_gate_run_blocks(text)).approval_stale
+
+
 def read_task_gate_state(task_file: str, registry_file: str | None = None,
                          current_digest=_COMPUTE_DIGEST) -> TaskGateState:
     """Read a task file once and derive all gate state needed by TUIs.
@@ -2078,6 +2216,7 @@ def read_task_gate_state(task_file: str, registry_file: str | None = None,
         if run.name not in seen:
             seen.add(run.name)
             order.append(run.name)
+    cycle = _review_cycle(runs)
     return TaskGateState(
         task_file=task_file,
         declared_gates=declared,
@@ -2092,6 +2231,9 @@ def read_task_gate_state(task_file: str, registry_file: str | None = None,
         active_gates=active,
         filtered_gates=filtered,
         stale_signed=stale_signed,
+        review_requested=cycle.fresh,
+        review_hold=cycle.hold,
+        review_approval_stale=cycle.approval_stale,
     )
 
 
@@ -2220,6 +2362,16 @@ def main(argv: list[str]) -> int:
             sys.stderr.write("Usage: gate_ledger.py recorded-pass <file> <gate>\n")
             return 2
         return 0 if recorded_pass(argv[1], argv[2]) else 1
+
+    if cmd in ("review-hold", "review-requested"):
+        if len(argv) < 2:
+            sys.stderr.write(f"Usage: gate_ledger.py {cmd} <file>\n")
+            return 2
+        with open(argv[1], encoding="utf-8") as fh:
+            text = fh.read()
+        reader = (review_hold_from_text if cmd == "review-hold"
+                  else review_requested_from_text)
+        return 0 if reader(text) else 1
 
     if cmd == "run-state":
         if len(argv) < 3:

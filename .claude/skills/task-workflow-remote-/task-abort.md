@@ -47,6 +47,15 @@ When abort is selected at any checkpoint after Step 4, execute these steps:
 
   - Exit **1** — nothing recorded; skip. This is the common case, and the *only* case on a project that has never run a gate-recording profile.
 
+  Then re-open a recorded **review approval** the same way. An abort re-opens the whole review cycle, so an approval from an earlier cycle must not carry over to the re-planned task (it would route a later re-entry straight to post-implementation, skipping the new review):
+
+  ```bash
+  ./.aitask-scripts/aitask_gate.sh recorded-pass <task_id> review_approved
+  ```
+
+  - Exit **0** — run `./.aitask-scripts/aitask_gate_record.sh <task_id> review_approved pending type=human note=aborted`, then run the same `recorded-pass` check again: the recorder exits 0 even when its append fails, so only the ledger can say whether the re-open landed. If it still exits 0, warn: "The review approval of an earlier cycle could not be re-opened for t\<task_id\>; re-open it with `./.aitask-scripts/aitask_gate.sh append <task_id> review_approved pending type=human note=aborted`." The abort itself continues either way.
+  - Exit **1** — nothing to re-open; skip.
+
   **Why this is not wrapped in the `record_gates` guard.** A task recorded under a profile that sets `record_gates` (e.g. `fast`) can be aborted under one that does not (e.g. `default`), and a Jinja guard would render the demotion away in exactly the case where the stale entry exists. Gating on **ledger content** instead makes it a no-op wherever no approval was ever recorded — so behaviour under `record_gates: false` is unchanged. (This mirrors the reasoning in `aidocs/gates/ledger-driven-reentry.md` for why the re-entry prose itself is profile-invariant.) Without this step the safety would rest entirely on Step 3 Check 5's `Implementing` status gate — an accident of the status revert below, not an invariant.
 
 - **Revert task status, clear assignment, and clear the deferred-plan marker:**

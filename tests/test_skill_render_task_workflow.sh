@@ -1021,8 +1021,21 @@ DEFAULT_REC_PLAN="$($RENDER "$WORKFLOW_DIR/planning.md" "$PROFILES_DIR/default.y
 DEFAULT_REC_STOP="$($RENDER "$WORKFLOW_DIR/plan-approved-stop.md" "$PROFILES_DIR/default.yaml" claude 2>&1)"
 assert_not_contains "default profile: no SKILL.md gate recording references" \
     'Gate Recording Procedure' "$DEFAULT_REC_SKILL"
-assert_not_contains "default profile: no SKILL.md gate-record script mention" \
-    'aitask_gate_record.sh' "$DEFAULT_REC_SKILL"
+# Narrowed from "no aitask_gate_record.sh at all": default SKILL.md
+# now carries three ledger-conditional, profile-invariant RE-OPENS (Step 8's
+# invalidation of an earlier cycle's approval, Re-entry IMPLEMENT's display
+# re-open, Re-entry POSTIMPL's self-heal). The guarantee kept is the one that
+# matters: default records no checkpoint PASS — every direct recorder call
+# writes `pending`, and nothing goes through the Gate Recording Procedure.
+DEFAULT_RECORD_LINES="$(printf '%s\n' "$DEFAULT_REC_SKILL" | grep -o 'aitask_gate_record\.sh <task_id> [a-z_]* [a-z]*' || true)"
+assert_eq "default profile: exactly three direct gate-record calls (review-cycle re-opens)" \
+    "3" "$(printf '%s\n' "$DEFAULT_RECORD_LINES" | grep -c 'aitask_gate_record' || true)"
+assert_eq "default profile: every direct gate-record call writes pending, never pass" \
+    "" "$(printf '%s\n' "$DEFAULT_RECORD_LINES" | grep -v ' pending$' || true)"
+assert_not_contains "default profile: no review_requested checkpoint recording" \
+    'gate_name=review_requested' "$DEFAULT_REC_SKILL"
+assert_not_contains "default profile: no gate_name= recording at all" \
+    'gate_name=' "$DEFAULT_REC_SKILL"
 assert_not_contains "default profile: no planning.md gate recording" \
     'gate_name=plan_approved' "$DEFAULT_REC_PLAN"
 assert_not_contains "default profile: no plan-approved-stop.md gate recording" \
@@ -1033,6 +1046,122 @@ assert_not_contains "default profile: no plan-approved-stop.md Gate Recording Pr
 # recording, not the sequence.
 assert_contains "default profile: plan-approved-stop.md still reverts to Ready" \
     '--status Ready --assigned-to ""' "$DEFAULT_REC_STOP"
+
+# === Test 6b: the review cycle ==============================================
+#
+# review_requested checkpoint + review hold + review-cycle invalidation. Uses
+# the REAL fast profile for the full Step 8 order (record_gates AND doc_review,
+# so the procedure-gate block and the documentation review both render) and
+# the default profile's own anchors (it has neither block).
+echo "=== Test 6b: review cycle ==="
+
+# _t2536_order <label> <text> <needle>... : 1 iff the needles occur in this
+# order — each one searched for only AFTER the end of the previous match
+# (character offsets, so anchors sharing one long line still order).
+_t2536_order() {
+    local label="$1" rest="$2"; shift 2
+    local n pre ok=1
+    for n in "$@"; do
+        pre="${rest%%"$n"*}"
+        if [[ "$pre" == "$rest" ]]; then
+            ok=0
+            echo "  order miss in [$label]: '$n' (absent after the previous anchor)"
+            break
+        fi
+        rest="${rest:$(( ${#pre} + ${#n} ))}"
+    done
+    assert_eq "$label" "1" "$ok"
+}
+# Step 8 slice: heading through the "Commit changes" branch.
+_t2536_step8() {
+    printf '%s\n' "$1" | awk '/^### Step 8: User Review/{s=1} /^- \*\*If "Commit changes":\*\*/{if(s)exit} s'
+}
+# Text of the block opened by an anchor line, up to the next top-level bullet or
+# a paragraph start that is not part of it.
+_t2536_block() {
+    printf '%s\n' "$1" | awk -v a="$2" 'index($0,a){s=1; print; next} s && (/^- \*\*/ || /^\*\*/ || /^### /){exit} s{print}'
+}
+
+FAST_SKILL="$($RENDER "$WORKFLOW_DIR/SKILL.md" "$PROFILES_DIR/fast.yaml" claude 2>&1)"
+FAST_S8="$(_t2536_step8 "$FAST_SKILL")"
+DEF_S8="$(_t2536_step8 "$DEFAULT_REC_SKILL")"
+
+_t2536_order "fast: full Step 8 order (invalidate → gates → related → docs → summary → request → ask)" "$FAST_S8" \
+    '**Invalidate a previous review approval' \
+    'recorded-pass <task_id> review_approved' \
+    '**Procedure-backed gates — run before review' \
+    '- **Related work during this implementation' \
+    '- **Documentation review (every pass through Step 8)' \
+    '- **Show change summary:**' \
+    '- **Record review-requested checkpoint' \
+    'recorded-pass <task_id> review_approved` exits **1**' \
+    '1. Note the `review_requested:` line of `./.aitask-scripts/aitask_gate.sh status <task_id>`' \
+    'gate_name=review_requested' \
+    '3. **Confirm it landed:** read `./.aitask-scripts/aitask_gate.sh status <task_id>` again' \
+    'Set `review_requested_recorded` to `true` only when' \
+    '- **Ask for user approval using `AskUserQuestion`:**'
+# Nothing else may sit between the recording and the question.
+FAST_REC_BLOCK="$(printf '%s\n' "$FAST_S8" | awk '/^- \*\*Record review-requested checkpoint/{s=1} /^- \*\*Ask for user approval/{exit} s')"
+assert_eq "fast: no other Step 8 bullet between the request recording and the question" \
+    "1" "$(printf '%s\n' "$FAST_REC_BLOCK" | grep -c '^- \*\*' || true)"
+assert_not_contains "fast: landed-confirmation does not use review-requested" \
+    'review-requested <task_id>' "$FAST_REC_BLOCK"
+assert_not_contains "fast: landed-confirmation does not use recorded-pass on review_requested" \
+    'recorded-pass <task_id> review_requested' "$FAST_REC_BLOCK"
+assert_contains "record_gates true: SKILL.md emits review_requested recording" \
+    'gate_name=review_requested' "$REC_SKILL"
+assert_contains "record_gates true: record-once flag present" \
+    'review_requested_recorded' "$REC_SKILL"
+assert_contains "record_gates true: landed-confirmation reads status" \
+    './.aitask-scripts/aitask_gate.sh status <task_id>` again' "$REC_SKILL"
+
+_t2536_order "default: Step 8 order on its own anchors (acceptance → invalidate → related → summary → ask)" "$DEF_S8" \
+    'Explicit acceptance required — every iteration' \
+    '**Invalidate a previous review approval' \
+    '- **Related work during this implementation' \
+    '- **Show change summary:**' \
+    '- **Ask for user approval using `AskUserQuestion`:**'
+
+for _pname in default fast; do
+    if [[ "$_pname" == default ]]; then _txt="$DEFAULT_REC_SKILL"; else _txt="$FAST_SKILL"; fi
+    assert_contains "$_pname: canonical Step 8 question unchanged" \
+        'Question: "Implementation complete. Please review and test the changes. When ready, select an option:"' "$_txt"
+    assert_contains "$_pname: Check 4 consults the review hold" \
+        './.aitask-scripts/aitask_gate.sh review-hold <taskid>' "$_txt"
+    _t2536_order "$_pname: Check 4 asks review-hold before the archival question" "$_txt" \
+        'review-hold <taskid>' \
+        'This task has all gates passing and is ready to archive'
+    _t2536_order "$_pname: IMPLEMENT display re-open is conditioned on review-requested" "$_txt" \
+        '**Display re-open of a review request' \
+        './.aitask-scripts/aitask_gate.sh review-requested <task_id>' \
+        'review_requested pending type=human note=reentered-implementation'
+    _t2536_order "$_pname: POSTIMPL self-heal runs before the merge-target pre-flight" "$_txt" \
+        '**Review-cycle self-heal' \
+        'review_cycle_repair_attempted' \
+        'review_approved pending type=human note=superseded-by-review-request' \
+        'aitask_gate.sh resume-point <task_id>`, set `resume_point` to the value it **actually returns**' \
+        '`PLAN` (for example, attended Codex' \
+        '`IMPLEMENT` → follow the `IMPLEMENT` route above from its start' \
+        '**Do not proceed to Step 9 and do not retry.**' \
+        'outcome=in-flight' \
+        '**Merge-target sync pre-flight.**'
+    # Wording rule, scoped to the NEW message blocks only (the canonical Step 8
+    # question legitimately says "Implementation complete").
+    _new="$(_t2536_block "$_txt" 'first check for a review hold')
+$(_t2536_block "$_txt" '**Display re-open of a review request')
+$(_t2536_block "$_txt" '**Invalidate a previous review approval')
+$(_t2536_block "$_txt" '**Review-cycle self-heal')
+$(_t2536_block "$_txt" '- **Record review-requested checkpoint')"
+    for _bad in 'never committed' 'uncommitted work' 'implementation complete'; do
+        assert_not_contains_ci "$_pname: new review-cycle messages avoid '$_bad'" "$_bad" "$_new"
+    done
+done
+
+ABORT_DEF="$($RENDER "$WORKFLOW_DIR/task-abort.md" "$PROFILES_DIR/default.yaml" claude 2>&1)"
+_t2536_order "task-abort: review_approved re-open follows the plan_approved one, ledger-conditional" "$ABORT_DEF" \
+    'plan_approved fail type=human note=aborted' \
+    'recorded-pass <task_id> review_approved' \
+    'review_approved pending type=human note=aborted'
 
 # === Test 7: AskUserQuestion header cap in risk-mitigation-followup (t1419) ===
 #

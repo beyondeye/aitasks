@@ -222,7 +222,8 @@ class CurrencyGateTest(unittest.TestCase):
         screen = question_screen(REVIEW_Q, preamble=f"{PLAN_Q}\n\n")
         sig = self._sig(screen, awaiting_input=True,
                         awaiting_input_kind="claude_askuserquestion")
-        self.assertEqual((sig.phase, sig.source), ("IMPLEMENT", "workflow-prompt"))
+        # The Step 8 review prompt is the REVIEW display phase.
+        self.assertEqual((sig.phase, sig.source), ("REVIEW", "workflow-prompt"))
 
 
 class AbsenceSafetyTest(unittest.TestCase):
@@ -334,14 +335,17 @@ class CrossAgentTierATest(unittest.TestCase):
             self.assertEqual((sig.phase, sig.waiting, sig.source),
                              ("PLAN", "WAITING", "workflow-prompt"), agent)
 
-    def test_review_anchor_maps_to_implement(self):
+    def test_review_anchor_maps_to_review(self):
+        """The live Step 8 prompt reads REVIEW for every agent (its
+        coarse stage, ``stage_of``, is still IMPLEMENT)."""
         for agent, kind, screen in self.CASES:
             sig = wp.phase_signal(task_text=task_text(),
                                   screen_text=screen(REVIEW_Q),
                                   awaiting_input=True,
                                   awaiting_input_kind=kind, agent=agent)
             self.assertEqual((sig.phase, sig.source),
-                             ("IMPLEMENT", "workflow-prompt"), agent)
+                             ("REVIEW", "workflow-prompt"), agent)
+            self.assertEqual(wp.stage_of(sig.phase), "IMPLEMENT", agent)
 
     def test_stale_anchor_not_awaiting_is_suppressed(self):
         """The whole point of the currency gate: an answered checkpoint survives
@@ -440,7 +444,8 @@ class ResolutionRenderTest(unittest.TestCase):
 
 class VocabularyTest(unittest.TestCase):
     def test_sets_are_pinned(self):
-        self.assertEqual(wp.PHASES, ("PLAN", "IMPLEMENT", "POSTIMPL", "UNKNOWN"))
+        self.assertEqual(wp.PHASES,
+                         ("PLAN", "IMPLEMENT", "REVIEW", "POSTIMPL", "UNKNOWN"))
         self.assertEqual(wp.LIVENESS, ("WAITING", "RUNNING", "UNKNOWN"))
         self.assertEqual(wp.SOURCES,
                          ("workflow-prompt", "native-prompt", "ledger", "none"))

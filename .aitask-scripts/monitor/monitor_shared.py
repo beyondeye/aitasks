@@ -267,10 +267,17 @@ STATE_STYLE_ACTIVE = "green"
 # #121212, 3.50 on #E0E0E0, 1.43 against #1e90ff. Lighter greens vanish on the
 # orange, darker ones on the dark background.
 PHASE_COLOUR_IMPLEMENT = "#22863a"
+# REVIEW (an implementation waiting for its review) by the same rule.
+# Measured: 3.08 on the focus orange, 3.11 on #121212, 4.57 on #E0E0E0; 1.30
+# against IMPLEMENT's green and 1.86 against POSTIMPL's blue. A magenta, so it
+# also differs in hue from both neighbours. `◊` (U+25CA) is EAW Neutral, not an
+# emoji, and covered by both bundled Nerd Fonts (font_coverage.json).
+PHASE_COLOUR_REVIEW = "#a0359c"
 
 PHASE_MARKS: dict[str, tuple[str, str]] = {
     "PLAN": ("◔", "dim"),
     "IMPLEMENT": ("◕", PHASE_COLOUR_IMPLEMENT),
+    "REVIEW": ("◊", PHASE_COLOUR_REVIEW),
     "POSTIMPL": ("◉", STATE_COLOUR_DONE),
     workflow_phase.UNKNOWN_PHASE: ("◌", "dim"),
 }

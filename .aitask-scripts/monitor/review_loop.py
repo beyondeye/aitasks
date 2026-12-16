@@ -1733,10 +1733,13 @@ def compose_recheck_prompt(phase: str | None,
     round_part = ""
     if isinstance(expected_round, int) and expected_round > 0:
         round_part = f" round {expected_round}"
-    if phase == "PLAN":
+    # Keyed on the workflow STAGE, so a display-only refinement (REVIEW)
+    # gets its stage's wording instead of the generic fallback.
+    stage = workflow_phase.stage_of(phase) if isinstance(phase, str) else phase
+    if stage == "PLAN":
         tail = ("re-run the plan-challenge review sub-procedure end to end "
                 "and emit the concern block")
-    elif phase in ("IMPLEMENT", "POSTIMPL"):
+    elif stage in ("IMPLEMENT", "POSTIMPL"):
         tail = ("re-run the impl-challenge review sub-procedure end to end "
                 "and emit the concern block")
     else:

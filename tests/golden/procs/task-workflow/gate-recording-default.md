@@ -12,7 +12,8 @@ profiles that have not opted in. There are exactly two files with such call
 sites:
 
 - `SKILL.md` — Step 7 (`plan_approved`, and the conditional `risk_evaluated`),
-  Step 8 (`review_approved`), Step 9 (`build_verified`, `merge_approved`).
+  Step 8 (`review_requested`, `review_approved`), Step 9 (`build_verified`,
+  `merge_approved`).
 - `plan-approved-stop.md` — the deferred `plan_approved` shared by both
   approved-plan stop branches.
 
@@ -33,7 +34,7 @@ a `record_gates` conditional at either reference.
 > `risk_evaluated` self-record described below, which is about avoiding a
 > *double*-record, not about eligibility.)
 
-> **One deliberate non-guarded path (t1380).** `task-abort.md` re-opens a
+> **Deliberate non-guarded paths (t1380, t2536).** `task-abort.md` re-opens a
 > previously recorded `plan_approved` by calling `aitask_gate_record.sh`
 > **directly**, conditioned on `aitask_gate.sh recorded-pass` rather than on
 > `record_gates`. Do **not** "fix" that by routing it through this procedure or
@@ -42,6 +43,27 @@ a `record_gates` conditional at either reference.
 > case where a stale approval exists. It invalidates an existing entry rather
 > than recording a new checkpoint, and being conditional on that entry existing
 > already makes it a no-op wherever nothing was ever recorded.
+>
+> The review cycle (t2536) adds four more of the same shape, each a direct
+> `aitask_gate_record.sh` call with a **non-pass** status, conditioned on the
+> ledger and never on `record_gates`: `task-abort.md` also re-opens a recorded
+> `review_approved`; `SKILL.md` Step 8 re-opens an earlier cycle's
+> `review_approved` at its top; Re-entry Routing's `IMPLEMENT` route re-opens a
+> display-fresh `review_requested` (`pending`); its `POSTIMPL` route repairs an
+> approval that predates the latest request. Because the recorder is
+> best-effort and exits 0 even when its append fails, every one of them that a
+> later step depends on re-reads the ledger through a decision verb instead of
+> trusting the exit status.
+
+> **`review_requested` is an observation (t2536).** Step 8 records it once per
+> session, immediately before the approval question, and confirms the write
+> landed by comparing the `review_requested:` line of `aitask_gate.sh status`
+> before and after (a landed `pass` always raises its `attempt`). It is not a
+> sign-off: it is excluded from every gate count (`gate_ledger.OBSERVATION_GATES`)
+> and never moves `resume-point`. Two predicates read it: the **review hold**
+> (`aitask_gate.sh review-hold` — a request with no standing approval after it,
+> none recorded or one re-opened since, withholds pick-time archival) and **display freshness**
+> (`aitask_gate.sh review-requested` — the monitors' REVIEW phase).
 
 > **`risk_evaluated` is conditional (t635_14).** The Step-7 `risk_evaluated`
 > self-record additionally fires **only when the task does not literally declare
@@ -65,7 +87,7 @@ a `record_gates` conditional at either reference.
 | Variable | Description |
 |----------|-------------|
 | `task_id` | The task being worked (`16` or `16_2`). |
-| `gate_name` | One of the registered checkpoint gates: `plan_approved`, `risk_evaluated`, `build_verified`, `review_approved`, `merge_approved`. |
+| `gate_name` | One of the registered checkpoint gates: `plan_approved`, `risk_evaluated`, `build_verified`, `review_requested`, `review_approved`, `merge_approved`. |
 | `status` | The checkpoint outcome: `pass` \| `fail` \| `skip`. |
 | `fields` | Optional extra `k=v` fields. `type=human` for approvals (plan/review/merge), `type=machine` for verifications (risk/build); `verifier=<cmd>` and `note=<text>` where useful. |
 

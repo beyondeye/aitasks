@@ -184,6 +184,7 @@ MIXED = [
     _snap("%plan", index="2", task="11"),
     _snap("%impl", index="3", task="12"),
     _snap("%post", index="4", task="13"),
+    _snap("%review", index="11", task="18"),
     _snap("%unk", index="5", task="14"),
     _snap("%notask", index="6"),
     _snap("%parked", index="7", task="15", parked=True),
@@ -191,7 +192,8 @@ MIXED = [
     _snap("%both", index="9", task="17", parked=True, frozen=True),
     _snap("%shell", index="10", category=PaneCategory.OTHER),
 ]
-MIXED_PHASES = {"11": "PLAN", "12": "IMPLEMENT", "13": "POSTIMPL"}
+MIXED_PHASES = {"11": "PLAN", "12": "IMPLEMENT", "13": "POSTIMPL",
+                "18": "REVIEW"}
 
 
 class FilterCycleTests(unittest.TestCase):
@@ -208,9 +210,33 @@ class FilterCycleTests(unittest.TestCase):
 
         seen, back = _run(MIXED, scenario, phases=MIXED_PHASES)
         self.assertEqual(
-            seen, ["active", "PLAN", "IMPLEMENT", "POSTIMPL", "inactive",
-                   "starred", "all"])
+            seen, ["active", "PLAN", "IMPLEMENT", "REVIEW", "POSTIMPL",
+                   "inactive", "starred", "all"])
         self.assertEqual(back, ["starred"], "shift+left from `all` must wrap")
+
+
+class SharedFilterReviewStopTests(unittest.TestCase):
+    """The REVIEW stop across versions on one tmux server."""
+
+    def test_review_is_a_valid_shared_stop(self):
+        self.assertEqual(mm._validate_shared_filter("REVIEW"), "REVIEW")
+        self.assertEqual(mm._validate_shared_filter(" REVIEW\t"), "REVIEW")
+
+    def test_an_older_peer_reads_review_as_all(self):
+        """A minimonitor that predates the stop validates it to `all` — it
+        shows more, never fewer."""
+        old = tuple(f for f in mm._STATUS_FILTERS if f != "REVIEW")
+        with mock.patch.object(mm, "_STATUS_FILTERS", old):
+            self.assertEqual(mm._validate_shared_filter("REVIEW"), "all")
+
+    def test_the_filter_is_published_only_from_the_step(self):
+        """So a peer's fallback to `all` is never written back to the server:
+        the only publish of the shared filter is the keypress step."""
+        import inspect
+        src = inspect.getsource(mm)
+        self.assertEqual(src.count("_filter_share.publish("), 1)
+        self.assertIn("_filter_share.publish(",
+                      inspect.getsource(mm.MiniMonitorApp._step_status_filter))
 
 
 class FilterSelectionTests(unittest.TestCase):
@@ -224,14 +250,17 @@ class FilterSelectionTests(unittest.TestCase):
         return _run(MIXED, scenario, phases=MIXED_PHASES)
 
     def test_each_phase_stop_lists_only_matching_live_agents(self):
+        # Exact match per stop: an agent at its review (REVIEW) is
+        # listed under REVIEW only — not under IMPLEMENT, its stage.
         for status_filter, expected in (("PLAN", ["%plan"]),
                                         ("IMPLEMENT", ["%impl"]),
+                                        ("REVIEW", ["%review"]),
                                         ("POSTIMPL", ["%post"])):
             with self.subTest(status_filter=status_filter):
                 self.assertEqual(self._listing(status_filter)[0], expected)
 
     def test_unknown_and_taskless_agents_match_no_phase(self):
-        for status_filter in ("PLAN", "IMPLEMENT", "POSTIMPL"):
+        for status_filter in ("PLAN", "IMPLEMENT", "REVIEW", "POSTIMPL"):
             listed = self._listing(status_filter)[0]
             self.assertNotIn("%unk", listed)
             self.assertNotIn("%notask", listed)
@@ -251,13 +280,14 @@ class FilterSelectionTests(unittest.TestCase):
         listed, entries = self._listing("active")
         # Agents sort by window name; the OTHER section always comes last.
         self.assertEqual(sorted(listed[:-1]),
-                         sorted(["%plan", "%impl", "%post", "%unk", "%notask"]))
+                         sorted(["%plan", "%impl", "%post", "%review", "%unk",
+                                 "%notask"]))
         self.assertEqual(listed[-1], "%shell")
         self.assertTrue(any(e.kind == "header" for e in entries),
                         "the `other (N)` header vanished under `active`")
 
     def test_phase_stops_hide_inactive_rows(self):
-        for status_filter in ("PLAN", "IMPLEMENT", "POSTIMPL"):
+        for status_filter in ("PLAN", "IMPLEMENT", "REVIEW", "POSTIMPL"):
             with self.subTest(status_filter=status_filter):
                 listed = self._listing(status_filter)[0]
                 for pane in ("%parked", "%frozen", "%both"):
@@ -280,7 +310,8 @@ class FilterSelectionTests(unittest.TestCase):
         hiding = [f for f in mm._STATUS_FILTERS
                   if f not in mm._OTHER_PANE_FILTERS]
         self.assertEqual(hiding,
-                         ["PLAN", "IMPLEMENT", "POSTIMPL", "inactive", "starred"])
+                         ["PLAN", "IMPLEMENT", "REVIEW", "POSTIMPL", "inactive",
+                          "starred"])
         for status_filter in hiding:
             with self.subTest(status_filter=status_filter):
                 listed, entries = self._listing(status_filter)
@@ -299,10 +330,10 @@ class FilterSelectionTests(unittest.TestCase):
                 counts.append(app.phase_calls)
             return counts
         counts = _run(MIXED, scenario, phases=MIXED_PHASES)
-        # Four live agents carry a task (%plan %impl %post %unk); %notask has
-        # none, parked/frozen rows are never captured. Under `all` the card
-        # text reuses the filter's value rather than computing it again.
-        self.assertEqual(counts, [4, 4])
+        # Five live agents carry a task (%plan %impl %post %review %unk);
+        # %notask has none, parked/frozen rows are never captured. Under `all`
+        # the card text reuses the filter's value rather than computing it again.
+        self.assertEqual(counts, [5, 5])
 
     def test_task_info_is_resolved_once_per_live_agent_per_build(self):
         """Review finding: the card reuses the filter's task info, so a
@@ -315,9 +346,10 @@ class FilterSelectionTests(unittest.TestCase):
             return app.info_calls, texts
 
         calls, texts = _run(MIXED, scenario, phases=MIXED_PHASES)
-        # Live task-bearing agents: %plan %impl %post %unk. The two frozen rows
-        # (%frozen, %both) resolve their title in the frozen branch, as before.
-        self.assertEqual(calls, 4 + 2)
+        # Live task-bearing agents: %plan %impl %post %review %unk. The two
+        # frozen rows (%frozen, %both) resolve their title in the frozen branch,
+        # as before.
+        self.assertEqual(calls, 5 + 2)
         self.assertIn("task 12", texts["%impl"], "the reused info lost the title")
         self.assertIn("IMPLEMENT", texts["%impl"], "the reused phase was lost")
 

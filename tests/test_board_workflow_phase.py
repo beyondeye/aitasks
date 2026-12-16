@@ -920,5 +920,238 @@ class TwoAxisAgreementTests(WorkflowPhaseTestBase, unittest.TestCase):
         self.assertTrue(saw_failed, "no fixture produced a failed active gate")
 
 
+# --- the review cycle --------------------------------------------------------
+
+class ReviewCycleBoardTests(WorkflowPhaseTestBase, unittest.TestCase):
+    """`review_requested` on the board: attended review reuses
+    `awaiting_review`, and the review hold replaces only the archival and
+    ordinary-resume advice. Every case is a real task file driven through
+    `get_inflight_items`, so lane, phase and next action come from the shipped
+    path, and every hold case is paired with the same ledger WITHOUT the request
+    where the claim is "unchanged"."""
+
+    PLAN = staticmethod(lambda st="pass": _run("plan_approved", st, type="human"))
+    REQ = staticmethod(lambda st="pass": _run("review_requested", st, type="human"))
+    APP = staticmethod(lambda st="pass", **kw: _run("review_approved", st, type="human", **kw))
+
+    def _item(self, name: str, fm: str, ledger: str, status: str = "Implementing"):
+        """`(InFlightItem, WorkflowPhase, TaskGateState)` for one fixture."""
+        mgr = _manager(self.ab)
+        body = _body(status, fm, ledger)
+        task = _task(self.ab, self.tasks_dir / name, body, self.addCleanup)
+        mgr.task_datas[task.filename] = task
+        items = mgr.get_inflight_items()
+        self.assertEqual(len(items), 1, "fixture must yield exactly one item")
+        result = mgr.gate_state_for(task)
+        phase = self.ab.derive_workflow_phase(
+            task, result, mgr.gate_registry(), plan_exists_probe=lambda: False)
+        return items[0], phase, result.state
+
+    @staticmethod
+    def _fm(active):
+        return _active_tuple_fm(list(active), list(active), [])
+
+    @staticmethod
+    def _hold():
+        return "no current review approval — resume"
+
+    @staticmethod
+    def _attended():
+        return "review requested — check agent"
+
+    def test_copy_fits_a_card(self):
+        for text in (self._hold(), self._attended()):
+            self.assertLessEqual(len(text), 44, text)
+
+    def test_attended_review_is_awaiting_review_in_the_human_lane(self):
+        fm = self._fm(["plan_approved", "tests_pass"])
+        item, phase, state = self._item(
+            "t2536_a.md", fm,
+            _ledger(self.PLAN(), _run("tests_pass", "pass", type="machine"), self.REQ()))
+        self.assertEqual(state.resume_point, "IMPLEMENT")
+        self.assertEqual(phase.phase, "awaiting_review")
+        self.assertTrue(phase.attended_review)
+        self.assertTrue(phase.review_hold)
+        self.assertEqual(phase.progress, (2, 2))
+        self.assertEqual(item.group, "human")
+        # Complete fraction, but NOT the archive advice.
+        self.assertEqual(item.next_action, self._attended())
+        self.assertNotEqual(item.next_action, "all gates pass — archive/re-enter")
+
+    def test_reopened_request_keeps_the_hold_on_the_archive_rung(self):
+        fm = self._fm(["plan_approved", "tests_pass"])
+        item, phase, _ = self._item(
+            "t2536_b.md", fm,
+            _ledger(self.PLAN(), _run("tests_pass", "pass", type="machine"),
+                    self.REQ(), self.REQ("pending")))
+        self.assertEqual(phase.phase, "plan_approved")
+        self.assertFalse(phase.attended_review)
+        self.assertTrue(phase.review_hold)
+        self.assertEqual(phase.progress, (2, 2))
+        self.assertEqual(item.next_action, self._hold())
+
+    def test_aborted_review_planning_fallback_carries_the_hold(self):
+        fm = self._fm(["tests_pass"])
+        item, phase, state = self._item(
+            "t2536_c.md", fm,
+            _ledger(self.PLAN(), self.REQ(), self.PLAN("fail"),
+                    _run("tests_pass", "pass", type="machine")))
+        self.assertEqual(state.resume_point, "PLAN")
+        self.assertEqual(state.archive_decision, "ALL_PASS")
+        self.assertEqual(phase.phase, "implementing")
+        self.assertEqual(phase.progress, (1, 1))
+        self.assertTrue(phase.review_hold)
+        self.assertEqual(item.next_action, self._hold())
+        self.assertNotEqual(item.next_action, "all gates pass — archive/re-enter")
+
+    def test_an_approval_reopened_by_abort_no_longer_releases_the_hold(self):
+        """Approved, then aborted (task-abort.md re-opens both): every active
+        gate still passes, but that sign-off no longer stands."""
+        fm = self._fm(["tests_pass"])
+        item, phase, state = self._item(
+            "t2536_c2.md", fm,
+            _ledger(self.PLAN(), self.REQ(), self.APP(),
+                    self.PLAN("fail"), self.APP("pending"),
+                    _run("tests_pass", "pass", type="machine")))
+        self.assertEqual(state.resume_point, "PLAN")
+        self.assertEqual(state.archive_decision, "ALL_PASS")
+        self.assertTrue(state.review_hold)
+        self.assertTrue(phase.review_hold)
+        self.assertEqual(item.next_action, self._hold())
+        self.assertNotEqual(item.next_action, "all gates pass — archive/re-enter")
+
+    def test_branch_a_ledger_return_carries_the_hold(self):
+        fm = self._fm(["plan_approved", "review_approved"])
+        _, phase, _ = self._item(
+            "t2536_d.md", fm + "plan_approved_at: 2026-08-25 10:24\n",
+            _ledger(self.PLAN(), self.REQ(), self.PLAN()), status="Ready")
+        self.assertEqual(phase.phase, "plan_approved")
+        self.assertEqual(phase.provenance, "ledger")
+        self.assertTrue(phase.review_hold)
+
+    def test_actionable_guidance_wins_over_the_hold(self):
+        """Each case: the hold is on, and the next action equals the text for
+        the same ledger with the request line removed."""
+        cases = {
+            "failed": (["plan_approved", "tests_pass"],
+                       [self.PLAN(), _run("tests_pass", "fail", type="machine")],
+                       "failed gate — inspect/sign off or fail"),
+            "procedure": (["plan_approved", "docs_updated"],
+                          [self.PLAN()],
+                          "needs an attended agent: docs_updated"),
+            "human": (["plan_approved", "review_approved"],
+                      [self.PLAN()],
+                      "pending human gate"),
+        }
+        for label, (active, runs, expected) in cases.items():
+            with self.subTest(case=label):
+                fm = self._fm(active)
+                item, phase, _ = self._item(
+                    f"t2536_e_{label}.md", fm, _ledger(*runs, self.REQ()))
+                self.assertTrue(phase.review_hold)
+                self.assertFalse(phase.attended_review)
+                self.assertEqual(item.next_action, expected)
+                control, cphase, _ = self._item(
+                    f"t2536_e_{label}_ctl.md", fm, _ledger(*runs))
+                self.assertFalse(cphase.review_hold)
+                self.assertEqual(control.next_action, expected)
+
+    def test_stale_signature_wins_over_the_hold(self):
+        """A real stale signature needs the git-backed digest fixture of
+        `test_board_gate_digest_budget.py`; the precedence itself is a property
+        of `_inflight_next_action` alone, so it is pinned there — the hold on
+        and off must give the same re-sign line, attended or not."""
+        wp = __import__("board_workflow_phase")
+        outs = set()
+        for hold in (False, True):
+            for attended in (False, True):
+                phase = wp.WorkflowPhase("awaiting_review", "ledger", (1, 2),
+                                         "review_approved",
+                                         attended_review=attended, review_hold=hold)
+                outs.add(wp._inflight_next_action(
+                    phase, blockers=[], approved_unstarted=False,
+                    stale_signed=["review_approved"], failed=False,
+                    human_gates=["review_approved"]))
+        self.assertEqual(outs, {"awaiting re-sign: review_approved"})
+
+    def test_ordinary_resume_advice_is_replaced_by_the_hold(self):
+        fm = self._fm(["plan_approved", "tests_pass"])
+        item, phase, _ = self._item(
+            "t2536_g.md", fm,
+            _ledger(self.PLAN(), self.REQ(), self.REQ("pending")))
+        self.assertEqual(phase.phase, "plan_approved")
+        self.assertEqual(phase.progress, (1, 2))
+        self.assertEqual(item.next_action, self._hold())
+        control, _, _ = self._item("t2536_g_ctl.md", fm, _ledger(self.PLAN()))
+        self.assertEqual(control.next_action, "plan approved — resume implementation")
+
+        fm2 = self._fm(["tests_pass"])
+        item2, phase2, state2 = self._item(
+            "t2536_h.md", fm2, _ledger(self.PLAN(), self.REQ(), self.PLAN("fail")))
+        self.assertEqual(state2.resume_point, "PLAN")
+        self.assertEqual(phase2.phase, "implementing")
+        self.assertEqual(phase2.progress, (0, 1))
+        self.assertEqual(item2.next_action, self._hold())
+        control2, _, _ = self._item("t2536_h_ctl.md", fm2, _ledger(self.PLAN("fail")))
+        self.assertEqual(control2.next_action, "resume or continue planning")
+
+    def test_stale_approval_is_attended_review_not_post_impl(self):
+        fm = self._fm(["plan_approved", "tests_pass"])
+        item, phase, state = self._item(
+            "t2536_i.md", fm,
+            _ledger(self.PLAN(), self.REQ(), self.APP(), self.PLAN(), self.REQ(),
+                    _run("tests_pass", "pass", type="machine")))
+        self.assertEqual(state.resume_point, "POSTIMPL")  # contract unchanged
+        self.assertTrue(state.review_approval_stale)
+        self.assertEqual(phase.phase, "awaiting_review")
+        self.assertTrue(phase.attended_review)
+        self.assertNotEqual(phase.phase, "post_impl")
+        self.assertEqual(item.next_action, self._attended())
+
+    def test_full_second_cycle_is_awaiting_review(self):
+        fm = self._fm(["plan_approved", "tests_pass"])
+        _, phase, state = self._item(
+            "t2536_j.md", fm,
+            _ledger(self.PLAN(), self.REQ(), self.APP(),
+                    self.PLAN("fail"), self.APP("pending"),
+                    self.PLAN(), self.REQ()))
+        self.assertEqual(state.resume_point, "IMPLEMENT")
+        self.assertEqual(phase.phase, "awaiting_review")
+        self.assertTrue(phase.attended_review)
+
+    def test_approval_after_request_releases_everything(self):
+        fm = self._fm(["plan_approved", "review_approved"])
+        item, phase, _ = self._item(
+            "t2536_k.md", fm, _ledger(self.PLAN(), self.REQ(), self.APP()))
+        self.assertEqual(phase.phase, "post_impl")
+        self.assertFalse(phase.review_hold)
+        self.assertFalse(phase.attended_review)
+        self.assertEqual(item.next_action, "all gates pass — archive/re-enter")
+
+    def test_blockers_still_win(self):
+        wp = __import__("board_workflow_phase")
+        phase = wp.WorkflowPhase("awaiting_review", "ledger", (1, 1), None,
+                                 attended_review=True, review_hold=True)
+        self.assertEqual(
+            wp._inflight_next_action(phase, blockers=["t1"], approved_unstarted=False,
+                                     stale_signed=[], failed=False, human_gates=[]),
+            "blocked by dependencies")
+
+    def test_no_request_leaves_todays_lines(self):
+        fm = self._fm(["plan_approved", "tests_pass"])
+        item, phase, _ = self._item(
+            "t2536_l.md", fm,
+            _ledger(self.PLAN(), _run("tests_pass", "pass", type="machine")))
+        self.assertFalse(phase.review_hold)
+        self.assertFalse(phase.attended_review)
+        self.assertEqual(phase.phase, "plan_approved")
+        self.assertEqual(item.next_action, "all gates pass — archive/re-enter")
+
+    def test_lane_map_is_total(self):
+        wp = __import__("board_workflow_phase")
+        for phase in wp.WORKFLOW_PHASES:
+            self.assertIn(phase, wp.LANE_FOR_PHASE)
+
+
 if __name__ == "__main__":
     unittest.main()

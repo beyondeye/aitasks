@@ -68,6 +68,18 @@ recognition".
 > This is a live example of rule 3 below biting in reverse: a pattern can be
 > perfectly specific and still be dead.
 
+> **Measured drift, 2.1.348 (t2536).** The question widget's footer became
+> `↑/↓ to navigate · enter to select · esc to cancel` (with `←/→ to switch · `
+> after the first item for several questions), and its header chip became
+> `Ask · <Header>`. `claude_askuserquestion` and the workflow-phase block
+> boundary accept both generations. Measured in the same run:
+> `claude_plan_approval` still fires (`ctrl+g to edit in …`), but
+> `claude_help_bar` no longer matches the tool-permission dialog, whose footer
+> now reads `tab to amend · ctrl+x r to report unwanted prompt · esc to cancel`
+> (lower case, `Esc to cancel` moved to the end). That dialog is still flagged
+> through `claude_proceed` when its `Do you want to proceed?` line falls inside
+> the 6-line window (it did at 4 options), and reads as idle when it does not.
+
 Then add a unit test in
 [`tests/test_prompt_detection.py`](../../tests/test_prompt_detection.py)
 asserting that a representative captured pane snippet sets

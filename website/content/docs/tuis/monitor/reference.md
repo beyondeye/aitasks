@@ -178,12 +178,13 @@ For a linked agent pane, the status row ends with two task-derived fields, in th
 | Gate summary | `gates: 1/4 pass, 1 pending` | Omitted when the task declares no gates |
 | Workflow phase | `phase: IMPLEMENT` | Omitted when no phase resolves |
 
-Phase values are `PLAN`, `IMPLEMENT`, `POSTIMPL`, or an `unknown` form that says why the phase could not be determined:
+Phase values are `PLAN`, `IMPLEMENT`, `REVIEW`, `POSTIMPL`, or an `unknown` form that says why the phase could not be determined:
 
 | Phase | Means |
 |-------|-------|
 | `PLAN` | The task is in planning: its plan is not approved yet |
 | `IMPLEMENT` | The plan is approved and the task is being implemented; the implementation has not passed review yet |
+| `REVIEW` | A review of the implementation was requested: the agent is at its review prompt, or the task records a review request after its current plan approval and no review approval after it. Read from the task alone, it stays `REVIEW` after an agent crash and while the agent works on changes you asked for |
 | `POSTIMPL` | The implementation passed review; the task is at merge or archival |
 | `unknown (gate recording off)` | The task's execution profile records no gate runs, so there is nothing to read the phase from |
 | `unknown (ledger only)` | The framework has no prompt markers for the pane's code agent, so only the gate runs recorded in the task can give the phase, and they give none |

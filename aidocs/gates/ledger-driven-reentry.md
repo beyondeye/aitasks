@@ -67,7 +67,9 @@ derivation through the public `gate_ledger.resume_point_from_text`, but it is a
   display surface does, since under a profile without `record_gates` the ledger
   is *always* empty and reporting `PLAN` would be a confident fabrication;
 - it composes a **live** half from the followed pane, which re-entry has no
-  access to and no use for.
+  access to and no use for;
+- it refines `IMPLEMENT` into `REVIEW` when a review request is recorded (see
+  "The review cycle" below), a display distinction routing never reads.
 
 Neither changes the three-state re-entry contract above. A consumer that wants a
 finer phase reads the phase signal; the workflow's resume decision keeps reading
@@ -256,6 +258,94 @@ aborted under `default`, and a Jinja guard would render the demotion away in
 exactly the case where a stale entry exists. Conditioning on the entry makes it
 a no-op wherever nothing was ever recorded, so `record_gates: false` behaviour
 is unchanged.
+
+## The review cycle: `review_requested`, the review hold, invalidation (t2536)
+
+Under a gate-recording profile, task-workflow Step 8 records a
+`review_requested` pass once per session, immediately before its approval
+question. It is an **observation**, not a sign-off: registry `type: human`, no
+verifier, never declared in a task's `gates:`, excluded from every gate count
+(`gate_ledger.OBSERVATION_GATES`), and it never moves `resume_point`. Without
+it, a task waiting at Step 8 is indistinguishable on disk from one still being
+coded, and a crash there leaves a task whose active gates can all pass (say
+`gates: [tests_pass]`) offered for archival at the next pick with no review
+approval recorded.
+
+Three predicates read one ordered history (`parse_gate_run_blocks`, file
+order). `Lreq` is the latest `review_requested` block with status `pass`, and
+`Lapp` the latest `review_approved` block with status `pass`:
+
+| predicate | holds when | read by |
+|---|---|---|
+| **hold** (`review_hold_from_text`, `aitask_gate.sh review-hold`) | `Lreq` exists and no approval stands after it: no `Lapp` after it, or the current `review_approved` is not `pass` | Check 4, the pick Step 2.0 label, the board's archive advice |
+| **display freshness** (`review_requested_from_text`, `aitask_gate.sh review-requested`) | no `Lapp` after `Lreq`, and the current `plan_approved` and `review_requested` are both `pass`, the request after the plan approval | the `REVIEW` phase; the Re-entry `IMPLEMENT` display re-open |
+| **stale approval** (`review_approval_stale_from_text`) | no `Lapp` after `Lreq` while the current `review_approved` is `pass` | display/board read it as `IMPLEMENT`; the Re-entry `POSTIMPL` self-heal |
+
+The hold ignores `plan_approved`, and `pending` / `fail` / `skip` blocks never
+release it. Its second arm keeps an explicitly re-opened approval from
+releasing it: once an abort or Step 8's invalidation has re-opened the approval
+that followed a request, that sign-off no longer stands, so the hold is on
+again until a new approval. `POSTIMPL` needs a current `review_approved` pass,
+so there the hold and the stale approval coincide. The hold's lifetime:
+
+| event | hold | display | `resume-point` |
+|---|---|---|---|
+| first request | set | `REVIEW` | `IMPLEMENT` |
+| Re-entry display re-open (`review_requested pending`), any number of interruptions | kept | `IMPLEMENT` | `IMPLEMENT` |
+| plan re-approved | kept | `IMPLEMENT` | `IMPLEMENT` |
+| abort | kept | `PLAN` | `PLAN` |
+| `review_approved pass` after the latest request | released | `POSTIMPL` | `POSTIMPL` |
+| that approval re-opened: abort, re-plan, or Step 8's invalidation before the new request | set | `PLAN`, then `IMPLEMENT` | `PLAN`, then `IMPLEMENT` |
+| new cycle: Step 8 invalidates the old approval, then requests | set | `REVIEW` | `IMPLEMENT` |
+| a commit of any kind | no effect | — | — |
+
+**What the hold does.** It withholds archival advice and nothing else. Check 4
+consults `review-hold` before its `ALL_PASS` prompt and resumes instead, the
+pick Step 2.0 label says so, and the board's action line replaces its archive
+and plain-resume advice. `resume-point`, `archive-ready` and `INFLIGHT:` lines
+are unchanged, and Steps 8 and 9 never consult the hold. It is released
+only through the normal Step 8 approval, so no profile gains a new
+`review_approved pass` write. Under a profile without gate recording, a hold
+recorded earlier persists until the task is archived in-session. Commit history
+is never read: a commit is not an approval.
+
+**Invalidation: a new cycle never inherits an old approval.** Step 8's question
+is reached only from Step 7 (Re-entry `POSTIMPL` skips Steps 6–8), so a
+`review_approved` pass that is current when Step 8 starts belongs to an earlier
+cycle. Three writes keep it from surviving into the new one. Each is
+ledger-conditional, profile-invariant and a non-pass status, on the same
+reasoning as the abort demotion above:
+
+1. **Step 8 top** re-opens it (`review_approved pending note=new-review-cycle`).
+2. **`task-abort.md`** re-opens it next to its `plan_approved` demotion
+   (`note=aborted`).
+3. **Re-entry `POSTIMPL`**, once per session, repairs a ledger whose approval
+   predates the latest request (`note=superseded-by-review-request`). Such a
+   ledger comes only from a hand edit or a failed write. The route then re-runs
+   `resume-point` and follows the value it actually returns: `PLAN` (attended
+   Codex demotes a plan approval that no longer stands) → Step 5; `IMPLEMENT` →
+   the `IMPLEMENT` route; `POSTIMPL` (the write did not land) → stop
+   `outcome=in-flight` with the repair command, never Step 9.
+
+**Writes are verified on the ledger.** `aitask_gate_record.sh` is best-effort
+and exits 0 when its append fails, so every write a later step depends on is
+re-read through a decision verb. The Step 8 request is confirmed by comparing
+the `review_requested:` line of `aitask_gate.sh status` before and after: a
+landed `pass` always raises its `attempt` (attempts number terminal runs;
+`pending` does not advance them). Neither `recorded-pass review_requested` (an
+earlier cycle's request keeps it at 0 after a failed append) nor display
+freshness (it also needs a recorded plan approval) can stand in for that.
+
+**Re-entry `IMPLEMENT` display re-open.** When `review-requested` exits 0, the
+route records `review_requested pending note=reentered-implementation` before
+Step 7, so the monitors stop showing `REVIEW` while the work is redone. The
+hold is unaffected. A failed re-open is cosmetic and is not verified further.
+
+Both new verbs are Python-only, because the predicates need history order.
+Without an interpreter they exit 1: no hold, so archival is offered as for a
+task that never requested a review, and no re-open.
+The Step 8 confirmation reads the bash `status` path, so it never depends on
+them.
 
 ## Folds into the existing reclaim confirmation
 

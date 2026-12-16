@@ -427,6 +427,7 @@ class PhaseMarkTests(unittest.TestCase):
         self.assertEqual(ms.PHASE_MARKS, {
             "PLAN": ("◔", "dim"),
             "IMPLEMENT": ("◕", "#22863a"),
+            "REVIEW": ("◊", "#a0359c"),
             "POSTIMPL": ("◉", "#1e90ff"),
             "UNKNOWN": ("◌", "dim"),
         })

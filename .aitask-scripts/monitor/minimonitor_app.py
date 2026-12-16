@@ -1262,8 +1262,12 @@ _MAX_CHROME_ROWS = (
 #
 # * `active` — agents that are neither parked nor frozen. Like the old `P`
 #   view, it KEEPS the OTHER (non-agent) section; every stop past it hides it.
-# * The three phases are `workflow_phase.PHASES` minus UNKNOWN — an agent whose
-#   phase does not resolve matches no phase stop.
+# * The four phases are `workflow_phase.PHASES` minus UNKNOWN — an agent whose
+#   phase does not resolve matches no phase stop. Each phase stop is an EXACT
+#   match: `REVIEW` (an implementation waiting for its review) lists only
+#   those agents, and `IMPLEMENT` no longer lists them. An older minimonitor on
+#   the same server reads a shared `REVIEW` as `all` (`_validate_shared_filter`)
+#   and never writes that back: the filter is published only from a keypress.
 # * `inactive` — parked OR frozen, in one stop. Those are marks/states, not
 #   phases: their rows are never captured, so they never compute a phase and
 #   only `all` and this stop show them — plus `starred`, for a frozen agent
@@ -1277,9 +1281,10 @@ _MAX_CHROME_ROWS = (
 #   `_build_list_entries`). Placed last so `shift+left` from `all` reaches it in
 #   one press (t2427).
 _STATUS_FILTERS = (
-    "all", "active", "PLAN", "IMPLEMENT", "POSTIMPL", "inactive", "starred",
+    "all", "active", "PLAN", "IMPLEMENT", "REVIEW", "POSTIMPL", "inactive",
+    "starred",
 )
-_PHASE_FILTERS = frozenset({"PLAN", "IMPLEMENT", "POSTIMPL"})
+_PHASE_FILTERS = frozenset({"PLAN", "IMPLEMENT", "REVIEW", "POSTIMPL"})
 # The stops that keep the OTHER (non-agent) section.
 _OTHER_PANE_FILTERS = frozenset({"all", "active"})
 
@@ -6116,7 +6121,7 @@ class MiniMonitorApp(
             retired  <=>  the block is identifiable
                      AND  its origin phase is bound and KNOWN
                      AND  the current phase is KNOWN
-                     AND  current != origin
+                     AND  stage(current) != stage(origin)
                      AND  ( the current phase comes from a LIVE source
                             (a checkpoint prompt / native dialog on screen now)
                          OR the ledger's content identity is derivable now AND
@@ -6180,7 +6185,11 @@ class MiniMonitorApp(
                 (shadow_pane, key, phase, ledger_id) if known else None
             )
             return False
-        if not known or phase == bound[2]:
+        # Compared by STAGE: REVIEW is IMPLEMENT's display refinement,
+        # so implementation feedback does not retire when the agent reaches its
+        # review prompt — that is exactly when the user reads it.
+        if not known or (workflow_phase.stage_of(phase)
+                         == workflow_phase.stage_of(bound[2])):
             return False
         if source in _LIVE_PHASE_SOURCES:
             return True  # observed on screen this tick — the t1573 rule

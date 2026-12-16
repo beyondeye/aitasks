@@ -193,9 +193,9 @@ In the multi-session view, when the list is longer than the pane, press **Shift+
 
 ### How to Filter the List
 
-Narrow the list to one kind of agent, for example to the agents still implementing, to the ones you parked or froze, or to the ones you marked as prioritized.
+Narrow the list to one kind of agent, for example to the agents still implementing, to the ones waiting for your review, to the ones you parked or froze, or to the ones you marked as prioritized.
 
-1. Press **Shift+Right** to step forward through `all` → `active` → `PLAN` → `IMPLEMENT` → `POSTIMPL` → `inactive` → `starred` → `all`, or **Shift+Left** to step back.
+1. Press **Shift+Right** to step forward through `all` → `active` → `PLAN` → `IMPLEMENT` → `REVIEW` → `POSTIMPL` → `inactive` → `starred` → `all`, or **Shift+Left** to step back.
 2. Read the line above the list, such as `filter: IMPLEMENT  ⇧←→`. It names any filter other than `all`, so a forgotten filter cannot hide agents without your noticing.
 
 `active` hides parked and frozen agents, the phase stops show only live agents in that [workflow phase](#how-to-read-the-agent-list), `inactive` shows only parked and frozen ones, and `starred` shows only the agents [marked as prioritized](#how-to-mark-an-agent-as-prioritized), frozen ones included; the [List filter]({{< relref "/docs/tuis/minimonitor/reference" >}}#list-filter) reference lists what each stop shows. Each change selects the first agent of the new list and scrolls it into view.

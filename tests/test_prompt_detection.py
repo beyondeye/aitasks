@@ -182,6 +182,56 @@ def _check_claude_proceed_requires_a_whole_line() -> None:
         )
 
 
+def _check_claude_2348_question_footers_detected() -> None:
+    """Claude Code 2.1.348 moved the question widget's footer to
+    `↑/↓ to navigate · enter to select · esc to cancel`, and inserts
+    `←/→ to switch · ` when the widget asks several questions. Captured from
+    live panes; the bottom of each is what the 6-line window sees. The same
+    run's plan-approval and tool-permission footers are negative controls."""
+    mon = TmuxMonitor(session="aitasks", idle_threshold=0.05)
+    pane = make_pane()
+    single = (
+        "  ❯ 1. Commit changes\n"
+        "       Changes reviewed and tested, ready to commit\n"
+        "    2. Need more changes\n"
+        "    4. Type something else\n"
+        "\n"
+        "  ↑/↓ to navigate · enter to select · esc to cancel\n"
+    )
+    multi = (
+        "    3. No mitigations\n"
+        "       Skip — record no mitigations; proceed to plan approval\n"
+        "    4. Type something else\n"
+        "\n"
+        "  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel\n"
+    )
+    for label, content in (("single", single), ("multi", multi)):
+        snap = mon._finalize_capture(pane, content)
+        assert snap.awaiting_input, f"{label}: 2.1.348 question must mark awaiting_input"
+        assert snap.awaiting_input_kind == "claude_askuserquestion", (
+            f"{label}: expected claude_askuserquestion, got {snap.awaiting_input_kind!r}")
+    plan = (
+        " Would you like to proceed?\n"
+        " ❯ 1. Yes, and use auto mode\n"
+        "   2. Yes, manually approve edits\n"
+        "   3. Tell Claude what to change\n"
+        "      shift+tab to approve with this feedback\n"
+        " ctrl+g to edit in Micro · ~/.claude/plans/x.md · esc to cancel\n"
+    )
+    perm = (
+        " Do you want to proceed?\n"
+        " ❯ 1. Yes\n"
+        "   2. Yes, and always allow access to /tmp/x from this project\n"
+        "   3. Yes, and switch to auto mode\n"
+        "   4. No\n"
+        " tab to amend · ctrl+x r to report unwanted prompt · esc to cancel\n"
+    )
+    kind = mon._finalize_capture(pane, plan).awaiting_input_kind
+    assert kind == "claude_plan_approval", f"plan dialog read as {kind!r}"
+    kind = mon._finalize_capture(pane, perm).awaiting_input_kind
+    assert kind != "claude_askuserquestion", "permission dialog claimed as a question"
+
+
 def _check_awaiting_input_codex_pattern() -> None:
     # `current_command="codex"` since t1467: matching is scoped to the pane's own
     # agent, so a codex wording no longer fires on a pane running Claude. The
@@ -1322,6 +1372,8 @@ def main() -> int:
          _check_question_waiting_at_prompt_from_durable_state),
         ("_check_codex_mcp_form_does_not_shadow_other_codex_kinds",
          _check_codex_mcp_form_does_not_shadow_other_codex_kinds),
+        ("_check_claude_2348_question_footers_detected",
+         _check_claude_2348_question_footers_detected),
     ]
     failures = 0
     for name, fn in tests:

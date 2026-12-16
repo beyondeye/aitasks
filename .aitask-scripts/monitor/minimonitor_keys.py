@@ -369,8 +369,9 @@ KEY_HELP: tuple[HelpEntry, ...] = (
     # Source: how-to.md — "How to Filter the List"
     HelpEntry(("filter_prev", "filter_next"), "Filter the list",
               "Cycles which agents the list shows: all, then only active "
-              "agents (not parked or frozen), then only PLAN, IMPLEMENT or "
-              "POSTIMPL agents, then only inactive (parked or frozen) agents, "
+              "agents (not parked or frozen), then only PLAN, IMPLEMENT, "
+              "REVIEW (waiting for review) or POSTIMPL agents, then only "
+              "inactive (parked or frozen) agents, "
               "then only starred (★ prioritized) agents, and back to all — in "
               "either direction. A line above the list "
               "names the filter. Every minimonitor on this tmux server shares "

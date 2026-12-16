@@ -63,6 +63,7 @@ reg = read_registry(sys.argv[1])
 expected_gates = {
     "plan_approved", "risk_evaluated", "build_verified", "tests_pass",
     "lint", "docs_updated", "review_approved", "merge_approved",
+    "review_requested",
 }
 missing = expected_gates - set(reg)
 if missing:

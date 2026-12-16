@@ -764,6 +764,36 @@ cmd_recorded_pass() {
     return 1
 }
 
+# --- review-hold / review-requested --------------------------------------
+
+# Decision verbs over the review cycle (gate_ledger._review_cycle):
+#
+#   review-hold       exit 0 iff a `review_requested` pass is recorded and no
+#                     approval stands after it: no `review_approved` pass
+#                     after it, or one that was later re-opened (the current
+#                     `review_approved` is not `pass`). Withholds pick-time
+#                     archival (task-workflow Step 3 Check 4, the aitask-pick
+#                     in-flight label); Step 8 and Step 9 never consult it.
+#   review-requested  exit 0 iff the request is display-fresh: no approval
+#                     pass after it, and the current request passed after the current
+#                     plan_approved pass (the REVIEW phase). Used only by the
+#                     Re-entry IMPLEMENT route's display re-open.
+#
+# Python-only, and deliberately so: both predicates need the ORDER of blocks
+# across the whole history, which the bash `_derive_gate_runs_table` (current
+# run per gate) does not carry. With no interpreter both degrade to exit 1:
+# for the hold that is today's behaviour everywhere (Check 4 offers archival as
+# it always did); for `review-requested` the display re-open is skipped, which
+# is cosmetic. Step 8's "did my request land" confirmation reads the bash
+# `status` path instead, so it never depends on these verbs.
+cmd_review_cycle() {
+    local verb="$1" task_id="${2:-}"
+    [[ -z "$task_id" ]] && die "Usage: aitask_gate.sh $verb <task-id>"
+    local file
+    file="$(resolve_task_file "$task_id")"
+    delegate_python "$verb" "$file"
+}
+
 # --- list ------------------------------------------------------------------
 
 # Read a gate's type/description from the registry (POSIX awk; 2-level parse).
@@ -1747,7 +1777,7 @@ Commands:
                  [--kind <awaiting_input_kind>] [--agent <name>]
                  [--pane-command <cmd>] [--profiles-dir <dir>]
         ADVISORY workflow-phase signal for the shadow companion (t1420). Prints
-        one `|`-delimited line: PHASE (PLAN|IMPLEMENT|POSTIMPL|UNKNOWN), WAITING,
+        one `|`-delimited line: PHASE (PLAN|IMPLEMENT|REVIEW|POSTIMPL|UNKNOWN), WAITING,
         SOURCE (which tier answered), CONSULTED, RECORDING, RESOLUTION, DETAIL.
 
         RESOLUTION says how the pane's AGENT was established (t1467) and is
@@ -1792,6 +1822,19 @@ Commands:
         resume-point, not archive-ready's {pass, skip}. Degrades to exit 1.
         Used by the Approved-Plan Stop Sequence (record the approval once) and
         the Task Abort Procedure (re-open a stale plan_approved).
+
+  review-hold <task-id>
+        Decision verb: exit 0 iff a `review_requested` pass is recorded
+        and no approval stands after the latest one: no `review_approved` pass
+        comes after it, or that approval was re-opened since (the review hold -
+        pick-time archival is withheld). Ignores plan_approved. Python-only;
+        degrades to exit 1.
+
+  review-requested <task-id>
+        Decision verb: exit 0 iff the review request is display-fresh -
+        no `review_approved` pass after it, and the current `review_requested` pass comes after the
+        current `plan_approved` pass (the REVIEW phase). Python-only; degrades
+        to exit 1.
 
   commit-approved <task-id> <session_id>:<receipt_id> <message-file|->
         Action verb (t2281): commit the change set a review_approved question
@@ -1928,6 +1971,7 @@ main() {
         has-gates-field) shift; cmd_has_gates_field "$@" ;;
         should-self-record) shift; cmd_should_self_record "$@" ;;
         recorded-pass) shift; cmd_recorded_pass "$@" ;;
+        review-hold|review-requested) cmd_review_cycle "$@" ;;
         approval-check) shift; cmd_approval_check "$@" ;;
         merge-guard) shift; cmd_merge_guard "$@" ;;
         approvals-settled) shift; cmd_approvals_settled "$@" ;;

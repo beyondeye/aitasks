@@ -94,6 +94,7 @@ The phase is shown as a glyph and a word:
 |-------|-------|
 | `PLAN` | `◔`, dim |
 | `IMPLEMENT` | `◕`, green |
+| `REVIEW` | `◊`, magenta |
 | `POSTIMPL` | `◉`, blue |
 | `unknown (rec off)`, `unknown (ledger)`, `unknown ⏸`, `unknown?` | `◌`, dim |
 
@@ -197,7 +198,7 @@ Each disarm the loop makes by itself, and each new hold reason, is recorded in `
 |------|--------------|---------------|
 | `all` | Every agent | Shown |
 | `active` | Agents that are neither parked nor frozen | Shown |
-| `PLAN`, `IMPLEMENT`, `POSTIMPL` | Live agents whose workflow phase is that phase; agents with no task or no resolved phase are hidden | Hidden |
+| `PLAN`, `IMPLEMENT`, `REVIEW`, `POSTIMPL` | Live agents whose workflow phase is exactly that phase; agents with no task or no resolved phase are hidden | Hidden |
 | `inactive` | Parked and frozen agents | Hidden |
 | `starred` | Agents with a prioritized mark (`★`), frozen ones included | Hidden |
 

@@ -656,7 +656,7 @@ class CodepointPolicyTests(unittest.TestCase):
         import regen_font_coverage as regen
 
         glyphs = self._phase_glyphs()
-        self.assertEqual(glyphs, ["◔", "◕", "◉", "◌"],
+        self.assertEqual(glyphs, ["◔", "◕", "◊", "◉", "◌"],
                          "the phase glyph set changed — re-measure it")
         for glyph in glyphs:
             key = f"{ord(glyph):04X}"

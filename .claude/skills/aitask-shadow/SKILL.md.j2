@@ -164,7 +164,8 @@ sub-procedure or send anything to the followed agent on your own.
 
 It always prints exactly one line and always exits 0. Parse the `|`-delimited
 `KEY:value` fields; the ones you use are `PHASE`
-(`PLAN` / `IMPLEMENT` / `POSTIMPL` / `UNKNOWN`), `WAITING`, and `SOURCE` (which
+(`PLAN` / `IMPLEMENT` / `REVIEW` / `POSTIMPL` / `UNKNOWN`; `REVIEW` means the
+implementation is waiting at its review prompt), `WAITING`, and `SOURCE` (which
 evidence answered). Re-read it on **every** refetch — the followed agent moves,
 and the value is re-stamped to match.
 
@@ -265,7 +266,7 @@ default with the same ladder `impl-challenge.md` uses for its effort tier:
 | detected `PHASE` | default sub-procedure |
 |---|---|
 | `PLAN` | `plan-challenge.md` |
-| `IMPLEMENT` / `POSTIMPL` | `impl-challenge.md` |
+| `IMPLEMENT` / `REVIEW` / `POSTIMPL` | `impl-challenge.md` |
 | `UNKNOWN` | **ask** — today's behaviour, unchanged |
 
 When the phase picked the default, **say so in one line and name the override**,

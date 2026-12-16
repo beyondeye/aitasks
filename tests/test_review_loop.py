@@ -2859,6 +2859,14 @@ class ComposeRecheckPromptTests(unittest.TestCase):
         self.assertNotIn("round", rl.compose_recheck_prompt("PLAN", None))
         self.assertNotIn("round 0", rl.compose_recheck_prompt("PLAN", 0))
 
+    def test_review_gets_the_impl_wording(self):
+        """REVIEW is a display refinement of IMPLEMENT: same stage, same
+        impl-challenge wording, never the generic fallback."""
+        review = rl.compose_recheck_prompt("REVIEW", 2)
+        self.assertEqual(review, rl.compose_recheck_prompt("IMPLEMENT", 2))
+        self.assertIn("impl-challenge", review)
+        self.assertNotEqual(review, rl.compose_recheck_prompt("UNKNOWN", 2))
+
     def test_phase_selects_wording_only(self):
         self.assertIn("plan-challenge", rl.compose_recheck_prompt("PLAN", 1))
         self.assertIn("impl-challenge",

@@ -91,8 +91,21 @@ PROMPT_PATTERNS_BY_AGENT: dict[str, list[PromptPattern]] = {
         # state, and every task-workflow checkpoint — read as idle.
         # Listed FIRST because matching is first-wins: this is the specific
         # widget, `claude_help_bar` below is the tool-permission one.
+        #
+        # Two footers, both measured. 2.1.226 rendered
+        # `Enter to select · ↑/↓ to navigate · Esc to cancel`; 2.1.348
+        # renders `↑/↓ to navigate · enter to select · esc to cancel`, with
+        # `←/→ to switch · ` inserted after the first item when the widget asks
+        # more than one question. Neither 2.1.348 footer is shared: the
+        # plan-approval dialog's reads `ctrl+g to edit in … · esc to cancel` and
+        # the tool-permission dialog's `tab to amend · … · esc to cancel`
+        # (both measured in the same run). Like the old one, the footer is
+        # drawn only on the live widget — an answered question leaves its
+        # header and text in scrollback but not this line.
         PromptPattern("claude_askuserquestion",
-                      re.compile(r"Enter to select\s+·\s+↑/↓ to navigate")),
+                      re.compile(r"Enter to select\s+·\s+↑/↓ to navigate"
+                                 r"|↑/↓ to navigate\s+·\s+"
+                                 r"(?:←/→ to switch\s+·\s+)?enter to select")),
         # ExitPlanMode's plan-approval dialog. Also previously unmatched; its
         # wording is "Would you like to proceed?", which is why `claude_proceed`
         # below never covered it.

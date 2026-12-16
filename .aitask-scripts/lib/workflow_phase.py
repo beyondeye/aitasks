@@ -56,7 +56,21 @@ import agent_keys  # noqa: E402  (canonical pane→agent mapper, t1467)
 # semantics. Never re-list the members in a comment or a docstring — cite the
 # constant instead (t1420).
 
-PHASES = ("PLAN", "IMPLEMENT", "POSTIMPL", "UNKNOWN")
+PHASES = ("PLAN", "IMPLEMENT", "REVIEW", "POSTIMPL", "UNKNOWN")
+
+# REVIEW is a DISPLAY refinement of the IMPLEMENT stage: the
+# implementation reached the Step 8 review and no review approval is recorded
+# yet. It is never a re-entry resume point (``gate_ledger.resume_point`` stays
+# 3-state). A consumer that branches on the coarse workflow stage — routing a
+# shadow, retiring feedback, choosing recheck wording — must go through
+# :func:`stage_of` so REVIEW behaves as IMPLEMENT there, never as UNKNOWN.
+PHASE_STAGE = {"REVIEW": "IMPLEMENT"}
+
+
+def stage_of(phase: str) -> str:
+    """The coarse workflow stage of ``phase`` (REVIEW → IMPLEMENT; others as-is)."""
+    return PHASE_STAGE.get(phase, phase)
+
 LIVENESS = ("WAITING", "RUNNING", "UNKNOWN")
 SOURCES = ("workflow-prompt", "native-prompt", "ledger", "none")
 
@@ -98,7 +112,7 @@ WORKFLOW_PROMPTS: tuple[WorkflowPrompt, ...] = (
                    re.compile(r"Plan saved to"), "PLAN", "WAITING"),
     WorkflowPrompt("step8_review",
                    re.compile(r"Implementation complete\. Please review and "
-                              r"test the changes"), "IMPLEMENT", "WAITING"),
+                              r"test the changes"), "REVIEW", "WAITING"),
     WorkflowPrompt("merge_approval",
                    re.compile(r"Proceed with merge of code changes into"),
                    "POSTIMPL", "WAITING"),
@@ -115,10 +129,30 @@ WORKFLOW_PROMPTS: tuple[WorkflowPrompt, ...] = (
 # decided structurally by current_question_block, not by distance.
 _WORKFLOW_PROMPT_TAIL_LINES = 40
 
-# The header chip an AskUserQuestion renders above its question text — the START
-# of the current question block (see current_question_block). Measured, not
-# assumed: it appears exactly once and only in that widget.
-_QUESTION_HEADER_RE = re.compile(r"^\s*[\u2610\u2611]\s+\S")
+# The header line an AskUserQuestion renders above its question text — the
+# START of the current question block (see current_question_block). Two
+# measured shapes, one per Claude Code generation:
+#
+# * 2.1.226: a chip, ``☐ <Header>`` (``☑`` once answered in a multi-question
+#   widget).
+# * 2.1.348: ``Ask · <Header>`` for one question, and a tab row
+#   ``Ask  <Header 1>   <Header 2>   Submit`` (two or more spaces) for several.
+#
+# Neither is a distance heuristic: the widget draws exactly one header line, at
+# its top. An ANSWERED widget's header does stay in scrollback (measured on
+# 2.1.348), which is harmless here for the same reason as before: the scan
+# takes the LAST header, and the live widget is the bottom-most thing on
+# screen, so an older header is always above the current one. The widget's own
+# question text cannot imitate it either, since 2.1.348 draws that text behind
+# a ``│`` gutter.
+_QUESTION_HEADER_RE = re.compile(
+    r"^\s*(?:[\u2610\u2611]\s+\S|Ask(?:\s+·\s+\S|\s{2,}\S))")
+
+# The gutter 2.1.348 draws in front of each question-text line. The CLI wraps
+# that text to the pane width at word boundaries, so a Tier A anchor can be
+# split across two gutter lines (measured: at 80 columns the Step 8 question
+# breaks after "Please review and"). See _claude_logical_lines.
+_CLAUDE_GUTTER_RE = re.compile(r"^\s*\u2502 ?(.*)$")
 
 # Codex's request-user-input widget renders a "Question N/M (K unanswered)"
 # header directly above its question text \u2014 the same role Claude's chip plays,
@@ -335,7 +369,21 @@ def phase_from_ledger_text(text: str) -> tuple[str, str]:
     if not gl.has_gate_markers(text or ""):
         return UNKNOWN_PHASE, "no ## Gate Runs ledger recorded"
     phase = gl.resume_point_from_text(text)
-    return phase, f"ledger checkpoints resolve to {phase}"
+    # REVIEW refines the IMPLEMENT stage from the review cycle. A
+    # POSTIMPL whose approval predates the latest review request is not past
+    # that review (the workflow never writes that ledger; task-workflow's
+    # Re-entry POSTIMPL route repairs it), so it reads as the IMPLEMENT stage.
+    # Any rule that turns IMPLEMENT into PLAN (e.g. a deferred-plan marker)
+    # belongs BEFORE this refinement.
+    detail = f"ledger checkpoints resolve to {phase}"
+    if phase == "POSTIMPL" and gl.review_approval_stale_from_text(text):
+        phase = "IMPLEMENT"
+        detail = ("a review request is recorded after the current review "
+                  "approval; that approval belongs to an earlier cycle")
+    if phase == "IMPLEMENT" and gl.review_requested_from_text(text):
+        return "REVIEW", ("a review request is recorded after the current plan "
+                          "approval; no review approval recorded after it")
+    return phase, detail
 
 
 def recording_from_text(text: str, profiles_dir: str | None) -> tuple[str, str]:
@@ -394,10 +442,11 @@ def current_question_block(lines: list[str], agent: str = "claude") -> int | Non
 
     Per agent, because each CLI delimits its widget differently (t1467):
 
-    * **Claude** — the header chip `` ☐ <Header> ``, rendered directly under the
-      widget's top rule and above the question text. Measured against 2.1.226:
-      it occurs exactly once, only in that widget, and only for the *live* one
-      (an answered question collapses to a one-line summary carrying no chip).
+    * **Claude** — the header line, rendered directly under the widget's top
+      rule and above the question text: the chip `` ☐ <Header> `` on 2.1.226,
+      ``Ask · <Header>`` (or a tab row) on 2.1.348. It occurs once per widget;
+      an answered 2.1.348 widget leaves its header in scrollback, which the
+      last-header scan below already places above the live one.
     * **Codex** — the ``Question N/M`` header, the same shape and the same
       once-only property (measured, 0.146.0).
     * **OpenCode** — no header at all; the block is the contiguous ``┃``-gutter
@@ -429,6 +478,41 @@ def current_question_block(lines: list[str], agent: str = "claude") -> int | Non
     return None
 
 
+def _claude_logical_lines(lines: list[str],
+                          start: int) -> list[tuple[int, str]]:
+    """``(last physical index, text)`` for each logical line from ``start`` on.
+
+    A run of ``│``-gutter lines is one paragraph the CLI wrapped to the pane
+    width, so it is re-joined with single spaces (the wrap breaks at a space,
+    which ``capture-pane`` drops as trailing whitespace). An empty gutter line
+    ends a paragraph, as it does on screen. Every other line stands alone, so
+    the pre-gutter widget shape is matched exactly as before.
+    """
+    out: list[tuple[int, str]] = []
+    para: list[str] = []
+    last = -1
+
+    def flush() -> None:
+        if para:
+            out.append((last, " ".join(para)))
+            para.clear()
+
+    for idx in range(start, len(lines)):
+        m = _CLAUDE_GUTTER_RE.match(lines[idx])
+        if m is None:
+            flush()
+            out.append((idx, lines[idx]))
+            continue
+        text = m.group(1).strip()
+        if not text:
+            flush()
+            continue
+        para.append(text)
+        last = idx
+    flush()
+    return out
+
+
 def phase_from_screen(screen_text: str,
                       agent: str = "claude") -> tuple[str, str, str] | None:
     """``(phase, waiting, detail)`` for the last Tier A anchor **inside the
@@ -452,12 +536,22 @@ def phase_from_screen(screen_text: str,
     # for OpenCode it is the question text itself (that widget has no separate
     # header line). Claude's chip and Codex's `Question N/M` header cannot carry
     # an anchor, so including them costs nothing there.
-    for idx in range(start, n):
-        for prompt in WORKFLOW_PROMPTS:
-            if prompt.regex.search(lines[idx]):
-                best = (prompt.phase, prompt.waiting,
-                        f"{prompt.name} anchor inside the current question block "
-                        f"({n - 1 - idx} line(s) above bottom)")
+    if (agent or "").strip().lower() == "claude":
+        logical = _claude_logical_lines(lines, start)
+    else:
+        logical = [(idx, lines[idx]) for idx in range(start, n)]
+    # Last anchor in READING order. A joined gutter paragraph can hold two
+    # anchors (a question quoting an earlier prompt), so within one logical
+    # line the match that starts last wins — never the later table entry.
+    for idx, text in logical:
+        hits = [(m.start(), prompt) for prompt in WORKFLOW_PROMPTS
+                for m in prompt.regex.finditer(text)]
+        if not hits:
+            continue
+        _, prompt = max(hits, key=lambda hit: hit[0])
+        best = (prompt.phase, prompt.waiting,
+                f"{prompt.name} anchor inside the current question block "
+                f"({n - 1 - idx} line(s) above bottom)")
     return best
 
 

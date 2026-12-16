@@ -536,7 +536,7 @@ In render order, with the card operations a typical card in each lane offers:
 | Lane | Holds | Card operations |
 |------|-------|-----------------|
 | **Planned** | `Ready` tasks carrying an approved-but-deferred plan; implementation never started | `[p pick]` only |
-| **Needs your action** | a human gate is pending or needs re-signing, an active gate failed, a procedure gate needs an attended agent, the review has passed (post-implementation), or every gate now passes | `[p pick] [g resume] [s sign-off] [f fail]` |
+| **Needs your action** | a human gate is pending or needs re-signing, an active gate failed, a procedure gate needs an attended agent, an implementation review was requested and has no approval yet, the review has passed (post-implementation), or every gate now passes | `[p pick] [g resume] [s sign-off] [f fail]` |
 | **Agent can continue** | an agent can pick the work up unattended | `[p pick] [g resume]` |
 | **Blocked** | unresolved dependencies | `[p pick]` |
 
@@ -573,6 +573,20 @@ it: `docs_updated` is a machine gate whose work is a procedure, so the headless 
 and only an attended agent can run it. A task whose review already passed can therefore still be
 held back from archival, and reporting it as `post-implementation` would say "ready to archive"
 about a task the archival guard will refuse.
+
+`awaiting_review` also covers a task whose agent is waiting at its implementation review. Profiles
+that record gate runs record a review request when the review prompt appears. While the gate
+ledger holds a request made after the current plan approval, and no review approval after it, the
+card is `awaiting review` in **Needs your action** with the action line
+`review requested — check agent`. The ledger cannot tell whether the agent is still at that
+prompt: the card reads the same after a crash, and while the agent works on changes you asked for.
+
+A review request also keeps a task out of the archive advice until a review approval made after it
+is recorded and still stands, even when the agent was interrupted and the review never happened.
+An approval that a task abort or a new review cycle re-opened no longer stands. Where the action
+line would otherwise read `all gates pass — archive/re-enter` or a plain resume line, it reads
+`no current review approval — resume`. A failed gate, a pending human gate, a sign-off to
+re-sign and a procedure gate keep their own action lines.
 
 The label above is the chip's stem. The card shows a compact form, and the task detail dialog
 the expanded one:

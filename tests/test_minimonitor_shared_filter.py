@@ -830,7 +830,8 @@ class QuitTests(unittest.TestCase):
         timed_out, once, final, writes = _boot(store, scenario)
         self.assertEqual(timed_out, [])
         self.assertEqual(once, [], "an old timeout force-quit a new change")
-        self.assertEqual(writes, ["IMPLEMENT", "POSTIMPL"])
+        # Two steps from PLAN: IMPLEMENT, then REVIEW.
+        self.assertEqual(writes, ["IMPLEMENT", "REVIEW"])
         self.assertEqual(final, [1])
 
     def test_the_warning_names_the_bound_quit_key(self):
@@ -897,7 +898,7 @@ class QuitTests(unittest.TestCase):
             ["shift+right", "q"])
         self.assertEqual(before, [], "quit with the queued steps dropped")
         self.assertIn("Quit cancelled — the filter changed", notes)
-        self.assertEqual(writes, ["POSTIMPL"])     # PLAN + 2
+        self.assertEqual(writes, ["REVIEW"])       # PLAN + 2
         self.assertEqual(settled, [1])
 
     def test_a_reversed_queued_step_cancels_the_quit_cleanly(self):

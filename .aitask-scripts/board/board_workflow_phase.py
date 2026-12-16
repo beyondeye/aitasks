@@ -114,6 +114,16 @@ class WorkflowPhase:
     provenance: str
     progress: tuple[int, int] | None = None
     current_gate: str | None = None
+    # The review cycle, ledger-derived only. ``attended_review``: the
+    # implementation reached its Step 8 review and the request is fresh for
+    # this cycle (the IMPLEMENT arm only). ``review_hold``: a recorded review
+    # request has no STANDING approval after it (none recorded, or one
+    # re-opened since; ``gate_ledger._review_cycle``) — carried on EVERY ledger-derived
+    # phase, including the planning fallback, so the archive advice can never
+    # contradict the pick-time hold.
+    attended_review: bool = False
+    review_hold: bool = False
+
 
 
 def _gate_progress(state) -> tuple[tuple[int, int] | None, str | None]:
@@ -254,10 +264,13 @@ def derive_workflow_phase(task: "Task", result: GateStateResult, registry: dict,
     distinction — both `_inflight_item_for` and `_gate_summary` test
     ``result.error`` before ``not result.has_ledger``.
 
-    **Accepted limitation.** The ledger records nothing between `plan_approved`
-    and `review_approved`, so a task halfway through implementation is
-    indistinguishable from one whose plan was just approved: both are
-    ``resume_point == "IMPLEMENT"`` and both report `plan_approved`. That is the
+    **Accepted limitation.** Between `plan_approved` and the Step 8
+    `review_requested` observation the ledger records nothing, so a
+    task halfway through implementation is indistinguishable from one whose
+    plan was just approved: both are ``resume_point == "IMPLEMENT"`` and both
+    report `plan_approved`. A task whose review was requested reports
+    `awaiting_review` with ``attended_review`` set; that needs a gate-recording
+    profile, without which the limitation extends to Step 8. That is the
     honest reading — "the last thing we know is that the plan was approved" —
     and consumers must NOT render it as "implementation has not started".
     """
@@ -269,7 +282,8 @@ def derive_workflow_phase(task: "Task", result: GateStateResult, registry: dict,
     if status == "Ready" and _plan_approved_marker(task.metadata):
         if readable and state.resume_point == "IMPLEMENT":
             progress, current = _gate_progress(state)
-            return WorkflowPhase("plan_approved", "ledger", progress, current)
+            return WorkflowPhase("plan_approved", "ledger", progress, current,
+                                 review_hold=getattr(state, "review_hold", False))
         # The marker is frontmatter, wholly independent of the ledger: an
         # unreadable or absent one costs this branch only its corroboration.
         # Claiming `error` here would over-report a failure that did not change
@@ -326,6 +340,16 @@ def derive_workflow_phase(task: "Task", result: GateStateResult, registry: dict,
 
     progress, current = _gate_progress(state)
 
+    # Review cycle. A POSTIMPL whose review approval predates the latest
+    # review request is not past that review — the workflow never writes such a
+    # ledger (Step 8 re-opens an earlier approval first) and task-workflow's
+    # Re-entry POSTIMPL route repairs it — so it takes the IMPLEMENT arm here.
+    resume_point = state.resume_point
+    if resume_point == "POSTIMPL" and getattr(state, "review_approval_stale", False):
+        resume_point = "IMPLEMENT"
+    review_hold = getattr(state, "review_hold", False)
+    attended_review = False
+
     if pending_human or failed or state.stale_signed:
         phase = "awaiting_review"
     elif pending_procedure:
@@ -338,7 +362,7 @@ def derive_workflow_phase(task: "Task", result: GateStateResult, registry: dict,
         # sits ahead of ALL_PASS for exactly this reason (t1416). Keyed on the
         # registry's `kind`, so any future procedure gate inherits it.
         phase = "needs_attended_agent"
-    elif state.resume_point == "POSTIMPL":
+    elif resume_point == "POSTIMPL":
         # `resume_point` POSTIMPL means `review_approved` is recorded `pass` —
         # the only evidence that the task is PAST review.
         #
@@ -356,11 +380,21 @@ def derive_workflow_phase(task: "Task", result: GateStateResult, registry: dict,
         # a consumer that wants to say "ready to archive" reads it off the
         # fraction — an archivability fact, kept out of the phase axis.
         phase = "post_impl"
-    elif state.resume_point == "IMPLEMENT":
-        phase = "plan_approved"
+    elif resume_point == "IMPLEMENT":
+        # A fresh review request means the implementation reached its
+        # Step 8 review and is waiting for a person: the human lane, reusing
+        # `awaiting_review`. Reached only when no human gate is pending, no
+        # gate failed, no signature is stale and no procedure gate is owed —
+        # the earlier rungs — so `attended_review` never hides that guidance.
+        if getattr(state, "review_requested", False):
+            phase = "awaiting_review"
+            attended_review = True
+        else:
+            phase = "plan_approved"
     else:
         phase = "implementing"
-    return WorkflowPhase(phase, "ledger", progress, current)
+    return WorkflowPhase(phase, "ledger", progress, current,
+                         attended_review=attended_review, review_hold=review_hold)
 
 
 #: The In-Flight LANE axis ("what happens next"), in render order (t1603_3).
@@ -457,7 +491,15 @@ def _inflight_next_action(phase: WorkflowPhase, *, blockers: list,
         # send the user looking for a gate that never ran. The action is to
         # RE-SIGN an approval a code change invalidated, so say that.
         return "awaiting re-sign: " + ", ".join(stale_signed)
+    # Review cycle. The hold replaces only the ARCHIVAL advice and the
+    # ORDINARY resume advice below; failed, pending-human, procedure and
+    # post_impl guidance keep their text and order.
+    # Both review-cycle lines fit a 44-column card (pinned by test).
+    if phase.attended_review:
+        return "review requested — check agent"
     if phase.progress and phase.progress[0] == phase.progress[1]:
+        if phase.review_hold:
+            return "no current review approval — resume"
         return "all gates pass — archive/re-enter"
     if phase.phase == "post_impl":
         return "reviewed — post-implementation"
@@ -471,6 +513,8 @@ def _inflight_next_action(phase: WorkflowPhase, *, blockers: list,
         return "failed gate — inspect/sign off or fail"
     if human_gates:
         return "pending human gate"
+    if phase.review_hold:
+        return "no current review approval — resume"
     if phase.phase == "plan_approved":
         return "plan approved — resume implementation"
     return "resume or continue planning"

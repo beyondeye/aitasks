@@ -11,9 +11,20 @@ call-site needs per-call parsing instructions. Two verb shapes exist:
 | `has-gates-field <task-id>` | the `gates:` key is present (even `[]`) | absent |
 | `should-self-record <task-id> <gate>` | workflow should self-record the gate | orchestrator records it — skip |
 | `recorded-pass <task-id> <gate>` | the gate's **current recorded run** is `pass` | anything else — absent, `fail`, `skip`, `pending`, `running`, `error` |
+| `review-hold <task-id>` | a `review_requested` pass is recorded and no approval stands after the latest one: no `review_approved` pass after it, or one re-opened since (the **review hold**) | no request, or an approval since that still stands |
+| `review-requested <task-id>` | the review request is **display-fresh**: no `review_approved` pass after it, and the current `review_requested` pass comes after the current `plan_approved` pass | anything else |
 
-All four are pure bash (always available — no python-availability ambiguity).
-Usage errors `die` with a nonzero exit and a message on stderr.
+The first four are pure bash (always available — no python-availability
+ambiguity). Usage errors `die` with a nonzero exit and a message on stderr.
+
+`review-hold` and `review-requested` (t2536) read the **order** of blocks across
+the whole ledger history, so they need python and degrade to exit 1 without it
+— today's behaviour for the hold, and a skipped (cosmetic) display re-open for
+`review-requested`. The hold withholds pick-time archival only (Step 3 Check 4,
+the aitask-pick in-flight label); it ignores `plan_approved`, so it survives a
+re-approved plan, an abort and any number of re-entries, and only a
+`review_approved` pass recorded after the request releases it. Neither verb
+confirms that a write landed: see `status` below.
 
 `recorded-pass` is the odd one out on *what it reads*: the other three ask about
 the task's declared / enforced gate **set**; `recorded-pass` asks about the
@@ -49,7 +60,13 @@ file diff, no commit.
 | `list <task-id>` | the DECLARED set (`gates:` intent) + registry metadata |
 | `active-gates-status <task-id> --profile <file>` | first line `ABSENT` \| `FRESH` \| `STALE:<stamped>-><current>`; then the stored tuple as `ACTIVE:`/`FILTERED:`/`PROFILE:` lines |
 | `effective-gates <task-id> [--profile <file>]` | the pre-ceiling resolve (task `gates:` else profile `default_gates`), one per line — debug only |
+| `status <task-id>` | one `<gate>: <status> (attempt N, run <id>)` line per gate — the current run, derived in bash |
 
 `list` = declared intent; `active-gates-status` = enforced set + freshness.
 Never branch workflow behavior on introspection output — use the decision
-verbs above.
+verbs above. **One sanctioned exception:** Step 8 confirms its own
+`review_requested` write landed by reading the `review_requested:` line of
+`status` before and after the write — it landed iff the after-line reads `pass`
+with an `attempt` greater than before (attempts are auto-numbered for every
+terminal block, so a landed `pass` always raises it). `aitask_gate_record.sh`
+exits 0 even when its append fails, so its exit status cannot answer that.

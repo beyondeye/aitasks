@@ -198,7 +198,11 @@ Parse the output:
 For each in-flight task, read its task file and render a one-line derived-state
 summary (run `./.aitask-scripts/aitask_gate.sh status <id>` for the recorded
 checkpoints, e.g. "3/4 — pending review"). Map the derived state to a label:
-- `<archive_status>` = `ALL_PASS` → "all gates pass — ready to archive"
+- `./.aitask-scripts/aitask_gate.sh review-hold <id>` exits 0 → "review requested, no current approval — resume"
+  (checked first: passing gates do not make a task ready to archive while a
+  review request has no standing review approval after it — none recorded, or
+  one re-opened since — and Step 3 Check 4 withholds archival for it too)
+- else `<archive_status>` = `ALL_PASS` → "all gates pass — ready to archive"
 - else `<resume_point>` = `POSTIMPL` → "reviewed — resume at merge / post-implementation"
 - else `<resume_point>` = `IMPLEMENT` → "plan approved — resume implementation"
 - else (`PLAN`) → "in flight — resume (re-plan from recorded state)"
@@ -218,7 +222,8 @@ Handle the selection:
   <parent>`, read the parent task file + `ARCHIVED_PLAN:` files). Do **NOT**
   re-derive resume or archival here — Step 3 owns it: **Check 5** detects the
   `Implementing` status and resumes from the first unmet checkpoint, and
-  **Check 4** offers archival when `<archive_status>` is `ALL_PASS`. Set only the
+  **Check 4** offers archival when `<archive_status>` is `ALL_PASS` and no review
+  hold is active (`aitask_gate.sh review-hold`). Set only the
   task-selection context variables (Step 3 list); leave `resume_point` for
   Check 5 to derive.
 - **"Pick a new (Ready) task instead"** → proceed to **2a**.
@@ -377,7 +382,7 @@ At this point, a task has been selected and confirmed. Set the following context
 - Parent tasks with pending children show as "Has children" and are sorted normally by priority/effort
 - The `--children` flag of `aitask_ls.sh` lists only children of a specific parent
 - When invoked with a child task argument (e.g., `/aitask-pick 10_2`), the skill goes directly to that child task
-- **In-flight tasks (gate re-entry):** Step 2.0 lists tasks left `Implementing` with a recorded `## Gate Runs` ledger in their own resume section (via `aitask_query_files.sh inflight`); picking one routes through the shared `task-workflow` Step 3 engine — **Check 5** resumes from the first unmet checkpoint and **Check 4** offers archival when all gates pass. The pick skill consumes that engine and never re-derives resume/archival state. Direct selection (`/aitask-pick <n>`, including the board's agent launch) of an in-flight task resumes the same way for free: Step 0b resolves it and Step 3 Check 5 surfaces the derived-state banner and reclaim confirmation — no Step 0b change needed.
+- **In-flight tasks (gate re-entry):** Step 2.0 lists tasks left `Implementing` with a recorded `## Gate Runs` ledger in their own resume section (via `aitask_query_files.sh inflight`); picking one routes through the shared `task-workflow` Step 3 engine — **Check 5** resumes from the first unmet checkpoint and **Check 4** offers archival when all gates pass and no review hold is active (a recorded review request with no standing review approval after it). The pick skill consumes that engine and never re-derives resume/archival state. Direct selection (`/aitask-pick <n>`, including the board's agent launch) of an in-flight task resumes the same way for free: Step 0b resolves it and Step 3 Check 5 surfaces the derived-state banner and reclaim confirmation — no Step 0b change needed.
 - **Pre-claim parallel-safety assessment (opt-in, off by default):** the profile key `parallel_assessment` (`"off"` — also when absent — / `"show"` / `"ask"`) adds an agent-judgement assessment of what is in flight immediately before the Step 3 hand-off, i.e. before the task is claimed. Every shipped profile sets `"off"`, and a disabled profile renders nothing at all — no checker invocation, no extra reading, no prompt. It is advisory and never a guard; the post-plan **Parallel-Admission Preflight** remains the plan-derived second look. Documented in `.claude/skills/task-workflow/profiles.md` ("Parallel-safety assessment"), which also names the procedure file. The procedure is referenced by path only from the enabled branch in Step 3, so a disabled profile has nothing to follow at the point of use
 - For the full Execution Profiles schema, shared workflow notes, and customization guide, see `.claude/skills/task-workflow/SKILL.md`
 - Manual-verification tasks (`issue_type: manual_verification`) dispatch to a dedicated Pass/Fail/Skip/Defer checklist loop instead of the plan+implement flow — handled at Step 3 Check 3 (see `.claude/skills/task-workflow/manual-verification.md`). Aggregate-sibling verification tasks are offered during parent-task planning when ≥2 children are created; single-task follow-ups are offered at Step 8c after "Commit changes" (`manual-verification-followup.md`). See `website/content/docs/workflows/manual-verification.md` for the end-to-end workflow.

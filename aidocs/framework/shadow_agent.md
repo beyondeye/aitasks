@@ -779,12 +779,16 @@ moment, which is a digest of the `## Gate Runs` blocks
 
 ```
 the block is identifiable AND its origin phase is bound and KNOWN
-AND the current phase is KNOWN AND current != origin
+AND the current phase is KNOWN AND stage(current) != stage(origin)
 AND ( the current phase comes from a live source — a checkpoint prompt or
       native dialog on screen this tick (`workflow-prompt` / `native-prompt`)
    OR the ledger identity is derivable now AND was at bind time
       AND differs from the bound one )
 ```
+
+Phases are compared by stage (`workflow_phase.stage_of`), so implementation
+feedback stays up when the agent moves between `IMPLEMENT` and `REVIEW`, so it
+is still visible at the review prompt, which is when the user reads it.
 
 **Why a ledger-derived phase must bring new evidence.** While the agent is
 running, the screen tiers are suppressed and the phase comes from the ledger. In
@@ -1747,7 +1751,7 @@ phase value — including a deliberately wrong one — through the read path.
 ### The signal
 
 `lib/workflow_phase.py` is the seam; `PhaseSignal` carries a phase
-(`PLAN` / `IMPLEMENT` / `POSTIMPL` / `UNKNOWN`), a separate `waiting` state, the
+(`PLAN` / `IMPLEMENT` / `REVIEW` / `POSTIMPL` / `UNKNOWN`), a separate `waiting` state, the
 `source` that answered, and the provenance behind it. `UNKNOWN` is a **first
 class answer** meaning "cannot tell" — deliberately distinct from `PLAN`,
 because `resume_point`'s empty-ledger default is `PLAN` and a consumer that
@@ -1767,23 +1771,45 @@ Three sources, in precedence order:
    `## Gate Runs` checkpoints, plus `has_gate_markers` to tell "no ledger" from
    "in planning".
 
+**`REVIEW` is a display refinement of `IMPLEMENT`, not a fourth stage.** Tier A
+maps the Step 8 review prompt to `REVIEW`, and the ledger half reports it when
+`gate_ledger.review_requested_from_text` holds (a `review_requested` pass after
+the current `plan_approved` pass, and no `review_approved` pass after it; see
+`aidocs/gates/ledger-driven-reentry.md`). `resume_point` stays 3-state, so the
+ledger half refines `IMPLEMENT` only. A consumer that branches on the phase and
+does not care about the refinement goes through `workflow_phase.stage_of()`,
+which maps `REVIEW` to `IMPLEMENT`. `review_loop.compose_recheck_prompt` and
+the shadow skill's phase-driven default both treat it as the implementation
+stage. `PHASE_STAGE` is a general many-to-one table, so a later display-only
+phase adds one entry there.
+
 ### Currency: why the screen tiers are gated
 
 `capture-pane -S -<n>` reads **scrollback**, so an *answered* checkpoint sits in
 the tail long after the agent moved on — measured at 26 stale occurrences in one
 real session's history, against zero live prompt markers (a live prompt exists
-only in the visible region; answered ones collapse to a summary line). Matching
+only in the visible region; an answered one is followed by a summary line, and
+on Claude Code 2.1.348 its header and text stay in scrollback above it). Matching
 a bare anchor would therefore be almost entirely false positives.
 
 So the screen tiers require **both**: the pane is blocked on input, **and** the
 anchor sits inside the **current question block**. `awaiting_input` alone is not
 enough — it proves *a* prompt is live, not that the matched one is.
 
-The block boundary is structural, not a distance: an `AskUserQuestion` renders a
-header chip (`` ☐ <Header> ``) directly above its question text, exactly once,
-and only while it is live. Everything above that chip belongs to an earlier,
-already-answered prompt. A proximity bound cannot do this job — the widget's own
-inner rule sits *below* its question, and a stale anchor can fall within any
+The block boundary is structural, not a distance: an `AskUserQuestion` renders
+one header line directly above its question text, the chip `` ☐ <Header> `` on
+Claude Code 2.1.226 and `Ask · <Header>` (a tab row `Ask  <Header>  …  Submit`
+for several questions) on 2.1.348. The block starts at the last header on
+screen. An answered 2.1.348 widget leaves its header and text in scrollback, but
+the live widget is always the bottom-most thing drawn, so an older header is
+always above the current one; currency itself comes from the footer, which only
+the live widget draws. Everything above the current header belongs to an
+earlier, already-answered prompt. 2.1.348 also draws the question text behind a
+`│` gutter and wraps it to the pane width, so a gutter run is re-joined into one
+line before the anchors are matched (`workflow_phase._claude_logical_lines`);
+within one such line the anchor that starts last wins. It also styles the
+header and the gutter, so the monitors strip the capture's escapes before
+composing (`GateSummaryCache.phase_for`). A proximity bound cannot do this job — the widget's own inner rule sits *below* its question, and a stale anchor can fall within any
 fixed number of lines of the bottom once a later, unrelated question renders
 under it. Anything ambiguous (no block, no anchor in it, a different prompt kind)
 suppresses in favour of the ledger and says which condition failed.
@@ -1795,7 +1821,7 @@ Tier A's *anchors* are agent-neutral, but establishing that a prompt is
 
 | agent | ledger half | Tier A (live) | Tier B (native) |
 |---|---|---|---|
-| Claude Code | yes | yes (`claude_askuserquestion` + the `☐ <Header>` chip) | yes (`claude_plan_approval`) |
+| Claude Code | yes | yes (`claude_askuserquestion` + the `☐ <Header>` / `Ask · <Header>` header line) | yes (`claude_plan_approval`) |
 | Codex CLI | yes | yes (`codex_question` + the `Question N/M` header) | **no — measured** |
 | OpenCode | yes | yes (`opencode_question` + the `┃`-gutter block) | **no — measured** |
 

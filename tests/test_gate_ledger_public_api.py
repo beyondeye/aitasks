@@ -34,7 +34,11 @@ REVIEW_RUN = ("> **✅ gate:review_approved** run=2026-01-01T00:01:00Z "
 
 class PublicSurfaceTest(unittest.TestCase):
     REQUIRED = ("resume_point_from_text", "read_active_gates_profile_from_text",
-                "has_gate_markers", "derive_gate_runs")
+                "has_gate_markers", "derive_gate_runs",
+                # The review cycle: workflow_phase reads the first and
+                # the third; aitask_gate.sh's decision verbs read the first two.
+                "review_requested_from_text", "review_hold_from_text",
+                "review_approval_stale_from_text", "OBSERVATION_GATES")
 
     def test_names_exist_and_are_public(self):
         for name in self.REQUIRED:
@@ -63,6 +67,26 @@ class PublicSurfaceTest(unittest.TestCase):
         self.assertEqual(gl.read_active_gates_profile_from_text(text), "fast")
         self.assertEqual(gl.read_active_gates_profile_from_text("---\n---\n"), "")
         self.assertEqual(gl.read_active_gates_profile_from_text(""), "")
+
+    def test_review_cycle_readers_contract(self):
+        req = REVIEW_RUN.replace("review_approved", "review_requested")
+        for text, hold, fresh, stale in (
+                ("", False, False, False),
+                (PLAN_RUN, False, False, False),
+                (PLAN_RUN + req, True, True, False),
+                (PLAN_RUN + req + REVIEW_RUN, False, False, False),
+                (PLAN_RUN + REVIEW_RUN + req, True, True, True)):
+            with self.subTest(text=text):
+                self.assertIs(gl.review_hold_from_text(text), hold)
+                self.assertIs(gl.review_requested_from_text(text), fresh)
+                self.assertIs(gl.review_approval_stale_from_text(text), stale)
+        self.assertEqual(gl.OBSERVATION_GATES, frozenset({"review_requested"}))
+
+    def test_task_gate_state_carries_the_review_fields(self):
+        import dataclasses
+        names = {f.name for f in dataclasses.fields(gl.TaskGateState)}
+        for name in ("review_requested", "review_hold", "review_approval_stale"):
+            self.assertIn(name, names)
 
     def test_has_gate_markers_contract(self):
         self.assertFalse(gl.has_gate_markers("no markers here"))

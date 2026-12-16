@@ -1687,6 +1687,24 @@ class StaleBannerTruthfulnessTests(_StalenessAppFixture):
         self.assertIs(app._shadow_stale_combined, False)
         self.assertEqual(app._shadow_stale_banner_text, "")
 
+    def test_implementation_to_review_is_one_stage_and_retires_nothing(self):
+        """REVIEW is IMPLEMENT's display refinement. Implementation
+        feedback must stay up when the agent reaches its review prompt (that is
+        when the user reads it), in both directions; leaving the stage still
+        retires it."""
+        for origin, later in (("IMPLEMENT", "REVIEW"), ("REVIEW", "IMPLEMENT")):
+            with self.subTest(f"{origin} -> {later}"):
+                app = self._standing(origin)
+                app._phase[0] = later
+                self._tick(app)
+                self.assertIs(app._shadow_stale_combined, True)
+                self.assertEqual(
+                    app._shadow_stale_banner_text, SHADOW_STALE_NARROW)
+        app = self._standing("REVIEW")
+        app._phase[0] = "POSTIMPL"
+        self._tick(app)
+        self.assertIs(app._shadow_stale_combined, False)
+
     def test_no_transition_involving_unknown_retires_the_warning(self):
         """The advisory anti-gating rule: an UNKNOWN phase must cost nothing.
 

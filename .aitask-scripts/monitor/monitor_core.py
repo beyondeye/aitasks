@@ -6924,6 +6924,15 @@ class GateSummaryCache:
         that supplied nothing (t1467).
         """
         entry = self._entry_for(info)
+        # The pane content arrives as captured (`capture-pane -e`), and Claude
+        # Code 2.1.348 styles both the `Ask` header and the `│` question
+        # gutter, so the line-anchored block boundary and anchors only see the
+        # widget once the escapes are gone. Stripped here, at the one place the
+        # monitors hand a screen to `workflow_phase`, which stays free of any
+        # monitor import. `compose` reads the screen only for a pane awaiting
+        # input, so a running agent's refresh skips the strip.
+        if screen_text is not None and awaiting_input is True:
+            screen_text = strip_ansi(screen_text)
         return workflow_phase.compose(
             entry[1], screen_text=screen_text, awaiting_input=awaiting_input,
             awaiting_input_kind=awaiting_input_kind, agent=agent,
