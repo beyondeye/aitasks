@@ -5,7 +5,7 @@ risk_goal_achievement: medium
 effort: medium
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [codexcli, codeagent, codex_questions]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
@@ -17,7 +17,8 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2281
 implemented_with: codex/gpt6_3_astra
 created_at: 2026-12-16 09:39
-updated_at: 2026-12-16 10:54
+updated_at: 2026-12-16 15:58
+completed_at: 2026-12-16 15:58
 ---
 
 ## Restore attended question dialogs in Codex on MCP 2026-07-28
@@ -57,3 +58,14 @@ Handle the modern input_required exchange (InputRequiredResult, request state an
 > **✅ gate:review_approved** run=2026-12-16T11:14:19Z status=pass attempt=1 type=human
 >
 > Note: approval:0def2cd66b834c7f856fea6561142fca:a87bdfa068e5203c
+
+> **🔄 gate:risk_evaluated** run=2026-12-16T13:57:57Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:e40a5d2c78f5117f
+
+> **✅ gate:risk_evaluated** run=2026-12-16T13:57:57Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2553/risk_evaluated_2026-12-16T13:57:57Z-risk_evaluated-a1.log`
