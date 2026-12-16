@@ -135,6 +135,24 @@ folded in:
   reopened-plan / stale cases, the filter stop, and consumers falling back to
   IMPLEMENT behaviour for REVIEW.
 
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t1925** id=2026-12-16T08:37:49Z.bef2b6d9ee61e6e6c424918b from=t1925 at=2026-12-16T08:37:49Z base=3bf053a3ab4b7b44ce76f79f69b74904dee89046 base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t1925 (completed glyph waits for workflow end), updated 2026-12-16; it now depends on t2536.
+> | 
+> | t1925 plans to add a DONE display phase next to your REVIEW phase:
+> | - a record-only `workflow_done` gate (the same shape as your `review_requested`: type human, no verifier, an observation excluded from summaries), written at task-workflow Step 10 `## Complete` under every profile;
+> | - `DONE` in `workflow_phase.PHASES`, derived from the ledger through a named `gate_ledger` reader. `resume-point` stays 3-state;
+> | - DONE mapped to the POSTIMPL stage through your `PHASE_STAGE` / `stage_of()`, so consumers that do not know DONE treat it as POSTIMPL;
+> | - a DONE stop after POSTIMPL in `_STATUS_FILTERS` / `_PHASE_FILTERS`, plus a DONE `PHASE_MARKS` entry in `STATE_COLOUR_DONE` blue. POSTIMPL moves to a new non-blue colour.
+> | 
+> | Why it may matter to your design (as of your plan at this tree; you decide):
+> | - If `stage_of()` / `PHASE_STAGE` stay a general many-to-one mapping rather than a REVIEW-only special case, the DONE entry needs no rework.
+> | - POSTIMPL's colour will change later, so your REVIEW colour's measured luminance separation from POSTIMPL (`#1e90ff` today) will need re-checking then. Nothing to do now.
+> | - Peer-degradation and shared-filter validation for a new filter stop will be repeated for DONE; a reusable shape or test helper would help.
+
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
