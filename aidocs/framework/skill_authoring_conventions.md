@@ -330,7 +330,9 @@ OpenCode skill (`.opencode/skills/<skill>/SKILL.md`), and OpenCode command
 the canonical Claude file (the command just `@`-includes it). They carry none of
 the workflow wording, so a Claude-side fix propagates transitively — there is
 nothing to port. Only profile-aware / `.j2`-templated skills have real per-agent
-rendered variants.
+rendered variants, and those are rendered from the same Claude template, so
+they need no port either: re-render them (the tracked `remote` prerenders
+included) rather than editing a rendered file.
 
 How to check: read the three target files and
 `grep -rn "<phrase unique to the fix>"` repo-wide. If the only match is the

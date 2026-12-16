@@ -378,8 +378,14 @@ The framework also supports Codex CLI and OpenCode:
   `config.toml`, `instructions.md` and the command rules in `rules/default.rules`
 - **OpenCode:** `.opencode/skills/<name>/SKILL.md` and `.opencode/commands/`
 
-Adapt from the Claude Code version when porting; each agent uses a similar
-markdown-based skill format.
+Codex and OpenCode carry no copy of a skill's workflow text: their skill (and
+OpenCode command) files are short stubs. A plain skill's stub points at the
+Claude `SKILL.md`; a profile-aware skill's stub renders the Claude `.md.j2`, and
+the procedures it reads (such as `task-workflow`), for that agent on demand
+(`aitask_skill_render.sh`). A change to the Claude source therefore reaches
+every agent with nothing to port. The tracked headless (`remote`) prerenders in
+all three trees are generated files too: refresh them by re-rendering, never by
+hand.
 
 Run `./.aitask-scripts/aitask_skill_verify.sh` before committing any `.j2`
 template or stub-surface change. After editing any `.md.j2` or closure
@@ -387,10 +393,14 @@ procedure, regenerate the affected goldens in the same commit — see
 "Regenerate goldens after any `.md.j2` or closure edit" in
 `aidocs/framework/skill_authoring_conventions.md`.
 
-**IMPORTANT:** Skill/custom command changes, if not specified otherwise,
-should be done in the Claude Code version first. When such changes take
-place, suggest separate aitasks to update the corresponding skills/commands
-in the other supported coding agents.
+**IMPORTANT:** Make skill and custom-command changes in the Claude Code
+version (`.claude/skills/`). Do **not** suggest follow-up tasks to "port" them
+to Codex CLI or OpenCode. Per-agent work exists only when a change touches an
+agent-specific surface: a new skill (it needs its stub in each tree — the
+`aitask-audit-wrappers` skill checks this), an `{% if agent %}` block, a
+helper-script allowlist entry (`.codex/rules/`, `seed/`), or `.codex/` /
+`.opencode/commands/` config. Do that work in the same task, or suggest a task
+for exactly that surface.
 
 > **Read `aidocs/framework/skill_authoring_conventions.md`** when editing anything
 > under `.claude/skills/`, `.agents/skills/`, `.opencode/skills/`, or
