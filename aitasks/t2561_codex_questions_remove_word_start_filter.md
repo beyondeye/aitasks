@@ -3,11 +3,12 @@ priority: medium
 effort: low
 depends: []
 issue_type: enhancement
-status: Ready
+status: Implementing
 labels: [codex_questions, codexcli]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2281
 created_at: 2026-12-16 16:59
-updated_at: 2026-12-16 16:59
+updated_at: 2026-12-16 17:02
 ---
 
 ## Goal
