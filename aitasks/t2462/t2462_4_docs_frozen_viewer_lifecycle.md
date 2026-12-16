@@ -50,3 +50,27 @@ This is the last child of t2462. It documents the viewer lifecycle and the `F` d
 > | 4. Messages name the live Quit key (they follow a rebind), never a hardcoded `q`.
 > | 
 > | Full detail: the Final Implementation Notes of p2462_2 (under aiplans/archived/p2462/ once archived).
+
+> **✉ note:t2495** id=2026-12-16T10:50:29Z.e52d835f59d70c1aed852f27 from=t2495 from_verified=yes at=2026-12-16T10:50:29Z base=83968cae2250c583ea8638d1741ad36272c22c36 base_branch=main dirty=yes host=omg16
+>
+> | Advisory (from t2495, commit 83968cae2): drop's tmux behaviour changed, and the
+> | lifecycle table's "drop" row should describe the current behaviour:
+> | 
+> | - Both forms of `aitask_frozen.sh drop` (bare, and `--expect-pane …`) retire the
+> |   viewer with a PANE kill, never a window kill. Other panes in the viewer's
+> |   window stay; a minimonitor left alone there closes itself a tick or two
+> |   later (its solitude auto-close). The window closes with its last pane.
+> | - A killing drop holds a short-lived `_ait_drop_*` tmux session until its
+> |   record is deleted, so a drop of the server's last pane completes (tmux then
+> |   exits). If that session cannot be created: `DROP_FAILED:<id>|keepalive:<reason>`,
+> |   nothing killed.
+> | - The record is deleted only after a strict read confirms the pane is gone;
+> |   otherwise `DROP_FAILED:<id>|kill:unverified` (or `|kill:pane not verified
+> |   gone (…)`) keeps the record and capture.
+> | - The viewer's / monitors' drop outcome never says "dropped" when the sessions
+> |   store is unreadable, missing or blank; after the observe ceiling it says
+> |   "drop outcome unknown — sessions store unreadable".
+> | 
+> | Already updated by t2495 (stay consistent with these): the `drop` row in
+> | website/content/docs/development/framework-session.md and the "Dropping…"
+> | paragraph in website/content/docs/tuis/frozenagent/how-to.md.
