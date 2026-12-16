@@ -261,3 +261,80 @@ t2470 items.
 ### Planned mitigations
 - timing: pre-phase | name: help_covers_sitrep_lines | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: sitrep misreading protocol lines after its copy is removed | desc: Contract test that the command help covers every line meaning the sitrep skill states today
 - timing: post-phase | name: live_closing_block_check | type: test | priority: low | effort: low | inline_risk: low | added_complexity: low | addresses: layout variation of the agent-composed block | desc: Follow the new closing-block section for a member and a non-member and compare with the template
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-15 20:10)
+- **Requested by user:** six review concerns, verified and fixed: (1) the
+  resolver's task-id grammar disagreed with `lib/cross_repo_notation.py` and a
+  `trail-ui#42` ref was read as a handle; (2) headless Step 2a fell through to
+  the attended questions; (3) the closing block attributed a parent's trail wave
+  to the child; (4) the help overstated the unset-`project.name` behaviour;
+  (5) the human-format membership lookup ran even with no `IN_TRAIL:` line;
+  (6) `--help | head -1` in the test raised broken-pipe errors.
+- **Changes made:** canonical `[a-z0-9_-]+#` grammar and task-id-before-handle
+  order in `aitask_trail_depth.sh`, with a ref-by-ref parity loop against the
+  gatherer; self-contained headless branch (no questions, scope fixed to task
+  only, never show/refresh); the block groups by handle but lists each archived
+  id with its own wave (`archived: t<id> wave N`); exit-3 rule in
+  `READER_PROTOCOL` plus a test; human lookup only after an `IN_TRAIL:` line,
+  titles matched by handle; help output captured whole in the test.
+- **Files affected:** `.aitask-scripts/aitask_trail_depth.sh`,
+  `.aitask-scripts/lib/trail_gather.py`, `.claude/skills/aitask-trail/SKILL.md.j2`,
+  `.claude/skills/task-workflow/workflow-end.md` (+ remote prerenders),
+  `website/content/docs/commands/trail.md`, tests and goldens.
+- **Concern resolutions:** (4) fixed on `commands/trail.md` Details and in
+  `READER_PROTOCOL`.
+
+### Change Request 2 (2026-12-16 09:00)
+- **Requested by user:** (1) the exit-3 wording overgeneralized to every verb:
+  `next`/`drift` fetch the trail before the config check; (2) the partial-scan
+  disclosure existed only in the attended branch.
+- **Changes made:** help and docs now say `member-of` checks the config first
+  while `next`/`drift` fetch the trail first (runtime unchanged; a test pins
+  `ERROR:artifact_unresolved` exit 0 for both); the partial-scan rule moved
+  before the headless/attended split, pinned for all three profiles.
+- **Files affected:** `.aitask-scripts/lib/trail_gather.py`,
+  `.claude/skills/aitask-trail/SKILL.md.j2`, `website/content/docs/commands/trail.md`,
+  `tests/test_trail_membership.py`, `tests/test_trail_skill_contract.sh`, goldens.
+- **Concern resolutions:** (1) fixed on `commands/trail.md` Details.
+
+## Final Implementation Notes
+- **Actual work done:** as planned. `critical-path --open-members` (stored
+  order via the pure `trail_critical_path.stored_order`, `TITLE:` line,
+  `--highlight` output byte-identical); `membership --format human` with
+  `TrailRef.title`; the reader protocol moved out of the module docstring into
+  `READER_PROTOCOL`, printed by the new `protocol` verb and by `ait trail --help`
+  (the single owner; sitrep `>d` now points to it). New `aitask_trail.sh`
+  (`member-of` / `next` / `drift` / `--help`), routed as `ait trail`, on the
+  update-check skip list, allow-listed at all five touchpoints plus `./ait trail`.
+  `aitask_trail_depth.sh` refuses non-id bare tokens (`ERROR:not_a_task_id`).
+  The aitask-trail skill checks membership before creating. `workflow-end.md`
+  gained `## Next in trail (Complete only)`, pointed to from task-workflow
+  Step 10 and pickrem Step 10, excluded by pickweb. Website: new
+  `commands/trail.md`, updates to the command index, the skill page and the
+  implementation-trails workflow.
+- **Deviations from plan:** the schema already requires entry positions to rise
+  in document order, so the stored-order fixture stores 102, 101, 100 instead
+  of shuffling positions. Review rounds changed the block header to
+  `archived: t<id> wave N` and made headless Step 2a self-contained (above).
+- **Issues encountered:** the first full Python run lost its private TMPDIR
+  mid-run (every later test failed with `FileNotFoundError`); the re-run gave
+  14,891 passed and 9 failed, and those 9 (monitor shared-option stream and a
+  sitrep-focus timing control) pass when run alone, next to another session's
+  uncommitted monitor edits. I skipped the doc-review `--mark-presented` step
+  once and re-issued the approval prompt after recording it.
+- **Key decisions:** the user chose the first five unfinished members in stored
+  order regardless of the archived task's position; existing cross-repo probe
+  timing accepted; latency work deferred; two shadow concerns declined. t2470
+  item 6 is settled here: `ait trail --help` is the protocol owner.
+- **Documentation review:** commands/trail.md level=ok prose=ok
+  reader=not-run(not-beginner) claims=ok; commands/_index.md level=findings:1
+  (no `depth`, pre-existing, left as is) prose=ok reader=not-run(untagged)
+  claims=ok; skills/aitask-trail.md and workflows/implementation-trails.md
+  level=ok prose=ok reader=not-run(not-beginner) claims=ok;
+  aidocs/framework/sitrep.md level=findings:1 (aidocs carry no reader level,
+  left as is) prose=ok reader=not-run(untagged) claims=ok.
+- **Upstream defects identified:**
+  - `.claude/skills/aitask-trail/SKILL.md.j2:360 — the "Bare invocation" bullet of Step 2a asks "What should this trail cover?" with AskUserQuestion under the headless (remote) profile too; only the task-id bullet was made headless-safe here`
+  - `tests/run_all_python_tests.sh — a full-suite run's private TMPDIR (/tmp/ait_pyrun__*) disappeared mid-run on 2026-12-15, failing every later test with FileNotFoundError; cause not established (possibly a concurrent guarded run reclaiming it via tests/lib/tmpdir_guard.sh)`
