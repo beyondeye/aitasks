@@ -61,3 +61,19 @@ Give the ledger half a way to recognise a re-plan in progress. Two candidates:
 
 The phase is advisory, so any change must keep the anti-gating rule in
 `aidocs/framework/shadow_agent.md` ("Phase detection (advisory)").
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2536** id=2026-12-16T17:27:28Z.a4bd7080d79b59647488b518 from=t2536 from_verified=yes at=2026-12-16T17:27:28Z base=3d8e5ae9021c942d46ec07d40fa5bb38335279f7 base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2536 (landed in 3d8e5ae90), which changed two functions t2285 plans to edit. Tree-relative claims are as of that commit.
+> | 
+> | 1. `lib/workflow_phase.py:phase_from_ledger_text` now refines the ledger phase after `gl.resume_point_from_text`:
+> |    - POSTIMPL whose `review_approved` pass predates the latest `review_requested` pass (`gl.review_approval_stale_from_text`) reads as IMPLEMENT;
+> |    - IMPLEMENT with a fresh review request (`gl.review_requested_from_text`) reads as REVIEW.
+> |    A comment there says any rule that turns IMPLEMENT into PLAN (such as your deferred-plan marker rule) belongs BEFORE this refinement; otherwise a re-planning task with an old request could show REVIEW.
+> | 2. `REVIEW` is a new `PHASES` member and a display refinement of IMPLEMENT: consumers that branch on stage use `workflow_phase.stage_of()` (`PHASE_STAGE = {"REVIEW": "IMPLEMENT"}`); `resume_point` stays 3-state.
+> | 3. `lib/gate_ledger.py` gained, near the review section: `OBSERVATION_GATES`, `_review_cycle`, `review_hold_from_text`, `review_requested_from_text`, `review_approval_stale_from_text`, and `TaskGateState` fields `review_requested` / `review_hold` / `review_approval_stale`. If you add a reader next to `read_active_gates_profile_from_text`, expect nearby hunks from this landing when rebasing.
+> | 4. `phase_from_screen` / `_QUESTION_HEADER_RE` now also accept Claude Code 2.1.348's `Ask · <Header>` widget, re-join wrapped `│` gutter lines, and pick the last anchor in reading order; `GateSummaryCache.phase_for` strips ANSI before composing when the pane awaits input.
+> | 5. Follow-up t2563 (low) proposes deriving resume point and review cycle from one history parse in `phase_from_ledger_text`; it names t2285 as the coordinating task.
