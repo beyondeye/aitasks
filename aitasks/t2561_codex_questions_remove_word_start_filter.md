@@ -11,8 +11,9 @@ active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2281
+implemented_with: codex/gpt6_2_sol
 created_at: 2026-12-16 16:59
-updated_at: 2026-12-16 17:02
+updated_at: 2026-12-16 17:27
 ---
 
 ## Goal
@@ -35,3 +36,10 @@ During t2551's manual-verification prompt, the user answered `no` to the choices
 - Cover the general rule with cases such as `no merg` matching “No merge” and `star+t imp` matching “Star+t implementation”. A unique prefix can now select “Notify the team” from `no` or “Approve now” from `approve no`. Document this consequence of full filter removal.
 - When both “No, skip” and “Notify the team” are offered with unrelated IDs, `no` is ambiguous and leaves the question pending. Unmatched extra words, typos and missing non-filler words still fail. For example, `do delete` cannot select “Do not delete branch”.
 - Update the obsolete refusal expectations and run the matcher and MCP suites in `tests/test_aitask_questions.py` and `tests/test_aitask_questions_mcp.py`.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-16T15:27:35Z status=pass attempt=1 type=human
+>
+> Note: approval:1be73f1c4c86478e9d1f7bfa1ac78417:77d5370c62740a0d
