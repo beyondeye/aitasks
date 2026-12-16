@@ -5,6 +5,10 @@ depends: []
 issue_type: bug
 status: Implementing
 labels: [codexcli, codeagent, codex_questions]
+active_gates: [risk_evaluated]
+active_gates_filtered: []
+active_gates_profile: fast
+active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 premise_baseline: f7f06a2a43b9d0ba7bfaed5210959acd5d28540f @ 2026-12-16 09:39
 file_references: [.aitask-scripts/aitask_questions/server.py, tests/test_aitask_questions_mcp.py]
 assigned_to: dario-e@beyond-eye.com
