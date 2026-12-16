@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 1343
+implemented_with: claudecode/fable5_2
 created_at: 2026-12-16 17:02
-updated_at: 2026-12-16 19:04
+updated_at: 2026-12-16 23:39
 ---
 
 ## Context
@@ -58,3 +59,8 @@ Resolve the actual destination independently of the actor. Test the shared root 
 If the parent split is incomplete, use this direct chat request before doing child work.
 
 > Recover the t2554 split directly from aiplans/p2554_live_agent_edit_attribution_and_comment_policy.md without picking a child. Reconcile the approved child table only.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-16T21:39:17Z status=pass attempt=1 type=human
