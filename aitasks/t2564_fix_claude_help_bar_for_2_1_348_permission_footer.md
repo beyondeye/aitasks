@@ -3,12 +3,13 @@ priority: medium
 effort: low
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [gates, minimonitor, task_workflow, aitask_board]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2536
 followup_kind: upstream_defect
 created_at: 2026-12-16 19:23
-updated_at: 2026-12-16 19:23
+updated_at: 2026-12-16 19:31
 ---
 
 ## Origin
