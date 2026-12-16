@@ -9,39 +9,30 @@ plan_verified:
   - codex/gpt6_3_astra @ 2026-12-16 17:16
 ---
 
-# Explain decisions in comments across all distributed agent instructions
+# Keep task IDs out of source comments that attribute edits
 
-Independent of capture and the other children. In the motivating monitor example a task tag suggested a writer, but a copied comment, deletion or unrelated reference cannot establish authorship. Keep comments that explain decisions. Preserve the framework's source traces and commit tags. t1478 owns missing-CLI regeneration issues and t1757 owns wider instructions drift. Neither is a prerequisite for this targeted change.
+## Rule to distribute
 
-Parent task `aitasks/t2554_live_agent_edit_attribution_and_comment_policy.md` and approved design `aiplans/p2554_live_agent_edit_attribution_and_comment_policy.md`. This child has no prerequisites.
+When implementing a task, omit its ID from new or edited source-code comments
+that label or attribute the edits. For example, omit `// t1234: Handle empty input`
+and `// Added by t1234`. Record the task ID in the commit message using the
+existing format.
 
-## Scope and files
+## Scope
 
-- `seed/aitasks_agent_instructions.seed.md` is the canonical shared guidance. Put the compact policy and example here once.
-- `aidocs/framework/code_conventions.md` explains the rationale and required help-source exception. Align the hand-maintained `CLAUDE.md` section without adding a managed block.
-- Refresh the managed portions of `AGENTS.md`, `.codex/instructions.md` and `.opencode/instructions.md` through the existing assembly path. Preserve agent-specific text.
-- `tests/test_agent_instructions.sh` should exercise real shared seed text in a disposable project as well as the existing fixture.
-
-## Existing interfaces
-
-Use `assemble_aitasks_instructions`, `insert_aitasks_instructions`, `update_claudemd_git_section` and `update_agentsmd` in `.aitask-scripts/aitask_setup.sh`. Read the current help source-trace rule and markerless CLAUDE.md exception first.
-
-This checkout has no installed instruction seeds under `aitasks/metadata/`, so assembly reads `seed/`. The three managed files match that output. In installed projects metadata takes precedence. An upgrade must refresh that copy before setup can distribute new guidance. Keep this repository's CLAUDE.md markerless.
+The user narrowed this child to task-ID tagging during plan review. Leave general comment style, existing source traces, historical cleanup and `aidocs/framework/code_conventions.md` unchanged. This child is independent of edit capture.
 
 ## Implementation
 
-1. [ ] Compare the shared seed, installed metadata seed and all managed blocks. Identify the setup source for each agent. Reuse the common seed and keep unrelated local or concurrent differences outside the change.
-2. [ ] Explain why, constraints, invariants and unusual tradeoffs. Prefer “Review is display-only because recovery has three states” over “t2536 added review”. Keep a task link if it leads to valuable reproduction or design evidence. Remove pure attribution only while touching that comment.
-3. [ ] Preserve mandatory help source references, the existing `<type>: <description> (tNN)` convention and task-data rules. Exclude automatic markers, stripping hooks, lint requirements and general historical cleanup.
-4. [ ] Extend `tests/test_agent_instructions.sh` with a disposable upgrade fixture. Use the existing pre-policy metadata fixture to generate old managed blocks in AGENTS.md, managed CLAUDE.md and both agent mirrors. Include project text above and below each block. Stage the real shared, Codex and OpenCode seeds under the fixture's `seed/`. Confirm assembly still reads old metadata and the old blocks lack the new policy.
-5. [ ] In an isolated subshell source `install.sh --source-only`, set `INSTALL_DIR` to the fixture and call `install_seed_codex_config` and `install_seed_opencode_config`. Compare the refreshed metadata seeds with their staged originals. Move the fixture's staging directory aside to model installer cleanup and prevent fallback from masking a missed copy.
-6. [ ] Run `update_agentsmd`, `update_claudemd_git_section` and the Codex/OpenCode assembly and insertion functions twice. Check each first result for one policy and example, removal of stale content, preserved project prose, correct agent-specific text and intact commit guidance. Compare complete files byte for byte after the second run. Review generated diffs before bringing only intended managed sections into the checkout.
+- [ ] Add the rule beside the commit format in `seed/aitasks_agent_instructions.seed.md` and in hand-maintained `CLAUDE.md`. Preserve the existing commit format and keep CLAUDE.md markerless.
+- [ ] Use the existing setup functions in `.aitask-scripts/aitask_setup.sh` in scratch to regenerate `AGENTS.md`, `.codex/instructions.md` and `.opencode/instructions.md`. Review diffs and bring back only the new rule.
+- [ ] Extend `tests/test_agent_instructions.sh` with one disposable project using the old fixture metadata and four old managed blocks surrounded by project text. Stage the real instruction seeds under `seed/`. Check that the old metadata still takes precedence and the rule is absent.
+- [ ] Source `install.sh --source-only` in a subshell with `INSTALL_DIR` set to the fixture after sourcing. Run `install_seed_codex_config` and `install_seed_opencode_config`. Check that the installed shared seed matches the real one and move the fallback directory aside.
+- [ ] Run `update_agentsmd`, `update_claudemd_git_section` and the Codex/OpenCode `assemble_aitasks_instructions` and `insert_aitasks_instructions` calls twice. Assert that each file gets the task-ID rule once, retains project text and the applicable agent instructions, and remains byte-identical on the second run.
 
 ## Verification
 
-- Run `bash tests/test_agent_instructions.sh` and `git diff --check`. Assert the policy is present once per assembled agent, even on a second update.
-- Verify in scratch that skipping the shared metadata refresh fails the upgrade check. Exercise the seed helpers and setup writers locally without downloading a release or installing CLIs.
-- Inspect the example in a managed installation and hand-maintained CLAUDE.md. Check that text outside the managed markers, commit formats and required help source traces survive.
+Run `bash tests/test_agent_instructions.sh` and `git diff --check`. In scratch, confirm the upgrade check fails if the shared seed refresh is skipped. Inspect the two examples and the existing `<type>: <description> (tNN)` format in the resulting instructions, including this repository's CLAUDE.md.
 
 ## Risk
 
@@ -53,4 +44,4 @@ This checkout has no installed instruction seeds under `aitasks/metadata/`, so a
 
 ## Completion
 
-At review distinguish measured outcomes, exclusions and untested cases. Record decisions and deviations in the final notes. Follow task-workflow Step 9 for gates, merge if applicable, cleanup and archival. Leave other children and the parent active.
+Record results in the final notes after review. Follow task-workflow Step 9 for gates, cleanup and archival of this child only.
