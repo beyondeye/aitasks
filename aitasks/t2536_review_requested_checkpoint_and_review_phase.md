@@ -11,8 +11,9 @@ active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-14 18:04
-updated_at: 2026-12-14 18:06
+updated_at: 2026-12-16 10:30
 ---
 
 ## Context
@@ -131,3 +132,8 @@ folded in:
 - Tests cover: ledger-derived REVIEW, the live-prompt REVIEW, the
   reopened-plan / stale cases, the filter stop, and consumers falling back to
   IMPLEMENT behaviour for REVIEW.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-16T08:30:23Z status=pass attempt=1 type=human
