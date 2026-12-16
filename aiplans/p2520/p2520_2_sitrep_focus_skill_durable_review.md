@@ -5,6 +5,8 @@ Sibling Tasks: aitasks/t2520/t2520_1_*.md
 Archived Sibling Plans: aiplans/archived/p2520/p2520_*_*.md
 Base branch: main
 Output branch: main
+plan_verified:
+  - claudecode/opus5_5 @ 2026-12-16 18:41
 ---
 
 # t2520_2 — `>a` stores its findings and resumes (skill text, contract tests, docs)
@@ -12,278 +14,396 @@ Output branch: main
 ## Context
 
 Skill side of t2520 (parent plan `aiplans/p2520_sitrep_focus_long_capture_budget.md`,
-approved 2026-12-14). `t2520_1` added `ait sitrep focus note | notes | locate`,
-the `NOTED:` line of `focus show` and the lock around the coverage ledger. This
-child makes the `>a` text use them: findings are stored per chunk, a
-broken-off read resumes from the stored cursor, the batch is built from the
-stored list page by page, passage checks go through `locate`, and the
-long-read question moves to 512 KiB of unread output.
+approved 2026-12-14). `t2520_1` (archived) added `ait sitrep focus note | notes |
+locate`, the `NOTED:` line of `focus show` and the lock around the coverage
+ledger. Today `>a` keeps its "running list of findings" only in the session, so a
+compaction partway through a typical capture (median 208 KiB, 40% over 256 KiB,
+max 1.26 MB) loses every finding. This child makes the `>a` text use the new verbs:
+findings are stored per chunk, a broken-off read resumes from the stored cursor,
+the batch is built from the stored list page by page, passage checks go through
+`locate`, and the long-read question moves to 512 KiB of unread output.
 
 Decisions already taken with the user (do not reopen): the draft batch stays in
 the session (a break redoes reconciliation only); no trailing-padding trim; one
 approval for the whole batch; exact evidence ranges.
 
-Read first: `aidocs/framework/sitrep.md`,
-`aidocs/framework/skill_authoring_conventions.md`,
-`aidocs/framework/stub-skill-pattern.md`. Before the docs:
-`aidocs/framework/documentation_conventions.md` and
-`aitasks/metadata/doc_update_guide.md`. Check `t2520_1`'s archived plan
-(`aiplans/archived/p2520/p2520_1_*.md`, Final Implementation Notes) and this
-task's note inbox for any deviation from the wire below; the code's header
-grammar in `.aitask-scripts/lib/sitrep_focus.py` is authoritative.
+Authoritative wire: the header of `.aitask-scripts/lib/sitrep_focus.py` (lines
+43–186), which matches the Design below plus the deltas in "Plan verification".
 
-## Design
+## Plan verification (2026-12-15, before implementation)
 
-One file beside the coverage ledger, `<capture.txt>.findings`, bound to the
-capture digest and instance like `.reviewing`; `drop`/`purge` remove it with the
-capture directory. It holds the **analysed-through cursor** and the findings
-(range + text), append-only, numbered 1..count. `complete`, `read`, `retain` and
-`harvest` are **unchanged**.
+Checked against the code, t2520_1's archived plan (Final Implementation Notes,
+Post-Review Changes) and this task's three inbox notes (acknowledged). The
+design holds; these deltas are folded into the steps below:
 
-**Analysed-through cursor ≠ the ledger's.** The ledger credits a chunk when it was
-*delivered*; a compaction between delivery and noting would make a ledger-based
-resume skip that chunk's findings. Resume starts at the findings file's `through`
-(never past the ledger's served prefix); at most the un-noted chunk is read again.
-(Deliberate deviation from the task text; recorded in the docs.)
+1. **Outcomes after a delivered chunk / before a note writes** (note 1):
+   `focus read` may end `FOCUS_STALE` (exit 3) or `FOCUS_REFUSED` (exit 1)
+   **after** `CHUNK_END:`; `focus note` may end the same way before writing.
+   Skill rule: discard that chunk (nothing was credited or noted) and restart
+   from step 1. The existing text "a `FOCUS_REFUSED:` line → report it and stop"
+   is narrowed to a refusal with **no** chunk before it.
+2. **`findings_unreadable`** (note 2): `note`/`notes` can end
+   `FOCUS_FAILED:<id>|findings_unreadable:<err>` (exit 1) and `show` prints
+   `NOTED:unreadable`. The stored findings may be intact: stop and report, never
+   start over with `note --after none`. `FINDINGS_DISCARDED` / the
+   `findings_discarded:` warn keep their meaning (contents read and malformed or
+   for other bytes → the next `note --after none` replaces them).
+3. Finding text also refuses U+2028/U+2029 (`text_control`); `pointer_unreadable`
+   covers more causes (same single reason). No skill change beyond naming them.
+4. **A chunk with no findings cannot use the heredoc.** `split_lines(b"\n")` is
+   one empty line → `bad_finding|…|range`. So a fifth example block,
+   `focus-note-none` (no `--findings-file`), is the "nothing found in this chunk"
+   form; `focus-note` keeps the heredoc.
+5. A finding must end at or before the note's `--through`: a whole-line range
+   needs `b < n` of `through=L<n>:<off>`. A finding is **never deferred** to a
+   later note (see review round 1, concern 1): in the line a chunk ends inside it
+   is saved as its served segment.
+6. `complete`'s refusal handling stays in one place (step 5(d)), unchanged (note
+   3: t2544 owns any change to `complete`).
+7. Extra doc page: `website/content/docs/workflows/sitrep.md` ("Review a frozen
+   agent before dropping it", step 2) says a declined review "reads the output
+   again" — no longer true (the closed findings list is folded again, nothing is
+   re-read).
+8. g1d and g2g also check a passage with `grep` on the capture file; they move to
+   `focus-locate` with g2b, since step 6 now checks passages that way.
 
-**One lock, compare-and-swap.** `note` holds `<capture.txt>.focus.lock`
-(`fcntl.flock`, bounded wait, default 10 s, `AITASK_SITREP_FOCUS_LOCK_TIMEOUT`;
-timeout → `FOCUS_REFUSED:busy_review:<id>`) across its read-modify-write, and
-names the cursor it continues from (`--after`); a mismatch is refused and writes
-nothing. So two sessions can neither lose each other's findings nor interleave.
-**The ledger's read-modify-write (`add_served`) takes the same lock**, so two
-concurrent `read`s can no longer drop each other's coverage; a lock timeout
-there is the existing `FOCUS_WARN:<id>|ledger_unwritable:busy` (chunk served,
-not credited). The chunk is still delivered before the lock is taken. Test seam
-`AITASK_SITREP_FOCUS_PAUSE_FIFO` + `AITASK_SITREP_FOCUS_PAUSE_AT=<note|ledger>`
-(pause inside the lock after the state read; the `<fifo>.reached` protocol of
-`sitrep_harvest`).
+## Plan review round 1 (2026-12-15) — concerns and resolutions
 
-**Passage checks no longer depend on what the session remembers.** Today step
-5(b) and step 6 check a candidate item's `capture:` passage "against what step 4
-read". A resumed session starts at `through=eof` with no transcript text, so a
-new read-only verb `locate` answers that question from the bound capture.
+All five were checked against the code and are valid.
 
-### Wire (added to the `lib/sitrep_focus.py` header grammar)
+| Concern | Verified | Resolution |
+|---|---|---|
+| Split-line findings (high) | Valid. With "note it with the next chunk", a note advances `through` past a finding seen inside a partly served line; the resumed read starts after it, so a break loses it and `complete` still succeeds (it does not read findings). | Step 4: a finding is saved **in the note of the chunk where it was seen, never later**. Inside the line the chunk ends in, it is given as the served segment `L<n>@<s>-<e>` (bounds from the segment lines); one that spans whole lines into that line becomes two findings (whole lines + segment). `beyond_through` → narrow to what was served, never defer. A later chunk may add its own part. New regression **g1l** (below), with a pre-fix control. |
+| First-page count (high) | Valid. `notes --from` pages a discarded list as an empty one (`of=0`, `eof`) with no discard line (t2520_1's noted deviation), and the old rule only compared pages with each other. | Step 5: bind `of=` on **every** page, the first included, to `count=` of the closed metadata read. A mismatch → re-read the metadata once and restart the fold from finding 1; a second mismatch, or a list no longer `state=closed` → stop, review not done, no approval. g1j exercises a list emptied after the metadata read. |
+| Refusal precedence (high) | Valid: `note`'s own reasons all print `FOCUS_REFUSED:<reason>\|…` (`sitrep_focus.py:1219-1259`, `main` 1748). | One refusal table in step 4, keyed on the first token after `FOCUS_REFUSED:`: `stale_cursor`, `bad_finding`, `not_served`, `busy_review`, `findings_full` → their own handling; `not_after` → terminal (stop, not done, report — the skill only sends the chunk's own `next=`, so it means a mistake or another writer). **Any other reason** (`live:`, `in_flight:`, `capture_missing:`, `not_found`, `foreign:`, … — a binding or record refusal) → the record moved: discard the chunk, restart at step 1. `FOCUS_STALE` (exit 3) → the STALE rule. Step 1's paragraph points at this table instead of a blanket rule. |
+| Multiple ranges per proposal (medium) | Valid: `retain` takes one range; the examples attach one `capture:`. The writer accepts several `  - capture:` lines under `- sources:` (the harvest writes four; `_parse_context_body`, `sitrep_todo.py:581`), bounded by `MAX_CONTEXT_BYTES` 2000. | Step 5: a proposal keeps every finding range it folded, separately (merging only ranges that overlap or touch, never across a gap). On write: one `retain` per range, and the item carries one `  - capture: <pointer>` line per range, in capture order, within the writer's context byte budget (round 2 replaced a fixed pointer cap with the measured budget). Identity (5(b)): **every** `capture:` pointer of a candidate locates (`found=` ≥ 1). Step 6: each pointer is checked on its own; the item is listed with the pointers found. g1i folds a two-range proposal across pages. |
+| g1k order (medium) | Valid: the replacement capture has no credited coverage, so a note before reading it is `not_served\|…\|served=L1:0`. | g1k: re-bind, harvest, read the first chunk, **then** `note --after none` → `FOCUS_WARN findings_discarded:digest` + `FOCUS_NOTED`, and the page shows only the new findings; then the missing-coverage check. |
 
-Both verbs take `<id> --instance T --digest D`, resolve/snapshot/bind like `read`;
-`note` re-snapshots and `check_bound` after the write.
+## Plan review round 2 (2026-12-15) — concerns and resolutions
 
-```
-note <id> … --after <L<n>:<off>|none> --through <L<n>:<off>|eof> [--findings-file <path|->]
-  input: one finding per line "<range> <text>"; <range> = L<a>-L<b> | L<n>@<s>-<e>
-  FOCUS_WARN:<id>|findings_discarded:<digest|instance|unreadable>
-  FOCUS_NOTED:<id>|through=<T>|added=<k>|count=<total>
-  refusals (exit 1, nothing written):
-    stale_cursor|noted=<P>              --after is not the recorded cursor
-    not_after|through=<T>|noted=<P>     not_served|through=<T>|served=<S>
-    bad_finding|<line>|<range|out_of_range|beyond_through|text_empty|text_control|text_too_long|not_utf8>
-    findings_full|<count|bytes>|<have>|<limit>      busy_review:<id>
-  FOCUS_FAILED:<id>|findings_unwritable:<err>;  FOCUS_RANGE (exit 2): invalid --through
+Both checked against the code and valid.
 
-notes <id> …                                   METADATA ONLY
-  [FINDINGS_DISCARDED:<id>|<digest|instance|unreadable>]
-  FINDINGS:<id>|through=<L<n>:<off>|eof|none>|count=<k>|bytes=<list bytes>|remaining=<unread capture bytes>|state=<open|closed>
-notes <id> … --from <k> [--max-findings N]     ONE PAGE
-  FINDINGS_PAGE:<id>|from=<k>|of=<count>
-  FINDING:<k>|<range>|<text>                   numbered contiguously from <k>
-  FINDINGS_END:<id>|rows=<n>|next=<k+n>  |  FINDINGS_END:<id>|rows=<n>|eof
-  1 ≤ from ≤ count+1 (count+1: an empty eof page), else FOCUS_RANGE (exit 2)
+| Concern | Verified | Resolution |
+|---|---|---|
+| Evidence budget (medium) | Valid: `_validate_context` (`sitrep_todo.py:1186`) measures the whole entry, `"\n".join(entry.body_lines(1))` in UTF-8, against `MAX_CONTEXT_BYTES` 2000. A 400-character background (`MAX_BACKGROUND` counts characters) can be 1200 bytes, so no pointer count is safe. | Drop the 16-pointer cap. Before the question, each item's exact context body is measured in bytes, as the writer does (lines joined by newlines, no final one; pointer lengths are known in advance: `sources/<16 hex>.txt#L1-L<k>`, `k` = the range's line count, `1` for a segment). New example `context-bytes` (the same body as `focus-item`, counted in the writer's spelling — see round 3). Over 2000: shorten the background first; ranges that still do not fit are **named in the question as not attached** (capture order kept for the ones that fit), so the approved batch is exactly what is written. Test (in g1i): with a 400-character CJK background, the example's byte count matches the writer: the largest fitting set is accepted, one more pointer is refused with `context entry is N bytes`, and N equals the example's count. |
+| Completed review with unreadable findings (medium) | Valid: `show` prints `REVIEWED:` and `NOTED:` independently; the done path (5(e) + 6) never reads findings, and a directory at the findings path gives `REVIEWED:done` + `NOTED:unreadable`. | Step 1 order: `REVIEWED:done` first → the done path as today; a `NOTED:unreadable` beside it is reported in step 6 ("the saved findings cannot be read; left as they are") and nothing rewrites them. `NOTED:unreadable` stops only an unfinished review (`REVIEWED:no` / `stale`). Test in g2d (the direction-resume flow): after `complete`, a directory is put at R2's `.findings`; `show` reads both lines; `route_step1` (a helper mirroring step 1's order) gives `done_path`; the done path's `situation` write still clears the text; the directory is untouched. Control: a `REVIEWED:no` record with the same directory routes to `stop`. |
 
-locate <id> … --pointer <sources/<16 hex>.txt#L<a>[-L<b>]>     READ-ONLY, one line
-  FOCUS_LOCATED:<id>|<pointer>|found=<n>|first=<L<a>-L<b> | L<n>@<s>-<e>>     (n ≥ 1; n is capped at 9, shown `9+`)
-  FOCUS_LOCATED:<id>|<pointer>|found=0
-  refusals: pointer_unreadable|<pointer>   (no retained file, or the range is past its end)
-            empty_passage
-  The passage is those lines of the retained file in THIS store, compared line by
-  line (line content, split on "\n" like everywhere else). Only two kinds of
-  match are eligible, and only eligible ones are counted and reported:
-    whole lines   capture lines n..n+k-1 are byte-equal to the passage's k lines
-                  → L<n>-L<n+k-1>. Always eligible.
-    one segment   the passage sits inside ONE capture line at [s, e), both on
-                  unit boundaries, and is not that whole line → L<n>@<s>-<e>.
-                  Eligible only when the passage is exactly one line that is
-                  NOT newline-terminated in the retained file — the form
-                  `retain <n>@<s>-<e>` stores (`slice_lines` keeps terminators,
-                  so a whole-line retain is terminated).
-  So a retained line `ready` is never "found" inside `not ready`. `first` is the
-  earliest eligible match in capture order. A passage whose lines are all empty
-  is `empty_passage`. Known edge, stated: a capture's unterminated LAST line,
-  retained whole, is stored unterminated and is therefore also tried as a
-  segment; `locate` is one of the three identity conditions, never the only one.
+## Plan review round 3 (2026-12-16) — concern and resolution
 
-show: one new line after COVERAGE
-  NOTED:<count>|through=<L<n>:<off>|eof|none>
-```
+| Concern | Verified | Resolution |
+|---|---|---|
+| `context-bytes` measures the wrong spelling (medium) | Valid: the writer measures `"\n".join(entry.body_lines(1))` (`sitrep_todo.py:1186`), and `direction_key(1)` is `LEGACY_DIRECTION_KEY = "theme"` (line 177/180), 4 bytes shorter than the `direction` key the input carries, so a raw `wc -c` overcounts by 4. `--check-only` is internal to `lib/sitrep_todo.py` (`aitask_sitrep_todo.sh` `precheck`, line 432); no public verb exposes it, and a direct `lib/` call is not on any permission allowlist. | Measure the canonical representation directly: the `context-bytes` example rewrites the key the way the writer measures it before counting — `printf '%s' "$(sed 's/^- direction: /- theme: /' <<'SITREP_CTX' … SITREP_CTX)" \| wc -c` (`$( )` drops the final newline, as the writer's join has none; portable, no `sed` end-of-file newline question). The body is the canonical writer input (single spaces in `origin`, `related` spelled `c<N>, c<M>`, no empty `related:` line), so its bytes equal `body_lines(1)`'s. Test (g1i) on **both sides of the real limit**: pad the CJK background with ASCII until `context-bytes` reads exactly 2000 → `focus-item` accepted; one more byte (2001) → refused (exit 2) with `context entry is 2001 bytes`; and a third body's refusal N equals its `context-bytes` count. Round 4: the fixture keeps the background ≤ 400 characters on both sides (16 pointer lines + a mixed CJK/ASCII background with headroom; both lengths asserted), since `MAX_BACKGROUND` is checked first. |
 
-Rules:
-- `--through` is a valid `read` cursor (the `cmd_read` bound / `is_boundary` rule,
-  factored into one shared function), after `--after`; every byte before it is
-  covered in the ledger (`served_prefix(snap)`: first uncovered position, same
-  rules as `coverage`; `eof` needs full coverage, or the empty capture's eof
-  entry). `through=eof` closes the list: numbers are stable from then on.
-- A finding's range is in bounds, on unit boundaries, entirely before `through`.
-  Text: UTF-8, one line, non-empty, no C0/DEL/C1, ≤ 500 bytes.
-- **Bounded by construction.** ≤ 2000 findings and ≤ 131072 bytes of finding rows
-  (`findings_full`). That total is what one reconciliation pass can hold, so the
-  list can never outgrow the session that has to fold it.
-- **Pages.** A page ends at its row budget (default 100, 1..500) or at a fixed
-  ceiling of 24576 row bytes, whichever comes first; rows are never cut, and a
-  page always holds ≥ 1 row when one is left (a row is ≤ 560 bytes).
-- **Every page is verifiable.** Header and footer present; `from=` equals the
-  cursor asked; rows numbered contiguously from it; `rows=` equals the rows seen;
-  `next=` equals cursor+rows, or `eof` with cursor+rows = of+1; every page of one
-  pass carries the same `of`.
-- **Discards** are reported, never silent: a file for another digest or instance,
-  or an unreadable one, is ignored by the readers and replaced by the next
-  `note --after none`.
+## Design (unchanged; full wire in `lib/sitrep_focus.py`)
 
-### How the skill uses it (`>a`)
+- `<capture.txt>.findings`: analysed-through cursor + findings (range + text),
+  append-only, numbered 1..count, bound to digest + instance; `through=eof`
+  closes it. Its cursor is **not** the ledger's (ledger = delivered): resume at
+  the findings' `through`; at most the un-noted chunk is read again.
+- `note <id> … --after <L<n>:<off>|none> --through <L<n>:<off>|eof>
+  [--findings-file -]` → `FOCUS_NOTED:<id>|through=<T>|added=<k>|count=<n>`;
+  refusals `busy_review`, `stale_cursor|noted=<P>`, `not_after`,
+  `not_served|through=<T>|served=<S>`, `bad_finding|<line>|<why>`,
+  `findings_full|…`; `FOCUS_FAILED findings_unwritable|findings_unreadable`.
+- `notes <id> …` → `[FINDINGS_DISCARDED:<id>|<why>]` then
+  `FINDINGS:<id>|through=…|count=…|bytes=…|remaining=<bytes>|state=<open|closed>`.
+- `notes <id> … --from <k> [--max-findings N]` → `FINDINGS_PAGE:<id>|from=<k>|of=<n>`,
+  `FINDING:<k>|<range>|<text>`…, `FINDINGS_END:<id>|rows=<r>|next=<k+r>` or `|eof`.
+- `locate <id> … --pointer sources/<hex>.txt#L<a>[-L<b>]` →
+  `FOCUS_LOCATED:<id>|<ptr>|found=<n|9+>|first=<range>` or `found=0`; refusals
+  `pointer_unreadable|<ptr>`, `empty_passage`.
+- Limits: ≤ 2000 findings, ≤ 131072 row bytes; page ≤ row budget (default 100,
+  1..500) and ≤ 24576 row bytes.
+- **Page walk (= `walk_page` in `tests/test_sitrep_focus.py:1421`)**: header
+  `FINDINGS_PAGE:<id>|from=<cursor>|of=<of>`; footer present; rows numbered
+  `FINDING:<cursor>`, `<cursor+1>`, … ; `rows=` equals rows seen; `next=` equals
+  cursor+rows, or `eof` with cursor+rows = of+1; every page of one pass has the
+  same `of`.
 
-- **Step 1** reports `NOTED` with the other show lines.
-- **Step 4 (read).** `focus notes` metadata first. `through≠none` → a resumed
-  review: say so, cursor = `through` (`eof` → no read). `FINDINGS_DISCARDED` →
-  the list was for other bytes: start at 1. The long-read question is asked only
-  when the unread bytes (`remaining=`) exceed **512 KiB**: "Read the remaining N
-  KiB (about K reads)?". After each chunk passes the span walk and the ledger
-  check, `focus note --after <prev> --through <next|eof>` with that chunk's
-  findings (none is a valid note) **before** the next read. A finding is one
-  line naming something that may need an item, never a summary of the chunk.
-  Refusals: `stale_cursor` → another session noted: re-read the metadata and
-  continue from it; `bad_finding` → fix that line and resend;
-  `findings_unwritable` twice at one cursor, `findings_full` or `busy_review` →
-  stop before any proposal: the review is not done, and what was noted stays for
-  the next `>a`.
-- **`not_served|through=<T>|served=<S>` — repair, bounded.** `<S>` is the first
-  position whose coverage is missing. `<S>` at or after the `--after` cursor →
-  the chunk just read was not credited: read it once more, then note. `<S>`
-  before it → an earlier range lost its coverage: read from `<S>` forward to the
-  `--after` cursor again **noting nothing** (its findings are already saved; the
-  re-read only restores coverage), then send the same note. If `not_served`
-  then names the same `<S>` again, **stop**: the review is not done because
-  coverage cannot be recorded — report `<S>` and go to step 6. One repair pass,
-  never a loop.
-- **Step 5 (one batch, built from the stored list, page by page).** `focus notes`
-  metadata must read `state=closed`, else back to step 4. Then from finding 1,
-  ONE page at a time: walk it, fold each finding into the session's proposals
-  (the same work as a proposal → add its range; a later resolution or
-  cancellation → remove the proposal; already tracked → "covered by c<M>"; new
-  work → a new proposal carrying the finding's exact range; nothing to track →
-  nothing), checking against the current state as today. After a page is
-  folded only the proposals are needed. The question, the identity check, the
-  writes and `complete` stay as they are; a proposal's range is the finding's
-  (`L<a>-L<b>` → `retain --lines <a>-<b>`, `L<n>@<s>-<e>` → `<n>@<s>-<e>`).
-- **Page walk and retry.** A page that fails the walk above, or comes with a
-  truncation notice, is read again at the SAME cursor with half the row budget
-  (100, 50, … 1). A failure at one row → stop: the review is not done, and no
-  approval is asked from an incomplete list.
-- **Session break rule.** When the context no longer holds the bound
-  ID/INSTANCE/DIGEST, the current chunk, or the proposals folded so far (a
-  compacted or resumed session): restart at step 1. Step 4 resumes at the stored
-  cursor and reads nothing twice; step 5 starts again at finding 1, because
-  proposals live only in the session. The approval is asked only by a session
-  that folded every page itself.
-- **Passage checks use `focus locate`, in every run** (new example
-  `focus-locate`). Step 5(b)'s candidate rule keeps its three conditions — the
-  origin names this agent's task or window, the passage is in THIS capture, the
-  background describes the same work — and the second one becomes
-  `found=` ≥ 1 from `locate`, in place of "find them in what step 4 read". A
-  same-titled candidate whose passage reads `found=0` is another capture's item
-  and stays distinct. Step 6's retained-passage list is checked the same way.
-- **Inventory wording stays conservative.** The inventory is complete only when
-  this run reached step 5 from a closed findings list with `COVERAGE` full (read
-  now or resumed), checked every candidate with `locate`, and the record has a
-  task or a usable window. The `REVIEWED:done` path and every early exit keep
-  today's "possibly saved (unverified)" / incomplete wording.
-- **Step 6** names the kept findings and the resume point when the review is not
-  done.
+## Implementation steps
 
-**Stated limit.** Reconciliation is redone after a break, and a review's findings
-are capped at 128 KiB. Storing the batch itself is the follow-up task below.
+### 1. `.claude/skills/aitask-sitrep/SKILL.md.j2` — `>a` (lines 348–676) and "Writing"
 
-## Implementation details
+- **"Writing (load-bearing rules)"** (line ~158): the `>a` write verbs become
+  `harvest`, `retain`, `note` and `complete`; add that `notes` and `locate` are
+  read-only.
+- **Intro paragraph**: "a full read of its capture" → "a full read of its
+  capture, with each part's findings saved as it goes".
+- **Step 1**: report `NOTED` with the other show lines. Order of the routing
+  bullets: `REVIEWED:done` first (the done path, unchanged; a `NOTED:unreadable`
+  beside it is only reported in step 6 — the saved findings cannot be read and
+  are left as they are); then `REVIEWED:stale` / `no` with `NOTED:unreadable` →
+  stop and report (the saved findings may be intact; never start over with
+  `--after none`); then `CAPTURE:…|missing`. The STALE rule
+  paragraph gains one pointer: a `FOCUS_REFUSED:` after a delivered chunk, or
+  from `note`, is handled by step 4's refusal table (its own reasons first; any
+  other reason means the record moved: drop the chunk, restart from step 1).
+  Add the **session break rule** here (it governs every later step): when the
+  context no longer holds the bound ID/INSTANCE/DIGEST, the current chunk, or
+  the proposals folded so far — a compacted or resumed session — restart at
+  step 1; step 4 resumes at the stored cursor, step 5 starts again at finding 1;
+  the approval is asked only by a session that folded every page itself.
+- **Step 4 (read)** — restructured, keeping `focus-read` and the span walk text:
+  - First `focus notes` (new example `focus-notes`):
+    `FINDINGS_DISCARDED` → say the saved list was for other bytes and start with
+    `--after none` from cursor `1`; `through=none` → fresh read from `1`;
+    `through=L<n>:<off>` → a resumed review: say so, cursor = that value;
+    `through=eof` → nothing left to read, go to step 5. `findings_unreadable` →
+    stop and report (as step 1).
+  - **Long capture**: replace the 256 KiB bullet. Ask only when `remaining=` is
+    above 524288 (512 KiB), once, before the next read: "Read the remaining N KiB
+    (about K reads)?" (N = remaining/1024 rounded up, K = N/24 rounded up) —
+    "Read it all" / "Not now". "Not now": step 6 reports the review as not done;
+    what is noted stays for the next `>a`.
+  - **Note every chunk before the next read**, after it passed the span walk and
+    the ledger check: `focus-note` (findings on stdin, quoted heredoc
+    `SITREP_FINDINGS`, `<FINDINGS>` placeholder) or `focus-note-none` when the
+    chunk had none. `--after` = the previous `through` (`none` for the first),
+    `--through` = the chunk's `next=L<n>:<off>` or `eof`.
+  - **What a finding is** (replaces the "running list" bullet; the look-for list
+    and the bannerless-capture sentence stay): one line `<range> <text>`, range
+    `L<a>-L<b>` or `L<n>@<s>-<e>` (byte offsets from the segment lines), text one
+    plain line ≤ 500 bytes, no control characters; it names something that may
+    need an item, never a summary of the chunk.
+  - **Save a finding with the chunk it was seen in — never later.** The note
+    advances the resume point past the chunk, so a finding left for a later note
+    is lost by a break. Its range ends at or before the chunk's end: inside the
+    line the chunk ends in, give the served segment `L<n>@<s>-<e>` (take `s` and
+    `e` from that line's segment bounds); a finding that runs from whole lines
+    into that line is two findings, the whole lines `L<a>-L<n-1>` and the
+    segment, each with the text. When the next chunk serves more of it, that
+    chunk's note may add its own part.
+  - **Refusal table — `focus read` after a chunk and `focus note`** (keyed on the
+    first token after `FOCUS_REFUSED:`; the specific reasons take precedence):
+    | reason | response |
+    |---|---|
+    | `stale_cursor\|noted=<P>` | another session noted: re-run `focus notes`, continue from its `through` |
+    | `bad_finding\|<k>\|<why>` | fix input line `<k>` and resend the same note; `beyond_through` → narrow the range to what was served (never drop or defer the finding) |
+    | `not_served\|…` | the bounded repair below |
+    | `busy_review:<id>`, `findings_full\|…` | stop before any proposal: not done; what was noted stays |
+    | `not_after\|…` | stop: not done (the skill only sends the chunk's own `next=`, so this is a mistake or another writer); report it |
+    | any other reason (`live:`, `in_flight:`, `capture_missing:`, `not_found`, …) | the record moved or changed state: discard the chunk (nothing was credited or noted), restart from step 1, which reports it |
+    `FOCUS_STALE` (exit 3) → the STALE rule. `FOCUS_FAILED:<id>|findings_unwritable:`
+    twice at one cursor, or `findings_unreadable:` → stop before any proposal
+    (never start over with `--after none` after `findings_unreadable`).
+  - **`not_served|through=<T>|served=<S>` — repair, bounded**: `<S>` at or after
+    `--after` → the chunk just read was not credited: read it once more, then
+    note. `<S>` before it → read from `<S>` forward, noting nothing, until a
+    chunk's `next=` reaches the `--after` cursor (or eof); then send the same
+    note. The same `<S>` again → stop: coverage cannot be recorded; report `<S>`,
+    go to step 6. One repair pass, never a loop.
+  - Exit-1 bullet: "no `CHUNK:` line and no `FOCUS_` line → read again"; "a
+    `FOCUS_REFUSED:` line with no chunk → report it and stop"; after a chunk →
+    the step-1 rule.
+- **Step 5 (one batch)** — new opening bullets before "Check each finding":
+  - **Fold the stored list, page by page.** `focus notes` must read
+    `state=closed`, else back to step 4; bind `<COUNT>` to its `count=`. From
+    finding 1, one page at a time (`focus-notes-page`, `<MAX_FINDINGS>` 100):
+    walk the page with **`of=<COUNT>` expected on every page, the first
+    included** (the walk rule above, with `of` fixed by the metadata, not by the
+    first page). An `of=` other than `<COUNT>` → the list changed since the
+    metadata read: re-read the metadata once and restart the fold from finding
+    1; a second mismatch, or a list no longer `state=closed` → stop, not done.
+    A failed walk otherwise, or a truncation notice → the SAME `--from` with half
+    the row budget (100, 50, … 1); a failure at 1 row → stop, the review is not
+    done, no approval from an incomplete list. Fold each finding into the
+    proposals: same work as a proposal → add its range to that proposal; a
+    later resolution or cancellation → drop the proposal; already tracked →
+    "covered by c<M>"; new work → a new proposal with the finding's exact range;
+    nothing to track → nothing. After a page is folded, only the proposals are
+    needed.
+  - **A proposal keeps every range it folded**, each exact: merge only ranges
+    that overlap or touch, never across a gap. On write, one `focus-retain` per
+    range (`L<a>-L<b>` → `--lines <a>-<b>`; `L<n>@<s>-<e>` → `--lines
+    <n>@<s>-<e>`), and the item carries one `  - capture: <POINTER>` line per
+    range, in capture order (the `focus-item`, `push` and `trail-watch` examples
+    show one; repeat the line). The question shows every range.
+  - **Context budget, checked before the question.** The writer refuses a
+    context entry over 2000 bytes, measured in UTF-8 over the whole entry
+    (background, origin, direction, sources, related). For each item, fill its
+    context body exactly as it will be sent — each pointer spelled
+    `sources/<16 hex>.txt#L1-L<k>` (`k` = the range's line count, `1` for a
+    segment; the hex is always 16 characters; `related` spelled `c<N>, c<M>`;
+    an empty `related:` line left out) — and measure it with the new
+    `context-bytes` example, which counts it as the writer does (lines joined by
+    newlines, no final one, the direction key in its stored spelling `theme`):
+    `printf '%s' "$(sed 's/^- direction: /- theme: /' <<'SITREP_CTX' …
+    SITREP_CTX)" | wc -c`. Over
+    2000: shorten the background first; ranges that still do not fit are named
+    in the question as "not attached (context limit)", keeping capture order for
+    the ones that fit — so the approved batch is exactly what (b) writes.
+  - **Stated limit**: a break during this step redoes the fold from finding 1
+    (the proposals live only in the session; no capture read); a review whose
+    findings hit `findings_full` stops as not done.
+  - 5(b) identity check: "its `capture:` passage reads as lines of THIS capture
+    (read its `sources/` lines and find them in what step 4 read)" → "`focus
+    locate` reports `found=` 1 or more for **every** `capture:` pointer it
+    carries" (new example `focus-locate`); any `found=0` → another capture's
+    text, the item stays distinct; `pointer_unreadable` → not a match.
+- **Step 6**: on the done path, a `NOTED:unreadable` from step 1 is reported as
+  "the saved findings cannot be read; left as they are" (no effect on the
+  verdict). Fact 2 adds "the findings list had a write problem" /
+  "`not_served` repeated" to the not-done reasons; when not done, name the
+  number of findings kept and the resume point (`focus notes` `through=`).
+  Retained passages: "When this run read the whole capture (step 4), check …
+  against what you read" → "When this run reached step 5 from a closed list
+  (read now or resumed) with `COVERAGE` full, check each `capture:` pointer of
+  each candidate with `focus locate`: list the candidate with the pointers that
+  report `found=` ≥ 1; a pointer with `found=0` is another capture's text and is
+  left out; `pointer_unreadable` → unverified (the inventory is then
+  incomplete)". Inventory completeness: "read the whole
+  capture" → "reached step 5 from a closed findings list with full coverage".
+  Early exits listed gain "a findings-list stop".
+- New example blocks (bound args like the others):
+  `focus-notes` (`focus notes <ID> --instance <INSTANCE> --digest <DIGEST>`),
+  `focus-notes-page` (`… --from <FROM> --max-findings <MAX_FINDINGS>`),
+  `focus-note` (`… --after <AFTER> --through <THROUGH> --findings-file - <<'SITREP_FINDINGS'` / `<FINDINGS>` / `SITREP_FINDINGS`),
+  `focus-note-none` (`… --after <AFTER> --through <THROUGH>`),
+  `focus-locate` (`… --pointer <POINTER>`),
+  `context-bytes` (the `focus-item` context body in a quoted heredoc, same
+  placeholders, through `sed 's/^- direction: /- theme: /'` inside `$( )`, then
+  `printf '%s' … | wc -c`; read-only, names no helper).
+- Keep step numbering 1–6 and every existing example name. Wording advisory; no
+  promise beyond what the helper checks.
 
-Skill-text points fixed here (beyond "How the skill uses it" above):
+### 2. `tests/test_sitrep_skill_contract.sh` — section g
 
-- Example blocks carry the bound arguments like the existing ones
-  (`<ID>`, `--instance <INSTANCE> --digest <DIGEST>`). `focus-note` passes the
-  findings on stdin (`--findings-file -` with a quoted heredoc); its cursor
-  placeholders are `<AFTER>` and `<THROUGH>`. `focus-notes-page` uses `<FROM>`
-  and `<MAX_FINDINGS>`. `focus-locate` uses `<POINTER>`.
-- Keep the existing step numbering (1–6) and the existing example names; the
-  contract test and the goldens key on them.
-- A finding line is `<range> <text>`: `L<a>-L<b>` or `L<n>@<s>-<e>`, then one
-  line of plain text (≤ 500 bytes, no control characters). Say what a finding
-  is (something that may need an item) and what it is not (a chunk summary).
-- The page walk the text states must be exactly the rule in the Design
-  ("Every page is verifiable"); the contract test's `page_walk` helper mirrors
-  it line for line.
-- State the limit plainly in the skill: reconciliation is redone after a break;
-  a review whose findings reach the cap (`findings_full`) stops as not done.
-- Wording stays advisory (the skill's guardrail section); nothing in the new
-  text may promise more than the helper checks.
+- **Call log shim**: `example()` takes its scripts dir from
+  `${EX_SCRIPTS:-$SCRIPTS}`. A `$TMP/shim/` holds one exec wrapper per
+  `$SCRIPTS/aitask_*.sh` (`exec "$SCRIPTS/<name>" "$@"`, so each helper still
+  finds its own `lib/`); the `aitask_sitrep.sh` wrapper first appends `$*` to
+  `$TMP/calls.log`. Helpers `log_mark` (line count) and
+  `reads_since <mark>` (the `focus read` lines' `--from` values after it).
+- **Helpers**: `findings_of <chunk>` (lines matching `TODO:|QUESTION:|deploy
+  must|support must` → `L<k>-L<k> <trimmed text>`, only lines strictly before the
+  chunk's next line); `note_chunk <after> <through> <chunk>` (runs `focus-note` or
+  `focus-note-none`); `read_noted <from> <after>` (read + span walk + note per
+  chunk to eof, using `read_all`'s halving; sets `NOTE_STOP`); `page_walk
+  <cursor> <of>` (python, a line-for-line port of `walk_page`; prints OK or
+  BAD:<why>); `fold_all <budget>` (pages from 1 with halving to 1, PAGE_STOP).
+- **g1h** durable findings: fresh record of `$CAP` (agent-pick-71). Notes metadata
+  reads `through=none|count=0|…|state=open`. Two chunks read and noted
+  (findings A at L120). Break: unset every `SX_*` but `SX_ID`; redo step 1
+  (`focus-show-id`, `bind_rec`); `focus-notes` gives `through=` = chunk 2's next.
+  Continue to eof with a note per chunk; final `state=closed`, `count=4`,
+  `COVERAGE:900/900`. Log: no `focus read` after the break whose cursor is before
+  the resume cursor; each chunk cursor read exactly once overall.
+  Variant (delivery-then-break): read chunk k, do not note, break → resume cursor
+  is chunk k's start, and that one cursor is the only one read twice.
+  Refusal table rows: resending a note with the old `--after` →
+  `FOCUS_REFUSED:stale_cursor|noted=<P>` (exit 1, count unchanged), and
+  `focus-notes` gives `<P>` to continue from; a `--through` before `--after` →
+  `FOCUS_REFUSED:not_after|…`. A `classify_refusal` helper mirroring the table
+  maps both to their own rows, and `FOCUS_REFUSED:live:<id>` /
+  `capture_missing:<id>` to "restart from step 1".
+- **g1i** paged reconciliation with a break: `focus-notes-page` with
+  `SX_MAX_FINDINGS=2` → page 1 rows 1–2 `next=3`; break; restart at step 1, fold
+  from finding 1 to eof (2 pages + walk). Zero `focus read` from the break on.
+  Proposals' ranges = the findings' ranges: `focus-retain` with `SX_RANGE` from
+  each finding keeps exactly those capture lines. **Two-range proposal across
+  pages**: findings 1 (L120, "deploy the new index") and 3 (L300, "the deploy
+  must go out tonight") sit on different pages and fold into one proposal; each
+  range is retained on its own (two pointers, each passage exactly its capture
+  line — no L120–L300 span), and `focus-item` (its capture line repeated) lands
+  one item whose context carries both `capture:` lines in capture order; each
+  locates `found=1`. **Context budget**: the fixture leaves character headroom,
+  because `MAX_BACKGROUND` (400 characters) is checked before the byte limit:
+  16 real retained pointer lines, a direction line, and a mixed background
+  (a CJK run, so multi-byte characters are counted, plus ASCII) sized so that
+  ASCII padding reaches exactly 2000 `context-bytes` with the background still
+  ≤ 400 characters (asserted, e.g. ~372): `focus-item` accepts it; one ASCII
+  character more (2001 bytes, still ≤ 400 characters, asserted): refused
+  (exit 2) with `context entry is 2001 bytes`, not the background-length
+  message; a body with a few more pointers: refused with `context entry is N
+  bytes` where N equals its `context-bytes` count. Control: the raw `wc -c` of
+  the 2000 body (no key rewrite) reads 2004 — the overcount the rewrite removes.
+  No `complete` yet.
+- **g1i2** resumed attempt after an item landed but before `complete`: break,
+  step 1, `notes` reads closed, fold again; identity check: both of the landed
+  item's pointers via `focus-locate` → `found=1`, reused (item count unchanged); a
+  same-titled item of another capture (as in g2b) → `found=0`, stays distinct.
+  Then `focus-complete` with the reused id → `written`. Log: no `focus read`.
+  g2b's two passage assertions, g1d's and g2g's `grep -qF … "$CAP"` checks move to
+  `focus-locate` (`found=` ≥ 1 / `found=0`), each with the record bound.
+- **g1i3** an earlier coverage gap after its findings were saved: fresh record;
+  read + note chunks 1–3; rewrite the ledger (`<capture.txt>.reviewing`) so its
+  `L1-L<k>` entry is split around chunk 2's lines; read chunk 4, note →
+  `not_served|…|served=<S>` with `<S>` inside chunk 2. Repair: read from `<S>`
+  without notes until `next=` reaches the `--after` cursor; same note →
+  `FOCUS_NOTED`. Log: exactly those repair reads between the refusal and the
+  accepted note. Also: `not_served` naming the same `<S>` twice would stop (the
+  helper is not re-run blind: assert the second refusal shape by re-splitting).
+- **g1j** `page_walk`: a real page from `focus-notes-page` (`SX_MAX_FINDINGS=4`)
+  passes; a middle row removed → BAD:numbering; footer removed (clipped tail) →
+  BAD:footer; header removed → BAD:header; the same `--from` with half the row
+  budget passes. `FORCE_PAGE_CLIP=1 fold_all 4` → budgets `4 2 1`, PAGE_STOP=floor,
+  and `show` still `REVIEWED:no`. **First-page count**: on a fresh closed list
+  (`count=1`), take the metadata, then empty the `.findings` file; `--from 1`
+  returns a well-formed `of=0|rows=0|eof` page with no discard line, which
+  `page_walk 1 <COUNT=1>` rejects (BAD:header); the metadata re-read reports
+  `FINDINGS_DISCARDED:<id>|unreadable` and `state=open`, so `fold_all` stops
+  (PAGE_STOP=changed) and no `complete` is run (`REVIEWED:no`). Control: the
+  same page walked against its own `of=` (the old rule) passes — the hole.
+- **g1k** STALE capture: fresh record, two chunks noted; rewrite `capture.txt`
+  (300 new lines); re-bind; `focus-notes` → `FINDINGS_DISCARDED:<id>|digest`,
+  `through=none|count=0`; harvest; read the **first chunk** of the new capture;
+  then `focus-note --after none --through <its next>` → `FOCUS_WARN:<id>|findings_discarded:digest`
+  and `FOCUS_NOTED:…|count=<new>`; the page holds only the new findings (none of
+  the old texts). Continue read + note to eof (`state=closed`); delete the
+  ledger's `L…` line → `focus-complete` refuses `not_fully_read`.
+- **g1l** split-line finding, then a break: a capture whose line 2 is
+  `TODO: deploy release` padded to ~700 bytes (line 1 short). Read at 256 bytes:
+  chunk 1 ends inside L2 (`next=L2:<off>`). The skill's rule: note
+  `L2@0-<off> TODO: deploy release` with chunk 1 → `FOCUS_NOTED`. Break; resume
+  from `through=L2:<off>`; read + note the rest to eof; the fold's page holds
+  that finding (`L2@0-<off>`, text with `TODO:`), and `focus-retain` with
+  `2@0-<off>` keeps the bytes starting `TODO: deploy release`. **Pre-fix
+  control** (a second record of the same capture): the old "note it with the
+  next chunk" path — an empty note to `L2:<off>`, break, resume — reads no
+  `TODO:` in any later chunk and closes the list with `count=0`, so the finding
+  is gone.
+- **g2d** (existing direction-resume flow) gains the combined state: after its
+  `complete`, `mkdir "<capture.txt>.findings"` for R2; `show` reads
+  `REVIEWED:done|…` and `NOTED:unreadable`; `route_step1` (helper mirroring
+  step 1's order: done → `done_path`; no/stale + `NOTED:unreadable` → `stop`;
+  missing → `step6`; else `read`) gives `done_path`; the existing done-path
+  `situation` write still clears the text; the directory is still there.
+  Control: a fresh `REVIEWED:no` record with the same directory routes to `stop`.
+- Header comment list (lines 48–56) gains g1h–g1l; section m: a removed
+  `focus-note` example → `NO_EXAMPLE:focus-note`.
 
-Steps and tests (from the approved plan):
+### 3. Goldens
 
-- `.claude/skills/aitask-sitrep/SKILL.md.j2`, `>a`: steps 1, 4, 5, 6 as in "How
-  the skill uses it"; the "Writing" section's list of `>a` verbs; new example
-  blocks `focus-notes`, `focus-notes-page`, `focus-note`, `focus-locate`.
-- `tests/test_sitrep_skill_contract.sh` section g, from the example blocks:
-  - **A call log (how every "no re-read" claim below is observed).** For these
-    flows `example()` points the commands at a shim `aitask_sitrep.sh` in `$TMP`
-    that appends its arguments to a log file and execs the real helper. The
-    assertions read the `focus read` lines and their `--from` cursors from that
-    log. The ledger is **not** used as evidence: `add_served` merges overlapping
-    and adjacent ranges, so a redundant read leaves it byte-identical.
-  - **g1h** durable findings: two chunks of the 900-line capture noted with
-    findings A/B; every shell variable but `SX_ID` dropped; `focus-notes` gives
-    the resume cursor; the read continues to eof with a note per chunk. The log
-    holds no `focus read` after the break whose cursor is before the resume
-    cursor, and each chunk's cursor appears exactly once overall.
-  - **g1i** paged reconciliation with a break: `focus-notes-page` with a small
-    row budget; a break after page 1; the fold restarts at finding 1. The log
-    holds **zero** `focus read` calls from the break to the approval. The
-    proposals' ranges come from the findings and `focus-retain` keeps exactly
-    those lines; `focus-item`, then `focus-complete`.
-  - **g1i2** a resumed attempt after an item landed but before `complete`: the
-    identity check finds the landed item with `focus-locate` (`found=` ≥ 1) and
-    reuses it; a same-titled item of another agent reads `found=0` and stays;
-    nothing is written twice, and the log holds no `focus read`. The existing
-    g2b passage assertions move from `grep` on the capture file to the
-    `focus-locate` example.
-  - **g1i3** an earlier coverage gap after its findings were saved (the merged
-    ledger entry split around chunk 2): the documented repair — read from
-    `served=` without a note, then the same note — succeeds, and the log holds
-    exactly the repair reads.
-  - **g1j** a `page_walk` helper mirroring the skill's rule: a page with rows
-    removed from the middle, a clipped tail and a missing header each fail; the
-    same cursor at half the row budget passes; a failure at one row stops with
-    the review not recorded.
-  - **g1k** a STALE capture discards the list; `complete` still refuses with a
-    ledger line removed.
-  - Header comment list; section m mutant: a removed `focus-note` example is
-    reported.
-- Goldens: regenerate `tests/golden/skills/aitask-sitrep/SKILL-{default,fast,remote}-claude.md`
-  (command in `aidocs/framework/skill_authoring_conventions.md`); the diff must
-  be the `>a` text only. Codex / OpenCode render from the same template (their
-  trees hold stubs), so no port tasks.
-- Docs: `website/content/docs/skills/aitask-sitrep.md` "Reviewing one frozen
-  agent" (findings are saved as it reads; an interrupted review resumes where it
-  stopped; the findings are worked through in parts and end in one
-  confirmation; the question is above 512 KiB of unread output), current-state
-  prose only, then `python3 website/check_links.py --build`.
-  `aidocs/framework/sitrep.md` "The skill side": note per chunk, resume, paged
-  fold, the session break rule, the stated limit; the 512 KiB decision with the
-  measurements (62 captures: median 208 KiB, p75 392, p90 637, max 1.26 MB /
-  12,484 lines; 40% > 256 KiB, 18% > 512 KiB); the trim decision (≈22%, would
-  change the reversible display contract and the span-walk grammar).
-- Verify: `bash tests/test_sitrep_skill_contract.sh`;
-  `bash tests/test_skill_render_aitask_sitrep.sh`;
-  `./.aitask-scripts/aitask_skill_verify.sh`; the link check; the smoke below.
+Regenerate `tests/golden/skills/aitask-sitrep/SKILL-{default,fast,remote}-claude.md`
+with the loop in `aidocs/framework/skill_authoring_conventions.md` ("Regenerate
+command"); review the diff: `>a` + "Writing" text only.
+
+### 4. Docs (current-state prose only)
+
+- `website/content/docs/skills/aitask-sitrep.md` "Reviewing one frozen agent":
+  step 4 — findings are saved as each part is read; an interrupted review resumes
+  where it stopped; it asks only when more than 512 KiB is left to read. Step 5 —
+  the saved findings are worked through in parts and end in one confirmation.
+  Closing paragraph — a review that was not recorded continues from the saved
+  findings instead of starting over. Capability table row unchanged.
+- `website/content/docs/workflows/sitrep.md` step 2: "Not now … the next `>a`
+  reads the output again" → the next `>a` works through the saved findings again
+  without reading the output again.
+- `aidocs/framework/sitrep.md` "The skill side" bullet: note per chunk before the
+  next read, resume from `notes` `through=`, the bounded `not_served` repair, the
+  paged fold and its walk/halving (every page's `of=` bound to the metadata
+  `count=`), a finding saved with the chunk it was seen in (split-line findings
+  as segments), the refusal precedence, multi-range items, the session break rule, `locate` for passage
+  checks, the stated limit; the 512 KiB decision with the measurements (62
+  captures: median 208 KiB, p75 392, p90 637, max 1.26 MB / 12,484 lines; 40% >
+  256 KiB, 18% > 512 KiB); the trim decision (≈22%; would change the reversible
+  display contract and the span-walk grammar); the call-log evidence in section g.
+- Then `cd website && python3 check_links.py --build`.
 
 ### Post-phase (risk mitigations)
 1. [real_capture_smoke] Last step of t2520_2. Against scratch copies of the real
-   frozen captures (copied under `$TMPDIR` into scratch records — never the real
+   frozen captures (copied under `$TMPDIR` into scratch records built with the
+   sessions CLI under a scratch `HOME` / `AITASKS_FROZEN_DIR` — never the real
    store or registry), a throwaway driver (scratchpad, not committed): `read` at
    24576 bytes + `note` per chunk to eof with a synthetic finding per chunk, one
    break/resume at a random chunk, then every findings page walked. Expect no
@@ -291,22 +411,27 @@ Steps and tests (from the approved plan):
    `through`, every page passing the walk. Counts and timings go in Final
    Implementation Notes.
 
-
 ## Verification
 
-- `bash tests/test_sitrep_skill_contract.sh` passes, including g1h, g1i, g1i2, g1i3, g1j, g1k and the removed-`focus-note` mutant.
-- The call log proves the "no re-read" claims: no `focus read` before the resume cursor after a break (g1h), zero `focus read` calls during a reconciliation restart (g1i, g1i2), exactly the repair reads in g1i3.
-- `bash tests/test_skill_render_aitask_sitrep.sh` and `./.aitask-scripts/aitask_skill_verify.sh` pass; the three `-claude.md` goldens are regenerated and their diff is `>a` text only.
-- `python3 tests/test_sitrep_focus.py` still passes.
+- `bash tests/test_sitrep_skill_contract.sh` passes, including g1h, g1i (with
+  the two-range proposal), g1i2, g1i3, g1j (with the first-page count case and
+  its control), g1k, g1l (with its pre-fix control) and the removed-`focus-note`
+  mutant; every existing flow passes.
+- The call log proves the "no re-read" claims (g1h, g1i, g1i2, g1i3).
+- `bash tests/test_skill_render_aitask_sitrep.sh` and
+  `./.aitask-scripts/aitask_skill_verify.sh` pass; goldens diff is `>a`/Writing
+  text only.
+- `python3 tests/test_sitrep_focus.py` still passes (no helper change).
+- `shellcheck` is not run on tests by convention; `bash -n` on the test file.
 - In `website/`: `python3 check_links.py --build` passes.
-- The real-capture smoke ran over scratch copies of the real frozen captures: no `not_served` / `FOCUS_RANGE`, full coverage, resume cursor equal to the last noted `through`, every findings page passing the walk; counts and timings are in Final Implementation Notes.
-- A live `>a` on a long frozen capture stores findings as it reads (`ait sitrep focus notes <id> …` shows the count growing) and, after a forced compaction during the read, resumes from the stored cursor without reading earlier chunks again.
-- After a forced compaction during reconciliation, the live `>a` redoes only the reconciliation (no capture read) and ends with one approval question.
+- The real-capture smoke (post-phase) results recorded.
+- Live checks belong to sibling t2520_3 (forced compaction during the read and
+  during reconciliation).
 
 ## Post-Implementation
 
 Step 9 of the task workflow (cleanup, archival, merge) applies; the parent
-t2520 archives with its last child.
+t2520 archives with its last child (t2520_3).
 
 ## Risk
 
@@ -318,6 +443,17 @@ t2520 archives with its last child.
 - Served-prefix / segment-cursor math on real wide-line captures could refuse a legitimate `note` and stop a review · severity: low (residual — addressed by inline post-phase real_capture_smoke) · → mitigation: inline post-phase real_capture_smoke
 - Reconciliation still lives in the session: a break there redoes it, and a review whose findings pass 128 KiB stops as not done · severity: medium · → mitigation: none (stated limit; owned by the follow-up task sitrep_focus_stored_draft_batch)
 - Page-by-page folding can miss a late resolution of early work or keep duplicates · severity: low · → mitigation: none (owned by the follow-up tasks sitrep_focus_cross_chunk_reasoning and sitrep_focus_review_quality_benchmark)
+
+Re-evaluated 2026-12-15 against the verified plan: the deltas (post-chunk
+refusals, `findings_unreadable`, the `focus-note-none` form, one more doc page)
+add no new risk and change no level. Re-evaluated again after review round 1:
+the four rule changes (never defer a finding, `of=` bound to the metadata count,
+the refusal table, multi-range items) and round 2's two (a measured context
+budget before approval, `REVIEWED:done` before `NOTED:unreadable`) close
+goal-achievement holes and each has a contract-test flow (g1l, g1j, the table's
+rows in g1h/g1i3, g1i, g2d); they add
+skill text the agent must follow, which is the existing compliance risk
+(t2520_3). Levels unchanged.
 
 ### Planned mitigations
 - timing: post-phase | name: real_capture_smoke | type: test | priority: high | effort: low | inline_risk: low | added_complexity: low | addresses: served-prefix / segment-cursor math on real captures | desc: read+note-to-eof, one break/resume and a full page walk over scratch copies of the 62 real frozen captures (last step of this task)
