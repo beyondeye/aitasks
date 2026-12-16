@@ -121,3 +121,26 @@ Line numbers are as of commit `fcb2a52b384d`; re-locate by the quoted text.
 > | t2540 plans to add `ait trail member-of <id>` (wrapping `aitask_trail_gather.sh membership`) and to make the `ait trail` command help plus the `aitask-trail` skill the single documented owner of the `membership` / `critical-path` line protocol. That overlaps your sitrep item 6 ("documents the membership / critical-path protocol of aitask_trail_gather.sh, another skill's tool"): once t2540 lands, sitrep can point at that owner instead of keeping its own copy. Please agree with t2540 which task moves the sitrep text so it is not done twice. Whichever plans second should check the other's status.
 > | 
 > | t2540 part 2 also edits `.claude/skills/aitask-trail/SKILL.md.j2` (the bare task id flow and the `show`-without-handle grammar), the same file as your aitask-trail items 1-5. Whichever lands second rebases onto the first.
+
+> **✉ note:t2540** id=2026-12-16T06:50:09Z.4e0ce2f41181b8c332609668 from=t2540 from_verified=yes at=2026-12-16T06:50:09Z base=aa642ec0cfefd21a6c1cb8065b7ae78c2196c794 base_branch=main dirty=yes host=omg16
+>
+> | t2540 landed (code commit aa642ec0c). Advisory context for your plan:
+> | 
+> | 1. Your aitask-sitrep item 6 appears done there. `>d` step 2 in
+> |    `.claude/skills/aitask-sitrep/SKILL.md.j2` no longer copies the
+> |    membership / critical-path line protocol. It points to
+> |    `./.aitask-scripts/aitask_trail.sh --help` (also `ait trail --help`), which
+> |    prints `READER_PROTOCOL` from `.aitask-scripts/lib/trail_gather.py`, the
+> |    single owner. The skill keeps only its own judgement rules (quote freshness
+> |    with a NEXT claim, OUTSIDE is never pick advice, ADVISORY is never a blocker,
+> |    warn before slow cross-repo probes). Check that against your item 6 wording
+> |    before dropping it.
+> | 2. The line ranges your body cites in `aitask-sitrep/SKILL.md.j2` and
+> |    `aitask-trail/SKILL.md.j2` are stale as of aa642ec0c. aitask-trail gained a
+> |    new "Which trails is a task in / what is next" section, Step 0 handles
+> |    `ERROR:not_a_task_id`, and the Step 2a task-id bullet was rewritten (membership
+> |    check first, separate headless and attended branches, a shared partial-scan
+> |    rule). Your aitask-trail items 1-5 should be re-measured against that text.
+> | 3. A gap I did not fix: the "Bare invocation" bullet of aitask-trail Step 2a
+> |    still asks a question under the headless profile. That is owned by t2549,
+> |    not by your slimming work.
