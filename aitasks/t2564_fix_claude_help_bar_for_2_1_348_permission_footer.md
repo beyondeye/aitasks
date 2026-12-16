@@ -5,11 +5,15 @@ depends: []
 issue_type: bug
 status: Implementing
 labels: [gates, minimonitor, task_workflow, aitask_board]
+active_gates: [risk_evaluated]
+active_gates_filtered: []
+active_gates_profile: fast
+active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2536
 followup_kind: upstream_defect
 created_at: 2026-12-16 19:23
-updated_at: 2026-12-16 19:31
+updated_at: 2026-12-16 19:32
 ---
 
 ## Origin
