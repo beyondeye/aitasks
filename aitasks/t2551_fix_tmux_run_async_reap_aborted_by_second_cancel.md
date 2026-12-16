@@ -76,3 +76,7 @@ shows the observed-reap pattern.
 > **✅ gate:review_approved** run=2026-12-16T11:03:23Z status=pass attempt=1 type=human
 >
 > Note: approval:4d14c2bd99ea4c43a2ce52caaae79bdb:e729f5041de6fe12
+
+> **✅ gate:merge_approved** run=2026-12-16T14:15:50Z status=pass attempt=1 type=human
+>
+> Note: approval:84c8bce398634677836c2f8f0151741d:4f53cda18c2baa0c
