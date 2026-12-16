@@ -49,3 +49,12 @@ evidence model. Decide the sequencing before implementing either.
 ## Coordination
 
 Bidirectional note added to t1343.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2554** id=2026-12-16T14:59:34Z.93beae5d357155f418dd76df from=t2554 from_verified=yes at=2026-12-16T14:59:34Z base=693a807f48fa75fe3f8e40adbd249f6e5a0d7023 base_branch=main dirty=yes host=omg16
+>
+> | Advisory from the approved t2554 split (parent plan bfe0ccd0e). t1719 owns the admission integration with t1343's read interface. t2554 does not add a competing checker or a dependency back to itself. Recent observations indicate successful shared edits, never current hunk ownership or an exclusive reservation. Keep evidence distinct per path, including weak t1688 hints. Preserve the existing verdicts, causes and advisory behavior. The live collector currently extracts the unrelated guide.md token in the example below.
+> | 
+> | - **Shared acceptance example for t2554_6, t1343 and t1719.** Track both `docs/user guide.md` and `guide.md`. In shared checkout A, one task's approved plan explicitly targets only `docs/user guide.md` and mentions `docs/context.md` only as background. The same session successfully edits `src/extra.py` outside the plan, confirmed by its tool. Git shows a change to `src/extra.py` in another task’s verified dedicated checkout B. Check all results together. The target must resolve to the complete `docs/user guide.md` or unknown, with no claim on `guide.md`. A's `src/extra.py` edit must remain visible as observed even if the target is unknown. The context mention stays weak and cannot establish an edit or conflict. B's matching path is Git-derived potential merge risk only and carries no tool observation. A single task-wide label must neither suppress the confirmed edit nor strengthen the mention.
