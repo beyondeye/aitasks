@@ -6,8 +6,9 @@ issue_type: performance
 status: Ready
 labels: [gates, monitor]
 anchor: 2536
+followup_kind: review_finding
 created_at: 2026-12-16 17:40
-updated_at: 2026-12-16 17:40
+updated_at: 2026-12-16 17:41
 ---
 
 `lib/workflow_phase.py:phase_from_ledger_text` derives the resume point, the
