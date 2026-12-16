@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: medium
+risk_goal_achievement: medium
 effort: high
 depends: [t2510_1]
 issue_type: feature
@@ -12,8 +14,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 600
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-13 17:53
-updated_at: 2026-12-15 13:16
+updated_at: 2026-12-16 10:11
 ---
 
 ## Context
@@ -119,3 +122,8 @@ one slice of it. The rules every slice must respect:
 > | Details: "Notes for sibling tasks" in aiplans/archived/p2510/p2510_1_*.md once archived.
 
 > **👁 note:read** id=2026-12-15T11:15:52Z.f3e16e551e60a29fa0685047 by=t2510_2 at=2026-12-15T11:15:52Z mode=explicit ids=2026-12-13T16:08:57Z.14f2eb854c9e03f480e42fa4,2026-12-14T16:09:08Z.3ce32d5cc814a87ee370a1ac
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-16T08:11:46Z status=pass attempt=1 type=human
