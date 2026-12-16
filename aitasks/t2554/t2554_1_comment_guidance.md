@@ -1,5 +1,7 @@
 ---
 priority: medium-high
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: documentation
@@ -60,3 +62,5 @@ If the parent split is incomplete, use this direct chat request before doing chi
 > **✅ gate:plan_approved** run=2026-12-16T15:55:14Z status=pass attempt=1 type=human
 >
 > Note: approval:1fda9e557e6147678d1a0a2ad97533e8:29bf3c36359f69d2
+
+> **✅ gate:review_requested** run=2026-12-16T16:20:46Z status=pass attempt=1 type=human
