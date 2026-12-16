@@ -5,10 +5,11 @@ depends: []
 issue_type: performance
 status: Ready
 labels: [minimonitor, performance]
+gates: [risk_evaluated]
 anchor: 2034
 followup_kind: review_finding
 created_at: 2026-12-15 19:28
-updated_at: 2026-12-15 19:28
+updated_at: 2026-12-16 09:28
 ---
 
 ## Context
