@@ -60,6 +60,10 @@ bullet".
      and the script exited 0 (it printed `COMMITTED:` and no `GATE_PENDING:`).
    - It is never written for `## Stopped`, an abort, a deferral, a revert to
      `Ready`, a split into children or any other early exit.
+   - **A failed push still counts as success** (user decision, 2026-12-16): a
+     `## Complete` run with `pushed=no` still records `workflow_done`. The
+     archive succeeded and the run ended; the unpushed state is reported by
+     the banner, not by withholding DONE.
    - It is **not** behind `record_gates`. Only the `fast` profile sets
      `record_gates: true`, so a guarded record would never be written under
      `default` or `remote`. Use a direct, unguarded call, like the one
@@ -172,8 +176,6 @@ record. Candidates to evaluate in planning (not decisions):
 ## Planning decisions to settle
 
 - The gate name (`workflow_done` / `workflow_complete` / `done`).
-- What "successful completion" means when the push after archival fails
-  (`pushed=no` still shows `## Complete`).
 - Where the record lands relative to that push. Step 10 runs after it, so the
   record is a local, unpushed task-data commit unless Step 10 pushes again. The
   local monitor reads it either way, but other PCs and applink do not.
