@@ -17,6 +17,11 @@ remained pending on disk. Listing outstanding sessions refreshed it to
 made it visible to the monitor. A modern initial call can end without ever
 delivering a session ID to the agent.
 
+Deferring one attempt and starting another under the same opening before
+discovery showed that the listed ID can already belong to a replacement.
+Failing the listed attempt dismissed the new form. Discovery followed by
+status alone preserved the new answer in both orderings.
+
 ## Implementation
 
 1. Extend the STDIO harness in `tests/test_aitask_questions_mcp.py` to assert
@@ -49,11 +54,15 @@ delivering a session ID to the agent.
    rows to distinguish a newer occurrence). Never guess on a missing, retired
    or ambiguous match. Use one targeted `aitask_question_status` on the matched
    session to check freshness and associate the recovering server with a
-   waiting question. If the caller knows the exchange ended early, let it
-   supply the listed attempt ID for recovery on that targeted call. Fall back
-   to chat only if the same modern attempt is still live, using the store's
-   guarded failure path. A plain status read must leave live forms alone.
-   Recheck the returned state for a concurrent answer or a newer attempt.
+   waiting question. Discovery identifies an occurrence only. An attempt ID
+   learned from discovery or status cannot establish which form was lost.
+   Keep the existing status API. Neither discovery nor status may fail,
+   defer, cancel, resubmit, extend or otherwise alter a live attempt.
+   Respect a concurrent answer, invalidation or cancellation. For a live
+   attempt report the pending session and end the turn without inviting a
+   competing chat answer. Let its own deadline expire naturally. On later
+   user contact check the current state once before resuming. A replacement
+   has its own deadline. Never use the earlier deadline to force fallback.
    On fallback, present the recovered question, choices and session ID in chat,
    end the turn and resume only on an explicit reply. Never poll or re-open
    the question to discover its ID. If the server is unavailable, keep the
@@ -71,7 +80,8 @@ delivering a session ID to the agent.
    verify that no answer or receipt is issued. Use the lost-call procedure
    below to discover the session from caller inputs alone. Verify the dead
    process is absent from the monitor and the new process appears after
-   targeted recovery. Answer in chat and check for one answer and one receipt.
+   targeted recovery following natural expiry. Answer in chat and check for
+   one answer and one receipt.
 
 ## Verification
 
@@ -86,9 +96,17 @@ delivering a session ID to the agent.
   visibility and targeted status returns the pending question without an
   answer or receipt. Confirm explicit chat recovery clears the indicator and
   a late form cannot change the answer. Exercise ownership isolation and
-  stale or mismatched occurrences in `tests/test_aitask_questions.py`. Also
-  simulate early client abandonment, ensuring recovery for a stale attempt
-  cannot interrupt a newer one.
+  stale or mismatched occurrences in `tests/test_aitask_questions.py`.
+- Blocking replacement race on modern STDIO. Abandon attempt A, defer it
+  and let another caller start B for the same session, opening, question,
+  part and page. Run both orderings, with B starting **before discovery**
+  and **between discovery and targeted status**. Keep the recovery caller
+  blind to A's and B's returned request state. Verify discovery and status
+  preserve B's identity and deadline, with no chat fallback or receipt.
+  A late response to A must leave B live. B's legitimate response must
+  succeed exactly once. Separately check that an abandoned attempt with
+  no replacement survives early discovery and reaches chat fallback only
+  at its own deadline.
 - Run the question suites with the installed SDK. Cover 2026-07-28 choice,
   text, Other, notes, paged selections, chat-to-form resume, cancellation,
   decline, malformed and unsupported input, no reply, expiry and chat recovery.
@@ -111,7 +129,7 @@ delivering a session ID to the agent.
 ## Risk
 
 ### Code-health risk: medium
-- Re-entering a tool could repeat a prompt submission or consume a different page. Check the original attempt before any mutation and exercise replay across processes. · severity: medium · → mitigation: inline post-phase restart_during_form
+- Re-entering a tool could repeat a prompt submission or interrupt a replacement form. Bind retries to the original attempt, leave live attempts untouched during discovery and test both replacement orderings and cross-process replay. · severity: medium · → mitigation: inline post-phase restart_during_form
 
 ### Goal-achievement risk: medium
 - A client may never retry, and a restarted server cannot read the previous process's sealed state. Verify discovery from caller inputs, correct monitor ownership and exactly-once chat recovery with and without restart. · severity: medium · → mitigation: inline post-phase restart_during_form
