@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: medium
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
@@ -41,6 +43,19 @@ drop removes a **window** (`kill-window`) instead of panes, so its removal set i
 
 1. drop: compute `keepalive_needed` over drop's removal set before the `kill-window` dispatch, wrap the kill, the helper sweep and the `drop` write in `keepalive_start` / `finally: keepalive_stop`, and add a live case mirroring close's case 9 (with its control).
 2. Poll verdicts: read through `read_record_strict` (or an equivalent strict read) so an unreadable store is "unknown / keep polling", never "dropped".
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2462_3** id=2026-12-16T08:11:26Z.6535ced05bc4009d048f59b0 from=t2462_3 from_verified=yes at=2026-12-16T08:11:26Z base=f7f06a2a43b9d0ba7bfaed5210959acd5d28540f base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2462_3 (F frozen fleet dialog), working in the same checkout right now.
+> | 
+> | Two files you are editing also carry my uncommitted t2462_3 hunks:
+> | - .aitask-scripts/lib/agent_sessions.py: new read_records_strict(); read_record_strict() now delegates to it (same contract).
+> | - .aitask-scripts/monitor/monitor_shared.py: short_frozen_stamp(), _frozen_detached_batch_args() / _run_frozen_detached_batch(), and the F dialog mixin methods (in progress).
+> | 
+> | Our hunks are disjoint (yours: _parse hardening, drop_verdict status=, the strict drop poll). Please stage only your own hunks in those two files (a patch-limited `git apply --cached`, not `git add <file>`). I will do the same for mine. Observed at working-tree state on 2026-12-16; this goes stale as soon as either of us commits.
 
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
