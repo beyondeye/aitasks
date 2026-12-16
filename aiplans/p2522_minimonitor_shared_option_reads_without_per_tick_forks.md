@@ -414,3 +414,126 @@ Step 9 (Post-Implementation): review, commit and archival per the shared workflo
 
 ### Planned mitigations
 - name: live-server-options · timing: inline post-phase · inline_risk: low · added_complexity: low · addresses: code-health risk 1 (a wire-member slip failing ticks or decoding) · what: a live `StatusServer` test on a scratch tmux socket — the options are carried in the delta, and a garbage value is omitted without failing the tick
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-15 19:40)
+- **Requested by user:** three forwarded review concerns: (1) an `options`
+  sample that alone pushes the delta / worst-case snapshot over
+  `MAX_SERVER_LINE_BYTES` fails the whole generation; (2) the option reads can
+  hold the producer lock past the stated 0.5 s, because `TmuxClient.run_async`
+  starts its timeout after launch and then waits for kill + reap (reproduced:
+  0.78 s with a 0.28 s launch delay); (3) the reads run even with no minimonitor
+  subscribed.
+- **Changes made:**
+  - (1) Verified. `_commit` now encodes through `_encode_generation` and, on
+    `FramingError` with a sample present, commits the same frame without
+    `options` and clears the published sample, so snapshots omit it and clients
+    expire the held one within its `ttl`. New test
+    `OptionsSizeBoundTests.test_a_sample_that_alone_overflows_is_dropped_not_the_generation`,
+    which includes an in-test control proving that the frame with the sample
+    does not fit.
+  - (2) Verified. `_read_server_options` now waits with
+    `asyncio.wait(..., timeout=OPTION_READ_TIMEOUT)` measured before launch.
+    Reads still pending are cancelled and parked in `_option_stragglers`, whose
+    kill + reap finishes in the background. `close()` cancels and awaits them,
+    then clears the set. New test `OptionsDeadlineTests` covers a 0.28 s launch
+    delay and a 0.3 s reap delay: the wait stays under 0.75 s and the children
+    are dead after `close()`.
+  - (3) Verified: `subscribe` carries no client kind, so the fix needs a wire
+    field. Per the reviewer's "follow-up" disposition, it is recorded as t2547.
+  - Docs: in `monitor_status_protocol.md`, the "Ticks" bullet gives the deadline
+    semantics, a new "The sample never costs a generation" bullet describes the
+    fallback, and the consumers section gives the degraded-latency bound.
+- **Pre-fix controls:** both new tests fail against the previous implementation
+  (`gather` with no deadline: 1.086 s; commit with no fallback: error instead of
+  delta). Scratch script: `prefix_control2.py`.
+- **Files affected:** `.aitask-scripts/monitor/status_server.py`,
+  `tests/test_monitor_status_server.py`,
+  `aidocs/framework/monitor_status_protocol.md`.
+
+### Change Request 2 (2026-12-16)
+- **Requested by user:** forwarded concern: `close()` cancelled the
+  already-cancelled overdue reads again. A second cancel landing while the
+  gateway awaits `proc.wait()` aborts the reap (`suppress(BaseException)` and
+  then re-raise), so `close()` could return with the PIDs still in `/proc` and
+  `returncode` None (reproduced in 1 of 6 runs).
+- **Changes made:**
+  - Verified. `close()` now only awaits `_option_stragglers` and never cancels
+    them again.
+  - The same race existed between the deadline's single cancel and the
+    gateway's own timeout reap, because both were 0.5 s. Each read therefore
+    passes a later backstop, `OPTION_GATEWAY_BACKSTOP = 2 × OPTION_READ_TIMEOUT`,
+    to the gateway, which leaves the deadline's one cancel as the only cleanup
+    route.
+  - New deterministic test
+    `OptionsDeadlineTests.test_close_during_the_reap_waits_for_it`: a started
+    server, a real subscriber, the real gateway and production timeouts, with a
+    0.3 s observed reap. It asserts every reap completed before `close()`
+    returned. Pre-fix control (the second cancel restored) fails 2/2
+    (`prefix_control3.py`).
+  - The earlier close test now patches the backstop as well.
+- **Files affected:** `.aitask-scripts/monitor/status_server.py`,
+  `tests/test_monitor_status_server.py`.
+
+## Final Implementation Notes
+- **Actual work done:** implemented as planned.
+  - The status server samples `@aitask_minimonitor_filter` and
+    `@aitask_minimonitor_key_hints` once per full tick through two subprocess
+    reads (`TmuxMonitor.tmux_run_subprocess_async`, never the control
+    connection).
+  - It publishes them as the optional `options` member `{ts, ttl, age, values}`
+    together with the adopted generation. Snapshots re-age it at send time and
+    drop it once expired.
+  - `MonitorClient.shared_server_option(name)` reports a sample as known only
+    while it is fresh (`ttl − age`, capped at 180 s). Only an applied `options`
+    member renews it.
+  - The minimonitor treats the sample as a trigger
+    (`SharedServerOption.kick_read_if_stale`): it reads only on a mismatch, an
+    unknown sample, or before the filter's first read. An update listener runs
+    the same check as soon as a delta carrying `options` is applied.
+  - `TmuxClient.run_async` now kills and reaps its child on cancellation.
+  - Spec, fixture, bench switches (`r1`, `r1c`, `rounds_t2522.json`) and tests
+    landed as listed in the plan. The user-facing minimonitor reference and
+    how-to pages were corrected: they still said every minimonitor reads on
+    every refresh.
+- **Deviations from plan:**
+  - The `options` read is bounded by the server's own deadline (`asyncio.wait`,
+    0.5 s from before launch). The gateway gets a later backstop
+    (`OPTION_GATEWAY_BACKSTOP`), and abandoned reads finish their kill and reap
+    in `_option_stragglers`, which `close()` awaits without cancelling again.
+  - A generation that fits only without its sample is committed without it.
+  - Both changes came from review (Change Requests 1–2).
+  - The bench re-measurement (`results_t2522.md`) runs after this commit,
+    because `bench.py snapshot` builds its template from `git HEAD`.
+- **Issues encountered:**
+  - `RealProducerCase` would have forked a real `tmux show-options`, so it now
+    stubs `tmux_run_subprocess_async`.
+  - The `srv_probe` commit wrapper and the `mm_probe` `a3f` lambda needed
+    `*a, **k`.
+  - The client-surface scan could not see `self._app._monitor`, so its
+    extractor was extended.
+  - `minimonitor_app.py` waited for t2528 to land.
+  - The full suite reported 3 failures, all unrelated: a collection-count race
+    caused by editing a test file mid-run, plus two timing flakes under load.
+    All pass in isolation and in full-module runs.
+- **Key decisions:**
+  - The sample is never adopted, only used to decide whether to read, so all
+    t2418 guards are unchanged and no state that t2422 must remove was added.
+  - Latency: a peer's change is adopted within one server period (interval +
+    tick duration) plus one tmux read. When no sample is published, it is
+    adopted one client tick after the held sample expires (about `ttl`).
+    Fallback mode is unchanged.
+  - Monitor-only and applink deployments still pay 2 forks per server tick:
+    follow-up t2547.
+- **Documentation review:**
+  - `aidocs/framework/monitor_status_protocol.md`, `aidocs/framework/tmux_gateway.md`
+    and `aidocs/benchmarks/monitor_cpu/README.md`: level=findings:1 (the page
+    sets no depth; left as is, because `aidocs/` design docs sit outside the
+    site's reader-level model), prose=ok, reader=not-run(untagged), claims=ok.
+  - `website/content/docs/tuis/minimonitor/reference.md` (advanced) and
+    `how-to.md` (intermediate): level=ok, prose=ok,
+    reader=not-run(not-beginner), claims=ok.
+  - No pages were deleted or renamed.
+- **Upstream defects identified:**
+  - `.aitask-scripts/lib/tmux_exec.py:833 — TmuxClient.run_async's reap after kill (timeout and cancellation branches) is aborted by a further cancellation, so a caller that cancels twice can return before the child is reaped (the status server now avoids this by cancelling once and awaiting)`
