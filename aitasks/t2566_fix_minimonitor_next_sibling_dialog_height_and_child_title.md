@@ -3,12 +3,13 @@ priority: high
 effort: low
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [tui, monitor, minimonitor]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2528
 created_at: 2026-12-16 19:33
-updated_at: 2026-12-16 19:33
+updated_at: 2026-12-16 19:38
 ---
 
 ## Symptom (observed live)
