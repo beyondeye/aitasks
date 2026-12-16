@@ -736,7 +736,7 @@ appended by an earlier case.
 - **After a crash at Step 8, re-entry resumes at Step 7, not directly at the
   review** · severity: medium · optional per the task. The hold keeps archival
   withheld across any number of interruptions · → mitigation:
-  resume_review_requested_at_step8
+  t2565 (resume_review_requested_at_step8)
 - **On a profile without gate recording, a hold recorded earlier under a
   gate-recording profile persists until in-session archival** · severity: low ·
   it only withholds a re-pick archival offer and never blocks Step 8 or Step 9.
@@ -748,7 +748,7 @@ appended by an earlier case.
   low · intended · → mitigation: none
 
 ### Planned mitigations
-- timing: after | name: resume_review_requested_at_step8 | type: enhancement | priority: low | effort: medium | inline_risk: medium | added_complexity: medium | addresses: crash at Step 8 re-runs Step 7 before the review instead of resuming at the review | desc: Let Re-entry Routing resume a task whose review hold is active straight at the Step 8 review, only after establishing that the approved plan's implementation is present in the CURRENT checkout (working-tree/HEAD inspection against the plan's touched paths, never commit-history grep, which matches message bodies and unrelated or reverted branches); fall back to Step 7 when presence is not established — Re-entry Routing, crash-recovery.md and goldens (resume_point contract kept 3-state)
+- timing: after | name: resume_review_requested_at_step8 | type: enhancement | priority: low | effort: medium | inline_risk: medium | added_complexity: medium | addresses: crash at Step 8 re-runs Step 7 before the review instead of resuming at the review | desc: Let Re-entry Routing resume a task whose review hold is active straight at the Step 8 review, only after establishing that the approved plan's implementation is present in the CURRENT checkout (working-tree/HEAD inspection against the plan's touched paths, never commit-history grep, which matches message bodies and unrelated or reverted branches); fall back to Step 7 when presence is not established — Re-entry Routing, crash-recovery.md and goldens (resume_point contract kept 3-state) | created: t2565
 
 ## Post-implementation
 Step 9: commit by path only, with
