@@ -136,3 +136,25 @@ status alone preserved the new answer in both orderings.
 
 ### Planned mitigations
 - timing: post-phase | name: restart_during_form | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: replay and loss of recovery after a restart | desc: Restart during a form, reject the previous reply and verify chat completes the question exactly once.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-16 12:26)
+- The user reported that a stale reply took ownership of a deferred or expired replacement. Reproduced with two STDIO servers. In `store.py`, callbacks can claim a wait only for their own current attempt. Targeted status still recovers an abandoned wait. Added coverage in `tests/test_aitask_questions_mcp.py` that closes the stale sender and checks the surviving owner.
+- Confirmed the padded text limit issue on both old and new transports. Follow-up t2557 contains the candidate fix and regression tests.
+- Updated monitor ownership guidance in `aidocs/codeagents/codex_questions.md`.
+
+### Change Request 2 (2026-12-16 12:55)
+- The user reported loss of legacy timeout ownership when another process expires the form first. Reproduced the race, preserved the original serving identity for both transports in `store.py` and limited pre-refresh expiry detection in `waiting.py` to client-held forms.
+- Added a deterministic concurrent listing regression with legacy monitor timing checks in `tests/test_aitask_questions_mcp.py`, checked modern expiry and stale callbacks in `tests/test_aitask_questions.py` and documented both paths in `aidocs/codeagents/codex_questions.md`.
+
+## Final Implementation Notes
+
+- **Actual work done** — Implemented the MCP 2026-07-28 two-call form exchange alongside the legacy back channel. Bound retries to their original attempt and page, documented recovery from the original caller inputs and tested both replacement orderings. Completed the inline restart mitigation.
+- **Deviations from plan** — Extended attempt ownership to legacy forms after reproducing the concurrent timeout race. The live Codex CLI 0.177.3 test used a local scripted provider and scripted terminal input. The real client displayed the choice and resumed text form, and the private store recorded two form acceptances and one receipt.
+- **Issues encountered** — A stale callback could move a wait, and a listing could clear the attempt before the serving process handled its timeout. The two regression tests exercise both interleavings.
+- **Key decisions** — Discovery never changes a live attempt. Only the current form's own deadline expires it. The monitor can recognize expired client-held forms before a write. Targeted recovery still works after a restart.
+- **Verification** — 127 question tests, 33 registration checks and 193 setup checks passed. Covered 2025-06-18, 2025-11-25 and 2026-07-28 STDIO, including the production text JSON adapter and native pagination on the modern protocol.
+- **Documentation review** — `aidocs/codeagents/codex_questions.md` level=ok, prose=ok, reader=not-run(not-beginner), claims=ok. No unresolved findings or deleted pages. Unrelated documentation excluded by user decision.
+- **Upstream defects identified:**
+  - .aitask-scripts/aitask_questions/store.py:337 — Text validation measures trimmed length but persists the original string. Tracked in t2557 with an isolated, tested patch.
