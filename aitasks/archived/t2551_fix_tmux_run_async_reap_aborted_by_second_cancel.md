@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [minimonitor, performance]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -17,7 +17,8 @@ anchor: 2034
 followup_kind: upstream_defect
 implemented_with: codex/gpt6_2_sol
 created_at: 2026-12-16 09:28
-updated_at: 2026-12-16 12:27
+updated_at: 2026-12-16 22:45
+completed_at: 2026-12-16 22:45
 ---
 
 ## Origin
@@ -80,3 +81,14 @@ shows the observed-reap pattern.
 > **✅ gate:merge_approved** run=2026-12-16T14:15:50Z status=pass attempt=1 type=human
 >
 > Note: approval:84c8bce398634677836c2f8f0151741d:4f53cda18c2baa0c
+
+> **🔄 gate:risk_evaluated** run=2026-12-16T20:45:05Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:4654d486d07ac755
+
+> **✅ gate:risk_evaluated** run=2026-12-16T20:45:05Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2551/risk_evaluated_2026-12-16T20:45:05Z-risk_evaluated-a1.log`
