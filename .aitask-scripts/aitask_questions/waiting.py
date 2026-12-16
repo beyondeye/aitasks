@@ -29,7 +29,8 @@ Which pane? A record comes back with an `association` saying how sure that is:
               the pane's program does.
 
 A record counts only while all of these hold, so the indicator clears itself:
-  * the occurrence is in a WAITING state - an accepted answer, a cancellation,
+  * the occurrence is in a WAITING state or a client-held form has expired
+    before the next store refresh - an accepted answer, a cancellation,
     an invalidation or a re-opened form all leave it;
   * the process stamped on it is still running (a closed or restarted client
     is not waiting; a resumed one re-stamps the question when it touches it).
@@ -79,8 +80,16 @@ def waiting(state_dir):
     for (text,) in rows:
         try:
             body = json.loads(text)
-            stamp = body.get("waiting")
-            if body.get("state") not in WAITING_STATES or not isinstance(stamp, dict):
+            if body.get("state") in WAITING_STATES:
+                stamp = body.get("waiting")
+            elif (body.get("state") == "pending" and body.get("client_wait")
+                  and body.get("attempt") and body["attempt"]["deadline"] <= time.time()):
+                # Modern STDIO hands the wait to the client. There may be
+                # no server call at the deadline to materialize the fallback.
+                stamp = body.get("attempt_owner")
+            else:
+                continue
+            if not isinstance(stamp, dict):
                 continue
             if not owner_identity.alive(stamp):
                 continue

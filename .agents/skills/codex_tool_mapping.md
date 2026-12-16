@@ -72,6 +72,23 @@ The call shows the first unanswered question as a form and returns. While
 `aitask_question_resume` with the `session_id` to show the next form. Use the
 answers only when `state` is `complete`.
 
+**Lost call or live attempt.** If an ask ends without a session ID, call
+`aitask_question_outstanding` once with the original workflow (and run for a
+skill). Match both checkpoint and opening. If the match is missing, retired
+or ambiguous, stop and report that the question could not be recovered.
+Never guess a session or repeat the ask to find it. If the server is unreachable,
+keep the question unanswered until you can recover it.
+
+For a recovered ID, or a lost resume with a known ID, call
+`aitask_question_status` once. Use its current state. A live `attempt` may
+belong to a replacement form even under the same opening. Never cancel,
+defer or submit an answer to it based on discovery. Report the session ID
+and that a form is pending, then end the turn. Let the attempt reach its
+own deadline. On later user contact check status once before proceeding.
+Do not poll. Respect completion, cancellation and invalidation. For
+`awaiting-chat-answer` or `deferred`, follow the unanswered-form procedure
+below.
+
 **A form that is not answered.** Any other result — `awaiting-chat-answer`,
 `deferred`, `unavailable`, a timeout, a transport or tool error — means the
 question is still open:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import time
@@ -9,8 +10,10 @@ import uuid
 
 import anyio
 from mcp.server import MCPServer
-from mcp.server.mcpserver import Context
-from mcp.types import ToolAnnotations
+from mcp.server.mcpserver import Context, RequestStateSecurity
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import (ElicitRequest, ElicitRequestFormParams, ElicitResult,
+                       InputRequiredResult, ToolAnnotations)
 
 from . import owner
 from .errors import QuestionError
@@ -27,6 +30,11 @@ pick a default, infer consent, skip it or do dependent work. Tell the user the p
 question and its choices in plain prose, END YOUR TURN and wait; never poll. When their \
 next message clearly answers it, call aitask_question_resume with session_id, \
 question_id and their exact text.
+If a tool call ends without a session ID, use aitask_question_outstanding once
+with workflow and run (if applicable). Match checkpoint and opening exactly.
+Check that session with aitask_question_status once. Never guess, re-open or
+cancel a live attempt. If one is live, report it and end the turn. Allow its
+deadline to expire and check on later user contact before chat recovery.
 A status request or unrelated steering is not an answer; use aitask_question_status \
 to recover context. Resume shows the remaining questions as forms and never repeats an \
 accepted one. A complete result carries a receipt. Before the action the answers \
@@ -105,22 +113,41 @@ def well_formed(content, schema):
 
 
 def build_server(store, timeout, multi_mode="native"):
-    server = MCPServer(SERVER_NAME, version="1.0.0", instructions=INSTRUCTIONS)
+    # The SDK binds the sealed state to the tool and its arguments under a
+    # process-local key. Its default 600s lifetime is shorter than MAX_TIMEOUT.
+    server = MCPServer(SERVER_NAME, version="1.0.0", instructions=INSTRUCTIONS,
+                       request_state_security=RequestStateSecurity.ephemeral(ttl=MAX_TIMEOUT + 60))
     process_instance = uuid.uuid4().hex
     writes = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False,
                              open_world_hint=False)
 
-    async def present(session_id, ctx):
-        state = store.status(session_id)
-        if state["state"] in {"complete", "cancelled", "invalidated"}:
-            return state
+    async def retry(ctx):
+        # A retry repeats the original arguments, including any chat answer
+        # or withdrawal. Route it here before executing either tool's effects.
+        if not ctx.request_state:
+            raise ToolError("form responses require the original request state")
+        saved = json.loads(ctx.request_state)
+        return await present(saved["session"], ctx, saved["resolution"], saved)
+
+    async def present(session_id, ctx, resolution=None, saved=None):
+        shown = await exchange(session_id, ctx, resolution, saved)
+        if not resolution or isinstance(shown, InputRequiredResult):
+            return shown
+        # Preserve acknowledgements for both the prompt and the next form.
+        if shown.get("resolved"):
+            shown["form_resolved"] = shown["resolved"]
+        return {**shown, "resolved": resolution}
+
+    async def exchange(session_id, ctx, resolution, saved):
         capabilities = ctx.client_capabilities
         info = {"protocol": ctx.request_context.protocol_version,
                 "elicitation": capabilities.elicitation.model_dump(mode="json", by_alias=True)
                 if capabilities and capabilities.elicitation is not None else None,
                 "process_instance": process_instance, "pid": os.getpid(),
                 "server_timeout_seconds": timeout}
-        started = store.begin(session_id, timeout)
+        modern = info["protocol"] >= "2026-07-28"
+        started = (store.resume_attempt(session_id, saved["attempt"]) if saved else
+                   store.begin(session_id, timeout, client_wait=modern))
         if started.get("outcome") != "started":
             return started
         attempt_id = started["attempt"]["id"]
@@ -139,13 +166,30 @@ def build_server(store, timeout, multi_mode="native"):
             store.transport_event(session_id, attempt_id, info)
             return {**store.fail(session_id, attempt_id, "unsupported_shape"), "transport": info}
         part = started.get("pending_part")
+        page_id = page["page_id"] if page else None
+        binding = {"session": session_id, "attempt": attempt_id, "question": question["id"],
+                   "part": part, "page": page_id}
+        if saved and any(saved[k] != v for k, v in binding.items()):
+            raise ToolError("form no longer matches its original question")
         message, schema = form(question, page, multi_mode, part)
-        start = time.monotonic()
-        store.transport_event(session_id, attempt_id, info)
+        start = saved["start"] if saved else time.monotonic()
+        if not saved:
+            store.transport_event(session_id, attempt_id, info)
         try:
-            with anyio.fail_after(timeout):
-                response = await ctx.request_context.session.elicit_form(
-                    message, schema, related_request_id=ctx.request_id)
+            if saved:
+                replies = ctx.input_responses or {}
+                if set(replies) != {attempt_id} or not isinstance(replies[attempt_id], ElicitResult):
+                    raise QuestionError("expected one elicitation reply for this attempt")
+                response = replies[attempt_id]
+            elif modern:
+                request = ElicitRequest(params=ElicitRequestFormParams(
+                    message=message, requested_schema=schema))
+                state = json.dumps({**binding, "start": start, "resolution": resolution})
+                return InputRequiredResult(input_requests={attempt_id: request}, request_state=state)
+            else:
+                with anyio.fail_after(timeout):
+                    response = await ctx.request_context.session.elicit_form(
+                        message, schema, related_request_id=ctx.request_id)
             if response.action == "cancel":
                 result = store.cancel(session_id, defer=True, attempt_id=attempt_id)
             elif response.action == "decline":
@@ -161,7 +205,7 @@ def build_server(store, timeout, multi_mode="native"):
                 else:
                     value, text = content["answer"], content.get(DETAIL_FIELD)
                 result = store.submit(session_id, question["id"], value,
-                                      "mcp_form", attempt_id, page["page_id"] if page else None,
+                                      "mcp_form", attempt_id, page_id,
                                       text=text)
         except TimeoutError:
             result = store.fail(session_id, attempt_id, "timeout")
@@ -185,7 +229,7 @@ def build_server(store, timeout, multi_mode="native"):
                                   artifacts: list[str] | None = None,
                                   deleted: list[str] | None = None,
                                   run: str = "", merge_source: str = "",
-                                  merge_into: str = "") -> dict:
+                                  merge_into: str = "") -> dict | InputRequiredResult:
         """Open an attended question occurrence and show its first unanswered form.
 
         questions: [{id,text,kind:'choice'|'text'|'multi',options:[{id,label,description}]}].
@@ -205,6 +249,8 @@ def build_server(store, timeout, multi_mode="native"):
         being merged) and merge_into (the branch it lands on) instead.
         One form per call. Follow next_action. Never ask for security permissions.
         """
+        if ctx.request_state is not None or ctx.input_responses is not None:
+            return await retry(ctx)
         action = ({"source": merge_source, "destination": merge_into}
                   if merge_source or merge_into else None)
         state = store.open(workflow, checkpoint, opening, questions, artifacts or [], deleted or [],
@@ -223,8 +269,8 @@ def build_server(store, timeout, multi_mode="native"):
     def aitask_question_outstanding(workflow: str = "", run: str = "") -> dict:
         """List this project's unanswered or unconsumed occurrences (optionally one workflow/run).
 
-        Use after a restart or lost context to recover session IDs. With more
-        than one row, match the checkpoint or ask the user; never guess.
+        After a lost ask match the original checkpoint and opening. After a
+        restart match the checkpoint and run. Never guess or cancel a live form.
         """
         return store.outstanding(workflow or None, run or None)
 
@@ -234,7 +280,7 @@ def build_server(store, timeout, multi_mode="native"):
                                      prompt_answer: str = "",
                                      page_id: str | None = None,
                                      as_other: bool = False,
-                                     back_to_choices: str = "") -> dict:
+                                     back_to_choices: str = "") -> dict | InputRequiredResult:
         """Resume same occurrence; optionally reconcile an explicit USER prompt answer.
 
         Supply both question_id and exact prompt_answer only for a message clearly
@@ -271,6 +317,8 @@ def build_server(store, timeout, multi_mode="native"):
         When the next form is answered in the same call, `form_resolved`
         carries it: echo it (and its note) too.
         """
+        if ctx.request_state is not None or ctx.input_responses is not None:
+            return await retry(ctx)
         # SDK 2.3.0 pre-parses JSON strings for union annotations. Keep this
         # plain str so exact user text (including duplicate JSON keys) reaches
         # our own validator unchanged. question_id signals answer presence.
@@ -290,7 +338,7 @@ def build_server(store, timeout, multi_mode="native"):
             except QuestionError as exc:
                 return {**store.status(session_id), "outcome": "invalid_request",
                         "reason": str(exc), "next_action": "end_turn_and_clarify_pending_question"}
-        resolution = {}
+        resolution = None
         if question_id is not None:
             try:
                 result = store.submit(session_id, question_id, prompt_answer,
@@ -301,15 +349,8 @@ def build_server(store, timeout, multi_mode="native"):
                         "reason": str(exc), "next_action": "end_turn_and_clarify_pending_question"}
             if result.get("outcome") not in {"accepted", "duplicate"}:
                 return result
-            if result.get("resolved"):
-                resolution = {"resolved": result["resolved"]}
-        shown = await present(session_id, ctx)
-        if resolution and shown.get("resolved"):
-            # The next form was answered in the same call: keep the prompt
-            # answer's acknowledgement in `resolved` and the form's here, so
-            # neither (nor a note it carries) is lost to the merge.
-            resolution["form_resolved"] = shown["resolved"]
-        return {**shown, **resolution}
+            resolution = result.get("resolved")
+        return await present(session_id, ctx, resolution)
 
     @server.tool(annotations=writes)
     def aitask_question_cancel(session_id: str, defer: bool = False) -> dict:

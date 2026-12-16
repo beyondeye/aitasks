@@ -57,8 +57,8 @@ Codex trusts, which is outside `ait setup`'s remit.
 | `aitask_question_consume` | Claim a completion receipt for one dependent action |
 | `aitask_question_acknowledge` | Record that the claimed action is done |
 
-One call shows one form. A sequence of questions is a sequence of calls, so a
-single tool call never waits longer than one form's deadline.
+Each ask or resume shows at most one form. On MCP 2026-07-28 a successful
+form interaction spans two `tools/call` requests.
 
 ## Occurrences
 
@@ -117,21 +117,39 @@ States: `pending`, `awaiting-chat-answer`, `deferred`, `complete`,
 
 ## Timeout and recovery
 
-The server ends an unanswered form itself after `AIT_QUESTIONS_TIMEOUT`
-seconds (default 300) and returns `awaiting-chat-answer` with the pending
-question and everything accepted so far. The client's `tool_timeout_sec` for
-this server is set above that deadline so the server, not the client, ends the
-wait; if the client does cut the call first, the attempt's stored deadline
-expires on the next read and the state is the same.
+Each attempt has a stored deadline of `AIT_QUESTIONS_TIMEOUT` seconds
+(default 300). How the answer reaches the server depends on the protocol.
 
-The agent then tells the user what is pending in plain prose and ends its
+- On 2025-06-18 and 2025-11-25 the server sends `elicitation/create`
+  during the tool call. It stops waiting at the deadline and returns
+  `awaiting-chat-answer`.
+- On 2026-07-28 the server returns `input_required` with a form and the
+  client waits for the user. The client retries the same tool and arguments
+  with `requestState` and `inputResponses`. The SDK seals the state for that
+  request and server process. The server checks the session, attempt,
+  question, part and page before accepting the reply. A restart invalidates
+  the sealed state while the question and accepted answers survive.
+
+**If the client never retries**, the server cannot end the client's wait or
+return a session ID on the original call. The next store refresh moves an
+expired attempt to `awaiting-chat-answer`. If the agent lost the session ID,
+it calls `aitask_question_outstanding` once with the workflow and, for a skill,
+the run. It matches the original checkpoint and opening exactly. A missing,
+retired or ambiguous match stops recovery. The agent checks the matched
+session with `aitask_question_status` once and uses its current state.
+
+A live attempt can belong to a replacement form under the same opening.
+The agent leaves it alone, reports the session ID and ends the turn. On
+later user contact it checks status once. Only the live form's own deadline
+determines expiry. Discovery never authorizes cancelling a form.
+
+On chat fallback the agent tells the user what is pending in plain prose and ends its
 turn. The user answers at the ordinary prompt. On that message the agent calls
 `aitask_question_resume` with the question id and the user's exact text; the
 server validates and records it, then shows the remaining questions as forms.
 Accepted answers are immutable: a late or duplicate form response, or a second
 prompt answer, cannot overwrite one, and concurrent submissions have exactly
-one winner. All of this holds across a server restart and a new connection,
-because nothing lives in the process.
+one winner. The store preserves these decisions across server restarts.
 
 Answer channels are recorded as `mcp_form` or `codex_prompt_model_forwarded`.
 The second is text the model passed on; it is not authenticated, and the
@@ -459,18 +477,22 @@ directly above it (the last numbered option row, or the `›` answer row and one
 blank row). The footer text quoted in output above a normal composer is not a
 form. It is also a question-widget kind in `lib/workflow_phase.py`.
 
-**A question waiting at the prompt** — the form timed out, failed or was
-postponed — has nothing on screen: the agent said what is pending and ended
-its turn. The server stamps such an occurrence with its own process: pid,
+**A question waiting at the prompt** can remain open after a timeout, failure
+or deferral. The server records its identity at the start of each form.
+If another server lists outstanding questions and observes expiry first,
+the original server keeps ownership of the wait. For legacy forms the monitor
+waits for the store to record fallback. For client-held forms it can detect
+expiry before the next store refresh. The process identity includes the pid,
 start time and ancestor pids (`aitask_questions/owner.py`). `ait monitor` and
 `ait minimonitor` read the state read-only (`aitask_questions/waiting.py`) and
 report a pane as awaiting input when all of these hold:
 
-- the occurrence is `awaiting-chat-answer` or `deferred`;
-- the stamped process is still running, with the recorded start time, so a
-  reused pid is not a waiting session;
-- the pane is the conversation's pane, or could be (below);
-- the pane is idle and no on-screen prompt matched.
+- The occurrence is `awaiting-chat-answer` or `deferred`, or the deadline of
+  a pending client-held attempt has passed.
+- The stamped process is still running with the recorded start time, which
+  rules out a reused pid.
+- The pane is the conversation's pane, or could be (below).
+- The pane is idle and no on-screen prompt matched.
 
 Which pane a question belongs to depends on how Codex was started (measured
 on 0.167.2 and 0.168.0 in live sessions):
@@ -524,8 +546,10 @@ invalidation or a re-opened form leaves the waiting states and removes the
 stamp. A closed in-process session fails the liveness check. Whether a
 daemon-hosted server outlives its client depends on the Codex version (0.167.2
 kept it, 0.168.0 ends it with the client). A question resumed in another
-session is re-stamped by the server that touches it. Listing calls never move
-a stamp. The reader writes nothing and never creates the state directory.
+session can acquire the new server's stamp through a targeted status check.
+Listings and stale form replies preserve the server that owns the wait, even
+when the stale reply triggers a replacement's expiry. The monitor writes
+nothing and never creates the state directory.
 
 ## Other answers
 
@@ -595,10 +619,24 @@ actions, never options. The final value is the complete selection in candidate
 order. An explicit empty selection is distinct from no response.
 
 Two encodings exist. `text` (the default) takes one JSON object per page in a
-text field, e.g. `{"selected":["t12"],"action":"next"}`, and works with the
-`2025-06-18` protocol Codex negotiates. `native` uses array schemas that need
-protocol `2025-11-25`; on an older protocol it returns `unsupported_shape`
+text field, e.g. `{"selected":["t12"],"action":"next"}`, and works from
+`2025-06-18` onward. `native` uses array schemas that need at least
+protocol `2025-11-25`. On an older protocol it returns `unsupported_shape`
 and leaves the question pending.
+
+## Compatibility checks
+
+The STDIO tests in `tests/test_aitask_questions_mcp.py` use Python MCP 2.3.0.
+They check the 2025-06-18 text adapter and native rejection, the 2025-11-25
+legacy form exchange and the 2026-07-28 discovery and retry exchange. On
+2026-07-28 the production launcher runs with its default text mode and with
+native mode enabled. Both tests advance and finish selections through forms.
+
+On 2026-12-16 a separate Codex CLI 0.177.3 terminal smoke test used a local
+scripted provider and the production launcher with a private state directory.
+With MCP 2026-07-28 enabled, Codex displayed a color choice and then a text
+field on resume. Scripted keystrokes submitted Green and Mint. The store
+recorded two `mcp_form` answers, one acceptance per question and one receipt.
 
 ## Configuration
 

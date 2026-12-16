@@ -647,7 +647,7 @@ class Store:
             return self.view(body)
 
     @contextmanager
-    def edit(self, session_id):
+    def edit(self, session_id, *, attempt_id=None):
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT body FROM sessions WHERE id=?", (session_id,)).fetchone()
@@ -656,26 +656,33 @@ class Store:
             body = load(row[0])
             if body["project"] != str(self.project):
                 raise QuestionError("question session belongs to another project")
+            # A form callback may claim a wait only for its own attempt.
+            # Check under the write lock before refresh can expire that
+            # attempt. A targeted status read can still take over recovery.
+            claim_wait = attempt_id is None or (body["attempt"] or {}).get("id") == attempt_id
             self._refresh(body)
             try:
                 yield body
             finally:
                 # Preserve freshness invalidation even if answer validation fails.
-                self._stamp(body)
+                self._stamp(body, claim_wait)
                 self._save(conn, body)
                 conn.commit()
 
-    def _stamp(self, body):
+    def _stamp(self, body, claim_wait):
         """Keep `waiting` true to the state: who serves a question that now
         waits at the prompt, and nothing once it no longer does. Only a touch
         of this one occurrence moves the stamp; listings never do.
         """
         if body["state"] not in WAITING_STATES:
             body.pop("waiting", None)
-        elif self.owner:
+        elif claim_wait and self.owner:
             body["waiting"] = self.owner
 
     def _save(self, conn, body):
+        if not body["attempt"]:
+            body.pop("attempt_owner", None)
+            body.pop("client_wait", None)
         conn.execute("UPDATE sessions SET body=? WHERE id=?", (encoded(body), body["id"]))
 
     def _event(self, body, event, **fields):
@@ -831,6 +838,11 @@ class Store:
             self._invalidate(body, "artifact_revision_changed_or_unverifiable")
             return
         if body["attempt"] and body["attempt"]["deadline"] <= time.time():
+            # A listing may beat a legacy timeout handler to the deadline,
+            # or a modern client may never retry. Keep the original server.
+            serving = body.pop("attempt_owner", None)
+            if serving:
+                body["waiting"] = serving
             body["attempt"] = None
             body["state"] = "awaiting-chat-answer"
             self._event(body, "deadline_expired")
@@ -854,6 +866,7 @@ class Store:
                 "next_action": ("consume_receipt_before_dependent_action" if state == "complete" else
                                 "open_new_occurrence" if state == "invalidated" else
                                 "stop" if state == "cancelled" else
+                                "end_turn_waiting_for_existing_attempt" if body["attempt"] else
                                 "end_turn_and_request_explicit_prompt_answer"
                                 if state in {"awaiting-chat-answer", "deferred"} else
                                 "resume_next_question"), **extra}
@@ -898,7 +911,7 @@ class Store:
                 self._save(conn, body)
                 unconsumed = body["state"] == "complete" and not body.get("consumption")
                 if body["state"] in {"pending", "awaiting-chat-answer", "deferred"} or unconsumed:
-                    found.append({"workflow": body["workflow"], **self.view(body)})
+                    found.append({"workflow": body["workflow"], "opening": body["opening"], **self.view(body)})
                 elif body["state"] == "invalidated" and not body.get("consumption"):
                     # Without this a question voided by a file edit simply
                     # vanishes and the caller concludes nothing was ever open.
@@ -916,27 +929,39 @@ class Store:
 
     def transport_event(self, session_id, attempt_id, details):
         """Non-secret negotiation/timing evidence survives a server restart."""
-        with self.edit(session_id) as body:
+        with self.edit(session_id, attempt_id=attempt_id) as body:
             self._event(body, "transport", attempt=attempt_id, **details)
 
-    def begin(self, session_id, timeout):
+    def begin(self, session_id, timeout, *, client_wait=False):
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0.05 <= timeout <= 900:
             raise QuestionError("timeout must be 0.05..900 seconds")
         with self.edit(session_id) as body:
             if body["state"] in {"complete", "invalidated", "cancelled"}:
                 return self.view(body)
             if body["attempt"]:
-                return self.view(body, outcome="busy", next_action="end_turn_waiting_for_existing_attempt")
+                return self.view(body, outcome="busy")
             question = next(q for q in body["questions"] if q["id"] not in body["answers"])
             attempt = {"id": uuid.uuid4().hex, "question_id": question["id"],
                        "deadline": time.time() + timeout, "part": self._part(body, question)}
             body["attempt"] = attempt
+            if self.owner:
+                body["attempt_owner"] = self.owner
+                body["client_wait"] = client_wait
             body["state"] = "pending"
             self._event(body, "form_started", attempt=attempt["id"])
             return self.view(body, outcome="started", question=question)
 
+    def resume_attempt(self, session_id, attempt_id):
+        """Read the original form for a modern retry. Never start another."""
+        with self.edit(session_id, attempt_id=attempt_id) as body:
+            attempt = body["attempt"]
+            if not attempt or attempt["id"] != attempt_id:
+                return self.view(body, outcome="stale_attempt")
+            question = next(q for q in body["questions"] if q["id"] == attempt["question_id"])
+            return self.view(body, outcome="started", question=question)
+
     def fail(self, session_id, attempt_id, reason):
-        with self.edit(session_id) as body:
+        with self.edit(session_id, attempt_id=attempt_id) as body:
             if body["attempt"] and body["attempt"]["id"] == attempt_id:
                 body["attempt"] = None
                 body["state"] = "awaiting-chat-answer"
@@ -949,7 +974,7 @@ class Store:
             raise QuestionError("invalid source")
         if not isinstance(as_other, bool):
             raise QuestionError("as_other must be true or false")
-        with self.edit(session_id) as body:
+        with self.edit(session_id, attempt_id=attempt_id) as body:
             # Deferred is "not now", not "no": the question stays open, so an
             # explicit later answer is accepted. A late form response cannot be
             # one — deferring cleared the attempt, so it returns stale_attempt.
@@ -1076,7 +1101,7 @@ class Store:
             return self.view(body, outcome="other_withdrawn")
 
     def cancel(self, session_id, defer=False, attempt_id=None):
-        with self.edit(session_id) as body:
+        with self.edit(session_id, attempt_id=attempt_id) as body:
             if attempt_id is not None and (not body["attempt"] or body["attempt"]["id"] != attempt_id):
                 return self.view(body, outcome="stale_attempt")
             if body["state"] not in {"invalidated", "cancelled", "complete"}:

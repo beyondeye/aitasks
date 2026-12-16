@@ -11,12 +11,13 @@ import subprocess
 import os
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
 try:
     import anyio
-    from mcp import ClientSession, types
+    from mcp import ClientSession, MCPError, types
     from mcp.client.stdio import StdioServerParameters, stdio_client
 except ImportError as exc:  # the SDK ships with Codex setup, not the core venv
     raise unittest.SkipTest(f"mcp SDK not installed ({exc.name}); run 'ait setup' with Codex configured")
@@ -55,8 +56,7 @@ class MCPTests(unittest.TestCase):
                 # Exercise the actual older wire handshake used by the live CLI.
                 with patch("mcp.client.session.LATEST_HANDSHAKE_VERSION", protocol) if protocol else nullcontext():
                     initialized = await client.initialize()
-                if protocol:
-                    self.assertEqual(initialized.protocol_version, protocol)
+                self.assertEqual(initialized.protocol_version, protocol or "2025-11-25")
                 head = initialized.instructions[:512]
                 for needle in ["NEVER use for sandbox", "UNANSWERED", "infer consent", "END YOUR TURN",
                                "never poll", "aitask_question_resume", "exact text"]:
@@ -67,6 +67,34 @@ class MCPTests(unittest.TestCase):
         return data(await client.call_tool("aitask_question_ask", {
             "workflow": "process-test", "checkpoint": "probe", "opening": opening,
             "questions": questions(), "artifacts": ["plan.md"]}))
+
+    def test_legacy_timeout_after_concurrent_listing_keeps_serving_owner(self):
+        from aitask_questions import owner, waiting
+        listing = Store(self.state_dir, self.project, owner=owner.describe())
+
+        async def scenario():
+            observed = []
+
+            async def callback(ctx, params):
+                # Advance only the listing process's clock. The real STDIO
+                # server is still awaiting this callback, so the listing
+                # deterministically refreshes the deadline before fail().
+                with patch("time.time", return_value=time.time() + 60):
+                    observed.append(waiting.waiting(self.state_dir))
+                    row, = listing.outstanding("process-test")["outstanding"]
+                    observed.append(row["state"])
+                await anyio.sleep_forever()
+
+            async with self.client(callback, timeout="1", protocol="2025-06-18") as client:
+                result = await self.ask(client)
+                self.assertEqual(observed, [[], "awaiting-chat-answer"])
+                self.assertEqual(result["transport_outcome"], "timeout")
+                self.assertEqual((result["state"], result["answers"], result["receipt"]),
+                                 ("awaiting-chat-answer", {}, None))
+                rows = waiting.waiting(self.state_dir)
+                self.assertEqual([(r["session_id"], r["pid"]) for r in rows],
+                                 [(result["session_id"], result["transport"]["pid"])])
+        anyio.run(scenario)
 
     def test_timeout_prompt_recovery_fresh_process_second_timeout(self):
         async def scenario():
@@ -379,6 +407,316 @@ class MCPTests(unittest.TestCase):
         for mode in ["native", "text"]:
             with self.subTest(mode=mode):
                 anyio.run(scenario, mode)
+
+
+class ModernMCPTests(unittest.TestCase):
+    """Drive both tools/call rounds explicitly, as a modern client would."""
+
+    ask = "aitask_question_ask"
+    resume = "aitask_question_resume"
+
+    def setUp(self):
+        MCPTests.setUp(self)
+        # Run the production launcher, including its default text adapter,
+        # against an isolated checkout and state directory.
+        scripts = self.project / ".aitask-scripts"
+        scripts.mkdir()
+        for name in ("aitask_questions_mcp.sh", "aitask_questions_server.py", "aitask_questions"):
+            (scripts / name).symlink_to(ROOT / ".aitask-scripts" / name)
+
+    @asynccontextmanager
+    async def client(self, timeout="10", mode=None, capable=True):
+        async def unexpected(ctx, params):
+            self.fail("modern STDIO cannot push an elicitation")
+
+        env = {"AIT_PYTHON": sys.executable, "AIT_QUESTIONS_STATE_DIR": str(self.state_dir),
+               "AIT_QUESTIONS_TIMEOUT": timeout}
+        if mode:
+            env["AIT_QUESTIONS_MULTISELECT"] = mode
+        params = StdioServerParameters(command=str(self.project / ".aitask-scripts/aitask_questions_mcp.sh"),
+                                       env=env)
+        async with stdio_client(params) as (read, write):
+            async with ClientSession(read, write, elicitation_callback=unexpected if capable else None) as client:
+                await client.discover()
+                self.assertEqual(client.protocol_version, "2026-07-28")
+                yield client
+
+    def args(self, items=None, opening="first"):
+        return {"workflow": "modern-test", "run": "one", "checkpoint": "test",
+                "opening": opening, "questions": items or questions()[:1]}
+
+    async def show(self, client, name, args):
+        result = await client.call_tool(name, args, allow_input_required=True)
+        self.assertIsInstance(result, types.InputRequiredResult)
+        self.assertTrue(result.request_state)
+        self.assertEqual(len(result.input_requests), 1)
+        request, = result.input_requests.values()
+        self.assertIsInstance(request, types.ElicitRequest)
+        return result
+
+    async def reply(self, client, name, args, form, content=None, action="accept", key=None):
+        response = types.ElicitResult(action=action, content=content)
+        key = key or next(iter(form.input_requests))
+        return data(await client.call_tool(name, args, request_state=form.request_state,
+                                           input_responses={key: response}))
+
+    async def discover_session(self, client, args):
+        # The agent has only its original inputs when tools/call is lost.
+        scope = {k: args[k] for k in ("workflow", "run") if k in args}
+        rows = data(await client.call_tool("aitask_question_outstanding", scope))["outstanding"]
+        match, = [row for row in rows if row["checkpoint"] == args["checkpoint"]
+                  and row["opening"] == args["opening"]]
+        return match
+
+    async def status(self, client, row):
+        return data(await client.call_tool("aitask_question_status", {"session_id": row["session_id"]}))
+
+    def waiting_here(self):
+        from aitask_questions.waiting import Watcher
+        return Watcher(self.state_dir).for_pane(os.getpid())
+
+    def test_choice_then_text(self):
+        async def scenario():
+            async with self.client() as client:
+                args = self.args(questions()[:2])
+                first = await self.show(client, self.ask, args)
+                result = await self.reply(client, self.ask, args, first, {"answer": "blue"})
+                self.assertEqual(result["transport"]["protocol"], "2026-07-28")
+                self.assertEqual(result["answers"]["q1"]["source"], "mcp_form")
+                self.assertEqual(result["next_action"], "resume_next_question")
+                resume = {"session_id": result["session_id"]}
+                second = await self.show(client, self.resume, resume)
+                self.assertIn("Name the sample", next(iter(second.input_requests.values())).params.message)
+                done = await self.reply(client, self.resume, resume, second, {"answer": "sample"})
+                self.assertEqual(done["state"], "complete")
+                self.assertEqual(done["answers"]["q2"]["value"], "sample")
+        anyio.run(scenario)
+
+    def test_lost_initial_call_and_deadline_discovery(self):
+        async def scenario():
+            async with self.client(timeout="0.5") as client:
+                args = self.args()
+                other = {**args, "checkpoint": "different"}
+                form = await self.show(client, self.ask, other)
+                await self.reply(client, self.ask, other, form, {"answer": "green"})
+                lost = await self.show(client, self.ask, args)
+                self.assertIsNone(self.waiting_here())
+                await anyio.sleep(0.6)
+                # No retry, status or listing has refreshed the expired row.
+                self.assertEqual(self.waiting_here()["checkpoint"], "test")
+                row = await self.discover_session(client, args)
+                self.assertEqual(self.waiting_here()["session_id"], row["session_id"])
+                state = await self.status(client, row)
+                self.assertEqual(state["state"], "awaiting-chat-answer")
+                self.assertEqual((state["answers"], state["receipt"]), ({}, None))
+                done = data(await client.call_tool(self.resume, {
+                    "session_id": row["session_id"], "question_id": "q1", "prompt_answer": "blue"}))
+                self.assertIsNone(self.waiting_here())
+                late = await self.reply(client, self.ask, args, lost, {"answer": "green"})
+                self.assertEqual(late["answers"]["q1"]["value"], "blue")
+                self.assertEqual(late["receipt"], done["receipt"])
+        anyio.run(scenario)
+
+    def test_replacement_before_and_after_discovery(self):
+        async def scenario():
+            async with self.client() as client:
+                for when in ("before", "after"):
+                    args = self.args(opening=when)
+                    first = await self.show(client, self.ask, args)
+                    if when == "after":
+                        row = await self.discover_session(client, args)
+                    deferred = await self.reply(client, self.ask, args, first, action="cancel")
+                    self.assertEqual(deferred["state"], "deferred")
+                    resume = {"session_id": deferred["session_id"]}
+                    second = await self.show(client, self.resume, resume)
+                    if when == "before":
+                        row = await self.discover_session(client, args)
+                    state = await self.status(client, row)
+                    self.assertEqual(state["attempt"]["id"], next(iter(second.input_requests)))
+                    self.assertEqual(state["next_action"], "end_turn_waiting_for_existing_attempt")
+                    if when == "before":
+                        self.assertEqual(row["attempt"], state["attempt"])
+                    self.assertEqual(state["state"], "pending")
+                    self.assertIsNone(self.waiting_here())
+                    stale = await self.reply(client, self.ask, args, first, {"answer": "green"})
+                    self.assertEqual(stale["attempt"], state["attempt"])
+                    self.assertIsNone(stale["receipt"])
+                    done = await self.reply(client, self.resume, resume, second, {"answer": "blue"})
+                    self.assertEqual(done["outcome"], "accepted")
+                    self.assertTrue(done["receipt"])
+                    replay = await self.reply(client, self.resume, resume, second, {"answer": "green"})
+                    self.assertEqual((replay["answers"], replay["receipt"]), (done["answers"], done["receipt"]))
+        anyio.run(scenario)
+
+    def test_stale_sender_cannot_take_replacement_wait(self):
+        from aitask_questions.waiting import waiting
+
+        async def scenario(expired):
+            args = self.args(opening="expired" if expired else "deferred")
+            async with self.client(timeout="0.5") as current:
+                async with self.client() as old:
+                    first = await self.show(old, self.ask, args)
+                    deferred = await self.reply(old, self.ask, args, first, action="cancel")
+                    sid = deferred["session_id"]
+                    resume = {"session_id": sid}
+                    second = await self.show(current, self.resume, resume)
+                    if expired:
+                        # Leave expiry for the stale retry itself to refresh.
+                        await anyio.sleep(0.6)
+                    else:
+                        await self.reply(current, self.resume, resume, second, action="cancel")
+                    owner, = waiting(self.state_dir)
+                    self.assertNotEqual(owner["pid"], deferred["transport"]["pid"])
+                    stale = await self.reply(old, self.ask, args, first, {"answer": "green"})
+                    self.assertEqual(stale["outcome"], "stale_attempt")
+                    self.assertEqual(stale["state"], "awaiting-chat-answer" if expired else "deferred")
+                    self.assertEqual((stale["answers"], stale["receipt"]), ({}, None))
+                    after_replay = waiting(self.state_dir)
+                # No targeted check by the surviving server to repair the stamp.
+                self.assertEqual(waiting(self.state_dir), [owner])
+                self.assertEqual(after_replay, [owner])
+                done = data(await current.call_tool(self.resume, {
+                    **resume, "question_id": "q1", "prompt_answer": "blue"}))
+                self.assertEqual(done["state"], "complete")
+                self.assertEqual(waiting(self.state_dir), [])
+        for expired in (False, True):
+            with self.subTest(expired=expired):
+                anyio.run(scenario, expired)
+
+    def test_restart_during_form(self):
+        async def scenario():
+            args = self.args()
+            async with self.client(timeout="0.5") as client:
+                first = await self.show(client, self.ask, args)
+                live = await self.discover_session(client, args)
+                self.assertEqual((await self.status(client, live))["attempt"], live["attempt"])
+            async with self.client() as client:
+                with self.assertRaises(MCPError):
+                    await self.reply(client, self.ask, args, first, {"answer": "green"})
+                # The restarted caller knows no session ID. The original
+                # process cannot own the prompt after it exits.
+                await anyio.sleep(0.6)
+                row = await self.discover_session(client, args)
+                self.assertEqual((row["answers"], row["receipt"]), ({}, None))
+                self.assertIsNone(self.waiting_here())
+                state = await self.status(client, row)
+                self.assertEqual(state["state"], "awaiting-chat-answer")
+                self.assertEqual(self.waiting_here()["session_id"], state["session_id"])
+                prompt = {"session_id": state["session_id"], "question_id": "q1", "prompt_answer": "blue"}
+                done = data(await client.call_tool(self.resume, prompt))
+                again = data(await client.call_tool(self.resume, prompt))
+                self.assertEqual(len(done["answers"]), 1)
+                self.assertTrue(done["receipt"])
+                self.assertEqual(done["receipt"], again["receipt"])
+                self.assertIsNone(self.waiting_here())
+        anyio.run(scenario)
+
+    def test_modern_pagination_launcher_default_and_native(self):
+        async def scenario(mode):
+            async with self.client(mode=mode) as client:
+                args = self.args([multi_question()], opening=mode or "default")
+                name = self.ask
+                pages = set()
+                for index, selected in enumerate((['a"b', "task-1"], ["t6", "tests"], ["7"])):
+                    form = await self.show(client, name, args)
+                    props = next(iter(form.input_requests.values())).params.requested_schema["properties"]
+                    payload = {"selected": selected, "action": "next" if index < 2 else "finish"}
+                    if mode == "native":
+                        self.assertEqual(props["selected"]["type"], "array")
+                        content = payload
+                    else:
+                        self.assertEqual(set(props), {"answer"})
+                        content = {"answer": json.dumps(payload)}
+                    result = await self.reply(client, name, args, form, content)
+                    self.assertEqual(result["transport"]["multi_mode"], mode or "text")
+                    if index < 2:
+                        page = result["pending_page"]
+                        self.assertEqual(page["index"], index + 1)
+                        self.assertEqual(len(page["selected_so_far"]), 2 * (index + 1))
+                        pages.add(page["page_id"])
+                        self.assertIsNone(result["receipt"])
+                        repeat = await self.reply(client, name, args, form, content)
+                        self.assertEqual(repeat["pending_page"], page)
+                        name, args = self.resume, {"session_id": result["session_id"]}
+                self.assertEqual(len(pages), 2)
+                self.assertEqual(result["answers"]["deps"]["value"], ["task-1", 'a"b', "tests", "t6", "7"])
+                self.assertTrue(result["receipt"])
+                self.assertEqual((await self.status(client, result))["receipt"], result["receipt"])
+        for mode in (None, "native"):
+            with self.subTest(mode=mode):
+                anyio.run(scenario, mode)
+
+    def test_other_detail_and_prompt_to_form_acknowledgements(self):
+        async def scenario():
+            async with self.client() as client:
+                args = self.args(other_questions())
+                form = await self.show(client, self.ask, args)
+                blank = await self.reply(client, self.ask, args, form, {"answer": "other", "detail": " "})
+                self.assertEqual(blank["pending_part"], "other_text")
+                resume = {"session_id": blank["session_id"]}
+                detail = await self.show(client, self.resume, resume)
+                state = await self.reply(client, self.resume, resume, detail, {"detail": "My own answer"})
+                self.assertEqual(state["resolved"]["other_text"], "My own answer")
+                second = await self.show(client, self.resume, resume)
+                await self.reply(client, self.resume, resume, second, action="cancel")
+                prompt = {**resume, "question_id": "q2", "prompt_answer": "blue"}
+                third = await self.show(client, self.resume, prompt)
+                done = await self.reply(client, self.resume, prompt, third, {"answer": "green", "detail": "note"})
+                self.assertEqual(done["resolved"]["id"], "blue")
+                self.assertEqual(done["form_resolved"]["note"], "note")
+                self.assertEqual(done["state"], "complete")
+        anyio.run(scenario)
+
+    def test_unavailable_declined_and_malformed_never_answer(self):
+        async def scenario():
+            async with self.client(capable=False) as client:
+                result = data(await client.call_tool(self.ask, self.args()))
+                self.assertEqual(result["transport_outcome"], "unavailable")
+                self.assertEqual((result["answers"], result["receipt"]), ({}, None))
+            async with self.client() as client:
+                for case, kwargs in [("wrong-key", {"content": {"answer": "blue"}, "key": "wrong"}),
+                                     ("empty", {"content": {}}), ("declined", {"action": "decline"})]:
+                    args = self.args(opening=case)
+                    first = await self.show(client, self.ask, args)
+                    result = await self.reply(client, self.ask, args, first, **kwargs)
+                    self.assertEqual(result["state"], "cancelled" if case == "declined" else "awaiting-chat-answer")
+                    self.assertEqual((result["answers"], result["receipt"]), ({}, None))
+        anyio.run(scenario)
+
+    def test_approval_bound_to_request_attempt_and_plan(self):
+        from aitask_questions import approval
+        tasks = self.project / "aitasks"
+        tasks.mkdir()
+        (tasks / "t42_sample.md").write_text("---\npriority: high\n---\n\nSample\n")
+        store = Store(self.state_dir, self.project)
+
+        async def scenario():
+            async with self.client() as client:
+                args = {"workflow": "t42", "checkpoint": "plan_approved", "opening": "v1",
+                        "questions": other_questions()[:1], "artifacts": ["plan.md"]}
+                answer = {"answer": "approve", "detail": "none"}
+                first = await self.show(client, self.ask, args)
+                with self.assertRaises(MCPError):
+                    await self.reply(client, self.ask, {**args, "opening": "different"}, first, answer)
+                # A response without sealed state cannot open a new occurrence.
+                invalid = await client.call_tool(self.ask, {**args, "opening": "unbound"},
+                    input_responses={next(iter(first.input_requests)): types.ElicitResult(
+                        action="accept", content=answer)}, allow_input_required=True)
+                self.assertTrue(invalid.is_error)
+                (self.project / "plan.md").write_text("revised")
+                stale = await self.reply(client, self.ask, args, first, answer)
+                self.assertEqual((stale["state"], stale["receipt"]), ("invalidated", None))
+                args["opening"] = "v2"
+                second = await self.show(client, self.ask, args)
+                done = await self.reply(client, self.ask, args, second, answer)
+                replay = await self.reply(client, self.ask, args, second, answer)
+                self.assertEqual(replay["receipt"], done["receipt"])
+                claim = (store, 42, "plan_approved", done["session_id"], done["receipt"]["id"], "plan.md")
+                self.assertEqual(approval.claim(*claim)[0], "claimed")
+                self.assertEqual(approval.claim(*claim)[0], "duplicate")
+                (self.project / "plan.md").write_text("changed again")
+                self.assertEqual(approval.claim(*claim)[0], "stale_approval")
+        anyio.run(scenario)
 
 
 def other_questions():

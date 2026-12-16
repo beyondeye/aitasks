@@ -403,6 +403,45 @@ class StoreTests(unittest.TestCase):
         with self.assertRaises(QuestionError):
             task_requirements(b"---\npriority: high\nno close\n")
 
+    def test_client_wait_expiry_preserves_original_owner_across_discovery(self):
+        from aitask_questions import owner, waiting
+        me = owner.describe()
+        served = Store(self.root / "state", self.root, owner=me)
+        other = Store(self.root / "state", self.root, owner={**me, "start": "different"})
+        attempt = served.begin(self.sid, 30, client_wait=True)["attempt"]
+        self.assertEqual(waiting.waiting(self.root / "state"), [])
+        with patch("time.time", return_value=attempt["deadline"] + 1):
+            self.assertEqual(waiting.waiting(self.root / "state")[0]["session_id"], self.sid)
+            row, = other.outstanding("test-run")["outstanding"]
+            self.assertEqual(row["opening"], "opening-1")
+            self.assertEqual(row["state"], "awaiting-chat-answer")
+            self.assertEqual(waiting.waiting(self.root / "state")[0]["session_id"], self.sid)
+            newer = served.open("test-run", "test-checkpoint", "new", questions(), ["plan.md"])
+            self.assertEqual(waiting.waiting(self.root / "state"), [])
+            rows = other.outstanding("test-run")["outstanding"]
+            self.assertEqual([(r["opening"], r["session_id"]) for r in rows], [("new", newer["session_id"])])
+
+    def test_attempt_losing_ownership_during_reply_cannot_move_the_wait(self):
+        from aitask_questions import owner, waiting
+        served = Store(self.root / "state", self.root, owner=owner.describe())
+        stale = Store(self.root / "state", self.root, owner={**owner.describe(), "start": "gone"})
+        first = stale.begin(self.sid, 30, client_wait=True)["attempt"]["id"]
+        stale.resume_attempt(self.sid, first)
+        # Another process replaces the form after the retry check but
+        # before the submission, failure handler or transport log write.
+        served.cancel(self.sid, defer=True)
+        second = served.begin(self.sid, 30, client_wait=True)["attempt"]["id"]
+        served.cancel(self.sid, defer=True, attempt_id=second)
+        original, = waiting.waiting(self.root / "state")
+        stale.submit(self.sid, "q1", "blue", "mcp_form", first)
+        stale.cancel(self.sid, defer=True, attempt_id=first)
+        stale.fail(self.sid, first, "transport_failure")
+        stale.transport_event(self.sid, first, {})
+        self.assertEqual(waiting.waiting(self.root / "state"), [original])
+        (self.root / "plan.md").write_text("revision two")
+        self.assertEqual(stale.resume_attempt(self.sid, first)["state"], "invalidated")
+        self.assertEqual(waiting.waiting(self.root / "state"), [])
+
     def test_question_waiting_at_the_prompt_is_tied_to_its_server_and_clears(self):
         import os
         from aitask_questions import owner, waiting
