@@ -521,6 +521,18 @@ ID17L="$(make_record "$R17T" agent-raw-2 "" raw "$TMP/lonely.txt")"
 harvest record "$ID17L"
 assert_eq "17 a trail outside any wrap-up becomes a watch item" "1" "$(count_items "$R17T" watch)"
 
+# --- 17a. the workflow's "Next in trail" block (t2540) -----------------------------
+echo "--- 17a. next-in-trail block before the Complete banner"
+R17N="$(new_repo r17n)"
+ID17N="$(make_record "$R17N" agent-pick-2523 2523 pick "$FIX/pick_complete_next_in_trail.txt")"
+harvest record "$ID17N"
+assert_eq "17a harvest succeeds" "0" "$RC"
+CN="$(ctx "$R17N" "$(first_id "$R17N" question)")"
+assert_contains "17a the block's handle is a trail source of the triage item" \
+    "trail: art:trail-example-plan-3" "$CN"
+assert_eq "17a a handle inside the wrap-up gets no separate watch item" "0" \
+    "$(count_items "$R17N" watch)"
+
 # --- 17b. a '|' in a root path is data, not a separator --------------------------
 echo "--- 17b. root paths with '|' and control characters"
 RP="$(new_repo 'pipe|root')"

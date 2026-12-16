@@ -3,17 +3,20 @@
 # aitask_trail_gather.sh - Deterministic gatherer + drift checker for
 # implementation trails (t1210_2; RFC aidocs/implementation_trail_design.md).
 #
-# Verbs (line protocol documented in lib/trail_gather.py):
+# Verbs (the reader verbs' line protocol is printed by `protocol`; the
+# snapshot protocol is documented in lib/trail_gather.py):
 #   snapshot --scope task|topic|multi_topic [--owner <id> | --no-owner]
 #            [--allow-archived-owner] <ids...>
 #   drift --trail <path-or-art:handle>
-#   critical-path --trail <path-or-art:handle> --highlight <id,id,...>
-#   membership --tasks <id,id,...>
+#   critical-path --trail <path-or-art:handle> (--highlight <id,id,...> | --open-members)
+#   membership --tasks <id,id,...> [--format lines|human]
+#   protocol
 #
 # Must be invoked with cwd at the project root (the `ait` dispatcher / skill
 # convention — the artifact CLI and the Python lib resolve config paths
-# relative to cwd). Internal skill helper — deliberately NOT wired into the
-# `ait` dispatcher.
+# relative to cwd). The reader verbs are public through `ait trail`
+# (aitask_trail.sh: member-of / next / drift / --help); `snapshot` stays an
+# internal helper of the aitask-trail skill.
 #
 # Handle resolution boundary: a `--trail art:<handle>` argument (of `drift`
 # and of `critical-path`) is resolved here via aitask_artifact.sh into a temp

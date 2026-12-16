@@ -23,12 +23,83 @@ file, so the badge's timing is unaffected by the banner. The one reader is the
 sitrep harvest (`aitask_sitrep_harvest.sh`, see **Sitrep harvest** below), which
 turns the closing message and banner into todo items so the agent's window can
 be closed. For a child task that includes the parent's next-sibling record,
-seeded from the optional `next sibling:` line (see **Next sibling** below). Its grammar is pinned to the two templates below by
+seeded from the optional `next sibling:` line (see **Next sibling** below), and
+any trail handle the **Next in trail** block below names. Its grammar is pinned to the two templates below by
 `tests/test_sitrep_harvest.py`, so changing a banner line means changing that
 test too.
 
 This procedure never prompts and is the same under every profile. It is safe to
 reference from headless (`remote`) runs.
+
+## Next in trail (Complete only)
+
+When the task belongs to an implementation trail, the end of the closing
+message says what comes next in that trail. Run this **first**, before the
+prior-session leak check and the sitrep harvest below, so both see the closing
+message as it will be displayed.
+
+**Condition.** Run it only when **this run executed `aitask_archive.sh` for the
+task and the script exited 0** (it printed `COMMITTED:` and no
+`GATE_PENDING:`), whatever step of the calling skill ran it. Never for
+`## Stopped`, and never for `aitask-pickweb`'s alternate outcome, which runs no
+archive script.
+
+1. List the trails, for the task and, when the archive printed
+   `PARENT_ARCHIVED:`, for the parent too:
+   ```bash
+   ./.aitask-scripts/aitask_trail.sh member-of <task_id> [<parent_id>]
+   ```
+2. Group the `IN_TRAIL:` lines by handle, **keeping every archived id that
+   matched it together with that line's own wave field**: the child and the
+   parent may be in different trails, or in one trail at different waves. Then,
+   once **per distinct handle**:
+   ```bash
+   ./.aitask-scripts/aitask_trail.sh next <handle>
+   ```
+3. Append one block per handle to the **end of the closing message**, after the
+   work summary and before the banner:
+   ```text
+   Next in trail <handle> — <TITLE: value> (archived: t<id> wave <waves>[, t<id> wave <waves>])
+     - t<id> · wave <waves> · <status> · <readiness>
+     - ...
+     drift: <drift line>
+   ```
+   - `<handle>` is copied verbatim from the `IN_TRAIL:` line. The `archived:`
+     list names **only the ids whose own `IN_TRAIL:` line carries this handle**,
+     each with the wave field of that line (`-` when it has none). A parent-only
+     membership lists the parent, never the child; an id that is `NO_TRAIL:` is
+     listed in no block.
+   - Member lines are the first **5** `HIGHLIGHT:` lines **in the order
+     printed** (the trail's own order; do not re-sort or filter them), each
+     from its fields `<ref>|<waves>|<state>|<readiness>|<n>|<status>|…`, with
+     the ref written `t<id>` for this project's tasks. When `SUMMARY:` says
+     `highlighted=` more than 5, add `  - +<N> more` with N = that count − 5. With `highlighted=0` in `SUMMARY:`, the only member line
+     is `  - every member has landed`.
+   - The drift line comes from `FRESHNESS:<verdict>|<detail>`:
+
+     | `FRESHNESS:` | drift line |
+     |---|---|
+     | `current\|-` | `drift: CURRENT` |
+     | `stale\|<codes>` | `drift: STALE (<codes>) — refresh with /aitask-trail --refresh <handle>` |
+     | `unknown\|<reason>` | `drift: unknown (<reason>) — could not check whether this trail is current` |
+
+     `unknown` is a verdict the drift check could not give. Print the title and
+     member lines as usual, and never call it CURRENT or STALE or suggest a
+     refresh for it. A trail whose member was just archived is normally STALE
+     (`task_completed`); that is expected.
+4. **When there is nothing to show:**
+   - Every requested id `NO_TRAIL:` → print nothing at all. With the parent
+     queried too, an id that is `NO_TRAIL:` beside one that is `IN_TRAIL:`
+     simply appears in no block.
+   - An `UNKNOWN:` line, an `ERROR:` line or a non-zero exit (from either
+     command) → instead of that block, one line:
+     `trail membership (or next members) unknown: <reason>`.
+
+This section is **read-only**: it never refreshes or writes a trail, never
+writes sitrep state, and never computes an order, a readiness or a drift verdict
+of its own. Nothing here blocks or changes the ending. The handle stays inside
+the closing message, so the sitrep harvest below records it as a trail source
+of the triage item.
 
 ## Prior-session release
 

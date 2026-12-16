@@ -393,6 +393,47 @@ class WorkflowEndContractTests(unittest.TestCase):
         self.assertIn(" · parent archived", H.COMPLETE_OUTCOME_RE.pattern)
 
 
+class NextInTrailBlockTests(unittest.TestCase):
+    """t2540: the read-only "Next in trail" block sits at the end of the closing
+    message, before the Complete banner. It must leave the banner's fields
+    exactly as they are, and its handle must reach the triage item as a
+    trail source (the passage scan)."""
+
+    FIX = REPO / "tests" / "fixtures" / "sitrep_harvest" / "pick_complete_next_in_trail.txt"
+
+    def test_banner_fields_are_unchanged_by_the_block(self):
+        lines = self.FIX.read_text(encoding="utf-8").splitlines()
+        start = next(i for i, ln in enumerate(lines) if "Next in trail" in ln)
+        end = next(i for i, ln in enumerate(lines) if "drift:" in ln)
+        without = lines[:start] + lines[end + 1:]
+        with_block, plain = H.parse_banners(lines), H.parse_banners(without)
+        self.assertEqual(len(with_block), 1)
+        got, want = with_block[0], plain[0]
+        self.assertEqual(
+            (got.kind, got.task, got.name, got.commit, got.pushed, got.followups,
+             got.fields, got.complete_fields),
+            (want.kind, want.task, want.name, want.commit, want.pushed,
+             want.followups, want.fields, want.complete_fields))
+        self.assertEqual((got.task, got.commit, got.followups),
+                         ("2523", "abc1234", []))
+
+    def test_the_handle_is_found_in_the_block(self):
+        self.assertEqual(H.trail_handles(self.FIX.read_text(encoding="utf-8")),
+                         ["art:trail-example-plan-3"])
+
+    def test_the_block_template_has_no_banner_label(self):
+        """No block line may read as a banner field: an unknown line inside a
+        banner continues the previous field, so the block stays outside it."""
+        text = WORKFLOW_END.read_text(encoding="utf-8")
+        section = text.split("\n## Next in trail (Complete only)\n", 1)[1].split("\n## ", 1)[0]
+        block = re.search(r"```text\n(.*?)\n[ \t]*```", section, re.S).group(1)
+        self.assertIn("drift:", block)
+        for line in block.split("\n"):
+            m = re.match(r"^\s+([a-z][a-z -]*?):", line)
+            if m:
+                self.assertNotIn(m.group(1), H.FIELD_LABELS, line)
+
+
 class NextSiblingGrammarTests(unittest.TestCase):
     """The Complete banner's optional `next sibling:` line (t2414)."""
 

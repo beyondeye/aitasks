@@ -301,6 +301,56 @@ neg_b="$(python3 "$TMP/scan.py" "$TMP/allow_stale.txt" "${scan_files[@]}")"
 check "control (b): stale allowlist entry is reported" "1" \
     "$(echo "$neg_b" | grep -c '^STALE_ALLOW:SKILL.md|a phrase that no file contains$')"
 
+echo "=== Guard 5: next in trail (t2540) ==="
+# The read-only "Next in trail" block: Complete only, run before the leak check
+# and the harvest, conditioned on the archive script's success (never a step
+# number), reached from both archive sites, excluded from pickweb, and with all
+# three drift verdicts rendered.
+sec="$(awk '/^## Next in trail \(Complete only\)$/{f=1;print;next} /^## /{f=0} f' "$PROC")"
+check "the section exists once" "1" "$(grep -c '^## Next in trail (Complete only)$' "$PROC")"
+order="$(grep -nE '^## (Next in trail|Prior-session release|Sitrep harvest|Complete|Stopped)' "$PROC" | cut -d: -f2- | tr '\n' '>')"
+check "ordered before the leak check and the harvest" \
+    "## Next in trail (Complete only)>## Prior-session release>## Sitrep harvest (best-effort)>## Complete>## Stopped>" "$order"
+check "condition names the archive script's success" "1" \
+    "$(grep -c 'this run executed `aitask_archive.sh` for the' <<<"$sec")"
+check "condition names no step number" "0" "$(grep -ciE 'step [0-9]' <<<"$sec")"
+check "never for Stopped, never for pickweb" "1" \
+    "$(tr '\n' ' ' <<<"$sec" | grep -c 'Never for `## Stopped`, and never for `aitask-pickweb`')"
+check "uses the public command for membership" "1" \
+    "$(grep -c 'aitask_trail.sh member-of <task_id>' <<<"$sec")"
+check "uses the public command for next" "1" "$(grep -c 'aitask_trail.sh next <handle>' <<<"$sec")"
+check "drift: current row" "1" "$(grep -c '`drift: CURRENT`' <<<"$sec")"
+check "drift: stale row carries the refresh suggestion" "1" \
+    "$(grep -c 'drift: STALE (<codes>) — refresh with /aitask-trail --refresh <handle>' <<<"$sec")"
+unknown_row="$(grep 'drift: unknown (<reason>)' <<<"$sec")"
+check "drift: unknown row" "1" "$(grep -c . <<<"$unknown_row")"
+check "drift: unknown row carries no refresh suggestion" "0" "$(grep -c 'refresh' <<<"$unknown_row")"
+check "unknown keeps the title and members" "1" \
+    "$(grep -c 'Print the title and' <<<"$sec")"
+check "members in printed order, capped at 5" "1" \
+    "$(grep -c 'first \*\*5\*\* `HIGHLIGHT:` lines \*\*in the order' <<<"$sec")"
+check "all NO_TRAIL prints nothing" "1" "$(grep -c 'print nothing at all' <<<"$sec")"
+# Parent and child archived together: each id keeps its own wave, and a trail
+# is attributed only to the ids whose own IN_TRAIL line names it.
+check "groups by handle keeping each id and its own wave" "1" \
+    "$(tr '\n' ' ' <<<"$sec" | tr -s ' ' | grep -c 'keeping every archived id that matched it together with that line.s own wave field')"
+check "next runs once per distinct handle" "1" "$(grep -c 'once \*\*per distinct handle\*\*' <<<"$sec")"
+check "the header lists the archived ids with their waves" "1" \
+    "$(grep -c '(archived: t<id> wave <waves>\[, t<id> wave <waves>\])' <<<"$sec")"
+check "a parent-only membership never names the child" "1" \
+    "$(tr '\n' ' ' <<<"$sec" | tr -s ' ' | grep -c 'A parent-only membership lists the parent, never the child')"
+check "the header no longer claims 'this task'" "0" "$(grep -c 'this task: wave' <<<"$sec")"
+check "read-only" "1" "$(grep -c 'This section is \*\*read-only\*\*' <<<"$sec")"
+check "task-workflow Step 10 points to it" "1" \
+    "$(awk '/^### Step 10: Workflow End/{f=1} /^### Procedures/{f=0} f' "$TW/SKILL.md" | grep -c '`## Next in trail (Complete only)` section first')"
+pickrem_step10="$(awk '/^### Step 10/{f=1} /^### Abort Procedure/{f=0} f' "$PICKREM")"
+check "pickrem Step 10 archives, then points to it" "1" \
+    "$(grep -n -e 'aitask_archive.sh' -e '## Next in trail (Complete only)' <<<"$pickrem_step10" \
+        | awk -F: '/aitask_archive/{a=a?a:$1} /Next in trail/{n=$1} END{print (a && n && a<n)?1:0}')"
+check "pickweb says it does not apply" "1" \
+    "$(grep -c 'Next in trail (Complete only)` section' "$PICKWEB")"
+check "pickweb: ... because it archived nothing" "1" "$(grep -c 'does not apply: this run archived nothing' "$PICKWEB")"
+
 echo
 echo "Results: $PASS passed, $FAIL failed, $TOTAL total"
 [[ "$FAIL" -eq 0 ]] || exit 1

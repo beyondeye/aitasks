@@ -48,6 +48,13 @@ The run ends by printing the trail it wrote: its depth and overview, each wave w
 
 Every key of the view is in the [board reference]({{< relref "/docs/tuis/board/reference" >}}#by-trail).
 
+## Finding a Task's Trail and What Comes Next
+
+- `ait trail member-of <id>` lists the trails that hold a task; add `--format human` for a table with each trail's title.
+- `ait trail next <handle>` lists the members still to land, in the trail's order, with their live status and the trail's freshness.
+
+Neither command changes a trail or a task file; see [`ait trail`]({{< relref "/docs/commands/trail" >}}). When a task-workflow run archives a task that belongs to a trail, its closing message ends with the same answer: a short **Next in trail** block that names the trail, lists up to five of its members still to land, and says whether the trail is still current. The block changes nothing either.
+
 ## Keeping a Trail Current
 
 A trail whose evidence has moved shows `⚠ stale` with the number of drift reasons it found. Drift is, for example, a member being completed, archived, folded or deleted, a status or dependency change, a gate outcome, a rewritten plan, or a new related task.

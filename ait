@@ -51,6 +51,7 @@ Task Management:
   note           Send a durable note to another task's inbox (--project: another repo)
   attach         Manage task file attachments (ls/add/get/rm/gc; move pending)
   artifact       Manage versioned task artifacts (create/update/move/rm/ls/get/versions)
+  trail          Implementation trails: which trails a task is in, what is next, drift (read-only)
   relations      Task relations: store (show/why/status/flush/gc) and analysis (analyze/stamp/analysis-state/usage/enable)
   obsolete       Obsolescence assessments: evidence/ls/show/dismiss/review/sweep/unblock (advisory, never auto-actioned)
 
@@ -205,7 +206,7 @@ check_for_updates() {
 # every output must START with its RELATIONS_STATE:/STORE: state lines (as must
 # `obsolete`'s).
 case "${1:-help}" in
-    help|--help|-h|--version|-v|upgrade|setup|git|sync|lock|codeagent|crew|brainstorm|settings|monitor|minimonitor|ide|syncer|skillrun|projects|frozenagent|scratchpad|testmap|engine|relations|obsolete) ;;
+    help|--help|-h|--version|-v|upgrade|setup|git|sync|lock|codeagent|crew|brainstorm|settings|monitor|minimonitor|ide|syncer|skillrun|projects|frozenagent|scratchpad|testmap|engine|relations|obsolete|trail) ;;
     *) check_for_updates ;;
 esac
 
@@ -224,6 +225,7 @@ case "${1:-help}" in
     obsolete)     shift; exec "$SCRIPTS_DIR/aitask_obsolete.sh" "$@" ;;
     board)        shift; exec "$SCRIPTS_DIR/aitask_board.sh" "$@" ;;
     trails)       shift; exec "$SCRIPTS_DIR/aitask_trails.sh" "$@" ;;
+    trail)        shift; exec "$SCRIPTS_DIR/aitask_trail.sh" "$@" ;;
     chatlink)     shift; exec "$SCRIPTS_DIR/aitask_chatlink.sh" "$@" ;;
     codebrowser)  shift; exec "$SCRIPTS_DIR/aitask_codebrowser.sh" "$@" ;;
     diffviewer)   shift; exec "$SCRIPTS_DIR/aitask_diffviewer.sh" "$@" ;;

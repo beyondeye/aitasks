@@ -86,6 +86,7 @@ prefix_rule(pattern = ["./.aitask-scripts/aitask_risk_mitigation_landed.sh"], de
 prefix_rule(pattern = ["./.aitask-scripts/aitask_screen_recording.sh"], decision = "allow", justification = "Aitasks helper script")
 prefix_rule(pattern = ["./.aitask-scripts/aitask_task_commit.sh"], decision = "allow", justification = "Aitasks helper script")
 prefix_rule(pattern = ["./.aitask-scripts/aitask_task_worktree.sh"], decision = "allow", justification = "Aitasks helper script")
+prefix_rule(pattern = ["./.aitask-scripts/aitask_trail.sh"], decision = "allow", justification = "Aitasks helper script")
 prefix_rule(pattern = ["./.aitask-scripts/aitask_verification_stale.sh"], decision = "allow", justification = "Aitasks helper script")
 prefix_rule(pattern = ["./.aitask-scripts/aitask_scan_profiles.sh"], decision = "allow", justification = "Aitasks helper script")
 prefix_rule(pattern = ["./.aitask-scripts/aitask_shadow_capture.sh"], decision = "allow", justification = "Aitasks helper script")

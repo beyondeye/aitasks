@@ -41,6 +41,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = REPO_ROOT / ".aitask-scripts"
 sys.path.insert(0, str(SCRIPTS_DIR / "lib"))
 
+import trail_critical_path  # noqa: E402
 import trail_gather  # noqa: E402
 import plan_paths  # noqa: E402
 import trail_schema  # noqa: E402
@@ -3123,6 +3124,152 @@ class CriticalPathVerbTests(TrailGatherCase):
         # and the same answer as for the path.
         self.assertEqual(by_handle.stdout, by_path.stdout)
         self.assertTrue(by_handle.stdout.startswith("TRAIL:trail-test-fixture\n"))
+
+
+# --- J1c. `critical-path --open-members` (t2540, `ait trail next`) ----------
+
+
+class OpenMembersTests(TrailGatherCase):
+    """Every member that has not landed, in the trail's STORED order (wave
+    ordinal, then entry position), with the document's current title. The
+    `--highlight` output over the same fixture keeps its (wave, id) order."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo.write_task("100", "root")
+        self.repo.write_task("101", "member", anchor=100, depends=[100])
+        self.repo.write_task("102", "other", anchor=100)
+
+    def trail(self) -> Path:
+        """Stored as 102, 101, 100 (positions 1, 2, 3): the reverse of the
+        id order the --highlight output uses."""
+        snap = self.snapshot("--scope", "topic", "100")
+        entries = [(f"mainproj#{i}", self.entry_snapshot(snap, f"mainproj#{i}"))
+                   for i in ("102", "101", "100")]
+        path = self.make_trail(snap, entries=entries)
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc["title"] = "Current document title"
+        self.assertEqual(trail_schema.validate_trail(doc), [])
+        path.write_text(json.dumps(doc, indent=1), encoding="utf-8")
+        return path
+
+    def run_open(self, trail: Path) -> list[str]:
+        out, rc = self.run_cli("critical-path", "--trail", str(trail),
+                               "--open-members")
+        self.assertEqual(rc, 0, out)
+        return out.splitlines()
+
+    @staticmethod
+    def of(lines, prefix) -> list[str]:
+        return [ln for ln in lines if ln.startswith(prefix + ":")]
+
+    def test_stored_order_and_title(self):
+        lines = self.run_open(self.trail())
+        self.assertEqual(lines[:3], ["TRAIL:trail-test-fixture",
+                                     "TITLE:Current document title",
+                                     "FRESHNESS:current|-"])
+        self.assertEqual(self.of(lines, "HIGHLIGHT"), [
+            "HIGHLIGHT:mainproj#102|1|open|next|0|Ready|-",
+            "HIGHLIGHT:mainproj#101|1|open|blocked|1|Ready|-",
+            "HIGHLIGHT:mainproj#100|1|open|next|0|Ready|-",
+        ])
+        self.assertEqual(self.of(lines, "NEXT"), [
+            "NEXT:mainproj#102|1|current", "NEXT:mainproj#100|1|current"])
+        self.assertTrue(lines[-1].startswith("SUMMARY:highlighted=3|"), lines[-1])
+
+    def test_highlight_output_is_unchanged_by_the_stored_order(self):
+        out, rc = self.run_cli("critical-path", "--trail", str(self.trail()),
+                               "--highlight", "102,101,100")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out.splitlines(), [
+            "TRAIL:trail-test-fixture",
+            "FRESHNESS:current|-",
+            "HIGHLIGHT:mainproj#100|1|open|next|0|Ready|-",
+            "HIGHLIGHT:mainproj#101|1|open|blocked|1|Ready|-",
+            "HIGHLIGHT:mainproj#102|1|open|next|0|Ready|-",
+            "NEXT:mainproj#100|1|current",
+            "NEXT:mainproj#102|1|current",
+            "BLOCKER:mainproj#101|mainproj#100|1|depends|open|-",
+            "BLOCKED_BY:mainproj#101|mainproj#100|1|depends|open|-",
+            "SUMMARY:highlighted=3|path=0|advisory=0|landed=0|released=0|"
+            "not_in_trail=0|outside=0|xdep_blocked=0|unresolved=0|next=2|"
+            "in_progress=0|on_hold=0",
+        ])
+
+    def test_landed_members_are_left_out(self):
+        trail = self.trail()
+        self.repo.write_task("100", "root", status="Done")
+        lines = self.run_open(trail)
+        self.assertEqual(self.of(lines, "HIGHLIGHT"), [
+            "HIGHLIGHT:mainproj#102|1|open|next|0|Ready|-",
+            "HIGHLIGHT:mainproj#101|1|open|next|0|Ready|-",
+        ])
+        self.assertIn("LANDED:mainproj#100|1|-", lines)
+        self.assertTrue(self.of(lines, "FRESHNESS")[0].startswith(
+            "FRESHNESS:stale|"))
+
+    def test_every_member_landed(self):
+        trail = self.trail()
+        for tid, slug in (("100", "root"), ("101", "member"), ("102", "other")):
+            self.repo.write_task(tid, slug, status="Done")
+        lines = self.run_open(trail)
+        self.assertEqual(lines[1], "TITLE:Current document title")
+        self.assertEqual(self.of(lines, "HIGHLIGHT"), [])
+        self.assertEqual(self.of(lines, "NEXT"), [])
+        self.assertTrue(lines[-1].startswith("SUMMARY:highlighted=0|"), lines[-1])
+
+    def test_unknown_drift_keeps_title_and_members(self):
+        """A drift check that gives no verdict: FRESHNESS says unknown with the
+        reason, and the title and every member line are still printed."""
+        trail = self.trail()
+        want = self.of(self.run_open(trail), "HIGHLIGHT")
+
+        def no_verdict(doc, out):
+            raise SystemExit(3)
+
+        with mock.patch.object(trail_gather, "drift_for_doc", no_verdict):
+            lines = self.run_open(trail)
+        self.assertEqual(lines[1], "TITLE:Current document title")
+        self.assertEqual(lines[2], "FRESHNESS:unknown|drift_unavailable")
+        self.assertEqual(self.of(lines, "HIGHLIGHT"), want)
+        self.assertEqual(self.of(lines, "NEXT"), [
+            "NEXT:mainproj#102|1|unknown", "NEXT:mainproj#100|1|unknown"])
+
+    def test_open_members_and_highlight_are_exclusive(self):
+        trail = str(self.trail())
+        for argv in (["--open-members", "--highlight", "100"], []):
+            with contextlib.redirect_stderr(io.StringIO()):
+                out, rc = self.run_cli("critical-path", "--trail", trail, *argv)
+            self.assertEqual(rc, 2, argv)
+
+    def test_stored_order_rule(self):
+        """Pure, and defensive beyond what the schema admits: wave ordinal
+        first (not document order), then position; a member repeated in a later
+        wave keeps its first place; an entry with no integer position sorts
+        last in its wave."""
+        doc = {"waves": [
+            {"ordinal": 2, "entries": [
+                {"task": "p#5", "position": 1}, {"task": "p#1", "position": 2}]},
+            {"ordinal": 1, "entries": [
+                {"task": "p#9", "position": 2}, {"task": "p#3"},
+                {"task": "p#7", "position": 1}]},
+        ]}
+        order = trail_critical_path.stored_order(doc, local_project="p")
+        self.assertEqual(list(order), ["p#7", "p#9", "p#3", "p#5", "p#1"])
+
+
+class ReaderProtocolVerbTests(TrailGatherCase):
+
+    def test_protocol_verb_prints_the_reader_protocol(self):
+        out, rc = self.run_cli("protocol")
+        self.assertEqual(rc, 0)
+        self.assertEqual(out, trail_gather.READER_PROTOCOL)
+        for prefix in ("IN_TRAIL", "NO_TRAIL", "UNKNOWN", "MEMBERSHIP", "TRAIL",
+                       "TITLE", "FRESHNESS", "HIGHLIGHT", "NOT_IN_TRAIL", "NEXT",
+                       "IN_PROGRESS", "ON_HOLD", "BLOCKER", "BLOCKED_BY", "PATH",
+                       "ADVISORY", "LANDED", "RELEASED", "OUTSIDE", "XDEP",
+                       "SUPERSEDED", "SUMMARY"):
+            self.assertRegex(out, rf"(?m)^\s+{prefix}:", prefix)
 
 
 # --- J2. Fail-closed infra path (characterization) ---------------------------

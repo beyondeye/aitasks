@@ -160,9 +160,10 @@ check_verbs() {
     while read -r pair; do
         helper="${pair%% *}"; verb="${pair##* }"
         # A usage line of the header: `#   <verb> …` or `#   ait sitrep <verb> …`.
-        grep -qE "^#[[:space:]]{2,}(ait sitrep )?${verb}([[:space:]]|$)" "$SCRIPTS/$helper" \
+        grep -qE "^#[[:space:]]{2,}(ait (sitrep|trail) )?${verb}([[:space:]]|$)" "$SCRIPTS/$helper" \
             || echo "UNKNOWN_VERB:$helper:$verb"
-    done < <(grep -oE '(aitask_sitrep_todo|aitask_sitrep|aitask_sitrep_refresh|aitask_trail_gather)\.sh [a-z][a-z-]*' "$skill" | sort -u)
+    done < <(grep -oE '(aitask_sitrep_todo|aitask_sitrep|aitask_sitrep_refresh|aitask_trail_gather|aitask_trail)\.sh [a-z-]*[a-z]' "$skill" \
+                | grep -v ' --' | sort -u)
 }
 
 # d: advisory sentences present; any paragraph naming a writing action is a
@@ -327,6 +328,13 @@ assert_contains "... and the recheck" "aitask_sitrep_refresh.sh recheck" "$(cat 
 assert_contains "the skill reads the picker's own listing" \
     "./.aitask-scripts/aitask_ls.sh -v --all-levels 9999" "$(cat "$SKILL")"
 assert_contains "the skill reads trail membership" "aitask_trail_gather.sh membership --tasks" "$(cat "$SKILL")"
+# t2540: the line meanings live in one owner, the command's help; the skill
+# points there instead of restating them (tests/test_trail_command.sh pins that
+# the help covers every line this skill used to explain).
+assert_contains "the skill points at the protocol owner" \
+    "What every line means is owned by \`./.aitask-scripts/aitask_trail.sh --help\`" "$(cat "$SKILL")"
+assert_not_contains "the skill no longer restates the PATH line" \
+    "PATH:<ref>|<waves>|<depends|wave>" "$(cat "$SKILL")"
 assert_contains "the skill names ait sitrep's helper" "aitask_sitrep.sh triage" "$(cat "$SKILL")"
 
 echo "=== b: verbs exist ==="

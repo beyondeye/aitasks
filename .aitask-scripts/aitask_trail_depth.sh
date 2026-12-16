@@ -43,7 +43,11 @@
 #   TOPICS:<csv>                    (--topics)
 #   TARGET:<id>                     (bare task id)
 #   NOTE:depth_ignored_for_show     (a depth flag was given with --show)
-#   ERROR:<kind>[:<detail>]         (grammar violation; emitted alone)
+#   ERROR:<kind>[:<detail>]         (grammar violation; emitted alone).
+#                                   not_a_task_id:<token> is a bare token
+#                                   that is neither a trail handle nor a
+#                                   task id (`show`, `refresh`, a typo): it
+#                                   never becomes a create target.
 #
 # `validate` passes through lib/trail_schema.py's own protocol:
 #   VALID:<trail_id>                          (exit 0)
@@ -107,6 +111,14 @@ set_mode() {
 # aidocs/framework/shell_conventions.md warns about, and what the first version
 # of this script did (exit 1, empty stdout).
 OPERAND=""
+
+# A task id as /aitask-trail takes one: 42, t42, 42_3, t42_3, or another
+# project's task as <project>#<id>. The project part is the canonical
+# cross-repo grammar of lib/cross_repo_notation.py (aidocs/framework/
+# cross_repo_references.md), the one `ait trail member-of` and the gatherer
+# parse with -- the resolver must accept exactly the refs they accept.
+TASK_ID_RE='^([a-z0-9_-]+#)?t?[0-9]+(_[0-9]+)?$'
+
 take_operand() {
     # $1 = flag name, $2 = the candidate operand.
     #
@@ -159,16 +171,25 @@ while [[ $# -gt 0 ]]; do
             fail "unknown_flag:$1"
             ;;
         *)
-            # Bare token: a handle (auto-detect) or a task id.
-            if [[ "$1" == art:trail-* || "$1" == trail-* ]]; then
-                set_mode ambiguous_handle "$1"
-                handle="$1"
-            else
+            # Bare token: a task id, a handle (auto-detect), or an error.
+            # The task id is tested FIRST: a handle never contains '#', so a
+            # project-qualified ref whose project starts with "trail-"
+            # (`trail-ui#42`) is a task, never a handle.
+            if [[ "$1" =~ $TASK_ID_RE ]]; then
                 if [[ -n "$target" ]]; then
                     fail "unexpected_argument:$1"
                 fi
                 set_mode create "$1"
                 target="$1"
+            elif [[ "$1" == art:trail-* || "$1" == trail-* ]]; then
+                set_mode ambiguous_handle "$1"
+                handle="$1"
+            else
+                # Only a task id becomes a create target. Without this check
+                # `/aitask-trail show` (the flag-less spelling of --show)
+                # resolved to MODE:create TARGET:show and went on to author a
+                # trail scoped to a task called "show".
+                fail "not_a_task_id:$1"
             fi
             shift
             ;;

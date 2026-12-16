@@ -383,6 +383,67 @@ for profile in "${PROFILES[@]}"; do
         "ERROR:conflicting_modes:--show,trail-x" "$skill"
 done
 
+# --- t2540: membership before create; the read-only command ------------------
+
+for profile in "${PROFILES[@]}"; do
+    golden="$GOLDEN_DIR/SKILL-${profile}-claude.md"
+    skill="$(cat "$golden")"
+    assert_contains "$profile: the read-only command is documented" \
+        "./.aitask-scripts/aitask_trail.sh next <handle>" "$skill"
+    assert_contains "$profile: line meanings point at the command help" \
+        "./.aitask-scripts/aitask_trail.sh --help" "$skill"
+    assert_contains "$profile: a non-id bare token stops" \
+        "ERROR:not_a_task_id:<token>" "$skill"
+    # The task-id bullet of Step 2a, from its heading to the next scope bullet.
+    j2="$(awk '/^- \*\*`<task_id>` argument \(J2\):\*\*/{f=1} /^- \*\*`--topics <csv>`:\*\*/{f=0} f' "$golden")"
+    assert_contains "$profile: membership lines come first" \
+        "./.aitask-scripts/aitask_trail.sh member-of <id>" "$j2"
+    assert_contains "$profile: titles are fetched only after an IN_TRAIL line" \
+        "Only when they include at least one \`IN_TRAIL:\` line" "$j2"
+    assert_contains "$profile: titles are matched by handle" \
+        "**by handle**" "$j2"
+    # The partial-scan disclosure sits before the profile split, so a headless
+    # report of found memberships carries it as well.
+    partial_line="$(grep -n 'may be short' <<<"$j2" | head -1 | cut -d: -f1)"
+    split_line="$(grep -nE 'Headless — this whole bullet|Count the \*\*distinct handles\*\*' <<<"$j2" | head -1 | cut -d: -f1)"
+    assert_contains "$profile: a partial scan says the list may be short" \
+        "say that the list may be short" "$j2"
+    assert_eq "$profile: the partial-scan rule precedes the profile branches" "yes" \
+        "$([[ -n "$partial_line" && -n "$split_line" && "$partial_line" -lt "$split_line" ]] && echo yes || echo no)"
+    if [[ "$profile" == remote ]]; then
+        # Headless: the bullet is self-contained -- no question of any kind,
+        # a fixed scope, and none of the attended branches rendered.
+        assert_eq "$profile: the task-id bullet asks nothing" "0" \
+            "$(grep -c 'AskUserQuestion' <<<"$j2")"
+        assert_contains "$profile: headless scope is fixed" \
+            "**Scope is fixed: task only**" "$j2"
+        assert_contains "$profile: headless never shows or refreshes" \
+            "Never show or refresh an existing trail from here" "$j2"
+        assert_contains "$profile: headless reports memberships" \
+            "Report every \`IN_TRAIL:\` membership" "$j2"
+        assert_not_contains "$profile: no attended branch is rendered" \
+            "Count the **distinct handles**" "$j2"
+        assert_not_contains "$profile: no attended scope question" \
+            "Trail for the task" "$j2"
+    else
+        order="$(grep -n -e 'aitask_trail.sh member-of <id>$' -e 'Trail for the task' <<<"$j2" \
+            | awk -F: '/member-of/{m=m?m:$1} /Trail for the task/{t=$1} END{print (m && t && m<t)?"before":"missing-or-after"}')"
+        assert_eq "$profile: membership is checked before the scope question" "before" "$order"
+        assert_contains "$profile: two handles -> which trail first" \
+            "first \`AskUserQuestion\` **which trail**" "$j2"
+        assert_contains "$profile: ... then Show / Refresh for the chosen one" \
+            "Then ask Show / Refresh for the **chosen** handle only" "$j2"
+        assert_contains "$profile: never pick a handle for the user" \
+            "Never pick a handle" "$j2"
+        assert_contains "$profile: the rewrite keeps the depth flags" \
+            "original depth flags, and use the **second** run's" "$j2"
+        assert_contains "$profile: UNKNOWN is not 'in no trail'" \
+            "trail membership of t<id> is unknown" "$j2"
+        assert_not_contains "$profile: the headless branch is not rendered" \
+            "Headless — this whole bullet asks nothing" "$j2"
+    fi
+done
+
 # --- Summary ----------------------------------------------------------------
 
 echo ""

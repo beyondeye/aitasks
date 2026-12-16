@@ -355,7 +355,8 @@ Display: "Task t\<task_id\> implementation complete on branch \<branch\>. Run `a
 `.claude/skills/task-workflow-remote-/workflow-end.md`) section `## Complete` with `task_id`,
 `task_name` and `follow_ups` (`none`), using the procedure's documented pickweb
 alternate outcome line (`implemented on branch <branch> · archive pending (run
-aitask-web-merge)`). It is the last output of the run.
+aitask-web-merge)`). That procedure's `## Next in trail (Complete only)` section
+does not apply: this run archived nothing. It is the last output of the run.
 
 ### Abort Procedure
 

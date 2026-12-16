@@ -1131,7 +1131,8 @@ Execute the **Workflow End Banner Procedure** (see `workflow-end.md`):
   `pushed` (`yes` if the push after archival succeeded, else `no`),
   `follow_ups` (the task ids created in Steps 8b, 8c and 8d, or `none`) and,
   for a child task whose archive printed no `PARENT_ARCHIVED:`, `next_sibling`
-  (see that procedure's **Next sibling** rule).
+  (see that procedure's **Next sibling** rule). Run that procedure's
+  `## Next in trail (Complete only)` section first: the archive script exited 0.
 - **Step 9's gate guard took "Defer — keep in-flight"** → section `## Stopped`,
   with `outcome=in-flight`, reason "archival deferred — pending gate(s)
   \<csv\>", next "`/aitask-pick <task_id>` once the pending gate(s) pass".

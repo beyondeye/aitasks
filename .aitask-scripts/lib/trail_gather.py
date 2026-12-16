@@ -2,7 +2,7 @@
 """trail_gather - deterministic gatherer + drift checker for implementation
 trails (t1210_2; RFC aidocs/implementation_trail_design.md par.7-8; T2).
 
-Four verbs, all read-only:
+Five verbs, all read-only:
 
   snapshot --scope task|topic|multi_topic [--owner <id> | --no-owner]
            [--allow-archived-owner] <ids...>
@@ -12,13 +12,17 @@ Four verbs, all read-only:
       Recompute the digest of a stored trail document against live state and
       name the drift reasons. Handle (art:...) resolution lives in the bash
       wrapper aitask_trail_gather.sh -- this module only ever sees a path.
-  critical-path --trail <path> --highlight <id,id,...>
+  critical-path --trail <path> (--highlight <id,id,...> | --open-members)
       For a set of highlighted tasks (a sitrep direction's tasks), print what
       must land before them inside that trail, which of those can be picked
-      now, and what blocks the rest. See CRITICAL PATH below.
-  membership --tasks <id,id,...>
+      now, and what blocks the rest. --open-members highlights every member
+      that has not landed, in the trail's stored order (`ait trail next`).
+  membership --tasks <id,id,...> [--format lines|human]
       For a set of tasks, print which of this project's trails each one is
-      in. See MEMBERSHIP below.
+      in. --format human prints a table for people instead of the protocol.
+  protocol
+      Print READER_PROTOCOL: the line protocol of the two verbs above and of
+      `drift`'s verdict lines.
 
 Invocation contract: cwd must be the project root (the `ait` dispatcher /
 skill convention -- same as aitask_work_report_gather.sh and the artifact
@@ -79,74 +83,14 @@ invalid_trail, trail_unreadable, bad_highlight, artifact_unresolved (the last
 one is emitted by the wrapper). ERROR paths emit ONLY error lines -- never a partial
 snapshot or a partial verdict.
 
-CRITICAL PATH (t2335_3) -- the rule lives in lib/trail_critical_path.py (its
-docstring is the reference); task states come from lib/trail_task_states.py,
-the resolver the `ait trails` overlay uses too, so both surfaces agree. Line
-protocol, free field last, every group sorted by (earliest wave, ref):
-
-    TRAIL:<trail_id>
-    FRESHNESS:<current|stale|unknown>|<drift codes csv, or a reason, or ->
-    HIGHLIGHT:<ref>|<waves csv>|<state>|<readiness>|<n blockers>|<status or ->|<reason or ->
-    NOT_IN_TRAIL:<ref>|<state>|<reason or ->
-    NEXT:<ref>|<waves csv>|<current|stale|unknown>
-    IN_PROGRESS:<ref>|<waves csv>|<status>
-    ON_HOLD:<ref>|<waves csv>|<status or ->
-    BLOCKER:<highlighted ref>|<blocker ref>|<waves csv or ->|<depends|wave|xdep>|<state>|<reason or ->
-    BLOCKED_BY:<node ref>|<direct blocker ref>|<waves csv or ->|<depends|wave>|<state>|<reason or ->
-    PATH:<ref>|<waves csv>|<depends|wave>|<state>|<readiness>|<status or ->|<reason or ->
-    ADVISORY:<ref>|<waves csv>|<state>|<reason or ->
-    LANDED:<ref>|<waves csv or ->|<reason or ->
-    RELEASED:<ref>|<waves csv or ->|<reason or ->
-    OUTSIDE:<ref>|<state>|<reason or ->
-    XDEP:<node ref>|<repo#id>|<status, or checking / unchecked / UNREACHABLE>|<blocked|clear>
-    SUPERSEDED:<from ref>|<to ref>
-    SUMMARY:highlighted=<n>|path=<n>|advisory=<n>|landed=<n>|released=<n>|not_in_trail=<n>|outside=<n>|xdep_blocked=<n>|unresolved=<n>|next=<n>|in_progress=<n>|on_hold=<n>
-
-  <state> is done | released | open | unresolved. <readiness> is one of landed
-  | released | unresolved | blocked | unverified | in_progress | on_hold |
-  next (a PATH node is never landed). A bad --highlight value emits
-  ERROR:bad_highlight:<value> alone.
-
-  What the lines mean -- the contract a consumer quotes:
-
-  * NEXT is PICK ELIGIBILITY: nothing this trail knows blocks the task AND its
-    status is Ready (the status `ait ls` lists and a pick claims from). It
-    reads no lock and no gate of the task itself; the pick's own claim does.
-    IN_PROGRESS (already Implementing) and ON_HOLD (any other status) are clear
-    of blockers and are NOT pick advice.
-  * Every NEXT carries the TRAIL's freshness, from the same drift check as the
-    `drift` verb. A stale or unknown trail may be missing members or edges, so
-    quote the qualifier with the claim. FRESHNESS here is the trail's verdict
-    at this call; a sitrep direction's own freshness verdict is a different
-    comparison with the same three words -- report each by name, never derive
-    one from the other.
-  * RELEASED / state released: the task's required gates pass, so it is
-    cleared for its dependents but has not landed. Later waves still wait.
-  * Only a verified Done clears. A missing, unreadable or malformed
-    prerequisite stays a blocker (state unresolved, with the reason).
-  * A prerequisite that is Done but archived in a bundle is listed
-    LANDED:...|bundle, yet a live `depends:` edge on it blocks its dependent
-    as `...|depends|unresolved|bundled` -- the verdict `ait ls` gives, because
-    the picker does not read bundles. Never offer that dependent as a pick.
-  * OUTSIDE (a local prerequisite with no entry in this trail) and XDEP (a
-    cross-repo prerequisite) block unless satisfied and are NOT FOLLOWED:
-    their own prerequisites were not examined. With no NEXT and only such
-    blockers, report what the direction waits on; an OUTSIDE ref is never
-    pick advice.
-  * A trail member that lists ITSELF in `depends:` is blocked, as in
-    `ait ls`: its own ref appears as its blocker with
-    `...|depends|unresolved|self_dependency`. The task file needs fixing; it
-    is never NEXT. A NOT_IN_TRAIL ref gets no such line (its BLOCKED_BY lines
-    name trail members only).
-  * BLOCKER is transitive, per highlighted trail member. BLOCKED_BY is the
-    direct evidence: one line per unsatisfied depends / wave edge of every
-    node whose readiness is `blocked`.
-  * NOT_IN_TRAIL: a highlighted task with no entry in this trail. It has no
-    readiness here. Its line carries its own state; for an open or released
-    one, its BLOCKED_BY lines name the trail members it waits on and only
-    those -- no BLOCKED_BY line does not mean it is ready.
-  * `unverified`: a member of another project whose status is open. Its probe
-    returns a status only, so its prerequisites cannot be examined.
+READER VERBS (`critical-path`, `membership`, `drift`'s verdict lines) -- their
+line protocol and what each line means are in READER_PROTOCOL below, printed
+by the `protocol` verb and by `ait trail --help`. That text is the ONE owner
+of the protocol: the sitrep and aitask-trail skills point at it rather than
+restating it. The rule behind `critical-path` lives in
+lib/trail_critical_path.py; task states come from lib/trail_task_states.py,
+the resolver the `ait trails` overlay uses too, so both surfaces agree.
+Membership derives from lib/trail_membership.py, the one the sitrep TUI uses.
 
 OWNER RULE (t1989). The owner candidate is --owner, else the single scope
 id, else none (OWNER:none; --no-owner forces none). One rule applies to both
@@ -224,37 +168,6 @@ Ownership: topic semantics live in lib/topic_semantics.py (board-owned
 seam); the record/digest contract lives in lib/trail_schema.py (t1210_1).
 This module composes them and never forks either.
 
-MEMBERSHIP (t2335_4) -- which trails OWNED BY THIS PROJECT each requested task
-is in. The derivation is lib/trail_membership.py, the one the sitrep TUI uses,
-over the same `trail_links.py export` run (a 30 s subprocess; cwd = the project
-root), so both surfaces classify a task the same way. Line protocol, in the
-caller's order with duplicates dropped, free field last:
-
-    IN_TRAIL:<ref>|<handle>|<waves csv or ->|<trail name>
-    NO_TRAIL:<ref>
-    UNKNOWN:<ref>|<reason>
-    MEMBERSHIP:in=<n>|none=<n>|unknown=<n>|scan=<complete|partial|failed>|<detail or ->
-
-  <ref> is the canonical <project>#<id>, as in CRITICAL PATH. What the lines
-  mean -- the contract a consumer quotes:
-
-  * NO_TRAIL is printed ONLY after a complete scan. It is the one negative
-    answer: "no trail of this project holds the task".
-  * A partial scan (a trail that did not load, a task file that could not be
-    read) keeps its positive evidence: a task found in the trails that WERE
-    read gets its IN_TRAIL lines, and `scan=partial` says the list may be
-    short. A task it found nowhere is UNKNOWN with the partial note, never
-    NO_TRAIL.
-  * A failed scan (the export timed out or printed nothing usable, or
-    project.name is unset in it) makes every ref UNKNOWN with the reason.
-  * A ref of ANOTHER project is always UNKNOWN:<ref>|cross_repo_not_searched.
-    Only this project's trails are scanned, and project names are never
-    compared as strings (lib/trail_links.py), so a foreign member of a local
-    trail is not matched here either.
-  * So "these tasks are in no trail" holds only when every requested ref came
-    back NO_TRAIL; one UNKNOWN line means coverage is unknown.
-  * A value that is neither a bare id nor `proj#id` emits
-    ERROR:bad_task:<value> alone.
 """
 
 from __future__ import annotations
@@ -298,6 +211,155 @@ from record_protocol import (  # noqa: E402
 )
 from task_yaml import BOARD_KEYS, parse_frontmatter  # noqa: E402
 from topic_semantics import topic_key  # noqa: E402
+
+#: The reader protocol: what `membership`, `critical-path` and `drift` print and
+#: what each line means. Printed by the `protocol` verb and by `ait trail
+#: --help`; this text is the one owner, and the skills that read these verbs
+#: point here instead of restating it (tests/test_trail_command.sh pins that it
+#: still covers every prefix the verbs can emit).
+READER_PROTOCOL = """\
+LINE PROTOCOL -- how to read `ait trail` output
+
+Every line is PREFIX:field|field|...; the last field is free text and may
+contain anything except a line break. <ref> is a canonical task reference
+<project>#<id> (`aitasks#2523`, `aitasks#2525_1`). Every verb exits 0 for
+every answer, including a lone ERROR:<kind>:<id> line (report it as it is);
+2 is a usage error, 3 an infrastructure failure. A project whose
+aitasks/metadata/project_config.yaml is unreadable or sets no project.name is
+such a failure, not an answer, once the verb checks its configuration: it
+prints nothing on stdout, names the problem on stderr and exits 3. `member-of`
+checks it before anything else. `next` and `drift` first fetch the trail, so a
+handle that cannot be fetched still answers with its ERROR: line and exit 0.
+
+== Which trails is a task in: `ait trail member-of <id>...` ==
+
+Only trails owned by THIS project are searched. Lines, in the order the ids
+were given, duplicates dropped:
+
+    IN_TRAIL:<ref>|<handle>|<waves csv or ->|<trail name>
+    NO_TRAIL:<ref>
+    UNKNOWN:<ref>|<reason>
+    MEMBERSHIP:in=<n>|none=<n>|unknown=<n>|scan=<complete|partial|failed>|<detail or ->
+
+  * IN_TRAIL: one line per trail the task is in. <handle> is the trail's
+    `art:trail-...` handle (use it with `ait trail next` / `drift`, and with
+    /aitask-trail --show / --refresh). <trail name> is the label the trail was
+    registered with; `--format human` shows the trail's current title.
+  * NO_TRAIL is printed ONLY after a complete scan. It is the one negative
+    answer: "no trail of this project holds the task".
+  * A partial scan (a trail that did not load, a task file that could not be
+    read) keeps its positive evidence: a task found in the trails that WERE
+    read gets its IN_TRAIL lines, and `scan=partial` says the list may be
+    short. A task it found nowhere is UNKNOWN with the partial note, never
+    NO_TRAIL.
+  * A failed scan (the trail scan timed out, printed nothing usable, or
+    reported no project name) makes every ref UNKNOWN with the reason. An
+    unset project.name in this project's own config never gets this far: it
+    is the exit-3 configuration failure described at the top.
+  * A ref of ANOTHER project is always UNKNOWN:<ref>|cross_repo_not_searched:
+    only this project's trails are scanned.
+  * So "these tasks are in no trail" holds only when every requested ref came
+    back NO_TRAIL; one UNKNOWN line means coverage is unknown.
+  * A value that is neither a task id nor `proj#id` emits ERROR:bad_task:<value>
+    alone.
+
+== What is next in a trail: `ait trail next <handle>` ==
+== and the critical path of given tasks: `critical-path --highlight <ids>` ==
+
+`ait trail next` highlights every member that has NOT landed, in the trail's
+stored order (waves by ordinal, entries by position -- the order the board
+shows). With --highlight, groups are sorted by (earliest wave, ref) instead.
+
+    TRAIL:<trail_id>
+    TITLE:<the trail's current title>                       (`next` only)
+    FRESHNESS:<current|stale|unknown>|<drift codes csv, or a reason, or ->
+    HIGHLIGHT:<ref>|<waves csv>|<state>|<readiness>|<n blockers>|<status or ->|<reason or ->
+    NOT_IN_TRAIL:<ref>|<state>|<reason or ->
+    NEXT:<ref>|<waves csv>|<current|stale|unknown>
+    IN_PROGRESS:<ref>|<waves csv>|<status>
+    ON_HOLD:<ref>|<waves csv>|<status or ->
+    BLOCKER:<highlighted ref>|<blocker ref>|<waves csv or ->|<depends|wave|xdep>|<state>|<reason or ->
+    BLOCKED_BY:<node ref>|<direct blocker ref>|<waves csv or ->|<depends|wave>|<state>|<reason or ->
+    PATH:<ref>|<waves csv>|<depends|wave>|<state>|<readiness>|<status or ->|<reason or ->
+    ADVISORY:<ref>|<waves csv>|<state>|<reason or ->
+    LANDED:<ref>|<waves csv or ->|<reason or ->
+    RELEASED:<ref>|<waves csv or ->|<reason or ->
+    OUTSIDE:<ref>|<state>|<reason or ->
+    XDEP:<node ref>|<repo#id>|<status, or checking / unchecked / UNREACHABLE>|<blocked|clear>
+    SUPERSEDED:<from ref>|<to ref>
+    SUMMARY:highlighted=<n>|path=<n>|advisory=<n>|landed=<n>|released=<n>|not_in_trail=<n>|outside=<n>|xdep_blocked=<n>|unresolved=<n>|next=<n>|in_progress=<n>|on_hold=<n>
+
+  <state> is done | released | open | unresolved. <readiness> is one of landed
+  | released | unresolved | blocked | unverified | in_progress | on_hold |
+  next (a PATH node is never landed). A bad --highlight value emits
+  ERROR:bad_highlight:<value> alone.
+
+  * TRAIL and FRESHNESS open the output and SUMMARY closes it with the counts.
+    FRESHNESS is the trail's drift verdict at this call, from the same check as
+    `ait trail drift`: `current`, `stale` with the drift codes, or `unknown`
+    with the reason the check gave no verdict. `unknown` is neither current
+    nor stale: say it could not be checked, and never call it either.
+  * HIGHLIGHT: one per highlighted trail member, with its live status and
+    readiness. Under `ait trail next` these are the members still to land.
+  * NEXT is PICK ELIGIBILITY: nothing this trail knows blocks the task AND its
+    status is Ready (the status `ait ls` lists and a pick claims from). It
+    reads no lock and no gate of the task itself; the pick's own claim does.
+    IN_PROGRESS (already Implementing) and ON_HOLD (any other status) are clear
+    of blockers and are NOT pick advice.
+  * Every NEXT carries the TRAIL's freshness. A stale or unknown trail may be
+    missing members or edges, so quote the qualifier with the claim. A sitrep
+    direction's own freshness verdict is a different comparison with the same
+    three words -- report each by name, never derive one from the other.
+  * BLOCKER is transitive, per highlighted trail member. BLOCKED_BY is the
+    direct evidence: one line per unsatisfied depends / wave edge of every
+    node whose readiness is `blocked`.
+  * PATH: a task that must land before a highlighted one -- a dependency, or a
+    task the trail marks as a prerequisite in an earlier wave. A PATH node whose
+    readiness is `next` is where the work can start; it may lie outside the
+    set you highlighted.
+  * ADVISORY: a task the trail only recommends landing first (an earlier wave
+    without a prerequisite mark, or an advisory relation). It does not block:
+    mention it, never report it as a blocker.
+  * LANDED / RELEASED: prerequisites that are done, or cleared for their
+    dependents. RELEASED (state released) means the task's required gates
+    pass, so it is cleared for its dependents but has not landed; later waves
+    still wait.
+  * Only a verified Done clears. A missing, unreadable or malformed
+    prerequisite stays a blocker (state unresolved, with the reason).
+  * A prerequisite that is Done but archived in a bundle is listed
+    LANDED:...|bundle, yet a live `depends:` edge on it blocks its dependent
+    as `...|depends|unresolved|bundled` -- the verdict `ait ls` gives, because
+    the picker does not read bundles. Never offer that dependent as a pick.
+  * OUTSIDE (a local prerequisite with no entry in this trail) and XDEP (a
+    cross-repo prerequisite) block unless satisfied and are NOT FOLLOWED:
+    their own prerequisites were not examined. With no NEXT and only such
+    blockers, report what the work waits on; an OUTSIDE ref is never pick
+    advice. Cross-repo prerequisites are checked one at a time, up to 10
+    seconds each: a trail with many of them is slow.
+  * A trail member that lists ITSELF in `depends:` is blocked, as in
+    `ait ls`: its own ref appears as its blocker with
+    `...|depends|unresolved|self_dependency`. The task file needs fixing; it
+    is never NEXT. A NOT_IN_TRAIL ref gets no such line.
+  * NOT_IN_TRAIL: a highlighted task with no entry in this trail. It has no
+    readiness here. Its line carries its own state; for an open or released
+    one, its BLOCKED_BY lines name the trail members it waits on and only
+    those -- no BLOCKED_BY line does not mean it is ready.
+  * SUPERSEDED:<from>|<to>: a dependency the trail saved that the task file no
+    longer lists.
+  * `unverified`: a member of another project whose status is open. Its probe
+    returns a status only, so its prerequisites cannot be examined.
+
+== Is a trail still current: `ait trail drift <handle>` ==
+
+    CURRENT | STALE
+    DRIFT:<code>|<task ref or ->|<detail>
+    DIGEST:<hex>
+
+  STALE names its reasons in DRIFT lines (task_completed, status_changed,
+  dependency_changed, new_related_task, ...). A trail whose member was just
+  archived reads STALE with task_completed; `/aitask-trail --refresh <handle>`
+  updates it.
+"""
 
 EXIT_USAGE = 2
 EXIT_INFRA = 3
@@ -1877,14 +1939,31 @@ def trail_freshness(doc: dict) -> tuple[str, str]:
 
 
 def critical_path_lines(result, waves_of, trail_id: str, freshness: str,
-                        detail: str) -> list[str]:
-    """The ``critical-path`` protocol lines for one computed result."""
+                        detail: str, *, order: "dict | None" = None,
+                        title: "str | None" = None) -> list[str]:
+    """The ``critical-path`` protocol lines for one computed result.
+
+    ``order`` (``trail_critical_path.stored_order``) re-sorts the per-member
+    groups -- HIGHLIGHT, NEXT, IN_PROGRESS, ON_HOLD and the per-member BLOCKER
+    runs -- into the trail's stored order, and ``title`` adds a ``TITLE:``
+    line. Both are for ``--open-members``; without them the output is the
+    ``--highlight`` contract, byte for byte."""
     def waves(ref):
         return _cp_waves(waves_of.get(ref, ()))
 
-    lines = [f"TRAIL:{_cp_field(trail_id)}",
-             f"FRESHNESS:{freshness}|{sanitize_last_field(detail or '-')}"]
-    for node in result.highlighted:
+    def stored(refs):
+        if order is None:
+            return list(refs)
+        return sorted(refs, key=lambda ref: order.get(ref, len(order)))
+
+    highlighted = list(result.highlighted)
+    if order is not None:
+        highlighted.sort(key=lambda n: order.get(n.ref, len(order)))
+    lines = [f"TRAIL:{_cp_field(trail_id)}"]
+    if title is not None:
+        lines.append(f"TITLE:{sanitize_last_field(title or '-')}")
+    lines.append(f"FRESHNESS:{freshness}|{sanitize_last_field(detail or '-')}")
+    for node in highlighted:
         lines.append(
             f"HIGHLIGHT:{node.ref}|{_cp_waves(node.waves)}|{node.state}|"
             f"{node.readiness}|{len(node.blockers)}|{_cp_field(node.status)}|"
@@ -1897,15 +1976,19 @@ def critical_path_lines(result, waves_of, trail_id: str, freshness: str,
     for node in sorted(nodes.values(),
                        key=lambda n: (n.waves[:1] or (1 << 30,), n.ref)):
         by_readiness.setdefault(node.readiness, []).append(node)
-    for ref in result.next_actionable:
+    for ref in stored(result.next_actionable):
         lines.append(f"NEXT:{ref}|{_cp_waves(nodes[ref].waves)}|{freshness}")
-    for node in by_readiness.get(trail_critical_path.R_IN_PROGRESS, ()):
+    for ref in stored(n.ref for n in by_readiness.get(
+            trail_critical_path.R_IN_PROGRESS, ())):
+        node = nodes[ref]
         lines.append(f"IN_PROGRESS:{node.ref}|{_cp_waves(node.waves)}|"
                      f"{sanitize_last_field(node.status or '-')}")
-    for node in by_readiness.get(trail_critical_path.R_ON_HOLD, ()):
+    for ref in stored(n.ref for n in by_readiness.get(
+            trail_critical_path.R_ON_HOLD, ())):
+        node = nodes[ref]
         lines.append(f"ON_HOLD:{node.ref}|{_cp_waves(node.waves)}|"
                      f"{sanitize_last_field(node.status or '-')}")
-    for node in result.highlighted:
+    for node in highlighted:
         for blocker, via, state, reason in node.blockers:
             lines.append(
                 f"BLOCKER:{node.ref}|{_cp_field(blocker)}|{waves(blocker)}|"
@@ -1956,8 +2039,9 @@ def cmd_critical_path(args, out=None) -> int:
     out = out if out is not None else sys.stdout
     local_name = local_project_name()
 
+    open_members = bool(getattr(args, "open_members", False))
     highlight: list[str] = []
-    for raw in (args.highlight or "").split(","):
+    for raw in ([] if open_members else (args.highlight or "").split(",")):
         value = raw.strip()
         parsed = canonical_id(value, local_name)
         if parsed is None:
@@ -1970,6 +2054,12 @@ def cmd_critical_path(args, out=None) -> int:
     doc = _load_stored_trail(args.trail, out)
     if doc is None:
         return 0
+    order = None
+    if open_members:
+        # Every member, in stored order; the landed ones are dropped below,
+        # after their states are known.
+        order = trail_critical_path.stored_order(doc, local_project=local_name)
+        highlight = list(order)
 
     # TASK_DIR / ARCHIVED_DIR apply to every local read, loose and bundled,
     # exactly as they do for `drift`.
@@ -1985,11 +2075,23 @@ def cmd_critical_path(args, out=None) -> int:
                       doc, states, local_project=local_name).items())}
     result = trail_critical_path.critical_path(
         doc, highlight, states=states, remote=remote, local_project=local_name)
+    if open_members:
+        # The same rule over the members still to land. A landed member
+        # highlighted would only print a `landed` HIGHLIGHT line; dropping it
+        # here keeps "what is next" to the open work, and the readiness of the
+        # rest is unchanged because a landed task blocks nothing.
+        still_open = [n.ref for n in result.highlighted
+                      if n.state != trail_critical_path.DONE]
+        result = trail_critical_path.critical_path(
+            doc, still_open, states=states, remote=remote,
+            local_project=local_name)
     freshness, detail = trail_freshness(doc)        # the document read above
     waves_of = trail_critical_path.waves_by_ref(doc, local_project=local_name)
+    title = str(doc.get("title") or "") if open_members else None
     for line in critical_path_lines(result, waves_of,
                                     str(doc.get("trail_id") or ""),
-                                    freshness, detail):
+                                    freshness, detail, order=order,
+                                    title=title):
         print(line, file=out)
     return 0
 
@@ -2035,6 +2137,56 @@ def membership_lines(membership, refs: list[tuple[str, str]],
     return lines
 
 
+def membership_table(membership, refs: list[tuple[str, str]],
+                     local_name: str) -> list[str]:
+    """The ``--format human`` rendering of the same answers
+    :func:`membership_lines` gives: one row per (task, trail), the trail's
+    CURRENT title, and a closing note when the scan was not complete. Pure.
+    For people; scripts and skills read the line protocol."""
+    import trail_membership as tm
+
+    rows: list[tuple[str, str, str, str]] = []
+    for project, task_id in refs:
+        task = (f"t{task_id}" if project == local_name
+                else f"{project}#{task_id}")
+        if project != local_name:
+            rows.append((task, "unknown: another project's trails are not "
+                               "searched", "", ""))
+            continue
+        found = membership.lookup(task_id)
+        if found.state == tm.IN:
+            for trail in found.trails:
+                waves = ",".join(str(w) for w in trail.waves) or "-"
+                rows.append((task, _one_line(trail.handle), waves,
+                             _one_line(trail.current_title())))
+        elif found.state == tm.NONE:
+            rows.append((task, "(no trail)", "", ""))
+        else:
+            rows.append((task, "unknown: " + _one_line(
+                found.reason or "scan incomplete"), "", ""))
+    header = ("TASK", "TRAIL", "WAVE", "TITLE")
+    widths = [max(len(r[i]) for r in rows + [header]) for i in range(3)]
+
+    def fmt(row):
+        cells = [row[i].ljust(widths[i]) for i in range(3)] + [row[3]]
+        return "  ".join(cells).rstrip()
+
+    lines = [fmt(header)] + [fmt(row) for row in rows]
+    if not membership.ok:
+        lines.append(f"(scan failed: {_one_line(membership.reason)} -- "
+                     "membership is unknown, not empty)")
+    elif membership.partial:
+        lines.append(f"(partial scan: {_one_line(membership.partial)} -- "
+                     "the list may be short)")
+    return lines
+
+
+def _one_line(text) -> str:
+    """Untrusted trail text for a table cell: one line, no control chars."""
+    return " ".join("".join(ch if ch.isprintable() else " "
+                            for ch in str(text or "")).split())
+
+
 def cmd_membership(args, out=None) -> int:
     out = out if out is not None else sys.stdout
     local_name = local_project_name()
@@ -2054,7 +2206,9 @@ def cmd_membership(args, out=None) -> int:
     import trail_membership
 
     membership = trail_membership.scan_membership(os.getcwd())
-    for line in membership_lines(membership, refs, local_name):
+    render = (membership_table if getattr(args, "format", "lines") == "human"
+              else membership_lines)
+    for line in render(membership, refs, local_name):
         print(line, file=out)
     return 0
 
@@ -2092,13 +2246,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="what must land before a set of highlighted tasks in a trail")
     crit.add_argument("--trail", required=True,
                       help="path to a trail JSON document")
-    crit.add_argument("--highlight", required=True,
+    pick = crit.add_mutually_exclusive_group(required=True)
+    pick.add_argument("--highlight",
                       help="comma-separated task ids (12, t12_3, proj#12)")
+    pick.add_argument("--open-members", action="store_true",
+                      help="highlight every member that has not landed, in the "
+                           "trail's stored order, and print its TITLE")
     member = sub.add_parser(
         "membership",
         help="which of this project's trails each task is in")
     member.add_argument("--tasks", required=True,
                         help="comma-separated task ids (12, t12_3, proj#12)")
+    member.add_argument("--format", choices=("lines", "human"), default="lines",
+                        help="lines: the line protocol (default); human: a "
+                             "table with each trail's current title")
+    sub.add_parser("protocol",
+                   help="print the line protocol of the reader verbs")
     return parser
 
 
@@ -2113,6 +2276,9 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_critical_path(args)
     if args.verb == "membership":
         return cmd_membership(args)
+    if args.verb == "protocol":
+        sys.stdout.write(READER_PROTOCOL)
+        return 0
     return cmd_drift(args)
 
 

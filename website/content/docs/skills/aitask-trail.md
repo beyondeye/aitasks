@@ -35,7 +35,9 @@ The skill has three modes, selected by argument. They are mutually exclusive.
 | **Refresh** | `--refresh <handle>` | Recomputes drift, re-analyses what the drift implicates, shows a diff-style summary, then writes a new version |
 | **Show** | `--show <handle>` | Renders a stored trail and reports its freshness. Strictly read-only — no confirmation, no writes |
 
-Create accepts a bare task token in any of the usual forms: `312`, `16_2`, `t312`, or a project-qualified `someproject#312`.
+Create accepts a bare task token in any of the usual forms: `312`, `16_2`, `t312`, or a project-qualified `someproject#312`. Any other bare word is refused and creates nothing: `/aitask-trail show` or `/aitask-trail refresh` asks for the trail handle, and any other word stops the run.
+
+Given a task id, the skill first checks whether the task is already in a trail. If it is, it names the trail and its title and offers to show or refresh it, or to create a new one anyway; when the task is in several trails, you choose the trail first. To ask only which trails hold a task, without starting the skill, use [`ait trail member-of`]({{< relref "/docs/commands/trail" >}}).
 
 ## Arguments
 

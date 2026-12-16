@@ -117,6 +117,68 @@ class MembershipLinesTests(unittest.TestCase):
         self.assertEqual((tt.IN, tt.NONE, tt.UNKNOWN), (tm.IN, tm.NONE, tm.UNKNOWN))
 
 
+class HumanTableTests(unittest.TestCase):
+    """`membership --format human` (t2540): the same answers as the line
+    protocol, as a table for people, with each trail's CURRENT title."""
+
+    @staticmethod
+    def _table(membership, *ids, refs=None):
+        return tg.membership_table(
+            membership, refs or [(LOCAL, i) for i in ids], LOCAL)
+
+    def test_in_none_unknown_and_foreign(self):
+        m = _membership({"1": (tm.TrailRef(A, "Alpha", (1, 2), "Alpha now"),)})
+        rows = self._table(m, refs=[(LOCAL, "1"), (LOCAL, "2"), ("other", "3")])
+        self.assertEqual(rows[0].split(), ["TASK", "TRAIL", "WAVE", "TITLE"])
+        self.assertEqual(rows[1].split(), ["t1", A, "1,2", "Alpha", "now"])
+        self.assertEqual(rows[2].split(), ["t2", "(no", "trail)"])
+        self.assertTrue(rows[3].startswith("other#3"), rows[3])
+        self.assertIn("unknown: another project's trails are not searched",
+                      rows[3])
+        self.assertEqual(len(rows), 4)          # complete scan: no note
+
+    def test_title_differs_from_name(self):
+        """The table shows the document title; IN_TRAIL: keeps the label."""
+        ref = tm.TrailRef(A, "Old label (topic t1)", (3,), "Current title")
+        m = _membership({"1": (ref,)})
+        self.assertIn("Current title", self._table(m, "1")[1])
+        self.assertNotIn("Old label", self._table(m, "1")[1])
+        self.assertEqual(_lines(m, "1")[0],
+                         "IN_TRAIL:proj#1|art:trail-a|3|Old label (topic t1)")
+
+    def test_an_empty_title_falls_back_to_the_name(self):
+        m = _membership({"1": (tm.TrailRef(A, "Alpha", (1,)),)})
+        self.assertTrue(self._table(m, "1")[1].endswith("Alpha"))
+        self.assertEqual(tm.TrailRef(A, "Alpha").current_title(), "Alpha")
+
+    def test_partial_scan_adds_a_note_and_never_says_no_trail(self):
+        m = _membership({"1": (tm.TrailRef(A, "Alpha", (1,)),)},
+                        partial="art:trail-b did not load")
+        rows = self._table(m, "1", "2")
+        self.assertIn("unknown: art:trail-b did not load", rows[2])
+        self.assertNotIn("(no trail)", "\n".join(rows))
+        self.assertTrue(rows[-1].startswith("(partial scan: art:trail-b did not load"))
+
+    def test_failed_scan_says_unknown_not_empty(self):
+        rows = self._table(_membership(ok=False, reason="export exceeded 30s"), "1")
+        self.assertIn("unknown: export exceeded 30s", rows[1])
+        self.assertIn("membership is unknown, not empty", rows[-1])
+
+    def test_trail_text_stays_on_one_line(self):
+        m = _membership({"1": (tm.TrailRef(A, "n", (1,), "Bad\ntitle\x1b[31m"),)})
+        rows = self._table(m, "1")
+        self.assertEqual(len(rows), 2)
+        self.assertNotIn("\x1b", rows[1])
+
+    def test_the_export_title_reaches_the_ref(self):
+        data = {"local_project": "proj", "trails": [{
+            "handle": A, "name": "Label", "title": "Doc title",
+            "members": ["proj#1"], "waves": {"proj#1": [2]}}]}
+        ref = tm.membership_from_export(data, []).lookup("1").trails[0]
+        self.assertEqual((ref.name, ref.title, ref.waves),
+                         ("Label", "Doc title", (2,)))
+
+
 def _run(cwd, *args):
     return subprocess.run([str(WRAPPER), *args], cwd=str(cwd), capture_output=True,
                           text=True, env=os.environ.copy(), timeout=180)
@@ -131,6 +193,46 @@ class CliTests(unittest.TestCase):
 
     def test_tasks_is_required(self):
         self.assertEqual(_run(REPO_ROOT, "membership").returncode, 2)
+
+    def test_no_project_name_is_an_infrastructure_failure(self):
+        """The help's contract: no project.name is exit 3 with nothing on
+        stdout and the reason on stderr -- never a scan of UNKNOWN lines."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            meta = Path(tmp) / "aitasks" / "metadata"
+            meta.mkdir(parents=True)
+            (meta / "project_config.yaml").write_text("project: {}\n", encoding="utf-8")
+            env = dict(os.environ, TASK_DIR=str(Path(tmp) / "aitasks"))
+            proc = subprocess.run([str(WRAPPER), "membership", "--tasks", "1"],
+                                  cwd=tmp, capture_output=True, text=True,
+                                  env=env, timeout=60)
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertEqual(proc.stdout, "")
+        self.assertIn("project.name", proc.stderr)
+        self.assertIn("`member-of`\nchecks it before anything else", tg.READER_PROTOCOL)
+
+    def test_next_and_drift_resolve_the_handle_before_the_config(self):
+        """...whereas `next` / `drift` fetch the trail first: an unresolvable
+        handle still answers ERROR:artifact_unresolved with exit 0."""
+        import tempfile
+        cmd = REPO_ROOT / ".aitask-scripts" / "aitask_trail.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            meta = Path(tmp) / "aitasks" / "metadata"
+            meta.mkdir(parents=True)
+            (meta / "project_config.yaml").write_text("project: {}\n", encoding="utf-8")
+            env = dict(os.environ, TASK_DIR=str(Path(tmp) / "aitasks"),
+                       XDG_CACHE_HOME=str(Path(tmp) / "cache"))
+            for verb in ("next", "drift"):
+                proc = subprocess.run([str(cmd), verb, "trail-invalid-123456789"],
+                                      cwd=REPO_ROOT, capture_output=True, text=True,
+                                      env=env, timeout=60)
+                self.assertEqual(proc.returncode, 0, (verb, proc.stderr))
+                self.assertTrue(proc.stdout.startswith("ERROR:artifact_unresolved:"),
+                                (verb, proc.stdout))
+
+    def test_format_is_lines_or_human(self):
+        self.assertEqual(
+            _run(REPO_ROOT, "membership", "--tasks", "1", "--format", "xml").returncode, 2)
 
 
 import test_trail_links as _tle  # noqa: E402

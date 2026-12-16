@@ -788,49 +788,24 @@ saved before the user has confirmed it.
    ./.aitask-scripts/aitask_trail_gather.sh membership --tasks <IDS>
    ./.aitask-scripts/aitask_trail_gather.sh critical-path --trail <HANDLE> --highlight <IDS>
    ```
-   `membership` answers for the trails **this project owns**:
-   `IN_TRAIL:<ref>|<handle>|<waves>|<trail name>` per trail a task is in,
-   `NO_TRAIL:<ref>` (printed only after a complete scan), or
-   `UNKNOWN:<ref>|<reason>`. A ref of another project is always `UNKNOWN`: its
-   project's trails were not searched. The last line is
-   `MEMBERSHIP:in=<n>|none=<n>|unknown=<n>|scan=<complete|partial|failed>|<detail>`.
-   Run `critical-path` once per trail that holds at least one of a direction's
-   tasks, highlighting that direction's task refs. What its lines mean:
-   - `NEXT:<ref>|<waves>|<current|stale|unknown>` — nothing this trail knows
-     blocks the task and its status is Ready. The last word is the TRAIL's
-     freshness, not the direction's: quote it with the claim, and never derive
-     one from the other.
-   - `HIGHLIGHT:<ref>|<waves>|<state>|<readiness>|…` — one per highlighted
-     trail member. The readiness is `next`, `blocked`, `unresolved`,
-     `unverified`, `in_progress`, `on_hold`, `landed` or `released`.
-     `IN_PROGRESS:` and `ON_HOLD:` tasks are clear of blockers and are not
-     picks.
-   - `BLOCKER:<highlighted ref>|<blocker ref>|…` (through every step) and
-     `BLOCKED_BY:<ref>|<direct blocker>|…` name what a task waits on.
-     `OUTSIDE:` (a prerequisite with no entry in the trail) and `XDEP:` (a
-     cross-repo prerequisite) block too. Their own prerequisites were not
-     examined, so an `OUTSIDE` ref is never pick advice. A blocker ending
-     `…|unresolved|bundled` is Done but exists only in an archive bundle: its
-     dependent is not a pick.
-   - `PATH:<ref>|<waves>|<depends|wave>|<state>|<readiness>|…` — a task that
-     must land before a highlighted one: a dependency, or a task the trail
-     marks as a prerequisite in an earlier wave. One whose readiness is `next`
-     is where the work can start, and it may lie outside the direction.
-   - `ADVISORY:<ref>|<waves>|<state>|…` — a task the trail only recommends
-     landing first (an earlier wave without a prerequisite mark, or an advisory
-     relation). It does not block: mention it, never report it as a blocker.
-   - `LANDED:` and `RELEASED:` — prerequisites that are done, or cleared for
-     their dependents. `SUPERSEDED:<from>|<to>` — a saved dependency the task
-     file no longer lists.
-   - `NOT_IN_TRAIL:<ref>|<state>|…` — a highlighted task this trail does not
-     hold. It has no readiness here.
-   - `TRAIL:<id>` and `FRESHNESS:<current|stale|unknown>|<codes>` open the
-     output (the trail's own freshness and why), and `SUMMARY:…` closes it with
-     the counts.
+   **What every line means is owned by `./.aitask-scripts/aitask_trail.sh --help`**
+   (the same text as `aitask_trail_gather.sh protocol`). Run it and read it
+   before you interpret these lines, unless its output is already in your
+   context in this session — after a compaction, run it again. This skill
+   states only its own judgement rules:
+   - `membership` answers for the trails **this project owns**. A ref of
+     another project is always `UNKNOWN`; `NO_TRAIL:` is the only "in no
+     trail" answer.
+   - Run `critical-path` once per trail that holds at least one of a
+     direction's tasks, highlighting that direction's task refs.
+   - A `NEXT:` claim is quoted with its last word, the TRAIL's freshness — not
+     the direction's; never derive one from the other.
+   - `IN_PROGRESS:` and `ON_HOLD:` tasks, an `OUTSIDE` ref, and a dependent
+     blocked `…|unresolved|bundled` are never pick advice.
+   - `ADVISORY:` is mentioned, never reported as a blocker.
    - A lone `ERROR:<kind>:<id>` line: report it as it is.
-
-   The verb checks cross-repo prerequisites one at a time (up to 10 seconds
-   each): say so before a trail that has many.
+   - The verb checks cross-repo prerequisites one at a time (up to 10 seconds
+     each): say so before a trail that has many.
 3. **Draft the proposal** (bare `>d`). Reuse the directions `directions` lists
    before you propose a new slug; a new slug (`[a-z0-9][a-z0-9_-]*`) only for
    items none of them fits. Never move a `recover:` item, and never name

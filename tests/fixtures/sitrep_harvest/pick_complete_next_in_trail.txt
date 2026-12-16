@@ -1,0 +1,16 @@
+● t2523 is archived. The parser change landed with tests.
+
+  Next in trail art:trail-example-plan-3 — Example plan, current title (archived: t2523 wave 3)
+    - t2524 · wave 3 · Implementing · in_progress
+    - t2525_1 · wave 4 · Ready · next
+    - t2525_2 · wave 4 · Ready · blocked
+    drift: STALE (task_completed) — refresh with /aitask-trail --refresh art:trail-example-plan-3
+
+  ✔ aitask workflow complete — t2523 example_next_in_trail
+    outcome: archived (commit abc1234) · pushed: yes
+    follow-ups created: none
+
+───────────────────────────────────────────────────────────────────────────────
+❯ 
+───────────────────────────────────────────────────────────────────────────────
+  example git:(main)

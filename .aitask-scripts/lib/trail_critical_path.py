@@ -312,6 +312,34 @@ def waves_by_ref(doc, *, local_project: str = "") -> dict:
     return {ref: tuple(ords) for ref, ords in trail.waves.items()}
 
 
+def stored_order(doc, *, local_project: str = "") -> dict:
+    """``{canonical member ref: rank}`` in the trail's STORED order: waves by
+    ordinal, entries by ``position`` inside a wave -- the order the board and
+    ``ait trails`` show. A member listed in several waves takes its first
+    occurrence. Entries missing an integer ordinal or position sort after the
+    ones that have it, keeping document order. Every other sort in this module
+    is (earliest wave, task id): that one stays the ``--highlight`` contract,
+    and this one is used only where the output promises the trail's order."""
+    rows = []
+    doc = doc if isinstance(doc, dict) else {}
+    for w_idx, wave in enumerate(_dicts(doc.get("waves"))):
+        ordinal = wave.get("ordinal")
+        if not isinstance(ordinal, int) or isinstance(ordinal, bool):
+            ordinal = 1 << 30
+        for e_idx, entry in enumerate(_dicts(wave.get("entries"))):
+            ref = canonical_ref(entry.get("task"), local_project)
+            if ref is None:
+                continue
+            position = entry.get("position")
+            if not isinstance(position, int) or isinstance(position, bool):
+                position = 1 << 30
+            rows.append(((ordinal, w_idx, position, e_idx), ref))
+    order: dict = {}
+    for _key, ref in sorted(rows, key=lambda row: row[0]):
+        order.setdefault(ref, len(order))
+    return order
+
+
 def trail_remote_keys(doc, xdep_pairs_of, local_project: str, *,
                       saved_prerequisites: bool = True) -> dict:
     """``{"repo#id": (repo, id)}`` — every ref the trail's cross-repo display

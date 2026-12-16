@@ -550,7 +550,9 @@ below). **Never self-signal** a human gate.
 `task_name`, `commit` (the `COMMITTED:` hash), `pushed` (`yes` if the push
 succeeded, else `no`), `follow_ups` (`none` — remote mode creates no
 follow-ups) and, for a child task whose archive printed no `PARENT_ARCHIVED:`,
-`next_sibling` (see that procedure's **Next sibling** rule). It replaces the
+`next_sibling` (see that procedure's **Next sibling** rule). When this step's
+`aitask_archive.sh` exited 0, run that procedure's
+`## Next in trail (Complete only)` section first. It replaces the
 former "completed and archived" line and is the last output of the run.
 
 ### Abort Procedure

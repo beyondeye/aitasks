@@ -1694,7 +1694,9 @@ TUI's `R` and writes nothing until `list` reads again.
 - **Directions (`>d`)** follow *Saving a proposal*. One read (`list`,
   `directions`, `read todo` for the situation text, every member's context),
   then the trail evidence for EVERY task ref (`aitask_trail_gather.sh
-  membership` and `critical-path`), then `snapshot`, one confirmation that
+  membership` and `critical-path`; what their lines mean is read from
+  `aitask_trail.sh --help`, the one owner of that protocol — the skill keeps
+  only its judgement rules), then `snapshot`, one confirmation that
   carries the whole proposal and the full ranked order, `recheck`, and the
   writes: `direction-assign --batch`, `direction-set` per direction (the paired
   `--with-situation` form when the situation text changes with the summary),
@@ -1855,8 +1857,9 @@ with every other skill operation. Default model: `defaults.sitrep` in
 Every helper the skill calls is on the five code-agent allow-lists
 (`aidocs/framework/aitasks_extension_points.md`, "Adding a new helper script"):
 `aitask_sitrep_todo.sh`, `aitask_sitrep_harvest.sh`, `aitask_sitrep_refresh.sh`,
-`aitask_sitrep.sh`, plus the trail readers `aitask_artifact.sh` and
-`aitask_trail_gather.sh`, and the picker's listing `aitask_ls.sh`. The skill
+`aitask_sitrep.sh`, plus the trail readers `aitask_artifact.sh`,
+`aitask_trail_gather.sh` and `aitask_trail.sh` (whose `--help` is the trail
+line protocol), and the picker's listing `aitask_ls.sh`. The skill
 calls the refresh helper only for its two proposal reads, `snapshot` and
 `recheck`, never as a refresh run. `tests/test_sitrep_skill_contract.sh` checks
 that set, and that rule, against the rendered skill.

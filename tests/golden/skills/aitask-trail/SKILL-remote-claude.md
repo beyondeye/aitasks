@@ -32,7 +32,8 @@ single confirmed `aitask_artifact.sh create`/`update` call.
   every observation cites evidence; `narrative.method_note` states what was
   NOT verified.
 - **Latency rule:** perform no I/O before the first `AskUserQuestion` beyond
-  what the opening question itself needs.
+  what the opening question itself needs (for a task id, the membership check
+  in Step 2a is what that question needs).
 
 
 **Headless profile guard:** this profile runs without an interactive user.
@@ -42,6 +43,25 @@ run the full read-only analysis, print the proposal, and then STOP with the
 message "trail write requires interactive confirmation — re-run
 `/aitask-trail` in an attended session". Never write the artifact headless.
 
+
+## Which trails is a task in / what is next
+
+To answer "which trail is task N in?" or "what is next in this trail?", do
+**not** grep trail artifacts and do **not** run this skill's create flow — use
+the read-only command:
+
+```bash
+./.aitask-scripts/aitask_trail.sh member-of <id> [<id>...]   # IN_TRAIL / NO_TRAIL / UNKNOWN lines
+./.aitask-scripts/aitask_trail.sh member-of <id> --format human   # a table with each trail's current title
+./.aitask-scripts/aitask_trail.sh next <handle>      # members still to land, in the trail's order
+./.aitask-scripts/aitask_trail.sh drift <handle>     # CURRENT, or STALE with the reasons
+```
+
+(`ait trail …` is the same command.) What every line means is printed by
+`./.aitask-scripts/aitask_trail.sh --help`; read it before interpreting the
+lines unless its text is already in your context. `NO_TRAIL:` is the only
+"in no trail" answer — an `UNKNOWN:` line means membership could not be
+established, never that the task is in no trail.
 
 ## Gatherer output contract (PINNED)
 
@@ -200,6 +220,14 @@ Parse its stdout (`MODE:`, `DEPTH:`, optional `HANDLE:` / `TOPICS:` /
 a single `ERROR:<kind>` line is a grammar violation — surface it verbatim and
 stop; exit 2 is a usage error in your own call.
 
+**`ERROR:not_a_task_id:<token>`** — a bare token that is neither a trail handle
+nor a task id. It is never a create target. When the token is `show` or
+`refresh` (the dash-less spelling of a mode), ask for the trail handle
+(`AskUserQuestion`, free text; in a headless session report the error and stop
+instead), then re-run the resolver with `--show <handle>` or
+`--refresh <handle>` **replacing** the token and the original depth flags kept,
+and use that run's values. Any other token: report the error and stop.
+
 **`MODE:ambiguous_handle` is not a runnable mode — it comes back with
 `DEPTH:unresolved`.** A bare `trail-*` token was given, so ask show-or-refresh
 (as described below), and then **re-run the resolver** on a rewritten argument
@@ -334,11 +362,40 @@ picks refresh, and falls under the `--show` note above if they pick show.
   "Multiple topics" / "An ad-hoc set of tasks" (ids collected via the
   question's free-text or a follow-up). No repository I/O before this
   question.
-- **`<task_id>` argument (J2):** read that task file only, then
-  `AskUserQuestion` — "Trail for the task itself (t<id> + its children), or
-  for its whole topic <topic-root>?" Options: "Task only" / "Whole topic".
-  Task only → `--scope task <id>`, trail `scope.kind: "task"`. Whole topic
-  → `--scope topic <root>`, `scope.kind: "topic"`.
+- **`<task_id>` argument (J2):** **first check whether the task is already
+  in a trail** — creating a second trail for it is usually the wrong answer:
+
+  ```bash
+  ./.aitask-scripts/aitask_trail.sh member-of <id>
+  ```
+
+  Decide on these lines. Only when they include at least one `IN_TRAIL:` line,
+  fetch the trails' current titles for display, and match each title to its
+  `IN_TRAIL:` line **by handle** (the table's TRAIL column):
+
+  ```bash
+  ./.aitask-scripts/aitask_trail.sh member-of <id> --format human
+  ```
+
+  **A partial scan** (`MEMBERSHIP:…|scan=partial|…`, a trail that did not load)
+  keeps the `IN_TRAIL:` lines it found but may have missed others: wherever you
+  report or offer the memberships, say that the list may be short.
+
+  **Headless — this whole bullet asks nothing.** There is no interactive user,
+  so none of the attended branches applies:
+
+  - Report every `IN_TRAIL:` membership (handle, current title, wave) at the top
+    of the printed proposal, so the reader sees the existing trails before
+    re-running `/aitask-trail` attended. On `UNKNOWN:`, print "trail membership
+    of t<id> is unknown: <reason>" there instead; on `NO_TRAIL:`, print nothing
+    about membership.
+  - Never show or refresh an existing trail from here: that is the attended
+    user's choice.
+  - **Scope is fixed: task only** — `--scope task <id>`, trail
+    `scope.kind: "task"`. Read that task file only, and state in the proposal
+    "scope: task only (headless; re-run attended to choose its whole topic)".
+  - Continue with 2b. The headless guard in the Overview still stops the flow
+    before its write.
 - **`--topics <csv>`:** `--scope multi_topic <r1> <r2> ...`,
   `scope.kind: "multi_topic"`.
 - **Ad-hoc selection:** the gatherer has no ad_hoc mode — map it to task

@@ -260,6 +260,63 @@ assert_error "--topics will not swallow the -- delimiter" \
 assert_error "--topics will not swallow an unknown flag" \
     "ERROR:missing_operand:--topics" -- --topics --bogus
 
+# --- t2540: a bare token is a create target only when it is a task id -------
+# `/aitask-trail show <handle>` (no dashes) once resolved to MODE:create
+# TARGET:show and authored a trail for a task called "show".
+assert_error "bare 'show' is not a task id" \
+    "ERROR:not_a_task_id:show" -- show
+assert_error "bare 'refresh' is not a task id" \
+    "ERROR:not_a_task_id:refresh" -- refresh --deep
+assert_error "a word is not a task id" \
+    "ERROR:not_a_task_id:foo" -- foo
+assert_error "a trailing word after a handle-less show is still refused" \
+    "ERROR:not_a_task_id:show" -- show 42
+assert_resolves "t-prefixed id is a create target" \
+"MODE:create
+DEPTH:lite
+TARGET:t42" -- t42
+assert_resolves "child id is a create target" \
+"MODE:create
+DEPTH:deep
+TARGET:16_2" -- 16_2 --deep
+assert_resolves "another project's id is a create target" \
+"MODE:create
+DEPTH:lite
+TARGET:proj#42" -- proj#42
+# The project grammar is the canonical cross-repo one (lib/cross_repo_notation.py),
+# the same that `ait trail member-of` parses: the two must agree on every ref.
+assert_resolves "a project name may start with an underscore" \
+"MODE:create
+DEPTH:lite
+TARGET:_app#42" -- _app#42
+assert_resolves "a qualified ref whose project starts with trail- is a task, not a handle" \
+"MODE:create
+DEPTH:lite
+TARGET:trail-ui#42" -- trail-ui#42
+assert_resolves "a qualified child ref with a t prefix" \
+"MODE:create
+DEPTH:lite
+TARGET:trail-ui#t42_3" -- trail-ui#t42_3
+assert_error "uppercase / dotted project names are not refs" \
+    "ERROR:not_a_task_id:App.Dev#42" -- App.Dev#42
+assert_error "a dotted lowercase project name is not a ref" \
+    "ERROR:not_a_task_id:app.dev#42" -- app.dev#42
+assert_resolves "a bare trail- handle is still a handle" \
+"MODE:ambiguous_handle
+DEPTH:unresolved
+HANDLE:art:trail-ui" -- trail-ui
+
+# Parity with the gatherer's parser, ref by ref: the resolver accepts exactly the
+# refs `membership` accepts.
+PARITY_PY="$(source "$PROJECT_DIR/.aitask-scripts/lib/python_resolve.sh" && require_ait_python)"
+for ref in 42 t42 42_3 proj#42 _app#42 trail-ui#t42_3 App.Dev#42 app.dev#42 'proj#' show trail-ui '#42'; do
+    gather="$(cd "$PROJECT_DIR/.aitask-scripts/lib" && "$PARITY_PY" -c '
+import sys, trail_gather
+print("ok" if trail_gather.canonical_id(sys.argv[1], "local") else "bad")' "$ref")"
+    if "$RESOLVER" resolve -- "$ref" 2>/dev/null | grep -q '^TARGET:'; then resolver=ok; else resolver=bad; fi
+    assert_eq "parity with the gatherer for '$ref'" "$gather" "$resolver"
+done
+
 echo "=== Test 6: repeated identical depth flag is not a conflict ==="
 
 assert_resolves "--deep twice agrees with itself" \

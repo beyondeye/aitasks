@@ -38,10 +38,19 @@ IN, NONE, UNKNOWN, LOOKING, OFF = "in", "none", "unknown", "looking", "off"
 
 @dataclass(frozen=True)
 class TrailRef:
-    """One trail a task is in: its handle, display name and wave ordinals."""
+    """One trail a task is in: its handle, display name and wave ordinals.
+
+    ``name`` is the label the trail was registered with -- what the sitrep TUI
+    and the ``IN_TRAIL:`` line show. ``title`` is the trail document's CURRENT
+    title, which a refresh that widens the scope can change while the label
+    stays; :meth:`current_title` falls back to the name when there is none."""
     handle: str
     name: str
     waves: tuple = ()
+    title: str = ""
+
+    def current_title(self) -> str:
+        return self.title or self.name
 
     def _wave_text(self, prefix: str) -> str:
         return ", ".join(f"{prefix}{w}" for w in self.waves)
@@ -126,6 +135,7 @@ def membership_from_export(data, errors) -> Membership:
             partial.append(f"{handle} did not load")
             continue
         name = str(trail.get("name") or handle)
+        title = str(trail.get("title") or "")
         waves = trail.get("waves") if isinstance(trail.get("waves"), dict) else {}
         per_task: dict = {}
         for ref in trail.get("members") or []:
@@ -138,7 +148,7 @@ def membership_from_export(data, errors) -> Membership:
                     ords.append(o)
         for task_id, ords in per_task.items():
             by_task.setdefault(task_id, []).append(
-                TrailRef(handle, name, tuple(sorted(ords))))
+                TrailRef(handle, name, tuple(sorted(ords)), title))
     if data.get("unreadable") or data.get("scan_errors"):
         partial.append("some task files could not be read")
     # A PARTIAL error row restates the per-trail failures above in its own
