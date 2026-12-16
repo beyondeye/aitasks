@@ -97,3 +97,10 @@ t1343 ships the path-granular signal and the claim registry. This task refines
 the *interpretation* of that signal for worktree-isolated agents. It should be
 planned only after t1343's claim schema exists, so the branch/worktree fields can
 be added to a real schema rather than a hypothetical one.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2554** id=2026-12-16T14:59:36Z.1786fa0713c6d601198e3da1 from=t2554 from_verified=yes at=2026-12-16T14:59:36Z base=693a807f48fa75fe3f8e40adbd249f6e5a0d7023 base_branch=main dirty=yes host=omg16
+>
+> | Advisory from the approved t2554 split (parent plan bfe0ccd0e). t1343 owns the registry and overlap scan. t1344 remains the owner of advanced merge comparisons and line, symbol or hunk feasibility. t2554 uses actual configured destination roles. Normal roots and t2510 shared integration checkouts can record successful native edits. Dedicated task and child worktrees retain identity and Git-derived changes for possible merge overlap only. Ambiguous roles stay unknown. Current dirt does not establish a writer. No occupancy tracker or commit-time edit retirement is planned. No dependency on t2554 is needed.
