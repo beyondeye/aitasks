@@ -1,0 +1,38 @@
+---
+priority: high
+effort: medium
+depends: []
+issue_type: bug
+status: Ready
+labels: [codexcli, codeagent, codex_questions]
+file_references: [.aitask-scripts/aitask_questions/server.py, tests/test_aitask_questions_mcp.py]
+premise_baseline: f7f06a2a43b9d0ba7bfaed5210959acd5d28540f @ 2026-12-16 09:39
+anchor: 2281
+created_at: 2026-12-16 09:39
+updated_at: 2026-12-16 09:39
+---
+
+## Restore attended question dialogs in Codex on MCP 2026-07-28
+
+Codex advertises form support, yet every observed question on the 2026-07-28 protocol immediately falls back to chat. This affects routine choices and plan approvals. Typed answers still work.
+
+## Reproduction and evidence
+
+1. Start Codex CLI 0.177.3 in an opted-in project using the aitask_questions STDIO launcher with Python mcp 2.3.0. Confirm the request uses protocol 2026-07-28.
+2. Use aitask_question_ask for a fresh single-choice workflow question. Expect an interactive form and a recorded answer after selection.
+3. Observe state=awaiting-chat-answer, transport_outcome=transport_failure and transport.error_type=NoBackChannelError. Inspect the transport events in the question store if the TUI truncates the result.
+
+On 2026-12-16 all four attempts in a downstream task failed this way (inbox acknowledgment, base branch and two plan approval prompts). Elapsed times were 21–40 ms with a 300 s server timeout. The client advertised both form and URL elicitation. The same project's history showed 13 such failures on 2026-07-28 and successful mcp_form answers on 2025-06-18. These dates identify protocol versions.
+
+## Cause and repair direction
+
+In .aitask-scripts/aitask_questions/server.py, present() checks elicitation capabilities and calls session.elicit_form(). This sends a server-initiated elicitation/create request. The installed SDK's modern STDIO dispatcher (_NoServerRequestsDispatchContext in mcp/server/runner.py) sets can_send_request=False and raises NoBackChannelError before the dialog can reach Codex. The generic exception handler then activates the durable chat fallback.
+
+Handle the modern input_required exchange (InputRequiredResult, request state and input responses) for capable clients and verify the exchange with Codex. Bind the response to the original question, attempt and page. Keep the existing back-channel path for older clients and preserve the pending chat fallback when form delivery is unavailable.
+
+## Acceptance and regression coverage
+
+- Exercise a real modern STDIO exchange in tests/test_aitask_questions_mcp.py and smoke-test a Codex dialog. A fresh choice displays, the returned selection resolves once, and resuming a multi-question workflow displays the next form.
+- Check text, Other and paged multi-select answers through the shared presentation path. Verify an approval remains bound to its reviewed artifacts and that duplicate or stale replies cannot grant approval.
+- Cover timeout, cancellation and unsupported clients. Unanswered prompts remain unanswered and eligible prompts can still be resumed from chat.
+- Keep the older 2025-06-18 form tests passing and record the protocol used for each compatibility check.
