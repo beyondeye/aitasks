@@ -6,7 +6,6 @@ import sqlite3
 import sys
 import tempfile
 import time
-import unicodedata
 import unittest
 from unittest.mock import patch
 
@@ -912,11 +911,18 @@ class ChoiceMatchTests(unittest.TestCase):
             for option in PLAN:
                 self.assertIn(json.dumps(option["label"]), reason)
 
-    def test_no_is_an_answer_only_when_it_is_an_option(self):
+    def test_no_uses_the_same_precedence_and_ambiguity_rules_as_other_replies(self):
         yes_no = opts(("yes", "Yes"), ("no", "No"))
         self.assertEqual(self.matched(yes_no, "no"), ("no", "exact"))
         self.assertEqual(self.matched(yes_no, "NO."), ("no", "normalized"))
         self.refused(PLAN, "no")
+
+        choices = opts(("skip", "No, skip"), ("notify", "Notify the team"))
+        sid = self.open(choices)
+        with self.assertRaisesRegex(QuestionError, "ambiguous choice"):
+            self.store.submit(sid, "decision", "no", "codex_prompt_model_forwarded")
+        state = self.store.status(sid)
+        self.assertEqual((state["answers"], state["receipt"]), ({}, None))
 
     def test_a_unique_literal_match_wins_over_a_normalization_collision(self):
         merge = opts(("merge_main", "Merge main"), ("merge-main", "Merge main now"))
@@ -1042,7 +1048,6 @@ class ChoiceMatchTests(unittest.TestCase):
         (PLAN, "strat implementaion"), (PLAN, "reviese plan"),
         (DESTRUCTIVE, "kep"), (DESTRUCTIVE, "delte branch"),
         (DESTRUCTIVE, "delete branch?"), (PLAN, "start impl?"),
-        (opts(("no_merge", "No merge"), ("merge", "Merge")), "no merg"),
         (PLAN, "start implementation?"),
         (PLAN, "start implementation？"), (PLAN, "¿start impl"),
         (PLAN, "start impl؟"), (PLAN, "start implementation⁇"),
@@ -1077,6 +1082,9 @@ class ChoiceMatchTests(unittest.TestCase):
         (NEGATIVE, "do", "delete", "word_start"),
         (NEGATIVE, "k", "keep", "word_start"),
         (NEGATIVE, "do not delete branch", "delete", "normalized"),
+        (opts(("decline", "No merge"), ("merge", "Merge")), "no merg", "decline", "word_start"),
+        (opts(("notify", "Notify the team")), "no", "notify", "word_start"),
+        (opts(("approve_now", "Approve now")), "approve no", "approve_now", "word_start"),
     ]
 
     def test_punctuation_only_reply_matches_only_a_literal_option(self):
@@ -1094,16 +1102,13 @@ class ChoiceMatchTests(unittest.TestCase):
         for paste in ["x" + "y" * 19999, " ".join(["xy"] * 5000), "x" + "y" * 198 + "z"]:
             self.assertIn("unknown choice", self.refused(big, paste))
 
-    def test_punctuation_and_symbols_exclude_word_start_matching(self):
-        # Inside a word, punctuation and symbols survive normalization apart
-        # from the two word separators. Each reply would match the prefix
-        # without the guard, since its label contains the same character.
-        for code in range(sys.maxunicode + 1):
-            ch = chr(code)
-            if ch in "_-" or unicodedata.category(ch)[0] not in "PS":
-                continue
-            with self.subTest(character=f"U+{code:04X}"):
-                self.refused(opts(("start", f"Star{ch}t implementation")), f"star{ch}t imp")
+    def test_punctuation_and_symbols_can_match_inside_a_word(self):
+        for character in ["+", "'", "’", "?", "💡"]:
+            choices = opts(("start", f"Star{character}t implementation"))
+            with self.subTest(character=character):
+                self.assertEqual(self.matched(choices, f"star{character}t imp"),
+                                 ("start", "word_start"))
+                self.assertIn("unknown choice", self.refused(choices, "start imp"))
 
     def test_question_marks_leave_the_question_open_without_a_receipt(self):
         for mark in ["⁇", "‽", "？", "?"]:

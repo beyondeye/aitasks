@@ -168,15 +168,20 @@ option refuses the reply as ambiguous.
 - `word_start` matches the beginning of a label. Start at the label's first word.
   The reply must contain a visible letter or number, and each abbreviated word
   needs a visible letter. You can stop before the label ends and skip
-  `a`/`an`/`the`/`and`/`to`/`of` between matched words. This tier excludes replies
-  with punctuation or symbols left after normalization, negations, or hedge words.
+  `a`/`an`/`the`/`and`/`to`/`of` between matched words. Punctuation and symbols
+  left after normalization are part of the word match.
 
 For the plan checkpoint, `start`, `s` and `start impl` select "Start
 implementation". `approve`, `approve and` and `approve st` select "Approve and
 stop here". The reply `a` is ambiguous when "Abort task" is also offered.
 `strat implementaion` has a typo, `approve here` skips "stop", and `do delete
 branch` skips "not" in "Do not delete branch". All three are refused. A reply
-that is only punctuation matches only an option written exactly that way.
+made up entirely of punctuation can match an ID or label in the first two tiers.
+
+If the first two tiers find no match, `no` can select "No, skip" or "Notify the
+team" when only one of those labels is offered. If both are offered, `no` is
+ambiguous and the question stays open. Likewise, `approve no` can select
+"Approve now" when the prefix is unique.
 
 With `restart` as the id for "Reboot service", `restart` and `RESTART` both
 select that option even when "Restart worker" is also offered. `rest` selects

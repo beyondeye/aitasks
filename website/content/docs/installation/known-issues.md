@@ -24,6 +24,7 @@ When you accept it during the Codex part of `ait setup` (the default), setup reg
 
 - **A form you do not answer is never an answer.** After five minutes the form closes, the agent says which question is waiting and ends its turn. Type your answer at the ordinary prompt and the workflow continues with the next question. Nothing is defaulted and no work that depends on the answer starts in the meantime.
 - **Esc postpones a form.** The question stays open and can be answered at the prompt in the same way.
+- **A unique label prefix can select an option at the prompt.** For example, `no` can select “No, skip”. If `no` matches both “No, skip” and “Notify the team” only as a label prefix, the question stays open. A whole option ID or label takes precedence over a prefix.
 - **Questions survive a restart.** Answers already given are kept; a new Codex session picks the open question up again.
 - **Multi-select questions are paged.** Each page takes a line such as `{"selected":["t12","t15"],"action":"next"}`; the form lists the ids on the page and the actions it accepts.
 - **Approvals are checked, not assumed.** In a Codex session the plan approval, the commit review and the merge approval are recorded only together with the answered question they came from. If the plan file is rewritten after you approved it, or the task's plan was approved in another agent, Codex asks you to approve it again when the task is resumed.

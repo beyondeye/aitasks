@@ -254,6 +254,40 @@ class MCPTests(unittest.TestCase):
                 self.assertEqual(result["answers"]["q1"]["raw"], "BLUE")
         anyio.run(scenario)
 
+    def test_manual_verification_prompt_replies_preserve_matching_precedence(self):
+        labels = {"skip": "No, skip (Recommended)", "write_items": "Yes, I'll write the items"}
+        choices = [{"id": option_id, "label": label, "description": ""}
+                   for option_id, label in labels.items()]
+        question = {"id": "q1", "kind": "choice", "options": choices,
+                    "text": "Create a manual verification follow-up?"}
+        cases = [
+            ("no", "skip", "word_start"),
+            ("NO.", "skip", "word_start"),
+            ("no skip", "skip", "word_start"),
+            ("n", "skip", "word_start"),
+            ("yes", "write_items", "word_start"),
+            ("skip", "skip", "exact"),
+            ("write_items", "write_items", "exact"),
+        ]
+
+        async def scenario():
+            async with self.client() as client:
+                for index, (raw, option_id, match) in enumerate(cases):
+                    with self.subTest(reply=raw):
+                        state = data(await client.call_tool("aitask_question_ask", {
+                            "workflow": "process-test", "checkpoint": "manual_verification",
+                            "opening": str(index), "questions": [question]}))
+                        self.assertEqual(state["state"], "awaiting-chat-answer")
+                        result = data(await client.call_tool("aitask_question_resume", {
+                            "session_id": state["session_id"], "question_id": "q1",
+                            "prompt_answer": raw}))
+                        self.assertEqual(result["state"], "complete")
+                        self.assertEqual(result["resolved"], {"question_id": "q1", "id": option_id,
+                                                              "label": labels[option_id], "match": match})
+                        self.assertEqual(result["answers"]["q1"]["value"], option_id)
+                        self.assertEqual(result["answers"]["q1"]["raw"], raw)
+        anyio.run(scenario)
+
     def test_prompt_json_text_is_preserved_before_validation(self):
         async def scenario():
             async with self.client() as client:

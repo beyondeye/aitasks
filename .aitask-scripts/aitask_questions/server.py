@@ -291,8 +291,9 @@ def build_server(store, timeout, multi_mode="native"):
         does it try the beginning of a unique label. Start at its first word
         and skip only a/an/the/and/to/of between matched words. Any abbreviated
         word must contain at least one visible letter. The reply must contain
-        a visible letter or number. This tier refuses typos, extra words,
-        punctuation or symbols left after normalization, negations and hedges.
+        a visible letter or number. Punctuation and symbols left after
+        normalization are part of the word match. Typos and extra words
+        prevent a match.
         Ambiguity in any tier refuses the reply.
         An accepted choice returns resolved {id, label, match}: tell the user
         which option was recorded ("Recorded: <label>"). invalid_prompt_answer

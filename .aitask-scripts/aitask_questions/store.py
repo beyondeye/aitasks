@@ -16,7 +16,6 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import time
-import unicodedata
 import uuid
 
 from .errors import OtherTextMissing, QuestionError
@@ -112,9 +111,6 @@ def validate_questions(questions):
 # A word-start reply must name the beginning of exactly one label. On
 # refusal, the question stays pending and the user is shown the choices.
 FILLER = frozenset({"a", "an", "the", "and", "to", "of"})  # may be left out of a label
-HEDGE_WORDS = frozenset({"not", "no", "never", "without", "instead", "but", "or", "nor",
-                         "except", "unless", "neither", "maybe", "later", "dont", "cant",
-                         "wont"})
 # These default-ignorable Hangul fillers are categorized as Unicode letters.
 HANGUL_FILLERS = frozenset("\u115f\u1160\u3164\uffa0")
 _QUOTES = "\"'`“”‘’"
@@ -168,17 +164,6 @@ def _starts_label(reply, label):
     return len(reply) in positions
 
 
-def _hedged(text):
-    """Exclude punctuation, symbols, negations and hedges from word-start matching."""
-    if any(unicodedata.category(ch)[0] in "PS" for ch in text):
-        return True
-    for word in text.split():
-        bare = word.replace("'", "").replace("’", "")
-        if bare in HEDGE_WORDS or word.endswith(("n't", "n’t")):
-            return True
-    return False
-
-
 def _resolve(options, value, literal_only=()):
     """The matching rule itself, without raising: (option, provenance, problem,
     candidates). option is None when the reply picks nothing; problem is then
@@ -195,8 +180,8 @@ def _resolve(options, value, literal_only=()):
                   at least one letter. The match starts at the first label word
                   and may skip only FILLER between matched words. It may end
                   before the label does.
-                  The reply must contain a visible letter or number. Replies
-                  with punctuation, symbols, negation or hedges are excluded.
+                  The reply must contain a visible letter or number. Punctuation
+                  and symbols left after normalization are part of the word match.
     """
     def tier(found, provenance):
         if len(found) > 1:
@@ -217,7 +202,7 @@ def _resolve(options, value, literal_only=()):
                {"match": "normalized"})
     if hit:
         return hit
-    if any(ch.isalnum() and ch not in HANGUL_FILLERS for ch in reply) and not _hedged(reply):
+    if any(ch.isalnum() and ch not in HANGUL_FILLERS for ch in reply):
         words = reply.split()
         hit = tier([o for o in options if o["id"] not in literal_only
                     and _starts_label(words, _normalize(o["label"]).split())],
