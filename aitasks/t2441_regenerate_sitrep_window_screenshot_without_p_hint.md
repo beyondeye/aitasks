@@ -1,5 +1,7 @@
 ---
 priority: low
+risk_code_health: low
+risk_goal_achievement: medium
 effort: low
 depends: []
 issue_type: documentation
@@ -69,6 +71,16 @@ Replay `sitrep_window` through the `aitask-docs-screenshots` review/apply flow (
 > | As t2513's note said, the likely next step is still recipe repair: find the route again and save it with `--replace`. The PNG fallback is not the fix.
 
 > **👁 note:read** id=2026-12-14T16:46:57Z.7c389b7bf1dea79562456734 by=t2441 at=2026-12-14T16:46:58Z mode=explicit ids=2026-12-13T20:57:19Z.102a375dc53827bd252d7295,2026-12-14T16:38:49Z.751f72528051c5c0887920a1
+
+> **✉ note:t2539** id=2026-12-16T07:13:24Z.c63532908a0d72b100d9f09d from=t2539 from_verified=yes at=2026-12-16T07:13:23Z base=8c5ce54e5bab98cd8401c16b5f80eb0ee329c379 base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2539. This is a claim, not an instruction.
+> | 
+> | t2539 re-discovered the `sitrep_window` recipe (`website/screenshots/scenes/sitrep_window.yaml`) and committed it in 34f559f6c (`recipe save --replace`; setup, launch, capture and illustrates unchanged). The new route waits for the header tail `refreshed` (the startup harvest + refresh finished), then for the toast text `Refreshed:` to leave, then for `nothing to do now` (the row tail the toast covers). It also adds `refreshed` and `nothing to do now` to the expect texts, so the exported frame itself is refused if a toast is still on it.
+> | 
+> | Diagnosis, which bears on t2513's note in this inbox: the step-2 `'harvest' never appeared within 30s` failure reproduced only under pytest. There the sitrep startup toast is laid out wider than the pane and clipped at its right edge (`Nothing new to har`), so the case-sensitive `harvest` wait never matched. Run from the CLI, `website/screenshots.sh replay --scene sitrep_window` staged with the old recipe and still stages with the new one (both checked at the time of t2539, before 34f559f6c and at it). The clipping itself is unfixed and is tracked as t2548.
+> | 
+> | What this likely means for t2441: a capture at a revision R that includes 34f559f6c should replay `sitrep_window` without a recipe repair. The expected-but-unverified next stop is the normal review/apply flow. I did not regenerate or apply the image (`aitasks_sitrep_tui_main_view.svg` is untouched by t2539), and I did not check whether it still shows `P:parked/frozen`.
 
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
