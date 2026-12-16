@@ -754,3 +754,211 @@ appended by an earlier case.
 Step 9: commit by path only, with
 `feature: Record a review_requested checkpoint, a REVIEW workflow phase and a review hold (t2536)`.
 Then the gates and archival. After landing, send the note to t2285.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-16 17:41)
+- **Requested by user:** verify and address four review concerns. (1) The
+  real Claude Code Step 8 prompt is not recognised (new `Ask · <Header>` header,
+  new footer). (2) The review hold ignores an approval that was explicitly
+  re-opened after the request (abort, re-plan, Step 8 invalidation), so Check 4
+  still offers archival. (3) The board's two new action lines claim more than
+  the ledger records. (4) `phase_from_ledger_text` parses the history up to
+  four times.
+- **Changes made:**
+  - (1) Confirmed live on Claude Code 2.1.348: every question widget renders
+    `Ask · <Header>` (a tab row for several questions) and the footer
+    `↑/↓ to navigate · enter to select · esc to cancel` (plus `←/→ to switch`
+    for several questions). Neither regex matched. Measured with throwaway
+    haiku sessions on a private tmux socket: plan-approval and tool-permission
+    footers do not collide with the new question footer. An answered widget's
+    header survives in scrollback, but the footer does not. The question text
+    sits behind a `│` gutter and wraps; at 80 columns the Step 8 anchor is split.
+    `claude_askuserquestion` accepts both footers; `_QUESTION_HEADER_RE`
+    accepts the chip and both `Ask` shapes; `phase_from_screen` re-joins Claude
+    gutter runs (`_claude_logical_lines`) before matching anchors. The same
+    pattern and boundary also serve `review_loop` and `shadow_approval`.
+  - (2) The hold is now "a request with no STANDING approval after it": the old
+    condition, or the current `review_approved` is not `pass`. Display
+    freshness and stale approval keep the narrower "no approval pass after the
+    request" condition; at POSTIMPL (which needs a current approval pass) hold
+    and stale coincide, so the self-heal trigger is unchanged.
+  - (3) Board lines are now `review requested — check agent` and
+    `no review approval recorded — resume`.
+  - (4) Deferred to t2563 (low; coordinate with t2285).
+- **Files affected:** `.aitask-scripts/monitor/prompt_patterns.py`,
+  `.aitask-scripts/lib/workflow_phase.py`, `.aitask-scripts/lib/gate_ledger.py`,
+  `.aitask-scripts/aitask_gate.sh` (usage text),
+  `.aitask-scripts/board/board_workflow_phase.py`,
+  `.claude/skills/task-workflow/gate-cli.md` (+ the three remote prerenders),
+  `aidocs/gates/ledger-driven-reentry.md`, `aidocs/framework/shadow_agent.md`,
+  `aidocs/framework/monitor_idle_and_prompt_detection.md`,
+  `website/content/docs/tuis/board/reference.md`,
+  `tests/test_workflow_phase_review.py` (real 2.1.348 captures; new lifetime
+  rows), `tests/test_review_hold_pick_sequence.sh` (cases f, g, k, n),
+  `tests/test_board_workflow_phase.py`, `tests/test_prompt_detection.py`.
+- **Concern resolutions:**
+  - (1) fixed — patterns + boundary + gutter join; the 2.1.348 widget shape is
+    recorded in `shadow_agent.md` and the drift note in
+    `monitor_idle_and_prompt_detection.md`. Pre-fix control: 17 subtests fail on
+    the old matching; disabling only the gutter join fails the 80-column cases.
+  - (2) fixed — `gate_ledger._review_cycle`; definitions updated in
+    `gate-cli.md`, the `aitask_gate.sh` usage, `ledger-driven-reentry.md` and
+    the board reference page.
+  - (3) fixed — `board_workflow_phase.py` and the board reference page (which
+    now also says the ledger cannot tell whether the agent is still at the
+    prompt).
+  - (4) deferred — t2563.
+  - Surfaced while measuring, not part of the concerns: `claude_help_bar` no
+    longer matches the 2.1.348 permission dialog footer (pre-existing; recorded
+    in the drift note; offered as an upstream follow-up at Step 8b).
+
+### Change Request 2 (2026-12-16 18:21)
+- **Requested by user:** verify and address four more concerns. (1) The monitors
+  hand the raw `capture-pane -e` text to `workflow_phase.compose`, and the
+  2.1.348 header and gutter carry SGR escapes, so the live Step 8 prompt is
+  still missed. (2) The Check 4 message, the pick label and the board line say
+  "no approval recorded" although the hold now also covers a re-opened
+  approval. (3) Inside a joined gutter paragraph the later WORKFLOW_PROMPTS
+  table entry wins instead of the last anchor in reading order. (4) Drop pure
+  task-id attribution tags from new comments (t2554_1's uncommitted guidance).
+- **Changes made:**
+  - (1) `GateSummaryCache.phase_for` strips ANSI (existing `strip_ansi`) before
+    composing; it is the one place all three monitors hand a screen to
+    `workflow_phase`, which keeps no monitor import. Measured the styling on a
+    fresh 2.1.348 probe capture (`\x1b[1mAsk\x1b[0m…`, `\x1b[2m│\x1b[0m`).
+  - (2) "no current review approval" wording: Check 4 message, pick Step 2.0
+    label (`review requested, no current approval — resume`) and Notes, board
+    line (`no current review approval — resume`), board reference page, tests,
+    goldens and prerenders.
+  - (3) `phase_from_screen` takes, within each logical line, the anchor whose
+    match starts last.
+  - (4) Left as is (see resolutions).
+- **Files affected:** `.aitask-scripts/monitor/monitor_core.py`,
+  `.aitask-scripts/lib/workflow_phase.py`, `.aitask-scripts/board/board_workflow_phase.py`,
+  `.claude/skills/task-workflow/SKILL.md`, `.claude/skills/aitask-pick/SKILL.md.j2`,
+  goldens (task-workflow SKILL-*, aitask-pick SKILL-*-claude) and remote
+  prerenders, `website/content/docs/tuis/board/reference.md`,
+  `tests/test_workflow_phase_review.py` (styled capture through
+  `_finalize_capture` + `phase_for`; reading-order cases),
+  `tests/test_board_workflow_phase.py`.
+- **Concern resolutions:**
+  - (1) fixed — `monitor_core.GateSummaryCache.phase_for`; pre-fix control
+    (strip disabled) fails all three ledger cases.
+  - (2) fixed — every site listed above; the board reference page states it.
+  - (3) fixed — `workflow_phase.phase_from_screen`; pre-fix control
+    (table-order selection) fails both reading-order cases.
+  - (4) left as is — the guidance is not committed and the HEAD convention still
+    tags task ids; it is a source-comment style item with no doc effect, and the
+    reviewer marked it follow-up. t2554_1's rollout owns applying it.
+
+### Change Request 3 (2026-12-16 18:35)
+- **Requested by user:** (1) the comment rule from t2554_1 has landed
+  (`d9037b286`; CLAUDE.md/AGENTS.md): drop attribution-only task IDs from the
+  source comments this task added. (2) Strip ANSI only when `compose` will read
+  the screen. (3) Align the remaining hold explanations with
+  `gate_ledger._review_cycle`.
+- **Changes made:**
+  - (1) Removed every `t2536` comment/docstring/label tag from this task's
+    added source lines (scripts, tests, `gates_reference.yaml`); kept test
+    identifiers (`t2536_*.md` fixtures, `_t2536_order`) and design
+    explanations. Re-synced the live `gates.yaml` (comment-only change).
+  - (2) `GateSummaryCache.phase_for` strips only when `awaiting_input is True`;
+    a spy test pins zero strips for a running pane and one for a waiting one.
+  - (3) Pick Step 2.0 note, `WorkflowPhase.review_hold` comment, the
+    `test_workflow_phase_review.py` introduction and the `gate-recording.md`
+    note now say "no standing approval (none recorded, or one re-opened since)".
+- **Files affected:** the scripts and tests carrying the removed tags,
+  `.aitask-scripts/gates_reference.yaml` (+ live `gates.yaml`),
+  `.aitask-scripts/monitor/monitor_core.py`, `.claude/skills/aitask-pick/SKILL.md.j2`,
+  `.claude/skills/task-workflow/gate-recording.md`,
+  `.aitask-scripts/board/board_workflow_phase.py`, goldens and remote
+  prerenders.
+- **Concern resolutions:** no documentation page changed in this request; the
+  pages whose implementation sources changed get their claims re-checked.
+
+## Final Implementation Notes
+- **Actual work done:** everything in the plan:
+  - the record-only `review_requested` gate (registry + live registry);
+  - `gate_ledger` readers (`_review_cycle`, `review_hold_from_text`,
+    `review_requested_from_text`, `review_approval_stale_from_text`,
+    `OBSERVATION_GATES`, `TaskGateState` fields, CLI subcommands);
+  - `aitask_gate.sh review-hold` / `review-requested`;
+  - the REVIEW display phase (`PHASES`, `PHASE_STAGE`, `stage_of`, step8
+    anchor → REVIEW, ledger refinement);
+  - task-workflow Step 8 invalidation and request recording, Check 4 hold,
+    IMPLEMENT display re-open, POSTIMPL self-heal, `task-abort.md` re-open,
+    `gate-recording.md` / `gate-cli.md`;
+  - the pick Step 2.0 label;
+  - the board's attended-review / hold action lines;
+  - the `review_loop` and shadow stage mapping;
+  - the minimonitor REVIEW filter stop, stage-based feedback retirement,
+    `◊` glyph in `#a0359c` and font-coverage evidence;
+  - docs (monitor/minimonitor/board reference, minimonitor how-to,
+    `shadow_agent.md`, `ledger-driven-reentry.md`,
+    `monitor_idle_and_prompt_detection.md`);
+  - new tests `tests/test_workflow_phase_review.py` and
+    `tests/test_review_hold_pick_sequence.sh`, plus updates to the existing
+    render, board, minimonitor, prompt-detection and API tests.
+- **Deviations from plan:**
+  - Sequence case (h2) uses an UNBOUND Codex plan pass instead of the planned
+    NOTES fixture; the routing fact it pins (the self-heal re-routes to PLAN)
+    is the same.
+  - The stale-signature precedence board test runs at function level: a real
+    stale signature needs the git digest fixture.
+  - The review rounds widened the hold from "no approval pass after the
+    request" to "no standing approval after the request"
+    (Change Request 1). Display freshness and stale approval keep the narrower
+    condition.
+  - Not in the plan; the review rounds found it: Claude Code 2.1.348's
+    question widget was not recognised at all (new footer, `Ask · <Header>`
+    header, styled, wrapped `│` gutter). Fixed in `prompt_patterns.py`,
+    `workflow_phase.py` (header, gutter join, reading-order anchors) and
+    `monitor_core.GateSummaryCache.phase_for` (ANSI strip when awaiting
+    input). This also restores awaiting-input detection of Claude questions for
+    the monitors, `review_loop` and `shadow_approval`.
+  - Task-ID attribution tags were removed from the added source comments once
+    t2554_1's rule landed (`d9037b286`).
+- **Issues encountered:**
+  - Line-based order checks failed on anchors sharing a line (switched to
+    offsets).
+  - The order of live-agent counts and of shared-filter writes changed with the
+    new REVIEW stop; the pins in `test_minimonitor_filter_and_jump.py`,
+    `test_minimonitor_shared_filter.py`, `test_gate_registry_parser_quirks.py`
+    (9 gates) and `test_board_task_manager.py` were updated. The board's two
+    action strings are inlined rather than module constants, which keeps the
+    moved-names contract unchanged.
+- **Key decisions:**
+  - `resume_point` stays 3-state.
+  - REVIEW maps to the IMPLEMENT stage everywhere a consumer branches.
+  - Writes are verified on the ledger, never via the recorder's exit status.
+  - The Step 8 request is confirmed by the `status` attempt comparison.
+  - The hold withholds only archival advice.
+  - The ANSI strip lives at the monitors' one composition boundary, so
+    `workflow_phase` keeps no monitor import.
+- **Documentation review:**
+  - `aidocs/gates/ledger-driven-reentry.md`, `aidocs/framework/shadow_agent.md`
+    and `aidocs/framework/monitor_idle_and_prompt_detection.md`:
+    level=findings:1, prose=ok, reader=not-run(untagged), claims=ok. The one
+    finding is "page sets no `depth` field", left as is: aidocs are contributor
+    references outside the site's reader-level model, and the gap predates this
+    task.
+  - `website/content/docs/tuis/board/reference.md` and
+    `website/content/docs/tuis/minimonitor/how-to.md`: level=ok, prose=ok,
+    reader=not-run(not-beginner), claims=ok.
+  - Excluded by the user (not this task's edits):
+    `aidocs/codeagents/codex_questions.md`,
+    `aidocs/framework/aitasks_extension_points.md`,
+    `website/content/docs/development/merge-mutex.md`,
+    `website/content/docs/installation/known-issues.md`.
+  - `website/content/docs/tuis/minimonitor/reference.md` and
+    `website/content/docs/tuis/monitor/reference.md`: level=ok, prose=ok,
+    reader=not-run(not-beginner), claims=ok. The change surface classified both
+    OTHER (dirty at claim time) although every hunk is this task's; the final
+    commit guard refused them as unpresented, and the user chose to review and
+    include them. The monitor REVIEW row now says a review was requested rather
+    than that one is waiting. `check_links.py --build` passed.
+- **Upstream defects identified:**
+  - `.aitask-scripts/monitor/prompt_patterns.py:225 — claude_help_bar no longer matches Claude Code 2.1.348's tool-permission footer ("tab to amend · ctrl+x r to report unwanted prompt · esc to cancel"); the dialog is flagged only via claude_proceed when its question line falls in the 6-line window`
+  - `tests/test_workflow_phase_standalone.sh:157 — "two documented shadow-side sites" fails at HEAD: minimonitor_app.py has no agent_key_from_command(shadow_command) call left`
+  - `tests/test_sitrep_focus.py:1051 — HarvestTimeoutTests pre-fix control fails under the parallel suite's load and passes alone (timing flake)`
