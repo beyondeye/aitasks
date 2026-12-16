@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: enhancement
@@ -12,7 +14,7 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 implemented_with: codex/gpt6_3_astra
 created_at: 2026-12-16 17:22
-updated_at: 2026-12-16 19:15
+updated_at: 2026-12-16 19:16
 ---
 
 ## Goal
@@ -65,3 +67,5 @@ Read `.claude/skills/aitask-shadow/SKILL.md.j2`, `plan-challenge.md`, `concern-t
 > **✅ gate:plan_approved** run=2026-12-16T17:15:49Z status=pass attempt=1 type=human
 >
 > Note: approval:6f5053ab210c403dbbe2dfa40381b412:ca2fe8dfcb40f3e6
+
+> **✅ gate:review_requested** run=2026-12-16T17:16:35Z status=pass attempt=1 type=human
