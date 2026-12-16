@@ -88,3 +88,5 @@ Replay `sitrep_window` through the `aitask-docs-screenshots` review/apply flow (
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-15T15:43:13Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-16T08:15:49Z status=pass attempt=1 type=human
