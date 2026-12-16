@@ -321,3 +321,55 @@ offer the close-engine follow-up for the overlap exposure.
 
 ### Planned mitigations
 - timing: post-phase | name: live_drop_regression_sweep | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: code-health (stricter drop path; rewritten fixture pins) | desc: run the bound-drop, reopen, acceptance and scratchpad live suites that drive a real drop
+
+## Final Implementation Notes
+
+- **Actual work done:** as the revised plan. drop has one unconditional
+  `_drop_keepalive` (`keepalive_start(..., verb="drop")`, session
+  `_ait_drop_<rid>_<nonce8>`), used by the bare and the bound form. The bare
+  drop's kill is pane-only (`kill_if_stamped` without `window=`) and confirmed
+  by `probe_pane_strict`, which gives `DROP_FAILED:<id>|kill:unverified` when
+  the readback can't be trusted. The sessions parser maps `RecursionError` and
+  an invalid `root` to `MalformedSessionsError`. `drop_verdict(status=...)`
+  and both drop poll sites (viewer `_poll_drop`, monitors'
+  `_poll_frozen_outcome`) read through `read_record_strict`. Docs updated:
+  framework-session.md `drop` row and the frozenagent how-to.
+- **Deviations from plan:**
+  - `read_record_strict` already existed (t2462_2, close's reader), returning
+    `("ok"|"unreadable", rec)`, so it was reused rather than forked. It keeps
+    its contract: a missing or blank store is a readable empty store.
+    `drop_verdict` takes `status=` (matching `close_verdict`) instead of
+    `readable=`. Its unreadable cases were all exceptions escaping `_parse`;
+    they are fixed there, so `load` / `load_safe` / every strict reader
+    benefit.
+  - `pane_facts` (agent_frozen_ops.py): a gone pane now returns `{}` as its
+    docstring promises. Real tmux (measured, 3.8a) answers a gone target with
+    rc 0 and empty fields, not rc 1. Making the scripted fake faithful exposed
+    that `freeze_pane("%404")` reached `upsert` with empty facts.
+  - The scripted fake's gone-pane `display-message` now returns the measured
+    shape. One freeze test exposed the bug above; nothing else depended on
+    rc 1.
+  - The unreadable-store case for the viewer lives in
+    `test_frozenagent_restore_poll_characterization.py` (Textual-free
+    `_poll_drop`), not duplicated in the mounted-app suite. The monitor side
+    is in `test_pick_frozen_drop.py::DropOutcomePollTests`.
+  - Overlap pre-fix control in the unit suite: close's snapshot keepalive
+    swapped in for `_drop_keepalive` loses the second drop.
+- **Issues encountered:**
+  - `test_frozenagent_app.py::QuitClosesStandinTests::test_a_refused_close_settles_through_the_scheduled_timer`
+    failed once in a combined run at load average 12–21. It passed 3/3 in
+    isolation and the whole file passed on rerun. It is a close-path timer
+    test, which this change does not touch.
+  - `test_frozen_agents_acceptance.sh` and `test_scratchpad_spawn_live.sh`
+    refuse to run inside tmux (raw `pane-died` hook), so they were not run
+    from the agent's pane.
+- **Key decisions:** pane-only kill for the bare drop (t2528's rule) instead
+  of the earlier `window_id` + `window_panes`-guarded `kill-window`. This
+  removes the join-race class entirely. The keepalive is unconditional, because
+  snapshot-based keepalives miss overlapping operations.
+- **Upstream defects identified:**
+  - `.aitask-scripts/lib/agent_freeze.py:_close_keepalive` — close's
+    snapshot-based keepalive (`keepalive_needed`) misses overlapping
+    operations. Two concurrent closes, or a close beside a drop, on the
+    server's last windows each see the other's window and skip the keepalive,
+    so the later one's store write can die with the server.
