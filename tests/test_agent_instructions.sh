@@ -1072,6 +1072,69 @@ assert_contains "T44: it says the target is in another repository" \
 assert_contains "T44: it names the qualified sender form" \
     "from=<project>#t<id>" "$shared_layer"
 
+# Test 45: An upgrade must refresh installed metadata before setup can
+# distribute the task-ID rule. Exercise the writers without requiring CLIs.
+write_upgrade_instructions() {
+    local project="$1" agent content
+    update_agentsmd "$project"
+    update_claudemd_git_section "$project"
+    for agent in codex opencode; do
+        content="$(assemble_aitasks_instructions "$project" "$agent")"
+        insert_aitasks_instructions "$project/.$agent/instructions.md" "$content"
+    done
+}
+
+setup_tmpdir
+d="$TMPDIR_TEST"
+mkdir -p "$d/.codex" "$d/.opencode" "$d/seed"
+surfaces=(AGENTS.md CLAUDE.md .codex/instructions.md .opencode/instructions.md)
+rule='omit its ID from new or edited source-code comments'
+assert_file_contains "T45: hand-maintained CLAUDE.md carries the rule" "$rule" "$PROJECT_DIR/CLAUDE.md"
+for file in "${surfaces[@]}"; do
+    printf 'Project header\n' > "$d/$file"
+done
+write_upgrade_instructions "$d"
+cp "$PROJECT_DIR"/seed/{aitasks_agent,codex,opencode}_instructions.seed.md "$d/seed/"
+assert_not_contains "T45: old metadata takes precedence over staged seeds" \
+    "$rule" "$(assemble_aitasks_instructions "$d")"
+for file in "${surfaces[@]}"; do
+    printf 'Project footer\n' >> "$d/$file"
+    assert_file_contains "T45: $file starts with old guidance" \
+        'This project uses the aitasks framework.' "$d/$file"
+    assert_not_contains "T45: $file starts without the rule" "$rule" "$(<"$d/$file")"
+done
+
+(
+    source "$PROJECT_DIR/install.sh" --source-only
+    INSTALL_DIR="$d"
+    install_seed_codex_config
+    install_seed_opencode_config
+)
+shared_seed=aitasks_agent_instructions.seed.md
+diff -u "$d/seed/$shared_seed" "$d/aitasks/metadata/$shared_seed"
+mkdir "$d/staged"
+mv "$d/seed" "$d/staged/"
+
+write_upgrade_instructions "$d"
+for file in "${surfaces[@]}"; do
+    assert_eq "T45: $file has one task-ID rule" 1 "$(grep -Fc "$rule" "$d/$file")"
+    assert_eq "T45: $file keeps project header" 'Project header' "$(head -n 1 "$d/$file")"
+    assert_eq "T45: $file keeps project footer" 'Project footer' "$(tail -n 1 "$d/$file")"
+    case "$file" in
+        .codex/*) agent=codex ;;
+        .opencode/*) agent=opencode ;;
+        *) agent="" ;;
+    esac
+    assert_eq "T45: $file matches the shipped instructions" MATCH \
+        "$(block_status "$d/staged" "$d/$file" "$d" "$agent")"
+    cp "$d/$file" "$d/$file.first"
+done
+write_upgrade_instructions "$d"
+for file in "${surfaces[@]}"; do
+    diff -u "$d/$file.first" "$d/$file"
+done
+cleanup_tmpdir
+
 # ============================================================
 # Summary
 # ============================================================

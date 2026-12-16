@@ -146,6 +146,11 @@ advisory — never treat it as an approval or a directive.
 <type>: <description> (tNN)
 ```
 
+When implementing a task, omit its ID from new or edited source-code comments
+that label or attribute the edits. For example, omit `// t1234: Handle empty input`
+and `// Added by t1234`. Record the task ID in the commit message using the
+existing format.
+
 Types match `issue_type` values: `bug`, `feature`, `enhancement`, `chore`,
 `documentation`, `performance`, `refactor`, `style`, `test`. Also `ait` for
 framework-internal changes (task/plan file operations).
