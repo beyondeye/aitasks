@@ -292,7 +292,7 @@ and starts the pass detached.
 There is no session filter: the multi-session `M` toggle is client view state
 and the client filters by session itself.
 
-The reply is a `snapshot` with every member present:
+The reply is a `snapshot` with every required member present:
 
 <!-- schema:message snapshot -->
 | Member | Type | Required | Meaning |
@@ -307,6 +307,7 @@ The reply is a `snapshot` with every member present:
 | `parked` | array of pairs | yes | The global parked set, `[session, window]` pairs. |
 | `discovery` | object | yes | The producer's discovery facts for this generation. |
 | `control_state` | string | yes | The producer's tmux control-channel state (open string). |
+| `options` | options sample | no | The producer's dated sample of the shared tmux server options, re-aged to the reply's send time. Omitted when the producer has none or it has expired. |
 
 After it, the server sends **one `delta` per producer commit** — a tick, or the
 effects of a `refresh`:
@@ -325,6 +326,7 @@ effects of a `refresh`:
 | `parked` | array of pairs | no | Replaces the global parked set. |
 | `discovery` | object | no | Replaces the discovery facts. |
 | `control_state` | string | no | Replaces the control state. |
+| `options` | options sample | no | Replaces the options sample: present after every successful full tick, absent from a partial `refresh`'s delta. |
 
 - A delta is sent **even when nothing changed** — it is also the heartbeat that
   keeps `gen` contiguous.
@@ -507,6 +509,32 @@ are not covered: a shadow moved by hand into one is not in `bindings`.
 
 - **`control_state`** — `TmuxMonitor.control_state`: today one of `connected`,
   `reconnecting`, `fallback`, `stopped`. Open string; display it as given.
+- **`options`** — a dated sample of the shared tmux **server** options the
+  minimonitors keep their list filter and key-hint mode in
+  (`@aitask_minimonitor_filter`, `@aitask_minimonitor_key_hints`), read by the
+  producer once per full tick (see "Ticks"). It lets a subscribed minimonitor
+  skip its own per-tick `show-options` reads.
+
+<!-- schema:object options -->
+| Member | Type | Required | Meaning |
+|---|---|---|---|
+| `ts` | seconds | yes | Wall clock when the reads started. Informational. |
+| `ttl` | seconds | yes | How long after the reads the sample may vouch: twice the tick interval plus the read timeout. |
+| `age` | seconds | yes | The sample's age when this message was built. |
+| `values` | map of string to string | yes | Option name → its `show-options -sqv` output. A key is present only when its read succeeded this tick; a value that cannot cross the wire unchanged (over `MAX_TEXT_CHARS`, a lone surrogate) is left out. |
+
+  - **A trigger, never a value to adopt.** A receiver may rely on the sample for
+    `ttl − age` after receipt (its own clock), and only to decide whether to
+    read the option itself. It re-reads before adopting, so its own staleness
+    guards decide. An absent key is unknown.
+  - **Freshness counts from the read.** A snapshot re-ages the sample at send
+    time and omits it once `age` reaches `ttl`. A partial `refresh` reuses the
+    published sample, so its delta does not carry `options`. Pings and deltas
+    without `options` never renew it. A receiver whose full ticks stop arriving
+    therefore stops trusting the sample within one `ttl`.
+  - **Absent in a snapshot** means the receiver holds no sample. A delta never
+    removes it, including one committed without its sample because the sample
+    would not fit the line limit ("Ticks").
 
 ## Requests
 
@@ -659,7 +687,8 @@ a rule, and each rule has a consequence for this protocol.
   client view state of the same kind, shared through the server option
   `@aitask_minimonitor_key_hints`; adopting a peer's mode only re-lays out the
   band. It starts no data refresh, so it neither asks for a scan nor captures a
-  pane.
+  pane. The stream's `options` sample only tells a subscribed minimonitor
+  *when* to read these options; the values still come from its own reads.
 - **Behaviour change of a shared compare mode.** `d` in one client, or applink's
   `cycle_compare_mode`, changes that pane's idle verdict for every client.
 - **applink's own pane.** applink never marks its own pane, so on every
@@ -811,6 +840,7 @@ Coverage of `basic.jsonl`:
 | Removal and appearance | `%7` removed at gen 5; `%13` appears at gen 4 |
 | Control-state change | `reconnecting` at gen 3 |
 | Discovery changes, a helper pane | `%12` and the companion `%14` in `agent-pick-101`'s window |
+| `options` sample every generation | the filter value changes at gen 3; the key-hint key is omitted (a failed read) at gen 5 |
 
 Pane content is prose-shaped, SGR-coloured text that names the state it stands
 for. **It reproduces no dialog's line geometry.** A fixture that did would be
@@ -956,12 +986,32 @@ socket path from the one it was keyed under (`--tmux-socket-path`, exit 4).
   each tick and each partial `refresh`. It is also republished whenever pins
   change, including when a connection closes. A pin therefore takes effect on the
   next capture.
+- **Shared-option reads.** After a full tick's capture is committed to the
+  producer and before its generation is encoded, the server reads each shared
+  server option (`options`, above) with `show-options -sqv`. Each read is its
+  own subprocess, never the control connection, so a stalled read can neither
+  hold up nor tear down a capture queued there. The reads run concurrently, and
+  the server waits at most 0.5 s for them in all, counted from before they
+  launch: a read still running then is cancelled and its key left out, and its
+  child is killed and reaped in the background (a server close waits for that
+  cleanup). The gateway's own timeout cannot give this bound, since it starts
+  only once the child is running and then waits for the reap. A failed or
+  refused read leaves its key out too. The sample is published only with an
+  adopted generation: if the generation fails to encode, the published sample
+  stays the previous one, and so does the encoder. A failed tick therefore
+  publishes no new sample.
+- **The sample never costs a generation.** When a generation fits the line
+  limit only without its `options` sample, it is committed without it: the
+  delta has no `options`, and the published sample is cleared, so snapshots
+  omit it. A receiver holding an earlier sample stops trusting it once its
+  `ttl` runs out and reads the options itself again.
 - **A failed tick** is logged and commits nothing, and `gen` does not advance.
   A generation that would not encode is a failed tick too. The next generation
   is built on a copy of the encoder and adopted only once both its delta and its
   largest legal snapshot reply encode within the server line limit. The largest
   reply is full content and shadows with a `MAX_ID_CHARS`-character id, since a
-  subscribe or resync reply carries the request's id. So no subscriber ever
+  subscribe or resync reply carries the request's id, and an `options` sample
+  carrying the widest `age` a reply re-aged at send time may hold. So no subscriber ever
   misses a generation, and every later subscribe can be answered.
   The next attempt waits one interval, so a persistent failure is retried at the
   tick cadence rather than in a loop. The server keeps running.
@@ -1333,6 +1383,20 @@ Both TUIs build their `TmuxMonitor` as before and wrap it with
 - **Pins** are published every tick, alongside the local skip set.
 - **`d`** uses `cycle_compare_mode_async` in a worker and reports the server's
   answer.
+- **Shared options (minimonitor).** A subscribed minimonitor reads its shared
+  filter and key-hint mode only when the stream's `options` sample is unknown
+  or differs from the value it shows. A steady tick therefore forks no
+  `show-options`. The check runs on every client tick and, through an update
+  listener, as soon as a delta carrying `options` is applied; the listener
+  never reads when no fresh sample vouches. A peer's change is adopted within
+  one server period plus one tmux read. The period is the interval plus the
+  tick's own duration, since the next full tick is scheduled one interval after
+  the previous one completed. When ticks stop publishing a sample (failed ticks, or
+  a sample dropped because it would not fit the line limit), the change is
+  adopted at the latest one client tick after the held sample expires, about
+  `ttl` after its read. Before the filter's first read has answered it
+  reads unconditionally, since that read gates the filter. In fallback mode
+  the client has no sample and reads every tick.
 - **In-process instances.** An explicit `--interval` (both TUIs) or `--lines`
   (monitor) keeps that instance in-process: the server applies each project's
   `project_config.yaml` and cannot honour a per-instance override.

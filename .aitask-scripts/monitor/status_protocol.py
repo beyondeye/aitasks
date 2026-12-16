@@ -432,6 +432,15 @@ DISCOVERY_SCHEMA = {
     # the absence as "cannot prove", never as "no shadow".
     "shadow_evidence": (OPT, _v_object(SHADOW_EVIDENCE_SCHEMA)),
 }
+#: ``options`` (t2522): the producer's dated sample of shared tmux server
+#: options. ``values`` holds only the keys whose read succeeded; ``age`` is the
+#: sample's age when the message was built, ``ttl`` how long it may vouch.
+OPTIONS_SCHEMA = {
+    "ts": (REQ, _v_num),
+    "ttl": (REQ, _v_num),
+    "age": (REQ, _v_num),
+    "values": (REQ, _v_map(_v_str(), _v_str(MAX_TEXT_CHARS))),
+}
 
 #: Nested objects, by the name the spec's tables use.
 OBJECT_SCHEMAS = {
@@ -446,6 +455,7 @@ OBJECT_SCHEMAS = {
     "discovery.window": DISCOVERY_WINDOW_SCHEMA,
     "discovery.pane": DISCOVERY_PANE_SCHEMA,
     "discovery.shadow_evidence": SHADOW_EVIDENCE_SCHEMA,
+    "options": OPTIONS_SCHEMA,
 }
 
 
@@ -518,6 +528,7 @@ MESSAGE_SCHEMAS = {
         "parked": (REQ, _v_list(_v_pair)),
         "discovery": (REQ, _v_object(DISCOVERY_SCHEMA)),
         "control_state": (REQ, _v_str(64)),
+        "options": (OPT, _v_object(OPTIONS_SCHEMA)),
     },
     "delta": {
         "ts": (REQ, _v_ts),
@@ -531,6 +542,7 @@ MESSAGE_SCHEMAS = {
         "parked": (OPT, _v_list(_v_pair)),
         "discovery": (OPT, _v_object(DISCOVERY_SCHEMA)),
         "control_state": (OPT, _v_str(64)),
+        "options": (OPT, _v_object(OPTIONS_SCHEMA)),
     },
     "result": {
         "ts": (REQ, _v_ts),
@@ -879,10 +891,69 @@ class StreamFrame:
     parked: frozenset = frozenset()
     discovery: dict = field(default_factory=empty_discovery)
     control_state: str = "stopped"
+    #: Optional (t2522): an :func:`options_member` sample, or ``None`` for none.
+    options: dict | None = None
 
 
 #: The top-level members a delta may replace wholesale (besides pane maps).
-TOP_LEVEL_MEMBERS = ("completed", "sessions", "parked", "discovery", "control_state")
+#: ``options`` is OPTIONAL: absent from a snapshot when the producer has no
+#: current sample, and never removed by a delta (a snapshot carries the truth).
+TOP_LEVEL_MEMBERS = ("completed", "sessions", "parked", "discovery",
+                     "control_state", "options")
+
+#: The age the worst-case snapshot-size check encodes (t2522): wider than any
+#: age a real reply can carry, since an expired sample is dropped from replies
+#: and ``ttl`` is at most a few minutes.
+WORST_CASE_OPTIONS_AGE = 99999.999
+
+
+def _clean_option_value(value) -> bool:
+    if type(value) is not str or len(value) > MAX_TEXT_CHARS:
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False  # a lone surrogate would not round-trip the wire
+    return True
+
+
+def options_member(ts: float, ttl: float, age: float, values: dict) -> dict:
+    """The ``options`` member: a dated sample of shared server options.
+
+    Entries that could not cross the wire unchanged (a non-string or overlong
+    key or value, a lone surrogate) are DROPPED, so the key reads as unknown —
+    a garbage option value can never fail an encode."""
+    clean = {}
+    for key in sorted(k for k in values if type(k) is str):
+        val = values[key]
+        if len(key) > MAX_NAME_CHARS or not _clean_option_value(key):
+            continue
+        if _clean_option_value(val):
+            clean[key] = val
+    return {"ts": _round_s(ts), "ttl": _round_s(ttl), "age": _round_s(age),
+            "values": clean}
+
+
+def snapshot_options(msg: dict, sample_age: float | None, *,
+                     expire: bool = True) -> dict:
+    """``msg`` with its ``options`` sample re-aged to ``sample_age`` seconds.
+
+    A snapshot is built from the last generation, so its sample's ``age`` is
+    recomputed at send time. With ``expire`` (every real reply) a sample whose
+    age reached its ``ttl`` is omitted, so a late reply never vouches for a
+    stale value. ``expire=False`` is only for the worst-case size check, which
+    must keep the member and encode the widest age a reply may carry. ``msg``
+    is never mutated; one without ``options`` is returned unchanged."""
+    opts = msg.get("options")
+    if opts is None or sample_age is None:
+        return msg
+    out = dict(msg)
+    age = _round_s(max(0.0, sample_age))
+    if expire and age >= opts["ttl"]:
+        del out["options"]
+        return out
+    out["options"] = dict(opts, age=age)
+    return out
 
 
 def sessions_member(mapping: dict, names: dict | None = None) -> dict:
@@ -944,7 +1015,7 @@ def _frame_members(frame: StreamFrame) -> dict:
     receiver would decode it (so encoder state == decoded client state)."""
     panes = _record_map(True, "pane_id")(frame.panes, "frame.panes")
     shadows = _record_map(True, "shadow_target")(frame.shadows, "frame.shadows")
-    return {
+    out = {
         "panes": panes,
         "shadows": shadows,
         "completed": _sorted_ids(_v_list(_v_pane_id)(list(frame.completed), "frame.completed")),
@@ -953,6 +1024,9 @@ def _frame_members(frame: StreamFrame) -> dict:
         "discovery": _v_object(DISCOVERY_SCHEMA)(frame.discovery, "frame.discovery"),
         "control_state": _v_str(64)(frame.control_state, "frame.control_state"),
     }
+    if frame.options is not None:
+        out["options"] = _v_object(OPTIONS_SCHEMA)(frame.options, "frame.options")
+    return out
 
 
 def _selected(pane_id: str, content) -> bool:
@@ -1038,6 +1112,7 @@ def frame_from_members(members: dict) -> StreamFrame:
         parked=frozenset(tuple(p) for p in members.get("parked", ())),
         discovery=copy.deepcopy(members.get("discovery", empty_discovery())),
         control_state=members.get("control_state", "stopped"),
+        options=copy.deepcopy(members.get("options")),
     )
 
 
@@ -1122,7 +1197,9 @@ class StreamEncoder:
         if shadows_removed:
             delta["shadows_removed"] = shadows_removed
         for name in TOP_LEVEL_MEMBERS:
-            if new[name] != old[name]:
+            # .get: ``options`` is optional. Its disappearance is never sent
+            # (a delta cannot remove a member); snapshots carry the truth.
+            if new.get(name) is not None and new.get(name) != old.get(name):
                 delta[name] = new[name]
         self._members = new
         self._gen += 1
@@ -1205,6 +1282,7 @@ class StreamState:
                 "parked": [list(p) for p in msg["parked"]],
                 "discovery": msg["discovery"],
                 "control_state": msg["control_state"],
+                "options": msg.get("options"),
             }
             self.gen = msg["gen"]
             self.ts = msg["ts"]
@@ -1317,3 +1395,9 @@ class StreamState:
     @property
     def control_state(self) -> str:
         return self._held()["control_state"]
+
+    @property
+    def options(self) -> dict | None:
+        """The last ``options`` sample received, or ``None`` (t2522). Its
+        freshness is the receiver's to judge from ``ttl`` / ``age`` at receipt."""
+        return self._held().get("options")

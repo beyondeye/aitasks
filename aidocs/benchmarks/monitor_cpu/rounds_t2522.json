@@ -1,0 +1,105 @@
+[
+ [
+  "t2522_q_cpu",
+  [
+   {
+    "name": "t2522_q_r1_baseA",
+    "panes": "quiet",
+    "frozen": true,
+    "launch": "probe0",
+    "abl": "r1"
+   },
+   {
+    "name": "t2522_q_impl",
+    "panes": "quiet",
+    "frozen": true,
+    "launch": "probe0"
+   },
+   {
+    "name": "t2522_q_r1c",
+    "panes": "quiet",
+    "frozen": true,
+    "launch": "probe0",
+    "abl": "r1c"
+   },
+   {
+    "name": "t2522_q_r1+a3f+a3k",
+    "panes": "quiet",
+    "frozen": true,
+    "launch": "probe0",
+    "abl": "r1,a3f,a3k"
+   },
+   {
+    "name": "t2522_q_r1_baseB",
+    "panes": "quiet",
+    "frozen": true,
+    "launch": "probe0",
+    "abl": "r1"
+   }
+  ]
+ ],
+ [
+  "t2522_c_cpu",
+  [
+   {
+    "name": "t2522_c_r1_baseA",
+    "panes": "changing",
+    "frozen": true,
+    "launch": "probe0",
+    "abl": "r1"
+   },
+   {
+    "name": "t2522_c_impl",
+    "panes": "changing",
+    "frozen": true,
+    "launch": "probe0"
+   },
+   {
+    "name": "t2522_c_r1c",
+    "panes": "changing",
+    "frozen": true,
+    "launch": "probe0",
+    "abl": "r1c"
+   },
+   {
+    "name": "t2522_c_r1+a3f+a3k",
+    "panes": "changing",
+    "frozen": true,
+    "launch": "probe0",
+    "abl": "r1,a3f,a3k"
+   },
+   {
+    "name": "t2522_c_r1_baseB",
+    "panes": "changing",
+    "frozen": true,
+    "launch": "probe0",
+    "abl": "r1"
+   }
+  ]
+ ],
+ [
+  "t2522_q_probe1",
+  [
+   {
+    "name": "t2522_qp1_r1",
+    "panes": "quiet",
+    "frozen": true,
+    "launch": "probe1",
+    "abl": "r1"
+   },
+   {
+    "name": "t2522_qp1_r1c",
+    "panes": "quiet",
+    "frozen": true,
+    "launch": "probe1",
+    "abl": "r1c"
+   },
+   {
+    "name": "t2522_qp1_impl",
+    "panes": "quiet",
+    "frozen": true,
+    "launch": "probe1"
+   }
+  ]
+ ]
+]

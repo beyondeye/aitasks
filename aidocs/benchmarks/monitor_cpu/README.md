@@ -240,6 +240,8 @@ shows is an upper bound, and several switches break behaviour.
 | `a10` | the per-second count in the status badge: whole minutes from 60 s | the badge's resolution |
 | `a11` | every timer tick while the followed agent is frozen, after the first full refresh (t2445; counted as `ticks_eligible_frozen` / `ticks_skipped_frozen`, checked before `a5b`) | all upkeep, identity checks and display updates beside a frozen agent; no visibility check |
 | `a12` | beside a frozen agent, on 9 of every 10 eligible ticks: everything except the two shared-option read kicks and the own-window listing (t2445; counted as `ticks_reduced`, checked before `a11`) | display updates and upkeep for up to 9 ticks |
+| `r1` | server: the per-tick shared-option reads and the stream's `options` member (t2522; `srv_probe.py`, counted as `r1_reads_skipped`). The client, seeing no sample, reads on its timer: the matched pre-t2522 producer and client | nothing a pre-t2522 build did not do |
+| `r1c` | client: the stream's `options` sample, which reads as unknown (t2522; counted as `r1c_sample_ignored`), so the client reads on its timer while the server still reads and sends it. For attribution beside `r1` | nothing |
 
 The shipped badge shows whole minutes from 60 s (t2450), so on a scratch
 project that includes it `a10` is a no-op: below 60 s and from 60 to 999 s it

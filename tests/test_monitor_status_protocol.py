@@ -831,5 +831,78 @@ class SpecPinTests(unittest.TestCase):
         self.assertNotEqual(parse_spec(removed)["list"]["error-codes"], list(sp.ERROR_CODES))
 
 
+class OptionsMemberTests(unittest.TestCase):
+    """The optional ``options`` member (t2522)."""
+
+    F, H = "@aitask_minimonitor_filter", "@aitask_minimonitor_key_hints"
+
+    def sample(self, age=0.01, **values):
+        return sp.options_member(10.0, 6.5, age, values or {self.F: "all\n"})
+
+    def roundtrip(self, msg):
+        return sp.decode(sp.encode(msg, direction=sp.SERVER).decode(), direction=sp.SERVER)
+
+    def test_absent_present_unchanged(self):
+        enc = sp.StreamEncoder()
+        frame = sp.StreamFrame()
+        self.assertNotIn("options", enc.update(frame, ts=1.0))
+        self.assertNotIn("options", enc.snapshot())
+        frame.options = self.sample()
+        d = enc.update(frame, ts=2.0)
+        self.assertEqual(d["options"]["values"], {self.F: "all\n"})
+        self.assertNotIn("options", enc.update(frame, ts=3.0), "an unchanged sample was resent")
+        frame.options = None
+        self.assertNotIn("options", enc.update(frame, ts=4.0),
+                         "a delta must never remove the optional member")
+
+    def test_state_tracks_the_member(self):
+        enc = sp.StreamEncoder()
+        frame = sp.StreamFrame()
+        enc.update(frame, ts=1.0)
+        state = sp.StreamState()
+        applied = state.apply(self.roundtrip(enc.snapshot()))
+        self.assertIn("options", applied.members_changed)
+        self.assertIsNone(state.options)
+        frame.options = self.sample(**{self.H: "full\n"})
+        applied = state.apply(self.roundtrip(enc.update(frame, ts=2.0)))
+        self.assertIn("options", applied.members_changed)
+        self.assertEqual(state.options["values"], {self.H: "full\n"})
+        applied = state.apply(self.roundtrip(enc.update(frame, ts=3.0)))
+        self.assertNotIn("options", applied.members_changed)
+        self.assertEqual(state.frame().options, state.options)
+
+    def test_options_member_drops_what_cannot_cross_the_wire(self):
+        opts = sp.options_member(1.23456, 6.5, 0.0004, {
+            self.F: "active\n",
+            self.H: "x" * (sp.MAX_TEXT_CHARS + 1),
+            "@lone": "bad\ud800",
+            "@num": 3,
+            ("@tuple",): "v",
+            "@bad\udc00key": "v",
+        })
+        self.assertEqual(opts, {"ts": 1.235, "ttl": 6.5, "age": 0.0, "values": {self.F: "active\n"}})
+        frame = sp.StreamFrame(options=opts)
+        sp.encode(sp.snapshot_message(frame, gen=1, ts=1.0), direction=sp.SERVER)
+
+    def test_snapshot_options_reages_expires_and_never_mutates(self):
+        msg = {"type": "snapshot", "options": self.sample()}
+        aged = sp.snapshot_options(msg, 2.0)
+        self.assertEqual(aged["options"]["age"], 2.0)
+        self.assertEqual(msg["options"]["age"], 0.01)
+        self.assertNotIn("options", sp.snapshot_options(msg, 6.5))
+        kept = sp.snapshot_options(msg, sp.WORST_CASE_OPTIONS_AGE, expire=False)
+        self.assertEqual(kept["options"]["age"], sp.WORST_CASE_OPTIONS_AGE)
+        self.assertIs(sp.snapshot_options({"type": "snapshot"}, 3.0)["type"], "snapshot")
+        self.assertIs(sp.snapshot_options(msg, None), msg)
+
+    def test_invalid_options_are_a_protocol_error(self):
+        for bad in ({"ts": 1, "ttl": 1, "age": 1},                     # values missing
+                    {"ts": 1, "ttl": -1, "age": 1, "values": {}},
+                    {"ts": 1, "ttl": 1, "age": 1, "values": {"k": 3}}):
+            with self.subTest(bad=bad), self.assertRaises(sp.ProtocolError):
+                sp.validate({"type": "delta", "ts": 1.0, "gen": 1, "options": bad},
+                            direction=sp.SERVER)
+
+
 if __name__ == "__main__":
     unittest.main()

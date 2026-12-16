@@ -446,6 +446,52 @@ class PerSessionConfigTests(LiveCase):
         self.assertFalse(by_window["agent-b1"]["is_idle"], "sb used sa's threshold")
 
 
+class SharedOptionSampleTests(LiveCase):
+    """The tick's shared-option sample against a real tmux server (t2522): the
+    reads reach the server's option table, and a garbage value is omitted
+    without failing the tick."""
+
+    F, H = "@aitask_minimonitor_filter", "@aitask_minimonitor_key_hints"
+
+    def test_options_reach_the_stream_and_garbage_is_omitted(self):
+        root = self.project("po")
+        self.session("so", root, "agent-o1")
+        self.tmux("set-option", "-s", self.F, "active")
+        self.tmux("set-option", "-s", self.H, "full")
+        _, sock, _ = self.ensure("--version", "opts", cwd=root)
+
+        async def refresh(c):
+            await c.send({"type": "refresh", "id": "r"})
+            deltas = []
+            while True:
+                msg = await c.recv()
+                if msg["type"] == "delta":
+                    deltas.append(msg)
+                elif msg.get("id") == "r":
+                    self.assertEqual(msg["type"], "result", msg)
+                    return deltas, msg["gen"]
+
+        async def go():
+            c = await Client.open(sock)
+            self.assertEqual((await c.hello("opts"))["type"], "welcome")
+            await c.send({"type": "subscribe"})
+            first = await c.until("snapshot")
+            # The pre-subscribe tick sampled both options.
+            self.assertEqual(first["options"]["values"],
+                             {self.F: "active\n", self.H: "full\n"})
+            self.tmux("set-option", "-s", self.F, "inactive")
+            self.tmux("set-option", "-s", self.H,
+                      "\t".join(["x" * 64] * 80))     # > MAX_TEXT_CHARS
+            deltas, gen = await refresh(c)
+            await c.close()
+            return first, deltas, gen
+
+        first, deltas, gen = self.run_async(go())
+        self.assertGreater(gen, first["gen"], "the garbage tick did not commit")
+        self.assertEqual(deltas[-1]["gen"], gen)
+        self.assertEqual(deltas[-1]["options"]["values"], {self.F: "inactive\n"})
+
+
 class TmuxExitTests(LiveCase):
 
     def test_server_exits_when_tmux_goes_away(self):

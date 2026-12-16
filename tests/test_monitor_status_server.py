@@ -854,6 +854,9 @@ class RealProducerCase(ServerCase):
         mon = TmuxMonitor(session=SESSION)
         self.stub = StubTmux({}, {})
         mon._tmux_async = self.stub
+        # The tick's shared-option reads (t2522) are subprocesses, outside
+        # `_tmux_async`: stub them too, so no tmux server is reached.
+        mon.tmux_run_subprocess_async = self.stub
 
         async def sessions():
             return [SESSION]
@@ -1283,6 +1286,401 @@ class CommitEncodingTests(ServerCase):
             reply = await b.recv()
         self.assertEqual((reply["type"], reply["gen"]), ("snapshot", 2), reply.get("message"))
         self.assertEqual(reply["id"], self.WORST_ID)
+
+
+# ---------------------------------------------------------------------------
+# Shared-option samples (t2522)
+# ---------------------------------------------------------------------------
+
+FILTER_OPT = "@aitask_minimonitor_filter"
+HINTS_OPT = "@aitask_minimonitor_key_hints"
+
+
+class OptionsProducer(FakeProducer):
+    """`FakeProducer` with the subprocess option read the server samples
+    through. `options` maps name -> (rc, out) or an exception to raise;
+    `read_delay` stalls every read. The control path (`tmux_run_async`) is
+    logged so a test can prove the reads never take it."""
+
+    def __init__(self, root: Path):
+        super().__init__(root)
+        self.options: dict = {FILTER_OPT: (0, "all\n"), HINTS_OPT: (0, "full\n")}
+        self.subprocess_reads: list = []
+        self.control_calls: list = []
+        self.read_delay = 0.0
+        self.client = None      # a real TmuxClient: reads go through its run_async
+
+    async def tmux_run_subprocess_async(self, args, timeout=5.0):
+        self.subprocess_reads.append((tuple(args), timeout))
+        if self.client is not None:
+            return await self.client.run_async(args, timeout=timeout)
+        if self.read_delay:
+            await asyncio.sleep(self.read_delay)
+        answer = self.options.get(args[-1], (1, ""))
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    async def tmux_run_async(self, args, timeout=5.0):
+        self.control_calls.append(tuple(args))
+        return (1, "")
+
+
+class FakeClock:
+    def __init__(self, now: float = 1000.0):
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class OptionsCase(ServerCase):
+    """`StatusServer` over `OptionsProducer`, on an injected clock. The
+    interval stays huge, so only a stale subscribe and `refresh` tick."""
+
+    def make_monitor(self, root: Path):
+        return OptionsProducer(root)
+
+    async def asyncSetUp(self):
+        self.clock = FakeClock()
+        real_init = ss.StatusServer.__init__
+        clock = self.clock
+
+        def init(server, *a, **kw):
+            kw.setdefault("clock", clock)
+            real_init(server, *a, **kw)
+
+        with mock.patch.object(ss.StatusServer, "__init__", init):
+            await super().asyncSetUp()
+
+    async def refresh(self, client: Client, **extra) -> list:
+        """Every message up to and including the refresh's result or error."""
+        await client.send({"type": "refresh", "id": "r", **extra})
+        msgs = []
+        while True:
+            msg = await client.recv()
+            msgs.append(msg)
+            if msg.get("id") == "r" and msg["type"] in ("result", "error"):
+                return msgs
+
+    def conn(self):
+        return SimpleNamespace(content=sp.CONTENT_ALL, include_shadows=True)
+
+
+class OptionsSampleTests(OptionsCase):
+
+    async def test_tick_samples_both_options_through_subprocesses_only(self):
+        _, state, snapshot = await self.subscribed()
+        opts = snapshot["options"]
+        self.assertEqual(opts["values"], {FILTER_OPT: "all\n", HINTS_OPT: "full\n"})
+        self.assertEqual(opts["ttl"], 2 * 1000.0 + ss.OPTION_READ_TIMEOUT)
+        self.assertEqual(state.options, opts)
+        self.assertEqual(sorted(a for a, _ in self.fake.subprocess_reads),
+                         [("show-options", "-sqv", FILTER_OPT),
+                          ("show-options", "-sqv", HINTS_OPT)])
+        # The deadline is the server's own; the gateway gets a later backstop.
+        self.assertTrue(all(t == ss.OPTION_GATEWAY_BACKSTOP > ss.OPTION_READ_TIMEOUT
+                            for _, t in self.fake.subprocess_reads))
+        self.assertEqual(self.fake.control_calls, [], "an option read took the control path")
+
+    async def test_a_failed_read_omits_its_key_and_the_tick_commits(self):
+        self.fake.options[HINTS_OPT] = (1, "")
+        self.fake.options[FILTER_OPT] = RuntimeError("tmux went away")
+        _, _, snapshot = await self.subscribed()
+        self.assertEqual(snapshot["gen"], 1)
+        self.assertEqual(snapshot["options"]["values"], {})
+
+    async def test_garbage_values_are_omitted_without_failing_the_tick(self):
+        self.fake.options[FILTER_OPT] = (0, "\t" * 10 + "x" * (sp.MAX_TEXT_CHARS + 1))
+        self.fake.options[HINTS_OPT] = (0, "bad\ud800")
+        a, state, snapshot = await self.subscribed()
+        self.assertEqual(snapshot["options"]["values"], {})
+        self.fake.options[HINTS_OPT] = (0, "collapsed\n")
+        msgs = await self.refresh(a)
+        self.assertEqual([(m["type"], m.get("gen")) for m in msgs], [("delta", 2), ("result", 2)])
+        self.assertEqual(msgs[0]["options"]["values"], {HINTS_OPT: "collapsed\n"})
+        state.apply(msgs[0])
+
+    async def test_every_full_tick_sends_a_new_sample_partial_refreshes_none(self):
+        self.fake.snaps = {"%1": snap(pane("%1"))}
+        a, _, first = await self.subscribed()
+        self.clock.now += 3.0
+        msgs = await self.refresh(a)
+        self.assertIn("options", msgs[0])
+        self.assertNotEqual(msgs[0]["options"]["ts"], first["options"]["ts"])
+        msgs = await self.refresh(a, panes=["%1"])
+        self.assertEqual(msgs[-1]["type"], "result")
+        self.assertNotIn("options", msgs[0], "a partial refresh renewed the sample")
+
+    async def test_a_stalled_read_delays_the_commit_by_at_most_the_timeout(self):
+        # Through the REAL gateway: each read is a `sleep 30` child that
+        # TmuxClient.run_async must kill at the server's 0.5 s timeout.
+        from tmux_exec import TmuxClient
+        client = TmuxClient(socket_args=[])
+        client._launch = lambda args, base=None, cwd=None: (["sleep", "30"], {})
+        self.fake.client = client
+        self.fake.snaps = {"%1": snap(pane("%1"), "first")}
+        loop = asyncio.get_running_loop()
+        start = loop.time()
+        _, _, snapshot = await self.subscribed()
+        elapsed = loop.time() - start
+        self.assertLess(elapsed, ss.OPTION_READ_TIMEOUT + 1.5)
+        self.assertEqual(snapshot["panes"]["%1"]["content"], "first")
+        self.assertEqual(snapshot["options"]["values"], {})
+
+    async def test_a_failed_commit_keeps_the_previous_sample_with_the_encoder(self):
+        p1 = pane("%1")
+        self.fake.snaps = {"%1": snap(p1, "small")}
+        a, _, first = await self.subscribed()
+        published = self.server._published_options
+        published_at = self.server._published_options_at
+        self.assertEqual(first["options"], published)
+        # The next full tick reads a new value but its delta will not encode.
+        self.fake.options[FILTER_OPT] = (0, "active\n")
+        self.fake.snaps["%1"] = snap(p1, "x" * 50_000)
+        self.clock.now += 2.0
+        with mock.patch.object(sp, "MAX_SERVER_LINE_BYTES", 20_000):
+            msgs = await self.refresh(a)
+        self.assertEqual([m["type"] for m in msgs], ["error"])
+        self.assertEqual(self.server._encoder.gen, 1)
+        self.assertIs(self.server._published_options, published)
+        self.assertEqual(self.server._published_options_at, published_at)
+        # A partial refresh re-commits with the published sample: no options.
+        self.fake.snaps["%1"] = snap(p1, "small-2")
+        msgs = await self.refresh(a, panes=["%1"])
+        self.assertEqual([(m["type"], m.get("gen")) for m in msgs], [("delta", 2), ("result", 2)])
+        self.assertNotIn("options", msgs[0])
+        # A resync snapshot (not stale: the clock is frozen inside the
+        # interval) carries the previous sample, aged from ITS read.
+        await a.send({"type": "subscribe", "id": "re"})
+        reply = await a.recv()
+        self.assertEqual(reply["type"], "snapshot")
+        self.assertEqual(reply["options"]["values"], {FILTER_OPT: "all\n", HINTS_OPT: "full\n"})
+        self.assertEqual(reply["options"]["age"], 2.0)
+
+    async def test_snapshot_reply_reages_the_sample_and_omits_it_once_expired(self):
+        await self.subscribed()
+        ts = self.server._encoder.snapshot()["ts"]
+        ttl = self.server._published_options["ttl"]
+        self.clock.now += 5.0
+        reply = self.server._snapshot_for(self.conn())
+        self.assertEqual(reply["options"]["age"], 5.0)
+        self.assertEqual(self.server._encoder.snapshot()["options"]["age"], 0.0,
+                         "re-aging mutated the encoder state")
+        self.clock.now += ttl
+        reply = self.server._snapshot_for(self.conn())
+        self.assertNotIn("options", reply)
+        self.assertEqual(reply["ts"], ts)
+
+    async def test_without_a_subprocess_read_no_sample_is_published(self):
+        # A producer without the read (an older fake) keeps the pre-t2522 wire.
+        with mock.patch.object(OptionsProducer, "tmux_run_subprocess_async", None):
+            _, _, snapshot = await self.subscribed()
+        self.assertNotIn("options", snapshot)
+        self.assertIsNone(self.server._published_options)
+
+
+class OptionsSizeBoundTests(OptionsCase):
+    """The commit's worst-case reply check must cover a reply re-aged at send
+    time: same sample, widest age, no expiry."""
+
+    WORST_ID = "\x00" * sp.MAX_ID_CHARS
+
+    async def test_size_check_reserves_the_widest_age_and_keeps_the_member(self):
+        self.fake.snaps = {"%1": snap(pane("%1"), "b" * 2000)}
+        a, _, _ = await self.subscribed()
+        encoded = []
+        real_encode = sp.encode
+
+        def spy(msg, *, direction):
+            encoded.append(msg)
+            return real_encode(msg, direction=direction)
+
+        self.clock.now += 0.1
+        with mock.patch.object(sp, "encode", spy):
+            msgs = await self.refresh(a)
+        self.assertEqual(msgs[-1]["type"], "result")
+        checked = [m for m in encoded
+                   if m.get("type") == "snapshot" and m.get("id") == self.WORST_ID]
+        self.assertEqual(len(checked), 1)
+        check = checked[0]
+        self.assertIn("options", check, "the size check dropped the options member")
+        self.assertEqual(check["options"]["age"], sp.WORST_CASE_OPTIONS_AGE)
+
+        ttl = self.server._published_options["ttl"]
+        self.clock.now += ttl - 0.001          # just under expiry: the widest real age
+        aged = self.server._snapshot_for(self.conn(), id=self.WORST_ID)
+        self.assertIn("options", aged)
+        limit = len(real_encode(check, direction=sp.SERVER))
+        aged_len = len(real_encode(aged, direction=sp.SERVER))
+        self.assertGreaterEqual(limit, aged_len)
+        with mock.patch.object(sp, "MAX_SERVER_LINE_BYTES", limit):
+            sp.encode(aged, direction=sp.SERVER)     # served at the proven size
+
+        # Controls: reserving only the commit-time age, or applying expiry to
+        # the check, would each prove a line shorter than this reply.
+        worst = self.server._encoder.snapshot(id=self.WORST_ID)
+        commit_age = self.server._published_options["age"]
+        at_commit = sp.snapshot_options(worst, commit_age, expire=False)
+        self.assertLess(len(real_encode(at_commit, direction=sp.SERVER)), aged_len)
+        expired = sp.snapshot_options(worst, sp.WORST_CASE_OPTIONS_AGE, expire=True)
+        self.assertNotIn("options", expired)
+        self.assertLess(len(real_encode(expired, direction=sp.SERVER)), aged_len)
+
+
+    async def test_a_sample_that_alone_overflows_is_dropped_not_the_generation(self):
+        # The pane update fits the line on its own; only the options sample
+        # pushes the delta / worst-case reply over it. The generation must
+        # commit without the sample, and the sample must stop vouching.
+        p1 = pane("%1")
+        self.fake.snaps = {"%1": snap(p1, "a" * 2000)}
+        a, state, first = await self.subscribed()
+        self.assertIn("options", first)
+        bare = dict(self.server._encoder.snapshot(id=self.WORST_ID))
+        bare.pop("options")
+        limit = len(sp.encode(bare, direction=sp.SERVER)) + 400
+        self.fake.options[FILTER_OPT] = (0, "f" * (sp.MAX_TEXT_CHARS - 1))
+        self.fake.snaps["%1"] = snap(p1, "b" * 2000)       # same size, new content
+        self.clock.now += 3.0
+        with mock.patch.object(sp, "MAX_SERVER_LINE_BYTES", limit):
+            # Control: this frame WITH its fresh sample does not fit the limit.
+            candidate, _ = await self.server._read_server_options()
+            self.assertIn(FILTER_OPT, candidate["values"])
+            frame = self.server._build_frame()
+            frame.options = candidate
+            with self.assertRaises(sp.FramingError):
+                self.server._encode_generation(frame)
+            msgs = await self.refresh(a)
+        self.assertEqual([(m["type"], m.get("gen")) for m in msgs], [("delta", 2), ("result", 2)])
+        delta = msgs[0]
+        self.assertEqual(delta["panes"]["%1"]["content"], "b" * 2000)
+        self.assertNotIn("options", delta)
+        self.assertIsNone(self.server._published_options)
+        self.assertIsNone(self.server._published_options_at)
+        reply = self.server._snapshot_for(self.conn())
+        self.assertNotIn("options", reply)
+        # With a sample that fits, the next full tick publishes again.
+        self.fake.options[FILTER_OPT] = (0, "active\n")
+        self.clock.now += 3.0
+        with mock.patch.object(sp, "MAX_SERVER_LINE_BYTES", limit):
+            msgs = await self.refresh(a)
+        self.assertEqual(msgs[0]["options"]["values"][FILTER_OPT], "active\n")
+        self.assertIsNotNone(self.server._published_options)
+
+
+class OptionsDeadlineTests(OptionsCase):
+    """The tick waits at most OPTION_READ_TIMEOUT for the option reads, however
+    slow a read is to launch or to be killed and reaped; the cleanup finishes
+    in the background and ``close()`` awaits it."""
+
+    async def test_slow_launch_and_slow_reap_do_not_extend_the_wait(self):
+        from tmux_exec import TmuxClient
+        import tmux_exec
+        client = TmuxClient(socket_args=[])
+        client._launch = lambda args, base=None, cwd=None: (["sleep", "30"], {})
+        self.fake.client = client
+        procs = []
+        real_exec = asyncio.create_subprocess_exec
+
+        async def slow_spawn(*argv, **kw):
+            await asyncio.sleep(0.28)                     # slow launch
+            proc = await real_exec(*argv, **kw)
+            real_wait = proc.wait
+
+            async def slow_wait():
+                await asyncio.sleep(0.3)                  # slow reap
+                return await real_wait()
+
+            proc.wait = slow_wait
+            procs.append(proc)
+            return proc
+
+        loop = asyncio.get_running_loop()
+        with mock.patch.object(tmux_exec.asyncio, "create_subprocess_exec", slow_spawn):
+            start = loop.time()
+            candidate, _ = await self.server._read_server_options()
+            elapsed = loop.time() - start
+            # The gateway alone would take launch + timeout + reap = 1.08 s.
+            self.assertLess(elapsed, ss.OPTION_READ_TIMEOUT + 0.25)
+            self.assertEqual(candidate["values"], {})
+            self.assertEqual(len(self.server._option_stragglers), 2)
+            await self.server.close()
+        self.assertEqual(self.server._option_stragglers, set())
+        self.assertEqual(len(procs), 2)
+        for proc in procs:
+            self.assertIsNotNone(proc.returncode, "an abandoned read left its child running")
+            with self.assertRaises(ProcessLookupError):
+                os.kill(proc.pid, 0)
+
+
+    async def test_close_during_the_reap_waits_for_it(self):
+        # A started server, a real subscriber, the real gateway and production
+        # timeouts: the tick abandons both stalled reads at its deadline, and
+        # close() arrives while their killed children are being reaped. It must
+        # wait for that reap, not cut it short with a second cancel.
+        from tmux_exec import TmuxClient
+        import tmux_exec
+        client = TmuxClient(socket_args=[])
+        client._launch = lambda args, base=None, cwd=None: (["sleep", "30"], {})
+        self.fake.client = client
+        procs, reaping, reaped = [], [], []
+        real_exec = asyncio.create_subprocess_exec
+
+        async def spawn(*argv, **kw):
+            proc = await real_exec(*argv, **kw)
+            real_wait = proc.wait
+
+            async def observed_wait():
+                reaping.append(proc)
+                await asyncio.sleep(0.3)
+                rc = await real_wait()
+                reaped.append(proc)
+                return rc
+
+            proc.wait = observed_wait
+            procs.append(proc)
+            return proc
+
+        with mock.patch.object(tmux_exec.asyncio, "create_subprocess_exec", spawn):
+            await self.subscribed()
+            await wait_until(lambda: len(reaping) == 2)
+            await self.server.close()
+        self.assertEqual(len(procs), 2)
+        self.assertEqual(sorted(map(id, reaped)), sorted(map(id, procs)),
+                         "close() returned with a reap cut short")
+        for proc in procs:
+            self.assertIsNotNone(proc.returncode)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(proc.pid, 0)
+
+
+class OptionsCloseTests(OptionsCase):
+
+    async def test_close_mid_read_leaves_no_child_behind(self):
+        from tmux_exec import TmuxClient
+        import tmux_exec
+        client = TmuxClient(socket_args=[])
+        client._launch = lambda args, base=None, cwd=None: (["sleep", "30"], {})
+        self.fake.client = client
+        procs = []
+        real_exec = asyncio.create_subprocess_exec
+
+        async def spawn(*argv, **kw):
+            proc = await real_exec(*argv, **kw)
+            procs.append(proc)
+            return proc
+
+        a = await self.client()
+        with mock.patch.object(tmux_exec.asyncio, "create_subprocess_exec", spawn), \
+                mock.patch.object(ss, "OPTION_READ_TIMEOUT", 30.0), \
+                mock.patch.object(ss, "OPTION_GATEWAY_BACKSTOP", 60.0):
+            await a.send({"type": "subscribe"})
+            await wait_until(lambda: len(procs) == 2)
+            await self.server.close()
+        for proc in procs:
+            self.assertIsNotNone(proc.returncode, "a cancelled read left its child running")
+            with self.assertRaises(ProcessLookupError):
+                os.kill(proc.pid, 0)
 
 
 if __name__ == "__main__":

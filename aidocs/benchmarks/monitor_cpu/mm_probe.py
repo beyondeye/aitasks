@@ -49,6 +49,10 @@ ABLATIONS = {
            "(upper bound for frozen-window dormancy: no visibility check, no upkeep)",
     "a12": "reduced tick proxy beside a frozen agent: 9 of every 10 eligible ticks run only the "
            "two shared-option read kicks and the own-window listing (t2445 small D1)",
+    "r1": "server side (srv_probe.py): no per-tick shared-option reads and no `options` "
+          "member, so the client polls on its timer (the matched pre-t2522 producer + client)",
+    "r1c": "client side: the stream's `options` sample is ignored (always unknown), so the "
+           "client polls on its timer while the server still reads and sends it (t2522)",
 }
 
 #: Pane-record members that change without anything on screen changing.
@@ -222,6 +226,8 @@ def main() -> None:
         (ss, "SERVER_SCRIPT"), (SharedServerOption, "kick_read"), (App, "__init__"),
         (subprocess, "Popen"), (App, "_maybe_offer_concerns"),
         (msh, "format_elapsed_compact"), (msh, "format_pane_status"),
+        (sc.MonitorClient, "shared_server_option"),
+        (SharedServerOption, "kick_read_if_stale"), (App, "_kick_shared_key_hints_read"),
     ]
     extra = os.environ.get("MM_PROBE_EXTRA_SITE")      # self-check hook
     if extra:
@@ -297,7 +303,8 @@ def main() -> None:
     if "a2" in abl:
         mc.GateSummaryCache.clear = lambda self: P.bump("a2_clear_skipped")
     if "a3f" in abl:
-        App._kick_shared_filter_read = lambda self: P.bump("a3f_skipped")
+        # *a/**k: the stream listener calls it with only_if_known=True (t2522).
+        App._kick_shared_filter_read = lambda self, *a, **k: P.bump("a3f_skipped")
     if "a3k" in abl:
         orig_kick = SharedServerOption.kick_read
         if "a3f" in abl:
@@ -311,6 +318,11 @@ def main() -> None:
                     return None
                 return orig_kick(self)
             SharedServerOption.kick_read = kick
+    if "r1c" in abl:
+        def no_sample(self, name):
+            P.bump("r1c_sample_ignored")
+            return (False, "")
+        sc.MonitorClient.shared_server_option = no_sample
     if "a3w" in abl:
         orig_own = App._update_own_window_info
 

@@ -506,7 +506,12 @@ on a tmux server through one transport, `monitor/shared_server_option.py`
 
 The minimonitor writes each one with `set-option -s` when the user changes it
 (the filter keys, `x`) and reads it with `show-options -sqv`, both through its
-monitor's `tmux_run_async`, in workers its refresh never awaits. Neither is ever
+monitor's `tmux_run_async`, in workers its refresh never awaits. A minimonitor
+subscribed to the status server reads only when the stream's `options` sample is
+unknown or differs from the value it shows. The status server samples both once
+per full tick, each read its own subprocess
+(`TmuxMonitor.tmux_run_subprocess_async`), never the control connection
+(`monitor_status_protocol.md`, "Ticks"). Neither option is ever
 cleared: they die with the server, and an unset option reads rc 0 and empty.
 tmux stores any string, so every read is validated. The server table is separate
 from the global session table (`-g`), so no session option of the same name can

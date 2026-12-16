@@ -86,6 +86,9 @@ DEFAULT_RESYNC_TIMEOUT = 10.0
 DEFAULT_CONTROL_DRAIN_TIMEOUT = 15.0
 #: How long entering a subscribed mode waits for in-flight local captures.
 DEFAULT_LOCAL_DRAIN_TIMEOUT = 5.0
+#: Cap on how long a received ``options`` sample may vouch, whatever its
+#: ``ttl`` says (t2522): a bad ttl must not silence the app's own reads.
+OPTIONS_MAX_TRUST = 180.0
 #: Reconnect delays in seconds; the last entry repeats.
 DEFAULT_BACKOFF = (0.0, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 30.0)
 
@@ -126,6 +129,7 @@ READ_SURFACE_NAMES = frozenset({
     "set_compare_mode", "cycle_compare_mode", "control_state",
     "last_enumerated_sessions", "last_discovered_agents", "last_discovered_panes",
     "set_parked_agents", "start_control_client", "close_control_client",
+    "shared_server_option",
 })
 
 
@@ -291,6 +295,7 @@ class MonitorClient:
         backoff=DEFAULT_BACKOFF,
         control_drain_timeout: float = DEFAULT_CONTROL_DRAIN_TIMEOUT,
         local_drain_timeout: float = DEFAULT_LOCAL_DRAIN_TIMEOUT,
+        clock=time.monotonic,
     ):
         if local is None and replay is None:
             raise ValueError("MonitorClient needs a local TmuxMonitor unless it replays")
@@ -319,6 +324,13 @@ class MonitorClient:
         self._backoff = tuple(backoff) or (0.0,)
         self._control_drain_timeout = control_drain_timeout
         self._local_drain_timeout = local_drain_timeout
+        #: Monotonic clock for the ``options`` sample's freshness (t2522).
+        self._clock = clock
+        #: Until when the last received ``options`` sample vouches, on
+        #: ``_clock``; ``None`` = no sample. Set only from the sample itself
+        #: (receipt + ttl - age): pings and deltas without ``options`` never
+        #: renew it. Reset on a new link and on entering fallback.
+        self._options_fresh_until: float | None = None
 
         self._state: sp.StreamState | None = None
         self._link: _Link | None = None
@@ -623,6 +635,7 @@ class MonitorClient:
             info["replay"] = dict(welcome["replay"])
         self._link = link
         self._state = sp.StreamState()
+        self._options_fresh_until = None
         self._resyncing = False
         self._last_msg = time.monotonic()
         link.reader_task = asyncio.create_task(self._reader_loop(link))
@@ -815,6 +828,7 @@ class MonitorClient:
                 await self._local.close_control_client()
 
     def _enter_fallback(self, reason: str, *, reconnect: bool) -> None:
+        self._options_fresh_until = None
         self.last_error = reason
         self._set_mode(ClientMode.FALLBACK)
         self._start_local_control()
@@ -906,6 +920,10 @@ class MonitorClient:
             return
         self._gen += 1
         self._invalidate()
+        if "options" in applied.members_changed:
+            # Before the early return: the first snapshot of a link carries
+            # the sample too.
+            self._note_options()
         if self._mode not in _SUBSCRIBED:
             return   # the first snapshot of a (re)connect: seeded on entering
         self._seed_cache()
@@ -914,6 +932,36 @@ class MonitorClient:
                 callback(applied)
             except Exception as exc:  # noqa: BLE001
                 self._log(f"update listener failed: {exc!r}")
+
+    def _note_options(self) -> None:
+        """Re-date the freshness of the ``options`` sample just applied. A
+        snapshot without the member (the server's sample expired or it has
+        none) makes the sample unknown."""
+        opts = self._state.options if self._state is not None else None
+        if opts is None:
+            self._options_fresh_until = None
+            return
+        self._options_fresh_until = (
+            self._clock() + min(opts["ttl"], OPTIONS_MAX_TRUST) - opts["age"])
+
+    def shared_server_option(self, name: str) -> tuple[bool, str]:
+        """``(known, raw)``: the status server's sample of the shared tmux
+        server option ``name`` (t2522).
+
+        ``(True, raw)`` only while subscribed to a live server, the sample is
+        fresh (``ttl - age`` from its receipt) and its read of ``name``
+        succeeded; ``raw`` is the ``show-options -sqv`` output. Otherwise
+        ``(False, "")``: fallback, replay, no sample, expired, or that read
+        failed. A trigger for a real read, never a value to adopt."""
+        if self._mode is not ClientMode.SERVER or not self._serving():
+            return (False, "")
+        until = self._options_fresh_until
+        if until is None or self._clock() >= until:
+            return (False, "")
+        values = (self._state.options or {}).get("values") or {}
+        if name not in values:
+            return (False, "")
+        return (True, values[name])
 
     def _notify_mode(self) -> None:
         for callback in list(self._mode_listeners):

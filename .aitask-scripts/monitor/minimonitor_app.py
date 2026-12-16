@@ -77,7 +77,11 @@ from monitor import review_loop_log  # noqa: E402  (durable disarm/hold record, 
 from monitor.tmux_control import TmuxControlState  # noqa: E402
 import agent_marks  # noqa: E402
 from monitor.sitrep_close import SitrepCloseMixin  # noqa: E402
-from monitor.shared_server_option import SharedServerOption  # noqa: E402  (t2432)
+from monitor.shared_server_option import (  # noqa: E402  (t2432)
+    MINIMONITOR_FILTER_OPTION,
+    MINIMONITOR_KEY_HINTS_OPTION,
+    SharedServerOption,
+)
 from monitor.monitor_shared import (  # noqa: E402
     _TASK_ID_RE, GateSummaryCache, TaskInfoCache, TaskDetailDialog,
     workflow_phase,
@@ -1297,7 +1301,8 @@ _OTHER_PANE_FILTERS = frozenset({"all", "active"})
 #: client, so it lives on the server the minimonitor lists agents from
 #: (`AITASKS_TMUX_SOCKET` / `-L ait`), and it dies with that server. tmux stores
 #: it verbatim, tabs and all — every read goes through `_validate_shared_filter`.
-MINIMONITOR_FILTER_OPTION = "@aitask_minimonitor_filter"
+#: The name (`MINIMONITOR_FILTER_OPTION`) is defined in `shared_server_option`,
+#: so the status server can sample it for its subscribers (t2522).
 #: The key-hint band mode every minimonitor on this tmux server shares (t2432),
 #: `collapsed` or `full`, on the same transport as the filter. Precedence: the
 #: server option is the LIVE value whenever it is set; `userconfig.yaml`
@@ -1306,7 +1311,7 @@ MINIMONITOR_FILTER_OPTION = "@aitask_minimonitor_filter"
 #: so the change is live, userconfig so it is remembered across restarts.
 #: Adopting a peer's value never writes userconfig: a pane from repo B must not
 #: rewrite repo A's saved default, and N panes must not all write the file.
-MINIMONITOR_KEY_HINTS_OPTION = "@aitask_minimonitor_key_hints"
+#: The name (`MINIMONITOR_KEY_HINTS_OPTION`) is defined in `shared_server_option`.
 _KEY_HINT_MODES = ("collapsed", "full")
 #: How long a filter keypress made before this instance's first shared read
 #: waits for that read before it steps from the local value instead (seconds).
@@ -2345,6 +2350,11 @@ class MiniMonitorApp(
             pins=self._capture_pins(), enabled=self._monitor_server, log=self.log,
         )
         monitor = self._monitor
+        # The stream's shared-option sample (t2522): read a peer's change as
+        # soon as the delta carrying it arrives, not on the next tick.
+        add_listener = getattr(monitor, "add_update_listener", None)
+        if add_listener is not None:
+            add_listener(self._on_monitor_update)
 
         async def _connect_control_client() -> None:
             # The client's start: the shared server, else the in-process
@@ -2454,10 +2464,12 @@ class MiniMonitorApp(
             monitor = self._monitor
             # The shared filter (t2418): a sync kick of one read worker, never
             # awaited — an adopted value arrives through its own refresh.
+            # Subscribed, it reads only when the stream's sample says the value
+            # may differ (t2522).
             self._kick_shared_filter_read()
             # The shared key-hint mode (t2432), the same way; an adopted mode
             # re-lays out the band itself.
-            self._key_hints_share.kick_read()
+            self._kick_shared_key_hints_read()
 
             # No focus snapshot here (t2183): the selection is read when it is
             # restored, after every await below. A click during the capture
@@ -4347,15 +4359,48 @@ class MiniMonitorApp(
             self.notify("Filter could not be shared — following the shared "
                         "filter", severity="warning", timeout=5)
 
-    def _kick_shared_filter_read(self) -> None:
+    def _kick_shared_filter_read(self, *, only_if_known: bool = False) -> None:
         """Start one read of the shared filter, off the input path (t2418).
 
         Called synchronously from every refresh; the refresh never waits for
         it. Any answer from tmux — the value, a refusal, an exception —
         resolves the first-read wait (`_resolve_filter_sync`); a read that
         never reached tmux (no monitor yet) leaves it to the deadline timer.
+
+        Until that first read has answered it always reads: the read gates the
+        filter. After it, the status server's sample decides (t2522): no read
+        while a fresh sample equals the filter in force, one when it differs
+        or nothing vouches. ``only_if_known`` (the stream listener) never reads
+        without a sample.
         """
-        self._filter_share.kick_read()
+        if not self._filter_synced:
+            if not only_if_known:
+                self._filter_share.kick_read()
+            return
+        self._filter_share.kick_read_if_stale(
+            self._status_filter, only_if_known=only_if_known)
+
+    def _kick_shared_key_hints_read(self, *, only_if_known: bool = False) -> None:
+        """The key-hint mode's read kick (t2432), gated on the stream's sample
+        like the filter's (t2522). No first-read gate: the instance shows its
+        own mode until a read returns a valid one."""
+        self._key_hints_share.kick_read_if_stale(
+            "collapsed" if self._hints_collapsed() else "full",
+            only_if_known=only_if_known)
+
+    def _on_monitor_update(self, applied) -> None:
+        """Update listener (t2522): a delta or snapshot carrying the stream's
+        ``options`` sample checks both shared options at once. Only a fresh
+        sample can start a read here; the tick re-runs the same check, so a
+        failure is only logged."""
+        if "options" not in getattr(applied, "members_changed", ()):
+            return
+        try:
+            self._kick_shared_filter_read(only_if_known=True)
+            self._kick_shared_key_hints_read(only_if_known=True)
+        except Exception as exc:  # noqa: BLE001 - the tick is the backstop
+            with contextlib.suppress(Exception):
+                self.log(f"minimonitor shared-option check failed: {exc!r}")
 
     def _on_shared_filter_read(self, value: str) -> None:
         """A fresh, current shared filter that differs from the one last seen

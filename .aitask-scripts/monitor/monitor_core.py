@@ -3203,6 +3203,21 @@ class TmuxMonitor:
         """
         return self._tmux.run_with_input(args, data, timeout=timeout)
 
+    async def tmux_run_subprocess_async(
+        self, args: list[str], timeout: float = 5.0
+    ) -> tuple[int, str]:
+        """``tmux <args>`` as its own subprocess (``TmuxClient.run_async``).
+
+        Always a subprocess, never the control client. For an *optional* read
+        that must not share the control connection with the tick's captures:
+        that connection answers in FIFO order, and one request timing out tears
+        down every pending command on it (``TmuxControlClient.request``), so a
+        stalled optional read could fail the captures queued behind it. A
+        subprocess timeout kills and reaps only its own child. The status
+        server's shared-option reads use it (t2522).
+        """
+        return await self._tmux.run_async(args, timeout=timeout)
+
     async def get_pane_option(
         self, pane_id: str, option: str, timeout: float = 2.0
     ) -> tuple[bool, str]:

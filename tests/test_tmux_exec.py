@@ -327,6 +327,62 @@ class TestRunAsyncContract(unittest.TestCase):
             rc, out = asyncio.run(client.run_async(["list-sessions"]))
         self.assertEqual((rc, out), (-1, ""))
 
+    def _cancel_mid_command(self) -> list:
+        """Start ``run_async`` on a real ``sleep 30`` child, cancel it once the
+        child runs, and return the spawned processes (t2522)."""
+        client = TmuxClient(socket_args=[])
+        client._launch = lambda args, base=None, cwd=None: (["sleep", "30"], {})
+        procs: list = []
+        real_exec = asyncio.create_subprocess_exec
+
+        async def spawn(*argv, **kw):
+            proc = await real_exec(*argv, **kw)
+            procs.append(proc)
+            return proc
+
+        async def scenario():
+            with patch.object(asyncio, "create_subprocess_exec", spawn):
+                task = asyncio.create_task(client.run_async(["x"], timeout=30))
+                while not procs:
+                    await asyncio.sleep(0.01)
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+
+        asyncio.run(scenario())
+        return procs
+
+    def test_cancellation_kills_and_reaps_the_child_then_propagates(self):
+        # Pre-fix the child outlived the cancelled call (a server close() left
+        # tmux clients running); the CancelledError must still propagate.
+        procs = self._cancel_mid_command()
+        self.assertEqual(len(procs), 1)
+        self.assertIsNotNone(procs[0].returncode, "child not reaped")
+        with self.assertRaises(ProcessLookupError):
+            os.kill(procs[0].pid, 0)
+
+
+class TestMonitorSubprocessRun(unittest.TestCase):
+    """``tmux_run_subprocess_async`` never touches the control backend (t2522):
+    a timeout there tears down every command queued on the connection."""
+
+    def test_dispatches_to_run_async_not_the_control_backend(self):
+        monitor = TmuxMonitor(session="s")
+        monitor._backend = _FakeBackend(alive=True, sync_result=(0, "ctrl"))
+        calls = []
+
+        async def fake_run_async(args, timeout=5.0):
+            calls.append((tuple(args), timeout))
+            return (0, "sub")
+
+        with patch.object(monitor._tmux, "run_async", side_effect=fake_run_async), \
+                patch.object(monitor._tmux, "run_async_via_control") as via:
+            rc, out = asyncio.run(monitor.tmux_run_subprocess_async(
+                ["show-options", "-sqv", "@o"], timeout=0.5))
+        self.assertEqual((rc, out), (0, "sub"))
+        self.assertEqual(calls, [(("show-options", "-sqv", "@o"), 0.5)])
+        via.assert_not_called()
+
 
 class TestSpawn(unittest.TestCase):
     def test_argv_shape(self):

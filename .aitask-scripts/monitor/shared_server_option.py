@@ -9,8 +9,12 @@ outlives any one minimonitor and dies with the tmux server.
 
 * **one publisher worker** writes the newest wanted value, in press order, so
   rapid presses never land in tmux out of order (`publish`);
-* **one reader worker**, kicked from every refresh and never awaited, reads the
-  option and reports a changed, valid value to the app (`kick_read`);
+* **one reader worker**, never awaited, reads the option and reports a changed,
+  valid value to the app (`kick_read`). A subscribed minimonitor kicks it only
+  when the status server's dated sample of the option is unknown or differs
+  from the value it shows (`kick_read_if_stale`, t2522); the sample is a
+  trigger, never adopted — adoption always goes through a real read and its
+  staleness guards below;
 * **staleness** — `gen` is bumped on every local change and every publish
   completion; a read whose `gen` moved while it was out, or that raced a
   publish, is dropped, so it can never revert a newer local change;
@@ -32,6 +36,15 @@ that patches `app.run_worker` or an app callback on the instance is honoured.
 from __future__ import annotations
 
 from typing import Any, Callable
+
+#: The shared server options (t2418, t2432). Canonical here, re-exported by
+#: ``minimonitor_app``: this module is pure, so the headless status server can
+#: import the names it samples for its subscribers (t2522).
+MINIMONITOR_FILTER_OPTION = "@aitask_minimonitor_filter"
+MINIMONITOR_KEY_HINTS_OPTION = "@aitask_minimonitor_key_hints"
+#: The options the status server reads once per full tick and carries in the
+#: stream's ``options`` member.
+SERVER_READ_OPTIONS = (MINIMONITOR_FILTER_OPTION, MINIMONITOR_KEY_HINTS_OPTION)
 
 
 class SharedServerOption:
@@ -186,6 +199,49 @@ class SharedServerOption:
         except Exception:
             coro.close()
             self.read_inflight = False
+
+    def kick_read_if_stale(self, current: str, *,
+                           only_if_known: bool = False) -> None:
+        """Read only if the server's sample says the shared value may differ.
+
+        ``current`` is the value this pane shows now. With a fresh sample from
+        the status server (``_server_value``) the read is skipped when the
+        sample validates to "not set" or equals ``current`` — nothing to adopt.
+        A differing sample kicks a real read, so adoption still passes the
+        staleness guards in :meth:`_read`: a sample that predates our own
+        publish costs one read, never a revert. Without a sample (in-process
+        monitor, expired sample, a test double) it reads as before, unless
+        ``only_if_known`` — the stream listener's mode, which must add no reads
+        where nothing vouches. Sync; never awaits.
+        """
+        known, raw = self._server_value()
+        if not known:
+            if not only_if_known:
+                self.kick_read()
+            return
+        value = self._validate(raw)
+        if value is None or value == current:
+            return
+        self.kick_read()
+
+    def _server_value(self) -> "tuple[bool, str]":
+        """``(known, raw)`` from the monitor client's stream sample.
+
+        Late-bound and defensive: a monitor without ``shared_server_option``,
+        one that raises, or one returning anything but ``(bool, str)`` (a
+        MagicMock) is "unknown", which keeps the per-tick read."""
+        monitor = self._app._monitor
+        getter = getattr(monitor, "shared_server_option", None)
+        if getter is None:
+            return (False, "")
+        try:
+            result = getter(self.option)
+        except Exception:  # noqa: BLE001 - no sample, not an error
+            return (False, "")
+        if (type(result) is not tuple or len(result) != 2
+                or type(result[0]) is not bool or type(result[1]) is not str):
+            return (False, "")
+        return result
 
     async def _read(self) -> None:
         """Read the option and report a valid value that changed elsewhere.

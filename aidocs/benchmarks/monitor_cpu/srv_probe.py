@@ -6,7 +6,10 @@ client auto-starts is this wrapper; it receives the real ``serve …`` argv and
 inherits the client's environment (MM_PROBE_PROJ, MM_PROBE_OUT,
 MM_PROBE_COUNTERS, MM_ABL). Nothing under ``.aitask-scripts/`` is edited.
 
-Server-side switch:  a8 = no worst-case snapshot build + encode per commit.
+Server-side switches:
+  a8 = no worst-case snapshot build + encode per commit.
+  r1 = no shared-option reads per tick and no ``options`` member (t2522): the
+       matched pre-t2522 producer, so its client polls on its timer.
 """
 from __future__ import annotations
 
@@ -32,6 +35,7 @@ def main() -> int:
     if Path(ss.__file__).resolve().parent != (scripts / "monitor").resolve():
         die(f"imported {ss.__file__}, not the scratch project's server")
     for owner, name in ((ss.StatusServer, "_tick_locked"), (ss.StatusServer, "_commit"),
+                        (ss.StatusServer, "_read_server_options"),
                         (ss.StatusServer, "_build_frame"), (ss, "_WORST_CASE_REPLY_ID"),
                         (sp.StreamEncoder, "snapshot"), (sp.StreamEncoder, "update"),
                         (sp, "encode"), (sp, "filter_message"), (ss._Connection, "enqueue"),
@@ -121,18 +125,25 @@ def main() -> int:
     sp.StreamEncoder.snapshot = snapshot
     sp.encode = encode
 
+    if "r1" in abl:
+        async def no_reads(self):
+            bump("r1_reads_skipped")
+            return (None, None)
+        ss.StatusServer._read_server_options = no_reads
+
     if counters:
         timed(ss.StatusServer, "_tick_locked", "_tick_locked", True)
         timed(ss.StatusServer, "_build_frame", "_build_frame")
+        timed(ss.StatusServer, "_read_server_options", "_read_server_options", True)
         timed(sp.StreamEncoder, "update", "encoder.update")
         timed(sp, "filter_message", "filter_message")
         orig_commit = ss.StatusServer._commit
         slot = T.setdefault("_commit", [0, 0.0, 0.0])
 
-        def commit(self):
+        def commit(self, *a, **k):
             w0, c0 = time.perf_counter(), time.thread_time()
             try:
-                return orig_commit(self)
+                return orig_commit(self, *a, **k)
             finally:
                 slot[0] += 1; slot[1] += time.perf_counter() - w0; slot[2] += time.thread_time() - c0
                 N["subscribers"] = sum(1 for c in self._connections if c.subscribed)

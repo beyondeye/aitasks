@@ -76,6 +76,7 @@ try:  # imported as part of the `monitor` package
         parked_capture_skip,
     )
     from . import maintenance
+    from .shared_server_option import SERVER_READ_OPTIONS
 except ImportError:  # run as a script
     import status_protocol as sp  # noqa: E402
     import status_restart as srst  # noqa: E402
@@ -102,6 +103,7 @@ except ImportError:  # run as a script
         parked_capture_skip,
     )
     import maintenance  # noqa: E402
+    from shared_server_option import SERVER_READ_OPTIONS  # noqa: E402
 
 import agent_marks  # noqa: E402
 import maintenance_pass  # noqa: E402
@@ -138,6 +140,12 @@ MAX_SOCKET_PATH_BYTES = 103
 #: snapshot carrying it before adopting a generation, so a subscribe or resync
 #: with any legal id can always be answered.
 _WORST_CASE_REPLY_ID = "\x00" * sp.MAX_ID_CHARS
+#: Per-read cap on the shared-option reads of a full tick (t2522). The reads
+#: run concurrently, so a stall delays the tick's commit by at most this.
+OPTION_READ_TIMEOUT = 0.5
+#: The timeout handed to the gateway for each option read: past the deadline,
+#: so the deadline's single cancel is the only cleanup route (t2522).
+OPTION_GATEWAY_BACKSTOP = 2 * OPTION_READ_TIMEOUT
 
 SERVER_SCRIPT = Path(__file__).resolve()
 
@@ -777,6 +785,15 @@ class StatusServer:
         self._interval_override = interval_override
         self._start_control = start_control_client
         self._encoder = sp.StreamEncoder()
+        #: The ``options`` sample of the ADOPTED generation and the monotonic
+        #: time its reads started (t2522). Stored only once the encoder copy
+        #: carrying it is adopted, so a failed commit leaves both on the
+        #: previous generation.
+        self._published_options: dict | None = None
+        self._published_options_at: float | None = None
+        #: Option reads abandoned at the tick's deadline: cancelled, their
+        #: children still being killed and reaped. ``close()`` awaits them.
+        self._option_stragglers: set[asyncio.Task] = set()
         self._connections: set[_Connection] = set()
         self._snaps: dict = {}
         self._mapping: dict = {}
@@ -888,6 +905,13 @@ class StatusServer:
         for task in list(self._tasks) + list(self._conn_tasks):
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
+        # After the tick tasks: a tick cancelled mid-read hands its reads here.
+        # They are already cancelled, and only awaited: a second cancel landing
+        # while the gateway reaps the killed child would abort that reap.
+        for task in list(self._option_stragglers):
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        self._option_stragglers.clear()   # their discard callbacks run later
         if self._server is not None:
             with contextlib.suppress(Exception):
                 await self._server.wait_closed()
@@ -1043,7 +1067,7 @@ class StatusServer:
                 self._retry_at = self._clock() + self.interval
                 return None
             self._snaps = dict(snaps)
-            gen = self._commit()
+            gen = self._commit(options=await self._read_server_options())
             self._last_full_tick = self._clock()
             self._retry_at = -math.inf
             return gen
@@ -1108,9 +1132,84 @@ class StatusServer:
             control_state=monitor.control_state().value,
         )
 
-    def _commit(self) -> int:
+    async def _read_server_options(self) -> tuple[dict | None, float | None]:
+        """Sample the shared server options for this tick (t2522).
+
+        One read per option, concurrently, each its own subprocess
+        (``tmux_run_subprocess_async``): never the control connection, whose
+        FIFO and teardown-on-timeout would let a stalled optional read fail the
+        captures. The call waits at most ``OPTION_READ_TIMEOUT`` in all,
+        measured here and not by the gateway, whose own timeout starts only once
+        the child is launched and which then waits for the kill and reap. A
+        read still running at the deadline is cancelled once and left to finish
+        its cleanup in the background (``_option_stragglers``, awaited but never
+        cancelled again by :meth:`close`). A read that failed, timed out or returned rc != 0 is
+        omitted, so that key reads as unknown. Returns ``(candidate, t0)`` — the sample and the
+        monotonic time its reads started — or ``(None, None)`` when the
+        monitor has no subprocess read (no sample is published then)."""
+        read = getattr(self.monitor, "tmux_run_subprocess_async", None)
+        if read is None:
+            return (None, None)
+        t0 = self._clock()
+        wall = time.time()
+
+        async def one(name: str) -> str | None:
+            try:
+                # The deadline is ours (asyncio.wait below). The gateway's
+                # timeout is only a backstop beyond it, so its own timeout reap
+                # never runs where the deadline's cancel could cut it short.
+                rc, out = await read(["show-options", "-sqv", name],
+                                     timeout=OPTION_GATEWAY_BACKSTOP)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - an unknown key, not a failed tick
+                return None
+            return out if rc == 0 else None
+
+        tasks = {name: asyncio.ensure_future(one(name)) for name in SERVER_READ_OPTIONS}
+        try:
+            await asyncio.wait(tasks.values(), timeout=OPTION_READ_TIMEOUT)
+        finally:
+            # Also on our own cancellation: asyncio.wait never cancels them.
+            for task in tasks.values():
+                if not task.done():
+                    task.cancel()
+                    self._option_stragglers.add(task)
+                    task.add_done_callback(self._straggler_done)
+        values = {}
+        for name, task in tasks.items():
+            if task.done() and not task.cancelled() and task.exception() is None:
+                if (out := task.result()) is not None:
+                    values[name] = out
+        ttl = 2 * self.interval + OPTION_READ_TIMEOUT
+        return (sp.options_member(wall, ttl, self._clock() - t0, values), t0)
+
+    def _straggler_done(self, task: asyncio.Task) -> None:
+        self._option_stragglers.discard(task)
+        if not task.cancelled():
+            task.exception()    # retrieved, so asyncio never logs it as lost
+
+    def _encode_generation(self, frame: sp.StreamFrame):
+        """``(encoder, delta, encoded delta)`` for ``frame`` on a copy of the
+        encoder, once the delta AND the largest legal snapshot reply both
+        encode. Raises ``FramingError`` otherwise; nothing is adopted here."""
+        encoder = self._encoder.copy()
+        delta = encoder.update(frame, ts=time.time())
+        full = sp.encode(delta, direction=sp.SERVER)
+        worst = encoder.snapshot(id=_WORST_CASE_REPLY_ID)
+        sp.encode(sp.snapshot_options(worst, sp.WORST_CASE_OPTIONS_AGE, expire=False),
+                  direction=sp.SERVER)
+        return encoder, delta, full
+
+    def _commit(self, options: tuple[dict | None, float | None] | None = None) -> int:
         """Encode the current state as the next generation and broadcast it.
         Synchronous from encoder update to the last enqueue.
+
+        ``options`` is a full tick's fresh ``(sample, t0)`` from
+        :meth:`_read_server_options`; without it (a partial refresh) the frame
+        carries the published sample unchanged, so the delta omits ``options``
+        and never looks like a fresh read. The sample is published only after
+        the encoder copy is adopted.
 
         The generation is built on a copy of the encoder and adopted only once
         its delta AND its largest legal snapshot reply encode. A frame over the
@@ -1118,12 +1217,33 @@ class StatusServer:
         every subscriber — still on the previous generation: the caller logs a
         failed tick and no subscriber sees a gap. Requiring the snapshot keeps
         every later subscribe / resync answerable; any filtered delta or
-        snapshot is no larger, since filtering only strips."""
-        encoder = self._encoder.copy()
-        delta = encoder.update(self._build_frame(), ts=time.time())
-        full = sp.encode(delta, direction=sp.SERVER)
-        sp.encode(encoder.snapshot(id=_WORST_CASE_REPLY_ID), direction=sp.SERVER)
+        snapshot is no larger, since filtering only strips. A reply re-ages its
+        ``options`` sample at send time (:meth:`_snapshot_for`), so the check
+        encodes the widest age a reply may carry, WITHOUT expiry (which would
+        drop the member and prove a smaller line than a real reply).
+
+        The sample is advisory, so it never costs a generation: when the frame
+        fits only without it, the generation is committed without ``options``
+        and the published sample is cleared. Snapshots then omit it, and a
+        subscriber stops trusting the sample it holds once that expires
+        (``ttl``), reading the options itself again."""
+        if options is not None:
+            sample, sample_at = options
+        else:
+            sample, sample_at = self._published_options, self._published_options_at
+        frame = self._build_frame()
+        frame.options = sample
+        try:
+            encoder, delta, full = self._encode_generation(frame)
+        except sp.FramingError:
+            if frame.options is None:
+                raise
+            _log("options sample does not fit the line limit; "
+                 "committing the generation without it")
+            frame.options = sample = sample_at = None
+            encoder, delta, full = self._encode_generation(frame)
         self._encoder = encoder
+        self._published_options, self._published_options_at = sample, sample_at
         for conn in list(self._connections):
             if not conn.subscribed:
                 continue
@@ -1135,8 +1255,13 @@ class StatusServer:
         return delta["gen"]
 
     def _snapshot_for(self, conn: _Connection, *, id=None) -> dict:
-        return self._encoder.snapshot(content=conn.content,
-                                      include_shadows=conn.include_shadows, id=id)
+        """The snapshot reply, its ``options`` sample re-aged to now and
+        omitted once expired: a snapshot carries the last generation, which
+        may be much older than the reply (t2522)."""
+        msg = self._encoder.snapshot(content=conn.content,
+                                     include_shadows=conn.include_shadows, id=id)
+        at = self._published_options_at
+        return sp.snapshot_options(msg, None if at is None else self._clock() - at)
 
     # -- requests ------------------------------------------------------------
 

@@ -1530,5 +1530,88 @@ class SharedClientTests(ClientCase):
         self.assertEqual(c.parked_pairs(), frozenset())
 
 
+# ---------------------------------------------------------------------------
+# The stream's shared-option sample (t2522)
+# ---------------------------------------------------------------------------
+
+FILTER_OPT = "@aitask_minimonitor_filter"
+HINTS_OPT = "@aitask_minimonitor_key_hints"
+
+
+class _Clock:
+    def __init__(self, now: float = 500.0):
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def options(ttl=6.5, age=0.5, **values) -> dict:
+    return {"ts": 1.0, "ttl": ttl, "age": age,
+            "values": values or {FILTER_OPT: "active\n"}}
+
+
+class SharedOptionSampleTests(ClientCase):
+
+    async def started(self, clock, **members):
+        srv = await self.scripted()
+        c = self.client(clock=clock)
+        await self.started_scripted(c, srv, **members)
+        return srv, c
+
+    async def test_a_sample_vouches_for_ttl_minus_age_after_receipt(self):
+        clock = _Clock()
+        _, c = await self.started(clock, options=options())
+        self.assertEqual(c.shared_server_option(FILTER_OPT), (True, "active\n"))
+        self.assertEqual(c.shared_server_option(HINTS_OPT), (False, ""),
+                         "a key whose read failed must be unknown")
+        clock.now += 5.999                    # ttl - age = 6.0
+        self.assertEqual(c.shared_server_option(FILTER_OPT), (True, "active\n"))
+        clock.now += 0.001
+        self.assertEqual(c.shared_server_option(FILTER_OPT), (False, ""))
+
+    async def test_traffic_without_a_sample_never_renews_it(self):
+        clock = _Clock()
+        srv, c = await self.started(clock, options=options())
+        applied = []
+        c.add_update_listener(applied.append)
+        # Full ticks stop succeeding: deltas without `options` (heartbeats,
+        # partial refreshes) keep arriving, and so does the ping's reply.
+        for gen in (2, 3):
+            clock.now += 3.0
+            srv.write(delta(gen))
+        await wait_until(lambda: len(applied) == 2)
+        self.assertNotIn("options", applied[-1].members_changed)
+        self.assertEqual(c.shared_server_option(FILTER_OPT), (False, ""))
+        # The next successful tick re-dates it from its own read.
+        srv.write(delta(4, options=options(age=0.2, **{FILTER_OPT: "all\n"})))
+        await wait_until(lambda: len(applied) == 3)
+        self.assertIn("options", applied[-1].members_changed)
+        self.assertEqual(c.shared_server_option(FILTER_OPT), (True, "all\n"))
+
+    async def test_a_snapshot_without_a_sample_makes_it_unknown(self):
+        clock = _Clock()
+        srv, c = await self.started(clock, options=options())
+        srv.write(delta(3))                   # gap after gen 1: resync
+        resub = await srv.expect("subscribe")
+        srv.write(snapshot(5, {"%1": rec("%1")}, id=resub["id"]))
+        await wait_until(lambda: c._state is not None and c._state.gen == 5)
+        self.assertEqual(c.shared_server_option(FILTER_OPT), (False, ""))
+
+    async def test_fallback_makes_it_unknown(self):
+        clock = _Clock()
+        srv, c = await self.started(clock, options=options())
+        srv.write_raw(b"{not json\n")
+        await wait_until(lambda: c.mode is sc.ClientMode.FALLBACK)
+        self.assertEqual(c.shared_server_option(FILTER_OPT), (False, ""))
+        self.assertIsNone(c._options_fresh_until)
+
+    async def test_an_oversized_ttl_is_capped(self):
+        clock = _Clock()
+        _, c = await self.started(clock, options=options(ttl=99999.0, age=0.0))
+        clock.now += sc.OPTIONS_MAX_TRUST
+        self.assertEqual(c.shared_server_option(FILTER_OPT), (False, ""))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

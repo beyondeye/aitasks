@@ -107,7 +107,9 @@ def basic_frames() -> list[tuple[float, sp.StreamFrame]]:
     start, one mid-stream); a shadow appearing at tick 2; a TUI pane and an
     OTHER pane; a parked placeholder with its global parked pair; a frozen
     stand-in; an agent removed and another appearing; a control-state blip;
-    and the discovery changes all of that implies."""
+    the discovery changes all of that implies; and a shared-options sample
+    every tick (t2522) — the filter changing at tick 3, the key-hint read
+    failing (its key omitted) at tick 5."""
     frames = []
     for tick in range(1, TICKS + 1):
         ts = TS0 + (tick - 1) * TICK
@@ -235,6 +237,9 @@ def basic_frames() -> list[tuple[float, sp.StreamFrame]]:
             parked=frozenset({("aitasks", "agent-pick-105")}),
             discovery=sp.discovery_member(ROOTS.keys(), agents, windows),
             control_state="reconnecting" if tick == 3 else "connected",
+            options=sp.options_member(ts - 0.01, 2 * TICK + 0.5, 0.004, (
+                {"@aitask_minimonitor_filter": "active\n" if tick >= 3 else "all\n"}
+                | ({} if tick == 5 else {"@aitask_minimonitor_key_hints": "full\n"}))),
         )))
     return frames
 

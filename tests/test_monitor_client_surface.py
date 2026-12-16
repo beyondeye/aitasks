@@ -36,11 +36,13 @@ SCRIPTS = REPO_ROOT / ".aitask-scripts"
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(SCRIPTS / "lib"))
 
-#: Files whose monitor attribute is `self._monitor`.
+#: Files whose monitor attribute is `self._monitor` (or, for a helper the app
+#: owns, `self._app._monitor`).
 SCANNED = (
     "monitor/monitor_app.py",
     "monitor/minimonitor_app.py",
     "monitor/monitor_shared.py",
+    "monitor/shared_server_option.py",
     "applink/router.py",
     "applink/pusher.py",
     "applink/server.py",
@@ -61,12 +63,21 @@ KNOWN_USED = frozenset({
     "set_parked_agents",              # monitor_shared getattr probe
     "send_enter",                     # applink router
     "capture_cursor_async",           # applink router
+    "shared_server_option",           # SharedServerOption, via self._app._monitor (t2522)
 })
+
+
+def _is_self(node) -> bool:
+    """``self``, or ``self._app`` — a helper reaching its app's monitor."""
+    if isinstance(node, ast.Name):
+        return node.id == "self"
+    return (isinstance(node, ast.Attribute) and node.attr == "_app"
+            and isinstance(node.value, ast.Name) and node.value.id == "self")
 
 
 def _is_self_monitor(node) -> bool:
     return (isinstance(node, ast.Attribute) and node.attr == "_monitor"
-            and isinstance(node.value, ast.Name) and node.value.id == "self")
+            and _is_self(node.value))
 
 
 def _is_getattr_self_monitor(node) -> bool:
