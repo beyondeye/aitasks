@@ -11,6 +11,12 @@ form and URL support advertised. The existing 2025-06-18 compatibility test pass
 The legacy tests use `initialize()`. Modern clients use `discover()` and return
 the answer in a second call to the same tool.
 
+An isolated store check also reproduced a lost-call gap. An expired attempt
+remained pending on disk. Listing outstanding sessions refreshed it to
+`awaiting-chat-answer` without a waiting owner. Only a targeted status call
+made it visible to the monitor. A modern initial call can end without ever
+delivering a session ID to the agent.
+
 ## Implementation
 
 1. Extend the STDIO harness in `tests/test_aitask_questions_mcp.py` to assert
@@ -28,24 +34,73 @@ the answer in a second call to the same tool.
    cancel, decline and failure handling. Preserve both prompt and form
    acknowledgements on resume. Keep artifact and deadline checks in the store.
    Never let late or mismatched replies answer or cancel a newer attempt.
-4. Preserve transport diagnostics without logging payloads. Document modern
-   client-owned wait time and durable recovery in `aidocs/codeagents/codex_questions.md`.
+4. Make no-reply recovery work without a second tool round or a known session
+   ID. In `.aitask-scripts/aitask_questions/store.py`, retain the serving
+   process identity privately for an outstanding modern attempt. On deadline
+   expiry preserve that owner for chat fallback, even when a listing triggers
+   refresh. A listing must never assign its own process to another session.
+   In `waiting.py`, let the read-only monitor recognize the same expiry before
+   a store refresh. Preserve live-process, pane and detached-client checks.
+   Exclude active forms, dead owners, completed and invalidated sessions.
+5. Define one-shot lost-call recovery in the server instructions and
+   `.agents/skills/codex_tool_mapping.md`. If the call ends without a session
+   ID, use `aitask_question_outstanding` with workflow and run when applicable.
+   Match checkpoint and the original opening (expose the opening on listing
+   rows to distinguish a newer occurrence). Never guess on a missing, retired
+   or ambiguous match. Use one targeted `aitask_question_status` on the matched
+   session to check freshness and associate the recovering server with a
+   waiting question. If the caller knows the exchange ended early, let it
+   supply the listed attempt ID for recovery on that targeted call. Fall back
+   to chat only if the same modern attempt is still live, using the store's
+   guarded failure path. A plain status read must leave live forms alone.
+   Recheck the returned state for a concurrent answer or a newer attempt.
+   On fallback, present the recovered question, choices and session ID in chat,
+   end the turn and resume only on an explicit reply. Never poll or re-open
+   the question to discover its ID. If the server is unavailable, keep the
+   question unanswered and recover when it becomes reachable.
+6. Preserve transport diagnostics without logging payloads. Document the
+   client-owned wait, deadline, discovery procedure and monitor behavior in
+   `aidocs/codeagents/codex_questions.md`. A server that has already returned
+   cannot force a client to retry or send a timeout response on the old call.
    Record observed protocol versions and live results separately from SDK tests.
 
 ### Post-phase (risk mitigations)
 
 1. [restart_during_form] Stop the modern STDIO process with a form outstanding.
    Start a new process against the same store, replay the previous reply and
-   verify that no answer or receipt is issued. Recover the pending question
-   through chat, then check that there is exactly one answer and one receipt.
+   verify that no answer or receipt is issued. Use the lost-call procedure
+   below to discover the session from caller inputs alone. Verify the dead
+   process is absent from the monitor and the new process appears after
+   targeted recovery. Answer in chat and check for one answer and one receipt.
 
 ## Verification
 
+- Blocking no-reply test on 2026-07-28 STDIO in `tests/test_aitask_questions_mcp.py`.
+  Abandon the first result without retrying. Use a second checkpoint as a
+  distractor. The recovery code may use only the original caller inputs and
+  public MCP results. Never get a session ID by reading SQLite, inspecting
+  monitor output, decoding request state or retaining a harness-only ID.
+  Verify no monitor indication before expiry and a live waiting indication
+  after expiry, before any follow-up call. Discover the session by workflow,
+  run where applicable, checkpoint and opening. Verify listing preserves
+  visibility and targeted status returns the pending question without an
+  answer or receipt. Confirm explicit chat recovery clears the indicator and
+  a late form cannot change the answer. Exercise ownership isolation and
+  stale or mismatched occurrences in `tests/test_aitask_questions.py`. Also
+  simulate early client abandonment, ensuring recovery for a stale attempt
+  cannot interrupt a newer one.
 - Run the question suites with the installed SDK. Cover 2026-07-28 choice,
   text, Other, notes, paged selections, chat-to-form resume, cancellation,
   decline, malformed and unsupported input, no reply, expiry and chat recovery.
   Verify artifact changes invalidate approvals and replay cannot grant a second
   receipt or advance a different question or page.
+- Follow-up verification on 2026-07-28 STDIO in the same suite. Exercise the
+  production launcher's default text mode with `AIT_QUESTIONS_MULTISELECT`
+  unset and explicitly exercise native mode. Assert the emitted schemas.
+  Send JSON in the text `answer` field and arrays plus action in native mode.
+  Drive both `next` and `finish` through modern form responses in each mode.
+  Check page identity changes, accumulated choices, final candidate order
+  and exactly one receipt. Keep the older text and native tests independent.
 - Keep the explicit 2025-06-18 text adapter and native rejection tests passing.
   Check the legacy handshake suite and record its actual negotiated version.
 - Use a fresh Codex CLI 0.177.3 server process for an attended smoke test.
@@ -58,8 +113,8 @@ the answer in a second call to the same tool.
 ### Code-health risk: medium
 - Re-entering a tool could repeat a prompt submission or consume a different page. Check the original attempt before any mutation and exercise replay across processes. · severity: medium · → mitigation: inline post-phase restart_during_form
 
-### Goal-achievement risk: low
-- A restarted server cannot read the previous process's sealed state. The recovery test verifies the question stays answerable in chat. · severity: low · → mitigation: inline post-phase restart_during_form
+### Goal-achievement risk: medium
+- A client may never retry, and a restarted server cannot read the previous process's sealed state. Verify discovery from caller inputs, correct monitor ownership and exactly-once chat recovery with and without restart. · severity: medium · → mitigation: inline post-phase restart_during_form
 
 ### Planned mitigations
 - timing: post-phase | name: restart_during_form | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: replay and loss of recovery after a restart | desc: Restart during a form, reject the previous reply and verify chat completes the question exactly once.
