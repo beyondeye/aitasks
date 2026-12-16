@@ -13,8 +13,9 @@ premise_baseline: f7f06a2a43b9d0ba7bfaed5210959acd5d28540f @ 2026-12-16 09:39
 file_references: [.aitask-scripts/aitask_questions/server.py, tests/test_aitask_questions_mcp.py]
 assigned_to: dario-e@beyond-eye.com
 anchor: 2281
+implemented_with: codex/gpt6_3_astra
 created_at: 2026-12-16 09:39
-updated_at: 2026-12-16 09:41
+updated_at: 2026-12-16 10:54
 ---
 
 ## Restore attended question dialogs in Codex on MCP 2026-07-28
@@ -41,3 +42,10 @@ Handle the modern input_required exchange (InputRequiredResult, request state an
 - Check text, Other and paged multi-select answers through the shared presentation path. Verify an approval remains bound to its reviewed artifacts and that duplicate or stale replies cannot grant approval.
 - Cover timeout, cancellation and unsupported clients. Unanswered prompts remain unanswered and eligible prompts can still be resumed from chat.
 - Keep the older 2025-06-18 form tests passing and record the protocol used for each compatibility check.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-16T08:54:45Z status=pass attempt=1 type=human
+>
+> Note: approval:fce2ba8c93c0486e9c659d3abcb69a59:8b86d2e1465df6b6
