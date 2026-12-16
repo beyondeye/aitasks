@@ -110,6 +110,9 @@
 #                     headless/remote lane pends until `ait gate pass` signs — one
 #                     gate definition, two transports. (`signal: comment` and
 #                     remote polling remain t635_16.)
+#                     `review_requested` (t2536) is a record-only OBSERVATION
+#                     beside these checkpoints, not a sign-off: no signal, no
+#                     verifier, never executed (see its entry).
 #
 #   Parallel fan-out example (illustrative — not enabled here):
 #     lint:
@@ -138,6 +141,17 @@ gates:
     type: human
     description: "Implementation plan reviewed and approved before coding begins"
     blocks_dependents: false
+  review_requested:
+    type: human
+    description: "A Step 8 implementation review was requested (observation; the sign-off is review_approved)"
+    blocks_dependents: false
+    # Record-only observation (t2536): task-workflow records it once per session
+    # at Step 8, immediately before the approval question, under record_gates.
+    # Never executed and never counted in gate summaries
+    # (gate_ledger.OBSERVATION_GATES). It feeds the REVIEW display phase and the
+    # review hold (pick-time archival withheld until a review_approved pass is
+    # recorded after the latest request), never resume_point. Do not declare
+    # it in a task's gates: list.
   risk_evaluated:
     type: machine
     description: "Plan assessed for code-health and goal-achievement risk"
