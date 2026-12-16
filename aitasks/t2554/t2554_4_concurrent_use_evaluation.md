@@ -3,7 +3,7 @@ priority: high
 effort: medium
 depends: [t2554_3]
 issue_type: test
-status: Postponed
+status: Ready
 labels: [testing, codeagent, concurrency]
 gates: [risk_evaluated]
 anchor: 1343

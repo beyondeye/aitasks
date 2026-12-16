@@ -3,7 +3,7 @@ priority: medium-high
 effort: medium
 depends: [t2554_1, t2554_2, t2554_3, t2554_4, t2554_5]
 issue_type: test
-status: Postponed
+status: Ready
 labels: [testing, documentation, task_workflow, concurrency]
 gates: [risk_evaluated]
 anchor: 1343

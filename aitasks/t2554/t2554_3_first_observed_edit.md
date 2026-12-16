@@ -3,7 +3,7 @@ priority: high
 effort: high
 depends: [t2554_2, t1343]
 issue_type: feature
-status: Postponed
+status: Ready
 labels: [codeagent, concurrency, git, task_workflow]
 gates: [risk_evaluated]
 anchor: 1343

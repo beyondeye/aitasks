@@ -1,16 +1,17 @@
 ---
 priority: high
+risk_code_health: low
+risk_goal_achievement: low
 effort: high
 depends: []
 issue_type: feature
-status: Implementing
+status: Ready
 labels: [task_workflow, codeagent, concurrency, git]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 children_to_implement: [t2554_1, t2554_2, t2554_3, t2554_4, t2554_5, t2554_6]
-assigned_to: dario-e@beyond-eye.com
 anchor: 1343
 created_at: 2026-12-16 11:48
 updated_at: 2026-12-16 17:02

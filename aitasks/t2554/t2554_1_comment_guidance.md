@@ -3,7 +3,7 @@ priority: medium-high
 effort: low
 depends: []
 issue_type: documentation
-status: Postponed
+status: Ready
 labels: [documentation, codeagent]
 gates: [risk_evaluated]
 anchor: 1343

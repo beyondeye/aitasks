@@ -177,3 +177,20 @@ None identified.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Final Implementation Notes
+
+On 2026-12-16 the approved design (bfe0ccd0e) was split into six children. The parent approval was recorded before creation (fdfda326d). The six plans landed together in a819ebd98. No implementation took place in the parent.
+
+| Task | Plan | Depends on |
+| --- | --- | --- |
+| [t2554_1](../aitasks/t2554/t2554_1_comment_guidance.md) | [Explain decisions in comments across all distributed agent instructions](p2554/p2554_1_comment_guidance.md) | None |
+| [t2554_2](../aitasks/t2554/t2554_2_edit_hook_feasibility.md) | [Prove which native completions can support a trustworthy pilot](p2554/p2554_2_edit_hook_feasibility.md) | None |
+| [t2554_3](../aitasks/t2554/t2554_3_first_observed_edit.md) | [Ship one proven adapter and a usable read-only who-edits command](p2554/p2554_3_first_observed_edit.md) | t2554_2, t1343 |
+| [t2554_4](../aitasks/t2554/t2554_4_concurrent_use_evaluation.md) | [Evaluate real concurrent use and decide whether to expand](p2554/p2554_4_concurrent_use_evaluation.md) | t2554_3 |
+| [t2554_5](../aitasks/t2554/t2554_5_remaining_edit_adapters.md) | [Extend the validated pilot to the remaining supported agents](p2554/p2554_5_remaining_edit_adapters.md) | t2554_4 |
+| [t2554_6](../aitasks/t2554/t2554_6_coordination_and_retrospective.md) | [Validate coordination across supported agents and publish measured limits](p2554/p2554_6_coordination_and_retrospective.md) | t2554_1, t2554_2, t2554_3, t2554_4, t2554_5 |
+
+Start t2554_1 and t2554_2 independently alongside t1343. Follow with t2554_3, then t2554_4. Only an explicit expansion decision at the field trial enables t2554_5 and the final t2554_6 evaluation. The adapter choice and actual hook coverage remain open.
+
+Advisory notes were recorded on t1343, t1719 and t1344. The first two include the same mixed-evidence example as the pilot and retrospective. The active tasks, tracked plan headers, original proposed order, dependency graph and parent membership were checked. A scratch rehearsal recovered an interruption after three commits and another before the plan batch, restoring missing edges and two absent plans without duplicating children.
