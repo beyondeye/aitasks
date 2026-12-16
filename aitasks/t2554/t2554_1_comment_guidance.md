@@ -3,12 +3,13 @@ priority: medium-high
 effort: low
 depends: []
 issue_type: documentation
-status: Ready
+status: Implementing
 labels: [documentation, codeagent]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 1343
 created_at: 2026-12-16 17:02
-updated_at: 2026-12-16 17:02
+updated_at: 2026-12-16 17:15
 ---
 
 ## Context
