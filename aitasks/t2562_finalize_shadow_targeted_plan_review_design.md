@@ -3,10 +3,11 @@ priority: medium
 effort: medium
 depends: []
 issue_type: enhancement
-status: Ready
+status: Implementing
 labels: [shadow, skills, review_loop]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-16 17:22
-updated_at: 2026-12-16 17:22
+updated_at: 2026-12-16 17:26
 ---
 
 ## Goal
