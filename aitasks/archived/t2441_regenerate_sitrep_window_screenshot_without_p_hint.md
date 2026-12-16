@@ -5,7 +5,7 @@ risk_goal_achievement: medium
 effort: low
 depends: []
 issue_type: documentation
-status: Implementing
+status: Done
 labels: [sitrep, minimonitor, website]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
@@ -16,7 +16,8 @@ anchor: 2418
 followup_kind: carry_over
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-07 11:48
-updated_at: 2026-12-15 17:43
+updated_at: 2026-12-16 10:20
+completed_at: 2026-12-16 10:20
 ---
 
 ## Context
@@ -90,3 +91,14 @@ Replay `sitrep_window` through the `aitask-docs-screenshots` review/apply flow (
 > **✅ gate:plan_approved** run=2026-12-15T15:43:13Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-16T08:15:49Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-16T08:20:40Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:b961775afcb02b3c
+
+> **✅ gate:risk_evaluated** run=2026-12-16T08:20:40Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2441/risk_evaluated_2026-12-16T08:20:40Z-risk_evaluated-a1.log`
