@@ -84,3 +84,10 @@ Keep these out of the initial release. Record distinct follow-up scopes at decom
 - .aitask-scripts/codebrowser/explain_manager.py and .aitask-scripts/aitask_explain_extract_raw_data.sh for historical annotations.
 - .claude/skills/task-workflow/parallel-admission.md and aidocs/framework/planning_conventions.md for integration and decomposition.
 - [Claude Code hooks](https://code.claude.com/docs/en/hooks), [Codex hooks](https://developers.openai.com/codex/hooks/) and [OpenCode server plugins](https://opencode.ai/docs/build/plugins/server). Confirm event names and payloads against supported releases before implementation.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-16T14:58:58Z status=pass attempt=1 type=human
+>
+> Note: approval:ec5d614261364541a095f5f55c489d71:97b4fdac6ab438dc
