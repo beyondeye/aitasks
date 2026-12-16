@@ -69,3 +69,14 @@ Read `.claude/skills/aitask-shadow/SKILL.md.j2`, `plan-challenge.md`, `concern-t
 > Note: approval:6f5053ab210c403dbbe2dfa40381b412:ca2fe8dfcb40f3e6
 
 > **✅ gate:review_requested** run=2026-12-16T17:16:35Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-16T17:42:09Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:b0b7e7e2a19dd0ba
+
+> **✅ gate:risk_evaluated** run=2026-12-16T17:42:09Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2562/risk_evaluated_2026-12-16T17:42:09Z-risk_evaluated-a1.log`
