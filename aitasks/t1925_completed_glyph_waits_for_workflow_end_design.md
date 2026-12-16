@@ -3,12 +3,13 @@ priority: medium
 effort: high
 depends: [2536]
 issue_type: enhancement
-status: Ready
+status: Implementing
 labels: [monitor, minimonitor, task_workflow, gates]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 1913
 created_at: 2026-10-08 23:19
-updated_at: 2026-12-16 10:33
+updated_at: 2026-12-16 19:33
 ---
 
 ## Problem
