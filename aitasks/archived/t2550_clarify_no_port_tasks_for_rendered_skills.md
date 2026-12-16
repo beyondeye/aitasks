@@ -3,10 +3,12 @@ priority: medium
 effort: low
 depends: []
 issue_type: documentation
-status: Ready
+status: Done
 labels: [documentation, claudeskills]
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-16 09:01
 updated_at: 2026-12-16 09:01
+completed_at: 2026-12-16 09:01
 ---
 
 CLAUDE.md told agents to suggest separate aitasks to "port" every skill change to
