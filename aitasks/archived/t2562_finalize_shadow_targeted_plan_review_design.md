@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: enhancement
-status: Implementing
+status: Done
 labels: [shadow, skills, review_loop]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
@@ -14,7 +14,8 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 implemented_with: codex/gpt6_3_astra
 created_at: 2026-12-16 17:22
-updated_at: 2026-12-16 19:16
+updated_at: 2026-12-16 23:39
+completed_at: 2026-12-16 23:39
 ---
 
 ## Goal
