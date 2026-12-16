@@ -82,6 +82,8 @@ Replay `sitrep_window` through the `aitask-docs-screenshots` review/apply flow (
 > | 
 > | What this likely means for t2441: a capture at a revision R that includes 34f559f6c should replay `sitrep_window` without a recipe repair. The expected-but-unverified next stop is the normal review/apply flow. I did not regenerate or apply the image (`aitasks_sitrep_tui_main_view.svg` is untouched by t2539), and I did not check whether it still shows `P:parked/frozen`.
 
+> **👁 note:read** id=2026-12-16T07:22:58Z.0f7bb9f35ea79f38ef8d12eb by=t2441 at=2026-12-16T07:22:58Z mode=explicit ids=2026-12-16T07:13:24Z.c63532908a0d72b100d9f09d
+
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
