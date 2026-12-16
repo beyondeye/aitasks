@@ -15,6 +15,7 @@ import tempfile
 import time
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 # Set up import paths before any local imports
@@ -709,6 +710,24 @@ def frozen_drop_detail_text(drop: bool) -> str:
     return "DELETES its capture, no undo" if drop else "keeps its captured output"
 
 
+def short_frozen_stamp(frozen_at: str) -> str:
+    """``frozen_at`` (``agent_sessions._TS_FMT``) as ``MM-DD HH:MMZ`` (t2359).
+
+    12 cells instead of 20, so a frozen line fits a 40-column companion pane:
+    the minimonitor's docked card and the F dialog's record rows (t2462_3).
+    Still UTC — the stored stamp is UTC and keeps its ``Z`` — and locale-free.
+    A value that does not parse is returned as-is: callers bound whatever they
+    get.
+    """
+    if not frozen_at:
+        return ""
+    try:
+        stamp = datetime.strptime(frozen_at, agent_sessions._TS_FMT)
+    except ValueError:
+        return frozen_at
+    return stamp.strftime("%m-%d %H:%MZ")
+
+
 #: Startup evidence for the incoming agent before a frozen drop: one sample
 #: every ``_STARTUP_SAMPLE`` s for ``_STARTUP_DWELL`` s, then one more read
 #: immediately before dispatch. A bound, not a health check.
@@ -869,6 +888,38 @@ _FREEZE_ONE_TIMEOUT = 90.0
 #: between them must not see different verdicts.
 _FROZEN_POLL_INTERVAL = 1.0
 _FROZEN_DROP_GRACE = 10.0
+
+#: The F dialog (t2462_3): one `census --all-roots` read's budget, and the
+#: cadence of the outcome poll after a batch. The poll's total is
+#: `frozen_fleet_dialog.fleet_grace(n)`, and every sleep and read inside it is
+#: clamped to what is left of that.
+_FLEET_CENSUS_TIMEOUT = 20.0
+_FLEET_POLL_INTERVAL = 2.0
+
+
+def frozen_detached_batch_args(session: str,
+                               argvs: "Sequence[Sequence[str]]") -> list[str]:
+    """One ``run-shell -b`` job running each frozen coordinator in turn.
+
+    Shared by the drop (one command) and the F dialog's batch (t2462_3).
+    Commands are joined with `` ; ``, so one failing does not stop the next.
+    **``#`` is escaped as ``##``**: tmux format-expands a ``run-shell`` command
+    before the shell sees it, so a ``#I`` in a session name or a path would
+    arrive as a window index (reproduced: ``--session trial-#I`` reached the
+    script as ``trial-0``). The ``-t`` target is a separate argument and is not
+    format-expanded, so it stays as is. With no ``#`` in it, a single command
+    is byte-identical to the pre-t2462_3 form.
+    """
+    payload = " ; ".join(shlex.join([str(_FROZEN_SH), *argv])
+                         for argv in argvs)
+    return ["run-shell", "-b", "-t", tmux_session_scope_target(session),
+            payload.replace("#", "##")]
+
+
+def _fleet_module():
+    """`monitor.frozen_fleet_dialog`, imported on use: it imports this module."""
+    from monitor import frozen_fleet_dialog
+    return frozen_fleet_dialog
 
 #: The shadow concern-rejection store's single writer/reader (t1427_1).
 _REJECTED_SH = _SCRIPT_DIR / "aitask_shadow_rejected.sh"
@@ -1680,8 +1731,20 @@ class AgentMarksMixin:
         helper session whose cwd is ``/`` — so without ``-t`` the job would no
         longer start in this app's project session.
         """
-        return ["run-shell", "-b", "-t", tmux_session_scope_target(self._session),
-                shlex.join([str(_FROZEN_SH), *argv])]
+        return frozen_detached_batch_args(self._session, [argv])
+
+    def _frozen_detached_batch_args(self, argvs: "Sequence[Sequence[str]]",
+                                    ) -> list[str]:
+        """:func:`frozen_detached_batch_args` for this app's session."""
+        return frozen_detached_batch_args(self._session, argvs)
+
+    def _run_frozen_detached_batch(self,
+                                   argvs: "Sequence[Sequence[str]]") -> bool:
+        """:meth:`_run_frozen_detached` for several coordinators in one job."""
+        if self._monitor is None:
+            return False
+        rc, _out = self._monitor.tmux_run(self._frozen_detached_batch_args(argvs))
+        return rc == 0
 
     def _poll_frozen_outcome(self, record_id: str) -> None:
         """Watch the store for a dispatched drop's outcome and notify.
@@ -2026,6 +2089,260 @@ class AgentMarksMixin:
             return "dispatch_failed"
         finally:
             stop_timer()
+
+    # --- F: the frozen viewers dialog (t2462_3) ------------------------------
+    #
+    # `F` lists every frozen agent by repository and opens or closes the viewer
+    # windows of the marked ones; the records are never touched. Two pieces of
+    # state, both set and cleared without an `await` in between:
+    #
+    # * `_fleet_offering` — a census read or the dialog is in flight; a second
+    #   `F` is refused instead of stacking a second dialog;
+    # * `_fleet_token` — one batch at a time. Reserved synchronously when the
+    #   dialog's choice arrives, before any await, and released only by whoever
+    #   holds that exact token, so a late release can never free a newer batch.
+    _fleet_offering: bool = False
+    _fleet_token: "object | None" = None
+    # Timing seams (tests drive a fake clock through them).
+    _fleet_clock = staticmethod(time.monotonic)
+    _fleet_sleep = staticmethod(asyncio.sleep)
+    _fleet_wait = staticmethod(asyncio.wait_for)
+    _fleet_strict_read = staticmethod(
+        lambda ids: agent_sessions.read_records_strict(ids, require_store=True))
+
+    def _fleet_reserve(self) -> "object | None":
+        if self._fleet_token is not None:
+            return None
+        token = object()
+        self._fleet_token = token
+        return token
+
+    def _fleet_release(self, token: object) -> None:
+        if self._fleet_token is token:
+            self._fleet_token = None
+
+    def action_frozen_fleet(self) -> None:
+        """``F`` — the frozen viewers dialog."""
+        if self._fleet_offering:
+            self.notify("The frozen agents dialog is already open",
+                        severity="warning")
+            return
+        self._fleet_offering = True
+        self._dispatch_frozen_fleet_offer()
+
+    def _dispatch_frozen_fleet_offer(self) -> None:
+        """Sync seam: run the offer as a worker (tests stub this)."""
+        self.run_worker(
+            self._offer_frozen_fleet(), name="frozen_fleet_offer",
+            group="frozen-ops", exclusive=False, exit_on_error=False)
+
+    async def _read_fleet_census(self, *,
+                                 timeout: float = _FLEET_CENSUS_TIMEOUT):
+        """``census --all-roots``, parsed; ``ok=False`` names why it failed."""
+        ffd = _fleet_module()
+        rc, out = await self._run_frozen_cmd(["census", "--all-roots"],
+                                             timeout=timeout)
+        census = ffd.parse_census(out)
+        if rc != 0:
+            first = (out.splitlines() or [""])[0]
+            if first.startswith("ERROR:"):
+                problem = first[len("ERROR:"):]
+            elif not census.ok:
+                problem = census.problem
+            else:
+                problem = f"census exited {rc}"
+            census = census._replace(ok=False, problem=problem)
+        return census
+
+    async def _offer_frozen_fleet(self) -> None:
+        ffd = _fleet_module()
+        pushed = False
+        try:
+            census = await self._read_fleet_census()
+            if not census.ok:
+                self.notify(f"Could not list frozen agents: {census.problem}",
+                            severity="error", markup=False)
+                return
+            if not census.frozen_count:
+                self.notify("No frozen agents")
+                return
+            titles = await asyncio.to_thread(ffd.resolve_titles,
+                                             census.records)
+            self.push_screen(
+                ffd.FrozenFleetModal(census, titles,
+                                     current_root=str(self._project_root)),
+                self._on_frozen_fleet_choice)
+            pushed = True
+        finally:
+            if not pushed:
+                self._fleet_offering = False
+
+    def _on_frozen_fleet_choice(self, choice) -> None:
+        self._fleet_offering = False
+        if choice is None:
+            return
+        if choice.action == "reread":
+            self.action_frozen_fleet()
+            return
+        token = self._fleet_reserve()
+        if token is None:
+            self.notify("A frozen-viewer batch is still running — wait for "
+                        "its report", severity="warning")
+            return
+        self._dispatch_fleet_choice(choice, token)
+
+    def _dispatch_fleet_choice(self, choice, token: object) -> None:
+        """Sync seam: handle the choice as a worker (tests stub this)."""
+        self.run_worker(
+            self._handle_fleet_choice(choice, token), name="frozen_fleet_choice",
+            group="frozen-ops", exclusive=False, exit_on_error=False)
+
+    async def _handle_fleet_choice(self, choice, token: object) -> None:
+        """Plan the batch, confirm a close, and hand the token on.
+
+        Owns ``token`` until :meth:`_start_fleet_batch` or the confirmation
+        callback takes it; every other exit — nothing to do, an error, a
+        cancelled worker — releases it here.
+        """
+        ffd = _fleet_module()
+        handed = False
+        try:
+            targets, skipped = ffd.plan_dispatch(
+                choice.records, choice.action,
+                current_root=str(self._project_root),
+                session=self._session or "")
+            if not targets:
+                self.notify(ffd.nothing_to_do_text(choice.action, skipped),
+                            severity="warning", markup=False)
+                return
+            if choice.action == "open":
+                handed = True
+                self._start_fleet_batch("open", targets, skipped, token)
+                return
+            own_window = await self._fleet_own_window(targets)
+            title, body = ffd.close_confirmation(len(targets), own_window)
+
+            def confirmed(yes: "bool | None") -> None:
+                if yes:
+                    self._start_fleet_batch("close", targets, skipped, token)
+                else:
+                    self._fleet_release(token)
+
+            self.push_screen(
+                FreezeConfirmDialog(title, body, confirm_label="Close"),
+                confirmed)
+            handed = True
+        finally:
+            if not handed:
+                self._fleet_release(token)
+
+    async def _fleet_own_window(self, targets) -> str:
+        """``"yes"`` when a target viewer shares this TUI's window, else
+        ``"no"``; ``"unknown"`` when the window could not be read."""
+        own = await self._fleet_read_own_window()
+        if own is None:
+            return "unknown"
+        return "yes" if any(t.record.pane in own for t in targets) else "no"
+
+    async def _fleet_read_own_window(self) -> "set[str] | None":
+        if not self._own_pane_id:
+            return set()  # not in tmux: no viewer can share our window
+        if self._monitor is None:
+            return None
+        rc, out = await self._monitor.tmux_run_async(
+            ["list-panes", "-t", self._own_pane_id, "-F", "#{pane_id}"])
+        if rc != 0:
+            return None
+        return {ln.strip() for ln in out.splitlines() if ln.strip()}
+
+    def _start_fleet_batch(self, action: str, targets, skipped,
+                           token: object) -> None:
+        """Dispatch the batch as one detached job, then watch it. Takes
+        ownership of ``token``: it is released on failure, or by the poll."""
+        if self._fleet_token is not token:
+            self.notify("That frozen-viewer batch is no longer current — "
+                        "not dispatched", severity="warning")
+            return
+        if not self._run_frozen_detached_batch([t.argv for t in targets]):
+            self.notify("Could not dispatch the batch", severity="error")
+            self._fleet_release(token)
+            return
+        verb = "Opening" if action == "open" else "Closing"
+        self.notify(f"{verb} {len(targets)} viewer(s)…")
+        self._dispatch_fleet_poll(action, targets, skipped, token)
+
+    def _dispatch_fleet_poll(self, action: str, targets, skipped,
+                             token: object) -> None:
+        """Sync seam: run the outcome poll as a worker (tests stub this)."""
+        self.run_worker(
+            self._poll_census_outcome(action, targets, skipped, token),
+            name="frozen_fleet_poll", group="frozen-ops",
+            exclusive=False, exit_on_error=False)
+
+    async def _poll_census_outcome(self, action: str, targets, skipped,
+                                   token: object) -> None:
+        """Re-read the census until every target moved or the grace runs out.
+
+        Absent from the census is NOT deleted — the census lists only `frozen`
+        records — so ids it no longer lists are resolved with ONE strict store
+        read per round (`read_records_strict`, never `load_safe`). The sleep and
+        each read are clamped to what is left of the grace, so the poll ends on
+        time and the token is never held past it.
+        """
+        ffd = _fleet_module()
+        ids = [t.record.id for t in targets]
+        verdicts = {rid: "pending" for rid in ids}
+        deadline_hit = False
+        try:
+            deadline = self._fleet_clock() + ffd.fleet_grace(len(targets))
+            while True:
+                remaining = deadline - self._fleet_clock()
+                if remaining <= 0:
+                    deadline_hit = True
+                    break
+                await self._fleet_sleep(min(_FLEET_POLL_INTERVAL, remaining))
+                remaining = deadline - self._fleet_clock()
+                if remaining <= 0:
+                    deadline_hit = True
+                    break
+                census = await self._read_fleet_census(
+                    timeout=min(_FLEET_CENSUS_TIMEOUT, remaining))
+                open_ids = [rid for rid in ids
+                            if not ffd.is_terminal(verdicts[rid])]
+                readings = ffd.census_readings(census) if census.ok else None
+                strict = None
+                absent = ([] if readings is None
+                          else [rid for rid in open_ids if rid not in readings])
+                if absent:
+                    remaining = deadline - self._fleet_clock()
+                    if remaining <= 0:
+                        strict = ("deadline", {})
+                        deadline_hit = True
+                    else:
+                        try:
+                            strict = await self._fleet_wait(
+                                asyncio.to_thread(self._fleet_strict_read,
+                                                  absent),
+                                timeout=remaining)
+                        except (asyncio.TimeoutError, TimeoutError):
+                            strict = ("timeout", {})
+                verdicts.update(ffd.settle(
+                    action, open_ids, readings, strict,
+                    census_problem=census.problem))
+                if all(ffd.is_terminal(v) for v in verdicts.values()):
+                    break
+                if deadline_hit:
+                    break
+            text, warn = ffd.summarize_outcome(
+                action, targets, skipped, verdicts, deadline_hit=deadline_hit)
+            self.notify(text, severity="warning" if warn else "information",
+                        markup=False)
+        finally:
+            self._fleet_release(token)
+            try:
+                self.call_later(self._refresh_data)
+            except Exception:  # noqa: BLE001 - app shutting down
+                pass
 
     def _hand_off_focus_before_hiding(self) -> None:
         """Hook: move focus off a card that the parked filter is about to hide.

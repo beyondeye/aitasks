@@ -1951,11 +1951,46 @@ def read_record_strict(
     unreadable store into an EMPTY one — indistinguishable from "the record was
     deleted". A missing file is a readable empty store (``("ok", None)``).
     """
+    status, records = read_records_strict([record_id], path)
+    return status, records.get(record_id)
+
+
+def read_records_strict(
+    record_ids, path: str | os.PathLike | None = None, *,
+    require_store: bool = False,
+) -> "tuple[str, dict[str, SessionRecord | None]]":
+    """``("ok", {id: rec | None})`` from ONE store read, or a refusal.
+
+    The many-id form of :func:`read_record_strict`, with the same handling: an
+    unreadable store is ``("unreadable", {})``, never an empty one. The F
+    dialog's outcome poll (t2462_3) resolves every record its census no longer
+    lists with one call per round, not one store load per record.
+
+    ``require_store`` (the F poll): a ``("ok", …)`` answer must rest on a store
+    file that was actually read and parsed. :func:`load` treats a missing or
+    blank file as an empty store — right for a writer's first upsert, but for a
+    reader that saw these records a moment ago it is no evidence that any was
+    deleted. With the flag those two answer ``("missing", {})`` and
+    ``("blank", {})``; a file that parses as a valid empty store is still
+    ``("ok", …)``, where absence really is deletion.
+    """
     try:
-        sf = load(path)
+        if require_store:
+            target = sessions_path(path)
+            try:
+                text = target.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                return "missing", {}
+            except (UnicodeDecodeError, OSError):
+                return "unreadable", {}
+            if not text.strip():
+                return "blank", {}
+            sf = _parse(text)
+        else:
+            sf = load(path)
     except (MalformedSessionsError, OSError):
-        return "unreadable", None
-    return "ok", sf.by_id(record_id)
+        return "unreadable", {}
+    return "ok", {rid: sf.by_id(rid) for rid in record_ids}
 
 
 def close_verdict(

@@ -85,6 +85,7 @@ HintLine = tuple[str, tuple[HintSeg, ...]]
 #     t2217        29   23   21   10
 #     t2338        29   24   21   10
 #     t2418        27   23   20   10
+#     t2462_3      28   24   20   10
 #
 # History the labels encode:
 # * `x`/`H` (t2212) sit on line 1 so they stay visible when short mode clips
@@ -112,6 +113,9 @@ HintLine = tuple[str, tuple[HintSeg, ...]]
 #   every "go to another window" key reads on one line (33 cells at 40
 #   columns). A move, not an addition: width 15 stays at 29 and width 40 at 10;
 #   width 18 gains the one row the budget does not cover.
+# * t2462_3 added `F:frozen` (the frozen viewers dialog) to the freeze line —
+#   36 cells at 40 columns, so width 40 stays at 10. It costs one row at width
+#   15 (27 -> 28, one under the budget) and one at width 18.
 FULL_HINT_LINES: tuple[HintLine, ...] = (
     (" ", (
         HintSeg(("toggle_key_hints",), "hide"),
@@ -151,6 +155,7 @@ FULL_HINT_LINES: tuple[HintLine, ...] = (
         HintSeg(("freeze_current",), "freeze"),
         HintSeg(("freeze_all",), "all"),
         HintSeg(("harvest_close",), "harvest"),
+        HintSeg(("frozen_fleet",), "frozen"),
     )),
     (" ", (
         HintSeg(("toggle_review_loop",), "loop"),
@@ -428,6 +433,11 @@ KEY_HELP: tuple[HelpEntry, ...] = (
     HelpEntry(("freeze_all",), "Freeze every agent",
               "Freezes every agent on this machine, across all projects and "
               "including parked ones; the confirmation names the real count."),
+    # Source: t2462_3 — monitor_shared.AgentMarksMixin.action_frozen_fleet
+    HelpEntry(("frozen_fleet",), "Frozen viewers",
+              "Lists every frozen agent by project with whether its viewer is "
+              "open, exited or closed, and opens or closes the viewers you "
+              "mark. The records are kept: Open brings a closed viewer back."),
     # Source: website/content/docs/tuis/minimonitor/reference.md — "Keyboard
     # shortcuts" (`h` row); sitrep_close.action_harvest_close
     HelpEntry(("harvest_close",), "Harvest the followed agent",

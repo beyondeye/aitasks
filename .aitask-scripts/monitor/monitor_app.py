@@ -571,6 +571,7 @@ class MonitorApp(
         # action.
         Binding("f", "freeze_current", "Freeze"),
         Binding("Z", "freeze_all", "Freeze all"),
+        Binding("F", "frozen_fleet", "Frozen"),
         # Sitrep (t2175_5): `h` harvests the focused agent into the sitrep store,
         # shows what was captured, and only then offers to close it; `S` opens
         # or switches to the repository's sitrep window. Free in both apps.

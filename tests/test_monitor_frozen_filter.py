@@ -497,10 +497,25 @@ class UnifiedFilterTests(_Fixture):
                          [])
 
     def test_no_separate_frozen_filter_key_exists(self):
-        """The decision was ONE filter. An `F` binding would re-split it."""
+        """The decision was ONE filter: no key filters frozen agents apart.
+
+        `F` exists since t2462_3, but it opens the frozen viewers dialog — it
+        filters nothing. So the rule is narrowed to its point: an `F` binding
+        may only be that dialog, and no binding at all is a frozen filter.
+        """
         for cls in BOTH_APPS:
             with self.subTest(app=cls.__name__):
-                self.assertEqual([b for b in cls.BINDINGS if b.key == "F"], [])
+                self.assertEqual(
+                    [b.action for b in cls.BINDINGS if b.key == "F"],
+                    ["frozen_fleet"])
+                self.assertEqual(
+                    [b.action for b in cls.BINDINGS
+                     if "frozen" in b.action and "filter" in b.action], [])
+
+    def test_f_opens_the_frozen_fleet_dialog_in_both_apps(self):
+        for cls in BOTH_APPS:
+            with self.subTest(app=cls.__name__):
+                self.assertTrue(callable(getattr(cls, "action_frozen_fleet")))
 
 
 class SessionBarPartitionTests(_Fixture):

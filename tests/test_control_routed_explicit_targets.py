@@ -154,6 +154,10 @@ REVIEWED = {
      "self._attached_session_args()"),
     ("monitor/monitor_shared.py", "_run_frozen_detached",
      "self._frozen_detached_args(argv)"),
+    # The F dialog's batch (t2462_3): the same `frozen_detached_batch_args`
+    # builder, so the same `run-shell -b -t =<session>:` target.
+    ("monitor/monitor_shared.py", "_run_frozen_detached_batch",
+     "self._frozen_detached_batch_args(argvs)"),
     # The client's own project check is a literal; nothing to pin for it.
 }
 

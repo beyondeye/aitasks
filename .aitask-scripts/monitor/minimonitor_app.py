@@ -19,7 +19,6 @@ import subprocess
 import sys
 import textwrap
 import time
-from datetime import datetime
 from typing import Callable, NamedTuple
 from pathlib import Path
 
@@ -99,7 +98,7 @@ from monitor.monitor_shared import (  # noqa: E402
     format_state_dot, is_task_completed, closes_current_pane,
     pane_still_holds_task, UNREADABLE_TASK_STATUS,
     FrozenDropTarget, frozen_drop_target, frozen_sitrep_badge_text,
-    wants_frozen_drop,
+    wants_frozen_drop, short_frozen_stamp,
     format_shadow_stale_banner, format_staleness_detail, markup_literal,
     phase_mark,
     uncertified_round_block_msg, unparsed_concerns_msg,
@@ -459,21 +458,11 @@ def _own_phase_budget(target_width: int) -> int:
     return max(0, target_width - _ROW_PADDING - _DETAIL_INDENT)
 
 
-def _short_frozen_stamp(frozen_at: str) -> str:
-    """``frozen_at`` (``agent_sessions._TS_FMT``) as ``MM-DD HH:MMZ`` (t2359).
-
-    12 cells instead of 20, so the docked card's frozen line fits beside the
-    widest sitrep badge (see the budget block above). Still UTC — the stored
-    stamp is UTC and keeps its ``Z`` — and locale-free. A value that does not
-    parse is returned as-is: ``_own_frozen_line`` bounds whatever it gets.
-    """
-    if not frozen_at:
-        return ""
-    try:
-        stamp = datetime.strptime(frozen_at, agent_sessions._TS_FMT)
-    except ValueError:
-        return frozen_at
-    return stamp.strftime("%m-%d %H:%MZ")
+#: ``frozen_at`` as ``MM-DD HH:MMZ`` — 12 cells instead of 20, so the docked
+#: card's frozen line fits beside the widest sitrep badge (see the budget block
+#: above). Defined in `monitor_shared` since t2462_3, which the F dialog shares;
+#: ``_own_frozen_line`` bounds whatever it returns.
+_short_frozen_stamp = short_frozen_stamp
 
 
 def _clip(text: str, budget: int) -> str:
@@ -1745,6 +1734,7 @@ class MiniMonitorApp(
         # binds it to Zoom.
         Binding("f", "freeze_current", "Freeze followed agent", show=False),
         Binding("Z", "freeze_all", "Freeze all agents", show=False),
+        Binding("F", "frozen_fleet", "Frozen viewers", show=False),
         # Sitrep (t2175_5): `h` harvests the FOLLOWED agent, shows what was
         # captured, then offers to close it; `S` opens / switches to the
         # repository's sitrep window. Same keys as the full monitor.
