@@ -1,0 +1,57 @@
+---
+priority: medium
+effort: low
+depends: []
+issue_type: bug
+status: Ready
+labels: [minimonitor, performance]
+gates: [risk_evaluated]
+anchor: 2034
+followup_kind: upstream_defect
+created_at: 2026-12-16 09:28
+updated_at: 2026-12-16 09:28
+---
+
+## Origin
+
+Spawned from t2522 during Step 8b review.
+
+## Upstream defect
+
+- `.aitask-scripts/lib/tmux_exec.py:833 — TmuxClient.run_async's reap after kill (timeout and cancellation branches) is aborted by a further cancellation, so a caller that cancels twice can return before the child is reaped (the status server now avoids this by cancelling once and awaiting)`
+
+## Diagnostic context
+
+t2522 added an `except asyncio.CancelledError:` branch to
+`TmuxClient.run_async`. The branch kills the child, then reaps it inside
+`contextlib.suppress(BaseException)` and re-raises. The `TimeoutError` branch
+reaps inside `suppress(Exception)`.
+
+The bug: a second cancellation during either reap ends the reap early. The
+`BaseException` branch swallows the second cancel and re-raises the first. The
+`Exception` branch lets the cancel propagate. In both cases the call returns
+while the killed child is still unreaped, so it stays in `/proc` with
+`returncode` None until asyncio's child watcher notices.
+
+A t2522 reviewer reproduced this through the status server: the deadline
+cancelled the overdue `show-options` reads, then `close()` cancelled them
+again. After `close()`, both PIDs were still visible in 1 of 6 runs.
+
+t2522 fixed only its own call site:
+- the server cancels each read once and then only awaits it
+  (`StatusServer._option_stragglers`);
+- the gateway timeout is a later backstop (`OPTION_GATEWAY_BACKSTOP`), so the
+  deadline's cancel cannot land inside the gateway's timeout reap.
+
+Every other async caller of the gateway is still exposed.
+
+## Suggested fix
+
+Make the reap in both branches survive further cancellations. Once the child
+has been killed, `proc.wait()` returns promptly, so the gateway can loop:
+catch `CancelledError` around the wait, remember it, finish the reap, then
+re-raise one `CancelledError`. Add a test that cancels a `run_async` call twice
+(the second cancel during an observed slow reap) and asserts the child is
+reaped before the task finishes. A pre-fix control should fail it.
+`tests/test_monitor_status_server.py::OptionsDeadlineTests::test_close_during_the_reap_waits_for_it`
+shows the observed-reap pattern.
