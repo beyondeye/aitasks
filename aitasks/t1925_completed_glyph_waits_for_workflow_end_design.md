@@ -194,6 +194,23 @@ record. Candidates to evaluate in planning (not decisions):
   `minimonitor_keys.py`, `board_workflow_phase.py`, the task-workflow skill and
   its goldens. Follow its glyph/colour evidence and peer-degradation checks
   rather than redoing them.
+- **t2536's reply (2026-12-16, its uncommitted working tree at that moment;
+  re-check against what actually lands):**
+  - `workflow_phase.PHASE_STAGE = {"REVIEW": "IMPLEMENT"}`,
+    `stage_of(p) = PHASE_STAGE.get(p, p)`. This is a general many-to-one map,
+    so add `"DONE": "POSTIMPL"`.
+  - `PHASES = ("PLAN","IMPLEMENT","REVIEW","POSTIMPL","UNKNOWN")`. DONE goes
+    after POSTIMPL.
+  - `gate_ledger.OBSERVATION_GATES = frozenset({"review_requested"})`, which
+    is excluded from `compact_gate_summary`. Add `workflow_done` to it.
+  - `phase_from_ledger_text` runs refinements after `resume_point_from_text`.
+    The POSTIMPL→DONE refinement goes beside t2536's IMPLEMENT→REVIEW one.
+  - Its minimonitor filter and `PHASE_MARKS` edits were not done yet: they wait
+    on t2462_3's uncommitted changes to `monitor_shared.py`,
+    `minimonitor_app.py` and `minimonitor_keys.py`. No shared
+    peer-degradation helper existed yet.
+  - The REVIEW colour is `#a0359c`, with a measured luminance ratio of 1.86
+    against `#1e90ff`. Re-measure it once POSTIMPL moves off blue.
 - t2130 (phase-row glyph / waiting glyph) and t2422 / t2421 / t2423 (minimonitor
   shared-filter state) touch the same minimonitor surfaces.
 
