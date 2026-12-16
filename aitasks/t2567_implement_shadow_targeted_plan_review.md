@@ -1,0 +1,35 @@
+---
+priority: medium
+effort: medium
+depends: []
+issue_type: enhancement
+status: Ready
+labels: [shadow, skills, review_loop]
+anchor: 2562
+created_at: 2026-12-16 19:41
+updated_at: 2026-12-16 19:41
+---
+
+## Goal
+
+Implement the optional targeted whole-plan review in aitask-shadow. Follow the approved t2562 design, including its corrected recovery rules, worked transcripts, implementation handoff and verification section. The task is independent of t2562 archival.
+
+Read the design from task history with this command. It remains valid after archival.
+
+```bash
+./ait git show d6e7b0770b225d68a9f33704b97dbc421459dc95:aiplans/p2562_finalize_shadow_targeted_plan_review_design.md
+```
+
+## Implementation
+
+- Add the explicit `>pt` and plain-language route to Step 3 in `.claude/skills/aitask-shadow/SKILL.md.j2` and an on-demand, profile-independent `plan-targeted.md`. Preserve existing defaults, concern reviews, rechecks, triage, drift assessment, rejection semantics and advisory-only behavior. Coordinate with t2468 if the layout changes.
+- Reuse capture, context and read-only snapshot helpers. Require reliable boundaries of a single current revision. Record ordered, editable criteria with concrete evidence, qualitative ratings and protected requirements separately. Offer one self-contained editable message for the user to forward. Never drive the followed pane, emit a concern block, advance rounds or add persistent storage.
+- Repeat against the same baseline. Warn before forwarding when the source is mutable. With a complete current plan and missing original, compare only recorded evidence. Require the verified original for a full comparison. Withhold whole-plan judgment on an incomplete current plan. Handle changed priorities, missing context and unchanged revisions as specified.
+- Update skill rendering tests, goldens, framework and user docs per the handoff. Keep the procedure out of ordinary review context.
+
+## Acceptance
+
+- [ ] Exercise all scenarios in the t2562 verification table including a clean review, interleaving ordinary rounds, rejection handling, task switches and unchanged plans. Cover the overwritten draft and mixed capture fixtures and their positive controls.
+- [ ] Reproduce the t2554 comparison and export counterexample. Preserve required behavior and distinguish missing evidence from poor performance.
+- [ ] Run the render, skill verification, helper, parser, loop and minimonitor checks named in the design. Confirm picker contents and signatures are unchanged by the new output.
+- [ ] Run the specified three-condition evaluation with matched priorities and drafts. Report actionability, preserved requirements, repeatability, user effort and limitations. Distinguish fixture results from any consented live pilot and apply the stop criteria.
