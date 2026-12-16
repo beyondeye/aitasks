@@ -26,18 +26,21 @@ Parent task `aitasks/t2554_live_agent_edit_attribution_and_comment_policy.md` an
 
 Use `assemble_aitasks_instructions`, `insert_aitasks_instructions`, `update_claudemd_git_section` and `update_agentsmd` in `.aitask-scripts/aitask_setup.sh`. Read the current help source-trace rule and markerless CLAUDE.md exception first.
 
-This checkout has no installed instruction seeds under `aitasks/metadata/`, so assembly reads `seed/`. The three managed files match that output. In the disposable project, copy the real seeds into the metadata directory to exercise the installed path. Use the shared layer for AGENTS.md and managed CLAUDE.md, then include each agent's identification section for Codex and OpenCode. Keep this repository's CLAUDE.md markerless.
+This checkout has no installed instruction seeds under `aitasks/metadata/`, so assembly reads `seed/`. The three managed files match that output. In installed projects metadata takes precedence. An upgrade must refresh that copy before setup can distribute new guidance. Keep this repository's CLAUDE.md markerless.
 
 ## Implementation
 
 1. [ ] Compare the shared seed, installed metadata seed and all managed blocks. Identify the setup source for each agent. Reuse the common seed and keep unrelated local or concurrent differences outside the change.
 2. [ ] Explain why, constraints, invariants and unusual tradeoffs. Prefer “Review is display-only because recovery has three states” over “t2536 added review”. Keep a task link if it leads to valuable reproduction or design evidence. Remove pure attribution only while touching that comment.
 3. [ ] Preserve mandatory help source references, the existing `<type>: <description> (tNN)` convention and task-data rules. Exclude automatic markers, stripping hooks, lint requirements and general historical cleanup.
-4. [ ] Exercise the real assembly functions in scratch with agent-specific sections and existing user prose. Run twice and compare bytes. Review generated diffs before bringing only intended managed sections into the checkout.
+4. [ ] Extend `tests/test_agent_instructions.sh` with a disposable upgrade fixture. Use the existing pre-policy metadata fixture to generate old managed blocks in AGENTS.md, managed CLAUDE.md and both agent mirrors. Include project text above and below each block. Stage the real shared, Codex and OpenCode seeds under the fixture's `seed/`. Confirm assembly still reads old metadata and the old blocks lack the new policy.
+5. [ ] In an isolated subshell source `install.sh --source-only`, set `INSTALL_DIR` to the fixture and call `install_seed_codex_config` and `install_seed_opencode_config`. Compare the refreshed metadata seeds with their staged originals. Move the fixture's staging directory aside to model installer cleanup and prevent fallback from masking a missed copy.
+6. [ ] Run `update_agentsmd`, `update_claudemd_git_section` and the Codex/OpenCode assembly and insertion functions twice. Check each first result for one policy and example, removal of stale content, preserved project prose, correct agent-specific text and intact commit guidance. Compare complete files byte for byte after the second run. Review generated diffs before bringing only intended managed sections into the checkout.
 
 ## Verification
 
 - Run `bash tests/test_agent_instructions.sh` and `git diff --check`. Assert the policy is present once per assembled agent, even on a second update.
+- Verify in scratch that skipping the shared metadata refresh fails the upgrade check. Exercise the seed helpers and setup writers locally without downloading a release or installing CLIs.
 - Inspect the example in a managed installation and hand-maintained CLAUDE.md. Check that text outside the managed markers, commit formats and required help source traces survive.
 
 ## Risk
