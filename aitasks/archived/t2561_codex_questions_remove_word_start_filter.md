@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: enhancement
-status: Implementing
+status: Done
 labels: [codex_questions, codexcli]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
@@ -15,7 +15,8 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2281
 implemented_with: codex/gpt6_2_sol
 created_at: 2026-12-16 16:59
-updated_at: 2026-12-16 17:27
+updated_at: 2026-12-16 18:22
+completed_at: 2026-12-16 18:22
 ---
 
 ## Goal
@@ -51,3 +52,14 @@ During t2551's manual-verification prompt, the user answered `no` to the choices
 > **✅ gate:review_approved** run=2026-12-16T16:16:50Z status=pass attempt=1 type=human
 >
 > Note: approval:2fcc879ff100413ea5fefbd765f29990:2cc47b1bb5c7df5b
+
+> **🔄 gate:risk_evaluated** run=2026-12-16T16:22:40Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:3a040d6e5d784b1c
+
+> **✅ gate:risk_evaluated** run=2026-12-16T16:22:40Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2561/risk_evaluated_2026-12-16T16:22:40Z-risk_evaluated-a1.log`
