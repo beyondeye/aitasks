@@ -1729,13 +1729,33 @@ def drop_record(record_id: str, *, skip_harvest: bool = False,
          restart every retained record still names a `%N` that no longer exists.
          Keying "nothing to kill" on an empty `pane_id` would make exactly those
          records undroppable.
-      2. **kill** the stand-in — stamp check and kill as ONE `if-shell -F`
+      1b. **keepalive** (t2495), before anything is killed: a short-lived
+         `_ait_drop_*` session (`frozen_ops.keepalive_start`) held until after
+         the store write. Drop runs as a detached `run-shell -b` job, and when
+         the viewer is the server's last pane its kill empties the server,
+         whose exit kills the job before the store write. Taken
+         UNCONDITIONALLY: a "would this empty the server?" snapshot cannot see
+         another drop running beside this one, and two drops of the server's
+         last two windows would each see the other's window and both skip it.
+         A keepalive that cannot be set up fails the drop with nothing killed.
+      2. **kill** the stand-in PANE — stamp check and kill as ONE `if-shell -F`
          dispatch (`frozen_ops.kill_if_stamped`), so a tmux restart between the
          preflight and the kill cannot hand it a recycled `%N` (t1773, t1783).
          Pane options are pane-scoped and die with the pane, so this retires
          all three stamps with no unstamp step to fail. A failed or declined
          kill changes NOTHING: the user keeps a working viewer and an intact
-         capture.
+         capture. **Never `kill-window`** (t2495, the instance-bound drop's rule
+         since t2528): choosing it from a sibling count read before the
+         dispatch lets a pane joined in between die with the window (reproduced
+         on tmux 3.8a — see `frozen_ops.kill_standin_acked`). The window closes
+         with its last pane instead, and a minimonitor left alone in it closes
+         itself (`MiniMonitorApp._check_auto_close`).
+      2a. **verify** with a STRICT read (`frozen_ops.probe_pane_strict`, t2495):
+         `kill_if_stamped`'s own after-read counts a failed or malformed reply
+         as gone, so a declined kill followed by a failed readback — or a
+         server that vanished under this job — would otherwise delete a live
+         viewer's record. Only positive absence proceeds; anything else is
+         `DROP_FAILED:<id>|kill:…` with everything kept.
       2b. **helpers** (t2088), only once the stand-in is verified gone: the
          shadow / scratchpad panes bound to it. `kill-pane` fires no
          `pane-died`, so cleanup job 1 never retires them on this path. Each
@@ -1745,14 +1765,9 @@ def drop_record(record_id: str, *, skip_harvest: bool = False,
          nonce. A `NONCE_MISMATCH` here means somebody minted a new lease while
          we were killing — the record and capture survive, which is the point.
 
-    The one residual, accepted deliberately: the sibling count that picks
-    `kill-window` over `kill-pane` (`frozen_ops.other_real_agents`) is a separate read,
-    so within one server generation an agent joining the window between the
-    count and the dispatch could widen a `kill-window` beyond what was counted.
-    That read decides *window vs pane*, never *whether* — the stamp check still
-    gates the verb, and a recycled `%N` is never killed. Losing a replaceable
-    viewer is the right trade against losing the only copy of a session's
-    output; do not "fix" it by reordering the store write ahead of the kill.
+    Losing a replaceable viewer is the right trade against losing the only
+    copy of a session's output: do not reorder the store write ahead of the
+    kill.
 
     ``expect_pane`` + ``expect_standin_pid`` (given together, t2528) make this
     an INSTANCE-BOUND drop: see :func:`_drop_record_bound`. Without them every
@@ -1779,6 +1794,7 @@ def drop_record(record_id: str, *, skip_harvest: bool = False,
         """Give the claim back so a retry is immediate, not grace-delayed."""
         frozen_ops.store("lease-release", record_id, "--nonce", nonce)
 
+    keep = None
     try:
         if not skip_harvest:
             ok, why = _harvest_record(record_id,
@@ -1813,21 +1829,27 @@ def drop_record(record_id: str, *, skip_harvest: bool = False,
 
         if must_kill:
             _drop_fail_at("kill")
-            others = frozen_ops.other_real_agents(pane_id)
-            # `None` (the listing failed) downgrades to kill-pane rather than
-            # collapsing a window that may still hold a live agent.
-            verdict, why = frozen_ops.kill_if_stamped(
-                pane_id, option=FROZEN_OPTION, expect=record_id,
-                window=(others == 0))
-
-            _drop_fail_at("verify")
-            if verdict != "gone":
-                # `present` (declined, or the kill did not take) and `unknown`
-                # (tmux unreachable) both fail closed: the record and its
-                # capture survive for a retry.
+            # 1b.
+            keep, why = _drop_keepalive(record_id, nonce)
+            if why:
                 _release()
+                return f"DROP_FAILED:{record_id}|keepalive:{why}"
+            frozen_ops.pause_at("drop_keepalive_held")
+            # 2. Pane only — never kill-window (see the docstring).
+            verdict, why = frozen_ops.kill_if_stamped(
+                pane_id, option=FROZEN_OPTION, expect=record_id)
+
+            # 2a. `present` (declined, or the kill did not take), `unknown`
+            # (tmux unreachable) and a lenient `gone` the strict read cannot
+            # confirm all fail closed: the record and its capture survive.
+            _drop_fail_at("verify")
+            after, _facts = frozen_ops.probe_pane_strict(pane_id)
+            if not (verdict == "gone" and after == "gone"):
+                _release()
+                if after == "unknown":
+                    return f"DROP_FAILED:{record_id}|kill:unverified"
                 return (f"DROP_FAILED:{record_id}|kill:pane not verified gone "
-                        f"({why})")
+                        f"({why or after})")
             kill_bound_helpers(frozen_ops.run, pane_id,
                                frozen_option=FROZEN_OPTION)
 
@@ -1857,6 +1879,23 @@ def drop_record(record_id: str, *, skip_harvest: bool = False,
     except frozen_ops.StageFailure as exc:
         _release()
         return f"DROP_FAILED:{record_id}|{exc.stage}"
+    finally:
+        # LAST, after the store write: stopping it may end the server.
+        frozen_ops.keepalive_stop(keep)
+
+
+def _drop_keepalive(record_id: str, nonce: str):
+    """``(keepalive | None, failure | "")`` for a drop about to kill (t2495).
+
+    Unconditional, unlike close's (`_close_keepalive`): see `drop_record` step
+    1b. ``None, ""`` only under the test-only ``AITASKS_CLOSE_NO_KEEPALIVE``.
+    """
+    if frozen_ops.keepalive_disabled():
+        return None, ""
+    try:
+        return frozen_ops.keepalive_start(record_id, nonce, verb="drop"), ""
+    except frozen_ops.KeepaliveError as exc:
+        return None, exc.why
 
 
 def _parse_drop_args(rest: list[str]
@@ -1955,8 +1994,9 @@ def _drop_record_bound(record_id: str, *, skip_harvest: bool,
           ``must_kill``. A lost or unstamped viewer refuses here — it never
           falls through to the store delete, as a bare drop's stale location
           does.
-      4a. the last-pane **keepalive** (close's, t2462_1), so the kill's ack can
-          always be read back.
+      4a. the **keepalive** (`_drop_keepalive`, unconditional since t2495 —
+          see `drop_record` step 1b), so the kill's ack can always be read
+          back and the store write always runs.
       5.  **pane-only, acknowledged kill** (`frozen_ops.kill_standin_acked`):
           never ``kill-window``, bound to the stamp, the stand-in pid and the
           window the 0d read saw. A window left holding only its minimonitor
@@ -2027,8 +2067,7 @@ def _drop_record_bound(record_id: str, *, skip_harvest: bool,
         frozen_ops.pause_at("drop_expect_post_revalidate")
 
         # 4a.
-        keep, why = _close_keepalive(record_id, nonce, expect_pane,
-                                     include_target=True)
+        keep, why = _drop_keepalive(record_id, nonce)
         if why:
             _release()
             return f"DROP_FAILED:{record_id}|keepalive:{why}"

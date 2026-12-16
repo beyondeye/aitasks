@@ -1249,11 +1249,14 @@ class FrozenAgentApp(TuiSwitcherMixin, ShortcutsMixin, App):
         never observe and the header would sit on `dropping…` forever.
         """
         elapsed["t"] += POLL_INTERVAL
-        self._view.invalidate()
-        rec = self._view.by_id(rid)
-        gone = rec is None
+        self._view.invalidate()          # the list reload below reads it
+        # STRICT (t2495): `SessionsView` reads an unreadable store as an empty
+        # one, which `drop_verdict` would report as "dropped". The drop reader
+        # also refuses a missing or blank store, which close's does not.
+        status, rec = agent_sessions.read_drop_record_strict(rid)
+        gone = status == "ok" and rec is None
         done, note, warn = agent_sessions.drop_verdict(
-            rec, elapsed["t"], drop_grace=DROP_GRACE,
+            rec, elapsed["t"], drop_grace=DROP_GRACE, status=status,
         )
         if not done:
             return

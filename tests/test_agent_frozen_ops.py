@@ -1857,6 +1857,19 @@ class KeepaliveStartStopTests(_WindowCase):
         os.environ.pop("AITASKS_CLOSE_KEEPALIVE_SECS", None)
         self.addCleanup(os.environ.pop, "AITASKS_CLOSE_KEEPALIVE_SECS", None)
 
+    def test_the_verb_names_the_session(self):
+        """drop holds its own keepalive (t2495); the default stays close's."""
+        drop = ops.keepalive_start(RID, "abcdef0123", verb="drop")
+        self.assertEqual(f"_ait_drop_{RID}_abcdef01", drop.name)
+        close = ops.keepalive_start(RID, "12345678ab")
+        self.assertEqual(f"_ait_close_{RID}_12345678", close.name)
+
+    def test_an_unknown_verb_creates_nothing(self):
+        with self.assertRaises(ops.KeepaliveError) as cm:
+            ops.keepalive_start(RID, "abcdef0123", verb="restore")
+        self.assertEqual("setup:verb", cm.exception.why)
+        self.assertEqual([], [c for c in self.world.calls if ";" in c])
+
     def test_creation_is_one_command_queue_with_the_local_overrides(self):
         keep = ops.keepalive_start(RID, "abcdef0123")
         name = f"_ait_close_{RID}_abcdef01"

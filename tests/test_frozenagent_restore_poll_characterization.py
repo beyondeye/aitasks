@@ -307,5 +307,46 @@ class DropVerdictTests(_PollCase):
         self.assertFinished("drop failed — record kept", warn=True)
 
 
+class DropUnreadableStoreTests(_PollCase):
+    """t2495, added after the pins above (none edited): an UNREADABLE store is
+    not a gone record. Through `SessionsView` it read as an empty store, so
+    the viewer reported "dropped" for a drop that may never have happened."""
+
+    def _assert_pending_then_unknown(self) -> None:
+        self.poll_drop(elapsed_before=self.app_mod.DROP_GRACE)
+        self.assertStillWaiting()
+        self.poll_drop(
+            elapsed_before=self.app_mod.agent_sessions.DROP_OBSERVE_CEILING)
+        self.assertFinished(
+            "drop outcome unknown — sessions store unreadable", warn=True)
+
+    def test_malformed_json_stays_pending(self):
+        self.store.write_text("{not json")
+        self._assert_pending_then_unknown()
+
+    def test_invalid_bytes_stay_pending(self):
+        self.store.write_bytes(b"\xff\xfe{")
+        self._assert_pending_then_unknown()
+
+    def test_deep_nesting_stays_pending(self):
+        self.store.write_text("[" * 100000)
+        self._assert_pending_then_unknown()
+
+    def test_a_missing_store_stays_pending(self):
+        """The record was read before the dispatch; `dump` never removes the
+        file, so its absence is not a drop."""
+        self.assertFalse(self.store.exists())
+        self._assert_pending_then_unknown()
+
+    def test_a_blank_store_stays_pending(self):
+        self.store.write_text("")
+        self._assert_pending_then_unknown()
+
+    def test_a_readable_empty_store_is_the_drop(self):
+        self.write([])
+        self.poll_drop()
+        self.assertFinished("dropped — capture removed", warn=False)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

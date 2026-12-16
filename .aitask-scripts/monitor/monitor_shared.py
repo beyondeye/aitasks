@@ -23,7 +23,7 @@ sys.path.insert(0, str(_SCRIPT_DIR))
 sys.path.insert(0, str(_SCRIPT_DIR / "lib"))
 
 import agent_marks  # noqa: E402
-# The session store (t1705_7): `SessionsView` for reading a frozen
+# The session store (t1705_7): `read_drop_record_strict` for reading a frozen
 # record, and the shared drop outcome interpreter. READ side
 # only — every write goes through `_SESSIONS_SH` / `_FROZEN_SH`.
 import agent_sessions  # noqa: E402
@@ -1690,16 +1690,18 @@ class AgentMarksMixin:
         its own interpreter because a dropped record disappears rather than
         reaching `live`.
         """
-        view = agent_sessions.SessionsView()
         elapsed = {"t": 0.0}
         timers: dict[str, object] = {}
 
         def tick() -> None:
             elapsed["t"] += _FROZEN_POLL_INTERVAL
-            view.invalidate()
-            rec = view.by_id(record_id)
+            # STRICT (t2495): `SessionsView` reads an unreadable store as an
+            # empty one, which `drop_verdict` would report as "dropped". The
+            # drop reader also refuses a missing or blank store.
+            status, rec = agent_sessions.read_drop_record_strict(record_id)
             done, note, warn = agent_sessions.drop_verdict(
-                rec, elapsed["t"], drop_grace=_FROZEN_DROP_GRACE)
+                rec, elapsed["t"], drop_grace=_FROZEN_DROP_GRACE,
+                status=status)
             if not done:
                 return
             timer = timers.pop("t", None)

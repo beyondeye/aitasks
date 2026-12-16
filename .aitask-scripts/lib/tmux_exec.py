@@ -473,8 +473,8 @@ def session_bounce_hook(session_name: str) -> str:
 
     The one builder of the hook described above, so every session the
     framework holds open for its own purposes — the control-client helper, and
-    the short-lived keepalive a frozen viewer's close holds while it saves its
-    record (``agent_frozen_ops.keepalive_start``, t2462_1) — bounces a real
+    the short-lived keepalive a frozen viewer's close or drop holds while it
+    saves its record (``agent_frozen_ops.keepalive_start``, t2462_1, t2495) — bounces a real
     terminal the same way. ``session_name`` is spliced into a format, so it is
     refused unless it is a plain ``[A-Za-z0-9_]`` name.
     """

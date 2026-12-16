@@ -138,6 +138,36 @@ class ReadRecordStrictTests(_StoreCase):
         self.assertEqual(agent_sessions.read_record_strict(RID, self.store),
                          ("unreadable", None))
 
+    # -- parser escapes (t2495): each was an exception out of every reader ----
+
+    def _assert_unreadable_everywhere(self) -> None:
+        self.assertEqual(agent_sessions.read_record_strict(RID, self.store),
+                         ("unreadable", None))
+        with self.assertRaises(agent_sessions.MalformedSessionsError):
+            agent_sessions.load(self.store)
+        self.assertEqual(agent_sessions.load_safe(self.store).sessions, [])
+
+    def test_deeply_nested_json_is_unreadable(self):
+        self.store.write_text("[" * 100000)
+        self._assert_unreadable_everywhere()
+
+    def test_an_escaped_nul_in_root_is_unreadable(self):
+        self.write([_entry(root="/tmp/pro\u0000j")])
+        self._assert_unreadable_everywhere()
+
+    def test_a_lone_surrogate_in_root_is_unreadable(self):
+        self.write([_entry(root="/tmp/pro\ud800j")])
+        self._assert_unreadable_everywhere()
+
+    def test_a_valid_root_is_still_canonicalized(self):
+        real = Path(self._tmp.name) / "real"
+        real.mkdir()
+        link = Path(self._tmp.name) / "link"
+        link.symlink_to(real)
+        self.write([_entry(root=str(link))])
+        _status, rec = agent_sessions.read_record_strict(RID, self.store)
+        self.assertEqual(os.path.realpath(real), rec.root)
+
 
 class CloseVerdictTests(unittest.TestCase):
 
@@ -251,6 +281,49 @@ class CloseVerdictTests(unittest.TestCase):
         self.assertEqual(self.verdict("ok", _rec(), GRACE - 1, probe),
                          (False, "", False))
         self.assertEqual(probe.calls, 0)
+
+
+
+
+class ReadDropRecordStrictTests(_StoreCase):
+    """The DROP poll's reader (t2495): close's reader plus one refusal — a
+    missing or blank store is unreadable, never an empty store."""
+
+    def read(self):
+        return agent_sessions.read_drop_record_strict(RID, self.store)
+
+    def test_ok_with_the_record(self):
+        self.write([_entry()])
+        status, rec = self.read()
+        self.assertEqual(("ok", PANE), (status, rec.pane_id))
+
+    def test_a_readable_empty_store_is_the_drop(self):
+        self.write([])
+        self.assertEqual(("ok", None), self.read())
+
+    def test_a_missing_store_is_unreadable(self):
+        self.assertEqual(("unreadable", None), self.read())
+        # ... while close's reader keeps its contract.
+        self.assertEqual(("ok", None),
+                         agent_sessions.read_record_strict(RID, self.store))
+
+    def test_a_blank_store_is_unreadable(self):
+        for text in ("", "  \n"):
+            self.store.write_text(text)
+            self.assertEqual(("unreadable", None), self.read(), repr(text))
+        self.assertEqual(("ok", None),
+                         agent_sessions.read_record_strict(RID, self.store))
+
+    def test_every_corruption_is_unreadable(self):
+        for raw in (b"{not json", b"\xff\xfe{", b"[" * 100000,
+                    json.dumps({"version": 1, "sessions": [
+                        _entry(root="/tmp/pro\u0000j")]}).encode()):
+            self.store.write_bytes(raw)
+            self.assertEqual(("unreadable", None), self.read(), raw[:20])
+
+    def test_a_directory_is_unreadable(self):
+        self.store.mkdir()
+        self.assertEqual(("unreadable", None), self.read())
 
 
 if __name__ == "__main__":

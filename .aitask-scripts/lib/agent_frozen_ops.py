@@ -406,7 +406,13 @@ def pane_facts(pane_id: str) -> dict[str, str]:
     parts = line.split("\t")
     if len(parts) != len(PANE_FACT_KEYS):
         return {}
-    return _facts(PANE_FACT_KEYS, parts)
+    facts = _facts(PANE_FACT_KEYS, parts)
+    # tmux answers a GONE target with rc 0 and every pane field empty (measured
+    # on 3.8a, t2495) — not with rc≠0. Without this a vanished pane read as a
+    # pane with empty facts.
+    if not facts["pane_id"]:
+        return {}
+    return facts
 
 
 def _facts(keys: tuple[str, ...], parts: list[str]) -> dict[str, str]:
@@ -1459,6 +1465,12 @@ def kill_standin_acked(pane_id: str, *, record_id: str, pid: int,
 # as soon as the last one goes, and takes the job with it — before it can verify
 # the kill and save the record (measured on tmux 3.8). So close holds the server
 # up with a short-lived session of its own for exactly that stretch.
+#
+# `drop` (t2495) has the same exposure — the viewer's `k` and the monitors' drop
+# run it detached too — and holds its own keepalive (``verb="drop"``). Drop takes
+# one UNCONDITIONALLY: a "would this empty the server?" snapshot cannot see a
+# second drop running beside it (leases are per record), so two drops of the
+# server's last two windows would each see the other's window and both skip it.
 
 #: Session option carrying the keepalive's per-close token.
 KEEPALIVE_OPTION = "@aitask_close_keepalive"
@@ -1494,7 +1506,9 @@ class Keepalive:
 
 
 def keepalive_secs() -> int:
-    """:data:`KEEPALIVE_SECS`, or ``AITASKS_CLOSE_KEEPALIVE_SECS`` under test mode."""
+    """:data:`KEEPALIVE_SECS`, or ``AITASKS_CLOSE_KEEPALIVE_SECS`` under test mode.
+
+    The name predates drop's keepalive (t2495); it governs both verbs."""
     if test_mode():
         raw = os.environ.get("AITASKS_CLOSE_KEEPALIVE_SECS", "")
         if raw.isdigit() and int(raw) > 0:
@@ -1503,7 +1517,9 @@ def keepalive_secs() -> int:
 
 
 def keepalive_disabled() -> bool:
-    """The test-only pre-fix control: ``AITASKS_CLOSE_NO_KEEPALIVE=1``."""
+    """The test-only pre-fix control: ``AITASKS_CLOSE_NO_KEEPALIVE=1``.
+
+    The name predates drop's keepalive (t2495); it disables both verbs'."""
     return test_mode() and os.environ.get("AITASKS_CLOSE_NO_KEEPALIVE") == "1"
 
 
@@ -1568,7 +1584,12 @@ def keepalive_needed(target: str, *, include_target: bool) -> bool | None:
     return all(line.split("\t")[0].strip() in bound for line in rest)
 
 
-def keepalive_start(record_id: str, nonce: str) -> Keepalive:
+#: The coordinators that hold a keepalive; the verb names the session.
+KEEPALIVE_VERBS = ("close", "drop")
+
+
+def keepalive_start(record_id: str, nonce: str, *,
+                    verb: str = "close") -> Keepalive:
     """Create, configure and verify a keepalive session. Raises :class:`KeepaliveError`.
 
     Creation and every local setting travel in ONE tmux command queue. With an
@@ -1581,8 +1602,14 @@ def keepalive_start(record_id: str, nonce: str) -> Keepalive:
     self-limiting: when its ``sleep`` ends the pane, and so the session, goes.
 
     The read-backs are separate calls by the ids the ``-P`` line returned.
+
+    ``verb`` (one of :data:`KEEPALIVE_VERBS`) only names the session —
+    ``_ait_<verb>_<record>_<nonce8>`` — so a listing says which coordinator
+    holds it (t2495).
     """
-    name = f"_ait_close_{record_id}_{nonce[:8]}"
+    if verb not in KEEPALIVE_VERBS:
+        raise KeepaliveError("setup:verb")
+    name = f"_ait_{verb}_{record_id}_{nonce[:8]}"
     if not _PLAIN_NAME_RE.fullmatch(name):
         raise KeepaliveError("setup:name")
     token = secrets.token_hex(8)
@@ -1636,7 +1663,7 @@ def keepalive_stop(keep: Keepalive | None) -> None:
     """Remove a held keepalive. Best effort; never raises.
 
     ONE guarded dispatch: the pane is killed only while its session still
-    carries this close's token, so nothing that is not this keepalive is ever
+    carries this coordinator's token, so nothing that is not this keepalive is ever
     removed. Killing its only pane ends the session; if it was the server's
     last, the server exits — which is why the caller does this LAST.
     """

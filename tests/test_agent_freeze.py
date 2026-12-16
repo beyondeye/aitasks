@@ -66,6 +66,11 @@ _REAL_CODEX_OBSERVE = agent_sessions.codex_observe_pid
 #: The real pre-kill harvest, captured before `_install_harvest_stub` replaces
 #: it: `DropLegacyReceiptRealHarvestTests` runs the real helper (t2337).
 _REAL_HARVEST_RECORD = agent_freeze._harvest_record
+# drop's keepalive (t2495). The scripted `_FakeTmux` models no sessions, so the
+# `_FreezeTestCase` fixture swaps these for a recorder; the real ones run on the
+# stateful `WindowTmux` (`_CloseCase` restores them — see `DropKeepaliveTests`).
+_REAL_KEEPALIVE_START = agent_frozen_ops.keepalive_start
+_REAL_KEEPALIVE_STOP = agent_frozen_ops.keepalive_stop
 STANDIN_PID = 8888
 
 
@@ -194,9 +199,14 @@ class _FakeTmux:
         return args[args.index("-t") + 1] if "-t" in args else ""
 
     def _display(self, args):
+        """`display-message -p -t <pane> <fmt>` against the pane model.
+
+        A GONE pane answers as tmux does (measured on 3.6a/3.8a, and as
+        `WindowTmux` models it): rc 0, every pane-scoped field empty, and the
+        server-scoped `#{pid}` still expanded. That shape is the positive
+        absence evidence `probe_pane_strict` requires (t2495).
+        """
         pane = self.panes.get(self._target(args))
-        if pane is None:
-            return 1, ""
         fmt = args[-1]
         fields = []
         for spec in fmt.split("\t"):
@@ -204,7 +214,7 @@ class _FakeTmux:
             if key == "pid":
                 fields.append(self.server_pid)
             else:
-                fields.append(str(pane.get(key, "")))
+                fields.append("" if pane is None else str(pane.get(key, "")))
         return 0, "\t".join(fields) + "\n"
 
     def _set_option(self, args):
@@ -510,6 +520,27 @@ class _FreezeTestCase(unittest.TestCase):
         self._install(self.tmux, self.store)
         self._install_codex_observers()
         self._install_harvest_stub()
+        self._install_keepalive_recorder()
+
+    def _install_keepalive_recorder(self) -> None:
+        """drop's keepalive as two pseudo-calls in ``self.tmux.calls``.
+
+        ``["<keepalive-start>", verb]`` / ``["<keepalive-stop>"]``, sent through
+        ``self.tmux.run`` (which answers an unknown verb with ``(0, "")``) so an
+        order test — and any wrapper a test puts around ``run`` — places them
+        among the real tmux calls. The real setup and teardown are covered on
+        `WindowTmux` (`DropKeepaliveTests`).
+        """
+        def _start(record_id, nonce, *, verb="close"):
+            self.tmux.run(["<keepalive-start>", verb])
+            return agent_frozen_ops.Keepalive("$90", "%900", "ka", "tok")
+
+        def _stop(keep):
+            if keep is not None:
+                self.tmux.run(["<keepalive-stop>"])
+
+        self._patch(agent_frozen_ops, "keepalive_start", _start)
+        self._patch(agent_frozen_ops, "keepalive_stop", _stop)
 
     # --- sitrep harvest (t2175_2) -----------------------------------------
     #
@@ -3284,13 +3315,15 @@ class DropVerbTests(_FreezeTestCase):
             "store show",
             "tmux list-panes -a",        # restore-survivor scan
             "tmux display-message",      # probe_pane
-            "tmux list-panes",           # sibling count, by the pane's window
+            "tmux <keepalive-start>",    # 1b. held before anything is killed (t2495)
             "tmux display-message",      # kill_if_stamped pre-read
-            "tmux if-shell kill-window",  # the one guarded dispatch
-            "tmux kill-window",          # ... its branch, as the server runs it
+            "tmux if-shell kill-pane",   # the one guarded dispatch — pane only
+            "tmux kill-pane",            # ... its branch, as the server runs it
             "tmux display-message",      # kill_if_stamped after-read
+            "tmux display-message",      # 2a. strict verification (t2495)
             "tmux list-panes -a",        # bound-helper sweep
             "store drop",
+            "tmux <keepalive-stop>",     # LAST: stopping it may end the server
         ], log)
 
     def test_the_kill_is_one_stamp_conditional_dispatch(self):
@@ -3305,7 +3338,7 @@ class DropVerbTests(_FreezeTestCase):
         self.assertEqual(
             ["if-shell", "-F", "-t", pane_id,
              f"#{{==:#{{{agent_freeze.FROZEN_OPTION}}},{self.rid}}}",
-             f"kill-window -t {pane_id}"],
+             f"kill-pane -t {pane_id}"],
             dispatches[0])
         first_destructive = next(
             c for c in self.tmux.calls
@@ -3471,16 +3504,21 @@ class DropVerbTests(_FreezeTestCase):
         self.assertEqual(self.tmux.calls_of("kill-pane"), [])
         self.assertEqual(self.tmux.calls_of("kill-window"), [])
 
-    def test_a_failed_sibling_listing_downgrades_to_kill_pane(self):
-        """`None` siblings must not read as zero and collapse the window."""
+    def test_no_targeted_listing_decides_the_kill(self):
+        """No sibling count picks the verb any more (t2495): always kill-pane.
+
+        A failing targeted listing therefore changes nothing — and drop issues
+        none (the two `-a` scans are the survivor guard and the helper sweep).
+        """
         self._freeze()
         self.tmux.list_panes_ok = False
         self.tmux.calls.clear()
         self.assertEqual(agent_freeze.drop_record(self.rid),
                          f"DROPPED:{self.rid}")
         self.assertEqual(len(self.tmux.calls_of("kill-pane")), 1)
-        self.assertEqual(self.tmux.calls_of("kill-window"), [],
-                         "an unknown sibling count must never collapse a window")
+        self.assertEqual(self.tmux.calls_of("kill-window"), [])
+        self.assertEqual([c for c in self.tmux.calls_of("list-panes")
+                          if "-a" not in c], [])
 
     def test_an_injected_verify_failure_keeps_everything(self):
         self._freeze()
@@ -3706,8 +3744,8 @@ class DropVerbTests(_FreezeTestCase):
 
     # -- the shared kill rule ----------------------------------------------
 
-    def test_a_real_agent_sibling_means_kill_pane_not_kill_window(self):
-        """The companion minimonitor must survive a sibling agent."""
+    def test_a_real_agent_sibling_survives(self):
+        """A sibling agent in the viewer's window survives the pane kill."""
         self._freeze()
         self.tmux.panes["%2"] = {
             "session_name": "aitasks", "window_name": "agent-pick-1705",
@@ -3771,12 +3809,20 @@ class DropVerbTests(_FreezeTestCase):
         # sweep retires it too (t2088) — in its own guarded dispatch.
         self.assertNotIn("%8", self.tmux.panes)
 
-    def test_the_last_agent_collapses_the_window(self):
+    def test_the_last_agent_is_a_pane_kill_never_a_window_kill(self):
+        """Even alone in its window the viewer goes by `kill-pane` (t2495).
+
+        The window closes with its last pane; a minimonitor left alone closes
+        itself. `kill-window` chosen from a count read before the dispatch is
+        what let a pane joined in between die with the window.
+        """
         self._freeze()
         self.tmux.calls.clear()
         self.assertEqual(agent_freeze.drop_record(self.rid),
                          f"DROPPED:{self.rid}")
-        self.assertEqual(len(self.tmux.calls_of("kill-window")), 1)
+        self.assertEqual(self.tmux.calls_of("kill-window"), [])
+        self.assertEqual(self.tmux.calls_of("kill-pane"),
+                         [["kill-pane", "-t", AGENT_PANE]])
 
     def _scratchpad_sibling(self, target: str) -> None:
         self.tmux.panes["%2"] = {
@@ -3790,21 +3836,22 @@ class DropVerbTests(_FreezeTestCase):
             "@aitask_scratchpad_target": target,
         }
 
-    def test_a_bound_scratchpad_is_not_a_real_sibling(self):
+    def test_a_bound_scratchpad_goes_with_the_viewer(self):
         """A scratchpad bound to the stand-in is a helper (t2073_3).
 
-        It must not hold the window open the way a real sibling agent does, so
-        dropping the last agent still collapses the window.
+        It must not outlive the viewer: the helper sweep retires it, in its own
+        guarded dispatch, after the viewer's pane kill (t2088, t2495).
         """
         self._freeze()
         self._scratchpad_sibling(AGENT_PANE)
         self.tmux.calls.clear()
         self.assertEqual(agent_freeze.drop_record(self.rid),
                          f"DROPPED:{self.rid}")
-        self.assertEqual(len(self.tmux.calls_of("kill-window")), 1)
+        self.assertEqual(self.tmux.calls_of("kill-window"), [])
+        self.assertNotIn("%2", self.tmux.panes)
 
     def test_negative_control_an_unbound_pad_twin_is_a_real_sibling(self):
-        """The same pane with no target keeps the window — the field is what decides."""
+        """The same pane with no target survives — the field is what decides."""
         self._freeze()
         self._scratchpad_sibling("")
         self.tmux.calls.clear()
@@ -4324,6 +4371,9 @@ class _CloseCase(_FreezeTestCase):
 
     def setUp(self) -> None:
         super().setUp()
+        # The stateful fake models sessions: the REAL keepalive runs here.
+        self._patch(agent_frozen_ops, "keepalive_start", _REAL_KEEPALIVE_START)
+        self._patch(agent_frozen_ops, "keepalive_stop", _REAL_KEEPALIVE_STOP)
         for var in ("AITASKS_CLOSE_FAIL_AT", "AITASKS_CLOSE_NO_KEEPALIVE",
                     "AITASKS_CLOSE_KEEPALIVE_SECS"):
             os.environ.pop(var, None)
@@ -4737,6 +4787,222 @@ class CloseKeepaliveTests(_CloseCase):
                          "the keepalive is gone; the viewer's session stays")
 
 
+class DropKeepaliveTests(_CloseCase):
+    """drop's own keepalive and pane-only kill on the stateful fake (t2495).
+
+    drop runs as a detached `run-shell -b` job; when its kill empties the
+    server, tmux exits and takes the job with it before the store write. The
+    fake cannot kill a job, so it asserts the MECHANISM: the keepalive is up
+    across the kill and the store write, and is removed last. Without it the
+    fake server is gone after the kill and the strict verification fails the
+    drop closed — the same deterministic outcome the live control asserts.
+    """
+
+    VIEWER2 = "%2"
+
+    def drop(self, rid=None, **kw):
+        return agent_freeze.drop_record(rid or self.rid, **kw)
+
+    def make_last_window(self):
+        for pane in (self.bystander, self.mm):
+            self.world._v_kill_pane(["kill-pane", "-t", pane])
+
+    def assert_kept(self, rid=None):
+        rec = self.store.sf.by_id(rid or self.rid)
+        self.assertIsNotNone(rec, "the record survives")
+        self.assertEqual("", rec.op_nonce, "and the lease is released")
+
+    def keepalive_sessions(self):
+        return [s["name"] for s in self.world.sessions.values()
+                if s["name"].startswith("_ait_drop_")]
+
+    def viewer_kill(self, pane=VIEWER):
+        return self.log.index(f"tmux if-shell kill-pane -t {pane}")
+
+    def second_record(self) -> str:
+        """Another frozen record whose viewer is alone in its own window."""
+        sf, line = agent_sessions.upsert(
+            self.store.sf, root=str(self.root), window="agent-pick-77",
+            pane=self.VIEWER2, pane_pid=4343, pane_alive=lambda pid: True,
+            operation="pick", task_id="77")
+        rid2 = line.split(":")[1].split("|")[0]
+        sf, line = agent_sessions.freeze_begin(
+            sf, rid2, capture_ansi="", capture_txt="", lines=0,
+            owner_pid=os.getpid())
+        sf, _ = agent_sessions.freeze_commit(
+            sf, rid2, nonce=line.rsplit("|", 1)[1], pane=self.VIEWER2,
+            pane_pid=6161)
+        self.store.sf = sf
+        win2 = self.world.add_window(self.world.add_session("other2"))
+        self.world.add_pane(win2, self.VIEWER2, pane_pid="6161", **{
+            agent_freeze.FROZEN_OPTION: rid2,
+            agent_freeze.STANDIN_READY_OPTION: rid2})
+        return rid2
+
+    # -- (a) the last window ---------------------------------------------------
+
+    def test_last_window_drop_holds_the_server_until_after_the_store_write(self):
+        self.make_last_window()
+        alive_at_store = []
+        self.pauses["drop_pre_store"] = (
+            lambda: alive_at_store.append(self.world.alive))
+        self.assertEqual(f"DROPPED:{self.rid}", self.drop())
+        start = self.log.index("tmux queue new-session")
+        self.assertLess(start, self.viewer_kill(), "keepalive before the kill")
+        self.assertLess(self.viewer_kill(), self.log.index("store drop"))
+        self.assertEqual([True], alive_at_store,
+                         "the server is up for the store write")
+        stop, branch = self.log[-2:]
+        self.assertTrue(stop.startswith("tmux if-shell kill-pane -t %9"),
+                        f"the keepalive stop is the LAST action: {self.log[-2:]}")
+        self.assertEqual("tmux kill-pane", branch, "... and its own branch")
+        self.assertFalse(self.world.alive, "nothing is left on the server")
+        self.assertIsNone(self.rec())
+
+    # -- (b) unconditional ------------------------------------------------------
+
+    def test_keepalive_is_held_even_with_another_pane_on_the_server(self):
+        """No "would this empty the server?" snapshot: see the class docstring."""
+        self.assertEqual(f"DROPPED:{self.rid}", self.drop())
+        self.assertIn("tmux queue new-session", self.log)
+        self.assertEqual([], self.keepalive_sessions(), "and it is removed")
+        self.assertIn(self.bystander, self.world.panes)
+
+    def test_the_bound_drop_holds_one_unconditionally_too(self):
+        self.assertEqual(f"DROPPED:{self.rid}", self.drop(
+            expect_pane=VIEWER, expect_standin_pid=5151))
+        self.assertIn("tmux queue new-session", self.log)
+        self.assertEqual([], self.keepalive_sessions())
+
+    def test_the_keepalive_session_is_named_for_drop(self):
+        names = []
+        real = agent_frozen_ops.keepalive_start
+
+        def _start(*a, **kw):
+            keep = real(*a, **kw)
+            names.append(keep.name)
+            return keep
+
+        self._patch(agent_frozen_ops, "keepalive_start", _start)
+        self.assertEqual(f"DROPPED:{self.rid}", self.drop())
+        self.assertEqual(1, len(names))
+        self.assertTrue(names[0].startswith(f"_ait_drop_{self.rid}_"), names)
+
+    # -- (c) the pre-fix control ------------------------------------------------
+
+    def test_without_the_keepalive_the_last_window_drop_fails_closed(self):
+        os.environ["AITASKS_CLOSE_NO_KEEPALIVE"] = "1"
+        self.make_last_window()
+        line = self.drop()
+        self.assertNotIn("tmux queue new-session", self.log)
+        self.assertEqual(f"DROP_FAILED:{self.rid}|kill:unverified", line)
+        self.assertFalse(self.world.alive, "the kill emptied the server")
+        self.assert_kept()
+        self.assertEqual(VIEWER, self.rec().pane_id)
+        self.assertNotIn("store drop", self.log)
+
+    # -- (d) setup failure ------------------------------------------------------
+
+    def test_a_failed_keepalive_setup_kills_nothing(self):
+        self.world.new_session_rc = 1
+        line = self.drop()
+        self.assertTrue(line.startswith(f"DROP_FAILED:{self.rid}|keepalive:"),
+                        line)
+        self.assertIn(VIEWER, self.world.panes)
+        self.assertNotIn(f"tmux if-shell kill-pane -t {VIEWER}", self.log)
+        self.assert_kept()
+
+    # -- (e) pane only ----------------------------------------------------------
+
+    def test_a_pane_split_into_the_window_before_the_kill_survives(self):
+        split = []
+        self.world.before_dispatch = lambda w: split.append(
+            w.add_pane(self.win, pane_pid="7300"))
+        self.assertEqual(f"DROPPED:{self.rid}", self.drop())
+        self.assertIn(split[0], self.world.panes, "the split pane survives")
+        self.assertIn(self.mm, self.world.panes,
+                      "the minimonitor is left to its own solitude auto-close")
+        self.assertNotIn("kill-window", [c[0] for c in self.world.calls if c])
+
+    def test_a_viewer_moved_beside_a_live_agent_is_killed_alone(self):
+        dest = self.world.add_window(self.sid)
+        agent = self.world.add_pane(dest, pane_pid="7400")
+        self.world.before_dispatch = lambda w: w.move_pane(VIEWER, dest)
+        self.assertEqual(f"DROPPED:{self.rid}", self.drop())
+        self.assertNotIn(VIEWER, self.world.panes)
+        self.assertIn(agent, self.world.panes, "the live agent survives")
+
+    # -- (e3) a declined kill with an unreadable readback -----------------------
+
+    def _declined_with_readback(self, reply):
+        def _decline(w):
+            w.panes[VIEWER][agent_freeze.FROZEN_OPTION] = ""
+            w.display_override[VIEWER] = reply
+
+        self.world.before_dispatch = _decline
+        line = self.drop()
+        self.assertEqual(f"DROP_FAILED:{self.rid}|kill:unverified", line,
+                         "a lenient 'gone' the strict read cannot confirm")
+        self.assertIn(VIEWER, self.world.panes, "the viewer was never killed")
+        self.assert_kept()
+        self.assertNotIn("store drop", self.log)
+
+    def test_declined_kill_then_failed_readback_keeps_everything(self):
+        self._declined_with_readback((1, ""))
+
+    def test_declined_kill_then_malformed_readback_keeps_everything(self):
+        self._declined_with_readback((0, "garbage\n"))
+
+    # -- (f) overlapping drops ---------------------------------------------------
+
+    def _overlap(self):
+        """B runs to completion while A holds its keepalive, then A finishes."""
+        rid2 = self.second_record()
+        self.make_last_window()
+        inner = []
+        self.pauses["drop_keepalive_held"] = lambda: inner.append(
+            self.drop(rid2))
+        outer = self.drop()
+        return rid2, inner[0], outer
+
+    def test_overlapping_last_window_drops_each_hold_their_own_keepalive(self):
+        rid2, inner, outer = self._overlap()
+        self.assertEqual(f"DROPPED:{rid2}", inner)
+        self.assertEqual(f"DROPPED:{self.rid}", outer)
+        self.assertEqual(2, self.log.count("tmux queue new-session"))
+        self.assertFalse(self.world.alive)
+        self.assertIsNone(self.store.sf.by_id(rid2))
+        self.assertIsNone(self.rec())
+
+    def test_control_a_snapshot_keepalive_loses_the_second_drop(self):
+        """Pre-fix control: close's "is this the last window?" snapshot.
+
+        A's snapshot sees B's viewer window, so A holds nothing; B then drops
+        that window inside A's pause, and A's own kill empties the server.
+        """
+        panes = {}
+
+        def _snapshot(record_id, nonce):
+            return agent_freeze._close_keepalive(
+                record_id, nonce, panes[record_id], include_target=True)
+
+        self._patch(agent_freeze, "_drop_keepalive", _snapshot)
+        panes[self.rid] = VIEWER
+        rid2 = None
+        real_second = self.second_record
+
+        def _second():
+            rid = real_second()
+            panes[rid] = self.VIEWER2
+            return rid
+
+        self.second_record = _second
+        rid2, inner, outer = self._overlap()
+        self.assertEqual(f"DROPPED:{rid2}", inner)
+        self.assertEqual(f"DROP_FAILED:{self.rid}|kill:unverified", outer)
+        self.assert_kept()
+
+
 class CloseGrammarTests(_CloseCase):
     def _main(self, *argv):
         out, err = io.StringIO(), io.StringIO()
@@ -4947,8 +5213,10 @@ class BoundDropTests(_CloseCase):
         self.assertNotIn("store drop", self.log, "no store delete")
 
     def kill_dispatches(self):
+        """The viewer kills — not the keepalive's own guarded stop (t2495)."""
         return [c for c in self.world.calls
-                if c and c[0] == "if-shell" and "kill" in c[-1]]
+                if c and c[0] == "if-shell" and "kill" in c[-1]
+                and agent_frozen_ops.KEEPALIVE_OPTION not in c[-2]]
 
     # -- the happy path ------------------------------------------------------
 
@@ -5090,7 +5358,10 @@ class BoundDropTests(_CloseCase):
         self.assert_record_kept()
 
     def test_server_restart_before_readback(self):
-        self.world.on_verb["show-options"] = lambda w: w.restart_server()
+        # Armed at the kill, so the keepalive's own setup read-backs (also
+        # `show-options`, t2495) run on the original server.
+        self.pauses["drop_expect_pre_kill"] = lambda: self.world.on_verb.__setitem__(
+            "show-options", lambda w: w.restart_server())
         line = self.drop()
         self.assertEqual(f"DROP_FAILED:{self.rid}|kill:not-fired:no ack", line)
         self.assert_record_kept()

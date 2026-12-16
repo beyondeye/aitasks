@@ -165,7 +165,8 @@ Press **k**, then confirm at
 
 Dropping deletes the retained capture along with the record, and closes the
 stand-in pane — and any scratchpad bound to it, whose task notes stay on disk
-until the task is archived. It is the only action that discards the record *and* its
+until the task is archived. Other panes in the window stay; a minimonitor left
+alone there closes itself. It is the only action that discards the record *and* its
 transcript while leaving you nothing running.
 
 It is not, however, the only way the capture goes away: a **verified** restore or

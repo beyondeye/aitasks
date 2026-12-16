@@ -51,6 +51,15 @@
 #   9c a close SIGKILLed while holding its keepalive, under inherited
 #      `remain-on-exit on` + `destroy-unattached on`: the keepalive still expires;
 #      control: a keepalive without the local `remain-on-exit off` lingers
+#  10  `drop` of the server's last pane, through the viewer's detached
+#      `run-shell -b` job (t2495): dropped — proven by a STRICT store read with a
+#      sentinel record still present — and the server exits; control without
+#      the keepalive: the record and its location are kept (the drop fails
+#      closed on its strict verification, or dies with the server)
+#  10b a pane split into the viewer's window while the drop holds its
+#      keepalive survives: drop kills the viewer PANE only
+#  10c two drops of the server's last two windows, overlapping: each holds its
+#      own keepalive, both drop; control without: the second is lost
 #
 # Run: bash tests/test_frozen_close_live.sh
 set -uo pipefail
@@ -585,6 +594,184 @@ tm new-session -d -s _ait_ctl -c / "sleep 2" \; \
 sleep 4
 assert_eq "9c control: it lingers as a dead-pane session" "1" \
     "$(tm list-sessions -F '#{session_name}' | grep -c '^_ait_ctl$')"
+
+# --- 10 ---------------------------------------------------------------------------
+# `drop` (t2495). The viewer's `k` sends `drop <id>` as a detached `run-shell -b`
+# job, exactly like `q`'s close. The fixture companion is a bare `sleep` that,
+# unlike the real minimonitor, never closes itself once alone — and drop kills
+# the viewer PANE only — so each case removes it to make the viewer the server's
+# last pane.
+
+# shellcheck source=../.aitask-scripts/lib/python_resolve.sh
+. "$PROJECT_DIR/.aitask-scripts/lib/python_resolve.sh"
+PYTHON_BIN="$(require_ait_python)"
+
+# strict_state <id> — absent | present | unreadable, from the STRICT reader.
+# Never `store show` / `store list`: a missing or blank store lists as empty.
+strict_state() {
+    PYTHONPATH="$PROJECT_DIR/.aitask-scripts/lib" "$PYTHON_BIN" - "$1" <<'PY'
+import sys
+import agent_sessions
+status, rec = agent_sessions.read_record_strict(sys.argv[1])
+print("unreadable" if status != "ok" else ("absent" if rec is None else "present"))
+PY
+}
+
+# record_dropped <label> <id> — absent from a READABLE store that still holds
+# the untouched SENTINEL record.
+record_dropped() {
+    assert_eq "$1: the record is gone (strict read)" "absent" "$(strict_state "$2")"
+    assert_eq "$1: the sentinel record is still there" "present" \
+        "$(strict_state "$SENTINEL")"
+}
+
+server_state() { tm has-session 2>/dev/null && echo alive || echo gone; }
+
+wait_server_gone() {
+    local i=0
+    while tm has-session 2>/dev/null && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
+}
+
+# job <name> <drop args…> — the viewer's detached `run-shell -b` drop, through a
+# wrapper that records its pid and execs (so the pid is the coordinator's).
+# Extra environment for the coordinator comes from the JOB_ENV array.
+job() {
+    local name="$1"; shift
+    local script="$FIXTURE_DIR/job_$name.sh" kv a
+    rm -f "$FIXTURE_DIR/job_$name.pid" "$FIXTURE_DIR/job_$name.out"
+    {
+        echo '#!/bin/sh'
+        echo "echo \$\$ > '$FIXTURE_DIR/job_$name.pid'"
+        printf 'exec env'
+        for kv in "${JOB_ENV[@]}"; do printf " '%s'" "$kv"; done
+        printf " '%s' drop" "$FROZEN_SH"
+        for a in "$@"; do printf " '%s'" "$a"; done
+        printf " >'%s' 2>&1\n" "$FIXTURE_DIR/job_$name.out"
+    } > "$script"
+    chmod +x "$script"
+    tm run-shell -b "$script"
+}
+
+job_pid() {
+    local i=0
+    while [ ! -s "$FIXTURE_DIR/job_$1.pid" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+    cat "$FIXTURE_DIR/job_$1.pid" 2>/dev/null
+}
+
+job_done() {     # <name> — wait until the coordinator process has exited
+    local pid i=0
+    pid="$(job_pid "$1")"
+    while [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [ "$i" -lt 300 ]; do
+        sleep 0.1; i=$((i + 1))
+    done
+}
+
+job_out() { cat "$FIXTURE_DIR/job_$1.out" 2>/dev/null; }
+
+# last_pane_server <id> — case 9's server, minus the stub companion.
+last_pane_server() {
+    last_window_server "$1"
+    tm kill-pane -t "$MM"
+}
+
+SENTINEL="$(seed sentinel)"
+
+section "10: drop of the server's last pane"
+id10="$(seed drop10)"
+last_pane_server "$id10"
+assert_eq "10: the viewer is the server's only pane" "1" \
+    "$(tm list-panes -a | wc -l | tr -d ' ')"
+JOB_ENV=()
+job d10 "$id10"
+wait_server_gone
+job_done d10
+assert_eq "10: the server exited" "gone" "$(server_state)"
+record_dropped "10" "$id10"
+assert_eq "10: the capture is removed" "gone" \
+    "$([ -e "$AITASKS_FROZEN_DIR/$id10" ] && echo present || echo gone)"
+# The `DROPPED:` line itself may be lost: the server's exit, right after the
+# keepalive stop, can take the job before it prints. The store is the evidence.
+
+section "10 control: without the keepalive"
+id10c="$(seed drop10c)"
+last_pane_server "$id10c"
+JOB_ENV=(AITASKS_CLOSE_NO_KEEPALIVE=1)
+job d10c "$id10c"
+wait_server_gone
+job_done d10c
+# Deterministic: a job that outlives the server reads `unknown` on its strict
+# verification and fails closed; one that dies with it never writes.
+assert_eq "10 control: the record is kept" "present" "$(strict_state "$id10c")"
+assert_eq "10 control: with its location" "$VIEWER" "$(record_field "$id10c" pane_id)"
+assert_eq "10 control: no DROPPED line" "" "$(job_out d10c | grep '^DROPPED:' || true)"
+sleep 2      # a lease that died with the job: past the stale-lease grace
+
+# --- 10b --------------------------------------------------------------------------
+section "10b: a pane split into the viewer's window mid-drop survives"
+id10b="$(seed drop10b)"
+last_pane_server "$id10b"
+JOB_ENV=(AITASKS_FROZEN_PAUSE_AT=drop_keepalive_held)
+job d10b "$id10b"
+pid10b="$(job_pid d10b)"
+wait_stopped "$pid10b"
+assert_eq "10b: the drop holds its keepalive" "1" \
+    "$(tm list-sessions -F '#{session_name}' | grep -c "^_ait_drop_${id10b}_")"
+split="$(tm split-window -d -t "$VIEWER" -P -F '#{pane_id}' "sleep 1000")"
+kill -CONT "$pid10b"
+job_done d10b
+assert_eq "10b: dropped" "DROPPED:$id10b" "$(job_out d10b)"
+assert_eq "10b: the viewer is gone" "gone" "$(gone "$VIEWER")"
+assert_eq "10b: the split pane survives" "present" "$(gone "$split")"
+assert_eq "10b: no keepalive left" "0" \
+    "$(tm list-sessions -F '#{session_name}' | grep -c '^_ait_drop_')"
+record_dropped "10b" "$id10b"
+
+# --- 10c --------------------------------------------------------------------------
+# Two drops whose viewers are the server's only two windows, both past their
+# keepalive decision before either kills. A "would this empty the server?"
+# snapshot would let both skip it — each sees the other's window — and the
+# second kill would take the server down before its store write.
+
+# two_viewer_server <idA> <idB> — each viewer alone in its own window.
+two_viewer_server() {
+    last_pane_server "$1"
+    open_viewer "$2" >/dev/null
+}
+
+overlap() {   # <tag> <idA> <idB> — both jobs paused at the keepalive, A then B
+    local tag="$1" a="$2" b="$3" pa pb i=0
+    JOB_ENV=(AITASKS_FROZEN_PAUSE_AT=drop_keepalive_held "${OVERLAP_ENV[@]}")
+    job "${tag}a" "$a"
+    pa="$(job_pid "${tag}a")"; wait_stopped "$pa"
+    job "${tag}b" "$b"
+    pb="$(job_pid "${tag}b")"; wait_stopped "$pb"
+    kill -CONT "$pa"
+    job_done "${tag}a"
+    kill -CONT "$pb"
+    wait_server_gone
+    job_done "${tag}b"
+}
+
+section "10c: two overlapping drops of the last two windows"
+id10ca="$(seed drop10ca)"; id10cb="$(seed drop10cb)"
+two_viewer_server "$id10ca" "$id10cb"
+assert_eq "10c: two windows, one viewer each" "2" "$(tm list-panes -a | wc -l | tr -d ' ')"
+OVERLAP_ENV=()
+overlap o "$id10ca" "$id10cb"
+assert_eq "10c: the server exited" "gone" "$(server_state)"
+record_dropped "10c A" "$id10ca"
+record_dropped "10c B" "$id10cb"
+
+section "10c control: without the keepalive"
+id10cx="$(seed drop10cx)"; id10cy="$(seed drop10cy)"
+two_viewer_server "$id10cx" "$id10cy"
+OVERLAP_ENV=(AITASKS_CLOSE_NO_KEEPALIVE=1)
+overlap x "$id10cx" "$id10cy"
+assert_eq "10c control: the first drop still lands" "absent" "$(strict_state "$id10cx")"
+assert_eq "10c control: the second is lost — record kept" "present" \
+    "$(strict_state "$id10cy")"
+assert_eq "10c control: no DROPPED line for it" "" \
+    "$(job_out xb | grep '^DROPPED:' || true)"
 
 assert_counters_load
 echo

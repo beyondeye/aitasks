@@ -270,6 +270,72 @@ class BareDropArgvTests(unittest.TestCase):
 # -- startup evidence ----------------------------------------------------------
 
 
+class DropOutcomePollTests(unittest.TestCase):
+    """The monitors' detached-drop poll reads the store STRICTLY (t2495).
+
+    Through `SessionsView` an unreadable store was an empty one, so the
+    record read as gone and the toast said "dropped" for a drop that may never
+    have happened. Driven over REAL store files, as the poll reads them.
+    """
+
+    def setUp(self):
+        import tempfile
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.store = Path(self._tmp.name) / "agent_sessions.json"
+        env = ms.agent_sessions.SESSIONS_ENV
+        prev = os.environ.get(env)
+        os.environ[env] = str(self.store)
+        self.addCleanup(lambda: os.environ.pop(env, None) if prev is None
+                        else os.environ.__setitem__(env, prev))
+
+    def _poll(self, ticks_n):
+        app = ma.MonitorApp.__new__(ma.MonitorApp)
+        toasts = []
+        app.notify = lambda message, **kw: toasts.append(message)
+        app.call_later = lambda *a, **k: None
+        ticks = []
+        app.set_interval = lambda interval, fn: (
+            ticks.append(fn) or SimpleNamespace(stop=lambda: None))
+        app._poll_frozen_outcome(RID)
+        for _ in range(ticks_n):
+            ticks[0]()
+        return toasts
+
+    def _ceiling_ticks(self):
+        # Exactly the ticks that reach the ceiling: the fake timer cannot stop.
+        return round(ms.agent_sessions.DROP_OBSERVE_CEILING
+                     / ms._FROZEN_POLL_INTERVAL)
+
+    def _assert_pending_then_unknown(self):
+        self.assertEqual([], self._poll(5))
+        toasts = self._poll(self._ceiling_ticks())
+        self.assertEqual(1, len(toasts))
+        self.assertIn("unknown", toasts[0])
+        self.assertNotIn("dropped", toasts[0])
+
+    def test_malformed_store_is_not_a_drop(self):
+        self.store.write_text("{not json")
+        self._assert_pending_then_unknown()
+
+    def test_invalid_bytes_are_not_a_drop(self):
+        self.store.write_bytes(b"\xff\xfe{")
+        self._assert_pending_then_unknown()
+
+    def test_a_missing_store_is_not_a_drop(self):
+        self._assert_pending_then_unknown()
+
+    def test_a_blank_store_is_not_a_drop(self):
+        self.store.write_text("")
+        self._assert_pending_then_unknown()
+
+    def test_a_readable_empty_store_is_the_drop(self):
+        self.store.write_text('{"version": 1, "sessions": []}')
+        toasts = self._poll(1)
+        self.assertEqual(1, len(toasts))
+        self.assertIn("dropped", toasts[0])
+
+
 class StartupEvidenceTests(unittest.TestCase):
     TICKS = int(ms._STARTUP_DWELL / ms._STARTUP_SAMPLE)
 

@@ -235,6 +235,28 @@ class DropVerdictTests(unittest.TestCase):
                                         pid_alive=lambda pid: False),
             (True, "drop failed — record kept", True))
 
+    def test_an_unreadable_store_is_never_a_drop(self):
+        """t2495: read through `SessionsView`, an unreadable store was an EMPTY
+        one — `rec is None` — and so "dropped". The strict status says nothing
+        about the record: wait, and at the ceiling report the outcome unknown."""
+        for elapsed in (0.0, DROP_GRACE, agent_sessions.DROP_OBSERVE_CEILING - 0.01):
+            self.assertEqual(
+                agent_sessions.drop_verdict(None, elapsed, drop_grace=DROP_GRACE,
+                                            status="unreadable"),
+                (False, "", False), elapsed)
+        done, message, warn = agent_sessions.drop_verdict(
+            None, agent_sessions.DROP_OBSERVE_CEILING, drop_grace=DROP_GRACE,
+            status="unreadable")
+        self.assertEqual((done, warn), (True, True))
+        self.assertIn("unknown", message)
+        self.assertNotIn("dropped", message)
+
+    def test_the_default_status_is_ok(self):
+        self.assertEqual(
+            agent_sessions.drop_verdict(None, 0.0, drop_grace=DROP_GRACE),
+            agent_sessions.drop_verdict(None, 0.0, drop_grace=DROP_GRACE,
+                                        status="ok"))
+
     def test_the_ceiling_exceeds_the_drop_harvest_budget(self):
         sys.path.insert(0, str(PROJECT_DIR / ".aitask-scripts"))
         import agent_freeze

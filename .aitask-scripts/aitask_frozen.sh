@@ -62,9 +62,10 @@
 # in, so a child of that pane would be killed mid-transaction — leaving a
 # `restoring` record for reconcile to clean up and, to the user, a dead pane.
 # `run-shell -b` is a detached tmux server job and outlives the respawn
-# (measured, t1705_1). When the panes `close` removes are the server's LAST, the
-# server would exit before the job saves the record, so `close` holds a
-# short-lived `_ait_close_*` keepalive session until it has (t2462_1).
+# (measured, t1705_1). When the panes `close` or `drop` removes are the server's
+# LAST, the server would exit before the job saves the record, so `close` holds a
+# short-lived `_ait_close_*` keepalive session until it has (t2462_1), and `drop`
+# an `_ait_drop_*` one on every kill (t2495).
 #
 # Three engines, dispatched HERE rather than inside one module: `restore` execs
 # `lib/agent_restore.py`, `gone` / `reopen` / `companions` / `census` exec

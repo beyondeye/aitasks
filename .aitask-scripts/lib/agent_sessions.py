@@ -471,8 +471,10 @@ def _parse(text: str) -> SessionsFile:
     """Parse store JSON, raising :class:`MalformedSessionsError` on anything odd."""
     try:
         data = json.loads(text)
-    except ValueError as exc:
-        raise MalformedSessionsError(f"invalid JSON: {exc}") from exc
+    except (ValueError, RecursionError) as exc:
+        # RecursionError: deeply nested input exhausts the parser (t2495). It
+        # is corruption like any other, not a crash in every reader.
+        raise MalformedSessionsError(f"invalid JSON: {exc!s:.200}") from exc
     if not isinstance(data, dict):
         raise MalformedSessionsError("top level is not an object")
 
@@ -504,6 +506,15 @@ def _parse(text: str) -> SessionsFile:
         seen.add(rid)
 
         root = _need_str(entry, "root", allow_empty=False)
+        # Canonicalize on read too: an entry hand-edited with a symlinked path
+        # must still match a strictly-resolved lookup. A string JSON can carry
+        # but no path can (an escaped NUL, a lone surrogate) makes realpath
+        # raise ValueError / UnicodeEncodeError — corruption at this field's
+        # boundary, never an exception out of every reader (t2495).
+        try:
+            root = os.path.realpath(root)
+        except ValueError as exc:
+            raise MalformedSessionsError(f"bad 'root' in entry {rid!r}") from exc
         window = _need_str(entry, "window", allow_empty=False)
 
         state = entry.get("state", STATE_LIVE)
@@ -546,9 +557,7 @@ def _parse(text: str) -> SessionsFile:
         records.append(
             SessionRecord(
                 id=rid,
-                # Canonicalize on read too: an entry hand-edited with a
-                # symlinked path must still match a strictly-resolved lookup.
-                root=os.path.realpath(root),
+                root=root,
                 window=window,
                 window_slot=_need_int(entry, "window_slot"),
                 pane_id=_need_str(entry, "pane_id"),
@@ -1856,6 +1865,7 @@ def drop_verdict(
     drop_grace: float,
     ceiling: float = DROP_OBSERVE_CEILING,
     pid_alive=None,
+    status: str = "ok",
 ) -> tuple[bool, str, bool]:
     """What a dispatched drop has done so far: ``(done, message, warn)``.
 
@@ -1870,7 +1880,16 @@ def drop_verdict(
       which can take far longer than `drop_grace`), until ``ceiling``;
     * not leased once `drop_grace` has passed -> finished without dropping:
       every refusal path of `drop_record` releases its lease first.
+
+    ``status`` is :func:`read_drop_record_strict`'s (t2495). An ``"unreadable"``
+    store says nothing about the record — read through `SessionsView` it was
+    an empty store, and so "dropped" — so it is not done until ``ceiling``,
+    which reports the outcome as unknown.
     """
+    if status != "ok":
+        if elapsed >= ceiling:
+            return True, "drop outcome unknown — sessions store unreadable", True
+        return False, "", False
     if rec is None:
         return True, "dropped — capture removed", False
     alive = pid_alive or _pid_alive
@@ -1882,6 +1901,38 @@ def drop_verdict(
     if elapsed >= drop_grace:
         return True, "drop failed — record kept", True
     return False, "", False
+
+
+def read_drop_record_strict(
+    record_id: str, path: str | os.PathLike | None = None,
+) -> "tuple[str, SessionRecord | None]":
+    """``("ok", rec | None)`` or ``("unreadable", None)`` — the DROP poll's read.
+
+    Stricter than :func:`read_record_strict` (close's reader, whose contract
+    keeps a missing store a readable empty one) in exactly one way: a MISSING
+    or BLANK store is ``"unreadable"`` too (t2495). A drop is observed only by
+    its record disappearing, and the poll starts from a store that held the
+    record; :func:`dump` always writes a full document — an emptied store is
+    ``{"sessions": []}``, never a blank or absent file — so neither state can
+    mean "dropped", and reading either as an empty store would report a drop
+    that never happened. Never raises.
+    """
+    target = sessions_path(path)
+    try:
+        raw = target.read_bytes()
+    except OSError:                       # missing, a directory, unreadable
+        return "unreadable", None
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return "unreadable", None
+    if not text.strip():
+        return "unreadable", None
+    try:
+        sf = _parse(text)
+    except MalformedSessionsError:
+        return "unreadable", None
+    return "ok", sf.by_id(record_id)
 
 
 #: How long a viewer watches a close whose record is still leased by a live

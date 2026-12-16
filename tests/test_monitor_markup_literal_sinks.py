@@ -867,11 +867,9 @@ def _verdict_toast():
         ticks = []
         app.set_interval = lambda interval, fn: ticks.append(fn)
 
-        class View:
-            def by_id(self, record_id): return None
-            def invalidate(self): pass
-
-        with patch.object(ms.agent_sessions, "SessionsView", View):
+        # The poll reads strictly (t2495): a readable store without the record.
+        with patch.object(ms.agent_sessions, "read_drop_record_strict",
+                          lambda record_id, path=None: ("ok", None)):
             app._poll_frozen_outcome("rec-1")
             ticks[0]()
         return app.notify.calls
