@@ -18,6 +18,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from contextlib import suppress
 from pathlib import Path
 from unittest.mock import patch
 
@@ -360,6 +361,157 @@ class TestRunAsyncContract(unittest.TestCase):
         self.assertIsNotNone(procs[0].returncode, "child not reaped")
         with self.assertRaises(ProcessLookupError):
             os.kill(procs[0].pid, 0)
+
+    def _run_cleanup_scenario(self, scenario):
+        # A stuck gateway can survive cancellation in both fixture teardown
+        # and asyncio.run() shutdown. Bound the whole test from outside its loop.
+        runner = (
+            "import runpy, sys\n"
+            "case = runpy.run_path(sys.argv[1])['TestRunAsyncContract']()\n"
+            "getattr(case, sys.argv[2])()\n"
+        )
+        try:
+            result = subprocess.run(
+                [sys.executable, "-c", runner, str(Path(__file__).resolve()), scenario.__name__],
+                capture_output=True, text=True, timeout=8,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise self.failureException(
+                f"Cleanup scenario exceeded its {error.timeout}-second process timeout"
+            ) from None
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    async def _check_cleanup(
+        self, command, *, cancel_command=False, cancel_cleanup=False,
+        prepare_stdout=None, pass_fds=(),
+    ):
+        client = TmuxClient(socket_args=[])
+        client._launch = lambda args: (command, {})
+        communicating = asyncio.Event()
+        waiting = asyncio.Event()
+        release_wait = asyncio.Event()
+        reaped = asyncio.Event()
+        if not cancel_cleanup:
+            release_wait.set()
+        proc = original_wait = stdout_transport = None
+        real_exec = asyncio.create_subprocess_exec
+
+        async def spawn(*argv, **kwargs):
+            nonlocal proc, original_wait, stdout_transport
+            proc = await real_exec(*argv, limit=1024, pass_fds=pass_fds, **kwargs)
+            original_wait = proc.wait
+            stdout_transport = proc._transport.get_pipe_transport(1)
+            if prepare_stdout is not None:
+                await prepare_stdout(proc)
+
+            async def stalled_communicate():
+                communicating.set()
+                await asyncio.Future()
+
+            async def observed_wait():
+                waiting.set()
+                await release_wait.wait()
+                returncode = await original_wait()
+                reaped.set()
+                return returncode
+
+            proc.communicate = stalled_communicate
+            proc.wait = observed_wait
+            return proc
+
+        with patch.object(asyncio, "create_subprocess_exec", spawn):
+            task = asyncio.create_task(
+                client.run_async(["x"], timeout=30 if cancel_command else 0.05)
+            )
+            try:
+                await asyncio.wait_for(communicating.wait(), timeout=2)
+                if cancel_command:
+                    task.cancel("command cancelled")
+                if cancel_cleanup:
+                    await asyncio.wait_for(waiting.wait(), timeout=2)
+                    task.cancel("cleanup cancelled")
+                    await asyncio.sleep(0)
+                    self.assertFalse(task.done(), "gateway exited during the reap")
+                    release_wait.set()
+                done, _ = await asyncio.wait({task}, timeout=2)
+                self.assertIn(task, done, "gateway hung waiting for the child")
+                if cancel_cleanup:
+                    message = "command cancelled" if cancel_command else "cleanup cancelled"
+                    with self.assertRaisesRegex(asyncio.CancelledError, message):
+                        task.result()
+                else:
+                    self.assertEqual(task.result(), (-1, ""))
+                self.assertTrue(reaped.is_set(), "gateway returned before the reap")
+                self.assertIsNotNone(proc.returncode)
+                self.assertTrue(stdout_transport.is_closing())
+            finally:
+                release_wait.set()
+                if proc is not None:
+                    with suppress(ProcessLookupError):
+                        proc.kill()
+                    stdout_transport.close()
+                    await asyncio.wait_for(original_wait(), timeout=2)
+                if not task.done():
+                    task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    def test_second_cancellation_waits_for_reap(self):
+        self._run_cleanup_scenario(self._second_cancellation)
+
+    def _second_cancellation(self):
+        asyncio.run(self._check_cleanup(
+            ["sleep", "30"], cancel_command=True, cancel_cleanup=True,
+        ))
+
+    def test_cancellation_during_timeout_waits_for_reap(self):
+        self._run_cleanup_scenario(self._cancellation_during_timeout)
+
+    def _cancellation_during_timeout(self):
+        asyncio.run(self._check_cleanup(["sleep", "30"], cancel_cleanup=True))
+
+    def test_timeout_reaps_child_with_paused_stdout(self):
+        self._run_cleanup_scenario(self._paused_stdout_timeout)
+
+    def _paused_stdout_timeout(self):
+        async def wait_for_pause(proc):
+            while not proc.stdout._paused:
+                await asyncio.sleep(0.001)
+
+        writer = "import os; os.write(1, b'x' * (1024 * 1024))"
+        asyncio.run(self._check_cleanup(
+            [sys.executable, "-c", writer], prepare_stdout=wait_for_pause,
+        ))
+
+    def test_timeout_reaps_child_while_descendant_holds_stdout(self):
+        self._run_cleanup_scenario(self._inherited_stdout_timeout)
+
+    def _inherited_stdout_timeout(self):
+        release_read, release_write = os.pipe()
+        holder_pid = None
+
+        async def read_holder_pid(proc):
+            nonlocal holder_pid
+            holder_pid = int(await proc.stdout.readline())
+
+        launcher = """
+import subprocess, sys, time
+fd = int(sys.argv[1])
+holder = subprocess.Popen(
+    [sys.executable, "-c", "import os, sys; os.read(int(sys.argv[1]), 1)", str(fd)],
+    pass_fds=(fd,),
+)
+print(holder.pid, flush=True)
+time.sleep(30)
+"""
+        try:
+            asyncio.run(self._check_cleanup(
+                [sys.executable, "-c", launcher, str(release_read)],
+                prepare_stdout=read_holder_pid, pass_fds=(release_read,),
+            ))
+            os.kill(holder_pid, 0)
+        finally:
+            os.close(release_read)
+            os.close(release_write)
 
 
 class TestMonitorSubprocessRun(unittest.TestCase):

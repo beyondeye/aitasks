@@ -798,11 +798,9 @@ class TmuxClient:
         """Async sibling of :meth:`run`. Same ``(rc, stdout)`` contract.
 
         ``(-1, "")`` on ``FileNotFoundError`` / ``OSError`` / timeout. On timeout
-        the child is killed and reaped before returning. On cancellation the
-        child is killed and reaped too, then the ``CancelledError`` propagates:
-        a caller cancelled mid-command (a server ``close()`` cancelling its tick)
-        must not leave a tmux client running behind it (t2522). The async
-        fallback for :meth:`run_async_via_control`.
+        or cancellation the child is killed and reaped. Cancellation during
+        cleanup propagates only after the wait for the child completes. The
+        async fallback for :meth:`run_async_via_control`.
         """
         argv, extra = self._launch(args)
         try:
@@ -818,21 +816,26 @@ class TmuxClient:
             stdout_bytes, _ = await asyncio.wait_for(
                 proc.communicate(), timeout=timeout
             )
-        except asyncio.TimeoutError:
+        except (asyncio.TimeoutError, asyncio.CancelledError) as error:
+            cancellation = error if isinstance(error, asyncio.CancelledError) else None
             with contextlib.suppress(ProcessLookupError):
                 proc.kill()
+            # Output is discarded on this path. Closing our end lets wait()
+            # finish even if stdout is paused or a descendant holds it open.
+            stdout_transport = proc._transport.get_pipe_transport(1)
+            if stdout_transport is not None:
+                stdout_transport.close()
             with contextlib.suppress(Exception):
-                await proc.wait()
+                while True:
+                    try:
+                        await proc.wait()
+                        break
+                    except asyncio.CancelledError as cancelled:
+                        if cancellation is None:
+                            cancellation = cancelled
+            if cancellation is not None:
+                raise cancellation
             return (-1, "")
-        except asyncio.CancelledError:
-            # Kill first, so a second cancellation arriving during the reap
-            # still leaves the child dead; the reap is best-effort for the
-            # same reason. Then propagate: the cancellation is the caller's.
-            with contextlib.suppress(ProcessLookupError):
-                proc.kill()
-            with contextlib.suppress(BaseException):
-                await proc.wait()
-            raise
         return (proc.returncode or 0, decode_tmux_output(stdout_bytes))
 
     def spawn(self, args: list[str], **popen_kwargs) -> subprocess.Popen:
