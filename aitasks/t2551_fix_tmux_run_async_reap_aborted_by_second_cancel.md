@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
@@ -13,8 +15,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2034
 followup_kind: upstream_defect
+implemented_with: codex/gpt6_2_sol
 created_at: 2026-12-16 09:28
-updated_at: 2026-12-16 09:42
+updated_at: 2026-12-16 12:27
 ---
 
 ## Origin
@@ -60,3 +63,10 @@ re-raise one `CancelledError`. Add a test that cancels a `run_async` call twice
 reaped before the task finishes. A pre-fix control should fail it.
 `tests/test_monitor_status_server.py::OptionsDeadlineTests::test_close_during_the_reap_waits_for_it`
 shows the observed-reap pattern.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-16T10:27:05Z status=pass attempt=1 type=human
+>
+> Note: approval:32bb230fa8694046be2954e639ab2957:b28705f6b2216228
