@@ -335,13 +335,20 @@ offer the close-engine follow-up for the overlap exposure.
   `_poll_frozen_outcome`) read through `read_record_strict`. Docs updated:
   framework-session.md `drop` row and the frozenagent how-to.
 - **Deviations from plan:**
-  - `read_record_strict` already existed (t2462_2, close's reader), returning
-    `("ok"|"unreadable", rec)`, so it was reused rather than forked. It keeps
-    its contract: a missing or blank store is a readable empty store.
-    `drop_verdict` takes `status=` (matching `close_verdict`) instead of
-    `readable=`. Its unreadable cases were all exceptions escaping `_parse`;
-    they are fixed there, so `load` / `load_safe` / every strict reader
-    benefit.
+  - Strict drop read: close's `read_record_strict` (t2462_2) keeps its
+    contract, under which a missing or blank store is a readable empty
+    store. Both drop pollers use a new drop-specific
+    `read_drop_record_strict`, under which missing, blank, decode error and
+    malformed are all `"unreadable"`. That is sound because `dump` always
+    writes a full document and never removes the file.
+    - A first version reused close's reader, so a store deleted or emptied
+      after dispatch toasted "dropped". Review round 1 at Step 8 caught it.
+    - Tests cover missing, blank and readable-empty stores through BOTH
+      polling paths, on real files. A negative control (close's reader
+      swapped back in) fails all 4 missing/blank tests.
+    - `drop_verdict` takes `status=` (matching `close_verdict`).
+    - The parser escapes (RecursionError, invalid `root`) are fixed in
+      `_parse`, so `load`, `load_safe` and every strict reader benefit.
   - `pane_facts` (agent_frozen_ops.py): a gone pane now returns `{}` as its
     docstring promises. Real tmux (measured, 3.8a) answers a gone target with
     rc 0 and empty fields, not rc 1. Making the scripted fake faithful exposed
@@ -361,8 +368,21 @@ offer the close-engine follow-up for the overlap exposure.
     isolation and the whole file passed on rerun. It is a close-path timer
     test, which this change does not touch.
   - `test_frozen_agents_acceptance.sh` and `test_scratchpad_spawn_live.sh`
-    refuse to run inside tmux (raw `pane-died` hook), so they were not run
-    from the agent's pane.
+    refuse to run inside tmux or while `-L ait` is alive (raw `pane-died`
+    hook). Both were run in a clean environment that satisfies the guard: an
+    unprivileged private mount namespace (`unshare -rm`) with a fresh tmpfs
+    `/tmp`, and `TMUX`/`TMUX_PANE` unset. No host socket is reachable there,
+    even by raw `tmux`.
+    - `test_scratchpad_spawn_live.sh`: ALL TESTS PASSED.
+    - `test_frozen_agents_acceptance.sh`: drop cases 10a/10b pass. Each run
+      had 5–7 failures (152–155/159–160 passed), all in freeze/restore
+      pause-seam probes found via `pgrep` (B, 6a, 7, 8; the set varies per
+      run), probe C1's `stat` permission parse (deterministic in the
+      namespace), and the 180 s budget (186–203 s at load average 12–45).
+    - The same classes fail on an unchanged `HEAD` export in the same
+      namespace (154/159, probe B, C1×2, 7, 8), so they are environmental,
+      not t2495 regressions. A fully green acceptance run still needs a
+      normal non-tmux terminal on an idle box.
 - **Key decisions:** pane-only kill for the bare drop (t2528's rule) instead
   of the earlier `window_id` + `window_panes`-guarded `kill-window`. This
   removes the join-race class entirely. The keepalive is unconditional, because
