@@ -20,3 +20,37 @@ This task is handled by the manual-verification module: run
 interactive checklist runner. Each item below must reach a
 terminal state (Pass / Fail / Skip) before the task can be
 archived; Defer is allowed but creates a carry-over task.
+
+## Verification Checklist
+
+- [ ] [t2524_1] `python3 -m pytest tests/test_plain_words_store.py`, which covers the cases listed under child 1
+- [ ] [t2524_1] `bash tests/test_archive_plain_words_prune.sh`
+- [ ] [t2524_1] `bash tests/test_setup_git.sh`
+- [ ] [t2524_1] shellcheck
+- [ ] [t2524_1] the allowlist audit
+- [ ] [t2524_2] `aitask_skill_verify.sh` and the regenerated goldens for all three agents
+- [ ] [t2524_2] the live runs under Codex (`e`) and Claude (`E`) described in child 2
+- [ ] [t2524_2] a no-plan record, then a draft appears on the followed screen, then `>t` reports it out of date and `aitask_plain_words.sh show <id>` returns `stale` with `plan_appeared`. This checks the shared reader verdict, not a TUI
+- [ ] [t2524_2] a followed agent whose plan exists only on screen: `>tr` saves a description whose approach paragraph reflects that plan, with `PLAN_SOURCE:capture`. Then revise one step of that on-screen plan; the next `>t` reports `plan_changed`, and `show` agrees
+- [ ] [t2524_2] **readback agreement:** — edit the task file between `inputs` and `save` during a `>tr`: the shadow prints the saved text as out of date (`task_changed`), and `show` reports the same
+- [ ] [t2524_2] **readback agreement:** — change the record between the shadow's `show` and its `observe` (another writer saves first): the shadow reports `OBSERVE_SKIPPED` and prints the other writer's state, not "a plan appeared". Fixture-driven: two sequential CLI calls, no live race needed
+- [ ] [t2524_2] **first-save failure:** on a task with no entry, hold the per-task lock (`flock .aitask-plainwords/.locks/<id>.lock sleep 60` in another pane) during `>t`. The shadow prints the explanation labelled "Not saved — lock busy", and a following `>t` without the lock saves it. Repeat with the store dir made read-only (`chmod a-w`): the label reads "write error"
+- [ ] [t2524_2] **refusal respected:** a `>tr` on a task archived between `inputs` and `save` prints the archived message and no generated text
+- [ ] [t2524_2] **capture recovery end to end through ordinary `>t` requests:** a followed agent with a screen-only plan: 1. `>tr` saves it as a complete capture, then `show` returns `fresh`. 2. Revise one step on screen, then `>t` returns `stale` / `plan_changed`. 3. Restore the original plan text on screen, then `>t` reports `OBSERVE_CONFIRMED`, and `show` returns `fresh`. Repeat with step 2 producing a partial capture (shrink the scroll window so the heading check fails): `unknown` / `plan_unverifiable`, then step 3 recovers to `fresh`
+- [ ] [t2524_2] **revised capture refresh:** after step 2 above (`stale` / `plan_changed`), `>tr` with the revised plan on screen saves from it. `show` returns `fresh`, with no leftover observation
+- [ ] [t2524_2] **direct capture refresh (no intervening `>t`):** 1. `>tr` saves a screen-only plan C1, and `show` returns `fresh`. 2. Revise one step on screen (C2). 3. Immediately `>tr`, with no `>t` in between. The shadow observes C2 first, then saves. The new description reflects C2, and `show` returns `fresh`, with no leftover observation and no `KEPT_NEWER`
+- [ ] [t2524_2] **another writer wins during a direct refresh** (fixture-driven: sequential CLI calls standing in for the two writers, no live race needed): 1. a fresh C1 record exists; 2. the shadow's `>tr` reads `show` (basis C1) and captures C2; 3. another writer then follows the same direct-refresh path: it runs `observe` C3 against the C1 basis, then saves a C3-based record. The fixture asserts `show` returns `fresh` with basis C3 before going on. Without that observe, the C3 save would itself get `KEPT_NEWER`; 4. the shadow's `observe` C2 `--expect-basis <C1 basis>` gets `OBSERVE_SKIPPED:record_changed`. The shadow runs no further `observe`, `inputs` or `save`. It prints the C3 record. `show` returns the C3 record, byte-identical and `fresh`, with no C2 observation on it
+- [ ] [t2524_2] **scrolled-out plan:** after step 1 above, scroll the plan out of the capture window (enough later output), then `>tr`. The ladder finds nothing, and `inputs` reports `KNOWN_PLAN_UNAVAILABLE:capture`. The shadow keeps the saved description, prints it with the "not visible from here" line, and saves nothing. `show` still returns `fresh`, with the record byte-identical
+- [ ] [t2524_2] **missing draft through the shadow entry point:** 1. a draft-based record; 2. the draft file is deleted; 3. a `none` save through the CLI, standing in for sitrep, carries it; 4. `>t` prints the text as `unknown` / `plan_source_gone`; 5. `>tr` with no plan on screen keeps it, with `KNOWN_PLAN_UNAVAILABLE`; 6. `>tr` with a new draft on screen saves from that draft, and `show` returns `fresh`. No abandonment question is asked at any step
+- [ ] [t2524_3] the board and trails tests
+- [ ] [t2524_3] `check_links.py --build` after the docs edits
+- [ ] [t2524_3] a fixture record whose `show` verdict is `stale` / `plan_appeared` renders the "out of date" mark in the board section and the trails block
+- [ ] [t2524_3] New tests listed in the task description (present/absent per state, order before `#md_view`, literal `[bold]`, trails block after the header, body not inlined)
+- [ ] [t2524_4] `tests/test_minimonitor_key_hints_modes.py`
+- [ ] [t2524_4] the row-budget tests
+- [ ] [t2524_4] `check_links.py --build` after the docs edits
+- [ ] [t2524_4] End to end — one `>t`, then board, trails and minimonitor show the text
+- [ ] [t2524_4] End to end — editing the task body shows "out of date" on all three
+- [ ] [t2524_4] End to end — a draft appearing and being observed shows "out of date" on all three
+- [ ] [t2524_4] End to end — archiving removes the store entry
+- [ ] [t2524_4] New tests listed in the task description (modal with text and stale mark from a fixture store under an explicit root; literal bracket; no entry → notify; root from `_root_for_snap`)
