@@ -1,0 +1,29 @@
+---
+priority: medium
+effort: low
+depends: []
+issue_type: bug
+status: Ready
+labels: [testing]
+gates: [risk_evaluated]
+anchor: 1343
+followup_kind: upstream_defect
+created_at: 2026-12-17 12:02
+updated_at: 2026-12-17 12:02
+---
+
+## Origin
+
+Spawned from t2554_2 during Step 8b review.
+
+## Upstream defect
+
+- `tests/test_web_merge_cleanup.sh:100,666` — recursive `cp` of framework files, which `tests/test_framework_copy.sh` forbids, so that test fails (introduced in 0bbc37f44).
+
+## Diagnostic context
+
+`bash tests/test_framework_copy.sh` was run as part of t2554_2's verification and reports 39 passed, 1 failed. The failure is the guard against recursive copies of `.aitask-scripts`, and it names only these two lines. Both lines come from commit 0bbc37f44 (t2535) and t2554_2 did not touch the file.
+
+## Suggested fix
+
+Replace both `cp -r "$PROJECT_DIR/.aitask-scripts/lib" …` calls with `copy_framework_tree` from `tests/lib/framework_copy.sh`, then run `tests/test_framework_copy.sh` and `tests/test_web_merge_cleanup.sh`.
