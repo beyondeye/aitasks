@@ -169,3 +169,71 @@ At review, separate measured outcomes, exclusions and untested cases. Record dec
 
 ### Planned mitigations
 - timing: pre-phase | name: isolation_canary | type: test | priority: high | effort: low | inline_risk: low | added_complexity: low | addresses: agents may reject protected configuration or ignore invocation-scoped hooks | desc: One go/no-go turn per agent with isolation, guard and ledger in place before the matrix is built
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-17 09:19)
+- **Requested by user:** Aim the report at robust advisory conflict detection with several levels of evidence, not perfect attribution. State that the six failures of session plus local lock came from induced stale references. Evaluate event-driven local ownership caching, with invalidation on claim, release, switch and resume, against a remote Git access per edit. Separate confirmed from probable attribution. Keep approved-plan declarations as the universal fallback, including for OpenCode. Document the alternatives and trade-offs for t2554_3, with no production infrastructure here.
+- **Changes made:** Restructured the report around evidence levels (confirmed, probable, edit without a task) with declarations as a separate kind of evidence. Added an offline comparison of five ways to read ownership, run through the real lock script with a test-only ownership model (14 cases), and computed level totals over the 123 live events. The recommendation changed from a fetch per edit to local evidence at the edit and lock-branch history at lookup. No live turns were used: still 65 of 120.
+- **Files affected:** `aidocs/framework/edit_hook_feasibility.md`, `tests/lib/edit_hook_probe.py`, `tests/lib/edit_hook_live.py`, `tests/test_edit_hook_probe.sh`, `tests/data/edit_hooks/README.md`, `tests/data/edit_hooks/results.json`, `tests/data/edit_hooks/ownership.json`
+- **Concern resolutions:**
+  - Advisory framing with levels of evidence: fixed ("Evidence levels").
+  - Six failures were induced: confirmed against the trials, fixed ("What the six failures mean"). All seven wrong names from a local lock alone came from the same control.
+  - Event-driven ownership cache: evaluated ("Where ownership can be read without a fetch per edit"). It survives a switch, a resume and a late lookup. A lost release event or a release from another clone leaves it wrong, so it is not recommended as the first step.
+  - Confirmed versus probable: fixed, with one decision left to t2554_3, because the parent design withholds uncertain names.
+  - Declarations as universal fallback, including OpenCode: fixed ("Approved plans as the universal fallback").
+
+### Change Request 2 (2026-12-17 09:45)
+- **Requested by user:** Verify six findings and fix the valid ones: lock history with out-of-order commit times, level totals that count calls which changed nothing, lock matching without the host name, a batch that continues after a guard change, a ledger created silently for a missing path, and fixture validation that never checked rule answers against their evidence.
+- **Changes made:** All six were reproduced or confirmed in the code, then fixed, each with a control that fails when its fix is removed (checked in a scratch clone). Offline evidence and cost were regenerated. No live turns were used: still 65 of 120.
+- **Files affected:** `aidocs/framework/edit_hook_feasibility.md`, `tests/lib/edit_hook_probe.py`, `tests/lib/edit_hook_live.py`, `tests/test_edit_hook_probe.sh`, `tests/data/edit_hooks/README.md`, `tests/data/edit_hooks/results.json`, `tests/data/edit_hooks/ownership.json`
+- **Concern resolutions:**
+  - Out-of-order history: fixed. `read_lock_history` withholds unless commit times separate cleanly at the edit. The report shows the failure, the rule and two clock faults it cannot detect, and the pilot falls back to "at most probable".
+  - Level totals: fixed. Levels now count the 116 proven edits (remote: 55 confirmed, 41 probable, 20 without a task). The 123 identity events are reported separately.
+  - Host name: fixed. A lock matches only on host, process id and start time. Host names stay in memory.
+  - Guard change: fixed. It ends the whole batch, also for a trial that never saved, and blocks later batches with the same output folder. The plan asked for the lane only; nested trials involve two agents.
+  - Ledger: fixed. Live runs need explicit ledger and output paths, and creating a ledger is a separate first-run step.
+  - Rule answers: fixed. Validation and `summarize` recompute them from the evidence. All committed fixtures already agreed.
+
+### Change Request 3 (2026-12-17 10:49)
+- **Requested by user:** Disqualify a candidate whose live success report contradicts its own trial, stop the username check from matching ordinary words, and plan matched launch-mode timings as a follow-up.
+- **Changes made:** `qualify()` now collects contradictions by agent, version, tool and mode before it reads identity rows: files that match no expected operation, success for a failed call, or a different call id (Claude and OpenCode). The username check matches a name alone, `name@host`, `key=name` or a real path component. Four corruption cases and username controls were added. No new capture fields and no live turns: still 65 of 120.
+- **Files affected:** `tests/lib/edit_hook_probe.py`, `tests/test_edit_hook_probe.sh`, `tests/data/edit_hooks/schema.json`, `tests/data/edit_hooks/README.md`, `aidocs/framework/edit_hook_feasibility.md`
+- **Concern resolutions:**
+  - Contradicting reports: fixed. All four corruptions left the pilot qualified before the change and disqualify it now. None of the 54 live trials is flagged.
+  - Username check: fixed. `test` gave 14 false warnings and `user` gave 92, now none. A name equal to a fixed fixture word cannot be recognized when it stands alone.
+  - Hook timings from different launch modes: deferred to t2554_4, by a sentence in the report's "Cost" section and an advisory note after approval.
+
+### Change Request 4 (2026-12-17 11:36)
+- **Requested by user:** Catch success reports whose files are swapped between two calls of one trial.
+- **Changes made:** For Claude and OpenCode, `contradictions()` also looks the call up by its id and compares that call's tool, files and outcome with the event. Missing, repeated or incomparable ids stay inconclusive. One offline regression swaps the files of an Edit and a Write report. No live turns: still 65 of 120.
+- **Files affected:** `tests/lib/edit_hook_probe.py`, `tests/test_edit_hook_probe.sh`, `aidocs/framework/edit_hook_feasibility.md`
+- **Concern resolutions:** Swapped files: fixed. Both tools stayed qualified before the change and are disqualified now. The 64 original reports with a comparable id all agree with their call.
+
+## Final Implementation Notes
+- **Actual work done:** Built an isolated, budgeted live probe, an offline test, sanitized fixtures and a capability report. 54 live trials used 65 of 120 turns (Claude 25, Codex 28, OpenCode 12), with 18 synthetic replays and a 16-case offline comparison of ownership sources. Every guard comparison was clean. Qualifying under the strict rule "session record and fetched lock agree": Claude `Edit` (interactive, headless), Claude `Write` (interactive), Codex `apply_patch` (interactive, headless). No production capture, registry or setup change.
+- **Deviations from plan:**
+  - Added `tests/lib/edit_hook_live.py` (live driver, replays, ownership comparison, bench) beside the helper, to keep live launches apart from the judging code.
+  - The report leads with evidence levels, not with the qualification table, at the user's request.
+  - The recommended pilot is local evidence at the edit plus lock history at lookup. Its parts were tested, the combination was not tested live.
+  - A guard change ends the whole batch, not one lane, because nested trials involve two agents.
+  - The integration-worktree check skips until `aitask_integration.sh` is in HEAD. The classifier was checked against a scratch copy.
+- **Issues encountered:**
+  - Redirecting all stdio made tmux hang the pane up. The probe keeps fd 9 on the terminal.
+  - The Codex TUI ignores a trust override on the command line, so `~/.codex/config.toml` is covered by a synthetic file inside a private mount namespace.
+  - The default OpenCode provider key had expired. Its trials used `openai/gpt-6-luna`.
+  - OpenCode `--standalone` runs plugins in a child `opencode serve --stdio`. Exactly that hop is resolved, nothing wider.
+  - `tests/test_framework_copy.sh` has one failure that predates this task (see the defect below).
+- **Key decisions:**
+  - A session record alone never names a task: it was wrong in 18 live events with no induced fault.
+  - Local and fetched lock evidence are kept apart with `git fetch --refmap= --no-write-fetch-head`. A plain fetch moves the tracking ref and would undo the stale-reference control.
+  - Lock history answers only when commit times separate cleanly at the edit, and a lock must match on host, process id and start time.
+  - A local ownership record is documented as an alternative and not recommended as the first step.
+- **Documentation review:** `aidocs/framework/edit_hook_feasibility.md`: level findings:1 (no `depth` field, left as is because `aidocs/` pages carry no frontmatter), prose ok, reader not run (untagged), claims ok. No page was deleted or renamed.
+- **Upstream defects identified:**
+  - `tests/test_web_merge_cleanup.sh:100,666` — recursive `cp` of framework files, which `tests/test_framework_copy.sh` forbids, so that test fails (introduced in 0bbc37f44).
+- **Notes for sibling tasks:**
+  - t2554_3: start with Claude `Edit`/`Write` in interactive mode, from one blocking `PostToolUse` event. Decide whether "probable" may be shown, since the parent design withholds uncertain names, and whether the observation may store the process id and start time, which that design avoids. Keep plan declarations visible for every agent. Identical writes report success, and shell edits fire no hook.
+  - t2554_4: measure hook cost with hooks on and off in the same launch mode. The current figures compare interactive with headless runs.
+  - t2554_5: Codex gives paths only in patch headers and uses different call ids in its hook and its call list. OpenCode has no framework session record, so "probable" is its best level. Its shared service is untested.
+  - Re-running the probe: see `tests/data/edit_hooks/README.md`. New fixed words go in `schema.json`. Keep the ledger and output paths between runs.
