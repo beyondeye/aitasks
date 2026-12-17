@@ -148,8 +148,8 @@ Only the procedure, written to the design's steps 1–4, with examples kept out
   give the fixed warning sentence from the design, plus the manual private-copy
   step with SHA-256 verification. Shadow never saves a copy, and no
   confirmation is added. Read `aitask_shadow_rejected.sh list <task_id>` afresh
-  and apply `concern-triage.md` §2's meanings by reference (rejected, spun off,
-  `Declined remedy only:`). Violated obligations are still disclosed. An
+  and apply `concern-triage.md` §2's meanings by reference (rejected, spun off;
+  remedy-only entries no longer exist after t2568). Violated obligations are still disclosed. An
   unavailable store is said so, with potential repeats marked. Never write the
   store. Then **one** plain-text draft in an ordinary ```text block, with its
   content listed (task + revision, objective, protected behavior, ordered
@@ -349,7 +349,8 @@ staged per turn, no history or plan access):
 - the interleave `>pc` → `>pt` → `>ct` → `>pt` → `>r` (triage target, recheck
   producer, "Where this is heading", snapshot numbering, separate `>pt`
   baseline);
-- rejected, spun-off and declined-remedy entries, and a missing store;
+- rejected and spun-off entries, and a missing store (remedy-only entries
+  were removed by t2568);
 - a file changed during the read, a stale snapshot, a task switch, a new
   session, changed objectives;
 - unchanged text, new evidence, cosmetic edits, a reasoned refusal;
@@ -378,7 +379,7 @@ staged per turn, no history or plan access):
 - `>pt` routing could collide with `>ct` / `>pc` / `>r`, or fire on a mere mention · severity: low (residual — addressed by inline post-phase routing_negative_controls) · → mitigation: inline post-phase routing_negative_controls
 
 ### Planned mitigations
-- timing: after | name: full_three_condition_eval | type: test | priority: medium | effort: high | inline_risk: high | added_complexity: high | addresses: goal-achievement — full evaluation left open | desc: Run the open verification-table scenarios listed in p2567 'Open acceptance' and the t2562 three-condition evaluation (two repeats, t2554 + export E, blind reviewer, stop criteria) on the t2567 pilot harness with per-turn staged permitted evidence, budgeted from the pilot's measured tokens; closed instead if the user runs it in t2567 after the pilot report
+- timing: after | name: full_three_condition_eval | type: test | priority: medium | effort: high | inline_risk: high | added_complexity: high | addresses: goal-achievement — full evaluation left open | desc: Run every outstanding acceptance scenario in p2567 'Open acceptance' (21 scenarios, plus the rules added after the pilot: comparison offers rather than writes a message, message attributes only the user's own decisions, answer about a sentinel-carrying plan leaves the last block intact) and the t2562 three-condition evaluation (2 cases x 3 conditions x 2 repeats = 12 conversations, blind reviewer over 24 responses, stop criteria) on the t2567 pilot harness with per-turn staged permitted evidence. Budget from aidocs/benchmarks/shadow_pt/pilot_report.md: about 49M tokens including cache reads in 34 conversations (range 45-55M; the t2554 per-turn factor is assumed, so measure one t2554 run first). Score with the pilot's four result classes and carry its findings: decide in advance whether a criterion phrased as a constraint may be rated as a protected requirement (P1); score every message for decisions or risk acceptance the user never gave (P6); check history clues are not misread (P6); R2's decline-question expectation is obsolete after t2568
 - timing: post-phase | name: routing_negative_controls | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: goal-achievement — routing collision / mention firing | desc: Two pre-registered pilot rows: mention-only >pt runs nothing; "cheaper fix for concern 2" routes to >ct
 
 ## Step 9 reference
@@ -387,3 +388,30 @@ Post-implementation: commit code, tests, goldens, docs and pilot artifacts in
 one `enhancement: … (t2567)` commit. The plan goes via `./ait git`. Archival per
 Step 9, unless the open full evaluation keeps the task active (decided with the
 user after the pilot report).
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-17 14:55)
+- **Requested by user:** after the pilot report: create the full evaluation as a follow-up task instead of running it now; correct the evaluation run-count arithmetic and the estimate before committing; keep every outstanding acceptance scenario and the pilot findings in the follow-up; spend nothing more on evaluation. Fix pilot finding 1 now.
+- **Changes made:** the estimate counted 8 B/C conversations per case instead of 4 and a 16-response blind review instead of 24. It now gives 12 matrix conversations and 21 open scenarios, about 49M tokens in 34 conversations. §4 of `plan-targeted.md` now says a comparison ends with what remains open and writes a new message only when the user asks; the render test pins it (negative control: 3 failures). The follow-up's desc carries the scenarios, the budget and the findings.
+- **Files affected:** `aidocs/benchmarks/shadow_pt/pilot_report.md`, `.claude/skills/aitask-shadow/plan-targeted.md`, `tests/test_skill_render_aitask_shadow.sh`, this plan.
+
+### Change Request 2 (2026-12-17 15:36)
+- **Requested by user:** six review concerns, each to verify and address if valid: (1) the message rules allow invented user decisions or risk acceptance (P6); (2) the no-sentinel rule covers only the message, and one quoted sentinel anywhere hides the last block; (3) the procedure's observation example names the t2554 fixture mechanism; (4) the pilot report calls all 11 turns passes, without separating literal passes, equivalents, deviations and changed expectations; (5) the docs promise an unconditional message and say a recheck cannot revisit premises; (6) the report says only R2 read `concern-triage.md`, and P5c's output is duplicated.
+- **Changes made:** all six verified valid and fixed. (1) §3 rule "Only the user's own decisions", with render assertions. (2) §3 rule "Marker-safe throughout", with render assertions and parser tests for the safe rendering and its control (a literal sentinel drops 2 concerns to 0). (3) The example was replaced with an unrelated one, as was the new rule's own first example, which cued the export fixture. The render test refuses fixture cues and sentinel literals in the procedure (negative control: 4 failures). (4) The results are reclassified: 6 literal, 2 accepted equivalent, 2 observed deviations, 1 changed expectation; the rubric is unchanged and P6's drafting issue is recorded. (5) The skill and workflow pages qualify the message and explain `>pt` through explicit priorities and the reusable assessment. The aidocs page drops the recheck claim and records the three new rules. (6) The input description is corrected and P5c keeps one copy.
+- **Files affected:** `.claude/skills/aitask-shadow/plan-targeted.md`, `tests/test_skill_render_aitask_shadow.sh`, `tests/test_concern_parser.py`, `aidocs/framework/shadow_agent.md`, `aidocs/benchmarks/shadow_pt/pilot_report.md`, `aidocs/benchmarks/shadow_pt/runs/P5c.md`, `website/content/docs/skills/aitask-shadow.md`, `website/content/docs/workflows/shadow-agent.md`.
+- **Concern resolutions:** (1) fixed in plan-targeted.md §3. (2) fixed in §3 and the parser tests. (3) fixed in §3 and the render test. (4) fixed in pilot_report.md Results. (5) fixed in skills/aitask-shadow.md, workflows/shadow-agent.md and shadow_agent.md. (6) fixed in pilot_report.md and runs/P5c.md.
+
+
+### Change Request 3 (2026-12-17 15:58)
+- **Requested by user:** two low concerns: (1) the intro of `plan-targeted.md` still promises an editable message unconditionally and contrasts `>pt` with a round that only judges additions; (2) the render test's fixture-cue guard rejects generic substrings (`truncat`, `atomic`, `crash`) that legitimate wording could use.
+- **Changes made:** both verified valid and fixed. The intro now drafts a message only when a change is worth asking for, and explains `>pt` through the user's ordered priorities and its reusable assessment. The cue guard now matches distinctive fixture phrases and keeps both sentinel literals (control: generic wording passes, "Rename it atomically" fails).
+- **Files affected:** `.claude/skills/aitask-shadow/plan-targeted.md`, `tests/test_skill_render_aitask_shadow.sh`.
+
+## Final Implementation Notes
+- **Actual work done:** `>pt` is implemented as an on-request, non-producer sub-procedure. It consists of the `SKILL.md.j2` Step 3 bullet plus a `>r` clause, and the new Jinja-free `.claude/skills/aitask-shadow/plan-targeted.md` (§1 capture and identity, §1b advisory history clues, §2 criteria and protected requirements, §3 baseline, settled work, the editable message, only the user's own decisions, marker-safe output, §4 the three comparison levels and stopping). Tests: render Test 2s/2t, with fixture-cue and sentinel guards (1452/1452); parser class `TestTargetedReviewProseLeavesBlockUntouched`, with a marker-safe test and its control (317 OK). The three entry goldens were regenerated. Docs: the skills page, the workflow page and the `aidocs/framework/shadow_agent.md` section. The fixture pilot (11 turns, 9 conversations, about 8.6M tokens including cache reads) is in `aidocs/benchmarks/shadow_pt/` (fixtures, runs, usage, report). Its revised estimate for the full evaluation is about 49M tokens in 34 conversations.
+- **Deviations from plan:** the full two-repeat evaluation was not run. The user moved it to the planned after-mitigation `full_three_condition_eval`, whose desc carries every open scenario, the budget and the pilot findings. The pilot rows P1–P6, R1 and R2 ran, plus P5c and two-turn P1/P4. Post-review changes (CR1–CR3 above) added the §3/§4 rules, the cue guard and the report classification after the runs; no row was re-run.
+- **Issues encountered:** t2568 landed during this task and removed `Declined remedy only:` from `concern-triage.md` §2. Its note was verified and the clause was dropped from `plan-targeted.md` and this plan. The shared files were coordinated with that session, which committed only its own hunks, so this commit is by path. The planned estimate's run-count arithmetic was wrong (8 instead of 4 B/C conversations per case) and was corrected before commit. One `aitask_skill_verify.sh` run reported 6 failures that did not recur in 3 later runs; the cause was not identified (other sessions were active in the checkout).
+- **Key decisions:** the procedure carries no example taken from the evaluation fixtures, and the render test enforces it. The whole targeted answer, not only the message, avoids the concern-block sentinel text, because the parser takes the last opening sentinel anywhere on the pane. Review history is advisory only and never supports an improvement claim.
+- **Documentation review:** `website/content/docs/skills/aitask-shadow.md` level=ok prose=ok reader=not-run(not-beginner) claims=ok; `website/content/docs/workflows/shadow-agent.md` level=ok prose=ok reader=not-run(not-beginner) claims=ok; `aidocs/framework/shadow_agent.md` and `aidocs/benchmarks/shadow_pt/pilot_report.md` level=findings:1 prose=ok reader=not-run(untagged) claims=ok. The finding "no depth field" is left as is: aidocs design docs carry no depth by convention. No page was deleted or renamed.
+- **Upstream defects identified:** None
