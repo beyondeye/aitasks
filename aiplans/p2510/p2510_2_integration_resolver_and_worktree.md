@@ -752,3 +752,299 @@ the plan with `./.aitask-scripts/aitask_task_commit.sh`. Archive with
 The Final Implementation Notes include "Notes for sibling tasks": the full
 output grammar, the appended fields, the lock-namespace rule, and the fact that
 `ensure` never repairs.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-16 12:17)
+- **Requested by user:** two review concerns, both verified (reproduced) before fixing.
+  1. Explicit `--branch` removal run inside a submodule deleted the
+     superproject's namesake worktree and branch (no `--force`): the
+     classifier's `MAIN_ROOT=dirname(common-dir)` is `<super>/.git/modules`,
+     and `cmd_remove` cd's there, so every git call hit the superproject. A
+     linked checkout of a repo whose `--separate-git-dir` gitdir sits inside
+     another repo resolved that OTHER repo's lock base (dirname of the gitdir is
+     a valid toplevel of a different repository).
+  2. `active-children` / `final-status` turned an inaccessible child directory
+     into `NONE` / `PENDING:0`, hid an unreadable or quoted `Implementing`
+     status, and read a quoted shared `Worktree:` as `own`.
+- **Changes made:**
+  1. `lib/data_symlinks.sh` `ait_main_worktree_root` gains an opt-in
+     `--same-repo` second argument: the chosen root's canonical
+     git-common-dir must equal the original's, else state 2. Used by
+     `lib/stale_lock.sh` (linked-root selection), `aitask_task_worktree.sh`
+     (only with `--branch`: the checked root replaces `dirname(common-dir)`;
+     unprovable → exit 3) and `aitask_integration.sh` (`E_ABS`). Other
+     callers unchanged; the override and the independent-checkout fast path
+     are kept.
+  2. `aitask_integration.sh`: one Python scan per invocation
+     (`task_yaml.parse_frontmatter`, `require_mapping=True`) shared by both
+     verbs. A missing child dir / plan stays distinct (zero children /
+     `unknown`); any failed read or parse exits 1 and nothing is published.
+     Fields are `\x1f`-separated (a tab IFS collapsed empty fields — caught by
+     the new test).
+- **Files affected:** `.aitask-scripts/lib/data_symlinks.sh`,
+  `.aitask-scripts/lib/stale_lock.sh`, `.aitask-scripts/aitask_task_worktree.sh`,
+  `.aitask-scripts/aitask_integration.sh`, `tests/test_integration_resolver.sh`
+  (submodule + nested gitdir + scan cases), `tests/test_lock_namespace_worktrees.sh`
+  (nested gitdir case).
+- **Verification:** resolver 162/162, namespace 53/53; mutants M11–M14
+  (drop `--same-repo` in stale_lock / the `--branch` root / the dir-error
+  propagation / the same-repo comparison) each turn the suite red — M12
+  reproduces the reported superproject deletion.
+
+### Change Request 2 (2026-12-16 18:31)
+- **Requested by user:** eight review concerns, each reproduced before fixing.
+- **Changes made:**
+  1. Submodule primary: `classify_record` counts records; the first one git
+     lists is always the main worktree → `MAIN` whatever its path (a
+     submodule's main record names its gitdir under the superproject's
+     `.git/modules`).
+  2. Swapped / moved directories: a `USABLE` record must agree three ways
+     (registered admin dir == the checkout's `--absolute-git-dir`, HEAD ==
+     the branch); a mismatch is `STALE` (existing remedy: "moved by hand →
+     git worktree repair"), refused everywhere, including forced removal.
+  3. Data branch: `--branch aitask-data` is a usage error; a record at a
+     protected path (git common dir or inside it, an ancestor of it or of
+     the main root, the `.aitask-data` worktree) is `UNSAFE`, and the
+     forced fallback re-checks the same set. `integration_branch_name_ok`
+     returns 5 for the data branch (writer refusal), and `mode_for` refuses
+     it in branch, base or target (`reserved:data_branch`).
+  4. Scan: a directory is absent only when nothing (not even a dangling
+     link) is there and its parent is a real directory.
+  5. `mode_for` resolves the same-repo main root before the legacy probe.
+  6. `owned_worktree_state`: registered but the ref is gone →
+     `BRANCH_MISSING` (new `wt=` value and `REFUSED` code).
+  7. `--exclude` is applied inside the scan, before anything is read.
+  8. `test_stale_lock.sh` derives the expected root independently
+     (git-dir vs common-dir; core.worktree else parent; accepted only when
+     its own common dir matches, otherwise the refusal is asserted).
+- **Not changed (scope):** no new classifier state (all six consumers and
+  task-abort.md's remedy list keep working); plain `remove` without
+  `--branch` still takes `dirname(common-dir)` as the main root — a
+  pre-existing submodule defect, recorded below as an upstream defect.
+- **Verification:** resolver 213/213; stale_lock passes in a primary (134),
+  an independent separate-git-dir checkout (134), a linked worktree of one
+  (130, refusal asserted) and a linked worktree of an ordinary repo (134);
+  mutants M15–M24 each turn the suite red.
+
+### Change Request 3 (2026-12-16 23:21)
+- **Requested by user:** four review concerns (three blocking, one
+  follow-up), each reproduced or confirmed before fixing.
+- **Changes made:**
+  1. Relative registrations (`worktree.useRelativePaths` /
+     `--relative-paths`): `admin_dir_for` resolves a relative gitdir
+     pointer against its admin dir and compares canonically (the literal
+     absolute match stays for a target that no longer exists). Swap
+     protection is unchanged.
+  2. Crew worktrees: the protected-path policy moved to one shared function,
+     `ait_worktree_path_protected` in `lib/data_symlinks.sh`, which adds the
+     AgentCrew area (`.aitask-crews/`, lib/agentcrew_utils.sh) to the git dir,
+     its ancestors, the main root and `.aitask-data`. The classifier and the
+     integration helper both call it.
+  3. Destination check: `owned_worktree_state` reports `UNSAFE` when
+     `aiwork/<name>` would land in a protected place (judged by its
+     nearest existing ancestor, so a symlinked external `aiwork/` stays
+     allowed); `ensure` refuses before cutting a branch or adding a worktree.
+  4. (follow-up disposition, done inline — 3 lines) `ait_task_data_is_legacy`
+     takes an optional validated root; `mode_for` passes its same-repo root.
+- **Verification:** resolver 235/235; mutants M25–M27 each turn it red.
+
+### Change Request 4 (2026-12-17 10:07)
+- **Requested by user:** five review concerns (three blocking, two
+  follow-up), each verified before fixing.
+- **Changes made:**
+  1. Crew layout under any checkout: `ait crew init` creates
+     `.aitask-crews/crew-<id>` relative to the checkout it runs in, so
+     `ait_worktree_path_protected` now protects any path with a
+     `.aitask-crews` component (raw or canonical). Branch names are never
+     consulted (`crew-like` stays an ordinary task branch).
+  2. Nested registrations: `classify_record` keeps every record path;
+     `cmd_remove` refuses a target with another registered worktree
+     strictly beneath it (`WORKTREE_KEPT nested_worktree <path>`) before
+     `git worktree remove` or the rm fallback — with or without `--branch`.
+  3. Destination check runs for every classifier state; a protected
+     destination yields `UNSAFE` (found= keeps any foreign record as
+     evidence) and `REFUSED UNSAFE <worktree= path>`, so no
+     `git worktree move` into it is ever suggested.
+  4. (follow-up, done inline) Identity check is constant-cost: the admin dir
+     is located from the checkout and validated against trusted metadata
+     (direct child of <common>/worktrees, relative-aware `gitdir` backlink
+     == this checkout, admin `HEAD` == `ref: <branch>`). The registry scan
+     remains only as the forced-fallback admin-cleanup fallback. Measured:
+     3 resolves 82 → 71 ms with 50 extra worktrees, 66 ms with none
+     (old helper ~40 ms; the residual is the fixed rev-parse + canon cost).
+  5. (follow-up, done inline) The relative-registration fixture is gated on a
+     plain-git probe in a throwaway repo, with a SKIP line.
+- **Open documentation item:** the new removal reason `nested_worktree` is
+  documented in the helper header but not yet in
+  `.claude/skills/task-workflow/task-abort.md`'s remedy list — that file holds
+  another session's uncommitted edits, so it is left untouched here.
+- **Verification:** resolver 250/250; mutants M28–M30, and M16b/M25b re-run
+  against the new identity code, each turn it red.
+
+### Change Request 5 (2026-12-17 11:06)
+- **Requested by user:** two concerns (one blocking, one follow-up).
+- **Changes made:**
+  1. Reftable: `record_identity_ok` keeps the containment and backlink
+     validation, then asks `git --git-dir=<validated admin> symbolic-ref -q
+     HEAD` (a reftable repo leaves `ref: refs/heads/.invalid` in the admin
+     HEAD file). Capability-gated reftable fixture (integration ensure /
+     resolve / re-run, task worktree resolve / remove); mutant M31 (the literal
+     file read) turns it red; swap mutant M16c still red.
+  2. (follow-up, done inline — the other session's edits to task-abort.md are
+     now committed, t2536) `.claude/skills/task-workflow/task-abort.md`:
+     `unsafe_path` split into malformed vs protected with separate remedies;
+     new `nested_worktree` reason and remedy. The three tracked remote
+     prerenders were refreshed by rendering `aitask-pick` for the remote
+     profile per agent (only the three task-abort.md copies changed);
+     `aitask_skill_verify.sh` OK, `test_skill_render_task_workflow.sh` 411/411.
+- **Verification:** resolver 256/256.
+
+### Change Request 6 (2026-12-17 11:20)
+- **Requested by user:** two concerns on the round-5 doc text (one blocking,
+  one follow-up), both confirmed.
+- **Changes made:**
+  1. `task-abort.md` `nested_worktree` remedy: a crew workspace is cleaned
+     from the enclosing checkout, `(cd <path> && ./ait crew cleanup --crew
+     <id>)` (crew paths resolve against the cwd), then the abort is re-run
+     from the primary root; crews are never `git worktree move`d (cleanup
+     only finds `.aitask-crews/crew-<id>`); generic move advice is kept for
+     other nested checkouts. Three remote prerenders re-rendered.
+  2. (follow-up, done inline) The helper header and the remedy now promise
+     only that the NAMED worktree is kept; other candidates in the same run
+     (an unregistered conventional leftover) are still processed.
+- **Verification:** `aitask_skill_verify.sh` OK; prerender diffs identical
+  to the source diff.
+
+### Change Request 7 (2026-12-17 12:20)
+- **Requested by user:** one blocking concern, confirmed: the remedies said
+  "re-run (the abort)", which replays the lock release / status revert after
+  the task may already have been picked again.
+- **Changes made:** `task-abort.md` gains one rule, "Retrying the teardown
+  after a remedy: the teardown only, never the abort", and every remedy
+  (locked, unsafe_path malformed/protected, nested_worktree crew/other) now
+  says "retry the teardown". The retry runs only the worktree helper from the
+  primary root, after (1) proving the task was not re-picked — the strict
+  `aitask_lock.sh --list --batch` verdict (`LOCKS_OK`/`LOCKS_UNINITIALIZED`,
+  no `LOCK:<N>|` line; `--check` fails open on an unreadable lock branch),
+  plus reverted status and empty assignee; any doubt keeps the checkout — and
+  (2) retrying without `--force` first, forcing only on the user's explicit
+  confirmation that the dirty changes belong to the aborted task. Three remote
+  prerenders re-rendered (diffs identical to the source).
+- **Verification:** `aitask_skill_verify.sh` OK; render tests 411/411.
+
+### Change Request 8 (2026-12-17 12:40)
+- **Requested by user:** two blocking concerns on the retry rule, confirmed.
+- **Changes made (task-abort.md):** a retry runs
+  `aitask_task_worktree.sh remove <task_name> --branch aitask/<task_name>`
+  (registry-bound only, never the conventional-directory fallback, which may
+  by now hold something else — the resolver test's moved-worktree +
+  occupied-conventional-path case covers that helper behaviour), and a retry
+  is never forced: a `dirty` result stops and keeps the checkout, leaving any
+  discard to the user by hand (no stale-check-then-force window). Three remote
+  prerenders re-rendered (diffs identical to the source).
+- **Verification:** `aitask_skill_verify.sh` OK; render tests 411/411.
+
+### Change Request 9 (2026-12-17 15:03)
+- **Requested by user:** one blocking concern, confirmed: any check-then-remove
+  retry races a concurrent claim once the abort has released ownership (a
+  non-forced remove still deletes a checkout holding only ignored files).
+- **Changes made (task-abort.md):** the retry rule is replaced by "After
+  `RESIDUE`, recovery is the user's, never an automatic retry": the agent
+  reports each kept item with its remedy and never retries the teardown or
+  re-runs any part of the abort; every remedy ends with "remove what is left by
+  hand", done by the user once sure the task has not been picked up again.
+  Three remote prerenders re-rendered.
+- **Verification:** `aitask_skill_verify.sh` OK; render tests 411/411.
+
+## Final Implementation Notes
+- **Actual work done:**
+  - `lib/stale_lock.sh`: one lock namespace per repository. A checkout whose
+    `.git` is a FILE resolves the main checkout's root (`--git-dir` vs
+    `--git-common-dir` probes + `ait_main_worktree_root --same-repo`); an
+    independent checkout keeps its own root; an indeterminate layout makes
+    `ait_lock_dir` fail with a warning naming `AITASKS_LOCK_DIR` (the
+    override still wins). A primary checkout spawns no git.
+  - `lib/data_symlinks.sh`: `ait_main_worktree_root <dir> --same-repo`
+    (opt-in: the chosen root's common dir must equal ours) and the shared
+    protected-path policy `ait_worktree_path_protected <path> <main> <common>`
+    (git dir and inside it, ancestors of it / the main root, `.aitask-data`,
+    any `.aitask-crews` component; non-existent paths judged by their nearest
+    existing ancestor).
+  - `aitask_task_worktree.sh`: `--branch <name>` for resolve/remove (no
+    conventional-path fallback; reserved `aitask-data` refused; main root via
+    `--same-repo`, unprovable → exit 3). Classifier hardening for every caller:
+    first record = `MAIN`; a USABLE record must pass a constant-cost identity
+    check (admin dir from the checkout, contained in `<common>/worktrees`,
+    relative-aware `gitdir` backlink == this checkout, HEAD via
+    `git --git-dir=<admin> symbolic-ref` — reftable-safe), else `STALE`;
+    protected paths → `UNSAFE`; removal refuses a target with another
+    registered worktree beneath it (`WORKTREE_KEPT nested_worktree`); the
+    forced fallback re-checks the protected set.
+  - `aitask_integration.sh` (new): `resolve`, `ensure`, `active-children`,
+    `final-status` — grammar below.
+  - `lib/integration_fields.sh`: `integration_branch_name_ok` returns 5 for
+    the task-data branch (writer refusal); `ait_task_data_is_legacy [root]`.
+  - `.claude/skills/task-workflow/task-abort.md` (+3 remote prerenders):
+    `unsafe_path` split into malformed/protected, new `nested_worktree`
+    remedy (crew cleanup from the enclosing checkout), and after `RESIDUE`
+    recovery is the user's by hand — the agent never retries the teardown.
+  - Whitelist (5 touchpoints) and `merge-mutex.md` (one paragraph).
+- **Deviations from plan:** nine review rounds widened the scope well past the
+  plan (see Post-Review Changes 1–9): the classifier hardening, the shared
+  protected-path policy, the YAML child scan, `BRANCH_MISSING`, and the
+  task-abort.md remedies were not in the approved plan.
+- **Issues encountered:** a tab IFS collapsed empty scan fields (switched to
+  `\x1f`); `ait_canon_path` only accepts directories (protected check placed
+  after the STALE test); `check_lock` fails open, so the abort text first used
+  `--list --batch` — later superseded by removing automatic retries entirely.
+  The shared working tree held another session's uncommitted hunk in
+  `lib/integration_fields.sh` (the YAML glue import change); this task's
+  commit carries only its own hunks (temp index), verified in an isolated
+  worktree.
+- **Key decisions:** no new classifier state (six consumers + task-abort.md
+  keep working) — identity mismatch maps to `STALE`, protected paths to
+  `UNSAFE`; crews identified by path layout, never by branch name; a retry
+  after a released abort cannot be made race-free, so it is not automated.
+- **Documentation review:** `website/content/docs/development/merge-mutex.md`
+  — level=ok, prose=ok (one staged-contrast phrasing fixed),
+  reader=not-run(not-beginner), claims=ok (re-stamped after the stale_lock.sh
+  changes), 0 unresolved. Other-session doc pages excluded at the user's choice.
+- **Upstream defects identified:**
+  - `.aitask-scripts/aitask_task_worktree.sh:140 — without --branch, MAIN_ROOT is dirname(git-common-dir), which is <super>/.git/modules inside a submodule, so plain resolve/remove there runs against the superproject (the --branch path uses the checked --same-repo root)`
+  - `tests/test_task_workflow_reentry_drift.sh — 4/96 guards fail on a clean HEAD checkout (pa-reentry-preflight-is-on-the-implement-arm, pa-postimpl-explains-the-omission; a sed expression error), independent of this task`
+- **Notes for sibling tasks:**
+  - **Mode is derived only by `aitask_integration.sh`.** With
+    `AIT_INTEGRATION_PREVIEW` unset every verb answers as for an undeclared
+    task and reads nothing; legacy mode is always `NONE`. Exit 0 result,
+    1 refusal/error (stdout empty unless stated), 2 usage.
+  - `resolve <id>` →
+    `NONE` | `INTEGRATION:<branch>|<base>|<target>|parent=<N>|worktree=<path>|cut=<yes|no>|wt=<STATE>|landing=<none|intent|landed>|found=<path>`.
+    `worktree=` is always `aiwork/<parent_task_name>` relative to the main
+    root. `wt=` values: `NONE USABLE ELSEWHERE BRANCH_EXISTS BRANCH_MISSING
+    PATH_EXISTS STALE LOCKED MAIN UNSAFE` — **only `USABLE` licenses working
+    in `worktree=`**. `found=` is the registered record's path when not
+    USABLE (percent-encoded on `|`/control chars).
+  - `ensure <parent>` → `CREATED|EXISTS <path>` then
+    `DATA <LINKED|ALREADY_LINKED|NOT_INITIALIZED|LEGACY_MODE>`, or
+    `NOT_INTEGRATION`, or `REFUSED <code> …` with codes `CHANGED LANDING
+    ELSEWHERE STALE LOCKED MAIN UNSAFE BRANCH_EXISTS BRANCH_MISSING
+    PATH_EXISTS BASE_MISSING` (recovery on stderr, absolute `printf %q`
+    paths). It never repairs, prunes or adopts.
+  - `active-children <parent> [--exclude <child>]` →
+    `ACTIVE:<child>|<shared|own|none|unknown>|<plan>` lines or `NONE`, then
+    one `DIRTY:<n>|no_worktree|unknown:<state>|unknown:git_failed`.
+    `final-status <parent>` → `CHILD:` lines, `PENDING:`, `INTEGRATION_TIP:`,
+    `TARGET_TIP:`, `TARGET_IN_INTEGRATION:`, `AHEAD_BEHIND:`, `LANDING:`,
+    `LANDING_IN_TARGET:`. Any unreadable child dir/file/plan → exit 1, nothing
+    printed.
+  - **Locks:** every worktree of a repository shares one `ait_lock_dir`
+    base (the main checkout's). `ensure` serializes on `child_<N>`; t2510_5's
+    `final-land`/`reconcile` must write every `integration_landing` change
+    while holding `child_<N>`.
+  - **t2510_3:** a route that calls `resolve` without `ensure` uses
+    `worktree=` only when `wt=USABLE`; every other value stops with its
+    recovery text.
+  - **Worktree classifier:** use `--branch <integration_branch>` for the
+    integration worktree; it never touches the conventional path, refuses
+    `aitask-data`, protected paths and nested registrations.
