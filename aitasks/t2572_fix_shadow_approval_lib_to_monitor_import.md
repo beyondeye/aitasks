@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2528
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-17 14:59
-updated_at: 2026-12-17 15:06
+updated_at: 2026-12-17 22:00
 ---
 
 ## Origin
@@ -48,3 +49,8 @@ down into `lib/`, leaving a re-export in `monitor/` for its existing importers,
 as t1217 did for `task_yaml`. Or, if the dependency is sanctioned, add
 `shadow_approval.py:monitor` to the guard's ALLOWLIST with a reason. Then
 `bash tests/test_no_lib_to_tui_import.sh` must pass.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-17T20:00:30Z status=pass attempt=1 type=human
