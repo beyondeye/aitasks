@@ -42,7 +42,7 @@ from monitor.monitor_core import (  # noqa: E402
     UNREADABLE_TASK_STATUS,
     TaskInfoCache,
     closes_current_pane,
-    is_task_completed,
+    task_completion,
 )
 
 IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
@@ -167,7 +167,7 @@ class MonitorSiblingCharacterization(unittest.TestCase):
                 self.assertEqual(info.status, UNREADABLE_TASK_STATUS)
                 self.assertTrue(info.unreadable)
                 self.assertTrue(info.depends_malformed)
-                self.assertFalse(is_task_completed(info))
+                self.assertEqual(task_completion(info), "")
                 self.assertFalse(closes_current_pane("7_1", info.status))
                 path.write_text(good, encoding="utf-8")
                 self.assertEqual(self.cache.get_task_info("7_1").status, "Ready")

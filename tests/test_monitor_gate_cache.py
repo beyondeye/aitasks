@@ -75,11 +75,16 @@ class _GateCacheFixture(unittest.TestCase):
         )
 
     def _info(self, *, abs_path=None, body=GATED_BODY):
+        """A TaskInfo as ``TaskInfoCache._resolve`` builds one: its
+        ``file_identity`` sampled now, before the (here: given) body. A
+        changed file therefore means a NEW info, exactly as in production."""
+        path = str(self.path) if abs_path is None else abs_path
         return monitor_core.TaskInfo(
             task_id="10", task_file="aitasks/t10_demo.md", title="Demo",
             priority="", effort="", issue_type="", status="", body=body,
             plan_content=None,
-            task_file_abs=str(self.path) if abs_path is None else abs_path,
+            task_file_abs=path,
+            file_identity=monitor_core._file_identity(path) if path else None,
         )
 
 
@@ -98,7 +103,7 @@ class GateCacheMtimeTest(_GateCacheFixture):
         # Bump mtime (ns) without touching content/size → identity changed.
         st = os.stat(self.path)
         os.utime(self.path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
-        self.gc.summary_for(info)
+        self.gc.summary_for(self._info())
         self.assertEqual(self.reads["n"], 2)
 
     def test_same_mtime_different_size_rereads(self):
@@ -117,7 +122,7 @@ class GateCacheMtimeTest(_GateCacheFixture):
         self.assertNotEqual(os.stat(self.path).st_size, orig.st_size)
         os.utime(self.path, ns=(orig.st_atime_ns, orig.st_mtime_ns))
         self.assertEqual(os.stat(self.path).st_mtime_ns, orig.st_mtime_ns)
-        self.gc.summary_for(info)
+        self.gc.summary_for(self._info())
         self.assertEqual(self.reads["n"], 2)
 
     def test_missing_file_fails_closed(self):

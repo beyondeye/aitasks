@@ -264,7 +264,7 @@ def unknown_keys_are_ignored():
 def reference_still_parses():
     ref = os.path.join(HERE, "..", ".aitask-scripts", "gates_reference.yaml")
     reg = gl.read_registry(ref)
-    check("reference: all 9 framework gates present", 9, len(reg))
+    check("reference: all 10 framework gates present", 10, len(reg))
     check("reference: risk_evaluated verifier",
           "aitask-gate-risk", reg["risk_evaluated"]["verifier"])
     check("reference: docs_updated is procedure-kind",

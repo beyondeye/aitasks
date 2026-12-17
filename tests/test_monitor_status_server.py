@@ -208,6 +208,9 @@ class FakeTaskCache:
     def __init__(self):
         self.ids: dict = {}
         self.done: set = set()
+        # Done ids whose run recorded its end; the rest of `done` reads ARCH.
+        # None: every done id recorded it.
+        self.ended: set | None = None
 
     def update_session_mapping(self, mapping):
         pass
@@ -216,8 +219,10 @@ class FakeTaskCache:
         return self.ids.get(p.window_name)
 
     def get_task_info(self, task_id, session_name=""):
+        ended = self.done if self.ended is None else self.ended
         return SimpleNamespace(status="Done" if task_id in self.done else "Implementing",
-                               task_file_abs=f"/x/aitasks/t{task_id}.md")
+                               task_file_abs=f"/x/aitasks/t{task_id}.md",
+                               workflow_done=task_id in ended)
 
 
 class Client:
@@ -520,6 +525,17 @@ class MembersTests(ServerCase):
         self.assertEqual(snapshot["completed"], ["%1"])
         self.assertEqual(sorted(map(tuple, snapshot["parked"])),
                          [(SESSION, "agent-pick-12"), (SESSION, "agent-pick-13")])
+
+    async def test_completed_is_done_only_not_archived(self):
+        """`completed` is the blue DONE: an archived task whose run has not
+        recorded its end (ARCH) is not in it."""
+        p1, p2 = pane("%1", "agent-pick-11"), pane("%2", "agent-pick-12")
+        self.tasks.ids = {"agent-pick-11": "11", "agent-pick-12": "12"}
+        self.tasks.done = {"11", "12"}
+        self.tasks.ended = {"11"}
+        self.fake.snaps = {"%1": snap(p1), "%2": snap(p2)}
+        _, _, snapshot = await self.subscribed()
+        self.assertEqual(snapshot["completed"], ["%1"])
 
     async def test_compare_mode_is_shared(self):
         self.fake.snaps = {"%1": snap(pane("%1"))}

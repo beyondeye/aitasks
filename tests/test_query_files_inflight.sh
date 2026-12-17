@@ -16,6 +16,8 @@
 #   - Ready task WITH a ledger                     -> excluded (status gate)
 #   - archive_status with no declared gates        -> NO_GATES
 #   - line shape INFLIGHT:<id>|<path>|<rp>|<as>
+#   - a workflow_done-only ledger is excluded (parent and child); mixed and
+#     review_requested ledgers stay listed; a failed status read lists it
 #
 # Run: bash tests/test_query_files_inflight.sh
 
@@ -120,9 +122,51 @@ test_predicate() {
     assert_not_contains "non-empty -> no NO_INFLIGHT marker" "NO_INFLIGHT" "$out"
 }
 
+# --- Test: a ledger holding only the workflow-end record is not in-flight ---
+# A reverted task can carry its old `workflow_done` pass; that is a finished
+# run's history, not a checkpoint. Anything else beside it keeps the task
+# listed, and so does a status read that fails (fail-open).
+test_workflow_done_only() {
+    echo "=== workflow_done-only ledger -> excluded; mixed -> listed ==="
+    setup_tree
+
+    make_task 600 Implementing
+    "$GATE" append 600 workflow_done pass type=human note=archival:arc_0123456789abcdef >/dev/null
+    make_child 602 1 Implementing
+    "$GATE" append 602_1 workflow_done pass type=human note=archival:arc_0123456789abcdef >/dev/null
+
+    make_task 601 Implementing
+    "$GATE" append 601 workflow_done pass type=human note=archival:arc_0123456789abcdef >/dev/null
+    "$GATE" append 601 plan_approved pass type=human >/dev/null
+
+    make_task 603 Implementing
+    "$GATE" append 603 workflow_done pass type=human note=archival:arc_0123456789abcdef >/dev/null
+    "$GATE" append 603 review_requested pass type=human >/dev/null
+
+    local out
+    out="$("$QF" inflight)"
+    assert_not_contains "parent 600 (workflow_done only) excluded" "INFLIGHT:600|" "$out"
+    assert_not_contains "child 602_1 (workflow_done only) excluded" "INFLIGHT:602_1|" "$out"
+    assert_contains "parent 601 (mixed) listed" "INFLIGHT:601|" "$out"
+    assert_contains "parent 603 (review_requested) listed" "INFLIGHT:603|" "$out"
+
+    # Fail-open: a status read that fails lists the task.
+    local shim="$TASK_DIR/../shim"
+    mkdir -p "$shim/lib"
+    cp "$QF" "$shim/aitask_query_files.sh"
+    cp "$PROJECT_DIR"/.aitask-scripts/lib/*.sh "$shim/lib/"
+    # Only `status` fails; every other verb reaches the real script.
+    printf '#!/usr/bin/env bash\n[[ "$1" == status ]] && exit 1\nexec "%s" "$@"\n' \
+        "$GATE" > "$shim/aitask_gate.sh"
+    chmod +x "$shim/aitask_gate.sh" "$shim/aitask_query_files.sh"
+    out="$("$shim/aitask_query_files.sh" inflight 2>/dev/null)"
+    assert_contains "status failure -> 600 listed (fail-open)" "INFLIGHT:600|" "$out"
+}
+
 # --- Run ---
 test_empty
 test_predicate
+test_workflow_done_only
 
 for dir in "${CLEANUP_DIRS[@]}"; do
     rm -rf "$dir"

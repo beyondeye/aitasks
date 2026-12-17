@@ -36,7 +36,7 @@ import frozen_sitrep  # noqa: E402
 from followup_kinds import marker_for  # noqa: E402
 # The ONE authority for the multi-select mark glyph and its colours (t1638),
 # shared with the board and both brainstorm views — imported, never mirrored.
-from mark_glyphs import mark_markup  # noqa: E402
+from mark_glyphs import MARK_CHECKED, mark_markup  # noqa: E402
 # Whole-session target for a pane-typed `-t` (the frozen `run-shell`, t2051).
 from agent_launch_utils import tmux_session_scope_target  # noqa: E402
 
@@ -60,8 +60,10 @@ from monitor.monitor_core import (  # noqa: E402,F401
     CAPTURE_PIN_ALL,
     client_view_snapshots,
     parked_capture_skip,
-    # Moved to monitor_core (t2037_1) so the headless status server shares it.
-    is_task_completed,
+    # Lives in monitor_core so the headless status server shares it.
+    task_completion,
+    COMPLETION_DONE,
+    COMPLETION_ARCHIVED,
     # The shared "picking a sibling closes this pane" rule (t2426).
     closes_current_pane,
     pane_still_holds_task,
@@ -223,7 +225,9 @@ def format_awaiting_terms(agents, *, pad: str) -> str:
         text += f"{pad}[{STATE_STYLE_MAYBE}]{maybe} asked?[/]"
     return text
 
-#: COMPLETED/DONE. Spelled as a **hex literal, not a colour name**: these markup
+#: DONE — the task-workflow run recorded its end for this archival
+#: (``task_completion`` == ``COMPLETION_DONE``). The DONE blue belongs to that
+#: state and to the DONE phase mark only. Spelled as a **hex literal, not a colour name**: these markup
 #: spans are parsed by Textual, whose palette is CSS colour names — it does NOT
 #: know Rich's xterm names, and an unknown name fails *silently* rather than
 #: raising. `[bold dodger_blue1]` parsed fine and then painted default
@@ -238,6 +242,10 @@ STATE_STYLE_DONE = f"bold {STATE_COLOUR_DONE}"
 
 STATE_STYLE_IDLE = "yellow"
 STATE_STYLE_ACTIVE = "green"
+
+#: ARCH — archived, but the run has not recorded its end (a run still
+#: finishing Step 9, a legacy/crashed run, another agent, a manual archive).
+#: Never blue. Defined beside the phase colours below.
 
 
 # Advisory workflow-phase marks (t2128): the minimonitor's phase row leads each
@@ -256,8 +264,9 @@ STATE_STYLE_ACTIVE = "green"
 # checked by tests/test_mark_glyphs_single_source.py).
 #
 # PLAN and UNKNOWN stay `dim` — the row's colour before t2128; UNKNOWN is
-# "cannot tell", not a phase, and must not compete with one. POSTIMPL reuses the
-# DONE colour without its bold.
+# "cannot tell", not a phase, and must not compete with one. Blue belongs to
+# DONE alone (the run recorded its end): POSTIMPL — review approved, merge and
+# archival still to come — has its own umber so it never reads as finished.
 #
 # IMPLEMENT's green is chosen by WCAG contrast, not taste. It must stay legible
 # on the focused card (`MiniPaneCard:focus` paints `$accent`, #ffa62b orange
@@ -273,14 +282,30 @@ PHASE_COLOUR_IMPLEMENT = "#22863a"
 # also differs in hue from both neighbours. `◊` (U+25CA) is EAW Neutral, not an
 # emoji, and covered by both bundled Nerd Fonts (font_coverage.json).
 PHASE_COLOUR_REVIEW = "#a0359c"
+# POSTIMPL (review approved; merge/archival remain) by the same rule, and the
+# ARCH completion state (archived, end not recorded) shares it. Measured: 2.74
+# on the focus orange, 3.50 on #121212, 3.25 on the #1a1a1a card, 4.06 on
+# #E0E0E0; 1.66 against the DONE blue and 4.99 against the IDLE yellow. The
+# legible band (relative luminance ~0.12-0.19) already holds IMPLEMENT (1.16)
+# and REVIEW (1.12), so an umber is separated from both by HUE, not luminance.
+PHASE_COLOUR_POSTIMPL = "#9c5b13"
 
 PHASE_MARKS: dict[str, tuple[str, str]] = {
     "PLAN": ("◔", "dim"),
     "IMPLEMENT": ("◕", PHASE_COLOUR_IMPLEMENT),
     "REVIEW": ("◊", PHASE_COLOUR_REVIEW),
-    "POSTIMPL": ("◉", STATE_COLOUR_DONE),
+    "POSTIMPL": ("◉", PHASE_COLOUR_POSTIMPL),
+    # The tick is the ratified `mark_glyphs.MARK_CHECKED` (U+2713), referenced
+    # rather than re-declared: one codepoint, one source, and its policy
+    # evidence is already recorded for the board's checklist mark.
+    "DONE": (MARK_CHECKED, STATE_COLOUR_DONE),
     workflow_phase.UNKNOWN_PHASE: ("◌", "dim"),
 }
+
+#: ARCH — archived, end not recorded. Shares POSTIMPL's umber: both mean
+#: "past review, not finished as far as the monitor can prove".
+STATE_COLOUR_ARCHIVED = PHASE_COLOUR_POSTIMPL
+STATE_STYLE_ARCHIVED = f"bold {STATE_COLOUR_ARCHIVED}"
 
 
 def phase_mark(sig) -> tuple[str, str]:
@@ -293,37 +318,41 @@ def phase_mark(sig) -> tuple[str, str]:
                            PHASE_MARKS[workflow_phase.UNKNOWN_PHASE])
 
 
-def _state_color(snap: PaneSnapshot, completed: bool = False) -> str:
+def _state_color(snap: PaneSnapshot, completion: str = "") -> str:
     """The single definition of the state→color mapping (t1133, t1322):
-    PROMPT (awaiting_input) > ASKED? (candidate, :func:`is_maybe_awaiting`)
-    > COMPLETED > IDLE > active, as
+    ASKED? (candidate, :func:`is_maybe_awaiting`) > PROMPT (awaiting_input)
+    > DONE > ARCH > IDLE > active, as :data:`STATE_STYLE_MAYBE` /
     :data:`STATE_STYLE_PROMPT` / :data:`STATE_STYLE_DONE` /
-    :data:`STATE_STYLE_IDLE` / :data:`STATE_STYLE_ACTIVE`. Shared by the status
-    badge, the agent dot, and the shadow glyph.
+    :data:`STATE_STYLE_ARCHIVED` / :data:`STATE_STYLE_IDLE` /
+    :data:`STATE_STYLE_ACTIVE`. Shared by the status badge, the agent dot, and
+    the shadow glyph.
 
-    ``completed`` is an explicit opt-in parameter and is never inferred here:
-    it is a property of the pane's *task*, which a ``PaneSnapshot`` does not
-    carry, and a shadow pane has no task of its own — inferring it would make
-    :func:`format_shadow_glyph` colour shadows by their followed agent's task
-    state. A completed agent parked on a final prompt still reads PROMPT, which
-    is actionable now.
+    ``completion`` is ``monitor_core.task_completion``'s value
+    (``COMPLETION_DONE`` / ``COMPLETION_ARCHIVED`` / ``""``), an explicit
+    opt-in parameter never inferred here: it is a property of the pane's
+    *task*, which a ``PaneSnapshot`` does not carry, and a shadow pane has no
+    task of its own — inferring it would make :func:`format_shadow_glyph`
+    colour shadows by their followed agent's task state. A finished agent
+    parked on a final prompt still reads PROMPT, which is actionable now.
     """
     if is_maybe_awaiting(snap):
         return STATE_STYLE_MAYBE
     if getattr(snap, "awaiting_input", False):
         return STATE_STYLE_PROMPT
-    if completed:
+    if completion == COMPLETION_DONE:
         return STATE_STYLE_DONE
+    if completion == COMPLETION_ARCHIVED:
+        return STATE_STYLE_ARCHIVED
     if snap.is_idle:
         return STATE_STYLE_IDLE
     return STATE_STYLE_ACTIVE
 
 
-def format_state_dot(snap: PaneSnapshot, completed: bool = False) -> str:
+def format_state_dot(snap: PaneSnapshot, completion: str = "") -> str:
     """The agent row's own status dot ``●``, colored by state (t1133 — was
     previously duplicated inline in monitor_app / minimonitor_app)."""
     dot = MAYBE_DOT if is_maybe_awaiting(snap) else "●"
-    return f"[{_state_color(snap, completed)}]{dot}[/]"
+    return f"[{_state_color(snap, completion)}]{dot}[/]"
 
 
 # Shadow-status glyph (t1133): a deliberately different shape from the agent's
@@ -417,7 +446,9 @@ def agent_line_legend() -> tuple[LegendEntry, ...]:
             f"[{STATE_STYLE_MAYBE}]{MAYBE_DOT} {MAYBE_LABEL}[/]  a question "
             "may be waiting here",
             f"[{STATE_STYLE_IDLE}]● IDLE[/]  no output for a while",
-            f"{done}● DONE[/]  its task is finished",
+            f"{done}● DONE[/]  the run finished and recorded its end",
+            f"[{STATE_STYLE_ARCHIVED}]● ARCH[/]  task archived; the run's "
+            "end is not recorded (still finishing, or an older run)",
             "The time after the status is how long since the pane's "
             "output last changed, not how long it has had that status.",
         )),
@@ -3164,17 +3195,19 @@ def format_elapsed_compact(seconds: float) -> str:
 PANE_STATUS_MAX_CELLS = 11
 
 
-def format_pane_status(snap: PaneSnapshot, completed: bool = False) -> str:
-    """Render a pane's status badge with awaiting_input > completed > is_idle >
-    active priority (t1322). See :func:`_state_color` for why ``completed`` is
-    an explicit parameter rather than something derived from ``snap``. Never
-    wider than :data:`PANE_STATUS_MAX_CELLS`."""
+def format_pane_status(snap: PaneSnapshot, completion: str = "") -> str:
+    """Render a pane's status badge with awaiting_input > done > archived >
+    is_idle > active priority (t1322). See :func:`_state_color` for why
+    ``completion`` is an explicit parameter rather than something derived from
+    ``snap``. Never wider than :data:`PANE_STATUS_MAX_CELLS`."""
     if is_maybe_awaiting(snap):
         return f"[{STATE_STYLE_MAYBE}]{MAYBE_LABEL} {format_elapsed_compact(snap.idle_seconds)}[/]"
     if getattr(snap, "awaiting_input", False):
         return f"[{STATE_STYLE_PROMPT}]PROMPT {format_elapsed_compact(snap.idle_seconds)}[/]"
-    if completed:
+    if completion == COMPLETION_DONE:
         return f"[{STATE_STYLE_DONE}]DONE {format_elapsed_compact(snap.idle_seconds)}[/]"
+    if completion == COMPLETION_ARCHIVED:
+        return f"[{STATE_STYLE_ARCHIVED}]ARCH {format_elapsed_compact(snap.idle_seconds)}[/]"
     if snap.is_idle:
         return f"[{STATE_STYLE_IDLE}]IDLE {format_elapsed_compact(snap.idle_seconds)}[/]"
     return f"[{STATE_STYLE_ACTIVE}]Active[/]"

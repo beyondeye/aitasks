@@ -259,6 +259,58 @@ exactly the case where a stale entry exists. Conditioning on the entry makes it
 a no-op wherever nothing was ever recorded, so `record_gates: false` behaviour
 is unchanged.
 
+## The workflow-end record: `workflow_done`
+
+`workflow_done` is a second record-only observation (`OBSERVATION_GATES`),
+written by the last command of `workflow-end.md`'s `## Complete` path:
+`aitask_gate_record.sh --only-if-archived-by <commit> <id> workflow_done pass`.
+It never moves `resume_point`, `archive-ready` or any gate count, and it is
+written under every profile (not behind `record_gates`).
+
+- **Bound to one archival.** `aitask_archive.sh` writes `archival_id: arc_<16
+  hex>` into every task file it archives, inside the required status rewrite
+  (`archive_set_status_done`, frontmatter only): a failure to generate an id
+  leaves none and archival proceeds, while a failed write leaves the file
+  unchanged and stops archival before anything reads Done. The record's note is
+  `archival:<id>`, with the id read from `<commit>`'s copy of the file. A
+  revert drops the id (`aitask_update.sh` does not carry it), and a re-archival
+  writes a new one, so an old pass is stale even within the same
+  `updated_at` minute. The base-aware merge (`board/aitask_merge.py`) leaves an
+  ambiguous id absent.
+- **Reader.** `gate_ledger.workflow_end_recorded(text, path, bundled=)` is
+  true when the task is archived, its id is valid, and its last well-formed
+  `workflow_done` block is a `pass` with that note. It is the only source of the monitors' DONE badge and of the
+  `DONE` display phase (`workflow_phase.phase_from_ledger_text(...,
+  end_recorded=)`; `stage_of("DONE") == "POSTIMPL"`). A ledger holding nothing
+  but `workflow_done` blocks reads like no ledger (`UNKNOWN` phase), and
+  `aitask_query_files.sh inflight` skips such a task.
+- **Writer, best-effort and append-only.** `aitask_gate.sh append
+  --only-if-archived-by` accepts only `workflow_done pass` (the path skips the
+  attended-approval evidence check, so no other gate may use it). Under the gate
+  lock it checks that the task resolves to a loose archived file whose index
+  entry equals `HEAD`'s blob and whose path `git diff` shows clean against
+  `HEAD`, staged and unstaged, so a file-mode change counts too (else
+  `target_dirty`), then
+  `gate_ledger.append_guarded` opens it `O_APPEND|O_NOFOLLOW` without
+  `O_CREAT`, requires the bytes read from that descriptor to hash to the same
+  `HEAD` blob (an uncommitted draft is never carried into the record's commit),
+  validates `status: Done` and the id on them, and writes the block in one
+  `write()`. A mismatch, a replaced inode or a short write records nothing (a
+  partial block is rejected by the reader); there is no rollback or
+  truncation. It prints `GATE_APPENDED:<path>|<blob>`, the git blob the file
+  must then hash to.
+- **Commit.** The recorder commits only when the file still hashes to that
+  blob, its index entry is still `HEAD`'s and the file keeps `HEAD`'s mode
+  (the candidate helper checks blob and mode), with `commit --only --edit` and `lib/gate_record_candidate_check.sh` as
+  `GIT_EDITOR` checking git's temporary index for exactly that blob, so a
+  concurrent edit is never committed under the record's message; it then
+  pushes best-effort.
+- **Accepted bound.** A move or replacement between the descriptor's identity
+  check and its write can leave one stale observation on the moved inode. It
+  can never read as DONE (that copy is active or carries another id) and is
+  never in-flight-eligible. Wider writer coordination belongs to the data-index
+  lock adoption and ledger lock work, not to this record.
+
 ## The review cycle: `review_requested`, the review hold, invalidation (t2536)
 
 Under a gate-recording profile, task-workflow Step 8 records a

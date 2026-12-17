@@ -219,6 +219,7 @@ class _Fixture(unittest.TestCase):
         app._project_root = self.root
         app._task_cache = _FakeTaskCache()
         app._completed_pane_ids = frozenset()
+        app._pane_completion = {}
         app._has_fresh_concerns = lambda pane_id: False
         app._snapshots = {s.pane.pane_id: s for s in (snaps or [])}
         app._focused_pane_id = None

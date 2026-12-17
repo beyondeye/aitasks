@@ -428,9 +428,12 @@ class PhaseMarkTests(unittest.TestCase):
             "PLAN": ("◔", "dim"),
             "IMPLEMENT": ("◕", "#22863a"),
             "REVIEW": ("◊", "#a0359c"),
-            "POSTIMPL": ("◉", "#1e90ff"),
+            "POSTIMPL": ("◉", "#9c5b13"),
+            "DONE": ("✓", "#1e90ff"),
             "UNKNOWN": ("◌", "dim"),
         })
+        # Blue belongs to DONE alone.
+        self.assertNotEqual(ms.PHASE_COLOUR_POSTIMPL, ms.STATE_COLOUR_DONE)
         self.assertEqual(ms.STATE_STYLE_DONE, f"bold {ms.STATE_COLOUR_DONE}")
 
     def test_drift_guard_every_phase_has_a_mark(self):
@@ -534,6 +537,7 @@ def _gated_app(summary: str, phase_signal: workflow_phase.PhaseSignal):
     app = mm.MiniMonitorApp.__new__(mm.MiniMonitorApp)
     app._target_width = _TARGET_WIDTH
     app._completed_pane_ids = frozenset()
+    app._pane_completion = {}
     app._monitor = SimpleNamespace(
         get_compare_mode=lambda pid: "stripped",
         is_compare_mode_overridden=lambda pid: False,
@@ -626,7 +630,8 @@ class CardShapeTests(unittest.TestCase):
         colour — NOT also dim, which is what it would be if the title row's
         open `[dim]` leaked into this row — and only the counts are dim."""
         for phase, style in (("IMPLEMENT", ms.PHASE_COLOUR_IMPLEMENT),
-                             ("POSTIMPL", ms.STATE_COLOUR_DONE)):
+                             ("POSTIMPL", ms.PHASE_COLOUR_POSTIMPL),
+                             ("DONE", ms.STATE_COLOUR_DONE)):
             with self.subTest(phase=phase):
                 app = _gated_app("1/4 pass, 1 pending", _sig(phase=phase))
                 markup = app._agent_card_text(_snap())

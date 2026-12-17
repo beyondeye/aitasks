@@ -1217,5 +1217,88 @@ class TestMergePremiseBaseline(unittest.TestCase):
         self.assertEqual(local, [])
 
 
+
+class TestMergeArchivalId(unittest.TestCase):
+    """`archival_id` resolves base-aware, and AMBIGUOUS provenance is absent.
+
+    The id binds a task's `workflow_done` end record to one archival. A revert
+    drops it; a re-archival writes a new one. Resurrecting an old id would pair
+    it with an old end record and show a reverted or re-archived task as DONE,
+    so a merge that cannot tell which side is current leaves the key out — no
+    id reads as "end not recorded", the safe direction.
+    """
+
+    A = "arc_0123456789abcdef"
+    B = "arc_fedcba9876543210"
+
+    def _merge(self, local, remote, base=None):
+        return merge_frontmatter(local, remote, batch=True, base_meta=base)
+
+    def test_a_deletion_beats_a_stale_carrier_either_way_round(self):
+        for local, remote in (({}, {"archival_id": self.A}),
+                              ({"archival_id": self.A}, {})):
+            with self.subTest(local=local, remote=remote):
+                merged, unresolved = self._merge(
+                    dict(local, updated_at="2026-12-17 10:00"),
+                    dict(remote, updated_at="2026-12-17 10:00"),
+                    base={"archival_id": self.A})
+                self.assertNotIn("archival_id", merged)
+                self.assertNotIn("archival_id", unresolved)
+
+    def test_the_older_carrier_loses_even_with_a_newer_timestamp(self):
+        merged, unresolved = self._merge(
+            {"archival_id": self.A, "updated_at": "2026-12-17 11:00"},
+            {"updated_at": "2026-12-17 10:00"},
+            base={"archival_id": self.A})
+        self.assertNotIn("archival_id", merged)
+        self.assertEqual(unresolved, [])
+
+    def test_same_minute_the_side_that_changed_it_wins(self):
+        merged, unresolved = self._merge(
+            {"archival_id": self.A, "updated_at": "2026-12-17 10:00"},
+            {"archival_id": self.B, "updated_at": "2026-12-17 10:00"},
+            base={"archival_id": self.A})
+        self.assertEqual(merged["archival_id"], self.B)
+        self.assertNotIn("archival_id", unresolved)
+
+    def test_divergent_archivals_are_absent_and_unresolved(self):
+        rec = gate_ledger.WORKFLOW_DONE_GATE
+        merged, unresolved = self._merge(
+            {"archival_id": self.A, "status": "Done"},
+            {"archival_id": self.B, "status": "Done"},
+            base={"status": "Implementing"})
+        self.assertNotIn("archival_id", merged)
+        self.assertIn("archival_id", unresolved)
+        text = serialize_frontmatter(
+            merged,
+            "\n## Gate Runs\n\n> **\u2705 gate:" + rec
+            + "** run=x status=pass attempt=1 type=human\n>\n> Note: archival:"
+            + self.A + "\n",
+            list(merged))
+        self.assertFalse(gate_ledger.workflow_end_recorded(
+            text, "aitasks/archived/t1_x.md"))
+
+    def test_no_base_and_differing_sides_are_absent_and_unresolved(self):
+        merged, unresolved = self._merge({"archival_id": self.A},
+                                         {"archival_id": self.B})
+        self.assertNotIn("archival_id", merged)
+        self.assertIn("archival_id", unresolved)
+
+    def test_negative_control_other_base_aware_fields_keep_local(self):
+        """Only `archival_id` is absent-when-unresolved: an unresolved
+        premise baseline still keeps the local candidate."""
+        merged, unresolved = self._merge(
+            {"premise_baseline": "1" * 40 + " @ 2026-11-01 09:00"},
+            {"premise_baseline": "a" * 40 + " @ 2026-11-03 10:30"})
+        self.assertIn("premise_baseline", merged)
+        self.assertIn("premise_baseline", unresolved)
+
+    def test_equal_sides_keep_it(self):
+        merged, unresolved = self._merge({"archival_id": self.A},
+                                         {"archival_id": self.A})
+        self.assertEqual(merged["archival_id"], self.A)
+        self.assertEqual(unresolved, [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -375,6 +375,7 @@ class SessionBarTests(unittest.TestCase):
         app = MonitorApp.__new__(MonitorApp)
         app._snapshots = {"%1": snapshot("agent-a", session=session)}
         app._completed_pane_ids = frozenset()
+        app._pane_completion = {}
         app._auto_switch = False
         app._session = session
         app._multi_session = multi   # client view state (t2034_2)
@@ -404,6 +405,7 @@ class SessionBarTests(unittest.TestCase):
                 app = MiniMonitorApp.__new__(MiniMonitorApp)
                 app._snapshots = {"%1": snapshot("agent-a", session=session)}
                 app._completed_pane_ids = frozenset()
+                app._pane_completion = {}
                 app._session_bar_enabled = True
                 app._session = session
                 app._monitor = self._monitor()
@@ -419,6 +421,7 @@ def mini_app(title: str | None = None, *, summary: str = "",
     app = MiniMonitorApp.__new__(MiniMonitorApp)
     app._target_width = 40
     app._completed_pane_ids = frozenset()
+    app._pane_completion = {}
     app._monitor = SimpleNamespace(
         get_compare_mode=lambda pid: "stripped",
         is_compare_mode_overridden=lambda pid: False,

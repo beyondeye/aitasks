@@ -445,7 +445,8 @@ class ResolutionRenderTest(unittest.TestCase):
 class VocabularyTest(unittest.TestCase):
     def test_sets_are_pinned(self):
         self.assertEqual(wp.PHASES,
-                         ("PLAN", "IMPLEMENT", "REVIEW", "POSTIMPL", "UNKNOWN"))
+                         ("PLAN", "IMPLEMENT", "REVIEW", "POSTIMPL", "DONE",
+                          "UNKNOWN"))
         self.assertEqual(wp.LIVENESS, ("WAITING", "RUNNING", "UNKNOWN"))
         self.assertEqual(wp.SOURCES,
                          ("workflow-prompt", "native-prompt", "ledger", "none"))

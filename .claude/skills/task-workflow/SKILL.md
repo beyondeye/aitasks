@@ -1338,14 +1338,18 @@ Execute the **Workflow End Banner Procedure** (see `workflow-end.md`):
   for a child task whose archive printed no `PARENT_ARCHIVED:`, `next_sibling`
   (see that procedure's **Next sibling** rule). Run that procedure's
   `## Next in trail (Complete only)` section first: the archive script exited 0.
+  Its `## Record the workflow end (Complete only)` section runs last, right
+  before the closing message and the banner.
 - **Step 9's gate guard took "Defer — keep in-flight"** → section `## Stopped`,
   with `outcome=in-flight`, reason "archival deferred — pending gate(s)
   \<csv\>", next "`/aitask-pick <task_id>` once the pending gate(s) pass".
   When the Task-Data Push Procedure set `task_data_pushed` to `no`, `next`
   begins with the prefix that procedure defines.
 
-The banner is a message for the user only. The monitor's COMPLETED badge is
-derived from the task file and is unaffected by it.
+The banner is a message for the user only. The monitor's blue DONE badge
+comes from the `workflow_done` record that the `## Complete` path appends as its
+last command, never from the banner; until that record exists an archived task
+reads `ARCH`.
 
 ### Procedures
 

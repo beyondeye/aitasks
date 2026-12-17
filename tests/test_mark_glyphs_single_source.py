@@ -641,7 +641,13 @@ class CodepointPolicyTests(unittest.TestCase):
                     and isinstance(node.target, ast.Name)
                     and node.target.id == "PHASE_MARKS"
                     and isinstance(node.value, ast.Dict)):
-                return [entry.elts[0].value for entry in node.value.values]
+                # A glyph is a literal, or the ratified mark constant
+                # `MARK_CHECKED` referenced by name (DONE's tick).
+                names = {"MARK_CHECKED": MARK_CHECKED}
+                return [entry.elts[0].value
+                        if isinstance(entry.elts[0], ast.Constant)
+                        else names[entry.elts[0].id]
+                        for entry in node.value.values]
         raise AssertionError("monitor_shared.PHASE_MARKS not found")
 
     def test_the_phase_glyphs_evidence_is_recorded(self):
@@ -656,13 +662,15 @@ class CodepointPolicyTests(unittest.TestCase):
         import regen_font_coverage as regen
 
         glyphs = self._phase_glyphs()
-        self.assertEqual(glyphs, ["◔", "◕", "◊", "◉", "◌"],
+        self.assertEqual(glyphs, ["◔", "◕", "◊", "◉", MARK_CHECKED, "◌"],
                          "the phase glyph set changed — re-measure it")
+        measured = (set(regen.EXTRA_MEASURED_CODEPOINTS)
+                    | set(regen.ratified_codepoints()))
         for glyph in glyphs:
             key = f"{ord(glyph):04X}"
             with self.subTest(glyph=glyph):
                 self.assertEqual(len(glyph), 1)
-                self.assertIn(ord(glyph), regen.EXTRA_MEASURED_CODEPOINTS,
+                self.assertIn(ord(glyph), measured,
                               f"U+{key} is not measured by the generator")
                 self.assertIn(key, self.coverage,
                               f"U+{key} has no coverage entry — regenerate")

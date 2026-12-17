@@ -70,7 +70,8 @@ try:  # imported as part of the `monitor` package
         PaneCategory,
         TaskInfoCache,
         TmuxMonitor,
-        is_task_completed,
+        COMPLETION_DONE,
+        task_completion,
         load_monitor_config,
         load_project_tmux_config,
         parked_capture_skip,
@@ -97,7 +98,8 @@ except ImportError:  # run as a script
         PaneCategory,
         TaskInfoCache,
         TmuxMonitor,
-        is_task_completed,
+        COMPLETION_DONE,
+        task_completion,
         load_monitor_config,
         load_project_tmux_config,
         parked_capture_skip,
@@ -1098,9 +1100,15 @@ class StatusServer:
         self.monitor.set_parked_agents(parked_capture_skip(self._global_parked, pins))
 
     def _completed(self) -> frozenset:
-        """AGENT panes whose task is Done or archived — excluding parked and
+        """AGENT panes whose task-workflow run recorded its end
+        (``task_completion`` == ``COMPLETION_DONE``) — excluding parked and
         frozen ones, including agents pinned live by some subscriber but
-        globally parked (so the set is the same for every client)."""
+        globally parked (so the set is the same for every client).
+
+        An archived task WITHOUT that record (the monitors' ARCH) is not in the
+        set: ``completed`` means "the blue DONE" on every surface, and a
+        subscriber that cannot tell ARCH apart shows such a pane live rather
+        than falsely finished."""
         done = set()
         for pane_id, snap in self._snaps.items():
             pane = snap.pane
@@ -1110,8 +1118,9 @@ class StatusServer:
                 continue
             try:
                 task_id = self._task_cache.get_task_id_for_pane(pane)
-                if task_id and is_task_completed(
-                        self._task_cache.get_task_info(task_id, pane.session_name)):
+                if task_id and task_completion(
+                        self._task_cache.get_task_info(task_id, pane.session_name)
+                ) == COMPLETION_DONE:
                     done.add(pane_id)
             except Exception:  # noqa: BLE001 - one unreadable task must not end the tick
                 continue

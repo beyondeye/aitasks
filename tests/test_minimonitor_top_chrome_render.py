@@ -251,6 +251,7 @@ class _ChromeFixture(unittest.TestCase):
             app._session_bar_enabled = bool(session)
             app._snapshots = {}
             app._completed_pane_ids = frozenset()
+            app._pane_completion = {}
             app._rebuild_session_bar()
             if session:
                 # Production supplies its own counter text; pin a stable probe
@@ -493,6 +494,7 @@ class DockedFrozenLineRenderTests(_ChromeFixture):
                 app._session_bar_enabled = False
                 app._snapshots = {}
                 app._completed_pane_ids = frozenset()
+                app._pane_completion = {}
                 app._rebuild_session_bar()
                 await pilot.pause()
                 await pilot.pause()

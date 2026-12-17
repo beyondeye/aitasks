@@ -119,6 +119,7 @@ class _Fixture(unittest.TestCase):
         app._project_root = self.root
         app._task_cache = _FakeTaskCache()
         app._completed_pane_ids = frozenset()
+        app._pane_completion = {}
         app._has_fresh_concerns = lambda pane_id: False
         app._snapshots = {s.pane.pane_id: s for s in (snaps or [])}
         app._focused_pane_id = None
@@ -463,6 +464,7 @@ class SessionBarPartitionTests(_Fixture):
     def _bar_text(self, cls, snaps, completed=frozenset()):
         app = self.app(cls, snaps)
         app._completed_pane_ids = completed
+        app._pane_completion = {pid: "done" for pid in completed}
         app._auto_switch = False
         app._session_bar_enabled = True
         captured: dict[str, str] = {}
@@ -529,13 +531,13 @@ class SessionBarPartitionTests(_Fixture):
         self.assertEqual(shown, hidden)
 
     def test_completed_skips_parked_agents(self):
-        """`_compute_completed_panes` must not bucket a parked agent either, or
+        """`_compute_completion` must not bucket a parked agent either, or
         the `done` counter re-admits what the partition just excluded."""
         for cls in BOTH_APPS:
             with self.subTest(app=cls.__name__):
                 app = self.app(cls, [snapshot("agent-p", parked=True)])
                 app._task_cache = _FakeTaskCache()
-                self.assertEqual(app._compute_completed_panes(), frozenset())
+                self.assertEqual(app._compute_completion(), {})
 
 
 class AutoSwitchTests(_Fixture):

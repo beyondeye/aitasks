@@ -145,6 +145,7 @@ class RowTests(unittest.TestCase):
         app = cls.__new__(cls)
         app._monitor = _RowMonitor(self.root)
         app._completed_pane_ids = frozenset()
+        app._pane_completion = {}
         app._task_cache = _FakeTaskCache()
         app._project_root = self.root
         app._has_fresh_concerns = lambda pane_id: False

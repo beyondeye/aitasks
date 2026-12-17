@@ -347,9 +347,9 @@ class ExitAndAccessorTests(unittest.TestCase):
         copy.clear()
         self.assertEqual(mon.shadow_snapshots(), {"%1": s})
 
-    def test_is_task_completed_is_shared(self):
+    def test_task_completion_is_shared(self):
         from monitor import monitor_core, monitor_shared
-        self.assertIs(monitor_shared.is_task_completed, monitor_core.is_task_completed)
+        self.assertIs(monitor_shared.task_completion, monitor_core.task_completion)
 
 
 if __name__ == "__main__":

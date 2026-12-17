@@ -18,8 +18,9 @@ here once, and every exit site *references* this file instead of copying the
 text. A reference cannot drift or drop a line the way a copy can.
 
 **The banner is a message for the user; the workflow never branches on it.** No
-gate or TUI reads it, and the monitor's COMPLETED badge is derived from the task
-file, so the badge's timing is unaffected by the banner. The one reader is the
+gate or TUI reads it. The monitor's blue DONE badge comes from the task file:
+from the `workflow_done` record that **Record the workflow end** below appends,
+never from the banner text. The one reader is the
 sitrep harvest (`aitask_sitrep_harvest.sh`, see **Sitrep harvest** below), which
 turns the closing message and banner into todo items so the agent's window can
 be closed. For a child task that includes the parent's next-sibling record,
@@ -141,8 +142,41 @@ SITREP_EOF
 Keep the quoted `'SITREP_EOF'` delimiter, so the shell expands nothing in the
 text. Ignore the command's output and exit status: it never prompts, a failure
 changes nothing in the workflow, and you do not mention it unless the user asks.
-Then display the closing message and the banner as usual. The banner is still
-the last thing you output.
+For `## Complete`, run **Record the workflow end** below next; then display the
+closing message and the banner as usual. The banner is still the last thing you
+output.
+
+## Record the workflow end (Complete only)
+
+The **last command** of a `## Complete` ending, after the sitrep harvest and
+immediately before you display the closing message and the banner. It records
+that this run reached its final step for the archival it made:
+
+```bash
+./.aitask-scripts/aitask_gate_record.sh --only-if-archived-by <commit> <task_id> workflow_done pass type=human
+```
+
+`<commit>` is the archival commit from the archive script's `COMMITTED:<hash>`
+line (the banner's `commit`).
+
+**Condition.** The same as **Next in trail**: this run executed
+`aitask_archive.sh` for the task and the script exited 0, whatever step of the
+calling skill ran it. Run it whether or not the push succeeded
+(`pushed: no` still records). Never for `## Stopped`, and never for
+`aitask-pickweb`'s alternate outcome, which archives nothing. Record the task
+the run archived (a child, not its parent, even when the parent was
+auto-archived too).
+
+Run it under **every** profile, with or without `record_gates`: it is an
+observation, not a gate the task declares. Ignore its output and exit status,
+and do not mention it unless the user asks. It is best-effort and never
+prompts: a skip or a failure changes nothing in the workflow.
+
+What it changes: the monitor and minimonitor show an archived task as `ARCH`
+(umber) until this record exists, and as the blue `DONE` once it does. The
+badge turns blue at this command's **local** append, while its commit and push
+may still be running. A skipped or failed record leaves the task `ARCH`, which
+is accurate: the run's end is not recorded. Do not try to detect or repeat it.
 
 ## Rules
 

@@ -15,6 +15,14 @@
 #                                                Append a gate-run block (the
 #                                                guard makes it a no-op once a
 #                                                terminal block exists for run-id)
+#   append --only-if-archived-by <commit> <task-id> <gate> <status> [k=v ...]
+#                                                Append-only, best-effort record
+#                                                bound to the archival <commit>
+#                                                made (workflow_done; see
+#                                                _cmd_append_guarded). Prints
+#                                                GATE_APPENDED:<path>|<blob> or
+#                                                GATE_APPEND_SKIPPED:<reason> /
+#                                                GATE_APPEND_INCOMPLETE:<reason>
 #   status <task-id>                             Print derived per-gate state
 #   list   <task-id>                             List declared gates (+ registry)
 #   deps-unblock <task-id>                       Decide if this task releases its
@@ -479,7 +487,163 @@ _gate_run_state() {
 
 # --- append ----------------------------------------------------------------
 
+# _archival_id_from_text — the frontmatter `archival_id:` scalar of the task
+# text on stdin, or nothing. Bounded by the `---` lines, so an example line in
+# the body never matches; the first occurrence wins, as in gate_ledger's
+# reader; a value that is not `arc_` + 16 lowercase hex digits
+# (gate_ledger.ARCHIVAL_ID_RE) prints nothing.
+_archival_id_from_text() {
+    awk '
+        NR == 1 { if ($0 != "---") exit; next }
+        $0 == "---" { exit }
+        /^archival_id:/ && !seen++ {
+            v = $0
+            sub(/^archival_id:[[:space:]]*/, "", v)
+            sub(/[[:space:]]+$/, "", v)
+            gsub(/^"|"$/, "", v)
+            id = v
+        }
+        END { if (id ~ /^arc_[0-9a-f]+$/ && length(id) == 20) print id }
+    '
+}
+
+# append --only-if-archived-by <commit> <task-id> <gate> <status> [k=v ...]
+#
+# The workflow-end record: an append-only, best-effort observation bound to the
+# archival <commit> made. Never dies on a target that does not qualify — it
+# prints one status line and exits 0, so a caller can ignore the outcome:
+#
+#   GATE_APPENDED:<path>|<blob>     one block appended; <blob> is the git blob
+#                                   id the file must hash to (the validated
+#                                   bytes + the block), for the recorder's
+#                                   commit check
+#   GATE_APPEND_SKIPPED:<reason>    nothing written
+#   GATE_APPEND_INCOMPLETE:<reason> a write was attempted and may be partial;
+#                                   the reader rejects a partial block
+#
+# The expected archival id E is read from <commit>'s copy of the task file, and
+# the Python writer (gate_ledger.append_guarded) validates `status: Done` and
+# `archival_id == E` on the very bytes it then extends. A note is generated
+# (`archival:<E>`), so a caller-supplied `note=` is refused. Both
+# AIT_GATES_BACKEND settings route here; ordinary appends are untouched.
+_cmd_append_guarded() {
+    local commit="${1:-}"
+    shift || true
+    local task_id="${1:-}" gate="${2:-}" status="${3:-}"
+    [[ -z "$commit" || -z "$task_id" || -z "$gate" || -z "$status" ]] && \
+        die "Usage: aitask_gate.sh append --only-if-archived-by <commit> <task-id> <gate> <status> [k=v ...]"
+    is_valid_status "$status" || \
+        die "Invalid status '$status' (one of: $VALID_STATUSES)"
+    # This entry point skips the attended-approval evidence check below, so it
+    # writes exactly one thing: the workflow-end observation.
+    [[ "$gate" == "workflow_done" && "$status" == "pass" ]] || \
+        die "append --only-if-archived-by records only 'workflow_done pass' (got '$gate $status')"
+    shift 3
+    local kv
+    for kv in "$@"; do
+        case "$kv" in
+            note=*) die "append --only-if-archived-by writes its own note; do not pass note=" ;;
+            approval=*) die "append --only-if-archived-by takes no approval=" ;;
+        esac
+    done
+    task_id="${task_id#t}"
+
+    local py
+    py="$(resolve_python 2>/dev/null || true)"
+    if [[ -z "$py" ]]; then
+        echo "GATE_APPEND_SKIPPED:no_python"
+        return 0
+    fi
+
+    assert_task_data_writable
+
+    local key="${task_id//\//_}"
+    acquire_gate_lock "$key"
+    trap 'ait_ledger_lock_exit_trap' EXIT
+    ait_archive_rearm_exit_trap
+
+    local out
+    out="$(_append_guarded_locked "$py" "$commit" "$task_id" "$gate" "$status" "$@")"
+
+    release_gate_lock_checked
+    trap - EXIT
+    ait_archive_rearm_exit_trap
+    printf '%s\n' "$out"
+    return 0
+}
+
+# Body of _cmd_append_guarded, run under the gate lock. Prints one status line.
+_append_guarded_locked() {
+    local py="$1" commit="$2" task_id="$3" gate="$4" status="$5"
+    shift 5
+
+    # The task must resolve to a LOOSE archived file: resolve_task_file prefers
+    # an active copy, so this also proves there is none.
+    local file
+    if ! file="$(resolve_task_file "$task_id" 2>/dev/null)" \
+            || [[ -z "$file" || ! -f "$file" ]] \
+            || ! task_file_is_loose_archived "$task_id" "$file"; then
+        echo "GATE_APPEND_SKIPPED:not_archived"
+        return 0
+    fi
+
+    local committed expected
+    if ! committed="$(task_git show "${commit}:${file}" 2>/dev/null)"; then
+        echo "GATE_APPEND_SKIPPED:commit_unreadable"
+        return 0
+    fi
+    expected="$(printf '%s\n' "$committed" | _archival_id_from_text)"
+    if [[ -z "$expected" ]]; then
+        echo "GATE_APPEND_SKIPPED:no_archival_id"
+        return 0
+    fi
+
+    # The path must be clean: its index entry and its worktree bytes equal
+    # HEAD's blob. Otherwise an uncommitted draft would ride into the record's
+    # commit, or `commit --only` would overwrite a staged-only edit. The index
+    # is compared here; the worktree bytes are compared by the writer on the
+    # exact bytes it reads (base blob), so an edit landing after this check is
+    # refused too.
+    local head_blob="" idx_blob=""
+    head_blob="$(task_git rev-parse -q --verify "HEAD:${file}" 2>/dev/null)" || head_blob=""
+    idx_blob="$(task_git ls-files -s -- "$file" 2>/dev/null \
+        | awk 'NR == 1 && $3 == 0 { b = $2 } NR > 1 { b = "" } END { print b }')" || idx_blob=""
+    if [[ -z "$head_blob" || "$idx_blob" != "$head_blob" ]]; then
+        echo "GATE_APPEND_SKIPPED:target_dirty"
+        return 0
+    fi
+    # Path-scoped git cleanliness on top of the blob comparison: it also sees
+    # a file-mode change (the executable bit, under core.filemode), staged or
+    # not, which a blob id cannot.
+    if ! task_git diff --quiet HEAD -- "$file" >/dev/null 2>&1 \
+            || ! task_git diff --cached --quiet HEAD -- "$file" >/dev/null 2>&1; then
+        echo "GATE_APPEND_SKIPPED:target_dirty"
+        return 0
+    fi
+
+    local ofmt seam_base
+    ofmt="$(task_git rev-parse --show-object-format 2>/dev/null || true)"
+    [[ "$ofmt" == "sha256" ]] || ofmt="sha1"
+    seam_base="$(dirname "$(ait_lock_dir data_index)" 2>/dev/null || true)"
+
+    local line
+    line="$("$py" "$GATE_LEDGER_PY" append-guarded "$file" "$expected" "$ofmt" \
+            "$seam_base" "$head_blob" "$gate" "$status" "$@" "note=archival:${expected}" \
+            2>/dev/null)" || line=""
+    case "$line" in
+        GATE_GUARDED_APPENDED:*) echo "GATE_APPENDED:${file}|${line#GATE_GUARDED_APPENDED:}" ;;
+        GATE_APPEND_SKIPPED:* | GATE_APPEND_INCOMPLETE:*) echo "$line" ;;
+        *) echo "GATE_APPEND_SKIPPED:writer_failed" ;;
+    esac
+    return 0
+}
+
 cmd_append() {
+    if [[ "${1:-}" == "--only-if-archived-by" ]]; then
+        shift
+        _cmd_append_guarded "$@"
+        return $?
+    fi
     # Optional leading guard: `--only-if-running <run-id>` makes the append a
     # no-op when a terminal block already exists for <run-id> (t635_11). The
     # check + append run under the SAME per-task lock, so they are atomic.

@@ -234,6 +234,23 @@ _ACTIVE_TUPLE_FIELDS = ("active_gates", "active_gates_filtered",
 #     and neither can be inferred from the other.
 # `deletion_aware=True`: clearing removes the key, as above.
 #
+# `archival_id` is the identity of one archival (`arc_` + 16 hex digits),
+# written by aitask_archive.sh and binding the run's `workflow_done` record to
+# that archival; any later rewrite by aitask_update.sh drops it.
+#   * Base comparison, not presence: a revert removes the key, and the
+#     one-sided branch would let a stale checkout still carrying the old id beat
+#     it -- the id would resurrect, and with it an old end record would read as
+#     current (a reverted task shown as DONE).
+#   * Base comparison, not `updated_at`: two archivals in the same minute carry
+#     the same `updated_at` but different ids; only the side that changed the id
+#     relative to the base can win.
+#   * Ambiguous provenance (both sides changed it, or no base and the sides
+#     differ) is reported unresolved AND left ABSENT
+#     (`_ABSENT_WHEN_UNRESOLVED`), not kept from the local side: no id reads as
+#     "end not recorded", the safe direction, whereas keeping either id could
+#     pair it with the other side's end record.
+# `deletion_aware=True`: clearing removes the key, as above.
+#
 # field -> (comparison normalizer, deletion_aware). Membership (`key in
 # _BASE_AWARE_FIELDS`) and iteration both still yield the field names.
 _BASE_AWARE_FIELDS = {
@@ -242,7 +259,12 @@ _BASE_AWARE_FIELDS = {
     "verification_baseline": (normalize_opaque_scalar, True),
     "plan_approved_at": (normalize_opaque_scalar, True),
     "premise_baseline": (normalize_opaque_scalar, True),
+    "archival_id": (normalize_opaque_scalar, True),
 }
+
+# Base-aware fields whose unresolved candidate is the key's ABSENCE rather than
+# the local value (see `archival_id` above). Still reported unresolved.
+_ABSENT_WHEN_UNRESOLVED = frozenset({"archival_id"})
 
 
 # Integration group (t2510_1): integration_branch / _base / _target /
@@ -443,6 +465,8 @@ def merge_frontmatter(
         # False only when neither side had the key, which is never unresolved.)
         if is_unresolved:
             unresolved.append(key)
+            if key in _ABSENT_WHEN_UNRESOLVED:
+                continue
         if present:
             merged[key] = value
 

@@ -53,6 +53,28 @@ written) without a readable profile or compute backend — the raw-`gates:`
 fallback then governs. Idempotent: unchanged inputs → `NOOP:unchanged`, zero
 file diff, no commit.
 
+### Guarded append — `append --only-if-archived-by <commit>`
+
+`aitask_gate.sh append --only-if-archived-by <commit> <task-id> <gate> <status>
+[k=v ...]` (and the same flag on `aitask_gate_record.sh`) is the workflow-end
+record's writer, and it records only `workflow_done pass` (any other gate or
+status is refused: this path has no attended-approval check). It appends one
+block only to the task's **loose archived** file, only when that path is clean
+(its index entry and worktree file equal `HEAD`'s, file mode included), and only when the file is
+still `status: Done` with the `archival_id` that `<commit>`'s copy carries; the note `archival:<id>` is generated (a
+caller `note=` is refused). It never creates, rewrites or truncates the file.
+One status line, always exit 0:
+
+| Output | Meaning |
+|--------|---------|
+| `GATE_APPENDED:<path>\|<blob>` | one block appended; `<blob>` is the git blob the file must hash to |
+| `GATE_APPEND_SKIPPED:<reason>` | nothing written (`not_archived`, `commit_unreadable`, `no_archival_id`, `stale_archival`, `target_dirty`, `not_done`, `target_moved`, `target_replaced`, `not_append_only`, `no_python`, ...) |
+| `GATE_APPEND_INCOMPLETE:<reason>` | a write was attempted and may be partial; readers reject a partial block |
+
+The recorder then commits the file only when it still hashes to `<blob>`, and
+otherwise prints `GATE_RECORD_UNCOMMITTED:<reason>` and leaves the worktree as
+it is. The one caller (`workflow-end.md`) ignores all of this output.
+
 ## Introspection verbs — display, not decisions
 
 | Verb | Shows |

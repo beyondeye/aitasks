@@ -7,7 +7,8 @@ Two features share this module because they share one fixture — the REAL
 the restore all run for real.
 
 * **shift+left / shift+right** cycle `_status_filter` through
-  `all → active → PLAN → IMPLEMENT → POSTIMPL → inactive → starred → all`
+  `all → active → PLAN → IMPLEMENT → REVIEW → POSTIMPL → DONE → inactive →
+  starred → all`
   (t2418 merged the old `P` toggle into `active` / `inactive`; t2427 added
   `starred`, exercised against a real marks store in `StarredFilterTests`). A filter change
   is NAVIGATION, not a passive refresh: `FilterTransitionTests` drives two
@@ -137,7 +138,7 @@ class _Host(mm.MiniMonitorApp):
 
     # Tmux-facing no-ops.
     def _refresh_marks(self): return None
-    def _compute_completed_panes(self): return frozenset()
+    def _compute_completion(self): return {}
     async def _update_own_window_info(self): return None
     async def _check_auto_close(self): return None
     def _find_own_window_snapshot(self): return None
@@ -211,7 +212,7 @@ class FilterCycleTests(unittest.TestCase):
         seen, back = _run(MIXED, scenario, phases=MIXED_PHASES)
         self.assertEqual(
             seen, ["active", "PLAN", "IMPLEMENT", "REVIEW", "POSTIMPL",
-                   "inactive", "starred", "all"])
+                   "DONE", "inactive", "starred", "all"])
         self.assertEqual(back, ["starred"], "shift+left from `all` must wrap")
 
 
@@ -287,7 +288,8 @@ class FilterSelectionTests(unittest.TestCase):
                         "the `other (N)` header vanished under `active`")
 
     def test_phase_stops_hide_inactive_rows(self):
-        for status_filter in ("PLAN", "IMPLEMENT", "REVIEW", "POSTIMPL"):
+        for status_filter in ("PLAN", "IMPLEMENT", "REVIEW", "POSTIMPL",
+                              "DONE"):
             with self.subTest(status_filter=status_filter):
                 listed = self._listing(status_filter)[0]
                 for pane in ("%parked", "%frozen", "%both"):
@@ -310,8 +312,8 @@ class FilterSelectionTests(unittest.TestCase):
         hiding = [f for f in mm._STATUS_FILTERS
                   if f not in mm._OTHER_PANE_FILTERS]
         self.assertEqual(hiding,
-                         ["PLAN", "IMPLEMENT", "REVIEW", "POSTIMPL", "inactive",
-                          "starred"])
+                         ["PLAN", "IMPLEMENT", "REVIEW", "POSTIMPL", "DONE",
+                          "inactive", "starred"])
         for status_filter in hiding:
             with self.subTest(status_filter=status_filter):
                 listed, entries = self._listing(status_filter)

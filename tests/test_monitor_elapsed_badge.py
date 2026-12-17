@@ -124,7 +124,7 @@ class FormatPaneStatusCompactTests(unittest.TestCase):
     def test_done_past_the_minutes_range(self):
         s = _snapshot(241 * 60.0)
         self.assertEqual(
-            format_pane_status(s, True), f"[{STATE_STYLE_DONE}]DONE 4h[/]"
+            format_pane_status(s, "done"), f"[{STATE_STYLE_DONE}]DONE 4h[/]"
         )
 
     def test_idle_at_the_seconds_ceiling(self):

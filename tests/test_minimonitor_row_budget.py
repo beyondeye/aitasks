@@ -123,6 +123,7 @@ def _row_app(*, width=_TARGET_WIDTH, mark=agent_marks.KIND_NONE,
     app = mm.MiniMonitorApp.__new__(mm.MiniMonitorApp)
     app._target_width = width
     app._completed_pane_ids = frozenset(completed)
+    app._pane_completion = {pid: "done" for pid in completed}
     shadow_snap = _shadow_snap(concern)
     app._monitor = SimpleNamespace(
         get_compare_mode=lambda pid: compare,

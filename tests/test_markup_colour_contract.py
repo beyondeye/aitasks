@@ -332,7 +332,7 @@ class MonitorStatePaintingTests(_CompositedCase):
     def test_the_done_badge_paints_the_done_style(self):
         snap = _snapshot(idle=True)
         colours = self._run(
-            [format_pane_status(snap, True), format_state_dot(snap, True)],
+            [format_pane_status(snap, "done"), format_state_dot(snap, "done")],
             STATE_STYLE_DONE,
         )
         self.assert_painted_with(colours, "DONE 6m", "format_pane_status(completed)")
@@ -344,7 +344,7 @@ class MonitorStatePaintingTests(_CompositedCase):
 
     def test_the_prompt_badge_paints_the_prompt_style(self):
         snap = _snapshot(awaiting=True, idle=True)
-        colours = self._run([format_pane_status(snap, True)], STATE_STYLE_PROMPT)
+        colours = self._run([format_pane_status(snap, "done")], STATE_STYLE_PROMPT)
         self.assert_painted_with(colours, "PROMPT 6m", "format_pane_status(prompt)")
 
     def test_the_active_badge_paints_the_active_style(self):
@@ -357,7 +357,7 @@ class MonitorStatePaintingTests(_CompositedCase):
 
         async def runner():
             app = _MarkupHost(
-                [format_pane_status(_snapshot(idle=True), True)], STATE_STYLE_DONE
+                [format_pane_status(_snapshot(idle=True), "done")], STATE_STYLE_DONE
             )
             async with app.run_test(size=(80, 12)) as pilot:
                 await pilot.pause()
@@ -404,6 +404,7 @@ class MonitorHeaderPaintingTests(_CompositedCase):
         app._task_cache = _FakeTaskCache()
         app._snapshots = {"%1": _snapshot(idle=True)}
         app._completed_pane_ids = frozenset({"%1"})
+        app._pane_completion = {"%1": "done"}
         captured: dict[str, str] = {}
 
         class _Bar:
@@ -582,6 +583,7 @@ class MinimonitorPhasePaintingTests(_CompositedCase):
         app = mm.MiniMonitorApp.__new__(mm.MiniMonitorApp)
         app._target_width = 40
         app._completed_pane_ids = frozenset()
+        app._pane_completion = {}
         app._monitor = _FakeMonitor()
         info = TaskInfo(
             task_id="42", task_file="aitasks/t42_demo.md", title="Demo task",
@@ -636,8 +638,8 @@ class CrossSurfaceAgreementTests(unittest.TestCase):
         app = MonitorApp(session="demo", project_root=REPO_ROOT)
         app._auto_switch = False
         surfaces = {
-            "format_pane_status": format_pane_status(snap, True),
-            "format_state_dot": format_state_dot(snap, True),
+            "format_pane_status": format_pane_status(snap, "done"),
+            "format_state_dot": format_state_dot(snap, "done"),
             "monitor legend": app._agents_header_text(3),
         }
         for name, markup in surfaces.items():

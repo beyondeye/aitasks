@@ -20,8 +20,18 @@ PyYAML, so the fallback works in environments where PyYAML is unavailable.
 
 CLI:
     gate_ledger.py append       <task-file> <gate> <status> [key=value ...]
+    gate_ledger.py append-guarded <task-file> <expected-archival-id> <object-format>
+                                 <seam-base> <base-blob> <gate> <status> [key=value ...]
+                                 -> GATE_GUARDED_APPENDED:<expected blob> |
+                                    GATE_APPEND_SKIPPED:<reason> |
+                                    GATE_APPEND_INCOMPLETE:<reason>; the
+                                    append-only writer behind aitask_gate.sh
+                                    append --only-if-archived-by
+    gate_ledger.py workflow-end-recorded <task-file>
+                                 -> exit 0 iff the run recorded its end for this
+                                    archival (see workflow_end_recorded)
     gate_ledger.py status       <task-file>
-    gate_ledger.py list         <task-file> [registry.yaml]
+    gate_ledger.py list        <task-file> [registry.yaml]
     gate_ledger.py deps-unblock <task-file> [registry.yaml]
                                  -> SATISFIED | BLOCKED:<csv> | NO_GATES (t635_3)
     gate_ledger.py deps-unblock-batch [registry.yaml] < task-file paths
@@ -112,7 +122,20 @@ TERMINAL_STATUSES = frozenset({"pass", "fail", "skip", "error"})
 # session at task-workflow Step 8, immediately before the approval question;
 # it feeds the REVIEW display phase and the review hold
 # (:func:`review_hold_from_text`), never :func:`resume_point`.
-OBSERVATION_GATES = frozenset({"review_requested"})
+# ``workflow_done`` is recorded once, as the very last command of a completed
+# task-workflow run, and bound to the archival it ends — see
+# :func:`workflow_end_recorded`. It feeds the DONE display phase and the
+# monitors' done state, never :func:`resume_point`.
+OBSERVATION_GATES = frozenset({"review_requested", "workflow_done"})
+
+# The archive-only ``archival_id`` frontmatter scalar that aitask_archive.sh
+# writes on every archival. The ``arc_`` prefix keeps every YAML reader on a
+# plain string (an unprefixed ``0123456701234567`` would round-trip through a
+# YAML parser as an integer). The bash twin in aitask_gate.sh uses the same
+# pattern; any other value reads as "no id".
+ARCHIVAL_ID_RE = re.compile(r"\Aarc_[0-9a-f]{16}\Z")
+WORKFLOW_DONE_GATE = "workflow_done"
+WORKFLOW_DONE_NOTE_PREFIX = "archival:"
 
 # Sentinel distinguishing "no digest supplied — compute one lazily" from an
 # explicitly supplied ``None`` (which means "unverifiable", a real answer).
@@ -225,6 +248,9 @@ class TaskGateState:
     review_requested: bool = False
     review_hold: bool = False
     review_approval_stale: bool = False
+    # The task-workflow run recorded its end for THIS archival — see
+    # :func:`workflow_end_recorded`. Never feeds ``resume_point``.
+    workflow_end_recorded: bool = False
 
 
 # Re-exported from the shared substrate. These are moved VERBATIM, so the names
@@ -2162,6 +2188,183 @@ def review_approval_stale_from_text(text: str) -> bool:
     return _review_cycle(parse_gate_run_blocks(text)).approval_stale
 
 
+def has_markers_beyond_workflow_end(text: str) -> bool:
+    """True when the ledger holds at least one block that is NOT a
+    ``workflow_done`` record.
+
+    A ledger holding only workflow-end records — a reverted task carrying its
+    old ``workflow_done`` pass, say — says nothing about where a new run
+    stands, so phase derivation treats it like no ledger at all. Every other
+    block, ``review_requested`` included, keeps its existing meaning.
+    """
+    return any(run.name != WORKFLOW_DONE_GATE
+               for run in parse_gate_run_blocks(text))
+
+
+def archival_id_from_text(text: str) -> str:
+    """The frontmatter ``archival_id`` when it is valid, else ``""``.
+
+    Read as the raw scalar (quotes stripped) from the frontmatter block only, so
+    a body line can never supply it, and validated against
+    :data:`ARCHIVAL_ID_RE` — the same rule the bash writer guard applies.
+    """
+    value = _read_frontmatter_scalar_from_text(text, "archival_id") \
+        if text.startswith("---\n") else ""
+    return value if ARCHIVAL_ID_RE.match(value) else ""
+
+
+def workflow_end_recorded(text: str, task_path: str, *, bundled: bool = False) -> bool:
+    """True when the task-workflow run recorded its end for THIS archival.
+
+    **Supported cross-module API** — the single source of the DONE display
+    phase (``lib/workflow_phase.py``) and of the monitors' done state
+    (``monitor_core.task_completion``). All of these must hold:
+
+    1. the task is archived: frontmatter ``status: Done``, a path under
+       ``/archived/``, or a member of an archive bundle (``bundled``);
+    2. the frontmatter carries a valid ``archival_id`` (:func:`archival_id_from_text`);
+    3. the LAST ``workflow_done`` block is a well-formed ``pass`` whose note is
+       ``archival:<that id>``.
+
+    ``aitask_archive.sh`` writes a fresh random ``archival_id`` on every
+    archival, so a pass recorded for an earlier archival is stale even when the
+    re-archival happened within the same minute (``updated_at`` would not tell
+    them apart). A reverted task is active and not Done, and its id is dropped
+    by the next ``aitask_update.sh`` rewrite. A truncated or malformed trailing
+    block never parses as a pass with that note. Tasks archived before
+    ``archival_id`` existed carry none, so they never read as done.
+
+    The record is best-effort (written by ``aitask_gate.sh append
+    --only-if-archived-by``); a missing or skipped record means "archived, end
+    not recorded", never "done".
+    """
+    status = _read_frontmatter_scalar_from_text(text, "status") \
+        if text.startswith("---\n") else ""
+    archived = bundled or status == "Done" or "/archived/" in task_path
+    if not archived:
+        return False
+    aid = archival_id_from_text(text)
+    if not aid:
+        return False
+    last = None
+    for run in parse_gate_run_blocks(text):
+        if run.name == WORKFLOW_DONE_GATE:
+            last = run
+    if last is None or last.status != "pass":
+        return False
+    return last.body_fields.get("note", "").strip() == WORKFLOW_DONE_NOTE_PREFIX + aid
+
+
+def git_blob_id(data: bytes, object_format: str = "sha1") -> str:
+    """The git blob id ``git hash-object`` would print for ``data``."""
+    algo = {"sha1": hashlib.sha1, "sha256": hashlib.sha256}.get(object_format)
+    if algo is None:
+        raise ValueError(f"unsupported git object format: {object_format}")
+    return algo(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def _guarded_test_seam(point: str, seam_base: str) -> None:
+    """Test-only seam with the two-condition activation of
+    ``_ait_commit_scoped_seam_pregit``: the env var alone is inert — the marker
+    file must also exist in the lock base the caller passes. Never create that
+    marker in a real lock base."""
+    cmd = os.environ.get(f"AIT_LEDGER_SEAM_{point.upper()}", "")
+    if not cmd or not seam_base:
+        return
+    if not os.path.isfile(os.path.join(seam_base, ".ait_ledger_test_seams")):
+        return
+    sys.stderr.write(f"append-guarded: TEST SEAM ACTIVE - running {point} hook\n")
+    env = dict(os.environ, AIT_SEAM_PID=str(os.getpid()))
+    subprocess.run(["bash", "-c", cmd], env=env, check=False)
+
+
+def append_guarded(path: str, expected_id: str, gate: str, status: str,
+                   fields: dict, object_format: str = "sha1",
+                   seam_base: str = "", base_blob: str = "") -> tuple[str, str]:
+    """Append one gate block to an archived task, append-only and best-effort.
+
+    Returns ``(outcome, detail)``: ``("appended", "<expected blob>")``,
+    ``("skipped", "<reason>")`` or ``("incomplete", "<reason>")``.
+
+    The bytes validated are the bytes extended: the file is opened once,
+    WITHOUT ``O_CREAT`` (a path moved away is never recreated) and with
+    ``O_APPEND`` (the block lands at the current end and never overwrites
+    anything), and ``status: Done`` / ``archival_id == expected_id`` are checked
+    on the bytes read from that descriptor. There is no rollback, truncation,
+    rename or retry: a mismatch skips, a failed or short write reports
+    ``incomplete`` and the caller does not persist — the reader rejects a partial
+    block. Known bound: a move or replacement in the instant between the
+    identity check and the write can leave one stale observation on the moved
+    inode, which never reads as done (that copy is active or carries another
+    id). Wider writer coordination is out of scope here.
+
+    The expected blob is computed from the validated bytes plus the formatted
+    suffix, never re-read from the worktree, so a caller can tell whether the
+    file it is about to commit is exactly what this call produced.
+
+    Only the workflow-end observation (``workflow_done`` ``pass``) may be
+    written here: this entry point bypasses the attended-approval evidence
+    check, so any other gate or status is refused before the file is opened.
+    ``base_blob``, when given, is the committed blob the bytes read must equal
+    (the caller's clean-path check); anything else -- an uncommitted edit
+    already in the file -- is ``target_dirty`` and nothing is written, so a
+    record can never carry someone else's draft into its commit.
+    """
+    if gate != WORKFLOW_DONE_GATE or status != "pass":
+        return ("skipped", "gate_not_guarded")
+    if not ARCHIVAL_ID_RE.match(expected_id or ""):
+        return ("skipped", "no_archival_id")
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0))
+    except FileNotFoundError:
+        return ("skipped", "target_moved")
+    except OSError as exc:
+        return ("skipped", f"unreadable:{exc.errno}")
+    try:
+        st0 = os.fstat(fd)
+        chunks = []
+        while True:
+            chunk = os.read(fd, 1 << 16)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        data = b"".join(chunks)
+        if base_blob and git_blob_id(data, object_format) != base_blob:
+            return ("skipped", "target_dirty")
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            return ("skipped", "unreadable:encoding")
+        if not text.startswith("---\n") or \
+                _read_frontmatter_scalar_from_text(text, "status") != "Done":
+            return ("skipped", "not_done")
+        current_id = archival_id_from_text(text)
+        if not current_id:
+            return ("skipped", "no_archival_id")
+        if current_id != expected_id:
+            return ("skipped", "stale_archival")
+        new_text, _block = append_block(text, gate, status, fields)
+        if not new_text.startswith(text):
+            return ("skipped", "not_append_only")
+        suffix = new_text[len(text):].encode("utf-8")
+        _guarded_test_seam("after_read", seam_base)
+        try:
+            st_now = os.stat(path, follow_symlinks=False)
+        except FileNotFoundError:
+            return ("skipped", "target_moved")
+        if (st_now.st_dev, st_now.st_ino) != (st0.st_dev, st0.st_ino):
+            return ("skipped", "target_replaced")
+        try:
+            written = os.write(fd, suffix)
+        except OSError as exc:
+            return ("incomplete", f"write_failed:{exc.errno}")
+        if written != len(suffix):
+            return ("incomplete", "short_write")
+        return ("appended", git_blob_id(data + suffix, object_format))
+    finally:
+        os.close(fd)
+
+
 def read_task_gate_state(task_file: str, registry_file: str | None = None,
                          current_digest=_COMPUTE_DIGEST) -> TaskGateState:
     """Read a task file once and derive all gate state needed by TUIs.
@@ -2234,6 +2437,7 @@ def read_task_gate_state(task_file: str, registry_file: str | None = None,
         review_requested=cycle.fresh,
         review_hold=cycle.hold,
         review_approval_stale=cycle.approval_stale,
+        workflow_end_recorded=workflow_end_recorded(text, task_file),
     )
 
 
@@ -2274,6 +2478,37 @@ def main(argv: list[str]) -> int:
         _atomic_write(path, new_text)
         sys.stdout.write(block + "\n")
         return 0
+
+    if cmd == "append-guarded":
+        # append-guarded <file> <expected-archival-id> <object-format> <seam-base> <base-blob> <gate> <status> [k=v ...]
+        if len(argv) < 8:
+            sys.stderr.write("Usage: gate_ledger.py append-guarded <file> <expected-id> "
+                             "<object-format> <seam-base> <base-blob> <gate> <status> [k=v ...]\n")
+            return 2
+        path, expected, ofmt, seam_base, base_blob, gate, status = argv[1:8]
+        if status not in VALID_STATUSES:
+            sys.stderr.write(f"Error: invalid status '{status}' (one of: {', '.join(VALID_STATUSES)})\n")
+            return 2
+        fields = _parse_kv(argv[8:])
+        outcome, detail = append_guarded(path, expected, gate, status, fields,
+                                         object_format=ofmt, seam_base=seam_base,
+                                         base_blob=base_blob)
+        label = {"appended": "GATE_GUARDED_APPENDED",
+                 "skipped": "GATE_APPEND_SKIPPED",
+                 "incomplete": "GATE_APPEND_INCOMPLETE"}[outcome]
+        sys.stdout.write(f"{label}:{detail}\n")
+        return 0
+
+    if cmd == "workflow-end-recorded":
+        if len(argv) < 2:
+            sys.stderr.write("Usage: gate_ledger.py workflow-end-recorded <file>\n")
+            return 2
+        try:
+            with open(argv[1], encoding="utf-8", newline="") as fh:
+                text = fh.read()
+        except OSError:
+            return 1
+        return 0 if workflow_end_recorded(text, os.path.abspath(argv[1])) else 1
 
     if cmd == "status":
         if len(argv) < 2:

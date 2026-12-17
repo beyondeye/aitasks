@@ -56,7 +56,7 @@ import agent_keys  # noqa: E402  (canonical pane→agent mapper, t1467)
 # semantics. Never re-list the members in a comment or a docstring — cite the
 # constant instead (t1420).
 
-PHASES = ("PLAN", "IMPLEMENT", "REVIEW", "POSTIMPL", "UNKNOWN")
+PHASES = ("PLAN", "IMPLEMENT", "REVIEW", "POSTIMPL", "DONE", "UNKNOWN")
 
 # REVIEW is a DISPLAY refinement of the IMPLEMENT stage: the
 # implementation reached the Step 8 review and no review approval is recorded
@@ -64,11 +64,17 @@ PHASES = ("PLAN", "IMPLEMENT", "REVIEW", "POSTIMPL", "UNKNOWN")
 # 3-state). A consumer that branches on the coarse workflow stage — routing a
 # shadow, retiring feedback, choosing recheck wording — must go through
 # :func:`stage_of` so REVIEW behaves as IMPLEMENT there, never as UNKNOWN.
-PHASE_STAGE = {"REVIEW": "IMPLEMENT"}
+#
+# DONE is a DISPLAY refinement of the POSTIMPL stage: the run recorded its end
+# for the current archival (``gate_ledger.workflow_end_recorded``). It is never
+# a resume point either, and the ledger text alone never yields it — the caller
+# passes the reader's verdict as ``end_recorded``.
+PHASE_STAGE = {"REVIEW": "IMPLEMENT", "DONE": "POSTIMPL"}
 
 
 def stage_of(phase: str) -> str:
-    """The coarse workflow stage of ``phase`` (REVIEW → IMPLEMENT; others as-is)."""
+    """The coarse workflow stage of ``phase`` (REVIEW → IMPLEMENT, DONE →
+    POSTIMPL; others as-is)."""
     return PHASE_STAGE.get(phase, phase)
 
 LIVENESS = ("WAITING", "RUNNING", "UNKNOWN")
@@ -356,8 +362,12 @@ def parse_signal(line: str) -> PhaseSignal:
 # --- Derivation: ledger half ----------------------------------------------
 
 
-def phase_from_ledger_text(text: str) -> tuple[str, str]:
+def phase_from_ledger_text(text: str, *, end_recorded: bool = False) -> tuple[str, str]:
     """``(phase, detail)`` from the task body alone.
+
+    ``end_recorded`` is :func:`gate_ledger.workflow_end_recorded`'s verdict for
+    this file, computed by the caller (it needs the task path, which a body
+    does not carry). It is the only route to ``DONE``.
 
     The load-bearing distinction: **no ledger at all is `UNKNOWN`, not `PLAN`.**
     ``gate_ledger.resume_point_from_text`` answers ``PLAN`` for an empty ledger
@@ -366,8 +376,12 @@ def phase_from_ledger_text(text: str) -> tuple[str, str]:
     render them differently. Needs no profile: an absent ledger is unknowable
     whatever the profile says.
     """
+    if end_recorded:
+        return "DONE", "workflow end recorded for this archival"
     if not gl.has_gate_markers(text or ""):
         return UNKNOWN_PHASE, "no ## Gate Runs ledger recorded"
+    if not gl.has_markers_beyond_workflow_end(text):
+        return UNKNOWN_PHASE, "only a workflow-end record; no checkpoint for this run"
     phase = gl.resume_point_from_text(text)
     # REVIEW refines the IMPLEMENT stage from the review cycle. A
     # POSTIMPL whose approval predates the latest review request is not past
@@ -719,7 +733,10 @@ def phase_signal(task_file: str | None = None,
                 task_text = fh.read()
         except OSError:
             task_text = ""
-    ledger_half = phase_from_ledger_text(task_text)
+    ledger_half = phase_from_ledger_text(
+        task_text,
+        end_recorded=gl.workflow_end_recorded(
+            task_text, os.path.abspath(task_file) if task_file else ""))
     rec = recording_from_text(task_text, profiles_dir)
     return compose(ledger_half, screen_text=screen_text,
                    awaiting_input=awaiting_input,

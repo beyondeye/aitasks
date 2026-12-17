@@ -194,6 +194,10 @@ OTHER_WRITERS = {
     # completed_at, one line below it.
     "archived_reason": (".aitask-scripts/aitask_archive.sh",
                         'print "archived_reason: '),
+    # archive_set_status_done: the frontmatter-bounded awk that stamps one
+    # identity per archival.
+    "archival_id": (".aitask-scripts/aitask_archive.sh",
+                    'print "archival_id: '),
 }
 
 # Callers of frontmatter_patch.py, which writes the nested mapping fields.

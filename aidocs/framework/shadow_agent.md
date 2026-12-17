@@ -1834,7 +1834,7 @@ phase value — including a deliberately wrong one — through the read path.
 ### The signal
 
 `lib/workflow_phase.py` is the seam; `PhaseSignal` carries a phase
-(`PLAN` / `IMPLEMENT` / `REVIEW` / `POSTIMPL` / `UNKNOWN`), a separate `waiting` state, the
+(`PLAN` / `IMPLEMENT` / `REVIEW` / `POSTIMPL` / `DONE` / `UNKNOWN`), a separate `waiting` state, the
 `source` that answered, and the provenance behind it. `UNKNOWN` is a **first
 class answer** meaning "cannot tell" — deliberately distinct from `PLAN`,
 because `resume_point`'s empty-ledger default is `PLAN` and a consumer that

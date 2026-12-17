@@ -473,7 +473,7 @@ class _RefreshHost(_ListHost):
 
     # Tmux-facing no-ops (each hits the real tmux gateway in production).
     def _refresh_marks(self): return None
-    def _compute_completed_panes(self): return frozenset()
+    def _compute_completion(self): return {}
     async def _update_own_window_info(self): return None
     async def _check_auto_close(self): return None
     def _find_own_window_snapshot(self): return None

@@ -65,6 +65,16 @@ a `record_gates` conditional at either reference.
 > none recorded or one re-opened since, withholds pick-time archival) and **display freshness**
 > (`aitask_gate.sh review-requested` — the monitors' REVIEW phase).
 
+> **`workflow_done` is an observation recorded outside this procedure.** The
+> last command of `workflow-end.md`'s `## Complete` path appends it through
+> `aitask_gate_record.sh --only-if-archived-by <commit>` under **every**
+> profile, never through this procedure and never behind the `record_gates`
+> guard: the monitors' blue DONE badge must not depend on the profile that
+> ran. It is append-only and best-effort, bound to the task's `archival_id`,
+> excluded from every gate count (`gate_ledger.OBSERVATION_GATES`), and never
+> read by `resume-point` or `archive-ready`. Do not route it through this
+> procedure or declare it in a task's `gates:`.
+
 > **`risk_evaluated` is conditional (t635_14).** The Step-7 `risk_evaluated`
 > self-record additionally fires **only when the task does not literally declare
 > the gate** (checked via `aitask_gate.sh should-self-record <task_id>

@@ -423,6 +423,7 @@ class RefreshOrderingTests(unittest.IsolatedAsyncioTestCase):
         app._snapshots = {}
         app._task_cache = _FakeCache()
         app._completed_pane_ids = frozenset()
+        app._pane_completion = {}
         app._own_window_name = "agent-followed"
         app._own_identity_confirmed = False
         app._focused_pane_id = None
@@ -430,7 +431,7 @@ class RefreshOrderingTests(unittest.IsolatedAsyncioTestCase):
         app._parked_pane_ids = frozenset()
         # Stop the refresh right after the capture — everything below it is DOM
         # work this ordering test has no opinion about.
-        app._compute_completed_panes = lambda: frozenset()
+        app._compute_completion = lambda: {}
         return app, order, published, root
 
     async def test_the_monitor_publishes_before_it_captures(self):

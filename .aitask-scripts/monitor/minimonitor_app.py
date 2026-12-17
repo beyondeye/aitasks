@@ -88,6 +88,7 @@ from monitor.monitor_shared import (  # noqa: E402
     AgentMarksMixin, ColumnPickerModal, NewColumnTitleModal,
     ConcernBlockInspectModal, ConcernPickerModal, TaskNumberInputModal,
     TaskPickConfirmDialog, ShadowRejectionsMixin, STATE_STYLE_DONE,
+    STATE_STYLE_ARCHIVED,
     FROZEN_GLYPH,
     format_compare_mode_glyph, format_mark_glyph, format_frozen_prefix,
     format_frozen_sitrep_badge, format_frozen_state, frozen_state_width,
@@ -95,7 +96,8 @@ from monitor.monitor_shared import (  # noqa: E402
     awaiting_evidence,
     format_section_header, format_session_divider, format_shadow_glyph,
     shadow_concern_mark,
-    format_state_dot, is_task_completed, closes_current_pane,
+    format_state_dot, task_completion, COMPLETION_DONE, COMPLETION_ARCHIVED,
+    closes_current_pane,
     pane_still_holds_task, UNREADABLE_TASK_STATUS,
     FrozenDropTarget, frozen_drop_target, frozen_sitrep_badge_text,
     wants_frozen_drop, short_frozen_stamp,
@@ -1262,12 +1264,14 @@ _MAX_CHROME_ROWS = (
 #
 # * `active` — agents that are neither parked nor frozen. Like the old `P`
 #   view, it KEEPS the OTHER (non-agent) section; every stop past it hides it.
-# * The four phases are `workflow_phase.PHASES` minus UNKNOWN — an agent whose
+# * The five phases are `workflow_phase.PHASES` minus UNKNOWN — an agent whose
 #   phase does not resolve matches no phase stop. Each phase stop is an EXACT
 #   match: `REVIEW` (an implementation waiting for its review) lists only
-#   those agents, and `IMPLEMENT` no longer lists them. An older minimonitor on
-#   the same server reads a shared `REVIEW` as `all` (`_validate_shared_filter`)
-#   and never writes that back: the filter is published only from a keypress.
+#   those agents, and `IMPLEMENT` no longer lists them; `DONE` (the run
+#   recorded its end) lists only those, and `POSTIMPL` no longer lists them. An
+#   older minimonitor on the same server reads a stop it does not know (`REVIEW`,
+#   `DONE`) as `all` (`_validate_shared_filter`) and never writes that back:
+#   the filter is published only from a keypress.
 # * `inactive` — parked OR frozen, in one stop. Those are marks/states, not
 #   phases: their rows are never captured, so they never compute a phase and
 #   only `all` and this stop show them — plus `starred`, for a frozen agent
@@ -1281,10 +1285,10 @@ _MAX_CHROME_ROWS = (
 #   `_build_list_entries`). Placed last so `shift+left` from `all` reaches it in
 #   one press (t2427).
 _STATUS_FILTERS = (
-    "all", "active", "PLAN", "IMPLEMENT", "REVIEW", "POSTIMPL", "inactive",
-    "starred",
+    "all", "active", "PLAN", "IMPLEMENT", "REVIEW", "POSTIMPL", "DONE",
+    "inactive", "starred",
 )
-_PHASE_FILTERS = frozenset({"PLAN", "IMPLEMENT", "REVIEW", "POSTIMPL"})
+_PHASE_FILTERS = frozenset({"PLAN", "IMPLEMENT", "REVIEW", "POSTIMPL", "DONE"})
 # The stops that keep the OTHER (non-agent) section.
 _OTHER_PANE_FILTERS = frozenset({"all", "active"})
 
@@ -1834,9 +1838,11 @@ class MiniMonitorApp(
         self._project_root = project_root
         self._task_cache = TaskInfoCache(project_root)
         self._gate_cache = GateSummaryCache()
-        # Pane ids whose task is finished, recomputed once per refresh tick
-        # (t1322) so the card badge and the session bar's `d` counter agree
-        # within a tick. See MonitorApp._compute_completed_panes.
+        # Finished panes -> ``task_completion`` value, recomputed once per
+        # refresh tick (t1322) so the card badge and the session bar's `d` /
+        # `a` counters agree within a tick; ``_completed_pane_ids`` is its key
+        # set. See MonitorApp._compute_completion.
+        self._pane_completion: dict[str, str] = {}
         self._completed_pane_ids: frozenset[str] = frozenset()
         self._mount_time: float = 0.0
         # Back-to-back verified-empty observations (t1446) — see
@@ -2524,7 +2530,8 @@ class MiniMonitorApp(
             # Completed-pane set for THIS tick (t1322) — after the session
             # mapping refresh (which may clear the task cache), before the bar
             # and the pane list read it.
-            self._completed_pane_ids = self._compute_completed_panes()
+            self._pane_completion = self._compute_completion()
+            self._completed_pane_ids = frozenset(self._pane_completion)
 
             # Auto-close check (with 5-second grace period after mount)
             if self._own_window_id and (time.monotonic() - self._mount_time) > 5.0:
@@ -3235,17 +3242,22 @@ class MiniMonitorApp(
         ]
         total = len(agents)
         # Same partition as the full monitor (t1322/t1685): each NON-PARKED
-        # agent lands in at most one live bucket, on the PROMPT > COMPLETED >
+        # agent lands in at most one live bucket, on the PROMPT > DONE > ARCH >
         # IDLE ladder the badges use. Parked agents leave that partition — they
         # are not captured, so they have no verdict to bucket — and get their own
         # term, shown whether or not `P` is hiding their rows. The bar is narrow,
-        # so `done` renders as a compact `Nd` and `parked` as `Np`.
+        # so `done` renders as a compact `Nd`, `archived` as `Na` and `parked`
+        # as `Np`.
         live = [a for a in agents if not a.parked and not a.frozen]
         frozen_count = sum(1 for a in agents if a.frozen)
         parked_count = sum(1 for a in agents if a.parked and not a.frozen)
         done_count = sum(1 for a in live
-                         if a.pane.pane_id in self._completed_pane_ids
+                         if self._pane_completion.get(a.pane.pane_id) == COMPLETION_DONE
                          and not getattr(a, "awaiting_input", False))
+        archived_count = sum(
+            1 for a in live
+            if self._pane_completion.get(a.pane.pane_id) == COMPLETION_ARCHIVED
+            and not getattr(a, "awaiting_input", False))
         idle_count = sum(1 for a in live
                          if a.is_idle and not getattr(a, "awaiting_input", False)
                          and a.pane.pane_id not in self._completed_pane_ids)
@@ -3253,6 +3265,8 @@ class MiniMonitorApp(
         # PROMPT verdicts and candidate panes are separate terms (t2281).
         awaiting_str = format_awaiting_terms(live, pad=" ")
         done_str = f" [{STATE_STYLE_DONE}]{done_count}d[/]" if done_count > 0 else ""
+        if archived_count > 0:
+            done_str += f" [{STATE_STYLE_ARCHIVED}]{archived_count}a[/]"
         idle_str = f" [yellow]{idle_count} idle[/]" if idle_count > 0 else ""
         parked_str = f" [dim]{parked_count}p[/]" if parked_count > 0 else ""
         # A SEPARATE term from `Np`, and shown whether or not `P` hides the rows
@@ -3315,14 +3329,14 @@ class MiniMonitorApp(
             self._session_bar_text = text
             bar.update(text)
 
-    def _compute_completed_panes(self) -> frozenset[str]:
-        """Pane ids whose task is finished, for THIS refresh tick (t1322).
+    def _compute_completion(self) -> dict[str, str]:
+        """``{pane_id: completion}`` for THIS refresh tick (t1322).
 
-        Mirrors :meth:`MonitorApp._compute_completed_panes` — one pass per tick
-        so the card badge and the session-bar counter cannot disagree, and the
+        Mirrors :meth:`MonitorApp._compute_completion` — one pass per tick
+        so the card badge and the session-bar counters cannot disagree, and the
         only site paying the per-pane ``os.stat`` freshness check.
         """
-        done: set[str] = set()
+        completion: dict[str, str] = {}
         for pane_id, snap in self._snapshots.items():
             if snap.pane.category != PaneCategory.AGENT:
                 continue
@@ -3334,11 +3348,11 @@ class MiniMonitorApp(
             task_id = self._task_cache.get_task_id_for_pane(snap.pane)
             if not task_id:
                 continue
-            if is_task_completed(
-                self._task_cache.get_task_info(task_id, snap.pane.session_name)
-            ):
-                done.add(pane_id)
-        return frozenset(done)
+            state = task_completion(
+                self._task_cache.get_task_info(task_id, snap.pane.session_name))
+            if state:
+                completion[pane_id] = state
+        return completion
 
     def _concern_rows(self) -> "dict[str, _ConcernRowRecord]":
         """The per-row concern-cell records, created on first use: test hosts
@@ -3443,9 +3457,9 @@ class MiniMonitorApp(
         # `info` lookup below supplies the title and gate summary but must never
         # re-derive completion, or the badge could disagree with the session bar
         # for a tick. See MonitorApp._format_agent_card_text.
-        completed = snap.pane.pane_id in self._completed_pane_ids
-        dot = format_state_dot(snap, completed)
-        status = format_pane_status(snap, completed)
+        completion = self._pane_completion.get(snap.pane.pane_id, "")
+        dot = format_state_dot(snap, completion)
+        status = format_pane_status(snap, completion)
 
 
         glyph = "?"

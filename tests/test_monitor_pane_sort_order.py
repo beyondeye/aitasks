@@ -547,6 +547,7 @@ def _mk_list_app(snapshots, *, own_members=(), multi_session=False):
         get_session_to_project_mapping=lambda: {},
     )
     app._completed_pane_ids = frozenset()
+    app._pane_completion = {}
     app._gate_cache = SimpleNamespace(summary_for=lambda i: None, clear=lambda: None)
     app._init_agent_marks()
     return app, container

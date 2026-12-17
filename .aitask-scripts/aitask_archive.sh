@@ -225,7 +225,7 @@ archive_metadata_update() {
         return
     fi
 
-    sed_inplace "s/^status: .*/status: Done/" "$file_path"
+    archive_set_status_done "$file_path"
     sed_inplace "s/^updated_at: .*/updated_at: $timestamp/" "$file_path"
     # Add completed_at after updated_at (only if not already present)
     if ! grep -q "^completed_at:" "$file_path"; then
@@ -236,6 +236,42 @@ archive_metadata_update() {
         if ! grep -q "^archived_reason:" "$file_path"; then
             awk -v r="$reason" '/^status:/{print; print "archived_reason: " r; next}1' "$file_path" > "$file_path.tmp" && mv "$file_path.tmp" "$file_path"
         fi
+    fi
+}
+
+# --- Helper: status=Done, with a fresh archival identity ---
+# The first, required metadata write. In one pass it sets every `status:` line
+# to Done (as the plain sed always did) and, inside the frontmatter only, drops
+# any old `archival_id:` and writes a new `archival_id: arc_<16 hex>` before the
+# closing `---`; body lines are otherwise copied as they are. One id per
+# archival lets a workflow-end record (`workflow_done`, note `archival:<id>`)
+# bind to exactly this archival: a re-archival, even within the same minute,
+# writes a new id. The `arc_` prefix keeps YAML reading it as a string.
+#
+# The identity is optional, the write is not: when no id can be generated the
+# old one is still dropped, a warning is printed and archival goes on (the
+# monitors then show the task as archived, never as done). When the write
+# itself fails nothing has changed -- the task is not Done and no stale id
+# survives a Done status -- and archival stops, as the status rewrite always
+# has.
+archive_set_status_done() {
+    local file_path="$1" aid=""
+    aid="$(od -An -N8 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')" || aid=""
+    if [[ ! "$aid" =~ ^[0-9a-f]{16}$ ]]; then
+        warn "archival_id: could not generate an id for $file_path; archiving without one"
+        aid=""
+    else
+        aid="arc_$aid"
+    fi
+    if ! { awk -v aid="$aid" '
+            NR == 1 && $0 == "---" { fm = 1; print; next }
+            fm == 1 && $0 == "---" { if (aid != "") print "archival_id: " aid; fm = 2; print; next }
+            fm == 1 && /^archival_id:/ { next }
+            /^status: / { print "status: Done"; next }
+            { print }
+        ' "$file_path" > "$file_path.tmp" && mv "$file_path.tmp" "$file_path"; }; then
+        rm -f "$file_path.tmp"
+        die "Could not set status Done in $file_path"
     fi
 }
 

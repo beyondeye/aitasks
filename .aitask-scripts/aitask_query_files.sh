@@ -535,32 +535,46 @@ cmd_task_status() {
 # re-entry state is NOT re-implemented here: it delegates to the already-built
 # aitask_gate.sh deriver (resume-point / archive-ready), the single source of
 # truth (t635_5). Consumed by aitask-pick's in-flight resume section (t635_7).
+# _inflight_eligible <file> <id> — whether one active task file belongs in the
+# in-flight list: `Implementing`, with a `## Gate Runs` section that records
+# more than the workflow-end observation. A ledger holding ONLY `workflow_done`
+# is a finished run's history carried by a task that went back to work (a
+# revert), not a checkpoint to resume from. Fail-open: when the derived state
+# cannot be read, or holds anything else, the task is listed.
+_inflight_eligible() {
+    local f="$1" id="$2" status lines
+    status=$(read_task_status "$f")
+    [[ "$status" == "Implementing" ]] || return 1
+    grep -qE '^##[[:space:]]+Gate Runs[[:space:]]*$' "$f" || return 1
+    grep -q 'gate:workflow_done' "$f" || return 0
+    lines=$("$SCRIPT_DIR/aitask_gate.sh" status "$id" 2>/dev/null) || return 0
+    [[ -n "$lines" ]] || return 0
+    grep -qv '^workflow_done:' <<< "$lines" && return 0
+    return 1
+}
+
 cmd_inflight() {
     local entries=()
-    local f status id base
+    local f id base
 
     # Active parent task files (directly under TASK_DIR; children live in subdirs)
     for f in "$TASK_DIR"/t*_*.md; do
         [[ -e "$f" ]] || continue
-        status=$(read_task_status "$f")
-        [[ "$status" == "Implementing" ]] || continue
-        grep -qE '^##[[:space:]]+Gate Runs[[:space:]]*$' "$f" || continue
-        base=$(basename "$f" .md)   # tN_name
+        base="${f##*/}"; base="${base%.md}"   # tN_name (no fork per file)
         base="${base#t}"            # N_name
         id="${base%%_*}"            # N
+        _inflight_eligible "$f" "$id" || continue
         entries+=("${id}|${f}")
     done
 
     # Active child task files (one level down: TASK_DIR/tN/tN_M_name.md)
     for f in "$TASK_DIR"/t*/t*_*.md; do
         [[ -e "$f" ]] || continue
-        status=$(read_task_status "$f")
-        [[ "$status" == "Implementing" ]] || continue
-        grep -qE '^##[[:space:]]+Gate Runs[[:space:]]*$' "$f" || continue
-        base=$(basename "$f" .md)   # tP_C_name
+        base="${f##*/}"; base="${base%.md}"   # tP_C_name (no fork per file)
         base="${base#t}"            # P_C_name
         if [[ "$base" =~ ^([0-9]+)_([0-9]+)_ ]]; then
             id="${BASH_REMATCH[1]}_${BASH_REMATCH[2]}"
+            _inflight_eligible "$f" "$id" || continue
             entries+=("${id}|${f}")
         fi
     done

@@ -3,7 +3,7 @@
 The pane's own task file can exist yet be unusable: invalid UTF-8, malformed
 YAML, or a truncated frontmatter block (an opening ``---`` with no closing one).
 Before t2426 the first two raised out of ``TaskInfoCache.get_task_info``. That
-crashed every refresh tick (``_compute_completed_panes``) and the next-sibling
+crashed every refresh tick (``_compute_completion``) and the next-sibling
 actions of both desktop monitors. The third returned ``None``, which the launch
 paths read as "archived", so they closed the live agent's pane.
 
@@ -58,7 +58,8 @@ from monitor.monitor_core import (  # noqa: E402
     UNREADABLE_TASK_STATUS,
     PaneCategory,
     TaskInfoCache,
-    is_task_completed,
+    COMPLETION_ARCHIVED,
+    task_completion,
 )
 
 SHAPES = {
@@ -107,6 +108,7 @@ class _Host:
         self._root = root
         self.snap = self.add_pane("%7", f"agent-pick-{current}")
         self._completed_pane_ids = frozenset()
+        self._pane_completion = {}
         host = self
 
         class _Monitor:
@@ -223,7 +225,7 @@ class MonitorAppTests(_Case):
         for name, shape in SHAPES.items():
             with self.subTest(shape=name):
                 h = self.host("7_1", shape)
-                self.assertEqual(ma.MonitorApp._compute_completed_panes(h), frozenset())
+                self.assertEqual(ma.MonitorApp._compute_completion(h), {})
                 ma.MonitorApp.action_pick_next_sibling(h)
                 [dialog] = h.pushed
                 self.assertIsInstance(dialog, ma.NextSiblingDialog)
@@ -311,14 +313,14 @@ class MonitorAppTests(_Case):
         self.assertEqual(info.status, UNREADABLE_TASK_STATUS)
         self.assertEqual(info.task_file_abs, "")
         self.assertIn("cannot list aitasks/archived/t7", info.unreadable_detail)
-        self.assertFalse(is_task_completed(info))
-        self.assertEqual(ma.MonitorApp._compute_completed_panes(h), frozenset())
+        self.assertEqual(task_completion(info), "")
+        self.assertEqual(ma.MonitorApp._compute_completion(h), {})
         # Control: a resolved (corrupt) archived file is still finished.
         archived.chmod(0o755)
         (archived / "t7_1_one.md").write_bytes(SHAPES["truncated"])
         info = h._task_cache.get_task_info("7_1")
         self.assertEqual(info.status, UNREADABLE_TASK_STATUS)
-        self.assertTrue(is_task_completed(info))
+        self.assertEqual(task_completion(info), COMPLETION_ARCHIVED)
 
     def test_unlistable_task_directory_is_not_absence(self) -> None:
         h = self.host("7", None)
@@ -344,7 +346,7 @@ class MiniMonitorAppTests(_Case):
         for name, shape in SHAPES.items():
             with self.subTest(shape=name):
                 h = self.host("7_1", shape)
-                self.assertEqual(mm.MiniMonitorApp._compute_completed_panes(h), frozenset())
+                self.assertEqual(mm.MiniMonitorApp._compute_completion(h), {})
                 mm.MiniMonitorApp.action_pick_next_for_own(h)
                 [dialog] = h.pushed
                 self.assertIsInstance(dialog, mm.NextSiblingDialog)

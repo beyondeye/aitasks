@@ -95,7 +95,8 @@ The phase is shown as a glyph and a word:
 | `PLAN` | `◔`, dim |
 | `IMPLEMENT` | `◕`, green |
 | `REVIEW` | `◊`, magenta |
-| `POSTIMPL` | `◉`, blue |
+| `POSTIMPL` | `◉`, umber |
+| `DONE` | `✓`, blue |
 | `unknown (rec off)`, `unknown (ledger)`, `unknown ⏸`, `unknown?` | `◌`, dim |
 
 The unknown forms are the narrow spellings of monitor's `unknown (gate recording off)`, `unknown (ledger only)`, `unknown ⏸` and `unknown (agent unresolved)`; see [Agent Card Status Row]({{< relref "/docs/tuis/monitor/reference" >}}#agent-card-status-row). A trailing `⏸` means the agent is waiting for input. A trailing `?` means the code agent in the pane could not be identified, and `~` that the framework has no prompt markers for that code agent, so the phase comes only from the gate runs recorded in the task; monitor spells these `(agent unresolved)` and `(no prompt markers)`.
@@ -198,7 +199,7 @@ Each disarm the loop makes by itself, and each new hold reason, is recorded in `
 |------|--------------|---------------|
 | `all` | Every agent | Shown |
 | `active` | Agents that are neither parked nor frozen | Shown |
-| `PLAN`, `IMPLEMENT`, `REVIEW`, `POSTIMPL` | Live agents whose workflow phase is exactly that phase; agents with no task or no resolved phase are hidden | Hidden |
+| `PLAN`, `IMPLEMENT`, `REVIEW`, `POSTIMPL`, `DONE` | Live agents whose workflow phase is exactly that phase; agents with no task or no resolved phase are hidden. `DONE` lists agents whose task is archived and whose workflow run recorded that it reached its end, packed tasks included | Hidden |
 | `inactive` | Parked and frozen agents | Hidden |
 | `starred` | Agents with a prioritized mark (`★`), frozen ones included | Hidden |
 

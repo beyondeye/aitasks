@@ -284,12 +284,13 @@ class RefreshStoresTheProjectedSetTests(unittest.IsolatedAsyncioTestCase):
             get_task_info=lambda t, s=None: None)
         app._gate_cache = SimpleNamespace(clear=lambda: None)
         app._completed_pane_ids = frozenset()
+        app._pane_completion = {}
         app._own_window_name = "agent-own"
         app._own_identity_confirmed = False
         app._focused_pane_id = None
         app._active_zone = None
         app._parked_pane_ids = frozenset()
-        app._compute_completed_panes = lambda: frozenset()
+        app._compute_completion = lambda: {}
 
         async def own_info():
             return True

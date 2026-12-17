@@ -80,7 +80,8 @@ class PublicSurfaceTest(unittest.TestCase):
                 self.assertIs(gl.review_hold_from_text(text), hold)
                 self.assertIs(gl.review_requested_from_text(text), fresh)
                 self.assertIs(gl.review_approval_stale_from_text(text), stale)
-        self.assertEqual(gl.OBSERVATION_GATES, frozenset({"review_requested"}))
+        self.assertEqual(gl.OBSERVATION_GATES,
+                         frozenset({"review_requested", "workflow_done"}))
 
     def test_task_gate_state_carries_the_review_fields(self):
         import dataclasses

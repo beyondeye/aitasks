@@ -50,12 +50,12 @@ from monitor.monitor_shared import (  # noqa: E402
     workflow_phase,
     TaskDetailDialog, KillConfirmDialog, FreezeConfirmDialog, NextSiblingDialog, ChooseSiblingModal,
     AgentMarksMixin, ConcernBlockInspectModal, ConcernPickerModal,
-    ShadowRejectionsMixin, STATE_STYLE_DONE,
+    ShadowRejectionsMixin, STATE_STYLE_DONE, STATE_STYLE_ARCHIVED,
     format_compare_mode_glyph, format_mark_glyph, format_frozen_prefix,
     format_frozen_state,
     format_pane_status, format_awaiting_terms, is_maybe_awaiting,
     format_session_divider, format_shadow_glyph, format_state_dot,
-    is_task_completed, closes_current_pane, pane_still_holds_task,
+    task_completion, COMPLETION_DONE, COMPLETION_ARCHIVED, closes_current_pane, pane_still_holds_task,
     FrozenDropTarget, frozen_drop_target, frozen_sitrep_badge_text,
     wants_frozen_drop,
     uncertified_round_block_msg, unparsed_concerns_msg,
@@ -731,6 +731,12 @@ class MonitorApp(
         # so keypress-driven rebuilds that run outside _refresh_data (e.g.
         # action_toggle_auto_switch) reuse the last tick's set rather than
         # triggering an N-stat fan-out on a keystroke.
+        #
+        # ``_pane_completion`` maps a finished pane to its ``task_completion``
+        # value (``COMPLETION_DONE`` / ``COMPLETION_ARCHIVED``);
+        # ``_completed_pane_ids`` is its key set (done ∪ archived), which is
+        # what auto-switch excludes. Both are published together.
+        self._pane_completion: dict[str, str] = {}
         self._completed_pane_ids: frozenset[str] = frozenset()
         # Pane ids whose agent is parked, recomputed once per refresh tick
         # (t1685). Same "starts empty so a keypress-driven rebuild reuses the
@@ -1172,7 +1178,8 @@ class MonitorApp(
             # Completed-pane set for THIS tick (t1322). Must run after
             # update_session_mapping (which may clear the task cache) and before
             # _maybe_auto_switch below, which filters on it.
-            self._completed_pane_ids = self._compute_completed_panes()
+            self._pane_completion = self._compute_completion()
+            self._completed_pane_ids = frozenset(self._pane_completion)
             # NOTE: no per-tick gate-cache clear here — GateSummaryCache now
             # invalidates by task-file mtime/size, so a live-growing ledger
             # re-derives on the tick its file changes without re-reading unchanged
@@ -1604,37 +1611,40 @@ class MonitorApp(
             "  [dim]([/][green]●[/][dim] active [/]"
             "[bold magenta]●[/][dim] prompt [/]"
             "[yellow]●[/][dim] idle [/]"
-            f"[{STATE_STYLE_DONE}]●[/][dim] done)[/]"
+            f"[{STATE_STYLE_DONE}]●[/][dim] done [/]"
+            f"[{STATE_STYLE_ARCHIVED}]●[/][dim] archived)[/]"
         )
         return f"[bold]CODE AGENTS ({n_agents})[/]{auto_label}{legend}"
 
-    def _compute_completed_panes(self) -> frozenset[str]:
-        """Pane ids whose task is finished, for THIS refresh tick (t1322).
+    def _compute_completion(self) -> dict[str, str]:
+        """``{pane_id: completion}`` for THIS refresh tick (t1322).
 
-        One place, one pass: the card badge, the session bar's `done` counter
-        and the auto-switch filter must agree within a tick, and only a single
-        precomputed set guarantees that. This is also the only site that pays
+        ``completion`` is ``task_completion``'s value, ``COMPLETION_DONE`` or
+        ``COMPLETION_ARCHIVED``; a live pane is absent. One place, one pass: the
+        card badge, the session bar's `done` / `archived` counters and the
+        auto-switch filter must agree within a tick, and only a single
+        precomputed map guarantees that. This is also the only site that pays
         the per-pane ``os.stat`` freshness check — every later ``get_task_info``
         on the same tick hits a warm entry.
         """
-        done: set[str] = set()
+        completion: dict[str, str] = {}
         for pane_id, snap in self._snapshots.items():
             if snap.pane.category != PaneCategory.AGENT:
                 continue
             if snap.parked or snap.frozen:
                 # Parked and frozen agents leave the state partition (t1685,
-                # t1705_7), so
-                # they must not land in `done` either — the session bar counts
-                # them under their own term. This also skips their per-pane stat.
+                # t1705_7), so they must not land in `done` / `archived`
+                # either — the session bar counts them under their own term.
+                # This also skips their per-pane stat.
                 continue
             task_id = self._task_cache.get_task_id_for_pane(snap.pane)
             if not task_id:
                 continue
-            if is_task_completed(
-                self._task_cache.get_task_info(task_id, snap.pane.session_name)
-            ):
-                done.add(pane_id)
-        return frozenset(done)
+            state = task_completion(
+                self._task_cache.get_task_info(task_id, snap.pane.session_name))
+            if state:
+                completion[pane_id] = state
+        return completion
 
     def _maybe_auto_switch(self) -> bool:
         """Switch focus to a pane that needs attention if the current is active.
@@ -1643,10 +1653,12 @@ class MonitorApp(
         because they are blocked on user input — no idle-threshold wait
         required.
 
-        Completed panes (t1322) are excluded from every branch. A finished agent
-        is idle forever and, sorted by ``idle_seconds`` descending, would
-        otherwise permanently capture focus — parking the monitor on a done
-        agent and never surfacing a live one that needs input.
+        Completed panes (t1322) — done AND archived — are excluded from the
+        idle branches. A finished agent is idle forever and, sorted by
+        ``idle_seconds`` descending, would otherwise permanently capture focus —
+        parking the monitor on a done agent and never surfacing a live one that
+        needs input. The awaiting branch never consults that set, so a prompt
+        left after archival is still surfaced.
 
         Parked agents (t1685) are excluded from every branch too, for a
         different reason: they are not being captured, so their ``is_idle`` /
@@ -1834,14 +1846,20 @@ class MonitorApp(
         frozen_count = sum(1 for a in agents if a.frozen)
         parked_count = sum(1 for a in agents if a.parked and not a.frozen)
         done_count = sum(1 for a in live
-                         if a.pane.pane_id in self._completed_pane_ids
+                         if self._pane_completion.get(a.pane.pane_id) == COMPLETION_DONE
                          and not getattr(a, "awaiting_input", False))
+        archived_count = sum(
+            1 for a in live
+            if self._pane_completion.get(a.pane.pane_id) == COMPLETION_ARCHIVED
+            and not getattr(a, "awaiting_input", False))
         idle_count = sum(1 for a in live
                          if a.is_idle and not getattr(a, "awaiting_input", False)
                          and a.pane.pane_id not in self._completed_pane_ids)
         # PROMPT verdicts and candidate panes are separate terms (t2281).
         awaiting_str = format_awaiting_terms(live, pad="  ")
         done_str = f"  [{STATE_STYLE_DONE}]{done_count} done[/]" if done_count > 0 else ""
+        if archived_count > 0:
+            done_str += f"  [{STATE_STYLE_ARCHIVED}]{archived_count} archived[/]"
         idle_str = f"  [yellow]{idle_count} idle[/]" if idle_count > 0 else ""
         parked_str = f"  [dim]{parked_count} parked[/]" if parked_count > 0 else ""
         # Its own term, independent of the `P` filter, counted disjointly from
@@ -1938,7 +1956,7 @@ class MonitorApp(
         # Membership in the per-tick set is the SOLE source of the completed
         # flag (t1322). The `info` lookup further down may supply the title and
         # gate summary, but must never re-derive completion: an archive landing
-        # between _compute_completed_panes and this call would flip the identity
+        # between _compute_completion and this call would flip the identity
         # gate and leave the badge disagreeing with the session bar and the
         # auto-switch decision for a tick.
         if snap.frozen:
@@ -1981,9 +1999,9 @@ class MonitorApp(
                 f"{snap.pane.window_index}:{markup_literal(snap.pane.window_name)} "
                 f"({snap.pane.pane_index})  [dim]parked[/]"
             )
-        completed = snap.pane.pane_id in self._completed_pane_ids
-        dot = format_state_dot(snap, completed)
-        status = format_pane_status(snap, completed)
+        completion = self._pane_completion.get(snap.pane.pane_id, "")
+        dot = format_state_dot(snap, completion)
+        status = format_pane_status(snap, completion)
         if self._monitor is not None:
             mode = self._monitor.get_compare_mode(snap.pane.pane_id)
             is_override = self._monitor.is_compare_mode_overridden(snap.pane.pane_id)

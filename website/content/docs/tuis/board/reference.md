@@ -509,7 +509,8 @@ Same lane, different phases: the phase cannot be derived from the lane.
 **`resume_point`** is the checkpoint a task's gate ledger says it would resume from, and it takes
 three values: `PLAN` (no plan approval recorded yet), `IMPLEMENT` (the plan was approved, so the
 next thing owed is code) and `POSTIMPL` (the review passed, so what remains is merge and
-archival). **marker** is the [deferred-plan marker](#task-metadata-fields), the frontmatter field
+archival). The monitors' `DONE` phase, an archived task whose workflow run recorded its end, never
+appears on the board: the board lists only tasks that are not archived. **marker** is the [deferred-plan marker](#task-metadata-fields), the frontmatter field
 that records an approved plan whose implementation was deliberately put off.
 
 A and B are two different tasks. They share a phase because an approve-and-stop task returns

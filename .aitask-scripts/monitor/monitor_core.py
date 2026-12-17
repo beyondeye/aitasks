@@ -113,6 +113,7 @@ import gate_ledger  # noqa: E402  (shared gate-ledger parser; single derivation 
 import dep_resolution  # noqa: E402  (shared local-`depends:` decision core, t1527)
 import task_siblings  # noqa: E402  (shared child-task scan, t2414)
 import workflow_phase  # noqa: E402  (advisory phase seam, t1420 — never a gate)
+import archive_iter  # noqa: E402  (supported bundled-task lookup)
 
 try:
     from .prompt_patterns import (
@@ -6427,24 +6428,41 @@ _TASK_ID_RE = re.compile(
     r'^agent-(?P<operation>pick|qa|resume)-(?P<task_id>\d+(?:_\d+)?)$')
 
 
-def is_task_completed(info) -> bool:
-    """True when a pane's resolved task is finished (t1322).
+COMPLETION_DONE = "done"
+COMPLETION_ARCHIVED = "archived"
 
-    Accepts a ``TaskInfo`` or ``None``. Both signals are checked because
-    ``aitask_archive.sh`` sets ``status: Done`` *before* it moves the file into
-    ``aitasks/archived/``, so a monitor tick can land between the two and see
-    either one alone.
 
-    Lives here, beside ``TaskInfoCache``, so the headless status server
-    (t2037_1) can apply the same rule without importing Textual;
-    ``monitor_shared`` re-exports it for the TUIs.
+def task_completion(info) -> str:
+    """The pane's completion state: ``COMPLETION_DONE``, ``COMPLETION_ARCHIVED``
+    or ``""`` (still live).
+
+    Accepts a ``TaskInfo`` or ``None``. A task is **archived** when it is
+    ``status: Done``, sits under ``aitasks/archived/``, or was found in an
+    archive bundle — every signal is checked because ``aitask_archive.sh`` sets
+    ``status: Done`` *before* it moves the file, so a tick can land between the
+    two and see either alone. It is **done** only when it is archived AND the
+    task-workflow run recorded its end for this archival
+    (``TaskInfo.workflow_done``, from ``gate_ledger.workflow_end_recorded``).
+
+    Archival happens partway through the workflow's last step, so an archived
+    task without that record — a run still finishing, a legacy or crashed run,
+    another agent, a manual archive — is ``archived``, never ``done``. Only
+    ``done`` is shown in the DONE blue. The recording is best-effort, so a
+    missing record degrades to ``archived``, never to a false ``done``.
+
+    Lives here, beside ``TaskInfoCache``, so the headless status server can
+    apply the same rule without importing Textual; ``monitor_shared``
+    re-exports it for the TUIs.
     """
     if info is None:
-        return False
-    if str(getattr(info, "status", "")).strip() == "Done":
-        return True
-    abs_path = str(getattr(info, "task_file_abs", "") or "")
-    return "/archived/" in abs_path.replace(os.sep, "/")
+        return ""
+    abs_path = str(getattr(info, "task_file_abs", "") or "").replace(os.sep, "/")
+    archived = (bool(getattr(info, "bundled", False))
+                or str(getattr(info, "status", "")).strip() == "Done"
+                or "/archived/" in abs_path)
+    if not archived:
+        return ""
+    return COMPLETION_DONE if getattr(info, "workflow_done", False) else COMPLETION_ARCHIVED
 
 
 def _rel_to(path: Path, root: Path) -> str:
@@ -6804,6 +6822,14 @@ class TaskInfo:
     # content under a fresh key, permanently. ``None`` (unstat-able, or a
     # hand-built test stub) means "never serve this from cache".
     file_identity: tuple[int, int] | None = None
+    # The run recorded its end for THIS archival
+    # (``gate_ledger.workflow_end_recorded`` over the same read as ``body``).
+    # Feeds ``task_completion`` (done vs archived) and the DONE phase.
+    workflow_done: bool = False
+    # Found in an archive bundle (``ait zip-old``) rather than as a loose file.
+    # Such an info has no openable path (``task_file_abs`` is ``""``) and no
+    # ``file_identity``; it still reads as archived.
+    bundled: bool = False
 
 
 def _file_identity(path: str) -> tuple[int, int] | None:
@@ -6851,8 +6877,9 @@ def _ledger_content_identity(text: str) -> str:
 class GateSummaryCache:
     """Compact gate-summary cache for the monitor TUIs.
 
-    Invalidated by file identity (``(st_mtime_ns, st_size)`` of the task file)
-    rather than a per-tick ``clear()``: a live-growing ledger re-derives only on
+    Invalidated by file identity (``(st_mtime_ns, st_size)`` of the task file,
+    as sampled by ``TaskInfoCache`` before it read the body) rather than a
+    per-tick ``clear()``: a live-growing ledger re-derives only on
     the tick its file actually changes, so an unchanged ledger is never re-read
     from disk. (The board's ``aitask_board.TaskManager.gate_state_for`` clears
     each cycle; keying on mtime here removes that per-tick disk I/O.) Fails
@@ -6946,32 +6973,42 @@ class GateSummaryCache:
         # monitor mode.
         _EMPTY = ("", (workflow_phase.UNKNOWN_PHASE, "no task file"),
                   ("unknown", ""), None)
-        if info is None or not info.task_file_abs:
+        if info is None:
+            return _EMPTY
+        bundled = bool(getattr(info, "bundled", False))
+        if not info.task_file_abs and not bundled:
             return _EMPTY
         key = info.task_file_abs
-        # File-identity key: ns mtime + size. ns granularity (not float
-        # ``st_mtime``) catches two ledger edits within the same wall-clock
-        # second; size closes the same-mtime-different-length case cheaply.
-        # A missing/unreadable file is a miss that fails closed to ``""``.
-        try:
-            st = os.stat(key)
-        except OSError:
+        # Keyed on the identity sampled BEFORE ``info.body`` was read
+        # (``TaskInfo.file_identity``), never on a fresh ``os.stat``: a fresh
+        # stat taken after a concurrent write would file the OLD body under the
+        # NEW identity, and every later tick would keep serving that stale
+        # phase while the file stays unchanged. ``None`` (a packed task, an
+        # unstat-able file, a hand-built stub) derives without caching.
+        identity = getattr(info, "file_identity", None)
+        if key and identity is None and not os.path.exists(key):
+            # A missing file fails closed, as it always has.
             self._cache.pop(key, None)
             return _EMPTY
-        identity = (st.st_mtime_ns, st.st_size)
-        cached = self._cache.get(key)
-        if cached is not None and cached[0] == identity:
-            return cached[1], cached[2], cached[3], cached[4]
+        if key and identity is not None:
+            cached = self._cache.get(key)
+            if cached is not None and cached[0] == identity:
+                return cached[1], cached[2], cached[3], cached[4]
         summary = ""
         # Derived from the already-loaded body, so an unreadable path still
         # yields an honest UNKNOWN rather than a fabricated PLAN (t1420).
-        phase = workflow_phase.phase_from_ledger_text(info.body or "")
+        # ``end_recorded`` comes from the same read as ``info.body`` (set by
+        # ``TaskInfoCache._resolve``), packed tasks included, so the phase row
+        # and the done badge can never disagree.
+        phase = workflow_phase.phase_from_ledger_text(
+            info.body or "", end_recorded=bool(getattr(info, "workflow_done", False)))
         recording = ("unknown", "")
         try:
             # Cheap prefilter on the already-loaded body before the full parse;
             # the full state re-reads the file (matches the board: has_ledger
-            # from content, state from filepath).
-            if gate_ledger.has_gate_markers(info.body or ""):
+            # from content, state from filepath). A packed task has no readable
+            # file, so it gets no summary.
+            if key and gate_ledger.has_gate_markers(info.body or ""):
                 state = gate_ledger.read_task_gate_state(info.task_file_abs)
                 summary = gate_ledger.compact_gate_summary(state)
         except Exception:
@@ -6987,7 +7024,8 @@ class GateSummaryCache:
             ledger_id = _ledger_content_identity(info.body or "")
         except Exception:
             ledger_id = None  # underivable — never to be read as "changed"
-        self._cache[key] = (identity, summary, phase, recording, ledger_id)
+        if key and identity is not None:
+            self._cache[key] = (identity, summary, phase, recording, ledger_id)
         return summary, phase, recording, ledger_id
 
 
@@ -7059,6 +7097,11 @@ class TaskInfoCache:
         # board consume — so the three surfaces cannot disagree about whether a
         # dep is satisfied, blocking, or unresolvable.
         self._dep_resolvers: dict[Path, "dep_resolution.LocalDepResolver"] = {}
+        # Monitor-local memo of successful PACKED lookups:
+        # (project root, task id) -> (candidate bundle identities, TaskInfo).
+        # Served only while every candidate bundle's pre-read identity is
+        # unchanged; see :meth:`_resolve_packed`.
+        self._packed_memo: dict[tuple[str, str], tuple[tuple, TaskInfo]] = {}
 
     def update_session_mapping(self, mapping: dict[str, Path]) -> None:
         """Replace the session→project_root mapping (idempotent).
@@ -7346,7 +7389,7 @@ class TaskInfoCache:
         ``task_path`` is the resolved task file, or ``None`` when no file could
         be looked for at all (an unlistable directory; ``title`` is then
         given). Only a resolved file fills ``task_file`` / ``task_file_abs``:
-        ``is_task_completed`` reads an ``/archived/`` path as finished, which
+        ``task_completion`` reads an ``/archived/`` path as archived, which
         is true of an archived file and not of a directory that hides one.
         ``detail`` says why the task is unreadable.
         """
@@ -7377,9 +7420,10 @@ class TaskInfoCache:
         location (``aitasks/archived/``) so that monitor TUIs can keep
         showing task info for an agent pane whose task has already been
         archived. Active dirs win when the same id is present in both.
-        Tasks bundled into ``aitasks/archived/_b0/old<N>.tar.zst`` are not
-        extracted — those agents are old enough that lookup misses are
-        acceptable.
+        When no loose file exists, tasks packed into an archive bundle
+        (``ait zip-old``) are recognised through
+        ``archive_iter.find_bundled_markdown_by_id`` — see
+        :meth:`_resolve_packed`. A loose (or newly active) copy always wins.
 
         Returns ``None`` only when no task file exists, which needs every
         directory searched before a match to have been listed. A file that
@@ -7422,7 +7466,7 @@ class TaskInfoCache:
                 task_path = matches[0]
                 break
         if task_path is None:
-            return None
+            return self._resolve_packed(task_id, root, archived_tasks_dir)
 
         # Sample the file identity BEFORE the read, never after (t1322).
         # aitask_archive.sh rewrites the task file by rename (`sed -i`,
@@ -7518,4 +7562,107 @@ class TaskInfoCache:
             depends=[str(d).lstrip("t") for d in _depends_tokens],
             depends_malformed=_depends_malformed,
             file_identity=identity,
+            workflow_done=gate_ledger.workflow_end_recorded(raw, str(task_path)),
         )
+
+    @staticmethod
+    def _bundle_candidate_identities(task_id: str, archived_dir: Path) -> tuple | None:
+        """Pre-read identities of every bundle a packed lookup of ``task_id``
+        may read: the numbered ``.tar.zst`` and its ``.tar.gz`` twin, then the
+        legacy ``old.tar.zst`` / ``old.tar.gz``. ``"ABSENT"`` marks a missing
+        one; ``None`` means some candidate could not be stat'ed (never memoize).
+        """
+        m = re.fullmatch(r"(\d+)(?:_\d+)?", str(task_id).lstrip("t"))
+        if not m:
+            return None
+        zst = archive_iter.archive_path_for_id(int(m.group(1)), archived_dir)
+        candidates = (zst, zst.with_suffix("").with_suffix(".tar.gz"),
+                      archived_dir / "old.tar.zst", archived_dir / "old.tar.gz")
+        out = []
+        for path in candidates:
+            try:
+                st = os.stat(path)
+            except FileNotFoundError:
+                out.append("ABSENT")
+                continue
+            except OSError:
+                return None
+            out.append((st.st_mtime_ns, st.st_size))
+        return tuple(out)
+
+    def _resolve_packed(self, task_id: str, root: Path,
+                        archived_dir: Path) -> TaskInfo | None:
+        """Recognise a task that exists only inside an archive bundle.
+
+        Uses the supported ``archive_iter.find_bundled_markdown_by_id``, whose
+        ``errors`` contract tells "in no bundle" (``None``, no errors) from
+        "could not rule it out" (errors): the first returns ``None``, the second
+        the unreadable sentinel -- also when a fallback bundle produced a hit. Decompressing a bundle is expensive and a
+        packed info has no ``file_identity`` (it is never served from the entry
+        cache), so successful lookups are memoized per (project, task id),
+        valid only while every candidate bundle's pre-read identity — absence
+        included — is unchanged. Misses and failures are never memoized.
+        """
+        memo_key = (str(root), task_id)
+        identities = self._bundle_candidate_identities(task_id, archived_dir)
+        memo = self._packed_memo.get(memo_key)
+        if memo is not None and identities is not None and memo[0] == identities:
+            return memo[1]
+        self._packed_memo.pop(memo_key, None)
+        errors: list = []
+        try:
+            found = archive_iter.find_bundled_markdown_by_id(
+                task_id, archived_dir, errors=errors)
+        except Exception as exc:  # the lookup must never break the monitor
+            return self._unreadable_info(
+                task_id, root, title="(archive bundle unreadable)",
+                detail=f"bundle lookup failed: {exc}")
+        # Any lookup error voids the answer, hit or miss: a hit found in a
+        # fallback bundle while the preferred one could not be read may be an
+        # older copy of the task, so it is neither accepted nor memoized.
+        if errors:
+            return self._unreadable_info(
+                task_id, root, title="(archive bundle unreadable)",
+                detail=f"bundle lookup failed: {errors[0]}")
+        if found is None:
+            return None
+        name, text = found
+        member = "aitasks/archived/" + os.path.basename(name)
+        try:
+            parsed = dep_resolution.parse_frontmatter_checked(text)
+        except dep_resolution.FrontmatterError as exc:
+            return self._unreadable_info(task_id, root, title=member,
+                                         detail=str(exc))
+        if parsed is None:
+            return self._unreadable_info(task_id, root, title=member,
+                                         detail="no usable frontmatter block")
+        metadata, body, _ = parsed
+        title = None
+        for line in body.splitlines():
+            if line.strip().startswith("# "):
+                title = line.strip()[2:].strip()
+                break
+        if not title:
+            title = task_siblings.title_from_stem(Path(name).stem, task_id)
+        tokens, malformed = dep_resolution.read_depends(metadata.get("depends"))
+        info = TaskInfo(
+            task_id=task_id,
+            task_file=member,
+            title=title,
+            priority=str(metadata.get("priority", "")),
+            effort=str(metadata.get("effort", "")),
+            issue_type=str(metadata.get("issue_type", "")),
+            status=str(metadata.get("status", "")),
+            body=body,
+            plan_content=None,
+            task_file_abs="",
+            depends=[str(d).lstrip("t") for d in tokens],
+            depends_malformed=malformed,
+            file_identity=None,
+            workflow_done=gate_ledger.workflow_end_recorded(text, member,
+                                                            bundled=True),
+            bundled=True,
+        )
+        if identities is not None:
+            self._packed_memo[memo_key] = (identities, info)
+        return info

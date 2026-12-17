@@ -391,7 +391,7 @@ t8_unpaired="$(awk '
 ' "$GATE")"
 t8_sites="$(grep -cE '^[[:space:]]+acquire_gate_lock[[:space:]]' "$GATE")"
 assert_eq "every gate-lock acquisition installs the seam trap next" "" "$t8_unpaired"
-assert_eq "the pairing check saw the three gate-lock sections" "3" "$t8_sites"
+assert_eq "the pairing check saw the four gate-lock sections" "4" "$t8_sites"
 assert_not_contains "the private pre-t1681 trap copy is gone" \
     "_gate_lock_exit_trap" "$(cat "$GATE")"
 
@@ -437,7 +437,7 @@ assert_contains "8b: the seam's guard fired at the gate lock" \
     "ran behind another command in the EXIT trap" "$out"
 assert_dir_not_exists "8b: the seam released the gate lock" "$(lock_dir_for_id "$ID9")"
 
-# 8c — negative control: the bare sanctioned spelling the three sites use. Same
+# 8c — negative control: the bare sanctioned spelling the four sites use. Same
 # death, no guard warning — so 8b's warning comes from the chaining.
 t8_run "$ID10" bare
 assert_contains "8c: the gate lock was really held" \

@@ -370,7 +370,8 @@ KEY_HELP: tuple[HelpEntry, ...] = (
     HelpEntry(("filter_prev", "filter_next"), "Filter the list",
               "Cycles which agents the list shows: all, then only active "
               "agents (not parked or frozen), then only PLAN, IMPLEMENT, "
-              "REVIEW (waiting for review) or POSTIMPL agents, then only "
+              "REVIEW (waiting for review), POSTIMPL or DONE (run "
+              "finished) agents, then only "
               "inactive (parked or frozen) agents, "
               "then only starred (★ prioritized) agents, and back to all — in "
               "either direction. A line above the list "

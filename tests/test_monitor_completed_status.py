@@ -45,8 +45,8 @@ from monitor.monitor_core import (  # noqa: E402
 from monitor.monitor_shared import (  # noqa: E402
     SHADOW_GLYPH, STATE_STYLE_ACTIVE, STATE_STYLE_DONE, STATE_STYLE_IDLE,
     STATE_STYLE_PROMPT, format_pane_status, format_shadow_glyph,
-    format_state_dot, is_task_completed,
-    PANE_STATUS_MAX_CELLS, STATE_STYLE_MAYBE,
+    format_state_dot, task_completion, COMPLETION_DONE, COMPLETION_ARCHIVED,
+    PANE_STATUS_MAX_CELLS, STATE_STYLE_MAYBE, STATE_STYLE_ARCHIVED,
 )
 from monitor.monitor_core import QUESTION_UNASSOCIATED_KIND  # noqa: E402
 from rich.console import Console  # noqa: E402
@@ -72,13 +72,27 @@ def _snapshot(pane, *, awaiting=False, idle=False) -> PaneSnapshot:
     )
 
 
-def _info(status="Done", task_file_abs="/r/aitasks/t42_x.md") -> TaskInfo:
+def _info(status="Done", task_file_abs="/r/aitasks/t42_x.md", *,
+          workflow_done=False, bundled=False) -> TaskInfo:
     return TaskInfo(
         task_id="42", task_file="aitasks/t42_x.md", title="Some task",
         priority="medium", effort="medium", issue_type="feature",
         status=status, body="", plan_content=None,
-        task_file_abs=task_file_abs,
+        task_file_abs=task_file_abs, workflow_done=workflow_done,
+        bundled=bundled,
     )
+
+
+def _set_completion(app, completed):
+    """Publish a tick's completion the way `_refresh_data` does.
+
+    ``completed`` is a ``{pane_id: completion}`` map, or a set of pane ids that
+    all read DONE.
+    """
+    if not isinstance(completed, dict):
+        completed = {pid: COMPLETION_DONE for pid in completed}
+    app._pane_completion = dict(completed)
+    app._completed_pane_ids = frozenset(completed)
 
 
 class _FakeMonitor:
@@ -125,25 +139,44 @@ class _FakeTaskCache:
         pass
 
 
-class IsTaskCompletedTests(unittest.TestCase):
-    """The predicate: both archive signals, because status is set BEFORE move."""
+class TaskCompletionTests(unittest.TestCase):
+    """`task_completion` — archived vs done vs live, every signal."""
 
-    def test_status_done(self):
-        self.assertTrue(is_task_completed(_info(status="Done")))
+    def test_status_done_without_record_is_archived(self):
+        self.assertEqual(task_completion(_info(status="Done")),
+                         COMPLETION_ARCHIVED)
 
     def test_archived_path_before_status_flip(self):
-        self.assertTrue(is_task_completed(
-            _info(status="Ready", task_file_abs="/r/aitasks/archived/t42_x.md")
-        ))
+        self.assertEqual(task_completion(_info(
+            status="Implementing",
+            task_file_abs="/r/aitasks/archived/t42_x.md")), COMPLETION_ARCHIVED)
+
+    def test_bundled_is_archived(self):
+        self.assertEqual(task_completion(_info(
+            status="Implementing", task_file_abs="", bundled=True)),
+            COMPLETION_ARCHIVED)
+
+    def test_recorded_end_is_done(self):
+        self.assertEqual(task_completion(_info(status="Done", workflow_done=True)),
+                         COMPLETION_DONE)
+        self.assertEqual(task_completion(_info(
+            status="Done", task_file_abs="", bundled=True, workflow_done=True)),
+            COMPLETION_DONE)
+
+    def test_a_record_on_a_live_task_is_not_done(self):
+        """The reader never says done for an active task; the predicate must
+        not either, whatever the flag says."""
+        self.assertEqual(task_completion(_info(status="Ready", workflow_done=True)),
+                         "")
 
     def test_active_ready_is_not_completed(self):
-        self.assertFalse(is_task_completed(_info(status="Ready")))
+        self.assertEqual(task_completion(_info(status="Ready")), "")
 
     def test_none_is_not_completed(self):
-        self.assertFalse(is_task_completed(None))
+        self.assertEqual(task_completion(None), "")
 
     def test_implementing_in_active_dir_is_not_completed(self):
-        self.assertFalse(is_task_completed(_info(status="Implementing")))
+        self.assertEqual(task_completion(_info(status="Implementing")), "")
 
 
 class WindowNameTaskIdTests(unittest.TestCase):
@@ -216,9 +249,9 @@ class LadderTests(unittest.TestCase):
 
     def test_completed(self):
         s = _snapshot(_pane("%1"), idle=True)
-        self.assertEqual(format_state_dot(s, True), f"[{STATE_STYLE_DONE}]●[/]")
+        self.assertEqual(format_state_dot(s, COMPLETION_DONE), f"[{STATE_STYLE_DONE}]●[/]")
         self.assertEqual(
-            format_pane_status(s, True), f"[{STATE_STYLE_DONE}]DONE 6m[/]"
+            format_pane_status(s, COMPLETION_DONE), f"[{STATE_STYLE_DONE}]DONE 6m[/]"
         )
 
     def test_the_four_state_styles_are_pairwise_distinct(self):
@@ -243,15 +276,34 @@ class LadderTests(unittest.TestCase):
     def test_prompt_outranks_completed(self):
         """A completed agent parked on its final prompt still reads PROMPT."""
         s = _snapshot(_pane("%1"), awaiting=True, idle=True)
-        self.assertEqual(format_state_dot(s, True), f"[{STATE_STYLE_PROMPT}]●[/]")
+        self.assertEqual(format_state_dot(s, COMPLETION_DONE), f"[{STATE_STYLE_PROMPT}]●[/]")
         self.assertEqual(
-            format_pane_status(s, True), f"[{STATE_STYLE_PROMPT}]PROMPT 6m[/]"
+            format_pane_status(s, COMPLETION_DONE), f"[{STATE_STYLE_PROMPT}]PROMPT 6m[/]"
         )
+
+    def test_archived_badge_is_not_blue(self):
+        s = _snapshot(_pane("%1"), idle=True)
+        self.assertEqual(format_state_dot(s, COMPLETION_ARCHIVED),
+                         f"[{STATE_STYLE_ARCHIVED}]●[/]")
+        self.assertEqual(format_pane_status(s, COMPLETION_ARCHIVED),
+                         f"[{STATE_STYLE_ARCHIVED}]ARCH 6m[/]")
+        self.assertNotEqual(STATE_STYLE_ARCHIVED, STATE_STYLE_DONE)
+
+    def test_prompt_outranks_archived(self):
+        s = _snapshot(_pane("%1"), awaiting=True, idle=True)
+        self.assertEqual(format_pane_status(s, COMPLETION_ARCHIVED),
+                         f"[{STATE_STYLE_PROMPT}]PROMPT 6m[/]")
+
+    def test_the_archived_badge_fits_the_status_column(self):
+        s = _snapshot(_pane("%1"), idle=True)
+        s.idle_seconds = 999 * 3600.0
+        plain = Text.from_markup(format_pane_status(s, COMPLETION_ARCHIVED)).plain
+        self.assertLessEqual(len(plain), PANE_STATUS_MAX_CELLS)
 
     def test_completed_outranks_idle(self):
         s = _snapshot(_pane("%1"), idle=True)
-        self.assertIn(STATE_STYLE_DONE, format_state_dot(s, True))
-        self.assertNotIn(STATE_STYLE_IDLE, format_state_dot(s, True))
+        self.assertIn(STATE_STYLE_DONE, format_state_dot(s, COMPLETION_DONE))
+        self.assertNotIn(STATE_STYLE_IDLE, format_state_dot(s, COMPLETION_DONE))
 
     def test_defaults_preserve_pre_t1322_output(self):
         """Byte-identity negative control for the un-completed path."""
@@ -276,14 +328,14 @@ class CardRenderTests(unittest.TestCase):
         app = MonitorApp(session="demo", project_root=REPO_ROOT)
         app._monitor = _FakeMonitor()
         app._task_cache = _FakeTaskCache(info if info is not None else _info())
-        app._completed_pane_ids = frozenset(completed_ids)
+        _set_completion(app, completed_ids)
         return app
 
     def _mini_app(self, completed_ids, info=None):
         app = MiniMonitorApp(session="demo", project_root=REPO_ROOT)
         app._monitor = _FakeMonitor()
         app._task_cache = _FakeTaskCache(info if info is not None else _info())
-        app._completed_pane_ids = frozenset(completed_ids)
+        _set_completion(app, completed_ids)
         return app
 
     def test_monitor_card_shows_completed(self):
@@ -304,6 +356,18 @@ class CardRenderTests(unittest.TestCase):
         self.assertIn(f"[{STATE_STYLE_DONE}]●[/]", row)
         self.assertIn(f"[{STATE_STYLE_DONE}]DONE 6m[/]", row)
 
+    def test_monitor_card_shows_archived(self):
+        app = self._monitor_app({"%1": COMPLETION_ARCHIVED})
+        row = app._format_agent_card_text(_snapshot(_pane("%1"), idle=True))
+        self.assertIn(f"[{STATE_STYLE_ARCHIVED}]ARCH 6m[/]", row)
+        self.assertNotIn(STATE_STYLE_DONE, row)
+
+    def test_mini_card_shows_archived(self):
+        app = self._mini_app({"%1": COMPLETION_ARCHIVED})
+        row = app._agent_card_text(_snapshot(_pane("%1"), idle=True))
+        self.assertIn(f"[{STATE_STYLE_ARCHIVED}]ARCH 6m[/]", row)
+        self.assertNotIn(STATE_STYLE_DONE, row)
+
     def test_mini_card_idle_when_not_in_set(self):
         app = self._mini_app(set())
         row = app._agent_card_text(_snapshot(_pane("%1"), idle=True))
@@ -313,7 +377,7 @@ class CardRenderTests(unittest.TestCase):
         """The set wins over the builder's own get_task_info result.
 
         Guards the one-tick disagreement: an archive landing between
-        _compute_completed_panes and the card build would flip the identity gate
+        _compute_completion and the card build would flip the identity gate
         and leave the badge contradicting the session bar and auto-switch.
         """
         # Task on disk says Done, but the set (this tick) says not completed.
@@ -334,7 +398,7 @@ class CardRenderTests(unittest.TestCase):
             async with app.run_test(size=(100, 30)) as pilot:
                 app._monitor = _FakeMonitor()
                 app._task_cache = _FakeTaskCache(_info())
-                app._completed_pane_ids = frozenset({"%1"})
+                _set_completion(app, {"%1"})
                 app._snapshots = {"%1": _snapshot(_pane("%1"), idle=True)}
                 app._focused_pane_id = "%1"
                 app._rebuild_pane_list()
@@ -355,9 +419,10 @@ class CardRenderTests(unittest.TestCase):
         app = self._monitor_app(set())
         header = app._agents_header_text(3)
         self.assertIn("CODE AGENTS (3)", header)
-        for word in ("active", "prompt", "idle", "done"):
+        for word in ("active", "prompt", "idle", "done", "archived"):
             self.assertIn(word, header)
         self.assertIn(f"[{STATE_STYLE_DONE}]●[/]", header)
+        self.assertIn(f"[{STATE_STYLE_ARCHIVED}]●[/]", header)
 
 
 class CounterPartitionTests(unittest.TestCase):
@@ -369,7 +434,7 @@ class CounterPartitionTests(unittest.TestCase):
         app._monitor = _FakeMonitor()
         app._task_cache = _FakeTaskCache(_info())
         app._snapshots = {s.pane.pane_id: s for s in snapshots}
-        app._completed_pane_ids = frozenset(completed_ids)
+        _set_completion(app, completed_ids)
 
         captured = {}
 
@@ -400,6 +465,27 @@ class CounterPartitionTests(unittest.TestCase):
         self.assertNotIn("done", text)
         self.assertNotIn("idle", text)
 
+    def test_archived_has_its_own_term(self):
+        snaps = [_snapshot(_pane("%1"), idle=True),
+                 _snapshot(_pane("%2"), idle=True),
+                 _snapshot(_pane("%3"), idle=True)]
+        text = self._counts(MonitorApp, snaps,
+                            {"%1": COMPLETION_DONE, "%2": COMPLETION_ARCHIVED})
+        self.assertIn("1 done", text)
+        self.assertIn("1 archived", text)
+        self.assertIn("1 idle", text)
+        mini = self._counts(MiniMonitorApp, snaps,
+                            {"%1": COMPLETION_DONE, "%2": COMPLETION_ARCHIVED})
+        self.assertIn("1d", mini)
+        self.assertIn("1a", mini)
+        self.assertIn("1 idle", mini)
+
+    def test_archived_and_awaiting_counts_once_as_awaiting(self):
+        snaps = [_snapshot(_pane("%1"), awaiting=True, idle=True)]
+        text = self._counts(MonitorApp, snaps, {"%1": COMPLETION_ARCHIVED})
+        self.assertIn("1 awaiting", text)
+        self.assertNotIn("archived", text)
+
     def test_mini_bar_partitions_identically(self):
         snaps = [
             _snapshot(_pane("%1"), idle=True),
@@ -421,7 +507,7 @@ class AutoSwitchTests(unittest.TestCase):
         app._monitor = _FakeMonitor()
         app._task_cache = _FakeTaskCache(_info())
         app._snapshots = {s.pane.pane_id: s for s in snapshots}
-        app._completed_pane_ids = frozenset(completed_ids)
+        _set_completion(app, completed_ids)
         app._focused_pane_id = focused
         return app
 
@@ -439,6 +525,24 @@ class AutoSwitchTests(unittest.TestCase):
         app = self._app([active, idle], set(), "%1")
         self.assertTrue(app._maybe_auto_switch())
         self.assertEqual(app._focused_pane_id, "%2")
+
+    def test_never_switches_to_an_archived_idle_pane(self):
+        active = _snapshot(_pane("%1"))
+        arch = _snapshot(_pane("%2"), idle=True)
+        app = self._app([active, arch], {"%2": COMPLETION_ARCHIVED}, "%1")
+        self.assertFalse(app._maybe_auto_switch())
+        self.assertEqual(app._focused_pane_id, "%1")
+
+    def test_an_archived_or_done_pane_awaiting_input_is_still_surfaced(self):
+        """Awaiting-input priority is kept: a prompt left after archival needs
+        the user, whether or not the end was recorded."""
+        for state in (COMPLETION_ARCHIVED, COMPLETION_DONE):
+            with self.subTest(state=state):
+                active = _snapshot(_pane("%1"))
+                asking = _snapshot(_pane("%2"), awaiting=True, idle=True)
+                app = self._app([active, asking], {"%2": state}, "%1")
+                self.assertTrue(app._maybe_auto_switch())
+                self.assertEqual(app._focused_pane_id, "%2")
 
     def test_does_not_keep_a_completed_focused_pane(self):
         """A completed current pane needs no attention — move on to the idle one."""
@@ -484,6 +588,7 @@ class UnassociatedQuestionRenderTests(unittest.TestCase):
         app._task_cache = _FakeTaskCache(_info(status="Implementing"))
         app._snapshots = {s.pane.pane_id: s for s in snapshots}
         app._completed_pane_ids = frozenset()
+        app._pane_completion = {}
         return app
 
     def _bar(self, app_cls, snapshots):
@@ -548,7 +653,7 @@ class UnassociatedQuestionRenderTests(unittest.TestCase):
         self.assertEqual(format_pane_status(maybe), f"[{STATE_STYLE_MAYBE}]ASKED? 6m[/]")
         self.assertEqual(format_state_dot(maybe), f"[{STATE_STYLE_MAYBE}]○[/]")
         # Also on a finished task: still not a PROMPT, and not DONE either.
-        self.assertEqual(format_pane_status(maybe, True), f"[{STATE_STYLE_MAYBE}]ASKED? 6m[/]")
+        self.assertEqual(format_pane_status(maybe, COMPLETION_DONE), f"[{STATE_STYLE_MAYBE}]ASKED? 6m[/]")
         self.assertEqual(len({STATE_STYLE_MAYBE, STATE_STYLE_PROMPT, STATE_STYLE_DONE,
                               STATE_STYLE_IDLE, STATE_STYLE_ACTIVE}), 5)
         self.assertLessEqual(len("ASKED? 999h"), PANE_STATUS_MAX_CELLS)

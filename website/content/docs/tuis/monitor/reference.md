@@ -54,7 +54,7 @@ Each key works in the zone named in its Context column ([Zone Model](#zone-model
 | `F5` | Refresh the pane list and preview immediately (alias for `r`, hidden in footer) | Pane list zone |
 | `z` | Cycle the preview size through the six [presets](#preview-size-presets) | Pane list zone |
 | `t` | Scroll the last-focused preview column (agent or shadow) to its tail (newest output) | Pane list zone |
-| `A` | Toggle auto-switch mode: move the focus to agents that need you, prompts first, then the agent idle longest. Parked and frozen agents and idle agents whose task is done are skipped; a done agent waiting at a prompt is not | Pane list zone |
+| `A` | Toggle auto-switch mode: move the focus to agents that need you, prompts first, then the agent idle longest. Parked and frozen agents and idle agents whose task is `DONE` or `ARCH` are skipped; such an agent waiting at a prompt is not | Pane list zone |
 | `M` | Toggle the multi-session view ON/OFF (see [Multi-session view](#multi-session-view)) | Pane list zone |
 | `?` | Open the shortcut editor to rebind keys | Pane list zone |
 
@@ -143,24 +143,29 @@ The first row reads, from the left:
 
 When the window name carries a task ID and the task file can be read, a second row shows `t<id>: <title>`.
 
-The status badge and the dot show one of five states:
+The status badge and the dot show one of six states:
 
 | Badge | Colour | Means |
 |-------|--------|-------|
 | `Active` | green | The pane's output changed within the idle threshold |
 | `PROMPT <t>` | bold magenta | The agent is waiting for your input |
 | `ASKED? <t>` | magenta, with the hollow dot `○` | A question from this pane's project is waiting in a Codex pane started by hand, and this pane is one that could hold it; the monitor cannot tell which pane it is in |
-| `DONE <t>` | blue | The pane's task is finished |
+| `DONE <t>` | blue | The pane's task is archived and its workflow run recorded that it reached its last step |
+| `ARCH <t>` | umber | The pane's task is archived, but its workflow run has not recorded reaching its last step |
 | `IDLE <t>` | yellow | The output has not changed for longer than `tmux.monitor.idle_threshold_seconds` (default 5 seconds) |
 
-`<t>` is the time since the monitor last saw the pane's output change, not how long the pane has been in its current state, so a quiet pane whose task was just archived can already read `DONE 83m`. It takes at most four characters: seconds up to `59s`, then whole minutes up to `240m`, then whole hours, capped at `999h`, always rounded down.
+`<t>` is the time since the monitor last saw the pane's output change, not how long the pane has been in its current state, so a quiet pane whose task was just archived can already read `ARCH 83m`. It takes at most four characters: seconds up to `59s`, then whole minutes up to `240m`, then whole hours, capped at `999h`, always rounded down.
 
-When more than one state applies, `PROMPT` and `ASKED?` win over `DONE`, and `DONE` wins over `IDLE`. A pane waiting on you therefore reads `PROMPT` even when its task is finished. `DONE` comes from the task, not from the pane: the task's status reads `Done`, or its file has moved into `aitasks/archived/`. An agent still printing output after its task was archived reads `DONE`, a stuck agent whose task is still open reads `IDLE`, and only a pane whose window name carries a task ID can read `DONE`. While the task file cannot be found, for instance during a slow or interrupted archive, monitor keeps looking for it, with checks 5, 15 and 60 seconds apart and then every 5 minutes, so the card turns `DONE` at the first check after the archived file appears, within about 5 minutes, without a restart.
+When more than one state applies, `PROMPT` and `ASKED?` win over `DONE` and `ARCH`, `DONE` wins over `ARCH`, and both win over `IDLE`. A pane waiting on you therefore reads `PROMPT` even when its task is archived.
+
+`DONE` and `ARCH` come from the task, not from the pane, and only a pane whose window name carries a task ID can show them. A task is archived when its status reads `Done`, its file has moved into `aitasks/archived/`, or it has been packed into an archive bundle by `ait zip-old`. Archival happens partway through the workflow's last step, so an archived task first reads `ARCH`. The workflow records that the run reached its end as the last thing it does, and the card turns blue `DONE` then. A task archived by an older framework version, by a run that stopped early, by another tool or by hand never gets that record, and stays `ARCH`. Archiving the same task again starts over: a record made for an earlier archival does not count.
+
+An agent still printing output after its task was archived reads `ARCH` or `DONE`, and a stuck agent whose task is still open reads `IDLE`. While the task file cannot be found, for instance during a slow or interrupted archive, monitor keeps looking for it, with checks 5, 15 and 60 seconds apart and then every 5 minutes, so the card changes at the first check after the archived file appears, within about 5 minutes, without a restart. When a packed task's archive bundle cannot be read, the card shows the pane as live rather than archived.
 
 The `CODE AGENTS (N)` header repeats the dot colours as a legend, and shows `⟳ AUTO` while auto-switch is on:
 
 ```text
-CODE AGENTS (5)  ⟳ AUTO  (● active ● prompt ● idle ● done)
+CODE AGENTS (5)  ⟳ AUTO  (● active ● prompt ● idle ● done ● archived)
 ```
 
 #### Parked, frozen and other cards
@@ -178,14 +183,15 @@ For a linked agent pane, the status row ends with two task-derived fields, in th
 | Gate summary | `gates: 1/4 pass, 1 pending` | Omitted when the task declares no gates |
 | Workflow phase | `phase: IMPLEMENT` | Omitted when no phase resolves |
 
-Phase values are `PLAN`, `IMPLEMENT`, `REVIEW`, `POSTIMPL`, or an `unknown` form that says why the phase could not be determined:
+Phase values are `PLAN`, `IMPLEMENT`, `REVIEW`, `POSTIMPL`, `DONE`, or an `unknown` form that says why the phase could not be determined:
 
 | Phase | Means |
 |-------|-------|
 | `PLAN` | The task is in planning: its plan is not approved yet |
 | `IMPLEMENT` | The plan is approved and the task is being implemented; the implementation has not passed review yet |
 | `REVIEW` | A review of the implementation was requested: the agent is at its review prompt, or the task records a review request after its current plan approval and no review approval after it. Read from the task alone, it stays `REVIEW` after an agent crash and while the agent works on changes you asked for |
-| `POSTIMPL` | The implementation passed review; the task is at merge or archival |
+| `POSTIMPL` | The implementation passed review and the run has not recorded its end: merge and archival may still be to come, or the task is archived (`ARCH`) without that record |
+| `DONE` | The task is archived and its workflow run recorded that it reached its last step, the same condition as the `DONE` badge |
 | `unknown (gate recording off)` | The task's execution profile records no gate runs, so there is nothing to read the phase from |
 | `unknown (ledger only)` | The framework has no prompt markers for the pane's code agent, so only the gate runs recorded in the task can give the phase, and they give none |
 | `unknown ⏸` | The agent is waiting for input, and the phase cannot be told |
@@ -208,7 +214,7 @@ A mark is a note you leave on an agent: `Space` cycles it through unmarked, prio
 A prioritized mark only changes how the card looks: it does not reorder the list or change any counter. A parked mark changes what the monitors do with the agent:
 
 - Monitor stops capturing and classifying its pane, and shows the [parked card](#parked-frozen-and-other-cards). Its preview reads `This agent is parked — press Space to unpark it.`
-- It leaves the `awaiting` / `done` / `idle` counters and is counted as `N parked` instead (`Np` in minimonitor); see [Multi-session view](#multi-session-view).
+- It leaves the `awaiting` / `done` / `archived` / `idle` counters and is counted as `N parked` instead (`Np` in minimonitor); see [Multi-session view](#multi-session-view).
 - Auto-switch never selects it.
 - `P` in monitor hides it, together with frozen agents. Parking an agent while `P` hides them shows `Parked <window> — hidden. Press P to show parked/frozen agents, then Space to unpark.` Minimonitor's `active` filter hides it, and its `inactive` filter shows it.
 - Monitor offers no shadow concerns for it.
@@ -228,16 +234,17 @@ Press `M` inside either TUI to toggle the multi-session view ON/OFF for that TUI
 
 How each TUI renders the unified list:
 
-- **`ait monitor`** groups agents belonging to the same session under a thin `── <session_name> ──` divider row. The rows carry no project tag. Session bar example: `tmux Monitor — 2 sessions · 5 panes · multi (attached: aitasks)  1 awaiting  2 done  1 idle`. Single-session bar: `tmux Monitor — session: aitasks (5 panes)  1 idle`.
-- **`ait minimonitor`** groups agents belonging to the same session under a `── <session_name> ──` divider row. The rows themselves stay in the default colour with no inline tag, so the narrow sidebar reads as a column of window names. Its session bar is hidden unless `tmux.minimonitor.session_bar` is `true` ([minimonitor reference]({{< relref "/docs/tuis/minimonitor/reference" >}}#agent-list)). Session bar example: `multi: 2s · 5a 1 awaiting 2d 1 idle`. Single-session bar: `aitasks  5 agents 2d 1 idle`.
+- **`ait monitor`** groups agents belonging to the same session under a thin `── <session_name> ──` divider row. The rows carry no project tag. Session bar example: `tmux Monitor — 2 sessions · 5 panes · multi (attached: aitasks)  1 awaiting  2 done  1 archived  1 idle`. Single-session bar: `tmux Monitor — session: aitasks (5 panes)  1 idle`.
+- **`ait minimonitor`** groups agents belonging to the same session under a `── <session_name> ──` divider row. The rows themselves stay in the default colour with no inline tag, so the narrow sidebar reads as a column of window names. Its session bar is hidden unless `tmux.minimonitor.session_bar` is `true` ([minimonitor reference]({{< relref "/docs/tuis/minimonitor/reference" >}}#agent-list)). Session bar example: `multi: 2s · 5a 1 awaiting 2d 1a 1 idle`. Single-session bar: `aitasks  5 agents 2d 1 idle`.
 
-**Status counters.** Both session bars carry up to three counters: `awaiting`,
-`done` (compressed to `Nd` in minimonitor's narrow bar), and `idle`. Each is
-omitted entirely when it is zero. The three never overlap: they follow the same
-precedence the card badges use (waiting for input, then done, then idle). They can add up to less than the agent count: an
-agent that is still working, or a pane with an `ASKED?` badge, is in none of
-them. An agent whose task is finished but which is
-sitting on a prompt counts as `awaiting`, matching its `PROMPT` badge.
+**Status counters.** Both session bars carry up to four counters: `awaiting`,
+`done` and `archived` (compressed to `Nd` and `Na` in minimonitor's narrow
+bar), and `idle`. Each is omitted entirely when it is zero. The four never
+overlap: they follow the same precedence the card badges use (waiting for
+input, then done, then archived, then idle). They can add up to less than the
+agent count: an agent that is still working, or a pane with an `ASKED?` badge,
+is in none of them. An agent whose task is archived but which is sitting on a
+prompt counts as `awaiting`, matching its `PROMPT` badge.
 
 Panes with an `ASKED?` badge are not counted as `awaiting`. They get their own
 term, `N asked?`: the number of panes that might hold a waiting question, not

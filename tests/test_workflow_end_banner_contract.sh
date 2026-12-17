@@ -20,6 +20,9 @@
 #   Guard 4  negative controls. The scanner rejects a file whose other branches
 #            are covered but one branch lost its reference, and it rejects a
 #            stale allowlist entry.
+#   Guard 5  the Next in trail block.
+#   Guard 6  the workflow-end record: last command after the harvest, the
+#            guarded form, every profile, rendered for default and fast.
 #
 # Every check asserts a hit count. A grep that silently matches nothing reads
 # exactly like a clean result.
@@ -350,6 +353,34 @@ check "pickrem Step 10 archives, then points to it" "1" \
 check "pickweb says it does not apply" "1" \
     "$(grep -c 'Next in trail (Complete only)` section' "$PICKWEB")"
 check "pickweb: ... because it archived nothing" "1" "$(grep -c 'does not apply: this run archived nothing' "$PICKWEB")"
+
+echo "=== Guard 6: record the workflow end ==="
+# The guarded workflow_done record: the last command of a Complete ending,
+# after the harvest, bound to the archival commit, unguarded by record_gates,
+# with no banner detection. Rendered for default and fast alike.
+rec="$(awk '/^## Record the workflow end \(Complete only\)$/{f=1;print;next} /^## /{f=0} f' "$PROC")"
+check "the section exists once" "1" "$(grep -c '^## Record the workflow end (Complete only)$' "$PROC")"
+order="$(grep -nE '^## (Sitrep harvest|Record the workflow end|Rules|Complete|Stopped)' "$PROC" | cut -d: -f2- | tr '\n' '>')"
+check "after the harvest, before the banners" \
+    "## Sitrep harvest (best-effort)>## Record the workflow end (Complete only)>## Rules>## Complete>## Stopped>" "$order"
+check "the command is the guarded record" "1" \
+    "$(grep -c '^\./\.aitask-scripts/aitask_gate_record\.sh --only-if-archived-by <commit> <task_id> workflow_done pass type=human$' <<<"$rec")"
+check "it is the only command in the section" "1" "$(grep -c '^```bash$' <<<"$rec")"
+check "never for Stopped, never for pickweb" "1" \
+    "$(tr '\n' ' ' <<<"$rec" | grep -c 'Never for `## Stopped`, and never for `aitask-pickweb`')"
+check "a failed push still records" "1" "$(grep -c '`pushed: no` still records' <<<"$rec")"
+check "every profile, not behind record_gates" "1" \
+    "$(tr '\n' ' ' <<<"$rec" | grep -c 'under \*\*every\*\* profile, with or without `record_gates`')"
+check "blue at the local append" "1" "$(grep -c "command's \*\*local\*\* append" <<<"$rec")"
+check "no banner detection" "1" "$(grep -c 'Do not try to detect or repeat it' <<<"$rec")"
+check "the harvest hands over to it" "1" \
+    "$(grep -c 'For `## Complete`, run \*\*Record the workflow end\*\* below next' "$PROC")"
+for prof in default fast; do
+    out="$(./.aitask-scripts/aitask_skill_render.sh aitask-pick --profile "$prof" --agent claude >/dev/null 2>&1; \
+        cat ".claude/skills/task-workflow-$prof-/workflow-end.md" 2>/dev/null)"
+    check "[$prof] rendered with the guarded record" "1" \
+        "$(grep -c 'aitask_gate_record.sh --only-if-archived-by <commit> <task_id> workflow_done pass' <<<"$out")"
+done
 
 echo
 echo "Results: $PASS passed, $FAIL failed, $TOTAL total"

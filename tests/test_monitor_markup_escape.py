@@ -136,6 +136,7 @@ def wire(app: MonitorApp, root: Path, title: str | None) -> MonitorApp:
     """Install the render-path collaborators on an app (built or mounted)."""
     app._monitor = _FakeMonitor(root)
     app._completed_pane_ids = frozenset()
+    app._pane_completion = {}
     app._has_fresh_concerns = lambda pane_id: False
     app._mark_kind = lambda snap: agent_marks.KIND_NONE
     app._task_cache = _FakeTaskCache(title)

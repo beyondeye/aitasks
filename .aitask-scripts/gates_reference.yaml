@@ -236,3 +236,15 @@ gates:
     # signs via `ait gate pass <task-id> merge_approved`.
     signal: file-touch
     signal_target: ".aitask-gates/<task-id>/<gate>.signed"
+  workflow_done:
+    type: human
+    description: "The task-workflow run reached its final step for this archival (observation; written last on the Workflow End ## Complete path)"
+    blocks_dependents: false
+    # Record-only observation, like review_requested: never executed, never
+    # counted in gate summaries (gate_ledger.OBSERVATION_GATES), never a
+    # resume_point input. Written best-effort, unguarded under every profile,
+    # by the last command of workflow-end.md's ## Complete path
+    # (`aitask_gate_record.sh --only-if-archived-by <commit>`), bound to the
+    # task's `archival_id` through its `note=archival:<id>`. A pass for the
+    # CURRENT archival is what turns the monitor's badge blue (DONE); anything
+    # else reads ARCH. Do not declare it in a task's gates: list.

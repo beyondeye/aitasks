@@ -7,20 +7,33 @@ Specialist guidance for the three **independent** signals `ait monitor` and
 |--------|-----------------|-----------|-----------------|
 | `is_idle` | Pane content has not changed for ≥ `idle_threshold` seconds (default 5 s). | Time-based. | `_finalize_capture` in `.aitask-scripts/monitor/monitor_core.py`. |
 | `awaiting_input` | The captured pane text contains a known "agent is paused on a prompt" regex. | Immediate (no wait). | `.aitask-scripts/monitor/prompt_patterns.py` (regex registry). |
-| *completed* | The pane's **task** is finished — frontmatter `status: Done`, or the task file already resolves under `aitasks/archived/`. | Immediate. | `is_task_completed()` in `.aitask-scripts/monitor/monitor_shared.py`. |
+| *completion* | The pane's **task** is archived (`archived`), and whether its workflow run recorded its end for this archival (`done`). | Immediate. | `task_completion()` in `.aitask-scripts/monitor/monitor_core.py`, re-exported by `monitor_shared.py`. |
 
-UI priority is `awaiting_input > completed > is_idle > active`. The signals are
+UI priority is `awaiting_input > done > archived > is_idle > active`. The signals are
 **deliberately independent**: a subagent doing real work with only the
 activity dot (`●`) animating is `is_idle=False` *and*
 `awaiting_input=False`; an agent stuck on a Yes/No prompt is flagged
 immediately regardless of the idle timer.
 
-`completed` is different in kind from the other two — it is a property of the
+Completion is different in kind from the other two — it is a property of the
 pane's **task**, not of its captured text, so it is not a `PaneSnapshot` field.
-Both signals are checked because `aitask_archive.sh` writes `status: Done`
-*before* it moves the file, so a refresh tick can land between the two and see
-either alone. A completed agent parked on its final prompt still renders
-`PROMPT`: that is actionable now, whereas "done" is not.
+`task_completion(info)` returns `COMPLETION_DONE`, `COMPLETION_ARCHIVED` or `""`:
+
+- **archived**: `status: Done`, a path under `aitasks/archived/`, or a task
+  found only in an archive bundle (`TaskInfo.bundled`). Every signal is checked
+  because `aitask_archive.sh` writes `status: Done` *before* it moves the file,
+  so a refresh tick can land between the two and see either alone.
+- **done**: archived, and `TaskInfo.workflow_done` is set because the run
+  recorded its end for this archival (`gate_ledger.workflow_end_recorded`: the
+  task's `archival_id` matches the `note=archival:<id>` of its last
+  `workflow_done` pass). The record is the last command of `workflow-end.md`'s `## Complete`
+  path, so the blue DONE never shows while the run is still in its last step.
+
+The recording is best-effort: a run that crashed, an older framework
+version, another agent, a manual archive, or a record that was skipped all
+leave the task **archived** (ARCH, umber), never falsely done. There is no idle
+or screen-text heuristic. An agent parked on its final prompt still renders
+`PROMPT`: that is actionable now, whereas done or archived is not.
 
 ## When to edit `prompt_patterns.py`
 
@@ -401,7 +414,7 @@ answer `""` (not waiting) rather than emit a state the wire parser would reject.
 
 The state→colour mapping is defined **once**, in
 [`monitor_shared.py`](../../.aitask-scripts/monitor/monitor_shared.py):
-`_state_color(snap, completed=False)`, wrapped by `format_state_dot` (the
+`_state_color(snap, completion="")`, wrapped by `format_state_dot` (the
 agent's own `●`), `format_shadow_glyph` (a bound shadow's `◆`) and
 `format_pane_status` (the text badge).
 
@@ -413,8 +426,8 @@ agent's own `●`), `format_shadow_glyph` (a bound shadow's `◆`) and
   `N asked?` and never under `awaiting`, and auto-switch prefers a `PROMPT`
   pane over it.
 - `[bold magenta]PROMPT <s>s[/]` when `awaiting_input` is set otherwise.
-- `[bold #1e90ff]DONE <s>s[/]` when the pane's task is completed and not
-  awaiting. A **hex literal, not a colour name**: Textual's markup parser knows
+- `[bold #1e90ff]DONE <s>s[/]` when the pane's completion is done and it is
+  not awaiting. A **hex literal, not a colour name**: Textual's markup parser knows
   CSS colour names only, and an unknown name fails silently — the span keeps the
   unresolved string (so no span-level assertion can see it) while the compositor
   paints the default foreground and drops the `bold`. `#1e90ff` is CSS
@@ -422,10 +435,13 @@ agent's own `●`), `format_shadow_glyph` (a bound shadow's `◆`) and
   against the `#1a1a1a` card background and effectively invisible. The style is
   named once as `monitor_shared.STATE_STYLE_DONE`; its value is ratified and its
   rendering proved composited in `tests/test_markup_colour_contract.py`.
-- `[yellow]IDLE <s>s[/]` when `is_idle` is set and neither of the above.
+- `[bold #9c5b13]ARCH <s>s[/]` when the completion is archived and it is not
+  awaiting. The umber is `STATE_COLOUR_ARCHIVED`, shared with the POSTIMPL
+  phase mark (`PHASE_COLOUR_POSTIMPL`); blue belongs to DONE alone.
+- `[yellow]IDLE <s>s[/]` when `is_idle` is set and none of the above.
 - `[green]Active[/]` otherwise.
 
-`completed` is an **explicit parameter**, never inferred inside the helper: a
+`completion` is an **explicit parameter**, never inferred inside the helper: a
 shadow pane has no task of its own, so inferring it would make
 `format_shadow_glyph` colour shadows by their followed agent's task state.
 `format_shadow_glyph` is deliberately single-argument and can never render in
@@ -434,11 +450,14 @@ the completed colour.
 Consumers of these signals:
 
 - `monitor_shared.py` — kill-confirmation dialog status line.
-- `monitor_app.py` — agent card, the SessionBar awaiting/done/idle counts, the
+- `monitor_app.py` — agent card, the SessionBar awaiting/done/archived/idle
+  counts, the
   `CODE AGENTS` header legend, and `_maybe_auto_switch`.
 - `minimonitor_app.py` — compact agent line and the one-line summary bar. The
   docked followed-agent panel (`_own_agent_identity_text`) is static by design
-  and shows **no** status, including COMPLETED.
+  and shows **no** status, including DONE / ARCH.
+- `status_server.py` — the stream frame's `completed` member is the pane ids
+  whose completion is **done** only; archived panes are not on the wire.
 - `applink/pusher.py` — the `pane_status` push carries `idle_seconds`,
   `is_idle`, `awaiting_input`, `awaiting_input_kind` plus the optional
   `title` / `status` fields for the mobile client. `awaiting_input_kind` is an
@@ -449,17 +468,19 @@ Consumers of these signals:
 - `applink/router.py` — the `not_idle` restart gate reads `is_idle` only.
 
 The summary bars partition agents on the same ladder the badges use, so each
-agent lands in **at most one** bucket: `done` excludes awaiting panes and `idle`
-excludes both. The auto-switch path in `monitor_app._maybe_auto_switch` prefers
-awaiting panes and skips completed ones entirely — a finished agent is idle
-forever and would otherwise permanently capture focus.
+agent lands in **at most one** bucket: `done` and `archived` exclude awaiting
+panes and `idle` excludes all three. The auto-switch path in
+`monitor_app._maybe_auto_switch` prefers awaiting panes, done and archived
+ones included, and skips done and archived panes in its idle branches: a
+finished agent is idle forever and would otherwise permanently capture focus.
 
-### Where "completed" comes from
+### Where completion comes from
 
 `TaskInfoCache` (`monitor_core.py`) resolves each agent pane's task and is
 **identity-keyed** on `(st_mtime_ns, st_size)` of the task file, so an archive
-landing mid-session is picked up on the next tick. Two rules matter when
-editing it:
+landing mid-session is picked up on the next tick. `_resolve` sets
+`TaskInfo.workflow_done` from the same raw text as the body. Rules that matter
+when editing it:
 
 - The identity is sampled **before** the content read in `_resolve`. The archive
   script's rewrites are rename-based, so a read racing a rewrite returns the old
@@ -469,7 +490,22 @@ editing it:
   `GateSummaryCache`, which fails closed to `""`. Failing closed here would
   blank the pane's task title on exactly the tick its task completes.
 
-Each app computes the completed set once per refresh
-(`_compute_completed_panes`) and that set is the **sole** source of the card
-badge, the bar counter and the auto-switch filter — re-deriving completion from
-a later `get_task_info` call could make them disagree within a tick.
+- **Packed tasks.** With no loose file, `_resolve_packed` asks
+  `archive_iter.find_bundled_markdown_by_id`. A packed info has
+  `bundled=True`, `task_file_abs=""` and no `file_identity`, so the entry cache
+  never serves it; a monitor-local memo keyed on the pre-read identity (or
+  absence) of every candidate bundle (`.tar.zst`, its `.tar.gz` twin, legacy
+  `old.tar.*`) avoids re-decompressing an unchanged bundle. Only successful
+  lookups are memoized; a clean miss is `None`, and any lookup error is the
+  unreadable sentinel (never archived), even when a fallback bundle (the
+  `.tar.gz` twin, a legacy bundle) produced a hit.
+- **`GateSummaryCache` keys on `info.file_identity`**, the identity sampled
+  before the body was read, never on a fresh `os.stat`: a fresh stat taken
+  after a concurrent write would file the old body's phase under the new
+  identity. An info with no identity derives without caching.
+
+Each app computes the completion map once per refresh (`_compute_completion`,
+published as `_pane_completion` plus its key set `_completed_pane_ids`) and
+that map is the **sole** source of the card badge, the bar counters and the
+auto-switch filter — re-deriving completion from a later `get_task_info` call
+could make them disagree within a tick.
