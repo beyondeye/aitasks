@@ -61,3 +61,12 @@ path (`<issue_type>: Fix … found in merge verification (t<id>)`, never a bare
 Step 8 review. Alternatively, route it through a broker verb that commits and
 verifies the root is clean. Cover it with a test in
 `tests/test_merge_lock_broker.sh` or the rendered-verdicts test.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2542** id=2026-12-17T22:03:27Z.4805be6fe48dd453adb5bbb5 from=t2542 at=2026-12-17T22:03:27Z base=8aa0e8148490c61bbdeceac794d6b11deab13588 base_branch=main dirty=yes host=omg16
+>
+> | Coordination from t2542. Its last child, t2542_4 (Step 9 activation), moves verification and repairs into a broker-owned merge workspace. Committing a successful repair there before publish becomes mandatory, which should cover this task's gap.
+> | 
+> | Not implemented yet, and it depends on t2542_1's decision gate. Re-check this task once t2542_4 lands; whether to close it is the user's call.
