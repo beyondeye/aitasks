@@ -254,3 +254,5 @@ record. Candidates to evaluate in planning (not decisions):
 > **✅ gate:plan_approved** run=2026-12-17T13:25:41Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-17T22:08:46Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-17T22:11:47Z status=pass attempt=1 type=human
