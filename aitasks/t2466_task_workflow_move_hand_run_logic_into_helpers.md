@@ -186,3 +186,7 @@ those items and add nothing beyond the estimates above (item 1 ~−40 for checks
 > | 2. Item 13 (merge-broker `release` verb): t2486's fourth defect (a successful repair round leaves its edits uncommitted in the root before `cleanup --task-complete` / `finish`) was split out to t2507, not fixed in t2486. Item 13's `--outcome complete` path may absorb it; t2507's body asks its implementer to coordinate with item 13.
 > | 
 > | 3. Related, not in t2466's scope as far as I can tell: `aitask_merge_task.sh` sync-target (lines 393, 455) and `aitask_web_merge.sh` `fetched_ref_sha` (line 340) pass `--no-write-fetch-head` unconditionally and so fail on git < 2.29. This is now t2516. It matters only if item 13 or another item touches those fetches.
+
+> **✉ note:t2542** id=2026-12-17T22:03:30Z.251fde45e9d1d1b7f79c8cba from=t2542 at=2026-12-17T22:03:30Z base=8aa0e8148490c61bbdeceac794d6b11deab13588 base_branch=main dirty=yes host=omg16
+>
+> | Coordination from t2542: t2542_4 rewrites the Step 9 merge block in task-workflow/SKILL.md (workspace merge, verify-begin/verify-end, publish, park/resume). If this task moves Step 9 hand-run logic into helpers, coordinate with t2542_4 to avoid editing the same block twice. Not implemented yet; gated on t2542_1's decision gate.
