@@ -3401,7 +3401,13 @@ class TaskPickConfirmDialog(TaskDetailDialog):
 
     DEFAULT_CSS = """
     /* Leave room for the confirm row on a short pane; the body scroll gives up
-       space first but never disappears entirely. */
+       space first but never disappears entirely.
+
+       The fixed height is deliberate, unlike NextSiblingDialog.narrow (which
+       sizes to its content). This is a document viewer whose `p` toggle swaps
+       the task body for the plan, so a content-sized dialog would resize on
+       every toggle, and the read-only TaskDetailDialog base is fixed as well.
+       A short task body therefore leaves blank rows; that is accepted. */
     TaskPickConfirmDialog #task-detail-dialog { height: 90%; }
     TaskPickConfirmDialog #task-detail-scroll { min-height: 1; }
     /* Docked, not in normal flow: the minimonitor pane is as short as the tmux
@@ -3895,14 +3901,22 @@ class NextSiblingDialog(ModalScreen):
        dialog's border title; the Current / Suggested lines, the frozen target
        and its badge are a focusable body scroll; the status line, the drop box
        and three borderless one-row buttons are ONE docked wrapper (t1563) of
-       at most 7 rows, so the body is what gives up space on a short pane —
-       before, the flow-laid dialog was 28 rows tall and clipped its own
-       buttons at 40x20. */
+       at most 7 rows. Before t2528 the flow-laid dialog was 28 rows tall and
+       clipped its own buttons at 40x20.
+
+       The dialog is sized to its content and capped at 90% of the pane: it
+       grows to fit the body plus the dock, and only when the cap binds does
+       the body scroll give up rows (down to its min-height), so the docked
+       controls stay inside on a short pane. Do not pin the dialog height (a
+       fixed `height: 90%` with a `1fr` body): a tall pane then shows a 54-row
+       box around two lines of content. */
     NextSiblingDialog.narrow #next-sib-dialog {
-        width: 90%; min-width: 30; height: 90%;
+        width: 90%; min-width: 30; height: auto; max-height: 90%;
         border-title-color: $warning; border-title-style: bold;
     }
-    NextSiblingDialog.narrow #next-sib-body { height: 1fr; min-height: 3; }
+    NextSiblingDialog.narrow #next-sib-body {
+        height: auto; max-height: 100%; min-height: 3;
+    }
     NextSiblingDialog.narrow #next-sib-bottom-dock {
         dock: bottom; width: 100%; height: auto;
     }

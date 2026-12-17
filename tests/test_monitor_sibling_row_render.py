@@ -214,6 +214,72 @@ class NextSiblingDialogKillWarningTests(unittest.TestCase):
         self.assertNotIn("will be kept", text)
 
 
+class _NarrowSiblingHost(App):
+    """Pushes the narrow (minimonitor) dialog, optionally with a frozen
+    current agent — the variant whose docked controls are tallest."""
+
+    def __init__(self, frozen: bool) -> None:
+        super().__init__()
+        self._frozen = frozen
+
+    def on_mount(self) -> None:
+        self.push_screen(NextSiblingDialog(
+            "42_1", "Current title", "Done",
+            "42_3", "Suggested title", "42", narrow=True,
+            current_frozen_label=("t42_1 · agent-pick-42_1"
+                                  if self._frozen else None),
+            frozen_badge="drop ok" if self._frozen else "",
+        ))
+
+
+class NarrowSiblingDialogHeightTests(unittest.TestCase):
+    """The narrow dialog sizes to its content, capped by the pane.
+
+    A dialog pinned at 90% of the pane was mostly blank on a tall minimonitor
+    pane (54 rows at 40x61 for two lines of content), and the cap must still
+    keep every control inside the dialog on a short pane, where the body
+    scroll gives up rows first."""
+
+    #: Generous: plain content measures 13 rows and frozen content 19 at 40x61.
+    TALL_PANE_MAX_ROWS = 25
+
+    def _regions(self, size: tuple[int, int], frozen: bool):
+        async def run():
+            host = _NarrowSiblingHost(frozen)
+            async with host.run_test(size=size) as pilot:
+                await pilot.pause()
+                screen = host.screen
+                dialog = screen.query_one("#next-sib-dialog").region
+                body = screen.query_one("#next-sib-body").region
+                dock = screen.query_one("#next-sib-bottom-dock").region
+                controls = [(repr(w), w.region)
+                            for w in screen.query("Button, Checkbox")]
+                return dialog, body, dock, controls
+
+        return asyncio.run(run())
+
+    def test_tall_pane_dialog_fits_its_content(self) -> None:
+        for frozen in (False, True):
+            with self.subTest(frozen=frozen):
+                dialog, _body, _dock, _controls = self._regions((40, 61), frozen)
+                self.assertLess(dialog.height, self.TALL_PANE_MAX_ROWS,
+                                f"dialog is {dialog.height} rows on a 61-row pane")
+
+    def test_short_pane_keeps_every_control_inside(self) -> None:
+        for size in ((40, 16), (40, 20)):
+            for frozen in (False, True):
+                with self.subTest(size=size, frozen=frozen):
+                    dialog, body, dock, controls = self._regions(size, frozen)
+                    self.assertEqual(len(controls), 4 if frozen else 3)
+                    for name, r in controls:
+                        self.assertTrue(
+                            dialog.x <= r.x and r.right <= dialog.right
+                            and dialog.y <= r.y and r.bottom <= dialog.bottom,
+                            f"{name} {r} outside {dialog}")
+                    self.assertFalse(body.overlaps(dock),
+                                     f"body {body} overlaps dock {dock}")
+
+
 def _strip_markup(text: str) -> str:
     """Drop rich `[...]` tags, leaving the cells that actually paint."""
     out, depth = [], 0

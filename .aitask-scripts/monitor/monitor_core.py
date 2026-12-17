@@ -7351,8 +7351,7 @@ class TaskInfoCache:
         ``detail`` says why the task is unreadable.
         """
         if title is None and task_path is not None:
-            parts = task_path.stem.split("_", 1)
-            title = parts[1].replace("_", " ") if len(parts) > 1 else task_path.stem
+            title = task_siblings.title_from_stem(task_path.stem, task_id)
         return TaskInfo(
             task_id=task_id,
             task_file=_rel_to(task_path, root) if task_path is not None else "",
@@ -7464,9 +7463,7 @@ class TaskInfoCache:
                 title = line_s[2:].strip()
                 break
         if not title:
-            stem = task_path.stem
-            parts = stem.split("_", 1)
-            title = parts[1].replace("_", " ") if len(parts) > 1 else stem
+            title = task_siblings.title_from_stem(task_path.stem, task_id)
 
         # Find plan file (active dir first, archived as fallback).
         plan_content = None

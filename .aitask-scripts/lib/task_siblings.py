@@ -84,7 +84,25 @@ class Scan:
     complete: bool
 
 
-def _title(body: str, stem: str) -> str:
+def title_from_stem(stem: str, task_id: str) -> str:
+    """The filename-derived title of a task with no ``# `` heading.
+
+    Strips the task's own ``t<task_id>_`` prefix and reads underscores as
+    spaces: ``t42_fix_login`` (``42``) gives ``fix login`` and
+    ``t2554_1_comment_guidance`` (``2554_1``) gives ``comment guidance``. Keyed
+    on the id rather than a pattern guess, so a parent whose name starts with
+    digits (``t42_2_step_plan``) keeps them. A stem without the prefix is
+    returned unchanged. Shared with ``TaskInfoCache`` in
+    ``monitor/monitor_core.py``, so the monitor and the sibling scan derive one
+    title for one file.
+    """
+    prefix = f"t{task_id}_"
+    if stem.startswith(prefix) and len(stem) > len(prefix):
+        return stem[len(prefix):].replace("_", " ")
+    return stem
+
+
+def _title(body: str, stem: str, task_id: str) -> str:
     for line in body.splitlines():
         ls = line.strip()
         if ls.startswith("# "):
@@ -92,8 +110,7 @@ def _title(body: str, stem: str) -> str:
             if title:
                 return title
             break
-    parts = stem.split("_", 2)
-    return parts[2].replace("_", " ") if len(parts) > 2 else stem
+    return title_from_stem(stem, task_id)
 
 
 def _row(num: int, task_id: str, path: Path, metadata: dict, body: str) -> SiblingRow:
@@ -108,7 +125,7 @@ def _row(num: int, task_id: str, path: Path, metadata: dict, body: str) -> Sibli
     return SiblingRow(
         num=num,
         task_id=task_id,
-        title=_title(body, path.stem),
+        title=_title(body, path.stem, task_id),
         status=str(metadata.get("status", "")).strip(),
         depends=tuple(str(d).lstrip("t") for d in tokens),
         dep_tokens=tuple(tokens),
