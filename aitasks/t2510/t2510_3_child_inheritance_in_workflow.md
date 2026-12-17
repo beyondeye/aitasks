@@ -79,3 +79,20 @@ one slice of it. The rules every slice must respect:
 - New render/text tests in `tests/test_task_workflow_integration.sh` (with a mutation control for each pinned string) and helper tests: first pick and resume with **different** parent base and target; a paused shared-mode child with uncommitted edits is warned but offered no switch; one with no edits is offered it and gets a renewed approval; header/parent disagreement stops; a manual-verification child's automated check runs in the integration worktree.
 - `bash tests/test_plan_externalize.sh`, `bash tests/test_task_workflow_reentry_drift.sh`, `bash tests/test_skill_render_task_workflow.sh`, `./.aitask-scripts/aitask_skill_verify.sh`.
 - With the preview variable unset, the rendered workflow for an undeclared task is unchanged apart from the resolver call returning `NONE`.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2510_2** id=2026-12-17T19:45:18Z.f7a767be8d0b287806aed94c from=t2510_2 from_verified=yes at=2026-12-17T19:45:18Z base=d81a77e40fcf2a1b4d75e16879cd1dfcf449dd56 base_branch=main dirty=yes host=omg16
+>
+> | t2510_2 shipped aitask_integration.sh (commit d81a77e40). Final output contract for your manual-verification / resolve-only route:
+> | 
+> | resolve <id> -> NONE | INTEGRATION:<branch>|<base>|<target>|parent=<N>|worktree=<path>|cut=<yes|no>|wt=<STATE>|landing=<none|intent|landed>|found=<path>
+> | - worktree= is always aiwork/<parent_task_name>, relative to the MAIN checkout root (plan-header Worktree: form).
+> | - wt= values: NONE USABLE ELSEWHERE BRANCH_EXISTS BRANCH_MISSING PATH_EXISTS STALE LOCKED MAIN UNSAFE.
+> | - Use worktree= ONLY when wt=USABLE. Every other value is non-usable: stop and show its recovery (ensure prints it on stderr). A route that calls resolve without ensure must not create or repair anything itself.
+> | - found= = the registered record's path when not USABLE (percent-encoded on | or control chars).
+> | - Preview gate: with AIT_INTEGRATION_PREVIEW unset every verb answers as for an undeclared task; legacy mode is always NONE. Exit 0 result, 1 refusal/error (stdout empty), 2 usage.
+> | - ensure never repairs, prunes or adopts; REFUSED codes: CHANGED LANDING ELSEWHERE STALE LOCKED MAIN UNSAFE BRANCH_EXISTS BRANCH_MISSING PATH_EXISTS BASE_MISSING.
+> | - active-children/final-status: any unreadable child dir/file/plan -> exit 1, nothing printed.
+> | Full grammar: the header of .aitask-scripts/aitask_integration.sh and the Final Implementation Notes of aiplans/archived/p2510/p2510_2_*.md.
