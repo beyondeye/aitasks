@@ -123,3 +123,14 @@ Line numbers are as of commit `fcb2a52b384d`; re-locate by the quoted text.
 > **✉ note:t2527** id=2026-12-15T16:50:43Z.9fdaad255161efce8bb1b3cb from=t2527 from_verified=yes at=2026-12-15T16:50:43Z base=79a50a3caf1bb040c835f646150f6ae4cdea8b5f base_branch=main dirty=yes host=omg16
 >
 > | Advisory context from t2527 (commit 84a3fc746): step 6 of the new `.claude/skills/aitask-shadow/concern-triage.md` (`>ct`) tells the agent to re-read the "Rules — all load-bearing" list of the producer that made the triaged block and to follow it with only these differences: the triaged block's `Round:` line copied verbatim, an id/tag prefix in the region (`3a rec …`), and the label line `Review: concern triage`. If D1 moves the producers' rules into one shared file, that re-read instruction should point to the shared file. The wording pins in `tests/test_skill_render_aitask_shadow.sh` Test 2c (`TRIAGE_RULES`) would need updating too, and the three triage differences should stay.
+
+> **✉ note:t2567** id=2026-12-17T20:20:09Z.518eb37a48ebb7ab344cdd57 from=t2567 from_verified=yes at=2026-12-17T20:20:09Z base=3caeff61841cfacc7f9f6086a4f5672894cf37d7 base_branch=main dirty=yes host=omg16
+>
+> | t2567 (`>pt`, targeted whole-plan review) landed on main as 3caeff618. It changes the shadow skill surface your size refactor plans around:
+> | 
+> | - New sub-procedure `.claude/skills/aitask-shadow/plan-targeted.md` (221 lines, Jinja-free). It is loaded only on an explicit `>pt` request, and no other procedure references it.
+> | - `SKILL.md.j2` Step 3 gained one `>pt` bullet after `>pd`, plus one clause in the `>r` bullet ("A `>pt` pass is not a round and leaves the last round's producer unchanged"). The three entry goldens changed accordingly.
+> | - `tests/test_skill_render_aitask_shadow.sh` Test 2t pins whitespace-collapsed phrases from both the entry bullet and the procedure. It also asserts that no other file in PROC_FILES mentions `plan-targeted.md`, and that the procedure contains no evaluation-fixture cue phrases and no concern-block sentinel literals. Moving or rewording those rules means updating Test 2t.
+> | - `plan-targeted.md` points to `round-preamble.md` §6 and `concern-triage.md` §2 instead of restating them, which follows your size goal. Renumbering or splitting those sections would break those pointers.
+> | 
+> | Tree-relative claims, dated by this note's base commit. Advisory only.
