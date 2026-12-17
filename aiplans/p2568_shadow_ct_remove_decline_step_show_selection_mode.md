@@ -217,3 +217,29 @@ no merge).
 
 ### Goal-achievement risk: low
 - None identified.
+
+## Implementation progress
+
+- [x] 1. concern-triage.md — intro sentence, step 2/3/6 edits, step 7 deleted, new
+  "Say how the selection was made" subsection. Also qualified step 3's "triage exactly
+  those families" to "plus any family a shared row ties to them (step 4)".
+- [x] 2. concern-format.md — remedy-only paragraph replaced.
+- [x] 3. shadow_agent.md — bullet replaced + "The selection is stated." bullet (own hunk only).
+- [x] 4. website aitask-shadow.md — `>ct 2 5` sentence qualified, selection paragraph
+  added, decline paragraph replaced, exceptions list and suppression bullet fixed.
+- [x] 5. tests/test_skill_render_aitask_shadow.sh — rules updated, REMOVED_TRIAGE_TEXT
+  loop, ordering and empty-selection paragraph assertions. Negative control: mutating
+  the empty-selection paragraph and the "Nothing follows it" line fails 4 assertions.
+
+**Deviation / finding:** `.claude/skills/aitask-shadow/plan-targeted.md` (untracked,
+in-flight work of t2567) still applies the removed `Declined remedy only:` meaning by
+reference to §2. Not edited (another session's file); note
+2026-12-17T12:54:24Z.1ac5ecd9b08ff970bb42c910 sent to t2567 (durable + live queued).
+
+## Final Implementation Notes
+- **Actual work done:** `concern-triage.md`: step 7 deleted, and the remedy-only rules removed from steps 2, 3 and 6. A one-line "writes nothing to the store" statement was added, plus a new `### Say how the selection was made` subsection (the mode statement, `Selected:` after suppression and shared-remedy expansion with a reason for each difference, and the cheat sheet). The empty-selection paragraph now requires both. `concern-format.md` remedy-only paragraph replaced. `shadow_agent.md`: the decline bullet replaced (rationale plus the old-entry decision) and a "selection is stated" bullet added. Website `skills/aitask-shadow.md` updated as planned. Test 2c rules were updated, with removed-text, ordering, empty-selection-paragraph and shared-expansion assertions.
+- **Deviations from plan:** (1) Two more website pages described the removed question and were fixed: `workflows/shadow-agent.md:78` and `tuis/minimonitor/how-to.md:101` (the task listed only the skills page). (2) Step 3's "triage exactly those families" was qualified to include families a shared row ties in. (3) Plan-review rounds added the shared-expansion `Selected:` rule, the empty-selection paragraph assertion and the website `>ct 2 5` qualification.
+- **Issues encountered:** Another session (t2567, `>pt`) had uncommitted hunks in four of the same files (`shadow_agent.md`, `skills/aitask-shadow.md`, `workflows/shadow-agent.md`, `test_skill_render_aitask_shadow.sh`). The commit was built in a temporary index from HEAD plus only this task's hunks. t2567's untracked `plan-targeted.md` applied the removed `Declined remedy only:` meaning; note 2026-12-17T12:54:24Z.1ac5ecd9b08ff970bb42c910 was sent to t2567, and its session confirmed it is dropping the clause.
+- **Key decisions:** Old store entries: no `Declined remedy only:` entry existed in any registered project's store, so no special case is kept (such entries are self-describing). `SKILL.md.j2` was unchanged, so no goldens were regenerated. The cheat sheet is a bullet list, not a fence, so `_example_item_lines` still finds the worked example as the first fence.
+- **Documentation review:** skills/aitask-shadow.md: level=ok prose=ok reader=not-run(not-beginner) claims=ok. workflows/shadow-agent.md: level=ok prose=ok reader=not-run(not-beginner) claims=ok. tuis/minimonitor/how-to.md: level=ok prose=ok reader=not-run(not-beginner) claims=ok. aidocs/framework/shadow_agent.md: level=findings:1 (no `depth` field; left as is, since aidocs design docs carry none) prose=ok reader=not-run(untagged) claims=ok.
+- **Upstream defects identified:** None
