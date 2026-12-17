@@ -71,3 +71,5 @@ fields (or refusing any frontmatter the line parser cannot fully model).
 > **✅ gate:review_requested** run=2026-12-17T20:31:34Z status=pass attempt=1 type=human
 >
 > Note: recorded-late-at-commit
+
+> **✅ gate:review_approved** run=2026-12-17T20:31:40Z status=pass attempt=1 type=human
