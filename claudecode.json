@@ -1426,8 +1426,8 @@
         },
         "wrap": {
           "all_time": {
-            "runs": 4,
-            "score_sum": 400
+            "runs": 5,
+            "score_sum": 500
           },
           "prev_month": {
             "period": "2026-11",
@@ -1436,13 +1436,13 @@
           },
           "month": {
             "period": "2026-12",
-            "runs": 1,
-            "score_sum": 100
+            "runs": 2,
+            "score_sum": 200
           },
           "week": {
             "period": "2026-W51",
-            "runs": 1,
-            "score_sum": 100
+            "runs": 2,
+            "score_sum": 200
           }
         },
         "explore": {
