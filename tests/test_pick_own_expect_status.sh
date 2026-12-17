@@ -813,6 +813,55 @@ for when in after_fetch after_sync; do
     check "10h/$when: no claim commit on either branch" "0" "$(git -C "$T/a" log --all --format=%s | grep -c '^ait: Start work on t1')"
 done
 
+echo "=== 11: a task the writer refuses is refused BEFORE the lock ==="
+# A quoted key the writer's line parser cannot see: the status write would drop
+# it, so the writer refuses. The claim must stop before acquire_lock, not exit
+# under set -e with the lock held.
+if python3 -c 'import yaml' >/dev/null 2>&1 \
+   || "${HOME}/.aitask/venv/bin/python" -c 'import yaml' >/dev/null 2>&1; then
+    T="$(new_fixture)"
+    sed -i '1a "contributor": someone' "$T/a/$TASK_REL"
+    git -C "$T/a" add -A >/dev/null && git -C "$T/a" commit -qm "quoted key" >/dev/null
+    before_task="$(cat "$T/a/$TASK_REL")"
+    before_emails="$(cat "$T/a/$EMAILS_REL")"
+    RC=0
+    ERR=$(cd "$T/a" && ./.aitask-scripts/aitask_pick_own.sh 1 --email a@test.com 2>&1 >/dev/null) || RC=$?
+    check "11: exit 1" "1" "$RC"
+    check "11: the writer's refusal is shown" "1" "$(printf '%s\n' "$ERR" | grep -c 'frontmatter keys')"
+    check "11: lock never taken" "free" "$(lock_free "$T/a")"
+    check "11: no claim commit" "0" "$(claim_commits "$T/a")"
+    check "11: task unchanged" "$before_task" "$(cat "$T/a/$TASK_REL")"
+    check "11: contributor list unchanged" "$before_emails" "$(cat "$T/a/$EMAILS_REL")"
+
+    echo "=== 11b: ...and a refusal the under-lock sync brings in releases the lock ==="
+    # Clone B gives t1 a quoted key INSIDE the window (after A's pre-lock
+    # validation), keeping status Ready: the status guard passes, then the
+    # status write is refused. The claim must release the lock it took.
+    T="$(new_fixture)"
+    cat > "$T/action" <<EOF
+set -e
+cd "$T/b"
+git pull -q
+sed -i '1a "contributor": someone' "$TASK_REL"
+git commit -q -am "ait: quoted key (another session)"
+git push -q
+EOF
+    before_emails="$(cat "$T/a/$EMAILS_REL")"
+    RC=0
+    ERR=$(cd "$T/a" && EXPECT_TEST_ACTION="$T/action" \
+        ./.aitask-scripts/aitask_pick_own.sh 1 --email a@test.com --expect-status Ready 2>&1 >/dev/null) || RC=$?
+    check "11b: the action really ran (A synced B's quoted key)" "1" \
+        "$(grep -c '^"contributor": someone$' "$T/a/$TASK_REL")"
+    check "11b: exit 1" "1" "$RC"
+    check "11b: the writer's refusal is shown" "1" "$(printf '%s\n' "$ERR" | grep -c 'frontmatter keys')"
+    check "11b: status still Ready" "Ready" "$(status_of "$T/a/$TASK_REL")"
+    check "11b: lock released" "free" "$(lock_free "$T/a")"
+    check "11b: no claim commit" "0" "$(claim_commits "$T/a")"
+    check "11b: contributor list unchanged" "$before_emails" "$(cat "$T/a/$EMAILS_REL")"
+else
+    echo "SKIP 11: needs python3 with PyYAML"
+fi
+
 echo ""
 echo "=== Results ==="
 echo "Total:  $TOTAL"

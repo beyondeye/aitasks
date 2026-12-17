@@ -163,6 +163,9 @@ git clone --quiet "$B_TMP/remote.git" "$B_TMP/local" 2>/dev/null
     mkdir -p aitasks/metadata aitasks/new aitasks/archived
     setup_fake_aitask_repo "$PWD"
     cp "$PROJECT_DIR/.aitask-scripts/aitask_create.sh" .aitask-scripts/
+    # A child's parent update goes through the writer only (no line-edit
+    # fallback), so a fixture that creates child tasks ships it.
+    cp "$PROJECT_DIR/.aitask-scripts/aitask_update.sh" .aitask-scripts/
     cp "$PROJECT_DIR/.aitask-scripts/aitask_claim_id.sh" .aitask-scripts/
     cp "$PROJECT_DIR/.aitask-scripts/aitask_query_files.sh" .aitask-scripts/
     cp "$PROJECT_DIR/.aitask-scripts/lib/task_utils.sh" .aitask-scripts/lib/

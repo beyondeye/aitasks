@@ -155,6 +155,8 @@ class BoardCommitTestBase(unittest.TestCase):
         # The unfold is NOT stubbed: it is what writes the revived folded task.
         app._unfold_deleted_primary_children = (
             lambda ids: self.ab.KanbanApp._unfold_deleted_primary_children(app, ids))
+        # Nor is the parent rewrite: it shells out to the real writer.
+        app._remove_child_from_parent = self.ab.KanbanApp._remove_child_from_parent
         return app
 
     def notifications(self, app):

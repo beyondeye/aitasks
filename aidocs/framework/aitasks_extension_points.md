@@ -323,7 +323,11 @@ no-op comment. Four things differ:
   reader skips anything that is not a full commit id, and it also skips a full id
   that names no commit, so a value the writer accepted could leave the task
   silently never checked. `--premise-baseline` therefore requires a full 40/64-hex
-  id that `git cat-file -e <oid>^{commit}` resolves. It lowercases the id, and it
+  id that is itself a commit object (`integration_commit_exists`: `rev-parse
+  <oid>^{object}` must return the input unchanged, and its type must be
+  `commit`). A `^{commit}` peel is not enough: it accepts an annotated tag's own
+  id, and in a SHA-256 repository it accepts the first 40 digits of a commit id
+  as an abbreviation. It lowercases the id, and it
   stamps the current time when the ` @ <ts>` half is omitted. A symbolic revision
   is **rejected, not resolved**, because the correct value is the revision the
   evidence was checked against, never write-time HEAD. Validation runs in
@@ -403,7 +407,10 @@ the earlier examples:
   to the line parser only, and a rewrite would promote it. `integration_preflight`
   runs on every file a call will rewrite, before any side effect: the task, and
   the parent when `parent_rewrite_target` says the call completes a child.
-  Interactive mode is preflighted before its edit loop.
+  Interactive mode checks the task before its edit loop (an early refusal),
+  and checks the task and the parent again at save time, right before the
+  first write: the menu may stay open for minutes, and the parent is rewritten
+  only when the status the session ends with is Done.
   - The check is agreement, not a grammar. `integration_preflight_or_die` takes
     the writer's view by running `parse_yaml_frontmatter` in a subshell; the glue
     parses the file with `task_yaml`, parses the lines the writer would emit from
@@ -423,7 +430,127 @@ the earlier examples:
     not setting), the plain shell update path runs. Canonical lines are
     preserved there. Hand-written metadata in another YAML form has no
     preservation guarantee without PyYAML.
-- `tests/test_integration_fields_roundtrip.sh` pins durability on every writer,
+  - The same hazard applies to every field, not only `integration_*`. A quoted
+    `"priority": low` would be dropped and reset to `medium` by an unrelated
+    update. So before the integration check, `integration_preflight_or_die` runs
+    the **key-set check** from `lib/frontmatter_keys.sh`:
+    `frontmatter_keys_preflight` compares YAML's top-level key set with every key
+    the line parser matched (`CURRENT_SEEN_KEYS`), and refuses when they differ.
+    Its fast path, `frontmatter_keys_canonical`, is an allowlist of the line
+    shapes the writer itself emits (`key:`, or `key: value` with no quote,
+    backslash, brace, backtick or tab, no anchor/alias/tag/block-scalar
+    indicator, and a `[` list closed on the same line), checked only after the
+    line has no `\r` and no byte ≥ 0x80. Anything else (an indented line, a
+    comment hiding a U+2028, a CRLF or lone-CR file) goes to the parser. An
+    allowlist, because the denylist shortcuts recorded above kept missing forms.
+    A file whose first line is not `---` (and does not begin `---\r`) has no
+    frontmatter for either reader. The parser route fails open only on an
+    explicit verdict: PyYAML is missing (with a warning), or YAML reports that
+    the frontmatter does not parse or is not a mapping. YAML reads nothing from
+    such a file, so there is nothing to lose. Any other outcome (the validator
+    crashed, printed nothing, or printed something outside its protocol) is
+    refused: no verdict is not an all-clear. "PyYAML is missing" means exactly
+    that (`ModuleNotFoundError` for `yaml`): a PyYAML that fails to import, or
+    the framework's `task_yaml` failing at import, is a validator failure.
+    `task_yaml` is loaded from the framework's lib directory ahead of anything
+    else on the path, in this glue and in the integration-field glue alike.
+    Key names are printed with
+    `ascii()`, so the disagreement reaches the user under any stdout encoding.
+    A plain unknown key
+    (`foo: x`) is seen by both readers and still dropped by design. The check
+    compares keys, not values: a value both readers attribute to the same key
+    but read differently (a block scalar on a modeled key) is not caught.
+- **Validation reads the vocabularies; it never writes them.** `aitask_update.sh`
+  reads the type and label vocabularies with `read_valid_task_types` and
+  `read_existing_labels` on every validation and selection path, so neither
+  `--validate-only` nor an interactive session creates or touches
+  `task_types.txt` or `labels.txt`; `labels.txt` is written only on save.
+- **A refused update writes nothing.** In both batch and interactive mode, every
+  refusal (validators, the followup_kind / manual_verification invariant,
+  `validate_parent_completion`, an empty sanitized name, the preflight) comes
+  before the first side effect. The label-vocabulary write (`labels.txt`), the
+  rename and the task write come last, in that order. Interactive mode's edit
+  loop only decides; a type pick that would break the followup_kind invariant is
+  refused at selection, and the session continues.
+  `tests/test_update_refusal_writes_nothing.sh` pins it for both modes, driving
+  the interactive menus through an `fzf` stub (including another session
+  editing the task or its parent while the menu is open).
+- **`--validate-only` and callers that must not ignore a refusal.** Batch mode
+  has no side effect above its refusal boundary, so `--validate-only` stops
+  there: exit 0 means the same call without the flag would be accepted, and
+  nothing is written. A caller about to do something irreversible on the
+  strength of a writer call asks first, or checks the writer's status:
+  - `aitask_pick_own.sh` validates the claim's status write before it takes the
+    task lock, and releases the lock when the real write is refused anyway (the
+    under-lock sync can bring in another clone's edit), so a refused write never
+    leaves the lock held;
+  - `aitask_create.sh` asks the writer about the parent's `--add-child` under
+    the child lock, before the first write of a child creation (`--commit` and
+    draft finalization), and updates the parent before it registers labels. A
+    refusal leaves the parent, `labels.txt` and the draft as they were. There is
+    no line-edit fallback: on a file the writer refuses, a line edit of the list
+    corrupts it;
+  - the board's child delete validates the parent rewrite before releasing
+    attachments or deleting files; its cascade archive first runs
+    `aitask_archive.sh --validate-only --superseded` (every check the archival
+    would run, nothing written) and then stops at the first refused
+    `--remove-child`, so a refusal either side can predict changes nothing;
+  - `aitask_fold_mark.sh` rewrites a folded child's parent unless the parent
+    provably no longer lists it, and a transitive task only when it still
+    exists; a refusal rolls the whole fold back through its transaction, and
+    records are emitted only for completed rewrites. A parent joins the fold's
+    rollback snapshot right before it is rewritten and its commit only after,
+    so another session's edit to a parent the fold leaves alone is neither
+    committed nor undone by a rollback;
+  - `aitask_archive.sh` has no rollback, so it decides everything before its
+    first write: the manual-verification gate only records that a carry-over
+    task is due (`verification_gate_and_carryover check`), then come the
+    gates, the approvals and the writer checks -- every folded-child parent
+    (`validate_folded_parent_rewrites`: whose file it is, then the writer),
+    and for a child archival
+    `archive_child_preflight`, which also decides whether the run archives the
+    parent (counting the folded siblings it deletes) and checks that parent's
+    approvals, its `--remove-child` and its own folded tasks -- and only then
+    the carry-over
+    (`verification_gate_and_carryover create`) and the archival. Which folded
+    tasks are deleted, and so whose parent is rewritten, is one rule
+    (`folded_task_kept`: Implementing and Done are kept) shared by the checks
+    and the cleanup. `--validate-only` runs exactly this decision sequence and
+    exits 0 before the first write (`--dry-run` skips the writer checks, so the
+    two do not combine).
+
+    The archival rewrites only a parent it owns (the archived task, or a child
+    run's parent). A folded child whose parent is another task's file and may
+    still list it refuses the archival before any change, clean or not. "May
+    still list it" covers the committed version too: the archival commit never
+    names that parent, so a removal, deletion or rename made in the working
+    copy or the index but not committed would leave HEAD listing a deleted
+    child. The committed parent is therefore found by task id in HEAD's tree,
+    not through the working files, and a failed git read refuses rather than
+    counting as "not listed". Ownership is checked again on the exact file
+    handed to the writer, so another task's file never reaches it. Fold-time cleanup
+    (`aitask_fold_mark.sh`) already removes the reference, so this only meets
+    a stale one; repairing it automatically would mean rewriting and committing
+    a file another session may be editing. The diagnostic names the child and
+    the parent, and its repair depends on the parent's state: for a clean
+    parent, `ait update --batch <parent> --remove-child t<child> --commit`,
+    then archive again; for a parent with uncommitted changes, coordinate
+    first and do not run that command yet, because it commits the whole file;
+    for an uncommitted removal, commit that removal and only it. If such a
+    parent starts listing the child after the checks, the cleanup keeps that
+    folded task with a warning instead of deleting it.
+
+  Skipping a rewrite also skips the writer's refusal, so "the parent no longer
+  lists the child" must be proven: `children_list_may_contain`
+  (`lib/frontmatter_keys.sh`) answers "absent" only when the line reader and
+  YAML both read the file and neither lists the child. A list only YAML sees
+  (under a quoted key) counts as listed, and so does a file YAML cannot read.
+
+  `tests/test_writer_refusal_callers.sh`,
+  `tests/test_board_parent_update_refusal.py` and cases 11 and 11b of
+  `tests/test_pick_own_expect_status.sh` pin them.
+- `tests/test_update_frontmatter_keys.sh` pins the key-set check for general
+  fields. `tests/test_integration_fields_roundtrip.sh` pins durability on every writer,
   the gate, the validators, stage B, the classifier and the preflight.
   `tests/test_integration_fields_sync.sh` covers the field through a real
   branch-mode `ait sync`. `tests/test_integration_fields_board_roundtrip.py`

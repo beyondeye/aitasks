@@ -114,6 +114,9 @@ setup_project() {
     mkdir -p aitasks/metadata aitasks/new aitasks/archived
     setup_fake_aitask_repo "$PWD"
     cp "$PROJECT_DIR/.aitask-scripts/aitask_create.sh" .aitask-scripts/
+    # A child's parent update goes through the writer only (no line-edit
+    # fallback), so a fixture that creates child tasks ships it.
+    cp "$PROJECT_DIR/.aitask-scripts/aitask_update.sh" .aitask-scripts/
     cp "$PROJECT_DIR/.aitask-scripts/aitask_claim_id.sh" .aitask-scripts/
     cp "$PROJECT_DIR/.aitask-scripts/aitask_query_files.sh" .aitask-scripts/
     cp "$PROJECT_DIR/.aitask-scripts/lib/task_utils.sh" .aitask-scripts/lib/
@@ -253,7 +256,7 @@ test_followup_walks_stale_anchors() {
     local f child errf
     # A NORMALLY created child: created while t70 is anchorless, so it stores
     # anchor: 70. Then t70 is re-anchored to 42 in place -- the non-cascading
-    # state `ait update --anchor` leaves (this fixture ships no aitask_update.sh).
+    # state `ait update --anchor` leaves, written directly by seed_task.
     bash .aitask-scripts/aitask_create.sh --batch --silent --parent 70 \
         --name kid --desc x --commit >/dev/null 2>&1 || true
     child=$(ls aitasks/t70/t70_1_*.md 2>/dev/null | head -1)

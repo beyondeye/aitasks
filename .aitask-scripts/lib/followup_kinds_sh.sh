@@ -80,6 +80,14 @@ is_valid_followup_kind() {
     [[ "$value" =~ ^(${pipe})$ ]]
 }
 
+# manual_verification_kind_pair_ok <type> <kind> -- the invariant below as a
+# predicate (0 = the pair may be persisted, 1 = forbidden). Never dies: for a
+# caller that must refuse a choice without ending the process (the interactive
+# type menu in aitask_update.sh).
+manual_verification_kind_pair_ok() {
+    [[ "$2" != "manual_verification" || "$1" == "manual_verification" ]]
+}
+
 # enforce_manual_verification_kind_invariant <resulting_type> <resulting_kind>
 #
 # `followup_kind: manual_verification` REQUIRES `issue_type: manual_verification`
@@ -96,8 +104,7 @@ is_valid_followup_kind() {
 # Dies (non-zero, file untouched) on violation; returns 0 otherwise.
 enforce_manual_verification_kind_invariant() {
     local resulting_type="$1" resulting_kind="$2"
-    if [[ "$resulting_kind" == "manual_verification" \
-       && "$resulting_type" != "manual_verification" ]]; then
+    if ! manual_verification_kind_pair_ok "$resulting_type" "$resulting_kind"; then
         die "followup_kind 'manual_verification' requires issue_type 'manual_verification' (resulting issue_type would be '${resulting_type:-<unset>}'). Set both together, or choose a different followup_kind."
     fi
     return 0

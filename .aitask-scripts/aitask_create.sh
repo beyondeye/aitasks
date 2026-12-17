@@ -522,77 +522,44 @@ select_parent_task() {
     echo "$selected" | grep -oE '^t[0-9]+' | sed 's/t//'
 }
 
-# Update parent's children_to_implement list
-update_parent_children_to_implement() {
-    local parent_num="$1"
-    local child_id="$2"  # e.g., "t1_2"
-
-    local parent_file
-    parent_file=$(get_parent_task_file "$parent_num")
-
-    if [[ -z "$parent_file" || ! -f "$parent_file" ]]; then
-        echo -e "${YELLOW}Warning: Could not find parent task t$parent_num to update${NC}" >&2
+# _parent_add_child_writer <parent_num> <child_id> [--validate-only] -- adds
+# <child_id> to the parent's children_to_implement through aitask_update.sh, the
+# only writer of that list. 0 on success; otherwise the writer's error on stdout
+# and 1. A refusal is never papered over with a line edit: the writer refuses a
+# parent whose frontmatter it cannot rewrite without dropping or inventing what
+# YAML sees, and a line edit of such a file -- a quoted key, a wrapped
+# list -- corrupts it instead.
+_parent_add_child_writer() {
+    local err=""
+    if [[ ! -x "$SCRIPT_DIR/aitask_update.sh" ]]; then
+        echo "aitask_update.sh is missing or not executable; run 'ait setup' to repair the framework install"
         return 1
     fi
-
-    # Read current children_to_implement from parent file
-    local current_children=""
-    while IFS= read -r line; do
-        if [[ "$line" =~ ^children_to_implement: ]]; then
-            # Extract list: [t1_1, t1_2] -> t1_1,t1_2
-            current_children=$(parse_yaml_list "$(echo "$line" | sed 's/children_to_implement://')")
-            break
-        fi
-    done < "$parent_file"
-
-    # Add new child to list
-    if [[ -z "$current_children" ]]; then
-        current_children="$child_id"
-    else
-        current_children="$current_children,$child_id"
-    fi
-
-    # Update the parent file using aitask_update.sh if available, otherwise inline update.
-    # Route stdout to stderr so silent callers (e.g. --silent mode capturing $(aitask_create.sh))
-    # don't pick up the "Updated: <file>" announcement as if it were the created filename.
-    if [[ -x "$SCRIPT_DIR/aitask_update.sh" ]]; then
-        "$SCRIPT_DIR/aitask_update.sh" --batch "$parent_num" --add-child "$child_id" >&2 2>/dev/null || {
-            # Fallback: inline update if aitask_update.sh doesn't support --add-child yet
-            update_parent_children_inline "$parent_file" "$current_children"
-        }
-    else
-        update_parent_children_inline "$parent_file" "$current_children"
-    fi
+    err=$("$SCRIPT_DIR/aitask_update.sh" --batch "$1" --add-child "$2" "${@:3}" 2>&1 >/dev/null) && return 0
+    printf '%s\n' "${err:-aitask_update.sh refused the update with no message}"
+    return 1
 }
 
-# Inline update of parent's children_to_implement (fallback)
-update_parent_children_inline() {
-    local parent_file="$1"
-    local children_list="$2"
+# parent_add_child_check <parent_num> <child_id> -- would the writer accept
+# adding <child_id> to the parent? --validate-only runs every check and writes
+# nothing. Run under the child lock, before the first write of a child creation.
+parent_add_child_check() {
+    _parent_add_child_writer "$1" "$2" --validate-only
+}
 
-    local children_yaml
-    children_yaml=$(format_yaml_list "$children_list")
+# Update parent's children_to_implement list (see _parent_add_child_writer).
+update_parent_children_to_implement() {
+    _parent_add_child_writer "$1" "$2"
+}
 
-    # Read file content
-    local content
-    content=$(cat "$parent_file")
-
-    # Check if children_to_implement already exists
-    if grep -q "^children_to_implement:" "$parent_file"; then
-        # Replace existing line
-        content=$(echo "$content" | sed "s/^children_to_implement:.*$/children_to_implement: $children_yaml/")
-    else
-        # Add after labels line (before created_at)
-        content=$(echo "$content" | awk -v line="children_to_implement: $children_yaml" '/^labels:/{print; print line; next}1')
-    fi
-
-    # Update timestamp
-    local timestamp
-    timestamp=$(get_timestamp)
-    content=$(echo "$content" | sed "s/^updated_at:.*$/updated_at: $timestamp/")
-
-    # Write back
-    echo "$content" > "$parent_file"
+# _child_create_refused <parent_num> <message> -- release the child lock this
+# invocation holds and die with <message> (the die status must carry it, so the
+# release runs first and the EXIT trap is cleared).
+_child_create_refused() {
+    release_child_lock "$1" || true
+    trap - EXIT
+    ait_archive_rearm_exit_trap
+    die "$2"
 }
 
 # Create child task file in parent's subdirectory
@@ -1050,6 +1017,15 @@ finalize_draft() {
         child_num=$(get_next_child_number "$parent_num")
 
         task_id="t${parent_num}_${child_num}"
+
+        # The parent's children_to_implement is rewritten below. Ask the writer
+        # first, under the lock and before the first write, so a parent it
+        # refuses leaves the draft, the parent and labels.txt as they were.
+        local _pc_err=""
+        _pc_err=$(parent_add_child_check "$parent_num" "$task_id") || \
+            _child_create_refused "$parent_num" "child task not created: parent t${parent_num} cannot be updated: ${_pc_err}
+Draft left at $draft_path; nothing was written."
+
         local child_dir="$TASK_DIR/t${parent_num}"
         mkdir -p "$child_dir"
         filepath="$child_dir/${task_id}_${task_name}.md"
@@ -1058,6 +1034,16 @@ finalize_draft() {
         sed '/^draft: true$/d; /^parent: .*$/d' "$draft_path" > "$filepath"
         enforce_manual_verification_gate_invariant "$filepath"
         seed_finalized_premise_baseline "$filepath"
+
+        # Update parent's children_to_implement BEFORE the label registration: a
+        # refusal here (another session edited the parent since the check) only
+        # has the child file to undo, and the vocabulary stays untouched.
+        if ! _pc_err=$(update_parent_children_to_implement "$parent_num" "$task_id"); then
+            rm -f "$filepath"
+            _child_create_refused "$parent_num" "child task not created: parent t${parent_num} cannot be updated: ${_pc_err}
+Draft left at $draft_path."
+        fi
+
         _register_task_labels "$filepath"
         # Did THIS draft append to the shared vocabulary? Read per-call, right after
         # the registration that produced it (t1599_4 / t1662).
@@ -1065,9 +1051,6 @@ finalize_draft() {
         if (( ${#AIT_LABELS_ADDED[@]} > 0 )); then
             _stage_labels=true
         fi
-
-        # Update parent's children_to_implement
-        update_parent_children_to_implement "$parent_num" "$task_id"
 
         rm -f "$draft_path"
 
@@ -2385,6 +2368,19 @@ create_task_file() {
 
 # --- Batch Mode ---
 
+# _batch_register_labels -- register run_batch_mode's --labels in the vocabulary
+# and set the caller's _stage_labels (bash dynamic scope) when this invocation
+# appended to it. >&2 is load-bearing: info() writes to stdout, and --silent
+# promises exactly one stdout line that callers parse.
+_batch_register_labels() {
+    [[ -n "$BATCH_LABELS" ]] || return 0
+    add_labels_csv_to_file "$BATCH_LABELS"
+    if (( ${#AIT_LABELS_ADDED[@]} > 0 )); then
+        _stage_labels=true
+        info "Added to label vocabulary: $(IFS=','; echo "${AIT_LABELS_ADDED[*]}")" >&2
+    fi
+}
+
 run_batch_mode() {
     # --premise-baseline is a creation input of --commit only. A finalize seeds
     # from the draft's own fields, and a draft is never seeded; refusing here,
@@ -2544,21 +2540,15 @@ run_batch_mode() {
             fi
         fi
 
-        # Register new labels in the vocabulary BEFORE the parent/child split, so
-        # labels.txt rides in the very same task-creation commit when -- and only
-        # when -- this invocation actually appended to it.
-        # >&2 is load-bearing: info() writes to stdout, and --silent promises
-        # exactly one stdout line that callers parse.
-        #
-        # ONE gate shared by both commit sites below: they are both downstream of
-        # this single registration, in this same scope (t1599_4 / t1662).
+        # Register new labels in the vocabulary so labels.txt rides in the very
+        # same task-creation commit when -- and only when -- this invocation
+        # actually appended to it. ONE gate (_stage_labels, in this scope) read by
+        # both commit sites below (t1599_4 / t1662). A parent task registers here;
+        # a child task registers only after its parent update succeeded, so a
+        # parent the writer refuses leaves the vocabulary untouched.
         local _stage_labels=false
-        if [[ -n "$BATCH_LABELS" ]]; then
-            add_labels_csv_to_file "$BATCH_LABELS"
-            if (( ${#AIT_LABELS_ADDED[@]} > 0 )); then
-                _stage_labels=true
-                info "Added to label vocabulary: $(IFS=','; echo "${AIT_LABELS_ADDED[*]}")" >&2
-            fi
+        if [[ -z "$BATCH_PARENT" ]]; then
+            _batch_register_labels
         fi
 
         # --commit: auto-finalize immediately (claims real ID, requires network)
@@ -2582,6 +2572,14 @@ run_batch_mode() {
 
             local child_num
             child_num=$(get_next_child_number "$BATCH_PARENT")
+            task_id="t${BATCH_PARENT}_${child_num}"
+
+            # The parent's children_to_implement is rewritten below. Ask the
+            # writer first, under the lock and before the first write, so a
+            # parent it refuses leaves everything as it was.
+            local _pc_err=""
+            _pc_err=$(parent_add_child_check "$BATCH_PARENT" "$task_id") || \
+                _child_create_refused "$BATCH_PARENT" "child task not created: parent t${BATCH_PARENT} cannot be updated: ${_pc_err}"
 
             # Add default sibling dependency unless --no-sibling-dep
             if [[ "$BATCH_NO_SIBLING_DEP" != true && "$child_num" -gt 1 ]]; then
@@ -2607,8 +2605,13 @@ run_batch_mode() {
                 "$BATCH_PULL_REQUEST" "$BATCH_CONTRIBUTOR" "$BATCH_CONTRIBUTOR_EMAIL" \
                 "$deduped_file_refs" "$BATCH_VERIFIES" "$PREMISE_SEED")
 
-            task_id="t${BATCH_PARENT}_${child_num}"
-            update_parent_children_to_implement "$BATCH_PARENT" "$task_id"
+            # A refusal here means another session edited the parent since the
+            # check: undo the child file, the only write so far.
+            if ! _pc_err=$(update_parent_children_to_implement "$BATCH_PARENT" "$task_id"); then
+                rm -f "$filepath"
+                _child_create_refused "$BATCH_PARENT" "child task not created: parent t${BATCH_PARENT} cannot be updated: ${_pc_err}"
+            fi
+            _batch_register_labels
 
             local humanized_name
             humanized_name=$(echo "$task_name" | tr '_' ' ')

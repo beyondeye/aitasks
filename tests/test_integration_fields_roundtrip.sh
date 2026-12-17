@@ -267,7 +267,10 @@ integration_target: main"
 # honours AIT_PYTHON first).
 NOYAML="$BASE/noyaml"
 mkdir -p "$NOYAML/mods/yaml" "$NOYAML/bin"
-echo 'raise ImportError("PyYAML hidden by test seam")' > "$NOYAML/mods/yaml/__init__.py"
+# Exactly what a missing install raises: ModuleNotFoundError naming "yaml". The
+# glues treat only that as "no parser"; any other import failure is a validator
+# failure and refuses.
+echo 'raise ModuleNotFoundError("No module named yaml (hidden by test seam)", name="yaml")' > "$NOYAML/mods/yaml/__init__.py"
 printf '#!/bin/sh\nPYTHONPATH="%s/mods${PYTHONPATH:+:$PYTHONPATH}" exec python3 "$@"\n' \
     "$NOYAML" > "$NOYAML/bin/py"
 chmod +x "$NOYAML/bin/py"
@@ -403,7 +406,10 @@ refused() {
     err="$("$@" 2>&1 >/dev/null)"; rc=$?
     after="$(snapshot "$repo" ${files[@]+"${files[@]}"})"
     assert_exit_nonzero_rc "$desc: refused" "$rc"
-    assert_contains "$desc: the error is the integration check's" "integration" "$err"
+    # REFUSED_EXPECT names the check that must refuse (default: the integration
+    # check). A case the general key-set check reaches first sets it.
+    assert_contains "$desc: the error is the ${REFUSED_EXPECT:-integration} check's" \
+        "${REFUSED_EXPECT:-integration}" "$err"
     assert_eq "$desc: task, parent, labels.txt and file tree unchanged" "$before" "$after"
 }
 U="./.aitask-scripts/aitask_update.sh"
@@ -582,9 +588,11 @@ assert_exit_zero_rc "re-setting the same (quoted) values while a landing exists 
 assert_eq "...the landing survives" "LANDING:landed|$HEAD_SHA|$TS|aitask/t87_q|main|main" "$(cls "$R/aitasks/t87_q.md")"
 
 # A quoted "xdeprepo" key is invisible to the line parser but makes the task
-# cross-repo to YAML: a declaration is refused, nothing written.
+# cross-repo to YAML: a declaration is refused, nothing written. Now the
+# writer's general key-set check refuses it first (any quoted key does), before
+# the integration check's own cross-repo rule is reached.
 task_fm "$R/aitasks/t88_qx.md" '"xdeprepo": sister'
-refused "declaration on a task with a quoted xdeprepo key" "$R" "$R/aitasks/t88_qx.md" -- \
+REFUSED_EXPECT="frontmatter keys" refused "declaration on a task with a quoted xdeprepo key" "$R" "$R/aitasks/t88_qx.md" -- \
     bash -c "cd '$R' && $U --batch 88 --integration-branch aitask/t88 --integration-base main --integration-target main --add-label brandnew_15 --silent"
 
 # ============================================================
@@ -703,17 +711,23 @@ assert_contains "...and commits the task file" "t104_done.md" \
     "$(git -C "$R/.aitask-data" show --name-only --pretty=format: HEAD)"
 assert_eq "...keeping the declaration" "$DECL3" "$(int_lines "$R/aitasks/t104_done.md")"
 
-# Interactive mode needs a terminal; pin the ordering structurally: the
-# preflight precedes the label registration and the rename in the function.
+# Interactive mode is exercised end to end, through a scripted menu, by
+# tests/test_update_refusal_writes_nothing.sh. Pin the ordering structurally
+# too: the SAVE-TIME preflight (task, then the parent the final status would
+# rewrite) precedes the label registration and the rename.
 RIM="$(sed -n '/^run_interactive_mode()/,/^}/p' "$PROJECT_DIR/.aitask-scripts/aitask_update.sh")"
-pre_ln="$(grep -n 'integration_preflight_or_die "\$file_path"' <<<"$RIM" | head -1 | cut -d: -f1)"
-lab_ln="$(grep -n 'add_labels_csv_to_file' <<<"$RIM" | head -1 | cut -d: -f1)"
+pre_ln="$(grep -n 'integration_preflight_or_die "\$file_path"' <<<"$RIM" | tail -1 | cut -d: -f1)"
+par_ln="$(grep -n 'parent_rewrite_target "\${task_num#t}" "\$new_status"' <<<"$RIM" | head -1 | cut -d: -f1)"
+lab_ln="$(grep -nE '^[[:space:]]*add_labels_csv_to_file "' <<<"$RIM" | head -1 | cut -d: -f1)"
 mv_ln="$(grep -n 'mv "\$file_path"' <<<"$RIM" | head -1 | cut -d: -f1)"
-assert_eq "interactive: the preflight precedes label registration" "yes" \
+assert_eq "interactive: the save-time preflight precedes label registration" "yes" \
     "$( [[ -n "$pre_ln" && -n "$lab_ln" && $pre_ln -lt $lab_ln ]] && echo yes || echo no)"
-assert_eq "interactive: the preflight precedes the rename" "yes" \
+assert_eq "interactive: the save-time preflight precedes the rename" "yes" \
     "$( [[ -n "$pre_ln" && -n "$mv_ln" && $pre_ln -lt $mv_ln ]] && echo yes || echo no)"
-assert_contains "interactive: the parent is preflighted too" 'parent_rewrite_target "${task_num#t}" Done' "$RIM"
+assert_eq "interactive: the parent is checked for the FINAL status, before label registration" "yes" \
+    "$( [[ -n "$par_ln" && -n "$lab_ln" && $par_ln -lt $lab_ln ]] && echo yes || echo no)"
+assert_not_contains "interactive: no hypothetical-Done parent check" \
+    'parent_rewrite_target "${task_num#t}" Done' "$RIM"
 
 # YAML-only line breaks (preview on, PyYAML available).
 n=200
@@ -763,13 +777,18 @@ assert_eq "...the child is not archived" "active" \
     "$( [[ -f "$R/aitasks/t96/t96_1_kid.md" && ! -f "$R/aitasks/archived/t96/t96_1_kid.md" ]] && echo active || echo moved)"
 assert_eq "...the parent is byte-unchanged" "$before" "$(digest "$R/aitasks/t96_parent.md")"
 
-# Child creation under a quoted-key parent: the --add-child rewrite is refused and
-# create's inline-sed fallback edits only children_to_implement.
+# Child creation under a quoted-key parent: the writer refuses the --add-child
+# rewrite, and create refuses the child before writing anything. (Its former
+# fallback, a line edit of children_to_implement, corrupted a wrapped list; see
+# tests/test_writer_refusal_callers.sh Part C.)
 seed_parent "$R" 97 "$ESC"
 git -C "$R/.aitask-data" add -A >/dev/null 2>&1; git -C "$R/.aitask-data" commit -qm "seed t97" >/dev/null 2>&1
-crt "$R" --batch --parent 97 --name kid3 --desc d --commit 2>/dev/null
-assert_eq "create --parent on a quoted-key parent still creates the child" "yes" \
+before="$(digest "$R/aitasks/t97_parent.md")"
+crt "$R" --batch --parent 97 --name kid3 --desc d --commit >/dev/null 2>&1; rc=$?
+assert_exit_nonzero_rc "create --parent on a quoted-key parent is refused" "$rc"
+assert_eq "...no child file is created" "no" \
     "$(ls "$R"/aitasks/t97/t97_3_*.md >/dev/null 2>&1 && echo yes || echo no)"
+assert_eq "...the parent is byte-unchanged" "$before" "$(digest "$R/aitasks/t97_parent.md")"
 assert_eq "...and the parent's declaration survives" "DECLARED:aitask/t_p|main|main" \
     "$(cls "$R/aitasks/t97_parent.md")"
 

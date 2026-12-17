@@ -196,6 +196,26 @@ upd --batch 52 --premise-baseline "HEAD" --add-label brandnew --silent >/dev/nul
 assert_eq "a rejected value leaves labels.txt untouched" "" \
     "$(cat "$REPO/aitasks/metadata/labels.txt")"
 
+# An annotated tag's OWN object id is refused: `cat-file -e <oid>^{commit}`
+# peeled it to the tagged commit and accepted it, storing an id that is not a
+# commit and that the reader then skips.
+git -C "$REPO" tag -a premise-probe -m "probe" "$C1"
+TAG_OID="$(git -C "$REPO" rev-parse premise-probe)"
+assert_eq "precondition: the tag object id is not the commit id" "differ" \
+    "$([[ "$TAG_OID" != "$C1" ]] && echo differ || echo same)"
+assert_eq "precondition: the tag object id is a tag object" "tag" \
+    "$(git -C "$REPO" cat-file -t "$TAG_OID")"
+seed_task "$REPO/aitasks/t70_tag.md"
+before="$(digest "$REPO/aitasks/t70_tag.md")"
+upd --batch 70 --premise-baseline "$TAG_OID @ $TS" --silent >/dev/null 2>&1
+rc=$?
+assert_exit_nonzero_rc "an annotated tag's object id is refused" "$rc"
+assert_eq "...and the task file is byte-unchanged" \
+    "$before" "$(digest "$REPO/aitasks/t70_tag.md")"
+upd --batch 70 --premise-baseline "$C1 @ $TS" --silent >/dev/null 2>&1
+assert_eq "control: the tagged commit's own id is accepted" \
+    "$C1 @ $TS" "$(field "$REPO/aitasks/t70_tag.md" premise_baseline)"
+
 # Outside a repository a commit id cannot be verified, so it is refused.
 NOREPO="$(fixture_mktemp_d test_premise_baseline_norepo)"
 mkdir -p "$NOREPO/aitasks/metadata"
@@ -222,6 +242,19 @@ if git init --quiet --object-format=sha256 "$SHA256_REPO/probe" >/dev/null 2>&1;
     assert_eq "precondition: the SHA-256 commit id is 64 hex" "64" "${#C256}"
     assert_eq "a 64-hex commit id is accepted in a SHA-256 repository" \
         "$C256 @ $TS" "$(field "$SHA256_REPO/r/aitasks/t54_sha256.md" premise_baseline)"
+    # Its first 40 digits are a valid-looking SHA-1-length id that git resolves
+    # as an abbreviation of that commit; it must be refused.
+    P40="${C256:0:40}"
+    assert_eq "precondition: git resolves the 40-digit prefix to the commit" "$C256" \
+        "$(git -C "$SHA256_REPO/r" rev-parse --verify --quiet "${P40}^{commit}")"
+    seed_task "$SHA256_REPO/r/aitasks/t71_prefix.md"
+    before="$(digest "$SHA256_REPO/r/aitasks/t71_prefix.md")"
+    ( cd "$SHA256_REPO/r" && TASK_DIR=aitasks "$UPD" \
+        --batch 71 --premise-baseline "$P40 @ $TS" --silent >/dev/null 2>&1 )
+    rc=$?
+    assert_exit_nonzero_rc "a 40-digit prefix of a SHA-256 commit id is refused" "$rc"
+    assert_eq "...and the task file is byte-unchanged" \
+        "$before" "$(digest "$SHA256_REPO/r/aitasks/t71_prefix.md")"
 else
     echo "SKIP: git cannot create a SHA-256 repository here"
 fi

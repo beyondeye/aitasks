@@ -3610,16 +3610,23 @@ ensure_labels_file() {
     touch "$file"
 }
 
-# Print the vocabulary, sorted. Always returns 0 — a bare `[[ -s ]] && sort`
-# returns 1 on an empty file and would abort `set -e` callers.
-get_existing_labels() {
+# read_existing_labels -- print the vocabulary, sorted, and write nothing (not
+# even create or touch labels.txt): for selection and validation paths. Always
+# returns 0 — a bare `[[ -s ]] && sort` returns 1 on an empty file and would
+# abort `set -e` callers.
+read_existing_labels() {
     local file
-    ensure_labels_file
     file=$(labels_file_path)
     if [[ -s "$file" ]]; then
         LC_ALL=C sort -u "$file"
     fi
     return 0
+}
+
+# get_existing_labels -- the same, after creating the vocabulary if missing.
+get_existing_labels() {
+    ensure_labels_file
+    read_existing_labels
 }
 
 # --- Rich-return globals (see add_labels_csv_to_file) ---

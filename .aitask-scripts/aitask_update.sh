@@ -15,6 +15,8 @@ source "$SCRIPT_DIR/lib/atomic_write.sh"
 source "$SCRIPT_DIR/lib/followup_kinds_sh.sh"
 # shellcheck source=lib/integration_fields.sh
 source "$SCRIPT_DIR/lib/integration_fields.sh"
+# shellcheck source=lib/frontmatter_keys.sh
+source "$SCRIPT_DIR/lib/frontmatter_keys.sh"
 
 TASK_DIR="aitasks"
 # Consumed by labels_file_path() in lib/task_utils.sh; also staged by variable
@@ -87,6 +89,7 @@ BATCH_DESC=""
 BATCH_DESC_FILE=""
 BATCH_NAME=""
 BATCH_SILENT=false
+BATCH_VALIDATE_ONLY=false
 BATCH_ADD_CHILD=""
 BATCH_REMOVE_CHILD=""
 BATCH_CHILDREN=""
@@ -354,6 +357,12 @@ Other options:
   --name, -n NAME        Rename task (changes filename, sanitizes input)
   --commit               Automatically commit changes to git
   --silent               Output only filename on success (batch mode)
+  --validate-only        Batch mode: run every check this update would run
+                         (validators, refusals, and the writer preflight on
+                         the task and on a parent it would rewrite), then exit
+                         without writing anything. Exit 0 = the same call
+                         without --validate-only would be accepted. For a
+                         caller that must know before an irreversible step.
   --help, -h             Show this help
 
 Examples:
@@ -451,6 +460,7 @@ parse_args() {
             --implemented-with) BATCH_IMPLEMENTED_WITH="$2"; BATCH_IMPLEMENTED_WITH_SET=true; shift 2 ;;
             --commit) BATCH_COMMIT=true; shift ;;
             --silent) BATCH_SILENT=true; shift ;;
+            --validate-only) BATCH_VALIDATE_ONLY=true; shift ;;
             --help|-h) show_help; exit 0 ;;
             -*)
                 die "Unknown option: $1"
@@ -561,6 +571,10 @@ parse_yaml_frontmatter() {
     CURRENT_INTEGRATION_BASE=""
     CURRENT_INTEGRATION_TARGET=""
     CURRENT_INTEGRATION_LANDING=""
+    # Every key the line regex below matched, modeled or not, space-separated
+    # (keys are [a-z_]+). frontmatter_keys_preflight compares it with the keys
+    # YAML reads (lib/frontmatter_keys.sh).
+    CURRENT_SEEN_KEYS=""
 
     # Read entire file content
     local file_content
@@ -598,6 +612,7 @@ parse_yaml_frontmatter() {
         if [[ "$line" =~ ^([a-z_]+):(.*)$ ]]; then
             local key="${BASH_REMATCH[1]}"
             local value="${BASH_REMATCH[2]}"
+            CURRENT_SEEN_KEYS+="$key "
             # Trim leading/trailing whitespace
             value=$(echo "$value" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 
@@ -1033,17 +1048,10 @@ write_task_file() {
 
 # --- Task Types Management ---
 
-ensure_task_types_file() {
-    local dir
-    dir=$(dirname "$TASK_TYPES_FILE")
-    mkdir -p "$dir"
-    touch "$TASK_TYPES_FILE"
-}
-
-# Write-path wrapper: keeps the ensure_task_types_file side effect, delegates
-# the read to lib/task_utils.sh::read_valid_task_types.
+# A pure read (lib/task_utils.sh::read_valid_task_types): the writer never
+# writes the type vocabulary, and validation -- --validate-only included --
+# must not create or touch it.
 get_valid_task_types() {
-    ensure_task_types_file
     read_valid_task_types "$TASK_TYPES_FILE"
 }
 
@@ -1302,7 +1310,12 @@ batch_resulting_status() {
     printf '%s\n' "${BATCH_STATUS:-$CURRENT_STATUS}"
 }
 
-# integration_preflight_or_die <file> [--interprets] -- see lib/integration_fields.sh.
+# integration_preflight_or_die <file> [--interprets] -- the WRITER PREFLIGHT, run
+# on every file a call will rewrite, before any side effect (and again as the
+# write_task_file backstop). Two checks: the key-set agreement for every field
+# (frontmatter_keys_preflight, lib/frontmatter_keys.sh), then the
+# integration_* agreement (lib/integration_fields.sh). The name predates the
+# first check and is kept to limit churn.
 # The writer's view is what parse_yaml_frontmatter reads from <file>, i.e. exactly
 # what write_task_file re-emits; it is taken in a subshell so the caller's
 # CURRENT_* state is untouched. A parse that fails leaves the view empty, which
@@ -1324,11 +1337,20 @@ integration_preflight_or_die() {
         esac
     done
     [[ -f "$file" ]] || return 0
-    { IFS= read -r b; IFS= read -r base; IFS= read -r t; IFS= read -r l; } < <(
+    local seen=""
+    { IFS= read -r b; IFS= read -r base; IFS= read -r t; IFS= read -r l; IFS= read -r seen; } < <(
         parse_yaml_frontmatter "$file" >/dev/null 2>&1
         printf '%s\n' "$CURRENT_INTEGRATION_BRANCH" "$CURRENT_INTEGRATION_BASE" \
-            "$CURRENT_INTEGRATION_TARGET" "$CURRENT_INTEGRATION_LANDING"
+            "$CURRENT_INTEGRATION_TARGET" "$CURRENT_INTEGRATION_LANDING" \
+            "$CURRENT_SEEN_KEYS"
     ) || true
+    # Key-set agreement for EVERY field first (lib/frontmatter_keys.sh):
+    # a key YAML reads that the line parser cannot see would be dropped (or reset
+    # to its default) by the rewrite, and a key only the line parser sees would be
+    # promoted into a real one.
+    # Backslashes doubled: die() prints with `echo -e`, which would turn the
+    # ascii()-escaped key names (caf\xe9) back into raw bytes.
+    _msg="$(frontmatter_keys_preflight "$file" "$seen")" || die "${_msg//\\/\\\\}"
     _msg="$(integration_preflight "$file" "$interprets" "$b" "$base" "$t" "$l")" || die "$_msg"
     [[ "$capture" == true ]] || return 0
     PARSED_INTEGRATION_BRANCH="$b" PARSED_INTEGRATION_BASE="$base"
@@ -1637,7 +1659,9 @@ interactive_update_labels() {
 
     while true; do
         local existing_labels
-        existing_labels=$(get_existing_labels)
+        # Pure read: choosing labels writes nothing; the vocabulary is written
+        # only on save, after every refusal.
+        existing_labels=$(read_existing_labels)
 
         local available_labels=""
         if [[ -n "$existing_labels" ]]; then
@@ -1818,13 +1842,12 @@ run_interactive_mode() {
     # Parse current values
     parse_yaml_frontmatter "$file_path"
 
-    # Before the edit loop, which registers labels and renames (t2510_1). The
-    # resulting status is not known yet, so the parent is checked whenever it
-    # COULD be rewritten.
+    # Early refusal for the task itself (t2510_1): a file the writer cannot
+    # preserve is refused before the user builds up edits it would throw away.
+    # The parent is NOT checked here: whether it is rewritten depends on the
+    # status the session ends with. Both are (re)checked against the files as
+    # they are at save time, right before the first write (below the loop).
     integration_preflight_or_die "$file_path"
-    local _int_parent=""
-    _int_parent=$(parent_rewrite_target "${task_num#t}" Done) || _int_parent=""
-    [[ -n "$_int_parent" ]] && integration_preflight_or_die "$_int_parent"
 
     # New values (start with current)
     local new_priority="$CURRENT_PRIORITY"
@@ -1838,8 +1861,10 @@ run_interactive_mode() {
     local new_description="$CURRENT_DESCRIPTION"
     local new_name=""
     local changes_made=false
+    local labels_edited=false
 
-    # Main editing loop
+    # Main editing loop. The loop only DECIDES; nothing is written until every
+    # refusal below it has passed.
     while true; do
         echo ""
         local field
@@ -1901,6 +1926,14 @@ run_interactive_mode() {
             issue_type)
                 local result
                 result=$(interactive_update_type "$new_type")
+                # Refuse a type the followup invariant would reject at save time,
+                # here, so the session cannot build up edits the final check
+                # (below the loop) is certain to throw away.
+                if [[ -n "$result" ]] \
+                    && ! manual_verification_kind_pair_ok "$result" "$CURRENT_FOLLOWUP_KIND"; then
+                    warn "Type not changed: this task's followup_kind 'manual_verification' requires issue_type 'manual_verification' (picked '$result')."
+                    result=""
+                fi
                 if [[ -n "$result" ]]; then
                     new_type="$result"
                     changes_made=true
@@ -1914,21 +1947,20 @@ run_interactive_mode() {
                 ;;
             labels)
                 new_labels=$(interactive_update_labels "$new_labels")
-                # Register outside the subshell so the vocabulary write is
-                # visible here and labels.txt can be staged with the task.
-                add_labels_csv_to_file "$new_labels"
-                new_labels="$AIT_LABELS_NORMALIZED"
+                # Normalize only. The vocabulary write is deferred to the save,
+                # after every refusal: writing here would leave labels.txt
+                # changed by a session whose save is then refused or discarded.
+                # Same two-call stdout/stderr split as add_labels_csv_to_file.
+                local _label_dropped
+                _label_dropped=$(normalize_labels_csv "$new_labels" 2>&1 >/dev/null)
+                new_labels=$(normalize_labels_csv "$new_labels" 2>/dev/null)
                 # The picker replays existing vocabulary entries and the task's
                 # current labels unsanitized, so normalization can drop a legacy
                 # word YAML misreads. Say so instead of dropping it silently.
-                if (( ${#AIT_LABELS_DROPPED[@]} > 0 )); then
-                    warn "dropped invalid label(s): $(IFS=','; printf '%s' "${AIT_LABELS_DROPPED[*]}")"
+                if [[ -n "$_label_dropped" ]]; then
+                    warn "dropped invalid label(s): ${_label_dropped#DROPPED:}"
                 fi
-                if (( ${#AIT_LABELS_ADDED[@]} > 0 )); then
-                    # Sticky-OR: the menu loops, and an earlier iteration may
-                    # already have appended.
-                    LABELS_VOCAB_DIRTY=true
-                fi
+                labels_edited=true
                 changes_made=true
                 success "Labels updated to: ${new_labels:-None}"
                 ;;
@@ -1957,6 +1989,37 @@ run_interactive_mode() {
         return
     fi
 
+    # Validate parent completion
+    validate_parent_completion "$task_num" "$new_status" "$CURRENT_CHILDREN_TO_IMPLEMENT"
+
+    # Cross-field invariant on the RESULTING pair (t1468_1), same rule the batch
+    # path applies. Interactive mode can edit issue_type but not followup_kind,
+    # so the type-only violation is the reachable one here: retyping a task that
+    # carries followup_kind: manual_verification would otherwise persist the
+    # forbidden pair. The kind is whatever the file already holds. The type menu
+    # already refuses such a pick; this is the backstop (e.g. a file that already
+    # holds the forbidden pair).
+    enforce_manual_verification_kind_invariant "$new_type" "$CURRENT_FOLLOWUP_KIND"
+
+    # The writer preflight at save time, on the files as they are NOW:
+    # the menu may have been open for minutes, and another session may have
+    # edited the task or its parent meanwhile. The parent is checked only when
+    # this save actually rewrites it (the status the session ends with).
+    integration_preflight_or_die "$file_path"
+    local _int_parent="" _int_prc=0
+    _int_parent=$(parent_rewrite_target "${task_num#t}" "$new_status") || _int_prc=$?
+    [[ $_int_prc -eq 0 && -n "$_int_parent" ]] && integration_preflight_or_die "$_int_parent"
+
+    # ---- Every refusal is above this line; every write is below it. ----
+    # Same rule as the batch path: a refused save leaves labels.txt, the filename
+    # and the task file untouched.
+    if [[ "$labels_edited" == true ]]; then
+        add_labels_csv_to_file "$new_labels"
+        if (( ${#AIT_LABELS_ADDED[@]} > 0 )); then
+            LABELS_VOCAB_DIRTY=true
+        fi
+    fi
+
     # Handle rename
     local final_path="$file_path"
     if [[ -n "$new_name" ]]; then
@@ -1968,16 +2031,6 @@ run_interactive_mode() {
             success "Renamed to: $new_filename"
         fi
     fi
-
-    # Validate parent completion
-    validate_parent_completion "$task_num" "$new_status" "$CURRENT_CHILDREN_TO_IMPLEMENT"
-
-    # Cross-field invariant on the RESULTING pair (t1468_1), same rule the batch
-    # path applies. Interactive mode can edit issue_type but not followup_kind,
-    # so the type-only violation is the reachable one here: retyping a task that
-    # carries followup_kind: manual_verification would otherwise persist the
-    # forbidden pair. The kind is whatever the file already holds.
-    enforce_manual_verification_kind_invariant "$new_type" "$CURRENT_FOLLOWUP_KIND"
 
     # Write updated file (preserve children_to_implement, assigned_to, board fields, issue, folded_tasks)
     write_task_file "$final_path" "$new_priority" "$new_effort" "$new_deps" \
@@ -2376,18 +2429,8 @@ run_batch_mode() {
 
     local new_labels
     new_labels=$(process_label_operations "$CURRENT_LABELS" "$BATCH_LABELS" BATCH_ADD_LABELS BATCH_REMOVE_LABELS "$BATCH_LABELS_SET")
-
-    # Register the supplied labels in the vocabulary — never the whole resulting
-    # list, so a bare `--status Done` (every gate transition / board move) can
-    # not drag a task's pre-existing labels into labels.txt.
-    local _stage_labels=false
-    if [[ -n "$_supplied_labels" ]]; then
-        add_labels_csv_to_file "$_supplied_labels"
-        if (( ${#AIT_LABELS_ADDED[@]} > 0 )); then
-            _stage_labels=true
-            info "Added to label vocabulary: $(IFS=','; echo "${AIT_LABELS_ADDED[*]}")" >&2
-        fi
-    fi
+    # The supplied labels are registered in the vocabulary further down, after
+    # every refusal and immediately before the first write.
 
     # Process children_to_implement
     local new_children
@@ -2545,13 +2588,39 @@ run_batch_mode() {
     # Validate parent completion (cannot complete parent with pending children)
     validate_parent_completion "$BATCH_TASK_NUM" "$new_status" "$new_children"
 
+    local sanitized_name=""
+    if [[ -n "$BATCH_NAME" ]]; then
+        sanitized_name=$(sanitize_name "$BATCH_NAME")
+        if [[ -z "$sanitized_name" ]]; then
+            die "Invalid task name after sanitization"
+        fi
+    fi
+
+    # ---- Every refusal is above this line; every write is below it. ----
+    # --validate-only stops exactly here: every check has passed and nothing has
+    # been written, so the same call without the flag would be accepted.
+    if [[ "$BATCH_VALIDATE_ONLY" == true ]]; then
+        return 0
+    fi
+    # A refused call must leave labels.txt, the filename and the task untouched,
+    # so the vocabulary write, the rename and the task write all come after the
+    # last check.
+    #
+    # Register the supplied labels in the vocabulary — never the whole resulting
+    # list, so a bare `--status Done` (every gate transition / board move) can
+    # not drag a task's pre-existing labels into labels.txt.
+    local _stage_labels=false
+    if [[ -n "$_supplied_labels" ]]; then
+        add_labels_csv_to_file "$_supplied_labels"
+        if (( ${#AIT_LABELS_ADDED[@]} > 0 )); then
+            _stage_labels=true
+            info "Added to label vocabulary: $(IFS=','; echo "${AIT_LABELS_ADDED[*]}")" >&2
+        fi
+    fi
+
     # Handle rename
     local final_path="$file_path"
-    if [[ -n "$BATCH_NAME" ]]; then
-        local sanitized_name
-        sanitized_name=$(sanitize_name "$BATCH_NAME")
-        [[ -z "$sanitized_name" ]] && die "Invalid task name after sanitization"
-
+    if [[ -n "$sanitized_name" ]]; then
         local new_filename="t${BATCH_TASK_NUM}_${sanitized_name}.md"
         local parent_dir
         parent_dir=$(dirname "$file_path")
@@ -2645,6 +2714,11 @@ validate_active_tuple_flags() {
 # checked. A symbolic revision is rejected rather than resolved: callers must
 # write the revision the evidence was checked against (the CHECKED: sha), never
 # whatever HEAD happens to be at write time.
+#
+# The existence check is an EXACT full-id match (integration_commit_exists,
+# lib/integration_fields.sh), never `cat-file -e <oid>^{commit}`: the peel accepts
+# an annotated tag's own object id, and git resolves an abbreviated name too, so
+# in a SHA-256 repository the first 40 digits of a commit id would pass.
 normalize_premise_baseline() {
     local raw="$BATCH_PREMISE_BASELINE"
     local oid_re='^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$'
@@ -2662,8 +2736,8 @@ normalize_premise_baseline() {
         die "Invalid --premise-baseline value: '$raw' (expected a full 40- or 64-hex commit id, optionally followed by ' @ YYYY-MM-DD HH:MM', or \"\" to clear; resolve a revision with: git rev-parse --verify <rev>^{commit})"
     fi
     oid=$(printf '%s' "$oid" | tr 'A-F' 'a-f')
-    if ! git cat-file -e "${oid}^{commit}" 2>/dev/null; then
-        die "Invalid --premise-baseline value: '$oid' is not a commit in this repository"
+    if ! integration_commit_exists "$oid"; then
+        die "Invalid --premise-baseline value: '$oid' is not the full id of a commit in this repository (an annotated tag's id or an abbreviated id is refused; resolve with: git rev-parse --verify <rev>^{commit})"
     fi
     BATCH_PREMISE_BASELINE="$oid @ $ts"
 }
@@ -2914,6 +2988,9 @@ main() {
         BATCH_BOARDCOL=$(normalize_board_column "$BATCH_BOARDCOL")
     fi
 
+    if [[ "$BATCH_VALIDATE_ONLY" == true && "$BATCH_MODE" != true ]]; then
+        die "--validate-only requires --batch"
+    fi
     if [[ "$BATCH_MODE" == true ]]; then
         run_batch_mode
     else

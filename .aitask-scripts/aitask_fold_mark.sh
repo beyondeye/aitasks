@@ -7,15 +7,17 @@
 #   3. Write the full deduped list to primary via aitask_update.sh --batch --folded-tasks
 #   4. For each new folded task: set status=Folded, folded_into=<primary>
 #   4b. For each new folded task that is a child (e.g. 16_2): remove from its
-#       original parent's children_to_implement
-#   5. For each transitive task: set folded_into=<primary>
+#       original parent's children_to_implement (only when the parent still
+#       lists it; a writer refusal rolls the whole fold back)
+#   5. For each transitive task that still exists: set folded_into=<primary>
+#       (a writer refusal rolls the whole fold back)
 #   6. Commit via task_git (respects branch-mode task-data worktree)
 #
 # Structured stdout (one per line):
 #   PRIMARY_UPDATED:<primary_id>
 #   FOLDED:<id>
-#   CHILD_REMOVED:<parent>:<child>
-#   TRANSITIVE:<id>
+#   CHILD_REMOVED:<parent>:<child>   only when the parent listed the child
+#   TRANSITIVE:<id>                  only for a transitive task that exists
 #   COMMITTED:<short_hash>  |  AMENDED  |  NO_COMMIT
 #
 # RECORDS MEAN "STEP 6 REACHED A TERMINAL SUCCESS" (t1661). Steps 3-5b mutate
@@ -66,6 +68,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/terminal_compat.sh"
 # shellcheck source=lib/task_utils.sh
 source "$SCRIPT_DIR/lib/task_utils.sh"
+# children_list_may_contain (Step 4b).
+# shellcheck source=lib/frontmatter_keys.sh
+source "$SCRIPT_DIR/lib/frontmatter_keys.sh"
 # The shared transaction boundary (t1698). Sourced EAGERLY, unlike the ledger
 # libs below: txn_snap_init runs at top level when the fold transaction is
 # armed, long before Step 5b's lazy sources exist.
@@ -437,13 +442,10 @@ fold_paths=( "$primary_file" )
 for _f in ${folded_files[@]+"${folded_files[@]}"} ${transitive_files[@]+"${transitive_files[@]}"}; do
     fold_paths+=( "$_f" )
 done
-for _fid in "${folded_ids[@]}"; do
-    _fid="${_fid#t}"
-    if [[ "$_fid" =~ ^([0-9]+)_([0-9]+)$ ]]; then
-        _pf="$(resolve_file_by_id "${BASH_REMATCH[1]}")"
-        [[ -n "$_pf" ]] && fold_paths+=( "$_pf" )
-    fi
-done
+# A folded child's parent is NOT in this set up front. Step 4b snapshots it
+# right before it rewrites it, and only then adds it to fold_paths: a parent the
+# fold leaves alone is neither restored by a rollback nor committed, so another
+# session's concurrent or uncommitted edit to it survives either way.
 
 # --- fold transaction (t1668) ------------------------------------------------
 # The rollback restores the exact PRE-FOLD state of every snapshotted path:
@@ -563,20 +565,39 @@ for fid in "${folded_ids[@]}"; do
     "$SCRIPT_DIR/aitask_update.sh" --batch "$fid" --status Folded --folded-into "$primary_id" --risk-mitigation-tasks "" --silent >/dev/null
     _fold_emit "FOLDED:${fid}"
 
-    # Step 4b: child task parent cleanup
+    # Step 4b: child task parent cleanup. Only a parent that may still list the
+    # child is rewritten; a parent that provably no longer lists it (both the
+    # line reader and YAML say so) is nothing to do and emits no record. A list
+    # only YAML sees (under a quoted key) counts as listed. A writer refusal
+    # there is a real failure: `die` rolls the whole fold back through the EXIT
+    # trap, so the fold never reports CHILD_REMOVED while the parent still lists
+    # the child.
     if [[ "$fid" =~ ^([0-9]+)_([0-9]+)$ ]]; then
         fp="${BASH_REMATCH[1]}"
         fc="${BASH_REMATCH[2]}"
-        "$SCRIPT_DIR/aitask_update.sh" --batch "$fp" --remove-child "t${fid}" --silent >/dev/null 2>&1 || true
-        _fold_emit "CHILD_REMOVED:${fp}:${fc}"
+        _fp_file="$(resolve_file_by_id "$fp")"
+        if [[ -n "$_fp_file" ]] && children_list_may_contain "$_fp_file" "t${fid}"; then
+            # Snapshot just before the first rewrite; a parent already
+            # snapshotted (the primary, or an earlier child's parent) keeps its
+            # pre-fold snapshot (txn_snap_add is a no-op the second time).
+            txn_snap_add "$_fp_file"
+            _upd_err="$("$SCRIPT_DIR/aitask_update.sh" --batch "$fp" --remove-child "t${fid}" --silent 2>&1 >/dev/null)" \
+                || die "fold refused: could not remove t${fid} from the children_to_implement of parent t${fp}: ${_upd_err}"
+            fold_paths+=( "$_fp_file" )
+            _fold_emit "CHILD_REMOVED:${fp}:${fc}"
+        fi
     fi
 done
 
-# Step 5: transitive tasks point at primary
+# Step 5: transitive tasks point at primary. A transitive id may name a task
+# that is already gone (archived or deleted): there is nothing to repoint, and
+# no record. A writer refusal on a task that exists rolls the fold back.
 for tid in "${transitive_ids[@]}"; do
     tid="${tid#t}"
     [[ -z "$tid" ]] && continue
-    "$SCRIPT_DIR/aitask_update.sh" --batch "$tid" --folded-into "$primary_id" --silent >/dev/null 2>&1 || true
+    [[ -n "$(resolve_file_by_id "$tid")" ]] || continue
+    _upd_err="$("$SCRIPT_DIR/aitask_update.sh" --batch "$tid" --folded-into "$primary_id" --silent 2>&1 >/dev/null)" \
+        || die "fold refused: could not point transitive task t${tid} at t${primary_id}: ${_upd_err}"
     _fold_emit "TRANSITIVE:${tid}"
 done
 

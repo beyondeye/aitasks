@@ -1044,6 +1044,22 @@ main() {
         prev_assigned=$(grep '^assigned_to:' "$task_file" 2>/dev/null | sed 's/assigned_to: *//' || true)
     fi
 
+    # Step 1d: ask the writer whether it would accept the Step 3 status
+    # write -- --validate-only writes nothing -- BEFORE the lock is taken. A task
+    # file the writer refuses (a key it cannot preserve on rewrite) would
+    # otherwise make the claim exit under `set -e` with the lock already held.
+    # Same observable failure as a refused status write: the writer's error on
+    # stderr, exit 1.
+    if [[ -n "$task_file" && -f "$task_file" ]]; then
+        local _vo_err=""
+        local -a _vo_args=( --batch "$TASK_ID" --status Implementing )
+        [[ -n "$EMAIL" ]] && _vo_args+=( --assigned-to "$EMAIL" )
+        if ! _vo_err=$("$SCRIPT_DIR/aitask_update.sh" "${_vo_args[@]}" --validate-only 2>&1 >/dev/null); then
+            printf '%s\n' "$_vo_err" >&2
+            exit 1
+        fi
+    fi
+
     # Step 2: Acquire lock — capture stdout so we can parse PRIOR_LOCK:
     # before it's lost. Forward the captured output verbatim to our caller.
     local lock_result=0 acquire_stdout=""
@@ -1109,8 +1125,17 @@ main() {
         prev_assigned=$(grep '^assigned_to:' "$task_file" 2>/dev/null | sed 's/assigned_to: *//' || true)
     fi
 
-    # Step 3: Update task metadata
-    update_task_status "$TASK_ID" "$EMAIL"
+    # Step 3: Update task metadata. Step 1d validated this write before the
+    # lock, but the under-lock sync (verify_expected_status) can import another
+    # clone's edit after that, and the writer may refuse the synced file.
+    # A refused write writes nothing, so the only state to undo is the lock this
+    # claim took -- released here instead of exiting under `set -e` with it held.
+    local _status_rc=0
+    update_task_status "$TASK_ID" "$EMAIL" || _status_rc=$?
+    if [[ $_status_rc -ne 0 ]]; then
+        _release_claim_lock "$TASK_ID" "$EMAIL"
+        exit 1
+    fi
 
     # Step 4: Store email — AFTER the lock gate and the status write, and
     # immediately before the commit that persists it (t1626).

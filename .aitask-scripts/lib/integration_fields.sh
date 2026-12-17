@@ -49,19 +49,26 @@ _AIT_INTEGRATION_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 #                            <parsed> is what YAML read for the four keys and
 #                            xdeprepo, \x1f-separated ("" absent, S<text>, X other).
 #   mode branch  <value>  -> OK, or NOTSTR (the YAML round trip changes it)
-# Exit 3 = no usable parser (python or PyYAML/task_yaml import failed).
+# Exit 3 = no usable parser (no python, or PyYAML is not installed). A failure
+# to load the framework's task_yaml is a validator failure, not "no parser".
 _AIT_INTEGRATION_GLUE='
 import re, sys
 sys.path = [p for p in sys.path if p not in ("", ".")]
-sys.path.append(sys.argv[1])
-mode, arg = sys.argv[2], sys.argv[3]
-writer_view = sys.argv[4:8]
+# The framework module comes from the framework lib dir, ahead of anything else
+# on the path. Only a MISSING PyYAML is "no parser" (the documented fail-open);
+# any other import failure -- a broken install, task_yaml raising at import --
+# propagates, so the glue exits non-zero and the caller refuses.
+sys.path.insert(0, sys.argv[1])
 try:
     import yaml
-    import task_yaml
-except Exception:
+except ModuleNotFoundError as e:
+    if e.name != "yaml":
+        raise
     print("UNREADABLE:parser_unavailable")
     sys.exit(3)
+import task_yaml
+mode, arg = sys.argv[2], sys.argv[3]
+writer_view = sys.argv[4:8]
 
 if mode == "branch":
     try:

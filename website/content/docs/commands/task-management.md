@@ -266,12 +266,15 @@ ait update --batch 10 --remove-child t10_1      # Remove child from parent
 | `--implemented-with STRING` | Agent/model attribution (e.g., `claudecode/opus4_7_1m`) |
 | `--commit` | Auto-commit to git |
 | `--silent` | Output only filename |
+| `--validate-only` | Run every check the update would run, including the checks on a parent it would rewrite, then exit without writing anything. A zero exit status means the same command without this option would be accepted |
 
 **Key features:**
 - Auto-updates `updated_at` timestamp on every write
 - Child task format: use `10_1` or `t10_1` to target child tasks
 - When a child task is set to Done, automatically removes it from parent's `children_to_implement` and warns when all children are complete
 - Parent tasks cannot be set to Done while `children_to_implement` is non-empty
+- A refused update changes nothing: not the task file, not its filename, and not `labels.txt` (a new label is only registered when the update is written)
+- The update is refused when the frontmatter holds a key it could not keep when it saves the file, such as a quoted or escaped key name (`"priority": low`), a space before the colon, or a key-like line inside another field's multi-line quoted value. The error names the keys involved; rewrite them as plain `key: value` lines
 
 ### Updating a task in another project
 

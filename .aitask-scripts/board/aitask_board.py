@@ -6653,15 +6653,53 @@ class KanbanApp(BoardFocusMailboxMixin, TuiSwitcherMixin, ShortcutsMixin,
         try:
             parent_num_bare = task_num.lstrip("t")
 
+            # A cascade edits the primary and deletes children BEFORE the
+            # archive script runs. Ask the archival first whether it would
+            # refuse (--validate-only runs its gates, approvals and writer
+            # checks and writes nothing), so a refusal it can predict -- such
+            # as a folded child another task's file still lists -- stops here
+            # with nothing changed. Without a cascade there is nothing to
+            # protect: the archive script itself decides before writing.
+            check = None
+            if cascade_ids or cascade_paths:
+                check = subprocess.run(
+                    ["./.aitask-scripts/aitask_archive.sh", "--validate-only",
+                     "--superseded", task_num],
+                    capture_output=True, text=True, timeout=30
+                )
+            if check is not None and check.returncode != 0:
+                error = (check.stderr.strip() or check.stdout.strip()
+                         or "unknown error")
+                self.app.call_from_thread(
+                    self.notify,
+                    f"Archive aborted — {task_num} cannot be archived; nothing "
+                    f"was changed: {error}",
+                    severity="error",
+                )
+                return  # the `finally` pops the LoadingOverlay
+
             # Remove disposable children from parent's children_to_implement
             # (does not commit — runs without --commit; the archive script's
-            #  commit will pick up the staged changes).
+            #  commit will pick up the staged changes). A refused rewrite stops
+            # the archive BEFORE any child file is removed: the first
+            # call is the one a parent the writer cannot preserve refuses, so on
+            # that path nothing has been written.
             for child_id in cascade_ids:
-                subprocess.run(
+                upd = subprocess.run(
                     ["./.aitask-scripts/aitask_update.sh", "--batch", parent_num_bare,
                      "--remove-child", child_id, "--silent"],
                     capture_output=True, text=True, timeout=10
                 )
+                if upd.returncode != 0:
+                    error = (upd.stderr.strip() or upd.stdout.strip()
+                             or "unknown error")
+                    self.app.call_from_thread(
+                        self.notify,
+                        f"Archive aborted — could not remove {child_id} from "
+                        f"{task_num}'s children; no child file was deleted: {error}",
+                        severity="error",
+                    )
+                    return  # the `finally` pops the LoadingOverlay
 
             # git rm the disposable child files (task + plan)
             for path in cascade_paths:
@@ -6758,6 +6796,24 @@ class KanbanApp(BoardFocusMailboxMixin, TuiSwitcherMixin, ShortcutsMixin,
             return False, (r.stderr.strip() or r.stdout.strip() or "unknown error")
         return True, ""
 
+    @staticmethod
+    def _remove_child_from_parent(parent_num: str, child_num: str,
+                                  validate_only: bool = False):
+        """Remove `child_num` from the parent's children_to_implement via the
+        writer; with `validate_only`, only ask whether it would accept that
+        rewrite (`--validate-only` writes nothing). Returns (ok, error)."""
+        cmd = ["./.aitask-scripts/aitask_update.sh", "--batch",
+               parent_num.lstrip("t"), "--remove-child", child_num, "--silent"]
+        if validate_only:
+            cmd.append("--validate-only")
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        except subprocess.TimeoutExpired:
+            return False, "parent update timed out"
+        if r.returncode != 0:
+            return False, (r.stderr.strip() or r.stdout.strip() or "unknown error")
+        return True, ""
+
     def _unfold_deleted_primary_children(self, folded_ids):
         """Revive folded tasks before deleting their primary.
 
@@ -6815,6 +6871,21 @@ class KanbanApp(BoardFocusMailboxMixin, TuiSwitcherMixin, ShortcutsMixin,
         never run and the ``finally`` that pops the LoadingOverlay never execute.
         """
         try:
+            # A child delete rewrites its parent (children_to_implement). Ask the
+            # writer FIRST whether it would accept that rewrite -- --validate-only
+            # writes nothing -- so a parent it refuses (e.g. a quoted key it
+            # cannot preserve) stops the delete before any mutation.
+            if parent_num:
+                ok, err = self._remove_child_from_parent(
+                    parent_num, task_num, validate_only=True)
+                if not ok:
+                    self.app.call_from_thread(
+                        self.notify,
+                        f"Parent {parent_num} cannot be updated — task NOT deleted: {err}",
+                        severity="error",
+                    )
+                    return  # the `finally` pops the LoadingOverlay; nothing deleted
+
             # Decref the doomed tasks' attachments BEFORE any mutation, so a
             # helper error aborts the delete cleanly (fail-closed) rather than
             # leaving an orphaned-blob leak. Files must still exist to read their
@@ -6841,14 +6912,21 @@ class KanbanApp(BoardFocusMailboxMixin, TuiSwitcherMixin, ShortcutsMixin,
                 return  # the `finally` pops the LoadingOverlay; nothing deleted
 
             # If deleting a child task, remove its reference from the parent's
-            # children_to_implement list before the file disappears.
+            # children_to_implement list before the file disappears. Validated
+            # above; a refusal here means the parent changed since (another
+            # session), and the files are kept rather than leaving the parent
+            # listing a child that no longer exists.
             if parent_num:
-                parent_bare = parent_num.lstrip("t")
-                subprocess.run(
-                    ["./.aitask-scripts/aitask_update.sh", "--batch", parent_bare,
-                     "--remove-child", task_num, "--silent"],
-                    capture_output=True, text=True, timeout=10
-                )
+                ok, err = self._remove_child_from_parent(parent_num, task_num)
+                if not ok:
+                    self.app.call_from_thread(
+                        self.notify,
+                        f"Parent {parent_num} update refused — task NOT deleted; "
+                        f"the attachment release and folded-task unfold steps "
+                        f"before it already ran: {err}",
+                        severity="error",
+                    )
+                    return  # the `finally` pops the LoadingOverlay
 
             # Unlink, deliberately NOT `git rm`. `git rm` removes from the working
             # tree AND FROM THE INDEX, parking staged deletions in the shared

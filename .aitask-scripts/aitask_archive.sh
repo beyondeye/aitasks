@@ -27,10 +27,14 @@ source "$SCRIPT_DIR/lib/terminal_compat.sh"
 source "$SCRIPT_DIR/lib/task_utils.sh"
 # read_yaml_field and read_yaml_list come from lib/yaml_utils.sh, which
 # task_utils.sh sources transitively.
+# children_list_may_contain (folded-child parent cleanup).
+# shellcheck source=lib/frontmatter_keys.sh
+source "$SCRIPT_DIR/lib/frontmatter_keys.sh"
 
 # --- Configuration ---
 DRY_RUN=false
 NO_COMMIT=false
+VALIDATE_ONLY=false
 SUPERSEDED=false
 OBSOLETE=false
 # The run's archived_reason ("" | superseded | obsolete), derived once from the
@@ -51,6 +55,21 @@ TASK_NUM=""
 # precede the single commit (t1599_4).
 FOLDED_DELETED_PATHS=()
 
+# Parent files handle_folded_tasks rewrote (--remove-child of a folded child).
+# Like FOLDED_DELETED_PATHS they must be named by the archival commit, or the
+# corrected parent stays dirty while HEAD still lists the deleted child.
+FOLDED_PARENT_PATHS=()
+
+
+# Set by archive_child_preflight: the child run also archives the parent, because
+# no other child is left to implement once this child -- and the folded siblings
+# this run deletes -- leave the parent's children_to_implement (t2281).
+CHILD_RUN_ARCHIVES_PARENT=false
+
+# Set by `verification_gate_and_carryover check`: a carry-over task is due, and is
+# created by `verification_gate_and_carryover create` only after every refusal.
+CARRYOVER_DUE=false
+
 # Ids this run archived as completed work (the task, plus a parent the child flow
 # auto-archived). Read by fire_landed_triggers after the archival, never before.
 LANDED_IDS=()
@@ -68,6 +87,11 @@ Arguments:
 Options:
   --dry-run                    Preview actions without executing
   --no-commit                  Stage changes but don't commit
+  --validate-only              Run every check the archival would run (gates,
+                               approvals, the writer checks of every file it
+                               rewrites), then exit 0 without writing anything.
+                               Not combinable with --dry-run, which skips the
+                               writer checks
   --superseded                 Mark task as superseded (adds archived_reason: superseded)
   --obsolete                   Mark task as obsolete (adds archived_reason: obsolete);
                                used by `ait obsolete review`. Exclusive with --superseded
@@ -128,6 +152,10 @@ parse_args() {
                 NO_COMMIT=true
                 shift
                 ;;
+            --validate-only)
+                VALIDATE_ONLY=true
+                shift
+                ;;
             --superseded)
                 SUPERSEDED=true
                 shift
@@ -164,6 +192,9 @@ parse_args() {
 
     if [[ -z "$TASK_NUM" ]]; then
         die "Task number is required. Use --help for usage."
+    fi
+    if [[ "$VALIDATE_ONLY" == true && "$DRY_RUN" == true ]]; then
+        die "--validate-only and --dry-run cannot be combined (--dry-run skips the writer checks)"
     fi
     if [[ "$SUPERSEDED" == true && "$OBSOLETE" == true ]]; then
         die "--superseded and --obsolete are mutually exclusive"
@@ -519,6 +550,8 @@ archive_parent() {
         # Folded-task deletions were staged by handle_folded_tasks; name them or
         # the removals stay in the shared index (t1599_4).
         commit_paths+=( ${FOLDED_DELETED_PATHS[@]+"${FOLDED_DELETED_PATHS[@]}"} )
+        stage_folded_parent_paths
+        commit_paths+=( ${FOLDED_PARENT_PATHS[@]+"${FOLDED_PARENT_PATHS[@]}"} )
         task_git add "$ARCHIVED_DIR/$task_basename"
         if [[ -n "$plan_file" ]]; then
             local plan_basename
@@ -563,9 +596,182 @@ archive_parent() {
 }
 
 # --- Handle folded tasks cleanup ---
+# folded_task_file <folded_id> -- the active task file of a folded id (parent or
+# child id), or nothing when it is already deleted or archived.
+folded_task_file() {
+    local id="${1#t}"
+    if [[ "$id" =~ ^([0-9]+)_([0-9]+)$ ]]; then
+        ls "$TASK_DIR"/t"${BASH_REMATCH[1]}"/t"${BASH_REMATCH[1]}"_"${BASH_REMATCH[2]}"_*.md 2>/dev/null | head -1 || true
+    else
+        ls "$TASK_DIR"/t"${id}"_*.md 2>/dev/null | head -1 || true
+    fi
+}
+
+# folded_task_kept <folded_file> -- 0 when handle_folded_tasks keeps this folded
+# task (status Implementing or Done: reported with FOLDED_WARNING, never deleted).
+# The one eligibility rule shared by the cleanup and every check made for it.
+folded_task_kept() {
+    local st
+    st=$(read_task_status "$1")
+    [[ "$st" == "Implementing" || "$st" == "Done" ]]
+}
+
+# folded_child_parent_file <folded_id> -- the parent file handle_folded_tasks
+# rewrites for this folded id, or nothing: only for a child id whose folded file
+# still exists, is deleted (not kept, see folded_task_kept) and whose parent may
+# still list it. A parent that provably no longer lists the child
+# (children_list_may_contain: the line reader and YAML both say so) needs no
+# rewrite, so a parent the writer would refuse is never touched for a no-op; a
+# list only YAML sees counts as listed.
+folded_child_parent_file() {
+    local folded_id="${1#t}" fp ff pf
+    [[ "$folded_id" =~ ^([0-9]+)_([0-9]+)$ ]] || return 0
+    fp="${BASH_REMATCH[1]}"
+    ff=$(folded_task_file "$folded_id")
+    [[ -n "$ff" ]] || return 0
+    folded_task_kept "$ff" && return 0
+    pf=$(ls "$TASK_DIR"/t"${fp}"_*.md 2>/dev/null | head -1 || true)
+    if [[ -n "$pf" ]] && children_list_may_contain "$pf" "t${folded_id}"; then
+        printf '%s\n' "$pf"
+    fi
+    return 0
+}
+
+# folded_parent_owned <parent_file> <owned_file...> -- 0 when <parent_file> is
+# one of the files this archival owns: the archived task, or a child run's
+# parent. Only an owned parent is ever rewritten for a folded child; any other
+# parent (another task's file) is left alone, whatever its state.
+folded_parent_owned() {
+    local pf="$1" own
+    shift
+    for own in "$@"; do
+        [[ "$pf" == "$own" ]] && return 0
+    done
+    return 1
+}
+
+# validate_folded_parent_rewrites <task_file> [owned_file...] -- before
+# anything is written, check every folded child of <task_file> that will be
+# deleted while its parent may still list it (folded_child_parent_file).
+# Archival has no rollback, so a refusal found only inside the loop would leave
+# earlier folded files deleted and the archival half done. Two refusals:
+#   - the parent is not one of the files this archival owns (<task_file> and
+#     the <owned_file> arguments): the archival never rewrites another task's
+#     file, so the stale reference must be removed separately first;
+#   - the parent is owned, and the writer would refuse the rewrite
+#     (--validate-only writes nothing).
+# folded_child_external_parent <folded_id> <owned_file...> -- for a folded child
+# the archival deletes, print "<parent_file>|<where>" when a parent of it that
+# is NOT owned still references it: <where> is "live" (a working file may list
+# it) or "committed" (HEAD's version may -- a removal, deletion or rename that is
+# not committed yet). The archival commit never names another task's file, so
+# HEAD would keep listing a child the commit deletes. The committed parent is
+# found by task id in HEAD's tree, independently of the working files. Prints
+# nothing when no unowned parent references the child; fails (non-zero) when
+# the committed tree cannot be read, so the caller refuses.
+folded_child_external_parent() {
+    local folded_id="${1#t}" fp ff pf list entry tmp found rc
+    shift
+    [[ "$folded_id" =~ ^([0-9]+)_([0-9]+)$ ]] || return 0
+    fp="${BASH_REMATCH[1]}"
+    ff=$(folded_task_file "$folded_id")
+    [[ -n "$ff" ]] || return 0
+    folded_task_kept "$ff" && return 0
+    for pf in "$TASK_DIR"/t"${fp}"_*.md; do
+        [[ -e "$pf" ]] || continue
+        folded_parent_owned "$pf" "$@" && continue
+        if children_list_may_contain "$pf" "t${folded_id}"; then
+            printf '%s|live\n' "$pf"
+            return 0
+        fi
+    done
+    # NUL-delimited (-z): without it git C-quotes a path with non-ASCII or
+    # special characters, and the quoted name would never match. The listing
+    # goes to a file so git's exit status is checked before anything is read.
+    list=$(mktemp "${TMPDIR:-/tmp}/ait_archive_head_tree.XXXXXX") || return 1
+    if ! task_git ls-tree -z --name-only HEAD -- "$TASK_DIR/" > "$list" 2>/dev/null; then
+        rm -f -- "$list"
+        warn "could not read the committed task files (git ls-tree HEAD -- $TASK_DIR/)"
+        return 1
+    fi
+    found=""
+    rc=0
+    while IFS= read -r -d '' entry; do
+        [[ "${entry##*/}" == t"${fp}"_*.md ]] || continue
+        pf="$TASK_DIR/${entry##*/}"
+        folded_parent_owned "$pf" "$@" && continue
+        tmp=$(mktemp "${TMPDIR:-/tmp}/ait_archive_head_parent.XXXXXX") || { rc=1; break; }
+        if ! task_git show "HEAD:$entry" > "$tmp" 2>/dev/null; then
+            rm -f -- "$tmp"
+            warn "could not read the committed version of $pf"
+            rc=1
+            break
+        fi
+        if children_list_may_contain "$tmp" "t${folded_id}"; then
+            rm -f -- "$tmp"
+            found="$pf"
+            break
+        fi
+        rm -f -- "$tmp"
+    done < "$list"
+    rm -f -- "$list"
+    [[ "$rc" -eq 0 ]] || return 1
+    [[ -n "$found" ]] && printf '%s|committed\n' "$found"
+    return 0
+}
+
+# external_parent_guidance <parent_file> <folded_id> <where> <next> -- how to
+# clear a
+# stale reference in another task's file, ending with <next> (the step after
+# the repair). Removing it with the update writer and
+# --commit commits the whole file, so that is offered only for a clean parent;
+# a parent with uncommitted changes is someone's work in progress.
+external_parent_guidance() {
+    local pf="$1" id="$2" where="$3" next="$4" dirty
+    dirty=$(task_git status --porcelain -- "$pf" 2>/dev/null) || dirty="?? (git status unreadable)"
+    if [[ "$where" == committed ]]; then
+        printf '%s' "its committed version lists it, but the working copy no longer does (the reference was removed, or the file deleted or renamed, without a commit). Commit that change, and only it: $pf holds uncommitted changes (${dirty:0:2}) that may be someone else's work in progress, so check with whoever is editing it first -- then ${next}"
+    elif [[ -z "$dirty" ]]; then
+        printf '%s' "$pf has no uncommitted changes, so the reference can be removed with: ./ait update --batch ${id%%_*} --remove-child t${id} --commit -- then ${next}"
+    else
+        printf '%s' "$pf has uncommitted changes (${dirty:0:2}) -- someone may be editing it. Do NOT run ./ait update --batch ${id%%_*} --remove-child t${id} --commit now: it commits the whole file, including those changes. Coordinate first; once $pf is committed or discarded, remove the reference that way, then ${next}"
+    fi
+}
+
+validate_folded_parent_rewrites() {
+    [[ "$DRY_RUN" == true ]] && return 0
+    local task_file="$1" raw id pf err ext
+    local -a ids=()
+    raw=$(parse_yaml_list "$(read_yaml_field "$task_file" "folded_tasks")")
+    [[ -n "$raw" ]] || return 0
+    IFS=',' read -ra ids <<< "$raw"
+    for id in "${ids[@]}"; do
+        id="${id#t}"
+        ext=$(folded_child_external_parent "$id" "$@") \
+            || die "archival refused before any change: could not check the parent of folded task t${id}"
+        if [[ -n "$ext" ]]; then
+            die "archival refused before any change: folded task t${id} is still listed in the children_to_implement of its parent t${id%%_*} (${ext%|*}), which is another task's file and is never rewritten by an archival; $(external_parent_guidance "${ext%|*}" "$id" "${ext##*|}" "archive again")"
+        fi
+        pf=$(folded_child_parent_file "$id")
+        [[ -n "$pf" ]] || continue
+        # The writer is only ever handed an owned parent, whatever the lookup
+        # above saw.
+        folded_parent_owned "$pf" "$@" \
+            || die "archival refused before any change: folded task t${id} is still listed in the children_to_implement of its parent t${id%%_*} ($pf), which is another task's file and is never rewritten by an archival; $(external_parent_guidance "$pf" "$id" live "archive again")"
+        err=$("$SCRIPT_DIR/aitask_update.sh" --batch "${id%%_*}" --remove-child "t${id}" \
+                --validate-only 2>&1 >/dev/null) \
+            || die "archival refused before any change: folded task t${id} must be removed from the children_to_implement of parent t${id%%_*}, and that update is refused: ${err}"
+    done
+}
+
+# handle_folded_tasks <task_num> <task_file> [owned_file...] -- delete the
+# folded tasks of <task_file>. Every parent rewrite made here was validated
+# before the archival's first write (archive_child_preflight / main), with the
+# same owned files; the in-loop checks below are race guards.
 handle_folded_tasks() {
     local task_num="$1"
     local archived_task_file="$2"
+    local -a owned_files=( "${@:2}" )
 
     local folded_raw
     folded_raw=$(parse_yaml_list "$(read_yaml_field "$archived_task_file" "folded_tasks")")
@@ -587,25 +793,37 @@ handle_folded_tasks() {
 
         # Resolve the folded task file (handles both parent and child task IDs)
         local folded_file
-        if [[ "$folded_id" =~ ^([0-9]+)_([0-9]+)$ ]]; then
-            local fp="${BASH_REMATCH[1]}"
-            local fc="${BASH_REMATCH[2]}"
-            folded_file=$(ls "$TASK_DIR"/t"${fp}"/t"${fp}"_"${fc}"_*.md 2>/dev/null | head -1 || true)
-        else
-            folded_file=$(ls "$TASK_DIR"/t"${folded_id}"_*.md 2>/dev/null | head -1 || true)
-        fi
+        folded_file=$(folded_task_file "$folded_id")
 
         if [[ -z "$folded_file" ]]; then
             # Already deleted or archived — skip silently
             continue
         fi
 
-        # Check status
-        local folded_status
-        folded_status=$(read_task_status "$folded_file")
+        if folded_task_kept "$folded_file"; then
+            echo "FOLDED_WARNING:$folded_id:$(read_task_status "$folded_file")"
+            continue
+        fi
 
-        if [[ "$folded_status" == "Implementing" || "$folded_status" == "Done" ]]; then
-            echo "FOLDED_WARNING:$folded_id:$folded_status"
+        local _fold_parent_file _ext_parent
+        _ext_parent=$(folded_child_external_parent "$folded_id" "${owned_files[@]}") \
+            || die "archival stopped: could not check the parent of folded task t${folded_id}"
+        if [[ -n "$_ext_parent" ]]; then
+            # The checks refuse this case; reaching it means another session
+            # listed the child since (or --dry-run, which skips the checks).
+            # The archival never rewrites another task's file, and never
+            # deletes a child its parent (live or committed) still lists: the
+            # folded task is kept.
+            warn "folded task t${folded_id} kept, not deleted: its parent ${_ext_parent%|*} (another task's file) still lists it; $(external_parent_guidance "${_ext_parent%|*}" "$folded_id" "${_ext_parent##*|}" "delete the folded task")"
+            continue
+        fi
+        _fold_parent_file=$(folded_child_parent_file "$folded_id")
+        # The path handed to the writer below must be owned, whatever the
+        # check above saw: a reference that appears in another task's file in
+        # between keeps the folded task too.
+        if [[ -n "$_fold_parent_file" ]] \
+           && ! folded_parent_owned "$_fold_parent_file" "${owned_files[@]}"; then
+            warn "folded task t${folded_id} kept, not deleted: its parent $_fold_parent_file (another task's file) still lists it; $(external_parent_guidance "$_fold_parent_file" "$folded_id" live "delete the folded task")"
             continue
         fi
 
@@ -635,11 +853,17 @@ handle_folded_tasks() {
             continue
         fi
 
-        # If folded task is a child, remove from its parent's children_to_implement
-        # (safety-net — normally handled at fold time by Task Fold Marking Procedure)
-        if [[ "$folded_id" =~ ^([0-9]+)_([0-9]+)$ ]]; then
-            local fold_parent="${BASH_REMATCH[1]}"
-            "$SCRIPT_DIR/aitask_update.sh" --batch "$fold_parent" --remove-child "t${folded_id}" --silent 2>/dev/null || true
+        # A folded child whose parent (a file this archival owns, see above)
+        # may still list it: remove it from children_to_implement (safety net --
+        # normally done at fold time by the Task Fold Marking Procedure).
+        # Validated before anything was written; a refusal here (another
+        # session changed the parent since) stops the archival rather than
+        # deleting a child its parent still lists.
+        if [[ -n "$_fold_parent_file" ]]; then
+            local fold_parent="${folded_id%%_*}" _upd_err
+            _upd_err=$("$SCRIPT_DIR/aitask_update.sh" --batch "$fold_parent" --remove-child "t${folded_id}" --silent 2>&1 >/dev/null) \
+                || die "archival stopped: could not remove folded task t${folded_id} from the children_to_implement of parent t${fold_parent}: ${_upd_err}"
+            FOLDED_PARENT_PATHS+=( "$_fold_parent_file" )
         fi
 
         # Delete folded task file and plan. Every removed path is recorded so the
@@ -675,6 +899,59 @@ handle_folded_tasks() {
     done
 }
 
+# stage_folded_parent_paths -- stage every parent handle_folded_tasks rewrote
+# (only files this archival owns). `add -u` stages the in-place edit, or the
+# deletion when the same run then archived that parent.
+stage_folded_parent_paths() {
+    local p
+    for p in ${FOLDED_PARENT_PATHS[@]+"${FOLDED_PARENT_PATHS[@]}"}; do
+        task_git add -u "$p" 2>/dev/null || true
+    done
+}
+
+# archive_child_preflight <parent_num> <child_num> -- every decision and every
+# writer check of a child archival, made before anything is written (including
+# the carry-over task main creates after this). Decides whether the run also
+# archives the parent: no other child left once this child and the folded
+# siblings this run deletes are gone -- the same siblings handle_folded_tasks
+# will remove, via folded_child_parent_file. When it does, the parent's approvals
+# and the parent's folded-task rewrites are checked too (t2281).
+archive_child_preflight() {
+    local parent_num="$1" task_id="${1}_${2}"
+    local child_task_file parent_task_file raw id pf sibling other="" err
+    local gone=" ${task_id} "
+    local -a ids=()
+    child_task_file=$(resolve_task_file "$task_id")
+    parent_task_file=$(resolve_task_file "$parent_num")
+
+    raw=$(parse_yaml_list "$(read_yaml_field "$child_task_file" "folded_tasks")")
+    if [[ -n "$raw" ]]; then
+        IFS=',' read -ra ids <<< "$raw"
+        for id in "${ids[@]}"; do
+            id="${id#t}"
+            [[ "$id" == "${parent_num}_"* ]] || continue
+            pf=$(folded_child_parent_file "$id")
+            [[ -n "$pf" && "$pf" == "$parent_task_file" ]] && gone+="${id} "
+        done
+    fi
+    while IFS= read -r sibling; do
+        sibling="${sibling#t}"
+        [[ -z "$sibling" || "$gone" == *" ${sibling} "* ]] || other+="$sibling "
+    done < <(read_yaml_list "$parent_task_file" "children_to_implement" | tr ',' '\n')
+    CHILD_RUN_ARCHIVES_PARENT=false
+    [[ -n "$other" ]] || CHILD_RUN_ARCHIVES_PARENT=true
+
+    [[ "$CHILD_RUN_ARCHIVES_PARENT" == true ]] && approval_guard "$parent_num"
+    if [[ "$DRY_RUN" != true ]]; then
+        err=$("$SCRIPT_DIR/aitask_update.sh" --batch "$parent_num" --remove-child "t${task_id}" \
+                --validate-only 2>&1 >/dev/null) \
+            || die "archival refused before any change: t${task_id} must be removed from the children_to_implement of parent t${parent_num}, and that update is refused: ${err}"
+    fi
+    validate_folded_parent_rewrites "$child_task_file" "$parent_task_file"
+    [[ "$CHILD_RUN_ARCHIVES_PARENT" == true ]] && validate_folded_parent_rewrites "$parent_task_file" "$child_task_file"
+    return 0
+}
+
 # --- Archive a child task ---
 archive_child() {
     local parent_num="$1"
@@ -696,16 +973,9 @@ archive_child() {
     local parent_task_basename
     parent_task_basename=$(basename "$parent_task_file")
 
-    # This run also archives the parent when no other child is left to
-    # implement (the `remaining_children` test below, decided here before
-    # anything is written): the parent's approvals are then checked as well,
-    # while refusing still leaves the child and the parent untouched (t2281).
-    local sibling other_children=""
-    while IFS= read -r sibling; do
-        sibling="${sibling#t}"
-        [[ -z "$sibling" || "$sibling" == "$task_id" ]] || other_children+="$sibling "
-    done < <(read_yaml_list "$parent_task_file" "children_to_implement" | tr ',' '\n')
-    [[ -n "$other_children" ]] || approval_guard "$parent_num"
+    # Whether this run also archives the parent, the parent's approvals and
+    # every writer check were decided by archive_child_preflight, before the
+    # first write of the run (t2281).
 
     # Function-scoped parent plan paths, populated later if the parent gets auto-archived.
     # Declared here so the commit section can see the original (pre-move) path for staging.
@@ -754,7 +1024,7 @@ archive_child() {
     fi
 
     # Handle folded tasks for child (if any) — must be before archive_move
-    handle_folded_tasks "$task_id" "$child_task_file"
+    handle_folded_tasks "$task_id" "$child_task_file" "$parent_task_file"
 
     # Update child metadata (the run's reason names this child)
     archive_metadata_update "$child_task_file" "$ARCHIVE_REASON"
@@ -782,8 +1052,11 @@ archive_child() {
     local remaining_children
     remaining_children=$(read_yaml_list "$parent_task_file" "children_to_implement")
 
+    # Both must agree: the list as it is now, and the decision the preflight
+    # checked approvals and writer refusals for. A disagreement means another
+    # session changed the parent meanwhile; the parent then stays active.
     local parent_archived=false
-    if [[ -z "$remaining_children" ]]; then
+    if [[ -z "$remaining_children" && "$CHILD_RUN_ARCHIVES_PARENT" == true ]]; then
         info "All child tasks complete — archiving parent task as well."
 
         # Emit cached parent issue/related/PR (read before --remove-child)
@@ -809,7 +1082,7 @@ archive_child() {
         fi
 
         # Handle folded tasks for parent (if any)
-        handle_folded_tasks "$parent_num" "$parent_task_file"
+        handle_folded_tasks "$parent_num" "$parent_task_file" "$child_task_file"
 
         # The parent's own reason (t2254): the run's flag names the child only.
         # `|| decision=""` routes a failed helper into the unverified branch
@@ -868,8 +1141,11 @@ archive_child() {
         # which the narrow staging alone cannot do (t1599_4).
         local -a commit_paths=( "$child_archive_dir/$child_task_basename" \
                                 "$child_task_file" "$parent_task_file" )
-        # As above: staged folded-task deletions must be in the pathspec.
+        # As above: staged folded-task deletions must be in the pathspec, and so
+        # must the parents handle_folded_tasks rewrote.
         commit_paths+=( ${FOLDED_DELETED_PATHS[@]+"${FOLDED_DELETED_PATHS[@]}"} )
+        stage_folded_parent_paths
+        commit_paths+=( ${FOLDED_PARENT_PATHS[@]+"${FOLDED_PARENT_PATHS[@]}"} )
 
         # Stage archived child files
         task_git add "$child_archive_dir/$child_task_basename"
@@ -1064,10 +1340,26 @@ create_carryover_task() {
 #     and --with-deferred-carryover was not passed.
 #   - When --with-deferred-carryover is passed and only deferred items remain,
 #     creates the carry-over task before archival proceeds.
+# verification_gate_and_carryover check|create <task_num> -- `check` is the
+# manual-verification gate (exit 2 while items are pending or deferred without
+# --with-deferred-carryover) and only records whether a carry-over is due
+# (CARRYOVER_DUE). `create` creates and commits that carry-over. main runs
+# `create` after every other refusal, so a refused archival never leaves a
+# carry-over task behind.
 verification_gate_and_carryover() {
-    local task_num="$1"
+    local phase="$1" task_num="$2"
     local task_file
     task_file=$(resolve_task_file "$task_num") || die "Task not found: $task_num"
+
+    if [[ "$phase" == create ]]; then
+        [[ "$CARRYOVER_DUE" == true ]] || return 0
+        if [[ "$DRY_RUN" == true ]]; then
+            info "[dry-run] Would create carry-over task for deferred items in $task_file"
+        else
+            create_carryover_task "$task_file"
+        fi
+        return 0
+    fi
 
     local issue_type
     issue_type=$(read_yaml_field "$task_file" "issue_type")
@@ -1090,11 +1382,7 @@ verification_gate_and_carryover() {
     fi
 
     if [[ "$WITH_DEFERRED_CARRYOVER" == "true" ]] && echo "$gate_out" | grep -q '^DEFERRED:'; then
-        if [[ "$DRY_RUN" == true ]]; then
-            info "[dry-run] Would create carry-over task for deferred items in $task_file"
-        else
-            create_carryover_task "$task_file"
-        fi
+        CARRYOVER_DUE=true
     fi
 }
 
@@ -1190,22 +1478,39 @@ fire_landed_triggers() {
 main() {
     parse_args "$@"
 
-    # Guarded here rather than deeper: verification_gate_and_carryover below can
-    # already create AND commit a carry-over task, so it is the first task-data
-    # mutation reachable from this entry (t1725_2).
+    # Guarded here, before any check: the archival's first task-data mutation
+    # is the carry-over task `verification_gate_and_carryover create` commits
+    # (t1725_2).
     #
     # --dry-run is exempt on purpose: archive_metadata_update and archive_move
     # both short-circuit under it, making the whole invocation read-only, and a
     # reporting mode must keep working while the worktree is wedged.
     [[ "$DRY_RUN" == true ]] || assert_task_data_writable
 
-    verification_gate_and_carryover "$TASK_NUM"
+    # Every refusal first -- the gates, the approvals, and the writer checks for
+    # every file the archival rewrites -- then the first write.
+    verification_gate_and_carryover check "$TASK_NUM"
     gate_guard "$TASK_NUM"
     approval_guard "$TASK_NUM"
 
+    local is_child=false parent_num="" child_num=""
     if [[ "$TASK_NUM" =~ ^([0-9]+)_([0-9]+)$ ]]; then
-        local parent_num="${BASH_REMATCH[1]}"
-        local child_num="${BASH_REMATCH[2]}"
+        is_child=true
+        parent_num="${BASH_REMATCH[1]}"
+        child_num="${BASH_REMATCH[2]}"
+        archive_child_preflight "$parent_num" "$child_num"
+    else
+        validate_folded_parent_rewrites "$(resolve_task_file "$TASK_NUM")"
+    fi
+
+    if [[ "$VALIDATE_ONLY" == true ]]; then
+        echo "VALIDATED:$TASK_NUM"
+        exit 0
+    fi
+
+    verification_gate_and_carryover create "$TASK_NUM"
+
+    if [[ "$is_child" == true ]]; then
         archive_child "$parent_num" "$child_num"
     else
         archive_parent "$TASK_NUM"

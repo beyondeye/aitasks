@@ -131,6 +131,15 @@ assert_no_evidence() {
     assert_eq "$1" "0" "$n"
 }
 
+mask_baseline() {
+    # mask_baseline <output> <baseline sha> -- the output with the fixture's
+    # baseline sha replaced. The helper prints that random sha on the BASELINE:
+    # and DISPLAY: lines, and random hex contains a short digit run like "997"
+    # often enough to flake a plain assert_not_contains. It is the only
+    # sha the helper prints, so masking it keeps every other byte under test.
+    printf '%s' "${1//"$2"/<BASELINE>}"
+}
+
 # =============================================================================
 # Section A — the check helper
 # =============================================================================
@@ -357,7 +366,9 @@ test_glob_chars_in_path_do_not_match_neighbours() {
     # helper violates its own FRESH contract on a file nothing touched.
     assert_eq "glob-shaped path untouched => FRESH" "FRESH" "$(decision_of "$out")"
     assert_no_evidence "glob-shaped path untouched => no evidence lines" "$out"
-    assert_not_contains "the neighbour's task id never leaks in" "999" "$out"
+    assert_contains "precondition: the masked sha is the one printed" "BASELINE:<BASELINE>|" \
+        "$(mask_baseline "$out" "$base")"
+    assert_not_contains "the neighbour's task id never leaks in" "999" "$(mask_baseline "$out" "$base")"
 }
 
 test_glob_chars_do_not_contaminate_real_evidence() {
@@ -380,7 +391,9 @@ test_glob_chars_do_not_contaminate_real_evidence() {
     assert_eq "glob-shaped path changed => ASK_STALE" "ASK_STALE" "$(decision_of "$out")"
     assert_contains "exactly its own commit is counted and attributed" \
         "CHANGED:docs/a[bc].md|1|888" "$out"
-    assert_not_contains "the neighbour's task id is not attributed to it" "999" "$out"
+    assert_contains "precondition: the masked sha is the one printed" "BASELINE:<BASELINE>|" \
+        "$(mask_baseline "$out" "$base")"
+    assert_not_contains "the neighbour's task id is not attributed to it" "999" "$(mask_baseline "$out" "$base")"
 }
 
 test_deleted_glob_path_names_its_own_culprit() {
@@ -403,7 +416,9 @@ test_deleted_glob_path_names_its_own_culprit() {
 
     assert_eq "deleted glob-shaped path => ASK_STALE" "ASK_STALE" "$(decision_of "$out")"
     assert_contains "culprit is its own deletion commit" "DELETED:docs/a[bc].md|998|" "$out"
-    assert_not_contains "not the neighbour's deletion commit" "997" "$out"
+    assert_contains "precondition: the masked sha is the one printed" "BASELINE:<BASELINE>|" \
+        "$(mask_baseline "$out" "$base")"
+    assert_not_contains "not the neighbour's deletion commit" "997" "$(mask_baseline "$out" "$base")"
 }
 
 test_quoted_comma_entry_is_one_path() {

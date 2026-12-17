@@ -175,7 +175,6 @@ KNOWN_UNCOMMITTED: dict[str, str] = {
         "restores a tracked record to its committed bytes; nothing to commit",
     # Existence-only: `touch` creates an empty file and writes no content, so
     # there is nothing to attribute.
-    ".aitask-scripts/aitask_update.sh::ensure_task_types_file": "touch only, no content",
     ".aitask-scripts/aitask_create.sh::ensure_task_types_file": "touch only, no content",
     ".aitask-scripts/aitask_create.sh::ensure_emails_file": "touch only, no content",
     ".aitask-scripts/lib/task_utils.sh::ensure_labels_file": "touch only, no content",
@@ -190,6 +189,10 @@ PINNED_FILES = frozenset(
     # write task files, gitignores, registries or runtime state that merely sit
     # near a metadata path reference. Listed so a genuinely new file stands out.
     ".aitask-scripts/agentcrew/agentcrew_runner.py",
+    # Writes task files; the only metadata it writes is labels.txt,
+    # through lib/task_utils.sh::add_label_to_file (pinned above). Its type
+    # vocabulary read no longer creates task_types.txt.
+    ".aitask-scripts/aitask_update.sh",
     # t2365: provisions aitasks/metadata/profiles/ from seed/ only inside a
     # clean release checkout, and refuses when aitasks/ exists at all — it never
     # writes a working repository's task data, so there is nothing to commit.
