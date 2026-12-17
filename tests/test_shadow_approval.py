@@ -124,6 +124,11 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(self.check(F.CLAUDE_PERMISSION, "UNSUPPORTED")["AGENT"], "claude")
         self.assertEqual(self.check(F.OPENCODE_PERMISSION, "UNSUPPORTED")["AGENT"], "opencode")
 
+    def test_claude_2348_permission_footer_unsupported(self):
+        for raw in (F.CLAUDE_PERMISSION_2348, F.CLAUDE_WRITE_2348):
+            rec = self.check(raw, "UNSUPPORTED", "claude_permission")
+            self.assertEqual(rec["AGENT"], "claude")
+
     def test_injection_is_data(self):
         rec = self.check(F.INJECTION, "LIVE")
         self.assertEqual(rec["ARGV"], [["git", "status", "--short"]])

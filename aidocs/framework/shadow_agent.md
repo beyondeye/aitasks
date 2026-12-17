@@ -1908,14 +1908,17 @@ Two things about that row are worth knowing before touching it:
   `claude_proceed` and `classify_followed_change` returned `WORK` on its
   `prev_kind != curr_kind` short-circuit, **ahead of any boundary lookup** — the
   spurious-fire direction again, and again unreachable from this table. Both
-  layers now read one compiled object, `prompt_patterns.CLAUDE_PROCEED_LINE_RE`.
-  They remain different roles — block location vs. kind selection — so
-  `test_boundary_and_prompt_pattern_share_one_object` guards the sharing rather
-  than assuming it; unpick it there first if they ever have to diverge.
-- **The row is scoped to that one dialog, deliberately.** `claude_help_bar` is
-  Claude's generic blocked-on-input footer; only the permission dialog was
-  measured, so on any other help-bar surface the boundary simply fails to locate
-  and the kind falls back to `UNKNOWN` — the conservative default, unchanged.
+  layers are now built from one literal in `prompt_patterns.py`, with the same
+  whole-line framing: the selector `CLAUDE_PROCEED_LINE_RE`, and the boundary
+  `CLAUDE_PERMISSION_HEADER_RE`, which also lists the Write and Edit headers.
+  They remain different roles, block location and kind selection, so
+  `test_boundary_and_prompt_pattern_share_one_literal` guards the shared literal
+  rather than assuming it.
+- **The row is scoped to the measured permission dialogs, deliberately.**
+  `claude_help_bar` is Claude's generic blocked-on-input footer. Only the Bash,
+  Write and Edit dialogs were measured, so on any other help-bar surface the
+  boundary simply fails to locate and the kind falls back to `UNKNOWN`, the
+  conservative default.
   A boundary-rot detector must therefore distinguish "scoped boundary, dialog
   never measured" from "shipped literal stopped matching its own dialog", or it
   will fire continuously on this row.
@@ -1928,6 +1931,50 @@ that frame reported no kind at all. A pure cursor move onto it flipped
 spurious-*fire* direction — short-circuiting ahead of any boundary lookup. No
 boundary row can reach that path; the pattern in `monitor/prompt_patterns.py` had
 to accept either affordance first.
+
+**Claude Code 2.1.348 changed the footer again**, to `tab to amend · ctrl+x r to
+report unwanted prompt · esc to cancel`, or `ctrl+x r to report unwanted prompt ·
+esc to cancel` on the "Yes, and …" options and while amend text is typed.
+`claude_help_bar` accepts both 2.1.233 and 2.1.348 footers. The 2.1.348 arm
+matches the whole footer line and only as the pane's last non-blank row, since
+the live dialog replaces the composer. A footer quoted in the transcript, with
+the composer below it, therefore does not read as the dialog, which matters here
+because `shadow_state` scans the whole tail. The arm's own comment in
+`prompt_patterns.py` records its one known false positive. Two 2.1.348 facts
+affect this row:
+
+- **The two kinds are one dialog for the kind-change check.**
+  `review_loop.SAME_DIALOG_KINDS` maps `claude_proceed` and `claude_help_bar` to
+  one dialog id, and `classify_followed_change` compares those ids.
+  On 2.1.348 a cursor move never moves the header. Amend text that wraps does:
+  measured at 120x10, the header went from -6 to -7 and the kind flipped
+  `claude_proceed` -> `claude_help_bar` with the transcript above unchanged. That
+  is the same pre-boundary `WORK` short-circuit as above, reached from the
+  user's typing. A group may only hold kinds that already share one boundary
+  object; `SameDialogKindsTests` enforces it, so the table cannot grow into
+  unrelated dialogs. A change between different dialogs still returns `WORK`.
+- **The boundary lists every measured dialog header.** Bash asks `Do you want
+  to proceed?`, Write `Do you want to create <file>?` and Edit `Do you want to
+  make this edit to <file>?`, and all three report `claude_help_bar`. Between
+  two of them the kind is unchanged, so unless the new output scrolls into
+  history, only the boundary sees the progression. When it knew only the Bash
+  header, a Bash -> Write step that scrolled nothing classified `UNKNOWN` and
+  fired no recheck. The file name must be one token with no space,
+  `/` or `?`, which keeps an agent's prose question out. A dialog whose file name
+  has a space therefore does not anchor and stays `UNKNOWN`. The live Bash ->
+  Write -> Edit captures are `CLAUDE_2348_SEQ_*` in
+  `tests/review_loop_fixtures.py`.
+- **Two rules keep a wider boundary from merging dialogs.** First,
+  `classify_followed_change` compares the boundary rows themselves, not only the
+  rows above them: one pattern now matches three different headers, so an
+  unchanged prefix with a different header is a new dialog (`WORK`). Second, the
+  upward search stops at the first rule row (`NATIVE_DIALOG_BOUNDARY_STOPS`).
+  Every captured permission dialog draws a `─` or `╌` rule above its header
+  (2 rows above on 2.1.348, 6 on 2.1.233) and none below it, so meeting a rule
+  first means the live header did not match. Without the stop, the search walked
+  on into the transcript and could anchor on an older matching line, which hid
+  new output above the live dialog as `SELECTION_ONLY`. With it, that case is
+  `UNKNOWN`.
 
 **Still unanchored, now for a measured reason:** `claude_trust_folder`. Its kind
 is not reported at all on 2.1.233 — the confirm/cancel options render as a

@@ -1007,17 +1007,31 @@ class HarvestTimeoutTests(FocusCase):
         return self.with_env(AITASK_SITREP_HARVEST_APPLY_PAUSE_FIFO=str(fifo),
                              AIT_BOUNDED_RUN_GRACE="2", **kw)
 
+    #: The REAL harvest timeout, whose clock starts when harvest starts, so
+    #: it must leave room for the worker to reach the `apply:validated`
+    #: checkpoint first. 2 s was measured to be missed under the parallel
+    #: suite's load. The worker then parks on the fifo until the timeout, so
+    #: the test costs about this plus the 2 s grace.
+    REAL_TIMEOUT_S = 10
+
     def test_timeout_kills_the_worker_before_release(self):
         rid = self.make_record(BANNER)
         fifo = self.fifo("apply")
         bound = self.bind(rid)
         p = self.focus_bg("harvest", rid, *bound,
-                          env=self._env(fifo, AITASK_SITREP_HARVEST_TIMEOUT="2"))
-        worker = int(self.wait_reached(fifo).split()[1])
+                          env=self._env(fifo, AITASK_SITREP_HARVEST_TIMEOUT=str(
+                              self.REAL_TIMEOUT_S)))
+        try:
+            reached = self.wait_reached(fifo, timeout=self.REAL_TIMEOUT_S + 30)
+        except AssertionError:
+            self.fail("premise: the worker never reached apply:validated; the "
+                      f"real {self.REAL_TIMEOUT_S}s timeout probably fired first")
+        worker = int(reached.split()[1])
         self.procs.append(worker)
         out, _ = p.communicate(timeout=120)
         self.assertEqual(p.returncode, 1, out)
-        self.assertIn(f"FOCUS_FAILED:{rid}|harvest_timeout:2s", out)
+        self.assertIn(
+            f"FOCUS_FAILED:{rid}|harvest_timeout:{self.REAL_TIMEOUT_S}s", out)
         self.assertFalse(pid_alive(worker))
         self.assertEqual(self.record(rid).op_nonce, "")
         self.assert_no_reader(fifo)
@@ -1033,11 +1047,26 @@ class HarvestTimeoutTests(FocusCase):
         if flags:
             cmd += ["--expect-sha256", hashlib.sha256(BANNER).hexdigest(),
                     "--expect-lease", nonce]
-        with self.assertRaises(subprocess.TimeoutExpired):
-            # subprocess.run(timeout=) kills only the bash leader.
-            subprocess.run(cmd, env=self._env(fifo), capture_output=True, timeout=2)
+        # A naive runner: what `subprocess.run(cmd, capture_output=True,
+        # timeout=…)` does on expiry, which is to kill ONLY the bash leader.
+        # Done by hand once the worker is parked at `apply:validated`, not after
+        # a fixed timeout: a fixed 2 s raced the worker's start under the
+        # parallel suite's load, killing the leader before any worker existed,
+        # so the orphan this control is about was never created.
+        #
+        # The leader's pipes stay open until the orphan is gone, although
+        # `subprocess.run` would close them. The orphan inherits them, so after
+        # a close its first output fails: under PYTHONUNBUFFERED, which the
+        # suite runner exports, its first `print` raises BrokenPipeError after
+        # the todo write and before the receipt. Buffered, the failure waits
+        # until exit, after the receipt. Holding them keeps this control about
+        # what the orphan writes, not about pipe buffering.
+        leader = self.popen(cmd, env=self._env(fifo))
         worker = int(self.wait_reached(fifo).split()[1])
         self.procs.append(worker)
+        self.assertIsNone(leader.poll(), "premise: the leader waits on the worker")
+        leader.kill()
+        leader.wait()
         self.assertTrue(pid_alive(worker))
         self.sess("lease-release", rid, "--nonce", nonce)
         holder.kill()
@@ -1047,6 +1076,8 @@ class HarvestTimeoutTests(FocusCase):
         while pid_alive(worker) and time.monotonic() < deadline:
             time.sleep(0.1)
         self.assertFalse(pid_alive(worker))
+        leader.stdout.close()
+        leader.stderr.close()
 
     def test_pre_fix_control_naive_runner_orphan_writes(self):
         rid = self.make_record(BANNER)

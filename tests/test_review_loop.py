@@ -2197,6 +2197,19 @@ class ClaudePermissionBoundaryTests(unittest.TestCase):
         ("120x6", "CLAUDE_PERMISSION_SHORT_SEL1_RAW",
          "CLAUDE_PERMISSION_SHORT_SEL2_RAW",
          "CLAUDE_PERMISSION_SHORT_LATER_RAW", "claude_proceed"),
+        # Claude Code 2.1.348. Only trios whose three frames all report one
+        # stable kind belong here, since every assertion below applies one
+        # expected kind to every frame of a row. Pairs whose kind differs per
+        # frame live in ClaudePermission2348SelectionTests.
+        ("2.1.348 120x30", "CLAUDE_2348_PERMISSION_120X30_SEL1_RAW",
+         "CLAUDE_2348_PERMISSION_120X30_SEL2_RAW",
+         "CLAUDE_2348_PERMISSION_120X30_LATER_RAW", "claude_help_bar"),
+        ("2.1.348 100x11", "CLAUDE_2348_PERMISSION_100X11_SEL1_RAW",
+         "CLAUDE_2348_PERMISSION_100X11_SEL2_RAW",
+         "CLAUDE_2348_PERMISSION_100X11_LATER_RAW", "claude_help_bar"),
+        ("2.1.348 120x10", "CLAUDE_2348_PERMISSION_120X10_SEL1_RAW",
+         "CLAUDE_2348_PERMISSION_120X10_SEL2_RAW",
+         "CLAUDE_2348_PERMISSION_120X10_LATER_RAW", "claude_proceed"),
     )
 
     def test_every_geometry_carries_a_full_trio(self):
@@ -2250,22 +2263,62 @@ class ClaudePermissionBoundaryTests(unittest.TestCase):
         self.assertIs(rl.NATIVE_DIALOG_BOUNDARIES[("claude", "claude_help_bar")],
                       rl.NATIVE_DIALOG_BOUNDARIES[("claude", "claude_proceed")])
 
-    def test_boundary_and_prompt_pattern_share_one_object(self):
-        """Same line of the same dialog, two layers — t1557.
+    def test_boundary_and_prompt_pattern_share_one_literal(self):
+        """Same header line, two layers — t1557.
 
         The boundary locates the dialog block; the prompt pattern selects the
-        reported kind. Different roles, one literal, and they must not drift:
-        they already did once, when t1540 tightened the boundary to a whole-line
-        anchor and left the kind selector a substring — so a user typing the
-        phrase into the editable option row flipped the kind and fired the loop,
+        reported kind. Different roles, and they must not drift: they already
+        did once, when t1540 tightened the boundary to a whole-line anchor and
+        left the kind selector a substring, so a user typing the phrase into
+        the editable option row flipped the kind and fired the loop,
         short-circuiting ahead of this boundary entirely.
+
+        The boundary is wider than the selector (it also knows the Write and
+        Edit headers), so they are no longer one object. What must hold
+        instead: both are built from the one `proceed` literal with the same
+        whole-line framing, and every line the selector matches, the boundary
+        matches too.
         """
         proceed = [p for p in pp.PROMPT_PATTERNS_BY_AGENT["claude"]
                    if p.name == "claude_proceed"]
         self.assertEqual(len(proceed), 1, "premise: exactly one claude_proceed")
-        self.assertIs(proceed[0].regex, rl._CLAUDE_PERMISSION_RE)
-        self.assertIs(proceed[0].regex,
-                      rl.NATIVE_DIALOG_BOUNDARIES[("claude", "claude_proceed")])
+        self.assertIs(proceed[0].regex, pp.CLAUDE_PROCEED_LINE_RE)
+        self.assertIs(rl._CLAUDE_PERMISSION_RE, pp.CLAUDE_PERMISSION_HEADER_RE)
+        self.assertIs(rl.NATIVE_DIALOG_BOUNDARIES[("claude", "claude_proceed")],
+                      pp.CLAUDE_PERMISSION_HEADER_RE)
+        frame = r"(?m)^[ \t]*"
+        self.assertEqual(pp.CLAUDE_PROCEED_LINE_RE.pattern,
+                         frame + pp._CLAUDE_PROCEED_HEADER + r"[ \t]*$")
+        self.assertTrue(pp.CLAUDE_PERMISSION_HEADER_RE.pattern.startswith(
+            frame + "(?:" + pp._CLAUDE_PROCEED_HEADER + "|"))
+        self.assertTrue(pp.CLAUDE_PERMISSION_HEADER_RE.pattern.endswith(r")[ \t]*$"))
+        # Selector lines are a subset of boundary lines, on every captured frame.
+        checked = 0
+        for name in dir(fx):
+            if not name.startswith("CLAUDE_") or not name.endswith("_RAW"):
+                continue
+            for line in strip(getattr(fx, name)).splitlines():
+                if pp.CLAUDE_PROCEED_LINE_RE.search(line):
+                    checked += 1
+                    self.assertTrue(pp.CLAUDE_PERMISSION_HEADER_RE.search(line),
+                                    (name, line))
+        self.assertGreater(checked, 20, "premise: many captured headers checked")
+
+    def test_boundary_header_union_is_whole_line_and_file_scoped(self):
+        """Each measured header anchors; prose and typed copies do not."""
+        h = pp.CLAUDE_PERMISSION_HEADER_RE
+        for line in (" Do you want to proceed?",
+                     " Do you want to create probe3.txt?",
+                     " Do you want to make this edit to probe3.txt?"):
+            with self.subTest(header=line):
+                self.assertTrue(h.search(line))
+        for line in ("  Do you want to create a new branch?",          # prose
+                     "  Do you want to make this edit to the README file?",
+                     " ❯ 1. Yes, Do you want to create x.txt?",      # typed
+                     "Do you want to create ../dir/x.txt?",           # a path
+                     "● Do you want to create x.txt? I can do that."):
+            with self.subTest(not_a_header=line):
+                self.assertIsNone(h.search(line))
 
     def test_exactly_one_mechanism_carries_each_claude_permission_kind(self):
         for kind in ("claude_help_bar", "claude_proceed"):
@@ -2313,6 +2366,341 @@ class ClaudePermissionBoundaryTests(unittest.TestCase):
                 self.assertEqual(res.awaiting_input_kind, expected)
 
 
+def _production_kind(raw: str) -> tuple[bool, str]:
+    """What the monitor reports for one followed-pane frame."""
+    res = mc.classify_content(raw, mc.DEFAULT_COMPARE_MODE, pp.all_patterns(),
+                              mc.PaneCategory.AGENT, "claude")
+    return res.awaiting_input, res.awaiting_input_kind
+
+
+class ClaudePermission2348SelectionTests(unittest.TestCase):
+    """2.1.348 permission dialog, classified per frame as production does.
+
+    `ClaudePermissionBoundaryTests.GEOMETRIES` hands ONE forced kind to both
+    frames of a pair, which hides any pair whose kind changes between frames.
+    Here each frame is classified through `monitor_core.classify_content` and
+    those kinds go into the review loop, so a cutoff crossing is visible.
+    """
+
+    #: geometry tag -> the kind every option state reports there (measured).
+    GEOMETRY_KINDS = {
+        "120X30": "claude_help_bar",
+        "80X24": "claude_help_bar",
+        "100X11": "claude_help_bar",
+        "120X10": "claude_proceed",
+    }
+
+    def _pairs(self):
+        """Every adjacent cursor move, both directions, every geometry, as
+        (label, frame_a, frame_b, expected_kind_a, expected_kind_b)."""
+        for tag, kind in self.GEOMETRY_KINDS.items():
+            names = [f"CLAUDE_2348_PERMISSION_{tag}_SEL{o}_RAW" for o in (1, 2, 3, 4)]
+            for a, b in zip(names, names[1:]):
+                yield (f"{tag} {a[-9:-4]}->{b[-9:-4]}", a, b, kind, kind)
+                yield (f"{tag} {b[-9:-4]}->{a[-9:-4]}", b, a, kind, kind)
+
+    def _classify_pair(self, a: str, b: str, kind_a: str, kind_b: str) -> str:
+        raw_a, raw_b = getattr(fx, a), getattr(fx, b)
+        awaiting_a, got_a = _production_kind(raw_a)
+        awaiting_b, got_b = _production_kind(raw_b)
+        self.assertTrue(awaiting_a and awaiting_b, "premise: both frames detected")
+        self.assertEqual(got_a, kind_a, f"premise: {a} reports {kind_a}")
+        self.assertEqual(got_b, kind_b, f"premise: {b} reports {kind_b}")
+        return rl.classify_followed_change(raw_a, got_a, raw_b, got_b,
+                                           awaiting_b, "claude")
+
+    def test_every_cursor_move_is_selection_only(self):
+        for label, a, b, ka, kb in self._pairs():
+            with self.subTest(pair=label):
+                self.assertNotEqual(strip(getattr(fx, a)), strip(getattr(fx, b)),
+                                    "premise: the frames differ once stripped")
+                self.assertEqual(self._classify_pair(a, b, ka, kb),
+                                 rl.SELECTION_ONLY)
+
+    def test_amend_wrap_crossing_the_cutoff_is_selection_only(self):
+        """The live cutoff transition: amend text wrapping lifts the header from
+        -6 to -7, so the reported kind flips between the two frames while the
+        transcript above the dialog is unchanged. Typing in the dialog is not
+        agent work, in either direction."""
+        a, b = "CLAUDE_2348_AMEND_UNWRAPPED_RAW", "CLAUDE_2348_AMEND_WRAPPED_RAW"
+        for x, y, kx, ky in ((a, b, "claude_proceed", "claude_help_bar"),
+                             (b, a, "claude_help_bar", "claude_proceed")):
+            with self.subTest(pair=f"{x}->{y}"):
+                self.assertNotEqual(kx, ky, "premise: the kinds really differ")
+                self.assertEqual(self._classify_pair(x, y, kx, ky),
+                                 rl.SELECTION_ONLY)
+
+    def test_later_dialog_is_work(self):
+        for tag in ("120X30", "100X11", "120X10"):
+            kind = self.GEOMETRY_KINDS[tag]
+            with self.subTest(geometry=tag):
+                self.assertEqual(
+                    self._classify_pair(f"CLAUDE_2348_PERMISSION_{tag}_SEL1_RAW",
+                                        f"CLAUDE_2348_PERMISSION_{tag}_LATER_RAW",
+                                        kind, kind),
+                    rl.WORK)
+
+    def _classify_seq(self, a: str, b: str, history=None) -> str:
+        """`_classify_pair` for the live sequence, every frame `claude_help_bar`
+        (120x30). `history` = (prev, curr) #{history_size}, or None for no
+        history signal, which is what a pane tall enough to absorb the new
+        output without scrolling reports."""
+        raw_a, raw_b = getattr(fx, a), getattr(fx, b)
+        for name, raw in ((a, raw_a), (b, raw_b)):
+            self.assertEqual(_production_kind(raw), (True, "claude_help_bar"),
+                             f"premise: {name} reports claude_help_bar")
+        hp, hc = history if history else (None, None)
+        return rl.classify_followed_change(raw_a, "claude_help_bar", raw_b,
+                                           "claude_help_bar", True, "claude",
+                                           prev_history_size=hp,
+                                           curr_history_size=hc)
+
+    #: dialog -> its captured option frames, in cursor order.
+    SEQ = {
+        "bash": ("CLAUDE_2348_SEQ_BASH_SEL1_RAW", "CLAUDE_2348_SEQ_BASH_SEL2_RAW"),
+        "write": ("CLAUDE_2348_SEQ_WRITE_SEL1_RAW", "CLAUDE_2348_SEQ_WRITE_SEL2_RAW"),
+        "edit": ("CLAUDE_2348_SEQ_EDIT_SEL1_RAW", "CLAUDE_2348_SEQ_EDIT_SEL2_RAW",
+                 "CLAUDE_2348_SEQ_EDIT_SEL3_RAW"),
+    }
+
+    def test_navigation_within_each_permission_dialog_is_selection_only(self):
+        """Bash, Write and Edit all anchor, so moving the cursor inside any of
+        them is SELECTION_ONLY (with the dialog's own, unchanged history)."""
+        for dialog, frames in self.SEQ.items():
+            size = fx.CLAUDE_2348_SEQ_HISTORY[dialog]
+            for a, b in zip(frames, frames[1:]):
+                for x, y in ((a, b), (b, a)):
+                    with self.subTest(dialog=dialog, pair=f"{x[-8:-4]}->{y[-8:-4]}"):
+                        self.assertEqual(self._classify_seq(x, y, (size, size)),
+                                         rl.SELECTION_ONLY)
+
+    def test_progress_from_one_permission_dialog_to_the_next_is_work(self):
+        """The live Bash -> Write -> Edit turn: one dialog approved, the next
+        one up. Same kind throughout, so only the boundary can see it. WORK with
+        no history signal at all (a tall pane) and with history held equal, not
+        only with the history growth this 120x30 capture also shows."""
+        bash, write, edit = (self.SEQ[d][0] for d in ("bash", "write", "edit"))
+        for a, b, label in ((bash, write, "bash->write"),
+                            (write, edit, "write->edit"),
+                            (bash, edit, "bash->edit")):
+            for history in (None, (40, 40)):
+                with self.subTest(step=label, history=history):
+                    self.assertEqual(self._classify_seq(a, b, history), rl.WORK)
+
+    def _from_header(self, name: str) -> list[str]:
+        """A captured dialog cut from its header row down (stripped)."""
+        lines = strip(getattr(fx, name)).splitlines()
+        idx = rl._native_block_start(lines, "claude", "claude_help_bar")
+        self.assertIsNotNone(idx, f"premise: {name} anchors")
+        return lines[idx:]
+
+    #: Rows the identical-prefix frames share above the dialog: transcript, then
+    #: a dialog top (rule + title + blank), the same in both frames.
+    SHARED_PREFIX = ["● identical transcript", "", "─" * 40, " Some dialog title", ""]
+
+    def _classify_lines(self, a: list[str], b: list[str]) -> str:
+        return rl.classify_followed_change("\n".join(a), "claude_help_bar",
+                                           "\n".join(b), "claude_help_bar",
+                                           True, "claude", 5, 5)
+
+    def test_different_dialog_after_an_identical_prefix_is_work(self):
+        """The prefix comparison alone cannot see a dialog change when every
+        row above the boundary is the same: the boundary rows (headers) must
+        differ for WORK. Live blocks, from the header down, behind one shared
+        prefix, at equal geometry and history."""
+        heads = {d: self._from_header(self.SEQ[d][0]) for d in self.SEQ}
+        for a, b in (("bash", "write"), ("write", "edit"), ("bash", "edit"),
+                     ("edit", "bash")):
+            with self.subTest(step=f"{a}->{b}"):
+                self.assertEqual(
+                    self._classify_lines(self.SHARED_PREFIX + heads[a],
+                                         self.SHARED_PREFIX + heads[b]),
+                    rl.WORK)
+        # Control: the same construction for a cursor move stays SELECTION_ONLY.
+        for dialog, frames in self.SEQ.items():
+            with self.subTest(navigation=dialog):
+                self.assertEqual(
+                    self._classify_lines(self.SHARED_PREFIX + self._from_header(frames[0]),
+                                         self.SHARED_PREFIX + self._from_header(frames[1])),
+                    rl.SELECTION_ONLY)
+
+    def _with_live_header(self, name: str, header: str) -> list[str]:
+        lines = strip(getattr(fx, name)).splitlines()
+        idx = rl._native_block_start(lines, "claude", "claude_help_bar")
+        lines[idx] = header
+        return lines
+
+    def test_an_older_matching_question_cannot_claim_the_dialog(self):
+        """The live Write header names a file with a space, a form the boundary
+        does not accept. An older transcript line that DOES match must not be
+        taken as the boundary: the search stops at the live dialog's own rule
+        row, so the change is UNKNOWN, never SELECTION_ONLY over new output."""
+        older = ["  Do you want to create README.md?", ""]
+        dialog = self._with_live_header("CLAUDE_2348_SEQ_WRITE_SEL1_RAW",
+                                        " Do you want to create my notes.txt?")
+        self.assertIsNone(pp.CLAUDE_PERMISSION_HEADER_RE.search(
+            " Do you want to create my notes.txt?"), "premise: unsupported header")
+        self.assertTrue(pp.CLAUDE_PERMISSION_HEADER_RE.search(older[0]),
+                        "premise: the older line matches")
+        prev = older + ["● output A"] + dialog
+        curr = older + ["● output A", "● output B (new work)"] + dialog
+        self.assertIsNone(rl._native_block_start(curr, "claude", "claude_help_bar"))
+        self.assertEqual(self._classify_lines(prev, curr), rl.UNKNOWN)
+        # Control: with a supported live header the same frames anchor on it.
+        good = self._with_live_header("CLAUDE_2348_SEQ_WRITE_SEL1_RAW",
+                                      " Do you want to create notes.txt?")
+        self.assertEqual(self._classify_lines(older + ["● output A"] + good,
+                                              older + ["● output A", "● output B"] + good),
+                         rl.WORK)
+
+    def test_every_captured_permission_frame_still_anchors(self):
+        """The rule-row stop must never cut off a real header: on every captured
+        frame that reports a permission kind, the boundary lands on a header row,
+        and no rule row lies between it and the bottom."""
+        checked = 0
+        for name in sorted(dir(fx)):
+            if not (name.startswith("CLAUDE_") and name.endswith("_RAW")):
+                continue
+            awaiting, kind = _production_kind(getattr(fx, name))
+            if kind not in ("claude_help_bar", "claude_proceed"):
+                continue
+            lines = strip(getattr(fx, name)).splitlines()
+            with self.subTest(frame=name):
+                idx = rl._native_block_start(lines, "claude", kind)
+                self.assertIsNotNone(idx)
+                self.assertTrue(pp.CLAUDE_PERMISSION_HEADER_RE.search(lines[idx]))
+                self.assertFalse(any(rl._RULE_ROW_RE.search(l) for l in lines[idx + 1:]))
+                checked += 1
+        self.assertGreaterEqual(checked, 40, "premise: the captured frames were checked")
+
+    def test_each_header_anchors_its_own_dialog(self):
+        """Premise for the two tests above: the boundary lands on each dialog's
+        own header row, not on an older match higher in the transcript."""
+        for dialog, header in (("bash", "Do you want to proceed?"),
+                               ("write", "Do you want to create probe3.txt?"),
+                               ("edit", "Do you want to make this edit to probe3.txt?")):
+            lines = strip(getattr(fx, self.SEQ[dialog][0])).splitlines()
+            idx = rl._native_block_start(lines, "claude", "claude_help_bar")
+            with self.subTest(dialog=dialog):
+                self.assertIsNotNone(idx)
+                self.assertEqual(lines[idx].strip(), header)
+
+    def test_at_rest_frame_reports_no_kind(self):
+        self.assertEqual(_production_kind(fx.CLAUDE_2348_AT_REST_RAW), (False, ""))
+
+
+class PermissionFooterTranscriptCopyTests(unittest.TestCase):
+    """A transcript example shaped like the 2.1.348 dialog's tail is not the
+    dialog, for every consumer of `claude_help_bar`.
+
+    The example is a numbered option row directly above the exact footer. That
+    is the same shape as the live dialog's bottom rows, except that the at-rest
+    composer follows it. Only the 2.1.348 arm's last-non-blank-row rule tells the
+    two apart, so these frames are what fails if that rule is dropped.
+
+    Two depths, built from the real `CLAUDE_2348_AT_REST_RAW` rows:
+      * SHORT: only rule / composer / rule below the footer, so the numbered row
+        AND the footer sit inside the bottom 6 rows that `classify_content` and
+        `shadow_approval` read. This is the frame that proves the rule for all
+        three consumers.
+      * FULL: the complete at-rest ending (composer + status rows + trailing
+        blank rows), which pushes the footer out of the 6-row window. It is kept
+        as a realistic regression case, but alone it would prove the rule only
+        for `shadow_state`, which scans the whole tail.
+    """
+
+    EXAMPLE_ROWS = [
+        "● The permission dialog ended like this:",
+        "   4. No",
+        " tab to amend · ctrl+x r to report unwanted prompt · esc to cancel",
+    ]
+
+    @classmethod
+    def setUpClass(cls):
+        import shadow_approval
+        cls.sa = shadow_approval
+        raw_rows = fx.CLAUDE_2348_AT_REST_RAW.split("\n")
+        plain_rows = [strip(r) for r in raw_rows]
+        rule = next(i for i, r in enumerate(plain_rows)
+                    if r.startswith("────") and i + 1 < len(plain_rows)
+                    and plain_rows[i + 1].startswith("❯"))
+        cls.transcript = raw_rows[:rule]
+        cls.short_ending = raw_rows[rule:rule + 3]   # rule, composer, rule
+        cls.full_ending = raw_rows[rule:]            # + status rows + blanks
+
+    def _frame(self, ending, with_example=True):
+        rows = self.transcript + (self.EXAMPLE_ROWS if with_example else []) + ending
+        return "\n".join(rows)
+
+    def test_premise_short_frame_puts_example_in_every_window(self):
+        lines = strip(self._frame(self.short_ending)).splitlines()
+        for window in (lines[-6:], lines[-self.sa.TAIL_LINES:]):
+            self.assertIn("   4. No", window)
+            self.assertIn(self.EXAMPLE_ROWS[2], window)
+        self.assertTrue(strip(self.short_ending[1]).startswith("❯"),
+                        "premise: the composer row is in the short ending")
+
+    def test_premise_full_frame_pushes_footer_out_of_the_window(self):
+        lines = strip(self._frame(self.full_ending)).splitlines()
+        self.assertNotIn(self.EXAMPLE_ROWS[2], lines[-6:])
+
+    def test_monitor_reports_no_kind(self):
+        for label, ending in (("short", self.short_ending), ("full", self.full_ending)):
+            with self.subTest(depth=label):
+                self.assertEqual(_production_kind(self._frame(ending)), (False, ""))
+
+    def test_shadow_readiness_unchanged_by_the_example(self):
+        for label, ending in (("short", self.short_ending), ("full", self.full_ending)):
+            with self.subTest(depth=label):
+                with_example = rl.shadow_state(self._frame(ending), "claude")
+                without = rl.shadow_state(self._frame(ending, False), "claude")
+                self.assertEqual(without, rl.SHADOW_READY, "premise: at rest")
+                self.assertEqual(with_example, without)
+                self.assertTrue(rl.shadow_prompt_ready(self._frame(ending),
+                                                       "claude", True))
+
+    def test_shadow_approval_sees_no_claude_permission(self):
+        for label, ending in (("short", self.short_ending), ("full", self.full_ending)):
+            with self.subTest(depth=label):
+                rec = self.sa.parse_capture(self._frame(ending))
+                self.assertNotEqual(rec["DETAIL"], "claude_permission", rec)
+                self.assertNotEqual(rec["APPROVAL"], "UNSUPPORTED", rec)
+
+
+class SameDialogKindsTests(unittest.TestCase):
+    """`SAME_DIALOG_KINDS` may only group kinds of ONE dialog."""
+
+    def test_every_group_shares_one_boundary_object(self):
+        groups: dict[str, list[tuple[str, str]]] = {}
+        for key, dialog in rl.SAME_DIALOG_KINDS.items():
+            groups.setdefault(dialog, []).append(key)
+        for dialog, keys in groups.items():
+            with self.subTest(dialog=dialog):
+                self.assertGreaterEqual(len(keys), 2, "a group of one is noise")
+                boundaries = [rl.NATIVE_DIALOG_BOUNDARIES.get(k) for k in keys]
+                self.assertIsNotNone(boundaries[0])
+                for k, boundary in zip(keys, boundaries):
+                    self.assertIs(boundary, boundaries[0],
+                                  f"{k} does not share the group's boundary")
+
+    def test_a_change_between_different_dialogs_is_still_work(self):
+        raw_a = fx.CLAUDE_2348_PERMISSION_120X10_SEL1_RAW
+        raw_b = fx.CLAUDE_2348_PERMISSION_120X10_SEL2_RAW
+        for prev, curr in (("claude_plan_approval", "claude_help_bar"),
+                           ("claude_askuserquestion", "claude_proceed"),
+                           ("claude_help_bar", "claude_plan_approval")):
+            with self.subTest(change=f"{prev}->{curr}"):
+                self.assertEqual(
+                    rl.classify_followed_change(raw_a, prev, raw_b, curr,
+                                                True, "claude"),
+                    rl.WORK)
+
+    def test_grouping_is_per_agent(self):
+        """The same kind names on another agent are not grouped."""
+        self.assertEqual(rl._dialog_of("codex", "claude_proceed"),
+                         "claude_proceed")
+
+
 class ScopedBoundaryDoesNotOverreachTests(unittest.TestCase):
     """`claude_help_bar` is Claude's GENERIC blocked-on-input footer, but the
     boundary was measured against the tool-permission dialog only. Nothing but
@@ -2326,6 +2714,7 @@ class ScopedBoundaryDoesNotOverreachTests(unittest.TestCase):
     #: fixture -> the kind production actually reports for it.
     NON_DIALOG = {
         "CLAUDE_NO_DIALOG_AT_REST_RAW": "",            # at rest, t1540 capture
+        "CLAUDE_2348_AT_REST_RAW": "",                 # at rest, 2.1.348 capture
         "CLAUDE_AT_REST_RAW": "",                      # at rest, t1159_2
         "CLAUDE_TYPED_RAW": "",                        # composer holds text
         "CLAUDE_STREAMING_RAW": "",                    # agent producing output

@@ -232,6 +232,102 @@ def _check_claude_2348_question_footers_detected() -> None:
     assert kind != "claude_askuserquestion", "permission dialog claimed as a question"
 
 
+#: The two measured 2.1.348 tool-permission footers.
+_PERM_2348_FULL = "tab to amend · ctrl+x r to report unwanted prompt · esc to cancel"
+_PERM_2348_SHORT = "ctrl+x r to report unwanted prompt · esc to cancel"
+
+
+def _check_claude_2348_permission_footer_detected() -> None:
+    """Claude Code 2.1.348's tool-permission footer is `claude_help_bar`.
+
+    Live captures (tests/review_loop_fixtures.py, `CLAUDE_2348_*`) of every
+    option state of the Bash dialog at four geometries, the Write dialog, and
+    option 1 in amend mode. Wherever the header sits outside the 6-row window,
+    which is every geometry but the short one, nothing matched before this
+    footer was accepted, and the pane read as idle."""
+    mon = TmuxMonitor(session="aitasks", idle_threshold=0.05)
+    pane = make_pane()
+    expected = {}
+    for tag in ("120X30", "80X24", "100X11"):
+        for o in (1, 2, 3, 4):
+            expected[f"CLAUDE_2348_PERMISSION_{tag}_SEL{o}_RAW"] = "claude_help_bar"
+    for o in (1, 2, 3, 4):
+        # Header inside the window: `claude_proceed` is listed first and wins.
+        expected[f"CLAUDE_2348_PERMISSION_120X10_SEL{o}_RAW"] = "claude_proceed"
+    expected.update({
+        "CLAUDE_2348_WRITE_SEL1_RAW": "claude_help_bar",    # full footer
+        "CLAUDE_2348_WRITE_SEL2_RAW": "claude_help_bar",    # short footer
+        "CLAUDE_2348_AMEND_WRAPPED_RAW": "claude_help_bar",  # amend: short footer
+        "CLAUDE_2348_AT_REST_RAW": "",
+    })
+    footers = set()
+    for name, kind in expected.items():
+        raw = getattr(fx, name)
+        snap = mon._finalize_capture(pane, raw)
+        assert snap.awaiting_input_kind == kind, (
+            f"{name}: expected {kind!r}, got {snap.awaiting_input_kind!r}")
+        assert snap.awaiting_input is bool(kind), name
+        rows = [r.strip() for r in strip_ansi(raw).splitlines() if r.strip()]
+        footers.add(rows[-1])
+    # Premise: the captures really carry both footer wordings.
+    assert {_PERM_2348_FULL, _PERM_2348_SHORT} <= footers, footers
+
+    # Synthetic tails (the captured bottom rows, kept short): both footers are
+    # matched with the trailing blank rows the live dialog leaves below it, and
+    # with none.
+    for footer in (_PERM_2348_FULL, _PERM_2348_SHORT):
+        for trailer in ("", "\n", "\n\n\n", "\n   \n"):
+            content = "   3. No\n\n " + footer + trailer
+            kind = mon._finalize_capture(pane, content).awaiting_input_kind
+            assert kind == "claude_help_bar", (footer, trailer, kind)
+
+
+def _check_claude_2348_permission_footer_negative_controls() -> None:
+    """The 2.1.348 arm matches the dialog's complete footer as its LAST
+    non-blank row, and nothing looser. Each control isolates one property,
+    so each fails under a specific loosening of the arm."""
+    mon = TmuxMonitor(session="aitasks", idle_threshold=0.05)
+    pane = make_pane()
+    controls = {
+        # Bare cancel: the other 2.1.348 dialogs end the same way.
+        "bare cancel": " enter to confirm · esc to cancel\n",
+        # Quoted in ordinary output, each as the LAST row, so only the
+        # whole-line anchoring rejects them, not the last-row rule.
+        "inline in prose": ("The permission dialog's footer reads "
+                            + _PERM_2348_FULL + " on option 1.\n"),
+        "in backticks": "`" + _PERM_2348_FULL + "`\n",
+        "bulleted": "  - " + _PERM_2348_SHORT + "\n",
+        # A stand-alone copy with output after it: rejected by the last-row
+        # rule (a live dialog replaces the composer, nothing follows it).
+        "standalone, more output after": (" " + _PERM_2348_FULL + "\n"
+                                          "● Done. That is the 2.1.348 footer.\n"),
+        # Split between the report and the cancel affordances, so neither row
+        # is an accepted footer on its own.
+        "split report|cancel (full)": (" tab to amend · ctrl+x r to report "
+                                       "unwanted prompt ·\n esc to cancel\n"),
+        "split report|cancel (short)": (" ctrl+x r to report unwanted prompt ·\n"
+                                        " esc to cancel\n"),
+    }
+    for label, content in controls.items():
+        snap = mon._finalize_capture(pane, content)
+        assert snap.awaiting_input_kind == "", (
+            f"{label}: must report no kind, got {snap.awaiting_input_kind!r}")
+        assert not snap.awaiting_input, label
+    # Premise for the split controls: neither row matches on its own.
+    for row in (" tab to amend · ctrl+x r to report unwanted prompt ·",
+                " ctrl+x r to report unwanted prompt ·", " esc to cancel"):
+        kind = mon._finalize_capture(pane, row + "\n").awaiting_input_kind
+        assert kind == "", (row, kind)
+    # The other 2.1.348 footers keep their own kinds (first-wins precedence).
+    for content, kind in (
+            ("  ↑/↓ to navigate · enter to select · esc to cancel\n",
+             "claude_askuserquestion"),
+            (" ctrl+g to edit in Micro · ~/.claude/plans/x.md · esc to cancel\n",
+             "claude_plan_approval")):
+        got = mon._finalize_capture(pane, content).awaiting_input_kind
+        assert got == kind, (content, got)
+
+
 def _check_awaiting_input_codex_pattern() -> None:
     # `current_command="codex"` since t1467: matching is scoped to the pane's own
     # agent, so a codex wording no longer fires on a pane running Claude. The
@@ -1374,6 +1470,10 @@ def main() -> int:
          _check_codex_mcp_form_does_not_shadow_other_codex_kinds),
         ("_check_claude_2348_question_footers_detected",
          _check_claude_2348_question_footers_detected),
+        ("_check_claude_2348_permission_footer_detected",
+         _check_claude_2348_permission_footer_detected),
+        ("_check_claude_2348_permission_footer_negative_controls",
+         _check_claude_2348_permission_footer_negative_controls),
     ]
     failures = 0
     for name, fn in tests:

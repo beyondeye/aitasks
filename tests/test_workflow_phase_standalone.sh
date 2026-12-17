@@ -142,8 +142,10 @@ PYEOF
     #
     # After t1467 the mapper is called from exactly two kinds of site:
     #   * the five classify call sites in monitor_core.py, which PRODUCE it;
-    #   * two shadow-side sites in minimonitor_app.py, which have no snapshot
-    #     to read (a shadow pane is not in the monitor's snapshot set).
+    #   * the shadow side of minimonitor_app.py, which has no snapshot to read
+    #     (a shadow pane is not in the monitor's snapshot set). Since t1509
+    #     that is ONE resolver, `_resolve_shadow_agent_key` (the only
+    #     shadow-side mapper call), awaited from two documented sites.
     # Anything else is a re-derivation creeping back in.
     #
     # Hit COUNTS, never `grep -q`: a zero-match grep and a renamed symbol are
@@ -152,9 +154,13 @@ PYEOF
         "$REPO_ROOT/.aitask-scripts/monitor/monitor_core.py")
     check "five classify call sites resolve the agent" "5" "$prod"
 
-    shadow=$(grep -c 'agent_key_from_command(shadow_command)' \
+    resolver=$(grep -c 'workflow_phase.agent_key_from_pane, command' \
         "$REPO_ROOT/.aitask-scripts/monitor/minimonitor_app.py")
-    check "two documented shadow-side sites" "2" "$shadow"
+    check "one shadow-side resolver derives the shadow agent" "1" "$resolver"
+
+    shadow=$(grep -c 'await self._resolve_shadow_agent_key(' \
+        "$REPO_ROOT/.aitask-scripts/monitor/minimonitor_app.py")
+    check "two documented shadow-side sites go through it" "2" "$shadow"
 
     # No OTHER site may derive the agent from a snapshot's pane command.
     strays=$(grep -rn 'agent_key_from_command(\s*$\|agent_key_from_command(snap' \

@@ -53,11 +53,11 @@ from dataclasses import dataclass
 
 try:
     from .ansi_utils import strip_ansi
-    from .prompt_patterns import CLAUDE_PROCEED_LINE_RE, PROMPT_PATTERNS_BY_AGENT
+    from .prompt_patterns import CLAUDE_PERMISSION_HEADER_RE, PROMPT_PATTERNS_BY_AGENT
 except ImportError:  # imported flat (tests put MONITOR_DIR on sys.path)
     from ansi_utils import strip_ansi  # noqa: E402
     from prompt_patterns import (  # noqa: E402
-        CLAUDE_PROCEED_LINE_RE,
+        CLAUDE_PERMISSION_HEADER_RE,
         PROMPT_PATTERNS_BY_AGENT,
     )
 
@@ -1507,14 +1507,15 @@ _OPENCODE_PERMISSION_RE = re.compile(r"Permission required")
 # technique, and same reason, as `claude_trust_folder`'s "each option line holds
 # nothing but its label" in monitor/prompt_patterns.py.
 #
-# The literal itself now lives in monitor/prompt_patterns.py and is SHARED with
-# the `claude_proceed` prompt pattern (t1557): one line of one dialog, and the
-# two layers must not be editable apart — they already drifted once, when t1540
-# tightened this boundary and left the kind selector a substring. The boundary
-# (block location) and the pattern (kind selection) remain different roles;
-# `ClaudePermissionBoundaryTests.test_boundary_and_prompt_pattern_share_one_object`
-# guards the sharing, so unpick it there first if they ever have to diverge.
-_CLAUDE_PERMISSION_RE = CLAUDE_PROCEED_LINE_RE
+# The regex lives in monitor/prompt_patterns.py (CLAUDE_PERMISSION_HEADER_RE),
+# built from the same `Do you want to proceed?` literal as the `claude_proceed`
+# kind selector (t1557): the two layers must not be editable apart, and they
+# already drifted once, when t1540 tightened this boundary and left the kind
+# selector a substring. The boundary also lists the Write and Edit headers,
+# which the selector does not; why, and what is left out, is documented there.
+# `ClaudePermissionBoundaryTests.test_boundary_and_prompt_pattern_share_one_literal`
+# guards the shared literal and framing.
+_CLAUDE_PERMISSION_RE = CLAUDE_PERMISSION_HEADER_RE
 
 # Top boundary line of native (chip-less) dialogs, per (agent, kind).
 # The plan-approval dialog has no AskUserQuestion header chip, so
@@ -1538,6 +1539,37 @@ NATIVE_DIALOG_BOUNDARIES: dict[tuple[str, str], re.Pattern] = {
     ("codex", "codex_yes_proceed"): _CODEX_EXEC_APPROVAL_RE,
     ("opencode", "opencode_permission"): _OPENCODE_PERMISSION_RE,
 }
+
+# Kinds that are ONE dialog, mapped to a shared dialog id, for the kind-change
+# check in `classify_followed_change`. Every other kind is its own dialog.
+#
+# `claude_proceed` and `claude_help_bar` are the same tool-permission dialog. Which
+# of them is reported depends only on whether the dialog's header row falls
+# inside _PROMPT_DETECTION_TAIL_LINES. That is why both carry the one
+# _CLAUDE_PERMISSION_RE boundary above. Anything that changes the dialog's own row
+# count can move the header across that cutoff while the transcript above it
+# stays put. Measured live on 2.1.348: at 120x10 the header sits at -6
+# (`claude_proceed`), and typing amend text into option 1 until it wraps lifts
+# it to -7 (`claude_help_bar`). Compared as raw kinds, that pair returned WORK
+# and fired the loop on the user's own typing, ahead of any boundary lookup. It
+# is the short-circuit t1540 closed for the option-2 frame, where the kind was
+# lost entirely. Compared as one dialog, the pair reaches the boundary, which
+# finds the transcript above the header unchanged.
+#
+# A group may only hold kinds that already share ONE boundary object. That is
+# what makes "same dialog" a fact rather than a convenience, and
+# `SameDialogKindsTests` enforces it. A kind change between different dialogs
+# (plan approval to permission, question to permission) still returns WORK.
+SAME_DIALOG_KINDS: dict[tuple[str, str], str] = {
+    ("claude", "claude_proceed"): "claude_permission",
+    ("claude", "claude_help_bar"): "claude_permission",
+}
+
+
+def _dialog_of(agent_key: str, kind: str) -> str:
+    """The dialog a reported kind belongs to (the kind itself when ungrouped)."""
+    return SAME_DIALOG_KINDS.get((agent_key, kind), kind)
+
 
 # Native dialogs delimited by SHAPE rather than by a header line, keyed like
 # NATIVE_DIALOG_BOUNDARIES. Same split, and for the same reason, as
@@ -1603,10 +1635,35 @@ DELIBERATELY_UNANCHORED_KINDS: dict[tuple[str, str], str] = {
 }
 
 
-def _boundary_index(lines: list[str], pattern: re.Pattern) -> int | None:
+# Rows that end the upward search for a boundary, per (agent, kind). The search
+# takes the LAST match, scanning the whole capture from the bottom up, so when the
+# live dialog's own header does not match (a header form never measured), it walks
+# on into the transcript and can anchor on an OLDER line that happens to match,
+# such as a resolved question. Its prefix then hides the new output between that
+# line and the live dialog, and the change reads as SELECTION_ONLY.
+#
+# A Claude tool-permission dialog draws a rule line ABOVE its header (its top
+# `─` rule, the `╌` borders of its command or file preview) and none between the
+# header and the bottom. Measured on all 42 captured permission frames, 2.1.233
+# and 2.1.348, every geometry including the truncated short-pane regime: the
+# nearest rule sits 2 rows (2.1.348) or 6 rows (2.1.233) above the header, and
+# no frame has one below it. So a rule met before any header means the live
+# dialog's header did not match: stop there, return None, classify UNKNOWN.
+_RULE_ROW_RE = re.compile(r"^[ \t]*[─╌━]{8,}[ \t]*$")
+
+NATIVE_DIALOG_BOUNDARY_STOPS: dict[tuple[str, str], re.Pattern] = {
+    ("claude", "claude_help_bar"): _RULE_ROW_RE,
+    ("claude", "claude_proceed"): _RULE_ROW_RE,
+}
+
+
+def _boundary_index(lines: list[str], pattern: re.Pattern,
+                    stop: re.Pattern | None = None) -> int | None:
     for idx in range(len(lines) - 1, -1, -1):
         if pattern.search(lines[idx]):
             return idx
+        if stop is not None and stop.search(lines[idx]):
+            return None
     return None
 
 
@@ -1625,7 +1682,8 @@ def _native_block_start(lines: list[str], agent_key: str,
     boundary = NATIVE_DIALOG_BOUNDARIES.get((agent_key, kind))
     if boundary is None:
         return None
-    return _boundary_index(lines, boundary)
+    return _boundary_index(lines, boundary,
+                           NATIVE_DIALOG_BOUNDARY_STOPS.get((agent_key, kind)))
 
 
 def native_dialog_anchored(agent_key: str, kind: str) -> bool:
@@ -1683,10 +1741,11 @@ def classify_followed_change(prev_content: str | None, prev_kind: str,
         return NO_CHANGE
     if awaiting_input is not True:
         return WORK  # output produced outside any recognized prompt
-    if (prev_kind or "") != (curr_kind or ""):
-        return WORK  # a different dialog kind = progression
-
     agent_key = (agent or "").strip().lower()
+    if (_dialog_of(agent_key, prev_kind or "")
+            != _dialog_of(agent_key, curr_kind or "")):
+        return WORK  # a different dialog = progression
+
     prev_lines = prev_plain.splitlines()
     curr_lines = curr_plain.splitlines()
 
@@ -1710,6 +1769,12 @@ def classify_followed_change(prev_content: str | None, prev_kind: str,
         if start_prev is None or start_curr is None:
             return UNKNOWN
         if prev_lines[:start_prev] != curr_lines[:start_curr]:
+            return WORK
+        # The boundary rows themselves: one pattern can match the rows of
+        # different dialogs (the Claude permission boundary matches the Bash,
+        # Write and Edit headers), so an unchanged prefix with a different
+        # boundary row is a new dialog, not a cursor move.
+        if prev_lines[start_prev].strip() != curr_lines[start_curr].strip():
             return WORK
         return SELECTION_ONLY
 

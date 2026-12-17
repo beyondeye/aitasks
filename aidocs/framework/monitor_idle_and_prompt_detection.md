@@ -72,13 +72,30 @@ recognition".
 > `↑/↓ to navigate · enter to select · esc to cancel` (with `←/→ to switch · `
 > after the first item for several questions), and its header chip became
 > `Ask · <Header>`. `claude_askuserquestion` and the workflow-phase block
-> boundary accept both generations. Measured in the same run:
-> `claude_plan_approval` still fires (`ctrl+g to edit in …`), but
-> `claude_help_bar` no longer matches the tool-permission dialog, whose footer
-> now reads `tab to amend · ctrl+x r to report unwanted prompt · esc to cancel`
-> (lower case, `Esc to cancel` moved to the end). That dialog is still flagged
-> through `claude_proceed` when its `Do you want to proceed?` line falls inside
-> the 6-line window (it did at 4 options), and reads as idle when it does not.
+> boundary accept both generations. `claude_plan_approval` still fires
+> (`ctrl+g to edit in …`). The tool-permission dialog's footer changed too, to
+> `tab to amend · ctrl+x r to report unwanted prompt · esc to cancel` on the
+> options amend applies to, and `ctrl+x r to report unwanted prompt · esc to
+> cancel` on the "Yes, and …" options and while amend text is typed. The old
+> `claude_help_bar` matched neither, and 2.1.348 also draws a blank row between
+> the options and the footer, which pushes the `Do you want to proceed?` header
+> out of the 6-line window at every geometry taller than about 10 rows. A
+> blocked dialog therefore read as idle. `claude_help_bar` now has a second arm
+> for these two footers: the whole footer line, required to be the last
+> non-blank row, because a live dialog replaces the composer. Captures of every
+> option state at four geometries are in `tests/review_loop_fixtures.py`
+> (`CLAUDE_2348_*`).
+> - The Write and Edit dialogs ask `Do you want to create <file>?` and `Do you
+>   want to make this edit to <file>?`, so the footer is the only pattern that
+>   detects them, and all three dialogs report `claude_help_bar`. With the same
+>   kind on both sides, the kind-change check cannot see Bash -> Write progress.
+>   Unless the new output scrolls into history, only the review loop's block
+>   boundary can tell it from cursor movement, so the boundary
+>   (`prompt_patterns.CLAUDE_PERMISSION_HEADER_RE`) lists all three headers.
+> - The header can cross the window edge while the user types amend text (the
+>   wrap adds a row), which flips the reported kind between `claude_proceed` and
+>   `claude_help_bar`. `review_loop.SAME_DIALOG_KINDS` treats the two as one
+>   dialog for the kind-change check, so the flip is not read as agent work.
 
 Then add a unit test in
 [`tests/test_prompt_detection.py`](../../tests/test_prompt_detection.py)
@@ -124,10 +141,11 @@ t1474). Each one costs a line to follow and a release to discover.
   makes `review_loop.classify_followed_change` return `WORK` on its
   `prev_kind != curr_kind` short-circuit and fire a spurious auto-recheck round.
   The pattern is whole-line anchored since t1557, and its literal is **shared
-  with** `review_loop._CLAUDE_PERMISSION_RE`: the review loop's block boundary
-  and this file's kind selection are different roles reading the same line of the
-  same dialog, and they drifted once already. `test_boundary_and_prompt_pattern_share_one_object`
-  in `tests/test_review_loop.py` guards the sharing.
+  with** the review loop's block boundary, `CLAUDE_PERMISSION_HEADER_RE`, which
+  also lists the Write and Edit headers: block location and kind selection are
+  different roles reading the same line of the same dialog, and they drifted
+  once already. `test_boundary_and_prompt_pattern_share_one_literal` in
+  `tests/test_review_loop.py` guards the shared literal and its framing.
   Note what whole-line anchoring does **not** buy: it rejects prose that puts
   anything else on the line, but a line holding only the question is
   indistinguishable from the real header — at ≤9 rows the header *is* exactly

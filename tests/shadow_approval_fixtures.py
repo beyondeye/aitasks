@@ -21,6 +21,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from review_loop_fixtures import (  # noqa: E402
+    CLAUDE_2348_PERMISSION_120X30_SEL2_RAW,
+    CLAUDE_2348_WRITE_SEL1_RAW,
     CLAUDE_PERMISSION_SEL1_RAW,
     CODEX_EXEC_APPROVAL_SEL1_RAW,
     CODEX_QUESTION_RAW,
@@ -31,6 +33,10 @@ from review_loop_fixtures import (  # noqa: E402
 DIRECT_LIVE = CODEX_EXEC_APPROVAL_SEL1_RAW
 QUESTION_WIDGET = CODEX_QUESTION_RAW
 CLAUDE_PERMISSION = CLAUDE_PERMISSION_SEL1_RAW
+# Claude Code 2.1.348, reused: header outside the bottom window, so only the
+# new footer identifies them (Bash dialog on option 2, Write dialog).
+CLAUDE_PERMISSION_2348 = CLAUDE_2348_PERMISSION_120X30_SEL2_RAW
+CLAUDE_WRITE_2348 = CLAUDE_2348_WRITE_SEL1_RAW
 OPENCODE_PERMISSION = OPENCODE_PERMISSION_SEL1_RAW
 
 # Measured (0.173.0): live dialog, short direct command, 90 columns.

@@ -66,19 +66,96 @@ _TRUST_NO = (r"^[ \t]*(?:❯[ \t]*)?"
 
 # Claude's tool-permission dialog question, alone on its line.
 #
-# SHARED VERBATIM with `review_loop._CLAUDE_PERMISSION_RE`, which imports this
-# object: one line of one dialog, serving two different roles — the review
-# loop's block BOUNDARY and this file's KIND selection. They were two literals
-# until t1557, and they drifted: the boundary was tightened to a whole line by
-# t1540 while the kind selector stayed a substring, which is the defect below.
-# `ClaudePermissionBoundaryTests.test_boundary_and_prompt_pattern_share_one_object`
-# is the drift guard; unpick the sharing there first if the two roles ever have
-# to diverge.
+# ONE LITERAL for two different roles: this file's KIND selection
+# (`claude_proceed`, CLAUDE_PROCEED_LINE_RE) and the review loop's block
+# BOUNDARY (`review_loop._CLAUDE_PERMISSION_RE`, CLAUDE_PERMISSION_HEADER_RE
+# below). They were two literals until t1557, and they drifted: the boundary was
+# tightened to a whole line by t1540 while the kind selector stayed a substring,
+# which is the defect below. Both regexes are now built from _CLAUDE_PROCEED_HEADER
+# with the same whole-line framing, and
+# `ClaudePermissionBoundaryTests.test_boundary_and_prompt_pattern_share_one_literal`
+# is the drift guard.
 #
 # `(?m)` is load-bearing: `classify_content` searches the multi-line detection
 # window and `review_loop._ordered_state` searches the whole captured tail, so
 # without it `^`/`$` would anchor to the ends of the blob rather than to a line.
-CLAUDE_PROCEED_LINE_RE = re.compile(r"(?m)^[ \t]*Do you want to proceed\?[ \t]*$")
+_CLAUDE_PROCEED_HEADER = r"Do you want to proceed\?"
+CLAUDE_PROCEED_LINE_RE = re.compile(
+    r"(?m)^[ \t]*" + _CLAUDE_PROCEED_HEADER + r"[ \t]*$")
+
+# Every measured header line of Claude's tool-permission dialogs, alone on its
+# line: the review loop's block BOUNDARY for `claude_help_bar` / `claude_proceed`.
+#
+# Measured live against 2.1.348: the Bash dialog asks `Do you want to proceed?`,
+# Write `Do you want to create <file>?` and Edit `Do you want to make this edit to
+# <file>?`. The file is a bare name even when the path is long, and all three
+# share the footer `claude_help_bar` matches, so all three report the same kind.
+# A boundary that knew only the Bash header could not locate the other two:
+# Bash -> Write was then UNKNOWN, and real progress fired no recheck.
+#
+# Wider than the kind selector on purpose. The selector stays `proceed`-only, so
+# the reported kind is unchanged. The boundary only has to locate the block, and
+# it takes the LAST match, which is the live header. The file name is limited to
+# one token with no space, `/` or `?`, so an agent's prose question on a line of
+# its own (`Do you want to create a new branch?`) is not a header. A file name
+# with a space therefore does not anchor, and that dialog stays UNKNOWN, the
+# conservative default. Other permission dialogs (WebFetch, MCP tools) were not
+# measured and are not listed.
+_CLAUDE_PERMISSION_FILE = r"[^\s/?]+"
+CLAUDE_PERMISSION_HEADER_RE = re.compile(
+    r"(?m)^[ \t]*(?:" + _CLAUDE_PROCEED_HEADER
+    + r"|Do you want to create " + _CLAUDE_PERMISSION_FILE + r"\?"
+    + r"|Do you want to make this edit to " + _CLAUDE_PERMISSION_FILE + r"\?"
+    + r")[ \t]*$")
+
+
+# Claude Code 2.1.348's tool-permission footer, as a regex SOURCE (it is one arm
+# of `claude_help_bar`, compiled there with re.MULTILINE).
+#
+# Measured live against 2.1.348, with the cursor verified on every option
+# of both the Bash dialog ("Do you want to proceed?", 4 options) and the Write
+# dialog ("Do you want to create <file>?", 3 options), at 120x30, 80x24, 100x11,
+# 120x10 and 80x11. Exactly two footers occur:
+#   * `tab to amend · ctrl+x r to report unwanted prompt · esc to cancel` - on
+#     the options amend applies to ("Yes", "No");
+#   * `ctrl+x r to report unwanted prompt · esc to cancel` - on the "Yes, and
+#     …" options, and on option 1 while amend text is being typed. This is the
+#     2.1.233 option-2 gap again, in a new wording; the optional prefix covers it.
+# Before this arm, the dialog was detected only through `claude_proceed`, and only
+# in panes short enough to lift its header into the 6-row window (120x10). 2.1.348
+# draws a blank row between the options and the footer, so at every taller
+# geometry the header sits at -7 or above and the pane read as IDLE. The Write
+# dialog's header is not "Do you want to proceed?" at all; this footer is its
+# only detection.
+#
+# Three constraints, each load-bearing:
+#  * The WHOLE footer, on ONE line. Anchored `^…$` and separated by `[ \t]+`,
+#    never `\s`, which crosses newlines and would accept the affordances
+#    split over two rows. Both footers are spelled out in full; there is no
+#    open-ended `· <anything>` filler.
+#  * The footer is the LAST non-blank row (`(?:\n[ \t]*)*\Z`). A live dialog
+#    replaces the composer, so in every capture only blank rows follow it.
+#    That is what separates the dialog from a copy of its footer in the
+#    transcript, which always has the composer, its rule lines and the
+#    status rows below it. The row ABOVE the footer is deliberately not
+#    constrained: it is a blank row in tall panes and a `↑ N more lines`
+#    scroll indicator in short ones, never an option row.
+#  * Never `esc to cancel` alone: the 2.1.348 question widget
+#    (`↑/↓ to navigate · enter to select · esc to cancel`) and plan approval
+#    (`ctrl+g to edit in … · esc to cancel`) end the same way.
+#
+# `\Z` is safe for every consumer: `classify_content` searches the last six rows
+# (trailing blank rows included), `shadow_approval` its trimmed bottom window, and
+# `review_loop._ordered_state` the whole tail. Each of these ends at the pane
+# bottom.
+#
+# KNOWN LIMIT, the same disposition as `claude_trust_folder`: a pane whose last
+# non-blank row is exactly this footer IS the dialog as far as captured text
+# goes (e.g. `cat` of a file ending in it, with nothing printed after).
+_CLAUDE_2348_PERMISSION_FOOTER = (
+    r"^[ \t]*(?:tab to amend[ \t]+·[ \t]+)?"
+    r"ctrl\+x r to report unwanted prompt[ \t]+·[ \t]+esc to cancel[ \t]*"
+    r"(?:\n[ \t]*)*\Z")
 
 
 # Per code agent. Empty lists are placeholders for agents whose prompt
@@ -222,10 +299,17 @@ PROMPT_PATTERNS_BY_AGENT: dict[str, list[PromptPattern]] = {
         # the tool-permission dialog offers. Do not relax it to `Esc to cancel`
         # alone: that footer is shared with unrelated confirm dialogs, which is
         # exactly why t1474 rejected it.
+        #
+        # The second arm is the 2.1.348 footer (_CLAUDE_2348_PERMISSION_FOOTER
+        # above, where its measurement and shape are documented). Still listed
+        # LAST, so the question widget and plan approval, whose 2.1.348 footers
+        # also end in `esc to cancel`, keep first-wins precedence.
         PromptPattern("claude_help_bar",
                       re.compile(
                           r"Esc to cancel\s+·\s+"
-                          r"(?:Tab to amend|ctrl\+e to explain)")),
+                          r"(?:Tab to amend|ctrl\+e to explain)"
+                          r"|" + _CLAUDE_2348_PERMISSION_FOOTER,
+                          re.MULTILINE)),
     ],
     "codex": [
         # Codex's request-user-input widget — the direct analogue of Claude's
