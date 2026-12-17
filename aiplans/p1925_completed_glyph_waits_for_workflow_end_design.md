@@ -496,7 +496,7 @@ Ladder: `ASKED? > PROMPT > DONE > ARCH > IDLE > active`.
 - Older rendered skills end at ARCH · low · by design · → mitigation: none
 
 ### Planned mitigations
-- timing: after | name: status_protocol_archived_member | type: enhancement | priority: low | effort: medium | inline_risk: medium | added_complexity: medium | addresses: applink/status_server carries only DONE; ARCH panes are not on the wire | desc: Add an `archived` pane-id set beside `completed` in the status-server stream frame (`monitor/status_protocol.py` validators/serializer, `status_server._build_frame` from `task_completion == COMPLETION_ARCHIVED`, `aidocs/applink/protocol.md`), version-compatible (optional member), plus a cross-repo note to the mobile app project so it can render the non-blue archived state
+- timing: after | name: status_protocol_archived_member | type: enhancement | priority: low | effort: medium | inline_risk: medium | added_complexity: medium | addresses: applink/status_server carries only DONE; ARCH panes are not on the wire | desc: Add an `archived` pane-id set beside `completed` in the status-server stream frame (`monitor/status_protocol.py` validators/serializer, `status_server._build_frame` from `task_completion == COMPLETION_ARCHIVED`, `aidocs/applink/protocol.md`), version-compatible (optional member), plus a cross-repo note to the mobile app project so it can render the non-blue archived state | created: t2579
 
 ## Post-Review Changes (summary)
 - **Rounds 1–2:**
