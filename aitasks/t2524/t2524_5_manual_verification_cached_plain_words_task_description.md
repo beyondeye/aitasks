@@ -1,11 +1,11 @@
 ---
 priority: medium
 effort: medium
-depends: [t2524_4]
+depends: [t2524_2, t2524_3, t2524_4]
 issue_type: manual_verification
 status: Ready
 labels: [verification, manual]
-verifies: [2524_1, 2524_2, 2524_3, 2524_4]
+verifies: [t2524_1, t2524_2, t2524_3, t2524_4]
 premise_baseline: 77a2e57aad4cb36a179cc212451b7af8944e8eaf @ 2026-12-17 10:03
 anchor: 2524
 followup_kind: manual_verification
