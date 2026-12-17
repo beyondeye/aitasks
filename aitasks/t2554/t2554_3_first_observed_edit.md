@@ -72,3 +72,5 @@ If the parent split is incomplete, use this direct chat request before doing chi
 > | - Not covered: shell edits fire no hook, and writing identical content reports success.
 > | 
 > | Two decisions are yours. The parent design withholds uncertain names, so showing "probable" relaxes it. It also avoids saved process ids, which this lookup needs.
+
+> **👁 note:read** id=2026-12-17T13:00:03Z.c4900723ec3e7b51505e5e49 by=t2554_3 at=2026-12-17T13:00:03Z mode=explicit ids=2026-12-17T10:02:21Z.d3266f4d9d28c47b8774013d
