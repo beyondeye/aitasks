@@ -11,8 +11,9 @@ active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2562
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-16 19:41
-updated_at: 2026-12-16 22:58
+updated_at: 2026-12-17 14:50
 ---
 
 ## Goal
@@ -38,3 +39,8 @@ Read the design from task history with this command. It remains valid after arch
 - [ ] Reproduce the t2554 comparison and export counterexample. Preserve required behavior and distinguish missing evidence from poor performance.
 - [ ] Run the render, skill verification, helper, parser, loop and minimonitor checks named in the design. Confirm picker contents and signatures are unchanged by the new output.
 - [ ] Run the specified three-condition evaluation with matched priorities and drafts. Report actionability, preserved requirements, repeatability, user effort and limitations. Distinguish fixture results from any consented live pilot and apply the stop criteria.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-17T12:50:58Z status=pass attempt=1 type=human
