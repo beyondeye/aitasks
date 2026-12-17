@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [tui, monitor, minimonitor]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -16,7 +16,8 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2528
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-16 19:33
-updated_at: 2026-12-17 12:29
+updated_at: 2026-12-17 15:00
+completed_at: 2026-12-17 15:00
 ---
 
 ## Symptom (observed live)
@@ -117,3 +118,14 @@ edits to that block.
 > **✅ gate:review_requested** run=2026-12-17T10:39:26Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-17T12:51:06Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-17T13:00:44Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:f91bfd3f92b3285b
+
+> **✅ gate:risk_evaluated** run=2026-12-17T13:00:44Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2566/risk_evaluated_2026-12-17T13:00:44Z-risk_evaluated-a1.log`
