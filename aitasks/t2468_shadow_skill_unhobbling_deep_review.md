@@ -3,11 +3,12 @@ priority: medium
 effort: high
 depends: []
 issue_type: refactor
-status: Ready
+status: Implementing
 labels: [shadow, skills, skill_optiomizations]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2464
 created_at: 2026-12-09 09:14
-updated_at: 2026-12-09 09:14
+updated_at: 2026-12-17 22:53
 ---
 
 ## Goal
