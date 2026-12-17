@@ -273,3 +273,10 @@ not staged in the shared index, where another session's bare commit could absorb
 it. Since the old paths stay as shims, git history records "modified + added"
 either way. `git log --follow` on the lib files will not cross the move; the
 `(t2572)` commit message names it.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-17 21:40)
+- **Requested by user:** (1) blocking: `tests/test_no_lib_to_tui_import.sh` captured the AST scanner's stdout without checking its exit status. A malformed earlier file made the scanner die before it reached a forbidden import, yet the test reported 18/18. Check the status and add a malformed-input control. (2) blocking: remove the task-ID attribution markers this task added to comments and docstrings. (3) follow-up: the alias test's negative control copied the whole lib/ directory (about 13 MB); copy only the two modules it needs.
+- **Changes made:** (1) New `ast_verdict` wrapper. It checks the scanner's exit status before reading its output and yields `CLEAN` / `OFFENDERS:<list>` / `SCANNER_FAILED:<rc>`; only a completed scan can be `CLEAN`. The real scan and both existing controls assert through it. New controls: (c) a malformed `agent_prompt_patterns.py` copy scanned before an `ansi_strip.py` copy holding a forbidden import must yield `SCANNER_FAILED`; (d) so must a missing file. A mutant ignoring the status fails (c) and (d) (it reports `CLEAN`), proving they guard the bug. 20/20 pass. (2) Dropped "t2572" from the guard test's header, its Test 7 comment, the Test 8 heading and an assert label, and from the alias test's opening docstring. The ID stays in the commit message. (3) The negative control now copies only `agent_prompt_patterns.py` and `agent_keys.py` (agent_keys imports only the stdlib). 8/8 pass.
+- **Files affected:** tests/test_no_lib_to_tui_import.sh, tests/test_monitor_lib_alias_shims.py
