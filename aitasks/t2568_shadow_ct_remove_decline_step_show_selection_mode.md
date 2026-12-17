@@ -104,3 +104,5 @@ Update the website "Cost-benefit triage" section to mention this output.
 > **✅ gate:plan_approved** run=2026-12-17T12:49:01Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-17T12:56:13Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-17T13:09:22Z status=pass attempt=1 type=human
