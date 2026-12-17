@@ -58,8 +58,9 @@ Before you drop such an agent, have the sitrep agent read its whole output:
    ```
 
    The agent harvests that one agent, reads its linked triage items and its
-   whole kept output, and checks each finding against the list. A very long
-   output is read only after you agree to it.
+   whole kept output, saving what it finds as it goes, and checks each finding
+   against the list. When more than 512 KiB is left to read, it asks you
+   first. An interrupted review continues where it stopped.
 
    When the agent is linked to an item of the list, you can also open that
    item's details in the sitrep TUI and press `v` while they show the agent's
@@ -70,7 +71,8 @@ Before you drop such an agent, have the sitrep agent read its whole output:
    directions whose text it would rewrite, and nothing is written until you say
    yes. A finding the list already tracks is shown as covered by that item.
    Change the proposal with **Let me adjust**, or decline it with **Not now**:
-   the review then stays unrecorded, and the next `>a` reads the output again.
+   the review then stays unrecorded, and the next `>a` builds the proposal
+   again from the findings it saved, without reading the output again.
 3. Read the verdict, then drop or keep the agent. The verdict says separately
    whether a drop is allowed, whether the review is done, and what a drop
    keeps, and from that what a drop would lose. If it would lose output you

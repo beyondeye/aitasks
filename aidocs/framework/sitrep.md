@@ -1452,12 +1452,80 @@ header of `lib/sitrep_focus.py`.
   refuses whitespace and `|` in an origin value, so any other window falls
   back to `agent=sitrep`, which never names an agent, and a record with neither
   a task nor a usable window has no such key. The inventory is complete only
-  when the same run read the whole capture, checked each candidate's passage
-  against it, and the record has one of those keys. The done path and
+  when the run reached step 5 from a closed findings list with full coverage,
+  checked each candidate's `capture:` pointers with `focus locate`, and the
+  record has one of those keys. The done path and
   every early exit list the candidates as possibly saved and call the rest
   unverified. The contract test
   `tests/test_sitrep_skill_contract.sh` section g runs each example block on
   frozen records.
+- **`>a` keeps its findings beside the frozen capture
+  (`<capture.txt>.findings`), so a review survives a lost context.** Each chunk that passed the walk and the coverage check is noted
+  before the next read (`focus note --after <last through> --through
+  <next=|eof>`, with the chunk's findings on stdin, or no file when it had
+  none: the heredoc always sends a line, and an empty line is a bad finding,
+  while a zero-byte file would be accepted with `added=0`). A finding is saved with the
+  chunk it was seen in, never deferred: the note moves the resume point past
+  the chunk, so a deferred finding is lost by a break while `complete`, which
+  never reads findings, still succeeds. Inside the line a chunk ends in, the
+  finding is the served segment `L<n>@<s>-<e>`. A resumed review starts at
+  `focus notes`' `through=`, never at the ledger's coverage, so at most the one
+  un-noted chunk is read again. Refusals of `note`, and of a `read` that
+  delivered a chunk, go through one table keyed on the reason after
+  `FOCUS_REFUSED:`: `note`'s own reasons first (`stale_cursor` → re-read the
+  cursor; `bad_finding` → fix the line, narrowing `beyond_through` to what was
+  served; `not_served` → one repair pass; `busy_review` / `findings_full` /
+  `not_after` → stop), any other reason means the record moved (restart at step
+  1). The `not_served` repair reads from `served=` to the noted cursor without
+  noting (or re-reads the uncredited chunk); the same `served=` twice stops.
+  Step 1 routes `REVIEWED:done` before `NOTED:unreadable`: the done path never
+  reads findings, and an unfinished review with unreadable findings stops
+  without `--after none`, which would replace a list that may be intact.
+  A closed list never proves coverage (the ledger can be lost after it
+  closed), so a coverage gate runs before step 5: `COVERAGE` must be
+  `<n>/<n>` with `n` above 0, or `0/0|eof`; otherwise one full re-read that
+  notes nothing, then a stop before any proposal if it is still not full. Step
+  5(a) checks the coverage again, which catches coverage already missing at
+  that point; a ledger lost after that check, while the writes run, still
+  surfaces as `not_fully_read` at `complete`, and 5(d) reads the missing
+  ranges and retries `complete` (the items already written stay). A failed
+  write in (b) or (c) is terminal for the attempt (report what landed and
+  never run `complete`), and so is a `complete` that fails to write its marker
+  (`FOCUS_FAILED:…|marker_unwritable:`).
+  Step 5 folds the closed list page by page (`--from k --max-findings N`):
+  every page's `of=` must equal the `count=` of the metadata read, the first
+  page included, because a discarded list pages as an empty one with no discard
+  line; a mismatch re-reads the metadata once and folds again from 1. Any other
+  failed page walk halves the row budget to 1, then stops. The proposals live
+  only in the session (a break folds again from finding 1, with no capture
+  read), and the approval is asked only by a session that folded every page.
+  A proposal keeps each range it folded and never merges two: every finding
+  range lies inside one chunk, so it is within `retain`'s 65536-byte limit,
+  while a merged range may not be (three 23000-byte lines merge to
+  `too_large`). That bounds the size only: a NUL byte or invalid UTF-8 in an
+  approved range is still refused, and any `retain` refusal is a failed write,
+  never a silently changed range. One `retain` per range, one `capture:` line each, and identity
+  needs at least one pointer and every pointer to locate. An item an
+  interrupted attempt already wrote (its origin names this agent, it has at
+  least one pointer and every pointer locates) is a recovered item, kept once
+  however many findings lead to it (`complete` refuses a repeated id): no
+  new proposal, revalidated in 5(b), and its id goes into `complete`'s
+  `--items`, so the marker and the direction recovery in 5(e) include it. The writer measures a context entry as
+  `"\n".join(entry.body_lines(1))` in UTF-8 against 2000 bytes, with the
+  direction key in its stored spelling `theme` (4 bytes shorter than the
+  `direction` the input carries), after checking the 400-character background;
+  the `context-bytes` example counts the same form, and ranges that do not fit
+  are named in the question as not attached. The long-read question is asked
+  only above 512 KiB of unanalysed output (`remaining=`): over 62 real frozen
+  captures the median is 208 KiB, p75 392 KiB, p90 637 KiB and the largest
+  1.26 MB (12,484 lines); 40% are above 256 KiB and 18% above 512 KiB. A
+  trailing-padding trim (about 22% of the bytes) was rejected: it would change
+  the reversible display contract and the span-walk grammar. Section g of the
+  contract test substitutes one logging wrapper for `aitask_sitrep.sh` in every
+  example it runs, so each "nothing is read again" claim is proved from the
+  calls the skill's examples make, not from the (idempotent) ledger; the
+  test's own probes (`show_of`, `bind_rec`) call the helper directly and stay
+  out of the log.
 
 ## The agent never harvests itself
 

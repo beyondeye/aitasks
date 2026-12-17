@@ -54,7 +54,23 @@
 #      question is open (g2f); a taskless record's interrupted write found by
 #      its window (g2g); a window name holding '|' (g2h); a window named
 #      sitrep, the fallback itself (g2i); a linked case (g3); one trail named twice (g4);
-#      a declined batch (g5); a changed capture (g6)
+#      a declined batch (g5); a changed capture (g6). The stored findings list,
+#      with every focus call logged through a wrapper so
+#      "nothing is read again" is proved from the calls made: findings noted
+#      per chunk survive a session break, a delivered but un-noted chunk is the
+#      only one read twice, and the refusal table (g1h); the batch folded page
+#      by page after a break with no capture read, a two-range item, and the
+#      writer's context budget on both sides of 2000 bytes (g1i); the page walk,
+#      clipped pages to the 1-row floor, and every page's of= bound to the
+#      count read (g1j); a resumed attempt that discovers the item it landed
+#      (origin, then every pointer by focus-locate), rejects a same-titled
+#      item of another capture and puts the recovered id in the marker
+#      (g1i2); the bounded not_served repair (g1i3); a changed capture's
+#      findings discarded (g1k); a finding in the line a chunk ends in, saved
+#      as a segment, with its pre-fix control (g1l); the coverage gate on a
+#      closed list whose ledger was lost, repaired or stopped (g1m); ranges
+#      kept separate against retain's limit (g1n); and in g2d a recorded
+#      review beside unreadable findings
 #   m  each of a, b, c (trail source), d, g, n and r is red against a broken copy
 #
 # Bodies run in the main shell, so the plain counters are enough.
@@ -254,17 +270,21 @@ PY
 }
 
 # Fill one example block of the rendered skill: placeholders from the
-# environment (SX_<NAME>), helpers by absolute path. Prints the command, or a
+# environment (SX_<NAME>), helpers by absolute path (EX_SITREP, when set, is the
+# wrapper that stands in for aitask_sitrep.sh: section g's call log). Prints the command, or a
 # PLACEHOLDER_LEFT line when a placeholder has no value.
 example() {   # example <skill file> <name>
-    "$AIT_PYTHON" - "$1" "$2" "$SCRIPTS" <<'PY'
+    "$AIT_PYTHON" - "$1" "$2" "$SCRIPTS" "${EX_SITREP:-}" <<'PY'
 import os, re, sys
 text = open(sys.argv[1]).read()
 m = re.search(r"<!-- sitrep-example:%s -->\n```bash\n(.*?)```\n<!-- /sitrep-example -->"
               % re.escape(sys.argv[2]), text, re.S)
 if not m:
     print("NO_EXAMPLE:" + sys.argv[2]); sys.exit(0)
-cmd = m.group(1).replace("./.aitask-scripts/", sys.argv[3] + "/")
+cmd = m.group(1)
+if sys.argv[4]:
+    cmd = cmd.replace("./.aitask-scripts/aitask_sitrep.sh", sys.argv[4])
+cmd = cmd.replace("./.aitask-scripts/", sys.argv[3] + "/")
 def fill(mm):
     return os.environ.get("SX_" + mm.group(1), mm.group(0))
 cmd = re.sub(r"<([A-Z_]+)>", fill, cmd)
@@ -794,6 +814,198 @@ passage_text() {
 }
 pointer_of() { sed -n 's/^FOCUS_RETAINED:[^|]*|\([^|]*\)|.*/\1/p' <<<"$1"; }
 
+# --- the stored findings list: call log and step 4/5 drivers ------------------
+# Every example's aitask_sitrep.sh call goes through a wrapper that appends its
+# arguments to calls.log first, so a "nothing is read again" claim
+# is proved from the calls actually made (an idempotent ledger merge is
+# byte-identical after a redundant read). show_of and bind_rec call the helper
+# directly and are not logged.
+cat > "$TMP/sitrep_logged.sh" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$TMP/calls.log"
+exec "$SR" "\$@"
+EOF
+chmod +x "$TMP/sitrep_logged.sh"
+: > "$TMP/calls.log"
+export EX_SITREP="$TMP/sitrep_logged.sh"
+log_mark() { wc -l < "$TMP/calls.log" | tr -d ' '; }
+reads_since() {   # reads_since <mark>: the --from of every focus read after it
+    tail -n +"$(( $1 + 1 ))" "$TMP/calls.log" | awk '$1 == "focus" && $2 == "read" {
+        for (i = 3; i < NF; i++) if ($i == "--from") print $(i + 1) }'
+}
+# Cursor order: `1`, `L<n>:<off>`, `eof` (last).
+cur_key() {
+    case "$1" in
+        eof) echo "999999999 0" ;;
+        L*) local x="${1#L}"; echo "${x%%:*} ${x##*:}" ;;
+        *) echo "$1 0" ;;
+    esac
+}
+cur_ge() {   # cur_ge <a> <b>: a is at or past b
+    local a1 a2 b1 b2
+    read -r a1 a2 <<<"$(cur_key "$1")"; read -r b1 b2 <<<"$(cur_key "$2")"
+    (( a1 > b1 || (a1 == b1 && a2 >= b2) ))
+}
+# The test's reviewer: the findings one chunk shows, written as step 4 says —
+# a whole line as L<k>-L<k>, a served segment as L<k>@<s>-<e>, never a range
+# past what the chunk served.
+findings_of() {   # findings_of <<< chunk
+    "$AIT_PYTHON" -c '
+import re, sys
+for ln in sys.stdin.read().splitlines():
+    m = re.match(r"L(\d+)(?:@(\d+)-(\d+)/\d+)?\t(.*)$", ln)
+    if not m or not re.search(r"TODO:|QUESTION:|deploy must|support must", m.group(4)):
+        continue
+    k = m.group(1)
+    rng = f"L{k}-L{k}" if m.group(2) is None else f"L{k}@{m.group(2)}-{m.group(3)}"
+    print(rng, m.group(4).strip()[:200])
+'
+}
+note_chunk() {   # note_chunk <after> <through> <chunk> -> OUT, RC
+    export SX_AFTER="$1" SX_THROUGH="$2" SX_FINDINGS
+    SX_FINDINGS="$(findings_of <<<"$3")"
+    if [[ -n "$SX_FINDINGS" ]]; then run_example "$SKILL" focus-note
+    else run_example "$SKILL" focus-note-none; fi
+}
+# Step 4 with notes: from <cursor>, the last `through` being <after>, read,
+# walk, note, until eof — or until <max> chunks were noted (a session break
+# before the next read). Sets CHUNKS, NOTED_THROUGH and NOTE_STOP (empty, or
+# the first FOCUS_ line of the call that stopped it).
+read_noted() {   # read_noted <cursor> <after> [max chunks, 0 = all] [bytes]
+    local cur="$1" after="$2" max="${3:-0}" c through
+    export SX_BYTES="${4:-24576}"
+    CHUNKS=0; NOTE_STOP=""; NOTED_THROUGH="$after"
+    while :; do
+        [[ "$max" -gt 0 && "$CHUNKS" -ge "$max" ]] && break
+        export SX_CURSOR="$cur"
+        run_example "$SKILL" focus-read
+        [[ "$RC" == 0 ]] || { NOTE_STOP="read_rc$RC"; break; }
+        if [[ "$(span_walk "$cur" <<<"$(chunk_of "$OUT")")" != OK ]]; then
+            [[ "$SX_BYTES" -le 256 ]] && { NOTE_STOP=floor; break; }
+            SX_BYTES=$((SX_BYTES / 2)); [[ "$SX_BYTES" -lt 256 ]] && SX_BYTES=256
+            continue
+        fi
+        c="$(next_of "$OUT")"; through="${c:-eof}"
+        note_chunk "$after" "$through" "$(chunk_of "$OUT")"
+        if [[ "$RC" != 0 ]]; then
+            NOTE_STOP="$(grep -m1 -E '^FOCUS_(REFUSED|FAILED|STALE|RANGE)' <<<"$OUT")"
+            [[ -n "$NOTE_STOP" ]] || NOTE_STOP="note_rc$RC"
+            break
+        fi
+        CHUNKS=$((CHUNKS + 1)); after="$through"; NOTED_THROUGH="$through"
+        [[ -z "$c" ]] && break
+        cur="$c"
+    done
+}
+notes_meta() { run_example "$SKILL" focus-notes; NOTES="$OUT"; }
+nf() { sed -n "s/^FINDINGS:.*[|]$1=\\([^|]*\\).*/\\1/p" <<<"$NOTES"; }
+# Step 5's walk of one findings page (a line-for-line port of walk_page in
+# tests/test_sitrep_focus.py): OK:<next> | OK:eof | BAD:<why>. <of> is the
+# count= of the metadata read, never the page's own.
+page_walk() {   # page_walk <from> <of> <<< page
+    "$AIT_PYTHON" -c '
+import re, sys
+cursor, of, rid = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+out = [l for l in sys.stdin.read().splitlines() if l]
+def bad(why):
+    print("BAD:" + why); sys.exit()
+if len(out) < 2 or out[0] != f"FINDINGS_PAGE:{rid}|from={cursor}|of={of}":
+    bad("header")
+m = re.match(rf"^FINDINGS_END:{rid}\|rows=([0-9]+)\|(?:next=([0-9]+)|eof)$", out[-1])
+if not m:
+    bad("footer")
+rows = out[1:-1]
+for k, row in enumerate(rows, cursor):
+    if not row.startswith(f"FINDING:{k}|"):
+        bad("numbering")
+if int(m.group(1)) != len(rows):
+    bad("rows")
+after = cursor + len(rows)
+if (int(m.group(2)) if m.group(2) else of + 1) != after:
+    bad("next")
+print("OK:eof" if m.group(2) is None else f"OK:{after}")
+' "$1" "$2" "$SX_ID"
+}
+# Step 5's fold: pages from finding 1, every page's of= bound to <count>. A
+# well-formed page with another of= re-reads the metadata once and folds again
+# from 1; a second change, or a list no longer closed, stops (changed). Any
+# other failed walk halves the row budget, down to 1 (floor). FORCE_PAGE_CLIP=1
+# treats every page as clipped. Sets FOLD_ROWS, PAGES, PAGE_BUDGETS, PAGE_STOP.
+fold_all() {   # fold_all <count> [row budget]
+    local from=1 w r count="$1" refolded=""
+    export SX_MAX_FINDINGS="${2:-100}"
+    FOLD_ROWS=""; PAGES=0; PAGE_BUDGETS=""; PAGE_STOP=""
+    while :; do
+        export SX_FROM="$from"
+        run_example "$SKILL" focus-notes-page
+        PAGE_BUDGETS+="$SX_MAX_FINDINGS "
+        w="$(page_walk "$from" "$count" <<<"$OUT")"
+        [[ -n "${FORCE_PAGE_CLIP:-}" ]] && w="BAD:clip"
+        if [[ "$w" == BAD:* ]]; then
+            r="$(sed -n 's/^FINDINGS_PAGE:[^|]*|from=[0-9]*|of=\([0-9]*\)$/\1/p' <<<"$OUT")"
+            if [[ -n "$r" && "$r" != "$count" ]]; then
+                [[ -n "$refolded" ]] && { PAGE_STOP=changed; break; }
+                refolded=1
+                notes_meta
+                [[ "$(nf state)" == closed ]] || { PAGE_STOP=changed; break; }
+                count="$(nf count)"; from=1; FOLD_ROWS=""; PAGES=0
+                continue
+            fi
+            [[ "$SX_MAX_FINDINGS" -le 1 ]] && { PAGE_STOP=floor; break; }
+            SX_MAX_FINDINGS=$((SX_MAX_FINDINGS / 2))
+            continue
+        fi
+        PAGES=$((PAGES + 1)); FOLD_ROWS+="$(grep '^FINDING:' <<<"$OUT")"$'\n'
+        [[ "$w" == OK:eof ]] && break
+        from="${w#OK:}"
+    done
+}
+# Step 1's routing order.
+route_step1() {   # route_step1 <<< show
+    local s; s="$(cat)"
+    if grep -q '^REVIEWED:done|' <<<"$s"; then echo done_path
+    elif grep -qx 'NOTED:unreadable' <<<"$s"; then echo stop
+    elif grep -q '^CAPTURE:.*|missing$' <<<"$s"; then echo step6
+    else echo read; fi
+}
+# Step 4's refusal table, keyed on the first word after FOCUS_REFUSED:.
+classify_refusal() {   # classify_refusal <FOCUS_REFUSED line>
+    case "${1#FOCUS_REFUSED:}" in
+        stale_cursor\|*) echo notes_again ;;
+        bad_finding\|*) echo fix_finding ;;
+        not_served\|*) echo repair ;;
+        busy_review:*|findings_full\|*) echo stop_not_done ;;
+        not_after\|*) echo stop_report ;;
+        *) echo restart_step1 ;;
+    esac
+}
+# Step 4's not_served repair, one pass: <S> at or after <after> re-reads the
+# chunk at <after>; <S> before it reads from <S>, noting nothing, until a
+# chunk's next= is at or past <after>. Sets REPAIR_READS.
+repair_pass() {   # repair_pass <S> <after>
+    local cur="$1" c
+    REPAIR_READS=0
+    if cur_ge "$1" "$2"; then
+        export SX_CURSOR="$2"; run_example "$SKILL" focus-read; REPAIR_READS=1
+        return
+    fi
+    while :; do
+        export SX_CURSOR="$cur"; run_example "$SKILL" focus-read
+        REPAIR_READS=$((REPAIR_READS + 1))
+        c="$(next_of "$OUT")"
+        { [[ -z "$c" ]] || cur_ge "$c" "$2"; } && break
+        cur="$c"
+    done
+}
+# focus-locate on one pointer with the bound record: prints found=<n|9+|0>.
+located() {   # located <pointer>
+    local save="${SX_POINTER-}"
+    export SX_POINTER="$1"
+    run_example "$SKILL" focus-locate
+    SX_POINTER="$save"
+    sed -n 's/^FOCUS_LOCATED:[^|]*|[^|]*|found=\([0-9+]*\).*/\1/p' <<<"$OUT"
+}
+
 # A mid-work capture with no banner: 900 lines, space-padded to ~120 bytes.
 CAP="$TMP/midwork.txt"
 "$AIT_PYTHON" - "$CAP" <<'PY'
@@ -903,8 +1115,8 @@ assert_eq "shifted bounds give another pointer" "yes" "$([[ "$(pointer_of "$OUT"
 CTX="$(cd "$S" && "$WR" context "$NOTIFY")"
 CP="$(sed -n 's/^  - capture: //p' <<<"$CTX")"
 assert_contains "the title candidate's origin names this agent's task" "task=t61 " "$CTX"
-assert_eq "... and its passage reads as lines of this capture" "yes" \
-    "$(grep -qF "$(passage_text "$CP" | head -1)" "$CAP" && echo yes || echo no)"
+assert_eq "... and focus-locate finds its passage in this capture" "yes" \
+    "$([[ "$(located "$CP")" =~ ^[1-9] ]] && echo yes || echo no)"
 # The same title from another agent: a passage retained from another capture.
 OTHER="$TMP/other.txt"; printf 'release 7: notify support about the outage\n' > "$OTHER"
 R9="$(mk_record "$S" "$OTHER" agent-pick-99 99)"
@@ -923,8 +1135,7 @@ SITREP_CTX
 )"
 CTX9="$(cd "$S" && "$WR" context "$O9")"
 assert_not_contains "a same-titled item of another task fails the origin check" "task=t61 " "$CTX9"
-assert_eq "... and its passage is not in this capture" "no" \
-    "$(grep -qF "$(passage_text "$P9")" "$CAP" && echo yes || echo no)"
+assert_eq "... and focus-locate does not find its passage in this capture" "0" "$(located "$P9")"
 assert_eq "so both same-titled items stay, distinct" "2" \
     "$(cd "$S" && "$WR" list | awk -F'|' '$NF=="Notify support"' | wc -l | tr -d ' ')"
 
@@ -967,9 +1178,23 @@ assert_contains "... which is still a member of gy" "DIRECTION_MEMBER:gy|$CT|don
     "$(cd "$S" && "$WR" directions gy)"
 assert_contains "gy's text still names it: owed" "$CT" "$(block_of gy)"
 assert_contains "the badge reads triaged" "BADGE:triaged" "$SH"
+# A findings list that cannot be read beside a recorded review: step 1 takes the
+# done path first, and nothing rewrites the findings path.
+mkdir "$AITASKS_FROZEN_DIR/$R2/capture.txt.findings"
+SH="$(show_of "$R2")"
+assert_contains "a directory at the findings path: still REVIEWED:done" "REVIEWED:done|" "$SH"
+assert_contains "... beside NOTED:unreadable" "NOTED:unreadable" "$SH"
+assert_eq "step 1 routes REVIEWED:done first: the done path" "done_path" "$(route_step1 <<<"$SH")"
 export SX_DIRECTION_REV; SX_DIRECTION_REV="$(dir_rev gy)"; export SX_SITUATION=""
 run_example "$SKILL" situation
 assert_not_contains "the done path's situation write clears it" "$CT" "$(block_of gy)"
+assert_eq "... and the unreadable findings path is left as it is" "yes" \
+    "$([[ -d "$AITASKS_FROZEN_DIR/$R2/capture.txt.findings" ]] && echo yes || echo no)"
+RN="$(mk_record "$S" "$PROJECT_DIR/tests/fixtures/sitrep_harvest/pick_complete_nofollowups.txt" agent-pick-43 43)"
+mkdir "$AITASKS_FROZEN_DIR/$RN/capture.txt.findings"
+SH="$(show_of "$RN")"
+assert_contains "control: an unfinished review with the same directory" "REVIEWED:no" "$SH"
+assert_eq "... stops at step 1 (the saved findings may be intact)" "stop" "$(route_step1 <<<"$SH")"
 
 echo "--- g1d: what survives a drop"
 R3="$(mk_record "$S" "$PROJECT_DIR/tests/fixtures/sitrep_harvest/truncated_banner.txt" agent-pick-88 88)"
@@ -997,8 +1222,8 @@ assert_not_contains "an interrupted attempt leaves no link" "LINK:" "$SH"
 assert_contains "... and no marker" "REVIEWED:no" "$SH"
 ALLCTX="$(cd "$S" && "$WR" read context)"
 assert_contains "the early-exit scan finds the item by its origin task" "task=t64 " "$ALLCTX"
-assert_eq "... and its passage is in this capture" "yes" \
-    "$(grep -qF "$(passage_text "$P4" | head -1)" "$CAP" && echo yes || echo no)"
+assert_eq "... and focus-locate finds its passage in this capture" "yes" \
+    "$([[ "$(located "$P4")" =~ ^[1-9] ]] && echo yes || echo no)"
 : > "$TMP/empty.txt"
 RE="$(mk_record "$S" "$TMP/empty.txt" agent-pick-65 65)"
 RM="$(mk_record "$S" "$TMP/empty.txt" agent-pick-66 66 nocapture)"
@@ -1166,8 +1391,8 @@ assert_contains "... and no marker" "REVIEWED:no" "$SH"
 FOUND="$(cd "$S" && "$WR" read context | awk -v w="agent=agent-explore-7" '
     /^### c[0-9]+$/ {id=$2} index($0, w" ") || $0 ~ (w"$") {print id}' | sort -u)"
 assert_contains "the retry's scan finds the item by the window" "$A8" "$FOUND"
-assert_eq "... and its passage is in this capture, so it is listed" "yes" \
-    "$(grep -qF "$(passage_text "$P8" | head -1)" "$CAP" && echo yes || echo no)"
+assert_eq "... and focus-locate finds its passage in this capture, so it is listed" "yes" \
+    "$([[ "$(located "$P8")" =~ ^[1-9] ]] && echo yes || echo no)"
 REX="$(example "$SKILL" focus-item)"
 assert_contains "the focus-item example writes the window, not agent=sitrep" \
     "origin: agent=agent-explore-7 " "$REX"
@@ -1251,6 +1476,490 @@ run_example "$SKILL" focus-complete
 assert_eq "complete on the old binding: exit 3" "3" "$RC"
 assert_not_contains "... and no marker" "REVIEWED:done" "$(show_of "$R6")"
 
+echo "--- g1h: findings saved per chunk survive a session break"
+RH="$(mk_record "$S" "$CAP" agent-pick-71 71)"
+bind_rec "$RH"
+run_example "$SKILL" focus-harvest
+notes_meta
+assert_contains "focus-notes example: a fresh list" "FINDINGS:$RH|through=none|count=0|" "$NOTES"
+assert_contains "... open" "|state=open" "$NOTES"
+assert_contains "show reads nothing noted" "NOTED:0|through=none" "$(show_of "$RH")"
+MH0="$(log_mark)"
+read_noted 1 none 2
+assert_eq "two chunks read and noted" "2/" "$CHUNKS/$NOTE_STOP"
+TH2="$NOTED_THROUGH"; NH2="$(sed -n 's/^FOCUS_NOTED:.*|count=\([0-9]*\)$/\1/p' <<<"$OUT")"
+assert_eq "... the findings of both chunks are saved" "yes" \
+    "$([[ "$NH2" -ge 2 ]] && echo yes || echo no)"
+# The break: nothing but the record id survives.
+unset SX_INSTANCE SX_DIGEST SX_CURSOR SX_AFTER SX_THROUGH SX_FINDINGS
+bind_rec "$RH"
+notes_meta
+assert_contains "after the break, focus-notes gives the saved cursor" "|through=$TH2|count=$NH2|" "$NOTES"
+RES="$(nf through)"
+MH1="$(log_mark)"
+read_noted "$RES" "$RES"
+assert_eq "the resumed read reaches eof" "" "$NOTE_STOP"
+notes_meta
+assert_contains "the list is closed with the four findings" "|through=eof|count=4|" "$NOTES"
+assert_contains "... state=closed" "|state=closed" "$NOTES"
+SH="$(show_of "$RH")"
+assert_contains "coverage is full" "COVERAGE:900/900" "$SH"
+assert_contains "show reads the saved list" "NOTED:4|through=eof" "$SH"
+assert_eq "the first read after the break is at the saved cursor" "$RES" "$(reads_since "$MH1" | head -1)"
+assert_eq "no chunk cursor was read twice across the break" "" "$(reads_since "$MH0" | sort | uniq -d)"
+
+echo "--- g1h: a chunk delivered but not noted is the only one read again"
+RH2="$(mk_record "$S" "$CAP" agent-pick-72 72)"
+bind_rec "$RH2"
+run_example "$SKILL" focus-harvest
+read_noted 1 none 1
+TH1="$NOTED_THROUGH"
+# The refusal table, on the real helper's answers.
+export SX_AFTER=none SX_THROUGH="$TH1"
+run_example "$SKILL" focus-note-none
+assert_eq "a note from an old cursor: exit 1" "1" "$RC"
+assert_contains "... stale_cursor naming the saved cursor" "FOCUS_REFUSED:stale_cursor|noted=$TH1" "$OUT"
+assert_eq "... the table: read focus-notes again" "notes_again" "$(classify_refusal "$(grep '^FOCUS_REFUSED:' <<<"$OUT")")"
+export SX_AFTER="$TH1" SX_THROUGH="L5:0"
+run_example "$SKILL" focus-note-none
+assert_contains "a --through before --after is not_after" "FOCUS_REFUSED:not_after|" "$OUT"
+assert_eq "... the table: stop and report" "stop_report" "$(classify_refusal "$(grep '^FOCUS_REFUSED:' <<<"$OUT")")"
+assert_eq "a binding refusal restarts at step 1" "restart_step1" "$(classify_refusal "FOCUS_REFUSED:live:$RH2")"
+assert_eq "... as does a vanished capture" "restart_step1" "$(classify_refusal "FOCUS_REFUSED:capture_missing:$RH2")"
+assert_eq "... and a busy review stops, not done" "stop_not_done" "$(classify_refusal "FOCUS_REFUSED:busy_review:$RH2")"
+notes_meta
+assert_contains "the refused notes wrote nothing" "|through=$TH1|" "$NOTES"
+MH2="$(log_mark)"
+export SX_CURSOR="$TH1" SX_BYTES=24576
+run_example "$SKILL" focus-read   # delivered; the session breaks before its note
+COV="$(show_of "$RH2" | sed -n 's/^COVERAGE:\([0-9]*\)\/.*/\1/p')"
+K1="$(cur_key "$TH1")"; K1="${K1%% *}"
+assert_eq "the ledger credits the delivered chunk" "yes" "$([[ "$COV" -gt "$K1" ]] && echo yes || echo no)"
+bind_rec "$RH2"
+notes_meta
+assert_contains "the resume point is the noted cursor, not the ledger's" "|through=$TH1|" "$NOTES"
+read_noted "$TH1" "$TH1"
+assert_eq "the resumed read reaches eof" "" "$NOTE_STOP"
+assert_eq "... and only the un-noted chunk was read twice" "$TH1" "$(reads_since "$MH2" | sort | uniq -d)"
+
+echo "--- g1i: the batch, folded from the saved list page by page"
+bind_rec "$RH"
+export SX_MAX_FINDINGS=2 SX_FROM=1
+run_example "$SKILL" focus-notes-page
+assert_eq "focus-notes-page example: page 1 walks, next=3" "OK:3" "$(page_walk 1 4 <<<"$OUT")"
+# A break while folding: start again at step 1 and fold from finding 1.
+unset SX_INSTANCE SX_DIGEST SX_FROM
+MI="$(log_mark)"
+bind_rec "$RH"
+notes_meta
+assert_eq "step 5 binds the closed list's count" "closed/4" "$(nf state)/$(nf count)"
+fold_all "$(nf count)" 2
+assert_eq "two pages, no stop" "2/" "$PAGES/$PAGE_STOP"
+assert_eq "... and no capture read from the break on" "" "$(reads_since "$MI")"
+assert_contains "finding 1 is L120" "FINDING:1|L120-L120|TODO: deploy the new index to staging by hand" "$FOLD_ROWS"
+assert_contains "finding 3 is L300, on page 2" "FINDING:3|L300-L300|Then the deploy must go out tonight," "$FOLD_ROWS"
+# Findings 1 and 3 are one piece of work: one proposal, two exact ranges.
+export SX_RANGE=120-120
+run_example "$SKILL" focus-retain
+PA="$(pointer_of "$OUT")"
+export SX_RANGE=300-300
+run_example "$SKILL" focus-retain
+PB="$(pointer_of "$OUT")"
+assert_eq "each range is retained on its own: L120" "$(sed -n 120p "$CAP")" "$(passage_text "$PA")"
+assert_eq "... and L300 (no L120-L300 span)" "$(sed -n 300p "$CAP")" "$(passage_text "$PB")"
+add_captures() {   # add_captures <first pointer> [more...] < example: one capture line per pointer
+    awk -v first="$1" -v more="${*:2}" '{print}
+        $0 == "  - capture: " first {n = split(more, e, " "); for (i = 1; i <= n; i++) print "  - capture: " e[i]}'
+}
+export SX_KIND=action SX_GROUP=now SX_TITLE="Deploy the new index tonight (t71)" \
+    SX_BACKGROUND="The frozen run left the index deploy for tonight." SX_TASK=t71 \
+    SX_DATE=2026-12-16 SX_DIRECTION=gx SX_POINTER="$PA" SX_RELATED=""
+EX="$(example "$SKILL" focus-item | sed '/^- related: $/d' | add_captures "$PA" "$PB")"
+OUT="$(cd "$S" && bash -c "$EX" 2>&1)"
+AI="$(sed -n 's/^ADDED:\(c[0-9]*\)$/\1/p' <<<"$OUT")"
+assert_eq "the two-range item is added" "yes" "$([[ "$AI" =~ ^c[0-9]+$ ]] && echo yes || echo no)"
+assert_eq "... carrying both capture lines, in capture order" "  - capture: $PA
+  - capture: $PB" "$(cd "$S" && "$WR" context "$AI" | grep '^  - capture: ')"
+assert_eq "... each of which focus-locate finds once" "1 1" "$(located "$PA") $(located "$PB")"
+
+echo "--- g1i: the context budget is the writer's, measured before the question"
+# Probe items of another agent, so g1i2's recovery scan does not see them.
+export SX_TASK=t70 SX_WINDOW=agent-pick-70
+PTRS=()
+for n in $(seq 500 515); do
+    export SX_RANGE="$n-$n"
+    run_example "$SKILL" focus-retain
+    PTRS+=("$(pointer_of "$OUT")")
+done
+ctx_cmd() { example "$SKILL" "$1" | sed '/^- related: $/d' | add_captures "${PTRS[@]}"; }
+ctx_bytes() { (cd "$S" && bash -c "$(ctx_cmd context-bytes)") | tr -d ' '; }
+CJK="$("$AIT_PYTHON" -c 'import sys; sys.stdout.buffer.write(("\u6e2c" * 372).encode())')"
+export SX_POINTER="${PTRS[0]}" SX_BACKGROUND="$CJK"
+PAD=$(( 2000 - $(ctx_bytes) ))
+BG2000="$CJK$(printf 'x%.0s' $(seq 1 "$PAD"))"
+bg_chars() { "$AIT_PYTHON" -c 'import os, sys; print(len(os.fsencode(sys.argv[1]).decode()))' "$1"; }
+assert_eq "the 2000-byte background is ASCII-padded CJK within 400 characters" "yes" \
+    "$([[ "$PAD" -gt 0 && "$(bg_chars "$BG2000")" -le 400 ]] && echo yes || echo no)"
+assert_eq "... and so is the 2001-byte one" "yes" \
+    "$([[ "$(bg_chars "${BG2000}x")" -le 400 ]] && echo yes || echo no)"
+export SX_BACKGROUND="$BG2000" SX_TITLE="Budget at the limit"
+assert_eq "context-bytes counts exactly 2000" "2000" "$(ctx_bytes)"
+OUT="$(cd "$S" && bash -c "$(ctx_cmd focus-item)" 2>&1)"; RC=$?
+assert_eq "the writer accepts a 2000-byte context" "0" "$RC"
+assert_contains "... and adds the item" "ADDED:" "$OUT"
+RAW="$(ctx_cmd context-bytes | sed "s|sed 's/^- direction: /- theme: /' <<|cat <<|")"
+assert_eq "control: counted without the stored key spelling it reads 2004" "2004" \
+    "$( (cd "$S" && bash -c "$RAW") | tr -d ' ')"
+export SX_BACKGROUND="${BG2000}x" SX_TITLE="Budget one byte over"
+assert_eq "one ASCII character more: context-bytes counts 2001" "2001" "$(ctx_bytes)"
+OUT="$(cd "$S" && bash -c "$(ctx_cmd focus-item)" 2>&1)"; RC=$?
+assert_eq "the writer refuses 2001 bytes: exit 2" "2" "$RC"
+assert_contains "... for its size" "context entry is 2001 bytes" "$OUT"
+assert_not_contains "... not for the background's length" "characters" "$OUT"
+PTRS+=("$PA" "$PB" "$P1")
+export SX_BACKGROUND="$BG2000" SX_TITLE="Budget three pointers over"
+N="$(ctx_bytes)"
+OUT="$(cd "$S" && bash -c "$(ctx_cmd focus-item)" 2>&1)"
+assert_contains "a context with three more pointers is refused at its context-bytes count" \
+    "context entry is $N bytes" "$OUT"
+
+echo "--- g1j: a page is used only when it is whole, and only for the count read"
+export SX_MAX_FINDINGS=4 SX_FROM=1
+run_example "$SKILL" focus-notes-page
+PG="$OUT"
+assert_eq "the whole list as one page walks" "OK:eof" "$(page_walk 1 4 <<<"$PG")"
+assert_eq "a missing middle row fails it" "BAD:numbering" "$(page_walk 1 4 <<<"$(grep -v '^FINDING:2|' <<<"$PG")")"
+assert_eq "a clipped tail fails it" "BAD:footer" "$(page_walk 1 4 <<<"$(grep -v '^FINDINGS_END:' <<<"$PG")")"
+assert_eq "a clipped head fails it" "BAD:header" "$(page_walk 1 4 <<<"$(grep -v '^FINDINGS_PAGE:' <<<"$PG")")"
+export SX_MAX_FINDINGS=2
+run_example "$SKILL" focus-notes-page
+assert_eq "the same --from with half the rows walks" "OK:3" "$(page_walk 1 4 <<<"$OUT")"
+FORCE_PAGE_CLIP=1 fold_all 4 4
+assert_eq "clipped pages halve the row budget down to 1" "4 2 1 " "$PAGE_BUDGETS"
+assert_eq "... and the fold stops there" "floor" "$PAGE_STOP"
+assert_contains "... with no review recorded" "REVIEWED:no" "$(show_of "$RH")"
+printf 'TODO: the only finding\n' > "$TMP/one.txt"
+RJ="$(mk_record "$S" "$TMP/one.txt" agent-pick-73 73)"
+bind_rec "$RJ"
+run_example "$SKILL" focus-harvest
+read_noted 1 none
+notes_meta
+assert_eq "a one-finding list, closed" "closed/1" "$(nf state)/$(nf count)"
+COUNT="$(nf count)"
+: > "$AITASKS_FROZEN_DIR/$RJ/capture.txt.findings"   # the list changes after the count read
+export SX_MAX_FINDINGS=100 SX_FROM=1
+run_example "$SKILL" focus-notes-page
+assert_contains "the emptied list pages as an empty one" "FINDINGS_PAGE:$RJ|from=1|of=0" "$OUT"
+assert_not_contains "... with no discard line" "FINDINGS_DISCARDED" "$OUT"
+assert_eq "control: walked against its own of=, it passes" "OK:eof" "$(page_walk 1 0 <<<"$OUT")"
+assert_eq "walked against the count read, it fails" "BAD:header" "$(page_walk 1 "$COUNT" <<<"$OUT")"
+fold_all "$COUNT"
+assert_eq "the fold re-reads the list, which is no longer closed: stop" "changed" "$PAGE_STOP"
+assert_contains "... the re-read names the discard" "FINDINGS_DISCARDED:$RJ|unreadable" "$NOTES"
+assert_contains "... and nothing is recorded" "REVIEWED:no" "$(show_of "$RJ")"
+
+echo "--- g1i2: a resumed attempt after an item landed, before complete"
+# Before the break: an earlier release of the same task left an item with the
+# same title whose passage is another capture's.
+OTHER2="$TMP/other2.txt"; printf 'release 9: deploy the new index tonight\n' > "$OTHER2"
+RO="$(mk_record "$S" "$OTHER2" agent-pick-98 98)"
+bind_rec "$RO"
+export SX_RANGE=1-1
+run_example "$SKILL" focus-retain
+PO2="$(pointer_of "$OUT")"
+OC="$(add_item --kind action --group now --title "Deploy the new index tonight (t71)" --derived agent \
+    --checked-at now --context-file - <<SITREP_CTX
+- background: The release 9 index deploy.
+- origin: agent=agent-pick-71 task=t71 date=2026-12-10 skill=aitask-sitrep
+- sources:
+  - capture: $PO2
+SITREP_CTX
+)"
+assert_eq "the competing same-titled item is persisted" "yes" "$([[ "$OC" =~ ^c[0-9]+$ ]] && echo yes || echo no)"
+ON="$(add_item --kind action --group now --title "Deploy the new index tonight (t71)" --derived agent \
+    --checked-at now --context-file - <<SITREP_CTX
+- background: A note with no passage behind it.
+- origin: agent=agent-pick-71 task=t71 date=2026-12-11 skill=aitask-sitrep
+SITREP_CTX
+)"
+assert_eq "... and a same-titled item of this agent with no pointer" "yes" "$([[ "$ON" =~ ^c[0-9]+$ ]] && echo yes || echo no)"
+# The break: nothing of the attempt survives but the store. EXPECT_AI is the
+# test's oracle only; the resumed attempt never reads it.
+EXPECT_AI="$AI"
+unset PA PB AI SX_INSTANCE SX_DIGEST SX_ITEMS
+ITEMS_BEFORE="$(cd "$S" && "$WR" list | wc -l | tr -d ' ')"
+MI2="$(log_mark)"
+bind_rec "$RH"
+notes_meta
+fold_all "$(nf count)"
+assert_eq "the closed list folds again" "1/" "$PAGES/$PAGE_STOP"
+# Step 5's recovery: items whose origin names this agent's task or window,
+# kept only when focus-locate finds every capture pointer they carry.
+CANDS="$(cd "$S" && "$WR" read context | awk -v t="task=$REC_TASK " -v w="agent=$SX_WINDOW " '
+    /^### c[0-9]+$/ {id=$2} /^- origin: / && (index($0 " ", t) || index($0 " ", w)) {print id}' | sort -u)"
+assert_contains "the scan finds the landed item as a candidate" "$EXPECT_AI" "$CANDS"
+assert_contains "... the competing one" "$OC" "$CANDS"
+assert_contains "... and the pointerless one" "$ON" "$CANDS"
+# A candidate is recovered only with at least one pointer, every one found.
+# RANGE_OF maps each found pointer's capture range to its item.
+declare -A RANGE_OF=()
+PASSED=(); OLD_PASSED=()
+for c in $CANDS; do
+    n=0; ok=yes; firsts=()
+    while read -r ptr; do
+        n=$((n + 1))
+        export SX_POINTER="$ptr"
+        run_example "$SKILL" focus-locate
+        f="$(sed -n 's/^FOCUS_LOCATED:[^|]*|[^|]*|found=\([0-9+]*\).*/\1/p' <<<"$OUT")"
+        [[ "$f" =~ ^[1-9] ]] || { ok=no; continue; }
+        firsts+=("$(sed -n 's/^FOCUS_LOCATED:.*|first=\(.*\)$/\1/p' <<<"$OUT")")
+    done < <(cd "$S" && "$WR" context "$c" | sed -n 's/^  - capture: //p')
+    [[ "$ok" == yes ]] && OLD_PASSED+=("$c")
+    [[ "$ok" == yes && "$n" -ge 1 ]] || continue
+    PASSED+=("$c")
+    for r in "${firsts[@]}"; do RANGE_OF["$r"]="$c"; done
+done
+assert_eq "the competing item's passage is not in this capture" "0" \
+    "$(located "$(cd "$S" && "$WR" context "$OC" | sed -n 's/^  - capture: //p')")"
+assert_eq "the pointerless item has no pointer to find" "" \
+    "$(cd "$S" && "$WR" context "$ON" | sed -n 's/^  - capture: //p')"
+assert_eq "the recovery check passes only the landed item" "$EXPECT_AI" "${PASSED[*]}"
+assert_contains "control: without 'at least one pointer' the pointerless item passes" "$ON" "${OLD_PASSED[*]}"
+# The fold: each finding whose range a recovered item holds leads to it;
+# findings 1 and 3 both lead to the landed item, which is kept once.
+LED=()
+while IFS='|' read -r _ rng _; do
+    [[ -n "$rng" ]] || continue
+    [[ -n "${RANGE_OF[$rng]:-}" ]] && LED+=("${RANGE_OF[$rng]}")
+done <<<"$FOLD_ROWS"
+assert_eq "two findings lead to the landed item" "$EXPECT_AI $EXPECT_AI" "${LED[*]}"
+RECOVERED=()
+for c in "${LED[@]}"; do
+    [[ " ${RECOVERED[*]} " == *" $c "* ]] || RECOVERED+=("$c")
+done
+assert_eq "only the landed item is recovered, once" "$EXPECT_AI" "${RECOVERED[*]}"
+export SX_ITEMS="$EXPECT_AI,$EXPECT_AI"
+run_example "$SKILL" focus-complete
+assert_eq "control: complete refuses a repeated id" "2" "$RC"
+assert_contains "... and records nothing" "REVIEWED:no" "$(show_of "$RH")"
+SX_ITEMS="$(IFS=,; printf '%s' "${RECOVERED[*]}")"; export SX_ITEMS
+run_example "$SKILL" focus-complete
+assert_contains "complete with the recovered id" "FOCUS_COMPLETE:$RH|written|" "$OUT"
+assert_contains "... the marker names it" "|items=$EXPECT_AI" "$(show_of "$RH" | grep '^REVIEWED:done|')"
+assert_eq "... no item added by the resumed attempt" "$ITEMS_BEFORE" "$(cd "$S" && "$WR" list | wc -l | tr -d ' ')"
+assert_eq "... and no capture read since the break" "" "$(reads_since "$MI2")"
+
+echo "--- g1i3: a coverage gap found after its findings were saved"
+RG="$(mk_record "$S" "$CAP" agent-pick-74 74)"
+bind_rec "$RG"
+run_example "$SKILL" focus-harvest
+read_noted 1 none 1
+TG1="$NOTED_THROUGH"
+read_noted "$TG1" "$TG1" 2
+TG3="$NOTED_THROUGH"
+LEDGER="$AITASKS_FROZEN_DIR/$RG/capture.txt.reviewing"
+G1="$(cur_key "$TG1")"; G1=$(( ${G1%% *} + 10 ))
+split_ledger() {   # cut lines G1..G1+10 out of the L1-L<k> entry
+    "$AIT_PYTHON" - "$LEDGER" "$G1" <<'PY'
+import re, sys
+p, g = sys.argv[1], int(sys.argv[2])
+lines = open(p).read().split("\n")
+out = []
+for l in lines:
+    m = re.match(r"L(\d+)-L(\d+)$", l)
+    if m and int(m.group(1)) < g and int(m.group(2)) > g + 10:
+        out += [f"L{m.group(1)}-L{g - 1}", f"L{g + 11}-L{m.group(2)}"]
+    else:
+        out.append(l)
+open(p, "w").write("\n".join(out))
+PY
+}
+split_ledger
+assert_contains "the ledger now has a gap inside chunk 2" "L1-L$((G1 - 1))" "$(cat "$LEDGER")"
+export SX_CURSOR="$TG3" SX_BYTES=24576
+run_example "$SKILL" focus-read
+C4="$OUT"; TG4="$(next_of "$C4")"; TG4="${TG4:-eof}"
+note_chunk "$TG3" "$TG4" "$(chunk_of "$C4")"
+assert_contains "chunk 4's note is refused: not served" "FOCUS_REFUSED:not_served|through=$TG4|served=L$G1:0" "$OUT"
+assert_eq "... the table: repair" "repair" "$(classify_refusal "$(grep '^FOCUS_REFUSED:' <<<"$OUT")")"
+# A repair that does not take: the same <S> again stops.
+repair_pass "L$G1:0" "$TG3"
+split_ledger
+note_chunk "$TG3" "$TG4" "$(chunk_of "$C4")"
+assert_contains "the same served= again: the repair did not take, stop" "|served=L$G1:0" "$OUT"
+# The repair that takes.
+MG="$(log_mark)"
+repair_pass "L$G1:0" "$TG3"
+assert_eq "the repair reads from the gap to the noted cursor" "L$G1:0" "$(reads_since "$MG" | head -1)"
+assert_eq "... noting nothing, and stops once next= reaches the noted cursor" "$REPAIR_READS" \
+    "$(reads_since "$MG" | wc -l | tr -d ' ')"
+assert_eq "... the last repair chunk reaches it" "yes" "$(cur_ge "$(next_of "$OUT")" "$TG3" && echo yes || echo no)"
+note_chunk "$TG3" "$TG4" "$(chunk_of "$C4")"
+assert_contains "the same note is then accepted" "FOCUS_NOTED:$RG|through=$TG4|" "$OUT"
+
+echo "--- g1k: a capture that changed: the old findings are discarded"
+RK="$(mk_record "$S" "$CAP" agent-pick-75 75)"
+bind_rec "$RK"
+run_example "$SKILL" focus-harvest
+read_noted 1 none 2
+notes_meta
+assert_contains "two chunks noted with the old findings" "|count=" "$NOTES"
+"$AIT_PYTHON" - "$AITASKS_FROZEN_DIR/$RK/capture.txt" <<'PY'
+import sys
+rows = [(f"replacement line {i:04d}" if i != 10 else "TODO: new capture item").ljust(119)
+        for i in range(1, 301)]
+open(sys.argv[1], "w").write("\n".join(rows) + "\n")
+PY
+bind_rec "$RK"
+notes_meta
+assert_contains "the saved list was for other bytes" "FINDINGS_DISCARDED:$RK|digest" "$NOTES"
+assert_contains "... and reads as a fresh one" "|through=none|count=0|" "$NOTES"
+run_example "$SKILL" focus-harvest
+assert_eq "the new bytes are harvested" "0" "$RC"
+read_noted 1 none 1
+assert_contains "the first note replaces the old list" "FOCUS_WARN:$RK|findings_discarded:digest" "$OUT"
+assert_contains "... and is saved" "FOCUS_NOTED:$RK|" "$OUT"
+read_noted "$NOTED_THROUGH" "$NOTED_THROUGH"
+assert_eq "the new capture is read to eof" "" "$NOTE_STOP"
+notes_meta
+fold_all "$(nf count)"
+assert_contains "the fold holds the new finding" "TODO: new capture item" "$FOLD_ROWS"
+assert_not_contains "... and none of the old" "TODO: deploy the new index" "$FOLD_ROWS"
+"$AIT_PYTHON" - "$AITASKS_FROZEN_DIR/$RK/capture.txt.reviewing" <<'PY'
+import re, sys
+p = sys.argv[1]
+keep = [l for l in open(p).read().split("\n") if not re.fullmatch(r"L\d+-L\d+", l)]
+open(p, "w").write("\n".join(keep))
+PY
+export SX_ITEMS=none
+run_example "$SKILL" focus-complete
+assert_contains "complete still checks coverage itself" "not_fully_read|missing=" "$OUT"
+
+echo "--- g1l: a finding inside the line a chunk ends in, then a break"
+"$AIT_PYTHON" -c 'import sys; open(sys.argv[1], "w").write("head\n" + "TODO: deploy release".ljust(700) + "\ntail\n")' "$TMP/split.txt"
+RL1="$(mk_record "$S" "$TMP/split.txt" agent-pick-76 76)"
+bind_rec "$RL1"
+run_example "$SKILL" focus-harvest
+read_noted 1 none 1 256
+TS="$NOTED_THROUGH"
+assert_eq "chunk 1 ends inside L2" "yes" "$([[ "$TS" =~ ^L2:[1-9][0-9]*$ ]] && echo yes || echo no)"
+assert_contains "the finding is saved with chunk 1, as the served segment" \
+    "L2@0-${TS#L2:} TODO: deploy release" "$SX_FINDINGS"
+unset SX_INSTANCE SX_DIGEST SX_FINDINGS
+bind_rec "$RL1"
+notes_meta
+read_noted "$(nf through)" "$(nf through)" 0 256
+assert_eq "the resumed read reaches eof" "" "$NOTE_STOP"
+notes_meta
+fold_all "$(nf count)"
+assert_contains "the fold holds the split-line finding" "FINDING:1|L2@0-${TS#L2:}|TODO: deploy release" "$FOLD_ROWS"
+export SX_RANGE="2@0-${TS#L2:}"
+run_example "$SKILL" focus-retain
+assert_eq "its range retains the served bytes" "yes" \
+    "$([[ "$(passage_text "$(pointer_of "$OUT")")" == "TODO: deploy release"* ]] && echo yes || echo no)"
+# Pre-fix control: the finding left for "the next chunk's note" is lost.
+RL2="$(mk_record "$S" "$TMP/split.txt" agent-pick-77 77)"
+bind_rec "$RL2"
+run_example "$SKILL" focus-harvest
+export SX_CURSOR=1 SX_BYTES=256
+run_example "$SKILL" focus-read
+TC="$(next_of "$OUT")"
+export SX_AFTER=none SX_THROUGH="$TC"
+run_example "$SKILL" focus-note-none
+unset SX_INSTANCE SX_DIGEST
+bind_rec "$RL2"
+notes_meta
+read_noted "$(nf through)" "$(nf through)" 0 256
+notes_meta
+assert_eq "control: a deferred finding is gone after the break" "closed/0" "$(nf state)/$(nf count)"
+
+echo "--- g1m: a closed list whose coverage ledger was lost"
+# Step 4's coverage gate: full | repaired (after one re-read that notes
+# nothing) | stop. Full is <n>/<n> with n above 0, or 0/0|eof.
+cov_full() {
+    [[ "$1" == "0/0|eof" ]] && return 0
+    [[ "$1" =~ ^([1-9][0-9]*)/([0-9]+)$ && "${BASH_REMATCH[1]}" == "${BASH_REMATCH[2]}" ]]
+}
+cov_of() { show_of "$SX_ID" | sed -n 's/^COVERAGE://p'; }
+coverage_gate() {
+    GATE=full
+    cov_full "$(cov_of)" && return
+    read_all 24576
+    if [[ -z "$READ_STOP" ]] && cov_full "$(cov_of)"; then GATE=repaired; else GATE=stop; fi
+}
+assert_eq "an empty capture's recorded eof read is full" "yes" "$(cov_full "0/0|eof" && echo yes || echo no)"
+RE2="$(mk_record "$S" "$TMP/empty.txt" agent-pick-78 78)"
+assert_eq "... an empty capture never read is not" "no" \
+    "$(cov_full "$(show_of "$RE2" | sed -n 's/^COVERAGE://p')" && echo yes || echo no)"
+bind_rec "$RH2"
+notes_meta
+assert_eq "RH2's list is closed" "closed" "$(nf state)"
+LEDGER2="$AITASKS_FROZEN_DIR/$RH2/capture.txt.reviewing"
+rm -f "$LEDGER2"
+assert_contains "the lost ledger reads no coverage" "COVERAGE:0/900" "$(show_of "$RH2")"
+export SX_ITEMS=none
+run_example "$SKILL" focus-complete
+assert_contains "without the gate, the failure surfaces only at complete" "not_fully_read|missing=" "$OUT"
+MG2="$(log_mark)"
+coverage_gate
+assert_eq "the gate repairs it with one re-read" "repaired" "$GATE"
+assert_eq "... from cursor 1" "1" "$(reads_since "$MG2" | head -1)"
+assert_contains "... and the coverage is full" "COVERAGE:900/900" "$(show_of "$RH2")"
+notes_meta
+assert_contains "... while the list is unchanged" "|through=eof|" "$NOTES"
+if [[ "$(id -u)" == 0 ]]; then
+    echo "SKIP: g1m's unwritable case needs a directory root cannot write"
+else
+rm -f "$LEDGER2"
+ITEMS_G="$(cd "$S" && "$WR" list | wc -l | tr -d ' ')"
+chmod a-w "$AITASKS_FROZEN_DIR/$RH2"
+coverage_gate
+chmod u+w "$AITASKS_FROZEN_DIR/$RH2"
+assert_eq "a ledger that cannot be written: the gate stops" "stop/ledger" "$GATE/$READ_STOP"
+assert_contains "... before any proposal: no review recorded" "REVIEWED:no" "$(show_of "$RH2")"
+assert_eq "... and no item written" "$ITEMS_G" "$(cd "$S" && "$WR" list | wc -l | tr -d ' ')"
+fi
+
+echo "--- g1n: ranges stay separate: a merged one can exceed retain's limit"
+"$AIT_PYTHON" - "$TMP/wide.txt" <<'PY'
+import sys
+open(sys.argv[1], "w").write("".join(f"TODO: part {k} of the long note".ljust(23000) + "\n" for k in (1, 2, 3)))
+PY
+RW="$(mk_record "$S" "$TMP/wide.txt" agent-pick-79 79)"
+bind_rec "$RW"
+run_example "$SKILL" focus-harvest
+read_noted 1 none
+assert_eq "the wide capture is read and noted to eof" "" "$NOTE_STOP"
+notes_meta
+fold_all "$(nf count)"
+assert_eq "three findings, one range each" "L1-L1 L2-L2 L3-L3" \
+    "$(sed -n 's/^FINDING:[0-9]*|\([^|]*\)|.*/\1/p' <<<"$FOLD_ROWS" | tr '\n' ' ' | sed 's/ $//')"
+NR=0
+for k in 1 2 3; do
+    export SX_RANGE="$k-$k"
+    run_example "$SKILL" focus-retain
+    [[ -n "$(pointer_of "$OUT")" ]] && NR=$((NR + 1))
+done
+assert_eq "each range is retained on its own" "3" "$NR"
+export SX_RANGE=1-3
+run_example "$SKILL" focus-retain
+assert_contains "control: the merged range is too large to retain" "too_large|" "$OUT"
+assert_contains "... against the 65536-byte limit" "|65536" "$OUT"
+
+echo "--- g1o: retain refuses bytes the chunk read and the note accepted"
+printf 'TODO: rotate the key\0now\n' > "$TMP/nul.txt"
+RU="$(mk_record "$S" "$TMP/nul.txt" agent-pick-80 80)"
+bind_rec "$RU"
+run_example "$SKILL" focus-harvest
+read_noted 1 none
+assert_eq "a line holding a NUL byte is read and noted to eof" "" "$NOTE_STOP"
+notes_meta
+assert_contains "... with its finding saved" "|through=eof|count=1|" "$NOTES"
+export SX_RANGE=1-1
+run_example "$SKILL" focus-retain
+assert_contains "the approved range is refused: a failed write, never a changed range" "nul|L1" "$OUT"
+assert_eq "... and no pointer exists for an item to carry" "" "$(pointer_of "$OUT")"
+
 # =============================================================================
 echo "=== m: each check is red against a broken copy ==="
 mutant() { cp "$SKILL" "$TMP/m.md"; "$AIT_PYTHON" -c "$1" "$TMP/m.md"; }
@@ -1308,6 +2017,11 @@ assert_eq "r: a documented code the TUI does not type is reported" "STALE_DOC_CO
 mutant 'import sys,re; p=sys.argv[1]; s=open(p).read(); open(p,"w").write(re.sub(r"<!-- sitrep-example:focus-complete -->.*?<!-- /sitrep-example -->\n","",s,count=1,flags=re.S))'
 assert_eq "g: a removed focus-complete example is reported" "NO_EXAMPLE:focus-complete" \
     "$(example "$TMP/m.md" focus-complete)"
+mutant 'import sys,re; p=sys.argv[1]; s=open(p).read(); open(p,"w").write(re.sub(r"<!-- sitrep-example:focus-note -->.*?<!-- /sitrep-example -->\n","",s,count=1,flags=re.S))'
+assert_eq "g: a removed focus-note example is reported" "NO_EXAMPLE:focus-note" \
+    "$(example "$TMP/m.md" focus-note)"
+assert_eq "... while its no-findings sibling is still there" "yes" \
+    "$([[ "$(example "$TMP/m.md" focus-note-none)" != NO_EXAMPLE:* ]] && echo yes || echo no)"
 mutant 'import sys; p=sys.argv[1]; s=open(p).read(); open(p,"w").write(s.replace("aitask_sitrep.sh focus show","aitask_sitrep.sh focsu show",1))'
 assert_contains "b: an unknown focus verb is reported" "UNKNOWN_VERB:aitask_sitrep.sh:focsu" \
     "$(check_verbs "$TMP/m.md")"
