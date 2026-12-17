@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 1913
+implemented_with: claudecode/opus5_5
 created_at: 2026-10-08 23:19
-updated_at: 2026-12-16 19:33
+updated_at: 2026-12-17 15:25
 ---
 
 ## Problem
@@ -230,3 +231,8 @@ record. Candidates to evaluate in planning (not decisions):
 - Also relevant: the task window name → task id mapping
   (`monitor_core.task_id_from_window_name`), the session → project-root mapping
   (see t1922 for a discovery bug there), and `TaskInfoCache` freshness rules.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-17T13:25:41Z status=pass attempt=1 type=human
