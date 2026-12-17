@@ -773,3 +773,18 @@ The engine scope below moved to aitasks_go#t63 and is quoted for reference only.
 > | 6. status:
 > |    - Plain `onboard status` prints `FINISH_PRELIM:...|check not run`, never `ready`.
 > |    - `onboard status --check` runs finish's own green test and may print `FINISH_GATE:ready`.
+
+> **✉ note:t63_2** id=2026-12-17T20:22:51Z.7a2ab35e3dd4722eb85f0ec1 from=aitasks_go#t63_2 from_verified=yes at=2026-12-17T20:22:51Z base=3caeff61841cfacc7f9f6086a4f5672894cf37d7 base_branch=main dirty=yes host=omg16
+>
+> | Advisory from aitasks_go t63_2 (M6.2 onboard seed) — proposal deviations decided in its reality check, for the M6 proposal/doc pass. Designed as planned; confirm against the landed aitasks_go tree.
+> | 
+> | 1. M6.2 split: `--per-unit` coverage runs (incl. go -coverprofile) moved to aitasks_go t63_6. t63_2 does `--coverage-report` (coverage.py contexts, LCOV TN:, plugin {test, covers} JSONL).
+> | 2. Coverage import is ADDITIVE by default; retraction needs `--coverage-replace [--coverage-scope <glob>]` (a report is declared complete for the tests it mentions, within the source scope). Pairs need positive execution (LCOV DA hits>0).
+> | 3. `conventions:` grammar defined: `{test, source}`, one `<x>` capture in test (`[^/]+`), source template with `<x>`/`<dir>`; defaults per runner kind in `seed.DefaultConventions()`.
+> | 4. Helper fan-in: threshold max(ceil(helper_fanin × n), 10) — the floor of 10 avoids every source being a helper in small runners; fan-in counts only static:invocation/static:import (Go static:package would otherwise make whole packages helpers). A helper_roots glob removes every pair.
+> | 5. The proposal's Kotlin helper root `**/src/test/**` is absent from the M2.1 helper_roots default.
+> | 6. plan origin: reads only the explain cache; absent cache prints `SEED_SKIPPED:plan|no-cache`; plan never retracts.
+> | 7. Caps: a cochange/plan group naming > 50 universe paths is skipped (SEED_GROUP_SKIPPED); a convention with > 3 candidate sources is skipped (SEED_AMBIGUOUS).
+> | 8. `--apply` merges rows (never replaces, never removes): foreign origins (observed, agent:*) and verdicts are kept; seeder origins are refreshed/retracted only inside an authority scope; a row left without origins becomes `origin: [superseded]`, confidence 0. `--apply` is bound to its preview (a changed seeded.yaml → exit 75, re-run).
+> | 9. `--json` prints one object; `--out <f>` requires `--json`, writes atomically, prints WROTE:<f>.
+> | 10. Line formats defined beyond SEED/SEED_READS/SEED_HISTORY: SEED_UNIVERSE, SEED_GROUPS, SEED_SKIPPED, SEED_HELPER, SEED_RETRACTED, SEED_NONAUTHORITATIVE, SEED_SHADOWED, SEED_REJECTED, SEED_INELIGIBLE, SEED_UNATTRIBUTED, SEED_AMBIGUOUS, SEED_GROUP_SKIPPED, SEED_KIND, SEED_BATCH_NO, SEED_MEMBER, SEED_AXIS, SEED_SUMMARY, SEED_APPLIED.
