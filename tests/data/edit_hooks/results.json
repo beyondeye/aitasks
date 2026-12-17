@@ -1,0 +1,953 @@
+{
+ "call_ms": {
+  "claude": {
+   "broken": {
+    "max": 13,
+    "n": 3,
+    "p50": 13,
+    "p95": 13
+   },
+   "off": {
+    "max": 19,
+    "n": 3,
+    "p50": 17,
+    "p95": 19
+   },
+   "on": {
+    "max": 91,
+    "n": 9,
+    "p50": 84,
+    "p95": 91
+   },
+   "slow": {
+    "max": 2032,
+    "n": 3,
+    "p50": 2031,
+    "p95": 2032
+   }
+  },
+  "codex": {
+   "broken": {
+    "max": 52,
+    "n": 3,
+    "p50": 47,
+    "p95": 52
+   },
+   "off": {
+    "max": 75,
+    "n": 3,
+    "p50": 48,
+    "p95": 75
+   },
+   "on": {
+    "max": 251,
+    "n": 9,
+    "p50": 117,
+    "p95": 251
+   },
+   "slow": {
+    "max": 6124,
+    "n": 1,
+    "p50": 6124,
+    "p95": 6124
+   }
+  }
+ },
+ "candidates": [
+  {
+   "agent": "claude",
+   "correct": 13,
+   "end_to_end": [
+    "canary-claude-234723",
+    "destinations-claude-235313",
+    "operations-claude-235050",
+    "resume_a-claude-235618",
+    "subagent-claude-000510",
+    "switch-claude-000554",
+    "switch-claude-235039"
+   ],
+   "mode": "headless",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: correlated_stale",
+    "names the old task on stale evidence"
+   ],
+   "rule": "both",
+   "tool": "Edit",
+   "version": "2.1.348",
+   "withheld": 15,
+   "withheld_rightly": 5,
+   "wrong": 2
+  },
+  {
+   "agent": "claude",
+   "correct": 7,
+   "end_to_end": [
+    "switch_tui-claude-000503",
+    "tui1-claude-235830",
+    "tui2-claude-000448",
+    "tui3-claude-000458"
+   ],
+   "mode": "interactive",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: correlated_stale",
+    "names the old task on stale evidence"
+   ],
+   "rule": "both",
+   "tool": "Edit",
+   "version": "2.1.348",
+   "withheld": 2,
+   "withheld_rightly": 0,
+   "wrong": 1
+  },
+  {
+   "agent": "claude",
+   "correct": 13,
+   "end_to_end": [
+    "canary-claude-234723",
+    "destinations-claude-235313",
+    "operations-claude-235050",
+    "resume_a-claude-235618",
+    "subagent-claude-000510",
+    "switch-claude-000554",
+    "switch-claude-235039"
+   ],
+   "mode": "headless",
+   "qualifies": true,
+   "reasons": [],
+   "rule": "both_fetched",
+   "tool": "Edit",
+   "version": "2.1.348",
+   "withheld": 17,
+   "withheld_rightly": 5,
+   "wrong": 0
+  },
+  {
+   "agent": "claude",
+   "correct": 7,
+   "end_to_end": [
+    "switch_tui-claude-000503",
+    "tui1-claude-235830",
+    "tui2-claude-000448",
+    "tui3-claude-000458"
+   ],
+   "mode": "interactive",
+   "qualifies": true,
+   "reasons": [],
+   "rule": "both_fetched",
+   "tool": "Edit",
+   "version": "2.1.348",
+   "withheld": 3,
+   "withheld_rightly": 0,
+   "wrong": 0
+  },
+  {
+   "agent": "claude",
+   "correct": 21,
+   "end_to_end": [
+    "canary-claude-234723",
+    "destinations-claude-235313",
+    "manual-claude-235415",
+    "nested_other-claude-000815",
+    "nested_other-claude-235538",
+    "nested_same-claude-000753",
+    "nested_same-claude-235442",
+    "operations-claude-235050",
+    "resume_a-claude-235618",
+    "resume_b-claude-235618",
+    "subagent-claude-000510",
+    "switch-claude-000554",
+    "switch-claude-235039"
+   ],
+   "mode": "headless",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: correlated_stale, delayed_callback",
+    "names the old task on stale evidence"
+   ],
+   "rule": "lock",
+   "tool": "Edit",
+   "version": "2.1.348",
+   "withheld": 7,
+   "withheld_rightly": 5,
+   "wrong": 2
+  },
+  {
+   "agent": "claude",
+   "correct": 8,
+   "end_to_end": [
+    "switch_tui-claude-000503",
+    "tui1-claude-235830",
+    "tui2-claude-000448",
+    "tui3-claude-000458"
+   ],
+   "mode": "interactive",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: correlated_stale, delayed_callback",
+    "names the old task on stale evidence"
+   ],
+   "rule": "lock",
+   "tool": "Edit",
+   "version": "2.1.348",
+   "withheld": 1,
+   "withheld_rightly": 0,
+   "wrong": 1
+  },
+  {
+   "agent": "claude",
+   "correct": 23,
+   "end_to_end": [
+    "canary-claude-234723",
+    "destinations-claude-235313",
+    "manual-claude-235415",
+    "nested_other-claude-000815",
+    "nested_other-claude-235538",
+    "nested_same-claude-000753",
+    "nested_same-claude-235442",
+    "operations-claude-235050",
+    "resume_a-claude-235618",
+    "resume_b-claude-235618",
+    "subagent-claude-000510",
+    "switch-claude-000554",
+    "switch-claude-235039"
+   ],
+   "mode": "headless",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: delayed_callback"
+   ],
+   "rule": "lock_fetched",
+   "tool": "Edit",
+   "version": "2.1.348",
+   "withheld": 7,
+   "withheld_rightly": 5,
+   "wrong": 0
+  },
+  {
+   "agent": "claude",
+   "correct": 9,
+   "end_to_end": [
+    "switch_tui-claude-000503",
+    "tui1-claude-235830",
+    "tui2-claude-000448",
+    "tui3-claude-000458"
+   ],
+   "mode": "interactive",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: delayed_callback"
+   ],
+   "rule": "lock_fetched",
+   "tool": "Edit",
+   "version": "2.1.348",
+   "withheld": 1,
+   "withheld_rightly": 0,
+   "wrong": 0
+  },
+  {
+   "agent": "claude",
+   "correct": 13,
+   "end_to_end": [
+    "canary-claude-234723",
+    "destinations-claude-235313",
+    "operations-claude-235050",
+    "resume_a-claude-235618",
+    "subagent-claude-000510",
+    "switch-claude-000554",
+    "switch-claude-235039"
+   ],
+   "mode": "headless",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: both_held, correlated_stale, nested_same, released, switch",
+    "names the old task on stale evidence"
+   ],
+   "rule": "session",
+   "tool": "Edit",
+   "version": "2.1.348",
+   "withheld": 9,
+   "withheld_rightly": 3,
+   "wrong": 8
+  },
+  {
+   "agent": "claude",
+   "correct": 7,
+   "end_to_end": [
+    "switch_tui-claude-000503",
+    "tui1-claude-235830",
+    "tui2-claude-000448",
+    "tui3-claude-000458"
+   ],
+   "mode": "interactive",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: both_held, correlated_stale, nested_same, released, switch",
+    "names the old task on stale evidence"
+   ],
+   "rule": "session",
+   "tool": "Edit",
+   "version": "2.1.348",
+   "withheld": 0,
+   "withheld_rightly": 0,
+   "wrong": 3
+  },
+  {
+   "agent": "claude",
+   "correct": 3,
+   "end_to_end": [
+    "operations-claude-235050"
+   ],
+   "mode": "headless",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: correlated_stale",
+    "names the old task on stale evidence",
+    "1 end-to-end sessions over 1 tasks, needs 3"
+   ],
+   "rule": "both",
+   "tool": "Write",
+   "version": "2.1.348",
+   "withheld": 0,
+   "withheld_rightly": 0,
+   "wrong": 0
+  },
+  {
+   "agent": "claude",
+   "correct": 3,
+   "end_to_end": [
+    "tui1-claude-235830",
+    "tui2-claude-000448",
+    "tui3-claude-000458"
+   ],
+   "mode": "interactive",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: correlated_stale",
+    "names the old task on stale evidence"
+   ],
+   "rule": "both",
+   "tool": "Write",
+   "version": "2.1.348",
+   "withheld": 0,
+   "withheld_rightly": 0,
+   "wrong": 0
+  },
+  {
+   "agent": "claude",
+   "correct": 3,
+   "end_to_end": [
+    "operations-claude-235050"
+   ],
+   "mode": "headless",
+   "qualifies": false,
+   "reasons": [
+    "1 end-to-end sessions over 1 tasks, needs 3"
+   ],
+   "rule": "both_fetched",
+   "tool": "Write",
+   "version": "2.1.348",
+   "withheld": 0,
+   "withheld_rightly": 0,
+   "wrong": 0
+  },
+  {
+   "agent": "claude",
+   "correct": 3,
+   "end_to_end": [
+    "tui1-claude-235830",
+    "tui2-claude-000448",
+    "tui3-claude-000458"
+   ],
+   "mode": "interactive",
+   "qualifies": true,
+   "reasons": [],
+   "rule": "both_fetched",
+   "tool": "Write",
+   "version": "2.1.348",
+   "withheld": 0,
+   "withheld_rightly": 0,
+   "wrong": 0
+  },
+  {
+   "agent": "claude",
+   "correct": 3,
+   "end_to_end": [
+    "operations-claude-235050"
+   ],
+   "mode": "headless",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: correlated_stale, delayed_callback",
+    "names the old task on stale evidence",
+    "1 end-to-end sessions over 1 tasks, needs 3"
+   ],
+   "rule": "lock",
+   "tool": "Write",
+   "version": "2.1.348",
+   "withheld": 0,
+   "withheld_rightly": 0,
+   "wrong": 0
+  },
+  {
+   "agent": "claude",
+   "correct": 3,
+   "end_to_end": [
+    "tui1-claude-235830",
+    "tui2-claude-000448",
+    "tui3-claude-000458"
+   ],
+   "mode": "interactive",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: correlated_stale, delayed_callback",
+    "names the old task on stale evidence"
+   ],
+   "rule": "lock",
+   "tool": "Write",
+   "version": "2.1.348",
+   "withheld": 0,
+   "withheld_rightly": 0,
+   "wrong": 0
+  },
+  {
+   "agent": "claude",
+   "correct": 3,
+   "end_to_end": [
+    "operations-claude-235050"
+   ],
+   "mode": "headless",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: delayed_callback",
+    "1 end-to-end sessions over 1 tasks, needs 3"
+   ],
+   "rule": "lock_fetched",
+   "tool": "Write",
+   "version": "2.1.348",
+   "withheld": 0,
+   "withheld_rightly": 0,
+   "wrong": 0
+  },
+  {
+   "agent": "claude",
+   "correct": 3,
+   "end_to_end": [
+    "tui1-claude-235830",
+    "tui2-claude-000448",
+    "tui3-claude-000458"
+   ],
+   "mode": "interactive",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: delayed_callback"
+   ],
+   "rule": "lock_fetched",
+   "tool": "Write",
+   "version": "2.1.348",
+   "withheld": 0,
+   "withheld_rightly": 0,
+   "wrong": 0
+  },
+  {
+   "agent": "claude",
+   "correct": 3,
+   "end_to_end": [
+    "operations-claude-235050"
+   ],
+   "mode": "headless",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: both_held, correlated_stale, nested_same, released, switch",
+    "names the old task on stale evidence",
+    "1 end-to-end sessions over 1 tasks, needs 3"
+   ],
+   "rule": "session",
+   "tool": "Write",
+   "version": "2.1.348",
+   "withheld": 0,
+   "withheld_rightly": 0,
+   "wrong": 0
+  },
+  {
+   "agent": "claude",
+   "correct": 3,
+   "end_to_end": [
+    "tui1-claude-235830",
+    "tui2-claude-000448",
+    "tui3-claude-000458"
+   ],
+   "mode": "interactive",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: both_held, correlated_stale, nested_same, released, switch",
+    "names the old task on stale evidence"
+   ],
+   "rule": "session",
+   "tool": "Write",
+   "version": "2.1.348",
+   "withheld": 0,
+   "withheld_rightly": 0,
+   "wrong": 0
+  },
+  {
+   "agent": "codex",
+   "correct": 22,
+   "end_to_end": [
+    "canary-codex-234756",
+    "destinations-codex-235654",
+    "nested_other-codex-235549",
+    "nested_same-codex-000805",
+    "operations-codex-235143",
+    "operations-codex-235340",
+    "resume_a-codex-235628",
+    "switch-codex-000726",
+    "switch-codex-235128"
+   ],
+   "mode": "headless",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: correlated_stale",
+    "names the old task on stale evidence"
+   ],
+   "rule": "both",
+   "tool": "apply_patch",
+   "version": "0.178.0",
+   "withheld": 13,
+   "withheld_rightly": 5,
+   "wrong": 2
+  },
+  {
+   "agent": "codex",
+   "correct": 10,
+   "end_to_end": [
+    "switch_tui-codex-000629",
+    "tui1-codex-000428",
+    "tui2-codex-000603",
+    "tui3-codex-000616"
+   ],
+   "mode": "interactive",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: correlated_stale",
+    "names the old task on stale evidence"
+   ],
+   "rule": "both",
+   "tool": "apply_patch",
+   "version": "0.178.0",
+   "withheld": 2,
+   "withheld_rightly": 0,
+   "wrong": 1
+  },
+  {
+   "agent": "codex",
+   "correct": 22,
+   "end_to_end": [
+    "canary-codex-234756",
+    "destinations-codex-235654",
+    "nested_other-codex-235549",
+    "nested_same-codex-000805",
+    "operations-codex-235143",
+    "operations-codex-235340",
+    "resume_a-codex-235628",
+    "switch-codex-000726",
+    "switch-codex-235128"
+   ],
+   "mode": "headless",
+   "qualifies": true,
+   "reasons": [],
+   "rule": "both_fetched",
+   "tool": "apply_patch",
+   "version": "0.178.0",
+   "withheld": 15,
+   "withheld_rightly": 5,
+   "wrong": 0
+  },
+  {
+   "agent": "codex",
+   "correct": 10,
+   "end_to_end": [
+    "switch_tui-codex-000629",
+    "tui1-codex-000428",
+    "tui2-codex-000603",
+    "tui3-codex-000616"
+   ],
+   "mode": "interactive",
+   "qualifies": true,
+   "reasons": [],
+   "rule": "both_fetched",
+   "tool": "apply_patch",
+   "version": "0.178.0",
+   "withheld": 3,
+   "withheld_rightly": 0,
+   "wrong": 0
+  },
+  {
+   "agent": "codex",
+   "correct": 28,
+   "end_to_end": [
+    "canary-codex-234756",
+    "destinations-codex-235654",
+    "manual-codex-235422",
+    "nested_other-codex-235549",
+    "nested_same-codex-000805",
+    "nested_same-codex-000926",
+    "nested_same-codex-235452",
+    "operations-codex-235143",
+    "operations-codex-235340",
+    "resume_a-codex-235628",
+    "resume_b-codex-235628",
+    "switch-codex-000726",
+    "switch-codex-235128"
+   ],
+   "mode": "headless",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: correlated_stale, delayed_callback",
+    "names the old task on stale evidence"
+   ],
+   "rule": "lock",
+   "tool": "apply_patch",
+   "version": "0.178.0",
+   "withheld": 7,
+   "withheld_rightly": 5,
+   "wrong": 2
+  },
+  {
+   "agent": "codex",
+   "correct": 11,
+   "end_to_end": [
+    "switch_tui-codex-000629",
+    "tui1-codex-000428",
+    "tui2-codex-000603",
+    "tui3-codex-000616"
+   ],
+   "mode": "interactive",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: correlated_stale, delayed_callback",
+    "names the old task on stale evidence"
+   ],
+   "rule": "lock",
+   "tool": "apply_patch",
+   "version": "0.178.0",
+   "withheld": 1,
+   "withheld_rightly": 0,
+   "wrong": 1
+  },
+  {
+   "agent": "codex",
+   "correct": 30,
+   "end_to_end": [
+    "canary-codex-234756",
+    "destinations-codex-235654",
+    "manual-codex-235422",
+    "nested_other-codex-235549",
+    "nested_same-codex-000805",
+    "nested_same-codex-000926",
+    "nested_same-codex-235452",
+    "operations-codex-235143",
+    "operations-codex-235340",
+    "resume_a-codex-235628",
+    "resume_b-codex-235628",
+    "switch-codex-000726",
+    "switch-codex-235128"
+   ],
+   "mode": "headless",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: delayed_callback"
+   ],
+   "rule": "lock_fetched",
+   "tool": "apply_patch",
+   "version": "0.178.0",
+   "withheld": 7,
+   "withheld_rightly": 5,
+   "wrong": 0
+  },
+  {
+   "agent": "codex",
+   "correct": 12,
+   "end_to_end": [
+    "switch_tui-codex-000629",
+    "tui1-codex-000428",
+    "tui2-codex-000603",
+    "tui3-codex-000616"
+   ],
+   "mode": "interactive",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: delayed_callback"
+   ],
+   "rule": "lock_fetched",
+   "tool": "apply_patch",
+   "version": "0.178.0",
+   "withheld": 1,
+   "withheld_rightly": 0,
+   "wrong": 0
+  },
+  {
+   "agent": "codex",
+   "correct": 22,
+   "end_to_end": [
+    "canary-codex-234756",
+    "destinations-codex-235654",
+    "nested_other-codex-235549",
+    "nested_same-codex-000805",
+    "operations-codex-235143",
+    "operations-codex-235340",
+    "resume_a-codex-235628",
+    "switch-codex-000726",
+    "switch-codex-235128"
+   ],
+   "mode": "headless",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: both_held, correlated_stale, nested_other, nested_same, released, switch",
+    "names the old task on stale evidence"
+   ],
+   "rule": "session",
+   "tool": "apply_patch",
+   "version": "0.178.0",
+   "withheld": 5,
+   "withheld_rightly": 1,
+   "wrong": 10
+  },
+  {
+   "agent": "codex",
+   "correct": 10,
+   "end_to_end": [
+    "switch_tui-codex-000629",
+    "tui1-codex-000428",
+    "tui2-codex-000603",
+    "tui3-codex-000616"
+   ],
+   "mode": "interactive",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: both_held, correlated_stale, nested_other, nested_same, released, switch",
+    "names the old task on stale evidence"
+   ],
+   "rule": "session",
+   "tool": "apply_patch",
+   "version": "0.178.0",
+   "withheld": 0,
+   "withheld_rightly": 0,
+   "wrong": 3
+  },
+  {
+   "agent": "opencode",
+   "correct": 0,
+   "end_to_end": [],
+   "mode": "headless",
+   "qualifies": false,
+   "reasons": [
+    "0 end-to-end sessions over 0 tasks, needs 3",
+    "never names a task"
+   ],
+   "rule": "both",
+   "tool": "patch",
+   "version": "2.5.1",
+   "withheld": 27,
+   "withheld_rightly": 2,
+   "wrong": 0
+  },
+  {
+   "agent": "opencode",
+   "correct": 0,
+   "end_to_end": [],
+   "mode": "headless",
+   "qualifies": false,
+   "reasons": [
+    "0 end-to-end sessions over 0 tasks, needs 3",
+    "never names a task"
+   ],
+   "rule": "both_fetched",
+   "tool": "patch",
+   "version": "2.5.1",
+   "withheld": 27,
+   "withheld_rightly": 2,
+   "wrong": 0
+  },
+  {
+   "agent": "opencode",
+   "correct": 22,
+   "end_to_end": [
+    "destinations-opencode-235711",
+    "manual-opencode-235433",
+    "nested_other-opencode-235605",
+    "nested_same-opencode-235509",
+    "operations-opencode-235235",
+    "resume_a-opencode-235643",
+    "resume_b-opencode-235643",
+    "switch-opencode-235215"
+   ],
+   "mode": "headless",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: correlated_stale, delayed_callback",
+    "names the old task on stale evidence"
+   ],
+   "rule": "lock",
+   "tool": "patch",
+   "version": "2.5.1",
+   "withheld": 4,
+   "withheld_rightly": 2,
+   "wrong": 1
+  },
+  {
+   "agent": "opencode",
+   "correct": 23,
+   "end_to_end": [
+    "destinations-opencode-235711",
+    "manual-opencode-235433",
+    "nested_other-opencode-235605",
+    "nested_same-opencode-235509",
+    "operations-opencode-235235",
+    "resume_a-opencode-235643",
+    "resume_b-opencode-235643",
+    "switch-opencode-235215"
+   ],
+   "mode": "headless",
+   "qualifies": false,
+   "reasons": [
+    "names a wrong task: delayed_callback"
+   ],
+   "rule": "lock_fetched",
+   "tool": "patch",
+   "version": "2.5.1",
+   "withheld": 4,
+   "withheld_rightly": 2,
+   "wrong": 0
+  },
+  {
+   "agent": "opencode",
+   "correct": 0,
+   "end_to_end": [],
+   "mode": "headless",
+   "qualifies": false,
+   "reasons": [
+    "0 end-to-end sessions over 0 tasks, needs 3",
+    "never names a task"
+   ],
+   "rule": "session",
+   "tool": "patch",
+   "version": "2.5.1",
+   "withheld": 27,
+   "withheld_rightly": 2,
+   "wrong": 0
+  }
+ ],
+ "guard_changes": [],
+ "handler_ms": {
+  "max": 71.29,
+  "n": 124,
+  "p50": 22.35,
+  "p95": 34.23
+ },
+ "identity_events": {
+  "noop_reported": 3,
+  "reported": 116,
+  "silent": 3,
+  "untested": 1
+ },
+ "levels": {
+  "fetched": {
+   "confirmed": {
+    "right": 55,
+    "task_missed": 0,
+    "wrong": 0,
+    "wrong_induced": 0
+   },
+   "probable": {
+    "right": 41,
+    "task_missed": 0,
+    "wrong": 0,
+    "wrong_induced": 0
+   },
+   "unattributed": {
+    "right": 12,
+    "task_missed": 8,
+    "wrong": 0,
+    "wrong_induced": 0
+   }
+  },
+  "local": {
+   "confirmed": {
+    "right": 55,
+    "task_missed": 0,
+    "wrong": 0,
+    "wrong_induced": 6
+   },
+   "probable": {
+    "right": 34,
+    "task_missed": 0,
+    "wrong": 0,
+    "wrong_induced": 1
+   },
+   "unattributed": {
+    "right": 12,
+    "task_missed": 8,
+    "wrong": 0,
+    "wrong_induced": 0
+   }
+  }
+ },
+ "live_trials": 54,
+ "synthetic_ms": {
+  "fetched": {
+   "destination": {
+    "p50": 2.76,
+    "p95": 3.85
+   },
+   "lock_fetched": {
+    "p50": 11.34,
+    "p95": 15.39
+   },
+   "lock_local": {
+    "p50": 4.07,
+    "p95": 5.23
+   },
+   "n": 200,
+   "p50": 59.77,
+   "p95": 86.46,
+   "session": {
+    "p50": 0.05,
+    "p95": 0.07
+   }
+  },
+  "local": {
+   "destination": {
+    "p50": 2.74,
+    "p95": 4.4
+   },
+   "lock_fetched": {
+    "p50": 0.0,
+    "p95": 0.0
+   },
+   "lock_local": {
+    "p50": 3.88,
+    "p95": 5.71
+   },
+   "n": 200,
+   "p50": 45.95,
+   "p95": 76.65,
+   "session": {
+    "p50": 0.05,
+    "p95": 0.07
+   }
+  },
+  "noop": {
+   "n": 200,
+   "p50": 8.97,
+   "p95": 10.81
+  }
+ },
+ "turns": {
+  "claude": 25,
+  "codex": 28,
+  "opencode": 12,
+  "total": 65
+ }
+}

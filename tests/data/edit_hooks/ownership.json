@@ -1,0 +1,308 @@
+{
+ "ownership": [
+  {
+   "case": "claimed",
+   "named": {
+    "lock": "201_31",
+    "lock_fetched": "201_31",
+    "lock_history": "201_31",
+    "record": "201_31",
+    "record_at_edit": "201_31"
+   },
+   "reachable": true,
+   "verdict": {
+    "lock": "correct",
+    "lock_fetched": "correct",
+    "lock_history": "correct",
+    "record": "correct",
+    "record_at_edit": "correct"
+   },
+   "want": "201_31"
+  },
+  {
+   "case": "released",
+   "named": {
+    "lock": "",
+    "lock_fetched": "",
+    "lock_history": "",
+    "record": "",
+    "record_at_edit": ""
+   },
+   "reachable": true,
+   "verdict": {
+    "lock": "withheld",
+    "lock_fetched": "withheld",
+    "lock_history": "withheld",
+    "record": "withheld",
+    "record_at_edit": "withheld"
+   },
+   "want": ""
+  },
+  {
+   "case": "switched",
+   "named": {
+    "lock": "201_32",
+    "lock_fetched": "201_32",
+    "lock_history": "201_32",
+    "record": "201_32",
+    "record_at_edit": "201_32"
+   },
+   "reachable": true,
+   "verdict": {
+    "lock": "correct",
+    "lock_fetched": "correct",
+    "lock_history": "correct",
+    "record": "correct",
+    "record_at_edit": "correct"
+   },
+   "want": "201_32"
+  },
+  {
+   "case": "lookup_after_switch",
+   "named": {
+    "lock": "201_32",
+    "lock_fetched": "201_32",
+    "lock_history": "201_31",
+    "record": "201_32",
+    "record_at_edit": "201_31"
+   },
+   "reachable": true,
+   "verdict": {
+    "lock": "wrong",
+    "lock_fetched": "wrong",
+    "lock_history": "correct",
+    "record": "wrong",
+    "record_at_edit": "correct"
+   },
+   "want": "201_31"
+  },
+  {
+   "case": "local_ref_rewound",
+   "named": {
+    "lock": "201_31",
+    "lock_fetched": "201_32",
+    "lock_history": "201_32",
+    "record": "201_32",
+    "record_at_edit": "201_32"
+   },
+   "reachable": false,
+   "verdict": {
+    "lock": "wrong",
+    "lock_fetched": "correct",
+    "lock_history": "correct",
+    "record": "correct",
+    "record_at_edit": "correct"
+   },
+   "want": "201_32"
+  },
+  {
+   "case": "two_claims_held",
+   "named": {
+    "lock": "",
+    "lock_fetched": "",
+    "lock_history": "",
+    "record": "",
+    "record_at_edit": ""
+   },
+   "reachable": true,
+   "verdict": {
+    "lock": "withheld",
+    "lock_fetched": "withheld",
+    "lock_history": "withheld",
+    "record": "withheld",
+    "record_at_edit": "withheld"
+   },
+   "want": "201_32"
+  },
+  {
+   "case": "nested_or_other_process",
+   "named": {
+    "lock": "",
+    "lock_fetched": "",
+    "lock_history": "",
+    "record": "",
+    "record_at_edit": ""
+   },
+   "reachable": true,
+   "verdict": {
+    "lock": "withheld",
+    "lock_fetched": "withheld",
+    "lock_history": "withheld",
+    "record": "withheld",
+    "record_at_edit": "withheld"
+   },
+   "want": ""
+  },
+  {
+   "case": "resumed_in_new_process",
+   "named": {
+    "lock": "201_31",
+    "lock_fetched": "201_31",
+    "lock_history": "201_31",
+    "record": "201_31",
+    "record_at_edit": "201_31"
+   },
+   "reachable": true,
+   "verdict": {
+    "lock": "correct",
+    "lock_fetched": "correct",
+    "lock_history": "correct",
+    "record": "correct",
+    "record_at_edit": "correct"
+   },
+   "want": "201_31"
+  },
+  {
+   "case": "old_process_after_resume",
+   "named": {
+    "lock": "",
+    "lock_fetched": "",
+    "lock_history": "",
+    "record": "",
+    "record_at_edit": ""
+   },
+   "reachable": true,
+   "verdict": {
+    "lock": "withheld",
+    "lock_fetched": "withheld",
+    "lock_history": "withheld",
+    "record": "withheld",
+    "record_at_edit": "withheld"
+   },
+   "want": ""
+  },
+  {
+   "case": "release_event_lost",
+   "named": {
+    "lock": "",
+    "lock_fetched": "",
+    "lock_history": "",
+    "record": "201_31",
+    "record_at_edit": "201_31"
+   },
+   "reachable": true,
+   "verdict": {
+    "lock": "withheld",
+    "lock_fetched": "withheld",
+    "lock_history": "withheld",
+    "record": "wrong",
+    "record_at_edit": "wrong"
+   },
+   "want": ""
+  },
+  {
+   "case": "release_event_lost_then_switch",
+   "named": {
+    "lock": "201_32",
+    "lock_fetched": "201_32",
+    "lock_history": "201_32",
+    "record": "",
+    "record_at_edit": ""
+   },
+   "reachable": true,
+   "verdict": {
+    "lock": "correct",
+    "lock_fetched": "correct",
+    "lock_history": "correct",
+    "record": "withheld",
+    "record_at_edit": "withheld"
+   },
+   "want": "201_32"
+  },
+  {
+   "case": "claim_event_lost",
+   "named": {
+    "lock": "201_31",
+    "lock_fetched": "201_31",
+    "lock_history": "201_31",
+    "record": "",
+    "record_at_edit": ""
+   },
+   "reachable": true,
+   "verdict": {
+    "lock": "correct",
+    "lock_fetched": "correct",
+    "lock_history": "correct",
+    "record": "withheld",
+    "record_at_edit": "withheld"
+   },
+   "want": "201_31"
+  },
+  {
+   "case": "released_from_another_clone",
+   "named": {
+    "lock": "201_31",
+    "lock_fetched": "",
+    "lock_history": "",
+    "record": "201_31",
+    "record_at_edit": "201_31"
+   },
+   "reachable": true,
+   "verdict": {
+    "lock": "wrong",
+    "lock_fetched": "withheld",
+    "lock_history": "withheld",
+    "record": "wrong",
+    "record_at_edit": "wrong"
+   },
+   "want": ""
+  },
+  {
+   "case": "same_after_any_local_fetch",
+   "named": {
+    "lock": "",
+    "lock_fetched": "",
+    "lock_history": "",
+    "record": "201_31",
+    "record_at_edit": "201_31"
+   },
+   "reachable": true,
+   "verdict": {
+    "lock": "withheld",
+    "lock_fetched": "withheld",
+    "lock_history": "withheld",
+    "record": "wrong",
+    "record_at_edit": "wrong"
+   },
+   "want": ""
+  },
+  {
+   "case": "late_lookup_after_a_slow_clock",
+   "named": {
+    "lock": "201_32",
+    "lock_fetched": "201_32",
+    "lock_history": "",
+    "record": "201_32",
+    "record_at_edit": "201_31"
+   },
+   "reachable": true,
+   "verdict": {
+    "lock": "wrong",
+    "lock_fetched": "wrong",
+    "lock_history": "withheld",
+    "record": "wrong",
+    "record_at_edit": "correct"
+   },
+   "want": "201_31"
+  },
+  {
+   "case": "same_process_ids_on_another_host",
+   "named": {
+    "lock": "",
+    "lock_fetched": "",
+    "lock_history": "",
+    "record": "",
+    "record_at_edit": ""
+   },
+   "reachable": true,
+   "verdict": {
+    "lock": "withheld",
+    "lock_fetched": "withheld",
+    "lock_history": "withheld",
+    "record": "withheld",
+    "record_at_edit": "withheld"
+   },
+   "want": ""
+  }
+ ]
+}

@@ -1,0 +1,21 @@
+{
+ "max_string": 160,
+ "sources": ["live", "synthetic"],
+ "trial_required": ["id", "agent", "version", "versions", "source", "model", "framework", "mode", "exit", "guard_changed", "operations", "calls", "events", "truth", "judged"],
+ "event_allowed": ["actor_is_pane", "agent", "at", "call", "chain", "destinations", "env", "error", "event", "evidence", "fields", "input_fields", "ms", "outcome", "path_source", "ref_unmoved", "response_fields", "rules", "session", "subagent", "tool"],
+ "words": ["absent", "after_nested", "apply_patch", "bool", "both", "both_fetched", "both_held", "broken",
+  "bypassed", "claim_event_lost", "claimed", "claude", "claude-haiku-5-5", "codex", "completed",
+  "correct", "correlated_stale", "create", "daemon_delivery", "dedicated", "delayed_callback",
+  "delete", "destination", "dict", "duplicate", "edit", "error", "failed", "fetch_failed",
+  "fetch_failure", "field", "framework_start", "go", "gpt-6-luna", "headless", "int", "interactive",
+  "late_lookup_after_a_slow_clock", "list", "live", "local_ref_rewound", "lock", "lock_fetched",
+  "lookup_after_switch", "manual_claimed", "manual_unclaimed", "missed", "mixed", "move",
+  "multi_file", "multi_tree", "nested_or_other_process", "nested_other", "nested_same", "no-go",
+  "none", "noop_edit", "noop_reported", "noop_write", "off", "old_process_after_resume", "opencode",
+  "overwrite", "partial", "patch", "patch_headers", "pid_reuse", "read", "refused",
+  "release_event_lost", "release_event_lost_then_switch", "released", "released_from_another_clone",
+  "replay", "reported", "resume_other_task", "resumed_in_new_process", "same_after_any_local_fetch",
+  "same_process_ids_on_another_host", "session", "shared", "silent", "slow", "str", "subagent",
+  "success", "switch", "switched", "symlink_edit", "synthetic", "two_claims_held", "unchanged",
+  "untested", "update", "withheld", "write", "wrong"]
+}
