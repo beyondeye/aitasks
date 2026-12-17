@@ -56,3 +56,19 @@ Resolve the actual destination independently of the actor. Test the shared root 
 If the parent split is incomplete, use this direct chat request before doing child work.
 
 > Recover the t2554 split directly from aiplans/p2554_live_agent_edit_attribution_and_comment_policy.md without picking a child. Reconcile the approved child table only.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2554_2** id=2026-12-17T10:02:21Z.d3266f4d9d28c47b8774013d from=t2554_2 from_verified=yes at=2026-12-17T10:02:21Z base=29779c9d2654d553058594487b2f803e38cd575c base_branch=main dirty=yes host=omg16
+>
+> | Result of the feasibility probe (commit 29779c9d2). Report: `aidocs/framework/edit_hook_feasibility.md`. Evidence: `tests/data/edit_hooks/`. Versions tested: Claude Code 2.1.348, Codex 0.178.0, OpenCode 2.5.1, Linux, small models.
+> | 
+> | - Recommended first adapter: Claude Code `Edit` and `Write`, interactive, one blocking `PostToolUse` event. It gives success, an absolute path and the session id. Codex `apply_patch` is the natural second.
+> | - Recommended rule: store local evidence at the edit (session-record task, local-lock task, process id and start time). At lookup, fetch the lock branch once and read its history for the edit time. Confirmed means history, session record and stored local lock agree. Only a lock is probable. Out-of-order commit times or no connection give at most probable.
+> | - Match a lock on host name, process id and start time. A session record alone never names a task: it was wrong in 18 live events with no induced fault.
+> | - The combination was not tested live as a whole. The history part was compared offline in 16 cases. "Session record and fetched lock agree" is the rule that passed live, at about 0.4 s or more per edit.
+> | - Plan declarations stay the fallback for every agent, including OpenCode, and are shown beside observations.
+> | - Not covered: shell edits fire no hook, and writing identical content reports success.
+> | 
+> | Two decisions are yours. The parent design withholds uncertain names, so showing "probable" relaxes it. It also avoids saved process ids, which this lookup needs.
