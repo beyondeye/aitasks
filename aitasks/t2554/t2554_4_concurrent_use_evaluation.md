@@ -54,3 +54,13 @@ Resolve the actual destination independently of the actor. Test the shared root 
 If the parent split is incomplete, use this direct chat request before doing child work.
 
 > Recover the t2554 split directly from aiplans/p2554_live_agent_edit_attribution_and_comment_policy.md without picking a child. Reconcile the approved child table only.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2554_2** id=2026-12-17T10:02:26Z.f8863ee56751d6e247e35821 from=t2554_2 from_verified=yes at=2026-12-17T10:02:26Z base=29779c9d2654d553058594487b2f803e38cd575c base_branch=main dirty=yes host=omg16
+>
+> | Two points for the field trial from t2554_2 (commit 29779c9d2, report `aidocs/framework/edit_hook_feasibility.md`).
+> | 
+> | - Measure hook cost with hooks on and off in the same launch mode. The probe's figures (Claude edit call 84 ms with the hook, 17 ms without; Codex 117 and 48 ms) compare interactive with headless runs, with 9 and 3 samples, so the difference does not isolate the hook.
+> | - Keep looking for wrong names. Only 13 live events came from the proposed mode, Claude interactive, so even a fairly frequent fault there could have gone unseen.
