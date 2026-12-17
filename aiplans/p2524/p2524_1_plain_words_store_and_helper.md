@@ -173,6 +173,13 @@ store does not use `relations_schema.normalize_plan`.
   1. `ARCHIVED` when the task file is not active (the scratchpad
      `task_is_active` rule).
   2. `EMPTY` when the text is empty, `TOO_LARGE` above 16 KiB.
+  2a. `BAD_TEXT:<why>` when the text carries Markdown structure that the
+     plain-text surfaces would show literally: `heading` (a line matching
+     `^ {0,3}#{1,6} `) or `fence` (a line starting with three backticks or
+     tildes). The full layout (fixed labels, no emphasis markers) is the
+     producers' rule, stated in the "Saved text layout" section below; the
+     store enforces only these two, so every writer (shadow, sitrep) is held
+     to them.
   3. `BAD_BASIS:<why>`, checked in this order:
      - `grammar`: the token is malformed;
      - `task`: the token's task id is not `<id>`;
@@ -287,6 +294,28 @@ reason exists, else `fresh`.
   `Static(Content(text))` or `markup=False`. Never as Rich markup or Markdown.
 - The stale mark names the reasons in plain words and says how to refresh:
   "open a shadow on the agent working this task (`e`) and type `>tr`".
+
+### Saved text layout (decided 2026-12-17, after the plan was approved)
+
+Every surface shows the saved text as plain text, so the text itself carries no
+Markdown. Every producer (shadow `>t`/`>tr`, sitrep) writes this layout:
+
+```
+Goal: <what this is trying to achieve, and why it is worth doing>
+
+What changes: <the visible difference for someone using it>
+
+Approach: <how the agent means to get there, as steps a non-expert can picture>
+```
+
+- One paragraph per label, the labels exactly as above, one blank line
+  between paragraphs. `Approach:` only when a plan was found.
+- No headings, no bold/italic markers, no bullets, no code fences, no hard
+  line wrapping (each surface wraps to its own width).
+- Not stored: the plan-source line, the progress paragraph and the follow-up
+  offers. The shadow prints those live around the saved text.
+- The store enforces only headings and fences (`BAD_TEXT`, above); the rest is
+  the producers' rule.
 
 ## Implementation steps
 
@@ -410,6 +439,10 @@ reason exists, else `fresh`.
     - in both cases `show` still returns the previous state (or `absent` on a
       first save), byte-identical;
   - save after archival returns `ARCHIVED`;
+  - **saved text layout:** a text containing `## Goal` → `BAD_TEXT:heading`;
+    a text containing a fenced block → `BAD_TEXT:fence`; a `#` inside a
+    paragraph (`issue #12`) and the labelled layout below are accepted. A
+    refused save writes nothing (`show` byte-identical);
   - a malformed record reads `unknown`;
   - a read across roots.
 

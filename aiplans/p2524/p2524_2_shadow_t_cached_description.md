@@ -53,6 +53,8 @@ under that default (`e`), and under Claude via `E`.
   1. `ARCHIVED` when the task file is not active (the scratchpad
      `task_is_active` rule).
   2. `EMPTY` when the text is empty, `TOO_LARGE` above 16 KiB.
+  2a. `BAD_TEXT:heading|fence` when the text holds a Markdown heading or a
+     code fence (see "Saved text layout" below).
   3. `BAD_BASIS:<why>`, checked in this order:
      - `grammar`: the token is malformed;
      - `task`: the token's task id is not `<id>`;
@@ -111,6 +113,41 @@ under that default (`e`), and under Claude via `E`.
 - Called at archival. Mirrors the scratchpad prune: an early exit before the
   lock when the root is missing, an own-root check, and only regular files are
   removed.
+
+## Saved text layout (decided 2026-12-17, after the parent plan was approved)
+
+Why: a GPT-6.3 Astra shadow, following the current `task-summarize.md`,
+produced a `## Task 2524 — …` heading, its own labels, bullets and a `———`
+separator. Once cached, that text is shown as plain text on the board, in
+trails and in the minimonitor: the `##` would appear literally, and the layout
+would differ with each agent. The same run also left out the required
+plan-source line, and its approach paragraph listed the task split instead of
+the approach.
+
+The stored text has exactly this layout:
+
+```
+Goal: <what this is trying to achieve, and why it is worth doing>
+
+What changes: <the visible difference for someone using it>
+
+Approach: <how the agent means to get there, as steps a non-expert can picture>
+```
+
+- One paragraph per label, labels exactly as above, one blank line between
+  paragraphs. `Approach:` only when a plan was found.
+- No headings, no bold/italic markers, no bullets, no code fences, no
+  separators, no hard line wrapping.
+- The shadow's printed answer is: the plan-source line (live) → the saved text
+  as read back by `show` (with its state and reasons) → the progress paragraph
+  (`Progress:`, live) → the follow-up offers line (live). Only the saved text
+  is stored.
+- `save` refuses a heading or a fence (`BAD_TEXT`). On `BAD_TEXT`, rewrite the
+  text once in the layout and save again; if it is refused again, follow the
+  unsaved-fallback rule ("Not saved — layout").
+- `task-summarize.md` step 3 and step 4 are rewritten to state this layout
+  (replacing "a few short paragraphs"), and step 2's plan-source line stays a
+  required, separate, live line.
 
 ## Implementation
 
@@ -321,6 +358,12 @@ Files:
      returns `fresh`.
 
   No abandonment question is asked at any step.
+
+- **saved text layout:** after a Codex (`e`) and a Claude (`E`) `>tr`, the
+  stored text (`show`) has the three labels, no `#` heading line, no `**`, no
+  bullets; the printed answer also has the plan-source line and a `Progress:`
+  paragraph that are not in the stored text. A fixture `save` of a text with a
+  `## ` line gets `BAD_TEXT:heading`.
 
 ## Risk
 

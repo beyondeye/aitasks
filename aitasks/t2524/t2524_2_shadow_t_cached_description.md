@@ -54,6 +54,15 @@ commit. The project's default shadow is Codex (`codeagent_config.json`:
   it, no save, say the plan is not visible from here. Otherwise write the
   paragraphs only from the `inputs` output, `save --basis`, read back.
 - The "roughly how far along" paragraph is never saved; it is generated live.
+- **Saved text layout (decided 2026-12-17):** the stored text is exactly
+  `Goal: …`, `What changes: …`, `Approach: …` (Approach only with a plan), one
+  paragraph each, plain text — no headings, emphasis markers, bullets, fences,
+  separators or hard wrapping. The plan-source line, the `Progress:` paragraph
+  and the follow-up offers are printed live and never stored. `save` refuses a
+  heading or fence with `BAD_TEXT`; rewrite once, else unsaved fallback.
+  Background: a GPT-6.3 Astra shadow produced a `## Task …` heading, bullets
+  and its own labels, and omitted the plan-source line; see the child plan's
+  "Saved text layout" section.
 
 ## Key files to modify
 

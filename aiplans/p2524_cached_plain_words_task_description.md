@@ -629,6 +629,18 @@ Both steps belong to child t2524_1 and are copied into its plan.
 Step 9 (Post-Implementation) archives each child after its review. The parent
 is archived when the last child lands.
 
+## Post-approval addition (2026-12-17): saved text layout
+
+Added at the child checkpoint, after a GPT-6.3 Astra shadow's `>t` output was
+reviewed: it used a Markdown heading, bullets and its own labels, which the
+plain-text surfaces would show literally. The stored text now has a fixed
+layout — `Goal:`, `What changes:`, `Approach:` (only with a plan), plain
+paragraphs, no Markdown — and `save` refuses a heading or a code fence
+(`BAD_TEXT:heading|fence`, after `EMPTY`/`TOO_LARGE`). The plan-source line,
+the progress paragraph and the follow-up offers stay live. Details:
+`aiplans/p2524/p2524_1_*.md` and `aiplans/p2524/p2524_2_*.md`, "Saved text
+layout". Sitrep (t2525_2) writes the same layout.
+
 ## Verification
 
 - **t2524_1:**

@@ -43,7 +43,8 @@ Decisions already taken (do not reopen):
   item per kind, the latest (an observation supersedes the record's own basis
   of that kind). No time ordering, failed lookup or user statement clears
   evidence.
-- `save` refusal order: ARCHIVED, EMPTY/TOO_LARGE, BAD_BASIS (grammar, task,
+- `save` refusal order: ARCHIVED, EMPTY/TOO_LARGE, BAD_TEXT (heading, fence;
+  added 2026-12-17, see "Saved text layout" in the child plan), BAD_BASIS (grammar, task,
   incarnation), KEPT_NEWER (existing fresh and incoming not fresh or U
   non-empty); otherwise atomic write carrying U as observations.
 - `inputs` reuses only a known draft whose file exists; otherwise with
