@@ -330,3 +330,240 @@ PID afterwards — and once alone; all must pass.
 
 Review, commit (`bug: … (t2564)`), plan consolidation and archival per
 task-workflow Step 8/9.
+
+## Measurement notes (Step 1 / pre-phase measure_every_selection_state)
+
+Measured 2026-12-17, Claude Code 2.1.348 (Haiku 5.5), private socket
+`tmux -L t2564_probe`, `capture-pane -p -e -S -200`, cursor position verified
+from the capture before every frame (blind Up/Down presses were dropped).
+
+| dialog | option selected | footer (exact) |
+|---|---|---|
+| Bash (`Do you want to proceed?`, 4 options) | 1. Yes | `tab to amend · ctrl+x r to report unwanted prompt · esc to cancel` |
+| Bash | 2. Yes, and don't ask again for: … | `ctrl+x r to report unwanted prompt · esc to cancel` |
+| Bash | 3. Yes, and switch to auto mode … | `ctrl+x r to report unwanted prompt · esc to cancel` |
+| Bash | 4. No | `tab to amend · ctrl+x r to report unwanted prompt · esc to cancel` |
+| Bash | 1, amend mode (after Tab, while typing) | `ctrl+x r to report unwanted prompt · esc to cancel` |
+| Write (`Do you want to create probe.txt?`, 3 options) | 1. Yes | `tab to amend · ctrl+x r to report unwanted prompt · esc to cancel` |
+| Write | 2. Yes, and switch to accept edits …; always allow access to <dir> … | `ctrl+x r to report unwanted prompt · esc to cancel` |
+| Write | 3. No | `tab to amend · ctrl+x r to report unwanted prompt · esc to cancel` |
+
+Same two footers at 120x30, 80x24, 100x11, 120x10, 80x11. Every footer is the
+last non-blank row: only blank rows follow it (1–3; the count changes with
+selection at 80 columns because option 2's label is truncated to one row with
+`…` when selected and wraps to two otherwise). The row directly above it is a
+blank row (tall panes) or a scroll indicator `↑ N more lines` (short panes) —
+never an option row, so no option-row requirement is possible.
+
+Kind reported by production at HEAD (window = last 6 rows incl. trailing blanks):
+
+| geometry | header row (from bottom) | kind, every option state |
+|---|---|---|
+| 120x30 | -8 | none (reads idle) |
+| 80x24 | -9 | none |
+| 100x11 | -7 | none |
+| 80x11 | -8 | none |
+| 120x10 | -6 | `claude_proceed` |
+
+So at HEAD a 2.1.348 permission dialog is undetected at every tall geometry:
+2.1.348 draws a blank row between the options and the footer, which pushes even
+a 4-option header to -7/-8. The Write dialog's header (`Do you want to create
+<file>?`) is not `Do you want to proceed?` at all, so `claude_proceed` and the
+review-loop boundary never anchor it; the footer is its only detection.
+
+Cutoff transition: a cursor move never moves the header (the dialog keeps its
+top row; a selection-driven row-count change only moves the footer into or out
+of a trailing blank row). It IS reproduced live by **amend typing**: at 120x10
+the header is at -6 (`claude_proceed`); typing amend text into option 1 until
+it wraps moves it to -7 (no kind at HEAD, `claude_help_bar` after the fix) —
+captured as `amend/a2_short` → `amend/a3_wrap1`.
+
+Side observation (out of scope): the workspace-trust dialog is un-numbered
+again on 2.1.348 (`❯ No, exit` / `Yes, I trust this folder`), with footer
+`enter to confirm · esc to cancel`.
+
+## Control results (pre-fix controls + post-phase overreach_negative_control)
+
+Each mutation was applied alone and the source was restored from a scratch copy
+(sha256 checked) before the next. Every control failed where it was aimed:
+
+| mutation of the 2.1.348 arm | failing assertions |
+|---|---|
+| arm removed (pre-fix control 1) | `_check_claude_2348_permission_footer_detected`; `ClaudePermissionBoundaryTests` option-2-detected + geometry-kind; all four `ClaudePermission2348SelectionTests` tests; `test_claude_2348_permission_footer_unsupported` |
+| bare `esc to cancel` | negative control "bare cancel"; `_check_codex_mcp_form_detected` (Claude help bar shadows the Codex form); all three `PermissionFooterTranscriptCopyTests` consumers; 11 Codex `test_shadow_approval` parse tests. No `ScopedBoundaryDoesNotOverreachTests` subtest failed: its frames contain no `esc to cancel` |
+| plain substring (no anchoring) | negative control "inline in prose"; all three transcript-copy consumers |
+| `\Z` live-ending suffix dropped (`$` instead) | negative control "standalone, more output after"; the SHORT transcript-copy frame through all three consumers (`classify_content`, `shadow_state`/`shadow_prompt_ready`, `shadow_approval.parse_capture`) |
+| `\s+` separators | negative control "split report\|cancel (full)" only (the premise check confirms neither split row matches alone) |
+| `SAME_DIALOG_KINDS` comparison removed (pre-fix control 2) | `test_amend_wrap_crossing_the_cutoff_is_selection_only` only |
+
+Sitrep: `HarvestTimeoutTests` (3 tests) passed alone (14.6 s) and 5/5 runs
+under one `yes` loop per CPU (load average ~30).
+
+## Sitrep control: second root cause, found by the full suite
+
+The first full-suite run failed `test_pre_fix_control_naive_runner_orphan_writes`
+(todo written, no receipt), although it had passed alone and 5/5 under load. Cause:
+`tests/run_all_python_tests.sh` exports `PYTHONUNBUFFERED=1`; the orphan worker
+inherits the leader's stdout/stderr pipes, and once the naive runner closes them
+the orphan's first `print` (after the todo write, before the receipt) raises
+BrokenPipeError. Buffered, the failure only happens at exit, after the receipt.
+Deterministic under `PYTHONUNBUFFERED=1`, and the committed (HEAD) test fails the
+same way, so it predates this task's change. Fix: `_naive` keeps the leader's
+pipe read ends open until the orphan has exited, then closes them. Verified:
+`HarvestTimeoutTests` 2/2 buffered, 2/2 unbuffered, 5/5 unbuffered under one
+`yes` loop per CPU, and the whole `test_sitrep_focus.py` (106) under `-n 4
+--dist loadfile` with `PYTHONUNBUFFERED=1`.
+
+Full suite otherwise: 15122 passed; the only other failure,
+`test_textual_markup_colours` on `frozen_fleet_dialog.py:64` `bright_blue`, comes
+from another session's uncommitted edit to that file (not in HEAD, not touched here).
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-17 12:05)
+- **Requested by user:** [medium, blocking] A Bash -> Write transition loses the
+  work signal. Both dialogs report `claude_help_bar`, the Bash-only boundary
+  cannot locate the Write prompt, so the change is UNKNOWN and no recheck fires.
+  Give the Write prompt measured boundary coverage; test real progress into Write
+  and navigation within one Write dialog.
+- **Verified:** CONFIRMED. Reproduced with the recorded frames: Bash -> Write,
+  Write -> Bash and Write sel1 -> sel2 all classified `unknown`. This change caused
+  the regression: before it, these 2.1.348 dialogs were undetected, so every change
+  was WORK (spurious fires on navigation, but progress never lost). Detection
+  without a boundary turned that into lost progress for every permission dialog
+  whose header the boundary did not know (Write, and Edit too).
+- **Changes made:**
+  - Live probe (private socket `t2564_probe2`, Haiku, 120x30): one turn running
+    Bash -> Write -> Edit, each dialog approved on option 1, the next captured
+    when it appeared, cursor verified; `#{history_size}` 18 / 21 / 29. Headers:
+    `Do you want to proceed?`, `Do you want to create probe3.txt?`, `Do you want
+    to make this edit to probe3.txt?` (bare file name even for a long path); all
+    three share the footer and report `claude_help_bar`.
+  - `prompt_patterns.py`: one literal `_CLAUDE_PROCEED_HEADER` now builds both
+    the unchanged kind selector `CLAUDE_PROCEED_LINE_RE` (byte-identical pattern)
+    and a new boundary `CLAUDE_PERMISSION_HEADER_RE` = whole-line proceed |
+    create <file> | make this edit to <file>, file = one token without space,
+    `/` or `?`. The selector stays proceed-only, so detection kinds do not change.
+  - `review_loop.py`: `_CLAUDE_PERMISSION_RE = CLAUDE_PERMISSION_HEADER_RE`.
+  - Tests: `test_boundary_and_prompt_pattern_share_one_object` replaced by
+    `..._share_one_literal` (same literal + framing; every selector-matched line
+    on every captured frame is boundary-matched); header-union test (3 headers
+    anchor; prose, typed copy, path, trailing text do not); live-sequence tests:
+    navigation inside Bash / Write / Edit -> SELECTION_ONLY, Bash -> Write,
+    Write -> Edit, Bash -> Edit -> WORK with no history signal and with equal
+    history; each header anchors its own dialog. `CLAUDE_2348_SEQ_*` fixtures.
+  - Controls: proceed-only boundary fails the 4 new boundary tests; an
+    unrestricted `.+` file token fails the header-union test only.
+  - Docs: both aidocs pages updated (boundary covers the measured Bash/Write/Edit
+    headers; new guard name); claim check corrected "five geometries" -> four
+    stored, and qualified "only the boundary sees it" by the history signal.
+- **Files affected:** `.aitask-scripts/monitor/prompt_patterns.py`,
+  `.aitask-scripts/monitor/review_loop.py`, `tests/review_loop_fixtures.py`,
+  `tests/test_review_loop.py`, `aidocs/framework/monitor_idle_and_prompt_detection.md`,
+  `aidocs/framework/shadow_agent.md`.
+- **Concern resolutions:** the one item: fixed (boundary + tests + both aidocs
+  pages, as above). Not covered, by design: permission dialogs not measured
+  (WebFetch, MCP tools) and file names with a space stay UNKNOWN.
+- **Verification:** `test_review_loop.py` + `test_shadow_approval.py` 261 passed;
+  `test_prompt_detection.py` 35/35; drift .sh, concern smoke + scoping live 24;
+  all 25 test modules importing prompt_patterns/review_loop 1532 passed
+  (`-n 4`, `PYTHONUNBUFFERED=1`); standalone .sh 13/13.
+
+### Change Request 2 (2026-12-17 12:40)
+- **Requested by user:** two blocking concerns. (a) After an identical prefix, at
+  equal geometry and history, Bash -> Write and Write -> Edit return
+  SELECTION_ONLY: the boundary branch compares prefixes and ignores the
+  different matched headers. (b) The whole-tail boundary search falls back to an
+  older matching question when the live header is unsupported (spaced file name
+  + an earlier `Do you want to create README.md?` line), classifying new output
+  above the live prompt as SELECTION_ONLY.
+- **Verified:** both CONFIRMED with derived frames. (a) Header-down live blocks
+  behind one shared prefix: Bash -> Write and Write -> Edit `selection_only`.
+  With realistic blocks (from the dialog's top rule down) it was already `work`,
+  because each dialog's title/preview sits above its header, but the classifier
+  itself ignored the header difference. (b) `selection_only` over added output.
+- **Changes made:**
+  - `review_loop.classify_followed_change`: after the prefix check, compare the
+    two boundary rows (stripped); different -> WORK.
+  - `review_loop._boundary_index` takes an optional stop pattern;
+    `NATIVE_DIALOG_BOUNDARY_STOPS` gives the two Claude permission kinds
+    `_RULE_ROW_RE` (`─`/`╌`/`━` x8+, whole line). Survey of all 42 captured
+    permission frames (2.1.233 + 2.1.348, every geometry, incl. truncated short
+    panes): a rule row always sits above the header (2 rows on 2.1.348, 6 on
+    2.1.233) and never below it, so a rule met first means the live header did
+    not match -> None -> UNKNOWN.
+  - Tests: identical-prefix transitions (Bash->Write, Write->Edit, Bash->Edit,
+    Edit->Bash) -> WORK with a same-construction navigation control ->
+    SELECTION_ONLY; older matching question cannot claim the dialog -> UNKNOWN,
+    with a supported-header control -> WORK; every captured permission frame
+    still anchors on a header with no rule row below it (>= 40 frames).
+  - Controls: removing the header-row comparison fails only the
+    identical-prefix test; removing the stop fails only the older-match test.
+  - Docs: `shadow_agent.md` documents both rules.
+- **Files affected:** `.aitask-scripts/monitor/review_loop.py`,
+  `tests/test_review_loop.py`, `aidocs/framework/shadow_agent.md`.
+- **Concern resolutions:** (a) fixed (review_loop.py + test + shadow_agent.md);
+  (b) fixed (review_loop.py + tests + shadow_agent.md).
+- **Verification:** test_review_loop 220 passed; the 25 modules importing
+  prompt_patterns/review_loop 1535 passed (`-n 4`, `PYTHONUNBUFFERED=1`);
+  prompt detection 35/35; drift and standalone .sh pass.
+
+## Final Implementation Notes
+- **Actual work done:** Steps 1-6 as planned, plus two review rounds.
+  - `claude_help_bar` gains a 2.1.348 arm: the two measured permission footers
+    (`tab to amend · ctrl+x r to report unwanted prompt · esc to cancel` and the
+    `ctrl+x r …` form), whole line, `[ \t]+` separators, last non-blank row
+    (`(?:\n[ \t]*)*\Z`).
+  - `review_loop.SAME_DIALOG_KINDS` / `_dialog_of`: `claude_proceed` and
+    `claude_help_bar` are one dialog for the kind-change check.
+  - Review round 1: the review-loop boundary `CLAUDE_PERMISSION_HEADER_RE` lists
+    the measured Bash, Write and Edit headers, built from the same literal as the
+    unchanged kind selector `CLAUDE_PROCEED_LINE_RE`.
+  - Review round 2: the boundary rows are compared too, and the upward boundary
+    search stops at the live dialog's rule row (`NATIVE_DIALOG_BOUNDARY_STOPS`).
+  - Standalone check re-pointed to 1 resolver + 2 call sites.
+  - Sitrep `HarvestTimeoutTests` de-flaked (checkpoint-driven naive runner, real
+    timeout 10 s, pipes held open until the orphan exits).
+  - Docs: both aidocs pages.
+- **Deviations from plan:**
+  - No derived cutoff-transition pair was needed: a live one was captured
+    (amend text wrapping at 120x10).
+  - The review found a regression the plan did not foresee. Detecting the
+    2.1.348 dialogs, without a boundary for every header, turned lost-signal
+    WORK into UNKNOWN for Write and Edit. A second live probe captured a
+    Bash -> Write -> Edit turn; the plan's "Write stays UNKNOWN" design was
+    replaced by header coverage.
+  - The sitrep control had a second, pre-existing cause (`PYTHONUNBUFFERED` +
+    closed pipes), found by the full suite and fixed here.
+- **Issues encountered:**
+  - Blind `Up`/`Down` presses dropped in the probe; each capture verifies its
+    cursor.
+  - The full suite failed the sitrep control deterministically under the
+    runner's `PYTHONUNBUFFERED=1`; the committed HEAD test fails the same way.
+  - The full suite's other failure, `test_textual_markup_colours` on
+    `frozen_fleet_dialog.py:64` (`bright_blue`), comes from another session's
+    uncommitted edit to that file; it is not in HEAD and this task does not
+    touch it.
+  - Side observation, not investigated: the 2.1.348 workspace-trust dialog
+    renders its options un-numbered (`❯ No, exit` / `Yes, I trust this folder`)
+    with footer `enter to confirm · esc to cancel`.
+- **Key decisions:**
+  - The boundary is wider than the kind selector, so detection kinds are
+    unchanged; one shared literal plus a guard test replaces the one-object
+    sharing.
+  - The file name in the Write/Edit headers is one token (no space, `/`, `?`),
+    so prose questions do not anchor; a spaced name stays UNKNOWN.
+  - Unmeasured permission dialogs (WebFetch, MCP tools) stay UNKNOWN.
+  - The rule-row stop is scoped to the two Claude permission kinds, grounded
+    in a 42-frame survey.
+- **Documentation review:**
+  - `aidocs/framework/monitor_idle_and_prompt_detection.md`: level=findings:1
+    prose=ok reader=not-run(untagged) claims=ok.
+  - `aidocs/framework/shadow_agent.md`: level=findings:1 prose=ok
+    reader=not-run(untagged) claims=ok.
+  - The one finding on each (no `depth` field) is left as is: aidocs/ pages are
+    outside the site's reader-level model.
+  - The claim check corrected three statements: "five geometries" -> four
+    stored; "only the boundary sees it" qualified by the history signal; "a live
+    Bash -> Write step" -> one that scrolled nothing.
+- **Upstream defects identified:** None
