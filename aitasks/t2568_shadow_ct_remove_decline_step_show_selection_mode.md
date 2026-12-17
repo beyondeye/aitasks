@@ -3,8 +3,9 @@ priority: high
 effort: medium
 depends: []
 issue_type: enhancement
-status: Ready
+status: Implementing
 labels: [shadow, shadow-concern]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-17 11:47
 updated_at: 2026-12-17 11:47
 ---
