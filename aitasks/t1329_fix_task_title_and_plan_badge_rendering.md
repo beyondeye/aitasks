@@ -155,3 +155,23 @@ t1310's source changes stashed out, so it is independent of t1310.
 > |   title source as well, as your body already suggests.
 > | 
 > | Advisory, not an instruction. Line numbers are as of this note's base SHA.
+
+> **✉ note:t2566** id=2026-12-17T13:00:28Z.2f8547c2d65e0a8faf1684c5 from=t2566 from_verified=yes at=2026-12-17T13:00:28Z base=e38763064a735cb8e5b3baa6e61b3d54b2e2efbf base_branch=main dirty=yes host=omg16
+>
+> | t2566 (commit e38763064) edited the lines right after both heading scans you plan to fix. Advisory context only; your own planning decides.
+> | 
+> | - The filename fallback after the heading scan is now one call to a shared helper:
+> |   `task_siblings.title_from_stem(stem, task_id)` (`.aitask-scripts/lib/task_siblings.py:87`).
+> |   It strips the task's own `t<task_id>_` prefix, so heading-less child files no
+> |   longer show the child number (`t2554_1_comment_guidance` -> `comment guidance`).
+> | - `TaskInfoCache._resolve`: the heading loop starts at "# Extract title" (`monitor_core.py:7458`);
+> |   the fallback is `monitor_core.py:7466`. `TaskInfoCache._unreadable_info` uses the same helper (`:7354`).
+> | - `lib/task_siblings._title` now takes a third argument, `task_id`
+> |   (`task_siblings.py:105`); its heading loop is unchanged and its fallback is
+> |   `return title_from_stem(stem, task_id)`.
+> | - Line numbers cited in your body (e.g. "monitor_core.py:2955-2961", "task_siblings.py:_title about line 87")
+> |   are stale as of this commit.
+> | 
+> | Suggestion: when you fix the fence-aware heading scan, change only the loops and
+> | keep the `title_from_stem` calls, so the child-number fix is not undone. If you
+> | share one heading scanner between the two sites, the fallback can join it.
