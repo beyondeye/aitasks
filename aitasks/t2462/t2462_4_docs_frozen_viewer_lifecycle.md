@@ -74,3 +74,5 @@ This is the last child of t2462. It documents the viewer lifecycle and the `F` d
 > | Already updated by t2495 (stay consistent with these): the `drop` row in
 > | website/content/docs/development/framework-session.md and the "Dropping…"
 > | paragraph in website/content/docs/tuis/frozenagent/how-to.md.
+
+> **👁 note:read** id=2026-12-17T22:24:42Z.818ee3ba2362bba7b04866dc by=t2462_4 at=2026-12-17T22:24:42Z mode=explicit ids=2026-12-15T08:06:28Z.f550b372c089c6c0dbf9c164,2026-12-16T10:50:29Z.e52d835f59d70c1aed852f27
