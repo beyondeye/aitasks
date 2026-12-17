@@ -1,0 +1,78 @@
+---
+priority: medium
+effort: medium
+depends: [2524_1]
+issue_type: feature
+status: Ready
+labels: [shadow]
+gates: [risk_evaluated]
+anchor: 2524
+created_at: 2026-12-17 09:52
+updated_at: 2026-12-17 09:52
+---
+
+## Context
+
+Parent t2524 saves the shadow's `>t` ("the task in plain words") output per
+task. Child t2524_1 built the store and helper `aitask_plain_words.sh`
+(`inputs`, `save`, `observe`, `show`). This child rewrites the shadow
+procedure so that `>t` reads and writes that store, and adds `>tr` (regenerate).
+
+Contract and every rule below are in the parent plan
+`aiplans/p2524_cached_plain_words_task_description.md` ("Shared contract" and
+"t2524_2"). Read `aidocs/framework/shadow_agent.md` and
+`aidocs/framework/plain_words_store.md` (written by t2524_1) first.
+
+**One procedure for every shadow agent.** The Codex and OpenCode shadow
+variants are rendered from `.claude/skills/aitask-shadow/` by
+`aitask_skill_render.sh` (the rendered Codex `task-summarize.md` is
+byte-identical to the source), so this change reaches every agent in one
+commit. The project's default shadow is Codex (`codeagent_config.json`:
+`shadow: codex/gpt6_2_sol`): acceptance runs live under that default.
+
+## Behaviour to implement (task-summarize.md)
+
+- **Readback rule:** what the shadow prints as the description, its state and
+  reasons always comes from `show` after the last write attempt (`save` or
+  `observe`, any outcome).
+- **Unsaved fallback:** only when generation succeeded, `save` failed
+  transiently (exit 3/4, TOO_LARGE after one shortened retry, no structured
+  output) AND the readback has no usable entry, print the generated text
+  labelled "Not saved — <reason>". Refusals (ARCHIVED, BAD_BASIS:task /
+  incarnation) are respected: no generated text.
+- **Existing entry (any state):** plan check — when no externalized plan exists
+  and the recorded source is `none`/`capture` or a capture observation exists,
+  run the `round-preamble.md` §6 ladder and `observe --expect-basis` with what
+  it found (nothing found → call nothing). Never regenerate. Read back, print,
+  add the live progress paragraph, offer `>tr`.
+- **No entry, or `>tr`:** capture once to a temp file used for both `observe`
+  and `inputs`. On `>tr` for an existing entry run the plan check first; on
+  `OBSERVE_SKIPPED:record_changed` end the attempt (no retry, no inputs/save)
+  and show the winning record. Then `inputs` (rung 1 no flag, rung 2
+  `--plan-draft`, rung 3 `--plan-capture` on stdin [+ `--partial`], nothing
+  found → no flag). On `KNOWN_PLAN_UNAVAILABLE` with an existing entry: keep
+  it, no save, say the plan is not visible from here. Otherwise write the
+  paragraphs only from the `inputs` output, `save --basis`, read back.
+- The "roughly how far along" paragraph is never saved; it is generated live.
+
+## Key files to modify
+
+- `.claude/skills/aitask-shadow/task-summarize.md` — the procedure above.
+- `.claude/skills/aitask-shadow/SKILL.md.j2` — add `>tr` to the shortcode
+  list next to `>t`.
+- Rendered variants for claude, codex, opencode (`aitask_skill_render.sh`),
+  goldens under `tests/golden/`, `aitask_skill_verify.sh`.
+- `aidocs/framework/shadow_agent.md`; the website shadow docs page(s) that
+  list `>t`.
+
+## Verification
+
+Live and fixture checks listed under "t2524_2" in the parent plan's
+Verification section, including: Codex shadow via `e` and Claude via `E`;
+no-plan → draft appears; screen-only plan saved, revised, restored; direct
+C1→C2 `>tr`; another writer wins during a direct refresh (competing writer
+observes C3 then saves C3, asserted fresh, before the shadow's observe);
+scrolled-out plan kept; missing draft through `>t`/`>tr`; first-save failure
+with a held lock and a read-only store; archive between inputs and save.
+If the Codex run cannot save, name the `E` → Claude route in the surface hints
+and create a follow-up task for the Codex gap.
