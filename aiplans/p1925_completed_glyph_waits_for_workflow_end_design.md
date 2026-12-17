@@ -532,7 +532,115 @@ Ladder: `ASKED? > PROMPT > DONE > ARCH > IDLE > active`.
   that blob, and a mismatch skips persistence without touching existing
   edits. The independent-edit fixture asserts no commit and no push.
 
+## Implementation deviations
+
+- `gate_ledger.has_checkpoint_markers` became `has_markers_beyond_workflow_end`:
+  only a ledger made solely of `workflow_done` blocks reads UNKNOWN. A
+  `review_requested`-only ledger keeps its existing PLAN reading (the phase
+  lifetime table pins it).
+- The DONE phase mark reuses `mark_glyphs.MARK_CHECKED` (already ratified), not
+  a new `✓` literal; the single-source glyph test resolves the constant name.
+- `GateSummaryCache` keeps the fail-closed missing-file path for an info with
+  no `file_identity` (hand-built infos), alongside the identity key.
+- The shadow `SKILL.md.j2` DONE line landed after the file became clean
+  (DONE routes to `impl-challenge.md`, its stage being POSTIMPL).
+- `archival_id` is stamped inside the required status rewrite
+  (`archive_set_status_done`, replacing the `status:` sed): one awk pass sets
+  `status: Done` and drops / inserts the id in the frontmatter (before its
+  closing `---`, not after `updated_at`). A failed write leaves the file
+  unchanged and stops archival, as the status sed always did; a failed id
+  generation only warns. It runs in the write path, so t2537's
+  `--validate-only` never generates one.
+- Pre-existing, out of scope: `archive_metadata_update`'s `updated_at` /
+  `completed_at` rewrite is not frontmatter-bounded (it rewrites a body
+  `updated_at:` line too); the e2e fixture body therefore carries only an
+  `archival_id:` example line.
+- Pins updated: the gate-lock section count (4) in
+  `test_gate_lock_characterization.sh`; `archival_id` registered as an
+  `OTHER_WRITERS` field in `tests/lib/docs_vocabulary_scan.py`; Guard 6 in
+  `test_workflow_end_banner_contract.sh`.
+- The data-worktree fixture in `test_workflow_done_record.sh` is a hand-built
+  orphan worktree with symlinks (no `info/exclude` entry, which every worktree
+  shares).
+
+## Implementation review fixes (round 1)
+
+- The guarded entry point (`aitask_gate.sh append --only-if-archived-by`,
+  `aitask_gate_record.sh --only-if-archived-by`, `gate_ledger.append_guarded`)
+  accepts only `workflow_done pass`: it bypasses the attended-approval evidence
+  check, so any other gate or status is refused before a write.
+- Clean-path precondition: the writer skips (`target_dirty`) unless the
+  archived path's index entry equals `HEAD`'s blob, and the Python writer
+  requires the bytes it reads to hash to that blob (`base_blob`); the recorder
+  re-checks the index entry before `commit --only`. A pre-existing draft or a
+  staged-only edit is never carried into, or lost by, the record's commit.
+- `_resolve_packed`: any lookup error voids a hit (a fallback `.tar.gz` hit
+  beside a corrupt preferred `.tar.zst` is unreadable, never DONE, never
+  memoized).
+- The id stamping moved into the required status rewrite (see deviations).
+- `cmd_inflight`: parameter expansion instead of a `basename` fork per file.
+- Test fixes: shared explicit `run=` for the blob comparison; data-worktree
+  fixture setup checked (no fatal pathspec on an untracked `aiplans/`), the
+  data branch published; a pre-push hook marker asserts no push on every
+  refusal / uncommitted path and a push on success; stale-archival fixtures
+  commit the newer archival.
+
+## Implementation review fixes (round 2)
+
+- File modes: blob ids do not carry them, so a staged-only executable-bit
+  change was lost and an unstaged one committed. The writer adds path-scoped
+  `git diff --quiet HEAD` and `git diff --cached --quiet HEAD` checks (blob
+  checks kept); the recorder requires a clean `--cached` diff and the
+  worktree's mode to equal `HEAD`'s, and passes that mode to the candidate
+  helper, which now checks blob and mode. Tests: unstaged and staged-only
+  mode changes (both repo modes, when `core.filemode` is on) and a
+  `post_verify` chmod; three mutants confirmed caught. Every mode case,
+  the `post_verify` chmod included, runs only when `core.filemode` is on
+  (124/124 with it forced off, 148/148 with it on).
+
 ## Post-implementation
 Step 9: commit by path only, with
 `enhancement: Turn the done glyph blue only when the workflow records its end (t1925)`.
 Then run the gates and archive. After landing, send the note to t2285.
+
+## Final Implementation Notes
+- **Actual work done:** As planned. A record-only `workflow_done` gate
+  (observation, `OBSERVATION_GATES`) is written last on the Workflow End
+  `## Complete` path by `aitask_gate_record.sh --only-if-archived-by
+  <commit> <id> workflow_done pass`, bound to a per-archival
+  `archival_id: arc_<16 hex>` that `aitask_archive.sh` stamps inside its
+  required status rewrite. Reader `gate_ledger.workflow_end_recorded`; DONE
+  display phase (`stage_of` POSTIMPL); `task_completion()` (DONE / ARCHIVED)
+  shared by monitor, minimonitor and status_server (`completed` = DONE only);
+  ARCH badge, legends and session-bar counters; POSTIMPL mark in umber
+  `#9c5b13`, DONE `✓` blue; minimonitor DONE filter stop; packed-task
+  recognition with a bundle-identity memo; GateSummaryCache keyed on
+  `info.file_identity`; in-flight skips `workflow_done`-only ledgers;
+  base-aware `archival_id` merge (absent when ambiguous); skill text, goldens,
+  remote prerenders, site docs and aidocs.
+- **Deviations from plan:** see "Implementation deviations" and the two
+  "Implementation review fixes" sections above (guarded path restricted to
+  `workflow_done pass`; clean-path precondition including file modes; any
+  bundle lookup error voids a hit; id stamping folded into the status
+  rewrite; `has_markers_beyond_workflow_end`; `MARK_CHECKED` reuse).
+- **Issues encountered:** nested heredoc terminators in edit scripts (moved
+  to scratch files; one partial run had no side effects, verified);
+  `git mv -q` / `git revert -q` are not valid options (fixtures fixed and
+  setup steps now asserted); stale local renders of the default profile.
+- **Key decisions:** append-only best-effort writer, no rollback; ARCH is
+  non-blue and excluded from idle auto-switch while PROMPT still wins;
+  aitask-web-merge writes no record; the record runs under every profile.
+- **Documentation review:** 9 pages, one round, all `current`, link check
+  passed. Site pages (monitor reference/how-to, minimonitor reference/how-to,
+  board reference, development/task-format): level=ok prose=ok
+  reader=not-run(not-beginner) claims=ok; claims corrected in the round:
+  task-format ("every task file", the exact merge rule) and the monitor
+  reference POSTIMPL row (also archived tasks without the record). aidocs
+  (monitor_idle_and_prompt_detection, shadow_agent, gates/ledger-driven-reentry):
+  level=findings:1 prose=ok reader=not-run(untagged) claims=ok; finding "no
+  `depth` field" left as is (no aidocs page carries one; convention change out
+  of scope); a stale packed-lookup claim and the archive-write claim were
+  corrected, and emphasis/em-dash prose fixed.
+- **Upstream defects identified:**
+  - `.aitask-scripts/aitask_archive.sh:229-232` — `archive_metadata_update`'s `updated_at` / `completed_at` rewrite is not frontmatter-bounded: a body line starting `updated_at:` is rewritten and gets a `completed_at:` line inserted after it
+  - `.aitask-scripts/monitor/frozen_fleet_dialog.py:64` — `"bold bright_blue"` is a Rich colour name Textual cannot parse, so the style is silently inert; fails `tests/test_textual_markup_colours.py::test_no_unparsable_style_token_outside_the_waivers`
