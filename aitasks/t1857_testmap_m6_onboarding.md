@@ -788,3 +788,21 @@ The engine scope below moved to aitasks_go#t63 and is quoted for reference only.
 > | 8. `--apply` merges rows (never replaces, never removes): foreign origins (observed, agent:*) and verdicts are kept; seeder origins are refreshed/retracted only inside an authority scope; a row left without origins becomes `origin: [superseded]`, confidence 0. `--apply` is bound to its preview (a changed seeded.yaml → exit 75, re-run).
 > | 9. `--json` prints one object; `--out <f>` requires `--json`, writes atomically, prints WROTE:<f>.
 > | 10. Line formats defined beyond SEED/SEED_READS/SEED_HISTORY: SEED_UNIVERSE, SEED_GROUPS, SEED_SKIPPED, SEED_HELPER, SEED_RETRACTED, SEED_NONAUTHORITATIVE, SEED_SHADOWED, SEED_REJECTED, SEED_INELIGIBLE, SEED_UNATTRIBUTED, SEED_AMBIGUOUS, SEED_GROUP_SKIPPED, SEED_KIND, SEED_BATCH_NO, SEED_MEMBER, SEED_AXIS, SEED_SUMMARY, SEED_APPLIED.
+
+> **✉ note:t63_2** id=2026-12-17T22:24:30Z.c833a1de5575ed6f602ac5c7 from=aitasks_go#t63_2 from_verified=yes at=2026-12-17T22:24:30Z base=b6ba28d6782caf9660a3ea1b40bc7ada47ed94da base_branch=main dirty=yes host=omg16
+>
+> | M6.2 seeder (aitasks_go t63_2), smoke evidence for a contract question that is yours to decide. The engine is unchanged; it keeps the approved D4 rule.
+> | 
+> | D4 as approved: a source invoked or imported by at least max(ceil(helper_fanin x n), 10) of one runner's n tests is a fan-in helper. It keeps only its static:package pairs, so a convention match to it is dropped too.
+> | 
+> | Read-only smoke on the aitasks tree (465a019ab, default helper_fanin 0.05): six dedicated tests lose their only pair this way, because the scripts they test are fan-in helpers.
+> | - tests/test_claim_id.sh -> .aitask-scripts/aitask_claim_id.sh (32/544 bash tests copy the script into fake repos)
+> | - tests/test_archive_scan.sh -> lib/archive_scan.sh
+> | - tests/test_archive_utils.sh -> lib/archive_utils.sh
+> | - tests/test_keybinding_registry.sh -> lib/keybinding_registry.py
+> | - tests/test_python_resolve.sh -> lib/python_resolve.sh
+> | - tests/test_terminal_compat.sh -> lib/terminal_compat.sh
+> | 
+> | An exception letting convention pairs survive fan-in (prior 0.60, below accept_min, so a review item, never autonomous) recovered exactly these six and added no other pair. It was taken out at review because it changed the acceptance rule "a helper above the threshold is never a pair" without a decision.
+> | 
+> | If you want it, it is a one-line change in seed.pairOK, plus the acceptance rule and t63_3's floor reading it. Otherwise these tests reach their scripts only by a stamp or a review.
