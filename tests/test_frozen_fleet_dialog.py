@@ -524,25 +524,33 @@ class FleetModalTests(unittest.TestCase):
                     rows = list(modal.query(ffd._FleetRow))
                     out["heights"] = {r.region.height for r in rows
                                       if r.region.height}
-                    out["focusable"] = [
+                    out["all_focusable"] = all(r.can_focus for r in rows)
+                    out["markable"] = [
                         (type(r).__name__, getattr(getattr(r, "record", None),
                                                    "id", None))
-                        for r in rows if r.can_focus]
+                        for r in rows if r.selectable]
                     out["focused"] = app.focused
                     out["xnarrow"] = modal.has_class("xnarrow")
                     out["text"] = _screen_text(app)
 
                 out = self.run_modal(size, steps)
                 self.assertTrue(_inside(out["dialog"], size), out["dialog"])
-                self.assertEqual(out["heights"], {2})
-                self.assertEqual(out["focusable"], [
+                # Root and error rows are two lines, record rows three: the
+                # task title has a line of its own.
+                self.assertEqual(out["heights"], {2, 3})
+                # Every row takes focus (Enter shows any row's detail); only
+                # the markable ones take Space.
+                self.assertTrue(out["all_focusable"])
+                self.assertEqual(out["markable"], [
                     ("_FleetRootRow", None), ("_FleetRecordRow", "aa11"),
                     ("_FleetRecordRow", "bb22"), ("_FleetRecordRow", "cc33"),
                     ("_FleetRecordRow", "dd44")])
                 self.assertIsInstance(out["focused"], ffd._FleetRootRow)
                 self.assertEqual(out["xnarrow"], size[0] == 40)
-                self.assertIn("Frozen agents (8)", out["text"])
-                self.assertIn("t1 Fix the", out["text"])
+                # hh88's root cannot be printed: the repo count is a floor.
+                self.assertIn("Frozen agents  8  in ≥2 repos", out["text"])
+                self.assertIn("Fix the parser", out["text"])
+                self.assertIn("t1  #aa11", out["text"])
 
     def test_space_on_a_root_marks_its_selectable_records_then_open(self):
         async def steps(app, pilot, out):
@@ -602,12 +610,773 @@ class FleetModalTests(unittest.TestCase):
 
     def test_the_current_unregistered_root_is_selectable(self):
         async def steps(app, pilot, out):
-            out["focusable"] = [getattr(getattr(r, "record", None), "id", None)
-                                for r in app.screen.query(ffd._FleetRow)
-                                if r.can_focus]
+            out["markable"] = [getattr(getattr(r, "record", None), "id", None)
+                               for r in app.screen.query(ffd._FleetRow)
+                               if r.selectable]
 
         out = self.run_modal((40, 30), steps, current_root=ROOT_B)
-        self.assertIn("ff66", out["focusable"])
+        self.assertIn("ff66", out["markable"])
+
+
+class FleetDetailTests(unittest.TestCase):
+    """`Enter` opens the focused row's detail; closing it puts the focus back
+    on that same row, in both directions of the list."""
+
+    def run_modal(self, size, steps, loader=None):
+        out: dict = {"loads": []}
+
+        def fake_loader(root, task_id):
+            out["loads"].append((root, task_id))
+            if loader is not None:
+                return loader(root, task_id)
+            return ffd.TaskBody("ok", f"Body of t{task_id}")
+
+        async def runner():
+            app = _Host(lambda: ffd.FrozenFleetModal(
+                census(), {"bb22": "Fix the parser"}, current_root=ROOT_A))
+            async with app.run_test(size=size) as pilot:
+                await pilot.pause()
+                await pilot.pause()
+                await steps(app, pilot, out)
+            out["results"] = list(app.results)
+
+        with mock.patch.object(ffd.FrozenFleetModal, "_load_task_body",
+                               staticmethod(fake_loader)):
+            asyncio.run(runner())
+        return out
+
+    async def open_detail(self, app, pilot, downs):
+        if downs:
+            await pilot.press(*(["down"] * downs))
+        await pilot.press("enter")
+        for _ in range(6):
+            await pilot.pause()
+
+    def test_the_task_description_is_shown_in_full(self):
+        body = "## Goal\n\nRewrite the census reader.\n\n- keep ids\n- keep stamps"
+
+        async def steps(app, pilot, out):
+            await self.open_detail(app, pilot, 2)          # bb22, task 2
+            out["desc"] = [w.source for w in app.screen.query(
+                "#frozen-detail-desc")]
+            out["status"] = list(app.screen.query("#frozen-detail-desc-status"))
+            out["text"] = _screen_text(app)
+
+        out = self.run_modal((80, 40), steps,
+                             loader=lambda r, t: ffd.TaskBody("ok", body))
+        self.assertEqual(out["loads"], [(ROOT_A, "2")])
+        self.assertEqual(out["desc"], [body])
+        self.assertEqual(out["status"], [])
+        self.assertIn("Task description", out["text"])
+        self.assertIn("Rewrite the census reader.", out["text"])
+
+    def test_a_missing_empty_or_unreadable_task_says_so(self):
+        def boom(root, task_id):
+            raise OSError("permission denied")
+
+        cases = (
+            (lambda r, t: ffd.TaskBody("missing", ""), "Task file not found."),
+            (lambda r, t: ffd.TaskBody("ok", "  \n"),
+             "The task has no description."),
+            (lambda r, t: ffd.TaskBody("unreadable", "t2_x.md: bad bytes"),
+             "Could not read the task: t2_x.md: bad bytes"),
+            (boom, "Could not read the task: permission denied"),
+        )
+        for loader, expected in cases:
+            with self.subTest(expected=expected):
+                async def steps(app, pilot, out):
+                    await self.open_detail(app, pilot, 1)
+                    out["status"] = [str(w.render()) for w in app.screen.query(
+                        "#frozen-detail-desc-status")]
+                    out["desc"] = list(app.screen.query("#frozen-detail-desc"))
+
+                out = self.run_modal((80, 40), steps, loader=loader)
+                self.assertEqual(out["status"], [expected])
+                self.assertEqual(out["desc"], [])
+
+    def test_no_task_means_no_description_section(self):
+        async def steps(app, pilot, out):
+            await self.open_detail(app, pilot, 4)          # dd44, no task id
+            out["label"] = list(app.screen.query("#frozen-detail-desc-label"))
+            await pilot.press("escape")
+            await pilot.pause()
+            await self.open_detail(app, pilot, 0)          # still dd44
+            await pilot.press("escape")
+            await pilot.press("up", "up", "up", "up")      # the root row
+            await self.open_detail(app, pilot, 0)
+            out["root_label"] = list(app.screen.query(
+                "#frozen-detail-desc-label"))
+
+        out = self.run_modal((80, 40), steps)
+        self.assertEqual(out["label"], [])
+        self.assertEqual(out["root_label"], [])
+        self.assertEqual(out["loads"], [])
+
+    @staticmethod
+    def _focused_id(app):
+        row = app.focused
+        rec = getattr(row, "record", None)
+        return rec.id if rec is not None else type(row).__name__
+
+    def test_enter_shows_the_record_and_closing_restores_the_selection(self):
+        for size in ((40, 20), (80, 30)):
+            for close_key in ("escape", "q", "enter"):
+                with self.subTest(size=size, close_key=close_key):
+                    async def steps(app, pilot, out, close_key=close_key):
+                        await pilot.press("down", "down", "down")   # cc33
+                        out["before"] = self._focused_id(app)
+                        await pilot.press("enter")
+                        await pilot.pause()
+                        await pilot.pause()
+                        out["screen"] = type(app.screen).__name__
+                        out["text"] = _screen_text(app)
+                        await pilot.press(close_key)
+                        await pilot.pause()
+                        out["back"] = type(app.screen).__name__
+                        out["after"] = self._focused_id(app)
+                        await pilot.press("down")
+                        out["next"] = self._focused_id(app)
+
+                    out = self.run_modal(size, steps)
+                    self.assertEqual(out["before"], "cc33")
+                    self.assertEqual(out["screen"], "FrozenDetailModal")
+                    self.assertIn("t3", out["text"])
+                    self.assertIn("closed", out["text"])
+                    self.assertEqual(out["back"], "FrozenFleetModal")
+                    self.assertEqual(out["after"], "cc33")
+                    self.assertEqual(out["next"], "dd44")
+                    # The detail never dismisses the list.
+                    self.assertEqual(out["results"], [])
+
+    def test_enter_on_a_root_shows_the_repository(self):
+        async def steps(app, pilot, out):
+            await pilot.press("enter")
+            await pilot.pause()
+            await pilot.pause()
+            out["text"] = _screen_text(app)
+            await pilot.press("escape")
+            await pilot.pause()
+            out["after"] = type(app.focused).__name__
+
+        out = self.run_modal((80, 30), steps)
+        self.assertIn(ROOT_A, out["text"])
+        self.assertIn("1 stranded", out["text"])
+        self.assertEqual(out["after"], "_FleetRootRow")
+
+    def test_marks_survive_a_detail_round_trip(self):
+        async def steps(app, pilot, out):
+            await pilot.press("down", "space", "enter")
+            await pilot.pause()
+            await pilot.press("escape")
+            await pilot.pause()
+            await pilot.press("o")
+            await pilot.pause()
+
+        choice = self.run_modal((40, 20), steps)["results"][0]
+        self.assertEqual((choice.action, [r.id for r in choice.records]),
+                         ("open", ["aa11"]))
+
+    def test_record_detail_names_every_field_in_full(self):
+        heading, fields = ffd.record_detail(rec("bb22"), "Fix the parser",
+                                            "bb22", ROOT_A)
+        values = {label: value.plain for label, value in fields}
+        self.assertEqual(heading, "t2 Fix the parser")
+        self.assertEqual(values["Frozen at"], TS)
+        self.assertEqual(values["Viewer pane"], "%6")
+        self.assertEqual(values["Path"], ROOT_A)
+        self.assertTrue(values["Viewer"].startswith("exited — "))
+        self.assertNotIn("cannot", values["Actions"])
+
+    def test_record_detail_says_why_a_row_cannot_be_marked(self):
+        _h, fields = ffd.record_detail(rec("ee55"), "", "ee55", ROOT_A)
+        self.assertIn("survivor", dict(fields)["Actions"].plain)
+        _h, fields = ffd.record_detail(rec("ff66"), "", "ff66", ROOT_A)
+        self.assertIn("missing", dict(fields)["Actions"].plain)
+
+    def test_record_detail_points_at_the_short_id(self):
+        r = rec("aa11")._replace(id="aa11ffff")
+        _h, fields = ffd.record_detail(r, "", "aa11", ROOT_A)
+        self.assertEqual(dict(fields)["Record id"].plain,
+                         "aa11ffff  (#aa11 in the list)")
+
+
+    def test_the_detail_title_follows_the_description_it_shows(self):
+        """The list's title came from an earlier read; once the description
+        loads, heading and Title come from that same read."""
+        async def steps(app, pilot, out):
+            await self.open_detail(app, pilot, 2)          # bb22, task 2
+            modal = app.screen
+            out["heading"] = str(modal.query_one(
+                "#frozen-detail-heading").render())
+            out["title"] = str(modal.query_one("#frozen-detail-title").render())
+
+        out = self.run_modal((80, 40), steps, loader=lambda r, t: ffd.TaskBody(
+            "ok", "New body", "Renamed since the list"))
+        self.assertEqual(out["heading"], "t2 Renamed since the list")
+        self.assertEqual(out["title"], "Renamed since the list")
+
+    def test_rows_that_cannot_be_marked_still_show_their_detail(self):
+        """A survivor (ee55), a root that is not actionable (beta), its
+        record (ff66) and unreadable records (gg77, hh88): reachable by the
+        arrows, inspectable with Enter, and never marked by Space."""
+        async def steps(app, pilot, out):
+            out["visits"] = []
+            for _ in range(10):
+                row = app.focused
+                key = (getattr(getattr(row, "record", None), "id", None)
+                       or getattr(row, "rid", None)
+                       or getattr(getattr(row, "root", None), "name", None))
+                await pilot.press("space")
+                await self.open_detail(app, pilot, 0)
+                out["visits"].append(
+                    (key, type(app.screen).__name__,
+                     _screen_text(app).count("cannot be marked")
+                     + _screen_text(app).count("not selectable")))
+                await pilot.press("escape")
+                await pilot.pause()
+                await pilot.press("down")
+            out["marked"] = set(app.screen._selected)
+
+        out = self.run_modal((80, 40), steps)
+        visits = {key: (screen, refusals)
+                  for key, screen, refusals in out["visits"]}
+        for key in ("ee55", "beta", "ff66", "gg77", "hh88"):
+            self.assertEqual(visits[key][0], "FrozenDetailModal", key)
+            self.assertGreaterEqual(visits[key][1], 1, key)
+        # Space marked only markable records (and the alpha root's own).
+        self.assertLessEqual(out["marked"], {"aa11", "bb22", "cc33", "dd44"})
+        self.assertNotIn("ee55", out["marked"])
+
+    def test_a_long_title_never_pushes_the_fields_off_screen(self):
+        size = (40, 20)
+        title = "An extremely long task title that goes on " * 8
+
+        async def runner():
+            app = _Host(lambda: ffd.FrozenFleetModal(
+                census(), {"aa11": title}, current_root=ROOT_A))
+            with mock.patch.object(ffd.FrozenFleetModal, "_load_task_body",
+                                   staticmethod(lambda r, t:
+                                                ffd.TaskBody("ok", "Body"))):
+                async with app.run_test(size=size) as pilot:
+                    await pilot.pause()
+                    await pilot.press("down")
+                    await self.open_detail(app, pilot, 0)
+                    modal = app.screen
+                    heading = modal.query_one("#frozen-detail-heading").region
+                    fields = modal.query_one("#frozen-detail-fields")
+                    first_label = modal.query(".frozen-detail-label").first()
+                    out = (heading, fields.region, first_label.region)
+                    fields.scroll_end(animate=False)
+                    await pilot.pause()
+                    await pilot.pause()
+                    return out, _screen_text(app)
+
+        (heading, fields, label), text = asyncio.run(runner())
+        self.assertEqual(heading.height, 1)
+        self.assertTrue(_inside(fields, size), fields)
+        self.assertGreater(fields.height, 3)
+        self.assertTrue(_inside(label, size), label)
+        self.assertIn("Body", text)   # the end of the scroll is reachable
+
+    def test_the_detail_labels_the_window_as_recorded(self):
+        _h, fields = ffd.record_detail(rec("aa11"), "", "aa11", ROOT_A)
+        labels = [label for label, _v in fields]
+        self.assertIn("Recorded window", labels)
+        self.assertIn("Viewer pane", labels)
+        self.assertNotIn("Window", labels)
+
+    def test_the_repo_count_is_a_floor_when_a_root_is_unknown(self):
+        self.assertEqual(ffd.repo_count_text(2, 0), "2 repos")
+        self.assertEqual(ffd.repo_count_text(1, 0), "1 repo")
+        self.assertEqual(ffd.repo_count_text(2, 1), "≥2 repos")
+        self.assertEqual(ffd.repo_count_text(0, 1), "≥1 repo")
+        only = ffd.parse_census(wire("CENSUS_ERROR:hh88|root_unprintable"))
+        self.assertEqual(only.frozen_count, 1)
+
+        async def runner():
+            app = _Host(lambda: ffd.FrozenFleetModal(only, {},
+                                                     current_root=ROOT_A))
+            async with app.run_test(size=(40, 20)) as pilot:
+                await pilot.pause()
+                await pilot.pause()
+                return _screen_text(app)
+
+        text = asyncio.run(runner())
+        self.assertIn("Frozen agents  1  in ≥1 repo", text)
+        self.assertNotIn("0 repos", text)
+
+
+class RootDetailActionsTests(unittest.TestCase):
+    """The repository detail says what the list does: a root takes a mark only
+    when one of its records does."""
+
+    def actions(self, text, current_root=ROOT_A):
+        root = ffd.parse_census(text).roots[0]
+        return dict(ffd.root_detail(root, current_root)[1])["Actions"].plain
+
+    def test_a_healthy_root_with_only_unreadable_records(self):
+        got = self.actions(wire(
+            f"CENSUS_ROOT:ok|alpha|0|0|0|0|0|1|{ROOT_A}",
+            f"CENSUS_ERROR:gg77|tmux_unreachable|{ROOT_A}"))
+        self.assertTrue(got.startswith("nothing to mark"), got)
+
+    def test_a_healthy_root_with_only_a_survivor(self):
+        got = self.actions(wire(
+            f"CENSUS_ROOT:ok|alpha|0|0|0|0|1|0|{ROOT_A}",
+            f"CENSUS:ee55|survivor|-|w|5|{TS}|{ROOT_A}"))
+        self.assertTrue(got.startswith("nothing to mark"), got)
+
+    def test_a_root_with_a_markable_record(self):
+        got = self.actions(wire(
+            f"CENSUS_ROOT:ok|alpha|0|0|1|0|0|0|{ROOT_A}",
+            f"CENSUS:cc33|gone|-|w|3|{TS}|{ROOT_A}"))
+        self.assertEqual(got, "its viewers can be opened or closed from here")
+
+    def test_a_root_that_is_not_actionable(self):
+        got = self.actions(wire(
+            f"CENSUS_ROOT:missing|beta|0|0|1|0|0|0|{ROOT_B}",
+            f"CENSUS:ff66|gone|-|w|9|{TS}|{ROOT_B}"))
+        self.assertTrue(got.startswith("not selectable"), got)
+
+    def test_the_root_row_shows_no_mark_box_exactly_then(self):
+        text = wire(f"CENSUS_ROOT:ok|alpha|0|0|0|0|0|1|{ROOT_A}",
+                    f"CENSUS_ERROR:gg77|tmux_unreachable|{ROOT_A}")
+
+        async def runner():
+            app = _Host(lambda: ffd.FrozenFleetModal(
+                ffd.parse_census(text), {}, current_root=ROOT_A))
+            async with app.run_test(size=(80, 20)) as pilot:
+                await pilot.pause()
+                row = app.screen.query_one(ffd._FleetRootRow)
+                return row.selectable
+
+        self.assertFalse(asyncio.run(runner()))
+
+
+class TaskBodyLoaderTests(unittest.TestCase):
+    """`load_task_body` against real files: it reads the task file alone,
+    active or archived, loose or bundled, and names every failure."""
+
+    TASK = "---\nstatus: Done\n---\n\n## Goal\n\nThe body.\n"
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        (self.root / "aitasks" / "archived").mkdir(parents=True)
+        (self.root / "aiplans" / "archived").mkdir(parents=True)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def write(self, rel, data):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(data, str):
+            data = data.encode("utf-8")
+        path.write_bytes(data)
+        return path
+
+    def load(self, task_id):
+        return ffd.load_task_body(str(self.root), task_id)
+
+    def test_active_archived_and_child_tasks(self):
+        self.write("aitasks/t5_active.md", self.TASK)
+        self.write("aitasks/archived/t6_done.md", self.TASK)
+        self.write("aitasks/archived/t7/t7_2_child.md", self.TASK)
+        self.write("aitasks/t8/t8_1_child.md", self.TASK)
+        for tid in ("5", "6", "7_2", "8_1"):
+            with self.subTest(tid=tid):
+                got = self.load(tid)
+                self.assertEqual(got.state, "ok")
+                self.assertIn("The body.", got.text)
+                self.assertNotIn("status:", got.text)
+
+    def test_a_parent_lookup_never_returns_a_child_file(self):
+        self.write("aitasks/archived/t9_3_child.md", self.TASK)
+        self.assertEqual(self.load("9").state, "missing")
+
+    def test_a_missing_task_is_missing(self):
+        self.assertEqual(self.load("404"), ffd.TaskBody("missing", ""))
+
+    def test_an_unreadable_task_is_never_an_empty_description(self):
+        cases = {
+            "not utf-8": b"---\nstatus: Done\n---\n\xff\xfe body\n",
+            "no frontmatter": b"just text, no block\n",
+            "bad yaml": b"---\nstatus: [unclosed\n---\nbody\n",
+        }
+        for why, data in cases.items():
+            with self.subTest(why=why):
+                self.write("aitasks/t10_bad.md", data)
+                got = self.load("10")
+                self.assertEqual(got.state, "unreadable", got)
+                self.assertIn("t10_bad.md", got.text)
+
+    def test_a_broken_plan_does_not_hide_the_description(self):
+        self.write("aitasks/t11_ok.md", self.TASK)
+        self.write("aiplans/p11_ok.md", b"---\n---\n\xff\xfe\xfd plan\n")
+        got = self.load("11")
+        self.assertEqual(got.state, "ok")
+        self.assertIn("The body.", got.text)
+
+    def bundle(self, members: dict, number: int = 1):
+        """Write ``aitasks/archived/_b0/old<number>.tar.zst`` holding
+        ``{name: bytes}``, through the real ``zstd``."""
+        import io
+        import shutil
+        import subprocess
+        import tarfile
+        if shutil.which("zstd") is None:
+            self.skipTest("zstd not installed")
+        tar_path = self.root / f"old{number}.tar"
+        with tarfile.open(tar_path, "w") as tar:
+            for name, data in members.items():
+                if isinstance(data, str):
+                    data = data.encode("utf-8")
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+        out = self.root / "aitasks" / "archived" / "_b0" / f"old{number}.tar.zst"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["zstd", "-q", "-f", str(tar_path), "-o", str(out)],
+                       check=True)
+
+    def test_a_bundled_archived_task_is_found(self):
+        self.bundle({"t176_bundled.md": self.TASK})
+        got = self.load("176")
+        self.assertEqual(got.state, "ok", got)
+        self.assertIn("The body.", got.text)
+        self.assertEqual(got.title, "bundled")
+
+    BAD_BODY = b"---\nstatus: Done\n---\n\n## Goal\n\nbad \xff\xfe bytes\n"
+
+    def test_archived_bytes_are_decoded_strictly(self):
+        """A valid header over a body that is not UTF-8: unreadable, never a
+        description with replacement characters — loose and bundled alike."""
+        self.write("aitasks/archived/t20_loose.md", self.BAD_BODY)
+        self.write("aitasks/archived/t21/t21_1_child.md", self.BAD_BODY)
+        self.bundle({"t130_bundled.md": self.BAD_BODY})
+        for tid, name in (("20", "t20_loose.md"), ("21_1", "t21_1_child.md"),
+                          ("130", "t130_bundled.md")):
+            with self.subTest(tid=tid):
+                got = self.load(tid)
+                self.assertEqual(got.state, "unreadable", got)
+                self.assertIn(name, got.text)
+                self.assertIn("not UTF-8", got.text)
+                self.assertNotIn("\ufffd", got.text)
+
+    def test_a_badly_encoded_neighbour_never_fails_the_lookup(self):
+        self.bundle({"t140_bad.md": self.BAD_BODY,
+                     "t141_good.md": self.TASK})
+        got = self.load("141")
+        self.assertEqual(got.state, "ok", got)
+        self.assertIn("The body.", got.text)
+
+    def test_other_archive_callers_keep_best_effort_decoding(self):
+        import archive_iter
+        self.write("aitasks/archived/t20_loose.md", self.BAD_BODY)
+        self.bundle({"t130_bundled.md": self.BAD_BODY})
+        archived = self.root / "aitasks" / "archived"
+        for tid in ("20", "130"):
+            with self.subTest(tid=tid):
+                name, text = archive_iter.find_archived_markdown_by_id(
+                    tid, archived)
+                self.assertIsInstance(text, str)
+                self.assertIn("\ufffd", text)
+                _n, raw = archive_iter.find_archived_markdown_by_id(
+                    tid, archived, raw=True)
+                self.assertEqual(raw, self.BAD_BODY)
+        self.assertEqual(
+            [(n, t) for n, t in archive_iter.iter_legacy_archive(archived)], [])
+
+    def test_titles_come_from_the_same_task_only_reader(self):
+        """A valid task whose plan is not UTF-8, and a bundled task: the list
+        title is the one the detail reads, not a blank."""
+        self.write("aitasks/t30_plan_broken.md",
+                   "---\nstatus: Done\n---\n\n# Fix the census\n\nbody\n")
+        self.write("aiplans/p30_plan_broken.md", b"---\n---\n\xff\xfe plan\n")
+        self.bundle({"t176_create_web_site.md": self.TASK,
+                     "t177_second.md": self.TASK,
+                     "t178_third.md": self.TASK})
+        root = str(self.root)
+        recs = [rec("aa11")._replace(id="r1", task_id="30", root=root),
+                rec("aa11")._replace(id="r2", task_id="176", root=root),
+                rec("aa11")._replace(id="r3", task_id="176", root=root),
+                rec("aa11")._replace(id="r5", task_id="177", root=root),
+                rec("aa11")._replace(id="r6", task_id="178", root=root),
+                rec("aa11")._replace(id="r4", task_id="404", root=root)]
+        with self.count_bundle_reads() as reads:
+            titles = ffd.resolve_titles(recs)
+        self.assertEqual(titles, {"r1": "Fix the census",
+                                  "r2": "create web site",
+                                  "r3": "create web site",
+                                  "r5": "second", "r6": "third", "r4": ""})
+        # t176/t177/t178 share ONE read of old1; t404's bundle (old4) does
+        # not exist, so it is never opened.
+        self.assertEqual([p.name for p in reads], ["old1.tar.zst"])
+        self.assertEqual(titles["r1"], ffd.load_task_body(root, "30").title)
+
+    def count_bundle_reads(self):
+        import archive_iter
+        import contextlib
+        real = archive_iter._iter_single_archive
+        reads: list = []
+
+        def counting(path, **kw):
+            reads.append(path)
+            return real(path, **kw)
+
+        @contextlib.contextmanager
+        def ctx():
+            with mock.patch.object(archive_iter, "_iter_single_archive",
+                                   counting):
+                yield reads
+        return ctx()
+
+    # --- damaged .tar.gz bundles -------------------------------------------
+
+    @staticmethod
+    def _stored_blocks(gz: bytes, start: int = 10) -> list:
+        """Header offsets of a level-0 deflate stream's stored blocks (they
+        are byte-aligned: header byte, LEN, NLEN, data)."""
+        at, out = start, []
+        while True:
+            out.append(at)
+            ln = int.from_bytes(gz[at + 1:at + 3], "little")
+            if gz[at] & 1:
+                return out
+            at += 5 + ln
+
+    def gz_bundle(self, members: dict, *, damage: str = "", number: int = 1):
+        """``aitasks/archived/_b0/old<number>.tar.gz`` of ``{name: bytes}``.
+
+        Stored (level-0) deflate blocks, with a full flush after the members
+        and the tar's first two end blocks, so damage lands exactly where the
+        test says:
+
+        * ``"members"`` — a stored-block header among the members breaks
+          (`invalid stored block lengths`): the header scan raises
+          ``zlib.error``, which only a newer ``tarfile`` wraps;
+        * ``"tail"`` — the same in the tar's end padding, past everything
+          ``tarfile`` reads: only draining the gzip stream reaches it, and it
+          raises a raw ``zlib.error`` on every Python;
+        * ``"garbage"`` — compressed member bytes overwritten inside a stored
+          block: the deflate stream stays valid, ``tarfile`` stops at the
+          garbage header as if the archive ended there, and only gzip's CRC
+          at the end says otherwise.
+
+        Half a megabyte of zeros follows the end blocks (tar readers ignore
+        it), so the tail damage lies beyond gzip's read-ahead.
+        """
+        import io
+        import tarfile
+        import zlib
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as tar:
+            for name, data in members.items():
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+        raw = bytearray(buf.getvalue()) + bytes(512 * 1024)
+        size = sum(512 + -(-len(d) // 512) * 512 for d in members.values())
+        cut = size + 1024                   # members + the two end blocks
+        co = zlib.compressobj(0, zlib.DEFLATED, 31)
+        head = co.compress(bytes(raw[:cut])) + co.flush(zlib.Z_FULL_FLUSH)
+        gz = bytearray(head + co.compress(bytes(raw[cut:])) + co.flush())
+        self.assertGreater(len(raw), cut, "the tail block must not be empty")
+        blocks = self._stored_blocks(gz)
+        if damage == "members":
+            at = blocks[1]
+            self.assertLess(at, len(head))
+            gz[at + 3] ^= 0xFF
+        elif damage == "garbage":
+            # 4 KB covers more than one 3.5 KB member, so a header is hit.
+            at = blocks[1] + 5 + 1000
+            self.assertLess(at + 4096, blocks[2])
+            gz[at:at + 4096] = b"\x5a" * 4096
+        elif damage == "tail":
+            at = blocks[-1]                  # ~512 KB past the end blocks
+            self.assertGreater(at, len(head) + 256 * 1024)
+            gz[at + 3] ^= 0xFF
+        out = self.root / "aitasks" / "archived" / "_b0" / f"old{number}.tar.gz"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(bytes(gz))
+        return out
+
+    def big_members(self, first=100, count=40):
+        return {f"t{n}_task.md": self.TASK.encode() + b"x" * 3000
+                for n in range(first, first + count)}
+
+    def test_a_clean_gz_bundle_is_read_with_no_error(self):
+        import archive_iter
+        path = self.gz_bundle(self.big_members())
+        errs: list = []
+        names = [n for n, _t in archive_iter._iter_single_archive(
+            path, errors=errs)]
+        self.assertEqual(len(names), 40)
+        self.assertEqual(errs, [])
+        self.assertEqual(self.load("139").state, "ok")
+
+    def test_late_gz_damage_never_escapes_the_reader(self):
+        """Every damage form, with and without an errors list: the reader
+        never raises, and a caller that asked for errors is told."""
+        import archive_iter
+        for damage in ("members", "tail", "garbage"):
+            for errs in (None, []):
+                with self.subTest(damage=damage, errors=errs is not None):
+                    path = self.gz_bundle(self.big_members(), damage=damage)
+                    got = list(archive_iter._iter_single_archive(
+                        path, errors=errs))
+                    if errs is not None:
+                        self.assertEqual(len(errs), 1, errs)
+                    if damage == "tail":
+                        self.assertEqual(len(got), 40)  # all read, then caught
+
+    def test_a_damaged_gz_bundle_is_unreadable_not_missing(self):
+        """A task the damage may hide is never `missing`: t139 lies past the
+        member damage, and t150 — in no member at all — is only `missing`
+        when the whole stream checked out, which tail damage denies."""
+        for damage in ("members", "garbage", "tail"):
+            with self.subTest(damage=damage):
+                self.gz_bundle(self.big_members(), damage=damage)
+                for tid in ("139", "150"):
+                    got = self.load(tid)
+                    if damage == "tail" and tid == "139":
+                        # Every member is intact and the read stops at the
+                        # hit, before the damaged padding: a sound answer.
+                        self.assertEqual(got.state, "ok", got)
+                        continue
+                    self.assertEqual(got.state, "unreadable", (tid, got))
+                    self.assertIn("old1.tar.gz", got.text)
+
+    def test_a_damaged_bundle_keeps_the_repository_titles(self):
+        """The reviewer's case: a valid active task beside a task of a damaged
+        bundle — the active title survives, the bundled one is blank."""
+        self.write("aitasks/t5_active_task.md",
+                   "---\nstatus: Ready\n---\n\n# Active title\n")
+        self.gz_bundle(self.big_members(), damage="members")
+        root = str(self.root)
+        recs = [rec("aa11")._replace(id="a", task_id="5", root=root),
+                rec("aa11")._replace(id="b", task_id="139", root=root)]
+        self.assertEqual(ffd.resolve_titles(recs),
+                         {"a": "Active title", "b": ""})
+        self.assertEqual(self.load("139").state, "unreadable")
+
+    def test_an_unexpected_bundle_failure_costs_only_bundled_tasks(self):
+        import archive_iter
+        self.write("aitasks/t5_active_task.md",
+                   "---\nstatus: Ready\n---\n\n# Active title\n")
+
+        def boom(*_a, **_k):
+            raise RuntimeError("surprise")
+
+        with mock.patch.object(archive_iter, "find_bundled_markdown_by_ids",
+                               boom):
+            got = ffd.load_task_bodies(str(self.root), ["5", "139"])
+        self.assertEqual(got["5"].title, "Active title")
+        self.assertEqual(got["139"].state, "unreadable")
+        self.assertIn("surprise", got["139"].text)
+
+    CRLF = b"---\r\nstatus: Done\r\n---\r\n\r\n# Windows task\r\n\r\nThe body.\r\n"
+
+    def test_crlf_tasks_are_valid_everywhere(self):
+        self.write("aitasks/t40_active.md", self.CRLF)
+        self.write("aitasks/archived/t41_loose.md", self.CRLF)
+        self.bundle({"t142_bundled.md": self.CRLF})
+        for tid in ("40", "41", "142"):
+            with self.subTest(tid=tid):
+                got = self.load(tid)
+                self.assertEqual(got.state, "ok", got)
+                self.assertEqual(got.title, "Windows task")
+                self.assertNotIn("\r", got.text)
+
+    def test_the_default_archive_reader_still_normalizes_newlines(self):
+        """The board reads loose archived tasks through the default reader:
+        text mode, so a CRLF file parses. `raw=True` stays byte-exact."""
+        import archive_iter
+        import dep_resolution
+        self.write("aitasks/archived/t41_loose.md", self.CRLF)
+        archived = self.root / "aitasks" / "archived"
+        _n, text = archive_iter.find_archived_markdown_by_id("41", archived)
+        self.assertNotIn("\r", text)
+        meta, _body, _order = dep_resolution.parse_frontmatter_checked(text)
+        self.assertEqual(meta.get("status"), "Done")
+        _n, data = archive_iter.find_archived_markdown_by_id("41", archived,
+                                                             raw=True)
+        self.assertEqual(data, self.CRLF)
+
+    def test_a_failed_location_blocks_every_later_copy(self):
+        """A stale archived copy is not the answer when a location that
+        precedes it could not be searched or read."""
+        if os.geteuid() == 0:
+            self.skipTest("root reads anything")
+        self.write("aitasks/t50_live.md", self.TASK)
+        self.write("aitasks/archived/t50_stale.md", self.TASK)
+        active = self.root / "aitasks"
+        active.chmod(0o300)   # searchable, not listable
+        try:
+            got = self.load("50")
+        finally:
+            active.chmod(0o755)
+        self.assertEqual(got.state, "unreadable", got)
+
+        loose = self.write("aitasks/archived/t51_loose.md", self.TASK)
+        self.bundle({"t51_bundled.md": self.TASK})
+        loose.chmod(0o000)
+        try:
+            got = self.load("51")
+        finally:
+            loose.chmod(0o644)
+        self.assertEqual(got.state, "unreadable", got)
+        self.assertIn("t51_loose.md", got.text)
+
+    def test_a_broken_bundle_is_unreadable_not_missing(self):
+        bundle = self.root / "aitasks" / "archived" / "_b0" / "old1.tar.zst"
+        bundle.parent.mkdir(parents=True)
+        bundle.write_bytes(b"not a zstd stream")
+        self.assertEqual(self.load("160").state, "unreadable")
+
+    def test_one_read_per_bundle_and_failures_stay_with_their_bundle(self):
+        import archive_iter
+        self.bundle({f"t{n}_task.md": self.TASK for n in (101, 102, 103)})
+        broken = self.root / "aitasks" / "archived" / "_b0" / "old2.tar.zst"
+        broken.write_bytes(b"not a zstd stream")
+        archived = self.root / "aitasks" / "archived"
+        ids = ["101", "102", "103", "104", "250"]
+        with self.count_bundle_reads() as reads:
+            got = archive_iter.find_bundled_markdown_by_ids(ids, archived,
+                                                            raw=True)
+        self.assertEqual(sorted(got.found), ["101", "102", "103"])
+        # old1 read once for four ids; old2 (t250) is broken and charged only
+        # to t250; t104 is in no bundle and has no error.
+        self.assertEqual(sorted(p.name for p in reads),
+                         ["old1.tar.zst", "old2.tar.zst"])
+        self.assertEqual(sorted(got.errors), ["250"])
+        for tid in ids:
+            with self.subTest(tid=tid):
+                errs: list = []
+                single = archive_iter.find_bundled_markdown_by_id(
+                    tid, archived, errors=errs, raw=True)
+                self.assertEqual(single, got.found.get(tid))
+                self.assertEqual(bool(errs), tid in got.errors)
+
+    def test_title_rule(self):
+        self.assertEqual(ffd.task_title("\n# Heading\n", "t5_x.md", "5"),
+                         "Heading")
+        self.assertEqual(ffd.task_title("no heading", "t5_fix_it.md", "5"),
+                         "fix it")
+        self.assertEqual(ffd.task_title("", "t7_2_child_task.md", "7_2"),
+                         "child task")
+
+    def test_an_unlistable_directory_is_unreadable_not_missing(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads any directory")
+        active = self.root / "aitasks"
+        active.chmod(0o300)   # searchable, not listable
+        try:
+            got = self.load("12")
+        finally:
+            active.chmod(0o755)
+        self.assertEqual(got.state, "unreadable", got)
 
 
 class FleetRowIdentityTests(unittest.TestCase):
@@ -623,8 +1392,8 @@ class FleetRowIdentityTests(unittest.TestCase):
                 await pilot.pause()
                 await pilot.pause()
                 out["text"] = _screen_text(app)
-                out["seconds"] = [
-                    row.render().plain.split("\n")[1]
+                out["records"] = [
+                    row.render().plain
                     for row in app.screen.query(ffd._FleetRecordRow)]
                 out["root_firsts"] = [
                     row.render().plain.split("\n")[0]
@@ -641,11 +1410,27 @@ class FleetRowIdentityTests(unittest.TestCase):
         lines += [f"CENSUS:{i}|gone|-|agent-pick-2462_3|2462_3|{t}|{ROOT_A}"
                   for i, t in zip(ids, stamps)]
         out = self.render(wire(*lines), (40, 20))
-        self.assertEqual(len(set(out["seconds"])), 4, out["seconds"])
+        self.assertEqual(len(set(out["records"])), 4, out["records"])
         short = ffd.short_ids(ids)
         for rid, stamp in zip(ids, stamps):
-            token = f"{short[rid]} {ffd.short_frozen_stamp(stamp)}"
-            self.assertIn(token, out["text"])
+            # The id leads the first line and the stamp follows the kind on
+            # the third: both survive the 40-column clip.
+            row = next(r for r in out["records"] if f"#{short[rid]}" in r)
+            self.assertIn(f"#{short[rid]}", out["text"])
+            self.assertIn(f"closed · {ffd.short_frozen_stamp(stamp)}", row)
+
+    def test_taskless_records_with_one_long_window_stay_distinct_at_40x20(self):
+        """No task id: the row leads with the record id, so a window name of
+        any length is what the clip takes, never the id."""
+        window = "agent-pick-a-very-long-window-name-shared-by-both"
+        ids = ["1a2b3c4d", "9f8e7d6c"]
+        lines = [f"CENSUS_ROOT:ok|alpha|0|0|2|0|0|0|{ROOT_A}"]
+        lines += [f"CENSUS:{i}|gone|-|{window}||{TS}|{ROOT_A}" for i in ids]
+        out = self.render(wire(*lines), (40, 20))
+        self.assertEqual(len(set(out["records"])), 2, out["records"])
+        short = ffd.short_ids(ids)
+        for rid in ids:
+            self.assertIn(f"#{short[rid]}", out["text"])
 
     def test_colliding_root_names_are_labelled_on_screen(self):
         out = self.render(wire(

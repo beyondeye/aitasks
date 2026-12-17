@@ -20,11 +20,12 @@ format is documented on ``lib/agent_reopen.census``.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import sys
 from pathlib import Path
-from typing import NamedTuple, Sequence
+from typing import Callable, NamedTuple, Sequence
 
 _SCRIPT_DIR = Path(__file__).resolve().parent.parent
 if str(_SCRIPT_DIR) not in sys.path:
@@ -38,7 +39,7 @@ from textual.app import ComposeResult  # noqa: E402
 from textual.binding import Binding  # noqa: E402
 from textual.containers import Container, VerticalScroll  # noqa: E402
 from textual.content import Content  # noqa: E402
-from textual.widgets import Static  # noqa: E402
+from textual.widgets import Markdown, Static  # noqa: E402
 
 from guarded_dismiss import GuardedModalScreen  # noqa: E402
 from mark_glyphs import mark_markup  # noqa: E402
@@ -56,6 +57,25 @@ CENSUS_KINDS = ("open", "exited", "gone", "stranded", "survivor")
 #: whose viewer window is closed.
 KIND_LABEL = {"open": "open", "exited": "exited", "gone": "closed",
               "stranded": "stranded", "survivor": "survivor"}
+
+#: One colour per kind, shared by the root counts, the record status line and
+#: the detail view, so a state reads the same wherever it appears.
+KIND_STYLE = {"open": "bold green", "exited": "bold yellow",
+              "gone": "bold bright_blue", "stranded": "bold red",
+              "survivor": "bold magenta"}
+_ERROR_STYLE = "bold red"
+
+#: What each kind means, for the detail view.
+KIND_MEANING = {
+    "open": "the viewer window is open",
+    "exited": "the viewer process died; its window is still there, and Open "
+              "restarts it in place",
+    "gone": "the viewer window is closed; Open brings it back",
+    "stranded": "a viewer from an earlier failed open is still running; Open "
+                "adopts it",
+    "survivor": "an agent an earlier restore left running, not a viewer; it "
+                "cannot be opened or closed from here",
+}
 
 _PANE_RE = re.compile(r"%[0-9]+")
 
@@ -514,26 +534,163 @@ def summarize_outcome(action: str, targets: Sequence[Target],
 def resolve_titles(records: Sequence[CensusRecord]) -> dict[str, str]:
     """``{record id: task title}``; ``""`` when there is no task or no title.
 
-    One ``TaskInfoCache`` per root, so each repository's tasks are read from
-    that repository. Blocking file I/O: call it off the UI thread.
+    Read by :func:`load_task_bodies` — the same task-only source as the
+    detail view's description, so the list and the detail cannot disagree —
+    in one batch per repository: each task is read once, and each archive
+    bundle at most once however many of its tasks are frozen.
+    Blocking file I/O: call it off the UI thread.
     """
-    from monitor.monitor_core import TaskInfoCache
-
-    caches: dict[str, object] = {}
-    titles: dict[str, str] = {}
+    wanted: dict[str, tuple[str, list[str]]] = {}
     for rec in records:
-        title = ""
         if rec.task_id and rec.root:
-            try:
-                cache = caches.get(rec.root)
-                if cache is None:
-                    cache = caches[rec.root] = TaskInfoCache(Path(rec.root))
-                info = cache.get_task_info(rec.task_id)
-                title = (info.title if info is not None else "") or ""
-            except Exception:  # noqa: BLE001 - a title is decoration
-                title = ""
-        titles[rec.id] = title
-    return titles
+            root, ids = wanted.setdefault(canonical(rec.root), (rec.root, []))
+            ids.append(rec.task_id)
+    loaded: dict[tuple[str, str], str] = {}
+    for key, (root, ids) in wanted.items():
+        try:
+            bodies = load_task_bodies(root, ids)
+        except Exception:  # noqa: BLE001 - a title is decoration
+            bodies = {}
+        for tid in ids:
+            found = bodies.get(str(tid).lstrip("t"))
+            loaded[(key, tid)] = found.title if found is not None else ""
+    return {rec.id: (loaded.get((canonical(rec.root), rec.task_id), "")
+                     if rec.task_id and rec.root else "")
+            for rec in records}
+
+
+class TaskBody(NamedTuple):
+    """A task description lookup: ``state`` is ``ok`` (``text`` is the body,
+    ``title`` its title), ``missing`` (no task file anywhere) or
+    ``unreadable`` (``text`` says why)."""
+    state: str
+    text: str
+    title: str = ""
+
+
+_TASK_ID_RE = re.compile(r"(\d+)(?:_(\d+))?")
+
+
+def task_title(body: str, filename: str, task_id: str) -> str:
+    """The body's first ``# `` heading, else the file name without its
+    ``t<id>_`` prefix and ``.md`` (``t42_fix_parser.md`` -> ``fix parser``) —
+    the monitor's rule (``TaskInfoCache``), with a child's id stripped whole."""
+    for line in body.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("# ") and stripped[2:].strip():
+            return stripped[2:].strip()
+    stem = filename[:-3] if filename.endswith(".md") else filename
+    prefix = f"t{task_id}_"
+    rest = stem[len(prefix):] if stem.startswith(prefix) else stem
+    return rest.replace("_", " ").strip()
+
+
+def _body_of(data: bytes, where: str, task_id: str) -> TaskBody:
+    """Strict UTF-8, newlines normalized, then the frontmatter: a file that
+    fails to decode or parse is ``unreadable``, never a description with
+    replacement characters."""
+    import dep_resolution
+
+    try:
+        raw = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        return TaskBody("unreadable", f"{where}: not UTF-8 ({exc})")
+    # What text-mode reading does, which the frontmatter parser expects: a
+    # CRLF (or CR) file is a valid task.
+    raw = raw.replace("\r\n", "\n").replace("\r", "\n")
+    try:
+        parsed = dep_resolution.parse_frontmatter_checked(raw)
+    except dep_resolution.FrontmatterError as exc:
+        return TaskBody("unreadable", f"{where}: {exc}")
+    if parsed is None:
+        return TaskBody("unreadable", f"{where}: no usable frontmatter block")
+    body = parsed[1]
+    return TaskBody("ok", body, task_title(body, where, task_id))
+
+
+def load_task_body(root: str, task_id: str) -> TaskBody:
+    """One task's description: :func:`load_task_bodies` for one id."""
+    tid = str(task_id).lstrip("t")
+    return load_task_bodies(root, [tid]).get(
+        tid, TaskBody("unreadable", f"not a task id: {task_id}"))
+
+
+def load_task_bodies(root: str,
+                     task_ids: Sequence[str]) -> dict[str, TaskBody]:
+    """``{task id: TaskBody}`` — each task's description, frontmatter excluded.
+
+    Reads only task files, never plans, so a broken plan cannot hide a good
+    description. Looks where a task can be, in this order: the active
+    directory, a loose archived file, then its archive bundle — and ids that
+    share a bundle share ONE read of it
+    (``archive_iter.find_bundled_markdown_by_ids``).
+
+    **A failure at a location blocks every later one**: when a location could
+    not be searched or read, a lower-priority copy (a stale archive of a live
+    task, say) is not the answer, and the task is ``unreadable`` with the
+    reason — the rule ``trail_links`` applies to the same lookups. A file that
+    cannot be decoded as UTF-8 or parsed is ``unreadable`` too, never an empty
+    or mangled description, and never ``missing``.
+
+    Blocking file I/O: call it off the UI thread.
+    """
+    import archive_iter
+
+    tasks = Path(root) / "aitasks"
+    archived = tasks / "archived"
+    out: dict[str, TaskBody] = {}
+    pending: list[str] = []
+    for tid in dict.fromkeys(str(t).lstrip("t") for t in task_ids):
+        match = _TASK_ID_RE.fullmatch(tid)
+        if not match:
+            out[tid] = TaskBody("unreadable", f"not a task id: {tid}")
+            continue
+        parent, child = match.groups()
+        errors: list[str] = []
+        answer = None
+        for base in (tasks, archived):
+            directory = base / f"t{parent}" if child else base
+            for path in sorted(archive_iter.checked_glob(
+                    directory, f"t{tid}_*.md", errors)):
+                if not child and archive_iter._is_child_filename(path.name):
+                    continue
+                try:
+                    data = path.read_bytes()
+                except FileNotFoundError:
+                    continue  # moved between the glob and the read
+                except OSError as exc:
+                    errors.append(f"{path.name}: {exc}")
+                    continue
+                answer = _body_of(data, path.name, tid)
+                break
+            if answer is not None or errors:
+                break
+        if errors:
+            out[tid] = TaskBody("unreadable",
+                                "could not search: " + "; ".join(errors))
+        elif answer is not None:
+            out[tid] = answer
+        else:
+            pending.append(tid)
+    if pending:
+        try:
+            bundled = archive_iter.find_bundled_markdown_by_ids(
+                pending, archived, raw=True)
+        except Exception as exc:  # noqa: BLE001 - only these tasks are lost
+            # The reader reports what it knows to fail; anything else it
+            # raises must not take the active and loose answers with it.
+            bundled = archive_iter.BundledLookup(
+                {}, {tid: [f"archive read failed: {exc}"] for tid in pending})
+        for tid in pending:
+            if tid in bundled.errors:
+                out[tid] = TaskBody("unreadable", "could not search: "
+                                    + "; ".join(bundled.errors[tid]))
+            elif tid in bundled.found:
+                name, data = bundled.found[tid]
+                out[tid] = _body_of(data, name, tid)
+            else:
+                out[tid] = TaskBody("missing", "")
+    return out
 
 
 def close_confirmation(n: int, own_window: str) -> tuple[str, Content]:
@@ -555,6 +712,156 @@ def close_confirmation(n: int, own_window: str) -> tuple[str, Content]:
     elif own_window == "unknown":
         body += "\n\nCould not check this window."
     return title, Content(body)
+
+
+# --- detail text -------------------------------------------------------------------
+
+
+def kind_text(kind: str) -> Text:
+    """The kind's display word in its colour."""
+    return Text(KIND_LABEL.get(kind, kind), style=KIND_STYLE.get(kind, "bold"))
+
+
+def root_counts_text(root: CensusRoot) -> Text:
+    """``1 open · 1 exited · 0 closed …``: each count bold in its kind's
+    colour, a zero count dim. Stranded, survivor and unreadable appear only
+    when non-zero."""
+    opened, exited, closed, stranded, survivor = root.counts
+    parts: list[tuple[int, str, str]] = [
+        (opened, "open", KIND_STYLE["open"]),
+        (exited, "exited", KIND_STYLE["exited"]),
+        (closed, "closed", KIND_STYLE["gone"]),
+    ]
+    if stranded:
+        parts.append((stranded, "stranded", KIND_STYLE["stranded"]))
+    if survivor:
+        parts.append((survivor, "survivor", KIND_STYLE["survivor"]))
+    if root.errors:
+        parts.append((len(root.errors), "unreadable", _ERROR_STYLE))
+    out = Text()
+    for i, (n, word, style) in enumerate(parts):
+        if i:
+            out.append(" · ", style="dim")
+        if n:
+            out.append(str(n), style=style)
+            out.append(f" {word}")
+        else:
+            out.append(f"{n} {word}", style="dim")
+    return out
+
+
+def repo_count_text(known: int, unknown: int) -> str:
+    """``2 repos``, or ``≥2 repos`` when the total also counts records whose
+    root cannot be printed: their repository may or may not be one of those
+    listed, so the listed count is only a floor (never ``0``)."""
+    if not unknown:
+        return f"{known} repo" + ("" if known == 1 else "s")
+    floor = max(known, 1)
+    return f"≥{floor} repo" + ("" if floor == 1 else "s")
+
+
+def not_selectable_reason(rec: CensusRecord, current_root: str) -> str:
+    """``""`` when ``rec`` can be marked, else why not."""
+    if not root_actionable(rec.root_state, rec.root, current_root):
+        return (f"its repository is {rec.root_state}; only registered "
+                "repositories and this one can be acted on")
+    if rec.kind == "survivor":
+        return "it is a survivor, not a viewer"
+    return ""
+
+
+def record_heading(rec: CensusRecord, title: str) -> str:
+    """The detail view's heading for ``rec`` with task title ``title``."""
+    if rec.task_id:
+        return f"t{rec.task_id}" + (f" {title}" if title else "")
+    return rec.window or rec.id
+
+
+def title_text(title: str) -> Text:
+    """The detail's Title value: italic, or a dim dash when there is none."""
+    return Text(title or "—", style="italic" if title else "dim")
+
+
+def record_detail(rec: CensusRecord, title: str, short_id: str,
+                  current_root: str) -> tuple[str, list[tuple[str, Text]]]:
+    """``(heading, [(label, value)])`` for the detail view of one record."""
+    heading = record_heading(rec, title)
+    viewer = kind_text(rec.kind)
+    meaning = KIND_MEANING.get(rec.kind)
+    if meaning:
+        viewer.append(f" — {meaning}")
+    record = Text(rec.id)
+    if short_id and short_id != rec.id:
+        record.append(f"  (#{short_id} in the list)", style="dim")
+    reason = not_selectable_reason(rec, current_root)
+    fields = [
+        ("Task", Text(f"t{rec.task_id}" if rec.task_id else "none",
+                      style="" if rec.task_id else "dim")),
+        ("Title", title_text(title)),
+        ("Viewer", viewer),
+        ("Frozen at", Text(rec.frozen_at or "—")),
+        # The name saved with the record: a reopen picks another when that
+        # name is taken, so it is not necessarily the live viewer's window.
+        ("Recorded window", Text(rec.window or "—")),
+        # Read live from the viewer that claims the record (open / exited).
+        ("Viewer pane", Text(rec.pane if _PANE_RE.fullmatch(rec.pane or "")
+                             else "none")),
+        ("Repository", Text(rec.root_label or rec.root_name or rec.root)),
+        ("Path", Text(rec.root)),
+        ("Record id", record),
+        ("Actions", Text(f"cannot be marked: {reason}", style="dim")
+         if reason else Text("can be marked to open or close its viewer")),
+    ]
+    return heading, fields
+
+
+def error_detail(rid: str, reason: str, short_id: str,
+                 root: "CensusRoot | None",
+                 ) -> tuple[str, list[tuple[str, Text]]]:
+    """``(heading, [(label, value)])`` for a record the census could not read."""
+    record = Text(rid)
+    if short_id and short_id != rid:
+        record.append(f"  (#{short_id} in the list)", style="dim")
+    fields = [
+        ("State", Text("unreadable", style=_ERROR_STYLE)),
+        ("Reason", Text(reason)),
+        ("Record id", record),
+        ("Repository", Text(root.label or root.name or root.root)
+         if root is not None else Text("unknown", style="dim")),
+    ]
+    if root is not None:
+        fields.append(("Path", Text(root.root)))
+    fields.append(("Actions", Text("cannot be marked: the census could not "
+                                   "read this record", style="dim")))
+    return f"#{short_id or rid} · unreadable", fields
+
+
+def root_detail(root: CensusRoot,
+                current_root: str) -> tuple[str, list[tuple[str, Text]]]:
+    """``(heading, [(label, value)])`` for the detail view of one repository."""
+    actionable = root_actionable(root.state, root.root, current_root)
+    # The list's own rule: the root takes a mark only when one of its records
+    # does (``FrozenFleetModal._root_selectable_ids``).
+    markable = any(record_selectable(rec, current_root)
+                   for rec in root.records)
+    if not actionable:
+        actions = Text("not selectable: only registered repositories and "
+                       "this one can be acted on", style="dim")
+    elif not markable:
+        actions = Text("nothing to mark: none of its records is a viewer "
+                       "that can be opened or closed", style="dim")
+    else:
+        actions = Text("its viewers can be opened or closed from here")
+    fields = [
+        ("Path", Text(root.root)),
+        ("State", Text(root.state,
+                       style="" if root.state == "ok" else _ERROR_STYLE)),
+        ("Viewers", root_counts_text(root)),
+        ("Actions", actions),
+    ]
+    for rid, reason in root.errors:
+        fields.append(("Unreadable", Text(f"{rid}: {reason}", style="dim")))
+    return root.label or root.name or root.root, fields
 
 
 # --- distinct root headers ---------------------------------------------------------
@@ -664,18 +971,26 @@ def visible_root_headers(roots: Sequence[CensusRoot],
 # --- the modal -------------------------------------------------------------------
 
 _FLEET_NARROW_MIN_WIDTH = 44
-_HELP_FULL = "Space mark · a all · o open · c close · r reload · q back"
-_HELP_COMPACT = "Space mark  a all\no open  c close\nr reload  q back"
+_HELP_FULL = ("[b]Space[/] mark  [b]Enter[/] details  [b]a[/] all  "
+              "[b]o[/] open  [b]c[/] close  [b]r[/] reload  [b]q[/] back")
+_HELP_COMPACT = ("[b]Space[/] mark  [b]Enter[/] details\n"
+                 "[b]a[/] all  [b]o[/] open  [b]c[/] close\n"
+                 "[b]r[/] reload  [b]q[/] back")
 
 
 class _FleetRow(Static):
-    """One two-line row of :class:`FrozenFleetModal`.
+    """One row of :class:`FrozenFleetModal`, exactly :attr:`LINES` lines high.
 
-    Focusable only when it can be marked. Rendered as ``rich.text.Text`` built
+    Every row takes focus, so ``Enter`` can show the detail of any of them;
+    ``selectable`` alone says whether it can be MARKED (Space), and the
+    dispatch re-checks that on its own (:func:`plan_dispatch`). An inert row is
+    muted and shows no mark box. Rendered as ``rich.text.Text`` built
     from plain strings: window names, task titles and roots are user text and
     never reach the markup parser. Each line is clipped to the row's measured
-    width, so a row is always exactly two lines.
+    width, so a row is always exactly :attr:`LINES` lines.
     """
+
+    LINES = 2
 
     DEFAULT_CSS = """
     _FleetRow { height: 2; padding: 0 1; }
@@ -688,21 +1003,21 @@ class _FleetRow(Static):
         super().__init__()
         self._owner = owner
         self.selectable = selectable
-        self.can_focus = selectable
+        self.can_focus = True
         self.set_class(not selectable, "-inert")
 
-    def lines(self) -> tuple[Text, Text]:
+    def lines(self) -> tuple[Text, ...]:
         raise NotImplementedError
 
     def render(self) -> Text:
-        first, second = self.lines()
+        lines = self.lines()
         width = self.content_size.width
         out = Text()
-        for i, line in enumerate((first, second)):
+        for i, line in enumerate(lines):
             if width > 0 and cell_len(line.plain) > width:
                 line = _clip_text(line, width)
             out.append_text(line)
-            if i == 0:
+            if i < len(lines) - 1:
                 out.append("\n")
         return out
 
@@ -713,6 +1028,10 @@ class _FleetRow(Static):
         if event.key == "space":
             if self.selectable:
                 self._owner.toggle_row(self)
+            event.prevent_default()
+            event.stop()
+        elif event.key == "enter":
+            self._owner.show_detail(self)
             event.prevent_default()
             event.stop()
         elif event.key in ("down", "up"):
@@ -741,6 +1060,13 @@ def _mark(marked: bool) -> Text:
 
 
 class _FleetRootRow(_FleetRow):
+    # A band behind each repository, so a group's start stands out from its
+    # records. Its own DEFAULT_CSS: a base class's is scoped to that class.
+    DEFAULT_CSS = """
+    _FleetRootRow { background: $boost; }
+    _FleetRootRow:focus { background: $accent 30%; }
+    """
+
     def __init__(self, owner: "FrozenFleetModal", root: CensusRoot,
                  selectable: bool, actionable: bool) -> None:
         super().__init__(owner, selectable)
@@ -751,17 +1077,11 @@ class _FleetRootRow(_FleetRow):
         root = self.root
         if not self.actionable:
             first = Text("  ", style="dim")
-            self._append_label(first, style="dim")
-            return (first,
-                    Text(f"   {root.state} — not selectable", style="dim"))
-        opened, exited, closed, stranded, survivor = root.counts
-        bits = [f"{opened} open", f"{exited} exited", f"{closed} closed"]
-        if stranded:
-            bits.append(f"{stranded} stranded")
-        if survivor:
-            bits.append(f"{survivor} survivor")
-        if root.errors:
-            bits.append(f"{len(root.errors)} unreadable")
+            self._append_label(first, style="bold dim")
+            second = Text("   ", style="dim")
+            second.append(root.state, style="red")
+            second.append(" — not selectable")
+            return first, second
         first = Text()
         if self.selectable:
             first.append_text(_mark(self._owner.root_marked(root)))
@@ -769,7 +1089,9 @@ class _FleetRootRow(_FleetRow):
         else:
             first.append("  ")
         self._append_label(first, style="bold")
-        return first, Text("   " + " · ".join(bits))
+        second = Text("   ")
+        second.append_text(root_counts_text(root))
+        return first, second
 
     def _append_label(self, line: Text, *, style: str) -> None:
         """This root's header, as the modal made it distinct at this width
@@ -780,49 +1102,198 @@ class _FleetRootRow(_FleetRow):
 
 
 class _FleetRecordRow(_FleetRow):
+    """Three lines: who (task and record id), the task title, the viewer state.
+
+    The title has a line of its own so a 40-column row never trades it for the
+    state. Two records of one task in one window differ only in record id and
+    freeze time, so both sit at the left of their lines, before anything a
+    clip could take: ``  ✓ t2462_3  #7f3a`` and ``    stranded · 12-15
+    08:00Z · <window>`` — 27 cells before the window, inside the 30-cell row
+    at 40 columns. A record without a task leads with its id and puts the
+    window name, which can be any length, after it: ``  ✓ #7f3a  <window>``.
+    """
+
+    LINES = 3
+
+    DEFAULT_CSS = """
+    _FleetRecordRow { height: 3; }
+    """
+
     def __init__(self, owner: "FrozenFleetModal", rec: CensusRecord,
                  title: str, selectable: bool, short_id: str) -> None:
         super().__init__(owner, selectable)
         self.record = rec
-        self._title = title
-        self._short_id = short_id
+        self.title = title
+        self.short_id = short_id
 
-    def lines(self) -> tuple[Text, Text]:
+    def lines(self) -> tuple[Text, Text, Text]:
         rec = self.record
-        if rec.task_id:
-            label = f"t{rec.task_id} {self._title}".rstrip()
-        else:
-            label = rec.window or rec.id
-        first = Text("  ")
+        base = "" if self.selectable else "dim"
+        first = Text("  ", style=base)
         if self.selectable:
             first.append_text(_mark(self._owner.is_selected(rec.id)))
             first.append(" ")
         else:
             first.append("  ")
-        first.append(label)
-        # The distinguishing facts come first, the window name last: a 40-column
-        # row clips its right edge, and two records of one task in one window
-        # differ only in id and freeze time. `closed 7f3a 12-15 08:00Z` is at
-        # most 30 cells with the indent — the row's width at 40 columns.
-        head = " ".join(p for p in (KIND_LABEL.get(rec.kind, rec.kind),
-                                    self._short_id,
-                                    short_frozen_stamp(rec.frozen_at)) if p)
-        second = Text("    " + head)
-        if rec.window:
-            second.append(" · " + rec.window)
-        return first, second
+        if rec.task_id:
+            first.append(f"t{rec.task_id}", style="bold")
+            first.append(f"  #{self.short_id}", style="dim")
+        else:
+            first.append(f"#{self.short_id}", style="bold")
+            if rec.window:
+                first.append(f"  {rec.window}", style="dim")
+
+        second = Text("    ", style=base)
+        if self.title:
+            second.append(self.title, style="italic")
+        else:
+            second.append("no task" if not rec.task_id else "no title",
+                          style="dim italic")
+
+        third = Text("    ", style=base)
+        third.append_text(kind_text(rec.kind))
+        stamp = short_frozen_stamp(rec.frozen_at)
+        if stamp:
+            third.append(" · ", style="dim")
+            third.append(stamp, style="cyan")
+        if rec.window and rec.task_id:
+            third.append(" · ", style="dim")
+            third.append(rec.window, style="dim")
+        return first, second, third
 
 
 class _FleetErrorRow(_FleetRow):
-    def __init__(self, owner: "FrozenFleetModal", rid: str,
-                 reason: str) -> None:
+    def __init__(self, owner: "FrozenFleetModal", rid: str, reason: str,
+                 short_id: str, root: "CensusRoot | None") -> None:
         super().__init__(owner, False)
         self.rid = rid
         self.reason = reason
+        self.short_id = short_id
+        self.root = root
 
     def lines(self) -> tuple[Text, Text]:
-        return (Text(f"    {self.rid} · unreadable", style="dim"),
-                Text(f"    {self.reason}", style="dim"))
+        first = Text("    ")
+        first.append(f"#{self.short_id}", style="dim")
+        first.append(" · ", style="dim")
+        first.append("unreadable", style=_ERROR_STYLE)
+        return first, Text(f"    {self.reason}", style="dim italic")
+
+
+class FrozenDetailModal(GuardedModalScreen):
+    """Read-only detail of one census row: a record or a repository.
+
+    Every field in full — the list clips them at 40 columns — and, for a
+    record with a task, the task's full description, read by ``body_loader``
+    off the UI thread once the dialog is up. It dismisses ``None`` and the
+    list puts the focus back on the row it was opened from.
+    """
+
+    BINDINGS = [
+        Binding("escape", "close", "Close", show=False),
+        Binding("q", "close", "Close", show=False),
+        Binding("enter", "close", "Close", show=False),
+    ]
+
+    DEFAULT_CSS = """
+    FrozenDetailModal { align: center middle; }
+    #frozen-detail-dialog {
+        width: 90%; max-width: 80; min-width: 24; height: 90%;
+        background: $surface; border: thick $accent; padding: 0 1;
+    }
+    /* One line, clipped: an unbounded heading pushed the fields off a 40x20
+       screen. The full title is the first field, inside the scroll. */
+    #frozen-detail-heading {
+        text-style: bold; color: $accent; height: 1;
+        text-wrap: nowrap; text-overflow: ellipsis;
+    }
+    #frozen-detail-fields { height: 1fr; }
+    .frozen-detail-label { text-style: bold; color: $text-muted; }
+    .frozen-detail-value { padding: 0 0 0 2; }
+    #frozen-detail-desc-label { margin: 1 0 0 0; }
+    #frozen-detail-desc-status { padding: 0 0 0 2; color: $text-muted; }
+    #frozen-detail-desc { margin: 0 0 0 2; }
+    #frozen-detail-help { dock: bottom; height: 1; color: $text-muted; }
+    """
+
+    def __init__(self, heading: str,
+                 fields: Sequence[tuple[str, Text]], *,
+                 body_loader: "Callable[[], TaskBody] | None" = None,
+                 heading_for: "Callable[[str], str] | None" = None,
+                 ) -> None:
+        super().__init__()
+        self._heading = heading
+        self._fields = list(fields)
+        self._body_loader = body_loader
+        #: Heading for a title, to re-head the view from the body's own read.
+        self._heading_for = heading_for
+
+    def compose(self) -> ComposeResult:
+        with Container(id="frozen-detail-dialog"):
+            yield Static(Text(self._heading), id="frozen-detail-heading")
+            with VerticalScroll(id="frozen-detail-fields"):
+                for label, value in self._fields:
+                    yield Static(Text(label), classes="frozen-detail-label")
+                    yield Static(value, classes="frozen-detail-value",
+                                 id="frozen-detail-title"
+                                 if label == "Title" else None)
+                if self._body_loader is not None:
+                    yield Static(Text("Task description"),
+                                 classes="frozen-detail-label",
+                                 id="frozen-detail-desc-label")
+                    yield Static(Text("Loading…", style="italic"),
+                                 id="frozen-detail-desc-status")
+            yield Static("[b]Enter[/] / [b]q[/] back", id="frozen-detail-help")
+
+    def on_mount(self) -> None:
+        if self._body_loader is not None:
+            self.run_worker(self._load_body(), name="frozen_detail_body",
+                            exit_on_error=False)
+
+    async def _load_body(self) -> None:
+        try:
+            found = await asyncio.to_thread(self._body_loader)
+        except Exception as exc:  # noqa: BLE001 - shown, never raised
+            found = TaskBody("unreadable", str(exc))
+        if found.state == "missing":
+            self._show_body_status("Task file not found.")
+        elif found.state != "ok":
+            self._show_body_status(f"Could not read the task: {found.text}")
+        else:
+            # The list's title came from an earlier read; the description is
+            # this one. Re-title from it, so both describe the same file.
+            self._retitle(found.title)
+            if not found.text.strip():
+                self._show_body_status("The task has no description.")
+            else:
+                await self._show_body(found.text)
+
+    def _retitle(self, title: str) -> None:
+        for widget in self.query("#frozen-detail-title"):
+            widget.update(title_text(title))
+        if self._heading_for is not None:
+            self._heading = self._heading_for(title)
+            for widget in self.query("#frozen-detail-heading"):
+                widget.update(Text(self._heading))
+
+    def _status_widget(self) -> "Static | None":
+        found = list(self.query("#frozen-detail-desc-status"))
+        return found[0] if found else None
+
+    def _show_body_status(self, text: str) -> None:
+        status = self._status_widget()
+        if status is not None:
+            status.update(Text(text, style="italic"))
+
+    async def _show_body(self, body: str) -> None:
+        status = self._status_widget()
+        if status is None:
+            return
+        await self.query_one("#frozen-detail-fields", VerticalScroll).mount(
+            Markdown(body, id="frozen-detail-desc"), after=status)
+        await status.remove()
+
+    def action_close(self) -> None:
+        self.dismiss(None)
 
 
 class FrozenFleetModal(GuardedModalScreen):
@@ -841,6 +1312,9 @@ class FrozenFleetModal(GuardedModalScreen):
         Binding("c", "choose('close')", "Close viewers", show=False),
         Binding("r", "reread", "Reload", show=False),
     ]
+
+    #: Reads a record's task description (tests stub it).
+    _load_task_body = staticmethod(load_task_body)
 
     DEFAULT_CSS = """
     FrozenFleetModal { align: center middle; }
@@ -899,8 +1373,7 @@ class FrozenFleetModal(GuardedModalScreen):
 
     def compose(self) -> ComposeResult:
         with Container(id="fleet-dialog"):
-            yield Static(f"Frozen agents ({self._census.frozen_count})",
-                         id="fleet-header", markup=False)
+            yield Static(self._header_content(), id="fleet-header")
             with VerticalScroll(id="fleet-list"):
                 for root in self._census.roots:
                     actionable = root_actionable(root.state, root.root,
@@ -915,20 +1388,31 @@ class FrozenFleetModal(GuardedModalScreen):
                             selectable=rec.id in self._selectable_ids,
                             short_id=self._short_ids.get(rec.id, rec.id))
                     for rid, reason in root.errors:
-                        yield _FleetErrorRow(self, rid, reason)
+                        yield _FleetErrorRow(self, rid, reason,
+                                             self._short_ids.get(rid, rid),
+                                             root)
                 for rid in self._census.unprintable:
-                    yield _FleetErrorRow(self, rid, "root cannot be printed")
-            yield Static(_HELP_FULL, id="fleet-help", markup=False)
+                    yield _FleetErrorRow(self, rid, "root cannot be printed",
+                                         self._short_ids.get(rid, rid), None)
+            yield Static(_HELP_FULL, id="fleet-help")
+
+    def _header_content(self) -> Content:
+        """``Frozen agents  8  in 2 repos`` — the total as a badge."""
+        return Content.from_markup(
+            "[b $accent]Frozen agents[/] [b reverse $accent] $n [/]"
+            " [dim]in $repos[/]",
+            n=str(self._census.frozen_count),
+            repos=repo_count_text(len(self._census.roots),
+                                  len(self._census.unprintable)))
 
     def _rows(self) -> list[_FleetRow]:
         return list(self.query(_FleetRow))
 
     def on_mount(self) -> None:
         self._apply_width_tier()
-        for row in self._rows():
-            if row.selectable:
-                row.focus()
-                break
+        rows = self._rows()
+        if rows:
+            rows[0].focus()
 
     def on_resize(self) -> None:
         self._apply_width_tier()
@@ -940,7 +1424,7 @@ class FrozenFleetModal(GuardedModalScreen):
     # -- interaction --------------------------------------------------------------
 
     def focus_neighbor(self, row: _FleetRow, delta: int) -> None:
-        rows = [r for r in self._rows() if r.selectable]
+        rows = self._rows()
         if row not in rows:
             return
         idx = rows.index(row)
@@ -948,6 +1432,37 @@ class FrozenFleetModal(GuardedModalScreen):
         if new_idx != idx:
             rows[new_idx].focus()
             rows[new_idx].scroll_visible()
+
+    def show_detail(self, row: _FleetRow) -> None:
+        """``Enter`` — the row's full detail. On close the focus goes back to
+        ``row``, the row it was opened from, whatever focus did meanwhile."""
+        loader = heading_for = None
+        if isinstance(row, _FleetRecordRow):
+            rec = row.record
+            heading, fields = record_detail(rec, row.title,
+                                            row.short_id, self._current_root)
+            if rec.task_id and rec.root:
+                def loader(root=rec.root, task_id=rec.task_id):
+                    return self._load_task_body(root, task_id)
+
+                def heading_for(title, rec=rec):
+                    return record_heading(rec, title)
+        elif isinstance(row, _FleetRootRow):
+            heading, fields = root_detail(row.root, self._current_root)
+        elif isinstance(row, _FleetErrorRow):
+            heading, fields = error_detail(row.rid, row.reason, row.short_id,
+                                           row.root)
+        else:
+            return
+
+        def restore(_result: object) -> None:
+            if row.is_attached:
+                row.focus()
+                row.scroll_visible(animate=False)
+
+        self.app.push_screen(
+            FrozenDetailModal(heading, fields, body_loader=loader,
+                              heading_for=heading_for), restore)
 
     def toggle_row(self, row: _FleetRow) -> None:
         if isinstance(row, _FleetRootRow):

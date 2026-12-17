@@ -438,7 +438,8 @@ KEY_HELP: tuple[HelpEntry, ...] = (
     HelpEntry(("frozen_fleet",), "Frozen viewers",
               "Lists every frozen agent by project with whether its viewer is "
               "open, exited or closed, and opens or closes the viewers you "
-              "mark. The records are kept: Open brings a closed viewer back."),
+              "mark. The records are kept: Open brings a closed viewer back. "
+              "Enter shows the focused row's details."),
     # Source: website/content/docs/tuis/minimonitor/reference.md — "Keyboard
     # shortcuts" (`h` row); sitrep_close.action_harvest_close
     HelpEntry(("harvest_close",), "Harvest the followed agent",
