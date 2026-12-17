@@ -143,7 +143,7 @@ EOF
 
 # shadow_strip_ansi - remove OSC and CSI escape sequences from stdin -> stdout.
 # Portable: builds literal ESC / BEL bytes (GNU and BSD sed both match a literal
-# byte; the \x1b shorthand is GNU-only). Mirrors monitor/ansi_utils.py —
+# byte; the \x1b shorthand is GNU-only). Mirrors lib/ansi_strip.py —
 # ANSI_OSC_RE = \x1b\][^\x07\x1b]*(?:\x07|\x1b\\) then
 # ANSI_CSI_RE = \x1b\[[0-?]*[ -/]*[@-~] — and tests/test_shadow_strip_ansi.sh
 # asserts the two implementations agree, so this is a checked mirror rather than
@@ -174,7 +174,7 @@ EOF
 # be valid UTF-8. Byte-wise matching is correct here: every pattern is built from
 # literal 7-bit bytes, so multi-byte UTF-8 sequences pass through untouched
 # (pinned by tests/test_shadow_strip_ansi.sh's mirror check against
-# monitor/ansi_utils.py).
+# lib/ansi_strip.py).
 shadow_strip_ansi() {
     local esc bel
     esc=$(printf '\033')

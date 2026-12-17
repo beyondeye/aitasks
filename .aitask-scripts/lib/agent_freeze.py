@@ -94,7 +94,7 @@ from agent_launch_utils import (  # noqa: E402
 )
 from config_utils import load_yaml_config  # noqa: E402
 from tmux_exec import tmux_os_path  # noqa: E402  (policy 5: tmux path -> OS path)
-from monitor.ansi_utils import strip_ansi  # noqa: E402
+from ansi_strip import strip_ansi  # noqa: E402
 from monitor.monitor_core import (  # noqa: E402
     FROZEN_OPTION,
     kill_bound_helpers,

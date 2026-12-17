@@ -9,7 +9,7 @@
 #   (a) WORKFLOW_PROMPTS mirrors question text authored in
 #       .claude/skills/task-workflow/ — reword it there and Tier A goes dead.
 #   (b) NATIVE_KIND_PHASE + QUESTION_WIDGET_KINDS key on PromptPattern *names*
-#       in monitor/prompt_patterns.py — rename one and the row empties.
+#       in lib/agent_prompt_patterns.py — rename one and the row empties.
 #
 # t1467 inherits guard (b) when it fills in the Codex/OpenCode rows.
 #
@@ -33,7 +33,7 @@ FAIL=0
 TOTAL=0
 
 PHASE_PY=".aitask-scripts/lib/workflow_phase.py"
-PATTERNS_PY=".aitask-scripts/monitor/prompt_patterns.py"
+PATTERNS_PY=".aitask-scripts/lib/agent_prompt_patterns.py"
 WORKFLOW_DIR=".claude/skills/task-workflow"
 
 check() {
@@ -92,9 +92,8 @@ else
     result="$("$PY" - <<'PYEOF'
 import sys
 sys.path.insert(0, ".aitask-scripts/lib")
-sys.path.insert(0, ".aitask-scripts/monitor")
 import workflow_phase as wp
-from prompt_patterns import PROMPT_PATTERNS_BY_AGENT
+from agent_prompt_patterns import PROMPT_PATTERNS_BY_AGENT
 
 # The COMPILED pattern must match the canonical prose. Checked here rather than
 # by grepping the source: a regex may legally be split across source lines (as

@@ -3,7 +3,7 @@
 THE one place a tmux pane is mapped to a code-agent key. Two consumers depend on
 it and must not fork it: `lib/workflow_phase.py` (which re-exports
 `agent_key_from_command` under its own name, so its existing callers are
-unchanged) and `monitor/prompt_patterns.py` (which scopes prompt matching to the
+unchanged) and `lib/agent_prompt_patterns.py` (which scopes prompt matching to the
 pane's own agent). A second mapper would drift the moment an agent is added to
 one per-agent table and not another.
 
@@ -38,7 +38,7 @@ import subprocess
 import time
 
 # The per-agent table key set. `"all"` is a pattern GROUP in
-# `prompt_patterns.PROMPT_PATTERNS_BY_AGENT`, never an agent, and is not here.
+# `agent_prompt_patterns.PROMPT_PATTERNS_BY_AGENT`, never an agent, and is not here.
 AGENT_KEYS: tuple[str, ...] = ("claude", "codex", "opencode")
 
 # Short enough that a wedged process table costs a fraction of one refresh tick

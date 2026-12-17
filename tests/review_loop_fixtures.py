@@ -15,7 +15,7 @@ text), streaming (bare composer + animated spinner), AskUserQuestion dialog
 in two selection states, ExitPlanMode plan-approval dialog in two selection
 states plus a post-revision render. Regenerate by re-running the t1159_2
 pre-phase probe against a live pane when Claude Code's UI changes
-(patterns are maintained in-place — the prompt_patterns.py practice, t1474).
+(patterns are maintained in-place — the agent_prompt_patterns.py practice, t1474).
 
 **Codex fixtures (``CODEX_*``, t1509).** Captured 2026-08-14 from a live
 codex-cli 0.146.0 / gpt-5.6-terra session on a private tmux socket (120x30)

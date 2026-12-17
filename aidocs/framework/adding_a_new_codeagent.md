@@ -839,7 +839,7 @@ recognized agents; keep it in sync.
 
 `ait monitor` flags agents stuck on a confirmation prompt
 ("awaiting user input" rather than "idle"). The detection layer is
-`.aitask-scripts/monitor/prompt_patterns.py`. Add an entry to
+`.aitask-scripts/lib/agent_prompt_patterns.py`. Add an entry to
 `PROMPT_PATTERNS_BY_AGENT`:
 
 ```python

@@ -14,6 +14,21 @@
 # t1235 repaid it by moving that module to `lib/stats_data.py`, so the allowlist
 # now holds only the reflection loader, which is not a dependency at all.
 #
+# The next one was repaid the same way, with no allowlist entry:
+# `lib/shadow_approval.py` put `monitor/` on sys.path for the prompt-pattern
+# registry and the ANSI stripper. Both moved down to `lib/agent_prompt_patterns.py`
+# and `lib/ansi_strip.py`; `monitor/prompt_patterns.py` / `monitor/ansi_utils.py`
+# are now aliases of them (each replaces its own sys.modules entry).
+#
+# A second, narrower check (Test 8) guards that repayment against the import
+# shape the scan cannot see: a package-form `from monitor.prompt_patterns import`
+# needs no sys.path line naming `monitor`, only the scripts root. It is scoped
+# to the repaid module and the two promoted ones ON PURPOSE — other lib modules
+# (agent_freeze, agent_frozen_ops, agent_reopen, agent_restore,
+# pane_state_probe → monitor.monitor_core; section_viewer → brainstorm) still
+# reach up in package form, and widening Test 8 to them would be a separate,
+# deliberate change, not a side effect of this one.
+#
 # Detection scope (documented on purpose — a guard that overclaims is worse than
 # one with a known boundary):
 #   * A `sys.path` insert/append naming a sibling package directory, in any of
@@ -217,6 +232,98 @@ assert_file_exists "stats_data.py lives in lib/" \
   "$PROJECT_DIR/.aitask-scripts/lib/stats_data.py"
 assert_file_not_exists "stats_data.py no longer lives in stats/" \
   "$PROJECT_DIR/.aitask-scripts/stats/stats_data.py"
+# The prompt-pattern registry and the ANSI stripper live in lib/. Their monitor/ paths stay
+# as alias shims, so — unlike task_yaml/stats_data — no "not exists" check.
+assert_file_exists "agent_prompt_patterns.py lives in lib/" \
+  "$PROJECT_DIR/.aitask-scripts/lib/agent_prompt_patterns.py"
+assert_file_exists "ansi_strip.py lives in lib/" \
+  "$PROJECT_DIR/.aitask-scripts/lib/ansi_strip.py"
+
+# --- Test 8: the shadow_approval repayment has no package-form reach-up ------
+# AST, not grep (the test_workflow_phase_standalone.sh Guard 2 precedent): a
+# docstring or comment naming `monitor` is not an import. Scoped to the three
+# files of the repayment — see the header for why it is not lib-wide.
+PY="$(command -v python3 || true)"
+# ast_monitor_imports LIBDIR FILE... — print "<file>:<module>" per import whose
+# top-level module is a monitor/ package or one of its old flat module names.
+# Exits non-zero when any file cannot be read or parsed: a scanner that stopped
+# early has not seen the imports after the point it stopped.
+ast_monitor_imports() {
+  "$PY" - "$@" <<'PYEOF'
+import ast
+import os
+import sys
+
+libdir, names = sys.argv[1], sys.argv[2:]
+banned = ("monitor", "prompt_patterns", "ansi_utils")
+for name in names:
+    with open(os.path.join(libdir, name), encoding="utf-8") as fh:
+        tree = ast.parse(fh.read())
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            mods = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0:
+            mods = [node.module or ""]
+        else:
+            continue
+        for mod in mods:
+            if mod.split(".")[0] in banned:
+                print(f"{name}:{mod}")
+PYEOF
+}
+# ast_verdict LIBDIR FILE... — one line: CLEAN, OFFENDERS:<list>, or
+# SCANNER_FAILED:<rc>. The exit status is checked HERE, before the output is
+# read: output alone cannot tell "no forbidden import" from "the scanner died
+# before reaching one", and only a completed scan may yield CLEAN.
+ast_verdict() {
+  local out rc
+  out="$(ast_monitor_imports "$@" 2>/dev/null)"
+  rc=$?
+  if [[ $rc -ne 0 ]]; then
+    echo "SCANNER_FAILED:$rc"
+  elif [[ -z "$out" ]]; then
+    echo "CLEAN"
+  else
+    echo "OFFENDERS:$(printf '%s' "$out" | tr '\n' ' ')"
+  fi
+}
+REPAID_FILES=(shadow_approval.py agent_prompt_patterns.py ansi_strip.py)
+if [[ -z "$PY" ]]; then
+  echo "SKIP: Test 8 needs python3"
+else
+  assert_eq "repayment: no monitor import in shadow_approval / agent_prompt_patterns / ansi_strip" \
+    "CLEAN" "$(ast_verdict "$PROJECT_DIR/.aitask-scripts/lib" "${REPAID_FILES[@]}")"
+
+  # Negative controls. (a) The regression this test exists for: a package-form
+  # import appended to a copy of the real file must be reported.
+  mkdir -p "$TMP/ast"
+  cp "$PROJECT_DIR/.aitask-scripts/lib/shadow_approval.py" "$TMP/ast/shadow_approval.py"
+  printf '\nfrom monitor.prompt_patterns import PROMPT_PATTERNS_BY_AGENT  # noqa\n' \
+    >>"$TMP/ast/shadow_approval.py"
+  assert_eq "negative: package-form monitor import in shadow_approval.py is flagged" \
+    "OFFENDERS:shadow_approval.py:monitor.prompt_patterns" \
+    "$(ast_verdict "$TMP/ast" shadow_approval.py)"
+
+  # (b) A docstring naming the module is not an import.
+  printf '"""from monitor.prompt_patterns import x"""\nimport re\n' >"$TMP/ast/prose_only.py"
+  assert_eq "negative: a docstring naming monitor is not an import" \
+    "CLEAN" "$(ast_verdict "$TMP/ast" prose_only.py)"
+
+  # (c) A scanner failure never yields a passing verdict. A malformed file is
+  # scanned first and a forbidden import sits in the file after it, so the
+  # scanner stops before ever seeing that import. The verdict must be the
+  # failure, not CLEAN.
+  cp "$PROJECT_DIR/.aitask-scripts/lib/agent_prompt_patterns.py" "$TMP/ast/agent_prompt_patterns.py"
+  printf '\ndef broken(:\n' >>"$TMP/ast/agent_prompt_patterns.py"
+  cp "$PROJECT_DIR/.aitask-scripts/lib/ansi_strip.py" "$TMP/ast/ansi_strip.py"
+  printf '\nfrom monitor.ansi_utils import strip_ansi  # noqa\n' >>"$TMP/ast/ansi_strip.py"
+  malformed="$(ast_verdict "$TMP/ast" agent_prompt_patterns.py ansi_strip.py)"
+  assert_contains "negative: a malformed file makes the scan fail, not pass" \
+    "SCANNER_FAILED:" "$malformed"
+  # (d) The same for a file that does not exist.
+  assert_contains "negative: a missing file makes the scan fail, not pass" \
+    "SCANNER_FAILED:" "$(ast_verdict "$TMP/ast" no_such_module.py)"
+fi
 
 # --- Summary ---------------------------------------------------------------
 echo "Results: $PASS passed, $FAIL failed, $TOTAL total"

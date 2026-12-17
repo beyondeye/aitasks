@@ -41,7 +41,7 @@ Contract highlights (the full safety contract lives in
 
 Readiness/composer/boundary patterns are version-sensitive terminal UI text
 (pinned from live Claude Code 2.1.228 captures, 2026-08-12) and are maintained
-in-place when an agent's UI wording changes — the ``prompt_patterns.py``
+in-place when an agent's UI wording changes — the ``agent_prompt_patterns.py``
 practice (t1474).
 """
 from __future__ import annotations
@@ -614,7 +614,7 @@ _CODEX_WORKING_RE = re.compile("(?m)^\\s*•\\s+(?:Working|Running)\\b")
 # indent varies with layout (measured 23 columns on the splash screen, 2 after
 # the first turn). None anchors on `$` -- OpenCode wraps a right-hand status
 # column into the same physical lines, the same reason `opencode_question` in
-# prompt_patterns.py uses `\s+` runs rather than fixed double spaces.
+# agent_prompt_patterns.py uses `\s+` runs rather than fixed double spaces.
 
 # A `┃`-gutter row; group 1 is the row's content.
 _OPENCODE_GUTTER_RE = re.compile("^\\s*┃(.*)$")
@@ -1492,7 +1492,7 @@ _OPENCODE_PERMISSION_RE = re.compile(r"Permission required")
 # will fire continuously on this row.
 #
 # This row is only load-bearing because t1540 also stabilised `claude_help_bar`
-# in monitor/prompt_patterns.py; without that fix the kind flips mid-dialog and
+# in lib/agent_prompt_patterns.py; without that fix the kind flips mid-dialog and
 # the classifier short-circuits to WORK before ever reaching this table.
 #
 # WHOLE-LINE anchor, and that is load-bearing rather than tidiness. The dialog's
@@ -1505,9 +1505,9 @@ _OPENCODE_PERMISSION_RE = re.compile(r"Permission required")
 # rejects the copy (it renders as ` ❯ 1. Yes, <typed text>`) while still matching
 # the real header, verified identical on all 58 captured dialog frames. Same
 # technique, and same reason, as `claude_trust_folder`'s "each option line holds
-# nothing but its label" in monitor/prompt_patterns.py.
+# nothing but its label" in lib/agent_prompt_patterns.py.
 #
-# The regex lives in monitor/prompt_patterns.py (CLAUDE_PERMISSION_HEADER_RE),
+# The regex lives in lib/agent_prompt_patterns.py (CLAUDE_PERMISSION_HEADER_RE),
 # built from the same `Do you want to proceed?` literal as the `claude_proceed`
 # kind selector (t1557): the two layers must not be editable apart, and they
 # already drifted once, when t1540 tightened this boundary and left the kind
@@ -1625,7 +1625,7 @@ DELIBERATELY_UNANCHORED_KINDS: dict[tuple[str, str], str] = {
     #      -14, so the whole dialog is outside _PROMPT_DETECTION_TAIL_LINES (6)
     #      and every one of the last six lines is empty.
     # That is a prompt-pattern defect, not a boundary gap: fixing it belongs in
-    # monitor/prompt_patterns.py, and until it is fixed this exemption is
+    # lib/agent_prompt_patterns.py, and until it is fixed this exemption is
     # correct rather than merely conservative.
     ("claude", "claude_trust_folder"):
         "kind never reported on 2.1.233 — numbered option labels no longer "

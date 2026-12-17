@@ -1,4 +1,7 @@
-"""Unit test for the shared ANSI stripper in monitor/ansi_utils.py (t1474).
+"""Unit test for the shared ANSI stripper in lib/ansi_strip.py (t1474).
+
+Imported from lib/ directly; `monitor/ansi_utils.py` is an alias of it, pinned
+by tests/test_monitor_lib_alias_shims.py.
 
 `strip_ansi` is the single normalisation every pane-text consumer goes through
 (idle detection's `compare_value`, prompt matching, the concern parser), so its
@@ -23,9 +26,9 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".aitask-scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".aitask-scripts" / "lib"))
 
-from monitor.ansi_utils import strip_ansi  # noqa: E402
+from ansi_strip import strip_ansi  # noqa: E402
 
 # The recorded capture is the shared fixture: tests/test_shadow_strip_ansi.sh
 # feeds the same file to the bash mirror, so both implementations are proven

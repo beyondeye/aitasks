@@ -9,7 +9,8 @@
 #
 # t1467 moved the canonical pane->agent mapper into `lib/agent_keys.py` for
 # exactly this reason; an earlier draft of the plan put it in
-# `monitor/prompt_patterns.py`, which would have inverted the layering. These
+# the monitor's prompt-pattern registry (then `monitor/prompt_patterns.py`; now
+# `lib/agent_prompt_patterns.py`), which would have inverted the layering. These
 # checks are what catch that class of mistake.
 #
 # Run: bash tests/test_workflow_phase_standalone.sh

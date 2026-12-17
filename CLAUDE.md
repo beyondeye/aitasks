@@ -457,7 +457,7 @@ skill files.
 > / `ait minimonitor` fails to flag an agent that is visibly waiting on
 > user input, when adding a new code-agent CLI, or when changing how idle
 > vs. "awaiting user input" is detected. The patterns live in
-> `.aitask-scripts/monitor/prompt_patterns.py` and are edited in-place when
+> `.aitask-scripts/lib/agent_prompt_patterns.py` and are edited in-place when
 > a new agent's prompt wording shows up.
 >
 > **Read `aidocs/framework/shadow_agent.md`** when editing the `aitask-shadow`

@@ -1141,7 +1141,7 @@ class OpenCodeIsolatedPositiveHalfTests(unittest.TestCase):
 
         The command palette renders as an overlay above an intact composer box,
         so with the patterns gone it reads ready. That is why
-        `opencode_palette` exists in prompt_patterns.py, and why the structural
+        `opencode_palette` exists in agent_prompt_patterns.py, and why the structural
         argument must not be over-claimed.
         """
         self.assertIs(rl._opencode_ready(fx.OPENCODE_PALETTE_RAW), True)

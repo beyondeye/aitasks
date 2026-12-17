@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Parity guard for the bash ANSI stripper in aitask_shadow_capture.sh (t1474).
 #
-# `shadow_strip_ansi` is a sed mirror of monitor/ansi_utils.py written in a
+# `shadow_strip_ansi` is a sed mirror of lib/ansi_strip.py written in a
 # different language. Before this file nothing automated covered it, so the two
 # could diverge silently: the Python suite would stay green while pasted
 # captures came back with OSC markup still in them, or worse, with visible text
@@ -47,7 +47,7 @@ BEL=$(printf '\007')
 # The bash side, via its real CLI seam.
 sh_strip() { "$CAPTURE_SH" -; }
 
-# The Python side. ansi_utils is an import-only module with no CLI or stdin
+# The Python side. ansi_strip is an import-only module with no CLI or stdin
 # behaviour, so we supply the adapter. Three details are load-bearing:
 #   * `-c`, not a `<<'EOF'` heredoc — a heredoc would occupy stdin, the very
 #     channel the test data needs.
@@ -57,11 +57,11 @@ sh_strip() { "$CAPTURE_SH" -; }
 #     cannot corrupt the comparison.
 PY_STRIP='import sys
 sys.path.insert(0, sys.argv[1])
-from ansi_utils import strip_ansi
+from ansi_strip import strip_ansi
 d = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
 sys.stdout.buffer.write(strip_ansi(d).encode("utf-8", "surrogateescape"))'
 
-py_strip() { "$PY" -c "$PY_STRIP" "$PROJECT_DIR/.aitask-scripts/monitor"; }
+py_strip() { "$PY" -c "$PY_STRIP" "$PROJECT_DIR/.aitask-scripts/lib"; }
 
 # --- preconditions -----------------------------------------------------------
 #

@@ -476,7 +476,7 @@ Two states mean "this pane is waiting on the user", and they are detected
 differently.
 
 **An open form** is on screen. `codex_mcp_form` in
-`monitor/prompt_patterns.py` matches it by structure: the footer holds its
+`lib/agent_prompt_patterns.py` matches it by structure: the footer holds its
 whole line, is the last row on screen, and has the form's input widget
 directly above it (the last numbered option row, or the `›` answer row and one
 blank row). The footer text quoted in output above a normal composer is not a

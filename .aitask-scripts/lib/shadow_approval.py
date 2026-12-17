@@ -68,13 +68,13 @@ import time
 
 LIB_DIR = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS_DIR = os.path.dirname(LIB_DIR)
-MONITOR_DIR = os.path.join(SCRIPTS_DIR, "monitor")
-for _d in (LIB_DIR, MONITOR_DIR):
-    if _d not in sys.path:
-        sys.path.insert(0, _d)
+if LIB_DIR not in sys.path:
+    sys.path.insert(0, LIB_DIR)
 
-from ansi_utils import strip_ansi  # noqa: E402
-from prompt_patterns import PROMPT_PATTERNS_BY_AGENT  # noqa: E402
+# Both are lib/ siblings: this module must not reach up into monitor/ (the
+# layering guard in tests/test_no_lib_to_tui_import.sh pins it).
+from ansi_strip import strip_ansi  # noqa: E402
+from agent_prompt_patterns import PROMPT_PATTERNS_BY_AGENT  # noqa: E402
 
 CAPTURE_SCRIPT = os.path.join(SCRIPTS_DIR, "aitask_shadow_capture.sh")
 APPLY_SCRIPT = os.path.join(SCRIPTS_DIR, "aitask_shadow_rule_apply.sh")

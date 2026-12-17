@@ -51,14 +51,16 @@ for _p in (str(_SCRIPTS_DIR), str(_LIB_DIR)):
         sys.path.insert(0, _p)
 
 try:
-    # Package form for both monitor imports, so this module and monitor_core's
-    # own relative import share one `monitor.prompt_patterns` module object.
+    # Package form for the monitor import. The pattern registry is a lib/
+    # sibling; monitor_core's own `from .prompt_patterns import …` reaches it
+    # through the monitor/ alias shim, which hands back this same module
+    # object, so the two sides share one `all_patterns`.
     from monitor.monitor_core import (  # noqa: E402
         COMPARE_MODE_STRIPPED,
         PaneCategory,
         _classify_one,
     )
-    from monitor.prompt_patterns import all_patterns  # noqa: E402
+    from agent_prompt_patterns import all_patterns  # noqa: E402
     from agent_keys import agent_key_from_pane  # noqa: E402
     from tmux_exec import TmuxClient  # noqa: E402
     _IMPORT_ERROR: Exception | None = None

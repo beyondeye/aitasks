@@ -39,7 +39,8 @@ from monitor.monitor_core import (  # noqa: F401  (re-export shim)
     DEFAULT_COMPARE_MODE,
     strip_ansi,
     # `strip_ansi` was `_strip_ansi` until t1216_1, when it moved to
-    # `monitor/ansi_utils.py` and lost the underscore. No in-tree caller used the
+    # `monitor/ansi_utils.py` (now `lib/ansi_strip.py`) and lost the
+    # underscore. No in-tree caller used the
     # private name, but keeping the old alias costs one line and this module's
     # whole job is to keep existing import sites working — including ones we
     # cannot see.
