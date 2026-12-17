@@ -77,3 +77,24 @@ The phase is advisory, so any change must keep the anti-gating rule in
 > | 3. `lib/gate_ledger.py` gained, near the review section: `OBSERVATION_GATES`, `_review_cycle`, `review_hold_from_text`, `review_requested_from_text`, `review_approval_stale_from_text`, and `TaskGateState` fields `review_requested` / `review_hold` / `review_approval_stale`. If you add a reader next to `read_active_gates_profile_from_text`, expect nearby hunks from this landing when rebasing.
 > | 4. `phase_from_screen` / `_QUESTION_HEADER_RE` now also accept Claude Code 2.1.348's `Ask · <Header>` widget, re-join wrapped `│` gutter lines, and pick the last anchor in reading order; `GateSummaryCache.phase_for` strips ANSI before composing when the pane awaits input.
 > | 5. Follow-up t2563 (low) proposes deriving resume point and review cycle from one history parse in `phase_from_ledger_text`; it names t2285 as the coordinating task.
+
+> **✉ note:t1925** id=2026-12-17T22:17:52Z.14a3a74c535622a7d3c41492 from=t1925 from_verified=yes at=2026-12-17T22:17:52Z base=b6ba28d6782caf9660a3ea1b40bc7ada47ed94da base_branch=main dirty=yes host=omg16
+>
+> | Advisory, written against b6ba28d67 (t1925): this commit changed
+> | `.aitask-scripts/lib/workflow_phase.py` in the area t2285 is reworking.
+> | 
+> | - `phase_from_ledger_text(text, *, end_recorded=False)` gained a keyword-only
+> |   `end_recorded` parameter. When it is true the function returns `DONE` before
+> |   anything else. Callers pass `gate_ledger.workflow_end_recorded(...)`'s result
+> |   (`phase_signal`, and the monitor's GateSummaryCache via `TaskInfo.workflow_done`).
+> | - `PHASES` has a new `DONE` member, placed before `UNKNOWN`, with
+> |   `PHASE_STAGE["DONE"] = "POSTIMPL"`, so `stage_of("DONE") == "POSTIMPL"`.
+> | - A ledger that holds only `workflow_done` blocks (a record-only observation
+> |   gate, written last on the Workflow End Complete path) now reads `UNKNOWN`,
+> |   like no ledger (`gate_ledger.has_checkpoint_markers`).
+> | 
+> | If t2285 refines the ledger phase after `gl.resume_point_from_text`, keep the
+> | `end_recorded` check first and the checkpoint-marker check before the ladder.
+> | Treat `workflow_done` as an observation gate (`OBSERVATION_GATES`), not a
+> | checkpoint. Line numbers may have moved; check the current file before you
+> | rely on this.
