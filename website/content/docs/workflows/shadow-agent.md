@@ -23,6 +23,7 @@ The shadow starts by listing what it can do, then waits. Ask in your own words, 
 - `>q`: help you decide what to do now, in a short answer; `>qd` compares the options with their pros and cons.
 - `>t`: the task in plain words.
 - `>pd`, `>px`, `>pc`, `>ps`, `>pa`: the plan's design trade-offs, the plan explained for a non-expert, a challenge of the plan, Socratic questions about it, or the assumptions it rests on. Use these before you approve a plan.
+- `>pt`: judge the whole plan against your own priorities and get one message to give the agent (see [Check the whole plan against your priorities](#check-the-whole-plan-against-your-priorities)).
 - `>i`: review the code the agent wrote (see [Review the implementation](#review-the-implementation)).
 - `>ap`: when a Codex agent asks you to approve a command, explain what the approval does and whether a narrow rule could approve it for good. A rule worth saving is shown and checked, and you save it by running the command the shadow prints. See [Command approvals]({{< relref "/docs/skills/aitask-shadow" >}}#command-approvals-ap).
 - `>d`: diagnose the errors or retries the agent is stuck on in a workflow skill or helper script. For the concerns you pick, it offers to start [`/aitask-explore`]({{< relref "/docs/skills/aitask-explore" >}}) so each bug becomes its own task.
@@ -31,9 +32,21 @@ The shadow starts by listing what it can do, then waits. Ask in your own words, 
 
 For example, `>pc focus on the migration` challenges the plan with attention on its migration steps. A code you only mention ("what does `>l` do?") gets an answer in words and runs nothing. The full shortcode list and its rules are in [Shortcodes]({{< relref "/docs/skills/aitask-shadow" >}}#shortcodes).
 
-The shadow knows the screen only as it was at its last read, and the agent keeps working. Type `>f` to make it read again. After each read it offers whatever looks useful, such as `>q` when a question is waiting for you. An offer never runs anything, and `>t`, `>pd`, `>d` and `>l` are never offered: ask for those yourself.
+The shadow knows the screen only as it was at its last read, and the agent keeps working. Type `>f` to make it read again. After each read it offers whatever looks useful, such as `>q` when a question is waiting for you. An offer never runs anything, and `>t`, `>pd`, `>pt`, `>d` and `>l` are never offered: ask for those yourself.
 
 To review again after the agent has revised, type `>r` for a new round of the last review, or `>rpc`, `>ri`, `>rpa` or `>rd` to name the review. In minimonitor, **L** asks for the next round each time the agent settles; see [How to Run the Auto-Recheck Loop]({{< relref "/docs/tuis/minimonitor/how-to" >}}#how-to-run-the-auto-recheck-loop). From the second round on, the shadow opens with a short **Where this is heading** summary of what the rounds have changed and whether the work is on track, drifting or getting over-built.
+
+## Check the whole plan against your priorities
+
+Use this when the plan seems bigger or more complex than what you need, including after a review said it was on track.
+
+1. In the shadow, type `>pt` followed by what matters to you, in order: `>pt simplicity first, then maintenance`. You can also just ask "is this whole plan overengineered for what I need?". Without priorities, the shadow proposes a short list and asks you once to keep or change it.
+2. Read the answer. It rates the plan on each priority (strong, weak, mixed or unknown), checks separately that the task's requirements are still met, and may point out where earlier review rounds made the plan grow. When a change is worth asking for, it ends with one message for the agent.
+3. If the shadow warns that the plan is an unsaved draft, copy the plan file somewhere private outside the working tree, check its SHA-256 against the digest the shadow printed, and keep the answer. Without that copy, a later comparison can check only what the answer recorded.
+4. Copy the message, edit it if you like, and paste it into the agent yourself. Nothing is sent for you.
+5. When the agent has revised the plan, type `>pt` again. The shadow compares the new plan against the same priorities and says what improved, what got worse and what is still open. Ask for a new message if you want one. Give it your saved copy for a full comparison.
+
+`>pt` adds no concerns to the picker and no review round. The details are under [Targeted plan review]({{< relref "/docs/skills/aitask-shadow" >}}#targeted-plan-review-pt).
 
 ## Review the implementation
 

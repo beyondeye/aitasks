@@ -349,6 +349,21 @@ costs one short sentence, never a refusal.
   of its cons — never a complete tour of the plan. Not a concern producer, so
   it does not compose with `>r`. **Never emit it unprompted** — not at
   startup, not after a capture, not as a proactive offer.
+- `>pt` — **Targeted review of the whole plan against your priorities** ("is
+  this whole plan overengineered for what I need?", "judge the design on
+  simplicity first, then maintenance", "compare the revised plan against our
+  criteria") → read and follow `plan-targeted.md`. It agrees ordered criteria
+  with the user, judges the whole current plan against them, checks the
+  protected requirements separately, and gives one editable message for the
+  user to forward. A repeat `>pt`, or the same ask in words, compares the
+  current plan with the first accepted baseline of this conversation, even
+  after ordinary rounds in between; "start a new targeted assessment with …
+  first" starts a new baseline. It is not a concern producer: it emits no
+  block and no round, `>r` takes no code for it, and it never becomes the
+  review a bare `>r` re-runs. Making one concern's fix cheaper is `>ct`;
+  asking whether the design needs those fixes at all is `>pt` — when unclear,
+  ask which. **Never offered and never run unasked**, including after a review
+  or a triage. A "final" assessment approves nothing.
 - `>px` — **Explain a plan to a non-expert** → read and follow `plan-explain.md`.
   (Goes beyond a plain-terms summary: it surfaces the technical subjects the plan
   rests on and offers per-subject introductions + motivations.)
@@ -382,7 +397,8 @@ costs one short sentence, never a refusal.
   Advanced), `>rpa` assumptions, `>rd` error diagnosis — and runs a new round
   of it whether or not it was the last one. Only these four compose with `>r`:
   they are the round-headed concern producers, and a "round" is not defined
-  for the others.
+  for the others. A `>pt` pass is not a round and leaves the last round's
+  producer unchanged.
 
   **A recheck is a full new review round, not a conversational follow-up.**
   Never answer one in prose alone. Re-enter the sub-procedure and run its emit

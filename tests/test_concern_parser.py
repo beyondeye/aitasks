@@ -4987,6 +4987,155 @@ class TestTriageBlockConventions(unittest.TestCase):
         )
 
 
+class TestTargetedReviewProseLeavesBlockUntouched(unittest.TestCase):
+    """A ``>pt`` answer is prose, not a review round.
+
+    ``plan-targeted.md`` emits no concern block: its baseline, ratings table and
+    one editable ``text`` message are printed below whatever block the last
+    review left on the pane. The picker must keep offering exactly that earlier
+    block, with the same concerns, metadata, signature and clipboard payload, for
+    a populated block and for a clean (metadata-only) one alike.
+    """
+
+    TARGETED_DOC = os.path.join(
+        os.path.dirname(__file__),
+        "..",
+        ".claude",
+        "skills",
+        "aitask-shadow",
+        "plan-targeted.md",
+    )
+
+    # Representative >pt output: the design's two editable messages, a
+    # protected-requirements list and a ratings table.
+    PROSE = "\n".join(
+        [
+            "Targeted review — t2554, plan d52ff5ccf (SHA-256 6a5677ea…).",
+            "",
+            "Protected — covered in \"Evidence contract\": keep declared intent,",
+            "confirmed edits and unknown authorship separate. Hook coverage:",
+            "unverified until trials.",
+            "",
+            "| Priority and test | Judgment and reason |",
+            "| --- | --- |",
+            "| Simplicity | **Weak**. Lifecycle retires observations on commit. |",
+            "| Architecture | **Mixed**. One registry; reconciliation couples to Git. |",
+            "",
+            "Revising can overwrite this draft. For a full comparison, save the",
+            "complete original and this assessment now.",
+            "",
+            "```text",
+            "Please revisit the t2554 plan at d52ff5ccf before implementation.",
+            "Keep declared intent, confirmed edits and unknowns separate. The",
+            "clean-read race needs per-path revisions because the writer retires",
+            "observations at commit. What user decision needs that retirement?",
+            "Return the plan for review and wait for approval.",
+            "```",
+            "",
+            "```text",
+            "For export plan A, preserve complete old-or-new publication on a",
+            "process crash. Can the 1 GiB export finish in 30 seconds? Show",
+            "representative timings, or label speed unknown.",
+            "```",
+        ]
+    )
+
+    # A >pt answer about a plan that itself contains block-like text. The plan
+    # quotes the opening sentinel; the answer describes it in words, as
+    # plan-targeted.md's marker-safe rule requires.
+    MARKER_SOURCE_PROSE = "\n".join(
+        [
+            "Targeted review — t77, draft plan (SHA-256 9c1e…).",
+            "",
+            "Observation in \"Output format\": the plan quotes the concern-block",
+            "opening line and two concern-marker lines as a sample of its",
+            "report, so its own section title carries that sentinel text.",
+            "",
+            "```text",
+            "The sample report in your Output format section reproduces the",
+            "shadow's concern-block lines. Describe the format in words instead.",
+            "```",
+        ]
+    )
+
+    def _assert_unchanged(self, pane, prose=None):
+        after = pane + "\n\n" + (prose or self.PROSE) + "\n"
+        self.assertEqual(parse_concerns(after), parse_concerns(pane))
+        self.assertEqual(parse_block_meta(after), parse_block_meta(pane))
+        self.assertEqual(
+            concern_block_signature(after), concern_block_signature(pane)
+        )
+        self.assertIsNotNone(concern_block_signature(after))
+        self.assertEqual(
+            build_clipboard_payload(parse_concerns(after)),
+            build_clipboard_payload(parse_concerns(pane)),
+        )
+        self.assertEqual(
+            is_metadata_only_block(after), is_metadata_only_block(pane)
+        )
+        self.assertEqual(unrecovered_markers(after), unrecovered_markers(pane))
+        self.assertEqual(has_concern_block(after), has_concern_block(pane))
+
+    def test_prose_after_a_populated_block(self):
+        pane = block(
+            HEADER,
+            "- [high | retirement race] Retirement needs a clean read.",
+            "- [medium | adapter split] Three adapter tracks before a pilot.",
+        )
+        self.assertEqual(len(parse_concerns(pane)), 2)
+        self._assert_unchanged(pane)
+
+    def test_prose_after_a_clean_block(self):
+        pane = block(HEADER)
+        self.assertTrue(is_metadata_only_block(pane))
+        self._assert_unchanged(pane)
+
+    def test_a_marker_containing_source_described_in_words(self):
+        pane = block(
+            HEADER,
+            "- [high | retry budget] Retries never stop on a 4xx answer.",
+            "- [low | log noise] Every retry logs at error level.",
+        )
+        self.assertEqual(len(parse_concerns(pane)), 2)
+        self._assert_unchanged(pane, self.MARKER_SOURCE_PROSE)
+
+    def test_a_quoted_sentinel_would_hide_the_review(self):
+        """Control for the rule above: quoting the plan's sentinel literally,
+        even inline, makes it the last opening fence on the pane, and the
+        picker loses the review's concerns."""
+        pane = block(
+            HEADER,
+            "- [high | retry budget] Retries never stop on a 4xx answer.",
+            "- [low | log noise] Every retry logs at error level.",
+        )
+        quoted = self.MARKER_SOURCE_PROSE.replace(
+            "the plan quotes the concern-block\nopening line",
+            f"the plan's section title is \"{OPEN} sample\"",
+        )
+        self.assertIn(OPEN, quoted)
+        after = pane + "\n\n" + quoted + "\n"
+        self.assertEqual(len(parse_concerns(pane)), 2)
+        self.assertEqual(parse_concerns(after), [])
+
+    def test_prose_alone_is_not_a_block(self):
+        self.assertFalse(has_concern_block(self.PROSE))
+        self.assertFalse(contains_any_concern_block(self.PROSE))
+        self.assertFalse(contains_block_evidence(self.PROSE))
+        self.assertEqual(parse_concerns(self.PROSE), [])
+        self.assertIsNone(parse_block_meta(self.PROSE))
+
+    def test_the_targeted_review_is_deliberately_not_a_producer(self):
+        """No rules list of its own, and not registered as a producer: adding
+        either must be a visible design change, not a drift."""
+        with open(self.TARGETED_DOC, encoding="utf-8") as fh:
+            flat = " ".join(fh.read().split())
+        self.assertNotIn(TestProducerShortRegionRule.PRODUCER_MARKER, flat)
+        self.assertNotIn(
+            "plan-targeted.md", TestProducerShortRegionRule.KNOWN_PRODUCERS
+        )
+        self.assertIn("emits no concern block", flat)
+
+
 # NOTE: this guard must stay the LAST statement in the file. `unittest.main()`
 # only sees classes already defined when it runs, so a class appended after it
 # is silently invisible to `python3 tests/test_concern_parser.py` while pytest

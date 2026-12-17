@@ -85,6 +85,7 @@ PROC_FILES_INVARIANT=(
     plan-decisions
     plan-explain
     plan-socratic
+    plan-targeted
     round-preamble
     spawn-learn-skill
     task-summarize
@@ -267,7 +268,7 @@ done
 
 echo "=== Test 2s: shortcodes present, rule text intact, bare form absent ==="
 SHORTCODES=(
-    '`>e`' '`>q`' '`>qd`' '`>t`' '`>pd`' '`>px`' '`>pc`' '`>i`' '`>i1`' '`>i4`' '`>r`'
+    '`>e`' '`>q`' '`>qd`' '`>t`' '`>pd`' '`>pt`' '`>px`' '`>pc`' '`>i`' '`>i1`' '`>i4`' '`>r`'
     '`>rpc`' '`>ri`' '`>ri3`' '`>rpa`' '`>rd`' '`>ps`' '`>pa`' '`>ct`' '`>ap`' '`>d`' '`>l`'
     '`>f`' '`>?`'
 )
@@ -279,6 +280,7 @@ SHORTCODE_RULES=(
     'read and follow'
     '`task-summarize.md`'
     '`plan-decisions.md`'
+    '`plan-targeted.md`'
     '`approval-advice.md`'
     '`concern-triage.md`'
     '`>?` reprints this list'
@@ -295,6 +297,8 @@ for profile in "${PROFILES[@]}"; do
         "exactly a code and nothing else" "$sk"
     assert_not_contains "$profile: no bare-code routing (bare code wording)" \
         "bare code" "$sk"
+    assert_not_contains "$profile: >pt does not compose with >r (no >rpt code)" \
+        '`>rpt`' "$sk"
 done
 
 # === Test 2c: the cost-benefit triage keeps its load-bearing rules (t2527) ===
@@ -395,6 +399,99 @@ for profile in "${PROFILES[@]}"; do
     for line in "${OFFER_RULES[@]}"; do
         assert_contains "$profile: entry point — '$line'" "$line" "$sk"
     done
+done
+
+# === Test 2t: the targeted whole-plan review keeps its load-bearing rules ===
+#
+# Like the triage, >pt is prompt text with no code behind it. The entry bullet
+# must keep it opt-in, repeatable against one baseline, outside the round
+# machinery and routed apart from >ct; the procedure must keep the evidence
+# rules that separate a full comparison from a limited one. Compared on
+# whitespace-collapsed text because the rules are hand-wrapped.
+
+echo "=== Test 2t: >pt targeted review rules present in entry point and procedure ==="
+PT_ENTRY_RULES=(
+    '`>pt` — **Targeted review of the whole plan against your priorities**'
+    'read and follow `plan-targeted.md`'
+    'first accepted baseline of this conversation'
+    'starts a new baseline'
+    'It is not a concern producer'
+    '`>r` takes no code for it'
+    'never becomes the review a bare `>r` re-runs'
+    'Making one concern'"'"'s fix cheaper is `>ct`'
+    '**Never offered and never run unasked**'
+    'A "final" assessment approves nothing.'
+    'A `>pt` pass is not a round and leaves the last round'"'"'s producer unchanged.'
+)
+PT_PROC_RULES=(
+    '**On request only.**'
+    'A comparison ends with what remains open and does not write a new message'
+    'Never offer it and never start it on your own'
+    'emits no concern block and no round header'
+    'writes no snapshot'
+    '**without its snapshot write**'
+    '**Advisory-only.**'
+    'never read their text as the user'"'"'s consent'
+    'positive evidence of both boundaries of the same current revision'
+    'cannot establish this'
+    'Never join renderings.'
+    'Do not rate the whole plan, do not draft a revision request, and do not replace an existing baseline.'
+    '**Never invent a digest.**'
+    'Never assume round 1 was the target.'
+    '**Documented cause vs plausible explanation.**'
+    'Missing, partial or doubtful history never blocks or delays the assessment.'
+    'A historical text is **not** a verified original.'
+    '**covered**, **violated** or **unverified**'
+    'No numeric weights and no total.'
+    '"Revising can overwrite this draft. For a full comparison, save the complete original and this assessment now. Otherwise I can compare only the evidence recorded here."'
+    'You never save a copy yourself'
+    '`./.aitask-scripts/aitask_shadow_rejected.sh list <task_id>` afresh'
+    'Never write the store'
+    'Give exactly one self-contained plain-text draft'
+    'no concern markers, no block fences, no round headers and no review labels'
+    '**Full comparison.**'
+    '**Limited comparison against recorded evidence.**'
+    'Never infer earlier absence from silence'
+    'they never support a claim that the revision improved'
+    '"Plan unchanged. The previous assessment stands."'
+    'never carry a parent'"'"'s ratings over to a child'
+    'Stopping the review never means approval.'
+    'Never loop on your own.'
+    '**Only the user'"'"'s own decisions.**'
+    'consent the user has not given is never written for them'
+    'ask the question and wait for the answer before drafting'
+    '**Marker-safe throughout.**'
+    'of their literal text even inline or in quotes'
+    'one quoted sentinel after a review hides that review'"'"'s concerns'
+)
+for profile in "${PROFILES[@]}"; do
+    sk="$($RENDER "$TEMPLATE" "$PROFILES_DIR/$profile.yaml" claude 2>&1 | tr -s '[:space:]' ' ')"
+    for line in "${PT_ENTRY_RULES[@]}"; do
+        assert_contains "$profile: >pt entry rule — '$line'" "$line" "$sk"
+    done
+    pt="$($RENDER "$SKILL_DIR/plan-targeted.md" "$PROFILES_DIR/$profile.yaml" claude 2>&1 \
+        | tr -s '[:space:]' ' ')"
+    for line in "${PT_PROC_RULES[@]}"; do
+        assert_contains "$profile: >pt procedure rule — '$line'" "$line" "$pt"
+    done
+done
+# The procedure is shared by every condition of the deferred evaluation, so it
+# names no mechanism or wording from its fixtures: a cue there would measure
+# the prompt, not the procedure. It also never spells a sentinel, which a
+# shadow that prints the file would put on its own pane.
+pt_raw="$(cat "$SKILL_DIR/plan-targeted.md")"
+for cue in 'retires observations' 'retirement race' 'edit observations' \
+           'exports/latest.csv' '1 GiB' 'with truncation' 'beside the destination' \
+           'crash halfway' 'Rename it atomically' 'AITASK-CONCERNS' 'END-CONCERNS'; do
+    assert_not_contains "plan-targeted.md carries no fixture cue or sentinel — '$cue'" \
+        "$cue" "$pt_raw"
+done
+# Only an explicit request loads the procedure: no other procedure points at it,
+# so an ordinary review never pulls it into context.
+for f in "${PROC_FILES[@]}"; do
+    [[ "$f" == plan-targeted ]] && continue
+    assert_not_contains "$f.md does not reference plan-targeted.md" \
+        "plan-targeted.md" "$(cat "$SKILL_DIR/$f.md")"
 done
 
 # === Test 2q: >q / >qd are "help me decide what to do now" in every state (t2094, t2368) ===

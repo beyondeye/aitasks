@@ -25,7 +25,7 @@ You normally do not type this. Pressing **e** (or **E**, which first lets you ch
 
 1. **Greeting.** Before reading anything, the shadow prints the list of its capabilities, each led by its shortcode, and says that you can ask for a refetch at any time and describe what you want in your own words.
 2. **Capture.** It reads a copy of the followed agent's screen, cleaned of escape codes. It never joins that agent's session; it works only from the copy. Plan and implementation reviews read a deeper window, so a long plan is not cut to its tail. What the shadow knows is only as current as its last read; `>f` reads again, and decision help and every recheck read again on their own.
-3. **Proactive offer.** After every read it looks at what is visibly on screen and, when one capability is obviously useful, offers it: a question waiting for you brings an offer of `>q` (and names `>qd`), a Codex command-approval dialog brings an offer of `>ap`, a plan waiting for approval brings an offer to explain, challenge or check its assumptions. An offer never runs anything. `>t`, `>pd`, `>d` and `>l` are never offered; they run only when you ask.
+3. **Proactive offer.** After every read it looks at what is visibly on screen and, when one capability is obviously useful, offers it: a question waiting for you brings an offer of `>q` (and names `>qd`), a Codex command-approval dialog brings an offer of `>ap`, a plan waiting for approval brings an offer to explain, challenge or check its assumptions. An offer never runs anything. `>t`, `>pd`, `>pt`, `>d` and `>l` are never offered; they run only when you ask.
 4. **Workflow phase.** With each read the shadow also reads an advisory phase for the followed agent: plan, implementation, post-implementation, or unknown. It may cite the phase in an offer. The phase never removes a capability: every one is available at every phase, including one the shadow believes is wrong.
 5. **Task context on demand.** The task file and the most recent plan are fetched only when a request needs them, for example a question on screen whose context is not visible, or a plan only partly on screen. A task or plan that cannot be found is reported, and the request is served from what is available.
 
@@ -42,6 +42,7 @@ Every capability has a shortcode, a shorter spelling of the same ask. The greeti
 | `>qd` | Compare the options in full, each with its pros and cons, then recommend one |
 | `>t` | The task in plain words |
 | `>pd` | The plan's real design trade-offs, with their pros and cons |
+| `>pt` | Judge the whole plan against your priorities and draft one message for the agent; `>pt` again compares the revision |
 | `>px` | Explain the plan to a non-expert, subject by subject |
 | `>pc` | Challenge the plan |
 | `>ps` | Question the plan Socratically |
@@ -97,6 +98,31 @@ A few short paragraphs anyone can follow: what the task is trying to achieve and
 - **`>pa`, assumptions.** What the plan takes for granted about the environment, the data, other code's behaviour, sequencing and scope, with the assumptions that are both load-bearing and unverified highlighted.
 
 A broad ask such as "review this plan" runs several of these in sequence and presents a combined result. `>pc` and `>pa` produce a [concern block](#the-concern-block); `>pd`, `>px` and `>ps` do not, and do not compose with `>r`.
+
+### Targeted plan review (`>pt`)
+
+`>pt` judges whether the whole design serves what you need, against priorities you name and in your order. Because it rates the whole plan on them, it can question a decision that has been there since the first draft. Its answer is also the record a later `>pt` compares the revision against.
+
+- **Criteria first.** Name what matters, in order (`>pt simplicity first, then maintenance`), or ask in words ("is this whole plan overengineered for what I need?"). With no priorities, the shadow proposes two to four criteria with reasons and asks once whether to keep, edit or reorder them.
+- **A judgment per criterion.** Each criterion is rated **strong**, **weak**, **mixed** or **unknown**. Each rating cites the plan section and a short observation that supports it, and an unknown says what evidence would settle it. The same tests are applied to the best credible alternative. There are no scores or totals.
+- **Protected requirements, checked separately.** What the task must keep, such as acceptance criteria, correctness and safety, is marked **covered**, **violated** or **unverified**. A violation or a material unknown is listed first and rules out a favourable verdict, whatever your priorities say.
+- **How the plan got here.** When earlier review rounds, a previous assessment or saved plan revisions are at hand, the shadow uses them as clues to where complexity accumulated and whether an earlier, simpler approach would still meet the requirements. It says when a cause is documented and when it is only a likely explanation. When no history is available, it goes on without it.
+- **One editable message.** When a change is worth asking for, the answer ends with a single plain-text message for the coding agent: the goal, what must be kept, your priorities, the weak points with their evidence, an alternative and its downside, and a request for a revised plan or a reasoned disagreement. It states only the priorities and decisions you gave: a choice still open stays conditional in the message, or the shadow asks you first. Copy it, edit it or ignore it. The shadow never sends it. Problems you already rejected or spun off are left out. When nothing would improve the plan, the shadow says so and drafts no message.
+- **Not a review round.** `>pt` adds no concern block and no round, so the picker keeps offering the previous review's concerns, and `>r` still re-runs that review. It runs only when you ask, and a "final" assessment approves nothing.
+
+Whether it reads a plan file or the screen, the shadow must see where the current plan starts and ends. When a long plan scrolled out of view, or an old and a new rendering could be mixed, the shadow asks for the complete plan and gives no whole-plan judgment.
+
+**Comparing a revision.** After the agent revises, type `>pt` again, or ask to compare against the same criteria. The shadow reads the current plan itself and reuses your criteria from the first assessment in the conversation. What it can claim depends on what survives:
+
+| You still have | What you get |
+|---|---|
+| The assessment and the original plan, verified against its SHA-256 | A full comparison: each judgment before and after, what was added or dropped, and whether a change is only cosmetic |
+| The assessment, but the original draft was overwritten | A comparison against the evidence the assessment recorded only. Earlier claims it did not record are unknown, and it cannot rule out other regressions |
+| Neither | A request for the earlier assessment, or a fresh start |
+
+A comparison ends with what is still open, and drafts a new message only when you ask for one. An unchanged plan gets "Plan unchanged. The previous assessment stands." With new priorities or a different task, the shadow names the mismatch and never rescores the old assessment silently. It starts a new one when you choose to.
+
+**Keep the original before you forward.** A plan the agent is still drafting is overwritten by its revision. When that is the case, the shadow warns you before the message. To keep a full comparison possible, copy the plan file to a private place outside the working tree, check its SHA-256 against the digest the shadow showed, and keep the assessment. Give the copy back when you ask for the comparison. A plan already committed to the task history needs none of this, and the shadow names its commit instead.
 
 ### Command approvals (`>ap`)
 

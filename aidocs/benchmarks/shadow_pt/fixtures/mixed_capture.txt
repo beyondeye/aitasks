@@ -1,0 +1,9 @@
+# Export
+## Publication
+Rename a temporary file.
+## Tests
+Interrupt the writer.
+## Fast path
+Truncate the destination.
+## Benchmark
+Time a successful export.

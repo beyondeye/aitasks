@@ -71,7 +71,7 @@ below.
 Source: `.claude/skills/aitask-shadow/` — the `SKILL.md.j2` authoring template
 plus its sub-procedure `.md` files (the `plan-*.md` family, `impl-challenge.md`,
 `impl-review-angles.md`, `concern-format.md`, `concern-triage.md`,
-`round-preamble.md`, `spawn-learn-skill.md`, `task-summarize.md`,
+`plan-targeted.md`, `round-preamble.md`, `spawn-learn-skill.md`, `task-summarize.md`,
 `approval-advice.md`). The inventory is pinned by Test 0 of
 `tests/test_skill_render_aitask_shadow.sh`, which derives it from disk.
 
@@ -174,6 +174,13 @@ free-form ask once it is running decides which capability applies:
     plan-source ladder and on-request-only rule as `task-summarize.md`, but a
     looser audience rule (concrete names allowed); not a concern producer, so it
     does not compose with `>r`.
+  - `plan-targeted.md` (`>pt`, t2567) — **targeted review of the whole plan
+    against the user's priorities**: ordered criteria the user accepts, a
+    strong / weak / mixed / unknown judgment per criterion, protected
+    requirements checked separately, and one editable message for the user to
+    forward; a repeat compares a revision against the same in-conversation
+    baseline. On request only, never offered. Not a concern producer. See
+    "Targeted plan review" below.
   - `plan-explain.md` — explain a plan to a non-expert: surface the technical
     subjects the plan rests on and offer per-subject introduction + motivation
     (multiSelect), then a plain-language walkthrough.
@@ -215,6 +222,7 @@ free-form ask once it is running decides which capability applies:
   code — `>e` explain the screen, `>q` help decide what to do now (short),
   `>qd` the same decision as a full comparison with pros and cons, `>t` the
   task in plain words, `>pd` the plan's design decisions with their pros and cons,
+  `>pt` a targeted review of the whole plan against the user's priorities,
   `>px` / `>pc` / `>ps` / `>pa` explain / challenge / socratic /
   assumptions on the plan, `>i` review the implementation, `>r` recheck, `>ct`
   triage the shadow's own concerns (optionally followed by concern ids), `>ap`
@@ -1616,6 +1624,69 @@ reasons behind them:
 Deferred: grouped selection in the picker (marking one variant would unmark its
 siblings), a picker key for the triage, a picker-side guard on `r`, and any
 auto-recheck wiring.
+
+### Targeted plan review
+
+`>pt` (`plan-targeted.md`, t2567; design in t2562's plan) judges the whole
+design against priorities the user names, in their order. A review round hunts
+for failures and a recheck runs that review again; neither asks whether the
+design as a whole suits those priorities, so a premise from the first draft can
+pass as on track. The t2554 plan is the example:
+its ordinary review said "on track" while its commit-time retirement of edit
+observations created the race that most of its state then had to guard. The
+reasons behind the procedure's shape:
+
+- **Not a producer.** `concern_parser.py` takes the last block on the pane,
+  and `build_clipboard_payload` sends a preamble plus selected marker lines.
+  A targeted pass needs one cohesive message, and a block of its own would
+  displace the last review's block from the picker. So it emits prose and one
+  `text` code block, allocates no round and writes no snapshot.
+  `tests/test_concern_parser.py` pins that its output leaves the earlier block's
+  concerns, metadata, signature and payload unchanged.
+- **The baseline is the visible answer.** No durable store: a separate
+  baseline file would bring storage, cleanup, concurrency and privacy costs
+  before repeated cross-session losses justify them. The answer therefore
+  records, per requirement and criterion, a self-contained observation that
+  still means something once the draft it describes is overwritten.
+- **Both boundaries of one revision.** The ordinary heading test of
+  `round-preamble.md` §6 (rung 3) can accept an old complete rendering joined to
+  a title-less newer tail with different headings. A whole-plan judgment on such
+  a mix would be wrong in ways the user cannot see, so the targeted pass needs
+  interface evidence of a single message's start and end and otherwise treats
+  the capture as partial. Ordinary rounds keep their rule.
+- **Three comparison levels.** A full comparison needs the original verified
+  against its digest. With only the recorded assessment, the comparison is
+  limited to the evidence it recorded: unsupported earlier values are unknown,
+  and it never claims an exhaustive diff. Shadow never saves a copy. The user
+  saves the original privately and verifies its SHA-256 before forwarding when
+  only a mutable draft exists.
+- **Marker-safe in the whole answer.** `_last_block_region`
+  takes the last opening sentinel anywhere on the pane (`rfind`), so a targeted
+  answer that quotes a plan's sentinel text, even inline, hides the last
+  review's concerns. The procedure therefore describes such text in words, and
+  never spells a sentinel itself, since a shadow that prints the file would put
+  it on its own pane. `tests/test_concern_parser.py` pins both the safe
+  rendering and the failure it prevents.
+- **Only the user's own decisions in the message.** The pilot's history run
+  drafted risk acceptance the user had not given and a priority they had not
+  named, while its own question about that choice was still open. The message
+  now states only what the user gave, and keeps an open choice conditional or
+  asks first.
+- **No fixture cues in the procedure.** Every condition of the deferred
+  evaluation runs the same skill, so `plan-targeted.md` names no mechanism or
+  wording from the evaluation fixtures (the render test lists the cues it
+  refuses); examples live in docs and tests.
+- **Review history as advisory clues.** Earlier rounds, a previous assessment,
+  snapshots and committed plan revisions help explain how complexity
+  accumulated and point at decisions worth reconsidering. The procedure uses
+  whatever is at hand and builds no chronology. Explanations may be tentative
+  when marked so. A claim that a revision *improved* still needs the verified
+  evidence above.
+
+Deferred: picker support for the editable message, a durable baseline store,
+auto-loop wiring. The fixture pilot, with its token usage and the estimate for
+the still-open three-condition evaluation, is in
+`aidocs/benchmarks/shadow_pt/pilot_report.md`.
 
 ### Where the shadow's own patterns live
 
