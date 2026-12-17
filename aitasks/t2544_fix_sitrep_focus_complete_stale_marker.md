@@ -3,13 +3,14 @@ priority: medium
 effort: low
 depends: [t2520_2]
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [sitrep]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2416
 followup_kind: upstream_defect
 created_at: 2026-12-15 12:09
-updated_at: 2026-12-15 12:32
+updated_at: 2026-12-17 15:23
 ---
 
 ## Origin
