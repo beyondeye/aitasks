@@ -3,12 +3,13 @@ priority: high
 effort: high
 depends: [1275]
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [task_workflow, aitask_monitormini, bash_scripts, git]
 gates: [risk_evaluated]
 folded_tasks: [666]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-07-29 22:01
-updated_at: 2026-07-29 22:01
+updated_at: 2026-12-17 21:29
 boardidx: 102400
 ---
 
