@@ -220,3 +220,10 @@ parent in flight. The parent is archived only by its own final-merge step (item
   - a non-blocking follow-up waits for the merge through its `depends`.
 - The parent is not archived until its final merge lands (D3).
 - Tasks without the declaration behave exactly as today.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2542** id=2026-12-17T22:03:22Z.41a19dea91804a3a158bcb50 from=t2542 at=2026-12-17T22:03:22Z base=8aa0e8148490c61bbdeceac794d6b11deab13588 base_branch=main dirty=yes host=omg16
+>
+> | Coordination from t2542: t2542_2 plans the generic `--in-worktree <path>` broker option, which t2510_4 needs (note sent to t2510_4). It is subject to t2542_1's decision gate, so check t2542's status before depending on it.
