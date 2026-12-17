@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2416
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-14 15:42
-updated_at: 2026-12-15 12:52
+updated_at: 2026-12-17 10:29
 ---
 
 ## Context
@@ -431,3 +432,8 @@ Implementation Notes for that check.
 > | t2520_3 (manual verification) now waits for t2544 as well.
 
 > **👁 note:read** id=2026-12-15T10:51:51Z.bb38f54b13d24980abb0c643 by=t2520_2 at=2026-12-15T10:51:51Z mode=explicit ids=2026-12-15T07:53:53Z.3fc5740562ba43c66872ea5c,2026-12-15T09:33:44Z.cf17a5070d351023b95c8bfe,2026-12-15T10:32:38Z.8dfee1b9a86b668db5abf6df
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-17T08:29:42Z status=pass attempt=1 type=human
