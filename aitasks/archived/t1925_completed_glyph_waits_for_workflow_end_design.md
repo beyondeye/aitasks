@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: high
 depends: [2536]
 issue_type: enhancement
-status: Implementing
+status: Done
 labels: [monitor, minimonitor, task_workflow, gates]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -17,7 +17,9 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 1913
 implemented_with: claudecode/opus5_5
 created_at: 2026-10-08 23:19
-updated_at: 2026-12-18 00:16
+updated_at: 2026-12-18 00:18
+completed_at: 2026-12-18 00:18
+archival_id: arc_70347106347d94a8
 ---
 
 ## Problem
@@ -257,3 +259,14 @@ record. Candidates to evaluate in planning (not decisions):
 > **✅ gate:review_requested** run=2026-12-17T22:08:46Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-17T22:11:47Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-17T22:18:37Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:d4946c088f0c8989
+
+> **✅ gate:risk_evaluated** run=2026-12-17T22:18:37Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/1925/risk_evaluated_2026-12-17T22:18:37Z-risk_evaluated-a1.log`
