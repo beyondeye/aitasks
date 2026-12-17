@@ -270,3 +270,7 @@ record. Candidates to evaluate in planning (not decisions):
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/1925/risk_evaluated_2026-12-17T22:18:37Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-17T22:19:15Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_70347106347d94a8
