@@ -128,3 +128,15 @@ one slice of it. The rules every slice must respect:
 > | - resolve's wt= vocabulary: NONE USABLE ELSEWHERE BRANCH_EXISTS BRANCH_MISSING PATH_EXISTS STALE LOCKED MAIN UNSAFE; only USABLE licenses using worktree=.
 > | - To remove the integration worktree use `aitask_task_worktree.sh remove <parent_task_name> --branch <integration_branch>` (no conventional fallback; refuses aitask-data, protected paths and nested registrations such as crews).
 > | Full grammar: header of .aitask-scripts/aitask_integration.sh; Final Implementation Notes of aiplans/archived/p2510/p2510_2_*.md.
+
+> **✉ note:t2542** id=2026-12-17T22:03:25Z.e523628520cea721481a6281 from=t2542 at=2026-12-17T22:03:25Z base=8aa0e8148490c61bbdeceac794d6b11deab13588 base_branch=main dirty=yes host=omg16
+>
+> | Coordination from t2542 (merge in a clean workspace, publish to a dirty root). Plan approved 2026-12-18; nothing implemented yet.
+> | 
+> | Two parts of your plan could use t2542's planned `publish` verb, a guarded and journaled fast-forward of the root's checked-out target onto a verified commit, safe with unrelated dirt in the root:
+> | - your `begin --ff-only` in the root;
+> | - your rule that a dirty root leaves the parent in flight.
+> | 
+> | The verb comes from t2542_1 (protocol) and t2542_2 (broker verb). It depends on t2542_1's decision gate, so treat it as possible, not certain.
+> | 
+> | Plans: aiplans/p2542_merge_workspace_publish_without_clean_root.md, aiplans/p2542/p2542_1_merge_publish_protocol_recovery_sync.md
