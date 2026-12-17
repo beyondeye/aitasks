@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2528
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-16 19:33
-updated_at: 2026-12-16 19:38
+updated_at: 2026-12-17 12:29
 ---
 
 ## Symptom (observed live)
@@ -105,3 +106,8 @@ edits to that block.
   must fail against `height: 90%`.
 - A title test for `_resolve` with a heading-less child file and a heading-less
   parent file.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-17T10:29:54Z status=pass attempt=1 type=human
