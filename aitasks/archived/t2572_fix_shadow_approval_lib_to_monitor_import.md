@@ -73,3 +73,7 @@ as t1217 did for `task_yaml`. Or, if the dependency is sanctioned, add
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2572/risk_evaluated_2026-12-17T22:00:37Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-17T22:01:19Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_498f6357b9547ccb
