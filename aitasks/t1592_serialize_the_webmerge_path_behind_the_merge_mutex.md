@@ -80,3 +80,10 @@ The broker cannot be adopted as-is, and t1560_3's non-goals forbid changing it:
   `website/content/docs/concepts/locks.md` ("Only the task workflow's
   end-of-task merge participates in this mutex") stops being true and must be
   updated in the same change.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2542** id=2026-12-17T22:03:32Z.70574d7deb9e6b8e23236133 from=t2542 at=2026-12-17T22:03:32Z base=8aa0e8148490c61bbdeceac794d6b11deab13588 base_branch=main dirty=yes host=omg16
+>
+> | Coordination from t2542: once t2542_4 lands, the webmerge path could adopt the merge workspace plus publish (merge in a clean broker-owned worktree, then a journaled fast-forward into a possibly dirty root) instead of needing a clean root. Not implemented yet; gated on t2542_1's decision gate.
