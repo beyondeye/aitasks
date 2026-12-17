@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [monitor]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -17,7 +17,9 @@ anchor: 2528
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-17 14:59
-updated_at: 2026-12-17 22:00
+updated_at: 2026-12-18 00:00
+completed_at: 2026-12-18 00:00
+archival_id: arc_498f6357b9547ccb
 ---
 
 ## Origin
@@ -60,3 +62,14 @@ as t1217 did for `task_yaml`. Or, if the dependency is sanctioned, add
 > **✅ gate:review_requested** run=2026-12-17T20:29:23Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-17T21:43:57Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-17T22:00:37Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:15573ee65ce13d8e
+
+> **✅ gate:risk_evaluated** run=2026-12-17T22:00:37Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2572/risk_evaluated_2026-12-17T22:00:37Z-risk_evaluated-a1.log`
