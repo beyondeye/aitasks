@@ -11,10 +11,10 @@ active_gates: [risk_evaluated]
 active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
-children_to_implement: [t2554_2, t2554_3, t2554_4, t2554_5, t2554_6]
+children_to_implement: [t2554_3, t2554_4, t2554_5, t2554_6]
 anchor: 1343
 created_at: 2026-12-16 11:48
-updated_at: 2026-12-16 18:31
+updated_at: 2026-12-17 12:02
 ---
 
 ## Purpose
