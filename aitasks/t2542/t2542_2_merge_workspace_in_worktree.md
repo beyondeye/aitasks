@@ -1,0 +1,91 @@
+---
+priority: high
+effort: high
+depends: [t2542_1]
+issue_type: feature
+status: Ready
+labels: [task-workflow, git, worktree, merge-broker]
+gates: [risk_evaluated]
+anchor: 2542
+created_at: 2026-12-18 00:01
+updated_at: 2026-12-18 00:01
+---
+
+## Context
+
+Parent t2542 (full design: `aiplans/p2542_merge_workspace_publish_without_clean_root.md`,
+sections "State", "Broker flow", "t2542_2"). Depends on t2542_1, which provides the publish
+protocol (`lib/merge_publish.py`) and recovery. **If t2542_1 stopped at its decision gate,
+this child does not run.**
+
+This child moves the merge itself out of the root: a broker-owned, detached, reused worktree
+`aiwork/.merge-workspace` (already gitignored) where the merge, conflict resolution, verification
+and repair commits happen, and a general `--in-worktree <path>` option so the broker's git calls
+run in a given worktree. `--workspace` is that option pointed at the broker's own workspace.
+t2510_4 (child merge in the integration worktree, not yet implemented) will pass its integration
+worktree with the branch checked out, where no publish is needed — this child builds that
+plumbing for it.
+
+Key facts from planning:
+- `ait_lock_dir` is keyed by the script's own repo root (`lib/stale_lock.sh:87,153`): the broker
+  always runs from the ROOT's copy, and verification in the workspace exports `AITASKS_LOCK_DIR`
+  = the root's lock base so ledger/data locks stay shared.
+- Data links for the workspace: `./.aitask-scripts/aitask_init_data.sh --link-worktree <dir>`.
+- Approval: `aitask_gate.sh merge-guard` (~1009-1037) → `aitask_questions/approval.py merge()`
+  checks destination, `store._commit_of(source) == target["source"]`, `standing == FRESH`.
+
+## DECISION / PRE-PHASE — run first
+
+`[workspace_verification_spike]`: from a linked worktree with `AITASKS_LOCK_DIR` set to the root's
+lock base, run `./ait gates run` on a scratch task and `tests/run_all_python_tests.sh`, compare
+with a clean root at the same commit; confirm a human-gate signature made in the worktree still
+counts for `aitask_gate.sh archive-ready` from a dirty root after the target moved to the same
+commit. **If not, stop and re-plan where signing happens.**
+
+## Key Files to Modify
+
+- `.aitask-scripts/aitask_merge_task.sh`: `begin --workspace` / `--in-worktree <path>` (create,
+  validate, reset the workspace under the mutex; refuse a path that is not our registered
+  worktree; `checkout --detach` then `git clean -fd`, never `-x`); resolve the merge directory
+  from the recorded reservation so `abort` / `force-release` never reset the root for a
+  workspace merge; `abort --reset-hard` acts in the workspace only; `cleanup`, `handoff-repair`,
+  `force-release`; NEW `verify-begin` (clean workspace incl. untracked; lineage: X and S are
+  ancestors of M, else `CANDIDATE_LINEAGE:<missing X|missing source>`; records round id, M, X,
+  branch, S, HEAD reflog position), NEW `verify-end --round <id> --outcome pass|skip|accepted-fail`
+  (HEAD + reflog unchanged and clean, else `CANDIDATE_CHANGED:<old>:<new>` / `WORKSPACE_DIRTY:<paths>`),
+  NEW `publish` (only evidence matching round/M/X/branch/S; approval cutoff: `aitask/<task_name>`
+  still at S → else `SOURCE_CHANGED`; Codex `merge-guard` → else `APPROVAL_REFUSED:<reason>`;
+  M still contains X and S). Refs `refs/aitask-merge/<task>/{merged,verified}`; records in
+  `<git-common-dir>/aitask-merge/current.json`.
+- `.aitask-scripts/aitask_task_worktree.sh`: `remove --merged-into <ref>`:
+  1. read the task branch's exact tip T;
+  2. require T ancestor of `<ref>` BEFORE any deletion path, else `BRANCH_KEPT unmerged_into:<ref>`
+     (HEAD / upstream are not consulted — `git branch -d` judges against them and can approve a tip
+     the target lacks);
+  3. git's own in-use protection incl. detached operations: no worktree has the branch as HEAD,
+     is rebasing it (`rebase-merge/head-name`, `rebase-apply/head-name`, `rebase-merge/update-refs`)
+     or bisecting from it (`BISECT_START`), else `BRANCH_KEPT checked_out:<worktree>`; plus today's
+     worktree-record safeguard;
+  4. `git update-ref -d refs/heads/<branch> <T>` (CAS); moved → `BRANCH_KEPT moved`.
+  Without the flag nothing changes; never `branch -D`. Document the residual window (an operation
+  started between steps 3 and 4).
+- `.claude/skills/task-workflow/merge-broker.md`: one documented row per new verdict; goldens.
+
+## Reference Files for Patterns
+
+- Existing `begin`/`abort`/`cleanup` in `aitask_merge_task.sh`; `DIRTY_TREE` via
+  `_tree_dirty_tracked` (~line 257) stays for the in-root `begin`.
+- `tests/test_merge_lock_broker.sh` helpers (`new_repo`, `broker`, `spawn_anchor`, `enable_seams`).
+
+## Verification
+
+Workspace lifecycle; dirty root untouched at every stage; shared mutex between root and workspace
+callers; `--in-worktree` on an attached branch (t2510_4's case); cleanup after the root switched
+to an unrelated branch → `CLEANED`; extra commit the target lacks → `BRANCH_KEPT unmerged_into`,
+incl. when the root's current branch contains it and with an upstream configured; tip moved by a
+seam → `BRANCH_KEPT moved`; linked worktree mid-bisect from the merged branch (detached, not
+listed by `git worktree list`) and mid-rebase → `BRANCH_KEPT checked_out`, `git bisect reset`
+still returns; differential test of step 3 vs git's own `branch -D` refusal; clean commit added
+between verify-begin/verify-end, added and undone, added after verify-end; workspace reset to X
+plus unrelated commit → `CANDIDATE_LINEAGE`; candidate that lost S → refused at the cutoff;
+approval revoked between begin and publish and during the `index.lock` wait. Suites as in t2542_1.
