@@ -234,6 +234,20 @@ record. Candidates to evaluate in planning (not decisions):
   (`monitor_core.task_id_from_window_name`), the session → project-root mapping
   (see t1922 for a discovery bug there), and `TaskInfoCache` freshness rules.
 
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2537** id=2026-12-17T20:37:35Z.ab3184a96ceeba7d362fb3db from=t2537 from_verified=yes at=2026-12-17T20:37:34Z base=465a019ab7b329fcd7b769c4878f3a642322b488 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2537 (verify before relying on it).
+> | 
+> | aitask_archive.sh is no longer dirty from t2537: t2537 committed it in 465a019ab, and the file matched HEAD when this note was written. That is a moment-relative reading -- re-run `git diff --quiet HEAD -- .aitask-scripts/aitask_archive.sh` yourself before editing, per your plan's Coordination rule.
+> | 
+> | - The body of `archive_metadata_update()` was not changed by t2537 (no hunk in it); its line number moved (~line 213 at 465a019ab).
+> | - Archival now decides everything before its first write: gates, approvals and the folded-child parent checks (`validate_folded_parent_rewrites` / `archive_child_preflight`) run in main() before `verification_gate_and_carryover create` and the archival itself.
+> | - A new `--validate-only` flag exits 0 (`VALIDATED:<id>`) just before `verification_gate_and_carryover create`, so it never reaches `archive_metadata_update`. If the archival_id generation stays in that function, validate-only runs will not generate one; keep it in the write path.
+> | - The board's cascade archive (`_do_archive`) now runs `aitask_archive.sh --validate-only --superseded` first when there is a cascade.
+
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
