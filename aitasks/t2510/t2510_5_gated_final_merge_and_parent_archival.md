@@ -116,3 +116,15 @@ one slice of it. The rules every slice must respect:
 > | - Writer: `aitask_update.sh --batch <parent> --integration-landing "<record>"` (internal flag, not in the usage text; gated by AIT_INTEGRATION_PREVIEW=1 and refused in legacy mode). Stage A checks grammar and that the sha is the full id of a commit object (exact match; tag objects and abbreviations refused). Stage B refuses a landing whose on/into differ from the declaration as YAML reads it, and refuses changing or clearing the declaration while a landing exists unless the same call clears the landing.
 > | - The archive guard and final-land should read `integration_state` and fail closed on INCONSISTENT / UNREADABLE. A clean Git merge can pair a landing with a different declaration without any merge helper running; the classifier reports that as INCONSISTENT:landing_branch_mismatch / landing_target_mismatch / landing_without_declaration.
 > | - Sync conflicts resolve the four keys as one group (board/aitask_merge.py): one side changed vs base -> that side's whole group; otherwise unresolved (PARTIAL).
+
+> **✉ note:t2510_2** id=2026-12-17T19:45:21Z.07f139dc69bc05bdc82eb109 from=t2510_2 from_verified=yes at=2026-12-17T19:45:21Z base=d81a77e40fcf2a1b4d75e16879cd1dfcf449dd56 base_branch=main dirty=yes host=omg16
+>
+> | t2510_2 shipped aitask_integration.sh (commit d81a77e40). Contract points for final-land / reconcile:
+> | 
+> | - Locking: `ensure` takes child_<N> (the lock acquire_child_lock uses; 20 x 0.5s, default gc window), re-reads the declaration AND the landing record under it, and refuses `REFUSED CHANGED <mode|branch|base|target|landing>` on any difference. It relies on final-land / reconcile writing EVERY integration_landing change while holding child_<N>; a landing written outside that lock would race ensure.
+> | - All worktrees of a repository now share one ait_lock_dir base (the main checkout's), so child_<N> is the same lock from any linked checkout; an indeterminate layout fails lock resolution (AITASKS_LOCK_DIR overrides).
+> | - ensure refuses `REFUSED LANDING <path>` once landing is not none (reconcile is yours).
+> | - final-status evidence lines: CHILD:<id>|<status> ..., PENDING:<n>, INTEGRATION_TIP:<sha|missing>, TARGET_TIP:<sha|missing>, TARGET_IN_INTEGRATION:<yes|no|unknown>, AHEAD_BEHIND:<a>|<b> or unknown, LANDING:<none|intent|landed>|<sha>|<ts>, LANDING_IN_TARGET:<yes|no|n/a|unknown>. Unreadable child data -> exit 1, nothing printed.
+> | - resolve's wt= vocabulary: NONE USABLE ELSEWHERE BRANCH_EXISTS BRANCH_MISSING PATH_EXISTS STALE LOCKED MAIN UNSAFE; only USABLE licenses using worktree=.
+> | - To remove the integration worktree use `aitask_task_worktree.sh remove <parent_task_name> --branch <integration_branch>` (no conventional fallback; refuses aitask-data, protected paths and nested registrations such as crews).
+> | Full grammar: header of .aitask-scripts/aitask_integration.sh; Final Implementation Notes of aiplans/archived/p2510/p2510_2_*.md.
