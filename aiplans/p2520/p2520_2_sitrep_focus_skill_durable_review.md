@@ -458,3 +458,48 @@ skill text the agent must follow, which is the existing compliance risk
 ### Planned mitigations
 - timing: post-phase | name: real_capture_smoke | type: test | priority: high | effort: low | inline_risk: low | added_complexity: low | addresses: served-prefix / segment-cursor math on real captures | desc: read+note-to-eof, one break/resume and a full page walk over scratch copies of the 62 real frozen captures (last step of this task)
 - timing: after | name: sitrep_focus_live_compaction_check | type: manual_verification | priority: medium | effort: medium | inline_risk: low | added_complexity: medium | addresses: agent compliance with note-per-chunk, paged folding and resume-after-compaction | desc: live >a on the largest real frozen agent with a forced compaction during the read and another during reconciliation; realised as the manual-verification sibling child created at split time | created: t2520_3
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-17 09:20)
+- **Requested by user:** seven concerns from a review of the implementation, all verified and fixed.
+- **Changes made:**
+  1. (high) `through=eof` went to step 5 without coverage → step 4's **coverage gate** (`COVERAGE` `<n>/<n>` with n>0, or `0/0|eof`; one full re-read that notes nothing; still not full / repeated `ledger_unwritable` / 256-byte floor → stop before any proposal), re-checked in 5(a) before any write. Regression g1m (lost ledger → repaired; unwritable → stop, no item, `REVIEWED:no`; empty-capture `0/0` vs `0/0|eof`).
+  2. (high) an item an interrupted attempt landed was folded as "covered" and left out of the marker → **recovered items** (origin names this agent, every pointer locates): no new proposal, revalidated in 5(b), listed in the question, added to `<ITEMS>` in 5(d).
+  3. (medium) g1i2 rewritten: competing same-titled item persisted before the break, the attempt's ids unset, count taken before the attempt, candidates discovered from `read context` by origin and confirmed by `focus-locate`, `SX_ITEMS` derived from that, marker checked.
+  4. (medium) touching ranges could merge past `retain`'s 65536 bytes → ranges never merge (duplicates/contained dropped); a finding's range lies inside one chunk, so it always retains; `too_large` is a failed write, never a narrowed range. Regression g1n (three 23000-byte lines: each retains, merged 1-3 is `too_large|…|65536`).
+  5. (medium) step 6 with unreadable findings: count and cursor reported as unknown with the reason.
+  6. (medium) GNU-only `sed -i` in g1k → the test's Python.
+  7. (low) task ids removed from the new comments in both test files.
+- **Files affected:** `.claude/skills/aitask-sitrep/SKILL.md.j2`, the three goldens, `tests/test_sitrep_skill_contract.sh` (402/402), `tests/test_skill_render_aitask_sitrep.sh` (303/303), `aidocs/framework/sitrep.md`.
+
+### Change Request 2 (2026-12-17 09:45)
+- **Requested by user:** six concerns, all verified and fixed (including the three marked follow-up).
+- **Changes made:**
+  1. (high) recovery accepted a pointerless item → recovery and the 5(b) identity check need at least one `capture:` pointer, every one found, at first and on revalidation. g1i2 gains a pointerless same-titled candidate, a direct assert on the check's result, and a control showing the old rule passes it.
+  2. (medium) the one-chunk rule bounds size only → every `retain` refusal (`too_large`, `not_utf8`, `nul`, `empty_passage`) is a failed write; an approved range is never changed, and the next `>a` may propose an adjusted range in its question. Skill text and aidoc qualified. g1o: a NUL line reads and notes to eof, its approved range is refused `nul|L1`.
+  3. (low) recovered ids are kept once in first-found order; `<ITEMS>` holds each id once. g1i2 maps findings 1 and 3 to the landed item, dedupes, and a control shows `complete --items c,c` exits 2 and records nothing.
+  4. (low) aidoc no longer claims 5(a) prevents writes before a later ledger loss: it catches coverage already missing; a later loss surfaces at `complete` under the failed-write rules.
+  5. (low) empty-file wording: the heredoc always sends a line, an empty line is a bad finding; a zero-byte file would be accepted (`added=0`).
+  6. (low) the call-log shim is one wrapper for `aitask_sitrep.sh`, substituted by `example()` (`EX_SITREP`), not 166 wrappers.
+- **Files affected:** `.claude/skills/aitask-sitrep/SKILL.md.j2`, the three goldens, `tests/test_sitrep_skill_contract.sh` (414/414), `tests/test_skill_render_aitask_sitrep.sh` (303/303), `aidocs/framework/sitrep.md`.
+
+### Change Request 3 (2026-12-17 10:05)
+- **Requested by user:** three low concerns, all verified and fixed.
+- **Changes made:** g1i2's fold loop skips the empty last row (the `RANGE_OF: bad array subscript` diagnostic is gone; 414/414 with no stderr noise); the aidoc says the findings file sits beside the frozen capture (`<capture.txt>.findings`), that a late `not_fully_read` at `complete` is read-and-retry (only a failed write in 5(b)/(c) is terminal), and that the call log is one `aitask_sitrep.sh` wrapper substituted into the examples, with the test's own probes outside it.
+- **Files affected:** `tests/test_sitrep_skill_contract.sh`, `aidocs/framework/sitrep.md`.
+
+### Change Request 4 (2026-12-17 10:15)
+- **Requested by user:** one low documentation concern, verified and fixed.
+- **Changes made:** the aidoc's late-coverage passage no longer says only (b)/(c) failures are terminal: a `complete` that fails to write its marker (`marker_unwritable`) is terminal too, matching the skill's "A failed write in (b) to (d)".
+- **Files affected:** `aidocs/framework/sitrep.md`.
+
+## Final Implementation Notes
+- **Actual work done:** `>a` (SKILL.md.j2 "Writing" + steps 1, 4, 5, 6) now saves each chunk's findings with `focus note` before the next read, resumes from `focus notes`' `through=`, folds the closed list page by page (every page's `of=` bound to the metadata `count=`, halving to a 1-row floor), keeps every finding range as its own pointer, measures each item's context with the writer's spelling before the question, and checks passages with `focus locate`. The long-read question moved to >512 KiB unread (`remaining=`). Review rounds added: a coverage gate before step 5 (closed list ≠ coverage; one notes-free re-read, then stop) re-checked in 5(a); recovered items (origin names this agent, ≥1 pointer, every pointer locates) carried into `complete --items` once each; every `retain` refusal is a failed write (never a changed approved range); unknown count/cursor reported when the findings list cannot be read. New example blocks: `focus-notes`, `focus-notes-page`, `focus-note`, `focus-note-none`, `focus-locate`, `context-bytes`. Contract test 279 → 414 assertions (new flows g1h–g1o, g1i2, g1i3; g2b/g1d/g2g passage checks via `focus-locate`; g2d unreadable-findings routing; `focus-note` mutant); render test 303 pins; three goldens regenerated; website skill + workflow pages and the aidoc updated.
+- **Deviations from plan:** call log is one `aitask_sitrep.sh` wrapper substituted by `example()` (`EX_SITREP`) instead of a wrapper directory over all helpers (review round 2). Touching ranges are no longer merged (the plan allowed it): a merged range can exceed `retain`'s 65536 bytes. Coverage gate, recovered items, retain-refusal-as-failed-write and g1m/g1n/g1o were added in review, not planned.
+- **Issues encountered:** a capture containing the literal text `FOCUS_` gave two false smoke problems (fixed by anchoring the check); bash command substitution hid `$OUT` from `located` inside g1i2's loop (called the example directly); a trailing blank row in `FOLD_ROWS` produced a `bad array subscript` diagnostic (guarded).
+- **Key decisions:** finding ranges lie inside one chunk (a finding in the line a chunk ends in is saved as its served segment), so every range is within retain's size limit — size only, NUL/invalid UTF-8 still refuse; the coverage gate never runs twice; a recovered item is never rewritten.
+- **Real-capture smoke (post-phase, scratch copies only):** 61 real captures at 24576 bytes: 766 chunks/notes, 1532 findings, 49 breaks with resume, 25 re-reads after delivery, 309 page walks, 16,814,692 bytes, 339.9 s, 0 problems (real lines ≤ 241 chars, so 0 segment findings). At 256 bytes on two captures: 358 chunks, 569 findings (65 segment findings), 88 pages, 2 breaks, 105.1 s, 0 problems.
+- **Documentation review:** `website/content/docs/skills/aitask-sitrep.md` — level ok, prose ok, reader not-run (not-beginner), claims=ok (re-checked against the final skill text). `website/content/docs/workflows/sitrep.md` — level ok, prose ok, reader not-run (not-beginner), claims=ok. `aidocs/framework/sitrep.md` — level findings:1 (no `depth` field: aidocs pages carry no frontmatter; left as is), prose ok, reader not-run (untagged), claims=ok. No pages deleted or renamed.
+- **Upstream defects identified:** None
+- **Notes for sibling tasks:** t2520_3 (live compaction check) should exercise the coverage gate (lose the ledger after the list closes), a break between an item write and `complete` (recovered-item path; marker must list the id once), and a break mid-fold (the fold restarts at finding 1 with no `focus read`). The contract test's call log (`$TMP/calls.log`, `reads_since`) is the pattern for proving "nothing read again". `context-bytes` measures with `direction` rewritten to `theme`; a raw `wc -c` overcounts by 4.
