@@ -86,3 +86,22 @@ through the pending priority questions:
   after a confirmation.
 - A follow-up archived or picked before the walk-through is skipped and its
   item closed.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2524** id=2026-12-17T08:28:37Z.415d96d9621707b4dcebc02f from=t2524 at=2026-12-17T08:28:37Z base=77a2e57aad4cb36a179cc212451b7af8944e8eaf base_branch=main dirty=yes host=omg16
+>
+> | The plain-words store from t2524 (planned, not yet implemented — child t2524_1) now fixes the layout of the saved description text, decided 2026-12-17 at t2524's child checkpoint. Every producer, including sitrep's harvest assessment, writes exactly:
+> | 
+> | Goal: <what this is trying to achieve, and why>
+> | 
+> | What changes: <the visible difference for someone using it>
+> | 
+> | Approach: <how it will be done, as steps a non-expert can picture> (only when a plan was found)
+> | 
+> | Plain paragraphs only: no Markdown headings, emphasis markers, bullets, code fences, separators or hard wrapping, because the board, trails and minimonitor show the text as plain text. No progress paragraph and no plan-source line in the stored text.
+> | 
+> | The store's `save` will refuse a Markdown heading or a code fence with `BAD_TEXT:heading|fence` (checked after EMPTY/TOO_LARGE, before BAD_BASIS). Sitrep's writer path should handle that refusal: rewrite once in the layout, else report it unsaved.
+> | 
+> | Source of truth: aiplans/p2524/p2524_1_plain_words_store_and_helper.md and aiplans/p2524/p2524_2_shadow_t_cached_description.md, section "Saved text layout". Written before t2524_1 is implemented; check the shipped helper (aitask_plain_words.sh) for the final refusal names.
