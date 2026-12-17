@@ -322,26 +322,36 @@ TRIAGE_RULES=(
     'Then put shared rows right, now, before selecting anything'
     'Coverage follows the problem, not the row'
     'even when its home concern is the one that left'
-    'that original row goes and `covers` is unchanged'
     'take out of `do only` any work that served only the settled concern'
     'keep every `do not add` limit'
     'No row may point to an id that is not in the block'
     'A recommendation to stop reviewing never covers them.'
     'line character for character'
     '`Scope: do only <X>; do not add <Y>.`'
-    '`r` in the concern picker rejects the whole concern, problem included'
-    'still exists: `>ct 2` then selects'
-    'Nothing is written to the rejection store without an explicit answer'
-    '⚠️ NON-SKIPPABLE — Auto mode and execution profiles do NOT bypass this prompt.'
-    'The only valid skip is the user having said in chat what to record'
-    'must make sense on its own'
-    'the problem, the remedy being declined, the cheaper row you recommend'
-    'Make further calls until every original was offered'
-    '"Record nothing" speaks only for its own question'
-    'write them once, after the last answer'
-    'pass every original as one option list'
-    '`Declined remedy only:`'
+    '`>ct` writes nothing to the rejection store'
+    'Triaging any family it covers triages all of them together.'
+    '### Say how the selection was made'
+    'before the per-concern triage and never after the block, and also when nothing was selected'
+    'You named 2 and 5 → triaging those families'
+    'No ids → the costly concerns'
+    'No ids, block already triaged → the families still open'
+    'after the shared-remedy expansion'
+    '"5 added: 2a covers 2 and 5"'
+    '`Selected: none`'
+    '`r` rejects a whole concern, problem included, and `t` spins it off'
+    'forward the cheaper row instead'
+    'Then the block. Nothing follows it.'
+)
+# Text of the removed decline step (t2568): >ct records nothing itself.
+REMOVED_TRIAGE_TEXT=(
+    'Declined remedy only'
     '--producer triage'
+    'Decline only remedy'
+    '## 7.'
+    'Record nothing'
+    'NON-SKIPPABLE'
+    'AskUserQuestion'
+    'aitask_shadow_rejected.sh add'
 )
 OFFER_RULES=(
     '**Offer it after a costly round.**'
@@ -355,11 +365,31 @@ share_at="$(line_of 'Then put shared rows right, now')"
 select_at="$(line_of '## 3. Select what to triage')"
 assert_eq "shared-row reconciliation precedes the no-selection shortcut" "yes" \
     "$([[ -n "$share_at" && -n "$select_at" && "$share_at" -lt "$select_at" ]] && echo yes || echo no)"
+# The selection statement is part of selection, so it precedes the judging step.
+mode_at="$(line_of '### Say how the selection was made')"
+judge_at="$(line_of '## 4. Judge each selected concern')"
+assert_eq "selection statement precedes the judging step" "yes" \
+    "$([[ -n "$mode_at" && -n "$judge_at" && "$mode_at" -lt "$judge_at" ]] && echo yes || echo no)"
+# The empty-selection shortcut must itself require the selection statement and
+# the cheat sheet, and keep both conditional block rules, inside one paragraph:
+# a rule that only lives elsewhere could be skipped by the shortcut.
+empty_para="$(awk '/^\*\*When nothing was selected\*\*/{p=1} p&&/^$/{exit} p' "$ct_src" | tr -s '[:space:]' ' ')"
+EMPTY_SELECTION_RULES=(
+    'still open with the selection statement and the cheat sheet'
+    'If nothing was selected **and** step 2 removed nothing, say so in one line and emit no block.'
+    'then emit the block as step 6 describes'
+)
+for line in "${EMPTY_SELECTION_RULES[@]}"; do
+    assert_contains "empty-selection branch — '$line'" "$line" "$empty_para"
+done
 for profile in "${PROFILES[@]}"; do
     ct="$($RENDER "$SKILL_DIR/concern-triage.md" "$PROFILES_DIR/$profile.yaml" claude 2>&1 \
         | sed 's/^> //' | tr -s '[:space:]' ' ')"
     for line in "${TRIAGE_RULES[@]}"; do
         assert_contains "$profile: triage rule — '$line'" "$line" "$ct"
+    done
+    for line in "${REMOVED_TRIAGE_TEXT[@]}"; do
+        assert_not_contains "$profile: removed decline step — '$line'" "$line" "$ct"
     done
     sk="$($RENDER "$TEMPLATE" "$PROFILES_DIR/$profile.yaml" claude 2>&1 | tr -s '[:space:]' ' ')"
     for line in "${OFFER_RULES[@]}"; do

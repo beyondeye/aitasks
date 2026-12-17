@@ -247,7 +247,9 @@ Every finding in the prose list ends with an `In plain words:` line, one or two 
 
 A concern can be right and still ask for too much. `>ct` takes the shadow's latest concern block, checks whether each costly concern is worth what it asks for, and looks for a smaller change that keeps most of the value. It then prints the block again with the alternatives and a recommendation, so you can forward the version you prefer from the same picker.
 
-It runs only when you ask. After a review that raised a costly concern, the shadow adds one line offering it. A concern is costly when its effort, or what it would cost in simplicity, is medium or higher or not stated. `>ct` takes the costly concerns and passes the others through; `>ct 2 5` takes exactly those two.
+It runs only when you ask. After a review that raised a costly concern, the shadow adds one line offering it. A concern is costly when its effort, or what it would cost in simplicity, is medium or higher or not stated. `>ct` takes the costly concerns and passes the others through; `>ct 2 5` takes those two, plus any concern a shared remedy links them to (if `2a` covers 2 and 5, `>ct 2` takes 5 as well).
+
+The answer opens by saying how the shadow chose: which concerns you named, or that it took the costly concerns, or, on a block it has already triaged, the concerns still open. It then lists the concerns it actually selected and says why any differ from what you asked for, for example a concern added because a shared remedy covers it, or one left out because you already rejected it. A few short lines follow on the other ways to call `>ct`. You see this even when nothing is left to triage, so you always know how to name or reopen a concern.
 
 For each concern it takes, the shadow recommends accepting it as written, choosing a cheaper remedy, rejecting it, or answering a question first. It adds at most two alternatives per concern, each with its effort, the value it keeps, the risk it leaves and the existing code or pending task it could reuse. When nothing cheaper would work, it says so and why. It then judges the recommended set against what the task is worth, and says when to simplify, undo an earlier addition or stop reviewing. Unresolved correctness risks are always listed separately.
 
@@ -265,7 +267,7 @@ An alternative that solves several concerns appears once and names them (`2a rec
 
 You can triage a triaged block again. `>ct 3a` reconsiders concern 3 and all its alternatives, and `>ct` alone takes only the concerns still open. Ids keep their meaning: a letter is never reused for a different remedy.
 
-**Declining a remedy is different from rejecting a concern.** **r** in the picker rejects the whole concern, problem included. To decline only the expensive remedy of a `swap` row, answer the question the shadow asks after the block. The shadow records only what you select there and prints the block again without those rows. Later reviews can still raise the problem with a cheaper remedy.
+**Settle rows in the picker.** `>ct` itself records nothing. **r** in the picker rejects the whole concern, problem included, and **t** spins it off into its own task. To pass on only an expensive remedy, forward the cheaper row instead.
 
 A triage is not a review round. It keeps the round number and time of the block it read, and `>r` after it re-runs the review that produced that block.
 
@@ -300,7 +302,7 @@ For a plan, the shadow prefers the plan file saved under `aiplans/`, then the ag
 
 ## The concern block
 
-`>pc`, `>pa`, `>d` and `>i` end their output with a **concern block**: a copy of the same findings in a fixed format, which the concern picker in minimonitor and monitor reads so you can forward a subset without retyping. The shadow still prints its prose findings above it, and nothing comes after the block, with three exceptions: `>d` asks which of its concerns to turn into fix tasks, a review with a costly concern adds one line offering `>ct`, and [`>ct`](#cost-benefit-triage), which prints a block of its own, may ask what to record as declined.
+`>pc`, `>pa`, `>d` and `>i` end their output with a **concern block**: a copy of the same findings in a fixed format, which the concern picker in minimonitor and monitor reads so you can forward a subset without retyping. The shadow still prints its prose findings above it, and nothing comes after the block, with two exceptions: `>d` asks which of its concerns to turn into fix tasks, and a review with a costly concern adds one line offering `>ct`. [`>ct`](#cost-benefit-triage) prints a block of its own, and nothing follows that one either.
 
 The block opens with a `===AITASK-CONCERNS===` line and closes with an `===END-CONCERNS===` line. Between them, a round header and one line per concern, for example:
 
@@ -323,7 +325,6 @@ The picker forwards each concern's body unchanged, trailer included, so the rece
 
 When you reject a concern in the [concern picker]({{< relref "/docs/tuis/monitor/reference" >}}#the-shadow-concern-picker), or spin it off into its own draft task, it is recorded for that task in `.aitask-shadow/<task_id>/rejected.md`, the same local, git-ignored, archive-pruned directory that holds the round snapshots. Before each concern block, the shadow consults that store and drops every fresh concern that is substantively the same as a recorded one, even when it has been reworded. Rejected and spun-off concerns are suppressed alike.
 
-- **A declined remedy suppresses only that remedy.** An entry recorded by [`>ct`](#cost-benefit-triage) that opens `Declined remedy only:` leaves the problem open, so a later review can raise it with a cheaper remedy.
 - **Reported.** When it drops one or more, the prose before the block says `Suppressed N previously-rejected concern(s).`
 - **Fail-open.** When the shadow cannot tell whether a fresh concern matches a recorded one, it keeps the concern and says why.
 - **Skipped, never assumed empty.** When the shadow has no task id, or cannot read the store, it emits every concern and says that suppression was skipped. An error is never read as "nothing was rejected".

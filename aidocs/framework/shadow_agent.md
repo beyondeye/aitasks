@@ -1594,12 +1594,24 @@ reasons behind them:
   an id prefix defeats it. Re-emitting a concern spun off since the original
   block would let it be spun off twice. A consult that removes a row always
   yields a block, metadata-only when nothing is left, because the last block wins.
-- **`Declined remedy only:` entries.** The picker's `r` stores the whole concern.
-  Pressed on an expensive original it would suppress a valid problem. The triage
-  therefore asks which remedies to decline and writes a self-describing entry
-  (`--producer triage`); producers match by meaning, so none of them changed. The
-  protection against pressing `r` on a `swap` row is wording (the tag, a fixed
-  sentence, the docs), not a guard.
+- **Rows are settled only in the picker.** The triage reads the store and writes
+  nothing to it: `r` rejects a whole concern and `t` spins it off, as for any
+  block. An in-procedure question used to record rejections and remedy-only
+  declines (`--producer triage`, entries opening `Declined remedy only:`). It was
+  removed (t2568) because it overlapped `r` / `t`, and being non-skippable it
+  interrupted nearly every triage with a `drop` or `swap` row to collect "record
+  nothing". Passing on an expensive remedy is now done by forwarding the cheaper
+  row. No store held a remedy-only entry when the question went (all registered
+  projects checked); one written earlier is self-describing and producers match
+  by meaning, so it still reads as remedy-only and no special case is kept. The
+  protection against pressing `r` on a `swap` row is wording (the tag, the cheat
+  sheet, the docs), not a guard.
+- **The selection is stated.** Step 3's rules were invisible, so users could not
+  learn to steer `>ct`. The prose opens with the mode that applied (named ids,
+  bare on a fresh block, bare on a triaged block), the families actually
+  selected after suppression and shared-remedy expansion with the reason for any
+  difference, and a short cheat sheet of the other calls, also when nothing was
+  selected.
 
 Deferred: grouped selection in the picker (marking one variant would unmark its
 siblings), a picker key for the triage, a picker-side guard on `r`, and any

@@ -15,7 +15,8 @@ concerns, writes no snapshot, emits no "Where this is heading" preamble, and doe
 not advance the round count.
 
 **Advisory-only:** you recommend and the user decides. Never drive the followed
-agent's pane.
+agent's pane. `>ct` writes nothing to the rejection store: the user settles rows
+in the concern picker, where `r` rejects a whole concern and `t` spins it off.
 
 ## 1. Gather the input
 
@@ -58,8 +59,6 @@ why**:
   names an alternative counts too: the picker's `r` and `t` act on the problem, not
   only on that row's remedy, so an entry naming a shared row settles every concern
   the row covers.
-- **An entry whose body opens `Declined remedy only:`** removes only the row
-  proposing that remedy. The problem stays open and its other rows stay.
 
 **Then put shared rows right, now, before selecting anything**, because step 3 can
 end the triage early. In a block that is already a triage, one row may cover
@@ -75,10 +74,6 @@ Coverage follows the problem, not the row:
   nothing. With 2 rejected, the rows left are `2a rec covers 5` and
   `5 swap see 2a …`; with 5 rejected, they are `2 swap see 2a …` and
   `2a rec covers 2`.
-- **Only an original's remedy was declined:** that original row goes and `covers` is
-  unchanged, because the problem is still open.
-- **The shared row's own remedy was declined:** the originals that pointed to it
-  lose their `swap see` tag and are open again.
 
 No row may point to an id that is not in the block, and no `covers` may name a
 concern the user rejected or spun off.
@@ -98,12 +93,10 @@ before step 2 removed anything. A block that is already a triage keeps the ids i
 shows. An alternative adds a letter: `3a`, `3b`. An original and its alternatives
 are one **family**.
 
-- **The user named ids** (`>ct 2 5`, `>ct 3a`): triage exactly those families.
-  Naming one variant selects its whole family, because a variant can only be
+- **The user named ids** (`>ct 2 5`, `>ct 3a`): triage those families, plus any
+  family a shared row ties to them (step 4). Naming one variant selects its whole family, because a variant can only be
   judged beside its siblings. Say which one the user asked you to reconsider. For
-  an id that does not exist, say so and list the ids that do. An original whose
-  row left because only its remedy was declined still exists: `>ct 2` then selects
-  the family through its alternatives, or through the shared row that covers 2.
+  an id that does not exist, say so and list the ids that do.
 - **No ids, first triage:** the **costly** concerns. Costly means `Effort` medium
   or higher, or `Worsens: simplicity` medium or higher. A missing or unspecified
   effort or simplicity magnitude counts as costly, because understating a cost is
@@ -114,12 +107,50 @@ are one **family**.
 
 Everything you do not triage passes through with only its id added.
 
-**When nothing was selected**, skip steps 4, 5 and 7. If nothing was selected
+**When nothing was selected**, skip steps 4 and 5. Both cases below still open
+with the selection statement and the cheat sheet (see "Say how the selection was
+made"), so the user sees how to name or reopen a family. If nothing was selected
 **and** step 2 removed nothing, say so in one line and emit no block. If step 2
 removed a row, write its `Suppressed N …` line and one line saying nothing is left
-to triage, then emit the block as step 6 describes. Either way, when settled
-families remain, that line adds that `>ct <n>` reopens one, and when step 2 changed
-a shared row, it says which row and why.
+to triage, then emit the block as step 6 describes. Either way, when step 2
+changed a shared row, that line says which row and why.
+
+### Say how the selection was made
+
+The user cannot steer `>ct` without seeing how it chose. Open the prose answer
+with these two parts, before the per-concern triage and never after the block,
+and also when nothing was selected.
+
+**The selection statement.** In plain words, the mode that applied and why:
+
+- **ids named:** "You named 2 and 5 → triaging those families (an alternative id
+  like `3a` selects its whole family)."
+- **no ids, first triage:** "No ids → the costly concerns: Effort medium or
+  higher, or Worsens: simplicity medium or higher; an unstated cost counts as
+  costly."
+- **no ids, block already triaged:** "No ids, block already triaged → the
+  families still open (`ask`, or costly with no tag); settled families pass
+  through."
+
+Then `Selected: <families>`: the families actually triaged, after step 2's
+suppression and after the shared-remedy expansion (step 4, "One remedy for
+several concerns": triaging any family a shared row covers triages all of them
+together). Where that differs from what was named, or from what the mode alone
+would pick, give the reason for each difference: "5 added: 2a covers 2 and 5",
+"4 left: rejected in the picker", "7: no such id (ids: 1-5, 2a)". With nothing
+selected, write `Selected: none`.
+
+**The cheat sheet.** A few short bullets on the other ways to call it. Leave out
+the line for the mode just used, and always keep the last one:
+
+- `>ct 2 5`: those families, plus any a shared row ties to them, settled ones
+  included, which is how to reopen one;
+- `>ct 3a`: an alternative's id selects its whole family;
+- `>ct` on a block not yet triaged: the costly concerns;
+- `>ct` on a triaged block: only the families still open;
+- in the concern picker, `r` rejects a whole concern, problem included, and `t`
+  spins it off into its own task; to pass on an expensive remedy, forward the
+  cheaper row instead.
 
 ### When the block is already a triage
 
@@ -208,12 +239,14 @@ already settled it.
 
 ## 6. Write the answer
 
-First the prose. For each triaged concern: its id, the verdict and the reason, the
-options with the facts from step 4, and your recommendation. End each new
+First the prose: the selection statement and the cheat sheet (step 3), then the
+`Suppressed N …` line when step 2 removed a row, then, for each triaged concern,
+its id, the verdict and the reason, the options with the facts from step 4, and
+your recommendation. End each new
 alternative with an `In plain words: …` line, following §1 of
 `.claude/skills/aitask-shadow/round-preamble.md`. Then the view from step 5.
 
-Then the block. Only step 7's sentence and question may follow it. **Re-read the
+Then the block. Nothing follows it. **Re-read the
 "Rules — all load-bearing" list of the sub-procedure that produced the original
 block** (its `Review:` line names it) and follow it exactly, with these
 differences and no others:
@@ -245,78 +278,3 @@ alternative covers concerns 2 and 5, and rows 3 and 4 are left out here for spac
 - [high | 2a rec covers 2,5] Resuming a task that this host already holds writes a second ownership commit and overwrites the owner line with an old value. Returning early from the claim helper when the lock is already ours prevents both. Scope: do only the early return in the claim helper; do not add a lock-state table or change its callers. Improves: correctness(high). Worsens: nothing. Effort: low. Disposition: blocking.
 - [medium | 5 swap see 2a owner line] The same resume path overwrites the owner line with an old value. Versioning the owner line and merging on conflict would prevent it. Improves: correctness(medium). Worsens: simplicity(medium). Effort: medium. Disposition: blocking.
 ```
-
-Here step 7 offers both 2 and 5 as "Decline only remedy".
-
-## 7. Record what the user declines
-
-Nothing is written to the rejection store without an explicit answer from the
-user. Ask only about families you triaged in this pass, and only when they hold a
-`drop` original, or a `swap` original whose family has a recommendation (its own
-`rec` row, or a pointer to a shared one).
-
-**⚠️ NON-SKIPPABLE — Auto mode and execution profiles do NOT bypass this prompt.**
-It records the user's own decision, and later reviews act on that record.
-Execution profiles (currently: no key covers it), auto mode / 'work without
-stopping' directives and generic 'be brief' or 'don't ask' instructions do not
-cover it. The only valid skip is the user having said in chat what to record, or
-that nothing should be.
-
-When one of those is a `swap` row, first print this sentence after the block:
-
-> To decline only a concern's expensive remedy, answer the question here. Pressing
-> `r` in the concern picker rejects the whole concern, problem included.
-
-Then ask with `AskUserQuestion` (multiSelect, Header "Decline"). **The question
-must make sense on its own**, because the user may see only the widget and none of
-the prose above it:
-
-- **Question text:** what is being asked ("Which of these should I record as
-  declined for t<task_id>?"), followed by the sentence above when a `swap` row is
-  among the options.
-- **One option per original.** The label is "Reject concern <n>" for a `drop`
-  original and "Decline only remedy <n>" for a `swap` original. The description
-  says, in a sentence or two, what the concern is and what recording it does:
-  - `drop`: the problem, why you would reject it, and "later reviews stop raising
-    it";
-  - `swap`: the problem, the remedy being declined, the cheaper row you recommend
-    instead by id and in words, and "the problem stays open".
-- **"Record nothing"**, described as "None of the rows in this question; they stay
-  as they are".
-
-**More originals than fit.** A question holds four options, so at most three
-originals and "Record nothing"; a call holds four questions. Put the originals in
-block order, three to a question, and number the questions ("1 of 5"). Make
-further calls until every original was offered. Never leave one out, and never
-say fewer remain than do. "Record nothing" speaks only for its own question: if it is
-selected together with a row, record nothing from that question and say so. Collect
-the selections from every question and write them once, after the last answer. If
-the user stops partway, write nothing and say so.
-
-Where your agent's question tool pages by itself (the Codex mapping's
-"Multi-select" part), pass every original as one option list and leave out "Record
-nothing" and the numbering: its own `none` action and paging replace them. Without
-any question tool, ask in plain text with the same content for every option, and
-wait; that sentence then appears once, in the question.
-
-Write only what was selected, one marker line per entry on stdin:
-
-```bash
-./.aitask-scripts/aitask_shadow_rejected.sh add <task_id> --producer triage
-```
-
-- **Reject concern:** the original's marker line as it stood *before* any triage,
-  with no id and no tag in the region.
-- **Decline only the remedy:** the same priority and original region, with a body
-  that opens `Declined remedy only:`, names the remedy, and says that the problem
-  itself stands and may be raised again with a materially cheaper remedy. No
-  trailer: it would price the remedy that was just declined.
-
-Report the `ADDED:<n>` line. On any failure, or without a task id, say that the
-rejection was **not** recorded. "Record nothing" writes nothing; the user can come
-back to a row by naming it (`>ct <n>`), since a bare `>ct` skips settled families.
-
-After a successful write, emit the block once more, because the one above is still
-the newest and still offers what was declined. Remove rows
-and put shared rows right exactly as step 2 does. Same header, same label, all
-other rows unchanged, and no `Suppressed N …` line. Do not ask again.

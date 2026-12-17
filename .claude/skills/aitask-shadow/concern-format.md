@@ -584,16 +584,10 @@ about the concern, not about which round or key raised it.
 canonical marker line, so the next round drops the *problem*, not just the
 remedy the row proposed. That holds for a triaged row too (see "Triage blocks").
 
-**Remedy-only entries.** The cost-benefit triage (`concern-triage.md`) records
-what the user confirms with `--producer triage`, in two shapes. A rejected
-concern is its canonical marker line, like a picker rejection. A declined
-*remedy* is a marker line whose body opens with the fixed phrase
-`Declined remedy only:`, names the remedy, and says the problem still stands.
-Read that entry literally: it suppresses a re-proposal of **that remedy**, never
-the concern. A fresh concern on the same problem with a materially cheaper
-remedy is not "substantively the same", so it is kept. No helper or producer
-change is involved: `list` output is prompt context, matched by meaning, and the
-entry says what it means.
+**The cost-benefit triage writes nothing to the store.** `concern-triage.md`
+only reads it; the rows of a triage block are settled with the picker like any
+other. To pass on only an expensive remedy, forward the cheaper alternative row
+instead: nothing records a declined remedy.
 
 **Matching is semantic, and the shadow agent performs it — not the parser.**
 Bodies are re-worded between review rounds, so no consumer-side hash can serve
