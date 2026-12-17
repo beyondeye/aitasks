@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: enhancement
-status: Implementing
+status: Done
 labels: [shadow, shadow-concern]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
@@ -14,7 +14,8 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-17 11:47
-updated_at: 2026-12-17 14:49
+updated_at: 2026-12-17 15:11
+completed_at: 2026-12-17 15:11
 ---
 
 The shadow's `>ct` (cost-benefit triage of its own concerns,
@@ -106,3 +107,14 @@ Update the website "Cost-benefit triage" section to mention this output.
 > **✅ gate:review_requested** run=2026-12-17T12:56:13Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-17T13:09:22Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-17T13:11:42Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:9f1c8c5c0f2fe715
+
+> **✅ gate:risk_evaluated** run=2026-12-17T13:11:42Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2568/risk_evaluated_2026-12-17T13:11:42Z-risk_evaluated-a1.log`
