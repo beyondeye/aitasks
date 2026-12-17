@@ -3,12 +3,13 @@ priority: medium
 effort: low
 depends: [t2462_3]
 issue_type: documentation
-status: Ready
+status: Implementing
 labels: [frozen_agents, documentation]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2462
 created_at: 2026-12-09 12:55
-updated_at: 2026-12-09 12:55
+updated_at: 2026-12-18 00:25
 ---
 
 ## Context
