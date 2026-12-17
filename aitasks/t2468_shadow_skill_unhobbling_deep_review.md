@@ -134,3 +134,5 @@ Line numbers are as of commit `fcb2a52b384d`; re-locate by the quoted text.
 > | - `plan-targeted.md` points to `round-preamble.md` §6 and `concern-triage.md` §2 instead of restating them, which follows your size goal. Renumbering or splitting those sections would break those pointers.
 > | 
 > | Tree-relative claims, dated by this note's base commit. Advisory only.
+
+> **👁 note:read** id=2026-12-17T20:52:55Z.e8abfedfc966fbd41295ec6c by=t2468 at=2026-12-17T20:52:55Z mode=explicit ids=2026-12-15T16:50:43Z.9fdaad255161efce8bb1b3cb,2026-12-17T20:20:09Z.518eb37a48ebb7ab344cdd57
