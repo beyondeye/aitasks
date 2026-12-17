@@ -454,3 +454,5 @@ sequencing before implementing either.
 > | - Keep declarations as a separate kind of evidence. They are the only evidence available for every agent, and neither kind should raise, lower or hide the other.
 > | - An observation with no task is still useful: agent, session tag and time.
 > | - Some edits never appear (shell edits, unsupported sessions), so an empty result must not read as "free".
+
+> **👁 note:read** id=2026-12-17T19:29:21Z.3d3ec2f28f5c9704b41b7709 by=t1343 at=2026-12-17T19:29:21Z mode=explicit ids=2026-09-18T09:47:24Z.f8d5dc91c92ed39c4f5e51d4,2026-10-15T12:34:30Z.8b2d46d17192b52e62c90156,2026-12-16T14:59:31Z.e76888b0d6e261953f57808c,2026-12-17T10:02:24Z.7e033da02c68377dda11504b
