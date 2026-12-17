@@ -3,10 +3,12 @@ priority: medium
 effort: high
 depends: []
 issue_type: enhancement
-status: Ready
+status: Done
 labels: [frozen_agents, minimonitor, archiveformat]
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-17 12:12
-updated_at: 2026-12-17 12:12
+updated_at: 2026-12-17 12:13
+completed_at: 2026-12-17 12:13
 ---
 
 Improve the UX of the minimonitor `F` (frozen agents) dialog and add a detail view.
