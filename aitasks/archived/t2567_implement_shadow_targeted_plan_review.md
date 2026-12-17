@@ -5,7 +5,7 @@ risk_goal_achievement: medium
 effort: medium
 depends: []
 issue_type: enhancement
-status: Implementing
+status: Done
 labels: [shadow, skills, review_loop]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
@@ -16,7 +16,8 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2562
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-16 19:41
-updated_at: 2026-12-17 22:19
+updated_at: 2026-12-17 22:20
+completed_at: 2026-12-17 22:20
 ---
 
 ## Goal
@@ -68,3 +69,14 @@ Read the design from task history with this command. It remains valid after arch
 > **✅ gate:review_requested** run=2026-12-17T13:25:09Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-17T20:08:48Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-17T20:20:18Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:5e87ff200795de2a
+
+> **✅ gate:risk_evaluated** run=2026-12-17T20:20:18Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2567/risk_evaluated_2026-12-17T20:20:18Z-risk_evaluated-a1.log`
