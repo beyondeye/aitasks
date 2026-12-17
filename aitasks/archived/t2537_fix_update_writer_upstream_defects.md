@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [task-workflow, git]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -17,7 +17,8 @@ anchor: 600
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-14 18:08
-updated_at: 2026-12-15 19:03
+updated_at: 2026-12-17 22:38
+completed_at: 2026-12-17 22:38
 ---
 
 ## Origin
@@ -73,3 +74,14 @@ fields (or refusing any frontmatter the line parser cannot fully model).
 > Note: recorded-late-at-commit
 
 > **✅ gate:review_approved** run=2026-12-17T20:31:40Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-17T20:38:05Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:ba8c0fcae6f24eac
+
+> **✅ gate:risk_evaluated** run=2026-12-17T20:38:05Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2537/risk_evaluated_2026-12-17T20:38:05Z-risk_evaluated-a1.log`
