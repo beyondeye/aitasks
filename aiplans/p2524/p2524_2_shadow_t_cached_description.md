@@ -1,0 +1,346 @@
+---
+Task: t2524_2_shadow_t_cached_description.md
+Parent Task: aitasks/t2524_cached_plain_words_task_description.md
+Sibling Tasks: aitasks/t2524/t2524_1_*.md, aitasks/t2524/t2524_3_*.md, aitasks/t2524/t2524_4_*.md
+Archived Sibling Plans: aiplans/archived/p2524/p2524_*_*.md
+Base branch: main
+Output branch: main
+---
+
+# Plan — t2524_2: shadow `>t` / `>tr` on the plain-words store
+
+## Context
+
+Second child of t2524 (parent plan:
+`aiplans/p2524_cached_plain_words_task_description.md`). t2524_1 built the
+store and `aitask_plain_words.sh`; its full contract is in
+`aidocs/framework/plain_words_store.md` and in the archived plan
+`aiplans/archived/p2524/p2524_1_*.md`. Read both first, and check the helper's
+actual output lines against the verb summary below before editing the skill:
+if t2524_1 changed a key name, the skill follows the shipped helper.
+
+**One procedure for every shadow agent.** The Codex and OpenCode shadow
+variants are rendered from `.claude/skills/aitask-shadow/` by
+`aitask_skill_render.sh` (the rendered Codex `task-summarize.md` is
+byte-identical to the Claude source). The project's default shadow is Codex
+(`codeagent_config.json`: `shadow: codex/gpt6_2_sol`), so acceptance runs live
+under that default (`e`), and under Claude via `E`.
+
+## Helper verbs this child calls (summary of the t2524_1 contract)
+
+### Verbs
+
+**`inputs <id> [--plan-draft <path> | --plan-capture [--partial]]`**
+- This is the one read the text is written from.
+- It prints `BASIS:<token>` and `PLAN_SOURCE:`, then the exact task description
+  and plan text it hashed, between delimiters. The shadow writes only from
+  these bytes ("paired facts from one fetch").
+- `--plan-draft` accepts only a regular `.md` file.
+- `--plan-capture` reads the plan text **on stdin**. That text is the shadow's
+  delimited capture segment, produced by the existing `round-preamble.md` §6
+  rung 3 (`SHADOW_PLAN_CAPTURE_LINES` widening and the heading check). The
+  helper hashes it, echoes it back as the plan text, and records kind
+  `capture`.
+  - `--partial` is passed exactly when rung 3 says the segment could not be
+    verified as complete.
+  - Empty stdin is refused (`NO_CAPTURE`).
+
+  A screen-only plan therefore enters generation through the same single read
+  as a file plan.
+
+**`save <id> --basis <token> --producer <shadow|sitrep> [--agent <s>]`**
+- The text comes on stdin. Under the per-task lock, in this order:
+  1. `ARCHIVED` when the task file is not active (the scratchpad
+     `task_is_active` rule).
+  2. `EMPTY` when the text is empty, `TOO_LARGE` above 16 KiB.
+  3. `BAD_BASIS:<why>`, checked in this order:
+     - `grammar`: the token is malformed;
+     - `task`: the token's task id is not `<id>`;
+     - `incarnation`: the token's `task_created_at` is not the live task's.
+  4. `KEPT_NEWER` (writes nothing) when the existing record is `fresh` against
+     the live inputs computed under the lock, **and either** of these holds:
+     - the incoming basis is not fresh;
+     - the unaccounted evidence `U` is not empty. A fresh draft-based summary is
+       never replaced by a basis that did not see that draft.
+
+     Otherwise, when both are fresh and `U` is empty, the last writer wins.
+  5. Otherwise the record is written atomically
+     (`atomic_write.atomic_write_text`) and the verb prints `SAVED:<bytes>`.
+     **`U` is carried onto the new record as its observations.** `K` already
+     holds at most one item per kind, so `U` does too. A carried item may be
+     the replaced record's own draft or capture basis, when no observation of
+     that kind superseded it.
+
+     So replacing a stale record never erases plan evidence. A late `none`
+     save, after a draft-based record went stale, still reads `stale` /
+     `plan_appeared`. A late capture with an older digest, after a newer
+     revision was observed, still reads `stale` / `plan_changed`.
+
+     The incoming basis's own staleness is preserved too: a stale basis is
+     saved and reads stale.
+
+**`observe <id> --expect-basis <token> (--plan-draft <path> | --plan-capture [--partial])`**
+- The shadow reports plan evidence that the filesystem cannot show:
+  - a draft plan visible on the followed screen before it is externalized;
+  - a later screen capture of a screen-only plan.
+
+  The capture text arrives on stdin, as in `inputs`.
+- It applies the same `BAD_BASIS` checks (grammar, then task id, then
+  incarnation) to `--expect-basis`.
+- Under the lock, it refuses with `OBSERVE_SKIPPED:record_changed` unless the
+  stored basis still equals `--expect-basis`.
+- Then the new item is recorded as evidence. The helper normalizes captures
+  with the capture normalizer below. It never regenerates the text.
+  - A draft with the same path as a `draft` basis → `OBSERVE_UNCHANGED`. Code
+    re-hashes that file anyway.
+  - A complete capture whose digest equals a complete `capture` basis →
+    `OBSERVE_CONFIRMED`. The latest screen look shows the basis is current, so
+    any stored capture observation is cleared; if there was none, nothing is
+    written.
+  - Anything else replaces the stored observation of that kind
+    (`OBSERVED:<kind>`). The verdict table below decides what it means.
+
+**`show <id>`**
+- Prints `STATE:<fresh|stale|unknown|absent>`.
+- Prints one `REASON:<code>` per established reason. Every reason is kept; the
+  first match does not hide the others.
+- Then `GENERATED_AT:`, `PRODUCER:`, `PLAN_SOURCE:`, `BASIS:`, and finally
+  `TEXT:` lines.
+
+**`prune <id>`**
+- Called at archival. Mirrors the scratchpad prune: an early exit before the
+  lock when the root is missing, an own-root check, and only regular files are
+  removed.
+
+## Implementation
+
+
+Rewrite `task-summarize.md`. Every branch starts by resolving the task id and
+running `show`.
+
+**Readback rule.** What the shadow prints as the description, its state and its
+reasons comes from a `show` run **after** the last write attempt: a `save` (any
+outcome) or an `observe` (any outcome). It never announces a verdict it
+inferred from its own request. So:
+- a stale basis saved as stale is reported as out of date;
+- a lost `KEPT_NEWER` race shows the winning text;
+- an `OBSERVE_SKIPPED:record_changed` shows whatever the other writer left.
+
+This is what keeps the shadow agreeing with the board.
+
+**Unsaved fallback.** This is the one case where the shadow prints its own
+generated text. All three conditions must hold:
+- generation succeeded;
+- `save` failed **transiently**: exit 3 `LOCK_BUSY`, exit 4 write error,
+  `TOO_LARGE` after one shortened retry, or no structured output;
+- the readback `show` has **no usable entry**: `absent`, or `unknown` with
+  `record_unreadable` / `read_error`.
+
+The shadow then prints the generated explanation under a clear
+"**Not saved** — `<reason>`; the next `>t` will try again" label and reports the
+failure. When the readback has a usable record, the readback rule still
+applies, with one line saying the new save failed.
+
+**Refusals are respected, never bypassed:**
+- `ARCHIVED`: say the task was archived and the description was not kept.
+- `BAD_BASIS:task` / `BAD_BASIS:incarnation`: say the id now names a different
+  task, print no generated text (it may describe another incarnation), and
+  offer `>tr`.
+
+- **Any existing entry, whatever its state (fresh, stale or unknown):**
+  - **Plan check.** Run this when no externalized plan exists and the recorded
+    plan source is `none` or `capture`, or the record carries a capture
+    observation. Run the existing plan-source ladder (`round-preamble.md` §6):
+    exactly one draft path on the deep capture, else the delimited on-screen
+    plan. Then call `observe --expect-basis <BASIS>` when the ladder found:
+    - any plan, for a `none` record;
+    - a draft file, for a `capture` record;
+    - a delimited capture, for a `capture` record. It goes on stdin, plus
+      `--partial` when the heading check failed. The helper compares it with
+      the stored capture: confirmed, unchanged, changed or unverifiable.
+      `OBSERVE_CONFIRMED` is how a record recovers once the original complete
+      plan is seen again after a changed or partial observation.
+
+    A `draft` record needs no check: code re-hashes its file. When the ladder
+    finds nothing, call nothing. A failed lookup is not evidence.
+  - Never regenerate here.
+  - Then run `show` again (readback rule) and print its text with its state and
+    reasons. `plan_source_gone` reads as: "the plan this was based on no longer
+    exists, so whether this is still current cannot be checked".
+  - Add the live progress paragraph and offer `>tr`.
+- **No entry, or `>tr`:**
+  - **One capture for both calls.** When the ladder's result is a delimited
+    capture (rung 3), write it once to a temporary file (`mktemp`), and pipe
+    that same file into `observe` and into `inputs`. The observation and the
+    generation then describe the same bytes. Remove the file at the end.
+  - **On `>tr` for an existing entry, run the plan check above first**,
+    whatever the entry's state, exactly as an ordinary `>t` would. This
+    matters for a screen-only plan revised from C1 to C2 followed by a direct
+    `>tr`: the C1 record still reads `fresh`, and without the observation a C2
+    save would be answered `KEPT_NEWER`. Observing C2 first makes
+    `K = {C2}`, which the C2 save then accounts for.
+    - On `OBSERVE_SKIPPED:record_changed`, another writer saved after this
+      shadow read the record. **End this refresh attempt.** Do not retry
+      `observe`, and do not run `inputs` or `save`: this shadow's capture may
+      be older than the record that won, and retrying it would mark the winner
+      stale and let an older description overwrite it.
+    - Run `show`, then print the winning record's text, state and reasons
+      (readback rule), with one line: "another description was saved while
+      this one was being prepared; showing that one — `>tr` again to refresh
+      from the current screen".
+    - Add the live progress paragraph and stop.
+  - Then run `inputs`, with the plan-source flag from the ladder.
+  - Rung 1 needs no flag (`file`).
+  - Rung 2 passes `--plan-draft <path>`.
+  - Rung 3 pipes the delimited capture segment on stdin with `--plan-capture`,
+    plus `--partial` when the heading check failed.
+  - **The ladder found nothing:** pass no flag. `inputs` reuses a known draft
+    that still exists (`known=yes`).
+  - **`inputs` reports `KNOWN_PLAN_UNAVAILABLE:<kind>` while an entry exists:**
+    the plan the saved description was built from cannot be re-read (a capture
+    that scrolled away, or a draft that is gone). **Do not regenerate and do
+    not save.** Keep the existing explanation:
+    - run `show`, print its text, state and reasons (readback rule);
+    - add one line: "the plan this description was built from is not visible
+      from here, so the saved description is kept. Bring the plan back on
+      screen, or wait until it is saved to a file, and `>tr` again";
+    - add the live progress paragraph.
+
+  Otherwise, write the paragraphs from that output only, then `save --basis`.
+  - Whatever the result (`SAVED`, `KEPT_NEWER`, a refusal), run `show` and
+    print **its** text, state and reasons (readback rule). Name a `KEPT_NEWER`
+    in one line ("another description written meanwhile was kept").
+  - Then add the live progress paragraph.
+
+Other changes in this child:
+- Add `>tr` to the SKILL.md.j2 shortcode list. (`>tr` is free; two-letter codes
+  already sit beside one-letter ones, as with `>q`/`>qd`.)
+- Re-render the variants for **claude, codex and opencode**
+  (`aitask_skill_render.sh`). Regenerate the shadow goldens under
+  `tests/golden/` and run `aitask_skill_verify.sh`.
+- Update `shadow_agent.md` and the website shadow docs.
+- **Live acceptance under the actual default config:**
+  - a Codex shadow via `e`: the first `>t` saves, the second `>t` prints the
+    saved text, and `>tr` regenerates;
+  - the same with a Claude shadow chosen via `E`.
+
+  If the Codex run cannot save (sandbox or allowlist), the board, trails and
+  minimonitor hints name the `E` → Claude route, and a follow-up task is
+  created for the Codex gap.
+
+Files:
+- `.claude/skills/aitask-shadow/task-summarize.md` — the procedure above. Keep
+  the existing "plain words" style rules and the live progress paragraph; the
+  saved text holds only goal, visible change and approach.
+- `.claude/skills/aitask-shadow/SKILL.md.j2` — `>tr` in the shortcode list.
+- `.claude/skills/aitask-shadow/round-preamble.md` §6 — read only; the plan
+  ladder is reused, not changed. If the procedure needs the capture written
+  to a file, do it in `task-summarize.md`.
+- Rendered variants, goldens (`tests/golden/procs/aitask-shadow/`,
+  `tests/golden/skills/aitask-shadow/`), `aitask_skill_verify.sh` — follow
+  "Regenerate goldens after any `.md.j2` or closure edit" in
+  `aidocs/framework/skill_authoring_conventions.md`.
+- `aidocs/framework/shadow_agent.md`; website shadow docs listing `>t`.
+
+## Verification
+
+- `aitask_skill_verify.sh` and the regenerated goldens for all three agents;
+- the live runs under Codex (`e`) and Claude (`E`) described in child 2;
+- a no-plan record, then a draft appears on the followed screen, then `>t`
+  reports it out of date and `aitask_plain_words.sh show <id>` returns
+  `stale` with `plan_appeared`. This checks the shared reader verdict, not a
+  TUI;
+- a followed agent whose plan exists only on screen: `>tr` saves a
+  description whose approach paragraph reflects that plan, with
+  `PLAN_SOURCE:capture`. Then revise one step of that on-screen plan; the
+  next `>t` reports `plan_changed`, and `show` agrees;
+- **readback agreement:**
+  - edit the task file between `inputs` and `save` during a `>tr`: the shadow
+    prints the saved text as out of date (`task_changed`), and `show`
+    reports the same;
+  - change the record between the shadow's `show` and its `observe` (another
+    writer saves first): the shadow reports `OBSERVE_SKIPPED` and prints the
+    other writer's state, not "a plan appeared". Fixture-driven: two
+    sequential CLI calls, no live race needed;
+- **first-save failure:** on a task with no entry, hold the per-task lock
+  (`flock .aitask-plainwords/.locks/<id>.lock sleep 60` in another pane)
+  during `>t`. The shadow prints the explanation labelled "Not saved —
+  lock busy", and a following `>t` without the lock saves it. Repeat with the
+  store dir made read-only (`chmod a-w`): the label reads "write error";
+- **refusal respected:** a `>tr` on a task archived between `inputs` and
+  `save` prints the archived message and no generated text;
+- **capture recovery end to end through ordinary `>t` requests:** a
+  followed agent with a screen-only plan:
+  1. `>tr` saves it as a complete capture, then `show` returns `fresh`.
+  2. Revise one step on screen, then `>t` returns `stale` / `plan_changed`.
+  3. Restore the original plan text on screen, then `>t` reports
+     `OBSERVE_CONFIRMED`, and `show` returns `fresh`.
+
+  Repeat with step 2 producing a partial capture (shrink the scroll window so
+  the heading check fails): `unknown` / `plan_unverifiable`, then step 3
+  recovers to `fresh`;
+- **revised capture refresh:** after step 2 above (`stale` /
+  `plan_changed`), `>tr` with the revised plan on screen saves from it. `show`
+  returns `fresh`, with no leftover observation;
+- **direct capture refresh (no intervening `>t`):**
+  1. `>tr` saves a screen-only plan C1, and `show` returns `fresh`.
+  2. Revise one step on screen (C2).
+  3. Immediately `>tr`, with no `>t` in between.
+
+  The shadow observes C2 first, then saves. The new description reflects C2,
+  and `show` returns `fresh`, with no leftover observation and no
+  `KEPT_NEWER`;
+- **another writer wins during a direct refresh** (fixture-driven:
+  sequential CLI calls standing in for the two writers, no live race
+  needed):
+  1. a fresh C1 record exists;
+  2. the shadow's `>tr` reads `show` (basis C1) and captures C2;
+  3. another writer then follows the same direct-refresh path: it runs
+     `observe` C3 against the C1 basis, then saves a C3-based record. The
+     fixture asserts `show` returns `fresh` with basis C3 before going on.
+     Without that observe, the C3 save would itself get `KEPT_NEWER`;
+  4. the shadow's `observe` C2 `--expect-basis <C1 basis>` gets
+     `OBSERVE_SKIPPED:record_changed`.
+
+  The shadow runs no further `observe`, `inputs` or `save`. It prints the
+  C3 record. `show` returns the C3 record, byte-identical and `fresh`, with
+  no C2 observation on it;
+- **scrolled-out plan:** after step 1 above, scroll the plan out of the
+  capture window (enough later output), then `>tr`. The ladder finds nothing,
+  and `inputs` reports `KNOWN_PLAN_UNAVAILABLE:capture`. The shadow keeps the
+  saved description, prints it with the "not visible from here" line, and
+  saves nothing. `show` still returns `fresh`, with the record
+  byte-identical;
+- **missing draft through the shadow entry point:**
+  1. a draft-based record;
+  2. the draft file is deleted;
+  3. a `none` save through the CLI, standing in for sitrep, carries it;
+  4. `>t` prints the text as `unknown` / `plan_source_gone`;
+  5. `>tr` with no plan on screen keeps it, with `KNOWN_PLAN_UNAVAILABLE`;
+  6. `>tr` with a new draft on screen saves from that draft, and `show`
+     returns `fresh`.
+
+  No abandonment question is asked at any step.
+
+## Risk
+
+### Code-health risk: low
+- **Skill procedure length.** `task-summarize.md` grows from a short procedure
+  into a branching one (existing entry / no entry / `>tr`, readback, refusals,
+  unsaved fallback). A shadow agent may skip a branch.
+  - severity: low
+  - → mitigation: none (every branch has a named live or fixture check above)
+
+### Goal-achievement risk: medium
+- **Codex sandbox or allowlist blocks the write.** The default shadow runs
+  Codex with `workspace-write`; the store lives inside the workspace and the
+  helper is allowlisted by t2524_1, but a live run may still be refused.
+  - severity: medium
+  - → mitigation: none inline — the plan already prescribes the outcome: the
+    surface hints name the `E` → Claude route and a follow-up task is created
+    for the Codex gap.
+- **Text not written from `inputs`.** Only this procedure makes the shadow
+  write from the `inputs` output. A non-matching basis saves as stale or is
+  refused, so the residual is text quality.
+  - severity: low
+  - → mitigation: none here (issued_basis_token is t2524_1's after-mitigation)
