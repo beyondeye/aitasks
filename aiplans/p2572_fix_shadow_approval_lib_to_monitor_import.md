@@ -246,3 +246,30 @@ archive via Step 9 of task-workflow.
 ### Planned mitigations
 - timing: post-phase | name: shim_identity_test | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: alias shim could split module identity | desc: subprocess-isolated identity test for both alias shims, with a negative control
 - timing: post-phase | name: pointer_grep_check | type: chore | priority: low | effort: low | inline_risk: low | added_complexity: low | addresses: stale path pointers after the sweep | desc: git grep for old monitor/ paths; only the shim docstrings and the skipped shadow_agent.md may remain
+
+## Implementation notes (in progress)
+
+### Verification adjustment: rename check (step 7 pre-commit)
+
+The plan's "`git diff HEAD -M` must show the pair as a rename" check cannot pass.
+Step 3 recreates each old path as an alias shim, so git sees two **modified**
+files (`monitor/prompt_patterns.py`, `monitor/ansi_utils.py`) plus two **new**
+files (`lib/agent_prompt_patterns.py`, `lib/ansi_strip.py`). That is not a
+rename, and `-M` reports no pair.
+
+This check replaces it for those four paths, giving the same ownership proof:
+- **Moved content:** compare each original HEAD blob directly with its lib
+  destination, `diff <(git show HEAD:<old>) <new>`. Result: only the step 2
+  hunks. In `agent_prompt_patterns.py` these are the docstring paragraph on its
+  lib/ home and alias, and the `_LIB_DIR` bootstrap now pointing at its own
+  directory with a rewritten comment. In `ansi_strip.py` they are two docstring
+  hunks. The code is otherwise identical. Before the edits, both moves were
+  confirmed byte-identical by sha256.
+- **Shims:** read in full as new content. Each holds only the docstring, the
+  lib/ `sys.path` insert, the import and `sys.modules[__name__] = _impl`.
+
+A related deviation: plain `mv` was used instead of `git mv`, so the rename is
+not staged in the shared index, where another session's bare commit could absorb
+it. Since the old paths stay as shims, git history records "modified + added"
+either way. `git log --follow` on the lib files will not cross the move; the
+`(t2572)` commit message names it.
