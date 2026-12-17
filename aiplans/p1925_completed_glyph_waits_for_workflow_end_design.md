@@ -492,7 +492,7 @@ Ladder: `ASKED? > PROMPT > DONE > ARCH > IDLE > active`.
   · → mitigation: none
 - If t2537 holds `aitask_archive.sh` for a long time, DONE waits on it · low ·
   everything is ARCH meanwhile · → mitigation: none
-- applink carries only DONE · low · → mitigation: status_protocol_archived_member
+- applink carries only DONE · low · → mitigation: t2579
 - Older rendered skills end at ARCH · low · by design · → mitigation: none
 
 ### Planned mitigations
