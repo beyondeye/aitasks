@@ -3,12 +3,13 @@ priority: medium
 effort: high
 depends: []
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [task_metadata, shadow]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2524
 created_at: 2026-12-17 09:51
-updated_at: 2026-12-17 09:51
+updated_at: 2026-12-17 11:02
 ---
 
 ## Context
