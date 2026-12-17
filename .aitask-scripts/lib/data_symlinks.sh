@@ -102,8 +102,16 @@ ait_canon_path() {
 #
 #   Derives everything FROM <dir>, so no ambient cwd can select a different
 #   repository and the same-repo property every caller relies on is free.
+#
+#   --same-repo (opt-in second argument, t2510_2): additionally require the
+#   chosen root's own canonical git-common-dir to equal <dir>'s. Candidate 2
+#   validates only that the root is SOME repository's toplevel; when a
+#   --separate-git-dir gitdir sits inside another repository's working tree,
+#   its dirname is that OTHER repository's root and passes. A mismatch, or a
+#   probe that fails, is state 2. Callers that act on the root (locks,
+#   worktree removal) pass it.
 ait_main_worktree_root() {
-    local dir="${1:-.}" common root verify canon
+    local dir="${1:-.}" check="${2:-}" common root verify canon root_common
     common="$(cd "$dir" 2>/dev/null && git rev-parse --git-common-dir 2>/dev/null)" || return 1
     [[ -n "$common" ]] || return 1
     common="$(cd "$dir" 2>/dev/null && ait_canon_path "$common")" || return 2
@@ -113,8 +121,55 @@ ait_main_worktree_root() {
     verify="$(git -C "$canon" rev-parse --show-toplevel 2>/dev/null)" || return 2
     verify="$(ait_canon_path "$verify")" || return 2
     [[ "$verify" == "$canon" ]] || return 2
+    if [[ "$check" == "--same-repo" ]]; then
+        root_common="$(cd "$canon" 2>/dev/null && git rev-parse --git-common-dir 2>/dev/null)" || return 2
+        [[ -n "$root_common" ]] || return 2
+        root_common="$(cd "$canon" 2>/dev/null && ait_canon_path "$root_common")" || return 2
+        [[ "$root_common" == "$common" ]] || return 2
+    fi
     AIT_WT_MAIN_ROOT="$canon"
     return 0
+}
+
+# ait_worktree_path_protected <path> <main_root> <git_common_dir>
+#
+#   Returns 0 when <path> must never be created, reused or removed as a task or
+#   integration worktree (t2510_2): the git common dir or anything inside it;
+#   an ancestor of (or equal to) the common dir or the main root; the
+#   `.aitask-data` worktree or anything inside it; the AgentCrew area
+#   (lib/agentcrew_utils.sh) or anything inside it -- `ait crew init` creates
+#   `.aitask-crews/crew-<id>` in whichever checkout it runs from, so ANY path
+#   with a `.aitask-crews` component is protected (the path layout, never the
+#   branch name, is what identifies a crew).
+#
+#   <path> need not exist: its nearest existing ancestor is canonicalized and
+#   the rest appended, so a destination reached through a symlinked parent is
+#   judged by where it really lands. A path whose anchors cannot be
+#   canonicalized is protected (fail closed). Returns 1 otherwise.
+ait_worktree_path_protected() {
+    local p main common rest="" head c area
+    head="$1"
+    until p="$(ait_canon_path "$head" 2>/dev/null)"; do
+        [[ "$head" == / || "$head" == . || -z "$head" ]] && return 0
+        rest="/$(basename -- "$head")$rest"
+        head="$(dirname -- "$head")"
+    done
+    p="${p%/}$rest"
+    [[ "$1/" == */.aitask-crews/* || "$p/" == */.aitask-crews/* ]] && return 0
+    main="$(ait_canon_path "$2" 2>/dev/null)" || return 0
+    common="$(ait_canon_path "$3" 2>/dev/null)" || return 0
+    [[ "$p" == "$common" || "$p" == "$common"/* ]] && return 0
+    for c in "$common" "$main"; do
+        [[ "$c" == "$p" || "$c" == "${p%/}"/* ]] && return 0
+    done
+    for area in .aitask-data .aitask-crews; do
+        c="$main/$area"
+        if [[ -e "$c" || -L "$c" ]]; then
+            c="$(ait_canon_path "$c" 2>/dev/null)" || return 0
+        fi
+        [[ "$p" == "$c" || "$p" == "$c"/* ]] && return 0
+    done
+    return 1
 }
 
 # ait_linked_worktree_roots <dir>

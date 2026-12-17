@@ -139,13 +139,49 @@ When abort is selected at any checkpoint after Step 4, execute these steps:
       work sits in the moved directory. Remedy: `git worktree repair <new path>`
       to re-link it, or `git worktree prune` if it really is abandoned.
     - `locked` — the user locked this worktree. Remedy: `git worktree unlock
-      <path>`, then re-run.
+      <path>`, then remove what is left by hand (see below).
     - `dirty` — uncommitted changes (only when `--force` was omitted).
     - `main_worktree` — `aitask/<task_name>` is checked out at the repo root.
       Remedy: check out another branch there first.
-    - `unsafe_path` — the worktree path contains a tab, newline or carriage
-      return; the helper refuses to operate on it. Remedy: move it somewhere
-      without control characters (`git worktree move`), then re-run.
+    - `unsafe_path` — the helper never touches this path, for one of two
+      reasons:
+      - **Malformed:** the path contains a tab, newline or carriage return.
+        Remedy: move it somewhere without control characters
+        (`git worktree move`), then remove what is left by hand (see below).
+      - **Protected:** the path is the repository's git directory or one of
+        its ancestors, the `.aitask-data` task-data worktree, or an AgentCrew
+        workspace under `.aitask-crews/`. That directory is not this task's
+        worktree and must not be moved or deleted. Remedy: run
+        `git worktree list` to see what it is. If `aitask/<task_name>` is
+        checked out there, switch that checkout back to its own branch
+        (`git -C <path> switch <its branch>`), then remove what is left by
+        hand (see below).
+    - `nested_worktree` — another registered worktree lies inside the named
+      worktree, usually an AgentCrew workspace under `<path>/.aitask-crews/`.
+      Removing the named worktree would destroy it, so that worktree was kept
+      (other cleanup in the same run may still have happened). Remedy:
+      - **AgentCrew workspace:** once the crew is terminal, clean it up from
+        the enclosing checkout. Crew paths resolve against the current
+        directory, so it must run there:
+        `(cd <path> && ./ait crew cleanup --crew <id>)`. Then return to the
+        primary repository root and remove what is left by hand (see below).
+        Never `git worktree move` a crew workspace: crew cleanup finds it only
+        at `.aitask-crews/crew-<id>`.
+      - **Any other nested checkout:** finish or commit its work, move it out
+        with `git worktree move <nested path> <new path>`, then remove what
+        is left by hand (see below).
+
+  **After `RESIDUE`, recovery is the user's, never an automatic retry.** By
+  the time `RESIDUE` is reported, the abort has released the lock, reverted and
+  committed the task, and made it available to others. Nothing then holds the
+  task between a check and a removal: another session can pick it up at any
+  moment and start working in that same checkout, and even a non-forced
+  `git worktree remove` deletes a checkout that holds only ignored files. So
+  **do not retry the teardown, and do not re-run any part of the abort.**
+  Report each kept item with its remedy, and tell the user that once they have
+  applied it, and are sure the task has not been picked up again, they remove
+  what is left by hand (for example `git worktree remove <path>` and
+  `git branch -d aitask/<task_name>`).
 
 - **Inform user:**
   "Task t<N> has been reverted to '<status>' and is available for others."

@@ -43,7 +43,9 @@
 #      lock is removed only on token match, so a process whose lock was
 #      reclaimed never deletes the new owner's.
 #   5. Lock paths are per-user, per-repository, and test-overridable — see
-#      ait_lock_dir below.
+#      ait_lock_dir below. Every worktree of one repository resolves the same
+#      base (the main checkout's); a linked worktree whose topology cannot be
+#      established fails lock resolution rather than take a private base.
 #   6. Cleanup failures are propagated: removals are verified, and a retained
 #      lock or guard is warned about and returned as failure, never reported
 #      as success.
@@ -84,7 +86,66 @@ _AIT_STALE_LOCK_LOADED=1
 # Repo identity for the default lock base: this lib's own repo root, never the
 # ambient cwd — fixtures that copy .aitask-scripts/ into a temp repo get an
 # isolated namespace for free.
+#
+# One namespace per REPOSITORY, not per checkout (t2510_2): a linked worktree
+# (task, crew, brainstorm or integration worktree) carries its own copy of the
+# scripts, and without this a session there would take a different merge /
+# child_<N> lock than the primary checkout. Only a `.git` FILE triggers the
+# topology probe — a `.git` directory (primary checkout) or no `.git` at all
+# (a lib copy outside any repository) keeps the own-root value with no git
+# spawned.
+
+# _ait_stale_lock_shared_root <own> — print the root whose checksum names this
+# checkout's lock base. Runs in a subshell; never changes the caller's state.
+#   exit 0  <own> (confirmed independent: submodule / --separate-git-dir), or
+#           the main checkout's root (confirmed linked worktree of <own>)
+#   exit 2  indeterminate: a probe failed, or the answers disagree. Nothing is
+#           printed. A `.git` file is present, so "not a repository" here is a
+#           broken pointer, not independence.
+# Explicit probes on purpose: ait_linked_worktree_roots returns 1 both for
+# "not linked" and for a failed first probe, so its 1 is not evidence.
+_ait_stale_lock_shared_root() (
+    own="$1"
+    unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+    if ! declare -F ait_main_worktree_root >/dev/null 2>&1; then
+        lib="$(dirname "${BASH_SOURCE[0]}")/data_symlinks.sh"
+        [[ -r "$lib" ]] || exit 2
+        # shellcheck source=lib/data_symlinks.sh
+        source "$lib" >/dev/null 2>&1 || exit 2
+    fi
+    cd "$own" 2>/dev/null || exit 2
+    gitdir="$(git rev-parse --git-dir 2>/dev/null)" || exit 2
+    common="$(git rev-parse --git-common-dir 2>/dev/null)" || exit 2
+    [[ -n "$gitdir" && -n "$common" ]] || exit 2
+    gitdir="$(ait_canon_path "$gitdir")" || exit 2
+    common="$(ait_canon_path "$common")" || exit 2
+    if [[ "$gitdir" == "$common" ]]; then
+        printf '%s\n' "$own"
+        exit 0
+    fi
+    top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 2
+    top="$(ait_canon_path "$top")" || exit 2
+    [[ "$top" == "$own" ]] || exit 2
+    AIT_WT_MAIN_ROOT=""
+    ait_main_worktree_root "$own" --same-repo >/dev/null 2>&1 || exit 2
+    [[ -n "$AIT_WT_MAIN_ROOT" && "$AIT_WT_MAIN_ROOT" != "$own" ]] || exit 2
+    printf '%s\n' "$AIT_WT_MAIN_ROOT"
+)
+
 _AIT_STALE_LOCK_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+_AIT_STALE_LOCK_ROOT_ERR=""
+if [[ -f "$_AIT_STALE_LOCK_ROOT/.git" ]]; then
+    _ait_stale_lock_rc=0
+    _ait_stale_lock_shared="$(_ait_stale_lock_shared_root "$_AIT_STALE_LOCK_ROOT")" \
+        || _ait_stale_lock_rc=$?
+    if [[ "$_ait_stale_lock_rc" -eq 0 && -n "$_ait_stale_lock_shared" ]]; then
+        _AIT_STALE_LOCK_ROOT="$_ait_stale_lock_shared"
+    else
+        _AIT_STALE_LOCK_ROOT=""
+        _AIT_STALE_LOCK_ROOT_ERR="cannot determine this checkout's worktree topology"
+    fi
+    unset _ait_stale_lock_rc _ait_stale_lock_shared
+fi
 
 # Legacy/foreign locks (no pid file) older than this are reclaimable.
 _STALE_LOCK_WINDOW="${_STALE_LOCK_WINDOW:-120}"
@@ -140,7 +201,11 @@ _STALE_LOCK_GC_MARK_PREFIX="h."
 # per-user, per-repo base under $TMPDIR. Returns 1 (with a warn) when the
 # default base path exists but is not a directory owned by the current uid —
 # never chmods or trusts a foreign path (the base name is predictable, and a
-# foreign owner could delete live locks regardless of sticky bits).
+# foreign owner could delete live locks regardless of sticky bits). Also
+# returns 1 (with a warn naming AITASKS_LOCK_DIR) when this checkout is a
+# linked worktree whose topology could not be established — every caller
+# already handles a failed resolution, and a private base would split the
+# repository's merge / child locks.
 ait_lock_dir() {
     local name="$1" base
     if [[ -n "${AITASKS_LOCK_DIR:-}" ]]; then
@@ -149,6 +214,10 @@ ait_lock_dir() {
             mkdir -p "$base" 2>/dev/null || { warn "stale_lock: cannot create AITASKS_LOCK_DIR '$base'"; return 1; }
         fi
     else
+        if [[ -z "$_AIT_STALE_LOCK_ROOT" ]]; then
+            warn "stale_lock: ${_AIT_STALE_LOCK_ROOT_ERR:-cannot determine the lock root} — set AITASKS_LOCK_DIR to override"
+            return 1
+        fi
         local cks
         cks="$(printf '%s' "$_AIT_STALE_LOCK_ROOT" | cksum | awk '{print $1}')"
         base="${TMPDIR:-/tmp}/aitask-locks-$(id -u)-${cks}"

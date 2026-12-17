@@ -16,7 +16,7 @@ Two task-workflow steps take the mutex: the end-of-task merge, and the [output-b
 
 There is one mutex per repository, not one per output branch, so two tasks merging into different output branches still wait for each other: they drive the same HEAD, index and working tree.
 
-The mutex is a directory named `merge` on the local machine, not a git branch. It sits in a lock base directory: by default `${TMPDIR:-/tmp}/aitask-locks-<uid>-<checksum of the repository root>/`, so the mutex is that directory's `merge/`; when `AITASKS_LOCK_DIR` is set, the mutex is `$AITASKS_LOCK_DIR/merge`. Task locks, by contrast, travel through git.
+The mutex is a directory named `merge` on the local machine, not a git branch. It sits in a lock base directory: by default `${TMPDIR:-/tmp}/aitask-locks-<uid>-<checksum of the repository root>/`, so the mutex is that directory's `merge/`; when `AITASKS_LOCK_DIR` is set, the mutex is `$AITASKS_LOCK_DIR/merge`. The repository root is always the main checkout's, even for a session working in a linked worktree, so every worktree of the repository shares one mutex. If a linked worktree's layout cannot be determined, taking the mutex fails, and the error names `AITASKS_LOCK_DIR` as the way to set the lock base by hand. Task locks, by contrast, travel through git.
 
 Because the default base contains your operating-system user id, the mutex serializes the merges that one user runs in this checkout. Two different users merging in the same checkout get different mutexes and do not wait for each other, unless both set `AITASKS_LOCK_DIR` to the same shared directory, created for them by an administrator.
 

@@ -204,10 +204,13 @@ _integration_glue() {
 # integration_branch_name_ok <value>
 #   0 ok; 1 grammar; 2 git check-ref-format --branch; 3 the YAML round trip does
 #   not read the value back as the identical string (yes, 0755, 2026-12-13,
-#   null, ...); 4 the verifier (python/PyYAML) is unavailable -- fails closed.
+#   null, ...); 4 the verifier (python/PyYAML) is unavailable -- fails closed;
+#   5 the reserved task-data branch (it is never an integration branch, base or
+#   target).
 integration_branch_name_ok() {
     local v="$1" out rc=0
     [[ "$v" =~ ^[A-Za-z0-9._/-]+$ ]] || return 1
+    [[ "$v" != "${AIT_DATA_BRANCH_NAME:-aitask-data}" ]] || return 5
     git check-ref-format --branch "$v" >/dev/null 2>&1 || return 2
     out="$(_integration_glue branch "$v")" || rc=$?
     [[ $rc -eq 3 ]] && return 4
@@ -221,6 +224,7 @@ integration_branch_name_error() {
         1) echo "--$1: branch names may contain only letters, digits and . _ / -" ;;
         2) echo "--$1: not a valid git branch name" ;;
         3) echo "--$1: YAML would not read this value back as the same string; choose a different branch name" ;;
+        5) echo "--$1: '${AIT_DATA_BRANCH_NAME:-aitask-data}' is the task-data branch and cannot be used for integration" ;;
         *) echo "--$1: cannot verify the branch name (python3 with PyYAML is required)" ;;
     esac
 }
@@ -259,7 +263,11 @@ integration_commit_exists() {
 # ait_task_data_is_legacy -- 0 legacy (task data on the code branch), 1 branch
 # mode, 2 cannot tell. Same rule as aitask_init_data.sh --link-worktree:
 # <main root>/aitasks is a real directory, not a symlink.
+# shellcheck disable=SC2120  # <root> is optional; most callers omit it
 ait_task_data_is_legacy() {
+    # Optional <root>: an already validated main root (aitask_integration.sh
+    # passes its same-repo one), so both decisions rest on the same root.
+    [[ -n "${1:-}" ]] && { _ait_legacy_at "$1"; return; }
     local root="." rc=0
     ait_main_worktree_root "." || rc=$?
     case $rc in
@@ -267,10 +275,13 @@ ait_task_data_is_legacy() {
         1) root="." ;;
         *) return 2 ;;
     esac
-    if [[ -L "$root/aitasks" ]]; then
+    _ait_legacy_at "$root"
+}
+_ait_legacy_at() {
+    if [[ -L "$1/aitasks" ]]; then
         return 1
     fi
-    [[ -d "$root/aitasks" ]] && return 0
+    [[ -d "$1/aitasks" ]] && return 0
     return 2
 }
 

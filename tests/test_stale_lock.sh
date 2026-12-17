@@ -359,11 +359,38 @@ assert_eq "AITASKS_LOCK_DIR is honoured verbatim" "$T/locks/seamcheck" "$(ait_lo
 # the real /tmp base is never touched.
 D1="$T/tmpdir1"; mkdir -p "$D1"
 p1="$(unset AITASKS_LOCK_DIR; TMPDIR="$D1" ait_lock_dir defcheck)"
-cks="$(printf '%s' "$PROJECT_DIR" | cksum | awk '{print $1}')"
-assert_eq "default base is per-uid + repo-cksum under TMPDIR" \
-    "$D1/aitask-locks-$(id -u)-$cks/defcheck" "$p1"
-perms="$(stat -c %a "$D1/aitask-locks-$(id -u)-$cks" 2>/dev/null || stat -f %Lp "$D1/aitask-locks-$(id -u)-$cks" 2>/dev/null)"
-assert_eq "fresh default base is owner-only (0700)" "700" "$perms"
+# The repo root is the MAIN checkout's (t2510_2), derived here independently:
+#  - a primary checkout (git dir == common dir) -- including an independent
+#    --separate-git-dir one -- keeps $PROJECT_DIR itself;
+#  - a LINKED worktree resolves the checkout git records for the common dir
+#    (its core.worktree, else the common dir's parent), accepted only when that
+#    checkout's own common dir is ours. Otherwise -- a linked worktree of a
+#    --separate-git-dir repository, whose main checkout is recorded nowhere --
+#    the default base is refused and AITASKS_LOCK_DIR is the way out.
+lock_root="$(cd "$PROJECT_DIR" && pwd -P)"
+DEFAULT_BASE_OK=1
+if gd="$(cd "$PROJECT_DIR" && git rev-parse --git-dir 2>/dev/null)" \
+    && common="$(cd "$PROJECT_DIR" && git rev-parse --git-common-dir 2>/dev/null)" \
+    && gd="$(cd "$PROJECT_DIR" && cd "$gd" && pwd -P)" \
+    && common="$(cd "$PROJECT_DIR" && cd "$common" && pwd -P)" \
+    && [[ "$gd" != "$common" ]]; then
+    cand="$(git --git-dir="$common" config --get core.worktree 2>/dev/null || true)"
+    if [[ -n "$cand" ]]; then cand="$(cd "$common" && cd "$cand" 2>/dev/null && pwd -P)" || cand=""
+    else cand="$(cd "$common/.." && pwd -P)"
+    fi
+    cand_common="$( [[ -n "$cand" ]] && cd "$cand" && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P)" || cand_common=""
+    if [[ -n "$cand" && "$cand_common" == "$common" ]]; then lock_root="$cand"; else DEFAULT_BASE_OK=0; fi
+fi
+cks="$(printf '%s' "$lock_root" | cksum | awk '{print $1}')"
+if [[ "$DEFAULT_BASE_OK" -eq 1 ]]; then
+    assert_eq "default base is per-uid + repo-cksum under TMPDIR" \
+        "$D1/aitask-locks-$(id -u)-$cks/defcheck" "$p1"
+    perms="$(stat -c %a "$D1/aitask-locks-$(id -u)-$cks" 2>/dev/null || stat -f %Lp "$D1/aitask-locks-$(id -u)-$cks" 2>/dev/null)"
+    assert_eq "fresh default base is owner-only (0700)" "700" "$perms"
+else
+    assert_eq "unprovable main checkout: the default base is refused" "" "$p1"
+    echo "SKIP: default-base permission and symlink checks (this checkout's main root is unprovable)"
+fi
 
 # Two repo roots -> two bases: source a copy of the lib from another root.
 FAKE_ROOT="$T/fakerepo"
@@ -380,6 +407,7 @@ else
 fi
 
 # Symlink planted at the predictable base path: refused, target untouched.
+if [[ "$DEFAULT_BASE_OK" -eq 1 ]]; then
 D2="$T/tmpdir2"; TARGET="$T/victim"
 mkdir -p "$D2" "$TARGET"; chmod 755 "$TARGET"
 ln -s "$TARGET" "$D2/aitask-locks-$(id -u)-$cks"
@@ -388,6 +416,7 @@ assert_exit_nonzero_rc "symlink at the base path is refused" "$rc"
 assert_contains "symlink refusal names the problem" "symlink" "$err"
 tperms="$(stat -c %a "$TARGET" 2>/dev/null || stat -f %Lp "$TARGET" 2>/dev/null)"
 assert_eq "symlink target's permissions untouched" "755" "$tperms"
+fi
 
 # ============================================================
 echo "--- errexit harness: contention + reclaim cycles under set -euo pipefail ---"

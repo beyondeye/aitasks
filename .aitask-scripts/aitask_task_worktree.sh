@@ -22,23 +22,44 @@
 #   * Refuses (rather than guesses) whenever git itself is refusing.
 #
 # Usage:
-#   aitask_task_worktree.sh resolve <task_name>
-#   aitask_task_worktree.sh remove  <task_name> [--force] [--strict]
+#   aitask_task_worktree.sh resolve <task_name> [--branch <name>]
+#   aitask_task_worktree.sh remove  <task_name> [--force] [--strict] [--branch <name>]
+#
+#   --branch <name>  classify / remove the worktree holding branch <name>
+#             (a branch name, not refs/heads/...) instead of aitask/<task_name>.
+#             Used for a parent's integration branch (t2510_2). With --branch,
+#             `remove` touches ONLY the registered worktree bound to <name>: the
+#             conventional aiwork/<task_name> fallback is never added, because a
+#             different branch's worktree can sit at that path and --force would
+#             discard its edits. An invalid name is a usage error (exit 2).
+#             The main worktree root is resolved with a same-repository check
+#             (lib/data_symlinks.sh ait_main_worktree_root --same-repo); a root
+#             that cannot be proven is an environment error (exit 3).
 #
 # resolve - prints exactly one line, state first and path last:
 #   NONE
 #   USABLE <path>    record matches, path is a directory
-#   STALE  <path>    record matches but is prunable / its path is not a directory
+#   STALE  <path>    record matches but is prunable / its path is not a directory,
+#                    or the directory there is not that registration's checkout
+#                    of the branch (its git dir or HEAD disagree: moved/swapped)
 #   LOCKED <path>    record carries a `locked` line
-#   MAIN   <path>    the matching record IS the main worktree root
-#   UNSAFE <pct-encoded-path>   path contains TAB / newline / CR
+#   MAIN   <path>    the matching record IS the main worktree (git lists it first;
+#                    a submodule's main record names its gitdir, not its checkout)
+#   UNSAFE <pct-encoded-path>   path contains TAB / newline / CR, or is protected:
+#                    the git common dir or inside it, an ancestor of it or of the
+#                    main root, or the `.aitask-data` worktree
 #
 # remove - tears down, re-verifies, then prints three lines:
 #   WORKTREE_NONE | WORKTREE_REMOVED <path> | WORKTREE_KEPT <reason> <path>
 #   BRANCH_NONE   | BRANCH_DELETED <branch> | BRANCH_KEPT <reason> <branch>
 #   CLEAN | PRESERVED | RESIDUE
 #
-#   worktree reasons: stale_record locked main_worktree dirty unsafe_path unknown
+#   worktree reasons: stale_record locked main_worktree dirty unsafe_path
+#                     nested_worktree unknown
+#     nested_worktree: another registered worktree (e.g. an AgentCrew worktree
+#     created inside this one) lies beneath the named target, so THAT target
+#     is kept. Other candidates in the same run (e.g. an unregistered
+#     conventional leftover) are still processed.
 #   branch   reasons: checked_out skipped unmerged_into:<ref> unknown
 #
 #   --force   pass --force to `git worktree remove` (abort semantics: discard).
@@ -65,13 +86,19 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # shellcheck source=.aitask-scripts/lib/terminal_compat.sh
 source "$SCRIPT_DIR/lib/terminal_compat.sh"
+# shellcheck source=.aitask-scripts/lib/data_symlinks.sh
+source "$SCRIPT_DIR/lib/data_symlinks.sh"
 
 envdie() { echo "aitask_task_worktree: $1" >&2; exit 3; }
 usage() {
     cat <<'EOF' >&2
 Usage:
-  aitask_task_worktree.sh resolve <task_name>
-  aitask_task_worktree.sh remove  <task_name> [--force] [--strict]
+  aitask_task_worktree.sh resolve <task_name> [--branch <name>]
+  aitask_task_worktree.sh remove  <task_name> [--force] [--strict] [--branch <name>]
+
+  --branch <name>  act on the worktree holding branch <name> instead of
+                   aitask/<task_name>; remove never falls back to the
+                   conventional aiwork/<task_name> path with this option.
 EOF
     exit 2
 }
@@ -85,10 +112,15 @@ TASK_NAME="$1"; shift
 
 FORCE=false
 STRICT=false
+BRANCH_OPT=""
+BRANCH_OPT_SET=false
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --force)  FORCE=true;  shift ;;
         --strict) STRICT=true; shift ;;
+        --branch)
+            [[ $# -ge 2 ]] || { echo "aitask_task_worktree: --branch needs a value" >&2; usage; }
+            BRANCH_OPT="$2"; BRANCH_OPT_SET=true; shift 2 ;;
         *) echo "aitask_task_worktree: unknown option '$1'" >&2; usage ;;
     esac
 done
@@ -101,9 +133,6 @@ if [[ "$CMD" == "resolve" ]] && { $FORCE || $STRICT; }; then
     usage
 fi
 
-BRANCH="aitask/$TASK_NAME"
-BRANCH_REF="refs/heads/$BRANCH"
-
 # --- Environment ------------------------------------------------------------
 
 git rev-parse --git-dir >/dev/null 2>&1 \
@@ -111,9 +140,37 @@ git rev-parse --git-dir >/dev/null 2>&1 \
 [[ "$(git rev-parse --is-bare-repository 2>/dev/null)" == "false" ]] \
     || envdie "bare repository - task worktrees are not supported here"
 
+if $BRANCH_OPT_SET; then
+    if [[ ! "$BRANCH_OPT" =~ ^[A-Za-z0-9._/-]+$ ]] \
+        || ! git check-ref-format --branch "$BRANCH_OPT" >/dev/null 2>&1; then
+        echo "aitask_task_worktree: invalid --branch value '$BRANCH_OPT'" >&2
+        usage
+    fi
+    if [[ "$BRANCH_OPT" == "$AIT_DATA_BRANCH_NAME" ]]; then
+        echo "aitask_task_worktree: --branch $BRANCH_OPT is the task-data branch, never a task worktree" >&2
+        usage
+    fi
+fi
+BRANCH="${BRANCH_OPT:-aitask/$TASK_NAME}"
+BRANCH_REF="refs/heads/$BRANCH"
+
 GIT_COMMON_DIR="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
     || envdie "could not resolve --git-common-dir"
 MAIN_ROOT="$(dirname "$GIT_COMMON_DIR")"
+if $BRANCH_OPT_SET; then
+    # An explicit branch is acted on only in a main root PROVEN to belong to
+    # this repository (t2510_2). dirname(common-dir) is <super>/.git/modules in
+    # a submodule -- cd'ing there runs every later git call against the
+    # SUPERPROJECT -- and the gitdir's parent for a --separate-git-dir layout.
+    main_rc=0
+    ait_main_worktree_root "." --same-repo || main_rc=$?
+    [[ "$main_rc" -eq 0 && -n "${AIT_WT_MAIN_ROOT:-}" ]] \
+        || envdie "cannot establish this repository's main worktree root - refusing to act on --branch"
+    MAIN_ROOT="$AIT_WT_MAIN_ROOT"
+fi
+GIT_COMMON_DIR_CANON="$(ait_canon_path "$GIT_COMMON_DIR" 2>/dev/null)" \
+    || envdie "could not canonicalize the git common dir"
+ALL_REC_PATHS=()
 
 # --- Helpers ----------------------------------------------------------------
 
@@ -180,13 +237,19 @@ classify_record() {
     # locked worktree into the forced removal path.
     local cur_path="" cur_locked=false cur_prunable=false cur_hit=false
     local hit_path="" hit_locked=false hit_prunable=false found=false
-    local unparseable=false
+    local unparseable=false rec_no=0 hit_no=-1
 
+    # Records are counted, because git always lists the MAIN worktree first and
+    # that is the only reliable way to recognize it: a submodule's main record
+    # names its gitdir (<super>/.git/modules/<name>), never its checkout path.
+    ALL_REC_PATHS=()
     _flush_record() {
+        [[ -z "$cur_path" ]] || ALL_REC_PATHS+=("$cur_path")
         if $cur_hit && ! $found; then
             hit_path="$cur_path"; hit_locked=$cur_locked
-            hit_prunable=$cur_prunable; found=true
+            hit_prunable=$cur_prunable; found=true; hit_no=$rec_no
         fi
+        [[ -z "$cur_path" ]] || rec_no=$((rec_no + 1))
         cur_path=""; cur_locked=false; cur_prunable=false; cur_hit=false
     }
 
@@ -235,10 +298,80 @@ classify_record() {
 
     REC_PATH="$hit_path"
     if has_control_char "$hit_path"; then REC_STATE="UNSAFE"; return 0; fi
-    if [[ "$hit_path" == "$MAIN_ROOT" ]];  then REC_STATE="MAIN";   return 0; fi
+    if [[ "$hit_no" -eq 0 || "$hit_path" == "$MAIN_ROOT" ]]; then REC_STATE="MAIN"; return 0; fi
     if $hit_locked;                        then REC_STATE="LOCKED"; return 0; fi
     if $hit_prunable || [[ ! -d "$hit_path" ]]; then REC_STATE="STALE"; return 0; fi
+    if is_protected_path "$hit_path";      then REC_STATE="UNSAFE"; return 0; fi
+    # The registry says which directory SHOULD hold the branch; prove the
+    # directory there really is that registration's checkout of it. A worktree
+    # directory moved by hand, or two swapped, leaves a live-looking record whose
+    # path now holds a different checkout -- acting on it would reuse or delete
+    # someone else's work.
+    record_identity_ok "$hit_path" || { REC_STATE="STALE"; return 0; }
     REC_STATE="USABLE"
+}
+
+# is_protected_path <path> - the shared policy (lib/data_symlinks.sh
+# ait_worktree_path_protected): the git dir, its ancestors and the main root's,
+# the `.aitask-data` worktree and the AgentCrew area are never task worktrees.
+is_protected_path() {
+    ait_worktree_path_protected "$1" "$MAIN_ROOT" "$GIT_COMMON_DIR"
+}
+
+# record_identity_ok <path> - the checkout at <path> uses the registered admin
+# dir for <path> as its git dir AND has $BRANCH_REF as HEAD.
+#
+# Constant cost, whatever the number of registrations: the admin dir is located
+# from the checkout itself and then validated against TRUSTED repository
+# metadata, so a tampered or swapped `.git` file cannot pass:
+#   - containment: it is a direct child of <common>/worktrees (never the
+#     repository's own git dir);
+#   - backlink: that admin dir's `gitdir` file (absolute, or relative to the
+#     admin dir) names exactly this checkout;
+#   - HEAD: git, asked through that validated admin dir, resolves HEAD to
+#     $BRANCH_REF. Never the HEAD file itself: a reftable repository keeps the
+#     real HEAD in the reftable and leaves `ref: refs/heads/.invalid` there.
+record_identity_ok() {
+    record_admin_dir "$1" >/dev/null || return 1
+    local head=""
+    head="$(git --git-dir="$_REC_ADMIN" symbolic-ref -q HEAD 2>/dev/null)" || return 1
+    [[ "$head" == "$BRANCH_REF" ]]
+}
+
+# record_admin_dir <path> - print (and set _REC_ADMIN to) the validated,
+# canonical admin dir of the registration at <path>; 1 when none validates.
+_REC_ADMIN=""
+record_admin_dir() {
+    local path="$1" canon_t actual g="" wt
+    _REC_ADMIN=""
+    canon_t="$(ait_canon_path "$path" 2>/dev/null)" || return 1
+    actual="$(git -C "$path" rev-parse --absolute-git-dir 2>/dev/null)" || return 1
+    actual="$(ait_canon_path "$actual" 2>/dev/null)" || return 1
+    [[ "$(dirname -- "$actual")" == "$GIT_COMMON_DIR_CANON/worktrees" ]] || return 1
+    [[ -f "$actual/gitdir" ]] || return 1
+    IFS= read -r g < "$actual/gitdir" || [[ -n "$g" ]] || return 1
+    [[ "$g" == /* ]] || g="$actual/$g"
+    wt="$(ait_canon_path "$(dirname -- "$g")" 2>/dev/null)" || return 1
+    [[ "$wt" == "$canon_t" ]] || return 1
+    _REC_ADMIN="$actual"
+    printf '%s' "$actual"
+}
+
+# has_nested_registration <target> - 0 when another registered worktree lies
+# strictly beneath <target> (from the NUL-safe listing classify_record read).
+# Removing <target> -- by git --force or the rm fallback -- would destroy it.
+has_nested_registration() {
+    local t="${1%/}" ct r cr
+    ct="$(ait_canon_path "$t" 2>/dev/null)" || ct=""
+    for r in "${ALL_REC_PATHS[@]}"; do
+        [[ "$r" == "$t" ]] && continue
+        [[ "$r" == "$t"/* ]] && return 0
+        if [[ -n "$ct" && -d "$r" ]]; then
+            cr="$(ait_canon_path "$r" 2>/dev/null)" || continue
+            [[ "$cr" != "$ct" && "$cr" == "$ct"/* ]] && return 0
+        fi
+    done
+    return 1
 }
 BRANCH_REF_FIELD="branch $BRANCH_REF"
 
@@ -248,11 +381,23 @@ branch_exists() { git show-ref --verify --quiet "$BRANCH_REF"; }
 # registry. Never reads the target directory's own `.git` file: an unregistered
 # or tampered one can name <repo_root>/.git, and following it would delete the
 # user's repository.
+#
+# A registration may be RELATIVE (worktree.useRelativePaths / `git worktree add
+# --relative-paths`): its gitdir file then holds a path relative to the admin
+# dir. It is resolved against that dir and compared canonically; the literal
+# absolute match is kept for a target that no longer exists.
 admin_dir_for() {
-    local target_gitfile="$1/.git" d
+    local target_gitfile="$1/.git" d g wt canon_t=""
+    canon_t="$(ait_canon_path "$1" 2>/dev/null)" || canon_t=""
     for d in "$GIT_COMMON_DIR"/worktrees/*/; do
         [[ -f "${d}gitdir" ]] || continue
-        if [[ "$(cat "${d}gitdir")" == "$target_gitfile" ]]; then
+        g="$(cat "${d}gitdir")" || continue
+        wt=""
+        if [[ -n "$canon_t" ]]; then
+            [[ "$g" == /* ]] || g="${d}$g"
+            wt="$(ait_canon_path "$(dirname -- "$g")" 2>/dev/null)" || wt=""
+        fi
+        if [[ "$g" == "$target_gitfile" || ( -n "$wt" && "$wt" == "$canon_t" ) ]]; then
             local resolved="${d%/}"
             # Containment guard: must be a direct child of <common>/worktrees.
             [[ "$(dirname "$resolved")" == "$GIT_COMMON_DIR/worktrees" ]] || return 1
@@ -306,7 +451,9 @@ cmd_remove() {
             local -a candidates=()
             [[ "$REC_STATE" == "USABLE" ]] && candidates+=("$REC_PATH")
             local conventional="$MAIN_ROOT/aiwork/$TASK_NAME"
-            if [[ -d "$conventional" && "$conventional" != "${candidates[0]:-}" ]]; then
+            # Explicit --branch: only git's registry proves which worktree holds
+            # that branch, so the conventional path is never a candidate.
+            if ! $BRANCH_OPT_SET && [[ -d "$conventional" && "$conventional" != "${candidates[0]:-}" ]]; then
                 candidates+=("$conventional")
             fi
 
@@ -316,6 +463,10 @@ cmd_remove() {
                 local removed_path="" kept_path="" kept_reason=""
                 local target rc
                 for target in "${candidates[@]}"; do
+                    if has_nested_registration "$target"; then
+                        kept_path="$target"; kept_reason="nested_worktree"
+                        continue
+                    fi
                     rc=0
                     if $FORCE; then
                         git worktree remove "$target" --force >/dev/null 2>&1 || rc=$?
@@ -334,7 +485,8 @@ cmd_remove() {
                     fi
                     # Forced fallback. Only for a path that is not the main root
                     # and is control-character free.
-                    if [[ -z "$target" || "$target" == "$MAIN_ROOT" ]] || has_control_char "$target"; then
+                    if [[ -z "$target" || "$target" == "$MAIN_ROOT" ]] || has_control_char "$target" \
+                        || is_protected_path "$target"; then
                         kept_path="$target"; kept_reason="unknown"
                         continue
                     fi
@@ -342,7 +494,7 @@ cmd_remove() {
                         # Registered: clean the directory, then its admin entry as
                         # named by git's registry (never by the target's own file).
                         local admin=""
-                        admin="$(admin_dir_for "$target" || true)"
+                        admin="$(record_admin_dir "$target" || admin_dir_for "$target" || true)"
                         rm -rf "$target"
                         [[ -n "$admin" ]] && rm -rf "$admin"
                     elif [[ "$target" == "$conventional" ]]; then

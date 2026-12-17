@@ -31,6 +31,7 @@
       "./.aitask-scripts/aitask_doc_review.sh *": "allow",
       "./.aitask-scripts/aitask_explain_context.sh *": "allow",
       "./.aitask-scripts/aitask_followup_backfill.sh *": "allow",
+      "./.aitask-scripts/aitask_integration.sh *": "allow",
       "./.aitask-scripts/aitask_learn_wrappers.sh *": "allow",
       "./.aitask-scripts/aitask_parallel_admission.sh *": "allow",
       "./.aitask-scripts/aitask_premise_stale.sh *": "allow",
