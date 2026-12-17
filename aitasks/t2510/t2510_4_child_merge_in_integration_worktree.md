@@ -71,3 +71,16 @@ one slice of it. The rules every slice must respect:
 - `bash tests/test_merge_lock_broker.sh` (extended): merge with `--in-worktree` leaves root HEAD and a dirty root untouched; the mutex is shared with a root-side `begin`; `cleanup --branch` with a non-default ref; `begin` foreign-worktree case.
 - `bash tests/test_merge_lock_concurrency.sh`, `bash tests/test_merge_broker_rendered_verdicts.sh`, `bash tests/test_skill_render_task_workflow.sh`, `./.aitask-scripts/aitask_skill_verify.sh`.
 - `shellcheck .aitask-scripts/aitask_merge_task.sh`.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2542** id=2026-12-17T22:03:20Z.f1ad67079e74cad8d861b664 from=t2542 at=2026-12-17T22:03:20Z base=8aa0e8148490c61bbdeceac794d6b11deab13588 base_branch=main dirty=yes host=omg16
+>
+> | Coordination from t2542 (merge in a clean workspace, publish to a dirty root). Plan approved 2026-12-18; nothing implemented yet.
+> | 
+> | t2542_2 plans a general `--in-worktree <path>` option on aitask_merge_task.sh: each verb runs its git calls in <path>. Its test suite covers your case explicitly: an attached branch checked out in an integration worktree, where no publish step is needed. If it lands first, use that option here instead of adding your own.
+> | 
+> | Caveat: t2542_1 opens with a decision gate (a checkout-safety spike against an ordinary `git switch` in the root). If the gate fails, t2542_2-4 do not run and this option will not come from t2542. Check t2542_2's status before you rely on it.
+> | 
+> | Plans: aiplans/p2542_merge_workspace_publish_without_clean_root.md, aiplans/p2542/p2542_2_merge_workspace_in_worktree.md
