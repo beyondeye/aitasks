@@ -57,3 +57,7 @@ Replace both `cp -r "$PROJECT_DIR/.aitask-scripts/lib" …` calls with `copy_fra
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2569/risk_evaluated_2026-12-18T10:55:02Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-18T10:55:31Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_ae2b58bd94dcd76f
