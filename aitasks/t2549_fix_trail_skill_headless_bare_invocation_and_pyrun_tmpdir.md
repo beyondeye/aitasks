@@ -51,3 +51,10 @@ the time.
 2. Find what removes a live `ait_pyrun__*` directory: check whether the
    `tmpdir_guard.sh` reclaim of "provably unused" guard dirs can match a dir
    that a running suite still uses, and add a negative control for it.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-18T10:52:34Z status=pass attempt=1 type=human
+>
+> Note: approval:91a798e6f2834f9d90377180e09a3835:b2956c2b19c19a44
