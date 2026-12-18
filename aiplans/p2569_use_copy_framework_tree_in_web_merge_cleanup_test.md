@@ -75,3 +75,12 @@ None identified.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Final Implementation Notes
+- **Actual work done:** Implemented exactly as planned in `tests/test_web_merge_cleanup.sh`. Added `. "$PROJECT_DIR/tests/lib/framework_copy.sh"` after the `asserts.sh` source line. Replaced both `cp -r "$PROJECT_DIR/.aitask-scripts/lib" <dst>/.aitask-scripts/` calls, one in `setup` and one in the legacy-mode block, with `copy_framework_tree "$PROJECT_DIR/.aitask-scripts/lib" <dst>/.aitask-scripts/lib`.
+- **Deviations from plan:** None.
+- **Issues encountered:** None in the code. The two plan-review rounds caught two errors in the plan text, both fixed before approval. First, bare `shellcheck` adds an SC1091 note for the new source line, so verification uses `shellcheck -x`. Second, the file does run under `set -e` (line 23), so failure behaviour is preserved by errexit rather than by later assertions.
+- **Key decisions:** The destination is spelled out as `.../.aitask-scripts/lib`, not the parent directory, because `copy_framework_tree` copies the contents of `<src>` into `<dst>`. Both destinations are fresh (the synthetic `origin.git` never contains `.aitask-scripts/`), so the resulting tree is identical apart from the excluded bytecode caches.
+- **Verification results:** `tests/test_framework_copy.sh` 40 passed, 0 failed (was 39/1). `tests/test_web_merge_cleanup.sh` passed 151/151. `shellcheck -x tests/test_web_merge_cleanup.sh` shows only the existing SC2012 note at line 317, and both SC2336 warnings are gone.
+- **Documentation review:** No documentation changed.
+- **Upstream defects identified:** None
