@@ -1,5 +1,80 @@
 # Changelog
 
+## v0.45.0
+
+### Features
+
+- **agy (Antigravity CLI) groundwork** (t835): Added a measured reference for agy 1.5, covering its skill precedence, permission settings and how it handles large skills, and marked the older migration guide as out of date.
+- **Screenshot preview and apply** (t2278_5): The docs screenshot tooling can now preview a whole batch of regenerated screenshots on one page, then apply the approved batch safely. A failed apply rolls back. New sample datasets cover the board's locks view, trails and brainstorm.
+- **Re-pick with context for Codex** (t2392_5): Re-pick with prior-session context (`C` in `ait frozenagent`) now works for Codex agents too, reading their session transcript. OpenCode and agy remain unsupported.
+- **Focused review of a frozen agent** (t2416_1): `ait sitrep focus` reviews one frozen agent's captured session before you drop it, with guards that stop the review if the capture changes underneath it.
+- **Sitrep `>a` agent review** (t2416_2): The sitrep skill's new `>a <agent>` capability walks through one frozen agent's session and turns what it finds into sitrep items.
+- **Request a frozen-agent review from the sitrep TUI** (t2416_3): Press `v` on a sitrep item's details to pick one of its frozen sources and ask sitrep to review it. The source is re-checked before the request is sent.
+- **`q` closes a frozen viewer** (t2462_2): Pressing `q` in a frozen agent's viewer now closes its stand-in window, instead of leaving the window behind for the next reconcile to restart.
+- **Frozen fleet dialog** (t2462_3): Press `F` in the monitor or minimonitor to see every frozen agent, grouped by repository, with each viewer's state. You can open or close viewers for whole repositories or single records from there.
+- **Register GPT-6.3 Astra for Codex** (t2497): Added `gpt-6.3-astra` to the Codex model list. Projects that use an older Astra model are offered the upgrade.
+- **Integration branch fields** (t2510_1): Parent tasks can now record an integration branch, the branch it is cut from and the branch it lands on (`integration_branch`, `integration_base`, `integration_target`). `ait create` and `ait update` validate them, and the board shows them.
+- **Integration resolver** (t2510_2): A new helper reports whether a task is in integration mode and can create its integration worktree. Linked worktrees of one repository now share a single lock namespace.
+- **Shadow concern marker in minimonitor** (t2526): A cell next to the shadow's `◆` shows how many concerns need your attention, whether the review came back clean, and whether that feedback is still current.
+- **Shadow concern triage** (t2527): The shadow's new `>ct` capability weighs each open concern's cost against its benefit and says which are worth acting on.
+- **Drop the frozen agent when you pick the next task** (t2528): The pick flows (minimonitor `n` / `p`, monitor `n`) have an opt-in "drop frozen agent" box. The frozen agent is dropped only after the new agent is confirmed running in its own pane.
+- **Review phase and review hold** (t2536): An agent waiting at the review prompt is now recorded, so the monitor and minimonitor show a REVIEW phase (and can filter on it), the board stops telling you to resume implementation, and a review hold survives a crash or respawn.
+- **`ait trail member-of` and "next in trail"** (t2540): `ait trail member-of <id>` lists the trails a task belongs to, and `ait trail next` shows what comes next. When a trail member is archived, the task workflow prints the next task in that trail, and the trail skill checks membership before creating a duplicate trail.
+
+### Bug Fixes
+
+- **Stats history follows renamed OpenCode models** (t2342): When an OpenCode model's id changes, its usage statistics now move to the new id instead of being lost.
+- **Drift check left tracking refs stale** (t2486): The remote drift check now fetches into a private ref, so it no longer moves `origin/<branch>` or misses drift when a narrowed fetch mapping is configured. It still works on git older than 2.29.
+- **Minimonitor fleet shell leftovers** (t2489): `--despawn-all` and `--respawn-all` no longer leave shells that look like frozen minimonitors, and no longer add a companion to a window that has no agent.
+- **Remote rerender orphans** (t2493): Rendering the remote profile no longer recreates leftover copies of the related-task discovery procedure.
+- **Gate dry run and task-data pushes** (t2494): `ait gates run --gate` combined with `--dry-run` is now refused up front. Task-data pushes go only to the `aitask-data` branch, and a misconfigured push target is reported instead of pushing somewhere unexpected.
+- **Dropping the last window; unreadable session store** (t2495): Dropping a frozen agent in the last window of a session no longer takes the session down, and an unreadable session store is reported as such rather than as "not found".
+- **OpenCode model refresh** (t2502): The OpenCode model refresh works again on OpenCode 2.x, with a reviewable dump-then-apply mode. GPT-6.3 Astra is registered for OpenCode.
+- **Site build on Hugo 0.156+** (t2504): The documentation site builds again on Hugo 0.156 and later, and the link checker accepts the link forms newer Hugo emits.
+- **Archive lookup across bundle formats** (t2506): Every archive reader now checks both the `.tar.zst` and `.tar.gz` bundles in the same order, so a task archived in either format is always found.
+- **Test fixture overwrote the caller's git index** (t2511): The headless release test fixture no longer inherits git selectors such as `GIT_INDEX_FILE` from its caller.
+- **Shadow tests dropped `/usr/bin`** (t2513): The shadow tests that hide `codex` no longer strip `/usr/bin` from `PATH`.
+- **Prior-session reconciliation shown** (t2519): When a task is re-picked with context, the agent now shows its reconciliation table in the reply before it changes any code.
+- **cd guards in tests** (t2535): Fixed the test scripts that changed directory without a guard, so a failed `cd` stops the test instead of running in the wrong place.
+- **Task update writer** (t2537): `ait update` now refuses before writing anything, adds `--validate-only`, accepts only a full commit id for `--premise-baseline`, and refuses a task file whose keys it would read differently from a YAML parser.
+- **Board sync wording and sitrep screenshot** (t2539): Clarified what a board sync commits, and fixed the sitrep screenshot recipe that failed under the test runner.
+- **tmux subprocess cleanup on repeated cancel** (t2551): A tmux call cancelled twice now still reaps its subprocess.
+- **Codex question forms on MCP 2026-07-28** (t2553): Codex question forms work again with the MCP 2026-07-28 protocol, alongside the older protocol versions.
+- **Claude Code 2.1.348 permission footer** (t2564): The monitor recognises the new permission-prompt footer of Claude Code 2.1.348.
+- **Next-sibling dialog height and child titles** (t2566): The minimonitor next-sibling dialog now fits tall panes, and child task titles no longer keep part of their number.
+- **Layer inversion in shadow approvals** (t2572): Moved the prompt-pattern registry and ANSI stripping into the shared library, so library code no longer reaches into the monitor TUI.
+
+### Improvements
+
+- **Blue done mark only after the workflow ends** (t1925): A task's done `✓` turns blue only once the workflow records that it finished. Archived tasks get their own badge, and the post-implementation phase has its own colour.
+- **Sitrep focus findings list** (t2520_1): `ait sitrep focus` can save findings as it reads (`note`, `notes`, `locate`), so a long review keeps its progress.
+- **Sitrep `>a` survives a lost context** (t2520_2): The `>a` review saves its findings chunk by chunk and resumes where it left off after the agent loses its context.
+- **Five priority levels** (t2523): Task priority now has five levels: `low`, `medium-low`, `medium`, `medium-high` and `high`. Effort stays at three.
+- **Codex question matching** (t2561): Codex question answers no longer have to start a word to match an option, so replies like `no skip` or `n` are accepted.
+- **Shadow targeted plan review** (t2567): The shadow's new `>pt` capability reviews a whole plan against one concern you name.
+- **Simpler concern triage** (t2568): `>ct` no longer asks a follow-up decline question, and it says how it selected the concerns it triaged.
+- **Frozen fleet dialog readability** (t2570): The `F` dialog is restyled, gives each task title its own line, labels the record id, and has an `Enter` detail view with the task's full description.
+
+### Documentation
+
+- **Re-pick with context docs** (t2392_4): Documented the `C` (Re-pick with context) key: when to use it over plain re-pick, how to tell the summary was read, and its limits.
+- **Sitrep screenshot** (t2441): Regenerated the sitrep window screenshot.
+- **Adding a new code agent** (t2499): Added a website page that points to the add-a-code-agent checklist, and corrected the checklist.
+- **Development docs cleanup** (t2503): The development section index is now a short overview, and the architecture overview has its own page.
+- **Model supersession in the code-agent guide** (t2505): Documented how the model supersession registry works and how to record a new model as replacing an old one.
+- **Rendered skills need no port tasks** (t2550): Clarified that skill changes reach Codex and OpenCode automatically, and named the agent-specific surfaces that still need their own work.
+- **Task-ID comment guidance** (t2554_1): Agent instructions now say to keep task ids out of source comments and record them in the commit message instead.
+
+### Performance
+
+- **Minimonitor CPU beside frozen agents** (t2445): Measured how much CPU the minimonitor spends next to frozen agents, and compared four ways to reduce it. This led to t2522.
+- **Live minimonitor CPU profiling** (t2484): Added tooling that attributes a running minimonitor's CPU use, with partial results.
+- **Fewer forks per minimonitor tick** (t2522): The status server now samples the shared minimonitor filter and key-hint settings once per tick and shares them, so subscribed minimonitors no longer call tmux for them.
+
+### Tests
+
+- **Edit hook feasibility** (t2554_2): Measured whether Claude Code, Codex and OpenCode can each run a hook at every file edit, with a capability report and a recommended pilot.
+
 ## v0.44.0
 
 ### Features
