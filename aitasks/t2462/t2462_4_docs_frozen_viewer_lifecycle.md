@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: [t2462_3]
 issue_type: documentation
@@ -87,3 +89,5 @@ This is the last child of t2462. It documents the viewer lifecycle and the `F` d
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-18T11:08:35Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-18T11:13:46Z status=pass attempt=1 type=human
