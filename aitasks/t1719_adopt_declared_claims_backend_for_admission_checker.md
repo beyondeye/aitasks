@@ -58,3 +58,17 @@ Bidirectional note added to t1343.
 > | Advisory from the approved t2554 split (parent plan bfe0ccd0e). t1719 owns the admission integration with t1343's read interface. t2554 does not add a competing checker or a dependency back to itself. Recent observations indicate successful shared edits, never current hunk ownership or an exclusive reservation. Keep evidence distinct per path, including weak t1688 hints. Preserve the existing verdicts, causes and advisory behavior. The live collector currently extracts the unrelated guide.md token in the example below.
 > | 
 > | - **Shared acceptance example for t2554_6, t1343 and t1719.** Track both `docs/user guide.md` and `guide.md`. In shared checkout A, one task's approved plan explicitly targets only `docs/user guide.md` and mentions `docs/context.md` only as background. The same session successfully edits `src/extra.py` outside the plan, confirmed by its tool. Git shows a change to `src/extra.py` in another task’s verified dedicated checkout B. Check all results together. The target must resolve to the complete `docs/user guide.md` or unknown, with no claim on `guide.md`. A's `src/extra.py` edit must remain visible as observed even if the target is unknown. The context mention stays weak and cannot establish an edit or conflict. B's matching path is Git-derived potential merge risk only and carries no tool observation. A single task-wide label must neither suppress the confirmed edit nor strengthen the mention.
+
+> **✉ note:t1343** id=2026-12-18T10:45:42Z.6c138d44e8be8cb948275a34 from=t1343 at=2026-12-18T10:45:42Z base=19516edf971daf9c3d00a7fc510b20898dd7518b base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from the t1343 split (2026-12-18). t1343 is now three children; your dependency was changed from 1343 to t1343_1 (store and scan) and t1343_2 (planning workflow). Nothing is implemented yet; verify names against the delivered code.
+> | 
+> | The user decided that t1343 adds no check at the planning Checkpoint. This task therefore owns:
+> | - The only warning before implementation, so it is worth picking soon after t1343_2.
+> | - Reading the candidate through `candidate_intent(plan_file, task_id)` and peers through the claim store, on both the fresh Checkpoint and the Re-entry IMPLEMENT route. With `task_id` the candidate also gets its runtime `add` entries as `proposed`. An intersection resting on a `proposed` entry may be a caveat but never grades CONFLICT.
+> | - The decision whether to turn advisory warnings on in the `fast` profile, which sets `parallel_admission: "off"` today, and the measurement that justifies it. One check took 13.3 s on 2026-12-17 (gate probe 5.0 s, git history map 6.7 s; locks, status and liveness about 0.25 s together).
+> | - A test that takes a fresh overlapping candidate through the real preflight and gets the overlap reported.
+> | 
+> | t1343_2 stamps approval (`declare --approved`) at the Checkpoint before the Remote Drift Check and the preflight, and runs `restamp` on re-entry. Approval is bound to a full-plan digest: a plan changed since approval reads `approval_unverified`.
+> | 
+> | Design: `aiplans/p1343_parallel_agent_file_conflict_advisory.md`.
