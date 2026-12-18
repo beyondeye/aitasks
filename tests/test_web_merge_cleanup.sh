@@ -30,6 +30,7 @@ FAIL=0
 TOTAL=0
 
 . "$PROJECT_DIR/tests/lib/asserts.sh"
+. "$PROJECT_DIR/tests/lib/framework_copy.sh"
 # sed_inplace: BSD/macOS sed needs a suffix argument for -i (shell conventions).
 . "$PROJECT_DIR/.aitask-scripts/lib/terminal_compat.sh"
 # Start from an empty read-only dir, never the invoking one (t1826).
@@ -97,7 +98,7 @@ setup() {
     git clone --quiet "$ROOT/origin.git" "$L" 2>/dev/null
     mkdir -p "$L/.aitask-scripts"
     cp "$PROJECT_DIR/.aitask-scripts/aitask_web_merge.sh" "$L/.aitask-scripts/"
-    cp -r "$PROJECT_DIR/.aitask-scripts/lib" "$L/.aitask-scripts/"
+    copy_framework_tree "$PROJECT_DIR/.aitask-scripts/lib" "$L/.aitask-scripts/lib"
     git -C "$L" worktree add --quiet .aitask-data aitask-data 2>/dev/null
     git -C "$D" branch --quiet --set-upstream-to=origin/aitask-data
     [[ "$mode" == crlf ]] && git -C "$L" config core.autocrlf true
@@ -663,7 +664,7 @@ assert_eq "AD: ... main is untouched" "$main_before" "$(git --git-dir="$ROOT/ori
 rm -rf "$ROOT/legacy"; git clone --quiet "$ROOT/origin.git" "$ROOT/legacy" 2>/dev/null
 mkdir -p "$ROOT/legacy/.aitask-scripts"
 cp "$PROJECT_DIR/.aitask-scripts/aitask_web_merge.sh" "$ROOT/legacy/.aitask-scripts/"
-cp -r "$PROJECT_DIR/.aitask-scripts/lib" "$ROOT/legacy/.aitask-scripts/"
+copy_framework_tree "$PROJECT_DIR/.aitask-scripts/lib" "$ROOT/legacy/.aitask-scripts/lib"
 echo x > "$ROOT/legacy/x.txt" && git -C "$ROOT/legacy" add x.txt && git -C "$ROOT/legacy" commit --quiet -m x
 lhead=$(git -C "$ROOT/legacy" rev-parse HEAD)
 assert_eq "AD: legacy mode publishes main through publish-main" "PUBLISHED:origin|main|$lhead" \
