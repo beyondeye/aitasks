@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2416
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-15 12:09
-updated_at: 2026-12-17 15:23
+updated_at: 2026-12-18 13:04
 ---
 
 ## Origin
@@ -46,3 +47,8 @@ Order: t2520_2, then this task, then t2520_3 (enforced by `depends`).
 - **t2520_2** (`>a` in the sitrep skill) is written against today's `complete`, which has no lock refusal. This task lands after it, so this task owns the skill change: if `complete` gains a busy refusal, add its handling to `>a` in `.claude/skills/aitask-sitrep/SKILL.md.j2`, regenerate the goldens, and extend `tests/test_sitrep_skill_contract.sh`. Re-read the `complete` step there first, because t2520_2 rewrites the text around it.
 - **t2520_3** (manual verification) checks `REVIEWED:done` after a live review, so it waits for this task and tests the fixed `complete`.
 - **t2545** removes lock files when a record is deleted. If `complete` takes the focus lock by then, its held-lock argument must cover `complete` too.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-18T11:05:05Z status=pass attempt=1 type=human
