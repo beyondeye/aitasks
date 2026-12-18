@@ -1405,8 +1405,8 @@
         },
         "changelog": {
           "all_time": {
-            "runs": 9,
-            "score_sum": 900
+            "runs": 10,
+            "score_sum": 1000
           },
           "prev_month": {
             "period": "2026-11",
@@ -1415,11 +1415,11 @@
           },
           "month": {
             "period": "2026-12",
-            "runs": 1,
-            "score_sum": 100
+            "runs": 2,
+            "score_sum": 200
           },
           "week": {
-            "period": "2026-W50",
+            "period": "2026-W51",
             "runs": 1,
             "score_sum": 100
           }
