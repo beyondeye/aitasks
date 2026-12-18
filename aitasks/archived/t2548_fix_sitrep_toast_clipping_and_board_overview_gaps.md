@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [task_metadata]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
@@ -16,7 +16,9 @@ anchor: 2523
 followup_kind: upstream_defect
 implemented_with: codex/gpt6_3_astra
 created_at: 2026-12-15 19:32
-updated_at: 2026-12-18 12:51
+updated_at: 2026-12-18 13:14
+completed_at: 2026-12-18 13:14
+archival_id: arc_9e503fa1f294e859
 ---
 
 ## Origin
@@ -47,3 +49,14 @@ Sitrep: reproduce with the pytest case and a pane probe, then find why the toast
 > **✅ gate:review_approved** run=2026-12-18T11:11:46Z status=pass attempt=1 type=human
 >
 > Note: approval:5c403514e7b0412c86fec381e614f4c4:c74722b63e7b771d
+
+> **🔄 gate:risk_evaluated** run=2026-12-18T11:12:12Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:f02c49c9bc9053c4
+
+> **✅ gate:risk_evaluated** run=2026-12-18T11:12:12Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2548/risk_evaluated_2026-12-18T11:12:12Z-risk_evaluated-a1.log`
