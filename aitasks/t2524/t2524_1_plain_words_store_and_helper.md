@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2524
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-17 09:51
-updated_at: 2026-12-17 11:02
+updated_at: 2026-12-18 07:43
 ---
 
 ## Context
@@ -102,3 +103,8 @@ the full test matrix and the two inline post-phase risk mitigations
 - `bash tests/test_setup_git.sh`
 - `shellcheck .aitask-scripts/aitask_plain_words.sh .aitask-scripts/aitask_archive.sh .aitask-scripts/aitask_setup.sh`
 - `./.aitask-scripts/aitask_audit_wrappers.sh audit-helper-whitelist`
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-18T05:43:04Z status=pass attempt=1 type=human
