@@ -42,3 +42,5 @@ Replace both `cp -r "$PROJECT_DIR/.aitask-scripts/lib" …` calls with `copy_fra
 > **✅ gate:plan_approved** run=2026-12-18T10:41:02Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-18T10:41:58Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-18T10:52:49Z status=pass attempt=1 type=human
