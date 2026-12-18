@@ -1,7 +1,7 @@
 ---
 priority: high
 effort: medium
-depends: [1343_1]
+depends: [t1343_1]
 issue_type: feature
 status: Ready
 labels: [aitask_monitormini]

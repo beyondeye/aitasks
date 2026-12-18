@@ -3,7 +3,7 @@ priority: high
 effort: high
 depends: [1275]
 issue_type: feature
-status: Implementing
+status: Ready
 labels: [task_workflow, aitask_monitormini, bash_scripts, git]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -12,7 +12,6 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 children_to_implement: [t1343_1, t1343_2, t1343_3]
 folded_tasks: [666]
-assigned_to: dario-e@beyond-eye.com
 created_at: 2026-07-29 22:01
 updated_at: 2026-12-18 12:45
 boardidx: 102400

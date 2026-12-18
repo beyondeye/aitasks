@@ -1,12 +1,12 @@
 ---
 priority: high
 effort: high
-depends: [1343, t1569_4]
+depends: [t1343_1, t1343_2, t1569_4]
 issue_type: refactor
 status: Ready
 labels: [gates, backend]
 created_at: 2026-09-06 17:07
-updated_at: 2026-09-06 17:07
+updated_at: 2026-12-18 12:45
 ---
 
 Swap the parallel-admission checker's **evidence backend** to t1343's
