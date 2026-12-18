@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
@@ -39,3 +41,5 @@ Sitrep: reproduce with the pytest case and a pane probe, then find why the toast
 > **✅ gate:plan_approved** run=2026-12-18T10:51:32Z status=pass attempt=1 type=human
 >
 > Note: approval:c23f78d2dac2436f85df7d6f5e97976d:5290a9669cfd7789
+
+> **✅ gate:review_requested** run=2026-12-18T11:00:19Z status=pass attempt=1 type=human
