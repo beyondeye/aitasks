@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
@@ -73,3 +75,5 @@ repaid the `lib/shadow_approval.py` → `monitor/` sys.path inversion that made
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-18T10:59:09Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-18T11:35:42Z status=pass attempt=1 type=human
