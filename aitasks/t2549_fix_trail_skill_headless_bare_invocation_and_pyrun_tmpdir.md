@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
@@ -13,8 +15,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2540
 followup_kind: upstream_defect
+implemented_with: codex/gpt6_2_sol
 created_at: 2026-12-16 08:49
-updated_at: 2026-12-16 08:54
+updated_at: 2026-12-18 12:52
 ---
 
 ## Origin
@@ -58,3 +61,5 @@ the time.
 > **✅ gate:plan_approved** run=2026-12-18T10:52:34Z status=pass attempt=1 type=human
 >
 > Note: approval:91a798e6f2834f9d90377180e09a3835:b2956c2b19c19a44
+
+> **✅ gate:review_requested** run=2026-12-18T11:02:25Z status=pass attempt=1 type=human
