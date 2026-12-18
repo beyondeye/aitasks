@@ -43,3 +43,7 @@ Sitrep: reproduce with the pytest case and a pane probe, then find why the toast
 > Note: approval:c23f78d2dac2436f85df7d6f5e97976d:5290a9669cfd7789
 
 > **✅ gate:review_requested** run=2026-12-18T11:00:19Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-18T11:11:46Z status=pass attempt=1 type=human
+>
+> Note: approval:5c403514e7b0412c86fec381e614f4c4:c74722b63e7b771d
