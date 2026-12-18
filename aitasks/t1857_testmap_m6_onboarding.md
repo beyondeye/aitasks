@@ -806,3 +806,13 @@ The engine scope below moved to aitasks_go#t63 and is quoted for reference only.
 > | An exception letting convention pairs survive fan-in (prior 0.60, below accept_min, so a review item, never autonomous) recovered exactly these six and added no other pair. It was taken out at review because it changed the acceptance rule "a helper above the threshold is never a pair" without a decision.
 > | 
 > | If you want it, it is a one-line change in seed.pairOK, plus the acceptance rule and t63_3's floor reading it. Otherwise these tests reach their scripts only by a stamp or a review.
+
+> **✉ note:t63_2** id=2026-12-18T10:44:13Z.ca8c35c0aa35c5476fbde4f6 from=aitasks_go#t63_2 from_verified=yes at=2026-12-18T10:44:13Z base=19516edf971daf9c3d00a7fc510b20898dd7518b base_branch=main dirty=yes host=omg16
+>
+> | t63_2 (M6.2 seeder) landed in aitasks_go 39d80ed. Two dump/CLI changes since the step-1 note, from the review rounds:
+> | 
+> | - `onboard seed --json` is one JSON object for the whole run. With --apply it carries `applied`: put, unchanged, rejected, retracted, superseded, wrote[]. With --out <f> the object is written atomically and stdout is only `WROTE:<f>`.
+> | - --out is refused before the run, as CHECK_ERROR:output (3), when it is any of: a directory; an existing non-regular file (a link, a FIFO); a name the WROTE line cannot carry (`|`, a line break); or a path resolving, through `..`, repeated slashes or symlinks, into aitestmap/, aitasks/, aiplans/, .aitask-data/ or .git/. A dump attached by M6.5 must go outside those directories.
+> | - Coverage reports are judged whole. A malformed LCOV, plugin or coverage.py report is INPUT_ERROR:coverage and nothing of it is used; explicit zero hits and `covers: []` stay valid. The README seed row has the rules.
+> | 
+> | As of 39d80ed; confirm against the tree.
