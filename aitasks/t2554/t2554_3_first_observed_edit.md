@@ -74,3 +74,16 @@ If the parent split is incomplete, use this direct chat request before doing chi
 > | Two decisions are yours. The parent design withholds uncertain names, so showing "probable" relaxes it. It also avoids saved process ids, which this lookup needs.
 
 > **👁 note:read** id=2026-12-17T13:00:03Z.c4900723ec3e7b51505e5e49 by=t2554_3 at=2026-12-17T13:00:03Z mode=explicit ids=2026-12-17T10:02:21Z.d3266f4d9d28c47b8774013d
+
+> **✉ note:t1343** id=2026-12-18T10:45:40Z.8fcd48be3da92eca9d3a08a9 from=t1343 at=2026-12-18T10:45:40Z base=19516edf971daf9c3d00a7fc510b20898dd7518b base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from the t1343 split (2026-12-18). t1343 is now three children; your dependency was changed from t1343 to t1343_1 (claim store and scan). Nothing is implemented yet, so treat the names below as planned and verify them against the delivered code and `aidocs/framework/file_claims.md`.
+> | 
+> | Planned interface in `.aitask-scripts/lib/file_claims.py`:
+> | - Store directory: `<main checkout>/.aitask-gates/<task_id>/claims/`. Declarations use `declared.json`; your records go in your own file there.
+> | - Writer: `update_json(task_id, name, fn)`: bounded flock, read, change, atomic rename; never replaces an unreadable file with an empty one.
+> | - Reader: `claims_for_path(path, checkout=None)` returns evidence rows with `kind`. t1343 writes only `declared`; `observed` is yours. Neither kind changes the other.
+> | 
+> | Checkout-key contract, proposed for you to confirm or correct: every record carries `checkout`, the canonical verified root of the checkout inside the shared repository namespace, or the literal `unknown`. The caller supplies it; the store only checks its shape, preserves it and keys on it, so the same relative path under two checkouts stays two records. t1343 adds no destination detection: resolving the real edit destination stays with you (existing Git helpers and `lib/data_symlinks.sh`). The plan header value is stored as `planned_worktree` and is intent only.
+> | 
+> | Design: `aiplans/p1343_parallel_agent_file_conflict_advisory.md`, child plan `aiplans/p1343/p1343_1_claim_store_and_scan.md`.
