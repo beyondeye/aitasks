@@ -5,6 +5,8 @@ Sibling Tasks: aitasks/t2524/t2524_2_*.md, aitasks/t2524/t2524_3_*.md, aitasks/t
 Archived Sibling Plans: aiplans/archived/p2524/p2524_*_*.md
 Base branch: main
 Output branch: main
+plan_verified:
+  - claudecode/opus5_5 @ 2026-12-18 07:36
 ---
 
 # Plan — t2524_1: plain-words store and helper
@@ -18,6 +20,62 @@ below was approved with the parent plan after several review rounds; implement
 it exactly. Any deviation found necessary during implementation is a contract
 change for every consumer and must be recorded in the plan and in
 `aidocs/framework/plain_words_store.md`.
+
+**Plan verification (2026-12-17, at pick).** Checked against the tree: the
+reused helpers (`plan_paths.task_body_text`, `relations_store._find_plan`,
+`atomic_write.atomic_write_text`, the scratchpad store's `task_is_active` /
+`cmd_prune`), the five `prune_scratchpad` call sites in `aitask_archive.sh`
+(parent, both folded-task branches, child, parent-after-last-child) and the
+5 allowlist touchpoints all match. None of the new files exist yet. Updated:
+the Setup step now names every site of the shared `.gitignore` group table
+and the upgrade path, the lock is specified as non-blocking (exit 3), and plan
+lookup is limited to active plans.
+
+**Review concerns addressed at verification (2026-12-17).** The user raised
+three concerns, all confirmed against this contract. Each changes it, so step 7
+carries them to every consumer:
+1. *Revised draft while a saved plan exists:* `inputs --plan-draft` reports
+   `DRAFT_STATUS:same|differs` (read-only, precedence unchanged). Child 2 adds
+   the targeted `task-summarize.md` check (a separate warning + defer `>tr`)
+   and fixtures.
+2. *Observation guard:* `observe` takes `--expect-record`, a token bound to
+   the record's revision, so a delayed observe from a stale read is skipped
+   instead of confirming an old capture. Regression test with a pre-fix
+   control.
+3. *Partial refresh:* `save` refuses a partial-capture basis over a record
+   built from a complete source (`KEPT_COMPLETE`). The complete summary and its
+   `unknown` / `plan_unverifiable` mark stay until a comparable source arrives.
+   The observe → inputs → save sequence is tested.
+
+**Second review round (2026-12-17).** Three more concerns, all confirmed:
+1. *Draft warning label:* `DRAFT_STATUS` compares the draft with the saved
+   file and says nothing about the entry's basis. Child 2 therefore keeps the
+   source `show` reports and adds a separate "revision being drafted; refresh
+   deferred" warning. Tested with a cached `PLAN_SOURCE:none` entry.
+2. *Record token reuse:* a content hash comes back when the evidence returns to
+   an earlier state (C1 → C2 → C1). The token now carries a random `revision`
+   written on every record write, clears included. The A-B-A interleaving is
+   tested.
+3. *Partial save identity:* `KEPT_COMPLETE`, `KEPT_NEWER` and the evidence
+   carry-forward consider only a valid record of the live incarnation. The
+   reused-child fixture asserts that the new task's first partial save
+   succeeds.
+
+**Third review round (2026-12-17).** Two more concerns, both confirmed:
+1. *Confirmation revision:* a successful `OBSERVE_CONFIRMED` now rotates the
+   revision even when it has nothing to clear, so a capture taken before the
+   confirmation can no longer pass with the old token. Interleaving test with
+   a pre-fix control.
+2. *Migration check scope:* the `--expect-basis` check is scoped to caller
+   sites and code. This plan's own migration notes are named as the only
+   allowed references. (Raised as a follow-up; it is a one-line verification
+   change, so it is done here instead of in a separate task.)
+
+**Fourth review round (2026-12-17).** *Regression test design* (raised as a
+follow-up, done here): the observation tests run through the public commands
+only, and the production guard has no test-only bypass parameters. The pre-fix
+controls are a one-off mutant run during implementation, recorded in the Final
+Implementation Notes.
 
 Store decisions: local and git-ignored (`.aitask-plainwords/<task_id>/record.json`,
 bare id), no progress paragraph cached, written on first request and then
@@ -57,6 +115,26 @@ cached, a stale entry stays visible with its mark, regeneration only on request.
   - The last field records whether a capture was complete or partial (`-`
     otherwise).
   - There is no timestamp in the token. No rule orders evidence by time.
+- **Record token** (added at verification, concern 2; revised in the second
+  round): a percent-encoded `pwr1|<task_id>|<task_created_at>|<revision>`.
+  - `<revision>` is the record's `revision` field: a fresh random 128-bit hex
+    id (`secrets.token_hex(16)`) written on **every** write of the record. That
+    covers every `save`, and every `observe` that writes, including an
+    `OBSERVE_CONFIRMED` that clears an observation.
+  - It is not a hash of the contents. A content hash comes back when the
+    evidence returns to an earlier state (C1 → C2 → C1), which would let a
+    stale observe pass the guard again. A revision is never reused.
+  - Every successful `OBSERVE_CONFIRMED` writes the record and so rotates the
+    revision, **even when it has no observation to clear** (third round). A
+    confirmation is new positive evidence that the screen shows the basis plan
+    now, so any capture taken before it is older than that confirmation, and
+    its observer's token must stop passing.
+  - Only calls that change no evidence keep the revision: `OBSERVE_UNCHANGED`
+    (a same-path draft, re-hashed by code anyway), every refusal and every
+    `OBSERVE_SKIPPED`, and every refused save.
+  - `show` and `inputs` print it as `RECORD:<token>`, or `RECORD:-` when no
+    record of the live incarnation can be read. It is the precondition token
+    of `observe` (below).
 
 ### Known plan evidence (the one rule behind `save` and `observe`)
 
@@ -92,6 +170,8 @@ and a plan that scrolled out of the capture window is still the plan.
     - a capture. The draft file is a verifiable source, and the ladder already
       prefers it over a screen rendering.
   - (c) `k` is a capture and `B.plan` is a `capture` with the same sha.
+    Rule (c) never lets a partial capture replace a summary built from a
+    complete source: `save` checks that first (`KEPT_COMPLETE`, below).
 
   There is no other way to clear evidence. A failed lookup, a time order or a
   user statement clears nothing.
@@ -152,10 +232,19 @@ store does not use `relations_schema.normalize_plan`.
 
 **`inputs <id> [--plan-draft <path> | --plan-capture [--partial]]`**
 - This is the one read the text is written from.
-- It prints `BASIS:<token>` and `PLAN_SOURCE:`, then the exact task description
-  and plan text it hashed, between delimiters. The shadow writes only from
-  these bytes ("paired facts from one fetch").
+- It prints `BASIS:<token>`, `RECORD:<token>` and `PLAN_SOURCE:`, then the
+  exact task description and plan text it hashed, between delimiters. The
+  shadow writes only from these bytes ("paired facts from one fetch").
 - `--plan-draft` accepts only a regular `.md` file.
+  - **When an externalized plan also exists** (concern 1), the precedence does
+    not change: the file is used and `PLAN_SOURCE:file` is printed. `inputs`
+    additionally prints `DRAFT_STATUS:same|differs`, comparing the draft and
+    the file with the plan normalizer (so the externalized file's YAML header
+    and ticked checkboxes do not count as a difference). With no externalized
+    plan the line is not printed, because the draft is the source. This is a
+    read-only report: nothing is stored and no draft is tracked. The shadow
+    uses it to tell "a revision is being drafted" from "the saved plan is on
+    screen" (child 2).
 - `--plan-capture` reads the plan text **on stdin**. That text is the shadow's
   delimited capture segment, produced by the existing `round-preamble.md` §6
   rung 3 (`SHADOW_PLAN_CAPTURE_LINES` widening and the heading check). The
@@ -184,6 +273,27 @@ store does not use `relations_schema.normalize_plan`.
      - `grammar`: the token is malformed;
      - `task`: the token's task id is not `<id>`;
      - `incarnation`: the token's `task_created_at` is not the live task's.
+  **"The existing record" in steps 3a-5 means a valid record of the live
+     incarnation** (second round, concern 3). A record from another
+     incarnation (a reused child number still on disk) reads `absent`, so it
+     contributes no `K`, triggers neither `KEPT_COMPLETE` nor `KEPT_NEWER`, and
+     is replaced by the new record. An unreadable record (`record_unreadable`)
+     is treated the same way: its evidence cannot be read, and a save is the
+     way out of that state.
+  3a. `KEPT_COMPLETE` (writes nothing; concern 3) when the incoming basis is a
+     **partial** capture and the existing record's own basis plan is a `file`,
+     a `draft` or a **complete** capture, whatever that record's state. A
+     summary built from a complete source is never replaced by one built from
+     a plan only partly visible. The record keeps its text, its observations
+     and therefore its verdict (for example `unknown` / `plan_unverifiable`
+     after a partial observation) until a comparable source arrives:
+     - an `observe` of a complete capture (`OBSERVE_CONFIRMED` when it equals
+       the basis, else it replaces the partial observation and the next save
+       from it accounts for it by rule (c));
+     - a save from a draft (rule (b)) or from the externalized file (rule (a)).
+
+     A partial capture is still saved over a `none` record, a partial-capture
+     record or an absent one: there it adds information.
   4. `KEPT_NEWER` (writes nothing) when the existing record is `fresh` against
      the live inputs computed under the lock, **and either** of these holds:
      - the incoming basis is not fresh;
@@ -206,24 +316,35 @@ store does not use `relations_schema.normalize_plan`.
      The incoming basis's own staleness is preserved too: a stale basis is
      saved and reads stale.
 
-**`observe <id> --expect-basis <token> (--plan-draft <path> | --plan-capture [--partial])`**
+**`observe <id> --expect-record <token> (--plan-draft <path> | --plan-capture [--partial])`**
 - The shadow reports plan evidence that the filesystem cannot show:
   - a draft plan visible on the followed screen before it is externalized;
   - a later screen capture of a screen-only plan.
 
   The capture text arrives on stdin, as in `inputs`.
-- It applies the same `BAD_BASIS` checks (grammar, then task id, then
-  incarnation) to `--expect-basis`.
-- Under the lock, it refuses with `OBSERVE_SKIPPED:record_changed` unless the
-  stored basis still equals `--expect-basis`.
+- It checks `--expect-record` as `save` checks a basis, in the same order:
+  `BAD_RECORD:grammar`, then `BAD_RECORD:task`, then `BAD_RECORD:incarnation`.
+- Under the lock it refuses with `OBSERVE_SKIPPED:no_record` when no record of
+  the live incarnation can be read, and with `OBSERVE_SKIPPED:record_changed`
+  unless the stored record's token still equals `--expect-record`. The token
+  changes on every evidence write, clears included (concern 2). Example: shadows A
+  and B both read the C1 record, A observes C2, then B submits its earlier C1
+  capture. B's token no longer matches, so B is skipped, and the C2
+  observation stays on the record (`stale` / `plan_changed`), instead of a
+  delayed C1 being taken as `OBSERVE_CONFIRMED` and clearing it.
+- **Producer rule (the store cannot check it):** read the record token
+  (`show` or `inputs`) **before** taking the capture or reading the draft that
+  is observed. Evidence gathered before the read could predate an observation
+  the token already includes. Child 2 orders its calls this way.
 - Then the new item is recorded as evidence. The helper normalizes captures
   with the capture normalizer below. It never regenerates the text.
   - A draft with the same path as a `draft` basis → `OBSERVE_UNCHANGED`. Code
     re-hashes that file anyway.
   - A complete capture whose digest equals a complete `capture` basis →
     `OBSERVE_CONFIRMED`. The latest screen look shows the basis is current, so
-    any stored capture observation is cleared; if there was none, nothing is
-    written.
+    any stored capture observation is cleared. The record is written in both
+    cases, with a new revision, even when there was no observation to clear
+    (see "Record token").
   - Anything else replaces the stored observation of that kind
     (`OBSERVED:<kind>`). The verdict table below decides what it means.
 
@@ -231,8 +352,8 @@ store does not use `relations_schema.normalize_plan`.
 - Prints `STATE:<fresh|stale|unknown|absent>`.
 - Prints one `REASON:<code>` per established reason. Every reason is kept; the
   first match does not hide the others.
-- Then `GENERATED_AT:`, `PRODUCER:`, `PLAN_SOURCE:`, `BASIS:`, and finally
-  `TEXT:` lines.
+- Then `GENERATED_AT:`, `PRODUCER:`, `PLAN_SOURCE:`, `BASIS:`, `RECORD:`, and
+  finally `TEXT:` lines.
 
 **`prune <id>`**
 - Called at archival. Mirrors the scratchpad prune: an early exit before the
@@ -244,7 +365,7 @@ store does not use `relations_schema.normalize_plan`.
 Format 1:
 
 ```
-{format, task_id, task_created_at, generated_at, producer, agent,
+{format, task_id, task_created_at, revision, generated_at, producer, agent,
  basis:{task_id, body_sha256, plan:{kind, sha256|null, path|null, capture:complete|partial|null}},
  observations:{draft:item|null, capture:item|null}, text}
 ```
@@ -322,15 +443,43 @@ Approach: <how the agent means to get there, as steps a non-expert can picture>
 
 - **Store code:** `lib/plain_words_store.py` and `aitask_plain_words.sh`, per
   the contract above. A fcntl lock at `.aitask-plainwords/.locks/<id>.lock`,
-  outside the store dir, as in the scratchpad store.
+  outside the store dir, as in the scratchpad store. Take it with
+  `LOCK_EX | LOCK_NB` (a short bounded retry is fine), so a busy lock answers
+  exit 3 `LOCK_BUSY` instead of blocking: `doc_review_record.py`'s blocking
+  `flock` is the pattern for the file handling, not for the wait. Stdlib only,
+  so that `ait board` can import the library under PyPy (child 3).
+  - `live_inputs` looks plans up only in `aiplans/` (active plans). An archived
+    task is refused by `save` (`ARCHIVED`) and pruned, so archived plan bundles
+    are never read. The glob and name regex come from `relations_store._find_plan`
+    (`p<P>/p<P>_<C>_*.md` for a child, `p<N>_*.md` with no child-number prefix
+    for a parent).
 - **Archival:** a `prune_plain_words` in `aitask_archive.sh`, called next to
   every `prune_scratchpad` site:
   - parent;
   - child;
   - both folded-task branches;
   - parent-after-last-child.
-- **Setup:** `setup_plain_words_gitignore` in `aitask_setup.sh`, plus the rows
-  in `tests/test_setup_git.sh` and the `.gitignore` entry.
+- **Setup:** the `.gitignore` rule reaches a project by two routes (setup and
+  the upgrade path), both read from one group table, so every site below is
+  required:
+  - `aitask_setup.sh` `_ait_gitignore_group`: a new `plainwords` case —
+    comment `Plain-words task descriptions (per-task, local-only; pruned at archive)`,
+    rule `.aitask-plainwords/`, what `Plain-words descriptions`, label
+    `plain-words descriptions`;
+  - `setup_plain_words_gitignore()`, modelled on `setup_scratchpad_gitignore`
+    (`_ait_setup_gitignore_group plainwords "Plain-words store rule already in .gitignore" "plain-words description store"`,
+    commit message `ait: Add .aitask-plainwords/ to .gitignore (plain-words descriptions)`,
+    success `Plain-words store rule added to .gitignore`), called from setup's
+    main sequence right after `setup_scratchpad_gitignore`;
+  - `upgrade_store_gitignore_rules`: add `plainwords` after `scratchpad` in its
+    group loop (setup's order), and the function name to the header comment
+    listing the setup-only store rules;
+  - `tests/test_setup_git.sh`: the `HELPERS` and `FAILING` heredoc rows, the
+    `UPGRADE_COVERED` array (the 27h setup/upgrade parity check), and the
+    `PINS` row with the strings above (27k); fix the "all nine" comment count;
+  - `tests/test_install_upgrade_dirty_baseline.sh`: `.aitask-plainwords/` in
+    `UPGRADE_RULES`;
+  - the repo's own `.gitignore` entry (with the group comment line).
 - **Allowlists:** the 5 touchpoints, because the helper is invoked from the
   shadow skill and from sitrep. Check them with
   `aitask_audit_wrappers.sh audit-helper-whitelist`.
@@ -346,14 +495,93 @@ Approach: <how the agent means to get there, as steps a non-expert can picture>
   - a stale save with no fresh record is stored;
   - **reused child:** save for `t1_2`, delete it, recreate it with another
     `created_at`. The result is `absent` with `other_incarnation`, and `save`
-    with the old token gets `BAD_BASIS:incarnation`;
+    with the old token gets `BAD_BASIS:incarnation`.
+    - Second round, concern 3: the old record has a **complete capture**
+      basis and a stored observation, and is still on disk. The new task's
+      **first partial-capture save** succeeds (`SAVED`, not `KEPT_COMPLETE`).
+      It reads `fresh` + `plan_partial`, with `task_created_at` the new one,
+      no observations carried from the old record, and a new revision.
+    - Likewise a non-partial first save over that old record is stored, not
+      `KEPT_NEWER`.
+    - An unreadable record is replaced by a save, with nothing carried;
   - **cross-task token:** take two tasks `t1_2` and `t1_3` with the **same
-    `created_at` and byte-identical bodies**. `save 1_3` and
-    `observe 1_3 --expect-basis` with `t1_2`'s token both get
-    `BAD_BASIS:task`, and nothing is written;
+    `created_at` and byte-identical bodies**. `save 1_3` with `t1_2`'s basis
+    token gets `BAD_BASIS:task`, and `observe 1_3 --expect-record` with
+    `t1_2`'s record token gets `BAD_RECORD:task`. Nothing is written;
   - **draft appears:** a `none` record, then a draft is observed. Every reader
     gets `stale` with `plan_appeared`. `observe` with an old
-    `--expect-basis` is skipped;
+    `--expect-record` is skipped (`OBSERVE_SKIPPED:record_changed`), and with
+    no record it gets `OBSERVE_SKIPPED:no_record`;
+  - **record token covers observations (concern 2, observe-only interleaving):**
+    - a fresh complete C1 record; shadows A and B both read `RECORD` (T0);
+    - A observes C2 with T0 → `OBSERVED:capture`, `stale` / `plan_changed`,
+      and `show` prints a new token T1 (the basis is unchanged);
+    - B then observes its earlier C1 capture with T0 →
+      `OBSERVE_SKIPPED:record_changed`. The record is byte-identical and
+      still reads `stale` / `plan_changed`, with the C2 observation kept;
+    - the sequence runs through the normal public commands only. A guard
+      that compared the basis alone would answer `OBSERVE_CONFIRMED` at B's
+      observe, so the `OBSERVE_SKIPPED` and still-`stale` assertions fail on
+      that regression. There is no test-only parameter in the production
+      guard;
+    - B re-reads (T1) and observes C1 again → `OBSERVE_CONFIRMED`, `fresh`:
+      a confirmation still works for an observer who saw the current state;
+  - **revision is never reused (second round, concern 2, A-B-A interleaving):**
+    - a fresh complete C1 record, token T0; shadow X reads T0 and captures C2
+      (paused);
+    - shadow Y observes C2 with T0 (→ T1, `stale`), re-reads T1, then
+      observes the reverted C1 → `OBSERVE_CONFIRMED`, the observation cleared
+      (→ T2, `fresh`);
+    - the record's `{basis, observations}` now equals T0's. The test asserts
+      this, and asserts that T2 ≠ T0;
+    - X observes its C2 with T0 → `OBSERVE_SKIPPED:record_changed`. The
+      record is byte-identical and still `fresh` on C1, and a later C2 save by
+      X gets `KEPT_NEWER` (its `U` = `{C1 basis}`);
+    - pre-fix control: a content-hash token would make T0 valid again. The
+      test computes that hash for T0's state and for the current one and
+      asserts they are equal, which shows why the token carries a revision;
+    - `OBSERVE_UNCHANGED`, an `OBSERVE_SKIPPED` and a refused save leave the
+      revision unchanged;
+  - **no-op confirmation still rotates the revision (third round):**
+    - a fresh complete C1 record, **no observations**, token T0;
+    - shadow A reads T0 and captures C2 (paused before observing);
+    - the plan reverts to C1; shadow B reads T0 and observes C1 →
+      `OBSERVE_CONFIRMED`. The record is rewritten with a new revision T1
+      (the test asserts T1 ≠ T0, the same `{basis, observations}`, and still
+      `fresh`);
+    - A observes C2 with T0 → `OBSERVE_SKIPPED:record_changed`, and the
+      record stays `fresh` on C1;
+    - A's C2 save then gets `KEPT_NEWER` (record fresh, `U` = `{C1 basis}`),
+      so no C2 summary is saved as fresh;
+    - the sequence runs through the normal public commands only. If the
+      no-op confirmation stopped rotating the revision, the T1 ≠ T0 assertion
+      and A's `OBSERVE_SKIPPED` assertion would fail. There is no test-only
+      parameter in the production code;
+  - **pre-fix controls for the two guards, done once at implementation (not
+    shipped):** run both interleaving tests against a scratch copy of
+    `plain_words_store.py` mutated to (i) compare the basis alone and (ii)
+    skip the no-op confirmation rewrite. Each mutant must fail its test.
+    Record the outcome in Final Implementation Notes;
+  - **partial capture refresh (concern 3, observe → inputs → save):**
+    - a fresh complete C1 record; `observe` of a partial capture P →
+      `unknown` / `plan_unverifiable`;
+    - `inputs --plan-capture --partial` with P, then `save` of that basis →
+      `KEPT_COMPLETE`. The record is byte-identical: C1 text, P observation,
+      still `unknown` / `plan_unverifiable`, never `fresh` with only
+      `plan_partial`;
+    - the same `KEPT_COMPLETE` on a draft-based and a file-based record, and
+      on a stale complete-capture record;
+    - controls: a partial capture is saved over a `none` record and over an
+      absent one (`SAVED`, `fresh` + `plan_partial`);
+    - recovery: `observe` of the complete C1 → `OBSERVE_CONFIRMED`, `fresh`;
+      or `observe` of a complete C2 → `stale` / `plan_changed`, then a C2
+      save → `fresh`;
+  - **draft status (concern 1):** with an externalized plan, `inputs
+    --plan-draft` with a draft equal to the plan body (no YAML header,
+    different checkbox ticks) → `PLAN_SOURCE:file` + `DRAFT_STATUS:same`; with
+    one step edited → `DRAFT_STATUS:differs`, still `PLAN_SOURCE:file` and the
+    file's text. With no externalized plan → `PLAN_SOURCE:draft` and no
+    `DRAFT_STATUS` line. Nothing is written in any case;
   - **observation persistence:**
     - producer A takes a `none` basis, then the shadow observes a draft
       against the existing `none` record, then A saves its `none` basis. The
@@ -414,8 +642,8 @@ Approach: <how the agent means to get there, as steps a non-expert can picture>
   - **screen-only plan revision:** a complete `capture` record, then
     `observe --plan-capture` with:
     - the same plan re-wrapped at another width and with box borders →
-      `OBSERVE_CONFIRMED` (or `OBSERVE_UNCHANGED` when there is nothing to
-      clear);
+      `OBSERVE_CONFIRMED`, with a new revision even though nothing was
+      cleared;
     - one step edited → `stale` / `plan_changed`;
     - then the original plan observed again → `OBSERVE_CONFIRMED`, the
       observation is cleared, and the record reads `fresh`;
@@ -459,6 +687,70 @@ Suggested order:
 4. Allowlists (5 touchpoints) + audit.
 5. aidocs page + pointer from `shadow_agent.md`.
 6. Tests (matrix above), then the post-phase steps below.
+7. **Propagate the contract changes (the revision-bound record token and the
+   `revision` field, `KEPT_COMPLETE`, the live-incarnation rule for "the
+   existing record" in `save`, and `DRAFT_STATUS`) to every document that
+   copies the contract.** Do this as one
+   commit at the start of implementation, before the code, so the consumers
+   never read a contract the store does not have:
+   - parent plan `aiplans/p2524_cached_plain_words_task_description.md`,
+     section "Shared contract": the same edits as this plan. That includes
+     the copied verb text "if there was none, nothing is written", which
+     becomes "the record is written in both cases, with a new revision", and
+     the test-matrix copy's "(or `OBSERVE_UNCHANGED` when there is nothing to
+     clear)". Child 2's copy of the `observe` verb gets the same edit;
+   - child 2 plan `aiplans/p2524/p2524_2_shadow_t_cached_description.md` and
+     task `aitasks/t2524/t2524_2_shadow_t_cached_description.md`:
+     - every `observe --expect-basis <BASIS>` becomes
+       `observe --expect-record <RECORD>`. The token comes from the `show` (or
+       `inputs`) that runs **before** the ladder takes its capture or reads
+       its draft. `BAD_RECORD:task|incarnation` is handled like
+       `BAD_BASIS:task|incarnation`. `OBSERVE_SKIPPED:no_record` means there
+       is no entry, so the no-entry path applies;
+     - `KEPT_COMPLETE` is handled like `KEPT_NEWER`: show the kept record
+       (readback rule), plus one line saying the plan is only partly visible,
+       so the description built from the complete plan is kept. Bring the
+       whole plan on screen, or wait until it is saved, and `>tr` again;
+     - **targeted draft check in `task-summarize.md` (concern 1, child 2's
+       scope only):** when the ladder reaches rung 2 (exactly one draft path)
+       and `inputs --plan-draft <path>` answers `PLAN_SOURCE:file` with
+       `DRAFT_STATUS:differs`, a revision is being drafted. `DRAFT_STATUS`
+       compares the live draft with the saved file only. It says nothing
+       about what an existing entry was built from, so it never relabels the
+       entry (second round, concern 1):
+       - Existing entry: print it under the source and the state `show`
+         reports, unchanged (for example `PLAN_SOURCE:none` / `stale` /
+         `plan_appeared`). Add a **separate** warning line: "a revised plan is
+         being drafted on the followed screen; refresh is deferred until it is
+         saved — `>tr` again then". On `>tr`, **defer**: do not regenerate or
+         save.
+       - No entry: generate and save from the `inputs` bytes (the saved plan,
+         which is what the board and monitor track). The new record's own
+         source is `file`, so printing it as `show` reports it is accurate.
+         Add the same separate warning.
+
+       The precedence, the store and the shared draft tracking are unchanged.
+       Child 2 fixtures, each with both plans on hand (an externalized plan
+       and a differing draft on screen):
+       - **a cached `PLAN_SOURCE:none` entry:** `>t` and `>tr` print the entry
+         with source `none` and its `show` state, never "based on the saved
+         plan". The warning line is present, `>tr` saves nothing, and `show`
+         is byte-identical;
+       - a cached `file` entry: the same deferral and warning, with source
+         `file`;
+       - the `DRAFT_STATUS:same` control: no warning, and `>tr` saves
+         normally.
+   - `aitasks/t2524/t2524_5_*.md`: the "another writer wins" item's
+     `--expect-basis <C1 basis>` becomes `--expect-record <C1 record>`. Add
+     one `[t2524_2]` item: a revision drafted after plan approval, then `>tr`
+     defers with the separate warning, the entry keeping the source `show`
+     reports, and after externalization `>tr` saves and `show`
+     returns `fresh`;
+   - t2525 (sitrep) needs no change: it never sends a capture basis (no
+     `KEPT_COMPLETE`) and never calls `observe`. Its inbox note already says
+     to check the shipped helper for the final refusal names.
+   - `aidocs/framework/plain_words_store.md` documents the three additions
+     with the rest of the contract (step 5).
 
 ### Post-phase (risk mitigations)
 
@@ -502,6 +794,20 @@ is archived when the last child lands.
   listed under child 1;
 - `bash tests/test_archive_plain_words_prune.sh`;
 - `bash tests/test_setup_git.sh`;
+- `bash tests/test_install_upgrade_dirty_baseline.sh`;
+- **caller-site check (step 7 propagated the record token):**
+  `grep -rn -- '--expect-basis' aiplans/p2524_cached_plain_words_task_description.md aiplans/p2524/p2524_2_*.md aitasks/t2524/ .claude/skills/aitask-shadow/ .aitask-scripts/`
+  returns nothing.
+  - The scope is every document that gives a consumer an executable
+    `observe` call (the parent plan's shared contract, child 2's plan and
+    task, the t2524_5 checklist, the shadow skill) plus the code.
+  - This plan (`aiplans/p2524/p2524_1_*.md`) is excluded on purpose. Its
+    migration notes (step 7), this check and the `## Risk` section name the
+    old flag; those are the only allowed references.
+  - Step 7's edits to the other documents state the new flag without
+    mentioning the old one;
+- `bash tests/test_archive_scratchpad_prune.sh` (the archive script changed
+  next to its call sites);
 - shellcheck;
 - the allowlist audit.
 
@@ -523,15 +829,36 @@ is archived when the last child lands.
     in `aidocs/framework/plain_words_store.md`.
   - Every accounting rule and every carry-forward ordering above has a named
     test in child 1.
+  - The verification round added three rules: the record token on `observe`,
+    `KEPT_COMPLETE` on `save`, and the read-only `DRAFT_STATUS` report. Each
+    one only refuses or reports; none clears evidence. Each has its own named
+    test, and the observe guard also has a pre-fix control.
   - severity: medium
   - → mitigation: none beyond the child 1 test matrix and the aidocs page
     (both are deliverables, not optional)
+- **Contract drift across copies.** The contract is copied into the parent
+  plan, the child 2 plan and task, and the t2524_5 checklist. A copy left on
+  `--expect-basis` would make child 2 call a flag the helper no longer
+  accepts.
+  - Step 7 updates every copy in one commit before the code.
+  - The scoped caller-site check in Verification must come back empty
+    afterwards.
+  - severity: low
+  - → mitigation: none (step 7 + the caller-site check)
 - **Archival path.** The new helper touches `aitask_archive.sh`, which runs on
   every task completion, so a prune failure must stay best-effort (`|| true`,
   as `prune_scratchpad` does).
   - severity: low (residual — addressed by inline post-phase
     archive_prune_failure_test)
   - → mitigation: inline post-phase archive_prune_failure_test
+- **Setup/upgrade `.gitignore` drift (found at verification).** The rule is
+  written by two routes from one group table. A missed site leaves
+  upgraded-only projects tracking `.aitask-plainwords/`.
+  - The existing parity check (27h) and the upgrade baseline test catch it,
+    provided the new helper is listed in `UPGRADE_COVERED` and the rule in
+    `UPGRADE_RULES`. Both are now explicit steps of the Setup bullet.
+  - severity: low
+  - → mitigation: none (existing tests, made explicit in the plan steps)
 
 ### Goal-achievement risk: low
 - **Normalizer behaviour.** The fresh/stale table may drift from what users
