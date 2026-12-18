@@ -12,8 +12,9 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2523
 followup_kind: upstream_defect
+implemented_with: codex/gpt6_3_astra
 created_at: 2026-12-15 19:32
-updated_at: 2026-12-16 09:18
+updated_at: 2026-12-18 12:51
 ---
 
 ## Origin
@@ -31,3 +32,10 @@ From t2539's Final Implementation Notes:
 
 ## Suggested fix
 Sitrep: reproduce with the pytest case and a pane probe, then find why the toast/footer width is computed against a size other than the pane's at startup (a resize event arriving before or after first layout?) and force a re-layout on the first size the TUI sees. Board page: a docs pass at main-concept level through the docs review (fresh-reader test), keeping key details on the how-to/reference pages.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-18T10:51:32Z status=pass attempt=1 type=human
+>
+> Note: approval:c23f78d2dac2436f85df7d6f5e97976d:5290a9669cfd7789
