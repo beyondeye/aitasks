@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 1343
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-17 12:02
-updated_at: 2026-12-17 12:17
+updated_at: 2026-12-18 12:41
 ---
 
 ## Origin
@@ -32,3 +33,8 @@ Spawned from t2554_2 during Step 8b review.
 ## Suggested fix
 
 Replace both `cp -r "$PROJECT_DIR/.aitask-scripts/lib" …` calls with `copy_framework_tree` from `tests/lib/framework_copy.sh`, then run `tests/test_framework_copy.sh` and `tests/test_web_merge_cleanup.sh`.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-18T10:41:02Z status=pass attempt=1 type=human
