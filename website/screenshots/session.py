@@ -77,6 +77,8 @@ BORDER_OPTIONS = (
 #: finds one). Unset in every pane, in setup commands and in the server's
 #: global environment: a screenshot session never leaves its tmux server.
 DESKTOP_VARIABLES = ("DISPLAY", "WAYLAND_DISPLAY")
+# Rich and Textual may use exported size hints in preference to the actual pty.
+TERMINAL_SIZE_VARIABLES = ("COLUMNS", "LINES")
 #: The stand-in agent binary a dataset may ship; see ``sample_project``.
 STANDIN_AGENT = "claude"
 ROLE_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
@@ -245,8 +247,8 @@ def shell_argv(path: str) -> list[str]:
     pane its creating client's PATH and ignores ``-e PATH=``. Rich prefers
     COLUMNS / LINES over the real pty size, so they are unset.
     """
-    argv = ["env", "-u", "COLUMNS", "-u", "LINES"]
-    for name in DESKTOP_VARIABLES:
+    argv = ["env"]
+    for name in (*DESKTOP_VARIABLES, *TERMINAL_SIZE_VARIABLES):
         argv += ["-u", name]
     if path:
         argv.append(f"PATH={path}")
@@ -307,9 +309,11 @@ def start(staging: Path, *, size: tuple[int, int] = DEFAULT_SIZE, dataset: str =
             # (DISPLAY and WAYLAND_DISPLAY among them) from the starting client
             # into the SESSION environment, which every pane the framework
             # creates inherits. Remove them there and globally, and stop any
-            # later attach from copying them back.
+            # later attach from copying them back. Size hints can also
+            # originate in the server environment (e.g. pytest's terminal
+            # reporter) and reach native tmux splits and windows.
             options.append(["set-option", "-g", "update-environment", ""])
-            for name in DESKTOP_VARIABLES:
+            for name in (*DESKTOP_VARIABLES, *TERMINAL_SIZE_VARIABLES):
                 options.append(["set-environment", "-g", "-u", name])
                 options.append(["set-environment", "-t", session_target(TMUX_SESSION),
                                 "-u", name])
@@ -388,7 +392,7 @@ def setup(session: Session, command: str, *, timeout: float = SETUP_TIMEOUT) -> 
     if not command.strip():
         raise SessionError("empty setup command")
     env = {k: v for k, v in os.environ.items()
-           if k not in ("TMUX", "TMUX_PANE", "COLUMNS", "LINES", *DESKTOP_VARIABLES)}
+           if k not in ("TMUX", "TMUX_PANE", *TERMINAL_SIZE_VARIABLES, *DESKTOP_VARIABLES)}
     env.update(pane_environment(session.socket, Path(session.home), session.python))
     if session.path:
         env["PATH"] = session.path

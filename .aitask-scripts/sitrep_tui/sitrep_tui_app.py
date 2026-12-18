@@ -866,6 +866,33 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
     DETAIL_SCOPE = (ItemDetailScreen._shortcuts_scope, tuple(ItemDetailScreen.BINDINGS))
     harvest_progress = reactive("", init=False)
 
+    def get_driver_class(self):
+        driver_class = super().get_driver_class()
+        if os.name != "posix":
+            return driver_class
+
+        from textual.drivers.linux_driver import LinuxDriver
+
+        if driver_class is not LinuxDriver:
+            return driver_class
+
+        class SitrepDriver(LinuxDriver):
+            def _get_terminal_size(self) -> tuple[int, int]:
+                # Textual uses this hook at startup and on SIGWINCH. Its
+                # default shutil.get_terminal_size() prefers exported sizes
+                # and falls back to stdout, which may be redirected. The
+                # Linux driver draws on stderr and reads keys from stdin.
+                for fd in (2, 0):
+                    try:
+                        width, height = os.get_terminal_size(fd)
+                    except OSError:
+                        continue
+                    if width > 0 and height > 0:
+                        return width, height
+                return super()._get_terminal_size()
+
+        return SitrepDriver
+
     CSS = """
     #st-header { background: $boost; padding: 0 1; height: auto; }
     #st-banner { background: $error 30%; padding: 0 1; height: auto; display: none; }

@@ -1020,27 +1020,29 @@ class StandinPathTests(LiveCase):
             out = self.ok("setup", sid, "--", "echo \"D=[${DISPLAY-unset}]\"")
             self.assertIn("D=[unset]", out)
 
-    def test_desktop_variables_never_reach_a_window_the_framework_creates(self):
-        """``new-session`` copies ``update-environment`` variables (DISPLAY,
-        WAYLAND_DISPLAY) into the SESSION environment, which a natively created
-        window inherits -- as the framework's own launches create them."""
-        with mock.patch.dict(os.environ, {"DISPLAY": ":987", "WAYLAND_DISPLAY": "wayland-987"}):
+    def test_desktop_and_terminal_size_variables_never_reach_native_windows(self):
+        """Native tmux windows inherit server/session variables, even when
+        the screenshot driver's own shell has already unset them."""
+        inherited = {"DISPLAY": ":987", "WAYLAND_DISPLAY": "wayland-987",
+                     "COLUMNS": "140", "LINES": "24"}
+        with mock.patch.dict(os.environ, inherited):
             sid = self.start("80x12")
             sess = sessions.load(self.staging, sid)
             for scope in (["-g"], ["-t", "=lumen"]):
-                for name in ("DISPLAY", "WAYLAND_DISPLAY"):
+                for name in inherited:
                     _, out = sess.client.run(["show-environment", *scope, name])
                     self.assertNotIn(f"{name}=", out, (scope, name))
             self.assertEqual(sess.client.run(["show-options", "-gv", "update-environment"])[1]
                              .strip(), "")
-            # A native window, created by a client whose own env HAS the display.
+            # A native window, created by a client with all four overrides.
             probe = Path(sess.tmp) / "native.txt"
             rc_, _ = sess.client.run([
                 "new-window", "-d", "-t", "=lumen:", "-n", "native",
-                f"sh -c 'echo D=[${{DISPLAY-unset}}] W=[${{WAYLAND_DISPLAY-unset}}] > {probe}'"])
+                f"sh -c 'echo D=[${{DISPLAY-unset}}] W=[${{WAYLAND_DISPLAY-unset}}] "
+                f"C=[${{COLUMNS-unset}}] L=[${{LINES-unset}}] > {probe}'"])
             self.assertEqual(rc_, 0)
             self.wait_for(probe.exists, "the native window's probe")
-            self.assertEqual(probe.read_text().strip(), "D=[unset] W=[unset]")
+            self.assertEqual(probe.read_text().strip(), "D=[unset] W=[unset] C=[unset] L=[unset]")
 
     def test_control_dash_e_alone_does_not_reach_the_pane(self):
         """Why the PATH is pinned on the argv: tmux gives a pane its creating
@@ -1090,6 +1092,72 @@ class StandinPathTests(LiveCase):
 
 
 class AgentsDatasetTests(LiveCase):
+    def test_sitrep_toast_and_footer_follow_the_terminal_with_stdout_redirected(self):
+        """A native pane may inherit stale sizes. Textual draws on stderr and
+        reads stdin, including when stdout is redirected. Both startup and
+        SIGWINCH must measure that terminal."""
+        pane_environment = sessions.pane_environment
+
+        def fixture_environment(socket, home, python):
+            return {**pane_environment(socket, home, python),
+                    "AITASKS_LOCK_DIR": str(home.parent / "locks")}
+
+        def read_footer(sess):
+            rows = sessions.screen_rows(sess)
+            for index, row in enumerate(rows):
+                if "Next tab" in row:
+                    return tuple(rows[index:])
+            return ()
+
+        def capture_layout(stale, redirected, expected=None):
+            sess = sessions.start(self.staging, size=(99, 16), dataset="agents")
+            try:
+                sessions.setup(sess, "./ait lock --init")
+                sessions.setup(sess, "./.aitask-scripts/aitask_sitrep_todo.sh add "
+                               '--kind task --title "search results pagination" --ref t9 --group now')
+                # Inject after the harness has started; otherwise its isolation
+                # fix could hide a regression in the actual launcher.
+                env = "env COLUMNS=140 LINES=24" if stale else "env -u COLUMNS -u LINES"
+                output = Path(sess.project) / "stdout.txt"
+                command = f"{env} ./ait sitrep tui"
+                if redirected:
+                    command = f"test -t 0 && test -t 2 && {{ test ! -t 1 && {command}; }} > stdout.txt"
+                sessions.run(sess, command)
+                frame = sessions.wait(sess, text="Nothing new to harvest", timeout=30)
+                self.assertIn("Refreshed:", frame)
+                self.assertIn("1 checked, 1 changed", frame)
+                sessions.wait(sess, gone="Refreshed:", timeout=15)
+                self.assertEqual(sessions.pane_geometry(sess, sess.pane), (99, 16))
+                layouts = []
+                for width, height in ((99, 16), (117, 21)):
+                    if width != 99:
+                        rc_, out = sess.client.run(["resize-window", "-t", sess.pane,
+                                                    "-x", str(width), "-y", str(height)])
+                        self.assertEqual(rc_, 0, out)
+                        self.assertEqual(sessions.pane_geometry(sess, sess.pane), (width, height))
+                    target = None if expected is None else expected[len(layouts)]
+                    def reflowed():
+                        footer = read_footer(sess)
+                        if target is not None:
+                            return footer == target
+                        # The footer is docked at the bottom; after expanding
+                        # the pane it must have moved there and packed again.
+                        return (footer and footer[-1] and "Quit" in footer[0]
+                                and (not layouts or footer != layouts[-1]))
+                    self.wait_for(reflowed, f"footer at {width}x{height}")
+                    layouts.append(read_footer(sess))
+                if redirected:
+                    self.assertEqual(output.read_text(), "")
+                return layouts
+            finally:
+                sessions.stop(sess)
+
+        with mock.patch.object(sessions, "pane_environment", fixture_environment):
+            baseline = capture_layout(stale=False, redirected=False)
+            for stale, redirected in ((True, False), (True, True), (False, True)):
+                with self.subTest(stale=stale, redirected=redirected):
+                    capture_layout(stale, redirected, baseline)
+
     def test_the_real_minimonitor_lists_the_standin_agent(self):
         sid = self.value(self.ok("session", "start", "--size", "126x30", "--dataset", "agents",
                                  "--window", "agent-pick-14"), "SESSION")
@@ -1145,10 +1213,7 @@ class AgentsDatasetTests(LiveCase):
                   for line in out.splitlines() if line.startswith("STAGED:")}
         self.assertEqual(sorted(staged), sorted(scenes))
         # The startup harvest + refresh finished on the captured frame, and its
-        # toast is gone: the row tail the toast covers is visible again. Under
-        # this harness the toast can be clipped at the pane's right edge, so a
-        # wait on toast text alone could pass with the toast still on screen
-        # (t2539).
+        # toast is gone: the row tail the toast covers is visible again.
         sitrep = sx.svg_plain_text(staged["sitrep_window"].read_text(encoding="utf-8"))
         self.assertRegex(sitrep, r"refreshed \d\d:\d\d ok")
         self.assertIn("nothing to do now", sitrep)

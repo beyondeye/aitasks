@@ -33,4 +33,10 @@ fi
 # Check terminal capabilities (warn on incapable terminals)
 ait_warn_if_incapable_terminal
 
+# Rich reads these at console construction. A tmux split can leave exported
+# dimensions from the previous pane size, even when stdout is redirected.
+if [[ -t 2 || -t 0 ]]; then
+    unset COLUMNS LINES
+fi
+
 exec "$PYTHON" "$SCRIPT_DIR/sitrep_tui/sitrep_tui_app.py" "$@"

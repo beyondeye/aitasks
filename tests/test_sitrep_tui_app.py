@@ -65,6 +65,50 @@ IMPOSSIBLE = "2026-02-31T12:00:00Z"
 SIZE = (100, 16)
 
 
+@unittest.skipUnless(os.name == "posix", "POSIX terminal driver")
+class TerminalSizeTests(unittest.TestCase):
+    def setUp(self):
+        from textual.app import App
+        from textual.drivers.linux_driver import LinuxDriver
+
+        self.linux_driver = LinuxDriver
+        self.app = object.__new__(appmod.SitrepTuiApp)
+        with mock.patch.object(App, "get_driver_class", return_value=LinuxDriver):
+            driver_class = self.app.get_driver_class()
+        # Size detection needs no signal handlers or event loop.
+        self.driver = object.__new__(driver_class)
+
+    def test_output_terminal_is_measured_again_after_resize(self):
+        with mock.patch.object(os, "get_terminal_size",
+                               side_effect=[(99, 16), (117, 21)]) as measure:
+            self.assertEqual(self.driver._get_terminal_size(), (99, 16))
+            self.assertEqual(self.driver._get_terminal_size(), (117, 21))
+            self.assertEqual(measure.call_args_list, [mock.call(2), mock.call(2)])
+
+    def test_unavailable_or_empty_output_uses_input_terminal(self):
+        for invalid in (OSError("no tty"), (0, 16), (99, 0)):
+            with self.subTest(invalid=invalid), mock.patch.object(
+                    os, "get_terminal_size", side_effect=[invalid, (99, 16)]) as measure:
+                self.assertEqual(self.driver._get_terminal_size(), (99, 16))
+                self.assertEqual(measure.call_args_list, [mock.call(2), mock.call(0)])
+
+    def test_no_usable_terminal_uses_textual_fallback(self):
+        with mock.patch.object(os, "get_terminal_size", side_effect=OSError("no tty")), \
+                mock.patch.object(self.linux_driver, "_get_terminal_size",
+                                  return_value=(80, 24)) as fallback:
+            self.assertEqual(self.driver._get_terminal_size(), (80, 24))
+            fallback.assert_called_once_with()
+
+    def test_custom_driver_is_preserved(self):
+        from textual.app import App
+
+        class CustomDriver(self.linux_driver):
+            pass
+
+        with mock.patch.object(App, "get_driver_class", return_value=CustomDriver):
+            self.assertIs(self.app.get_driver_class(), CustomDriver)
+
+
 def _env(now: str = NOW) -> dict:
     env = dict(os.environ)
     env.pop("AITASK_SITREP_DIR", None)
