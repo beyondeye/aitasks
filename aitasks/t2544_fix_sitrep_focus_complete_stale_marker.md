@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: [t2520_2]
 issue_type: bug
@@ -15,7 +17,7 @@ anchor: 2416
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-15 12:09
-updated_at: 2026-12-18 13:04
+updated_at: 2026-12-18 13:05
 ---
 
 ## Origin
@@ -52,3 +54,5 @@ Order: t2520_2, then this task, then t2520_3 (enforced by `depends`).
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-18T11:05:05Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-18T11:23:38Z status=pass attempt=1 type=human
