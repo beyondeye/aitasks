@@ -146,9 +146,9 @@ Supported via WSL.
 <div class="row justify-content-center">
 <div class="col-lg-8">
 
+- **[v0.45.0: All your frozen agents in one place, Review a frozen agent before you drop it, and See who's waiting for your review](blog/v0450-all-your-frozen-agents-in-one-place-review-a-frozen-agent-before-you-drop/)** -- Dec 18, 2026
 - **[v0.44.0: Re-pick a task with its history, One filter for every minimonitor, and Lighter monitoring](blog/v0440-re-pick-a-task-with-its-history-one-filter-for-every-minimonitor-lighter-m/)** -- Dec 11, 2026
 - **[v0.43.0: See how your work fits together, Ask sitrep what to do next, and Choose which agent runs sitrep](blog/v0430-see-how-your-work-fits-together-ask-sitrep-what-to-do-next-choose-which-ag/)** -- Dec 1, 2026
-- **[v0.42.1: Sitrep tabs and badges, Screenshots the docs can regenerate, and Codex and OpenCode panes look right](blog/v0421-sitrep-tabs-and-badges-screenshots-the-docs-can-regenerate-codex-and-openc/)** -- Nov 23, 2026
 
 [All releases &rarr;](blog/)
 
