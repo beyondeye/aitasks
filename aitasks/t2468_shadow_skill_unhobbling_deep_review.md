@@ -3,14 +3,13 @@ priority: medium
 effort: high
 depends: []
 issue_type: refactor
-status: Implementing
+status: Ready
 labels: [shadow, skills, skill_optiomizations]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 children_to_implement: [t2468_1, t2468_2, t2468_3, t2468_4]
-assigned_to: dario-e@beyond-eye.com
 anchor: 2464
 created_at: 2026-12-09 09:14
 updated_at: 2026-12-18 13:13
