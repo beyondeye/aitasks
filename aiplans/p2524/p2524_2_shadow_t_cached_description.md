@@ -32,10 +32,18 @@ under that default (`e`), and under Claude via `E`.
 
 **`inputs <id> [--plan-draft <path> | --plan-capture [--partial]]`**
 - This is the one read the text is written from.
-- It prints `BASIS:<token>` and `PLAN_SOURCE:`, then the exact task description
-  and plan text it hashed, between delimiters. The shadow writes only from
-  these bytes ("paired facts from one fetch").
+- It prints `BASIS:<token>`, `RECORD:<token>` and `PLAN_SOURCE:`, then the
+  exact task description and plan text it hashed, between delimiters. The
+  shadow writes only from these bytes ("paired facts from one fetch").
 - `--plan-draft` accepts only a regular `.md` file.
+  - **When an externalized plan also exists**, the precedence does not change:
+    the file is used and `PLAN_SOURCE:file` is printed. `inputs` additionally
+    prints `DRAFT_STATUS:same|differs`, comparing the draft and the file with
+    the plan normalizer (the file's YAML header and ticked checkboxes do not
+    count). With no externalized plan the line is not printed. This is a
+    read-only report: nothing is stored and no draft is tracked. It compares
+    the live draft with the saved file only, and says nothing about what an
+    existing entry was built from.
 - `--plan-capture` reads the plan text **on stdin**. That text is the shadow's
   delimited capture segment, produced by the existing `round-preamble.md` §6
   rung 3 (`SHADOW_PLAN_CAPTURE_LINES` widening and the heading check). The
@@ -59,6 +67,23 @@ under that default (`e`), and under Claude via `E`.
      - `grammar`: the token is malformed;
      - `task`: the token's task id is not `<id>`;
      - `incarnation`: the token's `task_created_at` is not the live task's.
+
+  **"The existing record" in steps 3a-5 means a valid record of the live
+  incarnation.** A record from another incarnation (a reused child number still
+  on disk) reads `absent`: it contributes no `K`, triggers neither
+  `KEPT_COMPLETE` nor `KEPT_NEWER`, and is replaced. An unreadable record is
+  treated the same way: its evidence cannot be read, and a save is the way out
+  of that state.
+  3a. `KEPT_COMPLETE` (writes nothing) when the incoming basis is a **partial**
+     capture and the existing record's own basis plan is a `file`, a `draft`
+     or a **complete** capture, whatever that record's state. A summary built
+     from a complete source is never replaced by one built from a plan only
+     partly visible. The record keeps its text, its observations and its
+     verdict (for example `unknown` / `plan_unverifiable` after a partial
+     observation) until a comparable source arrives: an `observe` of a
+     complete capture, or a save from a draft or from the externalized file.
+     A partial capture is still saved over a `none` record, a partial-capture
+     record or an absent one: there it adds information.
   4. `KEPT_NEWER` (writes nothing) when the existing record is `fresh` against
      the live inputs computed under the lock, **and either** of these holds:
      - the incoming basis is not fresh;
@@ -81,24 +106,31 @@ under that default (`e`), and under Claude via `E`.
      The incoming basis's own staleness is preserved too: a stale basis is
      saved and reads stale.
 
-**`observe <id> --expect-basis <token> (--plan-draft <path> | --plan-capture [--partial])`**
+**`observe <id> --expect-record <token> (--plan-draft <path> | --plan-capture [--partial])`**
 - The shadow reports plan evidence that the filesystem cannot show:
   - a draft plan visible on the followed screen before it is externalized;
   - a later screen capture of a screen-only plan.
 
   The capture text arrives on stdin, as in `inputs`.
-- It applies the same `BAD_BASIS` checks (grammar, then task id, then
-  incarnation) to `--expect-basis`.
-- Under the lock, it refuses with `OBSERVE_SKIPPED:record_changed` unless the
-  stored basis still equals `--expect-basis`.
+- It checks `--expect-record` in this order: `BAD_RECORD:grammar`, then
+  `BAD_RECORD:task`, then `BAD_RECORD:incarnation`.
+- Under the lock it refuses with `OBSERVE_SKIPPED:no_record` when no record of
+  the live incarnation can be read, and with `OBSERVE_SKIPPED:record_changed`
+  unless the stored record's token still equals `--expect-record`. The token
+  changes on every evidence write, clears and confirmations included, so a
+  delayed observe from a stale read is skipped instead of confirming an old
+  capture.
+- **Producer rule (the store cannot check it):** read the record token
+  (`show` or `inputs`) **before** taking the capture or reading the draft that
+  is observed.
 - Then the new item is recorded as evidence. The helper normalizes captures
   with the capture normalizer below. It never regenerates the text.
   - A draft with the same path as a `draft` basis → `OBSERVE_UNCHANGED`. Code
     re-hashes that file anyway.
   - A complete capture whose digest equals a complete `capture` basis →
     `OBSERVE_CONFIRMED`. The latest screen look shows the basis is current, so
-    any stored capture observation is cleared; if there was none, nothing is
-    written.
+    any stored capture observation is cleared. The record is written in both
+    cases, with a new revision, even when there was no observation to clear.
   - Anything else replaces the stored observation of that kind
     (`OBSERVED:<kind>`). The verdict table below decides what it means.
 
@@ -106,8 +138,8 @@ under that default (`e`), and under Claude via `E`.
 - Prints `STATE:<fresh|stale|unknown|absent>`.
 - Prints one `REASON:<code>` per established reason. Every reason is kept; the
   first match does not hide the others.
-- Then `GENERATED_AT:`, `PRODUCER:`, `PLAN_SOURCE:`, `BASIS:`, and finally
-  `TEXT:` lines.
+- Then `GENERATED_AT:`, `PRODUCER:`, `PLAN_SOURCE:`, `BASIS:`, `RECORD:`, and
+  finally `TEXT:` lines.
 
 **`prune <id>`**
 - Called at archival. Mirrors the scratchpad prune: an early exit before the
@@ -180,16 +212,27 @@ applies, with one line saying the new save failed.
 
 **Refusals are respected, never bypassed:**
 - `ARCHIVED`: say the task was archived and the description was not kept.
-- `BAD_BASIS:task` / `BAD_BASIS:incarnation`: say the id now names a different
+- `BAD_BASIS:task` / `BAD_BASIS:incarnation`, and `observe`'s
+  `BAD_RECORD:task` / `BAD_RECORD:incarnation`: say the id now names a different
   task, print no generated text (it may describe another incarnation), and
   offer `>tr`.
+- `KEPT_COMPLETE`: handled like `KEPT_NEWER`. Show the kept record (readback
+  rule), plus one line: "the plan is only partly visible, so the description
+  built from the complete plan is kept. Bring the whole plan on screen, or
+  wait until it is saved, and `>tr` again".
+- `OBSERVE_SKIPPED:no_record`: there is no entry, so the no-entry path below
+  applies.
 
 - **Any existing entry, whatever its state (fresh, stale or unknown):**
   - **Plan check.** Run this when no externalized plan exists and the recorded
     plan source is `none` or `capture`, or the record carries a capture
-    observation. Run the existing plan-source ladder (`round-preamble.md` §6):
-    exactly one draft path on the deep capture, else the delimited on-screen
-    plan. Then call `observe --expect-basis <BASIS>` when the ladder found:
+    observation. **First read the record token**: the `RECORD:` line of the
+    `show` that runs **before** the ladder takes its capture or reads its
+    draft (evidence gathered before that read could predate an observation the
+    token already includes). Then run the existing plan-source ladder
+    (`round-preamble.md` §6): exactly one draft path on the deep capture, else
+    the delimited on-screen plan. Then call `observe --expect-record <RECORD>`
+    when the ladder found:
     - any plan, for a `none` record;
     - a draft file, for a `capture` record;
     - a delimited capture, for a `capture` record. It goes on stdin, plus
@@ -233,6 +276,25 @@ applies, with one line saying the new save failed.
     plus `--partial` when the heading check failed.
   - **The ladder found nothing:** pass no flag. `inputs` reuses a known draft
     that still exists (`known=yes`).
+  - **A revision is being drafted (targeted check in `task-summarize.md`):**
+    when the ladder reached rung 2 (exactly one draft path) and `inputs
+    --plan-draft <path>` answers `PLAN_SOURCE:file` with
+    `DRAFT_STATUS:differs`, the saved plan is being revised on screen.
+    `DRAFT_STATUS` compares the live draft with the saved file only; it says
+    nothing about what an existing entry was built from, so **it never
+    relabels the entry**.
+    - Existing entry: print it under the source and the state `show` reports,
+      unchanged (for example `PLAN_SOURCE:none` / `stale` / `plan_appeared`).
+      Add a **separate** warning line: "a revised plan is being drafted on the
+      followed screen; refresh is deferred until it is saved — `>tr` again
+      then". On `>tr`, **defer**: do not regenerate and do not save.
+    - No entry: generate and save from the `inputs` bytes (the saved plan,
+      which the board and the monitor track). The new record's source is
+      `file`, so printing it as `show` reports it is accurate. Add the same
+      separate warning.
+
+    Only this check is added: the store's source precedence is unchanged, and
+    no draft is tracked between calls.
   - **`inputs` reports `KNOWN_PLAN_UNAVAILABLE:<kind>` while an entry exists:**
     the plan the saved description was built from cannot be re-read (a capture
     that scrolled away, or a draft that is gone). **Do not regenerate and do
@@ -331,17 +393,34 @@ Files:
   sequential CLI calls standing in for the two writers, no live race
   needed):
   1. a fresh C1 record exists;
-  2. the shadow's `>tr` reads `show` (basis C1) and captures C2;
+  2. the shadow's `>tr` reads `show` (record token T0 of the C1 record) and
+     captures C2;
   3. another writer then follows the same direct-refresh path: it runs
-     `observe` C3 against the C1 basis, then saves a C3-based record. The
+     `observe` C3 with T0, then saves a C3-based record. The
      fixture asserts `show` returns `fresh` with basis C3 before going on.
      Without that observe, the C3 save would itself get `KEPT_NEWER`;
-  4. the shadow's `observe` C2 `--expect-basis <C1 basis>` gets
+  4. the shadow's `observe` C2 `--expect-record` T0 gets
      `OBSERVE_SKIPPED:record_changed`.
 
   The shadow runs no further `observe`, `inputs` or `save`. It prints the
   C3 record. `show` returns the C3 record, byte-identical and `fresh`, with
   no C2 observation on it;
+- **revision being drafted (fixtures with both plans: an externalized plan
+  and a differing draft on the followed screen):**
+  - a cached `PLAN_SOURCE:none` entry: `>t` and `>tr` print it with source
+    `none` and the state `show` reports, never "based on the saved plan". The
+    separate "revised plan is being drafted" warning is present, `>tr` saves
+    nothing, and `show` is byte-identical;
+  - a cached `file` entry: the same deferral and warning, with source `file`;
+  - no entry: `>t` saves from the saved plan (`PLAN_SOURCE:file`) and prints
+    the warning;
+  - control, `DRAFT_STATUS:same` (the draft equals the saved plan): no
+    warning, and `>tr` saves normally;
+- **partial refresh kept:** a fresh complete-capture record, then a partial
+  capture on screen and `>tr`: the plan check observes it (`unknown` /
+  `plan_unverifiable`), `save` answers `KEPT_COMPLETE`, and the shadow prints
+  the kept record with the "only partly visible" line. `show` is
+  byte-identical;
 - **scrolled-out plan:** after step 1 above, scroll the plan out of the
   capture window (enough later output), then `>tr`. The ladder finds nothing,
   and `inputs` reports `KNOWN_PLAN_UNAVAILABLE:capture`. The shadow keeps the

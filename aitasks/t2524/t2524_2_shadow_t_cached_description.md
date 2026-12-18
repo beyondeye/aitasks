@@ -39,18 +39,30 @@ commit. The project's default shadow is Codex (`codeagent_config.json`:
   transiently (exit 3/4, TOO_LARGE after one shortened retry, no structured
   output) AND the readback has no usable entry, print the generated text
   labelled "Not saved — <reason>". Refusals (ARCHIVED, BAD_BASIS:task /
-  incarnation) are respected: no generated text.
+  incarnation, observe's BAD_RECORD:task / incarnation) are respected: no
+  generated text. KEPT_COMPLETE (a partial capture never replaces a summary
+  built from a complete source) is handled like KEPT_NEWER, with a line that
+  the plan is only partly visible.
 - **Existing entry (any state):** plan check — when no externalized plan exists
   and the recorded source is `none`/`capture` or a capture observation exists,
-  run the `round-preamble.md` §6 ladder and `observe --expect-basis` with what
-  it found (nothing found → call nothing). Never regenerate. Read back, print,
+  read the `RECORD:` token from `show` FIRST, then run the
+  `round-preamble.md` §6 ladder and `observe --expect-record <RECORD>` with
+  what it found (nothing found → call nothing; `OBSERVE_SKIPPED:no_record` →
+  no-entry path). Never regenerate. Read back, print,
   add the live progress paragraph, offer `>tr`.
 - **No entry, or `>tr`:** capture once to a temp file used for both `observe`
   and `inputs`. On `>tr` for an existing entry run the plan check first; on
   `OBSERVE_SKIPPED:record_changed` end the attempt (no retry, no inputs/save)
   and show the winning record. Then `inputs` (rung 1 no flag, rung 2
   `--plan-draft`, rung 3 `--plan-capture` on stdin [+ `--partial`], nothing
-  found → no flag). On `KNOWN_PLAN_UNAVAILABLE` with an existing entry: keep
+  found → no flag). **Revision being drafted** (targeted `task-summarize.md`
+  check): rung 2 found one draft and `inputs --plan-draft` answers
+  `PLAN_SOURCE:file` + `DRAFT_STATUS:differs` → keep an existing entry under
+  the source `show` reports (never relabel it), add a separate "a revised plan
+  is being drafted; refresh deferred until it is saved" warning, and on `>tr`
+  do not regenerate or save; with no entry, save from the saved plan with the
+  same warning. Fixtures with both plans, including a cached
+  `PLAN_SOURCE:none` entry (see the plan). On `KNOWN_PLAN_UNAVAILABLE` with an existing entry: keep
   it, no save, say the plan is not visible from here. Otherwise write the
   paragraphs only from the `inputs` output, `save --basis`, read back.
 - The "roughly how far along" paragraph is never saved; it is generated live.
