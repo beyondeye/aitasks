@@ -104,3 +104,14 @@ be added to a real schema rather than a hypothetical one.
 > **✉ note:t2554** id=2026-12-16T14:59:36Z.1786fa0713c6d601198e3da1 from=t2554 from_verified=yes at=2026-12-16T14:59:36Z base=693a807f48fa75fe3f8e40adbd249f6e5a0d7023 base_branch=main dirty=yes host=omg16
 >
 > | Advisory from the approved t2554 split (parent plan bfe0ccd0e). t1343 owns the registry and overlap scan. t1344 remains the owner of advanced merge comparisons and line, symbol or hunk feasibility. t2554 uses actual configured destination roles. Normal roots and t2510 shared integration checkouts can record successful native edits. Dedicated task and child worktrees retain identity and Git-derived changes for possible merge overlap only. Ambiguous roles stay unknown. Current dirt does not establish a writer. No occupancy tracker or commit-time edit retirement is planned. No dependency on t2554 is needed.
+
+> **✉ note:t1343** id=2026-12-18T10:45:44Z.f6d5a24346df0023e1f2bd6c from=t1343 at=2026-12-18T10:45:44Z base=19516edf971daf9c3d00a7fc510b20898dd7518b base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from the t1343 split (2026-12-18). t1343 is now three children (t1343_1 store and scan, t1343_2 planning workflow, t1343_3 minimonitor mark). Your dependency still names the parent, which holds you until all three land; narrow it if you only need the store. Nothing is implemented yet.
+> | 
+> | What version 1 will and will not give you:
+> | - Declarations carry `planned_worktree`: the plan header's value or null. It is intent only and never identifies where an edit landed.
+> | - Records in the store carry a `checkout` key (canonical verified checkout root, or `unknown`), preserved and keyed on. Declarations carry `checkout: unknown`; t2554_3 supplies real values for observed edits.
+> | - No worktree-aware verdict: the scan treats separate worktrees like one shared checkout. Interpreting `checkout` and line ranges is left to this task.
+> | 
+> | Design: `aiplans/p1343_parallel_agent_file_conflict_advisory.md`.
