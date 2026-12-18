@@ -96,3 +96,5 @@ one slice of it. The rules every slice must respect:
 > | - ensure never repairs, prunes or adopts; REFUSED codes: CHANGED LANDING ELSEWHERE STALE LOCKED MAIN UNSAFE BRANCH_EXISTS BRANCH_MISSING PATH_EXISTS BASE_MISSING.
 > | - active-children/final-status: any unreadable child dir/file/plan -> exit 1, nothing printed.
 > | Full grammar: the header of .aitask-scripts/aitask_integration.sh and the Final Implementation Notes of aiplans/archived/p2510/p2510_2_*.md.
+
+> **👁 note:read** id=2026-12-18T05:53:09Z.55bf3350c1b80ca16a8750e1 by=t2510_3 at=2026-12-18T05:53:09Z mode=explicit ids=2026-12-17T19:45:18Z.f7a767be8d0b287806aed94c
