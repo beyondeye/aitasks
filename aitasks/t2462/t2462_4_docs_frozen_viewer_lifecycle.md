@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2462
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-09 12:55
-updated_at: 2026-12-18 00:25
+updated_at: 2026-12-18 13:08
 ---
 
 ## Context
@@ -81,3 +82,8 @@ This is the last child of t2462. It documents the viewer lifecycle and the `F` d
 > | paragraph in website/content/docs/tuis/frozenagent/how-to.md.
 
 > **👁 note:read** id=2026-12-17T22:24:42Z.818ee3ba2362bba7b04866dc by=t2462_4 at=2026-12-17T22:24:42Z mode=explicit ids=2026-12-15T08:06:28Z.f550b372c089c6c0dbf9c164,2026-12-16T10:50:29Z.e52d835f59d70c1aed852f27
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-18T11:08:35Z status=pass attempt=1 type=human
