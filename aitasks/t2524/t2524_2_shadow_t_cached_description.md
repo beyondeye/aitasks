@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2524
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-17 09:52
-updated_at: 2026-12-21 12:45
+updated_at: 2026-12-21 18:11
 ---
 
 ## Context
@@ -108,3 +109,8 @@ scrolled-out plan kept; missing draft through `>t`/`>tr`; first-save failure
 with a held lock and a read-only store; archive between inputs and save.
 If the Codex run cannot save, name the `E` → Claude route in the surface hints
 and create a follow-up task for the Codex gap.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-21T16:11:20Z status=pass attempt=1 type=human
