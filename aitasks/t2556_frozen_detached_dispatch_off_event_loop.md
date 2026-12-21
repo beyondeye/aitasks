@@ -12,8 +12,9 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2462
 followup_kind: review_finding
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-16 12:10
-updated_at: 2026-12-16 18:16
+updated_at: 2026-12-21 16:55
 ---
 
 ## Problem
@@ -53,3 +54,8 @@ drop) also calls sync `tmux_run` from UI handlers.
   FleetBatchTests) and the drop tests (`tests/test_monitor_frozen_filter.py`,
   `tests/test_pick_frozen_drop.py`) keep passing.
 - `bash tests/test_frozen_fleet_batch_live.sh` still passes.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-21T14:55:14Z status=pass attempt=1 type=human
