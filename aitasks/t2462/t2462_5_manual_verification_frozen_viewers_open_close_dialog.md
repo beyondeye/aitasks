@@ -3,14 +3,15 @@ priority: medium
 effort: medium
 depends: [t2462_4]
 issue_type: manual_verification
-status: Ready
+status: Implementing
 labels: [verification, manual]
-verifies: [2462_1, 2462_2, 2462_3, 2462_4]
+verifies: [t2462_1, t2462_2, t2462_3, t2462_4]
 premise_baseline: 96ac873599d6ce453c2a1b36669f0fe27d8a4626 @ 2026-12-09 13:01
+assigned_to: dario-e@beyond-eye.com
 anchor: 2462
 followup_kind: manual_verification
 created_at: 2026-12-09 13:01
-updated_at: 2026-12-09 13:01
+updated_at: 2026-12-21 12:43
 ---
 
 ## Manual Verification Task
