@@ -60,3 +60,10 @@ archived; Defer is allowed but creates a carry-over task.
 > | Automated coverage already exists: tests/test_frozen_close_live.sh case 4c (a real viewer, `q` via send-keys, reconcile prints KEEP:<id>|pane_gone) and QuitClosesStandinTests in tests/test_frozenagent_app.py.
 
 > **👁 note:read** id=2026-12-21T10:43:35Z.75796f318edf31c49a565edd by=t2462_5 at=2026-12-21T10:43:35Z mode=explicit ids=2026-12-15T08:06:35Z.164402f624f68de2fde20748
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:workflow_done** run=2026-12-21T14:15:36Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_7a3e13b602fa5ba0
