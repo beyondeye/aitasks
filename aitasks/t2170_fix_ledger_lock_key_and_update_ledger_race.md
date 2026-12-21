@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-10-30 12:32
-updated_at: 2026-12-18 00:41
+updated_at: 2026-12-21 17:16
 ---
 
 ## Origin
@@ -58,3 +59,8 @@ ledger locks itself.
   read-modify-write, in nested scopes, and preserve the ledger sections when
   `--desc`/`--desc-file` is given, unless an explicit flag opts out.
 - Add a test that appends a note concurrently with an update.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-21T15:16:31Z status=pass attempt=1 type=human
