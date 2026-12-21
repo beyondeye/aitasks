@@ -121,3 +121,5 @@ the full test matrix and the two inline post-phase risk mitigations
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-18T05:43:04Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-21T10:01:38Z status=pass attempt=1 type=human
