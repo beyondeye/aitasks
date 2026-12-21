@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2503
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-15 09:43
-updated_at: 2026-12-21 17:10
+updated_at: 2026-12-21 19:15
 ---
 
 ## Context
@@ -112,3 +113,8 @@ bash tests/run_all_python_tests.sh        # read only the final verdict line
 
 Also on the real repo: with a fresh `AIT_TRAIL_CACHE_DIR` for each run, the
 sorted trail owner records must be identical before and after the change.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-21T17:15:30Z status=pass attempt=1 type=human
