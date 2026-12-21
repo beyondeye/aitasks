@@ -1,0 +1,53 @@
+---
+priority: medium-high
+effort: high
+depends: []
+issue_type: enhancement
+status: Ready
+labels: [sitrep, ui, skills]
+gates: [risk_evaluated]
+anchor: 2584
+created_at: 2026-12-21 16:43
+updated_at: 2026-12-21 16:43
+---
+
+## Problem and outcome
+
+Sitrep has two panes and many useful operations. Even with the next-action advisor, the user must translate a goal into a sequence of shortcuts, choose a pane, track what the agent did and ask again after each step. For example, a stale trail watch can say “nothing to do now” on its row while the agent recommends reviewing the trail. The TUI's `a` asks a question, `v` sends `>a`, `N` asks for pick advice and `p` launches or switches to work.
+
+Redesign the TUI and sitrep agent around user goals. Someone should be able to start, pause, resume and finish ordinary work without memorizing codes or stitching the panes together. Keep direct access for experienced users. Split this parent into independently verifiable children during planning.
+
+## Interaction model
+
+- Start with an inventory of existing TUI actions, agent codes and plain-language requests. Map each to its goal, target, scope, effects, confirmation and result. Identify real duplicates and preserve distinctions such as one item vs a batch, advice vs launch and checking freshness vs rewriting content.
+- Show one primary next action with its target, short reason and a direct way to start it. Keep the list-wide recommendation distinct from the action for the selected item. Expose alternatives through contextual actions and help. Shorten the startup greeting, retain the full menu on demand, existing shortcuts, remappings, plain-language use and detailed views. Decide layout during planning, including small panes.
+- Reuse the TUI's existing actions and guarded agent requests. Make it clear where an answer is needed. Keep the selected workflow and target while the agent works. After a result, re-read current evidence, show what changed and offer the next relevant action or a clear end state. A submitted request alone proves only submission. Handle cancellations, busy or absent agents, ambiguous delivery, stale targets, unknown evidence and interrupted work without duplicating requests or claiming completion.
+- Share deterministic facts and action eligibility between list rows, details, startup and agent advice. The agent explains and prioritizes where judgement is needed. A healthy watch may say to wait, a stale one should offer review, and an unreadable one should offer a way to check. Preserve explicit user initiation, existing confirmation boundaries, fresh reads and guarded writes.
+
+## Workflows to cover
+
+1. **Catch up.** Guide collection and refresh, wrap-up triage, exceptional output and watch updates. Route to the appropriate existing operation (`r`, `>t`, `>c`, `>tr`). Make the scope visible before a batch. Keep corpus inspection available for advanced use.
+2. **Process frozen agents.** Integrate the guided workflow of t2584 and its existing `>a` review. Reuse its independent statuses, next action and distinction between drop eligibility and finished processing. Follow the current freeze through review and pending decisions. Avoid duplicating linked triage or inferring that a drop is safe.
+3. **Recover interrupted work.** Connect the recovery list, evidence, recommended resume order and explicit launch. Distinguish a resumable task from a lock needing investigation or an unverified state.
+4. **Organize work.** Give the user one entry to update directions and situation text (`>d`, `>w`). Let the current evidence determine the necessary steps. Clearly distinguish revising one account from regrouping or re-ranking the entire list. Show proposed changes before confirmation and recheck afterwards.
+5. **Choose next task.** Connect list advice (`>n`), pick advice (`>p`), existing direction order, blockers, roadmap and parent-specific sibling checks (`>ns`). Let users go straight to task selection. Keep launching or switching to a task an explicit action.
+
+Keep “Ask about this” available in context throughout. The layout and shortcut count are open design choices.
+
+## Coordination and sequence
+
+- **t2584 is the first example.** It owns the frozen-agent workflow, status evidence and drop surfaces. This task owns the common interaction and the other workflows. Planning can proceed in parallel. Check its latest plan and children before implementing shared UI or integration, and use its shipped behavior as the starting point. Account for t2583's header layout.
+- Coordinate with t2470 on eligibility and advisor rules (sitrep items 3 and 4), procedure extraction and menus. Reuse whichever helpers land first. Its broader trail and skill refactoring stands independently.
+- t2525_2 and t2525_4 own pending priority questions, task assessments and sweeps. Where available, surface those operations under Catch up and in task context with the existing confirmation flow. The priority model belongs to t2525.
+- t2529–t2534 and t2545 concern focused-review internals. Consume their observable state when available. Keep performance work (t2492), shortcut fixes and existing manual checks independently verifiable.
+- Suggested order after inventory and t2584 alignment starts with shared action rules and contextual presentation, direction updates, catch-up, recovery and picking. Revisit the split in planning.
+
+## Acceptance and verification
+
+- Walk through all five goals from the normal sitrep window. Record before/after steps, pane switches and codes the user has to remember. Demonstrate the next action after a result without requiring another `>n`. Show how to resume after interruption and how to reach advanced actions.
+- Exercise stale and healthy watches, failed reads, batch vs single-item scope, a frozen capture eligible to drop with review pending, and a blocked task. Verify consistent advice across panes for the same evidence and scope, with no automatic launch, drop or unconfirmed write.
+- Cover request parity, remapped shortcuts, standalone TUI and agent use, and narrow layouts. Add targeted regression checks and a live two-pane walkthrough. Update user docs, framework docs and applicable skill variants, tests and goldens.
+
+## Starting points
+
+Read `aidocs/framework/sitrep.md`, `aidocs/framework/tui_conventions.md`, `.aitask-scripts/sitrep_tui/` (model, actions, requests and app), `.claude/skills/aitask-sitrep/SKILL.md.j2` and `website/content/docs/tuis/sitrep/`. See t2391 for the original list advisor and t2211 for the two-pane design.
