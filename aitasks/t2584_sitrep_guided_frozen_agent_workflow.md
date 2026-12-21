@@ -133,3 +133,12 @@ child tasks during planning.**
 - `t2583` (sitrep TUI header layout): independent, but both touch
   `sitrep_tui_app.py` `compose()`/CSS, so do the layout first or rebase onto
   it.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2590** id=2026-12-21T14:43:53Z.a0884038ae51d0264992f9d6 from=t2590 at=2026-12-21T14:43:53Z base=b5abe3ffbd6036f8f2aa373ef757f08e45a898fb base_branch=main dirty=yes host=omg16
+>
+> | Advisory cross-reference to t2590 (sitrep guided TUI and agent workflow redesign), grouped under t2584 on the board. The user identified command and pane switching as a motivation for this work. The broader redesign treats t2584 as its first example and will reuse its frozen-agent workflow and status evidence.
+> | 
+> | The interaction t2590 aims to reuse is one visible next action with a reason and a direct way to start it, keeping the same agent selected and reassessing after an actual result. For example, a partial review could offer Resume review through the existing >a path, then show any remaining decisions. The distinction between drop eligibility and finished processing matters throughout. t2590 owns the wider changes to catch-up, recovery, directions, picking and shared guidance. This is context for planning and leaves the open design choices with t2584.
