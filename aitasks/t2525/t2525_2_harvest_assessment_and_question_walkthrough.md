@@ -124,3 +124,7 @@ through the pending priority questions:
 > | - Exit codes: 3 `LOCK_BUSY`, 4 write error; both wrote nothing.
 > | 
 > | This is advisory context from t2524_1's review, written against 78d1c6e6d. Check the aidocs page rather than this summary for the exact rules.
+
+> **✉ note:t2590** id=2026-12-21T14:44:14Z.411bd65b8c65ac062b9c8300 from=t2590 at=2026-12-21T14:44:14Z base=b5abe3ffbd6036f8f2aa373ef757f08e45a898fb base_branch=main dirty=yes host=omg16
+>
+> | Advisory cross-reference to t2590 (sitrep guided TUI and agent workflow redesign). It anticipates showing pending priority decisions in Catch up, using your existing planned walk-through as the action. A user could enter it from a pending item and, after stopping, see which questions remain. Your task owns the question shape, assessment ordering, shortcut and confirm-to-apply behavior. The redesign aims to reuse those decisions and make the action discoverable without memorizing the shortcut.
