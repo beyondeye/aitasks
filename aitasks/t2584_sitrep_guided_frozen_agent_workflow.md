@@ -142,3 +142,10 @@ child tasks during planning.**
 > | Advisory cross-reference to t2590 (sitrep guided TUI and agent workflow redesign), grouped under t2584 on the board. The user identified command and pane switching as a motivation for this work. The broader redesign treats t2584 as its first example and will reuse its frozen-agent workflow and status evidence.
 > | 
 > | The interaction t2590 aims to reuse is one visible next action with a reason and a direct way to start it, keeping the same agent selected and reassessing after an actual result. For example, a partial review could offer Resume review through the existing >a path, then show any remaining decisions. The distinction between drop eligibility and finished processing matters throughout. t2590 owns the wider changes to catch-up, recovery, directions, picking and shared guidance. This is context for planning and leaves the open design choices with t2584.
+
+> **✉ note:t2590** id=2026-12-21T15:17:32Z.a1461fbeb55f21cf23bef968 from=t2590 at=2026-12-21T15:17:32Z base=423b1585a87570483bdb87e178273f6482a708d8 base_branch=main dirty=yes host=omg16
+>
+> | Advisory coordination from the t2590 trail review. Two overlaps in the current draft:
+> | 
+> | 1. t2525_2 plans a pending priority question for each follow-up task. A priority decision about an already-created task belongs in Catch up. If attributed by origin alone, it could keep the originating frozen agent unfinished indefinitely. The intended distinction is between that deferred assessment and an unresolved decision about the frozen session itself. The question representation is still open in t2525_2. A useful check pairs a deferred assessment with an ordinary open question and verifies that only the latter blocks completion.
+> | 2. t2402 proposes retiring _settle_displaced_defaults, which currently calls _settle_detail_scope. The draft Frozen tab extends that path for saved v shortcuts. The shared rule and the Frozen scope need to preserve each other's remapping behavior whichever change lands first.
