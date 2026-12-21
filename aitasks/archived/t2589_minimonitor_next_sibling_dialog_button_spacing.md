@@ -126,3 +126,7 @@ will be killed" line.
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2589/risk_evaluated_2026-12-21T15:40:55Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-21T15:42:06Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_bb0f968eb3fd08f6
