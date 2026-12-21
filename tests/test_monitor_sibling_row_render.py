@@ -39,6 +39,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 sys.path.insert(0, str(SCRIPTS_DIR / "lib"))
 
 from textual.app import App  # noqa: E402
+from textual.widgets import Checkbox  # noqa: E402
 
 from followup_kinds import FOLLOWUP_KINDS, UNKNOWN_GLYPH  # noqa: E402
 from monitor.monitor_shared import (  # noqa: E402
@@ -238,46 +239,98 @@ class NarrowSiblingDialogHeightTests(unittest.TestCase):
     A dialog pinned at 90% of the pane was mostly blank on a tall minimonitor
     pane (54 rows at 40x61 for two lines of content), and the cap must still
     keep every control inside the dialog on a short pane, where the body
-    scroll gives up rows first."""
+    scroll gives up rows first.
 
-    #: Generous: plain content measures 13 rows and frozen content 19 at 40x61.
+    The buttons sit one blank row below the dock content above them. That row
+    is paid for by the dialog's height cap: under a smaller cap the spacer made
+    the body overlap the dock on panes shorter than 16 rows, which the short
+    sizes below reproduce."""
+
+    #: Generous: plain content measures 14 rows and frozen content 20 at 40x61.
     TALL_PANE_MAX_ROWS = 25
 
-    def _regions(self, size: tuple[int, int], frozen: bool):
+    #: Short and narrow panes, including the ones where a too-small height
+    #: budget made the body overlap the dock (40x14, 36x15, 32x15).
+    SHORT_SIZES = ((40, 14), (36, 15), (32, 15), (36, 16), (40, 15),
+                   (40, 16), (40, 20), (36, 20), (32, 20))
+
+    #: (frozen, drop ticked): plain, frozen, and frozen with the drop ticked
+    #: (its detail line changes text).
+    VARIANTS = ((False, False), (True, False), (True, True))
+
+    def _regions(self, size: tuple[int, int], frozen: bool,
+                 tick: bool = False) -> dict:
         async def run():
             host = _NarrowSiblingHost(frozen)
             async with host.run_test(size=size) as pilot:
                 await pilot.pause()
                 screen = host.screen
-                dialog = screen.query_one("#next-sib-dialog").region
+                if tick:
+                    screen.query_one("#next-sib-drop", Checkbox).value = True
+                    await pilot.pause()
                 body = screen.query_one("#next-sib-body").region
-                dock = screen.query_one("#next-sib-bottom-dock").region
-                controls = [(repr(w), w.region)
-                            for w in screen.query("Button, Checkbox")]
-                return dialog, body, dock, controls
+                # The widget directly above the buttons in the dock, or the
+                # body when the dock holds nothing else.
+                above = body
+                for selector in ("#next-sib-drop-detail", "#next-sib-status"):
+                    found = screen.query(selector)
+                    if found:
+                        above = found.first().region
+                        break
+                return {
+                    "dialog": screen.query_one("#next-sib-dialog").region,
+                    "body": body,
+                    "dock": screen.query_one("#next-sib-bottom-dock").region,
+                    "controls": [(repr(w), w.region)
+                                 for w in screen.query("Button, Checkbox")],
+                    "pick": screen.query_one("#btn-pick-suggested").region,
+                    "above": above,
+                }
 
         return asyncio.run(run())
 
     def test_tall_pane_dialog_fits_its_content(self) -> None:
         for frozen in (False, True):
             with self.subTest(frozen=frozen):
-                dialog, _body, _dock, _controls = self._regions((40, 61), frozen)
+                dialog = self._regions((40, 61), frozen)["dialog"]
                 self.assertLess(dialog.height, self.TALL_PANE_MAX_ROWS,
                                 f"dialog is {dialog.height} rows on a 61-row pane")
 
     def test_short_pane_keeps_every_control_inside(self) -> None:
-        for size in ((40, 16), (40, 20)):
-            for frozen in (False, True):
-                with self.subTest(size=size, frozen=frozen):
-                    dialog, body, dock, controls = self._regions(size, frozen)
-                    self.assertEqual(len(controls), 4 if frozen else 3)
-                    for name, r in controls:
+        for size in self.SHORT_SIZES:
+            for frozen, tick in self.VARIANTS:
+                with self.subTest(size=size, frozen=frozen, tick=tick):
+                    r = self._regions(size, frozen, tick)
+                    dialog = r["dialog"]
+                    self.assertEqual(len(r["controls"]), 4 if frozen else 3)
+                    for name, c in r["controls"]:
                         self.assertTrue(
-                            dialog.x <= r.x and r.right <= dialog.right
-                            and dialog.y <= r.y and r.bottom <= dialog.bottom,
-                            f"{name} {r} outside {dialog}")
-                    self.assertFalse(body.overlaps(dock),
-                                     f"body {body} overlaps dock {dock}")
+                            dialog.x <= c.x and c.right <= dialog.right
+                            and dialog.y <= c.y and c.bottom <= dialog.bottom,
+                            f"{name} {c} outside {dialog}")
+                    self.assertFalse(r["body"].overlaps(r["dock"]),
+                                     f"body {r['body']} overlaps dock {r['dock']}")
+
+    def test_blank_row_separates_buttons_from_content(self) -> None:
+        for size in ((40, 16), (40, 20), (40, 61)):
+            for frozen, tick in self.VARIANTS:
+                with self.subTest(size=size, frozen=frozen, tick=tick):
+                    r = self._regions(size, frozen, tick)
+                    # `bottom` is exclusive: the first button starting one
+                    # row past it leaves exactly one blank row between them.
+                    self.assertEqual(
+                        r["pick"].y, r["above"].bottom + 1,
+                        f"first button {r['pick']} vs content above {r['above']}")
+                    self.assertGreaterEqual(r["pick"].y, r["body"].bottom,
+                                            "buttons start inside the body")
+
+    def test_tight_frozen_pane_keeps_the_body_floor(self) -> None:
+        # 40x16 with a frozen agent is where the spacer's row is tightest: the
+        # height cap must leave the body its 3-row floor beside the 8-row dock.
+        for tick in (False, True):
+            with self.subTest(tick=tick):
+                body = self._regions((40, 16), True, tick)["body"]
+                self.assertGreaterEqual(body.height, 3, f"body {body}")
 
 
 def _strip_markup(text: str) -> str:

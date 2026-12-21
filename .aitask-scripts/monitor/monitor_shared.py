@@ -4014,18 +4014,28 @@ class NextSiblingDialog(ModalScreen):
        BODY / DOCK model as TaskPickConfirmDialog.narrow. The header is the
        dialog's border title; the Current / Suggested lines, the frozen target
        and its badge are a focusable body scroll; the status line, the drop box
-       and three borderless one-row buttons are ONE docked wrapper (t1563) of
-       at most 7 rows. Before t2528 the flow-laid dialog was 28 rows tall and
-       clipped its own buttons at 40x20.
+       and three borderless one-row buttons are ONE docked wrapper (t1563).
+       The first button sits one blank row below whatever precedes it (the
+       status line, or the drop box and its detail). With a frozen agent the
+       dock is 8 rows at 40 columns, more on narrower panes, where the status
+       and detail wrap (9 measured at 36 and 32 columns). Before t2528 the
+       flow-laid dialog was 28 rows tall and clipped its own buttons at 40x20.
 
-       The dialog is sized to its content and capped at 90% of the pane: it
+       The dialog is sized to its content and capped at 95% of the pane: it
        grows to fit the body plus the dock, and only when the cap binds does
        the body scroll give up rows (down to its min-height), so the docked
        controls stay inside on a short pane. Do not pin the dialog height (a
        fixed `height: 90%` with a `1fr` body): a tall pane then shows a 54-row
-       box around two lines of content. */
+       box around two lines of content.
+
+       The 95% cap pays for the blank row above the buttons. At 40x16 with a
+       frozen agent it leaves 11 content rows: dock 8, body 3 (its floor).
+       Under a 90% cap the spacer left too little height, and the body
+       overlapped the dock on panes shorter than 16 rows. Lowering the body's
+       min-height does not fix that, because the shortfall is in the height
+       budget, not the floor. */
     NextSiblingDialog.narrow #next-sib-dialog {
-        width: 90%; min-width: 30; height: auto; max-height: 90%;
+        width: 90%; min-width: 30; height: auto; max-height: 95%;
         border-title-color: $warning; border-title-style: bold;
     }
     NextSiblingDialog.narrow #next-sib-body {
@@ -4038,7 +4048,9 @@ class NextSiblingDialog(ModalScreen):
     NextSiblingDialog.narrow #next-sib-status,
     NextSiblingDialog.narrow #next-sib-drop-detail { margin: 0; }
     NextSiblingDialog.narrow #next-sib-drop { width: 1fr; height: 1; border: none; }
-    NextSiblingDialog.narrow #next-sib-buttons { layout: vertical; height: auto; }
+    NextSiblingDialog.narrow #next-sib-buttons {
+        layout: vertical; height: auto; margin: 1 0 0 0;
+    }
     NextSiblingDialog.narrow #next-sib-buttons Button {
         width: 1fr; height: 1; border: none; margin: 0;
     }
