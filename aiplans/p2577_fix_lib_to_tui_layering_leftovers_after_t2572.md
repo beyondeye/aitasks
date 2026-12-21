@@ -271,3 +271,39 @@ Post-implementation: commit code by path (`bug: … (t2577)`) plus the plan via
 
 ### Planned mitigations
 - timing: pre-phase | name: shared_file_dirty_gate | type: chore | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: concurrent session editing/committing a shared file before my commit | desc: clean-vs-HEAD check before each file's first edit; snapshot my own patch after implementation and cmp it (plus HEAD) right before the Step 8 commit; any mismatch → commit nothing and ask; a dirty file defers its dependent step set as a unit to an explicit carry-over task
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-21 10:00)
+- **Requested by user:** `TUI_PACKAGES` in `tests/test_no_lib_to_tui_import.sh` omitted `sitrep_tui`, so a lib module importing `sitrep_tui.sitrep_tui_app` passed the AST scan unflagged (the user's report, which I confirmed). Add it and cover it with a negative control.
+- **Changes made:** Added `sitrep_tui` to `TUI_PACKAGES` (which feeds both `scan_dir` and the Test 8 AST ban list). Added control (f2): a scratch module importing `SitrepTuiApp` from `sitrep_tui.sitrep_tui_app` → `OFFENDERS:rogue.py:sitrep_tui.sitrep_tui_app`. Checked every other `.aitask-scripts/*/` directory missing from the list: `aitask_questions`, `screen_recording`, `live_delivery`, `relations`, `ci_templates` and `skill_templates` have no Textual imports (helper/data dirs, not TUI layers), so `sitrep_tui` was the only gap. Pre-fix control: a copy of the test without `sitrep_tui` fails exactly the new assertion (26/27). The real test passes 27/27, and shellcheck is clean apart from the pre-existing SC1091 info.
+- **Files affected:** `tests/test_no_lib_to_tui_import.sh`
+
+## Final Implementation Notes
+- **Actual work done:** All three bullets, except the `shadow_agent.md` part of bullet 3.
+  - Bullet 1: `frozen_fleet_dialog.py` `gone` style → `bold #1e90ff`, which fixes `test_textual_markup_colours.py`.
+  - Bullet 2, **path A** (the group preflight found `monitor_core.py` and the four lib importers clean and the new path absent):
+    - New `lib/session_pane_options.py` holds the five session-store pane options, re-exported from `monitor_core`.
+    - `agent_reopen.py` and `agent_restore.py` no longer import `monitor`.
+    - `agent_frozen_ops.py` and `agent_freeze.py` keep only their engine imports.
+    - Test 8 of `tests/test_no_lib_to_tui_import.sh` scans every `lib/*.py`, with an exact `<file>:<module>` `AST_ALLOWLIST` of four entries (freeze, frozen_ops, pane_state_probe → `monitor.monitor_core`; section_viewer → `brainstorm.brainstorm_sections`). A stale entry fails. It has controls (a)–(h) plus (f2), and Test 7 asserts that `session_pane_options.py` lives in lib/.
+  - Bullet 3: pointers repointed in `monitor_idle_and_prompt_detection.md` (lines 9, 38 heading, 41, 107, 189), `lib/workflow_phase.py:260` and `monitor/monitor_core.py:272`.
+- **Deviations from plan:**
+  - `agent_freeze.py` imports `kill_bound_helpers` straight from `lib/helper_panes.py`. It is the same object `monitor_core` re-exports, so only `PaneCategory` and `TmuxMonitor` still come from monitor_core.
+  - Test 8's control (d) uses a dangling symlink inside a scratch lib dir instead of a named missing file, because the scanner now globs a directory rather than taking a file list.
+  - Post-review: `sitrep_tui` was added to `TUI_PACKAGES` (Change Request 1).
+- **Issues encountered:**
+  - `aidocs/framework/shadow_agent.md` was still dirty with t2524_1's uncommitted plain-words paragraph at edit time, so per the gate its 10 stale mentions (298, 1698, 1699, 1705, 1970, 1991, 1998, 2019, 2030, 2071) were **not edited** and go to a carry-over task that depends on t2524_1.
+  - HEAD advanced twice during the work (t2569, the v0.45.0 release, t2548), and none of those commits touched this task's files.
+  - The full Python suite reported failures that all trace to the environment:
+    - an empty stray `/tmp/.git` directory (created 2026-12-18 13:04 by something else; left in place) makes `repick_context.check_store_root` read any `/tmp` store as in-repo, which fails `test_agent_restore.py::TestHandoffPrivacyAudit::test_control_a_…`. It passes with `TMPDIR` outside `/tmp`.
+    - that workaround placed sandboxes under `$HOME`, which contains `.claude`, and the shadow_q harness refuses those by design (`test_shadow_q_harness.py`, `test_shadow_rule_apply.py`, `test_plain_words_store.py`, `test_sitrep_tui_app.py`). All 339 pass with the default `TMPDIR`.
+    - `test_screenshots_session_live.py` passes alone (52/52).
+- **Key decisions:**
+  - Repaid only the constants-only reach-ups. The remaining four depend on monitor_core's engine (`TmuxMonitor`, the pane classifier), or on brainstorm's parser together with its schemas, so they are allowlisted with reasons rather than moved.
+  - Mentions that name the alias exactly as their module imports it (`monitor_core.py:378`, `tests/test_prompt_detection.py:442`, `tests/test_workflow_phase_standalone.sh:126`) stay as they are, as do the shim docstrings, the shim tests and the historical `monitor/tmux_monitor.py:42`.
+- **Documentation review:** `aidocs/framework/monitor_idle_and_prompt_detection.md` came out level=findings:1, prose=findings:2, reader=not-run(untagged), claims=ok, all three findings left as is:
+  - no `depth` field: no aidocs/framework page carries one;
+  - em dash connectors: pre-existing, and the edits are path-only;
+  - bold emphasis in running text: pre-existing, and the edits are path-only.
+- **Upstream defects identified:** None
