@@ -82,3 +82,5 @@ Make each zone recognisable at first glance:
 > **✅ gate:plan_approved** run=2026-12-21T15:45:05Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-21T16:00:26Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-21T17:12:58Z status=pass attempt=1 type=human
