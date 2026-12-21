@@ -1750,7 +1750,11 @@ class AgentMarksMixin:
     #     itself is in. A subprocess would be a child of that pane and would be
     #     killed mid-transaction. It goes through `run-shell -b`, a DETACHED
     #     tmux server job that outlives the kill, exactly as the `frozenagent`
-    #     viewer does.
+    #     viewer does. The job is SENT through the async gateway
+    #     (`tmux_run_async`), never the sync one: these dispatches start from
+    #     UI handlers, and a stalled tmux must not freeze the app for the
+    #     call's timeout. The F dialog's batch (below) is dispatched the same
+    #     way.
     #
     # A detached job's stdout is unreadable, so the outcome is observed by
     # polling the store record and interpreting it with
@@ -1765,16 +1769,21 @@ class AgentMarksMixin:
         """
         return None
 
-    def _run_frozen_detached(self, argv: list[str]) -> bool:
+    async def _run_frozen_detached(self, argv: list[str]) -> bool:
         """Dispatch a frozen coordinator as a detached tmux server job.
 
         Never `subprocess`: see the section note above. Returns False when the
-        gateway itself refused, which is the only failure observable from here —
-        the job's own outcome arrives via the store.
+        gateway refused or raised, which is the only failure observable from
+        here — the job's own outcome arrives via the store. Async (the gateway
+        must not block the event loop); a cancellation still propagates.
         """
         if self._monitor is None:
             return False
-        rc, _out = self._monitor.tmux_run(self._frozen_detached_args(argv))
+        try:
+            rc, _out = await self._monitor.tmux_run_async(
+                self._frozen_detached_args(argv))
+        except Exception:  # noqa: BLE001 - a raising gateway is a failed dispatch
+            return False
         return rc == 0
 
     def _frozen_detached_args(self, argv: list[str]) -> list[str]:
@@ -1793,13 +1802,32 @@ class AgentMarksMixin:
         """:func:`frozen_detached_batch_args` for this app's session."""
         return frozen_detached_batch_args(self._session, argvs)
 
-    def _run_frozen_detached_batch(self,
-                                   argvs: "Sequence[Sequence[str]]") -> bool:
+    async def _run_frozen_detached_batch(
+            self, argvs: "Sequence[Sequence[str]]") -> bool:
         """:meth:`_run_frozen_detached` for several coordinators in one job."""
         if self._monitor is None:
             return False
-        rc, _out = self._monitor.tmux_run(self._frozen_detached_batch_args(argvs))
+        try:
+            rc, _out = await self._monitor.tmux_run_async(
+                self._frozen_detached_batch_args(argvs))
+        except Exception:  # noqa: BLE001 - a raising gateway is a failed dispatch
+            return False
         return rc == 0
+
+    def _run_frozen_worker(self, work, *, name: str, on_fail) -> None:
+        """Run ``work`` (a coroutine) as a nonfatal ``frozen-ops`` worker.
+
+        If scheduling itself raises, ``work`` never started, so its own
+        ``finally`` — which is where a dispatch releases what it owns — never
+        runs. Close it (no "never awaited" warning) and run ``on_fail``, which
+        undoes whatever the caller reserved for it.
+        """
+        try:
+            self.run_worker(work, name=name, group="frozen-ops",
+                            exclusive=False, exit_on_error=False)
+        except Exception:  # noqa: BLE001 - scheduling failed; work never ran
+            work.close()
+            on_fail()
 
     def _poll_frozen_outcome(self, record_id: str) -> None:
         """Watch the store for a dispatched drop's outcome and notify.
@@ -2004,10 +2032,20 @@ class AgentMarksMixin:
             return
         # The BARE drop (no expectations): `k` in both apps and the sitrep
         # harvest-and-close (`sitrep_close.py`) keep exactly this dispatch.
-        self._drop_frozen_record(record_id, expect=None)
+        self._dispatch_frozen_drop(record_id, expect=None)
 
-    def _drop_frozen_record(self, record_id: str, *,
-                            expect: "FrozenDropTarget | None") -> bool:
+    def _dispatch_frozen_drop(self, record_id: str, *,
+                              expect: "FrozenDropTarget | None") -> None:
+        """Sync seam: run :meth:`_drop_frozen_record` as a worker, so its
+        dispatch awaits the gateway off the caller's UI handler."""
+        self._run_frozen_worker(
+            self._drop_frozen_record(record_id, expect=expect),
+            name="frozen_drop",
+            on_fail=lambda: self.notify("Could not dispatch the drop",
+                                        severity="error"))
+
+    async def _drop_frozen_record(self, record_id: str, *,
+                                  expect: "FrozenDropTarget | None") -> bool:
         """Dispatch a drop of ``record_id`` and watch its outcome.
 
         ``expect`` (t2528, the pick flows only) binds it to one frozen instance:
@@ -2015,12 +2053,15 @@ class AgentMarksMixin:
         coordinator refuses unless the record is still frozen in that pane with
         that stand-in, and which closes only that pane. ``None`` is the bare
         `drop <id>`. False when the dispatch itself failed (already reported).
+        "Dropping…" and the outcome poll start only after the dispatch was
+        accepted. Async: a caller that does not await it gets a coroutine, which
+        is truthy — never test its result without ``await``.
         """
         argv = ["drop", record_id]
         if expect is not None:
             argv += ["--expect-pane", expect.pane_id,
                      "--expect-standin-pid", str(expect.standin_pid)]
-        if not self._run_frozen_detached(argv):
+        if not await self._run_frozen_detached(argv):
             self.notify("Could not dispatch the drop", severity="error")
             return False
         self.notify("Dropping…")
@@ -2139,7 +2180,7 @@ class AgentMarksMixin:
             if veto:
                 self.notify(veto, severity="warning", markup=False)
                 return "vetoed"
-            if self._drop_frozen_record(target.record_id, expect=target):
+            if await self._drop_frozen_record(target.record_id, expect=target):
                 return "dispatched"
             return "dispatch_failed"
         finally:
@@ -2156,6 +2197,8 @@ class AgentMarksMixin:
     # * `_fleet_token` — one batch at a time. Reserved synchronously when the
     #   dialog's choice arrives, before any await, and released only by whoever
     #   holds that exact token, so a late release can never free a newer batch.
+    #   It stays held while the batch's dispatch and outcome poll are awaited
+    #   (`_start_fleet_batch`), so a choice arriving meanwhile is refused.
     _fleet_offering: bool = False
     _fleet_token: "object | None" = None
     # Timing seams (tests drive a fake clock through them).
@@ -2246,18 +2289,35 @@ class AgentMarksMixin:
             return
         self._dispatch_fleet_choice(choice, token)
 
+    def _fleet_scheduling_failed(self, token: object, message: str) -> None:
+        """``on_fail`` of a token-owning worker that never started."""
+        self._fleet_release(token)
+        self.notify(message, severity="error")
+
     def _dispatch_fleet_choice(self, choice, token: object) -> None:
         """Sync seam: handle the choice as a worker (tests stub this)."""
-        self.run_worker(
+        self._run_frozen_worker(
             self._handle_fleet_choice(choice, token), name="frozen_fleet_choice",
-            group="frozen-ops", exclusive=False, exit_on_error=False)
+            on_fail=lambda: self._fleet_scheduling_failed(
+                token, "Could not handle the choice"))
+
+    def _dispatch_fleet_batch(self, action: str, targets, skipped,
+                              token: object) -> None:
+        """Sync seam: run :meth:`_start_fleet_batch` as a worker — the close
+        confirmation's callback is sync and must not await the gateway."""
+        self._run_frozen_worker(
+            self._start_fleet_batch(action, targets, skipped, token),
+            name="frozen_fleet_batch",
+            on_fail=lambda: self._fleet_scheduling_failed(
+                token, "Could not dispatch the batch"))
 
     async def _handle_fleet_choice(self, choice, token: object) -> None:
         """Plan the batch, confirm a close, and hand the token on.
 
-        Owns ``token`` until :meth:`_start_fleet_batch` or the confirmation
-        callback takes it; every other exit — nothing to do, an error, a
-        cancelled worker — releases it here.
+        Owns ``token`` until :meth:`_start_fleet_batch` (open, awaited here) or
+        the confirmation callback (close) takes it; every other exit — nothing
+        to do, an error, a cancelled worker — releases it here. Once handed on,
+        the batch releases it itself on every exit.
         """
         ffd = _fleet_module()
         handed = False
@@ -2272,14 +2332,14 @@ class AgentMarksMixin:
                 return
             if choice.action == "open":
                 handed = True
-                self._start_fleet_batch("open", targets, skipped, token)
+                await self._start_fleet_batch("open", targets, skipped, token)
                 return
             own_window = await self._fleet_own_window(targets)
             title, body = ffd.close_confirmation(len(targets), own_window)
 
             def confirmed(yes: "bool | None") -> None:
                 if yes:
-                    self._start_fleet_batch("close", targets, skipped, token)
+                    self._dispatch_fleet_batch("close", targets, skipped, token)
                 else:
                     self._fleet_release(token)
 
@@ -2310,29 +2370,32 @@ class AgentMarksMixin:
             return None
         return {ln.strip() for ln in out.splitlines() if ln.strip()}
 
-    def _start_fleet_batch(self, action: str, targets, skipped,
-                           token: object) -> None:
-        """Dispatch the batch as one detached job, then watch it. Takes
-        ownership of ``token``: it is released on failure, or by the poll."""
+    async def _start_fleet_batch(self, action: str, targets, skipped,
+                                 token: object) -> None:
+        """Dispatch the batch as one detached job, then watch it.
+
+        Owns ``token`` for the whole batch — the dispatch AND the outcome poll,
+        which is awaited here rather than scheduled, so no second scheduling
+        point can fail and free the token while a job tmux accepted still runs.
+        Released on every exit: a failed dispatch, a cancelled worker, an
+        exception, or the end of the poll (which releases it too; a release
+        only ever clears the matching token, so the second is a no-op). A
+        token that is no longer current is refused and never released here.
+        """
         if self._fleet_token is not token:
             self.notify("That frozen-viewer batch is no longer current — "
                         "not dispatched", severity="warning")
             return
-        if not self._run_frozen_detached_batch([t.argv for t in targets]):
-            self.notify("Could not dispatch the batch", severity="error")
+        try:
+            if not await self._run_frozen_detached_batch(
+                    [t.argv for t in targets]):
+                self.notify("Could not dispatch the batch", severity="error")
+                return
+            verb = "Opening" if action == "open" else "Closing"
+            self.notify(f"{verb} {len(targets)} viewer(s)…")
+            await self._poll_census_outcome(action, targets, skipped, token)
+        finally:
             self._fleet_release(token)
-            return
-        verb = "Opening" if action == "open" else "Closing"
-        self.notify(f"{verb} {len(targets)} viewer(s)…")
-        self._dispatch_fleet_poll(action, targets, skipped, token)
-
-    def _dispatch_fleet_poll(self, action: str, targets, skipped,
-                             token: object) -> None:
-        """Sync seam: run the outcome poll as a worker (tests stub this)."""
-        self.run_worker(
-            self._poll_census_outcome(action, targets, skipped, token),
-            name="frozen_fleet_poll", group="frozen-ops",
-            exclusive=False, exit_on_error=False)
 
     async def _poll_census_outcome(self, action: str, targets, skipped,
                                    token: object) -> None:
@@ -2342,7 +2405,8 @@ class AgentMarksMixin:
         records — so ids it no longer lists are resolved with ONE strict store
         read per round (`read_records_strict`, never `load_safe`). The sleep and
         each read are clamped to what is left of the grace, so the poll ends on
-        time and the token is never held past it.
+        time and the token is never held past it. Awaited by
+        :meth:`_start_fleet_batch`, which owns the token around it.
         """
         ffd = _fleet_module()
         ids = [t.record.id for t in targets]

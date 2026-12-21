@@ -28,10 +28,12 @@ Run: python3 tests/test_frozen_fleet_dialog.py
 from __future__ import annotations
 
 import asyncio
+import inspect
 import os
 import shlex
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -41,6 +43,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / ".aitask-scripts"))
 sys.path.insert(0, str(REPO_ROOT / ".aitask-scripts" / "lib"))
 sys.path.insert(0, str(REPO_ROOT / ".aitask-scripts" / "board"))
+# Appended, not prepended: a test helper must never shadow a production module.
+sys.path.append(str(REPO_ROOT / "tests" / "lib"))
 
 os.environ.pop("TMUX", None)
 os.environ.pop("TMUX_PANE", None)
@@ -53,6 +57,7 @@ from monitor import monitor_shared  # noqa: E402
 from monitor.minimonitor_app import MiniMonitorApp  # noqa: E402
 from monitor.monitor_app import MonitorApp  # noqa: E402
 from monitor.monitor_shared import FreezeConfirmDialog  # noqa: E402
+from loop_heartbeat import heartbeat_lateness  # noqa: E402
 
 BOTH_APPS = (MonitorApp, MiniMonitorApp)
 SESSION = "demo"
@@ -1545,17 +1550,40 @@ class CloseConfirmationFitTests(unittest.TestCase):
 
 
 class _FakeMonitor:
+    """The detached batch goes through the ASYNC gateway only.
+
+    `tmux_calls` holds the `run-shell` dispatches; the sync `tmux_run` is a
+    trip-wire, so every batch test also proves the event loop never blocks on
+    the dispatch. The `dispatch_*` knobs shape a dispatch for the off-loop
+    tests: an awaited delay, a gate it waits on, a blocking sleep (the harness
+    control), or an exception.
+    """
+
     def __init__(self, own_window=(0, "")):
         self.tmux_calls: list[list[str]] = []
         self.async_calls: list[list[str]] = []
         self.own_window = own_window
         self.rc = 0
+        self.dispatch_delay = 0.0
+        self.dispatch_block = 0.0
+        self.dispatch_gate: "asyncio.Event | None" = None
+        self.dispatch_exc: "BaseException | None" = None
 
     def tmux_run(self, args, timeout=5.0):
-        self.tmux_calls.append(list(args))
-        return (self.rc, "")
+        raise AssertionError(f"sync tmux gateway called on the loop: {args}")
 
     async def tmux_run_async(self, args, timeout=5.0):
+        if args and args[0] == "run-shell":
+            self.tmux_calls.append(list(args))
+            if self.dispatch_block:
+                time.sleep(self.dispatch_block)
+            if self.dispatch_delay:
+                await asyncio.sleep(self.dispatch_delay)
+            if self.dispatch_gate is not None:
+                await self.dispatch_gate.wait()
+            if self.dispatch_exc is not None:
+                raise self.dispatch_exc
+            return (self.rc, "")
         self.async_calls.append(list(args))
         if isinstance(self.own_window, BaseException):
             raise self.own_window
@@ -1563,6 +1591,10 @@ class _FakeMonitor:
 
 
 class _MixinFixture(unittest.TestCase):
+    #: Replace the outcome poll with a recorder. Opt-in for the batch-dispatch
+    #: tests only: `FleetPollTests` must drive the real `_poll_census_outcome`.
+    STUB_POLL = False
+
     def armed(self, cls, *, own_window=(0, ""), own_pane="%9",
               project_root=ROOT_A):
         app = cls.__new__(cls)
@@ -1585,8 +1617,16 @@ class _MixinFixture(unittest.TestCase):
             work.close()
 
         app.run_worker = run_worker
-        app._dispatch_fleet_poll = lambda action, targets, skipped, token: \
-            self.polls.append((action, [t.record.id for t in targets], token))
+        # The close confirmation's worker, run inline (the callback is sync).
+        app._dispatch_fleet_batch = lambda action, targets, skipped, token: \
+            asyncio.run(app._start_fleet_batch(action, targets, skipped, token))
+        if self.STUB_POLL:
+            async def poll(action, targets, skipped, token):
+                # `held`: the poll ran with the batch's own, still-held token.
+                self.polls.append((action, [t.record.id for t in targets],
+                                   token, app._fleet_token is token))
+
+            app._poll_census_outcome = poll
         return app
 
     def handle(self, app, choice):
@@ -1603,6 +1643,8 @@ class _MixinFixture(unittest.TestCase):
 
 
 class FleetBatchTests(_MixinFixture):
+    STUB_POLL = True
+
     def test_the_single_drop_form_is_unchanged_and_hashes_are_escaped(self):
         for cls in BOTH_APPS:
             with self.subTest(app=cls.__name__):
@@ -1633,7 +1675,9 @@ class FleetBatchTests(_MixinFixture):
                     [sh, "reopen", "cc33", "--session", SESSION],
                     [sh, "reopen", "dd44", "--session", SESSION]])
                 self.assertEqual(self.polls[0][:2], ("open", ["cc33", "dd44"]))
-                self.assertIs(self.polls[0][2], app._fleet_token)
+                self.assertTrue(self.polls[0][3], "poll ran without the token")
+                # The batch owns the token through its poll, then releases it.
+                self.assertIsNone(app._fleet_token)
                 self.assertEqual(self.shown, [])
 
     def test_close_asks_first_and_dispatches_on_confirm(self):
@@ -1696,8 +1740,8 @@ class FleetBatchTests(_MixinFixture):
                 self.shown[0][1](True)          # confirm A
                 self.assertEqual(len(app._monitor.tmux_calls), 1)
                 self.assertIs(self.polls[0][2], token_a)
-                app._fleet_release(token_a)     # A's poll ends
-                self.assertIsNone(app._fleet_token)
+                self.assertTrue(self.polls[0][3], "A's poll ran without A's token")
+                self.assertIsNone(app._fleet_token)  # released when A's poll ended
 
     def test_a_stale_release_never_frees_a_newer_batch(self):
         app = self.armed(MonitorApp)
@@ -1774,6 +1818,249 @@ class FleetBatchTests(_MixinFixture):
                                "error"), self.notes)
 
 
+def failing_run_worker(app) -> list:
+    """Make ``run_worker`` raise while scheduling; returns the captured work."""
+    captured: list = []
+
+    def run_worker(work, **kw):
+        captured.append(work)
+        raise RuntimeError("worker could not be scheduled")
+
+    app.run_worker = run_worker
+    return captured
+
+
+class FleetDispatchOffLoopTests(_MixinFixture):
+    """The batch's detached job is sent through the ASYNC gateway, and the
+    batch owns its token across that await and the poll."""
+
+    STUB_POLL = True
+
+    def targets(self, *ids, action="open"):
+        return ffd.plan_dispatch([rec(i) for i in ids], action,
+                                 current_root=ROOT_A, session=SESSION)
+
+    def test_the_loop_stays_responsive_while_a_dispatch_is_in_flight(self):
+        for cls in BOTH_APPS:
+            with self.subTest(app=cls.__name__):
+                app = self.armed(cls)
+                app._monitor.dispatch_delay = 0.25
+                targets, skipped = self.targets("cc33")
+                token = app._fleet_reserve()
+                late = heartbeat_lateness(lambda: app._start_fleet_batch(
+                    "open", targets, skipped, token))
+                self.assertLess(late, 0.1, "the dispatch blocked the loop")
+                self.assertEqual(len(self.polls), 1)
+                self.assertIsNone(app._fleet_token)
+
+    def test_the_harness_detects_a_blocked_loop(self):
+        """Control: the same dispatch blocking like a sync call is caught."""
+        app = self.armed(MonitorApp)
+        app._monitor.dispatch_block = 0.25
+        targets, skipped = self.targets("cc33")
+        token = app._fleet_reserve()
+        late = heartbeat_lateness(lambda: app._start_fleet_batch(
+            "open", targets, skipped, token))
+        self.assertGreaterEqual(late, 0.2)
+
+    def test_a_choice_arriving_mid_dispatch_is_refused(self):
+        for cls in BOTH_APPS:
+            with self.subTest(app=cls.__name__):
+                app = self.armed(cls)
+                targets, skipped = self.targets("cc33")
+
+                async def run():
+                    gate = asyncio.Event()
+                    app._monitor.dispatch_gate = gate
+                    token = app._fleet_reserve()
+                    task = asyncio.create_task(app._start_fleet_batch(
+                        "open", targets, skipped, token))
+                    await asyncio.sleep(0.01)
+                    self.assertEqual(len(app._monitor.tmux_calls), 1)
+                    app._dispatch_fleet_choice = lambda c, t: self.fail(
+                        "a second batch was dispatched")
+                    app._on_frozen_fleet_choice(
+                        ffd.FleetChoice("open", (rec("dd44"),)))
+                    self.assertTrue(any("still running" in n
+                                        for n, _s in self.notes))
+                    self.assertIs(app._fleet_token, token)
+                    self.assertEqual(self.polls, [])
+                    gate.set()
+                    await task
+                    return token
+
+                token = asyncio.run(run())
+                self.assertEqual(len(self.polls), 1)
+                self.assertIs(self.polls[0][2], token)
+                self.assertTrue(self.polls[0][3], "poll ran without the token")
+                self.assertIsNone(app._fleet_token)
+
+    def test_a_worker_cancelled_mid_dispatch_releases_and_polls_nothing(self):
+        for cls in BOTH_APPS:
+            with self.subTest(app=cls.__name__):
+                app = self.armed(cls)
+                targets, skipped = self.targets("cc33")
+
+                async def run():
+                    app._monitor.dispatch_gate = asyncio.Event()  # never set
+                    token = app._fleet_reserve()
+                    task = asyncio.create_task(app._start_fleet_batch(
+                        "open", targets, skipped, token))
+                    await asyncio.sleep(0.01)
+                    self.assertIs(app._fleet_token, token)
+                    task.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+
+                asyncio.run(run())
+                self.assertIsNone(app._fleet_token)
+                self.assertEqual(self.polls, [])
+
+    def test_a_worker_cancelled_during_the_poll_releases(self):
+        for cls in BOTH_APPS:
+            with self.subTest(app=cls.__name__):
+                app = self.armed(cls)
+                targets, skipped = self.targets("cc33")
+                started = []
+
+                async def stuck_poll(action, targets, skipped, token):
+                    # Unlike the real poll, this one never releases: only the
+                    # batch's own `finally` can.
+                    started.append(token)
+                    await asyncio.Event().wait()
+
+                app._poll_census_outcome = stuck_poll
+
+                async def run():
+                    token = app._fleet_reserve()
+                    task = asyncio.create_task(app._start_fleet_batch(
+                        "open", targets, skipped, token))
+                    await asyncio.sleep(0.01)
+                    self.assertEqual(started, [token])
+                    self.assertIs(app._fleet_token, token)
+                    task.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+
+                asyncio.run(run())
+                self.assertIsNone(app._fleet_token)
+
+    def test_no_scheduling_point_between_dispatch_and_poll(self):
+        """Once tmux accepted the job, the poll is awaited, never scheduled —
+        a worker that cannot be scheduled cannot free the token early."""
+        for cls in BOTH_APPS:
+            with self.subTest(app=cls.__name__):
+                app = self.armed(cls)
+                captured = failing_run_worker(app)
+                targets, skipped = self.targets("cc33")
+                token = app._fleet_reserve()
+                asyncio.run(app._start_fleet_batch(
+                    "open", targets, skipped, token))
+                self.assertEqual(captured, [])
+                self.assertEqual(len(self.polls), 1)
+                self.assertTrue(self.polls[0][3])
+                self.assertIsNone(app._fleet_token)
+                self.assertFalse(any(s == "error" for _n, s in self.notes))
+
+    def test_a_raising_gateway_is_a_failed_dispatch(self):
+        for cls in BOTH_APPS:
+            with self.subTest(app=cls.__name__):
+                app = self.armed(cls)
+                app._monitor.dispatch_exc = RuntimeError("control client gone")
+                targets, skipped = self.targets("cc33")
+                token = app._fleet_reserve()
+                asyncio.run(app._start_fleet_batch(
+                    "open", targets, skipped, token))
+                self.assertIn(("Could not dispatch the batch", "error"),
+                              self.notes)
+                self.assertEqual(self.polls, [])
+                self.assertIsNone(app._fleet_token)
+
+    def test_a_stale_token_is_refused_and_the_holder_kept(self):
+        for cls in BOTH_APPS:
+            with self.subTest(app=cls.__name__):
+                app = self.armed(cls)
+                old = app._fleet_reserve()
+                app._fleet_release(old)
+                new = app._fleet_reserve()
+                targets, skipped = self.targets("cc33")
+                asyncio.run(app._start_fleet_batch(
+                    "open", targets, skipped, old))
+                self.assertTrue(any("no longer current" in n
+                                    for n, _s in self.notes))
+                self.assertEqual(app._monitor.tmux_calls, [])
+                self.assertIs(app._fleet_token, new)
+
+    # -- scheduling the work ----------------------------------------------
+
+    def test_the_batch_seam_runs_a_nonfatal_frozen_ops_worker(self):
+        app = self.armed(MonitorApp)
+        del app._dispatch_fleet_batch          # the real seam
+        seen = []
+
+        def run_worker(work, **kw):
+            seen.append(kw)
+            work.close()
+
+        app.run_worker = run_worker
+        targets, skipped = self.targets("aa11", action="close")
+        app._dispatch_fleet_batch("close", targets, skipped,
+                                  app._fleet_reserve())
+        self.assertEqual(seen, [{"name": "frozen_fleet_batch",
+                                 "group": "frozen-ops", "exclusive": False,
+                                 "exit_on_error": False}])
+
+    def test_a_close_whose_worker_cannot_be_scheduled_releases(self):
+        """The confirmation callback hands the token to a worker that never
+        starts: the seam must release it, not leave it reserved forever."""
+        for cls in BOTH_APPS:
+            with self.subTest(app=cls.__name__):
+                app = self.armed(cls)
+                self.handle(app, ffd.FleetChoice("close", (rec("aa11"),)))
+                self.assertIsNotNone(app._fleet_token)
+                del app._dispatch_fleet_batch  # the real seam
+                captured = failing_run_worker(app)
+                self.shown[0][1](True)          # confirm
+                self.assertIsNone(app._fleet_token)
+                self.assertIn(("Could not dispatch the batch", "error"),
+                              self.notes)
+                self.assertEqual(app._monitor.tmux_calls, [])
+                self.assertEqual(inspect.getcoroutinestate(captured[0]),
+                                 inspect.CORO_CLOSED)
+
+    def test_seams_whose_worker_cannot_be_scheduled_release_their_token(self):
+        targets, skipped = self.targets("aa11", action="close")
+        choice = ffd.FleetChoice("close", (rec("aa11"),))
+        seams = {
+            "batch": (lambda app, tok: app._dispatch_fleet_batch(
+                "close", targets, skipped, tok), "Could not dispatch the batch"),
+            "choice": (lambda app, tok: app._dispatch_fleet_choice(choice, tok),
+                       "Could not handle the choice"),
+        }
+        for cls in BOTH_APPS:
+            for label, (call, message) in seams.items():
+                with self.subTest(app=cls.__name__, seam=label):
+                    app = self.armed(cls)
+                    del app._dispatch_fleet_batch
+                    captured = failing_run_worker(app)
+                    call(app, app._fleet_reserve())
+                    self.assertIsNone(app._fleet_token)
+                    self.assertIn((message, "error"), self.notes)
+                    self.assertEqual(inspect.getcoroutinestate(captured[0]),
+                                     inspect.CORO_CLOSED)
+
+                with self.subTest(app=cls.__name__, seam=label, token="stale"):
+                    app = self.armed(cls)
+                    del app._dispatch_fleet_batch
+                    failing_run_worker(app)
+                    old = app._fleet_reserve()
+                    app._fleet_release(old)
+                    new = app._fleet_reserve()
+                    call(app, old)
+                    self.assertIs(app._fleet_token, new,
+                                  "a failed stale handoff freed a newer batch")
+
+
 class _Clock:
     def __init__(self):
         self.t = 0.0
@@ -1782,6 +2069,9 @@ class _Clock:
 class FleetPollTests(_MixinFixture):
     def armed_poll(self, cls, replies, *, stall=False):
         app = self.armed(cls)
+        # These tests are about the REAL poll; a stub here would make every
+        # verdict and token-release assertion below pass against a recorder.
+        self.assertNotIn("_poll_census_outcome", vars(app))
         clock = _Clock()
         self.clock = clock
         self.census_calls: list[float] = []

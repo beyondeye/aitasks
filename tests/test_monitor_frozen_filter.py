@@ -134,6 +134,11 @@ class _FakeMonitor:
         self.tmux_calls.append(list(args))
         return (0, "")
 
+    async def tmux_run_async(self, args, timeout=5.0):
+        """The gateway the detached drop dispatch goes through."""
+        self.tmux_calls.append(list(args))
+        return (0, "")
+
 
 class _FakeContainer:
     """Captures what minimonitor's `_rebuild_pane_list` mounts."""
@@ -659,6 +664,8 @@ class FrozenActionTests(_Fixture):
                 snap = snapshot("agent-f", frozen=True)
                 app = self._armed(cls, snap)
                 app._poll_frozen_outcome = lambda *a, **k: None
+                # The drop is dispatched by a worker; run its coroutine inline.
+                app.run_worker = lambda work, **kw: asyncio.run(work)
                 app._drop_frozen(snap)
                 argv = app._monitor.tmux_calls[-1]
                 # Explicit target (t2051): the command rides the control

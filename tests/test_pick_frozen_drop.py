@@ -19,9 +19,13 @@ Run: python3 tests/test_pick_frozen_drop.py
 """
 from __future__ import annotations
 
+import ast
 import asyncio
+import inspect
 import os
 import sys
+import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,6 +35,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / ".aitask-scripts"))
 sys.path.insert(0, str(REPO_ROOT / ".aitask-scripts" / "lib"))
 sys.path.insert(0, str(REPO_ROOT / ".aitask-scripts" / "board"))
+# Appended, not prepended: a test helper must never shadow a production module.
+sys.path.append(str(REPO_ROOT / "tests" / "lib"))
 
 os.environ.pop("TMUX", None)
 os.environ.pop("TMUX_PANE", None)
@@ -43,6 +49,7 @@ from monitor import minimonitor_app as mm  # noqa: E402
 from monitor import monitor_app as ma  # noqa: E402
 from monitor import monitor_shared as ms  # noqa: E402
 from monitor.monitor_core import PaneCategory, TaskInfo  # noqa: E402
+from loop_heartbeat import heartbeat_lateness  # noqa: E402
 from monitor.monitor_shared import (  # noqa: E402
     DROP_FROZEN, FrozenDropTarget, NextSiblingDialog, TaskDetailDialog,
     TaskPickConfirmDialog, frozen_drop_detail_text, frozen_drop_target,
@@ -253,18 +260,234 @@ class HelperTests(unittest.TestCase):
 class BareDropArgvTests(unittest.TestCase):
     def test_k_and_sitrep_close_dispatch_the_bare_drop(self):
         app = _mini()
+        workers = []
+
+        def run_worker(work, **kw):
+            workers.append(kw)
+            asyncio.run(work)
+
+        app.run_worker = run_worker
         app._drop_frozen(_snap())
+        self.assertEqual([{"name": "frozen_drop", "group": "frozen-ops",
+                           "exclusive": False, "exit_on_error": False}],
+                         workers)
         (run_shell,) = [c for c in app._monitor.tmux_calls if c[0] == "run-shell"]
         self.assertTrue(run_shell[-1].endswith(f" drop {RID}"), run_shell)
         self.assertNotIn("--expect", run_shell[-1])
 
     def test_the_pick_flows_dispatch_the_bound_drop(self):
         app = _mini()
-        self.assertTrue(app._drop_frozen_record(RID, expect=TARGET))
+        self.assertTrue(asyncio.run(app._drop_frozen_record(RID, expect=TARGET)))
         (run_shell,) = [c for c in app._monitor.tmux_calls if c[0] == "run-shell"]
         self.assertTrue(run_shell[-1].endswith(
             f" drop {RID} --expect-pane %own --expect-standin-pid {STANDIN}"),
             run_shell)
+
+
+# -- the drop dispatch stays off the event loop ---------------------------------
+
+
+class _SlowMonitor(_Monitor):
+    """`_Monitor` whose detached dispatch can be slow, gated, blocking or
+    failing — and whose SYNC gateway is a trip-wire for a `run-shell`."""
+
+    def __init__(self, *, delay=0.0, block=0.0, rc=0):
+        super().__init__()
+        self.delay, self.block, self.rc = delay, block, rc
+        self.gate: "asyncio.Event | None" = None
+
+    def tmux_run(self, args, timeout=5.0):
+        if args and args[0] == "run-shell":
+            raise AssertionError("drop dispatched through the sync gateway")
+        return super().tmux_run(args, timeout)
+
+    async def tmux_run_async(self, args, timeout=5.0):
+        if not (args and args[0] == "run-shell"):
+            return await super().tmux_run_async(args, timeout)
+        self.tmux_calls.append(list(args))
+        if self.block:
+            time.sleep(self.block)
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        if self.gate is not None:
+            await self.gate.wait()
+        return (self.rc, "")
+
+
+class DropDispatchOffLoopTests(unittest.TestCase):
+    def _app(self, **monitor):
+        app = _mini()
+        app._monitor = _SlowMonitor(**monitor)
+        app.events = []
+        app.notify = lambda msg, severity="information", **kw: (
+            app.notes.append((msg, severity)),
+            app.events.append(("notify", msg)))
+        app._poll_frozen_outcome = lambda rid: app.events.append(("poll", rid))
+        return app
+
+    def test_the_loop_stays_responsive_while_the_drop_is_dispatched(self):
+        app = self._app(delay=0.25)
+        late = heartbeat_lateness(
+            lambda: app._drop_frozen_record(RID, expect=TARGET))
+        self.assertLess(late, 0.1, "the drop's dispatch blocked the loop")
+        self.assertIn(("poll", RID), app.events)
+
+    def test_the_harness_detects_a_blocked_loop(self):
+        """Control: the same dispatch blocking like a sync call is caught."""
+        app = self._app(block=0.25)
+        late = heartbeat_lateness(
+            lambda: app._drop_frozen_record(RID, expect=None))
+        self.assertGreaterEqual(late, 0.2)
+
+    def test_dropping_and_the_poll_only_after_the_dispatch_succeeded(self):
+        app = self._app()
+
+        async def run():
+            app._monitor.gate = asyncio.Event()
+            task = asyncio.create_task(
+                app._drop_frozen_record(RID, expect=None))
+            await asyncio.sleep(0.01)
+            self.assertEqual(1, len(app._monitor.tmux_calls), "in flight")
+            self.assertEqual([], app.events, "toast or poll before the reply")
+            app._monitor.gate.set()
+            return await task
+
+        self.assertTrue(asyncio.run(run()))
+        self.assertEqual([("notify", "Dropping…"), ("poll", RID)], app.events)
+
+    def test_a_refused_dispatch_reports_and_polls_nothing(self):
+        app = self._app(rc=1)
+        self.assertFalse(asyncio.run(app._drop_frozen_record(RID, expect=None)))
+        self.assertEqual([("Could not dispatch the drop", "error")], app.notes)
+        self.assertNotIn(("poll", RID), app.events)
+
+    def test_k_hands_the_drop_to_a_worker_and_never_calls_sync_tmux(self):
+        app = self._app()
+        workers = []
+
+        def run_worker(work, **kw):
+            workers.append(kw["name"])
+            asyncio.run(work)
+
+        app.run_worker = run_worker
+        app._drop_frozen(_snap())   # the sync gateway would raise
+        self.assertEqual(["frozen_drop"], workers)
+        self.assertEqual(1, len(app._monitor.tmux_calls))
+        self.assertEqual([("notify", "Dropping…"), ("poll", RID)], app.events)
+
+    def test_a_drop_whose_worker_cannot_be_scheduled_reports_it(self):
+        app = self._app()
+        captured = []
+
+        def run_worker(work, **kw):
+            captured.append(work)
+            raise RuntimeError("worker could not be scheduled")
+
+        app.run_worker = run_worker
+        app._drop_frozen(_snap())   # must not raise into the UI handler
+        self.assertEqual([("Could not dispatch the drop", "error")], app.notes)
+        self.assertEqual([], app._monitor.tmux_calls)
+        self.assertNotIn(("poll", RID), app.events)
+        self.assertEqual(inspect.CORO_CLOSED,
+                         inspect.getcoroutinestate(captured[0]))
+
+
+# -- every call to a now-async dispatch is awaited -------------------------------
+
+#: The dispatch/poll methods that are coroutines. A call that is neither awaited
+#: nor handed to a scheduler gets a coroutine back, which is truthy: `if
+#: self._drop_frozen_record(...)` would report "dispatched" and run nothing.
+ASYNC_DISPATCH = frozenset({
+    "_drop_frozen_record", "_run_frozen_detached", "_run_frozen_detached_batch",
+    "_start_fleet_batch", "_poll_census_outcome",
+})
+_SCHEDULERS = frozenset({"_run_frozen_worker", "run_worker", "create_task"})
+
+
+def _is_scheduler(func: ast.AST) -> bool:
+    if isinstance(func, ast.Attribute):
+        if func.attr in _SCHEDULERS:
+            return True
+        return (func.attr == "run" and isinstance(func.value, ast.Name)
+                and func.value.id == "asyncio")
+    return isinstance(func, ast.Name) and func.id in _SCHEDULERS
+
+
+def scan_async_dispatch_calls(root: Path):
+    """``(sites, unawaited)``: every call site per name, and the bad ones.
+
+    Every file under ``root`` is searched, but only one whose text names an
+    audited method is parsed: a call ``x.<name>(…)`` always contains the name's
+    text, so the prefilter cannot skip a call site (it keeps the audit cheap —
+    today one module of several hundred matches).
+    """
+    sites = {name: [] for name in ASYNC_DISPATCH}
+    unawaited = []
+    for path in sorted(root.rglob("*.py")):
+        source = path.read_text()
+        if not any(name in source for name in ASYNC_DISPATCH):
+            continue
+        tree = ast.parse(source, filename=str(path))
+        parents = {child: node for node in ast.walk(tree)
+                   for child in ast.iter_child_nodes(node)}
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr in ASYNC_DISPATCH):
+                continue
+            where = f"{path.relative_to(root)}:{node.lineno}"
+            sites[node.func.attr].append(where)
+            parent = parents.get(node)
+            awaited = isinstance(parent, ast.Await)
+            scheduled = (isinstance(parent, ast.Call) and parent.args
+                         and parent.args[0] is node
+                         and _is_scheduler(parent.func))
+            if not (awaited or scheduled):
+                unawaited.append(f"{where} {node.func.attr}")
+    return sites, unawaited
+
+
+class AwaitedCallSitesTests(unittest.TestCase):
+    SCRIPTS = REPO_ROOT / ".aitask-scripts"
+
+    def test_every_call_is_awaited_or_scheduled(self):
+        sites, unawaited = scan_async_dispatch_calls(self.SCRIPTS)
+        self.assertEqual([], unawaited)
+        # Not vacuous: each name still has a call site the scan reached.
+        for name, found in sorted(sites.items()):
+            with self.subTest(name=name):
+                self.assertTrue(found, f"no call site of {name} found")
+
+    def test_the_worker_helper_hands_its_work_straight_to_run_worker(self):
+        tree = ast.parse((self.SCRIPTS / "monitor" / "monitor_shared.py")
+                         .read_text())
+        (helper,) = [n for n in ast.walk(tree)
+                     if isinstance(n, ast.FunctionDef)
+                     and n.name == "_run_frozen_worker"]
+        handed = [n for n in ast.walk(helper)
+                  if isinstance(n, ast.Call)
+                  and isinstance(n.func, ast.Attribute)
+                  and n.func.attr == "run_worker"
+                  and n.args and isinstance(n.args[0], ast.Name)
+                  and n.args[0].id == "work"]
+        self.assertEqual(1, len(handed))
+
+    def test_the_scan_flags_an_unawaited_call(self):
+        """Control: the shape this guards against is caught."""
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "bad.py").write_text(
+                "class X:\n"
+                "    def k(self):\n"
+                "        if self._drop_frozen_record('id', expect=None):\n"
+                "            return 'dispatched'\n"
+                "    async def ok(self):\n"
+                "        await self._drop_frozen_record('id', expect=None)\n"
+                "        self.run_worker(self._start_fleet_batch(1, 2, 3, 4))\n"
+                "        self.run_worker(name=self._start_fleet_batch(1))\n")
+            sites, unawaited = scan_async_dispatch_calls(Path(tmp))
+        self.assertEqual(["bad.py:3 _drop_frozen_record",
+                          "bad.py:8 _start_fleet_batch"], unawaited)
+        self.assertEqual(2, len(sites["_drop_frozen_record"]))
 
 
 # -- startup evidence ----------------------------------------------------------
@@ -435,7 +658,11 @@ class StartupEvidenceTests(unittest.TestCase):
             def _frozen_drop_veto(self, target):
                 return ""
 
-            def _drop_frozen_record(self, record_id, *, expect=None):
+            async def _drop_frozen_record(self, record_id, *, expect=None):
+                # The dispatch is awaited now. Yield BEFORE recording: a tick
+                # that stopped its timer before this await finished would be
+                # cancelled here, and nothing would be recorded.
+                await asyncio.sleep(0.05)
                 self.dispatched.append((record_id, expect))
                 return True
 
