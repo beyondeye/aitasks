@@ -5,13 +5,74 @@ Sibling Tasks: aitasks/t2517/t2517_1_*.md
 Archived Sibling Plans: aiplans/archived/p2517/p2517_*_*.md
 Base branch: main
 Output branch: main
+plan_verified:
+  - claudecode/opus5_5 @ 2026-12-21 19:06
 ---
 
 # t2517_2 — The twin read rule in the Python reader
 
 This is child 2 of t2517: the Python side. The Context section below is shared
-with the parent plan. Sibling t2517_1 covers the shell writers, and this child
-is safe to land with or without it.
+with the parent plan. Sibling t2517_1 (the shell writers) has landed
+(`423b1585a`); this child does not depend on its output.
+
+## Plan verification (2026-12-21)
+
+Re-checked against the tree at `423b1585a`. All target files, including
+`tests/test_frozen_fleet_dialog.py` (dirty at pick time, since committed by
+its owner), are clean in the working tree. Re-check `git status` on each
+target file before its first edit. The approach still holds; corrections:
+
+- Line numbers moved in `archive_iter.py`: `_numbered_archive_paths` is l.304,
+  `iter_numbered_archives` l.318, `_iter_legacy` l.337 (it takes a `decode`
+  argument), `iter_all_archived_tar_files` l.346,
+  `archived_markdown_sources` l.358, `iter_all_archived_markdown` l.399,
+  `_iter_single_archive` l.496. `sitrep_refresh.py`'s workaround is l.632-636
+  (unchanged); `trail_discovery._read_archived_unit` l.276-327 (unchanged).
+- **Not in the original plan — bulk lookup error provenance (review
+  finding, reproduced by reading `scan()` l.261-285):**
+  `find_bundled_markdown_by_ids` charges a source's failures only to the ids
+  still unfound when that source ends. Making `_iter_legacy` one source over
+  both legacy archives would therefore drop a corrupt `old.tar.zst`'s failure
+  for an id then found in `old.tar.gz`. The single lookup keeps that error, and
+  `monitor/frozen_fleet_dialog.py` l.679-693 relies on it to answer
+  "unreadable" rather than a possibly stale body. Fix in §1: both lookups
+  search the legacy archives **one archive at a time**, the way they already
+  search the numbered pair.
+- **Not in the original plan — consumers keyed by task (review finding,
+  reproduced by reading the loops):** the iterators keep yielding one entry
+  per filename (the shell `iter_all_archived_files` contract), so a renamed
+  record (same id, different names in the two twins) is yielded twice.
+  `stats_data.collect_stats` (l.1282-1315) counts every dated filename, and
+  `codebrowser/history_data.load_task_index_progressive` (l.226-238) appends
+  one history row per filename, so both totals would go from one to two. The
+  same inflation exists today for a loose copy plus a bundled copy of one id.
+  Fix in §1b: a shared by-id filter, used by exactly those two consumers.
+  Measured on the real repo (read-only): 2736 archived records, 2736 distinct
+  ids, no `.tar.gz` bundle, no legacy archive. So the filter changes nothing
+  here, and the post-phase parity run checks that.
+- **Not in the original plan — twin replaced between reads (review finding,
+  confirmed from the unit order):** every zst unit is read before any gz
+  unit, so the planned exclusion re-read of a twin could see different bytes
+  from the read that delivered its owners. Fixed in §2 (scan-local
+  fingerprint match) and §1 (`_read_bundles` uses only the delivered keys it
+  holds; the re-read fallback is removed).
+- Consumers already keyed by id, which need nothing: `relations_store._add`
+  (first-wins, and it reports `INDEX_DUPLICATE`), `sitrep_refresh` (ranked
+  first-wins), and the first-match lookups `history_data` l.280 and l.313.
+- **Docs, not in the original plan:** task-format.md links to
+  `architecture.md#libarchive_scansh` as the place that "states the rule and
+  the library functions that follow it". That section names only the shell
+  functions, so it gets one sentence naming `lib/archive_iter.py` (see §4).
+- Every other consumer only gains records (gz-only numbered members, and
+  `old.tar.gz`-only members for the legacy readers): stats, codebrowser
+  history, relations store/consume, board. `tests/test_frozen_fleet_dialog.py`
+  l.1091 asserts `iter_legacy_archive` is empty on a tree with no legacy
+  archive, so it is unaffected and is not edited (it is run in Verification).
+- Existing `test_tar_zst_preferred_over_tar_gz` keeps passing (the shared
+  member is excluded). The trail-cache `_Base` fixture counts decompressions
+  by patching `iter_archive_file`; `delivered_member_keys` calls
+  `_iter_single_archive` directly, so existing count assertions on trees
+  without twins are unchanged.
 
 ## Context
 
@@ -147,52 +208,139 @@ therefore produce a duplicate, never a loss, and it is still reported through
   contract and returns the keys read in full.
 - **New `_read_bundles(archives, errors)`:** reads the archives in order and
   keeps `held: {zst_path: delivered_keys}`.
-  - For a `.tar.gz` whose `twin_of` exists (`_checked_exists`):
-    `exclude = held.get(twin)`, falling back to `delivered_member_keys(twin,
-    errors=errors)`.
   - A `.tar.zst` is read with `delivered=set()`, stored in `held` after its read.
+  - For a `.tar.gz`, `twin = twin_of(gz)`:
+    - `twin in held` → `exclude = held[twin]`: **only** the keys this same scan
+      delivered from that twin. There is **no re-read** of the twin, so a twin
+      replaced after its read cannot hide anything the scan did not deliver.
+    - `twin` not in `held`, but `_checked_exists(twin)` → a twin that appeared
+      after the listing. Read the gz with **no exclusion**, and note
+      `"<twin>: appeared during the scan; <gz> read without exclusion"` through
+      `_note`, so a diagnostic caller sees the possible duplicate.
+    - Otherwise (no twin) → a standalone gz, read as today.
+  - Consequence: `delivered_member_keys` has one caller, trail discovery (§2),
+    which re-reads the twin on purpose and guards that read with a
+    fingerprint.
 - **`_numbered_archive_paths`:** every `.tar.zst`, then every `.tar.gz` with no
   twin skip. This is `_all_archive_paths`' numbered order.
-- **Readers moved onto `_read_bundles`:**
+- **New `_legacy_archive_paths(archived_dir) -> [old.tar.zst, old.tar.gz]`**
+  (paths only; existence is checked by each caller with `_checked_exists`).
+- **Readers moved onto `_read_bundles(archives, errors)`:**
   - `iter_numbered_archives`;
-  - `iter_legacy_archive`: `[old.tar.zst, old.tar.gz]`, those that exist;
+  - `iter_legacy_archive`: the `_legacy_archive_paths` that exist. `_iter_legacy`
+    is deleted; its two lookup callers change as below;
   - `iter_all_archived_tar_files`: numbered, then legacy;
   - `iter_all_archived_markdown`: its bundle units, in unit order.
 - **`archived_markdown_sources`** now yields `.tar.gz` twin units. Its docstring
   says a consumer of such a unit applies the exclusion rule itself (trail
   discovery) or ranks the copies (sitrep).
-- **`find_bundled_markdown_by_id`:** the code stays as it is. It already
-  searches zst → gz → legacy, and legacy now reads both archives, first match
-  wins. Refresh its docstring.
+- **Lookups search one archive at a time.** For a lookup, the exclusion rule is
+  a no-op: an id still unfound after its `.tar.zst` was read has no member in
+  it whose key a `.tar.gz` member matching that id could share. So lookups
+  read plain `_iter_single_archive`, with no exclusion, archive by archive:
+  - `find_bundled_markdown_by_id`: its existing loop goes over the numbered
+    pair and then `_legacy_archive_paths`, all four through the same
+    `_checked_exists` + `_find_in_archive_iter` step. One shared `errors` list,
+    as now.
+  - `find_bundled_markdown_by_ids`: after the numbered pair,
+    `remaining = scan(single(old.tar.zst), unfound)` and then
+    `scan(single(old.tar.gz), remaining)` — two sources, the same shape as the
+    numbered pair. A failure in `old.tar.zst` therefore stays charged to an id
+    that `old.tar.gz` then answers ("failures AND a hit", per `BundledLookup`).
+  - Both docstrings state the order: numbered `.tar.zst`, `.tar.gz`, then
+    `old.tar.zst`, `old.tar.gz`, first match.
 - The module docstring states the rule and the exclusion rule once, and names
   the shell twin.
-- Unchanged consumers inherit the fix: stats, codebrowser, relations
-  store/consume and board lookups.
+- Consumers that inherit the fix without a code change: relations
+  store/consume, board lookups, the frozen-fleet dialog's bulk lookup, and the
+  codebrowser's first-match plan/task lookups. Stats and the codebrowser
+  history index change in §1b.
 - **Boundary, stated in the docstring:** like the shell iterators, the Python
   iterators deduplicate by member key. A renamed record (same id, different
   filename in the two twins) is yielded once per filename, exactly as
   `iter_all_archived_files` reports it. Lookups by id still return the
   higher-ranked copy (zst → gz → legacy, first match). After t2517_1, the
-  writers no longer create such pairs; they leave and report them.
+  writers no longer create such pairs; they leave and report them. A consumer
+  that counts **tasks** applies `first_per_task_id` (§1b) instead of relying
+  on filenames.
+
+### 1b. One record per task id for the counting consumers
+
+- **`archive_iter.archived_task_id(name) -> str | None`** (new, public): the
+  id of a task file name, `t(\d+(?:_\d+)?)_` on the basename (`"200"`,
+  `"200_1"`), else `None`. It is the same regex as
+  `history_data._extract_task_id_from_filename`, which then delegates to it.
+- **`archive_iter.first_per_task_id(entries)`** (new, public generator): yields
+  `(name, payload)` from `entries`, keeping only the **first** entry for each
+  `archived_task_id`. A name with no task id is passed through unchanged, so
+  the consumers' handling of non-task `.md` files does not change. It holds
+  only a set of ids, not the payloads, and it stays lazy.
+  - **Why first is authoritative:** `iter_all_archived_markdown` yields loose
+    files, then numbered `.tar.zst`, then numbered `.tar.gz`. That is
+    `find_archived_markdown_by_id`'s precedence for every record held in its
+    own bundle (`archive_path_for_id`), the only place a writer puts one. The
+    docstring states the boundary: a copy in a foreign bundle can come first,
+    which no writer produces.
+  - Identity is the explicit id parsed from the name, never the decoded text.
+- **`lib/stats_data.py` `iter_archived_markdown_files`** (l.912): returns
+  `first_per_task_id(iter_all_archived_markdown(archive_dir))`. Its only
+  caller is the `collect_stats` loop (l.1282); `aitask_stats.py` re-exports it,
+  and the re-export inherits the change.
+- **`codebrowser/history_data.py` `load_task_index_progressive`** (l.226):
+  reads `first_per_task_id(iter_all_archived_markdown(archived_dir))` and parses
+  each record with `archive_iter.parse_archived_frontmatter(name, text,
+  _extract_metadata)` (`None` → skipped, as `iter_archived_frontmatter` does).
+  Dedupe comes **before** parsing on purpose: if the authoritative copy has
+  unparseable frontmatter, the task is dropped, as now, rather than replaced by
+  a stale copy. The lookup reads that same copy.
+- The archive iterators' per-filename contract is unchanged:
+  `iter_all_archived_markdown`, `iter_archived_frontmatter`,
+  `iter_all_archived_tar_files` and `iter_numbered_archives` still yield one
+  entry per filename.
 
 ### 2. `lib/trail_discovery.py` — `_read_archived_unit`
 
-For a `"bundle"` unit whose `twin_of(path)` is a path:
+**The race this guards (review finding, confirmed by reading the scan
+order):** `archived_markdown_sources` yields every `.tar.zst` unit before any
+`.tar.gz` unit. A gz unit's exclusion therefore reads its twin a **second**
+time. A twin replaced between the two reads, now also holding a member its
+first read lacked, would exclude that member's gz copy, and the owner would be
+delivered by neither read. The fix is a scan-local fingerprint comparison that
+reuses the SHA-256 the reader already computes. There are no persistent cache
+fields, no archive lock and no scan retry.
 
-- **Opening the twin:**
-  - `FileNotFoundError` → no twin; the digest is the unit's bytes alone, as
-    today.
-  - Any other `OSError`, or a failure while hashing it → note it in
-    `unit_errors` and read the unit with **no exclusion**, so gz-only owners
-    still appear. Because `unit_errors` is not empty, the result is not cached.
-- **Twin open:**
-  - **Digest:** the unit's bytes, then `b"\0twin\0"`, then the twin's bytes,
-    each from the open fd. Seek both back to 0.
-  - **Cache miss:**
-    `exclude = archive_iter.delivered_member_keys(twin, twin_fh, errors=unit_errors)`,
-    then `iter_archive_file(path, fh, errors=unit_errors, exclude=exclude)`.
-  - It is cached only when `unit_errors` is empty, so a partial exclusion set
-    is never cached.
+- **Scan-local fingerprints:** `_iter_trail_frontmatter_records` keeps
+  `zst_fingerprints: dict[Path, str]` for one scan and passes it to
+  `_read_archived_unit`. After a `.tar.zst` unit is read **cleanly** — a cache
+  hit, or a parse that left `unit_errors` empty — it records
+  `zst_fingerprints[path] = sha`, the hex digest already computed from that
+  open fd. A failed read (open error, hash error, any `unit_errors`) records
+  nothing.
+- **A `.tar.gz` unit, `twin = twin_of(path)`:**
+  - **Opening the twin:**
+    - `FileNotFoundError` and `twin not in zst_fingerprints` → no twin. The
+      digest is the unit's bytes alone, and caching is as today (a standalone
+      gz is unchanged).
+    - `FileNotFoundError` but `twin in zst_fingerprints` → the twin vanished
+      after its read: the "changed twin" route below.
+    - Any other `OSError`, or a failure while hashing it → note it in
+      `unit_errors` and read the unit with **no exclusion**, not cached.
+  - **Twin open:** one pass over the twin's chunks feeds both the combined
+    digest (unit bytes, `b"\0twin\0"`, twin bytes) and a standalone
+    `hashlib.sha256` of the twin alone. Seek both fds back to 0.
+    - **Match** (`standalone == zst_fingerprints.get(twin)`): the twin holds
+      exactly the bytes this scan read cleanly. Look up the combined key in the
+      cache. On a miss, `exclude = archive_iter.delivered_member_keys(twin,
+      twin_fh, errors=unit_errors)`, then `iter_archive_file(path, fh,
+      errors=unit_errors, exclude=exclude)`. Cache only when `unit_errors` is
+      empty.
+    - **No match** (a changed twin, one that appeared after the listing, or
+      one whose earlier read failed so it has no fingerprint): note
+      `"<twin>: changed or unread during the scan; <path> read without
+      exclusion"` in `unit_errors`, so a diagnostic scan reports the
+      uncertainty. Read the unit with **no exclusion**, skip the cache lookup,
+      and do not cache (`unit_errors` is not empty). The result can be a
+      duplicate owner, never a lost one.
 - The `archive_iter` and `trail_discovery` source hashes are already in the
   cache's `OWNER_IDENTITY`, so old entries are discarded automatically.
 
@@ -211,6 +359,11 @@ For a `"bundle"` unit whose `twin_of(path)` is a path:
   replace "the shared shell libraries' lookups and scans" with wording that
   covers the framework's archive readers, both the shell libraries and the
   Python reader.
+- `website/content/docs/development/architecture.md` (`### lib/archive_scan.sh`,
+  after the paragraph ending "so it reports each file once."): one sentence —
+  the Python reader `lib/archive_iter.py` follows the same rule, and a file in
+  a `.tar.zst` bundle hides its `.tar.gz` copy only when it was read in full,
+  so a damaged `.tar.zst` bundle can yield a file twice but never loses it.
 - Run `check_links.py --build`.
 
 ### 5. Tests (pre-fix control first)
@@ -231,7 +384,9 @@ For a `"bundle"` unit whose `twin_of(path)` is a path:
     - `iter_all_archived_tar_files` → all four, numbered first.
   - Lookups (`find_archived_markdown_by_id` / `find_bundled_markdown_by_id`):
     `199` → the gz content, `150` → the zst content, `10` → the legacy zst
-    content, `5000` → found.
+    content, `5000` → found. The same four ids through
+    `find_bundled_markdown_by_ids` give the same answers with an empty
+    `errors` map.
   - **Empty twin:** a zero-record `.tar.zst` → every gz member is yielded.
   - **Spelling:** zst members `./t150_a.md`, gz members `t150_a.md` → yielded
     once.
@@ -239,8 +394,60 @@ For a `"bundle"` unit whose `twin_of(path)` is a path:
     readable gz `t150_a` → the gz copy is yielded and `errors` is non-empty.
   - **Unreadable zst twin** (garbage bytes) → every gz member is yielded, and
     the error is reported.
+  - **Twin appears during the scan** (no re-read): a tree with
+    `_b0/old0.tar.zst` (`t1_a`) and `_b0/old1.tar.gz` (`t150_a`). Take the
+    first item of `iter_numbered_archives(errors=[...])` (the listing is done
+    by then), create `_b0/old1.tar.zst` holding `t150_a`, then drain the rest.
+    `t150_a` is still yielded from the gz, and `errors` names `old1.tar.zst` as
+    having appeared during the scan. **Pre-fix control:** with a
+    `delivered_member_keys` re-read fallback for twins not in `held`, `t150_a`
+    is lost. Run it in a scratch copy and record the result.
   - The shell suite's large-listing case does not apply: Python has no argv
     path. Say so in a comment.
+- **Same file, new `TestSingleBulkLookupEquivalence`** (concern 1). Each case
+  runs `find_bundled_markdown_by_id(tid, errors=[...])` and
+  `find_bundled_markdown_by_ids([tid, ...])`, with `raw=False` and `raw=True`,
+  and asserts the same hit and the same "has errors" verdict per id:
+  - corrupt `old.tar.zst` (garbage bytes) + valid `old.tar.gz` holding
+    `t10_x`: both return the gz `t10_x`, **and both report the zst failure**
+    for `10` (the bulk `errors` map has key `10`);
+  - the same pair, id `11` held by neither: both `None` / not found, both with
+    errors;
+  - the numbered pair, the same shape (corrupt `_b0/old0.tar.zst`, `t20_y` in
+    `_b0/old0.tar.gz`), as the control that already passes today;
+  - a clean tree with a missing id: both `None`, no errors.
+  - **Pre-fix control:** with `_iter_legacy` turned into one source over both
+    archives, the corrupt-zst case must fail on the bulk side. Run it once in a
+    scratch copy and record the result.
+- **Same file, new `TestFirstPerTaskId`** (concern 2):
+  - twin fixture: zst `t200_new.md` (a "new" body), gz `t200_old.md`, gz-only
+    `t199_gz.md`, plus loose `t1_loose.md` and a loose child `t5/t5_1_kid.md`,
+    plus a non-task `notes.md` inside the zst;
+  - `iter_all_archived_markdown` still yields all of them, `t200_new.md` and
+    `t200_old.md` both included (the filename contract);
+  - `first_per_task_id(...)` yields `t1_loose`, `t5_1_kid`, `t200_new` (not
+    `t200_old`), `t199_gz` and `notes.md`;
+  - a loose `t200_x.md` before the bundles wins over both bundled copies;
+  - `archived_task_id`: `t200_new.md` → `"200"`, `t5_1_kid.md` → `"5_1"`,
+    `notes.md` → `None`.
+- **`tests/test_aitask_stats_py.py`** (concern 2): a new test on the existing
+  fixture adds `_b0/old0.tar.gz` holding a renamed `t2_renamed_task.md` (same
+  id as the zst's `t2_old_task.md`, dated) and a gz-only, dated
+  `t7_gzonly.md`. `collect_stats` totals rise by exactly one (for `t7`), not
+  two. **Pre-fix control:** without the `first_per_task_id` wrapper, they rise
+  by two.
+- **`tests/test_history_data.py`** (concern 2): the same shape through
+  `load_task_index_progressive`. `_merge_chunk` drops a bundled record that
+  has no code-commit or archive-commit anchor, and `GitRepoTestBase` has no
+  commits for ids `2` and `7`, so the test **supplies controlled commit maps**:
+  `mock.patch.object(history_data, "_build_commit_map", return_value={"2":
+  (<hash>, <iso date>, <msg>), "7": (...)})`, with `_build_archive_commit_map`
+  patched to `{}`, on a fixture tree of its own (no git needed). The final
+  index then holds exactly one row for `2`, named from the zst copy
+  (`old_task`), and one for `7`. **Pre-fix control:** without
+  `first_per_task_id`, it holds two rows for `2`. An assertion that rows for
+  `2` and `7` **exist** comes first, so the test cannot pass vacuously on an
+  index that dropped them.
 - **`tests/test_archive_iter_characterization.py`:** the intended change adds
   `("t200_g.md", _fm("200g"))` at the end of `EXPECTED_ALL` /
   `EXPECTED_NUMBERED` (`old2.tar.gz` is a twin with a gz-only member).
@@ -254,7 +461,40 @@ For a `"bundle"` unit whose `twin_of(path)` is a path:
   - **unreadable zst twin** (`chmod 000`, skipped as root; or garbage bytes)
     with a gz-only owner → the owner is discovered, `scan_errors` names the
     twin, and the unit is not cached: a rescan with `scan_errors` reports it
-    again.
+    again;
+  - **between-reads replacement, deterministic, cold and warm cache:**
+    - Fixture: `_b0/old0.tar.zst` holds owner `t1_z` (`art:z`);
+      `_b0/old0.tar.gz` holds owner `t2_g` (`art:g`). Both also hold
+      `t3_shared.md`, the zst copy owning `art:s_new` and the gz copy
+      `art:s_old`, so any fallback that skips the exclusion is visible as
+      `art:s_old`.
+    - **Unchanged warm diagnostic scan first (no hook):** a cold scan, then
+      `reset_counts()`, then a second scan with `scan_errors=[]`. Assert:
+      identical owners (`art:z`, `art:g`, `art:s_new`; never `art:s_old`);
+      `scan_errors == []`; `(self.parses, self.decompressions) == (0, 0)`;
+      and zero `delivered_member_keys` calls, counted by patching it the same
+      way `_Base` patches `iter_archive_file`. This pins the fingerprint
+      recorded on a clean zst **cache hit**: an implementation that records
+      it only after a parse takes the mismatch route here and fails on the
+      note, the re-parse and `art:s_old`.
+    - Hook: wrap `archive_iter.archived_markdown_sources` (patched on
+      `archive_iter`, which `trail_discovery` calls through the module) in a
+      generator that passes units through. Just before it yields the
+      `.tar.gz` unit, it atomically replaces `old0.tar.zst` (write to a temp
+      file, `os.replace`) with a bundle holding `t1_z` **and** `t2_g`.
+    - **Cold:** one diagnostic scan with the hook → `art:g` is discovered,
+      `scan_errors` carries the "changed or unread during the scan" note for
+      `old0.tar.zst`, and the owner cache has no entry for
+      `archived:_b0/old0.tar.gz`.
+    - **Warm:** restore the original zst, run a clean scan (both units
+      cached), then run a scan with the hook. The zst is a cache hit
+      (fingerprint of the old bytes), the gz unit sees a mismatching twin,
+      skips the cache and the exclusion, and `art:g` is still discovered, with
+      the same note (`art:s_old` may appear there too: that is the documented
+      duplicate, never a loss).
+    - **Pre-fix control:** against the unguarded design (exclusion from the
+      twin re-read, no fingerprint check), `art:g` is missing in both runs.
+      Run it in a scratch copy and record the result.
 - **`tests/test_sitrep_refresh.py`:**
   `test_a_gzip_record_absent_from_the_coexisting_zstd_bundle_is_read` and
   `test_control_the_zstd_record_wins_…` must still pass with the workaround
@@ -269,13 +509,23 @@ For a `"bundle"` unit whose `twin_of(path)` is a path:
    - On the real repo, with a fresh `AIT_TRAIL_CACHE_DIR=<scratch>` for each
      run, compare the sorted `(handle, owner_id, owner_archived, owner_folded)`
      owner records before and after the change. They must be identical.
+   - Same run, two more real-repo parity probes: `collect_stats(...)`'s
+     `total_tasks` and the codebrowser history index's length and id set (final
+     `load_task_index_progressive` chunk). They must be identical, because the
+     measured archive has no duplicate id.
+   - **The "before" values are captured first, before any edit** (the first
+     implementation action), into the session scratchpad, from the untouched
+     tree. Never stash or check out to get a baseline: the working tree carries
+     other sessions' edits.
 
 ### Verification (child 2)
 
 ```bash
 python3 -m pytest -q tests/test_archive_iter_consolidated.py tests/test_archive_iter_characterization.py \
   tests/test_trail_discovery.py tests/test_trail_discovery_cache.py tests/test_trail_discovery_sequencing.py \
-  tests/test_sitrep_refresh.py tests/test_trail_links.py
+  tests/test_sitrep_refresh.py tests/test_trail_links.py \
+  tests/test_aitask_stats_py.py tests/test_history_data.py tests/test_history_progressive_reconcile.py \
+  tests/test_frozen_fleet_dialog.py tests/test_relations_store.py
 bash tests/run_all_python_tests.sh        # read only the final verdict line
 (cd website && python3 check_links.py --build)
 ```
@@ -283,12 +533,20 @@ bash tests/run_all_python_tests.sh        # read only the final verdict line
 Work stays on the current branch (`main`). Every commit names its paths: the
 working tree carries other sessions' uncommitted edits.
 
+After review, Step 9 (Post-Implementation) archives this child and then the
+parent t2517 (its last child).
+
 ## Risk
 
 ### Code-health risk: low
-- The trail-discovery owner cache could serve stale records for a `.tar.gz` twin unit if its key missed the twin's bytes · severity: medium · → mitigation: inline post-phase trail_cache_twin_mutant
+- The trail-discovery owner cache could serve stale records for a `.tar.gz` twin unit if its key missed the twin's bytes · severity: low (residual — addressed by inline post-phase trail_cache_twin_mutant; medium without it) · → mitigation: inline post-phase trail_cache_twin_mutant
 
-(Reassessed after the inline mitigation: the level was medium before it was added, and is low with it.)
+- Reading both legacy archives as one source would drop a corrupt `old.tar.zst`'s failure from the bulk lookup's per-id errors, turning an "unreadable" frozen-fleet body into a possibly stale one · severity: low (designed out in §1: one archive per source, pinned by `TestSingleBulkLookupEquivalence` with a pre-fix control) · → mitigation: none (main-body design + test)
+- Counting consumers would count a renamed twin record twice · severity: low (designed out in §1b: `first_per_task_id` in stats and history, with pre-fix-controlled tests and a real-repo parity probe) · → mitigation: none (main-body design + test)
+- A `.tar.zst` replaced between its own read and a gz unit's exclusion read could hide an owner that neither read delivered · severity: low (designed out: §2 scan-local fingerprint match before any exclusion or cache reuse, and §1 `_read_bundles` uses only the delivered keys it holds, with no re-read; pinned by the deterministic cold/warm replacement test and the appeared-twin test, each with a pre-fix control) · → mitigation: none (main-body design + test)
+- The by-id filter keeps the first copy in iteration order, which can differ from the lookup's answer only for a copy held in a foreign bundle; no writer produces one · severity: low · → mitigation: none (boundary stated in the docstring)
+
+(Reassessed after the inline mitigation: the level was medium before it was added, and is low with it. Re-evaluated at plan verification on 2026-12-21: the additions found then — the bulk lookup's legacy read and the architecture-page sentence — add no new risk; mitigation re-confirmed by the user. Re-evaluated again after plan review: the bulk-lookup and per-task-count findings are fixed in the main body (§1, §1b), which widens the blast radius to `stats_data.py` and `codebrowser/history_data.py`; each change carries a pre-fix control and a real-repo parity probe, so the level stays low. No new mitigation candidate was proposed: the new bullets are covered by main-body steps. Third review round: the between-reads twin replacement is fixed in the main body within the scope the reviewer set (a scan-local fingerprint comparison, no re-read in the ordinary reader, a targeted regression; no persistent cache fields, locks or retries), and the history test now supplies controlled commit maps. Levels unchanged.)
 
 ### Goal-achievement risk: low
 - None identified.
