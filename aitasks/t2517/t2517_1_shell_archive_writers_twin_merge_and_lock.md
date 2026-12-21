@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: high
 depends: []
 issue_type: bug
@@ -173,3 +175,5 @@ On the real repo, `./ait migrate-archives --dry-run` and `./ait zip-old
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-18T11:07:16Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-21T06:56:13Z status=pass attempt=1 type=human
