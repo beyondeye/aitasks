@@ -5,7 +5,7 @@ risk_goal_achievement: medium
 effort: medium
 depends: [t2524_1]
 issue_type: feature
-status: Implementing
+status: Done
 labels: [shadow]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -16,7 +16,9 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2524
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-17 09:52
-updated_at: 2026-12-21 18:11
+updated_at: 2026-12-21 21:38
+completed_at: 2026-12-21 21:38
+archival_id: arc_183f4f51d76fad4b
 ---
 
 ## Context
@@ -120,3 +122,14 @@ and create a follow-up task for the Codex gap.
 > **✅ gate:review_requested** run=2026-12-21T17:02:38Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-21T17:33:12Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-21T19:38:51Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:37a83c110361709f
+
+> **✅ gate:risk_evaluated** run=2026-12-21T19:38:51Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2524_2/risk_evaluated_2026-12-21T19:38:51Z-risk_evaluated-a1.log`
