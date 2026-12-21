@@ -1,0 +1,69 @@
+---
+priority: medium
+effort: low
+depends: []
+issue_type: style
+status: Ready
+labels: [sitrep, ui]
+gates: [risk_evaluated]
+created_at: 2026-12-21 10:40
+updated_at: 2026-12-21 10:40
+---
+
+## Problem
+
+The sitrep TUI's main screen is a vertical stack. The top part is:
+
+1. a title line, `Sitrep · <repo root>`
+2. a status line: item counts, `read <time>`, the agent's state, `refreshed …`
+3. a scrollable situation pane (the per-direction situation text)
+4. the item-type tab strip
+
+Parts 1, 2 and 3 look the same, so at first glance you cannot see where one
+ends and the next begins.
+
+## Where it comes from
+
+- `.aitask-scripts/sitrep_tui/sitrep_tui_app.py`, `SitrepApp.CSS` and `compose()`
+  (around lines 896–1006):
+  - Parts 1 and 2 are a **single** `Static` (`#st-header`). `_render_header()`
+    writes it as `f"Sitrep · {root}\n{state} · {tail}"` on one `$boost`
+    background, so nothing separates the title from the status.
+  - Part 3 is `#st-situation`, a `VerticalScroll` with `height: auto;
+    max-height: 6`. It has no background, border or title. `_render_situation()`
+    writes each direction as a raw `#### <slug>` line followed by its text, so
+    the "heading" is the same plain text as everything around it.
+- The tab strip (`ItemTabStrip`, `sitrep_tui_widgets.py`) uses `$panel`, and
+  the error banner (`#st-banner`) uses `$error 30%`. Those two already stand
+  out.
+
+## Goal
+
+Make each zone recognisable at first glance:
+
+- Split the title and status into **separate widgets**, and style them
+  differently (for example a bold or accent title row and a dimmer status row).
+  Keep the existing text content.
+- Give the situation pane its own identity: a border or a distinct background,
+  and a title naming what it is (for example "Situation" with the direction
+  count). Render each direction slug as a real heading (bold or accent) instead
+  of a literal `####`.
+- Keep the vertical budget. Each of the title and status takes one row (cut
+  with an ellipsis rather than wrapping). The situation pane stays capped at
+  `max-height: 6` including any border. On a short pane the list still gets
+  most of the rows.
+- Keep the existing behaviour: `s` toggles the situation pane, the pane stays
+  hidden on the Directions tab, and the banner still appears only on errors.
+- Use theme variables (`$boost`, `$panel`, `$accent`, …), not hard-coded
+  colours, so every theme works.
+
+## Tests and docs
+
+- `tests/test_sitrep_tui_app.py` and `tests/test_sitrep_tui_actions.py` query
+  `#st-header` / `#st-situation`. Update them to the new widget ids and add a
+  check that the title and status are distinct widgets.
+- Follow `aidocs/framework/tui_conventions.md`.
+- `website/content/docs/tuis/sitrep/` (how-to "How to Read the List",
+  reference): update any description of the header. If a screenshot marker
+  covers the main screen, refresh it (see
+  `aidocs/framework/docs_screenshots.md`).
