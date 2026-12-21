@@ -1,0 +1,434 @@
+---
+Task: t2510_12_fresh_attempt_gate_verification.md
+Parent Task: aitasks/t2510_integration_branch_for_parent_tasks.md
+Sibling Tasks: aitasks/t2510/t2510_3_child_inheritance_in_workflow.md (consumer), aitasks/t2510/t2510_9_activate_integration_mode.md
+Archived Sibling Plans: aiplans/archived/p2510/p2510_1_*.md, aiplans/archived/p2510/p2510_2_*.md
+Base branch: main
+Output branch: main
+---
+
+# t2510_12 — `ait gates run <id> --fresh-attempt`
+
+## Context
+
+t2510_3 has to verify a shared-worktree integration child in the parent's
+integration worktree before the child archives. A plain `ait gates run` can't do
+that job, for three reasons:
+- `compute_unlocked` skips gates that already passed, so a pass recorded before
+  a repair or a sibling's commit is reused instead of re-checked.
+- A gate whose retry budget is spent is `blocked: exhausted` and never runs again.
+- `Engine.run` keeps looping within one call, so one call is not one attempt.
+
+This task adds an orchestrator-only `--fresh-attempt` mode. It runs every machine
+gate exactly once per call and ends with one `ATTEMPT:` line that the workflow
+can bind. The task also makes an unknown `run` flag a usage error: today
+`ait gates run <id> --fresh-attempt` silently prints `No gates declared` and
+exits 0. t2510_3's plan
+(`aiplans/p2510/p2510_3_child_inheritance_in_workflow.md`, rows at lines ~340-353)
+binds the field names and the exit contract, so both stay exactly as the task
+states them.
+
+## Files to change
+
+- `.aitask-scripts/lib/gate_orchestrator.py`: engine and CLI
+- `.aitask-scripts/aitask_run_gates.sh`: help text and header only. `"$@"` already passes flags through.
+- `website/content/docs/commands/gates.md`: option row and output line for `ait gates run`
+- `aidocs/gates/aitask-gate-framework.md`: invocation block (~line 266)
+- `tests/test_gate_fresh_attempt.sh` (new): end-to-end tests
+- `tests/test_gate_fresh_attempt_unit.py` (new): pure helpers and CLI parsing
+
+## Design decisions (beyond the task text)
+
+1. **A gate that is not run gets a `pending` block.** For each machine gate that
+   is `not_run`, the attempt appends `pending`, with run
+   `<iso>-<gate>-nr-<run_tag>` and note `fresh-attempt:<id> not_run:<cause>`.
+   Without that block a stale downstream pass would still satisfy
+   `archive-ready`, and the required `BLOCKED:g_build,g_test` result would be
+   impossible, because `archive_status` reads the last status for each gate.
+   `pending` is a valid status (`VALID_STATUSES`). `_attempts_used` counts
+   neither `pending` nor `running`, so the block uses no retry budget.
+2. **How the verdict ranks mixed outcomes: `error` > `fail` > `pending` > `pass`.**
+   - `error` comes first because it means the evidence can't be trusted (the
+     consumer stops in flight).
+   - `fail` beats `pending` because a failure whose predecessors were all met is
+     real evidence the consumer can repair.
+   - Each `not_run` cause maps to the same rank as its source: `upstream_error` →
+     error, `upstream_failed` → fail, `upstream_pending` → pending.
+   - `skip` counts as pass.
+3. **Which gates count as machine gates.** An active gate is in the run set
+   unless the registry types it `human`, or it is `kind: procedure`. So a
+   machine gate with no verifier, or a gate with no registry entry, is in the
+   run set and records `error` (no runnable verifier). A missing or partial
+   registry can therefore never read as `set=nonmachine` / `pass`. `set=machine`
+   means the run set is non-empty.
+4. **Order.** Kahn's topological waves over `predecessors_map(active, registry)`,
+   in declared order within each wave. A wave's runnable gates are dispatched in
+   parallel with the existing `ThreadPoolExecutor(max_parallel)`. Gates left in a
+   cycle are `not_run:upstream_error`.
+5. **When a predecessor is satisfied:**
+   - A run-set predecessor counts only through its outcome in **this** attempt
+     (pass/skip). Its cause otherwise is its failure (`fail` → `upstream_failed`,
+     `error` → `upstream_error`) or the `not_run` cause it inherited.
+   - A human or procedure predecessor counts through the ledger state after
+     `demote_stale_signed`, which `_read_state` already applies. If it is not
+     satisfied the cause is `upstream_pending`.
+   - With several unmet predecessors, the cause is the worst of their causes,
+     using the ranking in decision 2.
+6. **`kept=`** lists the human and procedure gates that are satisfied in the
+   ledger (after demotion), in declared order. The attempt never calls
+   `_handle_human`, so it writes nothing for human or procedure gates.
+7. **Writes are confirmed by reading the ledger back, not by the exit code.**
+   `cmd_append --only-if-running` returns 0 *without writing* once the run is no
+   longer `running` (`_gate_run_is_running`, `aitask_gate.sh:410`). A return code
+   of 0 therefore doesn't prove the engine's status reached the ledger.
+   - Every write the attempt makes names an explicit run id, and is then read
+     back through `_current_run_status(file, run_id)`.
+   - A `running` marker that does not read back means the verifier is not
+     spawned and the outcome is `error`. The same applies to a `pending`
+     not-run block.
+   - `reconcile_terminal` reads back after its guarded terminal append. If a
+     concurrent terminal with a different status landed between its first read
+     and the guarded append, that disagreement goes through the
+     malformed-correction branch, the same as a contradicting self-report.
+     The existing guarded write itself is unchanged.
+   - **The field says whether the gate was dispatched; the verdict says whether
+     the evidence can be trusted.**
+     - `ran=` lists the gates whose turn came in this attempt (every
+       predecessor met). Their outcome can be `error` without a spawn: an
+       unresolvable verifier, or a `running` marker that did not read back.
+     - `not_run=` lists only the gates whose predecessors were not met, with
+       the upstream cause. A failed write never moves a gate between the two
+       lists.
+     - Any write the read-back can't confirm forces `verdict=error`, the
+       conservative result (the consumer stops in flight).
+8. **Every correction has its own id, inside the attempt's suffix contract.** The
+   malformed-correction append now passes an explicit
+   `run=<iso>-<gate>-a<n>-mc` (plain run) or `run=<iso>-<gate>-a<n>-mc-<run_tag>`
+   (fresh attempt). Today it passes none, so `build_block` stamps a
+   timestamp-only id, and two corrections in the same second (two gates in one
+   wave) would collide. No code parses the shape of a run id (grep of
+   `.aitask-scripts`), and t1262's "a correction is its own run" contract (pinned
+   by `tests/test_gate_ledger.sh:111`) still holds.
+   **The uniqueness rule:** within one logical run, the `running` marker and its
+   terminal marker share an id. Across logical runs (gate dispatches,
+   corrections and not-run blocks), ids are distinct.
+9. **Read failures exit 1 with no `ATTEMPT:` line.** A missing or undecodable
+   task file (`OSError` / `UnicodeDecodeError` while reading state) prints
+   `fresh-attempt: cannot read <file>: <err>` to stderr and returns 1. The
+   wrapper's `resolve_task_file` `die` is already exit 1.
+10. **Fresh-attempt failures do count against the plain run's budget**, because
+   they are ordinary `fail`/`error` blocks. That is intended, and the docs say so.
+   The `running` note is `stuckhash:<digest> fresh-attempt:<id>`, so the plain
+   run's stuck heuristic keeps working (`_STUCKHASH_RE` uses `search`).
+
+## Implementation steps
+
+### Pre-phase (risk mitigations)
+
+1. [plain_run_baseline] Before editing any file, run every regression suite listed under Verification (except the two new files) and write down each one's PASS/FAIL summary in the Final Implementation Notes. A suite that already fails before the change is recorded as pre-existing; it is not attributed to this task.
+
+### 1. `gate_orchestrator.py`: shared helpers
+
+- `import secrets`.
+- `_gate_append(...)` is unchanged; its return value is still ignored.
+- New `_append_confirmed(task_id, file, gate, status, run_id, **fields) -> bool`
+  calls `_gate_append(..., run=run_id, ...)` and then returns
+  `_current_run_status(file, run_id) == status`. The fresh attempt uses it for
+  its `running` and not-run `pending` writes.
+- `reconcile_terminal(task_id, file, gate, run_id, exit_status, attempt, reports,
+  run_tag=None) -> str` returns the status the gate is left at by this dispatch:
+  1. `cur = _current_run_status(file, run_id)`.
+  2. If `cur` is `None` or `running`, do the guarded append as today, then
+     **read back** `cur`. If it is still `None` or `running`, report
+     `  ⚠ <gate>: terminal status could not be recorded` and return `"error"`.
+  3. If `cur == exit_status`, return `exit_status`.
+  4. Otherwise (a self-report or a concurrent terminal that disagrees), append
+     the correction with the explicit id from decision 8 and the existing note
+     wording. Read that id back. If it isn't `error`, add a report that the
+     correction could not be written. Return `"error"`.
+
+  For the plain run and `--gate`, only two things change: the correction id is
+  explicit, and the concurrent-disagreement case now gets a correction it was
+  missing before.
+- `Engine._run_machine_gate(self, gate, runs_by_gate, run_tag=None) -> str`:
+  - `run_id = f"{gl.iso_now()}-{gate}-a{attempt}" + (f"-{run_tag}" if run_tag else "")`.
+  - Note: `stuckhash:<d>`, plus ` fresh-attempt:<attempt_id>` when tagged. The
+    attempt id is passed as a separate keyword, `attempt_id=None`.
+  - If `vcmd is None` (empty verifier or no registry entry), append a terminal
+    `error` for this run id with note `no runnable verifier (<reason from
+    gl.unverifiable_reason or 'empty verifier'>)`, report it and return
+    `"error"`. Today this path leaves a dangling `running` block. The normal run
+    and `_force_one` never reach it, because both filter on `verifier` first.
+  - When tagged (fresh attempt), the `running` marker goes through
+    `_append_confirmed`. If it fails, report it and return `"error"` without
+    spawning the verifier. The untagged path keeps its current unchecked append.
+  - Otherwise spawn as today, then return
+    `reconcile_terminal(..., run_tag=run_tag)`. The report
+    line stays `  <gate>: <status> (attempt N)`.
+
+### 2. `gate_orchestrator.py`: pure fresh-attempt logic (unit-testable)
+
+- `FRESH_RANK = {"pass": 0, "pending": 1, "fail": 2, "error": 3}`;
+  `CAUSE_OF = {"fail": "upstream_failed", "error": "upstream_error", "pending": "upstream_pending"}`.
+- `fresh_run_set(active, registry) -> list[str]` (decision 3).
+- `classify_set(active, registry) -> "empty" | "nonmachine" | "machine"`.
+- `topo_waves(active, registry) -> (waves: list[list[str]], cyclic: list[str])`.
+- `combine_verdict(outcomes: dict[str, str], write_errors: set[str]) -> str`.
+  An outcome is `pass`, `skip`, `fail`, `error` or `not_run:<cause>`. Each is
+  mapped to a rank and the maximum is returned. A non-empty `write_errors` forces
+  `error`, because the ledger no longer matches the line. The per-gate fields
+  are never rewritten to show this.
+- `format_attempt_line(attempt_id, set_kind, verdict, ran, not_run, kept) -> str`
+  gives exactly
+  `ATTEMPT:<id>|set=<s>|verdict=<v>|ran=<g,…>|not_run=<g:cause,…>|kept=<g,…>`.
+  An empty list renders as an empty value.
+
+### 3. `gate_orchestrator.py`: `Engine.fresh_attempt() -> int`
+
+1. `tok = secrets.token_hex(6)`, `attempt_id = f"{gl.iso_now()}-fa-{tok}"` and
+   `run_tag = f"fa-{tok}"`.
+2. Read the state, catching read errors (decision 8). The set kind comes from
+   `classify_set`:
+   - `empty`: report `No gates declared; nothing to do.` and then the line with
+     `verdict=none`. Nothing runs.
+   - `nonmachine`: the line with `verdict=pass` and `kept` filled in. Nothing runs.
+3. `machine`: for each wave, decide each run-set gate from its predecessors
+   (decision 5).
+   - Gates with every predecessor met run in parallel through
+     `_run_machine_gate(g, runs_by_gate, run_tag=run_tag, attempt_id=attempt_id)`.
+   - Every other gate gets `not_run:<cause>`, the `pending` append from decision
+     1, and a report line `  <g>: not run (<cause>)`. If that append can't be
+     confirmed, the gate **stays** `not_run:<cause>` in its field, because it
+     was never dispatched. It is also added to a separate `write_errors` set,
+     with the report line `  ⚠ <g>: not-run record could not be written`.
+   - Human and procedure gates in a wave are never acted on.
+     A procedure gate (`kind: procedure`) is a predecessor read from the ledger
+     only. Its verifier is never resolved or spawned, in this mode or any other
+     (`PROCEDURE_NEEDS_AGENT`).
+4. Cyclic leftovers are `not_run:upstream_error`, which also appends `pending`.
+5. The last report line is the attempt line, followed by `return 0`.
+- In `Engine.run`, `fresh_attempt` is handled first. Combined with `gate` or
+  `dry_run` it returns 2 with a message, before any state is read, like the
+  existing `--gate`/`--dry-run` refusal. The module-level `run(...)` takes a
+  `fresh_attempt=False` keyword.
+
+### 4. `gate_orchestrator.py`: CLI strictness (`main`, `run`)
+
+`_pop_opt` takes whatever token follows an option. So `--gate --bogus` sets
+`gate="--bogus"`, and a trailing `--gate` is deleted, falling back to `None`.
+`--fresh-attempt --gate` therefore runs a fresh attempt instead of being refused.
+A check on leftover tokens can't see either case, so the parsing is replaced:
+
+- New `_parse_args(argv, value_opts, flag_opts) -> (opts, positionals)`. It walks
+  the tokens left to right and raises `_UsageError(msg)` on:
+  - an unknown token that starts with `-`;
+  - a value option that is last, or whose next token starts with `-` (`missing
+    value for --gate`);
+  - an option given twice;
+  - an empty value.
+
+  `--` is not special.
+- `run`:
+  - value options are `--registry --gate --task-id --max-parallel`; flags are
+    `--dry-run --fresh-attempt`;
+  - exactly one positional is required;
+  - `--max-parallel` must parse with `int()`. A value of 0 or below is
+    accepted and clamped by `Engine` as it is today (`max(1, min(n, cpus))`):
+    the wrapper accepts `max_parallel_gates: 0`, and the plain run's behaviour
+    must not change. Only a non-integer exits 2. Its value is the one exception
+    to the "an option-shaped value is missing" rule: a next token matching
+    `^-?[0-9]+$` counts as its value, so `--max-parallel -1` still works as
+    before.
+- `unlocked`: value option `--registry`, exactly one positional.
+- `main` catches `_UsageError`, writes `Usage error: <msg>` plus the usage line
+  to stderr, and returns 2. That happens before `Engine` is built, so nothing is
+  read and nothing is written.
+- The wrapper passes `--task-id`, `--max-parallel` and `--registry` before the
+  user's `"$@"`. A user who repeats one of those gets exit 2 (duplicate), which
+  is the intended strictness.
+- `_pop_opt` and `_pop_flag` are removed (no other users: grep).
+- Update the module docstring's CLI block.
+
+### 5. `aitask_run_gates.sh`
+
+Add `--fresh-attempt` to the header comment and to the `--help` text:
+`run <task-id> [--gate <name> | --dry-run | --fresh-attempt]`. Explain one
+attempt, the `ATTEMPT:` line, exit 0/1/2, and that unknown options exit 2. Make
+no logic change.
+
+### 6. Docs
+
+- `website/content/docs/commands/gates.md`, in the `ait gates run` section:
+  - an example line;
+  - an option row for `--fresh-attempt`: runs every machine gate once, ignoring
+    cached passes, retry budgets and the stuck heuristic; never runs human or
+    procedure gates; can't be combined with `--gate`/`--dry-run`;
+  - an output-table row for the `ATTEMPT:` line and its fields;
+  - a sentence that unknown options are refused (exit 2) and that fresh-attempt
+    failures count toward the normal retry budget.
+
+  Current-state prose only. Then run `python3 check_links.py --build` in
+  `website/`.
+- `aidocs/gates/aitask-gate-framework.md`: add the flag to the invocation block
+  and one bullet with the contract summary.
+
+### 7. Tests
+
+- **`tests/test_gate_fresh_attempt.sh`.** Its fixture helpers are modelled on
+  `tests/test_gate_orchestrator.sh`: `new_fixture` via `fixture_mktemp_d`,
+  `run_tmpdir_init`, a non-git cwd so the digest is None, and functions that
+  don't run in subshells (so the file-backed counters aren't needed).
+  - Stub verifiers append one line to an invocation log, `<dir>/inv_<gate>.log`.
+    `delta()` counts the lines added.
+  - Registry: `g_build` (machine, `unlocks: [g_test]`), `g_test` (machine,
+    `unlocks: []`), and `g_ok` (human, `unlocks: []` in the independent case;
+    `unlocks: [g_build]` in the upstream-pending case).
+  - Explicit `max_retries`. Ledgers are seeded through `aitask_gate.sh append`.
+  - Every case asserts the exact `ATTEMPT:` fields, the invocation deltas, and
+    the full output of `aitask_gate.sh archive-ready`.
+
+  Cases:
+  1. **Budget controls, `max_retries` 0 and 1, with `g_build` always failing.**
+     - Plain run: Δ1 (budget 0) or Δ2 (budget 1) within one call.
+     - A second plain run: Δ0, `g_build: blocked: exhausted (retry budget spent)`,
+       and `g_test: blocked: upstream g_build not satisfied`.
+     - Fresh attempt: Δ1 for `g_build`, Δ0 for `g_test`, `verdict=fail`,
+       `ran=g_build`, `not_run=g_test:upstream_failed`.
+  2. **Stale downstream pass.** The ledger shows both machine gates passed.
+     The fresh attempt re-runs both (Δ1 each), `verdict=pass`, and
+     `archive-ready` gives `ALL_PASS` once `g_ok` is signed.
+  3. **A predecessor broken by a repair.** The ledger shows both passed and the
+     `g_build` stub now fails: `g_test` Δ0, `not_run=g_test:upstream_failed`, and
+     `archive-ready` gives `BLOCKED:g_build,g_test` (`g_ok` pass is kept).
+  4. **Interrupted re-entry.** Seed a `g_build` pass and a dangling `running` for
+     `g_test` from an earlier `-fa-` run id. The re-entry runs both (Δ1), with a
+     new attempt id, `verdict=pass`, and the old run id still non-terminal.
+  5. **Human approvals are kept.** With `g_ok` passed in the ledger, the line has
+     `kept=g_ok`, and the number of `g_ok` blocks is the same before and after.
+  6. **`error` vs `fail`.** A verifier path that doesn't exist, and separately an
+     empty `verifier:`, each give `verdict=error`, a ledger `status=error`, and
+     `not_run=g_test:upstream_error`.
+  7. **Upstream pending.** `g_ok` (unsigned human) unlocks `g_build`: Δ0
+     everywhere, `verdict=pending`, `ran=` empty,
+     `not_run=g_build:upstream_pending,g_test:upstream_pending`.
+  8. **Set classification.** No gates gives `set=empty|verdict=none` after the
+     `No gates declared` line. Only `g_ok` gives `set=nonmachine|verdict=pass`.
+     Machine gates give `set=machine`. In all three the `ATTEMPT:` line is the
+     single last line.
+  9. **Uniqueness with a fixed clock.** An inline `"$PY" - <<'EOF'` imports the
+     module, patches `gl.iso_now` to return a fixed second, and runs
+     `Engine(...).fresh_attempt()` twice. The two attempt ids differ, and every
+     `run=` id in the ledger is unique (running, terminal and `nr` blocks).
+  10. **Usage.** Each case asserts exit 2, `Usage error` on stderr, and a task
+      file that is byte-identical before and after (`cksum`). Invocation logs
+      show Δ0.
+      - `run <file> --bogus`
+      - `--gate --bogus`
+      - `--fresh-attempt --gate` (trailing, no value)
+      - `--gate g_build --fresh-attempt`
+      - `--fresh-attempt --dry-run`
+      - `--registry` with no value
+      - `--max-parallel x`
+      - `--gate a --gate b`
+      - two positionals
+      - `unlocked <file> --bogus`
+      - A missing task file with `--fresh-attempt`: exit 1, no `ATTEMPT:`.
+      - Through the wrapper, `TASK_DIR=<fx>/aitasks aitask_run_gates.sh run <id>
+        --fresh-attempt` prints the `ATTEMPT:` line, and `… --bogus` exits 2.
+  11. **Correction ids and the guarded-append race.** These run in an inline
+      Python block against a real fixture ledger.
+      - (a) A stub that exits 0 but self-appends `fail` under its own run id.
+        The attempt gives `verdict=error`. The correction's id ends with
+        `-mc-fa-<hex>` of this attempt and differs from the dispatch id.
+      - (b) The race, tested on `go.reconcile_terminal` directly so no earlier
+        read can consume the mock. Seed the ledger with a `running` marker and
+        a verifier-written `fail` terminal for run id `R` (the concurrent
+        completion).
+        - Patch `go._current_run_status` with a fake that returns `running`
+          **only** for the first call with `run_id == R`; every other call goes
+          to the real function.
+        - Wrap `go._gate_append` with a spy that records each call's
+          `only_if_running` and `run` arguments, then calls the real function.
+        - Call `reconcile_terminal(..., R, "pass", ..., run_tag="fa-<hex>")`.
+        - Assert:
+          - the spy saw a guarded append with `only_if_running == R`, which
+            proves the no-op branch was reached;
+          - the real ledger's last status for `R` is still `fail` (the guarded
+            write did nothing);
+          - the spy then saw a correction with `run` ending
+            `-mc-fa-<hex>`, and the ledger has `status=error` for it;
+          - the return value is `"error"`.
+
+        As a control, the same call with the fake removed (the real ledger
+        already terminal) takes branch 4 directly, without a guarded append,
+        and also returns `"error"`.
+      - (c) Patch `go._gate_append` to drop writes. The `running` marker fails
+        its read-back and the verifier is not spawned (invocation log Δ0). The
+        gate is listed in `ran=` with outcome `error`, and `verdict=error`.
+      - (d) Drop only the not-run `pending` write: wrap `_gate_append` so it
+        refuses `status == "pending"`. Break `g_build` so that `g_test` is
+        skipped. The line keeps `not_run=g_test:upstream_failed` (not `error`),
+        `ran=g_build`, and `verdict=error` because of the write error.
+      - **Uniqueness assertion** (also applied in case 9). Group every ledger
+        block by `run=`. Each group holds one gate, at most one `running` and
+        at most one terminal block. Every block the attempt wrote ends with that
+        attempt's `fa-<hex>`.
+  12. **Procedure-backed predecessor.** `g_doc` is `type: machine`,
+      `kind: procedure`, `unlocks: [g_build]`, and has a logging stub verifier.
+      Invocation logs show Δ0 for `g_doc` in every case.
+      - (a) `g_doc` passed in the ledger: `kept=g_doc`, `g_build` and `g_test`
+        run, `verdict=pass`.
+      - (b) `g_doc` has no record (or `pending`): `kept=` is empty,
+        `not_run=g_build:upstream_pending,g_test:upstream_pending`,
+        `verdict=pending`.
+      - (c) A registry with only `g_doc` gives `set=nonmachine|verdict=pass`,
+        with no write for `g_doc`.
+- **`tests/test_gate_fresh_attempt_unit.py`**, script-style like
+  `test_gate_orchestrator_registry.py`. It covers:
+  - `classify_set` (including an unregistered gate counting as machine);
+  - `combine_verdict` ranking;
+  - `topo_waves`: linear, fan-out, and a cycle;
+  - `format_attempt_line`, with exact strings including empty lists;
+  - `_parse_args`: every usage error above as a raised `_UsageError`, and the
+    accepted forms. They include `--max-parallel 0` and `--max-parallel -1`,
+    both accepted and clamped to 1 worker (asserted on `Engine.max_parallel`).
+
+### Post-phase (risk mitigations)
+
+1. [consumer_contract_note] After the tests pass, send t2510_3 a note with `./ait note 2510_3 --from 2510_12 --file -` (quoted heredoc). It records three behaviours: (a) a machine gate the attempt does not run gets a `pending` block (`run=<iso>-<g>-nr-fa-<hex>`, note `fresh-attempt:<id> not_run:<cause>`), so a stale pass no longer satisfies `archive-ready`; (b) the verdict ranks error > fail > pending > pass, and each `not_run` cause takes the rank of its source; (c) fresh-attempt `fail`/`error` blocks count toward the plain run's retry budget; (d) any ledger write the attempt can't confirm by reading it back makes that gate `error`, and a malformed or duplicated `run` option exits 2 before anything is read. Check for `NOTE_APPENDED:`.
+
+## Verification
+
+- `bash tests/test_gate_fresh_attempt.sh`
+- `python3 tests/test_gate_fresh_attempt_unit.py`
+- Regression on the engine paths I touch (plain run, `--gate`, reconcile):
+  - `bash tests/test_gate_orchestrator.sh`
+  - `bash tests/test_gate_verifiers.sh`
+  - `bash tests/test_gate_procedure_docs.sh`
+  - `bash tests/test_gate_no_double_record.sh`
+  - `bash tests/test_gate_risk_verifier.sh`
+  - `bash tests/test_gate_cli_wiring.sh`
+  - `bash tests/test_gate_reentry.sh`
+  - `bash tests/test_gate_ledger.sh` (the t1262 correction-run contract)
+  - `python3 tests/test_gate_orchestrator_registry.py`
+- `shellcheck .aitask-scripts/aitask_run_gates.sh`
+- `cd website && python3 check_links.py --build`
+
+## Risk
+
+### Code-health risk: medium
+- `_run_machine_gate`, `reconcile_terminal` and the CLI parser are shared with the plain run and `--gate`. A change in their return or write behaviour could alter those paths. The intent is to change only return values, plus the unreachable `vcmd is None` branch. · severity: medium · → mitigation: inline pre-phase plain_run_baseline
+- Rejecting unknown `run` flags could break a caller that passes extra arguments today. A grep of `.aitask-scripts`, `.claude/skills` and `tests` found none. · severity: low · → mitigation: inline pre-phase plain_run_baseline
+
+### Goal-achievement risk: low
+- The task text does not spell out two decisions this plan relies on: the `pending` block for gates that are not run (decision 1), and how the verdict ranks mixed outcomes (decision 2). The consumer t2510_3 might read them differently. · severity: low · → mitigation: inline post-phase consumer_contract_note
+
+### Planned mitigations
+- timing: pre-phase | name: plain_run_baseline | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: code-health (shared helpers / CLI strictness) | desc: run the regression suites before editing and record a pass/fail baseline
+- timing: post-phase | name: consumer_contract_note | type: chore | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: goal-achievement (decisions the task text does not state) | desc: send t2510_3 a note recording the not-run pending block, the verdict ranking and the shared retry budget
+
+## Step 9 (Post-Implementation)
+
+Commit the code (`feature: … (t2510_12)`) and the plan separately, then follow
+task-workflow Step 9: archive the child. Its consumers t2510_3 and t2510_9
+depend on it.
