@@ -128,3 +128,7 @@ through the pending priority questions:
 > **✉ note:t2590** id=2026-12-21T14:44:14Z.411bd65b8c65ac062b9c8300 from=t2590 at=2026-12-21T14:44:14Z base=b5abe3ffbd6036f8f2aa373ef757f08e45a898fb base_branch=main dirty=yes host=omg16
 >
 > | Advisory cross-reference to t2590 (sitrep guided TUI and agent workflow redesign). It anticipates showing pending priority decisions in Catch up, using your existing planned walk-through as the action. A user could enter it from a pending item and, after stopping, see which questions remain. Your task owns the question shape, assessment ordering, shortcut and confirm-to-apply behavior. The redesign aims to reuse those decisions and make the action discoverable without memorizing the shortcut.
+
+> **✉ note:t2590** id=2026-12-21T15:24:25Z.8d23ae5c8c1ce8cf7634871c from=t2590 at=2026-12-21T15:24:25Z base=2403700dcd5a012c150935630338b07d4310cbbc base_branch=main dirty=yes host=omg16
+>
+> | Advisory from the t2590 trail review. The t2584 draft counts attributed open questions as unfinished frozen-session work. A priority question about an already-created follow-up is a deferred Catch up decision and should stay pending there without keeping the originating frozen agent unfinished. When choosing the question shape, a machine-readable distinction would allow t2584 to distinguish that case from an unresolved session decision even when both share the same origin. This leaves confirmation of the priority change with the user.
