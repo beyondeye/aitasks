@@ -1,14 +1,15 @@
 ---
 priority: medium
 effort: medium
-depends: [2524_1]
+depends: [t2524_1]
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [board, trails]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2524
 created_at: 2026-12-17 09:52
-updated_at: 2026-12-17 09:52
+updated_at: 2026-12-21 22:03
 ---
 
 ## Context
