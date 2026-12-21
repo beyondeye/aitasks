@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: high
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [documentation]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -16,7 +16,9 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2503
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-15 09:43
-updated_at: 2026-12-18 13:07
+updated_at: 2026-12-21 16:59
+completed_at: 2026-12-21 16:59
+archival_id: arc_3d5b1808c6f3af5f
 ---
 
 ## Context
@@ -179,3 +181,14 @@ On the real repo, `./ait migrate-archives --dry-run` and `./ait zip-old
 > **✅ gate:review_requested** run=2026-12-21T06:56:13Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-21T14:54:27Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-21T14:59:32Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:d112d771a92fac4b
+
+> **✅ gate:risk_evaluated** run=2026-12-21T14:59:32Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2517_1/risk_evaluated_2026-12-21T14:59:32Z-risk_evaluated-a1.log`
