@@ -537,7 +537,7 @@ class HarvestRefreshTests(_Case):
                           body)
             self.assertIn("recovery: t42 crashed (added)", body)
             self.assertIn("refreshed c1: task|open->done|applied|status: Done", body)
-            header = str(app.screen_stack[0].query_one("#st-header").content)
+            header = str(app.screen_stack[0].query_one("#st-status").content)
             self.assertIn("refreshed", header)
             self.assertIn(" ok", header)
         # harvest -> crash detector -> refresh, each on the TUI's root
@@ -1083,13 +1083,13 @@ class AgentTests(_Case):
         app = self.make_app(roles_probe=lambda: state["v"], own_session=lambda: "s1")
         async with app.run_test(size=SIZE) as pilot:
             await self.until(pilot, lambda: app.agent_state == "running", "running")
-            header = lambda: str(app.screen_stack[0].query_one("#st-header").content)  # noqa: E731
+            header = lambda: str(app.screen_stack[0].query_one("#st-status").content)  # noqa: E731
             self.assertIn("agent: running", header())
             self.assertFalse(self.shown(app, "respawn_agent"))
             state["v"] = (True, None, "%2")
             app._kick_agent_poll()
             await self.until(pilot, lambda: app.agent_state == "absent", "absent")
-            self.assertIn("agent: not running — press A", header())
+            self.assertIn("press A: agent not running", header())
             self.assertTrue(self.shown(app, "respawn_agent"))
             state["v"] = (False, None, None)
             app._kick_agent_poll()
@@ -1565,7 +1565,7 @@ class _RefinedCase(_Case):
         return [ol.get_option_at_index(i).id for i in range(ol.option_count)]
 
     def header(self, app) -> str:
-        return str(app.screen_stack[0].query_one("#st-header").content)
+        return str(app.screen_stack[0].query_one("#st-status").content)
 
     def label_of(self, app, action: str) -> "str | None":
         for _key, active in app.screen.active_bindings.items():
@@ -2065,7 +2065,7 @@ class DirectionFilterTests(_DirCase):
             self.assertEqual(self.order(app), {f"c{self.loose}", f"c{self.owned}"})
             await self.open_unassigned(app, pilot)
             self.assertEqual(self.order(app), {f"c{self.loose}"}, "the intersection")
-            header = str(app.screen_stack[0].query_one("#st-header").content)
+            header = str(app.screen_stack[0].query_one("#st-status").content)
             self.assertIn("filtered by: ui", header)
             self.assertIn("in no direction (F clears)", header)
             self.assertTrue(self.shown(app, "clear_label_filter"))

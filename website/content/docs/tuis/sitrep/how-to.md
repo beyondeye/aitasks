@@ -9,7 +9,7 @@ depth: [intermediate]
 
 ### How to Read the List
 
-The list is grouped by what you can do now. **Now** (the agent and the monitor call it *Pick now*) holds items to act on, **Next** holds what comes after them, and **Waiting** holds items that depend on something else, such as CI or a trail's next wave. Press **d** to also show **Recently done** and **Dismissed**: the highlight moves to the first of them, and the footer label changes from **Show done** to **Hide done**. While they are hidden, the header says how many done and dismissed items it leaves out.
+The list is grouped by what you can do now. **Now** (the agent and the monitor call it *Pick now*) holds items to act on, **Next** holds what comes after them, and **Waiting** holds items that depend on something else, such as CI or a trail's next wave. Press **d** to also show **Recently done** and **Dismissed**: the highlight moves to the first of them, and the footer label changes from **Show done** to **Hide done**. While they are hidden, the status row says how many done and dismissed items it leaves out.
 
 Each row has five columns:
 
@@ -19,7 +19,7 @@ Each row has five columns:
 - **Created**: when that task was created. Today's tasks show the time, older ones the date.
 - **What to do**: one line saying what the item needs from you, such as "Triage t2175_2's wrap-up: …", "Pick t2182 (status: Ready): …" or "Waiting on: … — nothing to do now".
 
-The header line shows how many items there are and how many are open in Now, whether the sitrep agent is running, and when the list was last re-checked. Above the list, the **situation** text gives a short summary per direction. A direction is a line of work that several items belong to. Press **s** to hide or show it.
+The top row names the repository. The status row under it shows how many items there are and how many are open in Now, whether the sitrep agent is running, and when the list was last re-checked. When something needs you, such as an agent that is not running or a re-check that had errors, that part comes first on the status row and the row turns to the warning colour. Above the list, the **Situation** panel, titled with its number of directions, gives a short summary per direction, each under the direction's name in bold. A direction is a line of work that several items belong to. Press **s** to hide or show it. The [reference](../reference/#header) gives the exact rows and how they are cut on a narrow pane.
 
 A click selects a row and **Enter** opens it. This is the same on every list in the TUI.
 
@@ -40,7 +40,7 @@ Press **Escape** to go back. Press **l** on the main list for the **Q&A log**: e
 
 When the TUI starts, it collects every finished agent's wrap-up that is not in the list yet, looks for tasks whose agent crashed (see [How to Resume Crashed Work](#how-to-resume-crashed-work)), and then re-checks the items it can verify: whether a task is still open, whether a push reached the remote, how far a trail has progressed, whether a crashed task is still abandoned. It reports the result in a short message, shown as a warning when some items could not be verified.
 
-Press **r** to do it again, on the main list or in an item's details. A panel then shows what the collection added, what the crash check found, and what the re-check changed. Each of the three steps runs even when the one before it failed. Only one run happens at a time, so **r** is greyed out while one is in progress. The header shows when the last run ended and whether it had errors.
+Press **r** to do it again, on the main list or in an item's details. A panel then shows what the collection added, what the crash check found, and what the re-check changed. Each of the three steps runs even when the one before it failed. Only one run happens at a time, so **r** is greyed out while one is in progress. The status row shows when the last run ended and whether it had errors. A run with errors is shown at the start of the row.
 
 The list on screen also follows every other change to the list, for example one the sitrep agent just wrote, within a few seconds, and keeps your selection.
 
@@ -94,7 +94,7 @@ The detailed list of results is in the [reference](../reference/#request-results
 
 The row above the list has one tab per kind of item: **All**, **Triage** (the questions to triage or decide), **Tasks** (tasks to pick, push reminders and other actions), **Recovery** (crashed agents' tasks) and **Watches**. Each tab shows how many open items it has. The last tab, **Directions**, lists work directions instead of items; see [How to Follow Work Directions](#how-to-follow-work-directions). Press **→** and **←** to move between the tabs, or click one. A tab with nothing in it stays selectable and says so.
 
-Inside a tab the list keeps its **Now** / **Next** / **Waiting** groups, **d** still shows the done and dismissed items of that kind, and the label filter applies on top of the tab. The header then counts what the filter hides in this tab. On a narrow pane the tab labels get shorter, down to one character and the count. The full table is in the [reference](../reference/#tabs).
+Inside a tab the list keeps its **Now** / **Next** / **Waiting** groups, **d** still shows the done and dismissed items of that kind, and the label filter applies on top of the tab. The status row then counts what the filter hides in this tab. On a narrow pane the tab labels get shorter, down to one character and the count. The full table is in the [reference](../reference/#tabs).
 
 ### How to Follow Work Directions
 
@@ -110,14 +110,14 @@ The last line of the tab counts the items that are not done and belong to no dir
 
 ### How to Filter by Label
 
-Press **f** to filter the list by task labels. The picker lists the labels of the tasks in the list, each with a count. **Space** checks a label, and **Enter** or **Apply** applies the filter. The list then shows only task items whose task has at least one of the checked labels. Items that are not tasks of this repository (triage, decisions, watches, push reminders, tasks of other projects) are hidden while the filter is on, and so are task items whose task file is missing. The header names the filter and how many items it hides.
+Press **f** to filter the list by task labels. The picker lists the labels of the tasks in the list, each with a count. **Space** checks a label, and **Enter** or **Apply** applies the filter. The list then shows only task items whose task has at least one of the checked labels. Items that are not tasks of this repository (triage, decisions, watches, push reminders, tasks of other projects) are hidden while the filter is on, and so are task items whose task file is missing. The status row names the filter and how many items it hides.
 
 Press **F** to clear the filter. The filter lasts until you quit the TUI. It is never saved in the list.
 
 ### How to Recover a Missing Agent or a Damaged List
 
-- **The agent is not running.** The header reads `agent: not running — press A`. Press **A** to start a new sitrep agent above the TUI, or run `ait sitrep`.
-- **The agent's state is unknown.** The header reads `agent: unknown` when the TUI cannot see the agent, for example when it runs outside tmux. **A** and the request keys are then hidden: run `ait sitrep` from inside tmux to start or reach the sitrep agent.
+- **The agent is not running.** The status row starts with `press A: agent not running`. Press **A** to start a new sitrep agent above the TUI, or run `ait sitrep`.
+- **The agent's state is unknown.** The status row starts with `agent: unknown` when the TUI cannot see the agent, for example when it runs outside tmux. **A** and the request keys are then hidden: run `ait sitrep` from inside tmux to start or reach the sitrep agent.
 - **The list is damaged.** A red banner says which file could not be read. The TUI keeps showing the last good view of it. Press **R** to restore the last good copy from the list's backup. The damaged file is kept beside it, and if it was repaired in the meantime, nothing is restored.
 
 ---

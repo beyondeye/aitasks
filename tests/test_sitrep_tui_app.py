@@ -55,6 +55,8 @@ from sitrep_tui import sitrep_tui_app as appmod  # noqa: E402
 from sitrep_tui import sitrep_tui_directions as dirs  # noqa: E402
 from sitrep_tui import sitrep_tui_model as model  # noqa: E402
 from sitrep_tui import sitrep_tui_widgets as widgets  # noqa: E402
+from textual.content import Content  # noqa: E402
+from textual.geometry import Region  # noqa: E402
 from textual.widgets import OptionList, Static, TextArea  # noqa: E402
 
 WRITER = SCRIPTS / "aitask_sitrep_todo.sh"
@@ -1019,11 +1021,12 @@ class MainScreenTests(_AppCase):
             self.assertIn("hdr:done", ids)
             self.assertIn("hdr:dismissed", ids)
             self.assertIn("pushed and deployed", self.label(ol, f"c{self.ids['done']}"))
-            header = str(app.screen_stack[0].query_one("#st-header", Static).content)
+            header = str(app.screen_stack[0].query_one("#st-status", Static).content)
             self.assertIn("open in Now", header)
             self.assertNotIn("Pick now", header)
             situation = str(app.screen_stack[0].query_one("#st-situation-text", Static).content)
-            self.assertIn("#### sitrep", situation)
+            self.assertIn("sitrep\n", situation)
+            self.assertNotIn("####", situation)
             self.assertIn("Board work is idle.", situation)
             await self.assert_no_workers(app)
 
@@ -1052,8 +1055,18 @@ class MainScreenTests(_AppCase):
             self.assertEqual(app.store.directions["sitrep"].rank, 1)
             situation = str(app.screen_stack[0].query_one("#st-situation-text",
                                                           Static).content)
-            self.assertIn("#### sitrep\nHarvest is next.", situation)
-            self.assertIn("#### board\nBoard work is idle.", situation)
+            self.assertIn("sitrep\nHarvest is next.", situation)
+            self.assertIn("board\nBoard work is idle.", situation)
+            self.assertNotIn("####", situation)
+            # Each slug is a styled heading, the text after it plain.
+            content = app.screen_stack[0].query_one("#st-situation-text", Static).content
+            for slug in ("sitrep", "board"):
+                start = content.plain.index(f"{slug}\n")
+                styles = [str(s.style) for s in content.spans
+                          if s.start == start and s.end == start + len(slug)]
+                self.assertTrue(any("bold" in st for st in styles), (slug, styles))
+            self.assertEqual(app.screen_stack[0].query_one("#st-situation").border_title,
+                             "Situation · 2 directions")
             for hidden in ("- title:", "- rank:", "- freshness:", "Sitrep work",
                            "| rev=", "textless"):
                 self.assertNotIn(hidden, situation)
@@ -1361,7 +1374,7 @@ class ReloadTests(_AppCase):
             self.assertTrue(banner.has_class("visible"))
             self.assertNotIn("last good view", str(banner.content))
             self.assertEqual(app._order, [])
-            header = str(app.screen_stack[0].query_one("#st-header", Static).content)
+            header = str(app.screen_stack[0].query_one("#st-status", Static).content)
             self.assertIn("store unusable", header)
             self.assertEqual(app.screen_stack[0].query_one("#st-tabs").drawn_text,
                              " All 0 │ Triage 0 │ Tasks 0 │ Recovery 0 │ Watches 0 "
@@ -1490,6 +1503,129 @@ class HeaderTests(_AppCase):
             self.assertIn("Triage t10's wrap-up", triage)
             for internal in ("question", " open "):
                 self.assertNotIn(internal, triage)
+            await self.assert_no_workers(app)
+
+
+class TopZoneTests(_AppCase):
+    """The title row, the status row and the situation pane are distinct
+    zones, each within its row budget."""
+
+    @staticmethod
+    def zone(app, wid: str):
+        return app.screen_stack[0].query_one(wid)
+
+    @staticmethod
+    def drawn(widget) -> str:
+        """The row as drawn, after the one-line cut -- not its content."""
+        return widget.render_line(0).text
+
+    async def test_title_and_status_are_separate_one_row_widgets(self):
+        for size in (SIZE, (30, 16)):
+            with self.subTest(size=size):
+                app = self.make_app()
+                async with app.run_test(size=size) as pilot:
+                    await pilot.pause()
+                    title, status = self.zone(app, "#st-title"), self.zone(app, "#st-status")
+                    self.assertIsNot(title, status)
+                    self.assertEqual(str(title.content), f"Sitrep · {self.root}")
+                    self.assertNotIn("open in Now", str(title.content))
+                    self.assertIn("open in Now", str(status.content))
+                    self.assertNotIn("Sitrep ·", str(status.content))
+                    self.assertEqual((title.outer_size.height, status.outer_size.height),
+                                     (1, 1))
+                    self.assertLess(title.region.y, status.region.y)
+                    if size[0] == 30:
+                        self.assertTrue(self.drawn(status).rstrip().endswith("…"),
+                                        self.drawn(status))
+                    await self.assert_no_workers(app)
+
+    async def test_actionable_states_lead_the_status_row_and_survive_the_cut(self):
+        for size in (SIZE, (30, 16)):
+            with self.subTest(size=size):
+                app = self.make_app()
+                async with app.run_test(size=size) as pilot:
+                    await pilot.pause()
+                    status = self.zone(app, "#st-status")
+                    # Healthy control: no alert, the row starts with the count.
+                    app.agent_state = "running"
+                    app._last_refresh = ("10:47", True)
+                    app._render_header()
+                    await pilot.pause()
+                    self.assertFalse(status.has_class("alert"))
+                    self.assertRegex(str(status.content), r"^\d+ items · ")
+                    self.assertIn("refreshed 10:47 ok", str(status.content))
+                    # Unhealthy: agent gone, last run had errors.
+                    app.agent_state = "absent"
+                    app._last_refresh = ("10:47", False)
+                    app._render_header()
+                    await pilot.pause()
+                    self.assertTrue(status.has_class("alert"))
+                    self.assertEqual(status.outer_size.height, 1)
+                    full = str(status.content)
+                    self.assertTrue(full.startswith(
+                        "press A: agent not running · refreshed 10:47 with errors · "), full)
+                    for part in ("open in Now", "read "):
+                        self.assertIn(part, full, "the full text is kept")
+                    row = self.drawn(status)
+                    self.assertIn("press A:", row)
+                    if size == SIZE:
+                        self.assertIn("with errors", row)
+                    await self.assert_no_workers(app)
+
+    async def test_the_status_tooltip_is_the_same_plain_content(self):
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            app._apply_label_filter(["[bold]x[/]"])
+            await pilot.pause()
+            status = self.zone(app, "#st-status")
+            self.assertIsInstance(status.tooltip, Content)
+            self.assertIs(status.tooltip, status.content)
+            self.assertIn("filtered by: [bold]x[/]", status.tooltip.plain)
+            await self.assert_no_workers(app)
+
+    async def test_the_status_tooltip_fits_a_narrow_pane_and_shows_all_of_it(self):
+        from textual.widgets import Tooltip
+        app = self.make_app()
+        async with app.run_test(size=(30, 16), tooltips=True) as pilot:
+            await pilot.pause()
+            app.agent_state = "absent"
+            app._last_refresh = ("10:47", False)
+            app._render_header()
+            await pilot.pause()
+            await pilot.hover("#st-status")
+            tip = app.screen.query_one(Tooltip)
+            for _ in range(40):
+                if tip.display and tip.outer_size.height:
+                    break
+                await pilot.pause(0.05)
+            self.assertTrue(tip.display, "the tooltip opened")
+            self.assertLessEqual(tip.region.right, 30, tip.region)
+            self.assertLessEqual(tip.region.bottom, 16, tip.region)
+            drawn = " ".join(tip.render_line(y).text for y in range(tip.outer_size.height))
+            full = str(self.zone(app, "#st-status").content)
+            self.assertEqual(" ".join(drawn.split()), " ".join(full.split()),
+                             "every word of the status is drawn")
+            await self.assert_no_workers(app)
+
+    async def test_long_situation_text_is_capped_titled_and_scrolls(self):
+        writer(self.root, "situation", "zlong",
+               stdin="".join(f"Long situation line {i}.\n" for i in range(12)))
+        app = self.make_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            pane = self.zone(app, "#st-situation")
+            self.assertFalse(pane.has_class("hidden"))
+            self.assertEqual(pane.outer_size.height, 6, "the cap includes the top rule")
+            self.assertEqual(pane.border_title, "Situation · 3 directions")
+            top = pane.render_lines(Region(0, 0, pane.outer_size.width, 1))[0].text
+            self.assertIn("Situation · 3 directions", top, "the title is drawn on the rule")
+            self.assertGreater(pane.max_scroll_y, 0)
+            pane.scroll_end(animate=False)
+            await pilot.pause()
+            self.assertEqual(pane.scroll_y, pane.max_scroll_y)
+            self.assertGreaterEqual(self.main_list(app).size.height, 1,
+                                    "the list keeps rows")
             await self.assert_no_workers(app)
 
 
@@ -1883,7 +2019,7 @@ class TabTests(_AppCase):
 
     @staticmethod
     def header(app) -> str:
-        return str(app.screen_stack[0].query_one("#st-header", Static).content)
+        return str(app.screen_stack[0].query_one("#st-status", Static).content)
 
     def names_in(self, app) -> set:
         by_cid = {f"c{n}": name for name, n in self.ids.items()}
@@ -2069,20 +2205,25 @@ class TabTests(_AppCase):
                         self.assert_rendered_whole(strip)
                         self.assertEqual(self.active_segment(strip), segment)
 
-    async def test_a_short_pane_with_a_wrapped_header_keeps_every_tab(self):
-        """30x16: the wrapped header overflows the screen, whose scrollbar
+    #: A pane short enough that the main screen overflows and scrolls (the
+    #: top rows are fixed, so the stack overflows only below ~14 rows).
+    OVERFLOW_SIZE = (30, 12)
+
+    async def test_a_short_pane_that_scrolls_keeps_every_tab(self):
+        """On a pane this short the main screen overflows, and its scrollbar
         leaves the strip fewer than 30 cells. The layout follows the cells it
         really has, and every count and click target stays on screen."""
         counts = {"all": 10000, "triage": 1000, "tasks": 1000, "recovery": 100,
                   "watches": 7900, "directions": 12}
         with mock.patch.object(model, "tab_counts", return_value=counts):
             app = self.make_app()
-            async with app.run_test(size=(30, 16)) as pilot:
+            async with app.run_test(size=self.OVERFLOW_SIZE) as pilot:
                 await pilot.pause()
                 strip = self.strip(app)
                 await self.settle(pilot, strip)
-                header = app.screen_stack[0].query_one("#st-header", Static)
-                self.assertGreater(header.size.height, 2, "the header wrapped")
+                screen = app.screen_stack[0]
+                self.assertGreater(screen.max_scroll_y, 0, "the main screen overflows")
+                self.assertTrue(screen.show_vertical_scrollbar)
                 self.assertLess(strip.size.width, 30, "the screen scrollbar takes cells")
                 self.assertEqual(strip.drawn_text, "".join(
                     t if i == 0 else "│" + t for i, (_id, t, _a) in enumerate(
@@ -2525,7 +2666,7 @@ class DirectionsTabTests(_DirAppCase):
             self.assertEqual(app._tab, "all")
             self.assertTrue(app._unassigned_only)
             self.assertEqual(set(app._order), want, "exactly the items in no direction")
-            header = str(app.screen_stack[0].query_one("#st-header", Static).content)
+            header = str(app.screen_stack[0].query_one("#st-status", Static).content)
             self.assertIn("in no direction (F clears)", header)
             self.assertTrue(app.check_action("clear_label_filter", ()))
             await pilot.press("F")

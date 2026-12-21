@@ -151,10 +151,12 @@ which also work on the main list. No other key moves this way.
 
 ### Header
 
-The first line is `Sitrep · <repository root>`. The second line is
-`<state> · read HH:MM:SS · <agent>`, followed by
-`· refreshed HH:MM ok` (or `with errors`) once a collect-and-re-check run has
-finished:
+The header is two one-line rows. On a narrow pane a row's end is cut with `…`.
+
+The **title row** is `Sitrep · <repository root>`.
+
+The **status row** is `<state> · read HH:MM:SS · <agent>`, followed by
+`· refreshed HH:MM ok` once a collect-and-re-check run has finished:
 
 - `<state>`: `no items yet`, or `N items · M open in Now` (`1 item` for one). While the done and
   dismissed groups are hidden it adds `· N done, M dismissed hidden`. While a
@@ -162,12 +164,30 @@ finished:
   and while the "in no direction" view is on, `· in no direction (F clears)`.
   The counts cover only the items of the active tab.
 - `read`: the time of the last read of the list.
-- `<agent>`: `agent: running`, `agent: not running — press A`, or
+- `<agent>`: `agent: running`, `press A: agent not running`, or
   `agent: unknown` (the tmux query failed, or the TUI does not run in a pane of
   the aitasks tmux server).
 
+When the agent is not running or its state is unknown, or the last run had
+errors (`refreshed HH:MM with errors`), those parts move to the start of the
+status row, in that order, and the row turns to the warning colour. That keeps
+them on screen when the row is cut. On a very narrow pane the row can still cut
+the second of the two; the agent's state stays, because it comes first. Hovering
+the status row shows its full text in a tooltip, wrapped to the pane's width.
+When the wrapped text is taller than the pane, for example with a label filter
+on many labels, the tooltip shows only part of it.
+
 When `todo.md` cannot be read and no good copy was read earlier, `<state>` is
 `store unusable`.
+
+### Situation
+
+Between the header and the tabs, the **Situation** panel shows each direction's
+situation text under the direction's name in bold. Its top edge is titled
+`Situation · N directions` (`1 direction` for one), where N counts the
+directions that have text. The panel takes at most six rows, its titled edge
+included, and scrolls past that.
+`s` hides or shows it, and it is hidden on the **Directions** tab.
 
 ### Tabs
 
@@ -626,7 +646,7 @@ and conversation text from it before you commit it.
   `Press R to restore the last good generation.`
 - **Missing packages** — when `textual` or `pyyaml` is missing, the launcher
   stops and tells you to run `ait setup`.
-- **Outside tmux** — the header reads `agent: unknown`, and the request keys
+- **Outside tmux** — the status row starts with `agent: unknown`, and the request keys
   and `A` are hidden (the agent's state cannot be read there). Run `ait sitrep`
   from inside tmux to start or reach the sitrep agent. `b` and `z` still work
   and name the command to run (`./ait board --focus <id>`,

@@ -1313,7 +1313,9 @@ class SitrepActionsMixin:
         if self.agent_state == "running":
             return "agent: running"
         if self.agent_state == "absent":
-            return f"agent: not running — press {self.key_for('respawn_agent')}"
+            # Key first: the status row is one line, and its ellipsis must
+            # never cut the recovery key.
+            return f"press {self.key_for('respawn_agent')}: agent not running"
         return "agent: unknown"
 
     def action_respawn_agent(self) -> None:

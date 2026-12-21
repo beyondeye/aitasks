@@ -894,10 +894,23 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
         return SitrepDriver
 
     CSS = """
-    #st-header { background: $boost; padding: 0 1; height: auto; }
+    /* Title, status and situation each look different. Title and status are
+       one row each, cut with an ellipsis: the status puts actionable states
+       (agent not running, refresh errors) first so the cut never hides them. */
+    #st-title { height: 1; padding: 0 1; background: $accent 30%; text-style: bold;
+                text-wrap: nowrap; text-overflow: ellipsis; }
+    #st-status { height: 1; padding: 0 1; background: $boost; color: $text-muted;
+                 text-wrap: nowrap; text-overflow: ellipsis; }
+    #st-status.alert { color: $text-warning; text-style: bold; }
+    /* The status row's tooltip carries its full text: Textual's default
+       40-cell cap would overflow a narrower pane and clip every line. */
+    Tooltip { max-width: 100%; }
     #st-banner { background: $error 30%; padding: 0 1; height: auto; display: none; }
     #st-banner.visible { display: block; }
-    #st-situation { height: auto; max-height: 6; padding: 0 1; }
+    /* max-height includes the titled top rule (border-box): 5 text rows. */
+    #st-situation { height: auto; max-height: 6; padding: 0 1;
+                    border-top: solid $accent 50%; border-title-color: $accent;
+                    border-title-style: bold; border-title-align: left; }
     #st-situation.hidden { display: none; }
     /* The column header: outside the list so it never scrolls; the left inset
        is the list's border + padding, so its columns sit over the rows'. */
@@ -995,7 +1008,8 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
     # composition -----------------------------------------------------------
 
     def compose(self) -> ComposeResult:
-        yield Static("", id="st-header")
+        yield Static("", id="st-title")
+        yield Static("", id="st-status")
         yield _RefreshProgress(id="refresh-progress")
         yield Static("", id="st-banner")
         with VerticalScroll(id="st-situation"):
@@ -1108,6 +1122,20 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
         self._rebuild_list()
 
     def _render_header(self) -> None:
+        main = self._main()
+        main.query_one("#st-title", Static).update(_text(f"Sitrep · {self.root}"))
+        alerts, rest = self._status_parts()
+        # One plain Content for both: a str tooltip would be parsed as markup,
+        # and the status carries label names from the repository.
+        status = _text(" · ".join(alerts + rest))
+        widget = main.query_one("#st-status", Static)
+        widget.update(status)
+        widget.tooltip = status
+        widget.set_class(bool(alerts), "alert")
+
+    def _status_parts(self) -> tuple:
+        """The status row as ``(alerts, rest)``. Alerts -- states the user can
+        act on -- lead the row, so its one-line cut reaches them last."""
         if self.store is None:
             state = "store unusable"
         elif not self.store.items:
@@ -1119,12 +1147,15 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
             state = (f"{n} item{'s' if n != 1 else ''} · {now} open in "
                      f"{model.group_label('now')}")
             state += self._visibility_note()
-        tail = f"read {self._loaded_at} · {self.agent_header()}"
+        alerts, rest = [], [state, f"read {self._loaded_at}"]
+        (rest if self.agent_state == "running" else alerts).append(self.agent_header())
         if self._last_refresh is not None:
             at, ok = self._last_refresh
-            tail += f" · refreshed {at} {'ok' if ok else 'with errors'}"
-        self._main().query_one("#st-header", Static).update(
-            _text(f"Sitrep · {self.root}\n{state} · {tail}"))
+            if ok:
+                rest.append(f"refreshed {at} ok")
+            else:
+                alerts.append(f"refreshed {at} with errors")
+        return alerts, rest
 
     def _render_banner(self) -> None:
         lines = []
@@ -1144,15 +1175,19 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
     def _render_situation(self) -> None:
         # The situation TEXT per direction. A direction's record (title, rank,
         # freshness ...) is not shown here, and a block with no text adds no
-        # heading.
+        # heading. The slug is a styled heading; store text stays plain.
         directions = self.store.directions if self.store is not None else {}
         lines = []
+        shown = 0
         for slug in sorted(directions):
             if directions[slug].situation:
-                lines.append(f"#### {slug}")
-                lines.extend(directions[slug].situation)
+                shown += 1
+                lines.append(_section(slug))
+                lines.extend(Content(line) for line in directions[slug].situation)
         pane = self._main().query_one("#st-situation", VerticalScroll)
-        self._main().query_one("#st-situation-text", Static).update(_text("\n".join(lines)))
+        pane.border_title = f"Situation · {shown} direction{'s' if shown != 1 else ''}"
+        self._main().query_one("#st-situation-text", Static).update(
+            Content("\n").join(lines))
         # The Directions tab hides it: its rows are the directions, and each
         # direction's details show its situation text (t2335_5).
         pane.set_class(not (lines and self._show_situation)
