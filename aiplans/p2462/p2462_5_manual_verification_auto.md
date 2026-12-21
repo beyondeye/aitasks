@@ -138,3 +138,10 @@ the user's live viewers were never touched:
 - The private tmux server `ait_verify_av2462_6PWaJz` was killed through `ait_tmux kill-server`, and its socket and companion lock files were removed (only this run's).
 - The scratch dir (store, captures, registry, scratch projects) was removed.
 - Nothing in the real store, the real registry or the live `-L ait` server was modified; item 1 only read the real store.
+
+## Final Implementation Notes
+- **Actual work done:** all 14 checklist items were verified autonomously and all passed (14/14, none deferred). Item 1 used the real store (read-only). Items 2-14 used a private tmux server with a scratch store and registry, real viewers, real minimonitors and a real `ait monitor`. Items 3 and 6 used a real 10+ minute wait. An exited-viewer canary showed that maintenance passes ran at 14:06:22Z and 14:12:10Z, after both closes.
+- **Deviations from plan:** frozen records were seeded through the store CLI, not produced by freezing live agents. A restore survivor (item 12) was fabricated as a live pane in an `aitask-restore-<id>-<nonce>` window carrying `@aitask_restore_attempt`, the shape `is_restore_survivor` classifies.
+- **Issues encountered:** the monitor's footer at 200 columns is cut off before the `Frozen` hint, so the footer entry was not seen. `F` itself works, and the minimonitor hint `F:frozen` and the `H` help entry are both shown. The F outcome toast in the full monitor had expired before it was captured; the minimonitor's per-project report was captured (item 10).
+- **Upstream defects identified:** None
+- **Notes for sibling tasks:** None (last child). The t2462_2 note's extra checks were run (Ctrl+Q closes like `q`; Ctrl+C with no selection only hints; `q` in a record opened from list mode quits), except the Quit rebind, which unit tests cover.
