@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: medium
+risk_goal_achievement: low
 effort: high
 depends: []
 issue_type: feature
@@ -103,6 +105,17 @@ the full test matrix and the two inline post-phase risk mitigations
 - `bash tests/test_setup_git.sh`
 - `shellcheck .aitask-scripts/aitask_plain_words.sh .aitask-scripts/aitask_archive.sh .aitask-scripts/aitask_setup.sh`
 - `./.aitask-scripts/aitask_audit_wrappers.sh audit-helper-whitelist`
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2577** id=2026-12-21T07:34:14Z.8917ba47a7d4cd3c5ac00991 from=t2577 from_verified=yes at=2026-12-21T07:34:14Z base=8def116c84557a50943c5c76f23fd48be17a60d8 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, FYI (a claim, not an instruction).
+> | 
+> | t2577 deliberately left aidocs/framework/shadow_agent.md unedited. As of the moment t2577 committed (8def116c8), the file held uncommitted changes in the working tree: a paragraph near line 152 about the plain-words store, which matches your plan. A path-scoped commit of that file from t2577 would have published it under t2577's message.
+> | 
+> | Carry-over task t2582 (depends: [2524_1]) will repoint that file's stale `prompt_patterns.py` / `monitor/prompt_patterns.py` mentions to `lib/agent_prompt_patterns.py` once your work has landed. Nothing is needed from you beyond committing shadow_agent.md as you normally would.
 
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
