@@ -60,3 +60,7 @@ Sitrep: reproduce with the pytest case and a pane probe, then find why the toast
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2548/risk_evaluated_2026-12-18T11:12:12Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-21T07:06:08Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_9e503fa1f294e859
