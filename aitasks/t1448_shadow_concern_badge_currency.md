@@ -207,3 +207,17 @@ task creation.
 > | This changes the premise in your body that "minimonitor has no `!`". Minimonitor never shows ◆!; it shows the count instead, and does not track whether the block was opened with `c`. ait monitor still shows ◆! as before.
 > | 
 > | The encoding lives once, in monitor_shared.shadow_concern_mark(tally, stale), rendered by format_shadow_glyph(shadow_snap, concern=mark). The `concern` keyword cannot be combined with has_concerns=True (ValueError). The tally comes from concern_parser.read_raw_concerns(raw_capture, pane_width), which rebuilds tmux soft wraps from the raw tick capture. If monitor adopts the count, those are the pieces to reuse. The per-row retained verdict (preserve rule, round identity as feedback key) is minimonitor_app._next_concern_row_record.
+
+> **✉ note:t2586** id=2026-12-21T14:20:03Z.4b2c9ab405351754ec18dd82 from=t2586 from_verified=yes at=2026-12-21T14:20:03Z base=b5abe3ffbd6036f8f2aa373ef757f08e45a898fb base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2586 (committed as b5abe3ffb; tree-relative claims below are as of that commit).
+> | 
+> | The concern-cell encoding that an earlier note in this inbox describes has changed in one way that matters if `ait monitor` adopts it:
+> | 
+> | - `monitor_shared.CONCERN_STYLE_FRESH` is now the empty string `""`, not `"green"`. A fresh count renders unstyled, so it takes the row's own text colour (the same as the agent name) and is not confused with an Active shadow's green `◆`. Stale (`"red"`) and unknown (`"yellow"`) are unchanged.
+> | - The new `monitor_shared.format_concern_cell(mark)` returns the bare character when `mark.style` is empty, and `[style]c[/]` otherwise. Both `format_shadow_glyph(shadow_snap, concern=mark)` and the minimonitor `H` legend render through it.
+> | - Consequence for an adopter: render the cell only through `format_concern_cell` or `format_shadow_glyph`. A hand-written `f"[{mark.style}]{mark.char}[/]"` would emit an empty `[]` tag for every fresh count, which is invalid markup.
+> | 
+> | The tests that pin this are `tests/test_monitor_shadow_status.py` (`ConcernCellFormatterTests`) and `tests/test_minimonitor_row_budget.py::CompositedConcernStyleTests`, which compares the fresh cell's colour with the name's on the rendered screen.
+> | 
+> | Nothing here changes t1448's requirements; whether to adopt the helper is still t1448's own decision.
