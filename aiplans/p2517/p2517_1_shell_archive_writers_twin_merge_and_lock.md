@@ -2088,3 +2088,383 @@ consolidation, archival of t2517_1, and the commit/push of task data; work is on
 
 ### Planned mitigations
 - timing: post-phase | name: writer_member_set_sweep | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: code-health — writer bundle rewrites | desc: whole-archive member→content map checks in every new writer test (success and failure), all archive suites, and identical real-repo dry-runs of migrate-archives and zip-old
+
+## Implementation progress (2026-12-18)
+
+All sections implemented: 1 (helpers), 2 (migrate), 3 (zip-old archive),
+4 (unpack), 5 (revert lookup), 6 (docs), 7 (tests) and the post-phase
+`writer_member_set_sweep`.
+
+Deviations from the plan:
+- **No `lib/archive_guarded_op.sh`.** The guarded child is a fresh
+  `"$BASH" -c` process that sources `terminal_compat.sh`, `stale_lock.sh` and
+  `archive_utils.sh` from `_AIT_ARCHIVE_LIB_DIR` (captured at source time) and
+  runs `_archive_guarded_op_child`. It keeps the property the plan needs (a
+  fresh process, `$$ == BASHPID`, so the guard's re-raise ends the child) with
+  no new file for the test scaffolds and the install lists to carry.
+- **Writer work dirs are registered** (`_archive_workdir_new`,
+  `_archive_workdirs_cleanup`), and the zip-old/migrate EXIT handlers and the
+  hook's exit-99 path remove them, so a `die` or an interrupted run leaves no
+  temp dir behind.
+- **No empty TSV fields.** `_archive_record_ids` and `_archive_classify_lower`
+  print `-` for an absent id or higher key: tab is IFS whitespace, so `read`
+  would collapse an empty field and shift the columns.
+- **HEAD check commands:** `task_git` refuses `hash-object` and `cat-file`
+  (not on its read-only list), so the check uses `_ait_data_git hash-object`
+  and `task_git rev-parse --verify --quiet HEAD:<path>` for absence.
+- **Preflight reads stdout only:** git warns on stderr about a bundle dir that
+  does not exist yet, which is not a pending change.
+- `legacy_targets_from_archive` and `copy_tree_contents` (no other users) are
+  replaced by `_rebucket_plan`, which the dry run calls directly.
+- The lock acquire retries 5 times (0.2 s), not 3.
+- Tests share `tests/lib/archive_state.sh` (member→sha256 map and lookup
+  winner). `test_migrate_archives.sh` and `test_zip_old.sh` take
+  `AIT_TEST_SCRIPTS_DIR` to run against another script tree (pre-fix controls
+  and mutants).
+
+Verification so far:
+- `test_archive_utils.sh` 174/174 (Group M new), `test_migrate_archives.sh`
+  89/89, `test_zip_old.sh` 315/315, `test_archive_writer_lock.sh` 67/67,
+  `test_revert_analyze.sh` 70/70; no TMPDIR leftovers under
+  `tests/run_shell_test.sh`.
+- Pre-fix controls (HEAD scripts): migrate 36 assertions fail, zip-old 135,
+  revert 8. Groups that pass pre-fix (W14c, Us3, Ub2) guard the new merge/unpack
+  code and are covered by mutants instead.
+- Mutants, all caught: migrate T15e (numbered gz copied whole into the build);
+  zip-old W3iv (backup removed on status 2), W7 (preflight removed), W14 (by-name
+  overlay), Uf (pinned winner dropped), Ub (every id decided: run alone, the
+  exact-set assertion fails), Ul (gz deleted on conflict); lock (i) lock and
+  ownership disabled, (ii) TMPDIR-keyed lock, m4 writer in a `$( )` subshell
+  (test 4 sees the stale publish), m5 unguarded change child (tests 5 and 7 see
+  the stale rename and the deleted bundle), m6 guarded child as a `( )`
+  subshell (test 6: main killed by 143).
+- Real-repo dry runs of `migrate-archives` and `zip-old`: byte-identical
+  before and after (no `keeps source:` lines; the archive audit found no
+  non-record members).
+- `check_links.py --build`: SWEEP PASSED. shellcheck: no new warnings (the two
+  SC2337 in `aitask_zip_old.sh` l.139/145 are pre-existing).
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-21 08:10)
+- **Requested by user:** six review findings, each reproduced by the
+  reviewer: (1) a loose file whose deletion is staged and which was recreated
+  on disk is in HEAD but not the index, so the commit skipped it and HEAD kept
+  the old loose record over the new bundle; (2) a misplaced child copy was
+  excluded before the duplicate-id count, so a canonical copy was bundled
+  beside a stray one and unpack then conflicted; (3) the no-git lock fallback
+  keyed task and plan dirs separately and refused the standard layout; (4) a
+  rewrite repacks members in directory order, so an archive holding one id
+  under two names could change its lookup winner; (5) the recovery command was
+  flattened with `tr` and broke on a path with a space; (6) the dry run skipped
+  the loose-file eligibility checks.
+- **Changes made:**
+  1. `_zip_old_preflight` reads `diff --cached --diff-filter=D` over the
+     archive dirs once; a collected loose file deleted in the index refuses a
+     committing run (a `--no-commit` run records it as an unclean input, so no
+     recovery command is offered). The post-commit check now covers every
+     removed path, not only the named ones, as a backstop.
+  2. `_zip_old_filter_loose` counts every copy of an id, stray ones included,
+     before excluding strays.
+  3. `archive_writer_lock_dir` keys the no-git case on the deepest directory
+     the archived dirs share (`_archive_common_dir`); the zip-old preflight
+     detects no git and requires `--no-commit` (refusing a committing run
+     before anything is written).
+  4. `_archive_stack_dirs` sets `_AIT_STACK_SAMEID` (ids the built stage holds
+     under two or more names; only same-archive pairs can remain, cross-layer
+     ones are AMBIG). `_archive_stack_refuse_sameid` warns and refuses:
+     migrate convert and rebucket count it as FAILED with nothing changed;
+     zip-old skips that bundle (its loose files stay loose, the run goes on);
+     unpack dies when a neighbour id is affected (a family id stays an
+     `archive` conflict).
+  5. Each path of the recovery command is `printf %q`-quoted.
+  6. `main` applies `_zip_old_filter_loose` right after collection, so the
+     preview, the preflight and the writes see one set; the preview also lists
+     the existing bundle pair read-only and marks renamed loose files
+     (`stays loose: … (the bundle holds record … as '…')`) and same-id bundles
+     (`not rewritten: …`).
+- **Tests:** zip-old W16-W21, migrate T17/T17b/T18, utils M13. Pre-fix
+  (HEAD scripts): every W16-W21 and T17 case fails (W19/T17 show the winner
+  moving from `t10_z` to `t10_a`). Fix-specific mutants, each caught only by
+  its own cases: refusal removed (W16, caught by the widened HEAD check), plus
+  the old HEAD-check scope (W16 exit 0), stray-first count (W17), no main filter
+  (W18), flattened command (W20, `SKIPPED:unknown`), same-id refusal removed
+  (W19), per-dir no-git key (T18, W21).
+- **Files affected:** `.aitask-scripts/lib/archive_utils.sh`,
+  `.aitask-scripts/aitask_zip_old.sh`, `.aitask-scripts/aitask_migrate_archives.sh`,
+  `tests/test_zip_old.sh`, `tests/test_migrate_archives.sh`,
+  `tests/test_archive_utils.sh`, `website/content/docs/commands/issue-integration.md`,
+  `website/content/docs/skills/aitask-web-merge.md`.
+- **Concern resolutions:** (1)-(6) fixed as above. Docs: issue-integration
+  item 4 gains the same-id bundle case and the dry-run note, and the refusal
+  paragraph gains the staged-deletion refusal and the no-git rule; the
+  web-merge unpack paragraph gains the same-id neighbour stop.
+
+### Change Request 2 (2026-12-21 09:30)
+- **Requested by user:** four more findings, each reproduced by the reviewer:
+  (1) the staged-deletion preflight missed git-quoted (non-ASCII) names and
+  staged renames, so the wrong commit was made before the post-commit check
+  caught it; (2) the no-git lock still lived under each process's `TMPDIR`,
+  so two writers with different `TMPDIR`s both held it; (3) the duplicate
+  count saw only the collector's selection, so a stray copy skipped as a
+  dependency let the canonical copy be bundled; (4) the migrate dry run
+  skipped the same-id refusal.
+- **Changes made:**
+  1. The preflight reads `diff --cached --name-only -z --no-renames
+     --diff-filter=D` into a temp file and consumes it with `read -d ''`.
+  2. The no-git lock is `<parent of the task archived dir>/.aitask-archive-writers.lock`,
+     in the store itself (`aitasks/` in the standard layout; the hidden name
+     keeps it out of every `t*` glob). `_archive_common_dir` is gone.
+  3. `_zip_old_filter_loose` takes every loose record file of the dir
+     (`_zip_old_all_loose`) for the count; only selected files are kept or
+     dropped, and only ids with a selected member are warned about.
+  4. Shared listing logic in `archive_utils.sh`: `_archive_stack_listing`
+     (the keys `_archive_stack_dirs` would stage, from listings),
+     `_archive_sameid_listing` and `_archive_refuse_sameid`. The convert dry
+     run and `_rebucket_plan` (`_REB_SAMEID`) refuse exactly as the write
+     does (FAILED, exit 1); the zip-old preview uses the same helpers.
+- **Tests:** W16b (non-ASCII), W16c (staged rename), W17b (dependency-skipped
+  stray), T17/T17b dry-run cases, T17c (a clean pair still previews), M13
+  rewritten (store path, TMPDIR independence, two live writers with separate
+  `TMPDIR`s). The old `AITASKS_LOCK_DIR` overrides in W21/T18 are dropped, and
+  both now assert the in-store lock is released. Mutants, each caught by its
+  own cases: old newline/rename-detecting diff (W16b, W16c), the
+  `ait_lock_dir` key (M13), the selection-only count (W17b), the dry runs
+  without the refusal (T17, T17b).
+- **Files affected:** `.aitask-scripts/lib/archive_utils.sh`,
+  `.aitask-scripts/aitask_zip_old.sh`, `.aitask-scripts/aitask_migrate_archives.sh`,
+  `tests/test_zip_old.sh`, `tests/test_migrate_archives.sh`,
+  `tests/test_archive_utils.sh`, `website/content/docs/commands/issue-integration.md`.
+- **Concern resolutions:** (1)-(4) fixed as above. Docs: the refusal sentence
+  now says "deleted or renamed in the git index".
+
+### Change Request 3 (2026-12-21 10:40)
+- **Requested by user:** three findings, each reproduced by the reviewer:
+  (1) a deletion staged by another session after the preflight still left
+  the removed path out of the commit, so HEAD kept the stale loose record
+  until the post-commit check; (2) the standalone lock anchor walked up to an
+  existing directory, so a plan-only store and the same store after
+  `aitasks/archived` appeared used different locks; (3) the all-loose scan
+  skipped dangling symlinks (and other non-regular entries) that unpack
+  counts as loose copies.
+- **Changes made:**
+  1. `_zip_old_commit` re-checks every removed path right before the commit.
+     One that HEAD holds and the index no longer does fails the run before
+     the commit (`_zip_old_fail`, inputs marked unclean, so the message
+     lists it as `D  <path>` and offers no commit command). `git commit -o`
+     itself accepts such a path (probed), but the shared commit helper adds
+     every path the index lacks and would fail on it, and `task_utils.sh` is
+     out of scope.
+  2. The no-git lock is the lexical parent of the canonical task archived
+     dir, existing or not; `archive_writer_lock_acquire` creates that parent.
+  3. `_zip_old_all_loose` lists every entry named like a record
+     (`-e || -L`), dangling symlinks and directories included.
+- **Tests:** W16d (deletion staged at `after_read` → refused, HEAD unchanged,
+  no command), W17c (dangling symlink copy of a child, a directory copy of a
+  parent), M13 plan-only store (path stable across the dir's creation; a live
+  holder from before excludes a writer from after). Mutants, each caught by
+  its own cases: no pre-commit re-check (W16d), the existing-ancestor anchor
+  (M13), the regular-files-only scan (W17c).
+- **Files affected:** `.aitask-scripts/aitask_zip_old.sh`,
+  `.aitask-scripts/lib/archive_utils.sh`, `tests/test_zip_old.sh`,
+  `tests/test_archive_utils.sh`, `website/content/docs/commands/issue-integration.md`.
+- **Concern resolutions:** (1)-(3) fixed as above. Docs: the "review
+  `./ait git status`" sentence now also covers an index that changed during
+  the run.
+
+### Change Request 4 (2026-12-21 11:30)
+- **Requested by user:** commit and recovery still read the index
+  separately from the safety check. Two reproduced variants: (1) a deletion
+  staged after publication and restored between the eligible-list read and
+  the check gave a commit that kept the stale loose source; (2) a deletion
+  staged after the first publication, then a later bundle failing, printed
+  a bundle-only recovery command whose commit kept the old loose content
+  beside the new bundle.
+- **Changes made:** `_zip_old_classify_manifest` replaces
+  `_zip_old_eligible_paths`. One `ls-files -- :(literal)<path>` read per
+  removed path (a read failure returns 1), then `HEAD:<path>` for untracked
+  ones, giving `ZIP_OLD_ELIGIBLE` (published + tracked removed) and
+  `ZIP_OLD_RACING` (in HEAD, not in the index). `_zip_old_commit` classifies
+  once, refuses on any racing path (or an unreadable index) and commits
+  exactly `ZIP_OLD_ELIGIBLE`; a change after the classification fails the
+  commit closed (the helper's `add` of a path gone from index and disk
+  fails), backed by the HEAD check. `_zip_old_fail` runs the same
+  classification and prints a command only when nothing races; otherwise it
+  lists the `D  <path>` entries and asks for a review. New test-only hook
+  phase `before_commit` (after the classification, before the commit).
+- **Tests:** W16e (deletion staged at `after_publish`, restored at
+  `before_commit` → refused, HEAD unchanged), W16f (deletion staged at
+  `before_commit` → the commit fails, HEAD unchanged, and the printed command
+  then commits the bundle and the removal together), W8b (deletion staged
+  after the first publication, the second bundle fails → no command, the
+  `D` line listed, HEAD unchanged). Controls, each caught: the pre-fix
+  two-read shape (W16e, W16f), no racing refusal (W16d, W16e), no racing
+  branch in the recovery message (W16d, W16e, W8b).
+- **Upstream defect found:** `.aitask-scripts/lib/task_utils.sh:1217,1147` —
+  `ait_commit_paths_staging_untracked` records a path in `AIT_STAGED_BY_US`
+  before its `add`; when that `add` fails, `ait_unstage_staged_by_us` runs
+  `reset -- <path>`, which restores the index entry from HEAD and so undoes
+  a deletion another session had staged. Record a path only after its `add`
+  succeeds.
+- **Files affected:** `.aitask-scripts/aitask_zip_old.sh`,
+  `.aitask-scripts/lib/archive_utils.sh` (hook comment), `tests/test_zip_old.sh`.
+- **Concern resolution:** fixed as above; the docs sentence added in Change
+  Request 3 already covers an index that changed during the run.
+
+### Change Request 5 (2026-12-21 12:20)
+- **Requested by user:** the printed recovery command is only as safe as the
+  index when it runs. Reproduced: after a partial failure printed the bundle
+  and the removed loose path, the loose path's deletion was staged, and the
+  command printed `SKIPPED:unknown` for it and `COMMITTED` for the bundle,
+  leaving the stale loose record in HEAD.
+- **Changes made:** `aitask_task_commit.sh --strict`: a path neither tracked
+  nor on disk prints `REFUSED:unknown:<path>`, nothing is committed, exit 2
+  (the same code as the out-of-scope refusal). The default is unchanged, so
+  the other callers are unaffected. zip-old's recovery command uses
+  `--strict`, and its lead-in line says so. If the index changes between the
+  check and the commit, the helper's own `add` of the missing path fails and
+  nothing is committed.
+- **Tests:** `test_task_commit_scoped.sh` Test 6c (refusal, no commit; known
+  paths alone still commit); `test_zip_old.sh` W16g (the reviewer's
+  scenario: deletion staged after the print → `REFUSED`, HEAD unchanged;
+  after `git reset` the same command commits the bundle and the removal).
+  The W5/W16f/W20 extractors expect `--strict`. Controls, each caught:
+  the command without `--strict` (W16g: `SKIPPED` + `COMMITTED`, HEAD moved),
+  and `--strict` behaving as skip (Test 6c).
+- **Files affected:** `.aitask-scripts/aitask_task_commit.sh`,
+  `.aitask-scripts/aitask_zip_old.sh`, `tests/test_task_commit_scoped.sh`,
+  `tests/test_zip_old.sh`, `website/content/docs/commands/issue-integration.md`.
+- **Concern resolution:** fixed with the strict recovery operation (the
+  option the reviewer offered that keeps a runnable command).
+
+### Change Request 6 (2026-12-21 13:00)
+- **Requested by user:** path validation cannot make a delayed recovery
+  command cover related changes. Reproduced: a partial failure published a
+  bundle holding t10 and t50, a later `zip-old unpack 10` restored t10, and
+  the printed `--strict` command committed with HEAD lacking t10 loose and
+  bundled (the restored, never-committed file was outside the manifest).
+  Replace the command with manual guidance, and do not grow the shared
+  commit machinery.
+- **Changes made:** `_zip_old_fail` no longer prints any commit command. It
+  lists the changed files (as before), then: "Nothing was committed. Review
+  ./ait git status -- <dirs> before committing: it shows these files
+  together with any related change made since (for example a file that ait
+  zip-old unpack restored). Commit them all together, naming every path."
+  The racing (`D  <path>`) and pre-existing-changes notes follow when they
+  apply. Change Request 5's `aitask_task_commit.sh --strict` and its Test 6c
+  are backed out: both files are byte-identical to HEAD again.
+- **Tests:** W5, W8, W9 control, W16f and W20 assert the guidance, assert no
+  ready-made command, and commit the listed paths through the
+  `z_commit_listed` test helper. W16g is the reviewer's scenario: guidance,
+  no command, and after `unpack 10` the reviewed status shows
+  `?? aitasks/archived/t10_a.md`. Control: the old command restored in the
+  clean branch, caught by W5, W8, W16f and W16g.
+- **Files affected:** `.aitask-scripts/aitask_zip_old.sh`,
+  `tests/test_zip_old.sh`, `website/content/docs/commands/issue-integration.md`.
+- **Concern resolution:** fixed as requested (manual guidance).
+
+## Final Implementation Notes
+- **Actual work done:** Sections 1-7 of the plan plus the post-phase
+  `writer_member_set_sweep`, then six review change requests. Shared writer
+  helpers in `lib/archive_utils.sh`: layer stack, record-id classifier, atomic
+  publication, guarded live-path rename and remove, positive-evidence corruption
+  gate, and a writer lock keyed on the data store. `aitask_migrate_archives.sh`
+  convert and rebucket merge by precedence and never skip-and-delete.
+  `aitask_zip_old.sh` merges the `.tar.gz` twin, refuses on pending inputs,
+  commits exactly its manifest and reports failures honestly; its unpack is one
+  logical bundle per location and safe to rerun. `aitask_revert_analyze.sh`
+  uses the shared numbered-then-legacy lookup. Docs: `issue-integration.md`
+  (zip-old) and `aitask-web-merge.md` (unpack).
+- **Deviations from plan:** See "Implementation progress (2026-12-18)" above.
+  In short: an inline `"$BASH" -c` guarded child instead of
+  `lib/archive_guarded_op.sh`, registered work dirs, `-` placeholders in TSV
+  output, `_ait_data_git hash-object` for the HEAD check, `_rebucket_plan`, and
+  `AIT_TEST_SCRIPTS_DIR` for controls. The review rounds added more:
+  - **Change Requests 1-2:** loose files stay loose when one id has two or more
+    loose copies, counted over every loose copy (including strays and files the
+    collector skips). A bundle that holds one id under two names is not
+    rewritten, by the writes and by both dry runs.
+  - **Change Requests 2-3:** staged deletions and staged renames are refused in
+    the preflight (read with `-z --no-renames`). Outside git, the lock is
+    `<parent of the task archived dir>/.aitask-archive-writers.lock`, at the same
+    path whatever TMPDIR is and whichever dirs exist.
+  - **Change Request 4:** one manifest classification
+    (`_zip_old_classify_manifest`) feeds the commit and the failure message.
+  - **Change Requests 5-6:** a failure before the commit prints manual guidance
+    and never a ready-made commit command. A command fixed at failure time
+    cannot see later related changes; CR6 reproduced a record lost after a later
+    `unpack`. CR5's `aitask_task_commit.sh --strict` was backed out, so that
+    helper is unchanged.
+- **Issues encountered:** `git rm` of the only file removes its directory (the
+  fixtures `mkdir -p` it again). A fixture tried to commit again after zip-old
+  had already committed; the extra commit was removed. Assertions were first
+  given a value where the helper runs a command (`assert_exit_nonzero` takes a
+  command). `ait_commit_paths_staging_untracked` resets a path whose `add`
+  failed (see upstream defects). One unrelated test hangs on an open stdin, so
+  the suite runner now gives every test `/dev/null`.
+- **Key decisions:**
+  - Refuse, never reconcile: pending inputs, staged deletions, racing index
+    entries and same-id bundles all stop the run with nothing written.
+  - The failure message lists the paths and asks for a review of
+    `./ait git status`; it never prints a commit command.
+  - The shared commit helper is not extended.
+  - A test-only `before_commit` hook phase exists, next to the hook phases
+    `after_read`, `after_publish` and `after_commit`.
+- **Verification:**
+
+  | Check | Result |
+  |---|---|
+  | `test_zip_old.sh` | 423/423 |
+  | `test_archive_utils.sh` | 189/189 |
+  | `test_migrate_archives.sh` | 110/110 |
+  | `test_archive_writer_lock.sh` | 67/67 |
+  | `test_task_commit_scoped.sh` | 80/80 |
+  | TMPDIR leftovers (`run_shell_test.sh`) | none |
+  | 77-file affected-test run | only the 4 `test_codeagent*` failures, which also fail on an unmodified HEAD |
+  | Real-repo `--dry-run` of both scripts vs HEAD | byte-identical |
+  | `check_links.py --build` | passed |
+  | shellcheck | only the 2 SC2337 warnings already in `aitask_zip_old.sh` |
+
+  Every review fix has a pre-fix control or a mutant that its tests catch.
+- **Documentation review:**
+  - `website/content/docs/commands/issue-integration.md`: level ok, prose ok,
+    reader not-run (not a beginner page), claims ok.
+  - `website/content/docs/skills/aitask-web-merge.md`: level ok, prose ok,
+    reader not-run (not a beginner page), claims ok (re-checked each round).
+  - No unresolved findings.
+- **Upstream defects identified:**
+  - `.aitask-scripts/lib/task_utils.sh:4209,4268,4317` — the
+    `resolve_task_file` / `task_archive_bundle` / `resolve_plan_file` parent
+    pattern `(^|/)t<N>_.*\.md$` also matches `t<N>/t<N>_<M>_*.md`, so a parent
+    lookup can return a child; switch to `archive_parent_member_regex`.
+  - `.claude/skills/aitask-revert/SKILL.md.j2:28` — the skill runs
+    `aitask_zip_old.sh unpack` as "no-op if already on filesystem" (still true
+    via `LOOSE_KEPT`) but does not explain the new `UNPACK_CONFLICT:`/exit 1
+    outcome, so a conflicted task surfaces only as a failed command.
+  - `.aitask-scripts/lib/archive_utils.sh:_lookup_numbered_then_legacy / _search_archive`
+    — a listing failure is treated as a non-match and the lookup falls through
+    to lower-precedence archives, so an unreadable numbered bundle can make
+    `resolve_task_file` / `revert_analyze --find-task` return a stale legacy
+    copy; distinguish it with `_archive_list_checked`.
+  - `.aitask-scripts/lib/task_utils.sh:1217,1147` —
+    `ait_commit_paths_staging_untracked` records a path in `AIT_STAGED_BY_US`
+    before its `add`; when that `add` fails, `ait_unstage_staged_by_us` runs
+    `reset -- <path>`, which restores the index entry from HEAD and undoes a
+    deletion another session had staged; record a path only after its `add`
+    succeeds.
+  - `tests/test_atomic_task_file_writes.sh:579` — the `aitask_projects.sh`
+    registry case blocks forever when the test's stdin is an open pipe (the
+    script reads it); redirect its stdin from `/dev/null`.
+- **Notes for sibling tasks (t2517_2, Python reader):**
+  - The shell read rule is loose > numbered `.tar.zst` > its `.tar.gz` twin >
+    `old.tar.zst` > `old.tar.gz`.
+  - Record identity is the id (`_AIT_ARCHIVE_ID_AWK`: `<p><N>/<p><N>_<M>_*` →
+    `<p><N>_<M>`, a top-level `<p><N>_<M>_*` → the child id, else `<p><N>`).
+  - Writers never put two names for one id into one bundle. Python
+    `archive_iter.py` may still meet such bundles from older writers: its
+    winner rule should match the shell's (the first member in listing order).
+  - Writers now run under `<git admin dir>/aitask-archive-writers.lock`
+    (`stale_lock.sh` protocol); a Python writer, if one is ever added, must
+    take the same lock.
+  - `tests/lib/archive_state.sh` gives a member→sha256 map and the lookup
+    winner for fixture checks.
