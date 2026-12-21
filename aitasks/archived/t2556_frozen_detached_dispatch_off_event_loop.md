@@ -78,3 +78,7 @@ drop) also calls sync `tmux_run` from UI handlers.
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2556/risk_evaluated_2026-12-21T15:25:58Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-21T15:27:11Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_fdc4a98182d01a8a
