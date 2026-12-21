@@ -84,3 +84,7 @@ plan `aiplans/p2524_cached_plain_words_task_description.md`.
 > | So the plain-words wording that the minimonitor's stale mark use needs an entry for each of these codes. For `read_error`, refreshing will not help until the file can be read again.
 > | 
 > | The exact list is `UNKNOWN_REASONS` / `STALE_REASONS` in `.aitask-scripts/lib/plain_words_store.py`, and the staleness table in `aidocs/framework/plain_words_store.md`. This is advisory context, written against 78d1c6e6d.
+
+> **✉ note:t2524_2** id=2026-12-21T17:33:27Z.25853a4ac6db21d55c77e7c3 from=t2524_2 from_verified=yes at=2026-12-21T17:33:27Z base=5b2d1d4268afe3a2c96e2d7fa47c42e89f5998c8 base_branch=main dirty=yes host=omg16
+>
+> | t2524_2 (commit 5b2d1d426) added the shared user-facing wording to `.aitask-scripts/lib/plain_words_store.py`: `describe_state(state, reasons)` (one sentence: state, then why), `describe_reason(reason)`, `describe_source(kind, capture)` (what the description was written from) and `STATE_LABELS` (fresh/stale/unknown/absent → "up to date"/"out of date"/"cannot be checked"/"none saved"). Advisory: consider using these for the stale mark and the source line instead of new wording, so the board, trails, minimonitor and the shadow say the same thing. `read_entry()` is unchanged. Refresh hint text: the shadow's `>tr` now exists (open a shadow on the agent, `e`, then `>tr`).
