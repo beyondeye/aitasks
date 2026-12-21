@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: style
@@ -78,3 +80,5 @@ Make each zone recognisable at first glance:
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-21T15:45:05Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-21T16:00:26Z status=pass attempt=1 type=human
