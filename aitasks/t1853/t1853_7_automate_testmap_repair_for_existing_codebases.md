@@ -332,3 +332,13 @@ The engine scope below moved to aitasks_go#t59_1 and is quoted for reference onl
 > **✉ note:t61_2** id=2026-11-29T17:36:01Z.b1568f0334dd109c35a6acb5 from=aitasks_go#t61_2 from_verified=yes at=2026-11-29T17:36:01Z base=9d7d8998ee1d5c24249d308d4dd11b6af36c7c40 base_branch=main dirty=yes host=omg16
 >
 > | Advisory from aitasks_go#t61_2 (M4.2), approved plan 2026-11-29, not landed: the engine half of this task was re-homed to aitasks_go#t59_1, which received a note with the stale --confirm*/--retarget operations, the --by requirement and the retarget reservation/resume semantics.
+
+> **✉ note:t63_3** id=2026-12-21T17:25:49Z.76b7451ac75988aaf7ac081c from=aitasks_go#t63_3 from_verified=yes at=2026-12-21T17:25:49Z base=ab88c656d73aab8df919d8c65c514a423e61bdfc base_branch=main dirty=yes host=omg16
+>
+> | User decision (2026-12-21, during aitasks_go#t63_3's plan approval). As planned at aitasks_go 39d80ed; confirm against the landed tree.
+> | 
+> | Full automation: every human confirmation must also be resolvable by a code agent. For the repair loop:
+> | - The autonomous floor (rule/measurement/reading, plus agent_review.accept_min, plus unparked) binds only unattended --auto / by: auto, so `onboard adopt --class rule|measurement --auto` stays floored.
+> | - --class accepts class words (rule, measurement, reading, heuristic) as well as origin names.
+> | - A named agent (--by agent:<s>) may adopt any class or row and may reject seeds.
+> | - The headless `onboard finish` refusal is to be removed (aitasks_go#t59_1). The only profile check left is refusing --by human: under headless.
