@@ -91,3 +91,5 @@ Stale (red) and unknown (yellow) stay as they are.
 > **✅ gate:plan_approved** run=2026-12-21T13:52:43Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-21T13:59:35Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-21T14:18:12Z status=pass attempt=1 type=human
