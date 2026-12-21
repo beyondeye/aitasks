@@ -35,9 +35,11 @@ The skill has three modes, selected by argument. They are mutually exclusive.
 | **Refresh** | `--refresh <handle>` | Recomputes drift, re-analyses what the drift implicates, shows a diff-style summary, then writes a new version |
 | **Show** | `--show <handle>` | Renders a stored trail and reports its freshness. Strictly read-only — no confirmation, no writes |
 
-Create accepts a bare task token in any of the usual forms: `312`, `16_2`, `t312`, or a project-qualified `someproject#312`. Any other bare word is refused and creates nothing: `/aitask-trail show` or `/aitask-trail refresh` asks for the trail handle, and any other word stops the run.
+Create accepts a bare task token in any of the usual forms: `312`, `16_2`, `t312`, or a project-qualified `someproject#312`. In an attended session, `/aitask-trail show` or `/aitask-trail refresh` asks for the trail handle. Other bare words stop the run.
 
-Given a task id, the skill first checks whether the task is already in a trail. If it is, it names the trail and its title and offers to show or refresh it, or to create a new one anyway; when the task is in several trails, you choose the trail first. To ask only which trails hold a task, without starting the skill, use [`ait trail member-of`]({{< relref "/docs/commands/trail" >}}).
+Given a task id, the skill first checks whether the task is already in a trail. If it is, it names the trail and its title. In an attended session it offers to show or refresh it, or to create a new one anyway. When the task is in several trails, you choose the trail first. To ask only which trails hold a task, without starting the skill, use [`ait trail member-of`]({{< relref "/docs/commands/trail" >}}).
+
+In an attended session, a bare invocation asks which scope to use. With the headless (`remote`) [execution profile]({{< relref "/docs/concepts/execution-profiles" >}}), a bare invocation or a depth flag alone stops with guidance to supply a task id. Run `/aitask-trail <active-local-task-id>` at the default depth for a read-only preview. The task must be active in this project. The skill reports any existing trail memberships, analyses the task and its children, prints the proposal and stops. Run the skill in an attended session to confirm a write.
 
 ## Arguments
 
@@ -56,7 +58,7 @@ Given a bare handle with no mode flag, the skill asks whether you meant show or 
 
 ## Step-by-Step (Create)
 
-1. **Resolve scope** — From the argument, or by asking what the trail should cover when invoked bare. Scope is recorded as one task, one topic, several topics, or an ad-hoc selection.
+1. **Resolve scope** — In an attended session, from the argument or by asking what the trail should cover when invoked bare. Scope is recorded as one task, one topic, several topics, or an ad-hoc selection. The headless preview uses task scope.
 2. **Gather** — Reads task and plan state for the scope: status, priority, effort, dependencies, gates, labels, board column, and plan content. Read-only throughout.
 3. **Analyse** — Groups the work into ordered waves, classifies each entry by why it sits where it does, and records the rationale, confidence, and supporting evidence. At `--deep`, also records observations, exclusions, and relations.
 4. **Review** — Presents the proposed waves and reasoning. Discoveries outside the requested scope are never folded in silently. At `--deep` they are offered as an explicit scope expansion, which restarts the analysis over the wider scope when you accept it; a lite trail names out-of-scope prerequisite work in its overview instead.
@@ -66,7 +68,7 @@ Refresh follows the same shape, beginning from the recorded drift rather than a 
 
 ### The run summary
 
-Create and refresh end by printing a compact account of the trail that was just written, so a trail authored from your agent can be read without opening the board:
+After a confirmed create or refresh, the skill prints a compact account of the trail that was just written, so a trail authored from your agent can be read without opening the board:
 
 - the authoring depth (`lite`, `deep`, or `unrecorded` for a trail written before depth was recorded), and the trail's prose overview;
 - each wave in order as `W<n> · <title>`, with its entries listed in position order by task reference;

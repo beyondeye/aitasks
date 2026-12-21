@@ -281,7 +281,7 @@ never a mode, and a mode selector never consumes a depth flag.
   scope (the csv are topic root ids).
 - A bare task id (`42`, `16_2`, `t42`, or a cross-repo ref like `proj#42`)
   → **Create flow** (Step 2) with single-task entry (J2).
-- No arguments → **Create flow** (Step 2), interactive scope selection.
+- No arguments → **Create flow** (Step 2), stop with explicit task-ID guidance.
 
 Mode selectors are **mutually exclusive**: a repeated one, or two different
 ones (`--refresh X --show Y`), is a usage error — stop and say so.
@@ -303,8 +303,8 @@ Accepted grammar:
 | `--refresh <handle>` | refresh | **lite** |
 | `<task_id> --deep` / `--deep <task_id>` | create (task) | deep |
 | `--topics <csv> --deep` (either order) | create (multi-topic) | deep |
-| `--deep` alone | create (interactive scope) | deep |
-| no arguments | create (interactive scope) | **lite** |
+| `--deep` alone | create (stop with task-ID guidance) | deep |
+| no arguments | create (stop with task-ID guidance) | **lite** |
 | `--show <handle>` | show | n/a — reports the **stored** depth |
 
 - A depth flag is **never** consumed as a mode operand: `--refresh --deep`
@@ -357,11 +357,10 @@ picks refresh, and falls under the `--show` note above if they pick show.
 
 #### 2a: Resolve scope
 
-- **Bare invocation:** `AskUserQuestion` — "What should this trail cover?"
-  with options: "A single task (+ its children)" / "A topic" /
-  "Multiple topics" / "An ad-hoc set of tasks" (ids collected via the
-  question's free-text or a follow-up). No repository I/O before this
-  question.
+- **Bare invocation:** With no task id or topics (including depth-only
+  arguments), display:
+  "Run `/aitask-trail <active-local-task-id>` at the default depth for a read-only preview."
+  Stop before gathering.
 - **`<task_id>` argument (J2):** **first check whether the task is already
   in a trail** — creating a second trail for it is usually the wrong answer:
 
@@ -526,12 +525,9 @@ evidence, exclusions, and the document narrative
 depth there are no observations or exclusions to render — the waves, entries
 and narrative are the whole proposal.
 
-**⚠️ NON-SKIPPABLE — the write below requires this explicit confirmation;
-no profile, auto mode, or prior instruction bypasses it.**
-
-`AskUserQuestion` — "Create this trail as a versioned artifact?" Options:
-"Create it" / "Revise the analysis" (ask what to change, update, re-present
-this step) / "Discard" (stop; nothing was written).
+After rendering the proposal, STOP with the message "trail write requires
+interactive confirmation — re-run `/aitask-trail` in an attended session".
+Do not proceed to Step 2e.
 
 #### 2e: Slug and single write
 

@@ -341,6 +341,12 @@ assert_eq "o: a guard dir that is truly gone left nothing -> strict passes" "0" 
 # ---------------------------------------------------------------------------
 
 META_SUFFIX=".ait_guard_meta"
+META_HEADER="ait_tmpdir_guard_meta 1"
+META_PIDNS=()
+if [[ "$OSTYPE" == linux* ]]; then
+    META_HEADER="ait_tmpdir_guard_meta 2"
+    META_PIDNS=("pidns $(readlink /proc/self/ns/pid)")
+fi
 
 # probe <label> <proc-root|-> <outfile> — one guarded begin/end under $BASE
 # ("-" keeps the real /proc). Neither the probe's cmdline nor its environment
@@ -373,8 +379,13 @@ make_stale() {
 put_meta() { [[ -d "$STALE_CTL" ]] || mkdir -m 700 "$STALE_CTL"; cat > "$STALE_META"; }
 
 # A well-formed metadata body for a dead owner and a dead (empty) pgid.
-dead_meta() {  # dead_meta <owner_pid> <pgid>
-    printf '%s\n' "ait_tmpdir_guard_meta 1" "owner $1 proc 1" "phase_start 1" "phase 1 $2"
+dead_meta() {  # dead_meta <owner_pid> <pgid> [platform]
+    if [[ "${3:-$OSTYPE}" == linux* ]]; then
+        printf '%s\n' "ait_tmpdir_guard_meta 2" "owner $1 proc 1" "${META_PIDNS[0]:-pidns pid:[1]}"
+    else
+        printf '%s\n' "ait_tmpdir_guard_meta 1" "owner $1 proc 1"
+    fi
+    printf '%s\n' "phase_start 1" "phase 1 $2"
 }
 
 clear_probe_stale() {
@@ -428,7 +439,10 @@ out="$(TMPDIR="$BASE" GUARD_LIB="$GUARD_LIB" bash -c '
     [[ -e "$c" ]] && echo meta_left || echo meta_gone
 ' 2>&1)"
 p_self="$(printf '%s\n' "$out" | sed -n 's/^self=//p')"
-assert_contains "p: the header is written" "META:ait_tmpdir_guard_meta 1" "$out"
+assert_contains "p: the platform metadata header is written" "META:$META_HEADER" "$out"
+if [[ "$OSTYPE" == linux* ]]; then
+    assert_contains "p: the PID namespace is recorded" "META:${META_PIDNS[0]}" "$out"
+fi
 TOTAL=$((TOTAL + 1))
 if printf '%s\n' "$out" | grep -qE "^META:owner $p_self (proc|bsdinfo|ps) [[:graph:]]+$"; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "FAIL: p: owner line with a real identity for pid $p_self"; printf '%s\n' "$out"; fi
 assert_contains "p: phase 1 announced before its fork" "META:phase_start 1" "$out"
@@ -456,16 +470,76 @@ assert_contains "q: the reclaim is reported" "reclaimed 1 guard dir(s) left by k
 assert_contains "q: by name" "ait_probe_${q_owner}_QDEAD" "$(cat "$WORK/q.out")"
 assert_eq "q: orphaned metadata (dir gone) is dropped" "gone" "$([[ -e "$orphan" ]] && echo present || echo gone)"
 
+if [[ "$OSTYPE" == linux* ]]; then
+    echo "=== (pidns) a foreign, legacy or unknown PID namespace prevents reclaim ==="
+    clear_probe_stale; fresh_root "$FX"
+    ns_owner="$(dead_pid_fixture)"; ns_pg="$(dead_pid_fixture)"
+    # Both the local owner and all recorded groups appear gone, and the fake
+    # proc listing is complete. Only the namespace evidence can keep these.
+    ns_foreign="pid:[1]"
+    [[ "${META_PIDNS[0]}" == "pidns $ns_foreign" ]] && ns_foreign="pid:[2]"
+    for ns_kind in foreign legacy unknown malformed duplicate same; do
+        ns_lines=()
+        ns_header="$META_HEADER"
+        case "$ns_kind" in
+            foreign)   ns_lines=("pidns $ns_foreign") ;;
+            legacy)    ns_header="ait_tmpdir_guard_meta 1" ;;
+            unknown)   ns_lines=("pidns -") ;;
+            malformed) ns_lines=("pidns nonsense") ;;
+            duplicate) ns_lines=("${META_PIDNS[0]}" "${META_PIDNS[0]}") ;;
+            same)      ns_lines=("${META_PIDNS[0]}") ;;
+        esac
+        make_stale probe "$ns_owner" "NS$ns_kind" "$ns_header" \
+            "owner $ns_owner proc 1" "${ns_lines[@]}" "phase_start 1" "phase 1 $ns_pg"
+    done
+    probe probe "$FX" "$WORK/pidns.out"
+    for ns_case in foreign:pid-namespace-mismatch legacy:pid-namespace-missing \
+        unknown:pid-namespace-unverified malformed:metadata-unreadable duplicate:metadata-unreadable; do
+        ns_kind="${ns_case%%:*}"; ns_reason="${ns_case#*:}"
+        ns_name="ait_probe_${ns_owner}_NS$ns_kind"
+        assert_contains "pidns/$ns_kind: retained for $ns_reason" "$ns_name($ns_reason)" "$(cat "$WORK/pidns.out")"
+        assert_eq "pidns/$ns_kind: directory intact" keep "$(cat "$BASE/$ns_name/data" 2>/dev/null)"
+    done
+    assert_contains "pidns/same: one same-namespace control reclaimed" "reclaimed 1 guard dir(s)" "$(cat "$WORK/pidns.out")"
+    assert_eq "pidns/same: control gone" gone "$([[ -e "$BASE/ait_probe_${ns_owner}_NSsame" ]] && echo present || echo gone)"
+
+    clear_probe_stale
+    # A write interrupted immediately after the owner line must retain the
+    # version-2 header (which a version-1 reader rejects) and be rejected as
+    # incomplete by the current reader too.
+    make_stale probe "$ns_owner" NSprefix "$META_HEADER" "owner $ns_owner proc 1"
+    probe probe "$FX" "$WORK/pidns_prefix.out"
+    assert_contains "pidns: truncated version-2 owner prefix is refused" \
+        "NSprefix(metadata-unreadable)" "$(cat "$WORK/pidns_prefix.out")"
+    assert_eq "pidns/prefix: directory intact" keep "$(cat "$STALE_DIR/data" 2>/dev/null)"
+    clear_probe_stale
+    make_stale probe "$ns_owner" NSunreadable; dead_meta "$ns_owner" "$ns_pg" | put_meta
+    P_PRELUDE='readlink() { if [[ "$1" == /proc/self/ns/pid ]]; then return 1; fi; command readlink "$@"; }' \
+        probe probe "$FX" "$WORK/pidns_unreadable.out"
+    assert_contains "pidns: a failed local namespace read keeps the candidate" \
+        "NSunreadable(pid-namespace-unverified)" "$(cat "$WORK/pidns_unreadable.out")"
+    assert_eq "pidns/unreadable: directory intact" keep "$(cat "$STALE_DIR/data" 2>/dev/null)"
+    clear_probe_stale
+    out="$(TMPDIR="$BASE" GUARD_LIB="$GUARD_LIB" bash -c '
+        . "$GUARD_LIB"
+        readlink() { if [[ "$1" == /proc/self/ns/pid ]]; then return 1; fi; command readlink "$@"; }
+        tmpdir_guard_begin probe || exit 9
+        cat "$_TG_META"
+        tmpdir_guard_end
+    ' 2>&1)"
+    assert_contains "pidns: writer records unknown namespace explicitly" $'\npidns -' "$out"
+fi
+
 echo "=== (r) a recycled owner pid reads dead; the real owner reads live ==="
 clear_probe_stale; fresh_root "$FX"
 sleep 300 & r_pid=$!; echo "$r_pid" >> "$STUB_PIDS"
 r_ident="$(bash -c '. "$1"; get_pid_identity "$2"' _ "$PROJECT_DIR/.aitask-scripts/lib/pid_anchor.sh" "$r_pid")"
 r_pg="$(dead_pid_fixture)"
-make_stale probe "$r_pid" RWRONG "ait_tmpdir_guard_meta 1" "owner $r_pid proc 999999999999" "phase_start 1" "phase 1 $r_pg"
+make_stale probe "$r_pid" RWRONG "$META_HEADER" "owner $r_pid proc 999999999999" "${META_PIDNS[@]}" "phase_start 1" "phase 1 $r_pg"
 r_wrong="$STALE_DIR"
 probe probe "$FX" "$WORK/r1.out"
 assert_eq "r: a live pid with the wrong start-time token is a recycled pid -> reclaimed" "gone" "$([[ -e "$r_wrong" ]] && echo present || echo gone)"
-make_stale probe "$r_pid" RREAL "ait_tmpdir_guard_meta 1" "owner $r_pid $r_ident" "phase_start 1" "phase 1 $r_pg"
+make_stale probe "$r_pid" RREAL "$META_HEADER" "owner $r_pid $r_ident" "${META_PIDNS[@]}" "phase_start 1" "phase 1 $r_pg"
 r_real="$STALE_DIR"
 probe probe "$FX" "$WORK/r2.out"
 assert_eq "r: control — the real owner (matching token) keeps its dir" "keep" "$(cat "$r_real/data" 2>/dev/null)"
@@ -587,23 +661,23 @@ clear_probe_stale; fresh_root "$FX"
 x_owner="$(dead_pid_fixture)"; x_pg="$(dead_pid_fixture)"; x_other="$(dead_pid_fixture)"
 make_stale probe "$x_owner" Xnometa
 x_case nometa no-metadata
-make_stale probe "$x_owner" Xversion "ait_tmpdir_guard_meta 2" "owner $x_owner proc 1"
+make_stale probe "$x_owner" Xversion "ait_tmpdir_guard_meta 3" "owner $x_owner proc 1"
 x_case version metadata-unreadable
-make_stale probe "$x_owner" Xpidmismatch "ait_tmpdir_guard_meta 1" "owner $x_other proc 1"
+make_stale probe "$x_owner" Xpidmismatch "$META_HEADER" "owner $x_other proc 1"
 x_case pidmismatch metadata-unreadable
-make_stale probe "$x_owner" Xunknownline "ait_tmpdir_guard_meta 1" "owner $x_owner proc 1" "pgid $x_pg"
+make_stale probe "$x_owner" Xunknownline "$META_HEADER" "owner $x_owner proc 1" "${META_PIDNS[@]}" "pgid $x_pg"
 x_case unknownline metadata-unreadable
-make_stale probe "$x_owner" Xunterminated "ait_tmpdir_guard_meta 1" "owner $x_owner proc 1" "phase_start 1"
+make_stale probe "$x_owner" Xunterminated "$META_HEADER" "owner $x_owner proc 1" "${META_PIDNS[@]}" "phase_start 1"
 printf 'phase 1 %s' "$x_pg" >> "$STALE_META"           # an append cut short
 x_case unterminated metadata-unreadable
-make_stale probe "$x_owner" Xunrecorded "ait_tmpdir_guard_meta 1" "owner $x_owner proc 1" "phase_start 1" "phase 1 $x_pg" "phase_start 2"
+make_stale probe "$x_owner" Xunrecorded "$META_HEADER" "owner $x_owner proc 1" "${META_PIDNS[@]}" "phase_start 1" "phase 1 $x_pg" "phase_start 2"
 x_case unrecorded phase-unrecorded
 clear_probe_stale          # the report names at most 5 dirs
 # A token of the wrong shape for its kind would make a live owner compare
 # unequal, i.e. read as recycled (dead).
-make_stale probe "$x_owner" Xbadtoken "ait_tmpdir_guard_meta 1" "owner $x_owner proc invalid" "phase_start 1" "phase 1 $x_pg"
+make_stale probe "$x_owner" Xbadtoken "$META_HEADER" "owner $x_owner proc invalid" "${META_PIDNS[@]}" "phase_start 1" "phase 1 $x_pg"
 x_case badtoken metadata-unreadable
-make_stale probe "$x_owner" Xbadbsd "ait_tmpdir_guard_meta 1" "owner $x_owner bsdinfo 12345" "phase_start 1" "phase 1 $x_pg"
+make_stale probe "$x_owner" Xbadbsd "$META_HEADER" "owner $x_owner bsdinfo 12345" "${META_PIDNS[@]}" "phase_start 1" "phase 1 $x_pg"
 x_case badbsd metadata-unreadable
 # Metadata that is not this run's own private record.
 mkdir -m 700 "$WORK/elsewhere"; dead_meta "$x_owner" "$x_pg" > "$WORK/elsewhere/meta"
@@ -615,20 +689,20 @@ mkdir -m 700 "$STALE_CTL"; ln -s "$WORK/elsewhere/meta" "$STALE_META"
 x_case metalink metadata-unreadable
 clear_probe_stale
 # A record the writer invalidated by chmod (it could not remove it) — also as root.
-make_stale probe "$x_owner" Xmode000 "ait_tmpdir_guard_meta 1" "owner $x_owner proc 1" "phase_start 1" "phase 1 $x_pg"
+make_stale probe "$x_owner" Xmode000 "$META_HEADER" "owner $x_owner proc 1" "${META_PIDNS[@]}" "phase_start 1" "phase 1 $x_pg"
 chmod 000 "$STALE_META"
 x_case mode000 metadata-unreadable
-make_stale probe "$x_owner" Xreadonly "ait_tmpdir_guard_meta 1" "owner $x_owner proc 1" "phase_start 1" "phase 1 $x_pg"
+make_stale probe "$x_owner" Xreadonly "$META_HEADER" "owner $x_owner proc 1" "${META_PIDNS[@]}" "phase_start 1" "phase 1 $x_pg"
 chmod 400 "$STALE_META"
 x_case readonly metadata-unreadable
 clear_probe_stale
 # A read error after the header (simulated: cat yields the first two lines, then
 # fails) must not parse as a complete record with no process group in it.
-make_stale probe "$x_owner" Xreaderror "ait_tmpdir_guard_meta 1" "owner $x_owner proc 1" "phase_start 1" "phase 1 $x_pg"
+make_stale probe "$x_owner" Xreaderror "$META_HEADER" "owner $x_owner proc 1" "${META_PIDNS[@]}" "phase_start 1" "phase 1 $x_pg"
 P_PRELUDE='cat() { command cat "$@" | head -n 2; return 1; }' x_case readerror metadata-unreadable
 clear_probe_stale
 sleep 300 & x_live2=$!; echo "$x_live2" >> "$STUB_PIDS"
-make_stale probe "$x_live2" Xlivebad "ait_tmpdir_guard_meta 1" "owner $x_live2 proc invalid" "phase_start 1" "phase 1 $x_pg"
+make_stale probe "$x_live2" Xlivebad "$META_HEADER" "owner $x_live2 proc invalid" "${META_PIDNS[@]}" "phase_start 1" "phase 1 $x_pg"
 probe probe "$FX" "$WORK/x_livebad.out"
 assert_eq "x/livebad: a live owner with a malformed token is never reclaimed" "keep" "$(cat "$STALE_DIR/data" 2>/dev/null)"
 kill "$x_live2" 2>/dev/null; wait "$x_live2" 2>/dev/null
@@ -637,7 +711,7 @@ clear_probe_stale
 # recycled pid: neither alive nor dead.
 sleep 300 & x_live=$!; echo "$x_live" >> "$STUB_PIDS"
 x_owner="$x_live"
-make_stale probe "$x_live" Xweak "ait_tmpdir_guard_meta 1" "owner $x_live none -" "phase_start 1" "phase 1 $x_pg"
+make_stale probe "$x_live" Xweak "$META_HEADER" "owner $x_live none -" "${META_PIDNS[@]}" "phase_start 1" "phase 1 $x_pg"
 x_case weak owner-unverified
 kill "$x_live" 2>/dev/null; wait "$x_live" 2>/dev/null
 clear_probe_stale
@@ -1001,7 +1075,7 @@ export LSOF_ARGS="$WORK/lsof.args"
 for gmode in selfhit selfclean selfmissing unknownos; do
     clear_probe_stale
     ag_owner="$(dead_pid_fixture)"; ag_pg="$(dead_pid_fixture)"
-    make_stale probe "$ag_owner" AGlinux; dead_meta "$ag_owner" "$ag_pg" | put_meta
+    make_stale probe "$ag_owner" AGlinux
     ag_esc="$(cd "$STALE_DIR" && pwd -P)"
     ag_os=linux-gnu; ag_self="$WORK/self_mounts"
     case "$gmode" in
@@ -1010,7 +1084,10 @@ for gmode in selfhit selfclean selfmissing unknownos; do
         selfmissing) ag_self="$WORK/no/such/mounts" ;;
         unknownos)   ag_os=solaris2.11; printf 'proc /proc proc rw 0 0\n' > "$ag_self" ;;
     esac
-    PATH="$WORK/fakebin:$PATH" LSOF_MODE=silent MOUNT_TARGET="$STALE_DIR" P_EUID=0 P_OSTYPE="$ag_os" P_SELF_MOUNTS="$ag_self" \
+    dead_meta "$ag_owner" "$ag_pg" "$ag_os" | put_meta
+    ag_prelude=""
+    [[ "$OSTYPE" == linux* ]] || ag_prelude='_tg_pid_namespace() { printf "pid:[1]\n"; }'
+    PATH="$WORK/fakebin:$PATH" LSOF_MODE=silent MOUNT_TARGET="$STALE_DIR" P_EUID=0 P_OSTYPE="$ag_os" P_SELF_MOUNTS="$ag_self" P_PRELUDE="$ag_prelude" \
         probe probe "$WORK/noproc" "$WORK/ag.out"
     case "$gmode" in
         selfhit)     assert_contains "ag/selfhit: the kernel table's mount at the dir keeps it" "AGlinux(mounted:$ag_esc)" "$(cat "$WORK/ag.out")" ;;
@@ -1062,7 +1139,7 @@ export LSOF_ARGS="$WORK/lsof.args"
 for mmode in clean nested ambiguous ambthenclear badthenclear ambunrelated typesuffix badrow fail; do
     clear_probe_stale
     ae_owner="$(dead_pid_fixture)"; ae_pg="$(dead_pid_fixture)"
-    make_stale probe "$ae_owner" AEmount; dead_meta "$ae_owner" "$ae_pg" | put_meta
+    make_stale probe "$ae_owner" AEmount; dead_meta "$ae_owner" "$ae_pg" darwin23 | put_meta
     PATH="$WORK/fakebin:$PATH" LSOF_MODE=silent MOUNT_MODE="$mmode" MOUNT_TARGET="$STALE_DIR" P_EUID=0 P_OSTYPE=darwin23 \
         probe probe "$WORK/noproc" "$WORK/ae.out"
     case "$mmode" in

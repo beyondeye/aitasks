@@ -43,15 +43,27 @@ for profile in "${PROFILES[@]}"; do
 
     skill="$(cat "$golden")"
 
-    # (a) Both NON-SKIPPABLE confirmation banners (create + refresh). The
-    # banner text appears once per flow; require two occurrences.
-    banner_count="$(grep -c 'NON-SKIPPABLE' "$golden" || true)"
-    TOTAL=$((TOTAL + 1))
-    if [[ "$banner_count" -ge 2 ]]; then
-        PASS=$((PASS + 1))
+    # (a) Check the write checkpoint at its point of use. The remote create
+    # path renders the full preview and stops without an attended question.
+    create_review="$(awk '/^#### 2d:/{f=1; next} /^#### 2e:/{f=0} f' "$golden")"
+    refresh="$(awk '/^### Step 3: Refresh Flow/{f=1; next} /^## /{f=0} f' "$golden")"
+    assert_contains "$profile: create renders the proposal" \
+        "Render the FULL proposed trail in your reply" "$create_review"
+    assert_contains "$profile: refresh confirmation is mandatory" "NON-SKIPPABLE" "$refresh"
+    assert_contains "$profile: refresh confirmation question" \
+        'Write this refresh as a new trail version?' "$refresh"
+    if [[ "$profile" == remote ]]; then
+        assert_contains "$profile: headless preview stops after rendering" \
+            "After rendering the proposal, STOP" "$create_review"
+        assert_contains "$profile: headless preview cannot reach the write" \
+            "Do not proceed to Step 2e." "$create_review"
+        assert_not_contains "$profile: headless preview asks nothing" "AskUserQuestion" "$create_review"
+        assert_not_contains "$profile: no create confirmation question" \
+            'Create this trail as a versioned artifact?' "$create_review"
     else
-        FAIL=$((FAIL + 1))
-        echo "FAIL: $profile: expected >=2 NON-SKIPPABLE banners, found $banner_count"
+        assert_contains "$profile: create confirmation is mandatory" "NON-SKIPPABLE" "$create_review"
+        assert_contains "$profile: create asks for confirmation" \
+            '`AskUserQuestion` — "Create this trail as a versioned artifact?"' "$create_review"
     fi
 
     # (b) Stale-base re-read guard: versions re-run + current-line compare
@@ -204,8 +216,8 @@ for profile in "${PROFILES[@]}"; do
     assert_contains "$profile: --deep with --lite is an error" \
         "together is an error" "$skill"
 
-    # (o) Depth never weakens the write gate. The >=2 NON-SKIPPABLE count in
-    # (a) proves both banners exist; this pins that depth does not bypass them.
+    # (o) Depth never weakens the write gate. The flow-specific checks in
+    # (a) pin the checkpoint itself; this pins that depth does not bypass it.
     assert_contains "$profile: depth does not bypass confirmation" \
         "Depth changes how much is analyzed, never whether the write is" "$skill"
 
@@ -395,6 +407,8 @@ for profile in "${PROFILES[@]}"; do
     assert_contains "$profile: a non-id bare token stops" \
         "ERROR:not_a_task_id:<token>" "$skill"
     # The task-id bullet of Step 2a, from its heading to the next scope bullet.
+    scope="$(awk '/^#### 2a:/{f=1; next} /^#### 2b:/{f=0} f' "$golden")"
+    bare="$(awk '/^- \*\*Bare invocation:/{f=1} /^- \*\*`<task_id>` argument/{f=0} f' "$golden")"
     j2="$(awk '/^- \*\*`<task_id>` argument \(J2\):\*\*/{f=1} /^- \*\*`--topics <csv>`:\*\*/{f=0} f' "$golden")"
     assert_contains "$profile: membership lines come first" \
         "./.aitask-scripts/aitask_trail.sh member-of <id>" "$j2"
@@ -413,8 +427,17 @@ for profile in "${PROFILES[@]}"; do
     if [[ "$profile" == remote ]]; then
         # Headless: the bullet is self-contained -- no question of any kind,
         # a fixed scope, and none of the attended branches rendered.
-        assert_eq "$profile: the task-id bullet asks nothing" "0" \
-            "$(grep -c 'AskUserQuestion' <<<"$j2")"
+        assert_not_contains "$profile: all of Step 2a asks nothing" "AskUserQuestion" "$scope"
+        assert_contains "$profile: grammar stops for bare create" \
+            '| no arguments | create (stop with task-ID guidance) | **lite** |' "$skill"
+        assert_contains "$profile: grammar stops for depth-only create" \
+            '| `--deep` alone | create (stop with task-ID guidance) | deep |' "$skill"
+        assert_not_contains "$profile: grammar has no interactive scope selection" \
+            "create (interactive scope)" "$skill"
+        assert_contains "$profile: bare invocation offers a read-only retry" \
+            'Run `/aitask-trail <active-local-task-id>` at the default depth for a read-only preview.' "$bare"
+        assert_contains "$profile: bare invocation covers depth-only arguments" "including depth-only" "$bare"
+        assert_contains "$profile: bare invocation stops before gathering" "Stop before gathering." "$bare"
         assert_contains "$profile: headless scope is fixed" \
             "**Scope is fixed: task only**" "$j2"
         assert_contains "$profile: headless never shows or refreshes" \
@@ -426,6 +449,12 @@ for profile in "${PROFILES[@]}"; do
         assert_not_contains "$profile: no attended scope question" \
             "Trail for the task" "$j2"
     else
+        assert_contains "$profile: grammar keeps bare scope selection" \
+            '| no arguments | create (interactive scope) | **lite** |' "$skill"
+        assert_contains "$profile: grammar keeps depth-only scope selection" \
+            '| `--deep` alone | create (interactive scope) | deep |' "$skill"
+        assert_contains "$profile: bare invocation retains scope selection" \
+            '`AskUserQuestion` — "What should this trail cover?"' "$bare"
         order="$(grep -n -e 'aitask_trail.sh member-of <id>$' -e 'Trail for the task' <<<"$j2" \
             | awk -F: '/member-of/{m=m?m:$1} /Trail for the task/{t=$1} END{print (m && t && m<t)?"before":"missing-or-after"}')"
         assert_eq "$profile: membership is checked before the scope question" "before" "$order"

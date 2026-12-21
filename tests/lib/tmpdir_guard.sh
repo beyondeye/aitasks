@@ -48,10 +48,13 @@
 #   mkdir, which is exclusive and never follows a symlink), in the file `meta`.
 #   Beside, not inside: a phase neither sees it in its TMPDIR nor can delete its
 #   own run's evidence. Format:
-#       ait_tmpdir_guard_meta 1
+#       ait_tmpdir_guard_meta 2       Linux; version 1 off Linux
 #       owner <pid> <kind> <token>     get_pid_identity of the guarding shell
+#       pidns <pid:[inode]|->          required in version 2, "-" if unknown
 #       phase_start <seq>              appended BEFORE each phase is forked
 #       phase <seq> <pgid>             appended right after the fork
+#   Linux uses a new version so even a partial header/owner write is rejected
+#   by old readers before they can mistake another namespace's run for dead.
 #   The two phase lines make a phase whose pgid never got recorded (owner killed
 #   between fork and append) detectable instead of silently missing. A phase is
 #   launched inside the guard only when its intent line is recorded, or the
@@ -69,7 +72,12 @@
 #        writable entry; bad header, line, or token shape for its kind; owner
 #        pid other than the name's; an unterminated last line) -> kept, unless
 #        the pid in the name answers kill -0 (a concurrent run: silent);
-#     2. owner: lock_holder_liveness (.aitask-scripts/lib/pid_anchor.sh) on
+#     2. owner: on Linux, first require a matching PID namespace. Separate
+#        sandboxes can share /tmp but see entirely different PID and process
+#        group numbers. A foreign, unstamped (legacy), or unknown namespace
+#        keeps the directory. A stamped Linux record is also kept off Linux,
+#        where its PID namespace cannot be verified. Then
+#        lock_holder_liveness (.aitask-scripts/lib/pid_anchor.sh) on
 #        pid + start-time token. alive -> a concurrent run, silent; unknown ->
 #        kept. A recycled pid fails the token match and reads dead;
 #     3. phases: a phase_start without its phase line -> kept; every recorded
@@ -122,9 +130,10 @@
 #
 #   Residual gaps (not covered): the window between the scan and the removal;
 #   threads with an unshared fd table (only <pid>/fd is read; cwd is read per
-#   thread); processes in another mount or PID namespace (a container sharing
-#   the base); a process that later re-derives the path from nothing it
-#   currently holds; a mount made between the mount check and the removal.
+#   thread); holders in another mount or PID namespace even when the run's
+#   recorded PID namespace matches; a process that later re-derives the path
+#   from nothing it currently holds; a mount made between the mount check and
+#   the removal.
 #
 #   _TG_PROC_ROOT (default /proc), _TG_EUID (default $EUID), _TG_OSTYPE
 #   (default $OSTYPE) and _TG_SELF_MOUNTS (default /proc/self/mounts) are shell
@@ -427,13 +436,22 @@ _tg_token_ok() {
     esac
 }
 
+# _tg_pid_namespace — the Linux PID namespace of the calling process. A
+# missing or malformed link is no evidence of namespace identity.
+_tg_pid_namespace() {
+    local ns
+    ns="$(readlink /proc/self/ns/pid 2>/dev/null)" || return 1
+    [[ "$ns" =~ ^pid:\[[1-9][0-9]*\]$ ]] || return 1
+    printf '%s\n' "$ns"
+}
+
 # _tg_meta_create <guard-dir> — create the run's control directory and write
 # its header and owner identity. mkdir is exclusive and never follows a
 # symlink, so nothing planted at that path is written through; the file is then
 # created inside a 0700 directory only this user can enter. Sets _TG_META_DIR /
 # _TG_META on success; non-zero (both "") on any failure.
 _tg_meta_create() {
-    local ident="none -" kind tok
+    local ident="none -" kind tok version=1 pidns pidns_line=""
     _TG_META_DIR=""; _TG_META=""; _TG_META_STATE=none
     _tg_meta_path_of "$1"
     mkdir -m 700 -- "$_tg_meta_dir" 2>/dev/null || return 1
@@ -445,9 +463,16 @@ _tg_meta_create() {
     fi
     kind="${ident%% *}"; tok="${ident#* }"
     _tg_token_ok "$kind" "$tok" || ident="none -"
+    if [[ "$_TG_OSTYPE" == linux* ]]; then
+        version=2
+        # Old readers reject version 2 even if this write stops before the
+        # mandatory namespace line.
+        pidns="$(_tg_pid_namespace)" || pidns="-"
+        pidns_line="pidns $pidns"$'\n'
+    fi
     _TG_META_DIR="$_tg_meta_dir"
     _TG_META="$_tg_meta_path"
-    if ! printf 'ait_tmpdir_guard_meta 1\nowner %s %s\n' "$$" "$ident" 2>/dev/null >"$_tg_meta_path"; then
+    if ! printf 'ait_tmpdir_guard_meta %s\nowner %s %s\n%s' "$version" "$$" "$ident" "$pidns_line" 2>/dev/null >"$_tg_meta_path"; then
         # The write may have landed whole although it reported failure: make
         # sure no usable record survives (or that phases avoid the guard).
         _tg_meta_invalidate "could not write the run metadata"
@@ -496,7 +521,8 @@ _tg_meta_invalidate() {
 }
 
 # _tg_meta_parse <guard-dir> <name_pid> — strict reader. Sets _tg_m_owner_pid,
-# _tg_m_kind, _tg_m_token, _tg_m_pgids (array) and _tg_m_unrecorded (a
+# _tg_m_kind, _tg_m_token, _tg_m_pidns (empty for legacy/off-Linux records),
+# _tg_m_pgids (array) and _tg_m_unrecorded (a
 # phase_start seq with no phase line, or ""). Returns 0 when well formed, 1 when
 # there is no metadata (no control dir, or an invalidated record), 2 for
 # anything else: a control dir or file that is not a real entry owned by this
@@ -505,9 +531,9 @@ _tg_meta_invalidate() {
 # shape for its kind, a duplicate, an unterminated last line (an append cut
 # short), or an owner pid other than the one in the directory's name.
 _tg_meta_parse() {
-    local name_pid="$2" f line="" n=0 seq content
+    local name_pid="$2" f line="" n=0 seq content version
     local -A started=() recorded=()
-    _tg_m_owner_pid=""; _tg_m_kind=""; _tg_m_token=""; _tg_m_pgids=(); _tg_m_unrecorded=""
+    _tg_m_owner_pid=""; _tg_m_kind=""; _tg_m_token=""; _tg_m_pidns=""; _tg_m_pgids=(); _tg_m_unrecorded=""
     _tg_meta_path_of "$1"
     f="$_tg_meta_path"
     [[ -e "$_tg_meta_dir" || -L "$_tg_meta_dir" ]] || return 1
@@ -523,7 +549,8 @@ _tg_meta_parse() {
     for line in ${_tg_l[@]+"${_tg_l[@]}"}; do
         n=$((n + 1))
         if (( n == 1 )); then
-            [[ "$line" == "ait_tmpdir_guard_meta 1" ]] || return 2
+            [[ "$line" =~ ^ait_tmpdir_guard_meta\ ([12])$ ]] || return 2
+            version="${BASH_REMATCH[1]}"
         elif (( n == 2 )); then
             [[ "$line" =~ ^owner\ ([1-9][0-9]*)\ (proc|bsdinfo|ps|none)\ ([[:graph:]]+)$ ]] || return 2
             _tg_m_owner_pid="${BASH_REMATCH[1]}"
@@ -531,6 +558,9 @@ _tg_meta_parse() {
             _tg_m_token="${BASH_REMATCH[3]}"
             [[ "$_tg_m_owner_pid" == "$name_pid" ]] || return 2
             _tg_token_ok "$_tg_m_kind" "$_tg_m_token" || return 2
+        elif (( n == 3 && version == 2 )); then
+            [[ "$line" =~ ^pidns\ (pid:\[[1-9][0-9]*\]|-)$ ]] || return 2
+            _tg_m_pidns="${BASH_REMATCH[1]}"
         elif [[ "$line" =~ ^phase_start\ ([1-9][0-9]*)$ ]]; then
             seq="${BASH_REMATCH[1]}"
             [[ -z "${started[$seq]:-}" ]] || return 2
@@ -545,6 +575,7 @@ _tg_meta_parse() {
         fi
     done
     (( n >= 2 )) || return 2
+    [[ "$version" == 1 || -n "$_tg_m_pidns" ]] || return 2
     if (( ${#started[@]} > 0 )); then
         for seq in "${!started[@]}"; do
             [[ -n "${recorded[$seq]:-}" ]] || { _tg_m_unrecorded="$seq"; break; }
@@ -584,12 +615,25 @@ _tg_owner_state() {
 # _tg_verdict to live (a concurrent run: silent), keep:<reason>, or candidate
 # (passed on to the holder scan, step 4).
 _tg_stale_verdict() {
-    local d="$1" name_pid="$2" rc=0 pg
+    local d="$1" name_pid="$2" rc=0 pg local_pidns
     _tg_meta_parse "$d" "$name_pid" || rc=$?
     if (( rc != 0 )); then
         if kill -0 "$name_pid" 2>/dev/null; then _tg_verdict=live; return 0; fi
         if (( rc == 1 )); then _tg_verdict="keep:no-metadata"; else _tg_verdict="keep:metadata-unreadable"; fi
         return 0
+    fi
+    if [[ "$_TG_OSTYPE" == linux* ]]; then
+        if [[ -z "$_tg_m_pidns" ]]; then
+            _tg_verdict="keep:pid-namespace-missing"; return 0
+        fi
+        if [[ "$_tg_m_pidns" == - ]] || ! local_pidns="$(_tg_pid_namespace)"; then
+            _tg_verdict="keep:pid-namespace-unverified"; return 0
+        fi
+        if [[ "$_tg_m_pidns" != "$local_pidns" ]]; then
+            _tg_verdict="keep:pid-namespace-mismatch"; return 0
+        fi
+    elif [[ -n "$_tg_m_pidns" ]]; then
+        _tg_verdict="keep:pid-namespace-unverified"; return 0
     fi
     _tg_owner_state "$_tg_m_owner_pid" "$_tg_m_token" "$_tg_m_kind"
     case "$_tg_owner" in

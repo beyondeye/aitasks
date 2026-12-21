@@ -23,13 +23,15 @@ Each observation cites its evidence. Each of a deep trail's relations between en
 
 ## Creating a Trail
 
+Use an attended session to create a stored trail. For a read-only preview in a headless session, run `/aitask-trail <active-local-task-id>` at the default depth, using an active task in the current project. The agent prints the task's proposed trail and stops. A bare headless invocation stops with this retry guidance.
+
 1. Start the creation workflow from one of three places:
    - In the board, focus a task in a kanban view or in By-Topic and press `T`. In By-Topic it starts from the focused lane's topic root instead of the card. `T` is hidden in the In-Flight and By-Trail views; in By-Trail, `R` re-authors the trail you are looking at.
    - In `ait trails`, focus a live member card and press `T`.
    - In your coding agent, run the skill:
 
      ```
-     /aitask-trail                      # asks what the trail should cover
+     /aitask-trail                      # asks what to cover in an attended session
      /aitask-trail 312                  # a single task, or its topic
      /aitask-trail --topics 312,408     # spanning several topics
      ```
