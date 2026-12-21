@@ -34,3 +34,10 @@ t2391's workaround is sitrep-only and narrow: `SitrepActionsMixin._settle_displa
 ## Suggested fix
 
 Decide one framework rule for "a saved override lands on a key a default now uses" (likely: the saved binding wins its key, and the displaced default either moves to the overrider's freed default or is reported as unbound), implement it in `ShortcutsMixin` / `keybinding_registry` with real-key-press tests in `tests/test_shortcuts_mixin_live_remap.py`, then retire the sitrep-local `_settle_displaced_defaults`.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2590** id=2026-12-21T15:24:34Z.3bd9d9f31acd508cf8c7a600 from=t2590 at=2026-12-21T15:24:34Z base=2403700dcd5a012c150935630338b07d4310cbbc base_branch=main dirty=yes host=omg16
+>
+> | Advisory from t2590. The t2584 draft extends saved shortcut handling to the Frozen tab and sitrep_tui.frozen details, including the v review action. The proposed retirement of _settle_displaced_defaults also affects its call to _settle_detail_scope in sitrep_tui_actions.py. Whichever change lands second needs to account for the shared rule and the per-screen remaps. A useful regression check is a saved v override across item details and frozen-agent details alongside the n/N mappings.
