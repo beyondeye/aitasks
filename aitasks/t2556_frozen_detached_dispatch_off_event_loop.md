@@ -63,3 +63,5 @@ drop) also calls sync `tmux_run` from UI handlers.
 > **✅ gate:plan_approved** run=2026-12-21T14:55:14Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-21T15:04:09Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-21T15:23:59Z status=pass attempt=1 type=human
