@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [monitor]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -17,7 +17,9 @@ anchor: 2528
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-17 23:49
-updated_at: 2026-12-18 12:59
+updated_at: 2026-12-21 10:48
+completed_at: 2026-12-21 10:48
+archival_id: arc_34637f4a194f2b61
 ---
 
 ## Origin
@@ -79,3 +81,14 @@ repaid the `lib/shadow_approval.py` → `monitor/` sys.path inversion that made
 > **✅ gate:review_requested** run=2026-12-18T11:35:42Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-21T07:33:22Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-21T08:48:06Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:08686dc5c8ff8bf6
+
+> **✅ gate:risk_evaluated** run=2026-12-21T08:48:06Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2577/risk_evaluated_2026-12-21T08:48:06Z-risk_evaluated-a1.log`
