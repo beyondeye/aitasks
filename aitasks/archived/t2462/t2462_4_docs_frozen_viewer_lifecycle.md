@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: [t2462_3]
 issue_type: documentation
-status: Implementing
+status: Done
 labels: [frozen_agents, documentation]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -16,7 +16,9 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2462
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-09 12:55
-updated_at: 2026-12-18 13:08
+updated_at: 2026-12-21 11:10
+completed_at: 2026-12-21 11:10
+archival_id: arc_03addc8df1e4a251
 ---
 
 ## Context
@@ -93,3 +95,14 @@ This is the last child of t2462. It documents the viewer lifecycle and the `F` d
 > **✅ gate:review_requested** run=2026-12-18T11:13:46Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-21T09:09:13Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-21T09:10:16Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:233afda5f94acb99
+
+> **✅ gate:risk_evaluated** run=2026-12-21T09:10:16Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2462_4/risk_evaluated_2026-12-21T09:10:16Z-risk_evaluated-a1.log`
