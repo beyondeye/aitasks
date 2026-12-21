@@ -664,3 +664,758 @@ _search_numbered_then_legacy() {
     fi
     return 0
 }
+
+# ============================================================================
+# Archive writers: checked reads, record identity, layer stack, atomic
+# publication, and the writer lock
+# ============================================================================
+#
+# aitask_zip_old.sh (archive and unpack) and aitask_migrate_archives.sh are the
+# only bundle writers. They share these rules:
+#   * Precedence is the read rule above: a loose archived file > the numbered
+#     .tar.zst > its .tar.gz twin > old.tar.zst > old.tar.gz.
+#   * A record is identified by its task/plan id, never by its file name (a
+#     renamed task keeps its id under a new name). Merges classify by id first.
+#   * A rebuilt bundle is a stack of layers: the highest layer is copied whole,
+#     every lower layer contributes only the members no higher layer holds by
+#     name or by id (_archive_stack_dirs).
+#   * Every staging step and the publication are checked explicitly; nothing is
+#     deleted until the new bundle is published and verified.
+#   * An archive that fails to read is corrupt only on positive evidence
+#     (_archive_classify_unreadable); any other read failure aborts the write.
+#   * Every rename onto, and every removal of, a shared live path runs under the
+#     writer lock's guard in a process that lives exactly as long as the change
+#     (_archive_guarded_op), so a writer killed mid-change cannot have a stale
+#     rename or deletion land after another writer reclaimed the lock.
+
+# The directory holding this file, captured at source time: the guarded child
+# re-sources the libs from here, whatever the caller did to SCRIPT_DIR.
+_AIT_ARCHIVE_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# The awk definition of a record id, shared by every classifier below.
+#   <p><N>/<p><N>_<M>_*.md  -> <p><N>_<M>   (a child in its parent dir)
+#   <p><N>_<M>_*.md         -> <p><N>_<M>   (a stray child at the top level)
+#   <p><N>_*.md             -> <p><N>       (a parent record)
+#   anything else           -> ""            (a non-record member)
+# <p> is t or p, so task and plan ids never collide. Keys have any leading
+# "./" stripped first.
+# shellcheck disable=SC2016  # awk program text
+_AIT_ARCHIVE_ID_AWK='
+function ait_norm(s) { while (sub(/^\.\//, "", s)); return s }
+function ait_rec_id(k,   n, parts, d, f, rest, num) {
+    n = split(k, parts, "/")
+    if (n == 2) {
+        d = parts[1]; f = parts[2]
+        if (d !~ /^[tp][0-9]+$/) return ""
+        if (substr(f, 1, length(d) + 1) != d "_") return ""
+        rest = substr(f, length(d) + 2)
+        if (rest !~ /^[0-9]+_.*\.md$/) return ""
+        num = rest; sub(/_.*/, "", num)
+        return d "_" num
+    }
+    if (n != 1) return ""
+    if (k !~ /^[tp][0-9]+_.*\.md$/) return ""
+    d = k; sub(/_.*/, "", d)
+    rest = substr(k, length(d) + 2)
+    if (rest ~ /^[0-9]+_.*\.md$/) { num = rest; sub(/_.*/, "", num); return d "_" num }
+    return d
+}
+'
+
+# A listing on stdin -> its member keys: leading "./" stripped, directory
+# entries and empty lines dropped, sorted bytewise.
+_archive_norm_listing() {
+    awk '{ k = $0; while (sub(/^\.\//, "", k)); if (k == "" || k == "." || k ~ /\/$/) next; print k }' \
+        | LC_ALL=C sort
+}
+
+# A listing on stdin -> "<id>\t<key>" per member, id "-" for a non-record (never
+# an empty field: tab is IFS whitespace, so `read` would collapse it).
+_archive_record_ids() {
+    awk "$_AIT_ARCHIVE_ID_AWK"'
+        { k = ait_norm($0); if (k == "" || k ~ /\/$/) next
+          id = ait_rec_id(k); if (id == "") id = "-"; print id "\t" k }'
+}
+
+# The regular files under <dir>, as sorted relative keys. Non-zero when <dir>
+# cannot be read.
+_archive_dir_files() {
+    local dir="$1" out
+    out=$(cd "$dir" && find . -type f) || return 1
+    [[ -n "$out" ]] || return 0
+    printf '%s\n' "$out" | _archive_norm_listing
+}
+
+# _archive_list_checked <archive> -- the listing by the archive's real format,
+# under pipefail, non-zero on any failure: a caller never trusts a partial one.
+_archive_list_checked() {
+    local archive="$1"
+    [[ -f "$archive" && ! -L "$archive" ]] || return 1
+    (
+        set -o pipefail
+        if [[ "$archive" == *.tar.zst ]]; then
+            zstd -dc -- "$archive" 2>/dev/null | tar -tf - 2>/dev/null
+        else
+            tar -tzf "$archive" 2>/dev/null
+        fi
+    )
+}
+
+# _archive_extract_checked <archive> <dir> -- extract into <dir> (each archive
+# into its own fresh dir) under pipefail, then account for every member: the
+# listing's non-directory entries must equal the regular files extracted. A
+# member that is not an extracted regular file (symlink, device, fifo, a
+# duplicate name, or missing) is named and the call fails, so no writer rewrites
+# or deletes an archive whose members it cannot all carry.
+_archive_extract_checked() {
+    local archive="$1" dir="$2" listing expected actual diff
+    [[ -d "$dir" ]] || { warn "extraction dir missing: $dir"; return 1; }
+    if ! listing=$(_archive_list_checked "$archive"); then
+        warn "could not list archive: $archive"
+        return 1
+    fi
+    if ! (
+        set -o pipefail
+        if [[ "$archive" == *.tar.zst ]]; then
+            zstd -dc -- "$archive" 2>/dev/null | tar -xf - -C "$dir"
+        else
+            tar -xzf "$archive" -C "$dir"
+        fi
+    ); then
+        warn "could not extract archive: $archive"
+        return 1
+    fi
+    expected=$(printf '%s\n' "$listing" | _archive_norm_listing)
+    actual=$(_archive_dir_files "$dir") || { warn "could not read extraction of: $archive"; return 1; }
+    if [[ "$expected" != "$actual" ]]; then
+        diff=$(comm -3 <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") | tr -d '\t' | sed '/^$/d' | tr '\n' ' ')
+        warn "archive $archive holds member(s) that do not extract as regular files: ${diff% }"
+        return 1
+    fi
+    return 0
+}
+
+# zstd's stderr -> CORRUPT:zstd_frame only for an allowlisted corruption message
+# with no resource-failure wording; anything else is inconclusive.
+_archive_zstd_verdict() {
+    local errf="$1" first
+    if grep -qiF -e memory -e allocation -e 'write error' "$errf" 2>/dev/null; then
+        first=$(head -n1 "$errf" 2>/dev/null)
+        echo "UNREADABLE:decoder${first:+ ($first)}"
+    elif grep -qF -e 'premature end' -e 'unexpected end of file' \
+            -e "Restored data doesn't match checksum" -e 'Corrupted block detected' \
+            -e 'Data corruption detected' -e 'Unknown frame descriptor' \
+            -e 'unsupported format' "$errf" 2>/dev/null; then
+        echo "CORRUPT:zstd_frame"
+    else
+        first=$(head -n1 "$errf" 2>/dev/null)
+        echo "UNREADABLE:decoder${first:+ ($first)}"
+    fi
+}
+
+# _archive_classify_unreadable <archive> <scratch_dir> -- called after a
+# .tar.zst failed to extract. Prints one line: CORRUPT:<kind> only on positive
+# evidence (the bytes are not a zstd file, or zstd/tar report a recognized
+# corruption), else UNREADABLE:<reason>. zstd exits 1 for every error, a
+# resource limit on a healthy bundle included, so a failing decoder alone is
+# never evidence. Writes nothing outside <scratch_dir>.
+_archive_classify_unreadable() {
+    local archive="$1" scratch="$2" copy magic zrc trc verdict
+    copy="$scratch/copy.tar.zst"
+    if ! cp -p -- "$archive" "$copy" 2>/dev/null || ! cmp -s -- "$archive" "$copy"; then
+        echo "UNREADABLE:io"
+        return 0
+    fi
+    if [[ ! -s "$copy" ]]; then
+        verdict="CORRUPT:not_zstd"
+    else
+        magic=$(head -c 4 -- "$copy" | od -An -tx1 | tr -d ' \n')
+        case "$magic" in
+            28b52ffd|5?2a4d18) verdict="" ;;   # a zstd frame, or a skippable one
+            *) verdict="CORRUPT:not_zstd" ;;
+        esac
+    fi
+    if [[ -z "$verdict" ]]; then
+        zrc=0
+        LC_ALL=C zstd -q -t -- "$copy" 2>"$scratch/zerr" || zrc=$?
+        if (( zrc != 0 )); then
+            verdict=$(_archive_zstd_verdict "$scratch/zerr")
+        else
+            # The trailing cat drains the stream, so an early tar exit cannot
+            # SIGPIPE zstd and pass for a decoder failure.
+            LC_ALL=C zstd -dc -- "$copy" 2>"$scratch/zerr" \
+                | { LC_ALL=C tar -tf - >/dev/null 2>"$scratch/terr"; echo $? >"$scratch/trc"; cat >/dev/null; }
+            zrc="${PIPESTATUS[0]}"
+            trc=$(cat "$scratch/trc" 2>/dev/null || echo 1)
+            if (( zrc != 0 )); then
+                verdict=$(_archive_zstd_verdict "$scratch/zerr")
+            elif (( trc != 0 )); then
+                if grep -qF -e 'does not look like a tar archive' -e 'Unexpected EOF in archive' \
+                        -e 'Skipping to next header' -e 'Unrecognized archive format' \
+                        -e 'Truncated input' -e 'Damaged tar archive' "$scratch/terr" 2>/dev/null; then
+                    verdict="CORRUPT:tar_stream"
+                else
+                    verdict="UNREADABLE:parser"
+                fi
+            else
+                verdict="UNREADABLE:not_reproducible"
+            fi
+        fi
+    fi
+    # The verdict describes the copy; it holds for the live file only if the
+    # live bytes did not change meanwhile.
+    cmp -s -- "$archive" "$copy" || verdict="UNREADABLE:io"
+    echo "$verdict"
+}
+
+# _archive_classify_lower <higher_listing> <lower_listing> -- the record-identity
+# check every merge runs. Both listings are passed as variables and reach awk
+# through process substitution (never argv: a listing can exceed 128 KiB).
+# Prints one line per lower member: "<class>\t<member>\t<id>\t<higher key>",
+# with "-" for an absent id or higher key (no empty field: see _archive_record_ids):
+#   MERGE  no higher member has its key or its id: it merges or moves;
+#   DUP    a higher member has the same key: the higher copy wins, and this one
+#          is never read, so dropping it is safe;
+#   AMBIG  a higher member has the same id under another name: it is never
+#          merged or moved, and the archive holding it is never deleted.
+_archive_classify_lower() {
+    local higher="$1" lower="$2"
+    awk "$_AIT_ARCHIVE_ID_AWK"'
+        FILENAME == ARGV[1] {
+            if ($0 == "") next
+            k = ait_norm($0); if (k == "" || k ~ /\/$/) next
+            hk[k] = 1
+            id = ait_rec_id(k)
+            if (id != "" && !(id in hid)) hid[id] = k
+            next
+        }
+        {
+            if ($0 == "") next
+            k = ait_norm($0); if (k == "" || k ~ /\/$/) next
+            id = ait_rec_id(k); sid = (id == "" ? "-" : id)
+            if (k in hk) { print "DUP\t" $0 "\t" sid "\t" k; next }
+            if (id != "" && (id in hid)) { print "AMBIG\t" $0 "\t" id "\t" hid[id]; next }
+            print "MERGE\t" $0 "\t" sid "\t-"
+        }' <(printf '%s\n' "$higher") <(printf '%s\n' "$lower")
+}
+
+# _archive_copy_file <src> <dest> -- the only way a writer copies a file into a
+# stage or temp. cp (and mv) put the file INSIDE a directory that already sits
+# at the destination and still return 0; BSD has no -T, so the check is
+# explicit: refuse any non-regular destination, then verify the copy.
+_archive_copy_file() {
+    local src="$1" dest="$2" parent
+    if [[ ! -f "$src" || -L "$src" ]]; then
+        warn "not a regular file: $src"
+        return 1
+    fi
+    if [[ -e "$dest" || -L "$dest" ]] && [[ -L "$dest" || ! -f "$dest" ]]; then
+        warn "refusing to copy onto a path that is not a regular file: $dest"
+        return 1
+    fi
+    parent=$(dirname -- "$dest")
+    if ! mkdir -p -- "$parent" 2>/dev/null || [[ ! -d "$parent" || -L "$parent" ]]; then
+        warn "cannot create directory for: $dest"
+        return 1
+    fi
+    if ! cp -p -- "$src" "$dest" 2>/dev/null; then
+        warn "copy failed: $src -> $dest"
+        return 1
+    fi
+    if [[ ! -f "$dest" || -L "$dest" ]] || ! cmp -s -- "$src" "$dest"; then
+        warn "copy did not land as a regular file: $dest"
+        return 1
+    fi
+    return 0
+}
+
+# _archive_stack_dirs <stage_dir> <dir_highest> [<dir_lower> ...] -- the layer
+# stack. Copies the highest layer whole, file by file; for each lower layer,
+# classifies its files against the union of every higher layer and copies only
+# the MERGE ones. Sets _AIT_STACK_AMBIG ("<layer>\t<path>\t<id>\t<higher path>"
+# per AMBIG member) and _AIT_STACK_AMBIG_LAYERS (space-separated indices).
+# It also sets _AIT_STACK_SAMEID ("<id>\t<key>, <key>..." per id the stage
+# holds under two or more names). Those can only come from one source archive
+# (a cross-layer pair is AMBIG and stays out), where a lookup returns whichever
+# member that archive lists first; a repack does not keep member order, so it
+# could change the winner. Writers refuse to publish such a stage.
+# Call it directly, never inside $( ), so the variables survive. Returns 1 on
+# any failure.
+_archive_stack_dirs() {
+    local stage="$1"; shift
+    local -a layers=("$@")
+    local i higher lower classified cls member id hpath key
+    _AIT_STACK_AMBIG=""
+    _AIT_STACK_AMBIG_LAYERS=""
+    _AIT_STACK_SAMEID=""
+    mkdir -p -- "$stage" || return 1
+    higher=$(_archive_dir_files "${layers[0]}") || return 1
+    while IFS= read -r key; do
+        [[ -n "$key" ]] || continue
+        _archive_copy_file "${layers[0]}/$key" "$stage/$key" || return 1
+    done <<< "$higher"
+    for (( i = 1; i < ${#layers[@]}; i++ )); do
+        lower=$(_archive_dir_files "${layers[i]}") || return 1
+        [[ -n "$lower" ]] || continue
+        classified=$(_archive_classify_lower "$higher" "$lower") || return 1
+        while IFS=$'\t' read -r cls member id hpath; do
+            [[ -n "$cls" ]] || continue
+            case "$cls" in
+                MERGE) _archive_copy_file "${layers[i]}/$member" "$stage/$member" || return 1 ;;
+                DUP) ;;
+                AMBIG)
+                    _AIT_STACK_AMBIG+="$i"$'\t'"$member"$'\t'"$id"$'\t'"$hpath"$'\n'
+                    [[ " $_AIT_STACK_AMBIG_LAYERS " == *" $i "* ]] || _AIT_STACK_AMBIG_LAYERS+="${_AIT_STACK_AMBIG_LAYERS:+ }$i"
+                    ;;
+                *) return 1 ;;
+            esac
+        done <<< "$classified"
+        higher=$(printf '%s\n%s\n' "$higher" "$lower" | sed '/^$/d' | LC_ALL=C sort -u)
+    done
+    local staged
+    staged=$(_archive_dir_files "$stage") || return 1
+    _AIT_STACK_SAMEID=$(printf '%s\n' "$staged" | _archive_sameid_listing)
+    return 0
+}
+
+# Member keys on stdin -> "<id>\t<key>, <key>..." for each record id held under
+# two or more names, sorted by id.
+_archive_sameid_listing() {
+    sed '/^$/d' | _archive_record_ids | awk -F'\t' '
+        $1 != "-" { n[$1]++; names[$1] = names[$1] (names[$1] == "" ? "" : ", ") $2 }
+        END { for (id in n) if (n[id] > 1) print id "\t" names[id] }' | LC_ALL=C sort
+}
+
+# _archive_stack_listing <highest keys> [<lower keys> ...] -- the keys
+# _archive_stack_dirs would stage from layers holding these (normalized)
+# listings, sorted. It reads listings only, so a preview can apply the same
+# rule as the write.
+_archive_stack_listing() {
+    local higher="$1" out="$1" lower cls member id hpath
+    shift
+    for lower in "$@"; do
+        [[ -n "$lower" ]] || continue
+        while IFS=$'\t' read -r cls member id hpath; do
+            [[ "$cls" == MERGE ]] && out+=$'\n'"$member"
+        done < <(_archive_classify_lower "$higher" "$lower")
+        higher=$(printf '%s\n%s\n' "$higher" "$lower" | sed '/^$/d' | LC_ALL=C sort -u)
+    done
+    printf '%s\n' "$out" | sed '/^$/d' | LC_ALL=C sort -u
+}
+
+# _archive_refuse_sameid <sameid lines> <what> [<ids>] -- warn once per id held
+# under two or more names in one archive, and return 1 when there is any (0
+# when there is none). <ids>, when given, limits the check to those ids
+# (space-separated).
+_archive_refuse_sameid() {
+    local sameid="$1" what="$2" only="${3:-}" id names rc=0
+    while IFS=$'\t' read -r id names; do
+        [[ -n "$id" ]] || continue
+        if [[ -n "$only" && " $only " != *" $id "* ]]; then continue; fi
+        warn "record ${id} is held under two names in one archive (${names}); rewriting it could change which copy a lookup returns — ${what}"
+        rc=1
+    done <<< "$sameid"
+    return "$rc"
+}
+
+# The same, for the last _archive_stack_dirs.
+_archive_stack_refuse_sameid() {
+    _archive_refuse_sameid "$_AIT_STACK_SAMEID" "$@"
+}
+
+# True when _AIT_STACK_AMBIG_LAYERS names layer <i>.
+_archive_stack_layer_ambig() {
+    [[ " $_AIT_STACK_AMBIG_LAYERS " == *" $1 "* ]]
+}
+
+# Warn once per AMBIG member of layer <i> of the last stack, naming the id and
+# both filenames; <what> says what is kept ("the .tar.gz is kept").
+_archive_warn_ambig() {
+    local layer="$1" what="$2" l member id hpath
+    while IFS=$'\t' read -r l member id hpath; do
+        [[ -n "$l" && "$l" == "$layer" ]] || continue
+        warn "ambiguous record ${id}: '${member}' and '${hpath}' hold the same id under different names — not merged, ${what}"
+    done <<< "$_AIT_STACK_AMBIG"
+}
+
+# The first two cksum fields of <file> (the file-argument form, so a test's fake
+# cksum can tell a destination from a temp).
+_archive_cksum() {
+    local out
+    out=$(cksum -- "$1" 2>/dev/null) || return 1
+    printf '%s\n' "$out" | awk '{ print $1, $2 }'
+}
+
+# _archive_place_file <tmp> <dest> replace|new -- move a verified temp onto a
+# live path, under the writer lock's guard (_archive_guarded_op).
+# Returns:
+#   0  placed and verified (regular file, same checksum as the temp);
+#   1  nothing replaced: a refusal (non-regular destination, an existing one
+#      in "new" mode, the lock not ours) before the move. The caller removes
+#      <tmp>;
+#   2  replacement may have happened: the move failed after it was dispatched,
+#      or verification failed after it. <dest> may hold the new bytes, the old
+#      ones, or something unverified; nothing is removed.
+_archive_place_file() {
+    local tmp="$1" dest="$2" mode="$3" before after rc=0
+    case "$mode" in replace|new) ;; *) warn "bad placement mode: $mode"; return 1 ;; esac
+    if [[ "$mode" == new ]]; then
+        if [[ -e "$dest" || -L "$dest" ]]; then
+            warn "refusing to overwrite an existing path: $dest"
+            return 1
+        fi
+    elif [[ -e "$dest" || -L "$dest" ]] && [[ -L "$dest" || ! -f "$dest" ]]; then
+        warn "refusing to replace a path that is not a regular file: $dest"
+        return 1
+    fi
+    if [[ ! -f "$tmp" || -L "$tmp" ]]; then
+        warn "temp file missing: $tmp"
+        return 1
+    fi
+    before=$(_archive_cksum "$tmp") || { warn "cannot checksum: $tmp"; return 1; }
+    _archive_guarded_op "rename-$mode" "$tmp" "$dest" || rc=$?
+    (( rc != 1 )) || return 1
+    if (( rc == 0 )) && [[ ! -e "$tmp" && ! -L "$tmp" && -f "$dest" && ! -L "$dest" ]]; then
+        after=$(_archive_cksum "$dest") || after=""
+        [[ -n "$after" && "$after" == "$before" ]] && return 0
+    fi
+    warn "$dest may already have been replaced, unverified"
+    return 2
+}
+
+# _archive_publish_dir <src_dir> <target.tar.zst> -- atomic publication: pack
+# into a sibling temp (a rename, never a cross-filesystem copy), list the temp
+# explicitly as zstd and compare its member set with the regular files of
+# <src_dir>, then place it. The temp keeps the .tar.zst suffix (a suffix-
+# dispatching reader would read ".tar.zst.tmp" as gzip) and starts with "." (out
+# of every _b*/old*.tar.zst glob). Returns 0 / 1 (target byte-identical, temp
+# removed) / 2 (replacement may have happened; see _archive_place_file).
+_archive_publish_dir() {
+    local src="$1" target="$2" dir base stem tmp expected actual rc=0
+    dir=$(dirname -- "$target")
+    base=$(basename -- "$target")
+    stem="${base%.tar.zst}"
+    if [[ "$base" != *.tar.zst || -z "$stem" ]]; then
+        warn "not a .tar.zst target: $target"
+        return 1
+    fi
+    if ! mkdir -p -- "$dir" 2>/dev/null || [[ ! -d "$dir" ]]; then
+        warn "cannot create directory for: $target"
+        return 1
+    fi
+    tmp="$dir/.${stem}.tmp.$$.tar.zst"
+    rm -f -- "${tmp:?}"
+    if ! ( set -o pipefail; tar -cf - -C "$src" . | zstd -q -f -o "$tmp" ); then
+        warn "could not pack bundle: $target"
+        rm -f -- "${tmp:?}"
+        return 1
+    fi
+    if ! actual=$( set -o pipefail; zstd -dc -- "$tmp" 2>/dev/null | tar -tf - 2>/dev/null ); then
+        warn "packed bundle does not read back: $target"
+        rm -f -- "${tmp:?}"
+        return 1
+    fi
+    actual=$(printf '%s\n' "$actual" | _archive_norm_listing)
+    if ! expected=$(_archive_dir_files "$src") || [[ "$actual" != "$expected" ]]; then
+        warn "packed bundle does not hold exactly the staged files: $target"
+        rm -f -- "${tmp:?}"
+        return 1
+    fi
+    if ! archive_writer_lock_owned; then
+        warn "publish refused: this process does not hold the archive writer lock"
+        rm -f -- "${tmp:?}"
+        return 1
+    fi
+    _archive_place_file "$tmp" "$target" replace || rc=$?
+    if (( rc == 1 )); then
+        rm -f -- "${tmp:?}"
+        return 1
+    fi
+    return "$rc"
+}
+
+# ----------------------------------------------------------------------------
+# Writer lock
+# ----------------------------------------------------------------------------
+# One lock for every bundle writer, keyed on the canonical archive data store:
+# the git admin dir of the repository holding the archived dirs. Every checkout
+# that shares the store (aitask_init_data.sh --link-worktree) resolves the same
+# path, as ait_pull_mutex_acquire's lock does. It reuses lib/stale_lock.sh: a
+# live holder is never displaced, a dead one is reclaimed. AITASKS_LOCK_DIR does
+# not apply: the lock lives with the data it protects.
+# A writer from a version that predates this lock takes no lock at all.
+_AIT_ARCHIVE_LOCK_DIR=""
+_AIT_ARCHIVE_LOCK_TOKEN=""
+_AIT_ARCHIVE_LOCK_SIMULATED_DEATH=""
+
+# The canonical physical path of <dir>, resolved through its nearest existing
+# ancestor when <dir> does not exist yet.
+_archive_canon_dir() {
+    local d="$1" tail="" base
+    while [[ ! -d "$d" ]]; do
+        base=$(basename -- "$d")
+        tail="/$base$tail"
+        d=$(dirname -- "$d")
+    done
+    d=$(cd "$d" && pwd -P) || return 1
+    printf '%s%s\n' "$d" "$tail"
+}
+
+# archive_writer_lock_dir <archived_dir> [<archived_dir> ...] -- the lock path.
+# Every given dir must resolve to the same store, else return 1: a lock split in
+# two serializes nothing.
+archive_writer_lock_dir() {
+    local d canon existing admin first="" anchor=""
+    for d in "$@"; do
+        canon=$(_archive_canon_dir "$d") || return 1
+        existing="$canon"
+        while [[ ! -d "$existing" ]]; do existing=$(dirname -- "$existing"); done
+        if admin=$(git -C "$existing" rev-parse --absolute-git-dir 2>/dev/null) && [[ -n "$admin" ]]; then
+            admin=$(cd "$admin" && pwd -P) || return 1
+        else
+            # No git repository, so no admin dir and no linked-worktree layout.
+            # The lock lives in the store itself, beside the first (task)
+            # archived dir: every writer of the store passes that dir, so they
+            # all meet there whatever their TMPDIR. The path is the lexical
+            # parent of the dir, whether or not it exists yet, so creating the
+            # dir later never moves the lock (acquire creates the parent).
+            admin="@nogit"
+            [[ -n "$anchor" ]] || anchor=$(dirname -- "$canon")
+        fi
+        if [[ -z "$first" ]]; then
+            first="$admin"
+        elif [[ "$admin" != "$first" ]]; then
+            return 1
+        fi
+    done
+    [[ -n "$first" ]] || return 1
+    if [[ "$first" == @nogit ]]; then
+        printf '%s\n' "${anchor%/}/.aitask-archive-writers.lock"
+    else
+        printf '%s\n' "$first/aitask-archive-writers.lock"
+    fi
+}
+
+# archive_writer_lock_acquire <label> <archived_dir>... -- take the writer lock
+# in the main script process (never inside $( ): stale_lock records $$ as the
+# holder). Returns 0 held; 1 held by another writer (the path is left in
+# _AIT_ARCHIVE_LOCK_BUSY for archive_writer_lock_busy_message); 2 the archived
+# dirs live in different repositories, or stale_lock.sh is not loaded.
+_AIT_ARCHIVE_LOCK_BUSY=""
+archive_writer_lock_acquire() {
+    local label="$1"; shift
+    local dir
+    _AIT_ARCHIVE_LOCK_BUSY=""
+    if ! declare -F stale_lock_acquire >/dev/null; then
+        warn "archive writer lock: lib/stale_lock.sh is not loaded"
+        return 2
+    fi
+    dir=$(archive_writer_lock_dir "$@") || return 2
+    mkdir -p -- "$(dirname -- "$dir")" 2>/dev/null || true
+    if stale_lock_acquire "$dir" 5 0.2 "archive writer lock ($label)" "${_STALE_LOCK_GC_WINDOW_DEFAULT:-600}"; then
+        _AIT_ARCHIVE_LOCK_DIR="$dir"
+        _AIT_ARCHIVE_LOCK_TOKEN="$STALE_LOCK_TOKEN"
+        return 0
+    fi
+    _AIT_ARCHIVE_LOCK_BUSY="$dir"
+    return 1
+}
+
+# The die text for a busy lock.
+archive_writer_lock_busy_message() {
+    printf 'another archive writer (zip-old, zip-old unpack or migrate-archives) is running — retry when it finishes%s' \
+        "$(stale_lock_describe "$_AIT_ARCHIVE_LOCK_BUSY")"
+}
+
+# archive_writer_lock_release -- idempotent; a no-op outside the holder process
+# and after a simulated death (the test hook), which leaves the lock to the
+# dead-pid reclaim exactly as a killed writer would.
+archive_writer_lock_release() {
+    [[ -n "$_AIT_ARCHIVE_LOCK_DIR" ]] || return 0
+    [[ "${BASHPID:-$$}" == "$$" ]] || return 0
+    [[ -z "$_AIT_ARCHIVE_LOCK_SIMULATED_DEATH" ]] || return 0
+    stale_lock_release "$_AIT_ARCHIVE_LOCK_DIR" "$_AIT_ARCHIVE_LOCK_TOKEN" \
+        || warn "archive writer lock: '$_AIT_ARCHIVE_LOCK_DIR' not fully released"
+    _AIT_ARCHIVE_LOCK_DIR=""
+    _AIT_ARCHIVE_LOCK_TOKEN=""
+    return 0
+}
+
+# archive_writer_lock_owned -- 0 only in the main script process (whose pid the
+# lock records; a subshell survives the main shell's death, so it must never
+# publish) and while the lock still carries this process's token.
+archive_writer_lock_owned() {
+    [[ "${BASHPID:-$$}" == "$$" ]] || return 1
+    [[ -n "$_AIT_ARCHIVE_LOCK_DIR" && -n "$_AIT_ARCHIVE_LOCK_TOKEN" ]] || return 1
+    [[ "$(cat "$_AIT_ARCHIVE_LOCK_DIR/owner" 2>/dev/null)" == "$_AIT_ARCHIVE_LOCK_TOKEN" ]]
+}
+
+# _archive_writer_hook <phase> -- test-only seam (AIT_ARCHIVE_WRITER_HOOK, unset
+# = no-op), called as `<cmd> <phase>` at after_read, after_publish, before_commit (zip-old)
+# and after_commit. A non-zero status makes the writer exit 99 at once and leaves
+# the lock to the dead-pid reclaim, simulating an interruption at that point.
+_archive_writer_hook() {
+    [[ -n "${AIT_ARCHIVE_WRITER_HOOK:-}" ]] || return 0
+    if ! "$AIT_ARCHIVE_WRITER_HOOK" "$1"; then
+        _AIT_ARCHIVE_LOCK_SIMULATED_DEATH=1
+        _archive_workdirs_cleanup
+        exit 99
+    fi
+}
+
+# Writer work dirs: each is registered when made, so an early exit (a die, the
+# hook's exit 99) can remove every one still present.
+_AIT_ARCHIVE_WORKDIRS=()
+_AIT_WORKDIR=""
+# _archive_workdir_new <name> -- sets _AIT_WORKDIR to a fresh temp dir.
+_archive_workdir_new() {
+    _AIT_WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/$1.XXXXXX") || { _AIT_WORKDIR=""; return 1; }
+    _AIT_ARCHIVE_WORKDIRS+=("$_AIT_WORKDIR")
+}
+_archive_workdirs_cleanup() {
+    local d
+    for d in ${_AIT_ARCHIVE_WORKDIRS[@]+"${_AIT_ARCHIVE_WORKDIRS[@]}"}; do
+        [[ -n "$d" && -d "$d" ]] && rm -rf -- "${d:?}"
+    done
+    _AIT_ARCHIVE_WORKDIRS=()
+    return 0
+}
+
+# ----------------------------------------------------------------------------
+# Guarded live-path changes
+# ----------------------------------------------------------------------------
+# _archive_guarded_op <op> <args...> -- run one rename or removal of a shared
+# live path under the writer lock's .gc guard, in a process that lives exactly
+# as long as the change. stale_lock.sh decides and acts on every stale reclaim
+# only while holding that guard (invariant 1), the guard records its taker's
+# BASHPID, and a guard whose recorded pid is alive is never reclaimed
+# (invariant 3). So the change runs in a child that takes the guard, re-checks
+# the lock token under it, and then execs the change: the guard's recorded pid
+# is the change itself. If the main shell dies after dispatch, no other writer
+# can reclaim the lock until the change has finished; a child that takes the
+# guard after a reclaim finds a foreign token and refuses.
+#
+# The child is a FRESH bash process, never a ( ) subshell: in a subshell $$ is
+# the parent's pid, so the guard's signal handler (which releases the guard and
+# re-raises with `kill $$`) would kill the main shell and let the child go on
+# into the change with the guard released. In a fresh process the re-raise ends
+# the child itself, before any dispatch.
+#
+# Ops (a closed set): rename-replace <tmp> <dest> (mv -f), rename-new <tmp>
+# <dest> (mv -n), remove <path>... (rm -f).
+# Returns 0 the change ran and returned 0 (the caller verifies the result);
+# 1 nothing changed (refused, guard busy, or the child died before dispatch);
+# 2 the change was dispatched and failed: it may have happened in part or whole.
+_archive_guarded_op() {
+    local op="$1"; shift
+    local scratch mark rc=0 dispatched=false
+    if [[ "${BASHPID:-$$}" != "$$" ]]; then
+        warn "archive writer: change refused, not the lock holder process"
+        return 1
+    fi
+    if ! archive_writer_lock_owned; then
+        warn "archive writer: change refused, this process does not hold the archive writer lock"
+        return 1
+    fi
+    scratch=$(mktemp -d "${TMPDIR:-/tmp}/ait_archive_op.XXXXXX") || { warn "archive writer: no temp dir"; return 1; }
+    # shellcheck disable=SC2016  # expanded by the child
+    "${BASH:-bash}" -c '
+        lib="$1"; shift
+        source "$lib/terminal_compat.sh" || exit 70
+        source "$lib/stale_lock.sh" || exit 70
+        source "$lib/archive_utils.sh" || exit 70
+        _archive_guarded_op_child "$@"
+        exit 70' _ "$_AIT_ARCHIVE_LIB_DIR" "$_AIT_ARCHIVE_LOCK_DIR" "$_AIT_ARCHIVE_LOCK_TOKEN" \
+        "$scratch/mark" "$scratch/dispatched" "$op" "$@" || rc=$?
+    if [[ -s "$scratch/mark" ]]; then
+        mark=$(head -n1 "$scratch/mark")
+        # The exec'd change never returns to bash, so it cannot drop the guard
+        # itself. A guard left with a dead record is reclaimable anyway.
+        if [[ -n "$mark" && -d "${_AIT_ARCHIVE_LOCK_DIR}.gc/$mark" ]]; then
+            _stale_lock_gc_release "${_AIT_ARCHIVE_LOCK_DIR}.gc" "$mark" \
+                || warn "archive writer: guard ${_AIT_ARCHIVE_LOCK_DIR}.gc not released; it is reclaimable once its holder is gone"
+        fi
+    fi
+    [[ -e "$scratch/dispatched" ]] && dispatched=true
+    rm -rf -- "${scratch:?}"
+    (( rc == 0 )) && $dispatched && return 0
+    $dispatched && return 2
+    return 1
+}
+
+# The child half of _archive_guarded_op (runs in the fresh bash process).
+_archive_guarded_op_child() {
+    _AGO_LOCK="$1" _AGO_TOKEN="$2" _AGO_MARK_FILE="$3" _AGO_DISPATCH="$4" _AGO_OP="$5"
+    shift 5
+    _AGO_ARGS=("$@")
+    case "$_AGO_OP" in
+        rename-replace|rename-new) (( ${#_AGO_ARGS[@]} == 2 )) || exit 64; _AGO_PHASE=before_rename ;;
+        remove) (( ${#_AGO_ARGS[@]} >= 1 )) || exit 64; _AGO_PHASE=before_remove ;;
+        *) exit 64 ;;
+    esac
+    local rc=0
+    stale_lock_guarded_section "$_AGO_LOCK" _archive_op_under_guard || rc=$?
+    # Reached only when nothing was dispatched.
+    (( rc == 71 )) && exit 71
+    exit 70
+}
+
+# Runs holding the guard; returns 71 to refuse, or execs the change.
+_archive_op_under_guard() {
+    local owner
+    owner=$(cat "$_AGO_LOCK/owner" 2>/dev/null || true)
+    [[ -n "$_AGO_TOKEN" && "$owner" == "$_AGO_TOKEN" ]] || return 71
+    if [[ -n "${AIT_ARCHIVE_WRITER_HOOK:-}" ]]; then
+        "$AIT_ARCHIVE_WRITER_HOOK" "$_AGO_PHASE" || return 71
+    fi
+    # Still ours right before the dispatch: a signal handled before this point
+    # has already ended the process; this covers any other path that cleared it.
+    [[ -n "${_STALE_LOCK_GUARD_ACTIVE:-}" && -n "${_STALE_LOCK_GUARD_MARK:-}" \
+        && -d "$_STALE_LOCK_GUARD_ACTIVE/$_STALE_LOCK_GUARD_MARK" ]] || return 71
+    printf '%s\n' "$_STALE_LOCK_GUARD_MARK" > "$_AGO_MARK_FILE" || return 71
+    : > "$_AGO_DISPATCH" || return 71
+    case "$_AGO_OP" in
+        rename-replace) exec mv -f -- "${_AGO_ARGS[0]}" "${_AGO_ARGS[1]}" ;;
+        rename-new)     exec mv -n -- "${_AGO_ARGS[0]}" "${_AGO_ARGS[1]}" ;;
+        remove)         exec rm -f -- "${_AGO_ARGS[@]}" ;;
+    esac
+    return 71
+}
+
+# _archive_guarded_remove <path>... -- remove live paths through the guard.
+# Sets _AIT_REMOVED to the paths verifiably absent afterwards (one per line).
+# Returns 0 all gone; 1 nothing removed; 2 some may remain.
+_archive_guarded_remove() {
+    local rc=0 p
+    _AIT_REMOVED=""
+    (( $# )) || return 0
+    _archive_guarded_op remove "$@" || rc=$?
+    if (( rc != 1 )); then
+        for p in "$@"; do
+            [[ -e "$p" || -L "$p" ]] || _AIT_REMOVED+="$p"$'\n'
+        done
+    fi
+    (( rc == 1 )) && return 1
+    for p in "$@"; do
+        [[ -e "$p" || -L "$p" ]] && return 2
+    done
+    (( rc == 0 )) && return 0
+    return 2
+}
+
+# ----------------------------------------------------------------------------
+# Member patterns
+# ----------------------------------------------------------------------------
+# archive_parent_member_regex <prefix> <id> -- an ERE matching only a parent
+# record at an archive's top level: never <p><id>/<p><id>_<M>_*.md, nor a
+# top-level child name <p><id>_<M>_*.md; t150_3d_render.md and t150_12.md do
+# match.
+archive_parent_member_regex() {
+    printf '^(\\./)*%s%s_([^0-9/][^/]*|[0-9]+([^0-9_/][^/]*)?)\\.md$' "$1" "$2"
+}
+
+# archive_child_member_regex <prefix> <parent> <child> -- an ERE matching the
+# child record <p><parent>_<child> in its parent's directory.
+archive_child_member_regex() {
+    printf '(^|/)%s%s/%s%s_%s_[^/]*\\.md$' "$1" "$2" "$1" "$2" "$3"
+}

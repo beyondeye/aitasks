@@ -284,6 +284,42 @@ echo "=== Test: --help shows --task-children-areas ==="
 result=$(cd "$TMPDIR_TEST" && bash "$SCRIPT" --help 2>&1)
 assert_contains "--help lists --task-children-areas" "--task-children-areas" "$result"
 
+echo "=== Test: --find-task deep archive (numbered bundles and twins) ==="
+# The deep lookup follows the shared read rule: the numbered .tar.zst, its
+# .tar.gz twin, then the legacy archives. A parent lookup never returns a child.
+DEEP="$(mktemp -d)"
+copy_framework_tree "$PROJECT_DIR/.aitask-scripts" "$DEEP/.aitask-scripts"
+(
+    cd "$DEEP" || exit 1
+    git init --quiet
+    for pfx in t p; do
+        if [[ $pfx == t ]]; then d=aitasks/archived; else d=aiplans/archived; fi
+        mkdir -p "$d/_b0" st_zst/${pfx}150 st_gz st_160
+        echo child > "st_zst/${pfx}150/${pfx}150_1_child.md"
+        echo parent > "st_gz/${pfx}150_parent.md"
+        echo only > "st_160/${pfx}160_only.md"
+        cp "st_160/${pfx}160_only.md" st_zst/
+        tar -cf - -C st_zst . | zstd -q -o "$d/_b0/old1.tar.zst"
+        tar -czf "$d/_b0/old1.tar.gz" -C st_gz .
+        rm -rf st_zst st_gz st_160
+    done
+)
+DEEP_SCRIPT="$DEEP/.aitask-scripts/aitask_revert_analyze.sh"
+result=$(cd "$DEEP" && bash "$DEEP_SCRIPT" --find-task 150 2>&1)
+assert_contains "deep parent task in the numbered twin" "TASK_LOCATION|archive|" "$result"
+assert_contains "deep parent task member is the parent" "t150_parent.md" "$result"
+assert_not_contains "deep parent task never returns the child" "t150_1_child" "$result"
+assert_contains "deep parent plan member is the parent" "p150_parent.md" "$result"
+assert_not_contains "deep parent plan never returns the child" "p150_1_child" "$result"
+result=$(cd "$DEEP" && bash "$DEEP_SCRIPT" --find-task 150_1 2>&1)
+assert_contains "deep child task found" "TASK_LOCATION|archive|" "$result"
+assert_contains "deep child task member" "t150/t150_1_child.md" "$result"
+assert_contains "deep child plan member" "p150/p150_1_child.md" "$result"
+result=$(cd "$DEEP" && bash "$DEEP_SCRIPT" --find-task 160 2>&1)
+assert_contains "deep parent in the numbered .tar.zst found" "t160_only.md" "$result"
+assert_contains "deep plan in the numbered .tar.zst found" "p160_only.md" "$result"
+rm -rf "$DEEP"
+
 # --- Summary ---
 echo ""
 echo "==============================="

@@ -293,11 +293,17 @@ ait zip-old -v                 # Verbose output
    - **Directory** = `bundle / 10` (integer division)
    - **Path** = `archived/_b{dir}/old{bundle}.tar.zst`
    - Example: task 150 → `archived/_b0/old1.tar.zst`, task 1050 → `archived/_b1/old10.tar.zst`
-4. If a numbered archive already exists, merges new files into it
-5. Verifies archive integrity before deleting originals
-6. If an existing archive is corrupted, creates a backup before starting fresh
+4. If a numbered archive already exists, merges new files into it. An older `.tar.gz` bundle at the same path is merged in too; when both hold the same file, the `.tar.zst` copy is kept. Some loose files stay loose this run, each with a warning: a file whose task the bundle already holds under a different file name (a renamed task), a task that has two or more loose files, and a child task file that sits outside its parent's directory. A bundle that already holds one task under two file names is not rewritten at all, and its loose files stay loose: which copy a lookup returns depends on the order of the files inside the bundle, and rewriting it could change that order. `--dry-run` lists these files and bundles too
+5. Writes the new bundle beside the old one and checks that it holds exactly the files staged for it before it replaces the old one; the `.tar.gz` and the loose files are removed only after that
+6. Treats an existing bundle as corrupted only when its bytes show recognized damage: not a zstd file, a truncated or checksum-failing frame, or a broken tar stream. The corrupted bundle is copied to the first free `.bak`, `.bak.1`, `.bak.2`, … name and then replaced; an existing backup is never overwritten. A bundle that cannot be read for any other reason (permissions, an I/O error, a decoder memory limit) stops the run before that bundle or its loose files change
 7. Removes empty child directories after archiving
-8. Commits changes to git (unless `--no-commit`)
+8. Commits changes to git (unless `--no-commit`). The commit contains only the files this run changed
+
+`ait zip-old` refuses to start when a bundle it would rewrite already has uncommitted changes, for example after `ait zip-old unpack`. Commit those changes first, together with the loose files that run restored, then rerun. It also refuses when a loose file it would archive was deleted or renamed in the git index but exists on disk again: its commit could not replace that file. Unstage the deletion (`./ait git restore --staged -- <path>`) or commit it, then rerun. Task data outside a git repository can be archived only with `--no-commit`.
+
+When a run stops before its commit after writing some bundles, nothing is committed and the error lists the files already changed. Review `./ait git status -- aitasks/archived aiplans/archived` before committing them: it also shows related changes made since, such as a file that `ait zip-old unpack` restored. Commit all of these changes together. The error also names any bundles or loose files that already had uncommitted changes before the run, and any file the run removed that is now deleted in the git index but still in HEAD. If the task data is in the middle of a merge or rebase, any files the run had staged stay staged, and the warning names them. After committing, zip-old checks that the commit holds each written bundle as it is on disk and none of the removed files. If that check fails, the commit stays and the error names it, so you can inspect it.
+
+`ait zip-old` (including `ait zip-old unpack`) and `ait migrate-archives` refuse to start while another of them is running on the same task data, including from a linked worktree. Retry when the other one finishes. `--dry-run` never waits for, or blocks, another run.
 
 ---
 

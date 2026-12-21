@@ -426,7 +426,6 @@ _find_file_location() {
     if [[ "$task_id" =~ ^([0-9]+)_([0-9]+)$ ]]; then
         local parent_num="${BASH_REMATCH[1]}"
         local child_num="${BASH_REMATCH[2]}"
-        local pat="${prefix}${parent_num}/${prefix}${parent_num}_${child_num}_"
 
         # Active
         files=$(ls "${active_dir}/${prefix}${parent_num}/${prefix}${parent_num}_${child_num}_"*.md 2>/dev/null || true)
@@ -442,16 +441,13 @@ _find_file_location() {
             return
         fi
 
-        # Deep archive
-        local tar_match legacy
-        for legacy in "$archived_dir/old.tar.zst" "$archived_dir/old.tar.gz"; do
-            [[ -f "$legacy" ]] || continue
-            tar_match=$(_search_archive "$legacy" "(^|/)${pat}.*\.md$" || true)
-            if [[ -n "$tar_match" ]]; then
-                echo "${label}|archive|${tar_match}"
-                return
-            fi
-        done
+        # Deep archive, by the shared read rule: the numbered bundle, its
+        # .tar.gz twin, then the legacy archives.
+        if _lookup_numbered_then_legacy "$parent_num" "$archived_dir" \
+                "$(archive_child_member_regex "$prefix" "$parent_num" "$child_num")"; then
+            echo "${label}|archive|${_AIT_LOOKUP_MEMBER}"
+            return
+        fi
     else
         # Parent
         files=$(ls "${active_dir}/${prefix}${task_id}_"*.md 2>/dev/null || true)
@@ -466,15 +462,13 @@ _find_file_location() {
             return
         fi
 
-        local tar_match legacy
-        for legacy in "$archived_dir/old.tar.zst" "$archived_dir/old.tar.gz"; do
-            [[ -f "$legacy" ]] || continue
-            tar_match=$(_search_archive "$legacy" "(^|/)${prefix}${task_id}_.*\.md$" || true)
-            if [[ -n "$tar_match" ]]; then
-                echo "${label}|archive|${tar_match}"
-                return
-            fi
-        done
+        # Deep archive, by the shared read rule. The parent pattern matches a
+        # top-level parent record only, never a t<N>/t<N>_<M>_*.md child.
+        if _lookup_numbered_then_legacy "$task_id" "$archived_dir" \
+                "$(archive_parent_member_regex "$prefix" "$task_id")"; then
+            echo "${label}|archive|${_AIT_LOOKUP_MEMBER}"
+            return
+        fi
     fi
 
     echo "${label}|not_found|"
