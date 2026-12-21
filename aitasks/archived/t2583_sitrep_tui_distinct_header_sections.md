@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: style
-status: Implementing
+status: Done
 labels: [sitrep, ui]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -15,7 +15,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-21 10:40
-updated_at: 2026-12-21 17:45
+updated_at: 2026-12-21 19:15
+completed_at: 2026-12-21 19:15
+archival_id: arc_2fd9e7aafe9c9bc2
 ---
 
 ## Problem
@@ -84,3 +86,14 @@ Make each zone recognisable at first glance:
 > **✅ gate:review_requested** run=2026-12-21T16:00:26Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-21T17:12:58Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-21T17:15:45Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:37e8bbb33025be9a
+
+> **✅ gate:risk_evaluated** run=2026-12-21T17:15:45Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2583/risk_evaluated_2026-12-21T17:15:45Z-risk_evaluated-a1.log`
