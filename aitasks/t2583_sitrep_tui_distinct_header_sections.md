@@ -3,11 +3,12 @@ priority: medium
 effort: low
 depends: []
 issue_type: style
-status: Ready
+status: Implementing
 labels: [sitrep, ui]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-21 10:40
-updated_at: 2026-12-21 10:40
+updated_at: 2026-12-21 10:46
 ---
 
 ## Problem
