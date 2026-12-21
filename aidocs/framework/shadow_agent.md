@@ -152,7 +152,11 @@ free-form ask once it is running decides which capability applies:
     On request only — never emitted at startup, after a capture, or as a
     proactive offer. Not a concern producer; of `round-preamble.md` it obeys
     §1 (the audience rule) and §6's source selection only — never its snapshot
-    writes, round headers or review preambles.
+    writes, round headers or review preambles. The per-task cache for this
+    description is the plain-words store (`aitask_plain_words.sh`): it records
+    what the text was written from and decides by code when it is out of date.
+    Its contract, lifecycle and staleness table are in
+    `aidocs/framework/plain_words_store.md`.
   - `plan-decisions.md` — **the plan's design decisions, in plain words**
     (`>pd`): the task in two or three sentences, then **only the choices that
     were real trade-offs** — a selection test (a reasonable engineer could have

@@ -80,6 +80,7 @@
       "./.aitask-scripts/aitask_merge_task.sh *": "allow",
       "./.aitask-scripts/aitask_opencode_models.sh *": "allow",
       "./.aitask-scripts/aitask_pick_own.sh *": "allow",
+      "./.aitask-scripts/aitask_plain_words.sh *": "allow",
       "./.aitask-scripts/aitask_plan_externalize.sh *": "allow",
       "./.aitask-scripts/aitask_plan_verified.sh *": "allow",
       "./.aitask-scripts/aitask_relay_ask.sh *": "allow",

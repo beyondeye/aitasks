@@ -3507,6 +3507,18 @@ setup_scratchpad_gitignore() {
     success "Scratchpad notes rule added to .gitignore"
 }
 
+# --- Plain-words description store gitignore rule ---
+# The cached plain-words task descriptions live under
+# .aitask-plainwords/<task-id>/ (aitask_plain_words.sh). They are per-task,
+# local-only derived text, pruned when the task is archived — nothing here
+# belongs in git.
+setup_plain_words_gitignore() {
+    _ait_setup_gitignore_group plainwords \
+        "Plain-words store rule already in .gitignore" "plain-words description store" || return 0
+    _ait_commit_gitignore_rule "$SCRIPT_DIR/.." "ait: Add .aitask-plainwords/ to .gitignore (plain-words descriptions)"
+    success "Plain-words store rule added to .gitignore"
+}
+
 # --- Sitrep store gitignore rule (t2175_1) ---
 # The sitrep todo store lives under .aitask-sitrep/. It is per-repo, local-only
 # working state -- written only by aitask_sitrep_todo.sh, which keeps its own
@@ -3807,6 +3819,11 @@ _ait_gitignore_group() {
             _ait_gi_rules=(".aitask-scratchpad/")
             _ait_gi_what="Scratchpad notes"
             _ait_gi_label="scratchpad notes" ;;
+        plainwords)
+            _ait_gi_comment="Plain-words task descriptions (per-task, local-only; pruned at archive)"
+            _ait_gi_rules=(".aitask-plainwords/")
+            _ait_gi_what="Plain-words descriptions"
+            _ait_gi_label="plain-words descriptions" ;;
         sitrep)
             _ait_gi_comment="Sitrep todo store (per-repo, local-only; not rebuildable)"
             _ait_gi_rules=(".aitask-sitrep/")
@@ -3926,7 +3943,8 @@ _ait_upgrade_gitignore_rules() {
 # --- Setup-only store and worktree rules on the upgrade path (t2177) ---
 # setup_gate_logs_gitignore, setup_testmap_gitignore,
 # setup_shadow_store_gitignore, setup_scratchpad_gitignore,
-# setup_sitrep_store_gitignore and setup_worktree_dirs_gitignore run only from
+# setup_plain_words_gitignore, setup_sitrep_store_gitignore and
+# setup_worktree_dirs_gitignore run only from
 # `ait setup`, so an upgraded-only project never ignored their directories.
 # This writes the same table groups (_ait_gitignore_group) in setup's order
 # (tests/test_setup_git.sh pins the result byte-identical to setup's), and
@@ -3935,7 +3953,7 @@ _ait_upgrade_gitignore_rules() {
 # .aitask-scripts/.gitignore covers the framework's caches.
 upgrade_store_gitignore_rules() {
     local group
-    for group in gates testmap shadow scratchpad sitrep worktrees; do
+    for group in gates testmap shadow scratchpad plainwords sitrep worktrees; do
         _ait_gitignore_group "$group"
         _ait_upgrade_gitignore_rules "$_ait_gi_label" "$_ait_gi_what" \
             "$_ait_gi_comment" "${_ait_gi_rules[@]}"
@@ -7465,6 +7483,9 @@ main() {
     echo ""
 
     setup_scratchpad_gitignore
+    echo ""
+
+    setup_plain_words_gitignore
     echo ""
 
     setup_sitrep_store_gitignore

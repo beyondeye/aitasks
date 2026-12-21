@@ -1,0 +1,314 @@
+# The plain-words description store
+
+A per-task cache of the **plain-words task description**: the text the shadow's
+`>t` writes (or sitrep's harvest assessment), kept so the minimonitor, the board
+task detail and the trails task detail can show it without an agent running. The
+store records **what the text was written from**, so whether it is still current
+is decided by code, never by the agent that reads it.
+
+- Writer and reader CLI: `.aitask-scripts/aitask_plain_words.sh` (the only
+  writer; skills never write the file by hand).
+- Library: `.aitask-scripts/lib/plain_words_store.py`. TUIs import its
+  `read_entry(root, task_id)` directly.
+- Tests: `tests/test_plain_words_store.py`,
+  `tests/test_archive_plain_words_prune.sh`.
+
+## Layout and lifecycle
+
+```
+<root>/.aitask-plainwords/<task_id>/record.json   the record (format 1)
+<root>/.aitask-plainwords/.locks/<task_id>.lock    per-task fcntl lock
+```
+
+- `<root>` is the project root. `<task_id>` is the bare id (`N`, or `P_C` for
+  a child).
+- The store is **local and git-ignored** (`.aitask-plainwords/`, written by
+  `ait setup` and by the upgrade path through the shared `.gitignore` group
+  table). The text is derived and cheap to regenerate, so it does not follow
+  the task across machines.
+- **Written on request only.** The first `>t` (or a sitrep assessment) writes
+  it; later reads show the saved text. Nothing writes it at task creation, and
+  nothing regenerates it automatically. A stale entry stays visible with its
+  mark until someone asks for a refresh.
+- **Pruned at archival.** `aitask_archive.sh` calls `prune_plain_words` next to
+  every `prune_scratchpad` call (parent, child, both folded-task branches,
+  parent after its last child). The call is best-effort (`|| true`): a prune
+  failure never blocks archival.
+- **One lock per task**, outside the store dir (as in the scratchpad store), so
+  `prune` can remove the whole store dir while holding it. It is taken
+  non-blocking with a short bounded retry: a busy lock answers exit 3
+  `LOCK_BUSY` and changes nothing.
+- Every write is atomic (`atomic_write.atomic_write_text`). A symlinked store
+  root, store dir or record is refused (exit 4). So is a symlinked or
+  non-directory `.locks`, and a store root that is not a directory. The lock
+  checks these **before** creating anything, so a refused call leaves a
+  symlink's target untouched.
+
+## Lookups, and why a failed one is never an absence
+
+- **Task and plan files** are looked up under `aitasks/` and `aiplans/`
+  (active files only). A child lives in its parent's directory
+  (`t<P>/t<P>_<C>_*.md`, `p<P>/p<P>_<C>_*.md`), so every top-level
+  `t<N>_*.md` / `p<N>_*.md` is a parent, whatever follows the id:
+  `t42_2026_release.md` is task 42.
+- Both lookups use `archive_iter.checked_glob`. A plain glob answers "no match"
+  for a directory it cannot list, which would turn `plan_appeared` into
+  `fresh`. A directory that exists but cannot be listed is an **error**: the
+  verdict reads `unknown` / `read_error`, and `inputs`, `save` and `observe`
+  answer `READ_ERROR:<message>`.
+- **Draft files** live outside the store and outside git. A draft counts as
+  **gone** only when the lookup positively finds nothing: `ENOENT` / `ENOTDIR`,
+  or a path that is no longer a regular file. Any other failure is an
+  **error**: a directory without search permission, or a file that is not
+  UTF-8. An error never clears evidence (rule (b) accounts only for a gone
+  draft) and reads `unknown` / `read_error`.
+- An **observed draft** (an observation, not a basis) is looked up and read
+  only while no plan is externalized, for every basis kind. Once a plan is
+  externalized it is authoritative (rule (a)): the draft file's existence,
+  contents and readability no longer affect the verdict, so it cannot make the
+  record `unknown`, and a save from the file accounts for it. What was already
+  recorded still counts: a `draft` record whose observation names another path
+  keeps `plan_changed` (a recorded fact, no file read) until it is refreshed,
+  even when the externalized plan matches its own draft.
+- The **record** is "absent" only when its lookup positively finds nothing. A
+  record that cannot be reached or read (a store directory without search
+  permission, an unreadable file) reads `unknown` / `read_error`, and every
+  verb that needs it answers `READ_ERROR`. A record that was read but is not
+  valid (or is a symlink, or not a regular file) is `record_unreadable`, the
+  state a save replaces.
+- **Every file is read non-blocking and only if it is a regular file**, and the
+  lock is opened the same way. A FIFO left where a file is expected fails at
+  once, instead of blocking `prune` (and archival behind it) past the lock
+  budget.
+- **Newlines are read as text mode reads them:** CRLF and a lone CR become LF.
+  The frontmatter parser expects LF delimiters, so without this a CRLF task
+  would read an empty `created_at` and lose its incarnation.
+- A plan's **YAML header** is a first line that is exactly `---` and the next
+  line that is exactly `---` (trailing blanks allowed). A Markdown rule of four
+  or more dashes is content.
+
+## Output conventions
+
+- Every verb prints `KEY:value` lines. Field text is percent-encoded
+  (`%25 %0D %0A %7C`).
+- Exit codes: **0** normally, refusals included; **2** usage error; **3**
+  `LOCK_BUSY`; **4** write error (`WRITE_ERROR:<message>`).
+
+## Identity
+
+- **The task incarnation** `(task_id, task_created_at)`, the relations D2
+  convention (`task_relations.md`). Deleting the highest-numbered child frees
+  its number for reuse, so every record and every token carries
+  `task_created_at`.
+- A record whose `task_created_at` is not the live task's reads `absent` with
+  `REASON:other_incarnation`. No surface displays it, and `save` treats it as
+  absent: it contributes no evidence, triggers no `KEPT_*` refusal and is
+  replaced. An unreadable record is treated the same way by `save`.
+- Recreating a child within the same minute keeps the same pair. That case is
+  accepted, as in relations: the new body digest differs.
+
+### Basis token
+
+`pw1|<task_id>|<task_created_at>|<body_sha256>|<plan_kind>|<plan_sha256|->|<draft_path|->|<complete|partial|->`,
+each field percent-encoded.
+
+- `<task_id>` is checked **first**, then the incarnation. The creation time
+  alone cannot tell tasks apart, because many child tasks share their
+  `created_at` minute.
+- `plan_kind` is `file`, `draft`, `capture` or `none`. The last field records
+  whether a capture was complete or partial.
+- There is no timestamp in the token. No rule orders evidence by time.
+
+### Record token
+
+`pwr1|<task_id>|<task_created_at>|<revision>`, the precondition of `observe`.
+
+- `<revision>` is a random 128-bit hex id written on **every** write of the
+  record: every `save`, and every `observe` that writes. That includes every
+  successful `OBSERVE_CONFIRMED`, even one with no observation to clear.
+- It is **not** a hash of the contents. A content hash comes back when the
+  evidence returns to an earlier state (C1 → C2 → C1), which would let a stale
+  observe pass the guard again. A revision is never reused, and a confirmation
+  is new evidence that any capture taken before it is older.
+- Calls that change no evidence keep it: `OBSERVE_UNCHANGED`, every
+  `OBSERVE_SKIPPED`, and every refusal.
+- `show` and `inputs` print it as `RECORD:<token>`, or `RECORD:-` when no
+  record of the live incarnation can be read.
+
+## Normalizers
+
+These belong to this store and deliberately differ from
+`relations_schema.normalize_plan`, which stays unchanged.
+
+| Input | Normalization | Effect |
+|---|---|---|
+| Task | `plan_paths.task_body_text` (drops frontmatter, `## Inbox`, `## Gate Runs`, `## Folded History`), then checkbox markers `[x]`/`[X]`/`[ ]` → `[ ]` | status flips, notes, gate runs and ticked boxes stay fresh; a description edit goes stale |
+| Plan (file or draft) | YAML header dropped, checkbox markers normalized, everything else kept | a ticked step stays fresh; edited step text, an appended `## Post-Review Changes` or `## Final Implementation Notes` go stale |
+| Screen capture | box-drawing characters (U+2500–U+257F) removed, checkboxes normalized, every whitespace run (newlines included) collapsed to one space | the same plan re-wrapped at another pane width hashes equal; an edited step does not |
+
+`tests/test_plain_words_store.py` pins both the stays-fresh and the goes-stale
+rows, and asserts that `relations_schema.normalize_plan` is unchanged on the
+same fixtures.
+
+## Known plan evidence (the one rule behind `save` and `observe`)
+
+Plan evidence that the filesystem cannot re-check (a draft plan file, a screen
+capture) is kept until a later basis **accounts for** it with positive,
+comparable evidence. A failed lookup never clears it: the shadow finding no
+plan on screen is not proof that none exists, and a plan that scrolled out of
+the capture window is still the plan.
+
+- **Items** are fingerprints, never plan text: a draft
+  `{kind: draft, path, sha256}`, a capture
+  `{kind: capture, sha256, capture: complete|partial}`.
+- **Known evidence `K`** holds at most one item per kind, the latest: the
+  record's stored observation of that kind, else the record's own basis plan
+  when it is of that kind.
+- **An item is accounted for by an incoming basis `B` only when:**
+  - (a) `B.plan` is `file`. The externalized plan is authoritative.
+  - (b) `B.plan` is a `draft` whose file exists, and the item is a draft with
+    the same path, a draft whose file no longer exists, or a capture.
+  - (c) The item is a capture and `B.plan` is a capture with the same sha.
+- **Unaccounted evidence `U`** = `K` minus the accounted items. A save carries
+  `U` onto the new record as its observations, so replacing a record never
+  erases plan evidence.
+- The rule is one function, `known_and_unaccounted()`. No time order, failed
+  lookup or user statement clears anything, so errors lean towards `stale` or
+  `unknown`.
+
+## Verbs
+
+**`inputs <id> [--plan-draft <path> | --plan-capture [--partial]]`** — the one
+read a description is written from.
+- Prints `BASIS:`, `RECORD:` and `PLAN_SOURCE:`. For a draft it adds
+  `PLAN_PATH:` and `PLAN_KNOWN:yes|no`, and for a capture `PLAN_CAPTURE:`.
+  Then it prints the task text and the plan text it hashed, between
+  `TASK_TEXT_BEGIN:<nonce>` / `TASK_TEXT_END:<nonce>` and
+  `PLAN_TEXT_BEGIN:<nonce>` / `PLAN_TEXT_END:<nonce>`. A producer writes only
+  from these bytes.
+- **Plan source precedence:**
+  1. the externalized active plan;
+  2. `--plan-draft` (a regular `.md` file);
+  3. a known draft from `K` whose file still exists (`PLAN_KNOWN:yes`);
+  4. `--plan-capture` (the capture text on stdin; `--partial` when it could not
+     be verified complete);
+  5. `none`.
+- With source `none`, an item of `K` that cannot be re-read (a capture, or a
+  draft whose file is gone) adds `KNOWN_PLAN_UNAVAILABLE:<kind>`. A producer
+  then keeps the existing explanation and does not save.
+- With `--plan-draft` **and** an externalized plan, the file still wins, and
+  `DRAFT_STATUS:same|differs` compares the two with the plan normalizer. This
+  is a read-only report: it compares the live draft with the saved file only,
+  and says nothing about what an existing entry was built from.
+- A known draft that cannot be re-read now (gone, or a read error) is never
+  used; it is reported as `KNOWN_PLAN_UNAVAILABLE:draft`.
+- Other answers: `NO_TASK` (no active task file), `NO_CAPTURE` (empty stdin),
+  `READ_ERROR:<message>`. The last is given when the task, the plan, a lookup
+  directory, the record or the `--plan-draft` file cannot be read. A
+  `--plan-draft` that is not a `.md` path, is a symlink or does not exist is a
+  usage error (exit 2); one that exists but cannot be reached is `READ_ERROR`.
+- A known draft is read only when neither the file nor an explicit
+  `--plan-draft` won. An unreadable
+  `--plan-draft` is a read error even when an externalized plan wins, so no
+  `DRAFT_STATUS` is ever computed from a failed read.
+
+**`save <id> --basis <token> --producer shadow|sitrep [--agent <s>]`** — the
+text comes on stdin. Under the lock, in this order:
+1. `ARCHIVED` — no active task file. `READ_ERROR:<message>` — a read the
+   decision needs failed: the task file, the externalized plan, a lookup
+   directory, the record, or a draft that the existing record's verdict or the
+   incoming basis reads (an observed draft is not read once a plan is
+   externalized, see "Lookups"). It is never answered as `ARCHIVED`, and nothing is
+   written. Without it, an outage would make a fresh record look replaceable
+   (`KEPT_NEWER` turning into `SAVED`).
+2. `EMPTY` (blank text), `TOO_LARGE` (over 16 KiB).
+3. `BAD_TEXT:heading|fence|encoding` — a Markdown heading (`^ {0,3}#{1,6} `),
+   a code fence (`` ``` `` or `~~~`), or text that is not UTF-8. The surfaces
+   show the text as plain text.
+4. `BAD_BASIS:grammar|task|incarnation`, checked in that order.
+5. `KEPT_COMPLETE` — the incoming basis is a **partial** capture and the
+   existing record's own basis is a `file`, a `draft` or a **complete**
+   capture, whatever that record's state. The complete summary and its mark
+   stay until a comparable source arrives: a complete capture observed, or a
+   save from a draft or the file.
+6. `KEPT_NEWER` — the existing record is `fresh`, and either the incoming
+   basis is not fresh or `U` is not empty.
+7. Otherwise the record is written: `SAVED:<bytes>`, with `U` as its
+   observations and a new revision. A stale basis is saved, and reads stale.
+
+**`observe <id> --expect-record <token> (--plan-draft <path> | --plan-capture [--partial])`**
+— records plan evidence that the filesystem cannot show (a draft on the
+followed screen, a later capture of a screen-only plan). It never regenerates
+the text.
+- `BAD_RECORD:grammar|task|incarnation`; `READ_ERROR:<message>` when the task,
+  the externalized plan, the record or the observed draft cannot be read
+  (nothing is written, and the revision is unchanged);
+  `OBSERVE_SKIPPED:no_record` when there
+  is no record of the live incarnation; `OBSERVE_SKIPPED:record_changed` when
+  the stored revision is not the token's.
+- A draft with the same path as a `draft` basis → `OBSERVE_UNCHANGED`, with
+  nothing written.
+- A complete capture equal to a complete `capture` basis →
+  `OBSERVE_CONFIRMED`. Any capture observation is cleared, and the record is
+  rewritten with a new revision even when there was nothing to clear.
+- Anything else replaces that kind's observation → `OBSERVED:<kind>`.
+- **Producer rule** (the store cannot check it): read the token **before**
+  taking the capture or reading the draft that is observed.
+
+**`show <id>`** — `STATE:fresh|stale|unknown|absent`, one `REASON:` per
+established reason, then `GENERATED_AT:`, `PRODUCER:`, `PLAN_SOURCE:`,
+`BASIS:`, `RECORD:` and one `TEXT:` line per text line.
+
+**`prune <id>`** — called at archival. Its only pre-lock exit is a missing store
+root (`PRUNED:absent`). A store root that is a symlink or not a directory, a
+symlinked store dir, or a dir resolving outside the root is refused (exit 4). Only regular files
+are removed, then the dir is `rmdir`ed: `PRUNED:<id>`.
+
+## Staleness table
+
+Every reason is collected; the first match does not hide the others.
+
+| Evidence | Reason | Effect |
+|---|---|---|
+| Incarnation mismatch | `other_incarnation` | `absent` (checked first) |
+| Record fails validation | `record_unreadable` | unknown |
+| Live body digest differs | `task_changed` | stale |
+| Task file gone | `task_unreadable` | unknown |
+| Task, plan, record or draft file (basis, or an observation while no plan is externalized), or a lookup directory, cannot be read | `read_error` | unknown (other reasons kept) |
+| Recorded `file`: live plan digest differs / plan gone | `plan_changed` / `plan_removed` | stale |
+| Recorded `draft`, externalized plan exists: digest differs | `plan_changed` | stale |
+| Recorded `draft`, no externalized plan: re-hashed draft changed | `plan_changed` | stale |
+| A draft item of `K` whose file is confirmed gone, no externalized plan | `plan_source_gone` | unknown |
+| Recorded `capture` or `none`: an externalized plan now exists | `plan_appeared` | stale |
+| Recorded `none` with a stored observation (an existing draft, or a capture) | `plan_appeared` | stale |
+| Recorded `capture` with a stored draft observation whose file exists | `plan_appeared` | stale |
+| Recorded `capture` + capture observation, both complete, digests differ | `plan_changed` | stale |
+| Recorded `capture` + capture observation, either partial | `plan_unverifiable` | unknown |
+| Recorded `draft` with a draft observation of another path | `plan_changed` | stale |
+| Recorded `capture` marked partial, no other plan reason | `plan_partial` | advisory only |
+
+The verdict is `unknown` if any unknown reason exists, else `stale` if any stale
+reason exists, else `fresh`.
+
+## Library API for the TUIs
+
+`read_entry(root, task_id) -> Entry(state, reasons, text, generated_at, producer, plan_source)`
+
+- It never raises: any exception reads `unknown` with `read_error`.
+- With no record (or an unreadable one) it reads no task or plan file: the
+  verdict needs the live inputs only when there is a record to judge. `show`
+  works the same way.
+- `root` is always explicit. Bare ids collide across projects on one tmux
+  server, which is why the minimonitor passes its own snapshot root.
+- **Rendering rule:** the text is agent-written. Every surface renders it as
+  plain text (`Static(Content(text))` or `markup=False`), never as Rich markup
+  or Markdown. The stale mark names the reasons in plain words and says how to
+  refresh: open a shadow on the agent working the task (`e`) and type `>tr`.
+
+## Saved text layout
+
+The producers write `Goal: …`, `What changes: …` and (with a plan)
+`Approach: …`, one paragraph each, as plain text. The store enforces only the
+heading and fence rules (`BAD_TEXT`); the rest is the producers' rule, stated
+in their skill text. The plan-source line, the progress
+paragraph and follow-up offers are printed live and never stored.

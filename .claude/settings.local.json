@@ -98,6 +98,7 @@
       "Bash(./.aitask-scripts/aitask_brainstorm_apply_initializer.sh:*)",
       "Bash(./.aitask-scripts/aitask_opencode_models.sh:*)",
       "Bash(./.aitask-scripts/aitask_pick_own.sh:*)",
+      "Bash(./.aitask-scripts/aitask_plain_words.sh:*)",
       "Bash(./.aitask-scripts/aitask_plan_externalize.sh:*)",
       "Bash(./.aitask-scripts/aitask_plan_verified.sh:*)",
       "Bash(./.aitask-scripts/aitask_risk_mitigation_landed.sh:*)",

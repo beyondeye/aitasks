@@ -334,6 +334,24 @@ prune_scratchpad() {
     "$SCRIPT_DIR/aitask_scratchpad_store.sh" prune "$task_id" >/dev/null 2>&1 || true
 }
 
+# --- Helper: prune the plain-words description store (best-effort, idempotent) ---
+# The cached plain-words description (aitask_plain_words.sh) is scoped to the
+# task and dropped when it archives. Same placement and contract as
+# prune_scratchpad: every call site runs after the task file has left aitasks/,
+# and the store's per-task lock makes a racing save either finish before the
+# move (so this prune removes it) or refuse with ARCHIVED after it. A prune that
+# fails (LOCK_BUSY, a broken store root) must never block archival.
+prune_plain_words() {
+    local task_id="$1"
+
+    if [[ "$DRY_RUN" == true ]]; then
+        info "[dry-run] Would prune plain-words description for t$task_id"
+        return
+    fi
+
+    "$SCRIPT_DIR/aitask_plain_words.sh" prune "$task_id" >/dev/null 2>&1 || true
+}
+
 # --- "Landed": one definition for an archived task file ---
 # Completed work, as relations_consume.end_state reads it (task_relations.md
 # D8): status Done and no archived_reason. A folded_into record also excludes
@@ -577,6 +595,7 @@ archive_parent() {
     release_lock "$task_num"
     prune_shadow_rejections "$task_num"
     prune_scratchpad "$task_num"
+    prune_plain_words "$task_num"
 
     # Git staging and commit
     if [[ "$DRY_RUN" != true ]]; then
@@ -886,6 +905,7 @@ handle_folded_tasks() {
         if [[ "$DRY_RUN" == true ]]; then
             info "[dry-run] Would delete folded task: $folded_file"
             prune_scratchpad "$folded_id"
+            prune_plain_words "$folded_id"
             continue
         fi
 
@@ -929,6 +949,7 @@ handle_folded_tasks() {
         # The folded task file is deleted above, so its scratchpad goes with it.
         # (Shadow rejection stores are not pruned for folded tasks.)
         prune_scratchpad "$folded_id"
+        prune_plain_words "$folded_id"
 
         # Release lock for folded task
         release_lock "$folded_num"
@@ -1083,6 +1104,7 @@ archive_child() {
     release_lock "$task_id"
     prune_shadow_rejections "$task_id"
     prune_scratchpad "$task_id"
+    prune_plain_words "$task_id"
 
     # Check if all children are complete
     local remaining_children
@@ -1167,6 +1189,7 @@ archive_child() {
         release_lock "$parent_num"
         prune_shadow_rejections "$parent_num"
         prune_scratchpad "$parent_num"
+        prune_plain_words "$parent_num"
         parent_archived=true
     fi
 

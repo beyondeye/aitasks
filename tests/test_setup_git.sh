@@ -840,6 +840,7 @@ setup_gate_logs_gitignore|.aitask-gates/
 setup_testmap_gitignore|.aitask-testmap/
 setup_shadow_store_gitignore|.aitask-shadow/
 setup_scratchpad_gitignore|.aitask-scratchpad/
+setup_plain_words_gitignore|.aitask-plainwords/
 setup_sitrep_store_gitignore|.aitask-sitrep/
 setup_cache_gitignore|.aitask-cache/
 setup_worktree_dirs_gitignore|aiwork/
@@ -847,7 +848,7 @@ HELPERS
 
 # (c)/(d) a deleted .gitignore is a pre-existing change too. The gap was in the
 # shared baseline capture (absent paths were never scanned), so one helper
-# stands for all nine.
+# stands for all ten.
 for mode in unstaged staged; do
     d="$(new_gitignore_repo)"
     SCRIPT_DIR="$d/.aitask-scripts"
@@ -973,6 +974,7 @@ setup_gate_logs_gitignore|.aitask-gates/
 setup_testmap_gitignore|.aitask-testmap/
 setup_shadow_store_gitignore|.aitask-shadow/
 setup_scratchpad_gitignore|.aitask-scratchpad/
+setup_plain_words_gitignore|.aitask-plainwords/
 setup_sitrep_store_gitignore|.aitask-sitrep/
 setup_cache_gitignore|.aitask-cache/
 setup_worktree_dirs_gitignore|aiwork/ .aitask-crews/
@@ -1027,8 +1029,8 @@ rm -rf "$d"
 # (h) parity: the upgrade route writes exactly what setup writes — same rules,
 # same comments, same order — so the two routes cannot drift apart.
 UPGRADE_COVERED=(setup_gate_logs_gitignore setup_testmap_gitignore
-    setup_shadow_store_gitignore setup_scratchpad_gitignore setup_sitrep_store_gitignore
-    setup_worktree_dirs_gitignore)
+    setup_shadow_store_gitignore setup_scratchpad_gitignore setup_plain_words_gitignore
+    setup_sitrep_store_gitignore setup_worktree_dirs_gitignore)
 d_setup="$(new_gitignore_repo)"
 SCRIPT_DIR="$d_setup/.aitask-scripts"
 snapshot_pre_setup_dirty
@@ -1092,6 +1094,7 @@ setup_gate_logs_gitignore|Gate sidecar logs (per-task verifier output; in-body s
 setup_testmap_gitignore|Test map runs, ledger and onboarding scratch (per-checkout)|.aitask-testmap/|test map runs and ledger|ait: Add .aitask-testmap/ to .gitignore (test map scratch)|Test map scratch rule added to .gitignore|Test map scratch rule already in .gitignore
 setup_shadow_store_gitignore|Shadow concern-rejection store (per-task, local-only; pruned at archive)|.aitask-shadow/|shadow concern-rejection store|ait: Add .aitask-shadow/ to .gitignore (shadow rejection store)|Shadow rejection-store rule added to .gitignore|Shadow rejection-store rule already in .gitignore
 setup_scratchpad_gitignore|Scratchpad notes (per-task, local-only; pruned at archive)|.aitask-scratchpad/|scratchpad notes store|ait: Add .aitask-scratchpad/ to .gitignore (scratchpad notes)|Scratchpad notes rule added to .gitignore|Scratchpad notes rule already in .gitignore
+setup_plain_words_gitignore|Plain-words task descriptions (per-task, local-only; pruned at archive)|.aitask-plainwords/|plain-words description store|ait: Add .aitask-plainwords/ to .gitignore (plain-words descriptions)|Plain-words store rule added to .gitignore|Plain-words store rule already in .gitignore
 setup_sitrep_store_gitignore|Sitrep todo store (per-repo, local-only; not rebuildable)|.aitask-sitrep/|sitrep todo store|ait: Add .aitask-sitrep/ to .gitignore (sitrep todo store)|Sitrep store rule added to .gitignore|Sitrep store rule already in .gitignore
 setup_cache_gitignore|Discovery caches (per-checkout, content-keyed, safe to delete)|.aitask-cache/|discovery caches|ait: Add .aitask-cache/ to .gitignore (discovery caches)|Discovery-cache rule added to .gitignore|Discovery-cache rule already in .gitignore
 setup_worktree_dirs_gitignore|Framework worktrees (local, per-task and per-crew branches)|aiwork/ .aitask-crews/|framework worktree directories|ait: Add worktree directories to .gitignore|Worktree directory rules added to .gitignore (aiwork/ .aitask-crews/)|Worktree directory rules already in .gitignore
