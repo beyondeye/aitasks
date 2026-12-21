@@ -3,11 +3,12 @@ priority: high
 effort: medium
 depends: []
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [task-workflow, gates]
+assigned_to: dario-e@beyond-eye.com
 anchor: 600
 created_at: 2026-12-21 18:11
-updated_at: 2026-12-21 18:11
+updated_at: 2026-12-21 19:02
 ---
 
 ## Context
