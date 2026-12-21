@@ -870,7 +870,7 @@ is archived when the last child lands.
   producer write from the `inputs` output. A non-matching basis saves as stale
   or is refused, so the residual is text quality, not a wrong verdict.
   - severity: low
-  - → mitigation: issued_basis_token
+  - → mitigation: t2588
 
 ### Planned mitigations
 - timing: post-phase | name: archive_prune_failure_test | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: archival-path prune failure (code-health) | desc: archival completes when the plain-words prune fails; pre-fix control without `|| true`
