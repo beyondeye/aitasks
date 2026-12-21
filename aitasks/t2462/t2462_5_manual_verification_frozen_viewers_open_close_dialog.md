@@ -51,3 +51,5 @@ archived; Defer is allowed but creates a carry-over task.
 > | - `q` in a record opened from list mode should quit normally, not close.
 > | 
 > | Automated coverage already exists: tests/test_frozen_close_live.sh case 4c (a real viewer, `q` via send-keys, reconcile prints KEEP:<id>|pane_gone) and QuitClosesStandinTests in tests/test_frozenagent_app.py.
+
+> **👁 note:read** id=2026-12-21T10:43:35Z.75796f318edf31c49a565edd by=t2462_5 at=2026-12-21T10:43:35Z mode=explicit ids=2026-12-15T08:06:35Z.164402f624f68de2fde20748
