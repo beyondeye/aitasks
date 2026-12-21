@@ -228,3 +228,80 @@ None identified.
 
 ### Planned mitigations
 - timing: post-phase | name: claims_audit | type: documentation | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: goal-achievement — doc claims drifting from shipped behaviour | desc: re-read every new or changed doc sentence against the cited code paths and fix unsupported claims
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-21)
+- **Requested by user:** seven review concerns, all verified against the code and all valid.
+- **Changes made (one resolution per item):**
+  1. Fixed, frozenagent how-to step 1 and reference "Closing a viewer". "No confirmation because nothing is deleted" is replaced by the exact guarantee: the record and capture are kept; bound shadow and scratchpad close; a task pad keeps its saved notes; an unsaved pad (no task) loses its content. The how-to tells the reader to copy it before pressing **q**.
+  2. Fixed, monitor how-to step 3. The in-window warning text is shared, but only a minimonitor can close as a result: a monitor stays open (`close_minimonitor` never kills a monitor, and `MonitorApp` has no solitude rule).
+  3. Fixed, monitor how-to step 4. The report gives counts per project, with a reason where one is known. Unresolved viewers show as `not yet moved`, and pressing **F** again checks them.
+  4. Fixed, monitor reference Keys. `The frozen agents dialog is already open` appears only while the census is still being read (the `_fleet_offering` guard in `monitor_shared.action_frozen_fleet`). Once the modal is up, `F` does not reach the app action.
+  5. Fixed, monitor reference Rows. A project that cannot be marked shows its reason and `not selectable` instead of counts. The window name sits on line 3 only for an agent with a task; a taskless agent shows it on line 1.
+  6. Fixed, monitor reference placement table. The window takes the recorded name, or the name with `-2`, `-3`, … when another window in the session holds it (`agent_reopen._final_name` → `unique_window_name`). This applies to both new windows and adopted viewers.
+  7. Fixed, framework-session `reopen --root` row. A restore-survivor record is listed but never acted on: it gets `REOPEN_FAILED:` naming the pane, counts in the `REOPEN_ALL:` total, and makes the exit status 1 (`reopen_all` / `_survivor_line`).
+- **Files affected:**
+  - `website/content/docs/tuis/frozenagent/how-to.md` and `reference.md`;
+  - `website/content/docs/tuis/monitor/how-to.md` and `reference.md`;
+  - `website/content/docs/development/framework-session.md`.
+
+### Change Request 2 (2026-12-21)
+- **Requested by user:** the Rows sentence about projects that cannot be marked was too broad.
+- **Changes made:** fixed in the monitor reference Rows section. The reason plus `not selectable` replaces the counts only for a project that is itself ineligible (`_FleetRootRow.lines`, `actionable=False`). An eligible project whose records are all survivors or unreadable keeps its counts and shows no mark box.
+- **Files affected:** `website/content/docs/tuis/monitor/reference.md`
+
+## Final Implementation Notes
+- **Actual work done:** current-state docs for the frozen-viewer lifecycle and the `F` dialog, across eight pages, plus one source comment.
+  - `tuis/monitor/reference.md` owns the dialog: an `F` key row and a new `### Frozen viewers dialog (F)` section. Its subsections are Rows, Keys, What can be marked, Where Open puts a viewer, What Close removes (the single owner of the occupancy rule), and The report.
+  - `tuis/monitor/how-to.md`: a new `### How to Close and Reopen Frozen Viewers` and a pointer from the freeze how-to.
+  - `tuis/minimonitor/reference.md`: an `F` key row, the F route in "When one opens", and a short-form sentence plus link in "Closing when its agent exits".
+  - `tuis/minimonitor/how-to.md`: an F bullet.
+  - `tuis/frozenagent/reference.md`: the `q` row rewritten, and a new `### Closing a viewer` with the header-only dispatch note, a table of the header-plus-toast messages (every `close_verdict` outcome plus the three stay refusals), and the toast-only in-flight note.
+  - `tuis/frozenagent/how-to.md`: a new `## Close a viewer and open it again` (including the exited-viewer paragraph), scratchpad caveats in "Your scratchpad stays where it was", and "Closing keeps the record; dropping deletes it" in Drop.
+  - `workflows/freeze-and-restore-agents.md`: a new `## A viewer's lifecycle` (one contiguous six-row table, then the shared-rule, scratchpad and link sentences), plus a "When something goes wrong" bullet for exited viewers.
+  - `development/framework-session.md`: `reopen` split into `<id>` and `--root` rows; new `close` and `census` rows; the `--session` paragraph rewritten; a `close` result-line table; the summary-line sentence now lists six forms (it adds `REOPEN_ALL:` and `CENSUS_COUNT:`); the exit-status exceptions now include `census`.
+  - `.aitask-scripts/monitor/minimonitor_keys.py`: the `frozen_fleet` HelpEntry `# Source:` comment now cites the doc sections.
+- **Deviations from plan:** two fixes beyond the plan on `framework-session.md`, found when verifying the page's existing sentences against `aitask_frozen.sh` and `agent_reopen.py`:
+  - the stale "Four forms end with a summary line" sentence, which missed `reopen --root` → `REOPEN_ALL:` and `census` → `CENSUS_COUNT:`;
+  - the exit-status note, where `census` also exits 1 only when the store is unreadable.
+
+  The review rounds also added these, all verified against the code:
+  - window-name suffixes (`-2`, `-3`, …);
+  - restore survivors under `reopen --root`;
+  - the timing of the `already open` notice;
+  - row rendering for ineligible and empty projects.
+- **Issues encountered:** two rounds of user review concerns (8 items), all valid and fixed; see Post-Review Changes. The concurrent sessions' uncommitted edits to `agent_freeze.py`, `agent_frozen_ops.py`, `agent_reopen.py`, `agent_restore.py`, `frozen_fleet_dialog.py` and `monitor_core.py` were inspected. They are import moves to `lib/session_pane_options.py` plus a colour change, and change no documented behaviour. They are not part of this commit.
+- **Key decisions:**
+  - Each fact has one owner. The full minimonitor-on-close rule lives only in the monitor reference's "What Close removes"; every other page carries a short form plus a link.
+  - Background-maintenance timing ("within about 10 minutes") is stated only for an open monitor or minimonitor.
+  - Claims audit (post-phase mitigation, run inline): every grep in the plan's list came back clean.
+    - No claim that `ait ide` or `reopen --root` restarts an exited viewer.
+    - No unqualified "shares the window" outside the quoted confirmation text.
+    - Placement always distinguishes exited, stranded and closed.
+    - `Closing viewer — record kept…` is called a header note with no notification.
+    - Scratchpad claims are limited to a task's saved notes; an unsaved pad loses its contents.
+    - No monitor self-closes.
+    - The built HTML shows one `<table>` with 7 `<tr>` under `#a-viewers-lifecycle`.
+- **Documentation review:** guide `aitasks/metadata/doc_update_guide.md`, three rounds, all 8 pages `current`, 0 open findings.
+  - `development/framework-session.md` (advanced): level=ok prose=ok reader=not-run(not-beginner) claims=ok
+  - `tuis/frozenagent/how-to.md` (intermediate): level=ok prose=ok reader=not-run(not-beginner) claims=ok
+  - `tuis/frozenagent/reference.md` (advanced): level=ok prose=ok reader=not-run(not-beginner) claims=ok
+  - `tuis/minimonitor/how-to.md` (intermediate): level=ok prose=ok reader=not-run(not-beginner) claims=ok
+  - `tuis/minimonitor/reference.md` (advanced): level=ok prose=ok reader=not-run(not-beginner) claims=ok
+  - `tuis/monitor/how-to.md` (intermediate): level=ok prose=ok reader=not-run(not-beginner) claims=ok
+  - `tuis/monitor/reference.md` (advanced): level=ok prose=ok reader=not-run(not-beginner) claims=ok
+  - `workflows/freeze-and-restore-agents.md` (intermediate): level=findings:1 prose=ok reader=not-run(not-beginner) claims=ok.
+    - Finding: the lifecycle table is an event-to-result table, a kind the guide keeps off intermediate pages.
+    - Disposition: left as is. The task specifies this table on this page; it holds no status lines, exit codes or internal paths; it mirrors the page's existing Live/Parked/Frozen table; and it links each rule to the advanced monitor reference.
+  - Prose fixes applied in round 1:
+    - the full state list trimmed in the monitor how-to;
+    - maintenance timing tied to an open monitor or minimonitor, with links to `#background-maintenance`.
+- **Upstream defects identified:** None
+- **Notes for sibling tasks:** for t2462_5 (manual verification), the docs now state these as checkable behaviour:
+  - the monitor reference's "Where Open puts a viewer" table (exited → in place; stranded → adopted and moved only for the current project; closed → a new window in the current session for the current project, else the project's own session, with a `-N` suffix on a name collision);
+  - "What Close removes" (when a minimonitor stays; a monitor never closes; an unsaved scratchpad loses its text);
+  - every `q` message in `frozenagent/reference.md#closing-a-viewer`;
+  - `ait ide` leaving `exited` viewers alone.
+
+  Any mismatch found in manual verification is a doc or code defect against those anchors.
