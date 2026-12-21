@@ -106,3 +106,7 @@ This is the last child of t2462. It documents the viewer lifecycle and the `F` d
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2462_4/risk_evaluated_2026-12-21T09:10:16Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-21T09:11:24Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_03addc8df1e4a251
