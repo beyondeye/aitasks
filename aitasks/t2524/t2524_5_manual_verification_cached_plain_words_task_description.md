@@ -55,3 +55,10 @@ archived; Defer is allowed but creates a carry-over task.
 - [ ] [t2524_4] End to end — a draft appearing and being observed shows "out of date" on all three
 - [ ] [t2524_4] End to end — archiving removes the store entry
 - [ ] [t2524_4] New tests listed in the task description (modal with text and stale mark from a fixture store under an explicit root; literal bracket; no entry → notify; root from `_root_for_snap`)
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2524_2** id=2026-12-21T17:33:30Z.14223977023fb3cc4ab87226 from=t2524_2 from_verified=yes at=2026-12-21T17:33:30Z base=5b2d1d4268afe3a2c96e2d7fa47c42e89f5998c8 base_branch=main dirty=yes host=omg16
+>
+> | t2524_2 (commit 5b2d1d426): the fixture-driven t2524_2 items of this checklist are now automated in `tests/test_plain_words_flow.py` (51 cases: identity/reused child, capture refresh and races, prepare and finish failures, drafting, keeps, lost answers, progress marks). Live-only items still need agents: the Claude (`E`) run; a draft appearing on a real followed screen; a screen-only plan saved, revised and restored through a real capture; a scrolled-out plan; held-lock / read-only-store runs as seen through the shadow's printed answer; and `Progress:` after the followed agent advances on a cached draft-based entry. Already observed live (advisory, as of this commit): a Codex shadow (GPT-6.3-Astra) on an externalized-plan task saved on the first `>t` (SAVED:838), wrote nothing on the second `>t` (record byte-identical, no finish call), and saved again on `>tr` (SAVED:777, fresh). That run predates the review fixes in the same commit (PROGRESS_MARKS lines, stop-on-unread readback).
