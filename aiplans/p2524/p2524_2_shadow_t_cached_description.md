@@ -5,6 +5,8 @@ Sibling Tasks: aitasks/t2524/t2524_1_*.md, aitasks/t2524/t2524_3_*.md, aitasks/t
 Archived Sibling Plans: aiplans/archived/p2524/p2524_*_*.md
 Base branch: main
 Output branch: main
+plan_verified:
+  - claudecode/opus5_5 @ 2026-12-21 17:54
 ---
 
 # Plan — t2524_2: shadow `>t` / `>tr` on the plain-words store
@@ -12,158 +14,277 @@ Output branch: main
 ## Context
 
 Second child of t2524 (parent plan:
-`aiplans/p2524_cached_plain_words_task_description.md`). t2524_1 built the
-store and `aitask_plain_words.sh`; its full contract is in
-`aidocs/framework/plain_words_store.md` and in the archived plan
-`aiplans/archived/p2524/p2524_1_*.md`. Read both first, and check the helper's
-actual output lines against the verb summary below before editing the skill:
-if t2524_1 changed a key name, the skill follows the shipped helper.
+`aiplans/p2524_cached_plain_words_task_description.md`). The shadow's `>t`
+("the task in plain words") output today lives only in the shadow pane's
+scrollback. t2524_1 built a per-task store and its only writer,
+`aitask_plain_words.sh` (`inputs`, `save`, `observe`, `show`, `prune`); its
+contract is `aidocs/framework/plain_words_store.md`. This child makes `>t`
+read and write that store, and adds `>tr` (regenerate). Board, trails and
+minimonitor display is t2524_3 / t2524_4.
 
-**One procedure for every shadow agent.** The Codex and OpenCode shadow
-variants are rendered from `.claude/skills/aitask-shadow/` by
-`aitask_skill_render.sh` (the rendered Codex `task-summarize.md` is
-byte-identical to the Claude source). The project's default shadow is Codex
-(`codeagent_config.json`: `shadow: codex/gpt6_2_sol`), so acceptance runs live
-under that default (`e`), and under Claude via `E`.
+**Design decision (user, at plan review 2026-12-21):** the deterministic
+orchestration — which store calls to make in which order, branching,
+concurrency handling, readback, failure handling and refresh decisions — lives
+in **testable code**, as higher-level verbs on the existing helper, built on
+the existing store functions (no store logic duplicated). The shadow procedure
+keeps only what needs an agent: interpreting the screen (finding a draft path,
+delimiting an on-screen plan), writing the description, and the live
+`Progress:` paragraph.
 
-## Helper verbs this child calls (summary of the t2524_1 contract)
+**One procedure for every shadow agent.** Codex and OpenCode shadows render
+from `.claude/skills/aitask-shadow/` (the rendered `task-summarize.md` is
+byte-identical; rendered trees are untracked). The default shadow is Codex
+(`codeagent_config.json`: `shadow: codex/gpt6_2_sol`). The new verbs are on the
+already-allowlisted `aitask_plain_words.sh`, so no allowlist touchpoint changes.
 
-### Verbs
+## The flow verbs (new, on `aitask_plain_words.sh`)
 
-**`inputs <id> [--plan-draft <path> | --plan-capture [--partial]]`**
-- This is the one read the text is written from.
-- It prints `BASIS:<token>`, `RECORD:<token>` and `PLAN_SOURCE:`, then the
-  exact task description and plan text it hashed, between delimiters. The
-  shadow writes only from these bytes ("paired facts from one fetch").
-- `--plan-draft` accepts only a regular `.md` file.
-  - **When an externalized plan also exists**, the precedence does not change:
-    the file is used and `PLAN_SOURCE:file` is printed. `inputs` additionally
-    prints `DRAFT_STATUS:same|differs`, comparing the draft and the file with
-    the plan normalizer (the file's YAML header and ticked checkboxes do not
-    count). With no externalized plan the line is not printed. This is a
-    read-only report: nothing is stored and no draft is tracked. It compares
-    the live draft with the saved file only, and says nothing about what an
-    existing entry was built from.
-- `--plan-capture` reads the plan text **on stdin**. That text is the shadow's
-  delimited capture segment, produced by the existing `round-preamble.md` §6
-  rung 3 (`SHADOW_PLAN_CAPTURE_LINES` widening and the heading check). The
-  helper hashes it, echoes it back as the plan text, and records kind
-  `capture`.
-  - `--partial` is passed exactly when rung 3 says the segment could not be
-    verified as complete.
-  - Empty stdin is refused (`NO_CAPTURE`).
+A `>t` / `>tr` is three calls with one screen look in between, plus one
+recovery verb:
 
-  A screen-only plan therefore enters generation through the same single read
-  as a file plan.
+```
+begin    <id> --mode show|refresh
+         → TASK:<incarnation>, RECORD:<token|->, SCREEN:plan|draft|none
+         (the shadow looks at the screen only as SCREEN: asks)
+prepare  <id> --mode show|refresh --expect-task <TASK> --expect-record <RECORD>
+              [--plan-draft <p> | --plan-capture [--partial]]          (capture on stdin)
+         → ACTION:show | stop       → print, done
+         → ACTION:generate          → the shadow writes the text from the returned bytes
+finish   <id> --expect-task <TASK> --basis <BASIS> --producer shadow [--plan-draft <p>] [--attempt 2]   (text on stdin)
+         → ACTION:show | show_unsaved | retry | stop
+readback <id> --expect-task <TASK> [--had-text]
+         → ACTION:show | show_unsaved | stop   (only after a valid begin, when a later verb printed no ACTION:)
+```
 
-**`save <id> --basis <token> --producer <shadow|sitrep> [--agent <s>]`**
-- The text comes on stdin. Under the per-task lock, in this order:
-  1. `ARCHIVED` when the task file is not active (the scratchpad
-     `task_is_active` rule).
-  2. `EMPTY` when the text is empty, `TOO_LARGE` above 16 KiB.
-  2a. `BAD_TEXT:heading|fence` when the text holds a Markdown heading or a
-     code fence (see "Saved text layout" below).
-  3. `BAD_BASIS:<why>`, checked in this order:
-     - `grammar`: the token is malformed;
-     - `task`: the token's task id is not `<id>`;
-     - `incarnation`: the token's `task_created_at` is not the live task's.
+Why two calls before generation: the store's producer rule needs the record
+token read **before** the screen is looked at; `begin` reads it and `prepare`
+enforces it. Why a task token: the record token is `-` when there is no entry,
+so it cannot carry the task's identity; `TASK:` always does.
 
-  **"The existing record" in steps 3a-5 means a valid record of the live
-  incarnation.** A record from another incarnation (a reused child number still
-  on disk) reads `absent`: it contributes no `K`, triggers neither
-  `KEPT_COMPLETE` nor `KEPT_NEWER`, and is replaced. An unreadable record is
-  treated the same way: its evidence cannot be read, and a save is the way out
-  of that state.
-  3a. `KEPT_COMPLETE` (writes nothing) when the incoming basis is a **partial**
-     capture and the existing record's own basis plan is a `file`, a `draft`
-     or a **complete** capture, whatever that record's state. A summary built
-     from a complete source is never replaced by one built from a plan only
-     partly visible. The record keeps its text, its observations and its
-     verdict (for example `unknown` / `plan_unverifiable` after a partial
-     observation) until a comparable source arrives: an `observe` of a
-     complete capture, or a save from a draft or from the externalized file.
-     A partial capture is still saved over a `none` record, a partial-capture
-     record or an absent one: there it adds information.
-  4. `KEPT_NEWER` (writes nothing) when the existing record is `fresh` against
-     the live inputs computed under the lock, **and either** of these holds:
-     - the incoming basis is not fresh;
-     - the unaccounted evidence `U` is not empty. A fresh draft-based summary is
-       never replaced by a basis that did not see that draft.
+**Common output.** Every flow verb exits 0 with exactly one `ACTION:` line, then
+`SAY:<sentence>` lines (fixed sentences from code, percent-encoded like every
+field), then for `show` the saved text as a raw block between
+`SHOW_TEXT_BEGIN:<nonce>` / `SHOW_TEXT_END:<nonce>` (the nonce convention of
+`inputs`), so the shadow prints it verbatim. Exit 2 is kept only for argparse
+errors (a missing or unknown flag). Every store exception (`ReadFailure`,
+`LockBusy`, `WriteError`, and `UsageError` from a draft argument) is caught and
+turned into a decision. `ACTION:stop` means "print the SAY lines; nothing to
+show, nothing was written by this step".
 
-     Otherwise, when both are fresh and `U` is empty, the last writer wins.
-  5. Otherwise the record is written atomically
-     (`atomic_write.atomic_write_text`) and the verb prints `SAVED:<bytes>`.
-     **`U` is carried onto the new record as its observations.** `K` already
-     holds at most one item per kind, so `U` does too. A carried item may be
-     the replaced record's own draft or capture basis, when no observation of
-     that kind superseded it.
+**Task token.** `pwt1|<task_id>|<task_created_at>` (fields percent-encoded),
+with `encode_task_token` / `parse_task_token` next to the existing token
+helpers in `plain_words_store.py`. It is the incarnation the store already uses
+(`(task_id, task_created_at)`), so a reused child number (same id, a new
+`created_at`) gives a different token.
 
-     So replacing a stale record never erases plan evidence. A late `none`
-     save, after a draft-based record went stale, still reads `stale` /
-     `plan_appeared`. A late capture with an older digest, after a newer
-     revision was observed, still reads `stale` / `plan_changed`.
+### `begin <id> --mode show|refresh` — read only
 
-     The incoming basis's own staleness is preserved too: a stale basis is
-     saved and reads stale.
+- No active task file → `ACTION:stop` + the not-active sentence.
+- A task read failure → `ACTION:stop` + what could not be read.
+- Otherwise `TASK:<token>`, `RECORD:<token|->`, `ENTRY:yes|no` (usable entry =
+  a live-incarnation record with text; `record_unreadable` / other incarnation
+  → `no`), and `SCREEN:`:
+  - an externalized plan exists → `draft` (look only for one draft path: the
+    revision-being-drafted check);
+  - `show` mode with an entry built from `file` or `draft` → `none` (code
+    re-hashes those; no capture needed);
+  - otherwise → `plan` (the full ladder: one draft path, else the delimited
+    on-screen plan).
+- `ACTION:continue`.
 
-**`observe <id> --expect-record <token> (--plan-draft <path> | --plan-capture [--partial])`**
-- The shadow reports plan evidence that the filesystem cannot show:
-  - a draft plan visible on the followed screen before it is externalized;
-  - a later screen capture of a screen-only plan.
+### `prepare <id> --mode … --expect-task <T> --expect-record <R|-> [evidence]`
 
-  The capture text arrives on stdin, as in `inputs`.
-- It checks `--expect-record` in this order: `BAD_RECORD:grammar`, then
-  `BAD_RECORD:task`, then `BAD_RECORD:incarnation`.
-- Under the lock it refuses with `OBSERVE_SKIPPED:no_record` when no record of
-  the live incarnation can be read, and with `OBSERVE_SKIPPED:record_changed`
-  unless the stored record's token still equals `--expect-record`. The token
-  changes on every evidence write, clears and confirmations included, so a
-  delayed observe from a stale read is skipped instead of confirming an old
-  capture.
-- **Producer rule (the store cannot check it):** read the record token
-  (`show` or `inputs`) **before** taking the capture or reading the draft that
-  is observed.
-- Then the new item is recorded as evidence. The helper normalizes captures
-  with the capture normalizer below. It never regenerates the text.
-  - A draft with the same path as a `draft` basis → `OBSERVE_UNCHANGED`. Code
-    re-hashes that file anyway.
-  - A complete capture whose digest equals a complete `capture` basis →
-    `OBSERVE_CONFIRMED`. The latest screen look shows the basis is current, so
-    any stored capture observation is cleared. The record is written in both
-    cases, with a new revision, even when there was no observation to clear.
-  - Anything else replaces the stored observation of that kind
-    (`OBSERVED:<kind>`). The verdict table below decides what it means.
+The capture (stdin) is read once and used for both the observation and the
+inputs, so no temp file is needed. In order:
 
-**`show <id>`**
-- Prints `STATE:<fresh|stale|unknown|absent>`.
-- Prints one `REASON:<code>` per established reason. Every reason is kept; the
-  first match does not hide the others.
-- Then `GENERATED_AT:`, `PRODUCER:`, `PLAN_SOURCE:`, `BASIS:`, `RECORD:`, and
-  finally `TEXT:` lines.
+0. **Identity and evidence intake.**
+   - `--expect-task` is parsed (malformed → `stop` + "the task token was not
+     passed back intact; `>t` again") and compared with the live task's
+     incarnation. Different id, or a different `created_at` → `stop` + "the id
+     now names a different task than the one the screen was read for; `>tr`
+     again". No evidence is used and nothing is written.
+   - A `--plan-draft` that is gone, not a `.md` file or a symlink, and an empty
+     capture (`NO_CAPTURE`) → terminal: the readback below (`show` of a usable
+     entry, else `stop`) + "the plan seen on screen could not be read back
+     (<the draft file is gone | the on-screen plan text was empty>); nothing
+     was regenerated — look again with `>tr`". A draft that cannot be reached
+     → the same, naming a read error.
+1. **Plan check** (both modes): no externalized plan, a record exists, its
+   basis is `none` or `capture`, and evidence was given (for a `capture`
+   record: a draft or a capture; for `none`: either) → the `observe` core with
+   `--expect-record` (which itself re-checks the incarnation under the lock).
+   Every outcome other than "recorded" is **terminal**: no inputs, no save.
 
-**`prune <id>`**
-- Called at archival. Mirrors the scratchpad prune: an early exit before the
-  lock when the root is missing, an own-root check, and only regular files are
-  removed.
+   | observe outcome | decision |
+   |---|---|
+   | `OBSERVED:*`, `OBSERVE_CONFIRMED`, `OBSERVE_UNCHANGED` | continue |
+   | `OBSERVE_SKIPPED:record_changed`, or a token `-` while a record now exists | `show` of the winning record + "another description was saved while this one was being prepared; showing that one — `>tr` again to refresh from the current screen" |
+   | `OBSERVE_SKIPPED:no_record` | continue as no entry |
+   | `BAD_RECORD:task` / `incarnation` | `stop` + the different-task sentence |
+   | `BAD_RECORD:grammar` | readback + "the record token was not passed back intact; `>t` again" |
+   | `READ_ERROR`, `LockBusy`, `WriteError` | readback + "the screen evidence could not be recorded (<read error \| lock busy \| write error>); nothing was regenerated — `>tr` again" |
 
-**Read failures (added after the t2524_1 review).** A read that fails is never
-an absence. `inputs` answers `NO_TASK` or `READ_ERROR:<msg>`, with no basis and
-no text. `save` and `observe` answer `READ_ERROR:<msg>` and write nothing (the
-revision is unchanged). A verdict built on a failed read reads `unknown` /
-`read_error`. How this child handles each answer is under "Refusals are
-respected" below; the store's rules are in `aidocs/framework/plain_words_store.md`.
+   "Readback" here and below means: the `show` core; a usable entry →
+   `ACTION:show` with the sentence; no usable entry → `ACTION:stop` with it.
+2. **`show` mode with a usable entry** → never regenerate. Drafting check: an
+   externalized plan + `--plan-draft` → the `inputs` core (read-only);
+   `DRAFT_STATUS:differs` → add "a revised plan is being drafted on the
+   followed screen; refresh is deferred until it is saved — `>tr` again then"
+   (never relabels the entry). → `ACTION:show`.
+3. **`refresh`, or no usable entry** → the `inputs` core with the evidence:
+   - the `BASIS:` it returns is checked against `--expect-task` (id and
+     `created_at`): a mismatch → `stop` + the different-task sentence. This
+     binds the generation inputs, not only the earlier check, to the
+     incarnation the screen was read for;
+   - `NO_TASK` → `stop` (not active); `READ_ERROR` → readback + "nothing was
+     regenerated; `>tr` again once it is readable";
+   - `DRAFT_STATUS:differs` with an entry → `show` + the drafting sentence (no
+     save); without an entry → continue, with the drafting sentence;
+   - `KNOWN_PLAN_UNAVAILABLE:<kind>` with an entry → `show` + "the plan this
+     description was built from is not visible from here, so the saved
+     description is kept. Bring the plan back on screen, or wait until it is
+     saved to a file, and `>tr` again";
+   - otherwise `ACTION:generate`: `BASIS:`, `PLAN_SOURCE:` (+ `PLAN_CAPTURE:`),
+     SAY lines (plan-source sentence; drafting sentence when set), then the
+     `inputs` `TASK_TEXT` / `PLAN_TEXT` blocks unchanged.
 
-## Saved text layout (decided 2026-12-17, after the parent plan was approved)
+### `finish <id> --expect-task <T> --basis <token> --producer shadow|sitrep [--agent s] [--plan-draft <p>] [--attempt 1|2]`
 
-Why: a GPT-6.3 Astra shadow, following the current `task-summarize.md`,
-produced a `## Task 2524 — …` heading, its own labels, bullets and a `———`
-separator. Once cached, that text is shown as plain text on the board, in
-trails and in the minimonitor: the `##` would appear literally, and the layout
-would differ with each agent. The same run also left out the required
-plan-source line, and its approach paragraph listed the task split instead of
-the approach.
+Text on stdin. **Identity first, from the task token, never from the basis:**
+`--expect-task` is parsed (malformed → `stop` + the token sentence) and
+compared with the live incarnation (different → `stop` + the different-task
+sentence, nothing saved). When the basis parses, its id and `created_at` must
+also equal the task token's (else `stop`, different task). Then the `save` core
+(which re-checks the basis's task id and incarnation under the lock), then
+**always** a readback (the `show` core) for the decision — the readback rule is
+code:
+- `finish` prints `SAVE_RESULT:<the store's answer>` (`SAVED:<bytes>`,
+  `KEPT_NEWER`, `LOCK_BUSY`, …; `-` when no save ran, e.g. an identity stop)
+  right after its `ACTION:` line, for diagnosis and for the live smoke. It is
+  informational: the shadow routes on `ACTION:` only.
+- `SAVED` → `show`. `KEPT_NEWER` → `show` + "another description written
+  meanwhile was kept". `KEPT_COMPLETE` → `show` + "the plan is only partly
+  visible, so the description built from the complete plan is kept. Bring the
+  whole plan on screen, or wait until it is saved, and `>tr` again".
+- `ARCHIVED` → `stop` (not active). `BAD_BASIS:task|incarnation` → `stop` (the
+  different-task sentence). No generated text is printed for these.
+- Fixable by the writer — `BAD_TEXT:*`, `TOO_LARGE`, `EMPTY`,
+  `BAD_BASIS:grammar`: attempt 1 → `ACTION:retry` +
+  `RETRY:layout|too_long|empty|basis` + one SAY naming what to fix; attempt 2
+  of `BAD_TEXT` / `TOO_LARGE` / `EMPTY` → treated as a save failure.
+- `BAD_BASIS:grammar` on attempt 2 → `stop` + "the basis was not passed back
+  intact twice, so nothing was saved; `>tr` again": no generated text, because
+  a token that does not parse cannot bind the text to the inputs it was
+  written from.
+- Save failures — `LOCK_BUSY` ("lock busy"), `WRITE_ERROR` ("write error"),
+  `READ_ERROR` ("read error"), and the attempt-2 text cases ("layout", "too
+  long", "empty"): the readback decides, and it distinguishes three results:
+  - a usable entry → `show` + "the new description could not be saved
+    (<reason>)";
+  - **confirmed absent** (`STATE:absent`, the read succeeded) →
+    `ACTION:show_unsaved` + `UNSAVED:<reason>` + `READBACK:absent` + "Not
+    saved — <reason>; the next `>t` will try again" + the plan-source sentence;
+  - **readback unavailable** (the `show` core failed, or reads `unknown` with
+    `read_error` / `record_unreadable` and no text) → `ACTION:show_unsaved` +
+    `UNSAVED:<reason>` + `READBACK:unavailable` + "Could not check whether this
+    was saved (<reason>); `>t` again to see what is stored".
 
-The stored text has exactly this layout:
+  In both `show_unsaved` cases the shadow prints its own text under the
+  sentence; these are the only cases where generated text is printed. The
+  readback also re-checks the task is still active and the same incarnation as
+  the task token: not active → `stop` (not active); another incarnation →
+  `stop` (different task).
+- `--plan-draft` (the same path given to `prepare`) re-runs the drafting check,
+  so the drafting sentence also follows a no-entry save. A draft that is gone
+  by then only drops that sentence.
+
+### `readback <id> --expect-task <T> [--had-text]` — read only, the recovery verb
+
+Used only after a `begin` that answered `ACTION:continue` with a task token,
+when a later verb (`prepare` / `finish`) printed no `ACTION:` line (a crash, a
+lost response after a save that may have succeeded). Never writes. Without a
+task token there is no identity to check, so recovery is not attempted.
+- Task not active → `stop` (not active). Incarnation ≠ `--expect-task` (or the
+  token malformed) → `stop` (different task). The shadow's text is then not
+  printed: it may describe another task.
+- A usable entry → `ACTION:show` + "the store's answer was lost; this is what is
+  stored now" — so a save that went through, or another writer's entry, is
+  preferred over the shadow's own text.
+- Confirmed absent and `--had-text` → `show_unsaved` / `READBACK:absent` /
+  "Not saved — no answer from the store; the next `>t` will try again".
+- Readback unavailable and `--had-text` → `show_unsaved` /
+  `READBACK:unavailable` / "Could not check whether this was saved …".
+- Without `--had-text` (no description was written yet) → `stop` with the same
+  sentences, minus the text.
+
+### Fixed sentences live in code
+
+New in `plain_words_store.py` (where t2524_3's plan puts its wording helper):
+`describe_state(state, reasons)` and `describe_source(kind, capture)` — e.g.
+`stale` → "out of date", `unknown` → "cannot be checked", `task_changed` → "the
+task description changed since it was written", `plan_appeared` → "a plan has
+appeared since", `plan_source_gone` → "the plan this was based on no longer
+exists, so whether this is still current cannot be checked", `capture` → "the
+plan as shown on the followed screen (possibly partial)". The flow verbs emit
+them as SAY lines; board, trails and minimonitor reuse the same functions
+(notes to t2524_3 / t2524_4).
+
+## Reuse, not duplication
+
+- Split each store verb into a **core** that takes its stdin text as a
+  parameter, returns its output lines and raises the store's exceptions, plus a
+  thin printing wrapper with the current CLI behaviour: `_inputs_lines`,
+  `_observe_lines`, `_save_lines`, `_show_lines`. `cmd_*` and `main()` keep
+  their exact output; the 75 existing store tests are the characterization.
+  `_resolve_draft_arg` stays as it is (the CLI's exit-2 contract for `inputs` /
+  `observe` is unchanged); the flow catches its `UsageError` / `ReadFailure`.
+- `lib/plain_words_flow.py` composes only those cores plus `Live`,
+  `live_record` and `record_verdict`; it makes no staleness, evidence or refusal
+  decision of its own — those stay in the store. Its own logic is the routing
+  tables above.
+- `main()` in `plain_words_store.py` dispatches `begin` / `prepare` / `finish`
+  / `readback` to the flow module (lazy import, so the board's import of the
+  store is unaffected). The flow module imports the store as
+  `plain_words_store` and never relies on `__main__` identity (the CLI runs the
+  store as `__main__`; the flow catches the exception classes of the module it
+  calls).
+
+## The shadow procedure (`task-summarize.md`, rewritten, short)
+
+Keeps the header (what `>t` is, never unprompted, not a concern producer, only
+§1 and §6 source selection of `round-preamble.md`, audience, advisory-only).
+Then:
+1. Resolve the task id (Step 2 rules, degrade as today). `>t` → `--mode show`,
+   `>tr` → `--mode refresh`.
+2. `begin`. `ACTION:stop` → print its SAY lines and stop. **No `ACTION:` line,
+   or no valid `TASK:` line** → say the description store could not be reached
+   and stop (no recovery call, no description). Keep `TASK:` and `RECORD:`.
+3. Look at the screen **only as `SCREEN:` asks**, with the `round-preamble.md`
+   §6 rungs: `plan` → exactly one distinct `~/.claude/plans/<name>.md` path on
+   the deep capture → `--plan-draft <absolute path>`; else the widened,
+   delimited on-screen plan with the heading check → `--plan-capture` (+
+   `--partial` when the check fails), segment on stdin; nothing → no flag.
+   `draft` → only the draft-path look. `none` → no capture.
+4. `prepare` with that flag, `--expect-task '<TASK>'` and
+   `--expect-record '<RECORD>'`.
+5. `ACTION:generate` → write the description **only** from the returned task
+   and plan text, in the saved layout, then `finish` with `--expect-task
+   '<TASK>'`, `--basis '<BASIS>'` verbatim, `--producer shadow`, the same `--plan-draft` if one was used, and
+   the text in a quoted heredoc. `ACTION:retry` → fix what its SAY names and
+   `finish` once more with `--attempt 2`.
+6. **No `ACTION:` line from `prepare` or `finish`** → run `readback <id>
+   --expect-task '<TASK>'` (add `--had-text` once you have written a description) and follow
+   its decision instead. Never print your own text on your own judgement: only
+   a `show_unsaved` decision prints it.
+7. Print: the SAY lines in order, then the saved text block verbatim (or, for
+   `show_unsaved` only, your own text), then the live `Progress:` paragraph
+   (planned / partly done / nearly done / unclear, from the plan's progress
+   marks and the screen), then one offers line (`>tr` to refresh, `>px`, `>pd`,
+   `>pc`, `>pa`). If `readback` also prints no `ACTION:` line, say only that
+   the store could not be reached, and print no description.
+
+**Saved text layout** (decided 2026-12-17; stated in the procedure's writing
+rules, replacing "a few short paragraphs"):
 
 ```
 Goal: <what this is trying to achieve, and why it is worth doing>
@@ -173,316 +294,237 @@ What changes: <the visible difference for someone using it>
 Approach: <how the agent means to get there, as steps a non-expert can picture>
 ```
 
-- One paragraph per label, labels exactly as above, one blank line between
-  paragraphs. `Approach:` only when a plan was found.
-- No headings, no bold/italic markers, no bullets, no code fences, no
-  separators, no hard line wrapping.
-- The shadow's printed answer is: the plan-source line (live) → the saved text
-  as read back by `show` (with its state and reasons) → the progress paragraph
-  (`Progress:`, live) → the follow-up offers line (live). Only the saved text
-  is stored.
-- `save` refuses a heading or a fence (`BAD_TEXT`). On `BAD_TEXT`, rewrite the
-  text once in the layout and save again; if it is refused again, follow the
-  unsaved-fallback rule ("Not saved — layout").
-- `task-summarize.md` step 3 and step 4 are rewritten to state this layout
-  (replacing "a few short paragraphs"), and step 2's plan-source line stays a
-  required, separate, live line.
+One paragraph per label, one blank line between, `Approach:` only with a plan,
+no headings, emphasis markers, bullets, fences, separators or hard wrapping.
+The plan-source line, `Progress:` and the offers are printed live and never
+stored. (Background: a GPT-6.3 Astra shadow produced a `## Task …` heading,
+bullets and its own labels, and omitted the plan-source line.)
 
-## Implementation
+## Implementation steps
 
+1. **Store cores** (`.aitask-scripts/lib/plain_words_store.py`): split
+   `cmd_inputs`, `cmd_observe`, `cmd_save`, `cmd_show` into line-returning
+   cores (stdin text as a parameter) + printing wrappers; add the task token
+   helpers and `describe_state()` / `describe_source()`; dispatch the four new
+   verbs from `build_parser()` / `main()`. Run `tests/test_plain_words_store.py`
+   before and after: same result.
+2. **Flow module** `.aitask-scripts/lib/plain_words_flow.py`: `cmd_begin`,
+   `cmd_prepare`, `cmd_finish`, `cmd_readback` per the routing above, each a
+   composition of the cores. Update the verb list in `aitask_plain_words.sh`'s
+   header.
+3. **Tests** `tests/test_plain_words_flow.py`, reusing `Project` and the
+   fixtures of `tests/test_plain_words_store.py` (imported, not copied),
+   driving the CLI. One case per routing row:
+   - begin: the `SCREEN:` table (file plan → `draft`; show + file/draft entry →
+     `none`; else `plan`); not-active → `stop`; `TASK:` changes when a child
+     is recreated with a new `created_at`;
+   - first `>t` → generate → finish → `show`, `PRODUCER:shadow`; second `>t`
+     → `show`, record byte-identical, no generate;
+   - **reused child between begin and prepare**, no initial record: begin on
+     t1_2 (created A) → task recreated (created B) → `prepare` with the A token
+     and a capture → `stop` (different task), store absent, nothing generated.
+     Same with an initial record (observe path). The two checks are separate
+     functions in the flow module (`_check_intake_identity`,
+     `_check_basis_identity`); both stay in production. Isolation controls,
+     test-only `mock.patch`: with the intake check patched to pass, the basis
+     check still stops the recreated task (each check is sufficient on its
+     own); only with **both** patched does the sequence reach `generate`
+     (the fixture really is a reused child);
+   - **the second identity check** (the `BASIS` of the inputs): an in-process
+     test calls `plain_words_flow.cmd_prepare` with `unittest.mock.patch` on
+     `plain_words_store._inputs_lines`, whose side effect recreates the task
+     file with a new `created_at` and then delegates to the real core. The
+     intake check passes (the task still reads A), the inputs read B → `stop`
+     (different task), nothing generated. Test-only substitution; no hook in
+     the production code;
+   - `finish` prints `SAVE_RESULT:` with the store's answer in every case
+     above (`SAVED:<n>`, `KEPT_NEWER`, `LOCK_BUSY`, `-` for an identity stop);
+   - direct capture refresh C1 → C2: `prepare` observes before inputs; finish
+     is `SAVED`, fresh, no `KEPT_NEWER` (control: inputs + save without the
+     observe answers `KEPT_NEWER`);
+   - another writer wins: T0 read; the other writer observes C3 and saves;
+     `prepare` with T0 + C2 → `show` of the C3 record with the record-changed
+     sentence, record byte-identical, no C2 observation;
+   - **prepare failures**: the lock held (fcntl in the test) during a plan
+     check on an existing record → `show` + "could not be recorded (lock
+     busy)", record byte-identical, no inputs. With **no record** the lock does
+     not touch `prepare` (no observe runs): it reaches `generate`, and the
+     following `finish` meets the lock → `show_unsaved` / `lock busy` /
+     `READBACK:absent`; a `--plan-draft` deleted between begin and prepare, with and
+     without a record → terminal readback with the draft-gone sentence, exit
+     0, no write; an empty capture → the same with the empty-text sentence; an
+     unreachable draft → read-error sentence;
+   - capture recovery through show mode (changed → stale; restored →
+     `OBSERVE_CONFIRMED` → fresh; partial → unknown → recovered);
+   - drafting: cached `none` entry and cached `file` entry → `show` with the
+     drafting sentence and no write, in both modes; no entry → generate + the
+     sentence after finish; `DRAFT_STATUS:same` control → no sentence;
+   - `KNOWN_PLAN_UNAVAILABLE` keep (scrolled-out capture; missing draft); the
+     `plan_source_gone` sentence;
+   - partial refresh kept (`KEPT_COMPLETE` sentence, record byte-identical);
+   - readback agreement: task edited between prepare and finish → `show`
+     reads out of date with the task-changed sentence;
+   - first-save failures: lock held → `show_unsaved` / `lock busy` /
+     `READBACK:absent`; read-only store → `write error`; with an existing
+     entry → `show` + "could not be saved"; a store that cannot be read at
+     readback (unsearchable store dir) → `READBACK:unavailable`;
+   - archived between prepare and finish → `stop`, no text;
+   - `BAD_TEXT:heading` → `retry` / `layout`, attempt 2 → `show_unsaved`;
+     `BAD_BASIS:grammar` → `retry` / `basis`, attempt 2 → `stop` with no text;
+     `BAD_BASIS:task` → `stop`; a basis whose incarnation differs from
+     `--expect-task` → `stop`; a malformed `--expect-task` → `stop`;
+   - **lost finish output**: finish run, its stdout discarded, then `readback
+     --had-text` → `show` of the saved record (not `show_unsaved`); the same
+     where an existing entry was kept (`KEPT_NEWER`) → `show` of it; confirmed
+     absent → `show_unsaved` / `READBACK:absent`; unreadable store →
+     `READBACK:unavailable`; task archived → `stop`; child recreated →
+     `stop`; without `--had-text` → `stop` with no text;
+   - `READ_ERROR` routes (unreadable plan dir) for prepare and finish;
+   - no `ACTION:` from `begin` has no recovery: asserted in the render test
+     (step 6), since it is procedure text;
+   - output shape: every flow verb prints exactly one `ACTION:` and exits 0
+     for every case above (argparse errors only exit 2); the `SHOW_TEXT` block
+     equals the saved text byte for byte.
+4. **Shadow procedure** `.claude/skills/aitask-shadow/task-summarize.md`
+   rewritten as above (no mention of the workflow phase near refusal wording:
+   `tests/test_shadow_phase_advisory.sh` sweeps this file).
+5. **`.claude/skills/aitask-shadow/SKILL.md.j2`**: update the `>t` bullet
+   (prints the saved description when there is one, saves the first one, shown
+   out of date when its inputs changed); add a `>tr` bullet right after it
+   ("**Refresh the plain-words description**" → `task-summarize.md` in refresh
+   mode; never unprompted). The shortcode rule registers only codes that open a
+   bullet.
+6. **Render test** `tests/test_skill_render_aitask_shadow.sh`: `` `>tr` `` in
+   Test 2s's `SHORTCODES`; a Test 2pw (like Test 2t) pinning the procedure's
+   load-bearing lines: the three verbs in order, "only as `SCREEN:` asks",
+   `--expect-task` and `--expect-record`, "only from the returned task and plan
+   text", the `readback` recovery rule ("Never print your own text on your own
+   judgement") and its limit (no valid `TASK:` from `begin` → stop, no
+   recovery), the three layout labels, `--attempt 2`, and the `>tr` bullet.
+   Regenerate `tests/golden/skills/aitask-shadow/SKILL-{default,fast,remote}-claude.md`
+   (command in `aidocs/framework/skill_authoring_conventions.md`), review the
+   diff (only the `>t`/`>tr` bullets), re-render claude / codex / opencode, run
+   `aitask_skill_verify.sh`.
+7. **Docs**: `aidocs/framework/plain_words_store.md` — a "Producer flow"
+   section (the four verbs, the task token, the routing tables, the SAY
+   contract, the cores split) and the describe helpers under the library API;
+   `aidocs/framework/shadow_agent.md` — the `task-summarize.md` bullet
+   (store-backed, `>tr`, orchestration in the helper) and `>tr` in the
+   shortcode list; website `docs/skills/aitask-shadow.md` (a `>tr` row, the
+   never-offered list, the rewritten "The task in plain words" section) and
+   `docs/workflows/shadow-agent.md` (`>tr`). Run `python3 check_links.py --build`.
+8. **Notes** (`./ait note`, after the commit, so the SHA is real): t2524_3 and
+   t2524_4 — `describe_state()` / `describe_source()` exist in the store
+   library; use them for the stale mark. t2524_5 — the fixture-driven items of
+   the t2524_2 checklist are now automated in `tests/test_plain_words_flow.py`;
+   the live items still need the agents.
+9. Step 9 (Post-Implementation) for commit, archival and merge.
 
-Rewrite `task-summarize.md`. Every branch starts by resolving the task id and
-running `show`.
+### Post-phase (risk mitigations)
 
-**Readback rule.** What the shadow prints as the description, its state and its
-reasons comes from a `show` run **after** the last write attempt: a `save` (any
-outcome) or an `observe` (any outcome). It never announces a verdict it
-inferred from its own request. So:
-- a stale basis saved as stale is reported as out of date;
-- a lost `KEPT_NEWER` race shows the winning text;
-- an `OBSERVE_SKIPPED:record_changed` shows whatever the other writer left.
+1. [codex_live_save_smoke] At the Step 8 review, before the commit, ask the
+   user to open a Codex shadow (`e` in the minimonitor, the default
+   `codex/gpt6_2_sol`) on an agent pane working a task `<id>` that **has an
+   externalized plan** and no entry (`./.aitask-scripts/aitask_plain_words.sh
+   show <id>` → `STATE:absent`; `begin <id> --mode show` → `SCREEN:draft`).
+   With an externalized plan no plan check (observe) runs, so `RECORD:` can
+   change only through a save — an observation cannot rotate it (cf.
+   `test_noop_confirmation_rotates_revision`). Keep no draft path on the
+   followed screen during the run. The user types `>t`, `>t` again, then `>tr`;
+   after each, run `show <id>` and check:
+   - first `>t`: a record exists, `PRODUCER:shadow`, `PLAN_SOURCE:file`,
+     `TEXT:` lines starting `Goal:` / `What changes:` / `Approach:`, no `#`
+     line, no `**`, no bullet; the shadow's tool output shows a `finish` call
+     answering `ACTION:show` with `SAVE_RESULT:SAVED:<n>`;
+   - second `>t`: `RECORD:` and the record file byte-identical, and the shadow
+     made no `finish` call; it printed the saved text with a plan-source line
+     and a `Progress:` paragraph;
+   - `>tr`: the shadow's `finish` answered `SAVE_RESULT:SAVED:<n>`, and
+     independently `show` reports a changed `RECORD:` and `STATE:fresh`.
 
-This is what keeps the shadow agreeing with the board.
-
-**Unsaved fallback.** This is the one case where the shadow prints its own
-generated text. All three conditions must hold:
-- generation succeeded;
-- `save` failed **transiently**: exit 3 `LOCK_BUSY`, exit 4 write error,
-  `READ_ERROR:<msg>` (a read the store's decision needs failed; nothing was
-  written), `TOO_LARGE` after one shortened retry, or no structured output;
-- the readback `show` has **no usable entry**: `absent`, or `unknown` with
-  `record_unreadable` / `read_error`.
-
-The shadow then prints the generated explanation under a clear
-"**Not saved** — `<reason>`; the next `>t` will try again" label and reports the
-failure. When the readback has a usable record, the readback rule still
-applies, with one line saying the new save failed.
-
-**Refusals are respected, never bypassed:**
-- `ARCHIVED`: say the task was archived and the description was not kept.
-- `BAD_BASIS:task` / `BAD_BASIS:incarnation`, and `observe`'s
-  `BAD_RECORD:task` / `BAD_RECORD:incarnation`: say the id now names a different
-  task, print no generated text (it may describe another incarnation), and
-  offer `>tr`.
-- `KEPT_COMPLETE`: handled like `KEPT_NEWER`. Show the kept record (readback
-  rule), plus one line: "the plan is only partly visible, so the description
-  built from the complete plan is kept. Bring the whole plan on screen, or
-  wait until it is saved, and `>tr` again".
-- `OBSERVE_SKIPPED:no_record`: there is no entry, so the no-entry path below
-  applies.
-- **Read failures are never material and never success.** `inputs` answering
-  `NO_TASK` or `READ_ERROR:<msg>` gives no basis and no text: nothing is
-  generated from it and `save` is not called. `NO_TASK` is handled like
-  `ARCHIVED`. On `READ_ERROR`, read back with `show` and print the entry if
-  there is one, with one line naming what could not be read ("nothing was
-  regenerated; `>tr` again once it is readable"), or with no entry say only
-  that. `save` answering `READ_ERROR` wrote nothing: it is not a completed
-  save. The readback rule applies, and the unsaved fallback above when there
-  is no usable entry. `observe` answering `READ_ERROR` wrote nothing (the
-  revision is unchanged). End the attempt as for
-  `OBSERVE_SKIPPED:record_changed`: no `inputs` / `save` on `>tr`, read back,
-  and name what could not be read.
-
-- **Any existing entry, whatever its state (fresh, stale or unknown):**
-  - **Plan check.** Run this when no externalized plan exists and the recorded
-    plan source is `none` or `capture`, or the record carries a capture
-    observation. **First read the record token**: the `RECORD:` line of the
-    `show` that runs **before** the ladder takes its capture or reads its
-    draft (evidence gathered before that read could predate an observation the
-    token already includes). Then run the existing plan-source ladder
-    (`round-preamble.md` §6): exactly one draft path on the deep capture, else
-    the delimited on-screen plan. Then call `observe --expect-record <RECORD>`
-    when the ladder found:
-    - any plan, for a `none` record;
-    - a draft file, for a `capture` record;
-    - a delimited capture, for a `capture` record. It goes on stdin, plus
-      `--partial` when the heading check failed. The helper compares it with
-      the stored capture: confirmed, unchanged, changed or unverifiable.
-      `OBSERVE_CONFIRMED` is how a record recovers once the original complete
-      plan is seen again after a changed or partial observation.
-
-    A `draft` record needs no check: code re-hashes its file. When the ladder
-    finds nothing, call nothing. A failed lookup is not evidence.
-  - Never regenerate here.
-  - Then run `show` again (readback rule) and print its text with its state and
-    reasons. `plan_source_gone` reads as: "the plan this was based on no longer
-    exists, so whether this is still current cannot be checked".
-  - Add the live progress paragraph and offer `>tr`.
-- **No entry, or `>tr`:**
-  - **One capture for both calls.** When the ladder's result is a delimited
-    capture (rung 3), write it once to a temporary file (`mktemp`), and pipe
-    that same file into `observe` and into `inputs`. The observation and the
-    generation then describe the same bytes. Remove the file at the end.
-  - **On `>tr` for an existing entry, run the plan check above first**,
-    whatever the entry's state, exactly as an ordinary `>t` would. This
-    matters for a screen-only plan revised from C1 to C2 followed by a direct
-    `>tr`: the C1 record still reads `fresh`, and without the observation a C2
-    save would be answered `KEPT_NEWER`. Observing C2 first makes
-    `K = {C2}`, which the C2 save then accounts for.
-    - On `OBSERVE_SKIPPED:record_changed`, another writer saved after this
-      shadow read the record. **End this refresh attempt.** Do not retry
-      `observe`, and do not run `inputs` or `save`: this shadow's capture may
-      be older than the record that won, and retrying it would mark the winner
-      stale and let an older description overwrite it.
-    - Run `show`, then print the winning record's text, state and reasons
-      (readback rule), with one line: "another description was saved while
-      this one was being prepared; showing that one — `>tr` again to refresh
-      from the current screen".
-    - Add the live progress paragraph and stop.
-  - Then run `inputs`, with the plan-source flag from the ladder.
-  - Rung 1 needs no flag (`file`).
-  - Rung 2 passes `--plan-draft <path>`.
-  - Rung 3 pipes the delimited capture segment on stdin with `--plan-capture`,
-    plus `--partial` when the heading check failed.
-  - **The ladder found nothing:** pass no flag. `inputs` reuses a known draft
-    that still exists (`known=yes`).
-  - **A revision is being drafted (targeted check in `task-summarize.md`):**
-    when the ladder reached rung 2 (exactly one draft path) and `inputs
-    --plan-draft <path>` answers `PLAN_SOURCE:file` with
-    `DRAFT_STATUS:differs`, the saved plan is being revised on screen.
-    `DRAFT_STATUS` compares the live draft with the saved file only; it says
-    nothing about what an existing entry was built from, so **it never
-    relabels the entry**.
-    - Existing entry: print it under the source and the state `show` reports,
-      unchanged (for example `PLAN_SOURCE:none` / `stale` / `plan_appeared`).
-      Add a **separate** warning line: "a revised plan is being drafted on the
-      followed screen; refresh is deferred until it is saved — `>tr` again
-      then". On `>tr`, **defer**: do not regenerate and do not save.
-    - No entry: generate and save from the `inputs` bytes (the saved plan,
-      which the board and the monitor track). The new record's source is
-      `file`, so printing it as `show` reports it is accurate. Add the same
-      separate warning.
-
-    Only this check is added: the store's source precedence is unchanged, and
-    no draft is tracked between calls.
-  - **`inputs` reports `KNOWN_PLAN_UNAVAILABLE:<kind>` while an entry exists:**
-    the plan the saved description was built from cannot be re-read (a capture
-    that scrolled away, or a draft that is gone). **Do not regenerate and do
-    not save.** Keep the existing explanation:
-    - run `show`, print its text, state and reasons (readback rule);
-    - add one line: "the plan this description was built from is not visible
-      from here, so the saved description is kept. Bring the plan back on
-      screen, or wait until it is saved to a file, and `>tr` again";
-    - add the live progress paragraph.
-
-  Otherwise, write the paragraphs from that output only, then `save --basis`.
-  - Whatever the result (`SAVED`, `KEPT_NEWER`, a refusal), run `show` and
-    print **its** text, state and reasons (readback rule). Name a `KEPT_NEWER`
-    in one line ("another description written meanwhile was kept").
-  - Then add the live progress paragraph.
-
-Other changes in this child:
-- Add `>tr` to the SKILL.md.j2 shortcode list. (`>tr` is free; two-letter codes
-  already sit beside one-letter ones, as with `>q`/`>qd`.)
-- Re-render the variants for **claude, codex and opencode**
-  (`aitask_skill_render.sh`). Regenerate the shadow goldens under
-  `tests/golden/` and run `aitask_skill_verify.sh`.
-- Update `shadow_agent.md` and the website shadow docs.
-- **Live acceptance under the actual default config:**
-  - a Codex shadow via `e`: the first `>t` saves, the second `>t` prints the
-    saved text, and `>tr` regenerates;
-  - the same with a Claude shadow chosen via `E`.
-
-  If the Codex run cannot save (sandbox or allowlist), the board, trails and
-  minimonitor hints name the `E` → Claude route, and a follow-up task is
-  created for the Codex gap.
-
-Files:
-- `.claude/skills/aitask-shadow/task-summarize.md` — the procedure above. Keep
-  the existing "plain words" style rules and the live progress paragraph; the
-  saved text holds only goal, visible change and approach.
-- `.claude/skills/aitask-shadow/SKILL.md.j2` — `>tr` in the shortcode list.
-- `.claude/skills/aitask-shadow/round-preamble.md` §6 — read only; the plan
-  ladder is reused, not changed. If the procedure needs the capture written
-  to a file, do it in `task-summarize.md`.
-- Rendered variants, goldens (`tests/golden/procs/aitask-shadow/`,
-  `tests/golden/skills/aitask-shadow/`), `aitask_skill_verify.sh` — follow
-  "Regenerate goldens after any `.md.j2` or closure edit" in
-  `aidocs/framework/skill_authoring_conventions.md`.
-- `aidocs/framework/shadow_agent.md`; website shadow docs listing `>t`.
+   Record the outcome in Final Implementation Notes. If the Codex shadow cannot
+   save (sandbox, approval, the heredoc on stdin), note the exact refusal, keep
+   the `E` → Claude route as the documented fallback, and create a follow-up
+   task for the Codex gap.
 
 ## Verification
 
-- `aitask_skill_verify.sh` and the regenerated goldens for all three agents;
-- the live runs under Codex (`e`) and Claude (`E`) described in child 2;
-- a no-plan record, then a draft appears on the followed screen, then `>t`
-  reports it out of date and `aitask_plain_words.sh show <id>` returns
-  `stale` with `plan_appeared`. This checks the shared reader verdict, not a
-  TUI;
-- a followed agent whose plan exists only on screen: `>tr` saves a
-  description whose approach paragraph reflects that plan, with
-  `PLAN_SOURCE:capture`. Then revise one step of that on-screen plan; the
-  next `>t` reports `plan_changed`, and `show` agrees;
-- **readback agreement:**
-  - edit the task file between `inputs` and `save` during a `>tr`: the shadow
-    prints the saved text as out of date (`task_changed`), and `show`
-    reports the same;
-  - change the record between the shadow's `show` and its `observe` (another
-    writer saves first): the shadow reports `OBSERVE_SKIPPED` and prints the
-    other writer's state, not "a plan appeared". Fixture-driven: two
-    sequential CLI calls, no live race needed;
-- **first-save failure:** on a task with no entry, hold the per-task lock
-  (`flock .aitask-plainwords/.locks/<id>.lock sleep 60` in another pane)
-  during `>t`. The shadow prints the explanation labelled "Not saved —
-  lock busy", and a following `>t` without the lock saves it. Repeat with the
-  store dir made read-only (`chmod a-w`): the label reads "write error";
-- **refusal respected:** a `>tr` on a task archived between `inputs` and
-  `save` prints the archived message and no generated text;
-- **capture recovery end to end through ordinary `>t` requests:** a
-  followed agent with a screen-only plan:
-  1. `>tr` saves it as a complete capture, then `show` returns `fresh`.
-  2. Revise one step on screen, then `>t` returns `stale` / `plan_changed`.
-  3. Restore the original plan text on screen, then `>t` reports
-     `OBSERVE_CONFIRMED`, and `show` returns `fresh`.
+Automated, in this child:
+- `python3 -m pytest tests/test_plain_words_store.py tests/test_plain_words_flow.py`
+  (store suite unchanged by the cores split; the flow suite above),
+  `bash tests/test_archive_plain_words_prune.sh`;
+- `bash tests/test_skill_render_aitask_shadow.sh`,
+  `bash tests/test_shadow_phase_advisory.sh`,
+  `./.aitask-scripts/aitask_skill_verify.sh`, `tests/test_shadow_q_harness.py`,
+  `tests/test_shadow_scan_sessions.py`, `tests/test_helper_whitelist_coverage.sh`;
+- shellcheck on `aitask_plain_words.sh`, pyflakes on both modules;
+- `python3 check_links.py --build` in `website/`.
 
-  Repeat with step 2 producing a partial capture (shrink the scroll window so
-  the heading check fails): `unknown` / `plan_unverifiable`, then step 3
-  recovers to `fresh`;
-- **revised capture refresh:** after step 2 above (`stale` /
-  `plan_changed`), `>tr` with the revised plan on screen saves from it. `show`
-  returns `fresh`, with no leftover observation;
-- **direct capture refresh (no intervening `>t`):**
-  1. `>tr` saves a screen-only plan C1, and `show` returns `fresh`.
-  2. Revise one step on screen (C2).
-  3. Immediately `>tr`, with no `>t` in between.
+Live, owned by t2524_5 (its checklist keeps each item; the fixture-driven ones
+are now also automated): the Codex (`e`) and Claude (`E`) runs — first `>t`
+saves, second prints the saved text, `>tr` regenerates, the saved layout has
+the three labels and no Markdown, the plan-source line and `Progress:` are
+printed but not stored; a draft appearing on a real followed screen; a
+screen-only plan saved, revised and restored through a real capture; a
+scrolled-out plan; the held-lock and read-only-store runs as seen through the
+shadow's printed answer. If the Codex run cannot save, the board, trails and
+minimonitor hints name the `E` → Claude route and a follow-up task covers the
+Codex gap.
 
-  The shadow observes C2 first, then saves. The new description reflects C2,
-  and `show` returns `fresh`, with no leftover observation and no
-  `KEPT_NEWER`;
-- **another writer wins during a direct refresh** (fixture-driven:
-  sequential CLI calls standing in for the two writers, no live race
-  needed):
-  1. a fresh C1 record exists;
-  2. the shadow's `>tr` reads `show` (record token T0 of the C1 record) and
-     captures C2;
-  3. another writer then follows the same direct-refresh path: it runs
-     `observe` C3 with T0, then saves a C3-based record. The
-     fixture asserts `show` returns `fresh` with basis C3 before going on.
-     Without that observe, the C3 save would itself get `KEPT_NEWER`;
-  4. the shadow's `observe` C2 `--expect-record` T0 gets
-     `OBSERVE_SKIPPED:record_changed`.
+## Plan review (2026-12-21) — concerns verified and addressed
 
-  The shadow runs no further `observe`, `inputs` or `save`. It prints the
-  C3 record. `show` returns the C3 record, byte-identical and `fresh`, with
-  no C2 observation on it;
-- **revision being drafted (fixtures with both plans: an externalized plan
-  and a differing draft on the followed screen):**
-  - a cached `PLAN_SOURCE:none` entry: `>t` and `>tr` print it with source
-    `none` and the state `show` reports, never "based on the saved plan". The
-    separate "revised plan is being drafted" warning is present, `>tr` saves
-    nothing, and `show` is byte-identical;
-  - a cached `file` entry: the same deferral and warning, with source `file`;
-  - no entry: `>t` saves from the saved plan (`PLAN_SOURCE:file`) and prints
-    the warning;
-  - control, `DRAFT_STATUS:same` (the draft equals the saved plan): no
-    warning, and `>tr` saves normally;
-- **partial refresh kept:** a fresh complete-capture record, then a partial
-  capture on screen and `>tr`: the plan check observes it (`unknown` /
-  `plan_unverifiable`), `save` answers `KEPT_COMPLETE`, and the shadow prints
-  the kept record with the "only partly visible" line. `show` is
-  byte-identical;
-- **scrolled-out plan:** after step 1 above, scroll the plan out of the
-  capture window (enough later output), then `>tr`. The ladder finds nothing,
-  and `inputs` reports `KNOWN_PLAN_UNAVAILABLE:capture`. The shadow keeps the
-  saved description, prints it with the "not visible from here" line, and
-  saves nothing. `show` still returns `fresh`, with the record
-  byte-identical;
-- **missing draft through the shadow entry point:**
-  1. a draft-based record;
-  2. the draft file is deleted;
-  3. a `none` save through the CLI, standing in for sitrep, carries it;
-  4. `>t` prints the text as `unknown` / `plan_source_gone`;
-  5. `>tr` with no plan on screen keeps it, with `KNOWN_PLAN_UNAVAILABLE`;
-  6. `>tr` with a new draft on screen saves from that draft, and `show`
-     returns `fresh`.
+1. *Missing action fallback* (valid: the earlier step 6 printed the shadow's
+   own text with no readback). → the read-only `readback` verb; own text only
+   on a `show_unsaved` decision; absent vs unavailable distinguished in
+   `finish` and `readback`; lost-output tests after a save and with an entry.
+2. *Begin task identity* (valid: `RECORD:-` carries no incarnation, and a
+   skipped observe validated nothing). → `TASK:` token from `begin`,
+   `--expect-task` checked at intake and against the `BASIS` of the inputs used
+   for generation; reused-child fixtures with and without a record.
+3. *Prepare error routing* (valid: `_resolve_draft_arg` raises `UsageError`
+   → exit 2 for a vanished draft; no outcome for a held lock or write error on
+   observe, or an empty capture). → every observe outcome mapped, all
+   non-recorded ones terminal with a readback; draft/capture intake failures
+   terminal; tests for each, with and without a record.
+4. *Live smoke assertions* (valid: an unchanged complete capture rotates
+   `RECORD:` on purpose). → the smoke uses an externalized-plan task, where no
+   observe runs, and checks the `finish` calls, not only the token.
 
-  No abandonment question is asked at any step.
+## Plan review, second round (2026-12-21) — concerns verified and addressed
 
-- **saved text layout:** after a Codex (`e`) and a Claude (`E`) `>tr`, the
-  stored text (`show`) has the three labels, no `#` heading line, no `**`, no
-  bullets; the printed answer also has the plan-source line and a `Progress:`
-  paragraph that are not in the stored text. A fixture `save` of a text with a
-  `## ` line gets `BAD_TEXT:heading`.
+1. *Missing begin response* (valid: recovery needs the `TASK:` token that a
+   lost `begin` never gave). → no `ACTION:` or no valid `TASK:` from `begin`
+   stops with a store-unavailable message; `readback` only after a valid
+   `begin`.
+2. *Malformed basis fallback* (valid: `parse_basis` returns `None`, so the
+   readback could not check identity against it). → `finish` takes
+   `--expect-task` and checks identity from it; a repeated
+   `BAD_BASIS:grammar` stops with no generated text; test updated.
+3. *Flow test scenarios* (valid: a token-A call against a task reading B stops
+   at intake; with no record a held lock never touches `prepare`). → an
+   in-process `mock.patch` test for the inputs-basis check; the no-record lock
+   case now expects `generate` then `finish` → `show_unsaved` / `lock busy`.
+
+## Plan review, third round (2026-12-21) — concerns verified and addressed
+
+1. *Identity test control* (valid: with only the intake check bypassed, the
+   inputs-basis check still stops, so the control could never reach
+   `generate`). → isolation controls: intake patched → the basis check still
+   stops; both patched → `generate`. Both production checks kept.
+2. *Smoke output contract* (valid: `finish` did not expose the store's
+   answer). → `finish` prints `SAVE_RESULT:`; the smoke asserts it and the
+   stored record independently.
 
 ## Risk
 
-### Code-health risk: low
-- **Skill procedure length.** `task-summarize.md` grows from a short procedure
-  into a branching one (existing entry / no entry / `>tr`, readback, refusals,
-  unsaved fallback). A shadow agent may skip a branch.
-  - severity: low
-  - → mitigation: none (every branch has a named live or fixture check above)
+### Code-health risk: medium
+- Splitting the store verbs into cores could change their CLI output or error mapping · severity: medium · → mitigation: none (the 75-case store suite runs before and after as the characterization; the wrappers print what the cores return)
+- A second module could drift into re-deciding store questions (staleness, evidence, refusals) · severity: low · → mitigation: none (the flow composes cores only; its tests assert outcomes through the store's own verdicts)
 
 ### Goal-achievement risk: medium
-- **Codex sandbox or allowlist blocks the write.** The default shadow runs
-  Codex with `workspace-write`; the store lives inside the workspace and the
-  helper is allowlisted by t2524_1, but a live run may still be refused.
-  - severity: medium
-  - → mitigation: none inline — the plan already prescribes the outcome: the
-    surface hints name the `E` → Claude route and a follow-up task is created
-    for the Codex gap.
-- **Text not written from `inputs`.** Only this procedure makes the shadow
-  write from the `inputs` output. A non-matching basis saves as stale or is
-  refused, so the residual is text quality.
-  - severity: low
-  - → mitigation: none here (issued_basis_token is t2524_1's after-mitigation)
+- Codex sandbox or approval rules block the write or the heredoc on stdin under the default Codex shadow · severity: low (residual — addressed by inline post-phase codex_live_save_smoke) · → mitigation: inline post-phase codex_live_save_smoke
+- Live acceptance is owned by t2524_5; agent behaviour (screen reading, following the action routing) is proven only by the smoke here · severity: medium (residual — the smoke covers the basic save / reuse / refresh path; capture and race behaviour through a real screen stays with t2524_5) · → mitigation: inline post-phase codex_live_save_smoke
+- Text not written from the returned bytes: the basis still binds the save, so a mismatch saves as stale or is refused; the residual is text quality · severity: low · → mitigation: none
+
+### Planned mitigations
+- timing: post-phase | name: codex_live_save_smoke | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: Codex sandbox/approval blocks the write; live acceptance deferred to t2524_5 | desc: one live Codex shadow >t / >t / >tr run at Step 8 review on an externalized-plan task, checked with show and the shadow's finish calls
