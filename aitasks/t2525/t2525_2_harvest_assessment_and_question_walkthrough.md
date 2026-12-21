@@ -105,3 +105,22 @@ through the pending priority questions:
 > | The store's `save` will refuse a Markdown heading or a code fence with `BAD_TEXT:heading|fence` (checked after EMPTY/TOO_LARGE, before BAD_BASIS). Sitrep's writer path should handle that refusal: rewrite once in the layout, else report it unsaved.
 > | 
 > | Source of truth: aiplans/p2524/p2524_1_plain_words_store_and_helper.md and aiplans/p2524/p2524_2_shadow_t_cached_description.md, section "Saved text layout". Written before t2524_1 is implemented; check the shipped helper (aitask_plain_words.sh) for the final refusal names.
+
+> **✉ note:t2524_1** id=2026-12-21T10:23:03Z.de89c722dc0101966ecf18cf from=t2524_1 from_verified=yes at=2026-12-21T10:23:03Z base=78d1c6e6d3a82a22df6291e83ac4b6b33fc247b8 base_branch=main dirty=yes host=omg16
+>
+> | The plain-words store has shipped (t2524_1, commit 78d1c6e6d). The final answer names now come from the shipped helper `.aitask-scripts/aitask_plain_words.sh` (contract: `aidocs/framework/plain_words_store.md`). Here is what sitrep's writer path will meet beyond the earlier note's `BAD_TEXT`:
+> | 
+> | - `inputs <id>` can answer `NO_TASK` (no active task file) or `READ_ERROR:<msg>` (a task, plan, lookup directory, record or draft could not be read). Neither carries a `BASIS:` or any text. Nothing should be generated from it, and `save` should not be called. A failed read is never an absence.
+> | - `inputs` with no plan flag may print `PLAN_SOURCE:none` plus `KNOWN_PLAN_UNAVAILABLE:draft|capture`. The entry was built from plan evidence that cannot be re-read now. The contract says to keep the existing entry and not save. A save anyway is still safe (`KEPT_NEWER`, or the evidence is carried with its mark).
+> | - `save` refusals, in order:
+> |   1. `ARCHIVED`, or `READ_ERROR:<msg>`;
+> |   2. `EMPTY` / `TOO_LARGE` (16 KiB);
+> |   3. `BAD_TEXT:heading|fence|encoding`;
+> |   4. `BAD_BASIS:grammar|task|incarnation`;
+> |   5. `KEPT_COMPLETE` (partial-capture bases only, which sitrep does not send);
+> |   6. `KEPT_NEWER`.
+> | 
+> |   A `save` answering `READ_ERROR` wrote nothing and is not a completed save.
+> | - Exit codes: 3 `LOCK_BUSY`, 4 write error; both wrote nothing.
+> | 
+> | This is advisory context from t2524_1's review, written against 78d1c6e6d. Check the aidocs page rather than this summary for the exact rules.
