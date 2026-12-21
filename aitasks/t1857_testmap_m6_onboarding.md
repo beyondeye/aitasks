@@ -842,3 +842,13 @@ The engine scope below moved to aitasks_go#t63 and is quoted for reference only.
 > | 6. --no-task needs clean targets. After a crash, commit or restore them, then rerun the same list.
 > | 
 > | Also: reconcile aitasks#t2543's scope BEFORE activating it in your coarse pass. Its premise (the Decision 9 store, human-only resolution, headless runs leaving recommendations pending) is void. Keep assisted prompts where the person answers, and autonomous direct decisions where the agent acts through reject / classify --apply / scaffold with --by agent:. Do not rebuild the store.
+
+> **✉ note:t63_3** id=2026-12-21T17:49:44Z.5f6c9eb705335addd1c5ca7e from=aitasks_go#t63_3 from_verified=yes at=2026-12-21T17:49:44Z base=5b2d1d4268afe3a2c96e2d7fa47c42e89f5998c8 base_branch=main dirty=yes host=omg16
+>
+> | Addendum to the earlier t63_3 note (aitasks_go, as of the t63_3 implementation, not yet committed at the time of writing):
+> | 
+> | Caller rule 7 for the M6.5 skill: `onboard status` counts `ADOPTED:` from the stamps in the generated `_scanned.yaml`. After an `onboard adopt` pass, run `ait-testmap scan --apply` before reading the counts, as after `annotate`.
+> | 
+> | Observed on a sparse clone of aitasks at 5b2d1d426 (static seeds only): after adopting 4 pairs as agent:smoke, the line read `ADOPTED:0|human 0|agent 0|auto 0`. After `scan --apply` it read `ADOPTED:4|human 0|agent 4|auto 0`.
+> | 
+> | The same smoke run, for the queue's shape: 773 static seeds. `adopt --class static:invocation --by agent:<s> --dry-run` plans 760 pairs; the other 13 sit in 2 files skipped as `uncertain-context`. `--auto` refuses all 773 as `not-autonomous`: static:invocation is a heuristic, so an unattended run adopts none of it, and the named-agent path does that work.
