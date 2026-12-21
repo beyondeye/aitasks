@@ -10,9 +10,9 @@ active_gates: [risk_evaluated]
 active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
-children_to_implement: [t2524_1, t2524_2, t2524_3, t2524_4, t2524_5]
+children_to_implement: [t2524_2, t2524_3, t2524_4, t2524_5]
 created_at: 2026-12-14 10:34
-updated_at: 2026-12-17 10:03
+updated_at: 2026-12-21 12:24
 ---
 
 ## Goal
