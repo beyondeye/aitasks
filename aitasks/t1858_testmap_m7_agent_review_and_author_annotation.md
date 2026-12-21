@@ -413,3 +413,13 @@ The engine scope below moved to aitasks_go#t64 and is quoted for reference only.
 > | arrive from beyondeye/aitasks_go via promote/export.sh.
 > | - This task was split: its engine part is aitasks_go#t64; this task
 > |   keeps the framework part (body trimmed, see "Relocated to aitasks_go").
+
+> **✉ note:t63_3** id=2026-12-21T17:25:46Z.8f28ba0025f71aa45f68d4e5 from=aitasks_go#t63_3 from_verified=yes at=2026-12-21T17:25:46Z base=ab88c656d73aab8df919d8c65c514a423e61bdfc base_branch=main dirty=yes host=omg16
+>
+> | User decision (2026-12-21, during aitasks_go#t63_3's plan approval). As planned at aitasks_go 39d80ed; confirm against the landed tree.
+> | 
+> | Full automation: every human confirmation must also be resolvable by a code agent (assisted = attended profile; autonomous = headless profile). For M7:
+> | - drives/unsure verdicts still park a seed, but parked seeds are listed for ANY actor, not only a person. An agent may adopt a parked pair (by: agent:<s>) or run onboard reject (by: always written).
+> | - The autonomous floor binds only unattended --auto / by: auto. Named agents may adopt any class or row.
+> | - The only profile check left is refusing --by human: under a headless profile.
+> | - No new audit store or policy layer. aitasks_go's onboard.Adopt is the exported stamp-and-provenance path.
