@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: medium
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
@@ -64,3 +66,5 @@ ledger locks itself.
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-21T15:16:31Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-21T16:22:43Z status=pass attempt=1 type=human
