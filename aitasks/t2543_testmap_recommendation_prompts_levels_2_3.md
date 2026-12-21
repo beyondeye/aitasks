@@ -96,3 +96,16 @@ t1857's coarse pass adds its id to this task's `depends:` and sets this task to
   also a recommendation that the refresh retires.
 - A headless run with pending recommendations still finishes levels 0 and 1.
 - Skill goldens are green.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t63_3** id=2026-12-21T17:25:43Z.1277763eb4410a576a6a459f from=aitasks_go#t63_3 from_verified=yes at=2026-12-21T17:25:43Z base=ab88c656d73aab8df919d8c65c514a423e61bdfc base_branch=main dirty=yes host=omg16
+>
+> | User decision (2026-12-21, during aitasks_go#t63_3's plan approval). As planned at aitasks_go 39d80ed; confirm against the landed tree.
+> | 
+> | This task's premise is void. Full automation is now a primary design goal: every decision a person can confirm must also be resolvable by a code agent, and human-only restrictions on rejection, kind changes and axis declaration are removed. As a result:
+> | - There is no Decision 9 recommendation store (no recommendations[] table, no resolve verb, and no aitasks_go#t63_7).
+> | - There is no human-only resolution, and headless runs no longer leave recommendations pending: in autonomous (headless) mode the agent acts directly.
+> | - The reconciled shape: assisted mode keeps prompts where the person answers; autonomous mode decides directly through the existing verbs (onboard reject, classify --apply, scaffold) with --by agent:<s>. The evidence comes from read-only output (adopt --dry-run's ADOPT_PLAN / ADOPT_EVIDENCE). Do not rebuild the store.
+> | - aitasks#t1857's coarse pass reconciles this task's scope before activating it (also noted there).
