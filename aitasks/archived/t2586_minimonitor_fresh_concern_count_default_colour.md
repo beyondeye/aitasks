@@ -106,3 +106,7 @@ Stale (red) and unknown (yellow) stay as they are.
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2586/risk_evaluated_2026-12-21T14:20:17Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-21T14:21:02Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_32e49f9f3c0a3fb6
