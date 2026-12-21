@@ -111,3 +111,5 @@ will be killed" line.
 > **✅ gate:plan_approved** run=2026-12-21T15:18:57Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-21T15:28:55Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-21T15:37:42Z status=pass attempt=1 type=human
