@@ -1,7 +1,7 @@
 ---
 priority: medium
 effort: high
-depends: [t2510_2]
+depends: [t2510_2, t2510_12]
 issue_type: feature
 status: Implementing
 labels: [task-workflow, worktree]
@@ -13,7 +13,7 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 600
 created_at: 2026-12-13 17:53
-updated_at: 2026-12-18 07:53
+updated_at: 2026-12-21 18:11
 ---
 
 ## Context
