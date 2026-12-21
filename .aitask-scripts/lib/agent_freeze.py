@@ -95,15 +95,14 @@ from agent_launch_utils import (  # noqa: E402
 from config_utils import load_yaml_config  # noqa: E402
 from tmux_exec import tmux_os_path  # noqa: E402  (policy 5: tmux path -> OS path)
 from ansi_strip import strip_ansi  # noqa: E402
-from monitor.monitor_core import (  # noqa: E402
+from helper_panes import kill_bound_helpers  # noqa: E402
+from session_pane_options import (  # noqa: E402
+    AGENT_SESSION_OPTION,
     FROZEN_OPTION,
-    kill_bound_helpers,
-    PaneCategory,
     RECORD_OPTION,
     STANDIN_READY_OPTION,
-    AGENT_SESSION_OPTION,
-    TmuxMonitor,
 )
+from monitor.monitor_core import PaneCategory, TmuxMonitor  # noqa: E402
 
 #: This engine's failure-injection seam, bound to its own environment variable
 #: so the restore coordinator's `AITASKS_RESTORE_FAIL_AT` cannot fire here.

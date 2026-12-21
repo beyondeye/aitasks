@@ -59,9 +59,11 @@ KIND_LABEL = {"open": "open", "exited": "exited", "gone": "closed",
               "stranded": "stranded", "survivor": "survivor"}
 
 #: One colour per kind, shared by the root counts, the record status line and
-#: the detail view, so a state reads the same wherever it appears.
+#: the detail view, so a state reads the same wherever it appears. ``gone`` is
+#: a hex literal (CSS dodgerblue): Textual rejects Rich's ``bright_blue`` and
+#: drops the whole span, and CSS ``blue`` is too dark on the dark card.
 KIND_STYLE = {"open": "bold green", "exited": "bold yellow",
-              "gone": "bold bright_blue", "stranded": "bold red",
+              "gone": "bold #1e90ff", "stranded": "bold red",
               "survivor": "bold magenta"}
 _ERROR_STYLE = "bold red"
 

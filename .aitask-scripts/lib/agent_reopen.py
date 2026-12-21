@@ -128,7 +128,7 @@ from agent_launch_utils import (  # noqa: E402
     tmux_window_target,
     unique_window_name,
 )
-from monitor.monitor_core import FROZEN_OPTION, STANDIN_READY_OPTION  # noqa: E402
+from session_pane_options import FROZEN_OPTION, STANDIN_READY_OPTION  # noqa: E402
 
 FAIL_ENV = "AITASKS_REOPEN_FAIL_AT"
 

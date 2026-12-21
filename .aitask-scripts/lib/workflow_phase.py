@@ -257,7 +257,7 @@ NATIVE_KIND_PHASE: dict[str, dict[str, tuple[str, str]]] = {
 
 
 # Re-exported, NOT reimplemented: `lib/agent_keys.py` owns the mapping so this
-# module and `monitor/prompt_patterns.py` cannot drift (t1467). The public name
+# module and `lib/agent_prompt_patterns.py` cannot drift (t1467). The public name
 # and behaviour here are unchanged, so every existing caller is untouched.
 agent_key_from_command = agent_keys.agent_key_from_command
 agent_key_from_pane = agent_keys.agent_key_from_pane

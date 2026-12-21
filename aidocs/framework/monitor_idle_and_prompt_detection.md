@@ -6,7 +6,7 @@ Specialist guidance for the three **independent** signals `ait monitor` and
 | Signal | What it detects | Threshold | Source of truth |
 |--------|-----------------|-----------|-----------------|
 | `is_idle` | Pane content has not changed for ≥ `idle_threshold` seconds (default 5 s). | Time-based. | `_finalize_capture` in `.aitask-scripts/monitor/monitor_core.py`. |
-| `awaiting_input` | The captured pane text contains a known "agent is paused on a prompt" regex. | Immediate (no wait). | `.aitask-scripts/monitor/prompt_patterns.py` (regex registry). |
+| `awaiting_input` | The captured pane text contains a known "agent is paused on a prompt" regex. | Immediate (no wait). | `.aitask-scripts/lib/agent_prompt_patterns.py` (regex registry). |
 | *completion* | The pane's **task** is archived (`archived`), and whether its workflow run recorded its end for this archival (`done`). | Immediate. | `task_completion()` in `.aitask-scripts/monitor/monitor_core.py`, re-exported by `monitor_shared.py`. |
 
 UI priority is `awaiting_input > done > archived > is_idle > active`. The signals are
@@ -35,10 +35,10 @@ leave the task **archived** (ARCH, umber), never falsely done. There is no idle
 or screen-text heuristic. An agent parked on its final prompt still renders
 `PROMPT`: that is actionable now, whereas done or archived is not.
 
-## When to edit `prompt_patterns.py`
+## When to edit `agent_prompt_patterns.py`
 
 Edit
-[`./.aitask-scripts/monitor/prompt_patterns.py`](../../.aitask-scripts/monitor/prompt_patterns.py)
+[`./.aitask-scripts/lib/agent_prompt_patterns.py`](../../.aitask-scripts/lib/agent_prompt_patterns.py)
 when:
 
 - The monitor fails to flag an agent that is visibly waiting on user input
@@ -104,7 +104,7 @@ recognition".
 >   kind on both sides, the kind-change check cannot see Bash -> Write progress.
 >   Unless the new output scrolls into history, only the review loop's block
 >   boundary can tell it from cursor movement, so the boundary
->   (`prompt_patterns.CLAUDE_PERMISSION_HEADER_RE`) lists all three headers.
+>   (`agent_prompt_patterns.CLAUDE_PERMISSION_HEADER_RE`) lists all three headers.
 > - The header can cross the window edge while the user types amend text (the
 >   wrap adds a row), which flips the reported kind between `claude_proceed` and
 >   `claude_help_bar`. `review_loop.SAME_DIALOG_KINDS` treats the two as one
@@ -186,7 +186,7 @@ t1474). Each one costs a line to follow and a release to discover.
 
 The refresh tick captures with `capture-pane -p -e`, which re-emits **SGR
 colour runs and OSC 8 hyperlinks**. `strip_ansi`
-([`monitor/ansi_utils.py`](../../.aitask-scripts/monitor/ansi_utils.py))
+([`lib/ansi_strip.py`](../../.aitask-scripts/lib/ansi_strip.py))
 removes both, and everything that matches on pane text goes through it —
 including `compare_value`, which is why a hyperlink whose target changes
 between ticks used to keep a pane out of idle forever. A pattern written

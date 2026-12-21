@@ -20,14 +20,16 @@
 # and `lib/ansi_strip.py`; `monitor/prompt_patterns.py` / `monitor/ansi_utils.py`
 # are now aliases of them (each replaces its own sys.modules entry).
 #
-# A second, narrower check (Test 8) guards that repayment against the import
-# shape the scan cannot see: a package-form `from monitor.prompt_patterns import`
-# needs no sys.path line naming `monitor`, only the scripts root. It is scoped
-# to the repaid module and the two promoted ones ON PURPOSE — other lib modules
-# (agent_freeze, agent_frozen_ops, agent_reopen, agent_restore,
-# pane_state_probe → monitor.monitor_core; section_viewer → brainstorm) still
-# reach up in package form, and widening Test 8 to them would be a separate,
-# deliberate change, not a side effect of this one.
+# A second check (Test 8) guards the import shape the scan cannot see: a
+# package-form `from monitor.monitor_core import …` needs no sys.path line
+# naming `monitor`, only the scripts root. It parses every `lib/*.py` (AST, so
+# prose is never an import) and flags any top-level import of a TUI_PACKAGES
+# package or of the old flat names `prompt_patterns` / `ansi_utils`. The
+# package-form reach-ups that remain are listed in AST_ALLOWLIST by exact
+# `<file>:<module>`, each with its reason, and an entry that no longer matches
+# an import fails the test, so a repayment must delete its entry. The
+# session-store pane options moved down to `lib/session_pane_options.py`, which
+# is why agent_reopen / agent_restore are not on that list.
 #
 # Detection scope (documented on purpose — a guard that overclaims is worse than
 # one with a known boundary):
@@ -60,7 +62,8 @@ TOTAL=0
 # reviewed edit here.
 TUI_PACKAGES=(
   agentcrew applink board brainstorm chat chatlink codebrowser
-  diffviewer frozenagent logview monitor scratchpad settings stats syncer
+  diffviewer frozenagent logview monitor scratchpad settings sitrep_tui stats
+  syncer
 )
 
 # --- Allowlist -------------------------------------------------------------
@@ -238,26 +241,45 @@ assert_file_exists "agent_prompt_patterns.py lives in lib/" \
   "$PROJECT_DIR/.aitask-scripts/lib/agent_prompt_patterns.py"
 assert_file_exists "ansi_strip.py lives in lib/" \
   "$PROJECT_DIR/.aitask-scripts/lib/ansi_strip.py"
+assert_file_exists "session_pane_options.py lives in lib/" \
+  "$PROJECT_DIR/.aitask-scripts/lib/session_pane_options.py"
 
-# --- Test 8: the shadow_approval repayment has no package-form reach-up ------
+# --- Test 8: no package-form reach-up anywhere in lib/ ----------------------
 # AST, not grep (the test_workflow_phase_standalone.sh Guard 2 precedent): a
-# docstring or comment naming `monitor` is not an import. Scoped to the three
-# files of the repayment — see the header for why it is not lib-wide.
+# docstring or comment naming `monitor` is not an import.
 PY="$(command -v python3 || true)"
-# ast_monitor_imports LIBDIR FILE... — print "<file>:<module>" per import whose
-# top-level module is a monitor/ package or one of its old flat module names.
-# Exits non-zero when any file cannot be read or parsed: a scanner that stopped
-# early has not seen the imports after the point it stopped.
-ast_monitor_imports() {
-  "$PY" - "$@" <<'PYEOF'
+
+# Package-form imports that are known and accepted, as `<file>:<module>`.
+# Per module, not per file: the same file importing any other TUI module is
+# still flagged.
+AST_ALLOWLIST=(
+  "agent_freeze.py:monitor.monitor_core"       # drives a TmuxMonitor and reads
+                                               # PaneCategory: the monitor engine
+  "agent_frozen_ops.py:monitor.monitor_core"   # the frozen-aware pane format and
+                                               # classifier are monitor_core's own
+  "pane_state_probe.py:monitor.monitor_core"   # a CLI probe of the monitor's own
+                                               # _classify_one, by design
+  "section_viewer.py:brainstorm.brainstorm_sections"  # renders brainstorm
+                                               # sections; moving the parser also
+                                               # drags brainstorm_schemas
+)
+
+# ast_tui_imports LIBDIR — print "<file>:<module>" per top-level import, in
+# any `LIBDIR/*.py`, whose first dotted component is a TUI package or an old
+# flat monitor module name. Exits non-zero when any file cannot be read or
+# parsed: a scanner that stopped early has not seen the imports after the
+# point it stopped.
+ast_tui_imports() {
+  "$PY" - "$1" "${TUI_PACKAGES[@]}" prompt_patterns ansi_utils <<'PYEOF'
 import ast
+import glob
 import os
 import sys
 
-libdir, names = sys.argv[1], sys.argv[2:]
-banned = ("monitor", "prompt_patterns", "ansi_utils")
-for name in names:
-    with open(os.path.join(libdir, name), encoding="utf-8") as fh:
+libdir, banned = sys.argv[1], set(sys.argv[2:])
+for path in sorted(glob.glob(os.path.join(libdir, "*.py"))):
+    name = os.path.basename(path)
+    with open(path, encoding="utf-8") as fh:
         tree = ast.parse(fh.read())
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -271,58 +293,125 @@ for name in names:
                 print(f"{name}:{mod}")
 PYEOF
 }
-# ast_verdict LIBDIR FILE... — one line: CLEAN, OFFENDERS:<list>, or
-# SCANNER_FAILED:<rc>. The exit status is checked HERE, before the output is
-# read: output alone cannot tell "no forbidden import" from "the scanner died
-# before reaching one", and only a completed scan may yield CLEAN.
+
+# ast_verdict LIBDIR [ALLOW...] — one line: CLEAN, OFFENDERS:<list>,
+# STALE_ALLOW:<list>, or SCANNER_FAILED:<rc>. The exit status is checked HERE,
+# before the output is read: output alone cannot tell "no forbidden import"
+# from "the scanner died before reaching one", and only a completed scan may
+# yield CLEAN. Offenders are reported before stale entries.
 ast_verdict() {
-  local out rc
-  out="$(ast_monitor_imports "$@" 2>/dev/null)"
+  local libdir="$1" out rc hit entry offenders="" stale="" found
+  shift
+  out="$(ast_tui_imports "$libdir" 2>/dev/null)"
   rc=$?
   if [[ $rc -ne 0 ]]; then
     echo "SCANNER_FAILED:$rc"
-  elif [[ -z "$out" ]]; then
-    echo "CLEAN"
+    return
+  fi
+  out="$(printf '%s\n' "$out" | grep . | sort -u)"
+  while IFS= read -r hit; do
+    [[ -z "$hit" ]] && continue
+    found=0
+    for entry in "$@"; do
+      [[ "$entry" == "$hit" ]] && { found=1; break; }
+    done
+    [[ $found -eq 0 ]] && offenders+="$hit "
+  done <<<"$out"
+  for entry in "$@"; do
+    grep -qxF -- "$entry" <<<"$out" || stale+="$entry "
+  done
+  if [[ -n "$offenders" ]]; then
+    echo "OFFENDERS:${offenders% }"
+  elif [[ -n "$stale" ]]; then
+    echo "STALE_ALLOW:${stale% }"
   else
-    echo "OFFENDERS:$(printf '%s' "$out" | tr '\n' ' ')"
+    echo "CLEAN"
   fi
 }
-REPAID_FILES=(shadow_approval.py agent_prompt_patterns.py ansi_strip.py)
+
 if [[ -z "$PY" ]]; then
   echo "SKIP: Test 8 needs python3"
 else
-  assert_eq "repayment: no monitor import in shadow_approval / agent_prompt_patterns / ansi_strip" \
-    "CLEAN" "$(ast_verdict "$PROJECT_DIR/.aitask-scripts/lib" "${REPAID_FILES[@]}")"
+  assert_eq "lib/ has no package-form TUI import outside AST_ALLOWLIST" \
+    "CLEAN" "$(ast_verdict "$PROJECT_DIR/.aitask-scripts/lib" "${AST_ALLOWLIST[@]}")"
 
-  # Negative controls. (a) The regression this test exists for: a package-form
-  # import appended to a copy of the real file must be reported.
+  # Negative controls, each on its own scratch lib dir under $TMP/ast/.
   mkdir -p "$TMP/ast"
-  cp "$PROJECT_DIR/.aitask-scripts/lib/shadow_approval.py" "$TMP/ast/shadow_approval.py"
+
+  # (a) A package-form import appended to a copy of a real, non-allowlisted
+  # file must be reported.
+  mkdir -p "$TMP/ast/a"
+  cp "$PROJECT_DIR/.aitask-scripts/lib/shadow_approval.py" "$TMP/ast/a/"
   printf '\nfrom monitor.prompt_patterns import PROMPT_PATTERNS_BY_AGENT  # noqa\n' \
-    >>"$TMP/ast/shadow_approval.py"
+    >>"$TMP/ast/a/shadow_approval.py"
   assert_eq "negative: package-form monitor import in shadow_approval.py is flagged" \
     "OFFENDERS:shadow_approval.py:monitor.prompt_patterns" \
-    "$(ast_verdict "$TMP/ast" shadow_approval.py)"
+    "$(ast_verdict "$TMP/ast/a")"
 
   # (b) A docstring naming the module is not an import.
-  printf '"""from monitor.prompt_patterns import x"""\nimport re\n' >"$TMP/ast/prose_only.py"
+  mkdir -p "$TMP/ast/b"
+  printf '"""from monitor.prompt_patterns import x"""\nimport re\n' >"$TMP/ast/b/prose_only.py"
   assert_eq "negative: a docstring naming monitor is not an import" \
-    "CLEAN" "$(ast_verdict "$TMP/ast" prose_only.py)"
+    "CLEAN" "$(ast_verdict "$TMP/ast/b")"
 
-  # (c) A scanner failure never yields a passing verdict. A malformed file is
-  # scanned first and a forbidden import sits in the file after it, so the
-  # scanner stops before ever seeing that import. The verdict must be the
-  # failure, not CLEAN.
-  cp "$PROJECT_DIR/.aitask-scripts/lib/agent_prompt_patterns.py" "$TMP/ast/agent_prompt_patterns.py"
-  printf '\ndef broken(:\n' >>"$TMP/ast/agent_prompt_patterns.py"
-  cp "$PROJECT_DIR/.aitask-scripts/lib/ansi_strip.py" "$TMP/ast/ansi_strip.py"
-  printf '\nfrom monitor.ansi_utils import strip_ansi  # noqa\n' >>"$TMP/ast/ansi_strip.py"
-  malformed="$(ast_verdict "$TMP/ast" agent_prompt_patterns.py ansi_strip.py)"
+  # (c) A scanner failure never yields a passing verdict. The malformed file
+  # sorts first and a forbidden import sits in the file after it, so the
+  # scanner stops before ever seeing that import.
+  mkdir -p "$TMP/ast/c"
+  cp "$PROJECT_DIR/.aitask-scripts/lib/agent_prompt_patterns.py" "$TMP/ast/c/"
+  printf '\ndef broken(:\n' >>"$TMP/ast/c/agent_prompt_patterns.py"
+  cp "$PROJECT_DIR/.aitask-scripts/lib/ansi_strip.py" "$TMP/ast/c/"
+  printf '\nfrom monitor.ansi_utils import strip_ansi  # noqa\n' >>"$TMP/ast/c/ansi_strip.py"
   assert_contains "negative: a malformed file makes the scan fail, not pass" \
-    "SCANNER_FAILED:" "$malformed"
-  # (d) The same for a file that does not exist.
-  assert_contains "negative: a missing file makes the scan fail, not pass" \
-    "SCANNER_FAILED:" "$(ast_verdict "$TMP/ast" no_such_module.py)"
+    "SCANNER_FAILED:" "$(ast_verdict "$TMP/ast/c")"
+
+  # (d) The same for a file that cannot be read.
+  mkdir -p "$TMP/ast/d"
+  ln -s "$TMP/ast/d/no_such_target.py" "$TMP/ast/d/dangling.py"
+  assert_contains "negative: an unreadable file makes the scan fail, not pass" \
+    "SCANNER_FAILED:" "$(ast_verdict "$TMP/ast/d")"
+
+  # (e) The repayment is pinned: the old reopen import, re-created in a copy of
+  # the real file, is flagged, since reopen is not on the allowlist. (The real
+  # entries are stale in this scratch dir; offenders are reported first.)
+  mkdir -p "$TMP/ast/e"
+  cp "$PROJECT_DIR/.aitask-scripts/lib/agent_reopen.py" "$TMP/ast/e/"
+  printf '\nfrom monitor.monitor_core import FROZEN_OPTION  # noqa\n' >>"$TMP/ast/e/agent_reopen.py"
+  assert_eq "negative: agent_reopen.py importing monitor.monitor_core is flagged" \
+    "OFFENDERS:agent_reopen.py:monitor.monitor_core" \
+    "$(ast_verdict "$TMP/ast/e" "${AST_ALLOWLIST[@]}")"
+
+  # (f) Every TUI package is banned, not just monitor.
+  mkdir -p "$TMP/ast/f"
+  printf 'from board.task_card import x  # noqa\n' >"$TMP/ast/f/rogue.py"
+  assert_eq "negative: a package-form board import is flagged" \
+    "OFFENDERS:rogue.py:board.task_card" "$(ast_verdict "$TMP/ast/f")"
+
+  # (f2) sitrep_tui is a TUI package too: a package-form import of its app is
+  # flagged.
+  mkdir -p "$TMP/ast/f2"
+  printf 'from sitrep_tui.sitrep_tui_app import SitrepTuiApp  # noqa\n' >"$TMP/ast/f2/rogue.py"
+  assert_eq "negative: a package-form sitrep_tui import is flagged" \
+    "OFFENDERS:rogue.py:sitrep_tui.sitrep_tui_app" "$(ast_verdict "$TMP/ast/f2")"
+
+  # (g) The allowlist is per module: an allowlisted file is not flagged for its
+  # entry, but the same file importing a different TUI module is.
+  mkdir -p "$TMP/ast/g"
+  printf 'from monitor.monitor_core import TmuxMonitor  # noqa\n' >"$TMP/ast/g/agent_freeze.py"
+  assert_eq "allowlisted file:module is not flagged" \
+    "CLEAN" "$(ast_verdict "$TMP/ast/g" "agent_freeze.py:monitor.monitor_core")"
+  printf 'from monitor.monitor_app import MonitorApp  # noqa\n' >>"$TMP/ast/g/agent_freeze.py"
+  assert_eq "negative: the allowlist is per module, not per file" \
+    "OFFENDERS:agent_freeze.py:monitor.monitor_app" \
+    "$(ast_verdict "$TMP/ast/g" "agent_freeze.py:monitor.monitor_core")"
+
+  # (h) An entry that matches no import is stale and fails, so a repayment must
+  # delete its entry.
+  mkdir -p "$TMP/ast/h"
+  printf 'import re\n' >"$TMP/ast/h/agent_freeze.py"
+  assert_eq "negative: a stale allowlist entry fails" \
+    "STALE_ALLOW:agent_freeze.py:monitor.monitor_core" \
+    "$(ast_verdict "$TMP/ast/h" "agent_freeze.py:monitor.monitor_core")"
 fi
 
 # --- Summary ---------------------------------------------------------------

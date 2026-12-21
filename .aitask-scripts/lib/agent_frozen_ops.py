@@ -77,13 +77,15 @@ for _p in (str(_SCRIPTS_DIR), str(_LIB_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from monitor.monitor_core import (  # noqa: E402
-    FROZEN_AWARE_PANE_FORMAT,
+from session_pane_options import (  # noqa: E402
+    AGENT_SESSION_OPTION,
     FROZEN_OPTION,
     RECORD_OPTION,
     RESPAWN_TOKEN_OPTION,
     STANDIN_READY_OPTION,
-    AGENT_SESSION_OPTION,
+)
+from monitor.monitor_core import (  # noqa: E402
+    FROZEN_AWARE_PANE_FORMAT,
     classify_window_panes,
     count_other_real_agents,
 )

@@ -269,7 +269,7 @@ COMPARE_MODE_RAW = "raw"
 COMPARE_MODES = (COMPARE_MODE_STRIPPED, COMPARE_MODE_RAW)
 DEFAULT_COMPARE_MODE = COMPARE_MODE_STRIPPED
 
-# CSI escape stripping (`strip_ansi`) lives in `monitor/ansi_utils.py` — a pure,
+# CSI escape stripping (`strip_ansi`) lives in `lib/ansi_strip.py` — a pure,
 # dependency-free module so `concern_parser` can share this exact implementation
 # without importing this module's asyncio / subprocess / gateway graph (t1216_1).
 _PROMPT_DETECTION_TAIL_LINES = 6
@@ -558,45 +558,17 @@ SHADOW_PHASE_OPTION = "@aitask_shadow_phase"
 
 # --- frozen code agents (t1705) ---------------------------------------------
 #
-# The pane-scoped join and lifecycle markers of the session store
-# (`lib/agent_sessions.py`). Mirrored for shell callers in
-# `lib/agent_sessions.sh` (`AIT_RECORD_OPTION` & co.) — the two spellings must
-# agree, which `tests/test_agent_sessions_stamp.sh` Test 6 pins by comparing
-# them. Two spellings of one option silently break the join: the stamper writes
-# one name, the reader looks for another, and the agent simply looks unrecorded.
-
-#: The pane-visible join to a store record. Stamped by whoever created the
-#: record (the SessionStart hook on the normal path, the freeze engine on its
-#: fallback path); cleared by `drop` and, implicitly, by pane death.
-RECORD_OPTION = "@aitask_record"
-
-#: Set by the freeze engine immediately before `respawn-pane`. THE authoritative
-#: "this pane is a frozen stand-in, not a live agent" classifier: a stand-in
-#: carries no helper marker and lives in an unchanged `agent-*` window, so
-#: nothing else distinguishes it.
-FROZEN_OPTION = "@aitask_frozen"
-
-#: Positive proof the stand-in viewer actually mounted. Stamped by the viewer
-#: ITSELF (the `mark_monitor_pane` rule — only an app stamps its own pane) and
-#: cleared by the freeze/restore coordinator before every respawn. It is the
-#: only signal separating "stamped, viewer up" from "stamped, agent still
-#: running", which is why reconcile treats its absence as indeterminate rather
-#: than as failure.
-STANDIN_READY_OPTION = "@aitask_standin_ready"
-
-#: The code-agent session id, recorded on `$TMUX_PANE` by the SessionStart hook
-#: (t1705_3). Read by the freeze engine when the store has no session id.
-AGENT_SESSION_OPTION = "@aitask_agent_session"
-
-#: Transient, coordinator-private evidence that a stamp-conditional respawn
-#: actually fired (t1773). `agent_frozen_ops.respawn_if_stamped` writes a fresh
-#: per-call token as the LAST command of its `if-shell` true branch and clears
-#: it as soon as it has read it back, so nothing else ever observes it: it is
-#: never classified, never part of `PANE_FACT_FORMAT`, and has no shell
-#: counterpart in `lib/agent_sessions.sh`. It lives here anyway because this
-#: file is the pane-option vocabulary — a name invented elsewhere is a name
-#: nobody can check for collisions.
-RESPAWN_TOKEN_OPTION = "@aitask_respawn_token"
+# The session store's pane options (`@aitask_record`, `@aitask_frozen`, …) live
+# in `lib/session_pane_options.py`, so the lib/ engines can read them without
+# importing this module; they are re-exported here for every
+# `from monitor.monitor_core import FROZEN_OPTION` reader.
+from session_pane_options import (  # noqa: E402,F401  (re-export)
+    AGENT_SESSION_OPTION,
+    FROZEN_OPTION,
+    RECORD_OPTION,
+    RESPAWN_TOKEN_OPTION,
+    STANDIN_READY_OPTION,
+)
 
 
 def is_shadow_target(shadow_target: str) -> bool:
