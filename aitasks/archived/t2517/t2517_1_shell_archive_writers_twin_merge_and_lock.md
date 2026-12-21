@@ -192,3 +192,7 @@ On the real repo, `./ait migrate-archives --dry-run` and `./ait zip-old
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2517_1/risk_evaluated_2026-12-21T14:59:32Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-21T15:00:40Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_3d5b1808c6f3af5f
