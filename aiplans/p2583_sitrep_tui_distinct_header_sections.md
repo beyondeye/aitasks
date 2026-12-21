@@ -245,3 +245,77 @@ current branch).
 ### Planned mitigations
 - timing: pre-phase | name: border_title_probe | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: goal-achievement — border title rendering with border-top only | desc: headless probe of border-top + border_title on Textual 8.2.7 before choosing the pane-title mechanism
 - timing: post-phase | name: short_pane_overflow_control | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: code-health — rewritten short-pane test passing vacuously | desc: negative control showing the rewritten overflow assertion fails at a non-overflowing size
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-21 17:58)
+- **Requested by user:** (1) the status tooltip kept Textual's 40-cell width cap
+  and clipped on a 30-column pane; constrain it, verify the rendered output, and
+  document truncation of simultaneous warnings and very long tooltip text;
+  (2) drop the task id from the new `TopZoneTests` docstring; (3) reuse
+  `_section()` instead of duplicating its `Content.assemble` styling.
+- **Changes made:** app CSS `Tooltip { max-width: 100%; }`; new test
+  `test_the_status_tooltip_fits_a_narrow_pane_and_shows_all_of_it` (30×16,
+  `run_test(tooltips=True)`, hovers `#st-status`, asserts the tooltip region
+  stays inside the screen and every word of the status is drawn); pre-fix
+  control with the rule removed in memory fails on `40 not <= 30`.
+  `_render_situation()` now calls `_section(slug)`. Docstring task id removed.
+- **Files affected:** `.aitask-scripts/sitrep_tui/sitrep_tui_app.py`,
+  `tests/test_sitrep_tui_app.py`, `website/content/docs/tuis/sitrep/reference.md`
+- **Concern resolutions:** tooltip width — fixed (app CSS + rendered test);
+  truncation docs — fixed (reference "### Header": a very narrow pane can still
+  cut the second warning, the agent state stays first; the tooltip wraps to the
+  pane width); the "exceptionally long tooltip" part was handled in CR2 once
+  verified.
+
+### Change Request 2 (2026-12-21 18:12)
+- **Requested by user:** the reference still promised the full tooltip text
+  unconditionally, though a long label-filter summary can exceed the pane height.
+- **Changes made:** reference "### Header" now says that when the wrapped text
+  is taller than the pane (e.g. a label filter on many labels) the tooltip shows
+  only part of it. Which part stays is not stated (not measured).
+- **Files affected:** `website/content/docs/tuis/sitrep/reference.md`
+- **Concern resolutions:** tooltip height limit — fixed (reference "### Header").
+
+## Final Implementation Notes
+- **Actual work done:** `#st-header` split into `#st-title` (accent-tinted,
+  bold) and `#st-status` (dim; `.alert` → `$text-warning` bold), each one row
+  cut with an ellipsis. `_status_parts()` puts actionable states first (agent
+  not running/unknown, then `refreshed … with errors`); the full status is one
+  plain `Content` shared by the widget and its tooltip (never a markup string).
+  `agent_header()`'s absent text is now key-first (`press A: agent not
+  running`). `#st-situation` got a titled `border-top` (`Situation · N
+  direction(s)`, N = directions with text) and `_section()` slug headings
+  instead of `#### <slug>`; still capped at `max-height: 6` incl. the rule.
+  Tooltip width capped to the pane. Docs: sitrep how-to + reference.
+- **Deviations from plan:** the short-pane tab-strip test uses
+  `OVERFLOW_SIZE = (30, 12)` — with fixed one-row header rows the stack only
+  overflows below ~14 rows at 30 columns (measured: 10–13 overflow and pass,
+  14+ do not overflow). Tooltip width fix and its test were added at review.
+- **Issues encountered:** a container's `render_line(0)` returns the content
+  row, not its border, so the pane-title test reads
+  `render_lines(Region(0, 0, w, 1))`. The `border_title_probe` pre-phase
+  confirmed the titled top rule renders on Textual 8.2.7 (outer height 6,
+  5 content rows), so the one-row `Static` fallback was not needed.
+  `short_pane_overflow_control` post-phase: at 30×40 the overflow assertion
+  fails (`0 not greater than 0`), at 30×12 it passes — run via a scratch script
+  overriding `TabTests.OVERFLOW_SIZE`, so the test file never held the control
+  size.
+- **Key decisions:** ordering (not shortening) keeps the one-row budget while
+  keeping actionable states visible; `Tooltip { max-width: 100% }` is
+  app-wide in the sitrep TUI (it has no other tooltips).
+- **Documentation review:** `website/content/docs/tuis/sitrep/how-to.md`
+  level=ok prose=ok reader=not-run(not-beginner) claims=ok;
+  `website/content/docs/tuis/sitrep/reference.md` level=ok prose=ok
+  reader=not-run(not-beginner) claims=ok; no unresolved findings, no deleted
+  or renamed pages. Round 1 moved the ellipsis / tooltip / five-line details
+  from the how-to to the reference (which already stated them) and linked
+  `../reference/#header`. `check_links.py --build` and
+  `check_screenshots.py` pass. The `_index.md` sitrep screenshot (bare
+  `static-img`, scene `sitrep_window`, no marker) now shows the old header; not
+  regenerated in this task.
+- **Upstream defects identified:**
+  - `tests/test_sitrep_tui_app.py:2212 — at a 30×9 pane the short-pane tab-strip test fails its strip-layout equality check (not the overflow check); ItemTabStrip's drawn layout may diverge from strip_segments() when the screen is very short (unverified root cause)`
+- **Verification:** `tests/test_sitrep_tui_*.py` 372 passed (pytest -n 4
+  --dist loadfile); headless screenshots at 100×16 (healthy / unhealthy) and
+  30×16 reviewed.
