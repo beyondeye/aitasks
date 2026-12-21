@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: style
-status: Implementing
+status: Done
 labels: [monitor, tui, ui]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -15,7 +15,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-21 15:51
-updated_at: 2026-12-21 17:19
+updated_at: 2026-12-21 17:40
+completed_at: 2026-12-21 17:40
+archival_id: arc_bb0f968eb3fd08f6
 ---
 
 ## Problem
@@ -113,3 +115,14 @@ will be killed" line.
 > **✅ gate:review_requested** run=2026-12-21T15:28:55Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-21T15:37:42Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-21T15:40:55Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:0cf57b2b415ebce6
+
+> **✅ gate:risk_evaluated** run=2026-12-21T15:40:55Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2589/risk_evaluated_2026-12-21T15:40:55Z-risk_evaluated-a1.log`
