@@ -565,7 +565,11 @@ _AT = "2026-12-14T10:00:00Z"
 _AT_EPOCH = parse_reviewed_at_epoch(_AT)
 _STALE_CHANGE = _AT_EPOCH + 100.0   # the agent changed after the block
 _FRESH_CHANGE = _AT_EPOCH - 100.0   # the block came after the agent's change
-_CELL = re.compile(re.escape(SHADOW_GLYPH) + r"\[/\]\[([^\]]+)\]([^\[])\[/\]")
+# A fresh cell is unstyled (the bare character right after `◆[/]`); a stale or
+# unknown one has its own style run. A space there means "no cell".
+_CELL = re.compile(re.escape(SHADOW_GLYPH)
+                   + r"\[/\](?:\[([^\]]+)\]([^\[ ])\[/\]|([^\[ ]))")
+_PLAIN = ""  # the fresh cell's style: none, so it takes the row's text colour
 
 
 def _concern_block(round_no=1, at=_AT, *items):
@@ -630,7 +634,11 @@ class _ConcernRowHarness:
         self.mon.last_change = last_change
         row = self.app._agent_card_text(self.agent)
         m = _CELL.search(row)
-        return None if m is None else (m.group(2), m.group(1))
+        if m is None:
+            return None
+        if m.group(3) is not None:
+            return (m.group(3), _PLAIN)
+        return (m.group(2), m.group(1))
 
     def record(self):
         return self.app._concern_rows().get("%1")
@@ -661,12 +669,30 @@ class ConcernCellFormatterTests(unittest.TestCase):
             with self.subTest(tally=tally):
                 self.assertEqual(
                     [shadow_concern_mark(tally, s).style for s in (False, True, None)],
-                    ["green", "red", "yellow"])
+                    [_PLAIN, "red", "yellow"])
 
     def test_concern_cell_has_its_own_style_run(self):
         mark = ShadowConcernMark("2", "red")
         self.assertEqual(format_shadow_glyph(self.shadow, concern=mark),
                          f"[yellow]{SHADOW_GLYPH}[/][red]2[/]")
+
+    def test_fresh_cell_is_unstyled(self):
+        """A fresh count is plain text, like the agent name: no style run of
+        its own, and never the shadow glyph's colour."""
+        from textual.content import Content
+        mark = shadow_concern_mark(ConcernTally("counted", 2, 0), False)
+        cell = format_shadow_glyph(self.shadow, concern=mark)
+        self.assertEqual(cell, f"[yellow]{SHADOW_GLYPH}[/]2")
+        content = Content.from_markup(cell)
+        self.assertEqual(content.plain, f"{SHADOW_GLYPH}2")
+        self.assertFalse([s for s in content.spans if s.end > 1], content.spans)
+        text = Text.from_markup(cell)
+        self.assertFalse([s for s in text.spans if s.end > 1], text.spans)
+
+    def test_fresh_is_distinct_from_shadow_active(self):
+        from monitor import monitor_shared as ms
+        self.assertEqual(ms.CONCERN_STYLE_FRESH, "")
+        self.assertNotEqual(ms.CONCERN_STYLE_FRESH, ms.STATE_STYLE_ACTIVE)
 
     def test_default_is_byte_identical_and_none_shadow_is_empty(self):
         self.assertEqual(format_shadow_glyph(self.shadow, concern=None),
@@ -678,7 +704,7 @@ class ConcernCellFormatterTests(unittest.TestCase):
     def test_both_flags_raise(self):
         with self.assertRaises(ValueError):
             format_shadow_glyph(self.shadow, has_concerns=True,
-                                concern=ShadowConcernMark("1", "green"))
+                                concern=ShadowConcernMark("1", "red"))
 
 
 class AgentLineLegendTests(unittest.TestCase):
@@ -701,8 +727,14 @@ class AgentLineLegendTests(unittest.TestCase):
                      if b.title.startswith("Concerns"))
         styles = {str(span.style) for line in block.lines
                   for span in Content.from_markup(line).spans}
-        self.assertTrue({ms.CONCERN_STYLE_FRESH, ms.CONCERN_STYLE_STALE,
+        self.assertTrue({ms.CONCERN_STYLE_STALE,
                          ms.CONCERN_STYLE_UNKNOWN} <= styles, styles)
+        # Fresh is unstyled: its sample `2` carries no span at all.
+        fresh = next(line for line in block.lines if "plain:" in line)
+        self.assertTrue(Content.from_markup(fresh).plain.startswith("2"))
+        self.assertFalse([s for s in Content.from_markup(fresh).spans
+                          if s.start == 0], fresh)
+        self.assertFalse(Text.from_markup(fresh).spans, fresh)
         plain = "\n".join(Text.from_markup(line).plain for line in block.lines)
         for char in ("0", ms.CONCERN_CHAR_MANY, ms.CONCERN_CHAR_UNREADABLE):
             self.assertIn(char, plain)
@@ -729,7 +761,7 @@ class ConcernCellRowRenderTests(_ConcernRowHarness, unittest.TestCase):
         self.shadows["%1"] = _shadow(_TWO_BLOCKING)
         self.mon.last_change = _FRESH_CHANGE
         row = self.app._agent_card_text(self.agent)
-        self.assertIn(f"[yellow]{SHADOW_GLYPH}[/][green]2[/] ", row)
+        self.assertIn(f"[yellow]{SHADOW_GLYPH}[/]2 ", row)
         plain = Text.from_markup(row).plain
         self.assertIn(f"{SHADOW_GLYPH}2 ", plain)
         self.assertLess(plain.index(SHADOW_GLYPH), plain.index("agent-t42"))
@@ -747,7 +779,7 @@ class ConcernCellRowRenderTests(_ConcernRowHarness, unittest.TestCase):
 
     def test_freshness_from_block_age(self):
         self.assertEqual(self.tick(_TWO_BLOCKING, last_change=_FRESH_CHANGE),
-                         ("2", "green"))
+                         ("2", _PLAIN))
         self.assertEqual(self.tick(_TWO_BLOCKING, last_change=_STALE_CHANGE),
                          ("2", "red"))
         self.app._concern_rows().clear()
@@ -782,10 +814,10 @@ class ConcernRowRecordTests(_ConcernRowHarness, unittest.TestCase):
 
     def test_current_then_unknown_escalates_to_unknown(self):
         self.assertEqual(self.tick(_TWO_BLOCKING, last_change=_FRESH_CHANGE),
-                         ("2", "green"))
+                         ("2", _PLAIN))
         self.assertEqual(self.tick("lost fences", width=20), ("2", "yellow"))
         self.assertEqual(self.tick(_TWO_BLOCKING, last_change=_FRESH_CHANGE),
-                         ("2", "green"))
+                         ("2", _PLAIN))
         self.assertEqual(self.tick(_TWO_BLOCKING, last_change=None),
                          ("2", "yellow"))
 
@@ -824,7 +856,7 @@ class ConcernRowRecordTests(_ConcernRowHarness, unittest.TestCase):
         later = "2026-12-14T10:10:00Z"
         newer = _concern_block(3, later, "- [high | a] x. Disposition: blocking.")
         self.assertEqual(self.tick(newer, last_change=_STALE_CHANGE),
-                         ("1", "green"))
+                         ("1", _PLAIN))
 
     def test_unknown_identity_never_resets(self):
         self._standing_stale()
@@ -839,7 +871,7 @@ class ConcernRowRecordTests(_ConcernRowHarness, unittest.TestCase):
         newer = _concern_block(2, "2026-12-14T10:10:00Z",
                                "- [low | a] x. Disposition: follow-up.")
         self.assertEqual(self.tick(newer, last_change=_STALE_CHANGE),
-                         ("1", "green"))
+                         ("1", _PLAIN))
 
     def test_rebind_resets(self):
         self._standing_stale()
@@ -879,7 +911,7 @@ class ConcernRowRecordTests(_ConcernRowHarness, unittest.TestCase):
                 self.app._concern_rows().clear()
                 self.assertEqual(
                     self.tick(_soft_wrap(round1, w), w, _FRESH_CHANGE),
-                    ("0", "green"))
+                    ("0", _PLAIN))
                 both = _soft_wrap(round1 + "\n" + round2_streaming, w)
                 view = read_raw_concerns(both, w)  # preconditions: the traps
                 self.assertIsNone(view.tally)
@@ -895,7 +927,7 @@ class ConcernRowRecordTests(_ConcernRowHarness, unittest.TestCase):
     def test_narrow_pane_without_a_round_still_carries(self):
         """The carry rule stays for genuinely uninformative absence."""
         self.assertEqual(self.tick(_concern_block(1, _AT), 80, _FRESH_CHANGE),
-                         ("0", "green"))
+                         ("0", _PLAIN))
         self.assertEqual(self.tick("fences wrapped away", 20), ("0", "yellow"))
 
     def test_evidential_absence_drops_the_record(self):

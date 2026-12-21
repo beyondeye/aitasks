@@ -743,11 +743,15 @@ badge's clearing edge is t1448's.
 shadow shows one character after `◆`: the count of concerns that need
 addressing (blocking + follow-up, the picker's own count), `0` for a clean
 round, `+` for ten or more, and `?` for a block the row cannot read. Its colour
-says only the feedback's freshness: green current, red stale (the stale banner's
-colour), yellow unknown. Severity is deliberately not colour-coded on the row,
-so each channel carries one meaning; the picker shows it. The encoding lives once, in
-`monitor_shared.shadow_concern_mark`, which `format_shadow_glyph(concern=…)`
-renders. `ait monitor` keeps `◆!` (t1448 can adopt the helper).
+says only the feedback's freshness: red stale (the stale banner's colour),
+yellow unknown, and no style at all when current, so a current count takes the
+name's own colour and is never mistaken for an Active shadow's green `◆`.
+Severity is deliberately not colour-coded on the row, so each channel carries
+one meaning; the picker shows it. The encoding lives once, in
+`monitor_shared.shadow_concern_mark` (fresh is the empty style), and
+`format_concern_cell` renders it (the bare character when the style is empty,
+never an empty `[]` tag) for both `format_shadow_glyph(concern=…)` and the `H`
+legend. `ait monitor` keeps `◆!` (t1448 can adopt the helper).
 - **Zero extra tmux traffic.** The tally is read from the raw tick capture the
   shadow snapshot already holds (`concern_parser.read_raw_concerns`, which
   rebuilds tmux soft wraps from the pane width; measured against real tmux in

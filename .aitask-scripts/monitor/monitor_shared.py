@@ -365,10 +365,14 @@ SHADOW_CONCERN_GLYPH = "!"  # appended to ◆ when the shadow has fresh concerns
 # of you (a count, `0`, `+` or `?`); its COLOUR says only whether that feedback
 # still describes the agent's current state. One meaning per channel: severity
 # is deliberately not colour-coded on the row (the `c` picker shows it). Stale
-# is red to match the stale banner (`#mini-shadow-stale`, `$error`). Every name
-# is valid in both Rich and Textual markup (tests/test_textual_markup_colours.py,
-# Rule B).
-CONCERN_STYLE_FRESH = "green"     # block written after the agent's last change
+# is red to match the stale banner (`#mini-shadow-stale`, `$error`). Fresh is
+# deliberately UNSTYLED — the row's own text colour, the same as the agent name
+# — so it cannot be read as part of the shadow's status: ◆ is green
+# (STATE_STYLE_ACTIVE) while the shadow works. An empty style means "no style
+# run", never an empty `[]` tag (invalid markup); render the cell only through
+# :func:`format_concern_cell`. The two named styles are valid in both Rich and
+# Textual markup (tests/test_textual_markup_colours.py, Rule B).
+CONCERN_STYLE_FRESH = ""          # block written after the agent's last change
 CONCERN_STYLE_STALE = "red"       # the agent changed after the block was written
 CONCERN_STYLE_UNKNOWN = "yellow"  # freshness cannot be read this tick
 CONCERN_CHAR_MANY = "+"           # 10 or more actionable concerns
@@ -376,10 +380,19 @@ CONCERN_CHAR_UNREADABLE = "?"     # a block is there; the row cannot read it
 
 
 class ShadowConcernMark(NamedTuple):
-    """The concern cell's one character and its style."""
+    """The concern cell's one character and its style (``""`` = unstyled)."""
 
     char: str
     style: str
+
+
+def format_concern_cell(mark: ShadowConcernMark) -> str:
+    """The concern cell as markup: the bare character when ``mark.style`` is
+    empty (fresh), else the character in its own style run. The characters
+    (``0``-``9``, ``+``, ``?``) are markup-safe."""
+    if not mark.style:
+        return mark.char
+    return f"[{mark.style}]{mark.char}[/]"
 
 
 def shadow_concern_mark(tally, stale: "bool | None") -> "ShadowConcernMark | None":
@@ -391,7 +404,8 @@ def shadow_concern_mark(tally, stale: "bool | None") -> "ShadowConcernMark | Non
     concerns that need addressing (blocking + follow-up, never informational):
     ``1``..``9``, ``+`` for ten or more, ``0`` for a clean round, ``?`` for a
     block the row cannot read. ``stale`` (``True`` / ``False`` / ``None`` =
-    unknown) alone picks the colour.
+    unknown) alone picks the style: red stale, yellow unknown, and an empty
+    style (unstyled: the row's own text colour) when fresh.
     """
     if tally is None:
         return None
@@ -424,10 +438,13 @@ def agent_line_legend() -> tuple[LegendEntry, ...]:
     done = f"[{STATE_STYLE_DONE}]"
     stripped = format_compare_mode_glyph("stripped", False)
     raw_own = format_compare_mode_glyph("raw", True)
+    fresh = format_concern_cell(ShadowConcernMark("2", CONCERN_STYLE_FRESH))
+    stale = format_concern_cell(ShadowConcernMark("2", CONCERN_STYLE_STALE))
+    unknown = format_concern_cell(ShadowConcernMark("2", CONCERN_STYLE_UNKNOWN))
     return (
         LegendEntry("Agent line", (
             f"{format_mark_glyph(agent_marks.KIND_PRIORITY)} [green]●[/] "
-            f"[yellow]{SHADOW_GLYPH}[/][{CONCERN_STYLE_FRESH}]2[/] {stripped} "
+            f"[yellow]{SHADOW_GLYPH}[/]{fresh} {stripped} "
             "name  [green]Active[/]",
             "mark · state dot · shadow + concerns · idle detection · "
             "name · status",
@@ -463,10 +480,9 @@ def agent_line_legend() -> tuple[LegendEntry, ...]:
             f"{CONCERN_CHAR_UNREADABLE}    a block the row cannot read "
             "(switch to that agent and open its concern picker)",
             "The colour says whether the feedback is still current:",
-            f"[{CONCERN_STYLE_FRESH}]2[/]  green: written after the agent "
-            "last changed",
-            f"[{CONCERN_STYLE_STALE}]2[/]  red: stale, the agent changed since",
-            f"[{CONCERN_STYLE_UNKNOWN}]2[/]  yellow: cannot tell yet",
+            f"{fresh}  plain: written after the agent last changed",
+            f"{stale}  red: stale, the agent changed since",
+            f"{unknown}  yellow: cannot tell yet",
             "No character: no complete concern block yet.",
         )),
         LegendEntry("Idle detection", (
@@ -498,10 +514,11 @@ def format_shadow_glyph(
     than adding a span: one marker, one style run.
 
     ``concern`` (t2526) appends minimonitor's concern cell
-    (:func:`shadow_concern_mark`) in its OWN style run, so ``◆`` keeps its
-    activity colour. Same guard placement and the same byte-identical default
-    as ``has_concerns``. The cell has one meaning per call: passing both raises
-    ``ValueError``.
+    (:func:`shadow_concern_mark`) through :func:`format_concern_cell`: in its
+    OWN style run, or unstyled when fresh, so ``◆`` keeps its activity colour
+    and the cell never inherits it. Same guard placement and the same
+    byte-identical default as ``has_concerns``. The cell has one meaning per
+    call: passing both raises ``ValueError``.
     """
     if has_concerns and concern is not None:
         raise ValueError("format_shadow_glyph: pass has_concerns or concern, not both")
@@ -511,7 +528,7 @@ def format_shadow_glyph(
     glyph = f"[{_state_color(shadow_snap)}]{body}[/]"
     if concern is None:
         return glyph
-    return f"{glyph}[{concern.style}]{concern.char}[/]"
+    return glyph + format_concern_cell(concern)
 
 
 # Prioritized-agent mark (t1326): the user's own durable annotation, shaped

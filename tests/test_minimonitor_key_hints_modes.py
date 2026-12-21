@@ -434,7 +434,7 @@ class HelpModalTests(_Workspace):
     def test_ends_with_the_agent_line_legend(self):
         """t2526: the help ends with a legend of every glyph and colour on an
         agent line, including the shadow concern character's freshness
-        colours, built from the rows' own constants."""
+        styles, built from the rows' own constants."""
         from monitor import monitor_shared as ms
 
         async def after_open(app, pilot, result):
@@ -446,7 +446,7 @@ class HelpModalTests(_Workspace):
                              [e.title for e in legend])
             concerns = next(b for b in blocks if b.startswith("Concerns"))
             for needle in ("1-9", "ten or more", "nothing to address",
-                           "cannot read", "green", "red", "yellow"):
+                           "cannot read", "plain", "red", "yellow"):
                 self.assertIn(needle, concerns)
             # The legend comes AFTER every key entry.
             widgets = list(screen.query(".mm-help-entry, .mm-help-legend"))

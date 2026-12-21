@@ -615,28 +615,46 @@ class CompositedRowTests(unittest.TestCase):
             "\n".join(lines))
 
 
+#: The first card's name as the row shows it: `agent_prefixes` strips the
+#: `agent-` prefix (see test_common_name_renders_whole_on_screen).
+_SHOWN_NAME = "pick-1351_12"
+
+
+def _segment_at(segments, index):
+    """The composited segment covering code point ``index`` of the strip's
+    joined text. Located by position: an unstyled character can share one
+    segment with its unstyled neighbours."""
+    pos = 0
+    for seg in segments:
+        if pos <= index < pos + len(seg.text):
+            return seg
+        pos += len(seg.text)
+    return None
+
+
 def _cell_segment(app):
-    """The composited segment holding the concern cell (the char after the
-    first `◆+` on screen), with its row's text — or ``None``."""
+    """``(cell_seg, name_seg, row_text)`` for the first card's row — the
+    segment covering the concern cell (the char after `◆+`) and the one
+    covering the start of the displayed name — or ``None``."""
     for strip in app.screen._compositor.render_strips():
         segments = list(strip)
         text = "".join(seg.text for seg in segments)
         at = text.find("◆+")
-        if at < 0:
+        name_at = text.find(_SHOWN_NAME, at + 2) if at >= 0 else -1
+        if name_at < 0:
             continue
-        pos = 0
-        for seg in segments:
-            if pos <= at + 1 < pos + len(seg.text):
-                return seg, text
-            pos += len(seg.text)
+        assert text[at + 1] == "+", text
+        return (_segment_at(segments, at + 1),
+                _segment_at(segments, name_at), text)
     return None
 
 
 class CompositedConcernStyleTests(unittest.TestCase):
     """The concern cell's freshness on the COMPOSITED screen (t2526): the same
-    block goes from current (green) to stale (red) when the agent's last
-    change passes its `reviewed_at`. Colour is the cell's only freshness
-    signal, so the test reads it off the composited segment, not the markup."""
+    block goes from current (plain: the name's own foreground) to stale (red)
+    when the agent's last change passes its `reviewed_at`. Colour is the
+    cell's only freshness signal, so the test reads it off the composited
+    segment, not the markup."""
 
     def setUp(self):
         # Textual reads NO_COLOR when an App is constructed and installs a
@@ -649,7 +667,7 @@ class CompositedConcernStyleTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         os.environ.pop("NO_COLOR", None)
 
-    def test_same_block_goes_from_green_to_red(self):
+    def test_same_block_goes_from_plain_to_red(self):
         from monitor.concern_parser import parse_reviewed_at_epoch
         epoch = parse_reviewed_at_epoch(_REVIEWED_AT)
 
@@ -668,12 +686,18 @@ class CompositedConcernStyleTests(unittest.TestCase):
         fresh, stale = asyncio.run(run())
         self.assertIsNotNone(fresh, "precondition: the cell is on screen")
         self.assertIsNotNone(stale, "the cell must stay on screen when stale")
-        (f_seg, _f_row), (s_seg, s_row) = fresh, stale
-        self.assertEqual((f_seg.text, s_seg.text), ("+", "+"))
+        (f_seg, f_name, _f_row), (s_seg, _s_name, s_row) = fresh, stale
         self.assertLessEqual(cell_len(s_row.rstrip()), _TARGET_WIDTH)
-        f_rgb, s_rgb = f_seg.style.color.triplet, s_seg.style.color.triplet
-        self.assertGreater(f_rgb.green, f_rgb.red, f"fresh not green: {f_rgb}")
+        # Fresh: unstyled, so exactly the agent name's colour.
+        f_color, n_color = f_seg.style.color, f_name.style.color
+        self.assertEqual(f_color, n_color,
+                         f"fresh {f_color} is not the name's {n_color}")
+        if f_color is not None and n_color is not None:
+            self.assertEqual(f_color.triplet, n_color.triplet)
+        # Stale: still red, and distinct from fresh.
+        s_rgb = s_seg.style.color.triplet
         self.assertGreater(s_rgb.red, s_rgb.green, f"stale not red: {s_rgb}")
+        self.assertNotEqual(s_seg.style.color, f_color)
 
 
 class ScrollbarConstantTests(unittest.TestCase):
