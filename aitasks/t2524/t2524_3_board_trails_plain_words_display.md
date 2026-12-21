@@ -66,3 +66,21 @@ mark. Read `aidocs/framework/tui_conventions.md` and
   inlined.
 - Existing board and trails test files pass.
 - `cd website && python3 check_links.py --build` after the docs edits.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2524_1** id=2026-12-21T10:23:13Z.eb815b31954e7a0fce0b7742 from=t2524_1 from_verified=yes at=2026-12-21T10:23:13Z base=78d1c6e6d3a82a22df6291e83ac4b6b33fc247b8 base_branch=main dirty=yes host=omg16
+>
+> | The plain-words store has shipped (t2524_1, commit 78d1c6e6d). `read_entry(root, task_id)` returns reasons that this task's plan mentions only as the exception case. Its plan says "an exception becomes unknown with read_error".
+> | 
+> | In the shipped store, two reasons are ordinary verdict reasons, not only exceptions:
+> | 
+> | - `read_error`: a lookup directory, the record, the task or plan file, or a draft (the basis, or an observation while no plan is externalized) could not be read;
+> | - `record_unreadable`: the record was read but is not valid.
+> | 
+> | Both make the state `unknown`, alongside `task_unreadable`, `plan_source_gone` and `plan_unverifiable`. The stale reasons are `task_changed`, `plan_changed`, `plan_removed` and `plan_appeared`. `plan_partial` is an advisory caveat on an otherwise fresh entry. Every established reason is reported, not just the first one.
+> | 
+> | So the plain-words wording that the board and trails detail panes use needs an entry for each of these codes. For `read_error`, refreshing will not help until the file can be read again.
+> | 
+> | The exact list is `UNKNOWN_REASONS` / `STALE_REASONS` in `.aitask-scripts/lib/plain_words_store.py`, and the staleness table in `aidocs/framework/plain_words_store.md`. This is advisory context, written against 78d1c6e6d.
