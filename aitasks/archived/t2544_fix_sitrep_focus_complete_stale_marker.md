@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: [t2520_2]
 issue_type: bug
-status: Implementing
+status: Done
 labels: [sitrep]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -17,7 +17,9 @@ anchor: 2416
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-15 12:09
-updated_at: 2026-12-18 13:05
+updated_at: 2026-12-21 12:20
+completed_at: 2026-12-21 12:20
+archival_id: arc_22313d1e8c0a3c45
 ---
 
 ## Origin
@@ -62,3 +64,14 @@ Order: t2520_2, then this task, then t2520_3 (enforced by `depends`).
 > **✅ gate:review_requested** run=2026-12-21T08:41:06Z status=pass attempt=3 type=human
 
 > **✅ gate:review_approved** run=2026-12-21T09:46:28Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-21T10:20:45Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:a83f839372abb965
+
+> **✅ gate:risk_evaluated** run=2026-12-21T10:20:45Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2544/risk_evaluated_2026-12-21T10:20:45Z-risk_evaluated-a1.log`
