@@ -111,6 +111,37 @@ the [monitor reference]({{< relref "/docs/tuis/monitor/reference" >}}).
 
 The restored or re-picked agent runs in the viewer's pane.
 
+## A viewer's lifecycle
+
+A frozen agent and its viewer are separate. The frozen agent is a record with
+its kept capture, and it stays until you drop it or a confirmed restore
+consumes it. The viewer is just the window that shows it, and you can close it
+and open it again as often as you like.
+[**F**]({{< relref "/docs/tuis/monitor/reference" >}}#frozen-viewers-dialog-f)
+in `ait monitor` or `ait minimonitor` lists every frozen agent with the state of
+its viewer, and opens or closes the viewers you mark.
+
+| Event | The viewer | Its minimonitor | The frozen agent |
+|---|---|---|---|
+| Open a closed viewer: **F** then **o**, or `ait ide` | a new window, in the current tmux session for the current project's agents, otherwise in the agent's project's own session | started the way any agent window gets one, so with `auto_spawn: false` there is none | kept |
+| Open a stranded viewer, left by an earlier open that did not finish: **F** then **o**, or `ait ide` | adopted; moved into the current session for the current project's agents, otherwise left where it is | started the same way, when its window has none | kept |
+| Close: **F** then **c** | closed, with its bound shadow and scratchpad | closes too, unless a pane other than shadows, scratchpads, monitors and minimonitors is left in the window | kept |
+| **q** in the viewer | closed, as with **F** then **c** | as with **F** then **c** | kept |
+| The viewer's process dies | its pane stays in the window, and **F** shows it `exited` | stays | kept. **F** then **o** restarts the viewer in the same pane; otherwise the [background maintenance]({{< relref "/docs/tuis/monitor/reference" >}}#background-maintenance) of an open monitor or minimonitor does. `ait ide` leaves it alone |
+| Drop: **k** | its pane is killed, with its bound shadow and scratchpad; the window's other panes stay | closes itself once alone | deleted with its capture |
+
+**F** and `ait ide` place viewers by the same rule and differ only on an
+`exited` viewer, which `ait ide` leaves alone because its window is still there.
+Wherever a scratchpad closes here, a task's saved notes stay, while a pad
+opened for an agent with no task is unsaved and loses what was typed in it (see
+the scratchpad [storage]({{< relref "/docs/tuis/scratchpad/reference" >}}#storage)).
+The exact rule for which minimonitor a close removes is in
+[What Close removes]({{< relref "/docs/tuis/monitor/reference" >}}#what-close-removes),
+and a minimonitor left behind closes as
+[Closing when it is alone]({{< relref "/docs/tuis/minimonitor/reference" >}}#closing-when-it-is-alone)
+describes. The viewer's own keys for closing are in
+[Close a viewer and open it again]({{< relref "/docs/tuis/frozenagent/how-to" >}}#close-a-viewer-and-open-it-again).
+
 ## Re-pick with the earlier session's context
 
 A plain re-pick (**P**) already gets back most of what a task needs. The new
@@ -237,6 +268,9 @@ The viewer's messages for these cases are listed in
   its questions as you would after **P**.
 - A refusal that names another window means an earlier restore's agent is
   still running there. Close that window first, then try again.
+- A viewer listed as `exited` in **F** has a dead process in a pane that is
+  still there. Mark it and press **o** to restart it in place. `ait ide` does
+  not restart it.
 - A session name held by another project stops a restore that would have to
   create that session. Give the two projects different `tmux.default_session`
   values; see

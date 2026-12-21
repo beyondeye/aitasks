@@ -435,7 +435,8 @@ KEY_HELP: tuple[HelpEntry, ...] = (
     HelpEntry(("freeze_all",), "Freeze every agent",
               "Freezes every agent on this machine, across all projects and "
               "including parked ones; the confirmation names the real count."),
-    # Source: t2462_3 — monitor_shared.AgentMarksMixin.action_frozen_fleet
+    # Source: website/content/docs/tuis/monitor/reference.md — "Frozen viewers
+    # dialog (F)"; monitor how-to.md — "How to Close and Reopen Frozen Viewers"
     HelpEntry(("frozen_fleet",), "Frozen viewers",
               "Lists every frozen agent by project with whether its viewer is "
               "open, exited or closed, and opens or closes the viewers you "

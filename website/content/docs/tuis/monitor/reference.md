@@ -42,6 +42,7 @@ Each key works in the zone named in its Context column ([Zone Model](#zone-model
 | `P` | Hide or show parked and frozen agents in the pane list. One filter covers both. It lasts until this monitor quits and affects no other monitor | Pane list zone |
 | `f` | Freeze the focused agent: its process ends, its output is captured and kept (confirms first) | Pane list zone |
 | `Z` | Freeze every agent on this machine, across all projects and including parked ones (confirms, naming the count) | Pane list zone |
+| `F` | Open the [frozen viewers dialog](#frozen-viewers-dialog-f): every frozen agent on this machine, by project, with the state of its viewer; open or close the viewers you mark. Shown in the footer as `Frozen` | Pane list zone |
 | `h` | Harvest the focused agent into the repository's [sitrep]({{< relref "/docs/workflows/sitrep" >}}) list, show what was captured, then offer to close it. See [Harvest (h)](#harvest-h) | Pane list zone |
 | `S` | Open the [sitrep]({{< relref "/docs/workflows/sitrep" >}}) window of the focused agent's repository, or switch to it if it is already open | Pane list zone |
 
@@ -86,6 +87,95 @@ The dialog lists the items it saved, any warnings and review items, or `No new i
 After a successful harvest the dialog offers **Close agent** for a live agent, **Drop** for a frozen one (which also deletes its capture), and **Keep**. For a live `agent-sitrep` or `agent-sitrep-<n>` window it saves nothing and offers the same **Close agent** and **Keep**. **Close agent** closes only the agent's own pane and its bound shadow and scratchpad panes. It never closes the window itself, but tmux closes a window that is left with no panes. A minimonitor left alone in the window then closes itself, as [Closing when it is alone]({{< relref "/docs/tuis/minimonitor/reference" >}}#closing-when-it-is-alone) describes. When the agent was restored or restarted after the harvest, nothing is closed and the warning reads `The agent in <window> changed since the harvest — not closed; press h again`. When it was frozen after the harvest, nothing is closed either, and the warning usually reads `<window> is no longer a live agent — not closed` (a freeze monitor has not seen yet gets the restore warning instead). A **Drop** whose frozen record changed after the harvest is refused with `<window> changed since the harvest — not dropped; press h again`.
 
 When the harvest fails, the dialog shows `Error: <reason>` and `Harvest stopped before closing the agent.`, and its only button, **Close**, closes the dialog and keeps the agent.
+
+### Frozen viewers dialog (F)
+
+`F` works the same in monitor and minimonitor. It lists every [frozen agent]({{< relref "/docs/tuis/frozenagent" >}}) on this machine, across all projects, with the state of the window that shows it (its viewer), and opens or closes the viewers you mark. Closing a viewer never touches the frozen agent itself: its record and its kept capture stay, and opening the viewer brings it back.
+
+When there is nothing to list, `F` shows `No frozen agents` instead. When the list cannot be read, it shows `Could not list frozen agents: <reason>`.
+
+#### Rows
+
+The header reads `Frozen agents <n> in <k> repos`. Each project has a header row with its name. Under the name it shows one count per state, for example `1 open · 1 exited · 0 closed`, with `stranded`, `survivor` and `unreadable` added only when they are not zero. A project that is itself not eligible shows its reason and `not selectable` there instead (see [What can be marked](#what-can-be-marked)). An eligible project whose agents are all survivors or unreadable keeps its counts and shows no mark box. Under it, each frozen agent has three lines:
+
+1. the task (`t<id>`) and a short record id (`#7f3a`); an agent with no task shows the record id and its window name instead;
+2. the task title, or `no task` / `no title`;
+3. the viewer state, when the agent was frozen, and, for an agent with a task, the window name.
+
+| State | Meaning | Open | Close |
+|---|---|---|---|
+| `open` | the viewer is running in its window | skipped (`already open`) | closes it |
+| `exited` | the viewer's process died, and its window is still there | restarts it in place | closes it |
+| `closed` | there is no viewer | brings it back | skipped (`already closed`) |
+| `stranded` | a viewer left by an earlier open that did not finish | adopts it | skipped (`stranded — open adopts it`) |
+| `survivor` | an agent an earlier restore left running, not a viewer | — | — |
+
+A record whose state could not be read is listed as `unreadable`, with the reason.
+
+#### Keys
+
+| Key | Action |
+|---|---|
+| `Space` | Mark or unmark the focused row. On a project's header row it marks or unmarks all of that project's agents that can be marked |
+| `Enter` | Show every field of the focused row in full, and for an agent with a task the task's description. `Enter` or `q` goes back |
+| `a` | Mark every agent that can be marked; when they all are, unmark them |
+| `o` | Open the marked agents' viewers |
+| `c` | Close the marked agents' viewers, after a confirmation |
+| `r` | Read the list again |
+| `q` / `Escape` | Close the dialog |
+
+`o` or `c` with nothing marked says `Nothing marked — Space marks a row`. `F` pressed again while the list is still being read, before the dialog shows, says `The frozen agents dialog is already open`.
+
+#### What can be marked
+
+An agent can be marked when its project is registered (see `ait projects list`) and its directory still holds an aitasks project, or when it belongs to the project this monitor runs in. Other projects' rows are dim, with their reason and `not selectable`. A `survivor` can never be marked: it is not a viewer, so there is nothing to open or close. `Enter` on a row that cannot be marked says why.
+
+#### Where Open puts a viewer
+
+Open needs no confirmation. Where a viewer lands depends on its state:
+
+| State | Where it lands |
+|---|---|
+| `exited` | restarted in place: the same pane, window and session |
+| `stranded` | adopted, and its window renamed to the recorded name by the same rule as a new window below. For the project this monitor runs in, it is moved into this monitor's session; for another project it stays where it is |
+| `closed` | a new window under the recorded window name, or that name with `-2`, `-3` and so on added when another window in the session already has it. For the project this monitor runs in, the window is created in this monitor's session; for another project, in that project's own tmux session |
+
+`ait ide` places viewers by the same rule, except that it leaves `exited` viewers alone (see [the `ait ide` frozen-agent check]({{< relref "/docs/tuis/frozenagent/reference" >}}#the-ait-ide-frozen-agent-check)).
+
+A viewer that lands in a new window gets its minimonitor the way any agent window does, so the conditions in [When one opens]({{< relref "/docs/tuis/minimonitor/reference" >}}#when-one-opens) apply: with `tmux.minimonitor.auto_spawn: false` it gets none.
+
+#### What Close removes
+
+Close asks for confirmation first, titled `Close <n> viewer(s)?`:
+
+> Records are kept; Open in F brings them back. A viewer's minimonitor closes too unless another agent shares its window. Hand-started monitors stay.
+
+When a marked viewer is in the same window as this monitor, the confirmation adds `A selected viewer is in this window — this TUI may close.`, and when that cannot be checked, `Could not check this window.`
+
+The confirmation's "unless another agent shares its window" is the short form of this rule. For each viewer, Close removes:
+
+- the viewer's pane;
+- the shadow and [scratchpad]({{< relref "/docs/tuis/scratchpad" >}}) panes bound to it. A task's scratchpad keeps what it last saved, and it starts a best-effort final save as its pane closes; a pad opened for an agent with no task is unsaved, so what was typed in it is lost. See the scratchpad [storage]({{< relref "/docs/tuis/scratchpad/reference" >}}#storage) and [autosave timing]({{< relref "/docs/tuis/scratchpad/reference" >}}#autosave-timing);
+- the minimonitor the framework started in the viewer's window, including one that is still starting, unless the window still holds another pane that keeps it: a pane whose process has exited, or any pane that is not a helper. Helpers are shadows and scratchpads bound to an agent, and monitors and minimonitors. So a live agent, another frozen agent's viewer or a shell keeps the minimonitor open.
+
+A minimonitor you started by hand, and a full monitor, are never closed this way. A minimonitor still closes itself once it is alone in its window, as [Closing when it is alone]({{< relref "/docs/tuis/minimonitor/reference" >}}#closing-when-it-is-alone) describes; a monitor has no such rule and stays open. The window itself closes with its last pane.
+
+`q` in a frozen agent's own viewer closes that viewer the same way; see [Close a viewer and open it again]({{< relref "/docs/tuis/frozenagent/how-to" >}}#close-a-viewer-and-open-it-again).
+
+#### The report
+
+The marked viewers are opened or closed in one batch, in the background. Monitor then watches for each one to move and reports in one notification: a first line `Opened <k>/<n> viewer(s)` or `Closed <k>/<n> viewer(s)`, then one line per project, naming the project, with any of:
+
+| Part | Meaning |
+|---|---|
+| `<n> opened` / `<n> closed` | done |
+| `<n> not yet moved` | not done yet when monitor stopped watching; check again with `F` |
+| `<n> outcome unknown (<reason>)` | the result could not be read |
+| `<n> no longer frozen (<state>)` | the agent was restored or is being restored |
+| `<n> record no longer exists` | the frozen agent was dropped meanwhile |
+| `skipped <n> <reason>` | not dispatched, for the reason given in the state table above, or `viewer pane unknown` |
+
+When the batch takes longer than monitor watches, the report ends `Stopped watching after the time limit.` When nothing marked can be acted on, nothing runs and the notification reads `Nothing to open: <reasons>` or `Nothing to close: <reasons>`. A second batch while one is still running is refused with `A frozen-viewer batch is still running — wait for its report`.
 
 ### Zone Model
 

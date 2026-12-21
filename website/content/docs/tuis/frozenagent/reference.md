@@ -30,7 +30,7 @@ Every key below can be rebound — press **?** for the in-place editor, or open
 | `Enter` | Open the highlighted record | List mode only |
 | `j` | TUI switcher | |
 | `?` | Shortcut editor | |
-| `q` | Quit | |
+| `q` | Close this viewer, or quit | In the frozen agent's own viewer pane it closes the viewer and keeps the record (see [Closing a viewer](#closing-a-viewer)). In list mode, in a record opened from the list, and in a viewer the record does not track, it quits. `ctrl+q` does the same |
 
 The footer advertises only `Keys`, `Quit`, `Plain/ANSI`, `Markdown`, `Search`,
 `Restore`, `Re-pick`, `Re-pick+ctx` and `Drop`, plus `Copy` (`y` and `ctrl+c`)
@@ -84,6 +84,50 @@ Outcomes are sentences rather than states:
 The new viewer that takes the pane after a failed restore shows the store's
 memory of it:
 `last restore failed: <reason> — capture kept`.
+
+### Closing a viewer
+
+In the frozen agent's own viewer, `q` closes the viewer instead of quitting
+it. The record stays `frozen` and keeps its capture; it only stops pointing at
+a pane, so the monitors' reconcile does not bring the viewer back. **F** in
+[monitor or minimonitor]({{< relref "/docs/tuis/monitor/reference" >}}#frozen-viewers-dialog-f)
+opens it again. The close also takes the viewer's bound shadow and scratchpad,
+and usually its minimonitor, by the rule in
+[What Close removes]({{< relref "/docs/tuis/monitor/reference" >}}#what-close-removes).
+There is no confirmation. The record and its capture are kept, but a bound
+scratchpad that was never saved, one opened for an agent with no task, loses
+what was typed in it.
+
+`q` closes only when the viewer runs in the pane the record tracks. Anywhere
+else, it quits as any TUI does.
+
+When `q` closes, the header reads `Closing viewer — record kept…`, with no
+notification. Usually the pane is gone before anything else shows. When the
+viewer is still there, its header and a notification show one of these:
+
+| Message | Viewer | Meaning |
+|---|---|---|
+| `tmux could not be read — not closing` | stays open | it could not be checked that this pane is the record's viewer |
+| `could not read the session store — not closing; try <key> again` | stays open | the record could not be read; `<key>` is the key Quit answers to here |
+| `record is <state> — a restore is in progress` | stays open | the record is not `frozen`, for example while a restore runs |
+| `viewer closed — record kept` | closed | the close succeeded |
+| `record location cleared, but this viewer was left open — <key> now quits it` | open | the record no longer tracks this pane, so the next Quit quits. With no key bound to Quit, the message ends `Quit now exits it` |
+| `record location cleared — whether this viewer closed is unknown` | unknown | the pane could not be checked |
+| `record now tracks another viewer (<pane>) — not closed` | open | another viewer took over meanwhile |
+| `record is now <state> (a restore took over) — not closed` | open | a restore started meanwhile |
+| `record still busy — this close is unconfirmed; viewer kept` | open | the record stayed in use past the wait |
+| `close did not complete (refused or failed) — record unchanged` | open | the close was refused or failed |
+| `viewer closed but its location was not recorded — reopen from F or run close again` | closed | the record still names the closed pane |
+| `tmux could not be read — outcome unknown` | unknown | the pane could not be checked |
+| `record no longer exists` | — | the record was dropped meanwhile |
+| `could not read the session store — outcome unknown` | unknown | the record could not be read after the close |
+
+Pressing `q` again while a close is running only shows a warning
+notification, `close in flight — wait for it to finish`, and leaves the header
+as it is.
+
+`ctrl+c` never quits the viewer: it copies the selection, as in
+[Keybindings](#keybindings).
 
 ### Re-pick with context
 

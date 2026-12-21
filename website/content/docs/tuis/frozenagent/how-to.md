@@ -92,6 +92,11 @@ again. Its header reads `last restore failed: <reason> — capture kept`.
 stays open beside the viewer while the agent is frozen, and is still beside it
 after a restore that reuses the pane. Its notes belong to the task, so wherever
 the agent comes back, pressing **o** in its minimonitor opens the same notes.
+[Closing the viewer](#close-a-viewer-and-open-it-again) closes its scratchpad.
+A task's saved notes stay, and **o** beside the reopened viewer opens them
+again. A pad opened for an agent with no task is unsaved, so what was typed in
+it is lost; see the scratchpad
+[storage]({{< relref "/docs/tuis/scratchpad/reference" >}}#storage).
 
 **Where the agent comes back.** While the stand-in viewer is still in its pane,
 a restore reuses that pane. When the pane is gone — its window was closed, or
@@ -158,9 +163,47 @@ and in a run that cannot ask you questions, it only reports the summary and
 does not use it. Why and when to choose **C** over **P** is in
 [Re-pick with the earlier session's context]({{< relref "/docs/workflows/freeze-and-restore-agents" >}}#re-pick-with-the-earlier-sessions-context).
 
+## Close a viewer and open it again
+
+Close a viewer you are done reading for now, to free its window. The frozen
+agent stays: its record and its capture are kept.
+
+1. In the viewer, press **q**. It closes without asking. The frozen record
+   and its capture are kept, but its bound shadow and scratchpad close with
+   it. A task's scratchpad keeps its saved notes; a pad opened for an agent
+   with no task is unsaved, so copy anything you typed there before you press
+   **q**. The minimonitor beside the viewer closes too, unless a pane other
+   than shadows, scratchpads, monitors and minimonitors is left in the window;
+   the exact rule is in
+   [What Close removes]({{< relref "/docs/tuis/monitor/reference" >}}#what-close-removes).
+   **ctrl+q** does the same.
+2. To read it again, press **F** in `ait monitor` or `ait minimonitor`, mark
+   the agent, and press **o**. The viewer opens in a new window. **c** in the
+   same dialog closes several viewers at once; see
+   [How to Close and Reopen Frozen Viewers]({{< relref "/docs/tuis/monitor/how-to" >}}#how-to-close-and-reopen-frozen-viewers).
+
+**q** closes only the viewer that runs in the frozen agent's own pane. In the
+list (`ait frozenagent` with no arguments), in a record opened from it, and in
+a viewer the record no longer tracks, **q** quits as usual. **ctrl+c** never
+quits: it copies.
+
+If **q** cannot confirm that this pane is the frozen agent's viewer, or a
+restore is in progress, the viewer stays open and its header says why. Every
+message is listed in
+[Closing a viewer]({{< relref "/docs/tuis/frozenagent/reference" >}}#closing-a-viewer).
+
+**A viewer whose process died.** If the viewer itself crashes or is killed,
+its pane stays in the window, and **F** lists it as `exited`. **o** there
+restarts it in the same pane. Otherwise the
+[background maintenance]({{< relref "/docs/tuis/monitor/reference" >}}#background-maintenance)
+of an open `ait monitor` or `ait minimonitor` restarts it, within about 10
+minutes. `ait ide` does not restart it, because
+its window is still there; it brings back only `closed` and `stranded` viewers
+(see [A viewer's lifecycle]({{< relref "/docs/workflows/freeze-and-restore-agents" >}}#a-viewers-lifecycle)).
+
 ## Drop a frozen record
 
-Press **k**, then confirm at
+Closing a viewer keeps the record; dropping deletes it. Press **k**, then confirm at
 `Drop the frozen record and its capture? This cannot be undone.`
 
 Dropping deletes the retained capture along with the record, and closes the

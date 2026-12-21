@@ -139,6 +139,19 @@ Freeze an agent that has delivered. Its process ends and its terminal output is 
 
 **Z** freezes every agent on the machine, across all projects and parked agents included, not only those in this list. Its confirmation names the real count. Use it before you shut the machine down. [Freeze and restore agents]({{< relref "/docs/workflows/freeze-and-restore-agents" >}}#freeze-an-agent-and-bring-it-back) explains when to restore and when to re-pick, and what each sitrep state on the card means.
 
+A frozen agent's viewer can be closed while the frozen agent stays, and opened again later: see [How to Close and Reopen Frozen Viewers](#how-to-close-and-reopen-frozen-viewers).
+
+### How to Close and Reopen Frozen Viewers
+
+Close the viewers of frozen agents you are not reading, to free their windows, and open them again when you want the output back. The frozen agents and their kept output stay either way.
+
+1. Press **F**. The dialog lists every frozen agent on the machine, grouped by project, each with its viewer's state, such as `open`, `exited` or `closed`.
+2. Mark what you want with **Space**: one agent, or a project's header row to mark all of its agents. **a** marks everything that can be marked. **Enter** shows a row in full, with the task's description.
+3. Press **o** to open the marked viewers, or **c** to close them. Closing asks for confirmation first, and warns when a marked viewer is in this monitor's own window. The warning reads the same in monitor and minimonitor, but only a minimonitor can close as a result: a monitor stays open.
+4. Read the report. Monitor watches the batch and then gives, per project, how many viewers moved, with a reason for the ones it knows did not. A viewer that had not moved when monitor stopped watching is counted as `not yet moved`; press **F** again to check it.
+
+An `exited` viewer, whose process died, comes back in place with **o**. A closed viewer of this project opens in this monitor's session; a closed viewer of another project opens in that project's own session. What a close takes with it, such as the viewer's minimonitor and scratchpad, and the meaning of every state and report line, are in the [frozen viewers dialog reference]({{< relref "/docs/tuis/monitor/reference" >}}#frozen-viewers-dialog-f).
+
 ### How to Cycle the Preview Size
 
 Press **z** to cycle the preview through six sizes, from `S` (the smallest preview, the most room for the list) to `XL_3` (the list fits three agents and the preview takes the rest). The default is `M`, and a notification names each new size. [Preview Size Presets]({{< relref "/docs/tuis/monitor/reference" >}}#preview-size-presets) lists them all.

@@ -170,6 +170,7 @@ A frozen agent's card shows a cyan **F**, and `frozen` or, once [sitrep]({{< rel
 
 - **k** drops the frozen agent after a confirmation with a red **Drop** button, because it deletes the captured output along with the record and closes the viewer pane. A verified restore or re-pick deletes it too, so copy what you need first.
 - **Z** freezes every aitasks agent on this machine, in other projects and parked ones included, not only the agents in this list. The confirmation names the real count, which is often larger than what you see.
+- **F** lists every frozen agent on this machine, by project, with the state of its viewer, and opens or closes the viewers you mark. The frozen agents stay either way. It works as in monitor: see [How to Close and Reopen Frozen Viewers]({{< relref "/docs/tuis/monitor/how-to" >}}#how-to-close-and-reopen-frozen-viewers). Closing the viewer beside this minimonitor usually closes this minimonitor too, and the confirmation warns when it might.
 
 The [pinned card]({{< relref "/docs/tuis/minimonitor/reference" >}}#the-pinned-card) and [list cards]({{< relref "/docs/tuis/minimonitor/reference" >}}#list-cards) references show the frozen card lines in full.
 

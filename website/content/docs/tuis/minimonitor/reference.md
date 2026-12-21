@@ -33,6 +33,7 @@ The **followed agent** is the pane minimonitor follows in its own tmux window, n
 | `Space` | Cycle the followed agent's [mark](#agent-marks): unmarked → prioritized (`★`) → parked (`P`) → unmarked | Followed agent |
 | `f` | Freeze the followed agent: its process ends, its output is captured and kept (confirms first) | Followed agent |
 | `Z` | Freeze every agent on this machine, across all projects and including parked ones (confirms, naming the count) | All agents |
+| `F` | Open the [frozen viewers dialog]({{< relref "/docs/tuis/monitor/reference" >}}#frozen-viewers-dialog-f), as monitor's `F` does: every frozen agent on this machine, by project, with the state of its viewer; open or close the viewers you mark. Its hint is `F:frozen` | All agents |
 | `h` | Harvest the followed agent into the repository's [sitrep]({{< relref "/docs/workflows/sitrep" >}}) list, show what was captured, then offer to close it, as monitor's [Harvest (h)]({{< relref "/docs/tuis/monitor/reference" >}}#harvest-h) does | Followed agent |
 | `S` | Open the [sitrep]({{< relref "/docs/workflows/sitrep" >}}) window of the followed agent's repository, or switch to it if it is already open | Followed agent |
 | `Shift+Left` / `Shift+Right` | Step the [list filter](#list-filter) back or forward | List |
@@ -120,7 +121,7 @@ A minimonitor opens when a framework launch adds it beside a new agent, or when 
 
 #### When one opens
 
-Framework routes that open an agent window add a minimonitor beside the agent: launches from the board, `ait trails`, the code browser, brainstorm, the syncer, the sitrep TUI and the TUI switcher, monitor's `n` and `R`, minimonitor's own `n` and `p`, restoring or re-picking a [frozen]({{< relref "/docs/tuis/frozenagent" >}}) agent, agent crews, and `ait ide`, when it recreates a frozen agent's viewer or gives a viewer that lost its minimonitor a new one. The git TUI window opened from the TUI switcher gets one too.
+Framework routes that open an agent window add a minimonitor beside the agent: launches from the board, `ait trails`, the code browser, brainstorm, the syncer, the sitrep TUI and the TUI switcher, monitor's `n` and `R`, minimonitor's own `n` and `p`, restoring or re-picking a [frozen]({{< relref "/docs/tuis/frozenagent" >}}) agent, opening a frozen agent's viewer with [`F`]({{< relref "/docs/tuis/monitor/reference" >}}#frozen-viewers-dialog-f), agent crews, and `ait ide`, when it recreates a frozen agent's viewer or gives a viewer that lost its minimonitor a new one. The git TUI window opened from the TUI switcher gets one too.
 
 Such a launch adds no minimonitor when:
 
@@ -144,6 +145,8 @@ When a framework route adds a minimonitor, shadow or scratchpad beside an agent,
 3. The agent's own pane is closed.
 
 The cleanup does nothing when the pane that exits is a frozen agent's viewer. It runs when the agent's process exits, however it ends. It does not run when the pane itself is closed, as `k` and harvest's **Close agent** do. Both close the agent's shadows and scratchpads themselves, and `k` closes the whole window under the rule in its [key row](#keyboard-shortcuts). A minimonitor either of them leaves behind closes as described in [Closing when it is alone](#closing-when-it-is-alone).
+
+Closing a frozen agent's viewer, with `F` or with `q` in the viewer, closes its bound shadows and scratchpads too, and the minimonitor the framework started in its window, unless a pane other than shadows, scratchpads, monitors and minimonitors is left there. The exact rule is in [What Close removes]({{< relref "/docs/tuis/monitor/reference" >}}#what-close-removes).
 
 #### Closing when it is alone
 
