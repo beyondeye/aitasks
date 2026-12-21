@@ -140,22 +140,26 @@ free-form ask once it is running decides which capability applies:
   read-and-follow sub-procedure with a defined methodology (one summarises the
   task; one explains the plan's design decisions; four review a plan; one
   reviews the implementation; one diagnoses the followed agent's errors):
-  - `task-summarize.md` — **the task in plain words** (`>t`): a non-interactive,
-    task-first summary for someone who has not read the task or the plan — what
-    it is trying to achieve and why, what changes for a user, and (when a plan
-    can be found) how the agent means to get there and how far along it is.
-    Reads the task file and the plan via `aitask_shadow_context.sh`; on
-    `PLAN_FILE:NOT_FOUND` it falls through `round-preamble.md` §6's source
-    ladder (a draft-plan path on screen, then the deep capture) rather than
-    claiming no plan exists, because the helper resolves only externalized
-    `aiplans/` files and a followed agent still in plan mode has only a draft.
-    On request only — never emitted at startup, after a capture, or as a
-    proactive offer. Not a concern producer; of `round-preamble.md` it obeys
-    §1 (the audience rule) and §6's source selection only — never its snapshot
-    writes, round headers or review preambles. The per-task cache for this
-    description is the plain-words store (`aitask_plain_words.sh`): it records
-    what the text was written from and decides by code when it is out of date.
-    Its contract, lifecycle and staleness table are in
+  - `task-summarize.md` — **the task in plain words** (`>t`, `>tr` to refresh):
+    a non-interactive, task-first description for someone who has not read the
+    task or the plan — `Goal:`, `What changes:` and (with a plan) `Approach:`,
+    then a live `Progress:` paragraph. The description is **saved per task** in
+    the plain-words store (`aitask_plain_words.sh`), which records what the
+    text was written from and decides by code when it is out of date; `>t`
+    prints the saved one, `>tr` writes it again. The procedure runs the
+    helper's flow verbs (`begin` → look at the screen as `SCREEN:` asks →
+    `prepare` → write from the returned bytes → `finish`, with `readback` when
+    an answer is lost). Every branch — refusals, races, failures, the
+    readback rule, deferring a refresh while a revised plan is drafted — is in
+    that code, tested in `tests/test_plain_words_flow.py`; the procedure keeps
+    only the screen look, the writing and the progress paragraph. The screen
+    look is `round-preamble.md` §6's ladder (a draft-plan path on screen, then
+    the delimited on-screen plan), because a followed agent still in plan mode
+    has only a draft. On request only — never emitted at startup, after a
+    capture, or as a proactive offer. Not a concern producer; of
+    `round-preamble.md` it obeys §1 (the audience rule) and §6's source
+    selection only — never its snapshot writes, round headers or review
+    preambles. Store contract, flow verbs, lifecycle and staleness table:
     `aidocs/framework/plain_words_store.md`.
   - `plan-decisions.md` — **the plan's design decisions, in plain words**
     (`>pd`): the task in two or three sentences, then **only the choices that
@@ -225,7 +229,7 @@ free-form ask once it is running decides which capability applies:
   **Shortcodes (t1771).** Every Step 3 capability opens with a `>`-prefixed
   code — `>e` explain the screen, `>q` help decide what to do now (short),
   `>qd` the same decision as a full comparison with pros and cons, `>t` the
-  task in plain words, `>pd` the plan's design decisions with their pros and cons,
+  task in plain words (`>tr` writes it again), `>pd` the plan's design decisions with their pros and cons,
   `>pt` a targeted review of the whole plan against the user's priorities,
   `>px` / `>pc` / `>ps` / `>pa` explain / challenge / socratic /
   assumptions on the plan, `>i` review the implementation, `>r` recheck, `>ct`

@@ -264,6 +264,106 @@ root (`PRUNED:absent`). A store root that is a symlink or not a directory, a
 symlinked store dir, or a dir resolving outside the root is refused (exit 4). Only regular files
 are removed, then the dir is `rmdir`ed: `PRUNED:<id>`.
 
+## Producer flow
+
+`begin`, `prepare`, `finish` and `readback` (`lib/plain_words_flow.py`, same
+wrapper) carry the order of a producer's store calls as code: which call comes
+next, what each refusal or failure means, whether the saved entry or the
+producer's own text is printed, and when a refresh is deferred. The shadow's
+`>t` / `>tr` (`task-summarize.md`) runs them and keeps only what needs an
+agent: looking at the screen, writing the text, and the live progress
+paragraph. Tests: `tests/test_plain_words_flow.py`.
+
+- **Built on the store's verb cores.** Each store verb is a core that takes
+  its stdin text as a parameter and returns its lines (`_inputs_lines`,
+  `_observe_lines`, `_save_lines`, `_show_lines`), plus the `cmd_*` wrapper
+  that prints. The flow composes the cores and the readers (`Live`,
+  `live_record`, `record_verdict`), and makes no staleness, evidence or refusal
+  decision of its own.
+- **Output.** Exactly one `ACTION:` line, then key lines, then `SAY:` sentences
+  (fixed wording from code, percent-encoded), then for `show` the saved text
+  between `SHOW_TEXT_BEGIN:<nonce>` / `SHOW_TEXT_END:<nonce>`, without its
+  trailing newline. Always exit 0; 2 only for a malformed invocation. Every
+  store exception is caught and becomes a decision.
+- **Task token** `pwt1|<task_id>|<task_created_at>` — the incarnation, from
+  `begin`. The record token is `-` when there is no record, so it cannot carry
+  identity; the task token always does.
+
+**`begin <id> --mode show|refresh`** — read only. `ACTION:stop` when the task is
+not active or cannot be read, or the store cannot be read. Else
+`ACTION:continue` with `TASK:`, `RECORD:`, `ENTRY:yes|no` and `SCREEN:`:
+`draft` when a plan is externalized (look only for a draft path: the
+revision-being-drafted check), `none` in show mode with an entry written from
+`file` or `draft` (code re-hashes those), `plan` otherwise (§6 ladder: a draft
+path, else the delimited on-screen plan).
+
+**`prepare <id> --mode … --expect-task <T> --expect-record <R|-> [--plan-draft <p> | --plan-capture [--partial]]`**
+— the capture on stdin, read once. In order:
+1. **Identity and intake.** A malformed task token, or a live task of another
+   incarnation, is `stop`: no evidence used, nothing written. A
+   `--plan-draft` that is gone (or not a plain `.md`), one that cannot be
+   reached, or an empty capture is terminal: the readback (below).
+2. **Plan check.** No externalized plan, a record whose basis is `none` or
+   `capture`, and evidence given → the `observe` core with the record token.
+   Recorded → continue. `record_changed` (or a `-` token while a record now
+   exists) → `show` of the winning record. `no_record` → continue without an
+   entry. `BAD_RECORD:task|incarnation` → `stop`. `BAD_RECORD:grammar`, a read
+   error, a busy lock or a write error → the readback. Nothing else runs.
+3. **Show mode with an entry** → `show`, never a regeneration; with an
+   externalized plan and a differing `--plan-draft`, plus the drafting
+   sentence. A `--plan-draft` that cannot be read there is named ("could not
+   be checked"), never taken as equal.
+4. **Otherwise** the `inputs` core. Its `BASIS:` must name the task token's
+   incarnation (a second, separate check: the inputs, not only the call, are
+   bound to the task the screen was read for), else `stop`. With an entry, a
+   `DRAFT_STATUS:differs` or a `KNOWN_PLAN_UNAVAILABLE` keeps it (`show` and
+   the sentence). Else `ACTION:generate` with the `inputs` header lines, the
+   plan-source sentence, and the `TASK_TEXT` / `PLAN_TEXT` blocks unchanged.
+
+"The readback" in `prepare` is: the stored entry → `show` with the sentence;
+none → `stop` with it. The producer's own text is never printed there.
+
+Every readback first establishes the task: not active → `stop`; a task file
+that cannot be read → `stop`, because its incarnation is unknown and nothing
+written for the token's task may be shown for it; another incarnation →
+`stop`. Every `show` of an entry adds `PROGRESS_SOURCE:file|draft` and
+`PROGRESS_MARKS:<done>/<total>`, the checkboxes of the plan as it is now (the
+externalized plan, else the draft the entry knows), so a repeated `>t` reports
+current progress even when the screen is not looked at.
+
+**`finish <id> --expect-task <T> --basis <B> --producer shadow|sitrep [--agent <s>] [--plan-draft <p>] [--attempt 1|2]`**
+— the text on stdin. Identity first, from the task token (and the basis's id
+and incarnation when it parses), then the `save` core, then always a readback.
+`SAVE_RESULT:<store answer>` (`-` when no save ran) follows the `ACTION:` line;
+it is informational.
+
+| Store answer | Decision |
+|---|---|
+| `SAVED:<n>`, `KEPT_NEWER`, `KEPT_COMPLETE` | `show` of what is stored, with the matching sentence |
+| `ARCHIVED`, `BAD_BASIS:task\|incarnation` | `stop`, no text |
+| `BAD_TEXT:*`, `TOO_LARGE`, `EMPTY`, `BAD_BASIS:grammar` (attempt 1) | `retry`, `RETRY:layout\|encoding\|too_long\|empty\|basis` |
+| `BAD_BASIS:grammar` (attempt 2) | `stop`, no text: an unparsable basis binds the text to nothing |
+| `LOCK_BUSY`, `WRITE_ERROR`, `READ_ERROR`, a text refusal at attempt 2 | the readback decides |
+
+The readback after a save: a usable entry → `show` (with "could not be saved"
+after a failure). Otherwise it depends on what the store answered:
+- after `SAVED`, `KEPT_NEWER` or `KEPT_COMPLETE` the store took or refused the
+  text on purpose, so it is `stop` with `READBACK:absent|unavailable` and a
+  sentence saying what could not be read back — never the producer's text;
+- after a failure: confirmed absent → `show_unsaved`, `UNSAVED:<reason>`,
+  `READBACK:absent`; the store cannot be read → `show_unsaved`,
+  `READBACK:unavailable`.
+
+Only `show_unsaved` prints the producer's own text. A `--plan-draft` re-runs
+the drafting check, so the sentence also follows a first save.
+
+**`readback <id> --expect-task <T> [--had-text]`** — read only, for a later verb
+that printed no `ACTION:` line (a crash, a lost answer after a save that may
+have gone through). The stored entry is preferred over the producer's text
+(`show`); confirmed absent or unavailable → `show_unsaved` with `--had-text`,
+`stop` without. Never used without a task token: a `begin` that gave none is a
+stop with no recovery.
+
 ## Staleness table
 
 Every reason is collected; the first match does not hide the others.
@@ -300,6 +400,10 @@ reason exists, else `fresh`.
   works the same way.
 - `root` is always explicit. Bare ids collide across projects on one tmux
   server, which is why the minimonitor passes its own snapshot root.
+- **Wording:** `describe_state(state, reasons)` (one sentence: the state, then
+  why), `describe_reason(reason)`, `describe_source(kind, capture)` (what a
+  description was written from) and `STATE_LABELS` are the one copy of the
+  user-facing wording. The flow's `SAY:` lines and every display use them.
 - **Rendering rule:** the text is agent-written. Every surface renders it as
   plain text (`Static(Content(text))` or `markup=False`), never as Rich markup
   or Markdown. The stale mark names the reasons in plain words and says how to

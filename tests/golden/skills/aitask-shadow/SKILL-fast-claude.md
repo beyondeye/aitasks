@@ -339,9 +339,16 @@ costs one short sentence, never a refusal.
   task", "what is it actually doing this for?") → read and follow
   `task-summarize.md`. Task-first and non-interactive: it explains *what the
   followed agent is working on* from the task file plus, when one can be
-  found, the current plan. Distinct from `plan-explain.md`, which is plan-only
-  and interactive. **Never emit it unprompted** — not at startup, not after a
-  capture, not as a proactive offer.
+  found, the current plan. The description is saved per task: `>t` prints the
+  saved one when there is one (marked out of date once the task or the plan
+  changed), and writes and saves the first one otherwise. Distinct from
+  `plan-explain.md`, which is plan-only and interactive. **Never emit it
+  unprompted** — not at startup, not after a capture, not as a proactive offer.
+- `>tr` — **Refresh the plain-words description** ("write the task description
+  again", "refresh the summary") → read and follow `task-summarize.md` in
+  refresh mode: the description is written again from the current task and
+  plan and saved, unless the helper keeps the saved one and says why. **Never
+  run it unprompted.**
 - `>pd` — **The plan's design decisions, with their pros and cons** ("explain
   the design decisions", "pros and cons of this plan", "why did it choose this
   approach?") → read and follow `plan-decisions.md`. The task in brief, then

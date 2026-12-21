@@ -56,6 +56,7 @@ LOCK_STEP_S = 0.05
 
 BASIS_PREFIX = "pw1"
 RECORD_PREFIX = "pwr1"
+TASK_PREFIX = "pwt1"
 PLAN_KINDS = ("file", "draft", "capture", "none")
 PRODUCERS = ("shadow", "sitrep")
 
@@ -215,6 +216,82 @@ def parse_record_token(token: str):
     if not TASK_ID_RE.match(tid) or not REV_RE.match(rev):
         return None
     return tid, created, rev
+
+
+def encode_task_token(task_id, created_at) -> str:
+    """The task's incarnation, `(task_id, task_created_at)`: what the producer
+    flow carries from `begin` to the later verbs, so a reused child number
+    (same id, a new created_at) reads as another task."""
+    return "|".join(enc(f) for f in (TASK_PREFIX, task_id, created_at))
+
+
+def parse_task_token(token: str):
+    """(task_id, created_at) or None when malformed."""
+    parts = token.split("|")
+    if len(parts) != 3 or parts[0] != TASK_PREFIX:
+        return None
+    tid, created = (dec(p) for p in parts[1:])
+    if not TASK_ID_RE.match(tid):
+        return None
+    return tid, created
+
+
+# --- wording --------------------------------------------------------------------
+# The fixed user-facing wording of an entry's state, reasons and plan source.
+# One copy, shared by the producer flow (plain_words_flow.py) and the displays
+# (board, trails, minimonitor), so every surface says the same thing.
+
+STATE_LABELS = {
+    "fresh": "up to date",
+    "stale": "out of date",
+    "unknown": "cannot be checked",
+    "absent": "none saved",
+}
+
+REASON_TEXT = {
+    "task_changed": "the task description changed since it was written",
+    "plan_changed": "the plan changed since it was written",
+    "plan_removed": "the saved plan file it was written from was removed",
+    "plan_appeared": "a plan has appeared since",
+    "plan_source_gone": "the plan it was written from no longer exists",
+    "plan_unverifiable": "the plan is only partly visible, so it cannot be compared",
+    "plan_partial": "it was written from a partly visible plan",
+    "task_unreadable": "the task file is gone",
+    "read_error": "a file it depends on could not be read",
+    "record_unreadable": "the saved record could not be read",
+    "other_incarnation": "the saved one belongs to an earlier task with the same number",
+}
+
+
+def describe_reason(reason: str) -> str:
+    return REASON_TEXT.get(reason, reason.replace("_", " "))
+
+
+def describe_state(state: str, reasons=()) -> str:
+    """One sentence: the state, then why. `fresh` with `plan_partial` stays
+    up to date and says what it was written from."""
+    why = "; ".join(describe_reason(r) for r in reasons)
+    if state == "fresh":
+        return f"It is up to date, but {why}." if why else "It is up to date."
+    if state == "stale":
+        return f"It is out of date: {why}." if why else "It is out of date."
+    if state == "unknown":
+        return (f"Whether it is still current cannot be checked: {why}." if why
+                else "Whether it is still current cannot be checked.")
+    return "No description is saved yet."
+
+
+def describe_source(kind: str, capture=None) -> str:
+    """What a description was (or is being) written from, as a noun phrase."""
+    if kind == "file":
+        return "the saved plan file"
+    if kind == "draft":
+        return "the plan draft the agent is writing"
+    if kind == "capture":
+        if capture == "partial":
+            return "the plan as shown on the followed screen (only partly visible)"
+        return "the plan as shown on the followed screen"
+    return "the task description alone"
 
 
 # --- live inputs ----------------------------------------------------------------
@@ -807,22 +884,20 @@ def _record_token_line(rec):
                                            rec["revision"])
 
 
-def cmd_inputs(root, tid, draft=None, capture=False, partial=False):
-    if partial and not capture:
-        raise UsageError("--partial requires --plan-capture")
-    if draft and capture:
-        raise UsageError("--plan-draft and --plan-capture are exclusive")
-    draft_path = _resolve_draft_arg(draft) if draft else None
-    capture_text = None
-    if capture:
-        capture_text, _n = _read_stdin_text()
-        if capture_text is None or capture_text.strip() == "":
-            _out(["NO_CAPTURE"])
-            return 0
+# Each verb is a core that takes its stdin text as a parameter, returns its
+# output lines and raises the store's exceptions, plus a thin `cmd_*` wrapper
+# that reads stdin and prints. The producer flow (plain_words_flow.py)
+# composes the cores; the CLI output of every verb is the wrapper's.
+
+def _inputs_lines(root, tid, draft_path=None, capture=False, capture_text=None,
+                  partial=False):
+    """`draft_path` is already resolved (_resolve_draft_arg); `capture_text`
+    is the decoded capture (None when it was not valid UTF-8)."""
+    if capture and (capture_text is None or capture_text.strip() == ""):
+        return ["NO_CAPTURE"]
     live = Live(root, tid)
     if live.task_state == "missing":
-        _out(["NO_TASK"])
-        return 0
+        return ["NO_TASK"]
     require_readable(live)
     # The draft named on the command line is read once, here. It must be
     # readable whichever source wins: with an externalized plan it is the
@@ -888,7 +963,17 @@ def cmd_inputs(root, tid, draft=None, capture=False, partial=False):
     if plan_text is not None:
         body += ["PLAN_TEXT_BEGIN:" + nonce, plan_text.rstrip("\n"),
                  "PLAN_TEXT_END:" + nonce]
-    _out(head + lines + body)
+    return head + lines + body
+
+
+def cmd_inputs(root, tid, draft=None, capture=False, partial=False):
+    if partial and not capture:
+        raise UsageError("--partial requires --plan-capture")
+    if draft and capture:
+        raise UsageError("--plan-draft and --plan-capture are exclusive")
+    draft_path = _resolve_draft_arg(draft) if draft else None
+    capture_text = _read_stdin_text()[0] if capture else None
+    _out(_inputs_lines(root, tid, draft_path, capture, capture_text, partial))
     return 0
 
 
@@ -907,34 +992,32 @@ def check_text(text):
     return None
 
 
-def cmd_save(root, tid, basis_token, producer, agent=None, text=None):
+def _check_producer(producer, agent):
     if producer not in PRODUCERS:
         raise UsageError(f"--producer must be one of {', '.join(PRODUCERS)}")
     if agent is not None and ("\n" in agent or "\r" in agent):
         raise UsageError("--agent must be one line")
-    if text is None:
-        text, _n = _read_stdin_text()
+
+
+def _save_lines(root, tid, basis_token, producer, agent, text):
+    """`text` is the decoded text to save (None when it was not valid UTF-8)."""
+    _check_producer(producer, agent)
     with TaskLock(root, tid):
         live = Live(root, tid)
         if live.task_state == "missing":
-            _out(["ARCHIVED"])
-            return 0
+            return ["ARCHIVED"]
         require_readable(live)
         refusal = check_text(text)
         if refusal:
-            _out([refusal])
-            return 0
+            return [refusal]
         parsed = parse_basis(basis_token)
         if parsed is None:
-            _out(["BAD_BASIS:grammar"])
-            return 0
+            return ["BAD_BASIS:grammar"]
         b_tid, b_created, basis = parsed
         if b_tid != tid:
-            _out(["BAD_BASIS:task"])
-            return 0
+            return ["BAD_BASIS:task"]
         if live.task_state != "ok" or b_created != live.created_at:
-            _out(["BAD_BASIS:incarnation"])
-            return 0
+            return ["BAD_BASIS:incarnation"]
         rec = live_record(root, tid, live)
         incoming_plan = basis["plan"]
         if rec is not None and incoming_plan["kind"] == "capture" \
@@ -942,8 +1025,7 @@ def cmd_save(root, tid, basis_token, producer, agent=None, text=None):
             own = rec["basis"]["plan"]
             if own["kind"] in ("file", "draft") or \
                     (own["kind"] == "capture" and own["capture"] == "complete"):
-                _out(["KEPT_COMPLETE"])
-                return 0
+                return ["KEPT_COMPLETE"]
         _k, unaccounted = known_and_unaccounted(rec, basis)
         # Every read the decision depends on must have succeeded. A failed one
         # (an unreadable draft behind the existing or the incoming verdict)
@@ -957,8 +1039,7 @@ def cmd_save(root, tid, basis_token, producer, agent=None, text=None):
             if "read_error" in existing_reasons:
                 raise ReadFailure("plan evidence of the existing record cannot be read")
             if existing_state == "fresh" and (incoming_state != "fresh" or unaccounted):
-                _out(["KEPT_NEWER"])
-                return 0
+                return ["KEPT_NEWER"]
         record = {
             "format": FORMAT,
             "task_id": tid,
@@ -973,48 +1054,41 @@ def cmd_save(root, tid, basis_token, producer, agent=None, text=None):
             "text": text,
         }
         write_record(root, tid, record)
-    _out([f"SAVED:{len(text.encode('utf-8'))}"])
+    return [f"SAVED:{len(text.encode('utf-8'))}"]
+
+
+def cmd_save(root, tid, basis_token, producer, agent=None):
+    _check_producer(producer, agent)
+    text, _n = _read_stdin_text()
+    _out(_save_lines(root, tid, basis_token, producer, agent, text))
     return 0
 
 
-def cmd_observe(root, tid, expect_token, draft=None, capture=False, partial=False):
-    if partial and not capture:
-        raise UsageError("--partial requires --plan-capture")
-    if bool(draft) == bool(capture):
-        raise UsageError("observe needs exactly one of --plan-draft / --plan-capture")
-    draft_path = _resolve_draft_arg(draft) if draft else None
-    capture_text = None
-    if capture:
-        capture_text, _n = _read_stdin_text()
-        if capture_text is None or capture_text.strip() == "":
-            _out(["NO_CAPTURE"])
-            return 0
+def _observe_lines(root, tid, expect_token, draft_path=None, capture=False,
+                   capture_text=None, partial=False):
+    """Exactly one of `draft_path` (resolved) / `capture` is given."""
+    if capture and (capture_text is None or capture_text.strip() == ""):
+        return ["NO_CAPTURE"]
     parsed = parse_record_token(expect_token)
     if parsed is None:
-        _out(["BAD_RECORD:grammar"])
-        return 0
+        return ["BAD_RECORD:grammar"]
     t_tid, t_created, t_rev = parsed
     if t_tid != tid:
-        _out(["BAD_RECORD:task"])
-        return 0
+        return ["BAD_RECORD:task"]
     with TaskLock(root, tid):
         live = Live(root, tid)
         require_readable(live)
         if live.task_state != "ok" or t_created != live.created_at:
-            _out(["BAD_RECORD:incarnation"])
-            return 0
+            return ["BAD_RECORD:incarnation"]
         rec = live_record(root, tid, live)
         if rec is None:
-            _out(["OBSERVE_SKIPPED:no_record"])
-            return 0
+            return ["OBSERVE_SKIPPED:no_record"]
         if rec["revision"] != t_rev:
-            _out(["OBSERVE_SKIPPED:record_changed"])
-            return 0
+            return ["OBSERVE_SKIPPED:record_changed"]
         plan = rec["basis"]["plan"]
         if draft_path:
             if plan["kind"] == "draft" and plan["path"] == draft_path:
-                _out(["OBSERVE_UNCHANGED"])
-                return 0
+                return ["OBSERVE_UNCHANGED"]
             state, sha = draft_digest(draft_path)
             if state != "ok":
                 raise ReadFailure(f"cannot read draft {draft_path}")
@@ -1037,11 +1111,22 @@ def cmd_observe(root, tid, expect_token, draft=None, capture=False, partial=Fals
                 result = "OBSERVED:capture"
         rec["revision"] = new_revision()
         write_record(root, tid, rec)
-    _out([result])
+    return [result]
+
+
+def cmd_observe(root, tid, expect_token, draft=None, capture=False, partial=False):
+    if partial and not capture:
+        raise UsageError("--partial requires --plan-capture")
+    if bool(draft) == bool(capture):
+        raise UsageError("observe needs exactly one of --plan-draft / --plan-capture")
+    draft_path = _resolve_draft_arg(draft) if draft else None
+    capture_text = _read_stdin_text()[0] if capture else None
+    _out(_observe_lines(root, tid, expect_token, draft_path, capture, capture_text,
+                        partial))
     return 0
 
 
-def cmd_show(root, tid):
+def _show_lines(root, tid):
     state, reasons, rec = record_verdict(root, tid)
     lines = ["STATE:" + state] + ["REASON:" + r for r in reasons]
     if rec is not None:
@@ -1057,7 +1142,11 @@ def cmd_show(root, tid):
         lines += ["TEXT:" + enc(line) for line in rec["text"].rstrip("\n").split("\n")]
     else:
         lines.append("RECORD:-")
-    _out(lines)
+    return lines
+
+
+def cmd_show(root, tid):
+    _out(_show_lines(root, tid))
     return 0
 
 
@@ -1109,7 +1198,10 @@ def read_entry(root, task_id) -> Entry:
 # --- CLI ------------------------------------------------------------------------
 
 def build_parser():
-    ap = argparse.ArgumentParser(prog="aitask_plain_words.sh", add_help=True)
+    ap = argparse.ArgumentParser(
+        prog="aitask_plain_words.sh", add_help=True,
+        epilog="Producer flow verbs (begin, prepare, finish, readback): "
+               "aitask_plain_words.sh <verb> --help.")
     sub = ap.add_subparsers(dest="verb", required=True)
     p = sub.add_parser("inputs")
     p.add_argument("task_id")
@@ -1134,7 +1226,16 @@ def build_parser():
     return ap
 
 
+FLOW_VERBS = ("begin", "prepare", "finish", "readback")
+
+
 def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv and argv[0] in FLOW_VERBS:
+        # The producer flow composes this module's cores; imported only for its
+        # verbs, so a TUI importing the store never loads it.
+        import plain_words_flow
+        return plain_words_flow.main(argv)
     ap = build_parser()
     try:
         args = ap.parse_args(argv)

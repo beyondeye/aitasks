@@ -25,7 +25,7 @@ You normally do not type this. Pressing **e** (or **E**, which first lets you ch
 
 1. **Greeting.** Before reading anything, the shadow prints the list of its capabilities, each led by its shortcode, and says that you can ask for a refetch at any time and describe what you want in your own words.
 2. **Capture.** It reads a copy of the followed agent's screen, cleaned of escape codes. It never joins that agent's session; it works only from the copy. Plan and implementation reviews read a deeper window, so a long plan is not cut to its tail. What the shadow knows is only as current as its last read; `>f` reads again, and decision help and every recheck read again on their own.
-3. **Proactive offer.** After every read it looks at what is visibly on screen and, when one capability is obviously useful, offers it: a question waiting for you brings an offer of `>q` (and names `>qd`), a Codex command-approval dialog brings an offer of `>ap`, a plan waiting for approval brings an offer to explain, challenge or check its assumptions. An offer never runs anything. `>t`, `>pd`, `>pt`, `>d` and `>l` are never offered; they run only when you ask.
+3. **Proactive offer.** After every read it looks at what is visibly on screen and, when one capability is obviously useful, offers it: a question waiting for you brings an offer of `>q` (and names `>qd`), a Codex command-approval dialog brings an offer of `>ap`, a plan waiting for approval brings an offer to explain, challenge or check its assumptions. An offer never runs anything. `>t`, `>tr`, `>pd`, `>pt`, `>d` and `>l` are never offered; they run only when you ask.
 4. **Workflow phase.** With each read the shadow also reads an advisory phase for the followed agent: plan, implementation, post-implementation, or unknown. It may cite the phase in an offer. The phase never removes a capability: every one is available at every phase, including one the shadow believes is wrong.
 5. **Task context on demand.** The task file and the most recent plan are fetched only when a request needs them, for example a question on screen whose context is not visible, or a plan only partly on screen. A task or plan that cannot be found is reported, and the request is served from what is available.
 
@@ -41,6 +41,7 @@ Every capability has a shortcode, a shorter spelling of the same ask. The greeti
 | `>q` | Help you decide what to do now, in a short answer |
 | `>qd` | Compare the options in full, each with its pros and cons, then recommend one |
 | `>t` | The task in plain words |
+| `>tr` | Write the task in plain words again, from the current task and plan |
 | `>pd` | The plan's real design trade-offs, with their pros and cons |
 | `>pt` | Judge the whole plan against your priorities and draft one message for the agent; `>pt` again compares the revision |
 | `>px` | Explain the plan to a non-expert, subject by subject |
@@ -85,9 +86,13 @@ Both work whatever state the followed agent is in. The shadow reads the screen a
 
 Either way, you type the answer into the agent yourself.
 
-### The task in plain words (`>t`)
+### The task in plain words (`>t`, `>tr`)
 
-A few short paragraphs anyone can follow: what the task is trying to achieve and why, what changes for someone using it, and, when a plan can be found, how the agent means to get there and roughly how far along it is. The shadow reads the task file and the plan. While the agent is still in plan mode, the plan is a draft that has not been saved under `aiplans/`, so the shadow reads the draft file shown on screen, or the plan as rendered on screen (possibly partial), and says where the plan came from. When no plan can be found from where it is, it says so and summarises the task alone. `>t` ends by offering `>px`, `>pd`, `>pc` and `>pa`.
+Three short paragraphs anyone can follow: `Goal:` (what the task is trying to achieve and why), `What changes:` (the difference for someone using it) and, when a plan can be found, `Approach:` (how the agent means to get there). The shadow writes them from the task file and the plan. While the agent is still in plan mode, the plan is a draft that has not been saved under `aiplans/`, so the shadow reads the draft file shown on screen, or the plan as rendered on screen (possibly partial). It says where the plan came from, and when no plan can be found from where it is, it says so and describes the task alone.
+
+The description is saved for each task. The next `>t` shows the saved one instead of writing it again, and says when it is out of date because the task or the plan changed since. `>tr` writes it again from the current task and plan. The shadow keeps the saved description, and says why, when it was written from a plan that was only on screen or in a draft and that plan can no longer be seen, when only part of the plan is on screen and the saved one was written from all of it, or while the agent is drafting a revised plan. If the new description cannot be saved, the shadow shows the one already saved and says the new one was not; when none is saved yet, it shows the new one and says it was not saved.
+
+After the description the shadow adds a `Progress:` paragraph (planned, partly done, nearly done, or unclear), read from the plan and the screen each time you ask. It is not saved. `>t` ends by offering `>tr`, `>px`, `>pd`, `>pc` and `>pa`.
 
 ### Examine a plan (`>pd`, `>px`, `>pc`, `>ps`, `>pa`)
 

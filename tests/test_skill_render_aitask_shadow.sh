@@ -268,7 +268,7 @@ done
 
 echo "=== Test 2s: shortcodes present, rule text intact, bare form absent ==="
 SHORTCODES=(
-    '`>e`' '`>q`' '`>qd`' '`>t`' '`>pd`' '`>pt`' '`>px`' '`>pc`' '`>i`' '`>i1`' '`>i4`' '`>r`'
+    '`>e`' '`>q`' '`>qd`' '`>t`' '`>tr`' '`>pd`' '`>pt`' '`>px`' '`>pc`' '`>i`' '`>i1`' '`>i4`' '`>r`'
     '`>rpc`' '`>ri`' '`>ri3`' '`>rpa`' '`>rd`' '`>ps`' '`>pa`' '`>ct`' '`>ap`' '`>d`' '`>l`'
     '`>f`' '`>?`'
 )
@@ -493,6 +493,67 @@ for f in "${PROC_FILES[@]}"; do
     assert_not_contains "$f.md does not reference plan-targeted.md" \
         "plan-targeted.md" "$(cat "$SKILL_DIR/$f.md")"
 done
+
+# === Test 2pw: >t / >tr keep the store-backed flow ===
+#
+# The orchestration lives in the helper's flow verbs and is tested there
+# (tests/test_plain_words_flow.py); what only the prompt can carry is the order
+# of the calls, the screen look the helper asks for, the readback rule and its
+# limit, and the saved layout. Compared on whitespace-collapsed text because
+# the rules are hand-wrapped.
+
+echo "=== Test 2pw: >t / >tr flow rules present in entry point and procedure ==="
+PW_ENTRY_RULES=(
+    '`>t` — **The task in plain words**'
+    '`>tr` — **Refresh the plain-words description**'
+    'read and follow `task-summarize.md` in refresh mode'
+    'The description is saved per task'
+)
+PW_PROC_RULES=(
+    '**`begin <id> --mode <mode>`.**'
+    '**Look at the screen only as `SCREEN:` asks**'
+    '**`prepare <id> --mode <mode> --expect-task '"'"'<TASK>'"'"' --expect-record '"'"'<RECORD>'"'"'`**'
+    'aitask_plain_words.sh finish <id> --expect-task '"'"'<TASK>'"'"''
+    '--basis '"'"'<BASIS>'"'"' --producer shadow'
+    'write the description **only from the returned task and plan text**'
+    'run `finish` once more with `--attempt 2`'
+    'run `readback <id> --expect-task '"'"'<TASK>'"'"'`'
+    'Never print your own text on your own judgement: only an `ACTION:show_unsaved` answer prints it.'
+    '**No `ACTION:` line, or no valid `TASK:` line** → say the description store could not be reached and stop: no recovery call, no description.'
+    'If `readback` also prints no `ACTION:` line'
+    'Goal: <what this is trying to achieve'
+    'What changes: <the visible difference'
+    'Approach: <how the agent means to get there'
+    'The `Progress:` paragraph and the offers are printed live and never saved.'
+    'read **fresh for this request**'
+    'Never reuse an earlier capture or your earlier answers'
+    'the progress look in step 7 is separate and always runs'
+    '`>tr` to write the description again'
+    '**Never emitted unprompted.**'
+)
+for profile in "${PROFILES[@]}"; do
+    sk="$($RENDER "$TEMPLATE" "$PROFILES_DIR/$profile.yaml" claude 2>&1 | tr -s '[:space:]' ' ')"
+    for line in "${PW_ENTRY_RULES[@]}"; do
+        assert_contains "$profile: >t entry rule — '$line'" "$line" "$sk"
+    done
+    pw="$($RENDER "$SKILL_DIR/task-summarize.md" "$PROFILES_DIR/$profile.yaml" claude 2>&1 \
+        | tr -s '[:space:]' ' ')"
+    for line in "${PW_PROC_RULES[@]}"; do
+        assert_contains "$profile: >t procedure rule — '$line'" "$line" "$pw"
+    done
+done
+# The verbs run in this order in the procedure: begin, prepare, finish, readback.
+pw_raw="$(tr -s '[:space:]' ' ' < "$SKILL_DIR/task-summarize.md")"
+order_ok=1
+prev=0
+for verb in '**`begin ' '**`prepare ' 'aitask_plain_words.sh finish ' 'run `readback '; do
+    rest="${pw_raw#*"$verb"}"
+    [[ "$rest" == "$pw_raw" ]] && { order_ok=0; break; }
+    pos=$(( ${#pw_raw} - ${#rest} ))
+    (( pos > prev )) || order_ok=0
+    prev=$pos
+done
+assert_eq "task-summarize.md runs begin, prepare, finish, readback in order" "1" "$order_ok"
 
 # === Test 2q: >q / >qd are "help me decide what to do now" in every state (t2094, t2368) ===
 #

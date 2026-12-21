@@ -14,6 +14,16 @@
 #   show <id>
 #   prune <id>
 #
+# Producer flow (lib/plain_words_flow.py; the shadow's `>t` / `>tr`): each
+# answers exactly one ACTION: line plus fixed SAY: sentences, always exit 0
+# (2 only for a malformed invocation):
+#   begin <id> --mode show|refresh
+#   prepare <id> --mode show|refresh --expect-task <T> --expect-record <R|->
+#           [--plan-draft <path> | --plan-capture [--partial]]      (capture on stdin)
+#   finish <id> --expect-task <T> --basis <token> --producer <shadow|sitrep>
+#          [--agent <s>] [--plan-draft <path>] [--attempt 1|2]      (text on stdin)
+#   readback <id> --expect-task <T> [--had-text]
+#
 # Every verb prints KEY:value lines; field text is percent-encoded
 # (%25 %0D %0A %7C). Exit: 0 ok (refusals included), 2 usage error,
 # 3 LOCK_BUSY, 4 write error.

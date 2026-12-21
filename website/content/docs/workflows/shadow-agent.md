@@ -21,7 +21,7 @@ The shadow starts by listing what it can do, then waits. Ask in your own words, 
 
 - `>e`: explain what the agent is doing, or what a message on screen means.
 - `>q`: help you decide what to do now, in a short answer; `>qd` compares the options with their pros and cons.
-- `>t`: the task in plain words.
+- `>t`: the task in plain words, saved so the next `>t` shows it again; `>tr` writes it again.
 - `>pd`, `>px`, `>pc`, `>ps`, `>pa`: the plan's design trade-offs, the plan explained for a non-expert, a challenge of the plan, Socratic questions about it, or the assumptions it rests on. Use these before you approve a plan.
 - `>pt`: judge the whole plan against your own priorities and get one message to give the agent (see [Check the whole plan against your priorities](#check-the-whole-plan-against-your-priorities)).
 - `>i`: review the code the agent wrote (see [Review the implementation](#review-the-implementation)).
@@ -32,7 +32,7 @@ The shadow starts by listing what it can do, then waits. Ask in your own words, 
 
 For example, `>pc focus on the migration` challenges the plan with attention on its migration steps. A code you only mention ("what does `>l` do?") gets an answer in words and runs nothing. The full shortcode list and its rules are in [Shortcodes]({{< relref "/docs/skills/aitask-shadow" >}}#shortcodes).
 
-The shadow knows the screen only as it was at its last read, and the agent keeps working. Type `>f` to make it read again. After each read it offers whatever looks useful, such as `>q` when a question is waiting for you. An offer never runs anything, and `>t`, `>pd`, `>pt`, `>d` and `>l` are never offered: ask for those yourself.
+The shadow knows the screen only as it was at its last read, and the agent keeps working. Type `>f` to make it read again. After each read it offers whatever looks useful, such as `>q` when a question is waiting for you. An offer never runs anything, and `>t`, `>tr`, `>pd`, `>pt`, `>d` and `>l` are never offered: ask for those yourself.
 
 To review again after the agent has revised, type `>r` for a new round of the last review, or `>rpc`, `>ri`, `>rpa` or `>rd` to name the review. In minimonitor, **L** asks for the next round each time the agent settles; see [How to Run the Auto-Recheck Loop]({{< relref "/docs/tuis/minimonitor/how-to" >}}#how-to-run-the-auto-recheck-loop). From the second round on, the shadow opens with a short **Where this is heading** summary of what the rounds have changed and whether the work is on track, drifting or getting over-built.
 
