@@ -3,12 +3,13 @@ priority: medium
 effort: medium
 depends: [t2517_1]
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [documentation]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2503
 created_at: 2026-12-15 09:43
-updated_at: 2026-12-15 09:43
+updated_at: 2026-12-21 17:10
 ---
 
 ## Context
