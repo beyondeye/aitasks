@@ -528,3 +528,52 @@ Codex gap.
 
 ### Planned mitigations
 - timing: post-phase | name: codex_live_save_smoke | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: Codex sandbox/approval blocks the write; live acceptance deferred to t2524_5 | desc: one live Codex shadow >t / >t / >tr run at Step 8 review on an externalized-plan task, checked with show and the shadow's finish calls
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-21 19:10)
+- **Requested by user:** seven review concerns, "verify them and if valid address them".
+- **Resolutions (all verified; 1–3 reproduced in a scratch project):**
+  1. *Stored result + failed readback fell through to `show_unsaved`* — valid
+     (KEPT_COMPLETE + a failing `record_verdict` printed the refused partial
+     text). Fixed: after `SAVED` / `KEPT_*` a readback that finds nothing usable
+     is `stop` with `READBACK:absent|unavailable` and `SAVED_UNREAD` /
+     `KEPT_UNREAD`; only real save failures keep the unsaved fallback.
+     Tests: `TestStoredButUnread` (+ a failure control).
+  2. *Unreadable task read as store-unavailable before the identity check* —
+     valid (recreated child B made unreadable let `readback --had-text` show
+     A's text). Fixed: `_lookup` returns `task_unavailable`, and every readback
+     (`prepare`, `finish`, `readback`) stops on it via `_identity_stop`.
+     Tests: `TestUnreadableTaskIdentity` (CLI readback with a readable control;
+     finish with `_save_lines` patched to fail then hide the task).
+  3. *`describe_source("none")` said "there is no plan yet"* next to "a plan
+     has appeared since" — valid. Now "the task description alone"; the
+     cached-none drafting test asserts the combined wording.
+  4. *`_draft_differs` swallowed read failures as "same"* — valid. Now
+     `_draft_check` → differs / same / gone / unchecked; `unchecked` adds
+     `DRAFT_UNCHECKED`. Test: undecodable draft beside a cached file entry.
+  5. *`SCREEN:none` left `Progress:` without fresh evidence* — valid. Every
+     entry `show` now carries `PROGRESS_SOURCE:` / `PROGRESS_MARKS:<done>/<total>`
+     read from the plan as it is now (file, else the entry's draft), and the
+     procedure requires a capture taken for the request and forbids reusing
+     earlier captures/answers. Tests: `TestProgress` (ticking a draft's
+     checkboxes moves 0/2 → 2/2 while the record stays fresh and unchanged).
+     The live re-check after the followed agent advances stays with t2524_5.
+  6. *Task id in the new test label* — valid; removed.
+  7. *Website "kept when the plan is no longer visible" too broad* — valid (a
+     deleted externalized plan regenerates task-only). Narrowed to a plan that
+     was only on screen or in a draft; done now instead of a follow-up.
+- Mutants undoing fixes 1, 2, 4 and 5 each fail the new tests.
+
+## Final Implementation Notes
+- **Actual work done:** The store verbs in `lib/plain_words_store.py` are split into line-returning cores (`_inputs_lines`, `_observe_lines`, `_save_lines`, `_show_lines`) behind unchanged `cmd_*` wrappers (75 store tests unchanged). Also added there: the task token (`encode_task_token` / `parse_task_token`, `pwt1|id|created_at`), the wording helpers (`describe_state`, `describe_reason`, `describe_source`, `STATE_LABELS`, `REASON_TEXT`), and the dispatch of the flow verbs from `main()` through a lazy import. New `lib/plain_words_flow.py` implements `begin` / `prepare` / `finish` / `readback` exactly as routed in the plan, with `_check_intake_identity` and `_check_basis_identity` as separate functions. `task-summarize.md` is rewritten around the four verbs and the saved layout. SKILL.md.j2 has the updated `>t` bullet and a new `>tr` bullet. Docs: a "Producer flow" section in `plain_words_store.md`, the shadow_agent.md bullet and shortcode list, and the website skill and workflow pages. Tests: `tests/test_plain_words_flow.py` (51 cases), Test 2pw plus `>tr` in the shadow render test, and regenerated goldens (only the two bullets differ).
+- **Deviations from plan:** (a) The flow verbs have their own argparse parser in `plain_words_flow.py`, and the store's `main()` hands any argv whose first word is a flow verb to it; they are not subparsers of the store's parser. The store `--help` epilog names them. (b) `RETRY:` also takes `encoding` (for `BAD_TEXT:encoding`), next to the planned layout / too_long / empty / basis. (c) An `ACTION:show` carries `STATE:`, `REASON:`, `PLAN_SOURCE:`, `GENERATED_AT:`, `PRODUCER:` and `RECORD:` key lines, plus `PROGRESS_SOURCE:` / `PROGRESS_MARKS:` (from review change 5). (d) The post-review changes listed above: a stored or refused save followed by a failed readback stops; an unreadable task stops every readback; an unchecked draft is named.
+- **Issues encountered:** A forward claim in `task-summarize.md` ("the board, trails and minimonitor show it") described t2524_3/4 work that does not exist yet. It was removed so the procedure states only current behaviour. Also, aidocs pages have no `depth` field, so they get the standing level finding, left as is as in earlier reviews.
+- **Key decisions:** The flow never prints the producer's own text except on `show_unsaved`, which comes only after a real save failure, with the task identity established. Fixed user-facing sentences live in code (flow constants plus the store's describe helpers) so the displays can reuse them.
+- **Live smoke (codex_live_save_smoke, post-phase): passed** before the review changes. A Codex shadow (GPT-6.3-Astra) followed this pane on t2524_2, which had an externalized plan and no entry. First `>t`: `begin` → continue, `prepare` → generate, `finish` → `ACTION:show` / `SAVE_RESULT:SAVED:838`. The record was `PRODUCER:shadow`, `PLAN_SOURCE:file`, with Goal / What changes / Approach and no `#`, `**` or bullets. The shadow printed the source line, `Progress:` and the offers line. Second `>t`: the record was byte-identical with the same `RECORD:`, and the shadow made no `finish` call (`prepare` → `ACTION:show`). `>tr`: `finish` → `ACTION:show` / `SAVE_RESULT:SAVED:777`, and `show` independently reported a new `RECORD:` and `STATE:fresh`. No Codex sandbox or approval issue occurred, so no Codex follow-up task is needed.
+- **Documentation review:** `aidocs/framework/plain_words_store.md`: level=findings:1 (no `depth` field; left as is, aidocs convention), prose=ok, reader=not-run(untagged), claims=ok. `aidocs/framework/shadow_agent.md`: the same. `website/content/docs/skills/aitask-shadow.md`: level=ok, prose=ok, reader=not-run(not-beginner), claims=ok (one staged contrast and one over-broad "cannot be saved" claim were fixed during the review, and the keep-claim was narrowed after review concern 7). `website/content/docs/workflows/shadow-agent.md`: level=ok, prose=ok, reader=not-run(not-beginner), claims=ok. `check_links.py --build` passes.
+- **Upstream defects identified:** None
+- **Notes for sibling tasks:**
+  - t2524_3 / t2524_4: use `plain_words_store.describe_state(state, reasons)` / `describe_reason` / `describe_source` / `STATE_LABELS` for the stale mark and the source line, rather than writing your own wording. `read_entry()` is unchanged.
+  - t2524_5: the fixture-driven t2524_2 checks are automated in `tests/test_plain_words_flow.py`; the live items (Claude `E` run, a real draft and screen-only plan, scrolled-out plan, held lock or read-only store seen through the shadow, and progress after the followed agent advances) still need agents. The Codex basic path passed live here.
+  - The flow's output contract: one `ACTION:`, then key lines, then `SAY:`, then the `SHOW_TEXT` block. The shadow routes only on `ACTION:`.
