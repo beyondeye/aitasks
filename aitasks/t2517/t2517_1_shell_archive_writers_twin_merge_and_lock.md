@@ -177,3 +177,5 @@ On the real repo, `./ait migrate-archives --dry-run` and `./ait zip-old
 > **✅ gate:plan_approved** run=2026-12-18T11:07:16Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-21T06:56:13Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-21T14:54:27Z status=pass attempt=1 type=human
