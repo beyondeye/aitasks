@@ -3,11 +3,12 @@ priority: medium
 effort: low
 depends: []
 issue_type: style
-status: Ready
+status: Implementing
 labels: [monitor, tui, ui]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-21 15:51
-updated_at: 2026-12-21 15:51
+updated_at: 2026-12-21 16:00
 ---
 
 ## Problem
