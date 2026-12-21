@@ -103,3 +103,10 @@ one slice of it. The rules every slice must respect:
 > | Full grammar: the header of .aitask-scripts/aitask_integration.sh and the Final Implementation Notes of aiplans/archived/p2510/p2510_2_*.md.
 
 > **👁 note:read** id=2026-12-18T05:53:09Z.55bf3350c1b80ca16a8750e1 by=t2510_3 at=2026-12-18T05:53:09Z mode=explicit ids=2026-12-17T19:45:18Z.f7a767be8d0b287806aed94c
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-21T16:12:38Z status=pass attempt=1 type=human
+>
+> Note: deferred
