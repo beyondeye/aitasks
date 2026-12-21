@@ -139,3 +139,7 @@ the full test matrix and the two inline post-phase risk mitigations
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2524_1/risk_evaluated_2026-12-21T10:24:02Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-21T10:25:03Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_1a4b45aa399f0862
