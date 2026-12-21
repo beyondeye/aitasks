@@ -31,3 +31,24 @@ Output branch: main
 
 ### Goal-achievement risk: low
 - None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-18)
+
+- **Requested by user:** align the early argument grammar with the headless stop, prevent an old guard from accepting a partially written new Linux metadata record, and document the headless retry on both trail pages.
+- **Concern resolutions:**
+  - Grammar fixed in the skill template and remote golden. Remote bare and depth-only rows describe the stop, and both attended profiles retain their interactive rows. The contract tests check both outcomes.
+  - Partial write fixed in the guard metadata writer/parser. An actual file-size-limited write reproduced a complete version-1 owner prefix that the previous parser accepted. Linux now writes version 2 and requires a valid namespace line, including the explicit unknown marker. A second file-size-limited write produced the new truncated prefix, which both parsers rejected. The guard suite tests the truncated record directly and ordinary fixtures use the correct format.
+  - Documentation fixed in `website/content/docs/skills/aitask-trail.md` and `website/content/docs/workflows/implementation-trails.md`. Both explain how to request a read-only preview of an active local task at default depth; the reference also explains that writes require an attended session.
+- **Verification:** 297 TMPDIR guard, 373 trail contract, 59 renderer, 72 resolver, 62 Python exit-status, and 19 Python worker-crash assertions passed. Both documentation pages passed the level, prose and claim checks (advanced level, no fresh-reader test required).
+
+## Final Implementation Notes
+
+- **Actual work done:** The headless template renders an immediate bare-create stop with active-local-task default-depth guidance, consistent mode grammar, and an explicit stop after rendering the preview. Attended renders retain both confirmations. Linux guard metadata version 2 records a PID namespace or explicit unknown marker, requires the namespace line when parsing, and permits stale reclaim only when the namespace matches. Version-1 Linux records remain protected and the non-Linux version-1 behavior is preserved. Updated the ordinary and malformed metadata fixtures, the remote golden, the scoped trail contract, and both trail documentation pages.
+- **Deviations from plan:** The review found a valid partial-write window with the originally proposed version-1 namespace extension. Version 2 protects against old readers even when the write stops at the owner line. Added the earlier grammar table and documentation updates during review.
+- **Issues encountered:** The original t2540 incident was traced to a concurrent guard scan of the numeric-PID directory, not the PID-less name in the rendered excerpt. The baseline reproduction deleted a live directory across two PID namespaces. With the fix, the second namespace retained the directory and the original phase wrote another file successfully. Removing the namespace comparison from an isolated copy made the regression assertions fail. A real file-size-limited write confirmed that old and new readers reject the version-2 truncated prefix.
+- **Verification:** All 882 assertions in the six focused suites passed after review (297 guard, 373 trail contract, 59 renderer, 72 resolver, 62 runner exit-status, 19 worker-crash). The full Python suite was outside this run. No changes to the attended goldens were needed.
+- **Key decisions:** Keep legacy or unverifiable Linux guard directories for manual cleanup. A matching namespace still requires the existing owner, group, holder, mount and socket evidence. The preview retry is scoped to an active local task at lite depth, avoiding owner selection and deep scope expansion.
+- **Documentation review:** `website/content/docs/skills/aitask-trail.md` and `website/content/docs/workflows/implementation-trails.md` both level=ok, prose=ok, reader=not-run(not-beginner), claims=ok, unresolved=0.
+- **Upstream defects identified:** None.
