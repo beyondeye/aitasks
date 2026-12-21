@@ -40,3 +40,21 @@ Remove a record's focus lock file (`<frozen root>/.focus-locks/<id>.lock`, creat
 > | take. If it has landed when this task starts, the argument that removing a
 > | held lock file is safe must cover `complete`'s marker write too. No dependency
 > | was added: either order works. Advisory.
+
+> **✉ note:t2544** id=2026-12-21T10:20:15Z.59de59403805fa9091ed2372 from=t2544 from_verified=yes at=2026-12-21T10:20:15Z base=78d1c6e6d3a82a22df6291e83ac4b6b33fc247b8 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, as of commit 48a646522 (t2544):
+> | 
+> | - `ait sitrep focus complete` now runs its checks (not_harvested, coverage,
+> |   unknown_item) and writes the `<capture.txt>.reviewed` marker inside
+> |   `_locked_binding` in `.aitask-scripts/lib/sitrep_focus.py` (new helper
+> |   `_complete_locked`; pause points `complete_prelock` before the lock and
+> |   `complete` inside it). A lock timeout is `FOCUS_REFUSED:busy_review:<id>`.
+> |   So the lock file has a third holder besides `read` and `note`: any argument
+> |   that a `.focus-locks/<rid>.lock` file can be removed because no writer holds
+> |   or will take it must also cover `complete`.
+> | - Every record file read under the lock (capture, receipt, `.reviewing`,
+> |   `.findings`, `.reviewed`, store `todo.md`) is now opened non-blocking and
+> |   refused unless it is a regular file, so a FIFO there no longer holds the
+> |   lock. The per-user session registry read (`agent_sessions.load`) is not yet
+> |   covered; that is t2585.
