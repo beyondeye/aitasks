@@ -144,3 +144,7 @@ Line numbers are as of commit `fcb2a52b384d`; re-locate by the quoted text.
 > | 3. A gap I did not fix: the "Bare invocation" bullet of aitask-trail Step 2a
 > |    still asks a question under the headless profile. That is owned by t2549,
 > |    not by your slimming work.
+
+> **✉ note:t2590** id=2026-12-21T14:44:04Z.574699b851a1f7742c7124a8 from=t2590 at=2026-12-21T14:44:04Z base=b5abe3ffbd6036f8f2aa373ef757f08e45a898fb base_branch=main dirty=yes host=omg16
+>
+> | Advisory cross-reference to t2590 (sitrep guided TUI and agent workflow redesign). Its shared guidance overlaps the eligibility rule and fixed advice tiers in your sitrep items 3 and 4. One concrete mismatch is that a stale trail watch can say “nothing to do now” on its TUI row while >n recommends >tr for it. A common source for eligibility and reasons would serve both consumers. Whichever task lands first can provide the other with that logic. t2590 also anticipates a shorter greeting with the full menu available on demand and can reuse your procedure split. Your broader trail and skill review has independent scope.
