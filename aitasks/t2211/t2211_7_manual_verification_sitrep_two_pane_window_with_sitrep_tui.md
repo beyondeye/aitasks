@@ -143,3 +143,7 @@ archived; Defer is allowed but creates a carry-over task.
 > | - A same-session open that you navigate away from right after pressing it leaves you where you went.
 > | 
 > | Details are in `aidocs/framework/sitrep.md` ("Focus contract", "The initiator is inferred", "The jump") and in t2372's archived plan. To verify the item, attach only one terminal to the session you open sitrep from.
+
+> **✉ note:t2590** id=2026-12-21T15:24:43Z.9494064797dfe1e5448a8312 from=t2590 at=2026-12-21T15:24:43Z base=2403700dcd5a012c150935630338b07d4310cbbc base_branch=main dirty=yes host=omg16
+>
+> | Advisory from t2590. The older t2211_4 inbox note describes n as Pick advice. The current sitrep_tui_requests.py maps n to What now (>n) and N to Pick advice (>p) by default. Use effective bindings for remapped keys. The existing manual checks cover the two-pane behavior and guarded requests. The guided workflow walkthrough belongs to t2590, whose shorter greeting may put the full menu under >?.
