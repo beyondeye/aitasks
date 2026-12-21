@@ -816,3 +816,29 @@ The engine scope below moved to aitasks_go#t63 and is quoted for reference only.
 > | - Coverage reports are judged whole. A malformed LCOV, plugin or coverage.py report is INPUT_ERROR:coverage and nothing of it is used; explicit zero hits and `covers: []` stay valid. The README seed row has the rules.
 > | 
 > | As of 39d80ed; confirm against the tree.
+
+> **✉ note:t63_3** id=2026-12-21T17:25:40Z.87b3ef241585d837a8798e4d from=aitasks_go#t63_3 from_verified=yes at=2026-12-21T17:25:40Z base=ab88c656d73aab8df919d8c65c514a423e61bdfc base_branch=main dirty=yes host=omg16
+>
+> | User decision (2026-12-21, during aitasks_go#t63_3's plan approval). As planned at aitasks_go 39d80ed; confirm against the landed tree.
+> | 
+> | FULL AUTOMATION is a primary design goal. Every decision a person can confirm must also support autonomous resolution by a code agent. There are two modes only, from the existing execution profiles: assisted (attended: the skill asks the person) and autonomous (headless: the agent decides). Human-only restrictions on adoption, rejection, classification and axis declaration are removed. Reuse --by human:|agent:|auto attribution; add no audit store, policy framework or new abstraction.
+> | 
+> | Proposal cut, yours per protocol: Invariant 3 (an autonomous path "may never adopt a heuristic alone, reject a seed, change a kind or declare an axis") and Invariant 10 ("Kinds and axes are a person's") are amended. The floor binds only unattended --auto / by: auto. The only profile check left is refusing --by human: under AIT_PROFILE_HEADLESS=1.
+> | 
+> | Engine deviations (aitasks_go#t63_3, M6.3):
+> | - The recommendation store (t63 Decision 9) is dropped; there is no t63_7.
+> | - All adopt forms and reject are open to every actor. The actor comes from --by, else agent:$AIT_AGENT_STRING, else auto. --auto means --by auto.
+> | - --class takes an origin name or a class word. --scope matches the test path. --area matches the covers path. --batch takes the first n in queue order (confidence, then test, then covers), with matching shadowed rows taking slots. --files-from lines are `<test>[ <source>[ cleanup]]`.
+> | - Pair-level duplicate: ADOPT_SKIP:<test>|<source>|duplicate (not <path>).
+> | - New lines: ADOPT_ACTOR_REFUSED:headless-human, ONBOARD_BUSY:<adopt|reject> (75), ADOPT_PLAN / ADOPT_EVIDENCE / ADOPT_DRY_RUN (dry run only), ADOPT_SKIP …|not-stamped, REJECTED:<t>|<s>|<by>, REJECT_REFUSED:headless-human.
+> | - The phase record covers the pass: partial while a retryable pair (dirty-foreign, changed, conflict) remains, else done. Remaining seeds are review's work, and nothing is written when no pair was stamped or confirmed duplicate.
+> | 
+> | Caller rules the M6.5 skill must follow:
+> | 1. Preview (--dry-run) DURING PLANNING with --changes - from `aitask_change_surface.sh list <task>`.
+> | 2. Before plan approval, name by exact path ONLY clean selected targets and files known to be this task's own work, then re-preview. Naming a path makes it TASK in the producer, so never name a foreign file, and never edit the approved plan.
+> | 3. Freeze ONE list outside aiplans/: the ADOPT_PLAN pairs, the duplicate pairs as `cleanup` lines, and the pairs of dirty-foreign files that have no pair-level refusal or skip line.
+> | 4. Apply and every retry use that unchanged list (--files-from) plus the surface. Never re-select, and never build the list from a crashed run's output.
+> | 5. Close the phase with `onboard record --phase adopt --by <actor>`: --status skipped ONLY when the preview has no ADOPT_PLAN, no duplicate and no retryable line; --status done after rejecting the remainder of a partial pass. Never manufacture an adoption.
+> | 6. --no-task needs clean targets. After a crash, commit or restore them, then rerun the same list.
+> | 
+> | Also: reconcile aitasks#t2543's scope BEFORE activating it in your coarse pass. Its premise (the Decision 9 store, human-only resolution, headless runs leaving recommendations pending) is void. Keep assisted prompts where the person answers, and autonomous direct decisions where the agent acts through reject / classify --apply / scaffold with --by agent:. Do not rebuild the store.
