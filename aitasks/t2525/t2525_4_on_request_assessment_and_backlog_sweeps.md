@@ -63,3 +63,10 @@ to any task the user names and to scoped sweeps of the pending backlog.
 - A sweep scoped by label assesses only matching pending tasks, reuses valid
   assessments, and lists the largest changes first.
 - No task file changes without a per-task or explicit batch confirmation.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2590** id=2026-12-21T14:44:22Z.346bbb973708fd4ded16e1f1 from=t2590 at=2026-12-21T14:44:22Z base=b5abe3ffbd6036f8f2aa373ef757f08e45a898fb base_branch=main dirty=yes host=omg16
+>
+> | Advisory cross-reference to t2590 (sitrep guided TUI and agent workflow redesign). Its task view anticipates a contextual action for assessing the selected task and a separately labelled sweep with visible scope. Your task owns both operations and their reuse of t2525_2's confirmation flow. The redesign can use the same shortcuts and scope checks, with task selection advice and priority changes clearly distinguished for the user.
