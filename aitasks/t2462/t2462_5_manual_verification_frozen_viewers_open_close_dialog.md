@@ -15,7 +15,7 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2462
 followup_kind: manual_verification
 created_at: 2026-12-09 13:01
-updated_at: 2026-12-21 12:44
+updated_at: 2026-12-21 16:13
 ---
 
 ## Manual Verification Task
@@ -28,20 +28,20 @@ archived; Defer is allowed but creates a carry-over task.
 
 ## Verification Checklist
 
-- [ ] [t2462_1] Freeze agents in two registered repos; `aitask_frozen.sh census --all-roots` lists both roots with open counts and per-record lines
-- [ ] [t2462_1] `aitask_frozen.sh close <id> --expect-pane <pane>` removes the viewer pane, its minimonitor and the window; the record stays frozen with an empty pane_id
-- [ ] [t2462_1] After that close, wait past one monitor maintenance interval (10+ min): reconcile does not resurrect the viewer
-- [ ] [t2462_1] `aitask_frozen.sh reopen <id>` brings the viewer back with exactly one minimonitor in its window
-- [ ] [t2462_1] `kill -KILL` a stand-in's process from another shell: census shows `exited`; `reopen <id>` restarts it in the same pane with one minimonitor
-- [ ] [t2462_2] Press `q` in a stand-in: the viewer and its minimonitor close, the record is kept, and it is still closed 10+ minutes later
-- [ ] [t2462_2] Press `q` in `ait frozenagent` list mode: it quits normally
-- [ ] [t2462_2] Select text in a viewer and press Ctrl+C: it copies and does not exit or close the viewer
-- [ ] [t2462_3] Open `F` in the minimonitor at 40 columns: rows (repo + records with title, state, window, time) fit without clipped borders
-- [ ] [t2462_3] In F, close one repo's viewers: their windows and minimonitors go, records stay, and the outcome message reports the per-root result
-- [ ] [t2462_3] In F, open them again: viewers land with their minimonitors, current-repo viewers in the followed session, other repos in their own sessions
-- [ ] [t2462_3] In F, a non-ok foreign root and a survivor record are shown but cannot be selected
-- [ ] [t2462_3] Open `F` in the full monitor: same dialog and actions; `F` appears in minimonitor `H` help
-- [ ] [t2462_4] Read the frozenagent, minimonitor, monitor and freeze-and-restore workflow pages: q / close / open / exited / Ctrl+C descriptions match the observed behavior
+- [x] [t2462_1] Freeze agents in two registered repos; `aitask_frozen.sh census --all-roots` lists both roots with open counts and per-record lines — PASS 2026-12-21 16:13 auto: real store census --all-roots lists 4 registered roots (aitasks 34, aitasks_go 2, thinking_app 14, thinking_backend 22 open) with per-record CENSUS lines; isolated run also listed projA/projB (+ non-ok projC)
+- [x] [t2462_1] `aitask_frozen.sh close <id> --expect-pane <pane>` removes the viewer pane, its minimonitor and the window; the record stays frozen with an empty pane_id — PASS 2026-12-21 16:13 auto: isolated real viewer: close 2e5645b6 --expect-pane %2 -> CLOSED:...|minimonitor:closed; viewer %2, minimonitor %3 and window gone; record state frozen, pane_id empty, no lease
+- [x] [t2462_1] After that close, wait past one monitor maintenance interval (10+ min): reconcile does not resurrect the viewer — PASS 2026-12-21 16:13 auto: closed 14:01:26Z; maintenance passes at 14:06:22Z and 14:12:10Z (proven by an exited-viewer canary respawned each time); census still gone, no viewer window at 14:12Z
+- [x] [t2462_1] `aitask_frozen.sh reopen <id>` brings the viewer back with exactly one minimonitor in its window — PASS 2026-12-21 16:13 auto: after the wait, reopen 2e5645b6 -> REOPENED|fresh|sA:agent-pick-11|%19; window holds the viewer plus exactly one minimonitor (%20)
+- [x] [t2462_1] `kill -KILL` a stand-in's process from another shell: census shows `exited`; `reopen <id>` restarts it in the same pane with one minimonitor — PASS 2026-12-21 16:13 auto: kill -KILL of stand-in pid -> pane_dead=1, census exited|%9; reopen -> REOPENED|respawned, same pane %9, live, one minimonitor (%10); F 'o' on an exited row also restarted %7 in place
+- [x] [t2462_2] Press `q` in a stand-in: the viewer and its minimonitor close, the record is kept, and it is still closed 10+ minutes later — PASS 2026-12-21 16:13 auto: send-keys q in real stand-in %4 -> viewer, minimonitor %6 and window gone; record frozen, pane_id empty, capture kept; still closed at 14:12Z after two maintenance passes
+- [x] [t2462_2] Press `q` in `ait frozenagent` list mode: it quits normally — PASS 2026-12-21 16:13 auto: ait frozenagent (list mode) + q -> app exited rc=0, records unchanged (6)
+- [x] [t2462_2] Select text in a viewer and press Ctrl+C: it copies and does not exit or close the viewer — PASS 2026-12-21 16:13 auto: SGR mouse drag over a viewer line then Ctrl+C -> 'Copied 1 line(s)', tmux buffer holds the text (OSC52), viewer pane still alive and census open
+- [x] [t2462_3] Open `F` in the minimonitor at 40 columns: rows (repo + records with title, state, window, time) fit without clipped borders — PASS 2026-12-21 16:13 auto: minimonitor F at 40 cols: header, per-repo rows with counts, 3-line records (t<id> #short, title, state/time/window) inside intact borders; long window names and counts clip with an ellipsis inside the box
+- [x] [t2462_3] In F, close one repo's viewers: their windows and minimonitors go, records stay, and the outcome message reports the per-root result — PASS 2026-12-21 16:13 auto: F in projA minimonitor (40 cols), Space on projB header, c, confirm 'Close 2 viewer(s)?' -> report 'Closed 2/2 viewer(s) / projB: 2 closed'; both viewers, minimonitors and windows gone, records frozen with empty pane_id
+- [x] [t2462_3] In F, open them again: viewers land with their minimonitors, current-repo viewers in the followed session, other repos in their own sessions — PASS 2026-12-21 16:13 auto: F in the full monitor (sA, projA), o on t12 (closed), t13 (exited) and projB -> t12 new window in sA, t13 restarted in place, projB records new windows in sB; each new window got one minimonitor
+- [x] [t2462_3] In F, a non-ok foreign root and a survivor record are shown but cannot be selected — PASS 2026-12-21 16:13 auto: projC (unregistered) shows 'missing - not selectable' with no mark box; a fabricated restore survivor (aitask-restore-<id>-<nonce> window + @aitask_restore_attempt) shows survivor with no box; 'a' and Space leave both unmarked; Enter explains why
+- [x] [t2462_3] Open `F` in the full monitor: same dialog and actions; `F` appears in minimonitor `H` help — PASS 2026-12-21 16:13 auto: F in ait monitor opens the same dialog (same rows/counts/keys), and its o action worked (item 11); minimonitor H help lists 'F  Frozen viewers'
+- [x] [t2462_4] Read the frozenagent, minimonitor, monitor and freeze-and-restore workflow pages: q / close / open / exited / Ctrl+C descriptions match the observed behavior — PASS 2026-12-21 16:13 auto: frozenagent reference/how-to, minimonitor reference/how-to, monitor reference/how-to and freeze-and-restore lifecycle read; q/ctrl+q close, list-mode q quits, ctrl+c copies / quit hint, exited -> in place or maintenance, close keeps record - all match observed
 
 ## Inbox
 <!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
