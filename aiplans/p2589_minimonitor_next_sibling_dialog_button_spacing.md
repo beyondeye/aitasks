@@ -160,3 +160,53 @@ None identified.
 
 ### Planned mitigations
 - inline-pre · gate_shared_monitor_file · inline_risk: low · added_complexity: low · clean-vs-HEAD + handover gate before the first edit of each file; full-diff ownership review before the path-scoped commit
+
+## Implementation progress
+
+- [x] Pre-phase `gate_shared_monitor_file`: the test file was clean vs HEAD at its
+  first edit. `monitor_shared.py` was blocked first by t2586 (landed b5abe3ffb)
+  and then by t2556, a second live writer whose hunks were at lines ~1750–2410.
+  Edited only after the user reported t2556 landed (2403700dc), the gate read
+  clean vs HEAD, and t2556's async-gateway hunks were confirmed in HEAD.
+  Pre-commit diff review: both files hold only this task's hunks.
+- [x] Step 1 (tests). Deviation: the drop box is ticked inside `_regions` after
+  the dialog mounts, not through a `_NarrowSiblingHost` option. The host's
+  `on_mount` runs before the pushed dialog's widgets exist.
+- [x] Step 2 (CSS + comment) as planned.
+- Pre-fix control: against the old CSS only the 9 blank-row subtests failed.
+  The tests also tell the CSS options apart: margin-only (90%) and
+  `min-height: 2` each fail 5 short-pane overlap subtests and 2 body-floor
+  subtests; the 95% cap passes them all.
+- Verification: test_monitor_sibling_row_render (18), test_pick_frozen_drop (53,
+  unchanged by this task), test_monitor_unreadable_current_task (25), plus the
+  other suites that reference the dialog: test_monitor_markup_literal_sinks,
+  test_monitor_pick_launch_sites, test_sitrep_next_sibling and
+  test_task_info_title_fallback. All OK.
+
+## Final Implementation Notes
+- **Actual work done:** The narrow `NextSiblingDialog` gets `margin: 1 0 0 0` on
+  `#next-sib-buttons` (one blank row above the first button) and a dialog
+  `max-height` of 95% instead of 90%. The CSS comment now records the per-width
+  dock budget (8 rows at 40 columns with a frozen agent, 9 at 36/32) and why
+  the cap pays for the spacer. Tests: a blank-row assertion, a 40x16
+  frozen body-floor assertion, a short/narrow pane sweep (9 sizes × plain,
+  frozen, frozen-ticked), and corrected `TALL_PANE_MAX_ROWS` measurements.
+- **Deviations from plan:** The original plan lowered the narrow body
+  `min-height` to 2 and relaxed `NarrowFitTests._assert_body_and_dock` for the
+  sibling dialog. Two plan reviews replaced that with the 95% cap. A wider
+  size sweep showed the spacer overlaps the dock under the 90% cap whatever
+  the floor, so the shortfall was in the height budget. `tests/test_pick_frozen_drop.py`
+  is unchanged. In the tests, the drop box is ticked in `_regions` after mount,
+  not through a host option.
+- **Issues encountered:** `monitor_shared.py` was dirty from two other live
+  tasks in turn (t2586, then t2556). The CSS edit waited for t2556's commit
+  2403700dc and an explicit handover from the user. During Step 8 I skipped the
+  doc-review round's `--mark-presented` step, so the commit check returned
+  `SCOPE:never_presented`. I finished the round and asked for approval again
+  before committing.
+- **Key decisions:** Cap over floor. In Textual, the body's `max-height: 100%`
+  overrides its `min-height`, so a lower floor changes nothing at 40x16 and
+  still overlaps on shorter panes. The 95% cap leaves the body below 3 rows
+  only at the same (size, variant) cells where the 90% code already did.
+- **Documentation review:** No documentation changed.
+- **Upstream defects identified:** None
