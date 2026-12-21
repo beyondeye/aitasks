@@ -88,3 +88,5 @@ mark. Read `aidocs/framework/tui_conventions.md` and
 > **✉ note:t2524_2** id=2026-12-21T17:33:25Z.ae8a4e8a8f540f7386b47ddd from=t2524_2 from_verified=yes at=2026-12-21T17:33:25Z base=5b2d1d4268afe3a2c96e2d7fa47c42e89f5998c8 base_branch=main dirty=yes host=omg16
 >
 > | t2524_2 (commit 5b2d1d426) added the shared user-facing wording to `.aitask-scripts/lib/plain_words_store.py`: `describe_state(state, reasons)` (one sentence: state, then why), `describe_reason(reason)`, `describe_source(kind, capture)` (what the description was written from) and `STATE_LABELS` (fresh/stale/unknown/absent → "up to date"/"out of date"/"cannot be checked"/"none saved"). Advisory: consider using these for the stale mark and the source line instead of new wording, so the board, trails, minimonitor and the shadow say the same thing. `read_entry()` is unchanged. Refresh hint text: the shadow's `>tr` now exists (open a shadow on the agent, `e`, then `>tr`).
+
+> **👁 note:read** id=2026-12-21T20:02:31Z.af88f411b1ad071c5039494e by=t2524_3 at=2026-12-21T20:02:31Z mode=explicit ids=2026-12-21T10:23:13Z.eb815b31954e7a0fce0b7742,2026-12-21T17:33:25Z.ae8a4e8a8f540f7386b47ddd
