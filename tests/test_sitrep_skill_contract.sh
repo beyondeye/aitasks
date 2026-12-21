@@ -69,8 +69,10 @@
 #      findings discarded (g1k); a finding in the line a chunk ends in, saved
 #      as a segment, with its pre-fix control (g1l); the coverage gate on a
 #      closed list whose ledger was lost, repaired or stopped (g1m); ranges
-#      kept separate against retain's limit (g1n); and in g2d a recorded
-#      review beside unreadable findings
+#      kept separate against retain's limit (g1n); a busy `complete`, refused
+#      while another process holds the focus lock, whose verdict is read from
+#      a fresh REVIEWED that another session's complete turns done (g1p); and
+#      in g2d a recorded review beside unreadable findings
 #   m  each of a, b, c (trail source), d, g, n and r is red against a broken copy
 #
 # Bodies run in the main shell, so the plain counters are enough.
@@ -107,7 +109,7 @@ PERMISSION_FILES=(
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/ait_sitrep_contract_XXXXXX")"
 TMP="$(cd "$TMP" && pwd -P)"
-trap 'rm -rf "$TMP"' EXIT
+trap 'release_focus_lock 2>/dev/null; rm -rf "$TMP"' EXIT
 
 # The interpreter BEFORE switching HOME: the python wrapper finds its venv there.
 AIT_PYTHON="$(source "$SCRIPTS/lib/python_resolve.sh" && require_ait_python)"
@@ -1475,6 +1477,52 @@ export SX_ITEMS=none
 run_example "$SKILL" focus-complete
 assert_eq "complete on the old binding: exit 3" "3" "$RC"
 assert_not_contains "... and no marker" "REVIEWED:done" "$(show_of "$R6")"
+
+echo "--- g1p: a busy complete: the verdict comes from a fresh REVIEWED"
+# Another session holding the record's focus lock, as a separate process.
+hold_focus_lock() {   # hold_focus_lock <id>: returns once the lock is held
+    local dir="$AITASKS_FROZEN_DIR/.focus-locks"
+    mkdir -p "$dir"; chmod 700 "$dir"
+    rm -f "$TMP/lock-held"
+    "$AIT_PYTHON" -c 'import fcntl, os, sys, time
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)
+fcntl.flock(fd, fcntl.LOCK_EX)
+open(sys.argv[2], "w").close()
+time.sleep(300)' "$dir/$1.lock" "$TMP/lock-held" &
+    HOLDER=$!
+    for _ in $(seq 200); do [[ -e "$TMP/lock-held" ]] && return 0; sleep 0.05; done
+    return 1
+}
+release_focus_lock() {
+    [[ -n "${HOLDER:-}" ]] || return 0
+    kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null; HOLDER=""
+}
+# Step 5(d)'s busy rule: the verdict is step 6's fresh REVIEWED, never assumed.
+verdict_after_busy() {   # verdict_after_busy <id>
+    if grep -q '^REVIEWED:done|' <<<"$(show_of "$1")"; then echo "done"
+    else echo not_done_busy; fi
+}
+RB="$(mk_record "$S" "$CAP" agent-pick-81 81)"
+bind_rec "$RB"
+run_example "$SKILL" focus-harvest
+read_all 24576
+STEP5D="$(sed -n '/sitrep-example:focus-complete -->/,/(e) \*\*The direction text/p' "$SKILL")"
+assert_contains "5(d) routes the busy refusal" "busy_review:<id>" "$STEP5D"
+assert_contains "... to step 6's fresh REVIEWED" "go to step 6, whose fresh" "$(tr '\n' ' ' <<<"$STEP5D" | tr -s ' ')"
+assert_contains "... and never assumes REVIEWED:no" "Never assume" "$STEP5D"
+HELD=0; hold_focus_lock "$RB" || HELD=$?
+assert_eq "the lock is held by another process" "0" "$HELD"
+export SX_ITEMS=none AITASK_SITREP_FOCUS_LOCK_TIMEOUT=0.3
+run_example "$SKILL" focus-complete
+unset AITASK_SITREP_FOCUS_LOCK_TIMEOUT
+assert_eq "complete under a held lock: exit 1" "1" "$RC"
+assert_eq "... busy_review" "FOCUS_REFUSED:busy_review:$RB" "$OUT"
+assert_eq "... the verdict reads not done" "not_done_busy" "$(verdict_after_busy "$RB")"
+release_focus_lock
+# The other session completes the review: the busy session's verdict follows.
+run_example "$SKILL" focus-complete
+assert_contains "a second session's complete records the review" "FOCUS_COMPLETE:$RB|written|" "$OUT"
+assert_eq "... and the busy session's verdict reads done" "done" "$(verdict_after_busy "$RB")"
 
 echo "--- g1h: findings saved per chunk survive a session break"
 RH="$(mk_record "$S" "$CAP" agent-pick-71 71)"

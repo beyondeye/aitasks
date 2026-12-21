@@ -143,9 +143,16 @@ WIRE (stdout; every verb takes --root <path>, default `.`)
     AITASK_SITREP_HARVEST_TIMEOUT overrides the 180 s budget.
   complete <id> --instance T --digest D --items <c1,c2|none>
     FOCUS_COMPLETE:<id>|written|<at> | exists|<at>
-    Refusals in order: capture_missing:<id>, not_harvested (present only),
+    Refusals in order: capture_missing:<id>, busy_review:<id> (the focus
+    lock is held), not_harvested (present only),
     not_fully_read|missing=<L<a>-L<b>|L<n>@<s>-<e>,...|eof>, unknown_item:c<N>.
     FOCUS_FAILED:<id>|marker_unwritable:<err>.
+    The checks and the write run under the focus lock (ONE LOCK, below), so a
+    stale `complete` never replaces a newer review's marker: that reviewer's
+    reads, notes and `complete` all need the same lock. A restore + re-freeze
+    takes no focus lock; one that lands between the re-check and the write
+    lets the old marker be written into the new capture directory, where it
+    reads stale, and `complete` then ends FOCUS_STALE (exit 3).
     The marker `<capture.txt>.reviewed`:
       sitrep focused review v1 / record= / instance= / sha256= / store= /
       lines= / items= / at=
@@ -174,16 +181,18 @@ the ledger's: the ledger credits a chunk once delivered, and a session may end
 between delivery and noting. Resume at the findings' `through`, which is never
 past what the ledger served. `complete` does not read this file.
 
-ONE LOCK. Every write to the ledger or the findings file happens inside
-:func:`_locked_binding`: the record's focus lock, then a FRESH snapshot checked
-against the caller's instance and digest, then read-modify-write. The lock is
+ONE LOCK. Every write to the ledger, the findings file or the completion
+marker happens inside :func:`_locked_binding`: the record's focus lock, then a
+FRESH snapshot checked against the caller's instance and digest, then
+read-modify-write. The lock is
 `<frozen root>/.focus-locks/<record id>.lock`, outside the capture directory:
 a restore deletes that directory and a re-freeze recreates it, and a lock file
 inside it would then be a different lock for the old and the new reviewer. It
 is never removed, for the same reason. AITASK_SITREP_FOCUS_LOCK_TIMEOUT
-overrides the 10 s wait. Readers take no lock (both files are replaced
+overrides the 10 s wait. Readers take no lock (all three files are replaced
 atomically). Test seam: AITASK_SITREP_FOCUS_PAUSE_FIFO with
-AITASK_SITREP_FOCUS_PAUSE_AT=<note|ledger|note_prelock|ledger_prelock>.
+AITASK_SITREP_FOCUS_PAUSE_AT=<note|ledger|complete|note_prelock|
+ledger_prelock|complete_prelock>.
 
 Stdlib only; no monitor or Textual import.
 """
@@ -258,13 +267,17 @@ _SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 RECORD_RE = re.compile(r"\A[0-9a-f]{8}\Z")
 INSTANCE_RE = re.compile(r"\A[0-9a-f]{16}\Z")
 DIGEST_RE = re.compile(r"\A[0-9a-f]{64}\Z")
-FROM_RE = re.compile(r"\AL?([0-9]+)(?::([0-9]+))?\Z")
-LINES_RE = re.compile(r"\A([1-9][0-9]*)(?:-([1-9][0-9]*))?\Z")
-SEGMENT_RE = re.compile(r"\A([1-9][0-9]*)@([0-9]+)-([0-9]+)\Z")
-ITEM_RE = re.compile(r"\Ac([1-9][0-9]*)\Z")
+# Digit runs are bounded (as in sitrep_focus_notes): int() refuses a very long
+# digit string with its own error, so a longer number must not match at all.
+_NUM = r"[0-9]{1,12}"
+_POS = r"[1-9][0-9]{0,11}"
+FROM_RE = re.compile(rf"\AL?({_NUM})(?::({_NUM}))?\Z")
+LINES_RE = re.compile(rf"\A({_POS})(?:-({_POS}))?\Z")
+SEGMENT_RE = re.compile(rf"\A({_POS})@({_NUM})-({_NUM})\Z")
+ITEM_RE = re.compile(rf"\Ac({_POS})\Z")
 TASK_ARG_RE = re.compile(r"\At([0-9].*)\Z")
-LEDGER_WHOLE_RE = re.compile(r"\AL([0-9]+)-L([0-9]+)\Z")
-LEDGER_SEG_RE = re.compile(r"\AS([1-9][0-9]*):([0-9]+)-([0-9]+)\Z")
+LEDGER_WHOLE_RE = re.compile(rf"\AL({_NUM})-L({_NUM})\Z")
+LEDGER_SEG_RE = re.compile(rf"\AS({_POS}):({_NUM})-({_NUM})\Z")
 LEASED_RE = re.compile(r"LEASED:([0-9a-f]{8})\|([0-9a-f]{8})")
 
 
@@ -888,8 +901,9 @@ def marker_state(snap: Snapshot) -> tuple:
     if not snap.rec.capture_txt:
         return "no", {}
     try:
-        with open(marker_path(snap), encoding="utf-8") as fh:
-            lines = fh.read().split("\n")
+        # Read under the focus lock by `complete`: a FIFO must not block it.
+        with _open_regular(marker_path(snap)) as fh:
+            lines = fh.read().decode("utf-8").split("\n")
     except FileNotFoundError:
         return "no", {}
     except (OSError, UnicodeDecodeError):
@@ -1005,8 +1019,9 @@ def _rebind(snap: Snapshot, root: str) -> Snapshot:
 
 @contextmanager
 def _locked_binding(snap: Snapshot, root: str, point: str):
-    """The only way to write the ledger or the findings file: the focus lock,
-    then the binding checked again under it. A stale writer reads a newer
+    """The only way to write the ledger, the findings file or the completion
+    marker: the focus lock, then the binding checked again under it. A stale
+    writer reads a newer
     reviewer's file as empty ("other bytes") and would replace it; here it is
     refused first, and newer progress can only land under the same lock."""
     _pause(f"{point}_prelock")
@@ -1424,43 +1439,56 @@ def cmd_retain(args, root: str, store_dir: str) -> int:
     return EXIT_OK
 
 
+def _complete_locked(snap: Snapshot, root: str, items: str, nums: list) -> tuple:
+    """`complete`'s checks and its marker write, under the focus lock with the
+    binding checked again; ``("written" | "exists", at)``. A newer reviewer's
+    reads, notes and `complete` all need this lock, so a stale `complete`
+    cannot replace that reviewer's marker."""
+    rid = snap.rec.id
+    with _locked_binding(snap, root, "complete") as cur:
+        if cur.kind == "present" and not cur.valid:
+            raise Refused("not_harvested")
+        _covered, missing, eof = coverage(cur)
+        if cur.kind == "empty":
+            if not eof:
+                raise Refused("not_fully_read|missing=eof")
+        elif missing:
+            raise Refused(f"not_fully_read|missing={_missing_text(missing)}")
+        if nums:
+            try:
+                have, _ver, _sha = fs.read_todo_states(cur.store_dir)
+            except FileNotFoundError:
+                have = {}
+            except (OSError, UnicodeDecodeError, st.FormatError, fs.Changed) as e:
+                raise Failed(rid, f"store_unusable:{_one_line(e)}", EXIT_STORE) from None
+            for num in nums:
+                if num not in have:
+                    raise Refused(f"unknown_item:c{num}")
+        state, fields = marker_state(cur)
+        _pause("complete")
+        if state == "done":
+            return "exists", fields["at"]
+        return "written", write_marker(cur, items)
+
+
 def cmd_complete(args, root: str, store_dir: str) -> int:
     rid = args.id
     resolve_exact(rid, root)
     snap = snapshot(rid, root, store_dir)
     _require_capture(snap)
     check_bound(snap, args.instance, args.digest)
-    if snap.kind == "present" and not snap.valid:
-        raise Refused("not_harvested")
-    _covered, missing, eof = coverage(snap)
-    if snap.kind == "empty":
-        if not eof:
-            raise Refused("not_fully_read|missing=eof")
-    elif missing:
-        raise Refused(f"not_fully_read|missing={_missing_text(missing)}")
     items = args.items
-    if items != "none":
-        nums = [int(ITEM_RE.match(x).group(1)) for x in items.split(",")]
-        try:
-            have, _ver, _sha = fs.read_todo_states(store_dir)
-        except FileNotFoundError:
-            have = {}
-        except (OSError, UnicodeDecodeError, st.FormatError, fs.Changed) as e:
-            raise Failed(rid, f"store_unusable:{_one_line(e)}", EXIT_STORE) from None
-        for num in nums:
-            if num not in have:
-                raise Refused(f"unknown_item:c{num}")
-    state, fields = marker_state(snap)
-    if state == "done":
-        _out(f"FOCUS_COMPLETE:{rid}|exists|{fields['at']}")
-        return EXIT_OK
+    nums = [] if items == "none" else \
+        [int(ITEM_RE.match(x).group(1)) for x in items.split(",")]
     try:
-        at = write_marker(snap, items)
+        kind, at = _complete_locked(snap, root, items, nums)
+    except _Busy:
+        raise Refused(f"busy_review:{rid}") from None
     except OSError as e:
         raise Failed(rid, f"marker_unwritable:{_one_line(e.strerror or e)}") from None
     post = snapshot(rid, root, store_dir)
     check_bound(post, args.instance, args.digest)
-    _out(f"FOCUS_COMPLETE:{rid}|written|{at}")
+    _out(f"FOCUS_COMPLETE:{rid}|{kind}|{at}")
     return EXIT_OK
 
 

@@ -2164,6 +2164,147 @@ class FocusLockTests(NotesCase):
         self.assertEqual(self.findings_file(rid).read_bytes(), before)
         self.assertEqual(self.show(rid)["NOTED"], "2|through=eof")
 
+    # --- complete ---------------------------------------------------------------
+
+    def marker_file(self, rid) -> Path:
+        return Path(str(self.cap(rid)) + sfo.MARKER_SUFFIX)
+
+    def reviewable(self, data: bytes) -> tuple:
+        """``(rid, bound)``: harvested and read through."""
+        rid = self.make_record(data)
+        self.harvest_ok(rid)
+        bound = self.bind(rid)
+        self.iread_all(rid, bound)
+        return rid, bound
+
+    def test_complete_busy(self):
+        rid, bound = self.reviewable(self.OLD)
+        self.env["AITASK_SITREP_FOCUS_LOCK_TIMEOUT"] = "0.3"
+        fd = os.open(self.lock_file(rid), os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual(self.ifocus("complete", rid, *bound, "--items", "none"),
+                             (1, [f"FOCUS_REFUSED:busy_review:{rid}"]))
+            self.assertFalse(self.marker_file(rid).exists())
+            self.assertEqual(self.show(rid)["REVIEWED"], "no")
+        finally:
+            os.close(fd)
+        rc, out = self.ifocus("complete", rid, *bound, "--items", "none")   # control
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(out[0].startswith(f"FOCUS_COMPLETE:{rid}|written|"), out)
+
+    def test_stale_complete_writes_nothing(self):
+        rid, bound = self.reviewable(self.OLD)
+        fifo, env = self.paused("complete_prelock")
+        a = self.focus_bg("complete", rid, *bound, "--items", "none", env=env)
+        self.wait_reached(fifo)                      # past its pre-lock checks
+        self.refreeze(rid, self.NEW)
+        self.harvest_ok(rid)
+        new = self.bind(rid)
+        self.iread_all(rid, new)
+        rc, out = self.ifocus("complete", rid, *new, "--items", "none")
+        self.assertEqual(rc, 0, out)
+        before = self.marker_file(rid).read_bytes()
+        self.release(fifo)
+        self.assertEqual(self.finish(a)[:2], (3, [f"FOCUS_STALE:{rid}|instance_changed"]))
+        self.assertEqual(self.marker_file(rid).read_bytes(), before)
+        self.assertTrue(self.show(rid)["REVIEWED"].startswith("done|"))
+
+    def test_complete_paused_inside_the_lock_across_a_refreeze(self):
+        """Restore and re-freeze take no focus lock: one landing after the
+        re-check lets the old marker be written, then the post-check reports
+        it. It reads stale, and the newer review still completes."""
+        rid, bound = self.reviewable(self.OLD)
+        fifo, env = self.paused("complete")
+        a = self.focus_bg("complete", rid, *bound, "--items", "none", env=env)
+        self.wait_reached(fifo)                      # re-checked, holding the lock
+        self.restore_and_refreeze(rid, self.NEW)
+        # Release A first: B's reads need the lock A holds.
+        self.release(fifo)
+        self.assertEqual(self.finish(a)[:2], (3, [f"FOCUS_STALE:{rid}|instance_changed"]))
+        self.assertTrue(self.marker_file(rid).exists())
+        self.assertEqual(self.show(rid)["REVIEWED"], "stale|digest")
+        self.harvest_ok(rid)
+        new = self.bind(rid)
+        self.iread_all(rid, new)
+        rc, out = self.ifocus("complete", rid, *new, "--items", "none")
+        self.assertEqual(rc, 0, out)
+        at = out[0].split("|")[2]
+        self.assertEqual(out[0], f"FOCUS_COMPLETE:{rid}|written|{at}")
+        self.assertTrue(self.show(rid)["REVIEWED"].startswith(f"done|{at}|"),
+                        self.show(rid)["REVIEWED"])
+
+    def test_control_complete_without_the_recheck(self):
+        rid, _bound = self.reviewable(self.OLD)
+        old = self.snap(rid)
+        full = sfo.coverage(old)
+        # The same bytes frozen again: only the instance moves.
+        self.refreeze(rid, self.OLD)
+        new = self.bind(rid)
+        self.iread_all(rid, new)
+        rc, out = self.ifocus("complete", rid, *new, "--items", "none")
+        self.assertEqual(rc, 0, out)
+        root, before = str(self.repo), self.marker_file(rid).read_bytes()
+        with self.assertRaises(sfo.Stale):
+            sfo._complete_locked(old, root, "none", [])
+        self.assertEqual(self.marker_file(rid).read_bytes(), before)
+        # The window the unlocked write had: checks passed before the re-freeze.
+        with self._no_recheck(old), mock.patch.object(sfo, "coverage", lambda snap: full):
+            self.assertEqual(sfo._complete_locked(old, root, "none", [])[0], "written")
+        self.assertEqual(self.show(rid)["REVIEWED"], "stale|instance")
+
+    # --- non-regular files under the lock ----------------------------------------
+
+    def assert_lock_free(self, rid) -> None:
+        fd = os.open(self.lock_file(rid), os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+
+    def test_fifo_marker_does_not_hold_the_lock(self):
+        rid, bound = self.reviewable(self.OLD)
+        os.mkfifo(self.marker_file(rid))
+        rc, out = self.focus("show", rid, timeout=30)
+        self.assertIn("REVIEWED:unreadable", out)
+        rc, out = self.focus("complete", rid, *bound, "--items", "none", timeout=30)
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(out[0].startswith(f"FOCUS_COMPLETE:{rid}|written|"), out)
+        self.assertTrue(self.marker_file(rid).is_file())
+        self.assertTrue(self.show(rid)["REVIEWED"].startswith("done|"))
+        self.assert_lock_free(rid)
+
+    def test_fifo_todo_does_not_hold_the_lock(self):
+        rid, bound = self.reviewable(self.OLD)
+        todo = self.store() / "todo.md"
+        todo.parent.mkdir(parents=True, exist_ok=True)
+        if todo.exists():
+            todo.unlink()
+        os.mkfifo(todo)
+        rc, out = self.focus("complete", rid, *bound, "--items", "c1", timeout=30)
+        self.assertEqual(rc, 4, out)
+        self.assertTrue(out[0].startswith(f"FOCUS_FAILED:{rid}|store_unusable:"), out)
+        self.assertFalse(self.marker_file(rid).exists())
+        self.assert_lock_free(rid)
+        rc, out = self.focus("read", rid, *bound, "--from", "1", timeout=30,
+                             env=self.with_env(AITASK_SITREP_FOCUS_LOCK_TIMEOUT="0.3"))
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn(f"FOCUS_WARN:{rid}|ledger_unwritable:busy", out)
+
+    def test_fifo_capture_found_under_the_lock_is_refused(self):
+        rid, bound = self.reviewable(self.OLD)
+        fifo, env = self.paused("complete_prelock")
+        a = self.focus_bg("complete", rid, *bound, "--items", "none", env=env)
+        self.wait_reached(fifo)                      # past the pre-lock snapshot
+        cap = self.cap(rid)
+        cap.unlink()
+        os.mkfifo(cap)
+        self.release(fifo)
+        rc, out, _ = self.finish(a)
+        self.assertEqual((rc, out), (1, [f"FOCUS_REFUSED:capture_unreadable:{rid}"]))
+        self.assertFalse(self.marker_file(rid).exists())
+        self.assert_lock_free(rid)
+
     def _stale_and_fresh(self) -> tuple:
         """``(rid, A's snapshot, B's bound args)``: B read and noted all."""
         rid = self.make_record(self.OLD)
@@ -2387,6 +2528,49 @@ class CompleteUnchangedTests(NotesCase):
         self.findings_file(rid).unlink()             # read, but nothing noted
         rc, out = self.ifocus("complete", rid, *bound, "--items", "none")
         self.assertEqual(rc, 0, out)
+
+
+class DigitBoundTests(NotesCase):
+    """Numbers in arguments and in the ledger are bounded at 12 digits: a
+    longer one is a usage error (or an ignored ledger line), never int()'s
+    ValueError."""
+
+    BIG = "9" * 5000
+
+    def setUp(self):
+        super().setUp()
+        self.rid = self.make_record(b"".join(b"line %d\n" % i for i in range(1, 11)))
+        self.bound = self.bind(self.rid)
+
+    def usage_error(self, verb: str, *args) -> None:
+        self.assertEqual(self.ifocus(verb, self.rid, *self.bound, *args), (2, []),
+                         (verb, [a[:20] for a in args]))
+
+    def test_oversized_numbers_are_usage_errors(self):
+        for lines in (self.BIG, f"1-{self.BIG}", f"{self.BIG}@0-1", f"1@{self.BIG}-1",
+                      f"1@0-{self.BIG}", "9" * 13):
+            self.usage_error("retain", "--lines", lines)
+        for items in ("c" + self.BIG, "c1,c" + self.BIG, "c" + "9" * 13):
+            self.usage_error("complete", "--items", items)
+        for frm in (self.BIG, f"L1:{self.BIG}", "9" * 13):
+            self.usage_error("read", "--from", frm)
+
+    def test_twelve_digits_still_parse(self):
+        twelve = "9" * 12
+        self.assertEqual(self.ifocus("retain", self.rid, *self.bound, "--lines", twelve),
+                         (2, [f"FOCUS_RANGE:{self.rid}|lines={twelve}|of=10"]))
+        self.harvest_ok(self.rid)
+        self.iread_all(self.rid, self.bound)
+        self.assertEqual(self.ifocus("complete", self.rid, *self.bound, "--items", "c" + twelve),
+                         (1, [f"FOCUS_REFUSED:unknown_item:c{twelve}"]))
+
+    def test_oversized_ledger_line_is_ignored(self):
+        rc, out = self.ifocus("read", self.rid, *self.bound, "--max-lines", "2")
+        self.assertEqual(rc, 0, out)
+        ledger = self.ledger_file(self.rid)
+        with open(ledger, "a", encoding="utf-8") as fh:
+            fh.write(f"L3-L{self.BIG}\nS3:0-{self.BIG}\n")
+        self.assertEqual(self.show(self.rid)["COVERAGE"], "2/10")
 
 
 class NotesUnitTests(unittest.TestCase):

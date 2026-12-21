@@ -1366,21 +1366,32 @@ header of `lib/sitrep_focus.py`.
     one page of at most 24576 row bytes, never a cut row. A page is whole when
     its header and footer are there, its rows are numbered contiguously from
     `from=`, `rows=` equals the rows seen, and `next=` (or `eof`) follows.
-- **One lock for both side files.** Every write to `.reviewing` and `.findings`
-  happens inside `_locked_binding`: take the record's focus lock, take a fresh
-  snapshot and check it against the caller's instance and digest, then read,
-  change and write. Without the second check a stale writer reads a newer
-  reviewer's file as empty and replaces it. The lock is
-  `<frozen root>/.focus-locks/<record id>.lock`, outside the capture directory:
-  a restore deletes that directory and a re-freeze recreates it, so a lock file
-  inside it would not exclude a writer from before the restore. Never remove a
-  lock file while its record exists, for the same reason. A `.focus-locks` that
-  is a symlink is refused and nothing behind it is touched. A `note` that waits
-  longer than 10 s is refused `busy_review`. A `read` that waits that long
-  warns `ledger_unwritable:busy` and its chunk is not credited. `read` delivers
-  its chunk before it takes the lock, so it can end `FOCUS_STALE` or
-  `FOCUS_REFUSED` after a chunk: nothing was credited, and the caller discards
-  that chunk and restarts from `show`.
+- **One lock for the side files.** Every write to `.reviewing`, `.findings` and
+  the `.reviewed` marker happens inside `_locked_binding`: take the record's
+  focus lock, take a fresh snapshot and check it against the caller's instance
+  and digest, then read, change and write. Without the second check a stale
+  writer reads a newer reviewer's file as empty (the marker as stale) and
+  replaces it. The lock is `<frozen root>/.focus-locks/<record id>.lock`,
+  outside the capture directory: a restore deletes that directory and a
+  re-freeze recreates it, so a lock file inside it would not exclude a writer
+  from before the restore. Never remove a lock file while its record exists, for
+  the same reason. A `.focus-locks` that is a symlink is refused and nothing
+  behind it is touched. A `note` or a `complete` that waits longer than 10 s is
+  refused `busy_review`. A `read` that waits that long warns
+  `ledger_unwritable:busy` and its chunk is not credited. `read` delivers its
+  chunk before it takes the lock, so it can end `FOCUS_STALE` or `FOCUS_REFUSED`
+  after a chunk: nothing was credited, and the caller discards that chunk and
+  restarts from `show`. `complete` runs its checks and its marker write under
+  the lock, so a stale `complete` never replaces a newer review's marker: that
+  reviewer's reads, notes and `complete` all need the same lock. Restore and
+  re-freeze take no focus lock, so a restore and re-freeze between the second
+  check and the write still lets the old marker be written into the new capture
+  directory; it reads `stale`, and `complete` then ends `FOCUS_STALE`. The
+  record's files read under the lock (the capture, its receipt, the side files,
+  the marker and the store's `todo.md`) are opened without blocking and refused
+  unless they are regular files (`_open_regular`,
+  `frozen_sitrep.read_versioned`), so a FIFO at one of them is reported
+  unreadable at once and cannot block a writer that holds the lock.
 - **`locate`** (read-only) tells whether a retained passage is in the bound
   capture, for a resumed review that no longer has the text. Whole lines match
   only whole lines. A one-line passage retained as a byte segment also matches
@@ -1491,7 +1502,9 @@ header of `lib/sitrep_focus.py`.
   ranges and retries `complete` (the items already written stay). A failed
   write in (b) or (c) is terminal for the attempt (report what landed and
   never run `complete`), and so is a `complete` that fails to write its marker
-  (`FOCUS_FAILED:…|marker_unwritable:`).
+  (`FOCUS_FAILED:…|marker_unwritable:`). A busy `complete` (`busy_review`) also
+  ends the attempt with the items kept, but its verdict is read from a fresh
+  `REVIEWED`: another session may have completed the review meanwhile.
   Step 5 folds the closed list page by page (`--from k --max-findings N`):
   every page's `of=` must equal the `count=` of the metadata read, the first
   page included, because a discarded list pages as an empty one with no discard

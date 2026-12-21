@@ -72,9 +72,11 @@ Stdlib only; no monitor or Textual import (lib/ never reaches into a TUI).
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import re
+import stat
 import sys
 from dataclasses import dataclass
 
@@ -166,18 +168,29 @@ def settled(rec) -> bool:
     return rec.state == agent_sessions.STATE_FROZEN and not rec.op_nonce
 
 
+def _nonblocking(path: str, flags: int) -> int:
+    return os.open(path, flags | os.O_NONBLOCK)
+
+
 def _read_versioned(path: str):
     """``(bytes, version)`` from ONE open: fstat on the fd, then a full read.
 
     ``(None, None)`` when the file is absent. A short read (the file shrank or
-    grew under the fd) raises :class:`_Changed`.
+    grew under the fd) raises :class:`_Changed`. Anything but a regular file
+    is an OSError, never a wait: the open is non-blocking and the type is
+    checked on the descriptor, so a FIFO under this name cannot hang a caller
+    that holds a lock (lib/sitrep_focus.py reads under its focus lock).
     """
     try:
-        fh = open(path, "rb")
+        # open() owns the descriptor, so a failure (a directory) closes it.
+        fh = open(path, "rb", opener=_nonblocking)
     except FileNotFoundError:
         return None, None
     with fh:
-        ver = _version(os.fstat(fh.fileno()))
+        st = os.fstat(fh.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", path)
+        ver = _version(st)
         data = fh.read()
     if len(data) != ver[1]:
         raise _Changed(path)

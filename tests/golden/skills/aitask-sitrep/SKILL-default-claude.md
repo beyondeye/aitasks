@@ -815,7 +815,15 @@ SITREP_CTX
 
        `FOCUS_COMPLETE:<id>|written|<at>` (or `|exists|<at>`). Refusals:
        `not_fully_read|missing=…` → read those ranges, then retry;
-       `not_harvested` → back to step 2; `unknown_item:c<N>` → re-read `list`.
+       `not_harvested` → back to step 2; `unknown_item:c<N>` → re-read `list`;
+       `busy_review:<id>` → another session holds this record's review lock:
+       do not retry. Report the busy refusal and what landed in (b) and (c)
+       (the item ids written or reused, the items and cases closed), skip
+       (e) and go to step 6, whose fresh `REVIEWED` decides the verdict —
+       `done` when another session completed the review meanwhile, otherwise
+       not done because of a busy `complete`. Never assume `REVIEWED:no`. The
+       next `>a` rebinds and follows step 1's routing, which resumes the saved
+       findings where they are still valid.
      - (e) **The direction text — a resumable step with its own outcome.** It
        runs here and again on every later `>a` of this capture (the
        `REVIEWED:done` path of step 1). Rebuild **the affected set** from
@@ -857,7 +865,8 @@ SITREP_CTX
       done, and why (declined, long read not confirmed, a failed write, a STALE
       stop, a read or a page stopped at the minimum budget, coverage that
       could not be recorded, a repeated `not_served`, a findings-list stop:
-      unreadable, unwritable, full, busy or changed while folded). When not
+      unreadable, unwritable, full, busy or changed while folded, a busy
+      `complete`). When not
       done, name how many findings are saved and where the next `>a` resumes
       (`focus notes`' `through=`); when the list cannot be read
       (`NOTED:unreadable`, `findings_unreadable`), say that both are unknown,

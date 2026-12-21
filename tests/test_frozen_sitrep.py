@@ -14,8 +14,10 @@ cache-hit store read, an empty capture seen mid-rewrite, an unsettled record).
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
+import signal
 import sys
 import tempfile
 import unittest
@@ -34,6 +36,61 @@ import sitrep_todo  # noqa: E402
 def _base_receipt(data: bytes, store: str = "/x/.aitask-sitrep") -> str:
     return (f"sha256={hashlib.sha256(data).hexdigest()}\nstore={store}\n"
             f"cert={agent_sessions.HARVEST_RECEIPT_CERT}\n")
+
+
+class ReadVersionedTests(unittest.TestCase):
+    """The one-open reader refuses anything but a regular file at once: a FIFO
+    would otherwise block the open, and lib/sitrep_focus.py reads under a
+    lock."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.d = Path(self._tmp.name)
+
+    @contextlib.contextmanager
+    def bounded(self, seconds: int = 5):
+        """A blocked open fails the test instead of hanging the run."""
+        def boom(_sig, _frame):
+            raise AssertionError(f"blocked for {seconds}s")
+        old = signal.signal(signal.SIGALRM, boom)
+        signal.alarm(seconds)
+        try:
+            yield
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, old)
+
+    def test_regular_absent_and_non_regular(self):
+        f = self.d / "f.txt"
+        f.write_bytes(b"abc\n")
+        data, ver = fs.read_versioned(str(f))
+        self.assertEqual((data, ver[1]), (b"abc\n", 4))
+        self.assertEqual(fs.read_versioned(str(self.d / "none")), (None, None))
+        fifo = self.d / "fifo"
+        os.mkfifo(fifo)
+        with self.bounded(), self.assertRaises(OSError) as cm:
+            fs.read_versioned(str(fifo))
+        self.assertEqual(cm.exception.strerror, "not a regular file")
+        with self.assertRaises(IsADirectoryError):
+            fs.read_versioned(str(self.d))
+        # Every refusal closes its descriptor: the monitor retries uncached
+        # errors, so a leak would accumulate.
+        before = len(os.listdir("/proc/self/fd")) if os.path.isdir("/proc/self/fd") else None
+        for _ in range(20):
+            for bad in (self.d, fifo):
+                with self.bounded(), self.assertRaises(OSError):
+                    fs.read_versioned(str(bad))
+        if before is not None:
+            self.assertEqual(len(os.listdir("/proc/self/fd")), before)
+        link = self.d / "link"
+        link.symlink_to(f)
+        self.assertEqual(fs.read_versioned(str(link))[0], b"abc\n")   # still followed
+
+    def test_fifo_todo_is_an_unreadable_store(self):
+        os.mkfifo(self.d / "todo.md")
+        with self.bounded(), self.assertRaises(OSError):
+            fs.read_todo_states(str(self.d))
 
 
 class CaptureHarvestedReceiptShapes(unittest.TestCase):
