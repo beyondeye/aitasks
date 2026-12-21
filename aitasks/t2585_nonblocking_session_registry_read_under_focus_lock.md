@@ -1,5 +1,5 @@
 ---
-priority: medium
+priority: low
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +9,7 @@ gates: [risk_evaluated]
 anchor: 2416
 followup_kind: upstream_defect
 created_at: 2026-12-21 11:52
-updated_at: 2026-12-21 11:52
+updated_at: 2026-12-21 12:30
 ---
 
 ## Origin
