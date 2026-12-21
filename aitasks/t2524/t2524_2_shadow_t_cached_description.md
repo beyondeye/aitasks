@@ -36,13 +36,19 @@ commit. The project's default shadow is Codex (`codeagent_config.json`:
   reasons always comes from `show` after the last write attempt (`save` or
   `observe`, any outcome).
 - **Unsaved fallback:** only when generation succeeded, `save` failed
-  transiently (exit 3/4, TOO_LARGE after one shortened retry, no structured
-  output) AND the readback has no usable entry, print the generated text
+  transiently (exit 3/4, READ_ERROR, TOO_LARGE after one shortened retry, no
+  structured output) AND the readback has no usable entry, print the generated text
   labelled "Not saved — <reason>". Refusals (ARCHIVED, BAD_BASIS:task /
   incarnation, observe's BAD_RECORD:task / incarnation) are respected: no
   generated text. KEPT_COMPLETE (a partial capture never replaces a summary
   built from a complete source) is handled like KEPT_NEWER, with a line that
   the plan is only partly visible.
+- **Read failures:** `inputs` answering NO_TASK or READ_ERROR gives no basis
+  and no text, so generate nothing and do not save (NO_TASK like ARCHIVED; on
+  READ_ERROR read back and name what could not be read). `save` answering
+  READ_ERROR wrote nothing and is not a completed save: read back, and treat
+  it as transient for the unsaved fallback. `observe` answering READ_ERROR
+  wrote nothing: end the attempt as for OBSERVE_SKIPPED:record_changed.
 - **Existing entry (any state):** plan check — when no externalized plan exists
   and the recorded source is `none`/`capture` or a capture observation exists,
   read the `RECORD:` token from `show` FIRST, then run the

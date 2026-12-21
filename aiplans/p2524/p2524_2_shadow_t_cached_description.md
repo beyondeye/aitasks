@@ -146,6 +146,13 @@ under that default (`e`), and under Claude via `E`.
   lock when the root is missing, an own-root check, and only regular files are
   removed.
 
+**Read failures (added after the t2524_1 review).** A read that fails is never
+an absence. `inputs` answers `NO_TASK` or `READ_ERROR:<msg>`, with no basis and
+no text. `save` and `observe` answer `READ_ERROR:<msg>` and write nothing (the
+revision is unchanged). A verdict built on a failed read reads `unknown` /
+`read_error`. How this child handles each answer is under "Refusals are
+respected" below; the store's rules are in `aidocs/framework/plain_words_store.md`.
+
 ## Saved text layout (decided 2026-12-17, after the parent plan was approved)
 
 Why: a GPT-6.3 Astra shadow, following the current `task-summarize.md`,
@@ -201,7 +208,8 @@ This is what keeps the shadow agreeing with the board.
 generated text. All three conditions must hold:
 - generation succeeded;
 - `save` failed **transiently**: exit 3 `LOCK_BUSY`, exit 4 write error,
-  `TOO_LARGE` after one shortened retry, or no structured output;
+  `READ_ERROR:<msg>` (a read the store's decision needs failed; nothing was
+  written), `TOO_LARGE` after one shortened retry, or no structured output;
 - the readback `show` has **no usable entry**: `absent`, or `unknown` with
   `record_unreadable` / `read_error`.
 
@@ -222,6 +230,18 @@ applies, with one line saying the new save failed.
   wait until it is saved, and `>tr` again".
 - `OBSERVE_SKIPPED:no_record`: there is no entry, so the no-entry path below
   applies.
+- **Read failures are never material and never success.** `inputs` answering
+  `NO_TASK` or `READ_ERROR:<msg>` gives no basis and no text: nothing is
+  generated from it and `save` is not called. `NO_TASK` is handled like
+  `ARCHIVED`. On `READ_ERROR`, read back with `show` and print the entry if
+  there is one, with one line naming what could not be read ("nothing was
+  regenerated; `>tr` again once it is readable"), or with no entry say only
+  that. `save` answering `READ_ERROR` wrote nothing: it is not a completed
+  save. The readback rule applies, and the unsaved fallback above when there
+  is no usable entry. `observe` answering `READ_ERROR` wrote nothing (the
+  revision is unchanged). End the attempt as for
+  `OBSERVE_SKIPPED:record_changed`: no `inputs` / `save` on `>tr`, read back,
+  and name what could not be read.
 
 - **Any existing entry, whatever its state (fresh, stale or unknown):**
   - **Plan check.** Run this when no externalized plan exists and the recorded

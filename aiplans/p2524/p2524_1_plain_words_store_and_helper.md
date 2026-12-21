@@ -876,3 +876,204 @@ is archived when the last child lands.
 - timing: post-phase | name: archive_prune_failure_test | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: archival-path prune failure (code-health) | desc: archival completes when the plain-words prune fails; pre-fix control without `|| true`
 - timing: post-phase | name: digest_coupling_pin | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: normalizer fresh/stale drift (goal-achievement) | desc: table test pinning fresh/stale per edit kind (checkbox ticks fresh, Post-Review Changes stale) plus relations normalize_plan unchanged
 - timing: after | name: issued_basis_token | type: enhancement | priority: low | effort: medium | inline_risk: low | added_complexity: medium | addresses: shadow ignoring `inputs` (goal-achievement) | desc: narrowed guarantee — `save` accepts only a basis the helper issued for this task incarnation, proving an `inputs` call preceded the save (never that the text was composed from its output); acceptance starts by weighing the issued-token state against that narrower benefit, and closing with that analysis and no code is an accepted outcome
+
+## Final Implementation Notes
+
+- **Actual work done:** every step of the plan.
+  - `lib/plain_words_store.py` holds the store: normalizers, both tokens, the
+    record, `known_and_unaccounted()` (the one K/U function), `evaluate()`
+    (the staleness table), the five verbs and `read_entry`.
+  - `aitask_plain_words.sh` is the `require_ait_python` wrapper.
+  - `prune_plain_words` is called next to each of the five `prune_scratchpad`
+    calls in `aitask_archive.sh`.
+  - The `plainwords` `.gitignore` group is in setup and the upgrade path, with
+    the repo `.gitignore` entry and all setup-test lists (`HELPERS`, `FAILING`,
+    `UPGRADE_COVERED`, `PINS`, the "ten" comment, `UPGRADE_RULES`).
+  - Allowlist entries were added at all 5 touchpoints.
+  - New page `aidocs/framework/plain_words_store.md`, with a pointer from
+    `shadow_agent.md`.
+  - New tests: `tests/test_plain_words_store.py` (55 cases, including the
+    digest_coupling_pin table) and `tests/test_archive_plain_words_prune.sh`
+    (8 cases, including archive_prune_failure_test and its pre-fix control).
+  - Step 7 propagation was committed first, before the code.
+- **Deviations from plan:**
+  - *Not stdlib only.* `created_at` is read through `task_yaml.parse_frontmatter`
+    (PyYAML, imported lazily), the same reader relations uses, so the
+    incarnation string matches relations' convention. The board already
+    imports PyYAML, and the PyPy venv has it (checked), so child 3's import
+    under PyPy is unaffected.
+  - *Edge-trimmed digests.* The task and plan normalizers fold CRLF and drop
+    blank lines at the edges, as `relations_schema.normalize_body` does. The
+    digest_coupling_pin table found the need: cutting `## Inbox` or
+    `## Gate Runs` leaves the blank line that separated it, and without the
+    trim an appended note read `task_changed`.
+  - *Answers the contract left implicit:*
+    - `inputs` prints `NO_TASK` for a missing task and `READ_ERROR:<msg>` (exit
+      0) when the task or the plan exists but cannot be read;
+    - `save` refuses non-UTF-8 text as `BAD_TEXT:encoding`;
+    - `prune` refuses a store root that is not a directory (exit 4); only a
+      missing root answers `PRUNED:absent`.
+
+    All three are documented in the aidocs page.
+- **Issues encountered:** two fixture mistakes in my own tests.
+  - A box border's title text is real capture content, so the re-wrap fixture
+    lost the title.
+  - Because of inputs' plan-source precedence, a partial-capture basis over a
+    draft or file record must be one taken before that record existed.
+- **Pre-fix controls (one-off, not shipped).** Run against scratch copies of
+  `plain_words_store.py`:
+  - (i) **basis-only guard** (the revision check removed): 5 tests fail —
+    record_token_covers_observations, revision_is_never_reused,
+    noop_confirmation_rotates_revision, draft_appears,
+    calls_that_change_nothing_keep_the_revision;
+  - (ii) **no-op confirmation writes nothing**: 2 tests fail —
+    noop_confirmation_rotates_revision, screen_only_plan_revision.
+
+  The archive pre-fix control (`|| true` removed) ships as Case 8 of the
+  archive-prune test.
+- **Verification run:** all passed, with nothing new from any linter.
+  - Test suites:
+    - store tests 55/55;
+    - archive-prune 66/66;
+    - `test_archive_scratchpad_prune.sh` 42/42;
+    - `test_setup_git.sh` 783/783;
+    - `test_install_upgrade_dirty_baseline.sh` 206/206;
+    - `test_helper_whitelist_coverage.sh` 15/15;
+    - five neighbouring archive suites (folded, no_overbroad_add,
+      shadow_prune, obsolete, carryover) all pass.
+  - Checks:
+    - `audit-helper-whitelist aitask_plain_words.sh` is silent (control: an
+      unlisted helper reports `MISSING:` at each touchpoint);
+    - the caller-site `--expect-basis` grep is empty;
+    - shellcheck: no new findings against HEAD;
+    - pyflakes: clean.
+- **Step 8 review round (8 concerns, all verified valid and addressed).**
+  Concerns 1–5 were reproduced against the pre-fix code with a scratch
+  script before any change.
+  1. *Lookup failures read as absence* (glob swallowed `EACCES`). Task and
+     plan lookups now use `archive_iter.checked_glob`. A directory that cannot
+     be listed reads `unknown` / `read_error`, and `inputs` / `save` /
+     `observe` answer `READ_ERROR:`. `save` no longer answers `ARCHIVED` for an
+     unreadable task.
+  2. *Failed lookup erased a draft.* `draft_state()` is now three-state:
+     exists, gone (only `ENOENT` / `ENOTDIR` or a non-regular file), or error.
+     Rule (b) accounts only for a gone draft, so an error preserves the
+     evidence.
+  3. *Unreadable draft bytes.* `read_draft()` / `draft_digest()` return a
+     state.
+     - `evaluate` reads `read_error`, not `plan_changed`.
+     - `inputs --plan-draft` answers `READ_ERROR`, even with an externalized
+       plan, so there is no false `DRAFT_STATUS:differs`.
+     - A known unreadable draft is `KNOWN_PLAN_UNAVAILABLE:draft`.
+     - `observe` answers `READ_ERROR` (no crash, no write).
+  4. *Numeric-prefix parent names.* The child-number exclusion was dropped for
+     top-level lookups: children live in subdirectories. Relations needs the
+     exclusion only for flat archive bundles.
+  5. *YAML header by prefix.* The header now needs exact `---` delimiter
+     lines.
+  6. *Lock created through a symlinked root.* `TaskLock` checks the store
+     root and `.locks` before creating anything, and opens the lock with
+     `O_NOFOLLOW`. A follow-up disposition, low effort, done here.
+  7. *Verdict read task files with no record.* `record_verdict` loads the
+     record first. A follow-up disposition, done here.
+  8. *Vacuous file-clearing branch* in `test_observation_persistence`. It now
+     builds a real pending observation (prune, `none` save, `OBSERVED:draft`)
+     and asserts it before the file save clears it.
+
+  New regression tests are in the `TestFailedLookups` class (8 cases): store
+  suite 63/63. Mutant controls, one-off and not shipped:
+  - gone-on-error fails `test_draft_behind_an_inaccessible_dir_is_kept`;
+  - ignored glob errors fail `test_unreadable_plan_dir`;
+  - the prefix header fails `test_markdown_rule_is_not_a_yaml_header`.
+
+  New answers for consumers: `READ_ERROR` from `save` and `observe`, and from
+  `inputs` for an unreadable `--plan-draft`. They were carried into the
+  consumer copies in the second round (item 7 below).
+- **Second Step 8 review round (7 concerns, all verified valid and
+  addressed).** Read failures are now uniformly a `ReadFailure` → `READ_ERROR`
+  with nothing written.
+  1. `save` / `observe` ignored plan read errors: an outage turned
+     `KEPT_NEWER` into `SAVED`, and `observe` rotated the revision. Both now
+     call `require_readable(live)`. `save` also refuses when the existing or
+     the incoming verdict has `read_error`, which widens the reported case to
+     unreadable drafts behind the decision.
+     `test_draft_behind_an_inaccessible_dir_is_kept` was tightened
+     accordingly: during the outage the save is refused and the record is
+     byte-identical; afterwards the kept draft still gives `KEPT_NEWER`.
+  2. `_resolve_draft_arg` used `isfile`. It now keeps the usage errors (not
+     `.md`, a symlink, positively missing) and raises `READ_ERROR` for an
+     unreachable draft.
+  3. An observed draft that exists but cannot be read adds `read_error` (other
+     reasons kept).
+  4. `load_record` used `lexists`. It is now `lstat`-based, three-way
+     (absent / error / unreadable), and an access failure is
+     `unknown` / `read_error`.
+  5. The lock and every file read are opened `O_NONBLOCK` and checked
+     `S_ISREG` on the descriptor. A FIFO at the lock path now exits 4 in well
+     under 3 s. The same class was fixed for the record, task, plan and draft
+     reads: a FIFO there could block too.
+  6. `inputs` reads a known draft only in the fallback branch, and `show` uses
+     the lazy verdict.
+  7. The consumer contract copies were updated: the parent plan (child 2
+     section plus a new post-approval addition), child 2's plan (verb summary
+     and refusal handling) and child 2's task. This replaces the proposed
+     note.
+
+  Regression tests: 8 more cases in the `TestFailedLookups` class; the store
+  suite is 70/70. One-off mutant controls each fail exactly their target
+  tests:
+  - save ignoring read errors fails 2;
+  - a blocking lock open fails `test_fifos_fail_fast`;
+  - an `lexists`-style record lookup fails
+    `test_record_dir_unreadable_is_not_absent`;
+  - no observed-draft read fails `test_observed_draft_that_cannot_be_read`;
+  - the original `isfile` argument check fails
+    `test_draft_arg_in_an_unsearchable_dir`.
+- **Third Step 8 review round (4 concerns, all verified valid and
+  addressed).**
+  1. The non-blocking `_read_text` decoded bytes directly and lost the
+     newline translation that text-mode `open` gave. The frontmatter parser
+     expects LF, so a CRLF task read an empty `created_at`: its identity
+     changed on conversion, and a recreated child read fresh and accepted the
+     old basis. `_read_text` now folds CRLF and a lone CR to LF after
+     decoding, keeping the non-blocking regular-file checks.
+  2. An unreadable observed draft on a `none` / `capture` record made the
+     verdict `read_error` even after a readable plan was externalized, so
+     `save` refused the authoritative file basis. An observed draft is now
+     read only while no plan is externalized: rule (a) makes the file
+     authoritative, so the observation is not an input of the verdict. The
+     inaccessible-plan refusal is unchanged.
+  3. That read check was confined to the `capture` / `none` branch. It now
+     applies to every basis kind (one check, next to `plan_source_gone`), so a
+     draft-based record carrying an unreadable other-path observation reads
+     `unknown` with `plan_changed` and `read_error`, and a delayed `none` save
+     answers `READ_ERROR` and writes nothing.
+  4. `tests/test_archive_plain_words_prune.sh` failed under attended Codex
+     (`CODEX_THREAD_ID` set): the fixture lacked `aitask_gate.sh`, which the
+     archive's approval guard calls, and a missing gate script reads as a
+     blocked approval (exit 2 at case 1). The real script is now copied in;
+     the suite passes with and without `CODEX_THREAD_ID`.
+
+  Regression tests: four more store cases (CRLF identity, CRLF child-number
+  reuse, the authoritative-file recovery, the draft record with an unreadable
+  other draft); the store suite is 74/74. Pre-fix control: all four failed
+  against the code before this round, and the archive suite exited 2 under
+  `CODEX_THREAD_ID` before the fixture change.
+- **Fourth Step 8 review round (2 low concerns, both verified and
+  addressed; no verdict change).**
+  1. The aidocs "Lookups" bullet now says that once a plan is externalized the
+     observed draft's existence, contents and readability no longer affect the
+     verdict, while an already-recorded path difference on a `draft` record
+     still gives `plan_changed` until a refresh (as the staleness table and
+     `test_unreadable_other_draft_on_a_draft_record` pin).
+  2. `evaluate`'s `capture` / `none` branch no longer looks up the observed
+     draft when the externalized plan has already established
+     `plan_appeared`. New test
+     `test_externalized_plan_skips_the_observed_draft_lookup` counts the
+     lookups (none with a plan, at least one without); a one-off mutant
+     without the guard fails exactly that test. Store suite 75/75.
+- **Notes for sibling tasks:**
+  - `read_entry(root, task_id)` never raises, and `root` must be explicit
+    (child 4: `_root_for_snap`).
+  - Render `Entry.text` as plain text.
+  - The stale reasons and refusal names are exactly those in the aidocs page.

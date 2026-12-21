@@ -509,7 +509,8 @@ This is what keeps the shadow agreeing with the board.
 generated text. All three conditions must hold:
 - generation succeeded;
 - `save` failed **transiently**: exit 3 `LOCK_BUSY`, exit 4 write error,
-  `TOO_LARGE` after one shortened retry, or no structured output;
+  `READ_ERROR:<msg>` (a read the store's decision needs failed; nothing was
+  written), `TOO_LARGE` after one shortened retry, or no structured output;
 - the readback `show` has **no usable entry**: `absent`, or `unknown` with
   `record_unreadable` / `read_error`.
 
@@ -523,6 +524,10 @@ applies, with one line saying the new save failed.
 - `BAD_BASIS:task` / `BAD_BASIS:incarnation`: say the id now names a different
   task, print no generated text (it may describe another incarnation), and
   offer `>tr`.
+- **Read failures** (`NO_TASK` / `READ_ERROR` from `inputs`, `READ_ERROR` from
+  `save` or `observe`) are never generation material and never a completed
+  write; the full handling is in child 2's plan and in the post-approval
+  addition below.
 
 - **Any existing entry, whatever its state (fresh, stale or unknown):**
   - **Plan check.** Run this when no externalized plan exists and the recorded
@@ -714,6 +719,36 @@ consumer side is in its own plan.
   when an externalized plan also exists (precedence unchanged). Child 2 uses it
   for a targeted check: while a revision is being drafted it keeps the entry
   under its own source, adds a separate warning, and defers `>tr`.
+
+## Post-approval addition (2026-12-18): read failures, from the t2524_1 review
+
+Found in the Step 8 review of t2524_1 and implemented in the store. A read
+that fails is never taken as an absence, and a verb whose answer depends on
+it writes nothing:
+
+- **`inputs`** answers `NO_TASK` (no active task file) or `READ_ERROR:<msg>`.
+  The second covers a task, plan, lookup directory, record or `--plan-draft`
+  file that cannot be read. Neither carries a basis or text, so nothing may be
+  generated from it. A saved draft that cannot be re-read is never used; it is
+  reported as `KNOWN_PLAN_UNAVAILABLE:draft`.
+- **`save`** answers `READ_ERROR:<msg>` when the task, the externalized plan,
+  the record, or a draft that the existing or the incoming verdict reads cannot
+  be read. Nothing is written, and it is not a completed save: producers read
+  back, and the shadow's unsaved fallback treats it as transient. (Without
+  this refusal an outage would make a fresh record look replaceable.)
+- **`observe`** answers `READ_ERROR:<msg>` for an unreadable task, plan,
+  record or observed draft. Nothing is written and the revision is unchanged;
+  the shadow ends that attempt as for `OBSERVE_SKIPPED:record_changed`.
+- **Verdicts** read `unknown` / `read_error` for an unreadable lookup
+  directory, record, draft basis or observed draft. Other established reasons
+  are kept. Only a positively missing draft is "gone". An observed draft is read
+  only while no plan is externalized, for every basis kind: once a plan is
+  externalized it is authoritative (rule (a)), so an old unreadable
+  observation never blocks a save from the file.
+
+Child 2's plan and task carry the consumer handling. Sitrep (t2525) also
+consumes `inputs` / `save`, and its inbox note already says to check the
+shipped helper for the final answer names (`aidocs/framework/plain_words_store.md`).
 
 ## Verification
 
