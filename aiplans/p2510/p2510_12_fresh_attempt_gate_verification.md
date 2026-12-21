@@ -55,12 +55,26 @@ states them.
    - Each `not_run` cause maps to the same rank as its source: `upstream_error` →
      error, `upstream_failed` → fail, `upstream_pending` → pending.
    - `skip` counts as pass.
-3. **Which gates count as machine gates.** An active gate is in the run set
-   unless the registry types it `human`, or it is `kind: procedure`. So a
-   machine gate with no verifier, or a gate with no registry entry, is in the
-   run set and records `error` (no runnable verifier). A missing or partial
-   registry can therefore never read as `set=nonmachine` / `pass`. `set=machine`
-   means the run set is non-empty.
+3. **How gates are classified.** Each active gate falls into one of three
+   groups.
+   - **Run set**: the registry has the gate with `type: machine` and it is not
+     `kind: procedure`. A known machine gate with an empty or unresolvable
+     verifier stays in the run set and records an explicit `error`.
+   - **Ledger-read**: `type: human`, or `type: machine` + `kind: procedure`.
+     These are never dispatched or written.
+   - **Unclassifiable**: no registry entry (including a missing registry file),
+     or an entry whose `type` is neither `machine` nor `human`.
+     - An unclassifiable gate is **never dispatched and never written**. Its
+       existing ledger entries stay as they are, so a human approval recorded
+       earlier survives a missing registry entry.
+     - It is listed in none of `ran=` / `not_run=` / `kept=`. It forces
+       `verdict=error` through a separate `unclassified` set, with the report
+       line `  ⚠ <g>: no usable registry entry — not classified; ledger left
+       untouched`.
+     - A run-set gate that depends on it is `not_run:upstream_error`.
+   - `set=machine` means the run set **or** the unclassifiable set is non-empty,
+     so an unclassifiable gate can never yield `set=nonmachine` (whose verdict is
+     `pass`). `set=nonmachine` means every active gate is ledger-read.
 4. **Order.** Kahn's topological waves over `predecessors_map(active, registry)`,
    in declared order within each wave. A wave's runnable gates are dispatched in
    parallel with the existing `ThreadPoolExecutor(max_parallel)`. Gates left in a
@@ -109,6 +123,23 @@ states them.
    wave) would collide. No code parses the shape of a run id (grep of
    `.aitask-scripts`), and t1262's "a correction is its own run" contract (pinned
    by `tests/test_gate_ledger.sh:111`) still holds.
+   **Run ownership.** A run id belongs to one gate. Reads used in
+   reconciliation and confirmation look only at blocks whose gate name **and**
+   run id both match: `_current_run_status(file, run_id, gate)`. The gate filter
+   applies to the plain run too, since it cannot change any well-formed ledger.
+   In a fresh attempt, a block for this run id under a **different** gate
+   (`_foreign_run_gates(file, run_id, gate)`) is a conflict, and the attempt
+   reconciles as follows:
+   - our gate's own terminal still goes through the normal branches;
+   - a correction `error` under the `-mc-<run_tag>` id is then appended for our
+     gate (confirmed by reading it back, gate-filtered);
+   - the report line is `  ⚠ <gate>: run id <R> also written by <other> —
+     conflicting ownership`;
+   - the outcome is `error`.
+
+   The bash `--only-if-running` guard is gate-agnostic, so a foreign terminal
+   can turn our guarded append into a no-op. The gate-filtered read-back then
+   still sees `running`, and the conflict branch above records the error.
    **The uniqueness rule:** within one logical run, the `running` marker and its
    terminal marker share an id. Across logical runs (gate dispatches,
    corrections and not-run blocks), ids are distinct.
@@ -135,17 +166,34 @@ states them.
   calls `_gate_append(..., run=run_id, ...)` and then returns
   `_current_run_status(file, run_id) == status`. The fresh attempt uses it for
   its `running` and not-run `pending` writes.
+- `_current_run_status(file, run_id, gate=None)`: when `gate` is given, only
+  blocks with `r.name == gate` count. New `_foreign_run_gates(file, run_id, gate)
+  -> list[str]` returns the other gate names that wrote this run id.
 - `reconcile_terminal(task_id, file, gate, run_id, exit_status, attempt, reports,
-  run_tag=None) -> str` returns the status the gate is left at by this dispatch:
-  1. `cur = _current_run_status(file, run_id)`.
+  run_tag=None) -> str` returns the status the gate is left at by this dispatch.
+  Every read is gate-filtered.
+  1. `cur = _current_run_status(file, run_id, gate)`.
   2. If `cur` is `None` or `running`, do the guarded append as today, then
-     **read back** `cur`. If it is still `None` or `running`, report
-     `  ⚠ <gate>: terminal status could not be recorded` and return `"error"`.
+     **read back** `cur`. If it is still `None` or `running`:
+     - our gate's own run is left open, either because a foreign block for
+       this run id defeated the gate-agnostic guard or because the write failed;
+     - append the correction `error` unguarded, under the `-mc` id (decision
+       8), so the run is closed and its `error` uses retry budget;
+     - report `  ⚠ <gate>: terminal status could not be recorded`;
+     - return `"error"`.
+
+     This runs on both paths. Without it the plain run would re-dispatch a
+     gate whose run is still open, until it hits the loop backstop (this
+     already happens today).
   3. If `cur == exit_status`, return `exit_status`.
   4. Otherwise (a self-report or a concurrent terminal that disagrees), append
      the correction with the explicit id from decision 8 and the existing note
      wording. Read that id back. If it isn't `error`, add a report that the
      correction could not be written. Return `"error"`.
+  5. Only when tagged: if `_foreign_run_gates` is non-empty after steps 1–4,
+     append the correction (if step 4 did not already), report the conflict
+     and return `"error"`. This also covers step 2's "could not be recorded"
+     case when a foreign terminal blocked the guard.
 
   For the plain run and `--gate`, only two things change: the correction id is
   explicit, and the concurrent-disagreement case now gets a correction it was
@@ -170,10 +218,12 @@ states them.
 
 - `FRESH_RANK = {"pass": 0, "pending": 1, "fail": 2, "error": 3}`;
   `CAUSE_OF = {"fail": "upstream_failed", "error": "upstream_error", "pending": "upstream_pending"}`.
-- `fresh_run_set(active, registry) -> list[str]` (decision 3).
+- `classify_gates(active, registry) -> (run_set, ledger_read, unclassifiable)`
+  (decision 3).
 - `classify_set(active, registry) -> "empty" | "nonmachine" | "machine"`.
 - `topo_waves(active, registry) -> (waves: list[list[str]], cyclic: list[str])`.
-- `combine_verdict(outcomes: dict[str, str], write_errors: set[str]) -> str`.
+- `combine_verdict(outcomes: dict[str, str], write_errors: set[str],
+  unclassified: set[str]) -> str`. Either set being non-empty forces `error`.
   An outcome is `pass`, `skip`, `fail`, `error` or `not_run:<cause>`. Each is
   mapped to a rank and the maximum is returned. A non-empty `write_errors` forces
   `error`, because the ledger no longer matches the line. The per-gate fields
@@ -201,6 +251,8 @@ states them.
      confirmed, the gate **stays** `not_run:<cause>` in its field, because it
      was never dispatched. It is also added to a separate `write_errors` set,
      with the report line `  ⚠ <g>: not-run record could not be written`.
+   - Unclassifiable gates (decision 3) are skipped without any write, and
+     they make their dependents `upstream_error`.
    - Human and procedure gates in a wave are never acted on.
      A procedure gate (`kind: procedure`) is a predecessor read from the ledger
      only. Its verifier is never resolved or spawned, in this mode or any other
@@ -373,6 +425,31 @@ no logic change.
         block by `run=`. Each group holds one gate, at most one `running` and
         at most one terminal block. Every block the attempt wrote ends with that
         attempt's `fa-<hex>`.
+  13. **Unclassifiable gates leave the ledger untouched.**
+      - (a) `g_ok` was approved earlier (human `pass` in the ledger), then its
+        registry entry is removed. The `g_ok` blocks are byte-identical before
+        and after, and `archive-ready` still counts `g_ok` as satisfied. The
+        line shows `set=machine`, `verdict=error`, and `g_ok` appears in none of
+        `ran`/`not_run`/`kept`. `g_build` and `g_test` still run (Δ1) and pass,
+        so the error comes only from the unclassifiable gate.
+      - (b) The registry file is missing altogether: `set=machine`,
+        `verdict=error`, every invocation log Δ0, and a byte-identical task
+        file (`cksum`).
+      - (c) A known machine gate with an empty verifier still records an
+        explicit ledger `status=error` (case 6), unchanged.
+  14. **Mismatched gate name under the same run id.** The `g_build` stub
+      self-appends `pass` under gate **`g_test`** with run `$3` and exits 0.
+      Expected:
+      - `g_build` outcome is `error`, and its last ledger status is `error`
+        (the correction);
+      - the report has the `conflicting ownership` line;
+      - `verdict=error`;
+      - `archive-ready` lists `g_build`.
+      The stray `g_test` pass is superseded by this attempt's own `g_test`
+      record: `g_test` is `not_run:upstream_error` with a `pending` block.
+      The same stub under the plain run is a control for step 2's correction:
+      `g_build` ends at `error` after **one** dispatch (Δ1 with `max_retries: 0`)
+      instead of being re-dispatched while its run is still open.
   12. **Procedure-backed predecessor.** `g_doc` is `type: machine`,
       `kind: procedure`, `unlocks: [g_build]`, and has a logging stub verifier.
       Invocation logs show Δ0 for `g_doc` in every case.
@@ -385,7 +462,9 @@ no logic change.
         with no write for `g_doc`.
 - **`tests/test_gate_fresh_attempt_unit.py`**, script-style like
   `test_gate_orchestrator_registry.py`. It covers:
-  - `classify_set` (including an unregistered gate counting as machine);
+  - `classify_gates` / `classify_set`: an unregistered gate and an entry with
+    an unknown `type` are unclassifiable; a set of only unclassifiable gates
+    gives `machine`; a set of only human/procedure gates gives `nonmachine`;
   - `combine_verdict` ranking;
   - `topo_waves`: linear, fan-out, and a cycle;
   - `format_attempt_line`, with exact strings including empty lists;
