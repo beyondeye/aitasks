@@ -11,8 +11,9 @@ active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-21 10:40
-updated_at: 2026-12-21 10:46
+updated_at: 2026-12-21 17:45
 ---
 
 ## Problem
@@ -72,3 +73,8 @@ Make each zone recognisable at first glance:
   reference): update any description of the header. If a screenshot marker
   covers the main screen, refresh it (see
   `aidocs/framework/docs_screenshots.md`).
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-21T15:45:05Z status=pass attempt=1 type=human
