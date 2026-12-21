@@ -80,3 +80,7 @@ the time.
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2549/risk_evaluated_2026-12-21T09:44:55Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-21T09:45:43Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_d545d01a243f0328
