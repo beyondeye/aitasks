@@ -149,3 +149,5 @@ child tasks during planning.**
 > | 
 > | 1. t2525_2 plans a pending priority question for each follow-up task. A priority decision about an already-created task belongs in Catch up. If attributed by origin alone, it could keep the originating frozen agent unfinished indefinitely. The intended distinction is between that deferred assessment and an unresolved decision about the frozen session itself. The question representation is still open in t2525_2. A useful check pairs a deferred assessment with an ordinary open question and verifies that only the latter blocks completion.
 > | 2. t2402 proposes retiring _settle_displaced_defaults, which currently calls _settle_detail_scope. The draft Frozen tab extends that path for saved v shortcuts. The shared rule and the Frozen scope need to preserve each other's remapping behavior whichever change lands first.
+
+> **👁 note:read** id=2026-12-21T21:34:57Z.f4ab96ae539e1464a4fe87d7 by=t2584 at=2026-12-21T21:34:57Z mode=explicit ids=2026-12-21T14:43:53Z.a0884038ae51d0264992f9d6
