@@ -92,3 +92,7 @@ repaid the `lib/shadow_approval.py` → `monitor/` sys.path inversion that made
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2577/risk_evaluated_2026-12-21T08:48:06Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-21T08:48:45Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_34637f4a194f2b61
