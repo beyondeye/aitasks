@@ -1,0 +1,1039 @@
+{
+  "schema_version": "1.1.0",
+  "trail_id": "trail-sitrep-followups",
+  "title": "Sitrep guided workflows, priority assessment and frozen-agent review",
+  "owner": "aitasks#2211",
+  "scope": {
+    "kind": "multi_topic",
+    "topics": [
+      "aitasks#2175",
+      "aitasks#2416",
+      "aitasks#2524",
+      "aitasks#2525",
+      "aitasks#2583",
+      "aitasks#2584"
+    ],
+    "selection_note": "Retain t2211 as owner. Extend the existing sitrep and priority topics with t2416 for focused review, t2583 for the header and t2584 for guided workflows including t2590. The five-level priority scale in t2523 has landed and its topic has no open members."
+  },
+  "generation": {
+    "generated_at": "2026-12-21T15:41:45Z",
+    "generator": {
+      "agent_string": "codex/gpt6_2_sol",
+      "skill": "aitask-trail"
+    },
+    "input_digest": "b281308fffd9a27d",
+    "inputs": [
+      {
+        "kind": "plan_file",
+        "ref": "aitasks:aiplans/p2211_sitrep_two_pane_window_with_sitrep_tui.md"
+      },
+      {
+        "kind": "plan_file",
+        "ref": "aitasks:aiplans/p2520_sitrep_focus_long_capture_budget.md"
+      },
+      {
+        "kind": "plan_file",
+        "ref": "aitasks:aiplans/p2524/p2524_2_shadow_t_cached_description.md"
+      },
+      {
+        "kind": "plan_file",
+        "ref": "aitasks:aiplans/p2524/p2524_3_board_trails_plain_words_display.md"
+      },
+      {
+        "kind": "plan_file",
+        "ref": "aitasks:aiplans/p2524/p2524_4_minimonitor_plain_words_key.md"
+      },
+      {
+        "kind": "plan_file",
+        "ref": "aitasks:aiplans/p2524_cached_plain_words_task_description.md"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2182"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2208"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2211"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2211_7"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2216"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2231"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2312"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2313"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2314"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2386"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2394"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2395"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2402"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2447"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2520"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2520_3"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2524"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2524_2"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2524_3"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2524_4"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2524_5"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2525"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2525_1"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2525_2"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2525_3"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2525_4"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2529"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2530"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2531"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2532"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2533"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2534"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2545"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2583"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2584"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2585"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2587"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2588"
+      },
+      {
+        "kind": "task_file",
+        "ref": "aitasks#2590"
+      }
+    ]
+  },
+  "freshness": {
+    "state": "current",
+    "checked_at": "2026-12-21T15:41:45Z"
+  },
+  "narrative": {
+    "problem_statement": "How can sitrep guide users through the TUI and agent without requiring them to memorize commands as priority assessment and frozen review grow?",
+    "recommendation_summary": "Verify the two-pane workflow, align shortcuts and use t2584 as the first guided workflow for t2590. Integrate priority decisions through Catch up. Independent foundations can proceed in parallel.",
+    "overview": "Start with t2211_7 and check who holds t2402 before changing shortcuts. The trail now places t2584’s frozen-agent workflow ahead of t2590’s broader redesign. Coordinate shared advice with t2470 on the skills trail. The order is advisory, so independent work can proceed in parallel.\n\nt2523 has landed. t2525 still depends on t2524. Keep priority questions about already-created tasks in Catch up so they don’t hold a frozen review open. Run t2520_3 to check review recovery before closing t2520. Both t2533 and t2534 require t2520 and the t2532 benchmark.",
+    "method_note": "Lite refresh from the task and plan snapshot. Each card carries its declared dependencies. The placement of the redesign and the priority handoff reflect the approved sequence. The snapshot records t2402 as Implementing, while a prior note lookup reported an inactive holder. Current session ownership, runtime behavior and file-level conflicts were not verified."
+  },
+  "waves": [
+    {
+      "wave_id": "w1",
+      "ordinal": 1,
+      "title": "Two-pane verification and stabilization",
+      "purpose": "Check the original two-pane interaction and guarded requests before evaluating changes to user guidance.",
+      "entries": [
+        {
+          "entry_id": "w1-2216",
+          "task": "aitasks#2216",
+          "topic": "aitasks#2175",
+          "position": 1,
+          "classification": "core",
+          "snapshot": {
+            "status": "Implementing",
+            "priority": "medium",
+            "effort": "medium",
+            "followup_kind": "risk_mitigation",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Live smoke of the real sitrep skill on an unparsed-output review. It was specified against the slimmed skill, which landed with t2211_5, so nothing blocks it; already Implementing.",
+          "confidence": "high"
+        },
+        {
+          "entry_id": "w1-2211_7",
+          "task": "aitasks#2211_7",
+          "topic": "aitasks#2175",
+          "position": 2,
+          "classification": "core",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "medium",
+            "effort": "medium",
+            "followup_kind": "manual_verification",
+            "depends": [
+              "aitasks#2211_6"
+            ],
+            "gates_pending": []
+          },
+          "rationale": "Verify the two-pane baseline and single-item triage with current bindings. What now uses n and Pick advice uses N by default. Check saved overrides before interpreting a failure.",
+          "confidence": "high"
+        },
+        {
+          "entry_id": "w1-2211",
+          "task": "aitasks#2211",
+          "topic": "aitasks#2175",
+          "position": 3,
+          "classification": "core",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "medium",
+            "effort": "high",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Parent; archives with its last child t2211_7.",
+          "confidence": "high"
+        },
+        {
+          "entry_id": "w1-2447",
+          "task": "aitasks#2447",
+          "topic": "aitasks#2175",
+          "position": 4,
+          "classification": "coordination_only",
+          "snapshot": {
+            "status": "Implementing",
+            "priority": "medium",
+            "effort": "low",
+            "followup_kind": "upstream_defect",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Implementing. Makes the payload wrap checks fail closed on uncertain character widths; independent of the rest of the trail.",
+          "confidence": "high"
+        }
+      ]
+    },
+    {
+      "wave_id": "w2",
+      "ordinal": 2,
+      "title": "Shared shortcuts and header layout",
+      "purpose": "Coordinate the saved-key rule and header layout with the new Frozen tab so users can reach the intended actions.",
+      "entries": [
+        {
+          "entry_id": "w2-2402",
+          "task": "aitasks#2402",
+          "topic": "aitasks#2175",
+          "position": 1,
+          "classification": "coordination_only",
+          "snapshot": {
+            "status": "Implementing",
+            "priority": "medium",
+            "effort": "low",
+            "followup_kind": "upstream_defect",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Check ownership before resuming. Coordinate shared shortcut collision handling with the Frozen detail scope so saved review and advice keys keep working.",
+          "confidence": "medium"
+        },
+        {
+          "entry_id": "w2-2583",
+          "task": "aitasks#2583",
+          "topic": "aitasks#2583",
+          "position": 2,
+          "classification": "preferred_predecessor",
+          "snapshot": {
+            "status": "Implementing",
+            "priority": "medium",
+            "effort": "low",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Settle the header and available row budget before integrating the Frozen tab into the same layout.",
+          "confidence": "high"
+        }
+      ]
+    },
+    {
+      "wave_id": "w3",
+      "ordinal": 3,
+      "title": "Guided frozen-agent review",
+      "purpose": "Give users one place to find a frozen session, review its output and see what still needs a decision.",
+      "entries": [
+        {
+          "entry_id": "w3-2584",
+          "task": "aitasks#2584",
+          "topic": "aitasks#2584",
+          "position": 1,
+          "classification": "core",
+          "snapshot": {
+            "status": "Implementing",
+            "priority": "medium-high",
+            "effort": "high",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Use the existing focused review to show a direct next action. Distinguish eligibility to drop from processing completion, including when a follow-up task is already tracked.",
+          "confidence": "high"
+        }
+      ]
+    },
+    {
+      "wave_id": "w4",
+      "ordinal": 4,
+      "title": "Common interaction model",
+      "purpose": "Apply the interaction pattern across sitrep before adding more user-facing priority operations. Coordinate with t2470 on eligibility rules and t2492 on collection cost.",
+      "entries": [
+        {
+          "entry_id": "w4-2590",
+          "task": "aitasks#2590",
+          "topic": "aitasks#2584",
+          "position": 1,
+          "classification": "core",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "medium-high",
+            "effort": "high",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Reuse the frozen-agent interaction for Catch up, recovery, organizing work and picking a task. Coordinate eligibility with t2470 before integrating priority questions.",
+          "confidence": "high"
+        }
+      ]
+    },
+    {
+      "wave_id": "w5",
+      "ordinal": 5,
+      "title": "Priority assessment and integration",
+      "purpose": "Use cached descriptions and recorded reasons to present priority decisions in Catch up and in task context. The foundations can proceed alongside the UI work.",
+      "entries": [
+        {
+          "entry_id": "w5-2524_2",
+          "task": "aitasks#2524_2",
+          "topic": "aitasks#2524",
+          "position": 1,
+          "classification": "core",
+          "snapshot": {
+            "status": "Implementing",
+            "priority": "medium",
+            "effort": "medium",
+            "depends": [
+              "aitasks#2524_1"
+            ],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Use the landed description store to make the shadow summary reusable. Its two display consumers can proceed independently.",
+          "confidence": "high"
+        },
+        {
+          "entry_id": "w5-2524_3",
+          "task": "aitasks#2524_3",
+          "topic": "aitasks#2524",
+          "position": 2,
+          "classification": "core",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "medium",
+            "effort": "medium",
+            "depends": [
+              "aitasks#2524_1"
+            ],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Show saved descriptions on board and trail cards so users can understand candidate tasks while choosing work.",
+          "confidence": "high"
+        },
+        {
+          "entry_id": "w5-2524_4",
+          "task": "aitasks#2524_4",
+          "topic": "aitasks#2524",
+          "position": 3,
+          "classification": "core",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "medium",
+            "effort": "medium",
+            "depends": [
+              "aitasks#2524_1"
+            ],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Expose saved descriptions in the minimonitor, sharing the same store and freshness rules as other views.",
+          "confidence": "high"
+        },
+        {
+          "entry_id": "w5-2524_5",
+          "task": "aitasks#2524_5",
+          "topic": "aitasks#2524",
+          "position": 4,
+          "classification": "core",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "medium",
+            "effort": "medium",
+            "followup_kind": "manual_verification",
+            "depends": [
+              "aitasks#2524_2",
+              "aitasks#2524_3",
+              "aitasks#2524_4"
+            ],
+            "gates_pending": []
+          },
+          "rationale": "Verify the producer and both display paths together once all three children land.",
+          "confidence": "high"
+        },
+        {
+          "entry_id": "w5-2524",
+          "task": "aitasks#2524",
+          "topic": "aitasks#2524",
+          "position": 5,
+          "classification": "hard_prerequisite",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "medium",
+            "effort": "medium",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Close the cached-description work after its live checks. The priority assessment parent requires this foundation.",
+          "confidence": "high"
+        },
+        {
+          "entry_id": "w5-2525_1",
+          "task": "aitasks#2525_1",
+          "topic": "aitasks#2525",
+          "position": 6,
+          "classification": "core",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "high",
+            "effort": "medium",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Priority reasoning record: reason kinds in frontmatter, dated history in a separate store, recommendation vs. decision. Everything later writes through it.",
+          "confidence": "high"
+        },
+        {
+          "entry_id": "w5-2525_2",
+          "task": "aitasks#2525_2",
+          "topic": "aitasks#2525",
+          "position": 7,
+          "classification": "core",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "high",
+            "effort": "high",
+            "depends": [
+              "aitasks#2525_1"
+            ],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Present deferred assessments in Catch up. A pending priority decision for an already-created task should stay separate from decisions needed to finish the originating session.",
+          "confidence": "high"
+        },
+        {
+          "entry_id": "w5-2525_3",
+          "task": "aitasks#2525_3",
+          "topic": "aitasks#2525",
+          "position": 8,
+          "classification": "core",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "medium",
+            "effort": "medium",
+            "depends": [
+              "aitasks#2525_2"
+            ],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Standing preferences with scope and expiry, read by later assessments.",
+          "confidence": "high"
+        },
+        {
+          "entry_id": "w5-2525_4",
+          "task": "aitasks#2525_4",
+          "topic": "aitasks#2525",
+          "position": 9,
+          "classification": "core",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "medium",
+            "effort": "medium",
+            "depends": [
+              "aitasks#2525_3"
+            ],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Offer single-task assessment in context and show batch scope before a sweep. Reuse the same confirmation flow for each priority change.",
+          "confidence": "high"
+        },
+        {
+          "entry_id": "w5-2525",
+          "task": "aitasks#2525",
+          "topic": "aitasks#2525",
+          "position": 10,
+          "classification": "core",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "high",
+            "effort": "high",
+            "depends": [
+              "aitasks#2523",
+              "aitasks#2524"
+            ],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Parent; archives with its last child.",
+          "confidence": "high"
+        }
+      ]
+    },
+    {
+      "wave_id": "w6",
+      "ordinal": 6,
+      "title": "Review reliability and quality",
+      "purpose": "Verify the existing review path, improve recovery and establish a benchmark for judging changes to large-capture review.",
+      "entries": [
+        {
+          "entry_id": "w6-2520_3",
+          "task": "aitasks#2520_3",
+          "topic": "aitasks#2416",
+          "position": 1,
+          "classification": "core",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "medium",
+            "effort": "medium",
+            "followup_kind": "manual_verification",
+            "depends": [
+              "aitasks#2520_2",
+              "aitasks#2544"
+            ],
+            "gates_pending": []
+          },
+          "rationale": "Check recovery across compaction, interrupted writes and a new freeze. Both recorded prerequisites have landed.",
+          "confidence": "high"
+        },
+        {
+          "entry_id": "w6-2520",
+          "task": "aitasks#2520",
+          "topic": "aitasks#2416",
+          "position": 2,
+          "classification": "hard_prerequisite",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "high",
+            "effort": "medium",
+            "followup_kind": "risk_mitigation",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Close long-capture review after its manual check to release the dependent review improvements.",
+          "confidence": "high"
+        },
+        {
+          "entry_id": "w6-2530",
+          "task": "aitasks#2530",
+          "topic": "aitasks#2416",
+          "position": 3,
+          "classification": "core",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "medium",
+            "effort": "high",
+            "depends": [
+              "aitasks#2520"
+            ],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Keep a draft batch available after interruptions so users can resume reconciliation and reach a single approval.",
+          "confidence": "high"
+        },
+        {
+          "entry_id": "w6-2532",
+          "task": "aitasks#2532",
+          "topic": "aitasks#2416",
+          "position": 4,
+          "classification": "hard_prerequisite",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "high",
+            "effort": "high",
+            "depends": [
+              "aitasks#2520"
+            ],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Establish a quality baseline for the existing single-agent review before comparing alternative approaches.",
+          "confidence": "high"
+        },
+        {
+          "entry_id": "w6-2531",
+          "task": "aitasks#2531",
+          "topic": "aitasks#2416",
+          "position": 5,
+          "classification": "core",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "medium",
+            "effort": "high",
+            "depends": [
+              "aitasks#2520"
+            ],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Check relationships between findings from separate chunks so decisions reflect context from the whole session.",
+          "confidence": "high"
+        },
+        {
+          "entry_id": "w6-2529",
+          "task": "aitasks#2529",
+          "topic": "aitasks#2416",
+          "position": 6,
+          "classification": "core",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "medium",
+            "effort": "medium",
+            "depends": [
+              "aitasks#2520"
+            ],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Reduce transcript reading cost while retaining source references. Use the benchmark to check quality when available.",
+          "confidence": "high"
+        }
+      ]
+    },
+    {
+      "wave_id": "w7",
+      "ordinal": 7,
+      "title": "Experiments and independent maintenance",
+      "purpose": "Compare experimental approaches after their prerequisites. Independent maintenance can land whenever its own checks are ready.",
+      "entries": [
+        {
+          "entry_id": "w7-2533",
+          "task": "aitasks#2533",
+          "topic": "aitasks#2416",
+          "position": 1,
+          "classification": "optional",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "medium",
+            "effort": "high",
+            "depends": [
+              "aitasks#2520",
+              "aitasks#2532"
+            ],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Compare optional parallel review against the single-agent baseline once the benchmark and long-capture work land.",
+          "confidence": "medium"
+        },
+        {
+          "entry_id": "w7-2534",
+          "task": "aitasks#2534",
+          "topic": "aitasks#2416",
+          "position": 2,
+          "classification": "optional",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "medium",
+            "effort": "medium",
+            "depends": [
+              "aitasks#2520",
+              "aitasks#2532"
+            ],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Evaluate long-context strategies against the same baseline to compare coverage and resource use.",
+          "confidence": "medium"
+        },
+        {
+          "entry_id": "w7-2545",
+          "task": "aitasks#2545",
+          "topic": "aitasks#2416",
+          "position": 3,
+          "classification": "optional",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "low",
+            "effort": "low",
+            "followup_kind": "risk_mitigation",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Prune stale focus lock files independently of the interaction redesign.",
+          "confidence": "medium"
+        },
+        {
+          "entry_id": "w7-2585",
+          "task": "aitasks#2585",
+          "topic": "aitasks#2416",
+          "position": 4,
+          "classification": "optional",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "low",
+            "effort": "low",
+            "followup_kind": "upstream_defect",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Keep a blocked registry read from hanging a focus operation while it holds the lock.",
+          "confidence": "medium"
+        },
+        {
+          "entry_id": "w7-2587",
+          "task": "aitasks#2587",
+          "topic": "aitasks#2524",
+          "position": 5,
+          "classification": "optional",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "medium",
+            "effort": "low",
+            "followup_kind": "upstream_defect",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Isolate archive tests from the attended Codex environment so unrelated failures are easier to diagnose.",
+          "confidence": "medium"
+        },
+        {
+          "entry_id": "w7-2588",
+          "task": "aitasks#2588",
+          "topic": "aitasks#2524",
+          "position": 6,
+          "classification": "optional",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "low",
+            "effort": "medium",
+            "followup_kind": "risk_mitigation",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Strengthen how the description writer associates a summary with the inputs that produced it.",
+          "confidence": "medium"
+        },
+        {
+          "entry_id": "w7-2386",
+          "task": "aitasks#2386",
+          "topic": "aitasks#2175",
+          "position": 7,
+          "classification": "optional",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "medium",
+            "effort": "low",
+            "followup_kind": "upstream_defect",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Fixes the minimonitor task-info read crashing on a non-UTF-8 task file. That read is next to where t2524 will show the description; the overlap is inferred from the descriptions, not checked in code.",
+          "confidence": "medium"
+        },
+        {
+          "entry_id": "w7-2312",
+          "task": "aitasks#2312",
+          "topic": "aitasks#2175",
+          "position": 8,
+          "classification": "optional",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "low",
+            "effort": "medium",
+            "followup_kind": "risk_mitigation",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Guarded prompt write for the shadow (residual of t2309). Shares the minimonitor shadow prompt code with t2313 and t2314.",
+          "confidence": "medium"
+        },
+        {
+          "entry_id": "w7-2313",
+          "task": "aitasks#2313",
+          "topic": "aitasks#2175",
+          "position": 9,
+          "classification": "optional",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "medium",
+            "effort": "medium",
+            "followup_kind": "risk_mitigation",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Live race test for the guarded shadow dispatch, replacing fake-only proof.",
+          "confidence": "medium"
+        },
+        {
+          "entry_id": "w7-2314",
+          "task": "aitasks#2314",
+          "topic": "aitasks#2175",
+          "position": 10,
+          "classification": "optional",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "medium",
+            "effort": "medium",
+            "followup_kind": "risk_mitigation",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Bound the synchronous guarded dispatch so a tmux stall cannot block the minimonitor.",
+          "confidence": "medium"
+        },
+        {
+          "entry_id": "w7-2394",
+          "task": "aitasks#2394",
+          "topic": "aitasks#2175",
+          "position": 11,
+          "classification": "optional",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "medium",
+            "effort": "low",
+            "followup_kind": "upstream_defect",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Pin the switch target session in tmux session groups (monitor, minimonitor, applink and sitrep jumps).",
+          "confidence": "medium"
+        },
+        {
+          "entry_id": "w7-2395",
+          "task": "aitasks#2395",
+          "topic": "aitasks#2175",
+          "position": 12,
+          "classification": "optional",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "medium",
+            "effort": "medium",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Give the monitor's cross-session jump a client source.",
+          "confidence": "medium"
+        },
+        {
+          "entry_id": "w7-2208",
+          "task": "aitasks#2208",
+          "topic": "aitasks#2175",
+          "position": 13,
+          "classification": "optional",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "medium",
+            "effort": "low",
+            "followup_kind": "upstream_defect",
+            "depends": [],
+            "gates_pending": []
+          },
+          "rationale": "Helper-whitelist audit decision awareness; not sitrep work.",
+          "confidence": "medium"
+        },
+        {
+          "entry_id": "w7-2231",
+          "task": "aitasks#2231",
+          "topic": "aitasks#2175",
+          "position": 14,
+          "classification": "optional",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "low",
+            "effort": "low",
+            "followup_kind": "risk_mitigation",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "macOS tar exclusion check; needs a macOS host.",
+          "confidence": "medium"
+        },
+        {
+          "entry_id": "w7-2182",
+          "task": "aitasks#2182",
+          "topic": "aitasks#2175",
+          "position": 15,
+          "classification": "optional",
+          "snapshot": {
+            "status": "Ready",
+            "priority": "low",
+            "effort": "low",
+            "followup_kind": "risk_mitigation",
+            "depends": [],
+            "gates_pending": [
+              "risk_evaluated"
+            ]
+          },
+          "rationale": "Harvest other agents' captures; still waits on real codex/opencode captures (not re-checked).",
+          "confidence": "low"
+        }
+      ]
+    }
+  ],
+  "evidence": [
+    {
+      "evidence_id": "ev-snapshot",
+      "source_type": "command_output",
+      "ref": "./.aitask-scripts/aitask_trail_gather.sh snapshot --scope multi_topic --owner aitasks#2211 --allow-archived-owner 2175 2524 2525 2416 2583 2584",
+      "observed_at": "2026-12-21T15:41:45Z",
+      "summary": "39 active tasks and 6 plans across six topics. The snapshot adds the focused-review and guided-workflow topics, the t2524 children and follow-ups, and the t2583 header. The t2525 dependency on completed t2523 remains recorded. Digest b281308fffd9a27d."
+    }
+  ],
+  "rendering_hints": {
+    "depth": "lite"
+  }
+}
