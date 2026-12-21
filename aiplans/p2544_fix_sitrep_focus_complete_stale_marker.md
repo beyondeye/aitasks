@@ -199,3 +199,95 @@ None identified.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-21 10:40)
+- **Requested by user:** moving `marker_state` and `read_todo_states` under the
+  focus lock lets a FIFO at `.reviewed` or `todo.md` hang `complete` with the
+  lock held (another `read` then warns `ledger_unwritable:busy`). Reuse
+  `_open_regular` for the marker, make the versioned todo reader reject
+  non-regular descriptors without blocking, keep ordinary error handling, add
+  bounded regression cases. Verified: confirmed, and wider than `complete` —
+  `frozen_sitrep._read_versioned` (plain `open()`) also reads the capture and
+  receipt, and `_rebind` → `snapshot` runs it under the lock for every locked
+  writer.
+- **Changes made:**
+  - `frozen_sitrep._read_versioned`: `os.open(O_RDONLY|O_NONBLOCK)` + `fstat`
+    type check; a non-regular file raises `OSError` (`IsADirectoryError` for a
+    directory, as `open()` did; `EINVAL "not a regular file"` otherwise).
+    Symlinks are still followed. Existing handlers already treat `OSError`:
+    capture → `capture_unreadable`, receipt → unreadable, todo → `derive`'s
+    unknown / `complete`'s `store_unusable` (exit 4).
+  - `sitrep_focus.marker_state`: reads through `_open_regular` (bytes, decoded
+    UTF-8); a FIFO/symlink marker reads `unreadable` and `complete` replaces it.
+  - Tests: `ReadVersionedTests` in `tests/test_frozen_sitrep.py` (regular,
+    absent, FIFO, directory, symlink, FIFO `todo.md`; SIGALRM-bounded);
+    `FocusLockTests.test_fifo_marker_does_not_hold_the_lock`,
+    `test_fifo_todo_does_not_hold_the_lock`,
+    `test_fifo_capture_found_under_the_lock_is_refused` (subprocess timeouts;
+    each checks the lock is free afterwards).
+  - Negative control (scratch worktree, this task's locked `complete` with only
+    the two non-blocking reads undone): all 5 FIFO tests fail, bounded.
+  - `aidocs/framework/sitrep.md` lock bullet: the record's files read under the
+    lock are opened without blocking and refused unless regular.
+- **Files affected:** `.aitask-scripts/lib/frozen_sitrep.py`,
+  `.aitask-scripts/lib/sitrep_focus.py`, `tests/test_frozen_sitrep.py`,
+  `tests/test_sitrep_focus.py`, `aidocs/framework/sitrep.md`
+- **Concern resolutions:** the FIFO-hang concern — fixed
+  (`frozen_sitrep.py`, `sitrep_focus.py`); documented on the lock bullet of
+  `aidocs/framework/sitrep.md`. Not covered: the session registry
+  (`agent_sessions.load`, plain `read_text`) is also read under the lock; it is
+  the per-user store, not a record file — recorded as an upstream defect.
+
+### Change Request 2 (2026-12-21 11:05)
+- **Requested by user:** `os.open` + `os.fdopen` in `_read_versioned` leaks the
+  descriptor when `fdopen` raises `IsADirectoryError` (20 reads of a directory
+  → 20 leaked fds; the monitor retries uncached errors, so it accumulates).
+  Verified: confirmed (20 leaked with fdopen, 0 with an owning `open()`).
+- **Changes made:** `_read_versioned` opens with
+  `open(path, "rb", opener=_nonblocking)` (`_nonblocking` adds `O_NONBLOCK`),
+  so `open()` owns and closes the descriptor on any failure; the non-regular
+  check stays on the descriptor (`EINVAL "not a regular file"`; a directory is
+  `open()`'s own `IsADirectoryError`). `sitrep_focus._open_regular` checks the
+  type before `fdopen`, so it does not leak. The directory test now reads a
+  directory and a FIFO 20 times each and asserts `/proc/self/fd` is unchanged;
+  control with the fdopen reader: fails `25 != 5`.
+- **Files affected:** `.aitask-scripts/lib/frozen_sitrep.py`,
+  `tests/test_frozen_sitrep.py`
+- **Concern resolutions:** the descriptor leak — fixed (`frozen_sitrep.py`);
+  docs: claims re-verified (`stamp-claims`, no page change).
+
+## Final Implementation Notes
+- **Actual work done:** `focus complete` runs its checks (not_harvested,
+  coverage, unknown_item) and its marker write inside `_locked_binding`
+  (`_complete_locked`, pause points `complete_prelock` / `complete`); a lock
+  timeout is `FOCUS_REFUSED:busy_review:<id>`. Digit runs in `FROM_RE`,
+  `LINES_RE`, `SEGMENT_RE`, `ITEM_RE` and the two ledger regexes are bounded at
+  12 digits (`_NUM` / `_POS`, as in `sitrep_focus_notes`), so an oversized
+  number is a usage error (exit 2) and an oversized ledger line is ignored.
+  `>a` 5(d) handles `busy_review` (no retry; report what landed; verdict from
+  step 6's fresh `REVIEWED`; the next `>a` follows step 1's routing); goldens
+  regenerated; contract case g1p. Review round added non-blocking,
+  regular-file-only reads for every record file read under the lock
+  (`frozen_sitrep._read_versioned` via an owning `open()` with an `O_NONBLOCK`
+  opener; `marker_state` via `_open_regular`).
+- **Deviations from plan:** the contract case is g1p (g1o was taken). The
+  FIFO / descriptor-leak hardening of `frozen_sitrep.py` came from review
+  (Change Requests 1–2).
+- **Issues encountered:** contract-test helper bugs (lock holder started in a
+  `$( )` subshell, env prefix on a function call, a reused record id) — fixed.
+  A first negative-control run of the FIFO tests hung (unbounded in-process
+  open); the tests now carry a SIGALRM bound, and the control fails in bounded
+  time.
+- **Key decisions:** the guarantee is stated narrowly — restore and re-freeze
+  take no focus lock, so one landing between the re-check and the write can
+  still leave an old-binding marker, which reads `stale` and ends `complete`
+  with `FOCUS_STALE`. Pre-lock checks are kept as cheap early refusals and
+  repeated under the lock on the fresh snapshot.
+- **Documentation review:** `aidocs/framework/sitrep.md` — level=findings:1
+  (no `depth` field; left as is: aidocs design docs carry no frontmatter by
+  repository convention), prose=ok, reader=not-run(untagged), claims=ok
+  (re-verified with `stamp-claims` after Change Request 2).
+- **Upstream defects identified:**
+  - `.aitask-scripts/lib/agent_sessions.py:605 — load() reads the session registry with a blocking read_text(); sitrep_focus calls it under the focus lock (snapshot → _registry), so a FIFO at the registry path would hang a locked writer`
