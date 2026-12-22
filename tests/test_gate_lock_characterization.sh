@@ -391,7 +391,17 @@ t8_unpaired="$(awk '
 ' "$GATE")"
 t8_sites="$(grep -cE '^[[:space:]]+acquire_gate_lock[[:space:]]' "$GATE")"
 assert_eq "every gate-lock acquisition installs the seam trap next" "" "$t8_unpaired"
-assert_eq "the pairing check saw the four gate-lock sections" "4" "$t8_sites"
+assert_eq "the pairing check saw the three gate-lock sections" "3" "$t8_sites"
+# materialize-active's read-compute-write moved into aitask_update.sh, which
+# takes the note and gate locks itself (tests/test_update_ledger_lock.sh pins
+# those sites). A lock taken here again would deadlock against that writer.
+t8_mat_body="$(awk '/^cmd_materialize_active\(\) \{/ {on = 1} on {print} on && /^\}/ {exit}' "$GATE")"
+assert_contains "the materialize-active body was found" \
+    "aitask_update.sh" "$t8_mat_body"
+assert_not_contains "materialize-active takes no gate lock of its own" \
+    "acquire_gate_lock" "$t8_mat_body"
+assert_not_contains "materialize-active takes no ledger lock set of its own" \
+    "ait_ledger_lock_set_acquire" "$t8_mat_body"
 assert_not_contains "the private pre-t1681 trap copy is gone" \
     "_gate_lock_exit_trap" "$(cat "$GATE")"
 

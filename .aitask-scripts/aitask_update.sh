@@ -17,6 +17,10 @@ source "$SCRIPT_DIR/lib/followup_kinds_sh.sh"
 source "$SCRIPT_DIR/lib/integration_fields.sh"
 # shellcheck source=lib/frontmatter_keys.sh
 source "$SCRIPT_DIR/lib/frontmatter_keys.sh"
+# The per-task note/gate ledger locks every task-file rewrite holds. Sourced at
+# startup, so it is in test_scaffold.sh's list.
+# shellcheck source=lib/ledger_block.sh
+source "$SCRIPT_DIR/lib/ledger_block.sh"
 
 TASK_DIR="aitasks"
 # Consumed by labels_file_path() in lib/task_utils.sh; also staged by variable
@@ -87,6 +91,10 @@ BATCH_ADD_FILE_REFS=()
 BATCH_REMOVE_FILE_REFS=()
 BATCH_DESC=""
 BATCH_DESC_FILE=""
+BATCH_REPLACE_LEDGERS=false
+BATCH_MATERIALIZE_ACTIVE_SET=false
+BATCH_MATERIALIZE_PROFILE=""
+BATCH_MATERIALIZE_FILE=""
 BATCH_NAME=""
 BATCH_SILENT=false
 BATCH_VALIDATE_ONLY=false
@@ -291,12 +299,32 @@ Gate options (batch mode):
                          `active_gates: []` (fully profile-filtered task).
   --clear-active-gates   Remove the whole active-gates tuple (grouped deletion;
                          raw `gates:` then governs). Mutually exclusive with
-                         the --active-gates* flags. Used by materialize-active's
-                         failure path to drop a stale snapshot.
+                         the --active-gates* flags.
+  --materialize-active PROFILE
+                         Internal (behind `aitask_gate.sh materialize-active`):
+                         compute the tuple under PROFILE and write it, all
+                         under the task's ledger locks; a failed compute drops
+                         a stale tuple in the same locked write. Prints one
+                         result line. Takes only --batch, the task id,
+                         --materialize-file and --silent.
+  --materialize-file FILE
+                         With --materialize-active: the task file the caller
+                         resolved (an active or loose archived file of that
+                         task id). It is computed, written and re-checked under
+                         the locks; this script's own lookup is not used.
 
 Description options (batch mode):
-  --description, -d DESC New description text (replaces existing)
-  --desc-file FILE       Read description from file (use - for stdin)
+  --description, -d DESC New description text (replaces the existing one). The
+                         task's live ledgers on disk -- '## Inbox' notes and
+                         '## Gate Runs' records -- are kept, whatever copy of
+                         them DESC carries.
+  --desc-file FILE       Read description from file (use - for stdin); the
+                         live ledgers are kept the same way.
+  --replace-ledgers      Write the given description as given, live ledgers
+                         included, instead of keeping the ones on disk
+                         (requires --description or --desc-file). Trailing
+                         blank lines of a --desc-file input are dropped; an
+                         empty description is refused.
 
 Board options (batch mode):
   --boardcol COL           Board column ID (e.g., now, next, backlog)
@@ -432,6 +460,9 @@ parse_args() {
             --remove-file-ref) validate_file_ref "$2"; BATCH_REMOVE_FILE_REFS+=("$2"); shift 2 ;;
             --description|-d) BATCH_DESC="$2"; shift 2 ;;
             --desc-file) BATCH_DESC_FILE="$2"; shift 2 ;;
+            --replace-ledgers) BATCH_REPLACE_LEDGERS=true; shift ;;
+            --materialize-active) BATCH_MATERIALIZE_PROFILE="${2:-}"; BATCH_MATERIALIZE_ACTIVE_SET=true; shift 2 ;;
+            --materialize-file) BATCH_MATERIALIZE_FILE="${2:-}"; shift 2 ;;
             --name|-n) BATCH_NAME="$2"; shift 2 ;;
             --add-child) BATCH_ADD_CHILD="$2"; shift 2 ;;
             --remove-child) BATCH_REMOVE_CHILD="$2"; shift 2 ;;
@@ -513,6 +544,26 @@ resolve_task_file() {
     fi
 
     echo "$files"
+}
+
+# materialize_target_or_die <task_id> <file> -- validate a caller-resolved task
+# file for --materialize-active and print it. It must be a readable regular
+# file whose name and directory belong to <task_id> (child files sit in
+# t<parent>/), since the locks this script takes are keyed by the id.
+materialize_target_or_die() {
+    local task_id="$1" file="$2" base dir
+    [[ -n "$file" && -f "$file" && -r "$file" ]] \
+        || die "--materialize-file: not a readable task file: $file"
+    base="$(basename "$file")"
+    dir="$(basename "$(dirname "$file")")"
+    if [[ "$task_id" =~ ^([0-9]+)_([0-9]+)$ ]]; then
+        [[ "$base" == "t${BASH_REMATCH[1]}_${BASH_REMATCH[2]}_"*.md && "$dir" == "t${BASH_REMATCH[1]}" ]] \
+            || die "--materialize-file: $file is not a file of task t${task_id}"
+    else
+        [[ "$base" == "t${task_id}_"*.md && "$dir" != "t${task_id}" ]] \
+            || die "--materialize-file: $file is not a file of task t${task_id}"
+    fi
+    printf '%s\n' "$file"
 }
 
 # --- YAML Parsing ---
@@ -1034,7 +1085,8 @@ write_task_file() {
         fi
         echo "---"
         echo ""
-        echo "$description"
+        # printf, not echo: a description such as "-n" or "-e" is text.
+        printf '%s\n' "$description"
     }
     ait_atomic_render "$file_path" _ait_write_task_file_body \
         || die "could not write task file: $file_path"
@@ -1378,6 +1430,39 @@ integration_preflight_or_die() {
     fi
 }
 
+# child_completion_due <task_id> <resulting_status> -- true when a write with
+# this status completes a child, so handle_child_task_completion will look for
+# its parent. The only input to the parent-lock decision: it does not ask
+# whether a parent file exists, so the parent is locked before it is looked up.
+# An update's scoped commit, carrying a rename's old path when git tracks it.
+#
+# `mv` removes the old file from the worktree only: `commit -o -- <new>` alone
+# adds the new file and keeps the old one in the committed tree, so a fresh
+# checkout would hold two files for one task id. The old path is tracked when
+# HEAD or the index has it -- the index alone misses a deletion somebody has
+# already staged. `git add` cannot name a path that is in neither the worktree
+# nor the index, so the existing paths are staged here (with the helper's own
+# guard) and the commit runs --no-stage over all of them: `commit -o` records
+# the removal whether or not it was staged, and leaves unrelated staged
+# changes staged. An old path git never tracked (a draft) is left out.
+# Returns task_git_commit_scoped's status (0 / 1 / 2 = nothing to commit).
+update_commit_scoped() {  # <msg> <old-path or empty> <path>...
+    local msg="$1" old="$2"; shift 2
+    if [[ -n "$old" && ! -e "$old" ]] \
+            && { task_git cat-file -e "HEAD:$old" 2>/dev/null \
+                 || task_git ls-files --error-unmatch -- "$old" >/dev/null 2>&1; }; then
+        assert_data_worktree_clean add -- "$@"
+        task_git add -- "$@" || return 1
+        task_git_commit_scoped --no-stage "$msg" "$@" "$old"
+        return
+    fi
+    task_git_commit_scoped "$msg" "$@"
+}
+
+child_completion_due() {
+    [[ "$1" =~ ^[0-9]+_[0-9]+$ && "$2" == "Done" ]]
+}
+
 handle_child_task_completion() {
     local task_id="$1"
     local new_status="$2"
@@ -1391,6 +1476,15 @@ handle_child_task_completion() {
     # Explicit 0: a bare `return` would pass on the failed test's status, and
     # under set -e that aborts every non-child --status Done after its write.
     [[ -n "$parent_file" ]] || return 0  # not a child, or not completing
+
+    # Never rewrite a parent whose ledger locks this process does not hold.
+    local parent_key
+    parent_key="$(ait_ledger_task_key "${task_id%%_*}")"
+    if ! ait_ledger_lock_set_holds note "$parent_key" \
+            || ! ait_ledger_lock_set_holds gate "$parent_key"; then
+        warn "Parent task t${task_id%%_*} was not locked by this update - children_to_implement not updated; re-run: ait update --batch ${task_id} --status Done"
+        return 0
+    fi
 
     local child_id="t${task_id}"
 
@@ -1811,6 +1905,385 @@ interactive_rename() {
     fi
 }
 
+# --- Ledger locks around the read-modify-write ---
+#
+# Every rewrite of a task file replaces the WHOLE file, so it must exclude the
+# two appenders of that file for the whole parse -> write: `ait note` (lock
+# note_<key>) and the gate ledger (lock gate_<key>). This process acquires and
+# owns both, in the documented order (note before gate; a parent's pair after
+# the child's), and releases them before any commit.
+#
+# These three helpers are the only lock call sites in this script.
+
+# update_ledger_lock <task-id> -- arm the EXIT trap FIRST, then take the task's
+# note and gate locks. Exhaustion on the second dies with the first held; the
+# trap releases exactly that one.
+update_ledger_lock() {
+    local key
+    key="$(ait_ledger_task_key "$1")"
+    # The explicit-status spelling: the recovery notice runs first, then the
+    # release, and the dying status is passed through unchanged.
+    # shellcheck disable=SC2154  # _update_exit_rc is assigned inside the trap text
+    trap '_update_exit_rc=$?; update_exit_notice "$_update_exit_rc"; ait_ledger_lock_exit_trap "$_update_exit_rc"' EXIT
+    ait_archive_rearm_exit_trap
+    ait_ledger_lock_set_acquire \
+        note "$key" "note lock" "note append lock" \
+        gate "$key" "gate lock" "gate append lock"
+}
+
+# update_ledger_extend <task-id> -- add another task's pair (the parent a
+# completing child rewrites) to the held set, under the trap already armed.
+# On an unsuccessful exit with the ledger locks held, name the interactive
+# save's recovery copy (if this attempt made one): every refusal after it was
+# written, not just the conflict, must tell the user where their edit is.
+update_exit_notice() {
+    if [[ "$1" != 0 && -n "${IS_RECOVERY_FILE:-}" && -f "$IS_RECOVERY_FILE" ]]; then
+        warn "Your edited description is kept in: $IS_RECOVERY_FILE" || true
+    fi
+    return 0
+}
+
+update_ledger_extend() {
+    (( ${#_AIT_LEDGER_LOCK_SET[@]} > 0 )) \
+        || die "update_ledger_extend: no ledger lock set is held"
+    local key
+    key="$(ait_ledger_task_key "$1")"
+    ait_ledger_lock_set_acquire \
+        note "$key" "note lock" "note append lock" \
+        gate "$key" "gate lock" "gate append lock"
+}
+
+update_ledger_unlock() {
+    ait_ledger_lock_release_checked
+    trap - EXIT
+    ait_archive_rearm_exit_trap
+}
+
+# Test-only seam, never set in normal operation: with the locks held and the
+# task parsed, announce it and wait, so a test can start a competing writer
+# inside the window deterministically.
+update_test_pause() {
+    local d="${AIT_UPDATE_TEST_PAUSE_DIR:-}"
+    [[ -n "$d" ]] || return 0
+    printf '%s\n' "$$" > "$d/paused"
+    local i=0
+    while [[ ! -e "$d/resume" ]]; do
+        if (( i >= 300 )); then
+            die "AIT_UPDATE_TEST_PAUSE_DIR: no resume within 30s"
+        fi
+        i=$((i + 1))
+        sleep 0.1
+    done
+}
+
+# --- Live-ledger preservation ---
+#
+# A description handed to this writer (--description, --desc-file, an editor
+# session) can carry a stale copy of the live ledgers -- '## Inbox', '## Gate
+# Runs' and loose ledger blocks -- or none at all. The live part read under the
+# locks is kept instead (lib/plan_paths.py). '## Folded History' is inert text
+# and follows the caller's description.
+
+LEDGER_SPLICE_NO_PYTHON_MSG="cannot keep the task's live ledgers (## Inbox / ## Gate Runs): no python interpreter found. Run 'ait setup' to repair it, or pass --replace-ledgers to write the description verbatim."
+
+# Whether a text may contain ledger structure. The same conservative substring
+# test as aitask_fold_content.sh's split_fw: a section name anywhere, or "**"
+# anywhere (every ledger marker line carries it). Deliberately not line
+# anchored: the python partition splits lines as str.splitlines() does (U+2028,
+# U+0085, form feed ...) and accepts more spacing than a POSIX class matches,
+# so any anchored shell pattern can miss a record it would see. False means the
+# python-free fast paths below are exact.
+_ledger_text_may_carry() {
+    [[ "$1" == *Inbox* || "$1" == *'Gate Runs'* \
+        || "$1" == *'Folded History'* || "$1" == *'**'* \
+        || "$1" == *'ledger records below'* ]]
+}
+
+# _ledger_py <op> <a> <b> -- run plan_paths' <op> on two texts. Prints the
+# result followed by a sentinel 'x', so a caller keeps trailing newlines. Both
+# texts reach python through temp files; a write that fails aborts here, before
+# python could read a short or empty file as the task's description.
+_ledger_py() {
+    local py
+    py="$(resolve_python 2>/dev/null || true)"
+    [[ -n "$py" ]] || die "$LEDGER_SPLICE_NO_PYTHON_MSG"
+    local ta tb out rc=0
+    ta="$(mktemp "${TMPDIR:-/tmp}/aitask_update_ledger.XXXXXX")" || die "could not create a temp file"
+    tb="$(mktemp "${TMPDIR:-/tmp}/aitask_update_ledger.XXXXXX")" || { rm -f "$ta"; die "could not create a temp file"; }
+    if ! printf '%s' "$2" > "$ta" || ! printf '%s' "$3" > "$tb"; then
+        rm -f "$ta" "$tb"
+        die "could not write a temp file for the task's live ledgers — nothing was written"
+    fi
+    out="$("$py" - "$SCRIPT_DIR/lib" "$1" "$ta" "$tb" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import plan_paths
+op = sys.argv[2]
+with open(sys.argv[3], encoding="utf-8", newline="") as f:
+    a = f.read()
+with open(sys.argv[4], encoding="utf-8", newline="") as f:
+    b = f.read()
+if op in ("batch", "compose"):
+    ok, r = (plan_paths.batch_splice if op == "batch" else plan_paths.compose_edit)(a, b)
+    if ok:
+        sys.stdout.write("OK\n" + (a if r is a else r.rstrip("\n")))
+    else:
+        sys.stdout.write("REFUSE\n" + r)
+elif op == "editable":
+    sys.stdout.write(plan_paths.editable_part(a))
+else:
+    sys.stdout.write("1" if plan_paths.nonlive_equal(a, b) else "0")
+sys.stdout.write("x")
+PY
+)" || rc=$?
+    rm -f "$ta" "$tb"
+    [[ $rc -eq 0 ]] || die "could not compute the task's live ledgers (plan_paths $1 failed)"
+    printf '%s' "$out"
+}
+
+# _ledger_one_pass <batch|compose> <new> <current> -- one python pass that
+# validates and assembles. Sets LEDGER_OK (true/false) and LEDGER_RESULT: the
+# body to write, or the first line of <new> that would be dropped. With no
+# ledger structure on either side the result is <new> verbatim, without python.
+_ledger_one_pass() {
+    LEDGER_OK=true
+    LEDGER_RESULT="$2"
+    if ! _ledger_text_may_carry "$2" && ! _ledger_text_may_carry "$3"; then
+        return 0
+    fi
+    local out
+    out="$(_ledger_py "$1" "$2" "$3")" || exit 1
+    out="${out%x}"
+    case "$out" in
+        OK$'\n'*) LEDGER_RESULT="${out#OK$'\n'}" ;;
+        REFUSE$'\n'*) LEDGER_OK=false; LEDGER_RESULT="${out#REFUSE$'\n'}" ;;
+        *) die "could not compute the task's live ledgers (unexpected plan_paths $1 output)" ;;
+    esac
+}
+
+# ledger_batch_splice <new> <current> -- a batch replacement: <new> with
+# <current>'s live ledgers, refused (LEDGER_OK=false) when <new> holds
+# live-section text the file does not.
+ledger_batch_splice() { _ledger_one_pass batch "$1" "$2"; }
+
+# ledger_compose_edit <edited> <current> -- an interactive edit of the declared
+# text: <edited>, then <current>'s Folded History and live ledgers; refused when
+# the edit holds framework text the file does not.
+ledger_compose_edit() { _ledger_one_pass compose "$1" "$2"; }
+
+# ledger_editable_part <body> -- set EDITABLE_DESCRIPTION to <body>'s declared
+# text (plan_paths.editable_part: no ledgers, no Folded History), trailing
+# newlines dropped as the editor round trip drops them.
+ledger_editable_part() {
+    EDITABLE_DESCRIPTION="$1"
+    if _ledger_text_may_carry "$1"; then
+        local out
+        out="$(_ledger_py editable "$1" "")" || exit 1
+        EDITABLE_DESCRIPTION="${out%x}"
+    fi
+    while [[ "$EDITABLE_DESCRIPTION" == *$'\n' ]]; do
+        EDITABLE_DESCRIPTION="${EDITABLE_DESCRIPTION%$'\n'}"
+    done
+}
+
+# The refusal both modes give when the supplied text holds section text the
+# file does not. $1 = the first such line; $2 = the sections that mode keeps
+# from disk (batch: the live ledgers; interactive: those and Folded History).
+foreign_live_message() {
+    printf '%s' "the description holds text inside its $2 sections that the task file does not (a section runs to the next '##' heading, so text after it belongs to it): '$1'. Keeping the task's own sections would drop that text. Move it above those sections"
+}
+
+# nonlive_equal <a> <b> -- whether two bodies agree outside their live ledgers.
+nonlive_equal() {
+    [[ "$1" == "$2" ]] && return 0
+    if ! _ledger_text_may_carry "$1" && ! _ledger_text_may_carry "$2"; then
+        return 1
+    fi
+    local out
+    out="$(_ledger_py nonlive_equal "$1" "$2")" || exit 1
+    [[ "${out%x}" == "1" ]]
+}
+
+# --- Interactive save: re-read under the lock, merge three ways ---
+#
+# The menu can stay open for minutes; meanwhile notes, gate runs, a
+# materialization or another update can land. The save therefore re-reads the
+# task under the locks and merges each field the session can edit:
+#   unchanged here -> the value on disk now; unchanged on disk -> this
+#   session's value; changed on both sides to different values -> conflict.
+# Every other field is taken from the fresh read. A conflict refuses the save
+# before anything is written; the edited description is kept in a recovery file
+# first, so no refusal loses it.
+#
+# The description editor is given only the declared text (no live ledgers, no
+# Folded History): an edit replaces that text, and the file's own history and
+# live ledgers, as they are on disk now, follow it. Section text typed into the
+# edit that the file does not hold is refused, not dropped.
+# After the recovery file exists, every unsuccessful exit names it.
+#
+# Inputs (globals set by run_interactive_mode, or by a test): IS_TASK_NUM,
+# IS_BASE_PATH, IS_NEW_NAME, IS_LABELS_EDITED, IS_BASE_<F> / IS_MINE_<F> for
+# F in PRIORITY EFFORT STATUS TYPE DEPS LABELS RISK_CH RISK_GA DESC, and for the
+# description IS_DESC_EDITED (true once the editor ran) with IS_BASE_EDITABLE
+# (the editable part it was first given; IS_MINE_DESC is then an edit of it).
+# Outputs: IS_FINAL_PATH, IS_RENAMED_FROM (the old path when renamed, else
+# empty), IS_OUT_<F> (the values written), IS_RECOVERY_FILE.
+
+_is_merge_field() {  # <label> <base> <mine> <theirs>
+    if [[ "$3" == "$2" ]]; then
+        _IS_MERGED="$4"
+    elif [[ "$4" == "$2" || "$4" == "$3" ]]; then
+        _IS_MERGED="$3"
+    else
+        _IS_MERGED="$3"
+        _IS_CONFLICTS+=("$1: was '$2' when the session opened; this session set '$3'; on disk it is now '$4'")
+    fi
+}
+
+interactive_save_locked() {
+    local task_num="${IS_TASK_NUM#t}"
+    IS_RECOVERY_FILE=""
+    _IS_CONFLICTS=()
+
+    # 0. Secure the edit first. The editor was given the editable part only
+    # (no live ledgers), so the edit is compared with that part.
+    local _desc_changed=false
+    if [[ "$IS_DESC_EDITED" == true && "$IS_MINE_DESC" != "$IS_BASE_EDITABLE" ]]; then
+        _desc_changed=true
+        IS_RECOVERY_FILE="$(mktemp_suffixed "${TMPDIR:-/tmp}/aitask_update_t${task_num}_edit.XXXXXX.md")" \
+            || die "could not create a recovery file for the edited description"
+        printf '%s\n' "$IS_MINE_DESC" > "$IS_RECOVERY_FILE"
+    fi
+    # From here on, any unsuccessful exit names that file (update_exit_notice).
+
+    # 1. Lock, re-resolve, re-parse: every CURRENT_* is fresh from here on.
+    update_ledger_lock "$task_num"
+    local file_path
+    file_path=$(resolve_task_file "$task_num")
+    parse_yaml_frontmatter "$file_path"
+    update_test_pause
+
+    # 2-4. Merge.
+    _is_merge_field priority "$IS_BASE_PRIORITY" "$IS_MINE_PRIORITY" "$CURRENT_PRIORITY"
+    IS_OUT_PRIORITY="$_IS_MERGED"
+    _is_merge_field effort "$IS_BASE_EFFORT" "$IS_MINE_EFFORT" "$CURRENT_EFFORT"
+    IS_OUT_EFFORT="$_IS_MERGED"
+    _is_merge_field status "$IS_BASE_STATUS" "$IS_MINE_STATUS" "$CURRENT_STATUS"
+    IS_OUT_STATUS="$_IS_MERGED"
+    _is_merge_field issue_type "$IS_BASE_TYPE" "$IS_MINE_TYPE" "$CURRENT_TYPE"
+    IS_OUT_TYPE="$_IS_MERGED"
+    _is_merge_field depends "$IS_BASE_DEPS" "$IS_MINE_DEPS" "$CURRENT_DEPS"
+    IS_OUT_DEPS="$_IS_MERGED"
+    _is_merge_field labels "$IS_BASE_LABELS" "$IS_MINE_LABELS" "$CURRENT_LABELS"
+    IS_OUT_LABELS="$_IS_MERGED"
+    _is_merge_field risk_code_health "$IS_BASE_RISK_CH" "$IS_MINE_RISK_CH" "$CURRENT_RISK_CODE_HEALTH"
+    IS_OUT_RISK_CH="$_IS_MERGED"
+    _is_merge_field risk_goal_achievement "$IS_BASE_RISK_GA" "$IS_MINE_RISK_GA" "$CURRENT_RISK_GOAL_ACHIEVEMENT"
+    IS_OUT_RISK_GA="$_IS_MERGED"
+
+    if [[ "$_desc_changed" != true ]]; then
+        IS_OUT_DESC="$CURRENT_DESCRIPTION"
+    elif nonlive_equal "$IS_BASE_DESC" "$CURRENT_DESCRIPTION"; then
+        # The edit is declared text only; the file's Folded History and live
+        # ledgers follow it. Framework text typed into the edit that the file
+        # does not hold is refused, never dropped.
+        ledger_compose_edit "$IS_MINE_DESC" "$CURRENT_DESCRIPTION"
+        if [[ "$LEDGER_OK" == true ]]; then
+            IS_OUT_DESC="$LEDGER_RESULT"
+        else
+            _IS_CONFLICTS+=("description: $(foreign_live_message "$LEDGER_RESULT" "'## Inbox', '## Gate Runs' or '## Folded History'"); notes, gate runs and folded history are kept without being in the edited text")
+        fi
+    else
+        _IS_CONFLICTS+=("description: changed on disk since the session opened (beyond new notes or gate runs)")
+    fi
+
+    if [[ -n "$IS_NEW_NAME" && "$file_path" != "$IS_BASE_PATH" ]]; then
+        _IS_CONFLICTS+=("name: the task was renamed on disk to $(basename "$file_path") since the session opened")
+    fi
+
+    # 5. Conflicts are refused before the parent is touched.
+    if (( ${#_IS_CONFLICTS[@]} > 0 )); then
+        local c
+        for c in "${_IS_CONFLICTS[@]}"; do
+            warn "conflict: $c"
+        done
+        die "save refused for t${task_num}, for the reason(s) above — nothing was written."
+    fi
+
+    # 6. A completing child rewrites its parent: extend the held set first,
+    # decided from the id and the merged status alone (see the batch site).
+    if child_completion_due "$task_num" "$IS_OUT_STATUS"; then
+        update_ledger_extend "${task_num%%_*}"
+    fi
+
+    # 7. The save-time checks, on the merged values and the fresh file.
+    validate_parent_completion "$task_num" "$IS_OUT_STATUS" "$CURRENT_CHILDREN_TO_IMPLEMENT"
+    # Cross-field invariant on the RESULTING pair (t1468_1), same rule the batch
+    # path applies. Interactive mode can edit issue_type but not followup_kind,
+    # so the type-only violation is the reachable one here. The type menu
+    # already refuses such a pick; this is the backstop (e.g. a file that
+    # already holds the forbidden pair).
+    enforce_manual_verification_kind_invariant "$IS_OUT_TYPE" "$CURRENT_FOLLOWUP_KIND"
+    # The writer preflight, on the files as they are NOW (t2510_1). The parent
+    # is checked only when this save actually rewrites it.
+    integration_preflight_or_die "$file_path"
+    local _int_parent="" _int_prc=0
+    _int_parent=$(parent_rewrite_target "$task_num" "$IS_OUT_STATUS") || _int_prc=$?
+    [[ $_int_prc -eq 0 && -n "$_int_parent" ]] && integration_preflight_or_die "$_int_parent"
+
+    # ---- Every refusal is above this line; every write is below it. ----
+    # A refused save leaves labels.txt, the filename and the task untouched.
+    if [[ "$IS_LABELS_EDITED" == true && "$IS_OUT_LABELS" == "$IS_MINE_LABELS" ]]; then
+        add_labels_csv_to_file "$IS_OUT_LABELS"
+        if (( ${#AIT_LABELS_ADDED[@]} > 0 )); then
+            LABELS_VOCAB_DIRTY=true
+        fi
+    fi
+
+    IS_FINAL_PATH="$file_path"
+    IS_RENAMED_FROM=""
+    if [[ -n "$IS_NEW_NAME" ]]; then
+        # Kept in the file's own directory, as the batch rename does: a
+        # child stays under t<parent>/, where its lookup searches.
+        IS_FINAL_PATH="$(dirname "$file_path")/t${task_num}_${IS_NEW_NAME}.md"
+        if [[ "$file_path" != "$IS_FINAL_PATH" ]]; then
+            mv "$file_path" "$IS_FINAL_PATH"
+            IS_RENAMED_FROM="$file_path"
+            success "Renamed to: $(basename "$IS_FINAL_PATH")"
+        fi
+    fi
+
+    # Write updated file (preserve children_to_implement, assigned_to, board fields, issue, folded_tasks)
+    write_task_file "$IS_FINAL_PATH" "$IS_OUT_PRIORITY" "$IS_OUT_EFFORT" "$IS_OUT_DEPS" \
+        "$IS_OUT_TYPE" "$IS_OUT_STATUS" "$IS_OUT_LABELS" "$CURRENT_CREATED_AT" "$IS_OUT_DESC" \
+        "$CURRENT_CHILDREN_TO_IMPLEMENT" "$CURRENT_ASSIGNED_TO" \
+        "$CURRENT_BOARDCOL" "$CURRENT_BOARDIDX" "$CURRENT_ISSUE" "$CURRENT_FOLDED_TASKS" \
+        "$CURRENT_FOLDED_INTO" "$CURRENT_PULL_REQUEST" "$CURRENT_CONTRIBUTOR" \
+        "$CURRENT_CONTRIBUTOR_EMAIL" "$CURRENT_IMPLEMENTED_WITH" "$CURRENT_FILE_REFERENCES" \
+        "$CURRENT_VERIFIES" "$CURRENT_XDEPS" "$CURRENT_XDEPREPO" \
+        "$IS_OUT_RISK_CH" "$IS_OUT_RISK_GA" "$CURRENT_RISK_MITIGATION_TASKS" \
+        "$CURRENT_GATES" "$CURRENT_ALSO_BLOCKS_DEPENDENTS" "$CURRENT_ANCHOR" \
+        "$CURRENT_BOARDGROUP" "$CURRENT_BOARDGROUP_PRESENT" \
+        "$CURRENT_FOLLOWUP_KIND" \
+        "$CURRENT_VERIFICATION_BASELINE" \
+        "$CURRENT_PLAN_APPROVED_AT" \
+        "$CURRENT_PREMISE_BASELINE" \
+        "$CURRENT_INTEGRATION_BRANCH" "$CURRENT_INTEGRATION_BASE" \
+        "$CURRENT_INTEGRATION_TARGET" "$CURRENT_INTEGRATION_LANDING"
+    # This attempt's own copy only; a failed attempt's copy stays for the user.
+    if [[ -n "$IS_RECOVERY_FILE" ]]; then
+        rm -f "$IS_RECOVERY_FILE"
+        IS_RECOVERY_FILE=""
+    fi
+
+    # Handle child task completion (the parent's pair is held when it is due).
+    if [[ "$IS_OUT_STATUS" == "Done" ]]; then
+        handle_child_task_completion "$task_num" "$IS_OUT_STATUS"
+    fi
+
+    update_ledger_unlock
+}
+
 run_interactive_mode() {
     local task_num="$BATCH_TASK_NUM"
 
@@ -1849,6 +2322,20 @@ run_interactive_mode() {
     # they are at save time, right before the first write (below the loop).
     integration_preflight_or_die "$file_path"
 
+    # The base of the three-way merge the save performs (interactive_save_locked).
+    IS_TASK_NUM="$task_num"
+    IS_BASE_PATH="$file_path"
+    IS_BASE_PRIORITY="$CURRENT_PRIORITY"
+    IS_BASE_EFFORT="$CURRENT_EFFORT"
+    IS_BASE_STATUS="$CURRENT_STATUS"
+    IS_BASE_TYPE="$CURRENT_TYPE"
+    IS_BASE_DEPS="$CURRENT_DEPS"
+    IS_BASE_LABELS="$CURRENT_LABELS"
+    IS_BASE_RISK_CH="$CURRENT_RISK_CODE_HEALTH"
+    IS_BASE_RISK_GA="$CURRENT_RISK_GOAL_ACHIEVEMENT"
+    IS_BASE_DESC="$CURRENT_DESCRIPTION"
+    IS_BASE_EDITABLE=""
+
     # New values (start with current)
     local new_priority="$CURRENT_PRIORITY"
     local new_risk_code_health="$CURRENT_RISK_CODE_HEALTH"
@@ -1859,6 +2346,7 @@ run_interactive_mode() {
     local new_deps="$CURRENT_DEPS"
     local new_labels="$CURRENT_LABELS"
     local new_description="$CURRENT_DESCRIPTION"
+    local desc_edited=false
     local new_name=""
     local changes_made=false
     local labels_edited=false
@@ -1965,6 +2453,19 @@ run_interactive_mode() {
                 success "Labels updated to: ${new_labels:-None}"
                 ;;
             description)
+                # The editor gets the declared text only: the live ledgers
+                # (notes, gate runs) and Folded History are kept from disk at
+                # save time, and text typed after either would otherwise join
+                # that section.
+                if [[ "$desc_edited" != true ]]; then
+                    ledger_editable_part "$IS_BASE_DESC"
+                    IS_BASE_EDITABLE="$EDITABLE_DESCRIPTION"
+                    new_description="$EDITABLE_DESCRIPTION"
+                    desc_edited=true
+                fi
+                if [[ "$IS_BASE_EDITABLE" != "$IS_BASE_DESC" ]]; then
+                    info "The task's notes (## Inbox), gate runs (## Gate Runs) and folded history (## Folded History) are not shown here; they are kept as they are on disk."
+                fi
                 # Call directly (not in subshell) so editor can access terminal
                 interactive_update_description_direct "$new_description"
                 new_description="$UPDATED_DESCRIPTION"
@@ -1989,71 +2490,30 @@ run_interactive_mode() {
         return
     fi
 
-    # Validate parent completion
-    validate_parent_completion "$task_num" "$new_status" "$CURRENT_CHILDREN_TO_IMPLEMENT"
-
-    # Cross-field invariant on the RESULTING pair (t1468_1), same rule the batch
-    # path applies. Interactive mode can edit issue_type but not followup_kind,
-    # so the type-only violation is the reachable one here: retyping a task that
-    # carries followup_kind: manual_verification would otherwise persist the
-    # forbidden pair. The kind is whatever the file already holds. The type menu
-    # already refuses such a pick; this is the backstop (e.g. a file that already
-    # holds the forbidden pair).
-    enforce_manual_verification_kind_invariant "$new_type" "$CURRENT_FOLLOWUP_KIND"
-
-    # The writer preflight at save time, on the files as they are NOW:
-    # the menu may have been open for minutes, and another session may have
-    # edited the task or its parent meanwhile. The parent is checked only when
-    # this save actually rewrites it (the status the session ends with).
-    integration_preflight_or_die "$file_path"
-    local _int_parent="" _int_prc=0
-    _int_parent=$(parent_rewrite_target "${task_num#t}" "$new_status") || _int_prc=$?
-    [[ $_int_prc -eq 0 && -n "$_int_parent" ]] && integration_preflight_or_die "$_int_parent"
-
-    # ---- Every refusal is above this line; every write is below it. ----
-    # Same rule as the batch path: a refused save leaves labels.txt, the filename
-    # and the task file untouched.
-    if [[ "$labels_edited" == true ]]; then
-        add_labels_csv_to_file "$new_labels"
-        if (( ${#AIT_LABELS_ADDED[@]} > 0 )); then
-            LABELS_VOCAB_DIRTY=true
-        fi
-    fi
-
-    # Handle rename
-    local final_path="$file_path"
-    if [[ -n "$new_name" ]]; then
-        local new_filename="t${task_num}_${new_name}.md"
-        final_path="$TASK_DIR/$new_filename"
-
-        if [[ "$file_path" != "$final_path" ]]; then
-            mv "$file_path" "$final_path"
-            success "Renamed to: $new_filename"
-        fi
-    fi
-
-    # Write updated file (preserve children_to_implement, assigned_to, board fields, issue, folded_tasks)
-    write_task_file "$final_path" "$new_priority" "$new_effort" "$new_deps" \
-        "$new_type" "$new_status" "$new_labels" "$CURRENT_CREATED_AT" "$new_description" \
-        "$CURRENT_CHILDREN_TO_IMPLEMENT" "$CURRENT_ASSIGNED_TO" \
-        "$CURRENT_BOARDCOL" "$CURRENT_BOARDIDX" "$CURRENT_ISSUE" "$CURRENT_FOLDED_TASKS" \
-        "$CURRENT_FOLDED_INTO" "$CURRENT_PULL_REQUEST" "$CURRENT_CONTRIBUTOR" \
-        "$CURRENT_CONTRIBUTOR_EMAIL" "$CURRENT_IMPLEMENTED_WITH" "$CURRENT_FILE_REFERENCES" \
-        "$CURRENT_VERIFIES" "$CURRENT_XDEPS" "$CURRENT_XDEPREPO" \
-        "$new_risk_code_health" "$new_risk_goal_achievement" "$CURRENT_RISK_MITIGATION_TASKS" \
-        "$CURRENT_GATES" "$CURRENT_ALSO_BLOCKS_DEPENDENTS" "$CURRENT_ANCHOR" \
-        "$CURRENT_BOARDGROUP" "$CURRENT_BOARDGROUP_PRESENT" \
-        "$CURRENT_FOLLOWUP_KIND" \
-        "$CURRENT_VERIFICATION_BASELINE" \
-        "$CURRENT_PLAN_APPROVED_AT" \
-        "$CURRENT_PREMISE_BASELINE" \
-        "$CURRENT_INTEGRATION_BRANCH" "$CURRENT_INTEGRATION_BASE" \
-        "$CURRENT_INTEGRATION_TARGET" "$CURRENT_INTEGRATION_LANDING"
-
-    # Handle child task completion
-    if [[ "$new_status" == "Done" ]]; then
-        handle_child_task_completion "$task_num" "$new_status"
-    fi
+    # Save: re-read under the ledger locks, merge three ways, refuse a
+    # conflict before anything is written (interactive_save_locked).
+    IS_MINE_PRIORITY="$new_priority"
+    IS_MINE_EFFORT="$new_effort"
+    IS_MINE_STATUS="$new_status"
+    IS_MINE_TYPE="$new_type"
+    IS_MINE_DEPS="$new_deps"
+    IS_MINE_LABELS="$new_labels"
+    IS_MINE_RISK_CH="$new_risk_code_health"
+    IS_MINE_RISK_GA="$new_risk_goal_achievement"
+    IS_MINE_DESC="$new_description"
+    IS_DESC_EDITED="$desc_edited"
+    IS_NEW_NAME="$new_name"
+    IS_LABELS_EDITED="$labels_edited"
+    interactive_save_locked
+    local final_path="$IS_FINAL_PATH"
+    new_priority="$IS_OUT_PRIORITY"
+    new_effort="$IS_OUT_EFFORT"
+    new_status="$IS_OUT_STATUS"
+    new_type="$IS_OUT_TYPE"
+    new_deps="$IS_OUT_DEPS"
+    new_labels="$IS_OUT_LABELS"
+    new_risk_code_health="$IS_OUT_RISK_CH"
+    new_risk_goal_achievement="$IS_OUT_RISK_GA"
 
     echo ""
     success "Task updated successfully!"
@@ -2089,8 +2549,8 @@ run_interactive_mode() {
             commit_paths+=( "$LABELS_FILE" )
         fi
         local crc=0
-        task_git_commit_scoped "ait: Update task t${task_num}: ${humanized_name}" \
-            "${commit_paths[@]}" || crc=$?
+        update_commit_scoped "ait: Update task t${task_num}: ${humanized_name}" \
+            "$IS_RENAMED_FROM" "${commit_paths[@]}" || crc=$?
         if [[ "$crc" -eq 0 ]]; then
             local commit_hash
             commit_hash=$(task_git rev-parse --short HEAD)
@@ -2139,12 +2599,109 @@ run_batch_mode() {
     # so failing here costs nothing and avoids doing the work first (t1725_2).
     assert_task_data_writable
 
-    # Resolve task file
-    local file_path
-    file_path=$(resolve_task_file "$BATCH_TASK_NUM")
+    # --materialize-active prints exactly one result line on stdout; fd 4 is
+    # that line's channel, and everything else this process writes to stdout
+    # (child-completion messages included) goes to stderr.
+    if [[ "$BATCH_MATERIALIZE_ACTIVE_SET" == true ]]; then
+        exec 4>&1 1>&2
+    fi
+
+    # Resolve task file. --materialize-file names the file the caller resolved
+    # (gate.sh honours TASK_DIR and loose archived files; this script does
+    # not), so the compute, the write and the caller's persist all act on one
+    # file. Only a file this script would resolve itself is "native": a foreign
+    # target gets its tuple and nothing else (no parent bookkeeping).
+    local file_path _target_native=true
+    if [[ -n "$BATCH_MATERIALIZE_FILE" ]]; then
+        file_path="$(materialize_target_or_die "$BATCH_TASK_NUM" "$BATCH_MATERIALIZE_FILE")" || exit 1
+        local _own_path=""
+        _own_path="$( (resolve_task_file "$BATCH_TASK_NUM") 2>/dev/null)" || _own_path=""
+        [[ -n "$_own_path" && "$_own_path" -ef "$file_path" ]] || _target_native=false
+    else
+        file_path=$(resolve_task_file "$BATCH_TASK_NUM")
+    fi
+
+    # Buffer the description input BEFORE taking any lock: `--desc-file -` can
+    # wait on a slow producer, and nothing may hold the ledger locks meanwhile.
+    # A missing file is still refused where it always was, below.
+    local _desc_file_missing=false
+    if [[ -n "$BATCH_DESC_FILE" ]]; then
+        if [[ "$BATCH_DESC_FILE" == "-" ]]; then
+            BATCH_DESC=$(cat)
+        elif [[ -f "$BATCH_DESC_FILE" ]]; then
+            BATCH_DESC=$(cat "$BATCH_DESC_FILE")
+        else
+            _desc_file_missing=true
+        fi
+    fi
+    # Verbatim replacement with nothing: an empty input usually means its
+    # producer failed, and the ordinary fallback (keep the current text) would
+    # report success for a write that did not happen.
+    if [[ "$BATCH_REPLACE_LEDGERS" == true && "$_desc_file_missing" != true && -z "$BATCH_DESC" ]]; then
+        die "--replace-ledgers: the description is empty — refusing to write an empty body; nothing was written"
+    fi
+
+    # From the parse to the write, hold the task's note and gate locks: a note
+    # or gate run appended in between would otherwise be lost to this rewrite.
+    update_ledger_lock "$BATCH_TASK_NUM"
+
+    # The file may have moved (archived, renamed) between the lookup and the
+    # lock; never parse or write a path that is no longer the task's file.
+    [[ -f "$file_path" ]] \
+        || die "task file $file_path is gone (moved or archived before the lock was taken) — nothing was written"
 
     # Parse current values
     parse_yaml_frontmatter "$file_path"
+    update_test_pause
+
+    # --materialize-active: compute the tuple against the file just parsed, in
+    # this locked section, and route the result through the ordinary tuple
+    # flags below. A failed compute drops a stale tuple in the same write.
+    local _mat_result="" _mat_rc=0
+    if [[ "$BATCH_MATERIALIZE_ACTIVE_SET" == true ]]; then
+        # shellcheck source=lib/active_gates.sh
+        source "$SCRIPT_DIR/lib/active_gates.sh"
+        local _mp="$BATCH_MATERIALIZE_PROFILE" _mreason="" _mout=""
+        local _m_active="" _m_filtered="" _m_digest="" _m_name
+        _m_name="$(ait_active_profile_stamp "$_mp")"
+        if [[ ! -f "$_mp" || ! -r "$_mp" ]]; then
+            _mreason=profile_unreadable
+        elif ! _mout="$(ait_active_compute "$file_path" "$_mp")"; then
+            _mreason=compute_failed
+        else
+            _m_active="$(printf '%s\n' "$_mout" | sed -n 's/^ACTIVE://p')"
+            _m_filtered="$(printf '%s\n' "$_mout" | sed -n 's/^FILTERED://p')"
+            _m_digest="$(printf '%s\n' "$_mout" | sed -n 's/^DIGEST://p')"
+            [[ -n "$_m_digest" ]] || _mreason=no_digest
+        fi
+        if [[ -n "$_mreason" ]]; then
+            if ait_active_tuple_present "$file_path"; then
+                BATCH_CLEAR_ACTIVE_GATES=true
+                _mat_result="MATERIALIZE_FAILED:${_mreason}|cleared"
+                _mat_rc=3
+            else
+                update_ledger_unlock
+                printf 'MATERIALIZE_FAILED:%s|absent\n' "$_mreason" >&4
+                exit 3
+            fi
+        elif ait_active_tuple_matches "$file_path" "$_m_active" "$_m_filtered" \
+                "$_m_name" "$_m_digest"; then
+            # Identical persisted tuple: no rewrite, no updated_at bump.
+            update_ledger_unlock
+            printf 'MATERIALIZE:NOOP|%s\n' "$_m_active" >&4
+            return 0
+        else
+            BATCH_ACTIVE_GATES="$_m_active"
+            BATCH_ACTIVE_GATES_FILTERED="$_m_filtered"
+            BATCH_ACTIVE_GATES_PROFILE="$_m_name"
+            BATCH_ACTIVE_GATES_DIGEST="$_m_digest"
+            BATCH_ACTIVE_GATES_SET=true
+            BATCH_ACTIVE_GATES_FILTERED_SET=true
+            BATCH_ACTIVE_GATES_PROFILE_SET=true
+            BATCH_ACTIVE_GATES_DIGEST_SET=true
+            _mat_result="MATERIALIZE:WRITTEN|${_m_active}"
+        fi
+    fi
 
     # Integration preflight (t2510_1), before ANY side effect (label
     # registration, rename, the task write, the parent rewrite): every file this
@@ -2165,9 +2722,21 @@ run_batch_mode() {
         _int_needs_parser="--interprets"
     fi
     integration_preflight_or_die "$file_path" $_int_needs_parser --capture
-    local _int_parent="" _int_prc=0
-    _int_parent=$(parent_rewrite_target "$BATCH_TASK_NUM" "$(batch_resulting_status)") || _int_prc=$?
-    [[ $_int_prc -eq 0 && -n "$_int_parent" ]] && integration_preflight_or_die "$_int_parent"
+    # A completing child rewrites its parent too: hold the parent's pair
+    # (child before parent) before anything is written. Decided from the id
+    # and the resulting status alone, never from whether a parent file exists
+    # now: the completion step looks the parent up again, later, and must find
+    # it locked whatever appeared meanwhile. The parent is looked up and
+    # preflighted only under that lock (as the interactive save does), so the
+    # file checked is the file rewritten; a foreign --materialize-file target
+    # has no parent here at all.
+    if [[ "$_target_native" == true ]] \
+            && child_completion_due "$BATCH_TASK_NUM" "$(batch_resulting_status)"; then
+        update_ledger_extend "${BATCH_TASK_NUM%%_*}"
+        local _int_parent="" _int_prc=0
+        _int_parent=$(parent_rewrite_target "$BATCH_TASK_NUM" "$(batch_resulting_status)") || _int_prc=$?
+        [[ $_int_prc -eq 0 && -n "$_int_parent" ]] && integration_preflight_or_die "$_int_parent"
+    fi
 
     # Check that at least one update is specified
     local has_update=false
@@ -2256,14 +2825,9 @@ run_batch_mode() {
         validate_task_type "$BATCH_TYPE"
     fi
 
-    # Handle description from file
-    if [[ -n "$BATCH_DESC_FILE" ]]; then
-        if [[ "$BATCH_DESC_FILE" == "-" ]]; then
-            BATCH_DESC=$(cat)
-        else
-            [[ -f "$BATCH_DESC_FILE" ]] || die "Description file not found: $BATCH_DESC_FILE"
-            BATCH_DESC=$(cat "$BATCH_DESC_FILE")
-        fi
+    # Description from file: read before the locks were taken (above).
+    if [[ "$_desc_file_missing" == true ]]; then
+        die "Description file not found: $BATCH_DESC_FILE"
     fi
 
     # Apply updates (use current value if not specified)
@@ -2332,6 +2896,15 @@ run_batch_mode() {
     local new_type="${BATCH_TYPE:-$CURRENT_TYPE}"
     local new_deps="${BATCH_DEPS:-$CURRENT_DEPS}"
     local new_description="${BATCH_DESC:-$CURRENT_DESCRIPTION}"
+    # Keep the live ledgers read under the locks, whatever copy (if any) the
+    # supplied description carries. Before --validate-only returns, so a call
+    # that cannot do this is refused identically in both modes.
+    if [[ -n "$BATCH_DESC" && "$BATCH_REPLACE_LEDGERS" != true ]]; then
+        ledger_batch_splice "$BATCH_DESC" "$CURRENT_DESCRIPTION"
+        [[ "$LEDGER_OK" == true ]] \
+            || die "$(foreign_live_message "$LEDGER_RESULT" "'## Inbox' or '## Gate Runs'"), or pass --replace-ledgers to write the description verbatim. Nothing was written."
+        new_description="$LEDGER_RESULT"
+    fi
 
     # Special handling: if --deps was passed, use BATCH_DEPS even if empty
     if [[ "$BATCH_DEPS_SET" == true ]]; then
@@ -2600,6 +3173,7 @@ run_batch_mode() {
     # --validate-only stops exactly here: every check has passed and nothing has
     # been written, so the same call without the flag would be accepted.
     if [[ "$BATCH_VALIDATE_ONLY" == true ]]; then
+        update_ledger_unlock
         return 0
     fi
     # A refused call must leave labels.txt, the filename and the task untouched,
@@ -2619,7 +3193,7 @@ run_batch_mode() {
     fi
 
     # Handle rename
-    local final_path="$file_path"
+    local final_path="$file_path" renamed_from=""
     if [[ -n "$sanitized_name" ]]; then
         local new_filename="t${BATCH_TASK_NUM}_${sanitized_name}.md"
         local parent_dir
@@ -2628,6 +3202,7 @@ run_batch_mode() {
 
         if [[ "$file_path" != "$final_path" ]]; then
             mv "$file_path" "$final_path"
+            renamed_from="$file_path"
         fi
     fi
 
@@ -2648,9 +3223,20 @@ run_batch_mode() {
         "$new_integration_branch" "$new_integration_base" \
         "$new_integration_target" "$new_integration_landing"
 
-    # Handle child task completion (update parent if needed)
-    if [[ "$new_status" == "Done" ]]; then
+    # Handle child task completion (update parent if needed). A foreign
+    # --materialize-file target (another task tree, or a loose archived file)
+    # gets its tuple only.
+    if [[ "$new_status" == "Done" && "$_target_native" == true ]]; then
         handle_child_task_completion "$BATCH_TASK_NUM" "$new_status"
+    fi
+
+    # Every write is done: release before any commit, as the appenders do.
+    update_ledger_unlock
+
+    if [[ -n "$_mat_result" ]]; then
+        printf '%s\n' "$_mat_result" >&4
+        [[ $_mat_rc -eq 0 ]] || exit "$_mat_rc"
+        return 0
     fi
 
     # Git commit if requested
@@ -2666,8 +3252,8 @@ run_batch_mode() {
             commit_paths+=( "$LABELS_FILE" )
         fi
         local crc=0
-        task_git_commit_scoped "ait: Update task t${BATCH_TASK_NUM}: ${humanized_name}" \
-            "${commit_paths[@]}" || crc=$?
+        update_commit_scoped "ait: Update task t${BATCH_TASK_NUM}: ${humanized_name}" \
+            "$renamed_from" "${commit_paths[@]}" || crc=$?
         if [[ "$crc" -eq 2 ]]; then
             warn "nothing to commit for t${BATCH_TASK_NUM}"
         elif [[ "$crc" -ne 0 ]]; then
@@ -2932,6 +3518,29 @@ main() {
     # so a partial invocation can never persist a mixed tuple.
     validate_active_tuple_flags
 
+    if [[ "$BATCH_REPLACE_LEDGERS" == true ]]; then
+        [[ "$BATCH_MODE" == true ]] || die "--replace-ledgers requires --batch"
+        [[ -n "$BATCH_DESC" || -n "$BATCH_DESC_FILE" ]] \
+            || die "--replace-ledgers requires --description or --desc-file"
+    fi
+    if [[ "$BATCH_MATERIALIZE_ACTIVE_SET" == true ]]; then
+        [[ "$BATCH_MODE" == true ]] || die "--materialize-active requires --batch"
+        [[ -n "$BATCH_MATERIALIZE_PROFILE" ]] || die "--materialize-active requires a profile path"
+        # An operation of its own: the only other arguments are the task id
+        # and the output flags.
+        local _ma_a _ma_skip=false
+        for _ma_a in "${ORIGINAL_ARGS[@]}"; do
+            if [[ "$_ma_skip" == true ]]; then _ma_skip=false; continue; fi
+            case "$_ma_a" in
+                --batch|--silent) ;;
+                --materialize-active|--materialize-file) _ma_skip=true ;;
+                -*) die "--materialize-active cannot be combined with $_ma_a" ;;
+            esac
+        done
+    elif [[ -n "$BATCH_MATERIALIZE_FILE" ]]; then
+        die "--materialize-file requires --materialize-active"
+    fi
+
     # Normalize + validate --anchor (topic group key): strip an optional leading
     # t, assert the id shape, and confirm the target exists. An empty value
     # (--anchor "") clears the field and skips validation. Mirrors create.sh.
@@ -2998,4 +3607,8 @@ main() {
     fi
 }
 
-main "$@"
+# Executed, not sourced: tests source this file to drive interactive_save_locked
+# directly.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi

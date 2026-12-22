@@ -365,7 +365,9 @@ assert_eq "write_task_file call-site count is unchanged" "3" "$call_sites"
 # `$CURRENT_TYPE` unchanged, so it cannot introduce a violation, and dying there
 # would block an unrelated parent update on a task whose pair was already
 # inconsistent from a hand edit ("enforce at the write seams, tolerate at read").
-type_changing="$(grep -cE '^[[:space:]]+"\$new_type" ' "$UPD_SRC")"
+# The interactive save writes the merged type, "$IS_OUT_TYPE"
+# (interactive_save_locked); the batch path writes "$new_type".
+type_changing="$(grep -cE '^[[:space:]]+"\$(new_type|IS_OUT_TYPE)" ' "$UPD_SRC")"
 enforced="$(grep -cE '^[[:space:]]*enforce_manual_verification_kind_invariant ' "$UPD_SRC")"
 assert_eq "every type-changing write path enforces the MV invariant" \
     "$type_changing" "$enforced"
@@ -374,8 +376,8 @@ assert_eq "there are still two type-changing write paths (batch + interactive)" 
 
 # The interactive enforcement must sit BEFORE its write, not after it -- a check
 # that runs post-write would let the forbidden pair reach disk.
-interactive_check="$(grep -nE '^[[:space:]]*enforce_manual_verification_kind_invariant "\$new_type" "\$CURRENT_FOLLOWUP_KIND"' "$UPD_SRC" | cut -d: -f1)"
-interactive_write="$(grep -nE '^[[:space:]]+"\$new_type" ' "$UPD_SRC" | head -n1 | cut -d: -f1)"
+interactive_check="$(grep -nE '^[[:space:]]*enforce_manual_verification_kind_invariant "\$IS_OUT_TYPE" "\$CURRENT_FOLLOWUP_KIND"' "$UPD_SRC" | cut -d: -f1)"
+interactive_write="$(grep -nE '^[[:space:]]+"\$IS_OUT_TYPE" ' "$UPD_SRC" | head -n1 | cut -d: -f1)"
 TOTAL=$((TOTAL + 1))
 if [[ -n "$interactive_check" && -n "$interactive_write" \
    && "$interactive_check" -lt "$interactive_write" ]]; then

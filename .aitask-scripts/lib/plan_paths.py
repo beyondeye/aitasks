@@ -170,6 +170,15 @@ def split_task_framework_sections(body: str) -> "tuple[str, str]":
     between runs that were not adjacent, so the gate and note parsers read the
     same records from it as from the whole body.
     """
+    lines, picks = _framework_picks(body)
+    declared = "".join(line for line, pick in zip(lines, picks) if not pick)
+    return declared, _join_runs(lines, picks)
+
+
+def _framework_picks(body: str) -> "tuple[list[str], list[bool]]":
+    """The partition itself: the body's lines (ends kept) and, per line,
+    whether it is framework text. Shared by `split_task_framework_sections`
+    and `_canonical_declared`, so the two can never disagree on a line."""
     import ledger_block
     header_re = _framework_header_re()
     lines = body.splitlines(keepends=True)
@@ -184,8 +193,7 @@ def split_task_framework_sections(body: str) -> "tuple[str, str]":
         elif ledger_block.SECTION_HEADER_RE.match(content):
             in_section = False
         picks.append(in_section or in_block[idx] or content == separator)
-    declared = "".join(line for line, pick in zip(lines, picks) if not pick)
-    return declared, _join_runs(lines, picks)
+    return lines, picks
 
 
 def _join_runs(lines, picks) -> str:
@@ -554,6 +562,198 @@ def main(argv) -> int:
     sys.stdout.write("".join(
         f"{cls}\t{tok}\n" for cls, tok in classify_all(tokens, tracked, dirs)))
     return 0
+
+
+
+# --- Live-ledger preservation for whole-body rewrites ------------------------
+#
+# aitask_update.sh rewrites a task file from a description it was handed (or
+# read earlier). The live ledgers -- '## Inbox', '## Gate Runs' and any loose
+# ledger block -- are appended by other writers under the task's note/gate
+# locks, so the copy inside a handed-in description can be stale. These helpers
+# let the writer keep the on-disk live part, read under those same locks.
+# '## Folded History' is inert reference text that the fold builds, so it
+# follows the caller's description.
+
+
+def _norm_part(text: str) -> str:
+    """Comparison form of a LIVE part: blank-line runs collapsed to one blank
+    line, and blank lines at both ends dropped.
+
+    Used only to decide whether two live parts carry the same records (then a
+    splice keeps the new text verbatim). Never used for declared text, where
+    a blank line is content (`_canonical_declared`). Comparison only: nothing
+    is ever written in this form.
+    """
+    out: list[str] = []
+    blank = False
+    for line in text.splitlines():
+        if line.strip():
+            if blank and out:
+                out.append("")
+            out.append(line)
+            blank = False
+        else:
+            blank = True
+    return "\n".join(out)
+
+
+def _strip_ends(text: str) -> str:
+    """`text` without blank lines at either end; every inner line exact."""
+    lines = text.splitlines()
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    return "\n".join(lines)
+
+
+def _canonical_declared(body: str) -> str:
+    """Comparison form of a body's declared text, normalized ONLY where
+    framework text was cut out and at the ends.
+
+    Adding a ledger section or record leaves blank lines where it sits: the
+    first ledger section turns 'Task description' into 'Task description\\n\\n',
+    and a section inserted between two declared runs adds blank lines between
+    them. So the blank lines on both sides of each cut are reduced to one, and
+    those at the ends are dropped. Every other line -- a blank line inside a
+    code example included -- is compared exactly, so another writer's edit of
+    declared text is never mistaken for a ledger append.
+    """
+    lines, picks = _framework_picks(body)
+    out: "list[str]" = []
+    after_cut = False
+    for line, pick in zip(lines, picks):
+        if pick:
+            after_cut = True
+            continue
+        content = (line.splitlines() or [""])[0]
+        if after_cut:
+            if not content.strip():
+                continue
+            while out and not out[-1].strip():
+                out.pop()
+            if out:
+                out.append("")
+            after_cut = False
+        out.append(content)
+    return _strip_ends("\n".join(out))
+
+
+def split_live_ledgers(body: str) -> "tuple[str, str, str]":
+    """Partition a task body into (declared, history, live).
+
+    `declared` and the framework part come from
+    `split_task_framework_sections`; the framework part is then split by
+    `split_folded_history` into inert `## Folded History` text and the live
+    sections and records, exactly as `aitask_fold_content.sh` splits them.
+    """
+    declared, framework = split_task_framework_sections(body)
+    history, live = split_folded_history(framework)
+    return declared, history, live
+
+
+def nonlive_equal(a: str, b: str) -> bool:
+    """Whether two bodies carry the same text outside their live ledgers.
+
+    The interactive save asks this of the session's base description and the
+    description on disk now: equal means another writer only appended ledger
+    records meanwhile, so an edit made in the session can be kept and the
+    on-disk ledgers spliced in. Declared text is compared exactly except for
+    the blank lines next to a cut-out ledger (`_canonical_declared`); the inert
+    history except for blank lines at its ends.
+    """
+    if _canonical_declared(a) != _canonical_declared(b):
+        return False
+    _, ha, _ = split_live_ledgers(a)
+    _, hb, _ = split_live_ledgers(b)
+    return _strip_ends(ha) == _strip_ends(hb)
+
+
+def _splice_parts(new: str, new_parts, cur_live: str) -> str:
+    """`new` with its live-ledger part replaced by `cur_live`; `new_parts` is
+    `split_live_ledgers(new)`.
+
+    When the two live parts already agree (in `_norm_part` form) `new` is
+    returned VERBATIM, so a write with nothing to repair changes no byte --
+    fold output included. Otherwise the result is new's declared text, then
+    new's folded history, then the current live part, joined by single blank
+    lines: the order `aitask_fold_content.sh` assembles, with the live part
+    kept terminal because both gate-append paths append at end of file.
+    """
+    new_decl, new_hist, new_live = new_parts
+    if _norm_part(new_live) == _norm_part(cur_live):
+        return new
+    parts = [p.strip("\n") for p in (new_decl, new_hist, cur_live)]
+    return "\n\n".join(p for p in parts if p.strip()) + "\n"
+
+
+def editable_part(body: str) -> str:
+    """The part of a body a person edits: its declared text only.
+
+    The interactive description editor is given this. Everything framework --
+    the live ledgers and the inert `## Folded History` text -- is left out and
+    kept from disk at save time (`compose_edit`), because a section runs to the
+    next `##` heading: text typed after either kind of section would otherwise
+    become part of it (a ledger record to drop, or history no declared-text
+    reader sees). With no framework part the body is returned verbatim.
+    """
+    declared, history, live = split_live_ledgers(body)
+    if not (history.strip() or live.strip()):
+        return body
+    kept = declared.strip("\n")
+    return kept + "\n" if kept.strip() else ""
+
+
+def _foreign_lines(new_part: str, cur_part: str) -> "list[str]":
+    """Lines of `new_part` that `cur_part` does not hold (blank lines and the
+    run separator ignored). Framework text only grows -- ledger records are
+    appended, history is written by the fold -- so a stale copy holds no line
+    the current file lacks, and a missing line is text the caller added."""
+    separator = FRAMEWORK_RUN_SEPARATOR.rstrip("\n")
+    have = {ln.rstrip() for ln in cur_part.splitlines()}
+    out: "list[str]" = []
+    for ln in new_part.splitlines():
+        key = ln.rstrip()
+        if key and key != separator and key not in have:
+            out.append(ln)
+    return out
+
+
+def batch_splice(new: str, current: str) -> "tuple[bool, str]":
+    """One pass for a batch description replacement.
+
+    -> (False, first foreign line) when `new` carries live-section text the
+    file does not hold (typically prose after a ledger section, which the
+    partition reads as part of that section); otherwise (True, the splice of
+    `_splice_parts`).
+    """
+    new_parts = split_live_ledgers(new)
+    _, _, cur_live = split_live_ledgers(current)
+    foreign = _foreign_lines(new_parts[2], cur_live)
+    if foreign:
+        return False, foreign[0]
+    return True, _splice_parts(new, new_parts, cur_live)
+
+
+def compose_edit(edited: str, current: str) -> "tuple[bool, str]":
+    """One pass for an interactive edit of `editable_part(...)`.
+
+    -> (False, first foreign line) when the edit carries framework text (a
+    typed `## Inbox`/`## Gate Runs`/`## Folded History` section, or a record)
+    that the file does not hold; otherwise (True, body): the edited declared
+    text, then the file's own history, then its live part -- or the edit
+    verbatim when neither side has any framework text.
+    """
+    new_decl, new_hist, new_live = split_live_ledgers(edited)
+    _, cur_hist, cur_live = split_live_ledgers(current)
+    foreign = _foreign_lines(new_hist + "\n" + new_live, cur_hist + "\n" + cur_live)
+    if foreign:
+        return False, foreign[0]
+    if not (cur_hist.strip() or cur_live.strip() or new_hist.strip() or new_live.strip()):
+        return True, edited
+    parts = [p.strip("\n") for p in (new_decl, cur_hist, cur_live)]
+    return True, "\n\n".join(p for p in parts if p.strip()) + "\n"
 
 
 if __name__ == "__main__":

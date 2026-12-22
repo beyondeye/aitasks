@@ -714,10 +714,11 @@ assert_eq "...keeping the declaration" "$DECL3" "$(int_lines "$R/aitasks/t104_do
 # Interactive mode is exercised end to end, through a scripted menu, by
 # tests/test_update_refusal_writes_nothing.sh. Pin the ordering structurally
 # too: the SAVE-TIME preflight (task, then the parent the final status would
-# rewrite) precedes the label registration and the rename.
-RIM="$(sed -n '/^run_interactive_mode()/,/^}/p' "$PROJECT_DIR/.aitask-scripts/aitask_update.sh")"
+# rewrite) precedes the label registration and the rename. The save itself runs
+# in interactive_save_locked, on the values the three-way merge produced.
+RIM="$(sed -n '/^interactive_save_locked()/,/^}/p' "$PROJECT_DIR/.aitask-scripts/aitask_update.sh")"
 pre_ln="$(grep -n 'integration_preflight_or_die "\$file_path"' <<<"$RIM" | tail -1 | cut -d: -f1)"
-par_ln="$(grep -n 'parent_rewrite_target "\${task_num#t}" "\$new_status"' <<<"$RIM" | head -1 | cut -d: -f1)"
+par_ln="$(grep -n 'parent_rewrite_target "\$task_num" "\$IS_OUT_STATUS"' <<<"$RIM" | head -1 | cut -d: -f1)"
 lab_ln="$(grep -nE '^[[:space:]]*add_labels_csv_to_file "' <<<"$RIM" | head -1 | cut -d: -f1)"
 mv_ln="$(grep -n 'mv "\$file_path"' <<<"$RIM" | head -1 | cut -d: -f1)"
 assert_eq "interactive: the save-time preflight precedes label registration" "yes" \
@@ -727,7 +728,7 @@ assert_eq "interactive: the save-time preflight precedes the rename" "yes" \
 assert_eq "interactive: the parent is checked for the FINAL status, before label registration" "yes" \
     "$( [[ -n "$par_ln" && -n "$lab_ln" && $par_ln -lt $lab_ln ]] && echo yes || echo no)"
 assert_not_contains "interactive: no hypothetical-Done parent check" \
-    'parent_rewrite_target "${task_num#t}" Done' "$RIM"
+    'parent_rewrite_target "$task_num" Done' "$RIM"
 
 # YAML-only line breaks (preview on, PyYAML available).
 n=200

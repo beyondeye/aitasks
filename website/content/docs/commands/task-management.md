@@ -215,9 +215,9 @@ Update task metadata fields interactively or in batch mode. Supports parent and 
    - **priority/effort/status/issue_type** — fzf selection from valid values
    - **dependencies** — fzf multi-select from all tasks (excluding current), with "Clear all dependencies" option
    - **labels** — Iterative fzf loop: select existing label, add new label (sanitized), clear all, or done
-   - **description** — Shows current text, then offers "Open in editor" ($EDITOR with GUI editor support for VS Code, Sublime, etc.) or "Skip"
+   - **description** — Shows current text, then offers "Open in editor" ($EDITOR with GUI editor support for VS Code, Sublime, etc.) or "Skip". The task's notes, gate runs and folded history are not shown or edited here; they are kept as they are on disk
    - **rename** — Text entry for new name (sanitized), displays preview of new filename
-4. **Save** — Select "Done" to write changes. "Exit" discards all changes
+4. **Save** — Select "Done" to write changes. "Exit" discards all changes. The save re-reads the task first, so notes, gate runs and other changes made while the menu was open are kept. If a field you edited was also changed on disk to a different value meanwhile, the save is refused and nothing is written. Whenever a save is refused after you edited the description, your edited text is kept in a temporary file whose path the refusal prints
 5. **Git commit** — Prompted Y/n to commit
 
 **Batch mode** (for automation):
@@ -241,8 +241,9 @@ ait update --batch 10 --remove-child t10_1      # Remove child from parent
 | `--labels, -l LABELS` | Labels (comma-separated, replaces all) |
 | `--add-label LABEL` | Add a single label (repeatable) |
 | `--remove-label LABEL` | Remove a single label (repeatable) |
-| `--description, -d DESC` | Replace description text |
-| `--desc-file FILE` | Read description from file (use `-` for stdin) |
+| `--description, -d DESC` | Replace description text. The task's `## Inbox` notes and `## Gate Runs` records are kept as they are on disk. A section runs to the next `##` heading, so if the text has lines after one of those sections that the task file does not hold, the update is refused and nothing is written: put those lines above the sections, or use `--replace-ledgers` |
+| `--desc-file FILE` | Read description from file (use `-` for stdin). Notes and gate runs are kept the same way |
+| `--replace-ledgers` | With `--description` or `--desc-file`: write the text as given, notes and gate runs included, instead of keeping the ones on disk. Trailing blank lines of a `--desc-file` input are dropped. An empty text is refused |
 | `--name, -n NAME` | Rename task (changes filename) |
 | `--assigned-to, -a EMAIL` | Assignee email (use `""` to clear) |
 | `--issue URL` | Issue tracker URL (use `""` to clear) |
@@ -272,6 +273,7 @@ ait update --batch 10 --remove-child t10_1      # Remove child from parent
 - Auto-updates `updated_at` timestamp on every write
 - Child task format: use `10_1` or `t10_1` to target child tasks
 - When a child task is set to Done, automatically removes it from parent's `children_to_implement` and warns when all children are complete
+- An update waits while another write to the same task is in progress, such as a note, a gate record or another update. When it also rewrites the parent, it waits for the parent the same way. If a task stays busy for about 6 seconds, the update stops with an error and changes nothing
 - Parent tasks cannot be set to Done while `children_to_implement` is non-empty
 - A refused update changes nothing: not the task file, not its filename, and not `labels.txt` (a new label is only registered when the update is written)
 - The update is refused when the frontmatter holds a key it could not keep when it saves the file, such as a quoted or escaped key name (`"priority": low`), a space before the colon, or a key-like line inside another field's multi-line quoted value. The error names the keys involved; rewrite them as plain `key: value` lines

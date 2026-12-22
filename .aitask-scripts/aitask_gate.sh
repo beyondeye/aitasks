@@ -557,7 +557,7 @@ _cmd_append_guarded() {
 
     assert_task_data_writable
 
-    local key="${task_id//\//_}"
+    local key; key="$(ait_ledger_task_key "$task_id")"
     acquire_gate_lock "$key"
     trap 'ait_ledger_lock_exit_trap' EXIT
     ait_archive_rearm_exit_trap
@@ -689,7 +689,7 @@ cmd_append() {
     # take a mutex it is about to abandon (t1725_2).
     assert_task_data_writable
 
-    local key="${task_id//\//_}"
+    local key; key="$(ait_ledger_task_key "$task_id")"
     acquire_gate_lock "$key"
     trap 'ait_ledger_lock_exit_trap' EXIT
     ait_archive_rearm_exit_trap
@@ -1458,23 +1458,16 @@ _mv_allowlist_csv() {
 # Derive the provenance stamp from a profile path: the path under .../profiles/
 # without the extension (`fast`, `local/fast`); basename for out-of-tree paths.
 _profile_stamp_name() {
-    local p="$1" name
-    case "$p" in
-        *"/profiles/"*) name="${p##*/profiles/}" ;;
-        *) name="$(basename "$p")" ;;
-    esac
-    name="${name%.yaml}"
-    name="${name%.yml}"
-    printf '%s' "$name"
+    _load_active_gates_lib
+    ait_active_profile_stamp "$1"
 }
 
-# Single compute path shared by materialize-active and active-gates-status so
-# freshness comparison applies the identical rule (incl. the t1156
-# manual-verification allowlist, sourced ONCE from task_utils.sh). Delegates to
-# lib/gate_ledger.py — the only full-compute implementation. Output:
-# ACTIVE:<csv> / FILTERED:<csv> / DIGEST:<digest>.
-cmd_compute_active() {  # internal: <task-file> <profile-file>
-    delegate_python compute-active "$1" "$2" "$(_mv_allowlist_csv)"
+# lib/active_gates.sh holds the profile-stamp rule shared with
+# aitask_update.sh's --materialize-active, which also computes the tuple there.
+# Sourced lazily, like registry_lock.sh: only the active-gates verbs need it.
+_load_active_gates_lib() {
+    # shellcheck source=lib/active_gates.sh
+    source "$SCRIPT_DIR/lib/active_gates.sh"
 }
 
 # materialize-active: action verb (t635_33). Computes the task's active-gates
@@ -1492,8 +1485,10 @@ cmd_compute_active() {  # internal: <task-file> <profile-file>
 # workflow (over-blocking on a fast→default switch, under-enforcing on the
 # reverse). After a failed re-derivation the raw `gates:` fallback must truly
 # govern, exactly as the caller is told. The whole read-compute-write
-# transaction runs under the per-task gate mutex, so it can never interleave
-# with a concurrent append.
+# transaction runs in aitask_update.sh --materialize-active, under the note and
+# gate locks that process owns, so it can never interleave with a concurrent
+# note or gate append. When that writer reports no result, the state is
+# reported as unconfirmed and nothing is cleared from here.
 # Early "no verifier" warning (t635_34). Fires at CLAIM time for a gate that is
 # in the task's ENFORCED active set but that no path can ever satisfy — so the
 # user learns at pick time instead of discovering it when archival blocks with
@@ -1542,58 +1537,6 @@ cmd_materialize_active() {
     [[ -z "$profile" ]] && \
         die "materialize-active: no profile given — nothing written (raw gates: fallback governs)"
 
-    local profile_name
-    profile_name="$(_profile_stamp_name "$profile")"
-
-    local key="${task_id//\//_}"
-    acquire_gate_lock "$key"
-    trap 'ait_ledger_lock_exit_trap' EXIT
-    ait_archive_rearm_exit_trap
-
-    # Hard-fail helper for the profiled path: a re-derivation that cannot
-    # complete must not leave a stale snapshot governing — drop the tuple
-    # (grouped deletion) so the raw-gates fallback truly applies, and report
-    # HONESTLY both whether the clear succeeded and which state now governs
-    # (a failed clear leaves the OLD tuple authoritative — its profileless
-    # digest halves still validate — so claiming the fallback governs there
-    # would be self-contradictory). The raw fallback is only the declared
-    # intent, NOT the current profile's defaults — the caller (task-workflow
-    # Step 4) must therefore ABORT the pick on this exit, not continue with
-    # potentially under-enforced state.
-    _materialize_fail() {
-        local state="no prior tuple present; raw gates: fallback governs"
-        if _yaml_has_key "$file" active_gates; then
-            if "$SCRIPT_DIR/aitask_update.sh" --batch "$task_id" --clear-active-gates \
-                    --silent >/dev/null 2>&1; then
-                state="stale tuple cleared; raw gates: fallback governs"
-            else
-                state="WARNING: stale tuple could NOT be cleared — the outdated tuple may still govern; clear it (aitask_update.sh --batch $task_id --clear-active-gates) before relying on enforcement"
-            fi
-        fi
-        # About to die anyway: a release failure already warned, and the die
-        # status must carry THIS message, so don't let set -e cut in early.
-        release_gate_lock || true
-        trap - EXIT
-        ait_archive_rearm_exit_trap
-        die "materialize-active: $1 — $state"
-    }
-
-    if [[ ! -f "$profile" || ! -r "$profile" ]]; then
-        _materialize_fail "profile not a readable file: $profile"
-    fi
-
-    local out
-    if ! out="$(cmd_compute_active "$file" "$profile")"; then
-        _materialize_fail "compute failed (python unavailable or invalid profile?)"
-    fi
-    local active filtered digest
-    active="$(printf '%s\n' "$out" | sed -n 's/^ACTIVE://p')"
-    filtered="$(printf '%s\n' "$out" | sed -n 's/^FILTERED://p')"
-    digest="$(printf '%s\n' "$out" | sed -n 's/^DIGEST://p')"
-    if [[ -z "$digest" ]]; then
-        _materialize_fail "compute produced no digest"
-    fi
-
     # Path-scoped persistence, shared by the write path and the NOOP repair
     # below. The tuple is already durable in the task FILE (the local
     # enforcement source of truth); the commit is what makes it visible to
@@ -1625,23 +1568,66 @@ cmd_materialize_active() {
         } >/dev/null 2>&1
     }
 
-    # Idempotence: identical persisted tuple → no rewrite, no updated_at bump.
-    # Persistence is still VERIFIED/repaired: a previous invocation may have
-    # written the tuple but failed its commit (e.g. transient index lock), and
-    # an unchanged re-pick must heal that pending state, not skip past it.
-    if _yaml_has_key "$file" active_gates \
-        && [[ "$(_yaml_list_csv "$file" active_gates)" == "$active" ]] \
-        && [[ "$(_yaml_list_csv "$file" active_gates_filtered)" == "$filtered" ]] \
-        && [[ "$(read_yaml_field "$file" active_gates_profile)" == "$profile_name" ]] \
-        && [[ "$(read_yaml_field "$file" active_gates_digest)" == "$digest" ]]; then
-        release_gate_lock_checked
-        trap - EXIT
-        ait_archive_rearm_exit_trap
-        # Also warn on the unchanged path: re-picking an in-flight task is the
-        # COMMON case, and a warning that only fired on the first
-        # materialization would be invisible for exactly the tasks that have
-        # been sitting blocked (t635_34).
-        _warn_unverifiable_active "$active"
+    # The read-compute-write runs in the WRITER, under the note and gate locks
+    # that process acquires and owns itself. This verb holds no lock: a lock
+    # held here while a child process wrote under it would be recorded under
+    # this pid, and reclaimed as stale if this process died mid-write.
+    # The writer prints exactly one result line on stdout; its diagnostics
+    # (lock exhaustion included) reach stderr unchanged. It is handed the file
+    # resolved here ($TASK_DIR honoured, loose archived files included), so the
+    # compute, the write and the persist below all act on that one file.
+    local res="" urc=0
+    res="$("$SCRIPT_DIR/aitask_update.sh" --batch "$task_id" \
+        --materialize-active "$profile" --materialize-file "$file")" || urc=$?
+
+    local verdict="${res%%|*}" active="${res#*|}"
+    case "$res" in
+        "MATERIALIZE:NOOP|"*|"MATERIALIZE:WRITTEN|"*)
+            if [[ $urc -ne 0 || "$res" == *$'\n'* ]]; then
+                verdict=""
+            fi
+            ;;
+        "MATERIALIZE_FAILED:"*"|"*)
+            # Today's messages, mapped 1:1 from the writer's codes. The writer
+            # already performed (or did not need) the stale-tuple clear INSIDE
+            # its transaction; nothing is written from here.
+            local reason="${verdict#MATERIALIZE_FAILED:}" state_code="$active"
+            local why="" state=""
+            case "$reason" in
+                profile_unreadable) why="profile not a readable file: $profile" ;;
+                compute_failed)     why="compute failed (python unavailable or invalid profile?)" ;;
+                no_digest)          why="compute produced no digest" ;;
+            esac
+            case "$state_code" in
+                absent)  state="no prior tuple present; raw gates: fallback governs" ;;
+                cleared) state="stale tuple cleared; raw gates: fallback governs" ;;
+            esac
+            if [[ -n "$why" && -n "$state" && "$res" != *$'\n'* ]]; then
+                die "materialize-active: $why — $state"
+            fi
+            verdict=""
+            ;;
+        *) verdict="" ;;
+    esac
+    if [[ -z "$verdict" ]]; then
+        # No confirmed result: the writer could not take its locks, refused,
+        # or died mid-write. Nothing is retried or cleared from here — a clear
+        # outside the writer's transaction could undo a concurrent successful
+        # materialization — so the state is reported as unknown.
+        die "materialize-active: tuple write failed — WARNING: materialization did not complete and no stale-tuple clear was confirmed — the existing tuple (if any) may still govern; re-run materialize-active before relying on enforcement"
+    fi
+
+    # Also warn on the unchanged path: re-picking an in-flight task is the
+    # COMMON case, and a warning that only fired on the first materialization
+    # would be invisible for exactly the tasks that have been sitting blocked
+    # (t635_34).
+    _warn_unverifiable_active "$active"
+
+    if [[ "$verdict" == "MATERIALIZE:NOOP" ]]; then
+        # Idempotent: an identical persisted tuple was not rewritten. Its
+        # persistence is still VERIFIED/repaired: a previous invocation may
+        # have written the tuple but failed its commit (e.g. transient index
+        # lock), and an unchanged re-pick must heal that pending state.
         if _persist_task_file; then
             echo "NOOP:unchanged"
         else
@@ -1650,21 +1636,6 @@ cmd_materialize_active() {
         fi
         return 0
     fi
-
-    if ! "$SCRIPT_DIR/aitask_update.sh" --batch "$task_id" \
-            --active-gates "$active" \
-            --active-gates-filtered "$filtered" \
-            --active-gates-profile "$profile_name" \
-            --active-gates-digest "$digest" \
-            --silent >/dev/null; then
-        _materialize_fail "tuple write failed"
-    fi
-
-    release_gate_lock_checked
-    trap - EXIT
-    ait_archive_rearm_exit_trap
-
-    _warn_unverifiable_active "$active"
 
     local status_word="MATERIALIZED"
     if ! _persist_task_file; then
@@ -1804,7 +1775,7 @@ cmd_begin_procedure() {
     # racing dispatches each see "no live run" and each open one. _gate_append_locked
     # exists for exactly this: the mkdir lock is not reentrant, so calling
     # cmd_append here would deadlock against our own hold.
-    local key="${task_id//\//_}"
+    local key; key="$(ait_ledger_task_key "$task_id")"
     acquire_gate_lock "$key"
     trap 'ait_ledger_lock_exit_trap' EXIT
     ait_archive_rearm_exit_trap

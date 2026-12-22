@@ -192,13 +192,33 @@ assert_eq "update: the body survived" "1" "$u_body"
 
 # The pre-fix code had no $TMPDIR dependency here (it truncated in place), so
 # this is a regression guard on the conversion rather than a fix discriminator.
+# The writer also holds the task's ledger locks, whose base defaults to $TMPDIR;
+# AITASKS_LOCK_DIR moves it, so the write path itself is probed on its own.
 (
     cd "$REPO" || exit 1
-    TMPDIR=/nonexistent/ait-atomic-probe bash .aitask-scripts/aitask_update.sh \
-        --batch 1 --status Ready --silent >/dev/null 2>&1
-    echo "$?" > "$REPO/.rc"
+    lockbase="$(fresh_tmpdir)"
+    rc=0
+    AITASKS_LOCK_DIR="$lockbase" TMPDIR=/nonexistent/ait-atomic-probe \
+        bash .aitask-scripts/aitask_update.sh \
+        --batch 1 --status Ready --silent >/dev/null 2>&1 || rc=$?
+    echo "$rc" > "$REPO/.rc"
 )
 assert_eq "update: succeeds with an unusable TMPDIR" "0" "$(cat "$REPO/.rc")"
+
+# With no usable lock base at all the rewrite is refused, never run unlocked.
+(
+    cd "$REPO" || exit 1
+    cp aitasks/t1_example.md "$REPO/.before_nolock"
+    rc=0
+    env -u AITASKS_LOCK_DIR TMPDIR=/nonexistent/ait-atomic-probe \
+        bash .aitask-scripts/aitask_update.sh \
+        --batch 1 --status Implementing --silent >/dev/null 2>"$REPO/.err_nolock" || rc=$?
+    echo "$rc" > "$REPO/.rc"
+    cmp -s "$REPO/.before_nolock" aitasks/t1_example.md && echo same > "$REPO/.cmp" || echo changed > "$REPO/.cmp"
+)
+assert_exit_nonzero_rc "update: refused without a usable lock base" "$(cat "$REPO/.rc")"
+assert_contains "update: ...naming the lock" "lock" "$(cat "$REPO/.err_nolock")"
+assert_eq "update: ...and the task file is unchanged" "same" "$(cat "$REPO/.cmp")"
 
 # --------------------------------------------------------------------------
 echo "--- aitask_create.sh: all three creation sites ---"

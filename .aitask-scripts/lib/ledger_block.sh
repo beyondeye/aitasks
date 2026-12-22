@@ -66,6 +66,85 @@ ait_ledger_lock_acquire() {
     _AIT_LEDGER_LOCK_TOKEN="$STALE_LOCK_TOKEN"
 }
 
+# --- Shared task key and the owned lock set ----------------------------------
+#
+# ait_ledger_task_key <task-id> -- the per-task lock key every ledger writer
+# derives: one leading 't' stripped, then '/' mapped to '_'. A writer that
+# rewrites a task file must hold the SAME directories as the appenders it
+# excludes, so the key is derived once, here, rather than by each caller from
+# whatever spelling it was handed. Ids already reaching a lock today map to
+# themselves, so the lock directory names do not change.
+ait_ledger_task_key() {
+    local id="${1#t}"
+    printf '%s' "${id//\//_}"
+}
+
+# A process that rewrites a WHOLE task file (aitask_update.sh) must exclude
+# every appender of that file for the whole read-modify-write, so it holds more
+# than one lock at a time. The single slot above stays as it is for the
+# one-lock writers; a multi-lock holder moves each lock it acquires into this
+# set instead. Entries are "<dir><TAB><token>", in acquisition order, and are
+# all owned by THIS process: a lock is never handed to, or borrowed from,
+# another process -- stale_lock.sh records the acquiring pid, and a lock owned
+# by a process that dies is reclaimed while whoever borrowed it is still
+# writing.
+#
+# Lock order, the one rule that keeps two multi-lock holders from deadlocking:
+# for one task, note before gate; across tasks, child before parent. The only
+# multi-lock holder is aitask_update.sh.
+_AIT_LEDGER_LOCK_SET=()
+
+# ait_ledger_lock_set_acquire <ns> <key> <reclaim_label> <fail_label> \
+#                             [<ns> <key> <reclaim_label> <fail_label> ...]
+#
+# Acquires each lock in order through ait_ledger_lock_acquire -- the labels are
+# per lock, so each keeps the diagnostics its single-lock writer prints -- and
+# APPENDS it to the set; a later call extends a held set. On exhaustion the
+# die fires before that lock is recorded, so the set holds exactly the locks
+# acquired so far.
+#
+# The caller's EXIT trap must already be armed (trap 'ait_ledger_lock_exit_trap'
+# EXIT) when this is first called: that is what releases the locks a die leaves
+# held, and only those.
+ait_ledger_lock_set_acquire() {
+    (( $# > 0 && $# % 4 == 0 )) \
+        || die "ait_ledger_lock_set_acquire: expected <ns> <key> <reclaim_label> <fail_label> groups"
+    [[ -z "$_AIT_LEDGER_LOCK_DIR" ]] \
+        || die "ait_ledger_lock_set_acquire: the single ledger lock slot is in use ($_AIT_LEDGER_LOCK_DIR)"
+    while (( $# > 0 )); do
+        ait_ledger_lock_acquire "$1" "$2" "$3" "$4"
+        _AIT_LEDGER_LOCK_SET+=("${_AIT_LEDGER_LOCK_DIR}"$'\t'"${_AIT_LEDGER_LOCK_TOKEN}")
+        _AIT_LEDGER_LOCK_DIR=""
+        _AIT_LEDGER_LOCK_TOKEN=""
+        shift 4
+    done
+}
+
+# ait_ledger_lock_set_holds <ns> <key> -- true when this process's lock set
+# holds the <ns>_<key> lock (matched by its resolved directory).
+ait_ledger_lock_set_holds() {
+    local want entry
+    want="$(ait_lock_dir "${1}_${2}")" || return 1
+    for entry in "${_AIT_LEDGER_LOCK_SET[@]+"${_AIT_LEDGER_LOCK_SET[@]}"}"; do
+        [[ "${entry%%$'\t'*}" == "$want" ]] && return 0
+    done
+    return 1
+}
+
+# Release the set in reverse acquisition order. Every entry is attempted even
+# after a failure; rc 1 when any release failed.
+_ait_ledger_lock_set_release() {
+    local rc=0 i entry
+    for (( i = ${#_AIT_LEDGER_LOCK_SET[@]} - 1; i >= 0; i-- )); do
+        entry="${_AIT_LEDGER_LOCK_SET[$i]}"
+        stale_lock_release "${entry%%$'\t'*}" "${entry#*$'\t'}" || rc=1
+    done
+    _AIT_LEDGER_LOCK_SET=()
+    return "$rc"
+}
+
+# Releases the single slot and then the lock set, so the explicit-release and
+# EXIT-trap forms below cover a multi-lock holder unchanged.
 ait_ledger_lock_release() {
     local rc=0
     if [[ -n "$_AIT_LEDGER_LOCK_DIR" ]]; then
@@ -73,6 +152,9 @@ ait_ledger_lock_release() {
     fi
     _AIT_LEDGER_LOCK_DIR=""
     _AIT_LEDGER_LOCK_TOKEN=""
+    if (( ${#_AIT_LEDGER_LOCK_SET[@]} > 0 )); then
+        _ait_ledger_lock_set_release || rc=1
+    fi
     return "$rc"
 }
 

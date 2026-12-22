@@ -75,6 +75,12 @@ if [[ -z "${_AIT_TEST_SCAFFOLD_LOADED:-}" ]]; then
         # --file-ref / fold / find-by-file path fails closed (status 3).
         copy_py_closure_from "$PROJECT_DIR/.aitask-scripts/lib" \
                              "$repo_dir/.aitask-scripts/lib" task_yaml
+        # plan_paths.py is the runtime sibling of aitask_update.sh's live-ledger
+        # splice: a --description / --desc-file whose text may carry ledger
+        # sections shells out to it, so a scaffold that copies aitask_update.sh
+        # needs its closure (gate_ledger, note_inbox, ledger_block) too.
+        copy_py_closure_from "$PROJECT_DIR/.aitask-scripts/lib" \
+                             "$repo_dir/.aitask-scripts/lib" plan_paths
         # stale_lock.sh is sourced at startup by aitask_create.sh and
         # aitask_gate.sh (t1496 — the shared child/gate mutex), and since t1725_1
         # by lib/task_utils.sh itself for the data-worktree pull mutex — so every
