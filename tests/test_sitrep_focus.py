@@ -2642,5 +2642,127 @@ class NotesUnitTests(unittest.TestCase):
         self.assertEqual((first[24576].whole, first[24576].segments[0][0]), ([], 1))
 
 
+class ShowGoldenTests(NotesCase):
+    """The exact, whole stdout of `focus show` per route. The `>a` skill parses
+    these lines, so the text is spelled out here and never derived from the
+    code that prints it."""
+
+    TEXT = b"alpha\nbeta\ngamma\n"
+
+    def raw_show(self, rid: str) -> str:
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                contextlib.redirect_stdout(buf):
+            self.assertEqual(sfo.main(["show", rid, "--root", str(self.repo)]), 0)
+        return buf.getvalue()
+
+    def check(self, rid: str, data: "bytes | None", tail: str, *,
+              lines: int = 0, kind: str = "present", window="agent-pick-1",
+              task="t42") -> None:
+        rec = self.record(rid)
+        inst = hashlib.sha256(
+            f"{rid}\n{rec.frozen_at}\n{rec.capture_txt}".encode()).hexdigest()[:16]
+        digest = "-" if data is None else hashlib.sha256(data).hexdigest()
+        self.assertEqual(
+            self.raw_show(rid),
+            f"FOCUS_RECORD:{rid}|{window}|{task}|{rec.frozen_at}\n"
+            f"INSTANCE:{inst}\n"
+            f"CAPTURE:{digest}|bytes={len(data or b'')}|lines={lines}|{kind}\n" + tail)
+
+    def certify(self, rid: str, data: bytes, *extra: str) -> None:
+        self.receipt_path(rid).write_text("\n".join(
+            [f"sha256={hashlib.sha256(data).hexdigest()}", f"store={self.store()}",
+             "cert=2", *extra]) + "\n")
+
+    def reviewed_at(self, rid: str) -> str:
+        text = Path(str(self.cap(rid)) + ".reviewed").read_text()
+        return re.search(r"^at=(.*)$", text, re.M).group(1)
+
+    def test_uncertified_not_reviewed(self):
+        rid = self.make_record(self.TEXT)
+        self.check(rid, self.TEXT, "HARVEST:uncertified\nBADGE:unharvested\n"
+                   "COVERAGE:0/3\nNOTED:0|through=none\nREVIEWED:no\n", lines=3)
+
+    def test_record_without_task(self):
+        rid = self.make_record(self.TEXT)
+        self.edit_record(rid, task_id="")
+        self.check(rid, self.TEXT, "HARVEST:uncertified\nBADGE:unharvested\n"
+                   "COVERAGE:0/3\nNOTED:0|through=none\nREVIEWED:no\n", lines=3, task="-")
+
+    def test_empty(self):
+        rid = self.make_record(b"")
+        head = "HARVEST:not_needed\nBADGE:nothing\n"
+        self.check(rid, b"", head + "COVERAGE:0/0\nNOTED:0|through=none\nREVIEWED:no\n",
+                   kind="empty")
+        self.assertEqual(self.ifocus("read", rid, *self.bind(rid))[0], 0)
+        self.check(rid, b"", head + "COVERAGE:0/0|eof\nNOTED:0|through=none\nREVIEWED:no\n",
+                   kind="empty")
+
+    def test_missing(self):
+        rid = self.make_record(self.TEXT)
+        self.cap(rid).unlink()
+        self.check(rid, None, "HARVEST:not_needed\nBADGE:nothing\nCOVERAGE:0/0\n"
+                   "NOTED:0|through=none\nREVIEWED:no\n", kind="missing")
+
+    def test_receipt_shapes(self):
+        rid = self.make_record(self.TEXT)
+        tail = "COVERAGE:0/3\nNOTED:0|through=none\nREVIEWED:no\n"
+        self.certify(rid, self.TEXT, "links=1")
+        self.check(rid, self.TEXT, "HARVEST:certified|linked\nBADGE:nothing\n" + tail, lines=3)
+        self.certify(rid, self.TEXT)
+        self.check(rid, self.TEXT, "HARVEST:certified|unlinked\nBADGE:unlinked\n" + tail,
+                   lines=3)
+        self.receipt_path(rid).write_bytes(b"\xff\xfe")
+        self.check(rid, self.TEXT, "HARVEST:receipt_unreadable\n"
+                   "BADGE:unknown|receipt_unreadable\n" + tail, lines=3)
+
+    def test_links_triage_and_review(self):
+        rid = self.make_record(BANNER)
+        rid2 = self.make_record((FIX / "truncated_banner.txt").read_bytes(),
+                                window="agent-pick-2", task="43")
+        self.harvest_ok(rid)
+        self.harvest_ok(rid2)
+        triage = re.search(r"^triage=(c\d+)$", self.receipt_path(rid).read_text(), re.M).group(1)
+        review = re.search(r"^review=(c\d+)$", self.receipt_path(rid2).read_text(), re.M).group(1)
+        self.certify(rid, BANNER, "links=1", f"triage={triage}", f"review={review}")
+        n = BANNER.count(b"\n")
+        self.check(rid, BANNER, "HARVEST:certified|linked\nBADGE:review_pending\n"
+                   f"LINK:triage|{triage}|open\nLINK:review|{review}|open\n"
+                   f"COVERAGE:0/{n}\nNOTED:0|through=none\nREVIEWED:no\n", lines=n)
+
+    def test_reviewed_noted_and_stale(self):
+        rid = self.make_record(self.TEXT)
+        self.certify(rid, self.TEXT, "links=1")
+        head = "HARVEST:certified|linked\nBADGE:nothing\n"
+        b = self.bind(rid)
+        self.assertEqual(self.ifocus("read", rid, *b, "--max-lines", "2")[0], 0)
+        self.note_ok(rid, b, "none", "L3:0", ["L1-L2 a finding"])
+        self.check(rid, self.TEXT, head + "COVERAGE:2/3\nNOTED:1|through=L3:0\nREVIEWED:no\n",
+                   lines=3)
+        self.iread_all(rid, b)
+        self.note_ok(rid, b, "L3:0", "eof")
+        self.assertEqual(self.ifocus("complete", rid, *b, "--items", "none")[0], 0)
+        done = f"REVIEWED:done|{self.reviewed_at(rid)}|items=none\n"
+        self.check(rid, self.TEXT, head + "COVERAGE:3/3\nNOTED:1|through=eof\n" + done, lines=3)
+        # The findings exist but cannot be read (a directory under their name).
+        saved = self.findings_file(rid).read_bytes()
+        self.findings_file(rid).unlink()
+        self.findings_file(rid).mkdir()
+        self.check(rid, self.TEXT, head + "COVERAGE:3/3\nNOTED:unreadable\n" + done, lines=3)
+        self.findings_file(rid).rmdir()
+        self.findings_file(rid).write_bytes(saved)
+        # Same bytes, another freeze.
+        self.edit_record(rid, frozen_at="2031-01-01T00:00:00Z")
+        self.check(rid, self.TEXT, head + "COVERAGE:0/3\nNOTED:0|through=none\n"
+                   "REVIEWED:stale|instance\n", lines=3)
+        # Other bytes.
+        self.rewrite_in_place(rid, b"other\n")
+        self.check(rid, b"other\n", "HARVEST:uncertified\nBADGE:unharvested\nCOVERAGE:0/1\n"
+                   "NOTED:0|through=none\nREVIEWED:stale|digest\n", lines=1)
+        Path(str(self.cap(rid)) + ".reviewed").write_text("nonsense\n")
+        self.check(rid, b"other\n", "HARVEST:uncertified\nBADGE:unharvested\nCOVERAGE:0/1\n"
+                   "NOTED:0|through=none\nREVIEWED:unreadable\n", lines=1)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

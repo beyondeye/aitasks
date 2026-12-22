@@ -24,6 +24,7 @@ User-facing pages: `website/content/docs/workflows/sitrep.md`,
 | next-sibling records | the harvest's hook; `aitask_sitrep_harvest.sh next-sibling --parent <P>` (= `ait sitrep next-sibling <P>`, the skill's `>ns`) | `lib/sitrep_next_sibling.py`, `lib/task_siblings.py` (shared with the monitor) | one record per parent with pending children: which child to pick next, its source, reason and evaluation time, with the initial recommendation kept as history |
 | crash detector | `aitask_sitrep_harvest.sh crashed` | `lib/sitrep_crash.py` | one `recover:t<N>` recovery item per task whose agent is gone (crashed / orphan / stale lock), with a retained evidence survey; written only through `recovery-apply` |
 | focused review | `ait sitrep focus <verb>` → `.aitask-scripts/aitask_sitrep.sh` | `lib/sitrep_focus.py` (stdlib; reuses `lib/frozen_sitrep.py`'s evidence and `lib/sitrep_harvest.py`'s writer route) | one frozen agent: resolve it, report its capture identity and harvest state, serve the whole capture in bounded chunks, keep passages, run its lease-bound harvest, record that the review is done |
+| processing status | (library only) | `lib/frozen_processing.py` | where one frozen agent stands: drop eligibility, harvest, review, triage, open decisions, finished or not, and the next action; read-only |
 | refresh | `.aitask-scripts/aitask_sitrep_refresh.sh` | `lib/sitrep_refresh.py`, `lib/sitrep_direction.py` | deterministic re-check of task, push, trail and recovery items, then the freshness of every direction (Part 1 only); `snapshot` and `recheck` for a direction proposal |
 | window + facts | `ait sitrep` → `.aitask-scripts/aitask_sitrep.sh` | `open`: `monitor/sitrep_open.py` → `monitor/monitor_core.py` `spawn_sitrep`; `root` / `triage`: `lib/sitrep_cli.py` (stdlib; lib/ never imports the monitor package) | opens the sitrep agent in its own window; read-only facts for the skill |
 | TUI | `ait sitrep tui` → `.aitask-scripts/aitask_sitrep_tui.sh` | `sitrep_tui/` (`sitrep_tui_app.py`, `_model`, `_widgets`, `_actions`, `_requests`, `_trails`); delivery in `monitor/agent_request_delivery.py` | the list's read views, the deterministic actions (harvest + refresh, dismiss, restore, pick, board / trails jumps, push command), the guarded requests into the agent |
@@ -1290,7 +1291,8 @@ Recovery targets take turns by an advisory attempt ledger,
 `ait sitrep focus` is the mechanical half of the skill's `>a <agent>`: harvest
 one frozen agent, read its whole capture for follow-ups the harvest missed,
 keep evidence, and record that the review was done. The line grammar is in the
-header of `lib/sitrep_focus.py`.
+header of `lib/sitrep_focus.py`. What its results mean for the agent as a whole
+is the next section, "Processing status of a frozen agent".
 
 - **Resolution.** `show <agent>` takes a record id, a window name or a task id
   (`t42` / `42`). Candidates are the records whose root canonicalizes to this
@@ -1540,6 +1542,57 @@ header of `lib/sitrep_focus.py`.
   test's own probes (`show_of`, `bind_rec`) call the helper directly and stay
   out of the log.
 
+## Processing status of a frozen agent
+
+`lib/frozen_processing.py` is the one derivation of where a frozen agent stands.
+A surface that shows it must take both the values and the words from there. The
+module docstring is the contract.
+
+- **Eligible and finished are separate facts.** `drop` is the drop gate's own
+  predicate (`agent_sessions.receipt_certifies`, on the same snapshot): is there
+  text the drop would lose? `finished` asks whether the session was dealt with:
+  harvested, reviewed, its triage decided, nothing outstanding. An agent nobody has reviewed
+  is usually `eligible`, so the wording never calls a drop "safe". The stricter
+  check that the receipt is this store's ordered base feeds `harvest` only.
+- **Independent fields, one snapshot.** `focus show` and the status read the same
+  `sitrep_focus.show_status`. The snapshot re-checks its own inputs, but the side
+  files and the attribution read of `todo.md` come after it, so the whole
+  derivation sits between two readings of the same versions. A difference is
+  `unknown(changed_during_read)`, and an unknown is never cached. A scan lists the
+  records once, so it checks the registry again just before it returns a cached
+  status: another record's derivation may have run in between.
+- **What cannot be read is reported.** An unreadable registry is
+  `tracker.problem`, not an empty list. A missing `todo.md` means "no items" only
+  in a store that was never initialized; in an established one it is `store_damaged`. A missing
+  capture may be dropped (there is nothing to lose) but its review cannot be
+  confirmed, so it is never finished. An empty capture can be. A failed second
+  read of the receipt makes `drop` unknown, and then `finished` is unknown too.
+- **Which items belong to the agent.** The receipt's links are confirmed. An
+  item the harvest wrote (`derived=script`, whatever its kind is now) is owned,
+  and vouches for related items, through a receipt link only. There are three
+  reasons: the harvest relates each new wrap-up question to earlier runs with the
+  same banner, with identical prose even its passage is found in both captures,
+  and `focus complete --items` accepts any existing item id. An item the agent
+  wrote is confirmed by the review marker, or by a `related:` line plus
+  `capture:` pointers that are all found in this capture. Everything else that
+  names the agent, or is related to one of these items or to a harvest-written
+  item in the marker, is a *candidate*: listed, never the target of a next
+  action, and while undecided it keeps `finished` unknown.
+- **The next action is one the tools accept.** `triage` and `decide` name `open`
+  items only, and `triage` only a harvest-written item still titled and typed as a
+  wrap-up question or review case. Any other undecided linked item gets
+  `inspect`, because Triage refuses it. The "Needs" text uses the same split.
+- **Refresh does not repair every receipt.** The maintenance harvest skips a
+  receipt that certifies the capture and has the current `links=1` line, unless
+  the capture has nothing to extract. Damaged link ids under such a line
+  (`receipt_links_damaged`) therefore offer no recovery action; the text names
+  `record <id> --force`.
+
+Known boundary: a deferred question about a follow-up task (such as which
+priority it should get) looks like any other open question, so it counts as an
+open decision about the session. `_attribute` is where an exemption belongs once
+such questions carry a mark of their own.
+
 ## The agent never harvests itself
 
 Harvest skips any session record whose window matches `SITREP_WINDOW_RE`:
@@ -1687,13 +1740,20 @@ the store, so nothing is marked by hand:
   The record must be settled (`frozen`, no lease), because the freeze engine
   rewrites `capture.txt` in place. A mismatch retries once, then gives
   `unknown(changed_during_read)`, uncached.
-- **Off the refresh.** `AgentMarksMixin._kick_frozen_sitrep` is synchronous: the
-  refresh only kicks ONE coalesced background pass (`frozen-sitrep` worker
-  group) and never awaits it. A kick while a pass runs stores the newest ids for
-  one queued pass. Renderers read `_frozen_sitrep_results` only, and the next
-  ordinary tick shows what a pass published.
+- **Derived once, by the producer.** `TmuxMonitor.commit_snapshots` stamps each
+  frozen snapshot with the last finished verdict (`PaneSnapshot.frozen_sitrep`,
+  `""` for none) and starts one background pass (`lib/frozen_sitrep_pass.py`)
+  without waiting for it. A commit during a pass stores the newest ids for one
+  queued pass, and the next ordinary tick shows what a pass published. The
+  shared status server is that producer for every subscribed TUI, and a TUI
+  without a server runs the same code itself. Only those two turn it on
+  (`TmuxMonitor(frozen_sitrep=True)`). The wire member, the pause rule (no
+  verdict survives a time without subscribers) and the same-stores rule are in
+  `monitor_status_protocol.md` ("Frozen-agent badges").
+- **Rendering.** `AgentMarksMixin._frozen_sitrep_state(snap)` is the one read.
+  A state this version does not know shows `sitrep ?`.
 - **Instance binding.** A verdict carries `(record id, pane id, stand-in pid)`,
-  and a row uses it only when its snapshot's `pane_id` / `pane_pid` match. A
+  and the producer stamps it only on a pane that matches all three. A
   restore + re-freeze keeps the record id, so a verdict from an earlier freeze
   is withheld until a pass settles against the new stand-in.
 - **`h`.** After a SUCCESSFUL harvest of a frozen agent, the dialog adds a
@@ -1952,8 +2012,9 @@ that set, and that rule, against the rendered skill.
 | `tests/test_sitrep_todo.sh`, `tests/test_sitrep_todo_format.py` | writer, format, recovery; directions (the record grammar, each verb, baselines, the membership stamp, the upgrade from formats 1 to 3 and the mixed-version guards); Tests 18p and 18s of the `.sh`: the paired `direction-set --with-situation` (one write or none, with the old form pinned by a control) and the guarded `situation --expect-rev` (incl. the interleaving with another session's pair, and the unguarded control) |
 | `tests/test_sitrep_harvest.sh`, `tests/test_sitrep_harvest.py` | harvest, receipts (incl. the link lines and the legacy lock-free short-circuit / backfill), the drop/purge gates, the self-harvest skip; cases 22 and 23 of the `.sh`: next-sibling records end to end and the `next-sibling` verb |
 | `tests/test_sitrep_next_sibling.py`, `tests/test_task_siblings.py`, `tests/test_monitor_sibling_characterization.py` | next-sibling records: the evaluation rules, evidence, title fit, the git-order rule (incl. future-dated and diverged commits), the shared budget, attaching and renames, `related` ownership; the shared child scan and the picker-rule eligibility; the monitor's sibling values pinned byte for byte |
-| `tests/test_frozen_sitrep.py`, `tests/test_monitor_frozen_sitrep_badge.py`, `tests/test_agent_freeze.py` (`DropLegacyReceiptRealHarvestTests`) | the frozen-agent badge: receipt shapes vs `capture_harvested`, every state, the publish gate's races, the coalesced off-refresh pass, instance binding; the real Drop of a certified legacy receipt under a held harvest mutex |
+| `tests/test_frozen_sitrep.py`, `tests/test_frozen_sitrep_pass.py`, `tests/test_monitor_frozen_sitrep_badge.py`, `tests/test_monitor_client_frozen_sitrep.py`, `tests/test_monitor_status_server.py` (`FrozenSitrepTests`), `tests/test_monitor_status_server_live.py` (`FrozenBadgeTests`), `tests/test_agent_freeze.py` (`DropLegacyReceiptRealHarvestTests`) | the frozen-agent badge: receipt shapes vs `capture_harvested`, every state, the publish gate's races, the coalesced background pass and its pause, instance binding, an unknown state; reconnects that must not see an old verdict, the same-stores rule, the badge through a real status server; the real Drop of a certified legacy receipt under a held harvest mutex |
 | `tests/test_sitrep_focus.py` | `ait sitrep focus` through the real CLI: resolution refusals, `show` shapes, chunked reads (reversible display, a finding inside a ~100 KB line read only through segment continuation), retain mapping and refusals, the bound harvest (a capture switched at the wrapper pause writes nothing, with a flagless pre-fix control; lease lost; timeout and SIGTERM/SIGHUP/SIGINT kill the whole group before the lease goes, with naive-runner and guard-only controls; coordinator SIGKILL stops later writes), completion, the capture kinds (empty without a receipt, unusable leftover receipts), gate parity with and without the ledger and marker, and the full `>a` sequence with an idempotent rerun |
+| `tests/test_frozen_processing.py` | the processing status on real records, receipts and stores: each field, the unknown reasons and their recovery, drop eligibility against `capture_harvested`, attribution (two agents with matching banners, related items with and without passage evidence), a missing `todo.md`, the next-action order, renamed and retyped links, receipt recovery against the real harvest, writes during the derivation and during a scan, the cache |
 | `tests/test_sitrep_corpus.sh`, `tests/test_sitrep_corpus.py`, `tests/test_sitrep_corpus_fixtures.py` | the confidence check (every reason, per-occurrence pairing, negatives), legacy receipts, case files and provenance, faults, the replay / export loop, committed fixtures |
 | `tests/test_sitrep_crash.py`, `tests/test_sitrep_crash.sh` | the crash detector: the decision table per row (incl. the "unknown is not crashed" and other-host negative controls), the episode key, evidence extraction (phase, plan freshness, shared-tree attribution, overlaps), idempotence, the read-vs-dismiss race, end to end with real lock refs and real dead and live PIDs |
 | `tests/test_sitrep_refresh.sh`, `tests/test_sitrep_refresh.py`, `tests/test_monitor_sitrep_refresh.py` | refresh and its place in the maintenance pass; Tests 15 (recovery items), 16 (fairness under a stalled check, with a delete-the-ledger negative control), 23 (a real refresh under a maintenance claim) and 24 (a surviving writer keeps both claims) of the `.sh` |

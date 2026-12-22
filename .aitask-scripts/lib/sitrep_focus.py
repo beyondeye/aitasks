@@ -194,6 +194,10 @@ atomically). Test seam: AITASK_SITREP_FOCUS_PAUSE_FIFO with
 AITASK_SITREP_FOCUS_PAUSE_AT=<note|ledger|complete|note_prelock|
 ledger_prelock|complete_prelock>.
 
+SECOND CONSUMER. lib/frozen_processing.py derives an agent's processing status
+from :func:`snapshot` and :func:`show_status`, and uses :func:`record_matches`,
+:func:`task_matches` and :func:`locate_pointer`. It never parses the lines above.
+
 Stdlib only; no monitor or Textual import.
 """
 
@@ -679,13 +683,21 @@ def _rec_root(rec) -> "str | None":
         return None
 
 
-def _task_matches(arg: str, task_id: str) -> bool:
+def task_matches(arg: str, task_id: str) -> bool:
+    """Is ``arg`` this task id, with or without the leading `t`?"""
     if not task_id:
         return False
     m = TASK_ARG_RE.match(arg)
     want = m.group(1) if m else arg
     have = task_id[1:] if TASK_ARG_RE.match(task_id) else task_id
     return want == have
+
+
+def record_matches(rec, arg: str) -> bool:
+    """Does ``arg`` name ``rec``: its id, its window or its task id? A union of
+    exact keys with no precedence (RESOLUTION, module doc)."""
+    return bool(rec.id == arg or (rec.window and rec.window == arg)
+                or task_matches(arg, rec.task_id))
 
 
 def _unsettled_reason(rec) -> str:
@@ -724,8 +736,7 @@ def resolve(arg: str, root: str):
     sf = _registry()
     matches = {}
     for rec in sf.sessions:
-        if rec.id == arg or (rec.window and rec.window == arg) \
-                or _task_matches(arg, rec.task_id):
+        if record_matches(rec, arg):
             matches.setdefault(rec.id, rec)
     local = []
     exact_other = None
@@ -1083,46 +1094,84 @@ def _out(line: str) -> None:
     print(line, flush=True)
 
 
-def cmd_show(args, root: str, store_dir: str) -> int:
-    rec = resolve_exact(args.id, root) if args.id else resolve(args.agent, root)
-    snap = snapshot(rec.id, root, store_dir)
+@dataclass(frozen=True)
+class ShowStatus:
+    """What `show` reports about one :class:`Snapshot`, as data. `show` prints
+    it; lib/frozen_processing.py derives the processing statuses from it."""
+    record: object
+    task: str                      # t<N> | -
+    instance: str
+    digest: str                    # "-" when missing
+    bytes: int
+    lines: int
+    kind: str                      # present | empty | missing
+    #: not_needed | receipt_unreadable | certified_linked | certified_unlinked
+    #: | uncertified (the ordered base in THIS store, not the drop's rule)
+    harvest: str
+    badge_state: str
+    badge_reason: str
+    links: tuple                   # ((triage|review, c<N>, item state), ...)
+    covered: int
+    eof: bool                      # the ledger records an empty capture's eof read
+    noted: "int | None"            # None: the findings list cannot be read
+    through: str                   # "" when noted is None
+    reviewed: str                  # done | no | stale | unreadable
+    reviewed_fields: dict = field(default_factory=dict)
+
+
+def show_status(snap: Snapshot) -> ShowStatus:
     rec = snap.rec
-    task = f"t{rec.task_id}" if rec.task_id and not rec.task_id.startswith("t") \
-        else (rec.task_id or "-")
-    _out(f"FOCUS_RECORD:{rec.id}|{rec.window or '-'}|{task}|{rec.frozen_at or '-'}")
-    _out(f"INSTANCE:{snap.instance}")
-    _out(f"CAPTURE:{snap.digest}|bytes={len(snap.data)}|lines={snap.total}|{snap.kind}")
     if snap.kind != "present":
-        _out("HARVEST:not_needed")
+        harvest = "not_needed"
     elif snap.receipt_unreadable:
-        _out("HARVEST:receipt_unreadable")
+        harvest = "receipt_unreadable"
     elif snap.valid:
-        _out(f"HARVEST:certified|{'linked' if snap.linked else 'unlinked'}")
+        harvest = "certified_linked" if snap.linked else "certified_unlinked"
     else:
-        _out("HARVEST:uncertified")
+        harvest = "uncertified"
     v = snap.verdict
-    _out(f"BADGE:{v.state}" + (f"|{v.reason}" if v.reason else ""))
-    for cid, state in v.triage:
-        _out(f"LINK:triage|{cid}|{state}")
-    for cid, state in v.review:
-        _out(f"LINK:review|{cid}|{state}")
-    if snap.kind == "missing":
-        _out("COVERAGE:0/0")
-    else:
+    links = tuple(("triage", cid, state) for cid, state in v.triage) + \
+        tuple(("review", cid, state) for cid, state in v.review)
+    covered, eof = 0, False
+    if snap.kind != "missing":
         covered, _missing, eof = coverage(snap)
-        _out(f"COVERAGE:{covered}/{snap.total}" + ("|eof" if snap.total == 0 and eof else ""))
     try:
         found, _why = read_findings(snap)
-        _out(f"NOTED:{found.count}|through={fn.pos_text(found.through)}")
+        noted, through = found.count, fn.pos_text(found.through)
     except Failed:
-        _out("NOTED:unreadable")
-    state, fields = marker_state(snap)
-    if state == "done":
-        _out(f"REVIEWED:done|{fields['at']}|items={fields['items']}")
-    elif state == "stale":
-        _out(f"REVIEWED:stale|{fields['why']}")
+        noted, through = None, ""
+    reviewed, fields = marker_state(snap)
+    return ShowStatus(
+        record=rec,
+        task=(f"t{rec.task_id}" if rec.task_id and not rec.task_id.startswith("t")
+              else (rec.task_id or "-")),
+        instance=snap.instance, digest=snap.digest, bytes=len(snap.data),
+        lines=snap.total, kind=snap.kind, harvest=harvest, badge_state=v.state,
+        badge_reason=v.reason, links=links, covered=covered, eof=eof, noted=noted,
+        through=through, reviewed=reviewed, reviewed_fields=fields)
+
+
+def cmd_show(args, root: str, store_dir: str) -> int:
+    rec = resolve_exact(args.id, root) if args.id else resolve(args.agent, root)
+    s = show_status(snapshot(rec.id, root, store_dir))
+    rec = s.record
+    _out(f"FOCUS_RECORD:{rec.id}|{rec.window or '-'}|{s.task}|{rec.frozen_at or '-'}")
+    _out(f"INSTANCE:{s.instance}")
+    _out(f"CAPTURE:{s.digest}|bytes={s.bytes}|lines={s.lines}|{s.kind}")
+    _out("HARVEST:" + s.harvest.replace("certified_", "certified|"))
+    _out(f"BADGE:{s.badge_state}" + (f"|{s.badge_reason}" if s.badge_reason else ""))
+    for link, cid, state in s.links:
+        _out(f"LINK:{link}|{cid}|{state}")
+    _out(f"COVERAGE:{s.covered}/{s.lines}"
+         + ("|eof" if s.lines == 0 and s.eof else ""))
+    _out("NOTED:unreadable" if s.noted is None
+         else f"NOTED:{s.noted}|through={s.through}")
+    if s.reviewed == "done":
+        _out(f"REVIEWED:done|{s.reviewed_fields['at']}|items={s.reviewed_fields['items']}")
+    elif s.reviewed == "stale":
+        _out(f"REVIEWED:stale|{s.reviewed_fields['why']}")
     else:
-        _out(f"REVIEWED:{state}")
+        _out(f"REVIEWED:{s.reviewed}")
     return EXIT_OK
 
 
@@ -1343,31 +1392,41 @@ def locate_passage(lines: list, passage: bytes):
                 s = raw.find(passage, s + 1)
 
 
-def cmd_locate(args, root: str, store_dir: str) -> int:
-    rid = args.id
-    resolve_exact(rid, root)
-    snap = snapshot(rid, root, store_dir)
-    _require_capture(snap)
-    check_bound(snap, args.instance, args.digest)
-    hexname, first_no, last_no = st.CAPTURE_RE.match(args.pointer).groups()
+def locate_pointer(lines: list, store_dir: str, pointer: str) -> tuple:
+    """``(matches, first match)`` of a retained ``capture:`` pointer in the
+    capture's ``lines``; counting stops one past MAX_LOCATED. Refused when the
+    pointer cannot be read or its passage is empty (`locate`, module doc)."""
+    m = st.CAPTURE_RE.match(pointer)
+    if not m:
+        raise Refused(f"pointer_unreadable|{pointer}")
+    hexname, first_no, last_no = m.groups()
     last_no = last_no or first_no
     data = _retained_bytes(store_dir, hexname)
     # A retained file has at most MAX_RETAIN_BYTES lines. Longer numbers are
     # out of bounds, and int() raises on very long ones.
     if data is None or max(len(first_no), len(last_no)) > len(str(st.MAX_RETAIN_BYTES)) \
             or not int(first_no) <= int(last_no) <= line_count(data):
-        raise Refused(f"pointer_unreadable|{args.pointer}")
-    a, b = int(first_no), int(last_no)
-    passage = slice_lines(data, a, b)
+        raise Refused(f"pointer_unreadable|{pointer}")
+    passage = slice_lines(data, int(first_no), int(last_no))
     if not any(split_lines(passage)):
         raise Refused("empty_passage")
     first = None
     n = 0
-    for where in locate_passage(split_lines(snap.data), passage):
+    for where in locate_passage(lines, passage):
         first = first or where
         n += 1
         if n > MAX_LOCATED:
             break
+    return n, first
+
+
+def cmd_locate(args, root: str, store_dir: str) -> int:
+    rid = args.id
+    resolve_exact(rid, root)
+    snap = snapshot(rid, root, store_dir)
+    _require_capture(snap)
+    check_bound(snap, args.instance, args.digest)
+    n, first = locate_pointer(split_lines(snap.data), store_dir, args.pointer)
     shown = f"{MAX_LOCATED}+" if n > MAX_LOCATED else str(n)
     _out(f"FOCUS_LOCATED:{rid}|{args.pointer}|found={shown}"
          + (f"|first={first}" if first else ""))
