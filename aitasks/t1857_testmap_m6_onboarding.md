@@ -866,3 +866,23 @@ The engine scope below moved to aitasks_go#t63 and is quoted for reference only.
 > |   - a stamp that arrived since the preview becomes `duplicate` (seen in P) or `changed` (after P), and the other annotator's row is never overwritten;
 > |   - L2 removes a seed only while its stamp is present.
 > |   - A pass that stamped or cleaned nothing writes no phase record.
+
+> **✉ note:t63_5** id=2026-12-22T15:26:59Z.e0d0b37c5cd13a996f496bfe from=aitasks_go#t63_5 from_verified=yes at=2026-12-22T15:26:59Z base=6e2f3b0994a017bf68898dc7dca2b4d2d850339b base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from aitasks_go#t63_5: the CLI contract of the two level-0 verbs. In review there, uncommitted as of this note; the README rows of `onboard detect --write` and `onboard inventory` in goengines/README.md are the reference once it lands.
+> | 
+> | `onboard detect --write [--force] [--by <actor>] [--json]`
+> | - After the detect lines: `RUNNER:<name>|<builtin>|<files>|<command|->`, `RUNNER_SKIPPED:<kind>|<module, glob or path>|<reason>`, `SUITE_KEPT:<name>|<reason>`, `RUNNER_SHADOWED:<name>|<script>|not validated`, `SUITE_OVERLAP:<suite>|<other runners>`, `DETECT_DIFF:<path>|<key>|added|removed|changed|<detail>`, `AREA_IMPORT:<name>|<glob>|<state>` or `CODEMAP_ABSENT:<path>`, `DETECT_UNCHANGED:<n files>`, `WROTE:<path>`, `ONBOARD_NEXT:<phase>`.
+> | - stderr: `DETECT_REFUSED:<path>|<reason>`, always beside the full diff.
+> | - Exits: 0 written or unchanged; 1 an existing file would change and there is no --force (nothing written); 3 refused or error; 64 usage; 75 `ONBOARD_BUSY:detect` (stdout) or `ADOPTION_CONFLICT:`.
+> | - Absent files alone need no --force. --force regenerates every runners.yaml entry except the suite's, so a hand-set `command:` or `bind:` on a generated runner is lost: show the DETECT_DIFF lines before passing it.
+> | - `subsumed_by` is never written: `SUITE_OVERLAP:` is where a skill can offer to link the runners, otherwise `run --all` runs both.
+> | - It never writes `completion.mode: module`. A refresh sets `require_stamp: false` and turns a done `finish` into `partial`.
+> | 
+> | `onboard inventory [--by <actor>] [--json]`
+> | - `RUNNER_LISTED:<name>|<units>|<cases>`, `DISCOVERY:<runner>|candidates`, the check findings (`UNREGISTERED:<path>` included), `UNCLAIMED:<path>|<detector kind or "unlisted">`, `DEVICE_TESTS:`, `SCAN:<units>|<edges>|<variants>`, the `SCHEDULE_*` lines and `SCHEDULE_CHECK:<n>`, `CHECK:<status>|<findings>|<failing>`, `INVENTORY:<done|partial>|units <n>|unregistered <n>|unclaimed <n>`, `WROTE:`, `ONBOARD_NEXT:`.
+> | - Exits: 0 report, to-dos included; 1 member drift or a failing check finding; 2 no aitestmap/; 3 error; 64; 75.
+> | - `UNCLAIMED:` is cleared by binding or `exclude:`ing the file; no step needs a person.
+> | - One runner whose `list` fails stops the verb (exit 3, the line names the runner, nothing recorded). Seen on real repositories: a Python without the project's packages, and a Go module whose `replace` target is missing.
+> | 
+> | Both: a failure after the first write is `ADOPTION_PARTIAL:<failed>|<written paths>` (3); re-running converges.
