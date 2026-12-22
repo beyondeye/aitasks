@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: high
 depends: []
 issue_type: refactor
-status: Implementing
+status: Done
 labels: [monitor, minimonitor, frozen_agents, sitrep, performance]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
@@ -16,7 +16,9 @@ file_references: [.aitask-scripts/lib/frozen_sitrep.py, .aitask-scripts/monitor/
 assigned_to: dario-e@beyond-eye.com
 implemented_with: claudecode/opus5_6
 created_at: 2026-11-24 12:36
-updated_at: 2026-12-22 17:04
+updated_at: 2026-12-22 18:51
+completed_at: 2026-12-22 18:51
+archival_id: arc_56caba7710fd97cf
 ---
 
 Move the frozen-agent sitrep badge derivation (t2337) out of each TUI process and into
@@ -99,3 +101,14 @@ should render the badge in this task or a follow-up.
 > **✅ gate:review_requested** run=2026-12-22T15:58:56Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-22T16:45:23Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-22T16:51:05Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:ac40583f4915c0ab
+
+> **✅ gate:risk_evaluated** run=2026-12-22T16:51:05Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2352/risk_evaluated_2026-12-22T16:51:05Z-risk_evaluated-a1.log`
