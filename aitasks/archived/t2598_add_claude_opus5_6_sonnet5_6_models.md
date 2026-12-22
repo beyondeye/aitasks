@@ -141,3 +141,7 @@ seed behaviour change, as t1886's did.
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2598/risk_evaluated_2026-12-22T08:24:06Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-22T08:24:52Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_51e668561ecfab01
