@@ -218,6 +218,7 @@ app._monitor = SimpleNamespace(
 # AttributeError before the assertions ran — a pre-existing breakage repaired
 # in t1326 while adding the mark coverage below.
 app._completed_pane_ids = frozenset()
+app._pane_completion = {}
 app._gate_cache = SimpleNamespace(summary_for=lambda info: None, clear=lambda: None)
 app._init_agent_marks()
 
@@ -292,6 +293,7 @@ app._monitor = SimpleNamespace(
 # Pre-existing stub gap repaired in t1326: _rebuild_session_bar has read the
 # per-tick completed set since t1322.
 app._completed_pane_ids = frozenset()
+app._pane_completion = {}
 
 def mk_snap(sess, idle=False):
     pane = SimpleNamespace(
@@ -375,6 +377,7 @@ def make_app(containers):
     # Pre-existing stub gap repaired in t1326: _agent_card_text has read the
     # per-tick completed set since t1322 and the gate summary since t1181.
     app._completed_pane_ids = frozenset()
+    app._pane_completion = {}
     app._gate_cache = SimpleNamespace(
         summary_for=lambda info: None, clear=lambda: None
     )
@@ -548,6 +551,7 @@ app._monitor = SimpleNamespace(
     get_session_to_project_mapping=lambda: {"sA": Path(ROOT_A), "sB": Path(ROOT_B)},
 )
 app._completed_pane_ids = frozenset()
+app._pane_completion = {}
 app._gate_cache = SimpleNamespace(summary_for=lambda i: None, clear=lambda: None)
 app._init_agent_marks()
 app._set_session_root_map(app._monitor.get_session_to_project_mapping())

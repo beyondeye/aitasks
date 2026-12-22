@@ -765,6 +765,7 @@ app._monitor = SimpleNamespace(
     get_session_to_project_mapping=lambda: {"sA": Path(ROOT_A), "sB": Path(ROOT_B)},
 )
 app._completed_pane_ids = frozenset()
+app._pane_completion = {}
 app._gate_cache = SimpleNamespace(summary_for=lambda i: None, clear=lambda: None)
 app._has_fresh_concerns = lambda pid: False
 app._init_agent_marks()
