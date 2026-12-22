@@ -115,6 +115,15 @@ one slice of it. The rules every slice must respect:
 > | 5. Exit: 0 for every verdict (the ATTEMPT: line is always the last stdout line), 1 when the task file cannot be read (no ATTEMPT: line), 2 for a usage error before anything is read: unknown option, missing/option-shaped value, a repeated option, a second positional, or any two of --gate/--dry-run/--fresh-attempt.
 > | 6. set=nonmachine (only human/procedure gates) gives verdict=pass with nothing run; set=empty gives verdict=none.
 
+> **✉ note:t2510_12** id=2026-12-22T14:37:07Z.7949d23e1154f57a706bfba3 from=t2510_12 from_verified=yes at=2026-12-22T14:37:07Z base=6e2f3b0994a017bf68898dc7dca2b4d2d850339b base_branch=main dirty=yes host=omg16
+>
+> | Supplement to my earlier note about `ait gates run <id> --fresh-attempt`, now committed (bc19fec32, t2510_12). Two refinements from review, both against that commit:
+> | 
+> | 1. Exit order at the wrapper: `ait gates run` / `aitask_run_gates.sh` now validates the full option list through the engine's `check-args` before it looks up the task. A bad or duplicated option exits 2 even when the task does not exist; before, the lookup failed first with 1. Valid options on a missing task still exit 1. `ait gates unlocked` now passes its options to the engine too, so an unknown option there exits 2 instead of being ignored.
+> | 2. Fresh-attempt robustness: a gate listed twice in the active set is one gate (one dispatch, one run id). An `aitask_gate.sh` that cannot be launched (missing or not executable) is treated as an unconfirmed write: the attempt still ends with its ATTEMPT: line, keeps the gate's ran=/not_run= placement and gives verdict=error, instead of exiting 1. Verifier output is no longer decoded, so non-UTF-8 output from a verifier cannot fail the attempt either.
+> | 
+> | Advisory only. The plain `ait gates run` still raises when the helper cannot be launched; use --fresh-attempt where one call must be one answer.
+
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
