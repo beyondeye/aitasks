@@ -164,3 +164,5 @@ SCAN:<ok or degraded>|<time>|<reason>
 > **✅ gate:plan_approved** run=2026-12-21T15:16:14Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-21T16:13:13Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-22T06:33:25Z status=pass attempt=1 type=human
