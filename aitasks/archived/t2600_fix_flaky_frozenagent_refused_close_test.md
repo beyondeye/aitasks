@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [testing, tui]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -17,7 +17,9 @@ anchor: 2503
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_6
 created_at: 2026-12-22 09:08
-updated_at: 2026-12-22 12:27
+updated_at: 2026-12-22 16:36
+completed_at: 2026-12-22 16:36
+archival_id: arc_a258702b243f0bd1
 ---
 
 ## Origin
@@ -44,3 +46,14 @@ Wait for the stand-in viewer screen to finish mounting (for example `await pilot
 > **✅ gate:review_requested** run=2026-12-22T12:37:18Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-22T14:35:28Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-22T14:35:57Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:c8c5e2d515a5c042
+
+> **✅ gate:risk_evaluated** run=2026-12-22T14:35:57Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2600/risk_evaluated_2026-12-22T14:35:57Z-risk_evaluated-a1.log`
