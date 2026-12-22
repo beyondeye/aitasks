@@ -56,3 +56,11 @@ None identified.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Final Implementation Notes
+- **Actual work done:** Added `app._pane_completion = {}` beside every existing `app._completed_pane_ids = frozenset()` stub: one site in `tests/test_multi_session_monitor.sh`, four in `tests/test_multi_session_minimonitor.sh`. Both files now run to their summary: 51/51 and 39/39 passed.
+- **Deviations from plan:** None.
+- **Issues encountered:** None. The crash was not hiding any further failure.
+- **Key decisions:** Fixed the stubs, not the renderers: the real `__init__` always sets the attribute, so a defensive read in production code would only mask a stale stub.
+- **Documentation review:** No documentation changed.
+- **Upstream defects identified:** None
