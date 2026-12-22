@@ -146,7 +146,8 @@ so over-attribution can never yield `finished: yes`. This is documented.
 - **Confirmed current**: the receipt's `LINK` items; the current marker's
   `items=` (a marker bound to this instance and digest); and an item whose
   `related:` names one of those **and** that has independent evidence. A
-  question or action the harvest wrote (`derived=script`) is confirmed **only**
+  harvest-written item (`derived=script`, whatever its kind is now) is confirmed,
+  and can confirm others, **only**
   by a receipt link, never by the marker (`focus complete --items` accepts any
   existing id) or by `related:`. Independent evidence means the item has at least one `capture:` pointer, all of which `focus locate`'s rule finds
   in **this** capture. `related:` alone proves nothing: the harvest relates
@@ -248,7 +249,7 @@ same agent, and its `on_screen_resume` rescans and re-derives the next action.
 | `triage c<N>` (linked triage question or review case) | `t` or Enter on the Next row | the agent's `>t c<N>` asks the user's approval, then closes the item | the screen stays; the rescan shows the link decided |
 | `decide c<N>`: an open **question** | Enter on the Next row → the existing item details, whose How text (extended in t2584_2) names both the optional ask (`a`, `>q c<N>`) and recording the decision with `x` | `x` Dismiss with a reason (e.g. "answered: …"): rev-guarded, `STALE:` re-asks, a reason is required | success → the existing `_close_details_of` closes the item details, revealing the agent screen; rescan |
 | `decide c<N>`: an open **action** | Enter → item details (its "What to do"/"How" text) | do the work, then `x` Dismiss with a reason (e.g. "done: …") | as above |
-| `inspect c<N>`: a link or confirmed item in state `unknown`, or an open link that was renamed or retyped | Enter → item details (which offer ask and dismiss for this state, never `>t`) | check its sources or ask the agent, then `x` Dismiss with a reason | as above |
+| `inspect c<N>`: a link or confirmed item in state `unknown`, or an open link that Triage does not accept | Enter → item details (which offer ask and dismiss for this state, never `>t`) | check its sources or ask the agent, then `x` Dismiss with a reason | as above |
 | `harvest` / `refresh` | `r` | the existing harvest + refresh | the scan reruns when it finishes |
 | any | Cancel / Escape | nothing is written | back on the agent screen; rescan; the item is still outstanding |
 

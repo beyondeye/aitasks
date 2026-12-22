@@ -263,3 +263,11 @@ archive through the shared workflow's Step 9.
   3. *"Needs triage c1" beside "Next: Inspect c1".* The pending wording uses the same split as the next action. The same mismatch for an outstanding item in state `unknown` ("decision" beside "Inspect") was fixed with it.
 - **Files affected:** `lib/frozen_processing.py`, `tests/test_frozen_processing.py`, `aidocs/framework/sitrep.md`, the parent plan.
 - **Concern resolutions:** all fixed; the rules in `aidocs/framework/sitrep.md` were updated with them.
+
+### Change Request 3 (2026-12-22)
+- **Requested by user:** two blocking concerns; both verified and valid.
+- **Changes made:**
+  1. *Provenance lost on retyping.* `_harvest_written` still required kind question or action, so another record's question retyped to watch or task could confirm a related action. It now checks `derived == "script"` alone. Task and watch items are still only tracked. The regression covers all four kinds.
+  2. *Inspect text claimed an edit.* The reason for an open link that cannot be triaged now states only that it is not a harvest wrap-up question or review case.
+- **Files affected:** `lib/frozen_processing.py`, `tests/test_frozen_processing.py`, `aidocs/framework/sitrep.md`, the parent plan.
+- **Concern resolutions:** both fixed; the ownership rule in `aidocs/framework/sitrep.md` was updated.
