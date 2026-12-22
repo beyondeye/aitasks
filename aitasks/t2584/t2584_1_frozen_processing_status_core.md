@@ -3,12 +3,13 @@ priority: medium-high
 effort: medium
 depends: []
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [sitrep, frozen_agents]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2584
 created_at: 2026-12-21 22:52
-updated_at: 2026-12-21 22:52
+updated_at: 2026-12-22 09:09
 ---
 
 ## Context
