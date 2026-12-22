@@ -42,3 +42,5 @@ Wait for the stand-in viewer screen to finish mounting (for example `await pilot
 > **✅ gate:plan_approved** run=2026-12-22T10:27:49Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-22T12:37:18Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-22T14:35:28Z status=pass attempt=1 type=human
