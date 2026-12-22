@@ -6,7 +6,7 @@
     "qa": "claudecode/sonnet5_6",
     "raw": "claudecode/sonnet5_6",
     "explore": "claudecode/opus5_6",
-    "shadow": "codex/gpt6_2_sol",
+    "shadow": "codex/gpt6_3_astra",
     "discuss": "codex/gpt6_2_sol",
     "learn": "claudecode/opus5_6",
     "brainstorm-explorer": "claudecode/opus5_6",
