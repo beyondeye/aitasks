@@ -538,3 +538,63 @@ no logic change.
 Commit the code (`feature: … (t2510_12)`) and the plan separately, then follow
 task-workflow Step 9: archive the child. Its consumers t2510_3 and t2510_9
 depend on it.
+
+## Final Implementation Notes
+
+- **Actual work done:**
+  - `gate_orchestrator.py`:
+    - `Engine.fresh_attempt()` and the pure helpers (`classify_gates`, `classify_set`, `topo_waves`, `worst_cause`, `combine_verdict`, `format_attempt_line`).
+    - `_append_confirmed` and the gate-filtered `_current_run_status`, `_foreign_run_gates` and `_reconcile_fresh`. `reconcile_terminal` delegates to `_reconcile_fresh` only when a `run_tag` is set.
+    - `_run_machine_gate` takes `run_tag`/`attempt_id` and closes the `vcmd is None` path with an explicit `error`.
+    - The strict `_parse_args` replaces `_pop_opt`/`_pop_flag`: usage errors exit 2 before `Engine` is built.
+  - `aitask_run_gates.sh`: header and `--help` only.
+  - Docs:
+    - `website/content/docs/commands/gates.md` gets an option row, the strict-parsing rule, and a "One verification attempt" section with the `ATTEMPT:` field table and exit codes.
+    - `aidocs/gates/aitask-gate-framework.md` gets the invocation block and a "Fresh attempt" internals section.
+  - Tests:
+    - `tests/test_gate_fresh_attempt.sh`: 266 assertions, cases 1–4 and 6–18. Case 5 is folded into 2.
+    - `tests/test_gate_fresh_attempt_unit.py`: 57 checks, wrapped for unittest discovery like `test_gate_orchestrator_registry.py`.
+- **Deviations from plan:**
+  - The plain-run body of `reconcile_terminal` is unchanged. This follows checkpoint round 4: correction ids, read-back and closing an open run apply only to tagged (fresh) runs. Plan steps 1.2–1.4 and decision 8's plain-run `-mc` id were therefore not applied to the plain run.
+  - Gates with no registry entry or an unknown type are unclassifiable rather than run-set members (round 3). They are never dispatched or written, and they force `verdict=error`.
+- **Issues encountered:**
+  - A missing `import secrets` surfaced only on the first end-to-end run.
+  - The case 1 fixture had to drop the human gate. An unlocked pending human gate stops the plain run before it prints its `blocked:` lines.
+- **Review round 1 (Step 8, "Need more changes"; every concern verified valid):**
+  - **Duplicate gates.** `fresh_attempt` deduplicates the active list in declared order before classification and dependency building. The plain run is untouched. Case 16 covers explicit and linear dependencies and run-id uniqueness.
+  - **Verifier output.** `_spawn_verifier` captures output as bytes and never decodes it. Before, a verifier writing non-UTF-8 output raised `UnicodeDecodeError`, exited 1 with no `ATTEMPT:` line and left its run open; the plain run had the same crash. Case 17 covers exits 0 and 1 with non-UTF-8 stdout and stderr. The plain-run characterization output is byte-identical to the baseline.
+  - **`--max-parallel` parsing.** It is converted with `int()` under `ValueError` handling, so `+2` and `1_0` parse as they did at HEAD, and an over-long value is a usage error instead of a traceback. It takes any next token that does not start with `--`.
+  - **The wrapper.** A new engine verb, `check-args <run|unlocked>`, validates the exact command line the wrapper will exec, with the task id standing in for the task file, before the task is resolved. `run 999 --bogus` now exits 2. `unlocked` forwards its options to the engine, so `unlocked 42 --bogus` exits 2 instead of succeeding. No caller passes extra arguments to `unlocked` (grep).
+  - **Single evaluation.** `fresh_attempt` classifies once through the shared `_set_kind` and passes its predecessor map to `topo_waves`.
+  - **Full-block comparison.** Cases 2 and 13 seed the approval with a body field and compare whole blocks (`full_blocks`), not only marker lines.
+  - **Case 15 comment.** It no longer claims a tracking task exists. The defect is offered as its own follow-up task at completion.
+  - **Negative controls.** Removing the dedupe fails 8 assertions, restoring `text=True` fails 13, the HEAD wrapper fails 4, and regex-only `--max-parallel` fails 2 (the unit file aborts as well).
+  - **Final counts.** test_gate_fresh_attempt 247/247, test_gate_fresh_attempt_unit 57, and all nine regression suites at baseline counts.
+- **Review round 2 (both concerns verified valid):**
+  - **Helper launch failure.** A missing or non-executable `aitask_gate.sh` raised `FileNotFoundError`/`PermissionError` out of `_append_confirmed` and out of the guarded append in `_reconcile_fresh`. The attempt then exited 1 with no `ATTEMPT:` line. Every fresh-attempt write now goes through `_fresh_append`, which returns False on `OSError`, so a helper that never started reads as an unconfirmed write: the gate keeps its `ran`/`not_run` placement and the verdict is `error`. The `vcmd is None` close now reports a failed closing write. The plain run still calls `_gate_append` directly, unchanged.
+    - Case 18 covers a helper that is unavailable from the start (verifier never started), one that becomes unavailable after the running marker landed, and a plain-run control that still raises. The negative control (re-raising in `_fresh_append`) fails 12 assertions.
+  - **Int digit limit.** The over-long `--max-parallel` checks pin the interpreter's int digit limit: `PYTHONINTMAXSTRDIGITS=4300` in the shell case, and `sys.set_int_max_str_digits` with restore in the unit file, with a skip where the interpreter has no limit. Both suites pass with the limit at its default, at 6400 and at 0.
+  - **Final counts.** test_gate_fresh_attempt 266/266, unit 57, and the nine regression suites at baseline. The plain-run characterization is byte-identical to the baseline.
+- **Documentation review:**
+  - `website/content/docs/commands/gates.md`: level=ok prose=ok reader=not-run(not-beginner) claims=ok.
+  - `aidocs/gates/aitask-gate-framework.md`: level=findings:1 prose=ok reader=not-run(untagged) claims=ok. The unresolved finding is the missing `depth` field, left as is: aidocs design docs are contributor-only and do not carry `depth`, and the frontmatter is not this task's.
+  - Three unrelated dirty board/trails pages were excluded from scope by the user.
+- **Key decisions:**
+  - Fresh-attempt reconciliation evaluates its own status, the guarded terminal, the self-report mismatch and foreign ownership before its single return.
+  - Closing a still-open run (a terminal under the run's own id) is kept separate from recording a gate error (a `-mc-fa-<hex>` correction).
+- **Baseline (pre-phase plain_run_baseline, before any edit):**
+  - test_gate_orchestrator 58/58, test_gate_verifiers 281/281, test_gate_procedure_docs 38/38, test_gate_no_double_record 9/9, test_gate_risk_verifier 27/27, test_gate_cli_wiring 16/16, test_gate_reentry 21/21, test_gate_ledger 37/37, test_gate_orchestrator_registry.py 41 passed. Every suite passed, so there were no pre-existing failures.
+  - After the change, the same counts all pass.
+  - The plain-run foreign-run-id characterization gives byte-identical output before and after the change.
+- **Mutation check:**
+  - Disabling the foreign-ownership check fails 8 assertions.
+  - Dropping the not-run record fails 7.
+  - Removing the gate filter from `_current_run_status` fails 2.
+- **Post-phase consumer_contract_note:** sent to t2510_3 (`NOTE_APPENDED:2026-12-22T08:48:53Z.f8da298bd11e34171c4778da`).
+- **Upstream defects identified:**
+  - `.aitask-scripts/lib/gate_orchestrator.py:795` — the plain run's dispatch loop re-dispatches a gate whose run is still open. That happens when its verifier writes its result under another gate's name with the run's id. The loop goes on until the backstop (6 dispatches in the case 15 fixture), and run ids built within one second collide. Case 15 of `tests/test_gate_fresh_attempt.sh` pins the current behaviour.
+- **Notes for sibling tasks:**
+  - **t2510_3 (the consumer).** Bind only the last stdout line, `ATTEMPT:<id>|set=…|verdict=…|ran=…|not_run=…|kept=…`, and the exit status: 0 for every verdict, 1 for an unreadable or unresolvable task, 2 for usage. The contract points are in the note sent to t2510_3 (`NOTE_APPENDED:2026-12-22T08:48:53Z.f8da298bd11e34171c4778da`).
+  - **Changes after that note.** A gate listed twice is one gate. Through `ait gates run`, a bad option is now exit 2 even for a task that does not exist. A missing `aitask_gate.sh` gives `verdict=error` with the `ATTEMPT:` line still printed.
+  - **The plain run.** It still loops inside one call and still raises when `aitask_gate.sh` cannot be launched. Use `--fresh-attempt` wherever one call has to be one answer.
+  - **Wrapper options.** `aitask_run_gates.sh` validates the full command line through the engine's `check-args` before it resolves the task. A sibling that adds a wrapper option must add it to the engine's `_parse_run_args`, never to a second grammar in the shell.
