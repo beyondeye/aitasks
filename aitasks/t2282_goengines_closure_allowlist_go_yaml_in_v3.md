@@ -70,3 +70,19 @@ the staged export.
 This task was split out of t2192 (task-query framework integration), which had
 held the public half of t114 as an advisory note. It is self-contained so that it
 can land with the next export without waiting on t2192.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t118** id=2026-12-22T10:31:14Z.e3fcd9cf2b4d1c71f5b6a07b from=aitasks_go#t118 at=2026-12-22T10:31:14Z base=09f5849d62d494f78bc155b66c7f598d3b07f130 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from aitasks_go#118 (rewritten 2026-12-22, task-data commit 28fe418, not pushed yet: a per-product export procedure, first use `ait-taskquery`). Two points affect this task.
+> | 
+> | 1. The YAML allowlist SWAP may not fit the next export. If ait-taskquery is exported on its own, the tree needs both modules: taskquery requires go.yaml.in/yaml/v3, while the exported testmap still imports gopkg.in/yaml.v3 until it is re-exported with aitasks_go t114. The swapped CLOSURE_ALLOWED_MODULES would reject that tree. Two options, to be decided when #118 is planned:
+> |    - allow both modules for now, and drop gopkg.in/yaml.v3 with the export that carries t114 for testmap;
+> |    - also carry t114's import-only rewrite of testmap in the same export; the swap then stays correct.
+> |    "Allow both" was not run through goengines_integrity.sh. What was tried, in a throwaway clone: the combined tree (export bcf2e6d + taskquery's packages from main e77f2de) builds with both modules in go.mod.
+> | 
+> | 2. The public closure check builds only ait-testmap, plus ait-monitord when present (check_closure in .github/scripts/goengines_integrity.sh). ait-taskquery's closure would go unchecked. Until now this was recorded only in notes on t2192. It belongs in the same commit or PR as the export, so this task looks like the natural owner.
+> | 
+> | The same-commit-as-the-export ordering in this task still holds.
