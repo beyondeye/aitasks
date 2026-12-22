@@ -44,6 +44,7 @@ if _LIB not in sys.path:
 from archive_iter import checked_glob  # noqa: E402
 from atomic_write import atomic_write_text  # noqa: E402
 from plan_paths import task_body_text  # noqa: E402
+from topic_semantics import task_id_for_file  # noqa: E402,F401  (re-exported)
 
 FORMAT = 1
 STORE_DIRNAME = ".aitask-plainwords"
@@ -294,6 +295,35 @@ def describe_source(kind: str, capture=None) -> str:
     return "the task description alone"
 
 
+# What a display surface shows for an entry. The refresh route names the
+# shadow's `>tr`; a read error is not fixed by regenerating, so it says that
+# instead.
+
+REFRESH_HINT = ("To refresh it, open a shadow on the agent working this task "
+                "(e) and type >tr.")
+READ_ERROR_HINT = "Refreshing will not help until that file can be read again."
+
+Display = namedtuple("Display", "state label mark text")
+
+
+def display_entry(entry):
+    """What a surface shows for an `Entry`, or None (show nothing).
+
+    `absent` (including `other_incarnation`) shows nothing. `fresh` carries a
+    mark only for an advisory reason (`plan_partial`). `stale` / `unknown`
+    always carry one: the state, the reasons, then how to refresh. `text` is
+    None when no text could be read (an unreadable record): the mark alone."""
+    if entry is None or entry.state == "absent":
+        return None
+    label = STATE_LABELS.get(entry.state, entry.state)
+    if entry.state == "fresh":
+        mark = describe_state("fresh", entry.reasons) if entry.reasons else None
+    else:
+        hint = READ_ERROR_HINT if "read_error" in entry.reasons else REFRESH_HINT
+        mark = f"{describe_state(entry.state, entry.reasons)} {hint}"
+    return Display(entry.state, label, mark, entry.text or None)
+
+
 # --- live inputs ----------------------------------------------------------------
 
 def canonical_id(raw: str) -> str:
@@ -430,8 +460,14 @@ def _created_at(raw: str) -> str:
         parsed = parse_frontmatter(raw)
     except Exception as exc:  # malformed YAML is an unreadable task
         raise ValueError(str(exc)) from exc
-    meta = parsed[0] if parsed and isinstance(parsed[0], dict) else {}
-    created = meta.get("created_at")
+    return created_at_of(parsed[0] if parsed else None)
+
+
+def created_at_of(meta) -> str:
+    """The incarnation half of `(task_id, task_created_at)` from parsed
+    frontmatter. The one convention shared by the store (`_created_at`) and the
+    TUIs, which pass the displayed task object's metadata."""
+    created = meta.get("created_at") if isinstance(meta, dict) else None
     return "" if created is None else str(created)
 
 
@@ -1186,13 +1222,60 @@ def read_entry(root, task_id) -> Entry:
     across projects)."""
     try:
         tid = canonical_id(str(task_id))
-        state, reasons, rec = record_verdict(str(root), tid)
-        if rec is None:
-            return Entry(state, tuple(reasons), None, None, None, None)
-        return Entry(state, tuple(reasons), rec["text"], rec["generated_at"],
-                     rec["producer"], rec["basis"]["plan"]["kind"])
+        return _entry_from(*record_verdict(str(root), tid))
     except Exception:
-        return Entry("unknown", ("read_error",), None, None, None, None)
+        return _UNKNOWN_ENTRY
+
+
+_UNKNOWN_ENTRY = Entry("unknown", ("read_error",), None, None, None, None)
+
+
+def _entry_from(state, reasons, rec) -> Entry:
+    if rec is None:
+        return Entry(state, tuple(reasons), None, None, None, None)
+    return Entry(state, tuple(reasons), rec["text"], rec["generated_at"],
+                 rec["producer"], rec["basis"]["plan"]["kind"])
+
+
+
+
+def display_for_task_file(root, task_path, created_at):
+    """The `Display` for the task a surface SHOWS, or None. Never raises.
+
+    `task_path` is the displayed task's file and `created_at` its incarnation
+    (`created_at_of` over the displayed object's metadata).
+
+    - Absent first, like `read_entry` / `show`: with no record nothing else is
+      read, so a task-lookup error never shows a section for a task that has
+      no record.
+    - `task_path` must be the active file the store resolves for its id, so an
+      archived copy or a foreign file shows nothing.
+    - The displayed object's incarnation must be the live file's and the
+      record's: a task object loaded before its file was deleted and
+      recreated at the same path shows nothing.
+    - A failed lookup while a record exists reads `unknown`, never absent."""
+    try:
+        tid = task_id_for_file(task_path)
+        if tid is None:
+            return None
+        root = str(root)
+        if load_record(root, tid)[0] == "absent":
+            return None
+        live = Live(root, tid)
+        if live.task_state == "missing":
+            return None
+        if live.task_path is None:  # the lookup failed: identity unknown
+            return display_entry(_UNKNOWN_ENTRY)
+        if not os.path.samefile(live.task_path, task_path):
+            return None
+        if live.task_state == "ok" and live.created_at != created_at:
+            return None  # the displayed object is another incarnation
+        state, reasons, rec = record_verdict(root, tid, live)
+        if rec is not None and rec["task_created_at"] != created_at:
+            return None  # also covers a task file that could not be read
+        return display_entry(_entry_from(state, reasons, rec))
+    except Exception:
+        return display_entry(_UNKNOWN_ENTRY)
 
 
 # --- CLI ------------------------------------------------------------------------

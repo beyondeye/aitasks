@@ -37,7 +37,7 @@ The pane under the columns holds the trail's summary, its prose answer to "what 
 
 ### How to Read One Member's Reasoning
 
-Press **Enter** on a card, or double-click it. The detail screen leads with that member's own material: its entry, its wave, its drift reasons, and the observations and evidence that concern it. The trail-wide sections that are about other cards are withheld and summarized as a count. Press **a** to reveal the whole document, and **a** again to return.
+Press **Enter** on a card, or double-click it. The detail screen leads with that member's own material: its task, the task's saved plain-words description when there is one, its entry, its wave, its drift reasons, and the observations and evidence that concern it. The trail-wide sections that are about other cards are withheld and summarized as a count. Press **a** to reveal the whole document, and **a** again to return.
 
 ### How to Keep a Trail Current
 

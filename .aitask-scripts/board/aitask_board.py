@@ -58,6 +58,7 @@ from keybinding_registry import resolve_key
 from multirow_footer import MultiRowFooter
 from cross_repo_notation import parse as parse_cross_repo_notation
 from archive_iter import find_archived_markdown_by_id, iter_archived_frontmatter
+import plain_words_store
 import trail_schema
 # Trail discovery/dedup/overlap/load moved to lib/trail_discovery.py (t1647_1) so
 # the merge surfaces can reuse them; the board keeps rendering ownership. The
@@ -262,9 +263,10 @@ def make_task_detail_screen(task, manager=None, read_only=False):
     """The board's `TaskDetailScreen`, bound to THIS module's helpers.
 
     The editor lives in board_detail_screen.py (t1794_7), which may not import
-    this module (C1), so the three board helpers it calls are required keyword
+    this module (C1), so the board helpers it calls are required keyword
     arguments. This is the one place the board binds them — the task-types
-    list, the user's email and the tmux session — resolved at CALL time through
+    list, the user's email, the tmux session and the task's plain-words
+    display — resolved at CALL time through
     this module's namespace, so a test stubbing `ab._get_user_email` still
     reaches the editor. `open_task_detail` and tests construct through here.
     """
@@ -273,6 +275,7 @@ def make_task_detail_screen(task, manager=None, read_only=False):
         task_types_provider=lambda: _load_task_types(),
         user_email_provider=lambda: _get_user_email(),
         tmux_session_provider=lambda: _owned_tmux_session(),
+        plain_words_provider=lambda: _plain_words_display(task),
     )
 
 
@@ -433,7 +436,7 @@ def set_unit_display(unit, is_visible: bool) -> None:
 # lib/trail_gather.py) share the exact same rule (t1210_2). The board stays
 # the semantic owner — see that module's docstring.
 from topic_semantics import (  # noqa: E402
-    task_anchor_id, task_own_id, topic_key,
+    task_anchor_id, task_location_id, task_own_id, topic_key,
 )
 
 
@@ -1191,6 +1194,20 @@ def _owned_tmux_session() -> str | None:
     another project's session.
     """
     return owned_lookup_session(Path.cwd())
+
+
+def _plain_words_display(task):
+    """The plain-words `Display` for a task's detail dialog, or None.
+
+    Read under the project root (the cwd), where the producers write the store.
+    An archived task never shows one: archival prunes its entry, and one left
+    by a failed prune is obsolete, with a refresh route that cannot work. The
+    store's own check then binds the entry to this task file and to the
+    incarnation the dialog shows."""
+    if task is None or getattr(task, "archived", False):
+        return None
+    return plain_words_store.display_for_task_file(
+        Path("."), task.filepath, plain_words_store.created_at_of(task.metadata))
 
 
 class DeleteConfirmScreen(ModalScreen):
@@ -2066,6 +2083,8 @@ class KanbanApp(BoardFocusMailboxMixin, TuiSwitcherMixin, ShortcutsMixin,
     #view_indicator.viewing-task { background: $primary; color: $text; }
     #view_indicator.viewing-plan { background: #FFB86C; color: $background; }
     #md_view { margin: 1 0; border: solid $secondary-background; }
+    #sec_plain_words { margin-bottom: 1; }
+    #sec_plain_words .plain-words-mark { color: $warning; }
 
     /* `.markable-card` is set in TaskCard.__init__ — without that assignment
        these two rules match nothing. Scoped to the class, NOT to the bare
@@ -4603,9 +4622,9 @@ class KanbanApp(BoardFocusMailboxMixin, TuiSwitcherMixin, ShortcutsMixin,
             if plan_path:
                 self.run_editor(plan_path)
         elif result == "pick":
-            task_num, _ = TaskCard._parse_filename(task_data.filename)
-            if task_num:
-                screen = build_pick_screen(Path("."), task_num.lstrip("t"))
+            num = task_location_id(task_data)
+            if num:
+                screen = build_pick_screen(Path("."), num)
                 if screen is not None:
                     def on_pick_result(pick_result):
                         if pick_result == "run":
@@ -4621,11 +4640,10 @@ class KanbanApp(BoardFocusMailboxMixin, TuiSwitcherMixin, ShortcutsMixin,
                         self.refresh_board(refocus_filename=task_data.filename)
                     self.push_screen(screen, on_pick_result)
                     return
-            self.run_aitask_pick(task_data.filename)
+            self.run_aitask_pick(task_data.filename, num)
         elif result == "brainstorm":
-            task_num, _ = TaskCard._parse_filename(task_data.filename)
-            if task_num:
-                num = task_num.lstrip("t")
+            num = task_location_id(task_data)
+            if num:
                 self._launch_brainstorm(num, task_data.filename)
                 return
         elif result == "rename":
@@ -4758,10 +4776,9 @@ class KanbanApp(BoardFocusMailboxMixin, TuiSwitcherMixin, ShortcutsMixin,
         focused = self._focused_card()
         if not focused:
             return
-        task_num, _ = TaskCard._parse_filename(focused.task_data.filename)
-        if not task_num:
+        num = task_location_id(focused.task_data)
+        if not num:
             return
-        num = task_num.lstrip("t")
         if self._focus_existing_agent_window(num):
             self.refresh_board(refocus_filename=focused.task_data.filename)
             return
@@ -4781,7 +4798,7 @@ class KanbanApp(BoardFocusMailboxMixin, TuiSwitcherMixin, ShortcutsMixin,
                 self.refresh_board(refocus_filename=focused.task_data.filename)
             self.push_screen(screen, on_pick_result)
         else:
-            self.run_aitask_pick(focused.task_data.filename)
+            self.run_aitask_pick(focused.task_data.filename, num)
 
     def _work_report_columns(self) -> list:
         """Ordered (col_id, title) options for the work-report column picker.
@@ -5041,10 +5058,9 @@ class KanbanApp(BoardFocusMailboxMixin, TuiSwitcherMixin, ShortcutsMixin,
         focused = self._focused_card()
         if not focused:
             return
-        task_num, _ = TaskCard._parse_filename(focused.task_data.filename)
-        if not task_num:
+        num = task_location_id(focused.task_data)
+        if not num:
             return
-        num = task_num.lstrip("t")
         if num in self.manager.lock_map:
             self.notify("Task is locked — brainstorm disabled", severity="warning")
             return
@@ -5468,16 +5484,20 @@ class KanbanApp(BoardFocusMailboxMixin, TuiSwitcherMixin, ShortcutsMixin,
         self.refresh_board(refocus_filename=focused.task_data.filename)
 
     @work(exclusive=True)
-    async def run_aitask_pick(self, filename):
+    async def run_aitask_pick(self, filename, task_id=None):
         """Launch code agent with /aitask-pick for the task.
 
+        `task_id` is the id the caller resolved from the task's file location
+        (`task_location_id`); without it the id is parsed from `filename`.
         The suspended (no-terminal) launch runs under ``_suspend_sync_guard``
         (t1955): the agent commits task data, so it never overlaps a sync.
         """
-        task_num, _ = TaskCard._parse_filename(filename)
-        if not task_num:
+        num = task_id
+        if not num:
+            task_num, _ = TaskCard._parse_filename(filename)
+            num = task_num.lstrip("t")
+        if not num:
             return
-        num = task_num.lstrip("t")
         wrapper = str(CODEAGENT_SCRIPT)
         terminal = find_terminal()
         if terminal:

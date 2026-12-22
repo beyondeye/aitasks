@@ -8,8 +8,8 @@ Three contracts the move must keep, all checkable only against the loaded board:
   board would shadow the import: `SettingsScreen` would bind a stale
   `CycleField`, and tests would patch a class the editor never uses.
 * **Injected board helpers (C1).** The editor may not import the board, so the
-  three helpers it calls — task types, the user's email, the tmux session — are
-  REQUIRED keyword-only arguments, and `ab.make_task_detail_screen()` is the one
+  four helpers it calls — task types, the user's email, the tmux session, the
+  task's plain-words display — are REQUIRED keyword-only arguments, and `ab.make_task_detail_screen()` is the one
   place the board binds them. A default here would be a silent fallback that no
   longer reaches the board's helper (and could not reference it anyway).
 * **No task-directory read (C2).** The parent-field check compares against the
@@ -64,6 +64,7 @@ PROVIDERS = {
     "task_types_provider": "_load_task_types",
     "user_email_provider": "_get_user_email",
     "tmux_session_provider": "_owned_tmux_session",
+    "plain_words_provider": "_plain_words_display",
 }
 
 
@@ -125,7 +126,7 @@ class ReexportIdentityTests(bf.FixtureBoardTestBase, unittest.TestCase):
 
 
 class InjectedHelperTests(bf.FixtureBoardTestBase, unittest.TestCase):
-    """The three board helpers reach the editor only by injection (C1)."""
+    """The four board helpers reach the editor only by injection (C1)."""
 
     def _task(self, rel="aitasks/t9101_x.md"):
         return self.ab.Task.from_text(Path(rel), "---\nstatus: Ready\n---\nbody\n")

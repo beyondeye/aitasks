@@ -684,7 +684,7 @@ duplicate basename resolves nondeterministically. **No module except
 `aitask_board.py` imports `aitask_board`** — under the fixture that would run
 the canonical board against the wrong tree and mint a second `KanbanApp` /
 `Task` identity. A sibling that needs a board helper receives it as a
-callable (`make_task_detail_screen()` binds the three helpers in lambdas, so a
+callable (`make_task_detail_screen()` binds each board helper the editor needs in a lambda, so a
 test's `patch.object(ab, "_get_user_email", …)` still reaches the editor). A
 module owning a name that tests patch is also bare-imported by
 `aitask_board.py` (`import board_task_manager` beside the `from … import`), so

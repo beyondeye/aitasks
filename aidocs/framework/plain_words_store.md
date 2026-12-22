@@ -409,6 +409,54 @@ reason exists, else `fresh`.
   or Markdown. The stale mark names the reasons in plain words and says how to
   refresh: open a shadow on the agent working the task (`e`) and type `>tr`.
 
+### Display helper
+
+`display_for_task_file(root, task_path, created_at) -> Display | None` is what
+the board's Task Detail and the trail detail modal call.
+`Display(state, label, mark, text)` comes from `display_entry(entry)`:
+
+- `absent` (including `other_incarnation`) → `None`: show nothing.
+- `fresh` → no mark, except an advisory one for `plan_partial`.
+- `stale` / `unknown` → the mark is `describe_state(...)` followed by
+  `REFRESH_HINT` (open a shadow, `e`, type `>tr`), or by `READ_ERROR_HINT`
+  when `read_error` is among the reasons, because a refresh cannot fix an
+  unreadable file.
+- `text` is `None` when no text could be read (an unreadable record). The
+  surface then shows the mark alone.
+
+`display_for_task_file` binds the entry to the task the surface **shows**, and
+never raises:
+
+- **Absent first**, like `read_entry`: with no record nothing else is read, so
+  a task-lookup error never shows a section for a task that has no record.
+- **Identity from the file's location**, `task_id_for_file(path)`. Inside
+  `t<P>/` a `t<P>_<C>_*.md` is `P_C`; every other `t<N>_*.md` is `N`. The
+  board's filename parser would read `t42_2026_release.md` as child `42_2026`.
+  The id counts only when the store's own lookup resolves to **that same file**
+  (`os.path.samefile`), so an archived copy or a foreign file shows nothing,
+  and a path through a task-directory alias still matches.
+  `task_id_for_file` lives in `lib/topic_semantics.py` (the store re-exports
+  it). The trail surfaces key their live tasks by the same rule, through
+  `task_location_id(task)` and `task_location_parts(task)` (number and name):
+  the By-Trail mapping that turns a trail reference into a card, the cards'
+  child flag, the task number and name on the card and in the detail modal,
+  and the id `ait trails` launches `p` / `T` for. The board's Pick and
+  Brainstorm (from the card and from the task detail dialog) launch for the
+  same id. So the card whose detail is opened is the task the reference
+  names, never a parent named `t42_1_*.md` for a reference to `42_1`.
+- **The displayed object's incarnation.** `created_at` comes from
+  `created_at_of(metadata)` over the displayed task object, the same
+  convention `_created_at` uses. It must equal the live file's and the
+  record's `task_created_at`. A task object loaded before its file was deleted
+  and recreated at the same path shows nothing.
+- A failed lookup while a record exists reads `unknown`, never absent.
+- `root` is the project root the producers write under (the TUIs pass the
+  cwd, where `ait` runs them). It is never derived from the task directory,
+  which can be `.aitask-data/aitasks`.
+
+The hosts skip archived task objects before calling it: archival prunes the
+entry, and one left by a failed prune is obsolete.
+
 ## Saved text layout
 
 The producers write `Goal: …`, `What changes: …` and (with a plan)

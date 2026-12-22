@@ -147,7 +147,7 @@ class PickBranchTests(DialogRunTestBase):
         ab.KanbanApp._on_detail_result(app, task_data, "pick")
         app.push_screen.assert_not_called()
         app.run_dialog_command.assert_not_called()
-        app.run_aitask_pick.assert_called_once_with(TASK_FILE)
+        app.run_aitask_pick.assert_called_once_with(TASK_FILE, "42")
 
     def test_board_pick_without_resolved_command_keeps_wrapper_argv(self):
         ab = self.ab
@@ -156,7 +156,7 @@ class PickBranchTests(DialogRunTestBase):
         ab.KanbanApp.action_pick_task(app)
         app.push_screen.assert_not_called()
         app.run_dialog_command.assert_not_called()
-        app.run_aitask_pick.assert_called_once_with(TASK_FILE)
+        app.run_aitask_pick.assert_called_once_with(TASK_FILE, "42")
 
     def test_board_pick_tmux_branch_still_uses_dialog_command(self):
         """Negative control: the tmux branch's behavior is unchanged."""

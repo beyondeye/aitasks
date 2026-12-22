@@ -84,8 +84,9 @@ from board_trail_view import (
 )
 from board_widgets import LoadingOverlay
 from cross_repo_deps import probe_xdep_status
+from plain_words_store import created_at_of, display_for_task_file
 from keybinding_registry import resolve_key
-from topic_semantics import task_own_id
+from topic_semantics import task_location_id
 from trail_discovery import (
     _trail_versions, compute_trail_overlaps, discover_trails, load_trail_blob,
     sequenced_trail_read,
@@ -893,14 +894,23 @@ class TrailScreenMixin:
         # task, else the archived one an `archived` ghost resolved to. Handed
         # over from the card's view — the modal resolves no task itself (C2).
         view = getattr(card, "trail_view", None)
-        task, ghost_kind = None, ""
+        task, ghost_kind, plain_words = None, "", None
         if view is not None:
             task = view.task if view.task is not None else view.archived_task
             ghost_kind = view.ghost_kind
+            live = view.task
+            # The saved plain-words description, for a LIVE task only: an
+            # archived task's entry is pruned (or obsolete), and a ghost has no
+            # local file. Read under the project root (the cwd), bound to the
+            # task file and incarnation the modal shows.
+            if live is not None and not getattr(live, "archived", False):
+                plain_words = display_for_task_file(
+                    Path("."), live.filepath, created_at_of(live.metadata))
         self.push_screen(TrailDetailScreen(
             self._trail_doc or {}, reasons, entry=entry,
             wave=getattr(card, "trail_wave", None),
-            entry_task=task, ghost_kind=ghost_kind))
+            entry_task=task, ghost_kind=ghost_kind,
+            plain_words=plain_words))
         return True
 
     # --- By-Trail view (t1210_4) ---
@@ -1251,7 +1261,7 @@ class TrailScreenMixin:
             ref = str(view.entry.get("task") or "?")
             if view.task is None:
                 ghosts.append(ref)
-            elif "_" in (task_own_id(view.task) or ""):
+            elif "_" in (task_location_id(view.task) or ""):
                 children.append(ref)
             elif view.task.filename in seen:
                 # Two entries, one task. `entry_id` is unique and `position`
@@ -1523,12 +1533,16 @@ class TrailScreenMixin:
         self._refresh_subtitle()
 
     def _live_tasks_by_id(self) -> dict:
-        """The live By-Topic task universe, keyed by own id."""
+        """The live By-Topic task universe, keyed by own id.
+
+        The id comes from where each file lives, so a trail reference to 42
+        finds `t42_2026_release.md` and one to 42_1 finds the child in `t42/`,
+        never a parent named `t42_1_*.md`."""
         all_tasks = (list(self.manager.task_datas.values())
                      + list(self.manager.child_task_datas.values()))
         tasks_by_id = {}
         for task in all_tasks:
-            own = task_own_id(task)
+            own = task_location_id(task)
             if own:
                 tasks_by_id.setdefault(own, task)
         return tasks_by_id

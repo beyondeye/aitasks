@@ -664,6 +664,31 @@ is visible, and they are counted in nothing.
 The section is read-only; gates are signed from the In-Flight view with `s` / `f`, or from the
 command line with [`ait gate`]({{< relref "/docs/commands/gates" >}}).
 
+#### Plain words in Task Detail
+
+When a [shadow agent]({{< relref "/docs/skills/aitask-shadow" >}}#the-task-in-plain-words-t-tr)
+has saved a plain-words description of the task, the task detail dialog shows it in a **Plain
+words** section at the top of the task body, above the description. The section starts expanded
+and scrolls with the body; click its title, or press `Enter` on it, to collapse it. The text is shown as written,
+never formatted.
+
+The title says whether the description is still current:
+
+| Title | Meaning |
+|-------|---------|
+| `Plain words` | up to date |
+| `Plain words — up to date` | up to date, but written from a plan that was only partly visible; a line under the title says so |
+| `Plain words — out of date` | the task or its plan changed since the description was written, or a plan appeared or was removed |
+| `Plain words — cannot be checked` | the plan it was written from no longer exists or is only partly visible, a file the check needs could not be read, or the saved description itself could not be read |
+
+An out-of-date or unchecked description carries a line saying why, and how to refresh it: open a
+shadow on the agent working the task (`e` in the minimonitor) and type `>tr`. When the reason is a
+file that could not be read, the line says a refresh will not help until that file can be read
+again.
+
+There is no section when no description is saved, none for an archived task, and none when the saved description was written for an earlier task file that has since been deleted and recreated under the same name. The section is
+hidden while the dialog shows the plan (**View Plan**) and comes back with the task view.
+
 ### Column Configuration
 
 The board's configuration is split over two files in `aitasks/metadata/`.

@@ -12,12 +12,12 @@ the editor needs them and may not import them back.
 
 Contracts (see ``board/__init__.py`` and the parent plan):
 
-* C1 — imported by bare name; never imports ``aitask_board``. The three board
-  helpers the editor calls — task types, the user's email, the tmux session —
-  are injected as required keyword-only callables
-  (``TaskDetailScreen(…, task_types_provider=, user_email_provider=,
-  tmux_session_provider=)``); ``aitask_board.make_task_detail_screen()`` binds
-  them. ``section_viewer`` / ``webbrowser`` / ``SkipAction`` stay lazy imports.
+* C1 — imported by bare name; never imports ``aitask_board``. The four board
+  helpers the editor calls — task types, the user's email, the tmux session,
+  the task's plain-words display — are injected as required keyword-only
+  callables (``TaskDetailScreen(…, task_types_provider=, user_email_provider=,
+  tmux_session_provider=, plain_words_provider=)``);
+  ``aitask_board.make_task_detail_screen()`` binds them. ``section_viewer`` / ``webbrowser`` / ``SkipAction`` stay lazy imports.
 * C2 — resolves no task directory: the parent-field check compares against the
   manager's ``tasks_dir``.
 
@@ -40,6 +40,7 @@ from rich.text import Text
 from textual import on, work
 from textual.binding import Binding
 from textual.containers import Container, Horizontal, VerticalScroll
+from textual.content import Content
 from textual.message import Message
 from textual.screen import ModalScreen
 from textual.widgets import Button, Collapsible, Input, Label, Markdown, Static
@@ -1713,7 +1714,8 @@ class TaskDetailScreen(ShortcutsMixin, ModalScreen):
     ]
 
     def __init__(self, task: Task, manager: TaskManager = None, read_only: bool = False,
-                 *, task_types_provider, user_email_provider, tmux_session_provider):
+                 *, task_types_provider, user_email_provider, tmux_session_provider,
+                 plain_words_provider):
         super().__init__()
         # Board helpers, injected (t1794_7, C1): they stay in aitask_board.py,
         # which this module must not import. `make_task_detail_screen()` there
@@ -1721,6 +1723,9 @@ class TaskDetailScreen(ShortcutsMixin, ModalScreen):
         self._task_types_provider = task_types_provider
         self._user_email_provider = user_email_provider
         self._tmux_session_provider = tmux_session_provider
+        # The task's saved plain-words description (a `plain_words_store.Display`
+        # or None), resolved by the board under its project root.
+        self._plain_words_provider = plain_words_provider
         self.task_data = task
         self.manager = manager
         self.read_only = read_only
@@ -1740,6 +1745,22 @@ class TaskDetailScreen(ShortcutsMixin, ModalScreen):
     def _resolve_plan_path(self):
         """Resolve the plan file path for this task."""
         return _resolve_plan_path_for_task(self.task_data, self.manager)
+
+    def _compose_plain_words(self):
+        """The saved plain-words description, expanded, at the top of the task
+        body — inside ``#md_view`` so it scrolls with the body instead of taking
+        fixed rows from a dialog that has none to spare. Absent when nothing is
+        saved. The text is agent-written: ``Content(str)`` renders it as plain
+        text, never as markup or Markdown."""
+        pw = self._plain_words_provider()
+        if pw is None:
+            return
+        title = "Plain words" if pw.mark is None else f"Plain words — {pw.label}"
+        with Collapsible(title=title, collapsed=False, id="sec_plain_words"):
+            if pw.mark:
+                yield Static(Content(pw.mark), classes="plain-words-mark")
+            if pw.text:
+                yield Static(Content(pw.text), id="plain_words_text")
 
     def _build_risk_fields(self, meta):
         """Read-only risk widgets — shown only when explicitly set in metadata.
@@ -2110,6 +2131,7 @@ class TaskDetailScreen(ShortcutsMixin, ModalScreen):
             has_plan = self._plan_path is not None
 
             with VerticalScroll(id="md_view"):
+                yield from self._compose_plain_words()
                 yield Markdown(self.task_data.content)
 
             # Button rows
@@ -2246,6 +2268,10 @@ class TaskDetailScreen(ShortcutsMixin, ModalScreen):
         btn_view = self.query_one("#btn_view", Button)
 
         md_view = self.query_one("#md_view", VerticalScroll)
+        # The plain-words section describes the task, and inside the scroll
+        # container it would shift the plan minimap's line-ratio jumps.
+        for section in md_view.query("#sec_plain_words"):
+            section.display = not self._showing_plan
 
         if self._showing_plan:
             content = self._read_plan_content() or ""

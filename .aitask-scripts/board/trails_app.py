@@ -105,7 +105,7 @@ from board_trail_view import (
 from board_widgets import WIDGET_CSS, TaskCard
 from multirow_footer import MultiRowFooter
 from shortcuts_mixin import ShortcutsMixin
-from topic_semantics import task_own_id
+from topic_semantics import task_location_id
 from trail_overlay import (
     overlay_banner_text, overlay_freshness, overlay_safe_text,
 )
@@ -890,7 +890,7 @@ class TrailsApp(TuiSwitcherMixin, ShortcutsMixin, TrailScreenMixin, App):
         `p` launch for."""
         focused = self._focused_card()
         if isinstance(focused, TrailTaskCard) and not focused.is_ghost:
-            return task_own_id(focused.task_data) or ""
+            return task_location_id(focused.task_data) or ""
         return ""
 
     def _trail_task_target(self) -> str | None:

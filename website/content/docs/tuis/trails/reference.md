@@ -55,6 +55,8 @@ The selector has two panes. On the left, a search box above the list of trail ti
 | `o`, or the **Description (o)** button | Open the task's description in a viewer. Shown when the task has a description |
 | `Escape`, or the **Close** button | Close the detail screen |
 
+On a live local card, a **Plain words** block follows the task header when a shadow agent has saved a plain-words description of the task. It is marked `out of date` or `cannot be checked` the same way as in the board's [task detail]({{< relref "/docs/tuis/board/reference" >}}#plain-words-in-task-detail), with the same refresh route. A ghost card shows none.
+
 ### In the linked-trails dialog
 
 | Key | Action |

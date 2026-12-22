@@ -62,7 +62,7 @@ from board_widgets import (
 from cross_repo_notation import parse_ref as parse_cross_repo_ref
 from fuzzy_filter import rank
 from guarded_dismiss import GuardedModalScreen
-from topic_semantics import task_own_id
+from topic_semantics import task_location_id, task_location_parts
 from trail_discovery import TrailInfo, trail_entry_refs
 from trail_links import (
     EXPORT_FAILED, LOCAL_UNREADABLE, NOT_FOUND, PARTIAL, REGISTRY_UNREADABLE,
@@ -583,7 +583,7 @@ class TrailTaskCard(TrailOverlayCardMixin, TaskCard):
     def __init__(self, view: TrailEntryView, wave: dict,
                  manager: "TaskManager", column_id: str):
         super().__init__(view.task, manager,
-                         is_child=("_" in (task_own_id(view.task) or "")),
+                         is_child=("_" in (task_location_id(view.task) or "")),
                          column_id=column_id)
         self.trail_entry = view.entry
         self.trail_view = view
@@ -591,7 +591,7 @@ class TrailTaskCard(TrailOverlayCardMixin, TaskCard):
         self.is_ghost = False
 
     def compose(self):
-        task_num, task_name = self._parse_filename(self.task_data.filename)
+        task_num, task_name = task_location_parts(self.task_data)
         title = Text()
         # There is no `.task-title-row` Horizontal on this card — the title is
         # one Rich Text — so the follow-up glyph is prepended into it rather
@@ -1128,7 +1128,8 @@ class TrailDetailScreen(ModalScreen):
 
     def __init__(self, doc: dict, drift_reasons: list,
                  entry: dict | None = None, wave: dict | None = None,
-                 entry_task=None, ghost_kind: str = ""):
+                 entry_task=None, ghost_kind: str = "",
+                 plain_words=None):
         super().__init__()
         self.doc = doc or {}
         self.drift_reasons = drift_reasons or []
@@ -1139,6 +1140,10 @@ class TrailDetailScreen(ModalScreen):
         # Not `self.task`: that is Textual's read-only MessagePump property.
         self.entry_task = entry_task
         self.ghost_kind = ghost_kind
+        # The live task's saved plain-words description (a
+        # `plain_words_store.Display`, or None), resolved by the host — the
+        # modal reads no store itself (C2).
+        self.plain_words = plain_words
         self.show_all = False
 
     def _scope(self) -> dict:
@@ -1325,6 +1330,15 @@ class TrailDetailScreen(ModalScreen):
             head(heading)
             for row in lines:
                 text.append(f"{row}\n")
+            pw = self.plain_words
+            if pw is not None:
+                # Agent-written text: `Text.append` of a str, never markup.
+                head("Plain words" if pw.mark is None
+                     else f"Plain words — {pw.label}")
+                if pw.mark:
+                    text.append(pw.mark + "\n", style="italic")
+                if pw.text:
+                    text.append(pw.text.rstrip("\n") + "\n")
             head(f"Entry {self.entry.get('task', '?')}")
             line("classification", self.entry.get("classification"))
             line("confidence", self.entry.get("confidence"))
@@ -1435,8 +1449,7 @@ class TrailDetailScreen(ModalScreen):
                 and bool((getattr(task, "content", "") or "").strip()))
 
     def _task_title(self) -> str:
-        task_num, task_name = TaskCard._parse_filename(
-            self.entry_task.filename)
+        task_num, task_name = task_location_parts(self.entry_task)
         return f"{task_num} {task_name}".strip()
 
     def _task_header(self) -> tuple:

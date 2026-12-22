@@ -14,6 +14,7 @@ board's ``Task`` and trail_gather's row type both qualify.
 """
 
 import re
+from pathlib import Path
 
 
 def parse_task_filename(filename):
@@ -31,6 +32,56 @@ def parse_task_filename(filename):
     if m:
         return m.group(1), m.group(2).replace("_", " ")
     return "", name.replace("_", " ")
+
+
+
+_CHILD_DIR_RE = re.compile(r"^t([0-9]+)$")
+_CHILD_FILE_RE = re.compile(r"^t([0-9]+)_([0-9]+)_.*\.md$")
+_PARENT_FILE_RE = re.compile(r"^t([0-9]+)_.*\.md$")
+
+
+def task_id_for_file(path):
+    """The bare task id from a task file's LOCATION, or None.
+
+    A child lives in `t<P>/` as `t<P>_<C>_*.md`; every other `t<N>_*.md` is
+    parent N, so `t42_2026_release.md` is task 42, which `parse_task_filename`
+    reads as child 42_2026. The plain-words store resolves task files by the
+    same rule."""
+    p = Path(path)
+    in_child_dir = _CHILD_DIR_RE.match(p.parent.name)
+    m = _CHILD_FILE_RE.match(p.name)
+    if in_child_dir and m and m.group(1) == in_child_dir.group(1):
+        return f"{m.group(1)}_{m.group(2)}"
+    m = _PARENT_FILE_RE.match(p.name)
+    return m.group(1) if m and not in_child_dir else None
+
+
+def task_location_id(task):
+    """Bare own id of a task object, from where its file lives (`.filepath`).
+
+    Falls back to `task_own_id` (the filename parser) for an object with no
+    path, or a file whose location gives no id."""
+    path = getattr(task, "filepath", None)
+    if path:
+        tid = task_id_for_file(path)
+        if tid:
+            return tid
+    return task_own_id(task)
+
+
+def task_location_parts(task):
+    """`(task_num, task_name)` like `parse_task_filename`, with the number from
+    where the file lives: `t42_2026_release.md` is `('t42', '2026 release')`,
+    not `('t42_2026', 'release')`. Falls back to the filename parser when the
+    location gives no id."""
+    path = getattr(task, "filepath", None)
+    tid = task_id_for_file(path) if path else None
+    if not tid:
+        return parse_task_filename(task.filename)
+    name = task.filename.removesuffix(".md")
+    prefix = f"t{tid}_"
+    rest = name[len(prefix):] if name.startswith(prefix) else name
+    return f"t{tid}", rest.replace("_", " ")
 
 
 def _task_id_sort_key(task_id: str):
