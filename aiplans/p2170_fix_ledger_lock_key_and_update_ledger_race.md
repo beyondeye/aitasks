@@ -494,3 +494,239 @@ Post-implementation: commit the code and plan separately (Step 8), then archive
 via the standard Step 9 flow on `main` (current-branch mode, no worktree).
 Upstream defect to surface at Step 8b: the note and gate append writers replace
 the whole task file under independent locks and can lose each other's record.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-21 19:17)
+- **Requested by user:** verify and address eight review concerns (six blocking, two marked follow-up).
+- **Changes made:**
+  1. *Splice fast path narrower than the parser* (blocking, confirmed): `_ledger_text_may_carry` is now fold's conservative substring test (`Inbox`, `Gate Runs`, `Folded History`, `**`, the run separator), not a line-anchored grep. Python `str.splitlines()` splits on U+2028 and `\s` matches U+00A0, so an anchored shell pattern could miss a loose record. Test 7f covers both forms, counted by `gate_ledger.parse_gate_run_blocks` before and after.
+  2. *Prose after a terminal ledger silently dropped* (blocking, confirmed; batch had the same hole):
+     - the interactive editor is given only the editable part (`plan_paths.editable_part`: declared + Folded History), so text added at the end lands as description text;
+     - in both modes, ledger-section lines in the supplied text that the file's live ledgers do not hold (`plan_paths.foreign_live_lines`; ledgers are append-only) are refused instead of dropped. The interactive refusal is a conflict that keeps and names the recovery copy; batch dies unless `--replace-ledgers`.
+     - Tests: 9f, 9g, 7g; 3f pins the menu wiring.
+  3. *materialize-active acted on a different file than gate.sh resolved* (blocking, confirmed):
+     - gate.sh passes the file it resolved and validated (`--materialize-file`);
+     - `aitask_update.sh` validates that the name and directory belong to the id, re-checks after the lock that the file still exists, and computes and writes on that file;
+     - a target this script would not resolve itself (alternate `TASK_DIR`, loose archived) gets its tuple only, with no parent bookkeeping;
+     - every batch write now refuses a file that vanished before the lock.
+     - Test 4g: alternate `TASK_DIR` with a same-id default-tree task left untouched; unchanged loose archived task gives `NOOP:unchanged`; a mismatched target is refused.
+  4. *Parent rewritten without its locks* (blocking, confirmed):
+     - the parent pair is taken from `child_completion_due` (child id + resulting Done), never from whether a parent file exists;
+     - `handle_child_task_completion` refuses to rewrite a parent whose locks this process does not hold (`ait_ledger_lock_set_holds`).
+     - Tests: 5c, 5d, 3e.
+  5. *Recovery path named only on conflict* (blocking, confirmed): `update_ledger_lock` arms the sanctioned explicit-status trap spelling with `update_exit_notice` in front, so every unsuccessful exit after the recovery copy exists names it, with the status and lock release unchanged. Tests: 9e (parent exhaustion), 9g, 9h (no usable lock base).
+  6. *`--replace-ledgers` with empty input kept the old text and returned 0* (blocking, confirmed): an empty description with `--replace-ledgers` is refused; the ordinary empty-input fallback is unchanged. Test 7h.
+  7. *Interactive child rename loses `t<parent>/`* (follow-up, confirmed pre-existing at HEAD line 2027): left as is here; one follow-up task at Step 8b.
+  8. *Test synchronization misses not counted* (follow-up, confirmed): fixed here because it is in this task's own new test. `synced` counts a missed pause or holder as a failure, and the stress group asserts every writer exited 0.
+  - Verification: every fix has a mutation that re-introduces the defect in a scratch copy and fails the new assertions (m1: 7f ×2; m2: 7g, 9g; m3: 4g ×4; m4: 5c, 5d; m5: 9c, 9e, 9g, 9h; m6: 7h ×3).
+- **Files affected:** `.aitask-scripts/aitask_update.sh`, `.aitask-scripts/aitask_gate.sh`, `.aitask-scripts/lib/ledger_block.sh`, `.aitask-scripts/lib/plan_paths.py`, `tests/test_update_ledger_lock.sh`, `website/content/docs/commands/task-management.md`
+- **Concern resolutions:**
+  - 2 — fixed (`task-management.md`: the description menu item says notes and gate runs are not shown and are kept; the `--description` row states the refusal for lines after a ledger section);
+  - 5 — fixed (Save step: "whenever a save is refused after you edited the description");
+  - 6 — fixed (`--replace-ledgers` row: "An empty text is refused");
+  - 1, 3, 4 — no documentation change needed (internal behaviour that matches what the page already states).
+
+### Change Request 2 (2026-12-21 20:40)
+- **Requested by user:** verify and address eight further review concerns (four blocking, four follow-up).
+- **Changes made:**
+  1. *Unchecked temp-file writes in `_ledger_py`* (blocking, confirmed): both `printf` writes are checked; on failure both files are removed and the call dies before python runs (the caller's `|| exit 1` keeps the status). Test 7i: a mktemp shim makes the second ledger temp file read-only, and the update is refused with the file and its gate record unchanged.
+  2. *Batch parent lookup and preflight ran before the parent lock and outside the native check* (blocking, confirmed):
+     - the lookup and `integration_preflight_or_die` on the parent now run only for a native target whose child completes, after `update_ledger_extend` and before any write (the interactive order);
+     - test 5e changes the parent into an unpreservable file while the child waits on the parent's gate lock, synchronized on the parent's note lock; the child is not written;
+     - test 4g materializes an alternate-tree Done child while an unrelated default-tree parent holds a quoted key.
+  3. *An appended requirement landed inside Folded History* (blocking, confirmed):
+     - `editable_part` is now the declared text only;
+     - the interactive save composes edited declared text + the file's history + its live ledgers (`plan_paths.compose_edit`), refusing typed framework text the file does not hold;
+     - test 9i asserts through `plan_paths.task_body_text`.
+  4. *`echo "$description"` swallowed `-n` / `-e` / `-E`* (blocking, confirmed):
+     - the writer uses `printf '%s\n'` (test 7j);
+     - the "exact" wording is gone: help and docs say `--replace-ledgers` writes the text as given, and that a `--desc-file` input loses its trailing blank lines (`$(cat)`; `--description` keeps them).
+     - The same `echo "$description"` exists in `aitask_create.sh` (lines 686, 832, 2353): recorded as an upstream defect.
+  5. *Interactive child rename* (follow-up, confirmed again): stays a Step 8b follow-up.
+  6. *GNU-only `sed -i` and `date +%s%N` in the new test* (follow-up): fixed here (own new test) with `sed_inplace` and a python monotonic clock.
+  7. *Two python passes per ledger-bearing write* (follow-up): fixed here as part of item 3. `batch_splice` / `compose_edit` validate and assemble in one pass (`_ledger_one_pass`), so the locked window starts python once.
+  8. *Dead `cmd_compute_active`* (follow-up, confirmed: no caller at HEAD either besides materialize): removed; the `aitask_gate.sh` and `lib/active_gates.sh` comments now say which part is shared (the profile stamp) and how each path reaches gate_ledger.py.
+  - Verification: mutations m7 (7i ×3), m8 (4g ×2, 5e), m9 (9i ×2), m10 (7j ×3) each fail without their fix.
+- **Files affected:** `.aitask-scripts/aitask_update.sh`, `.aitask-scripts/aitask_gate.sh`, `.aitask-scripts/lib/active_gates.sh`, `.aitask-scripts/lib/plan_paths.py`, `tests/test_update_ledger_lock.sh`, `website/content/docs/commands/task-management.md`
+- **Concern resolutions:**
+  - 3 — fixed (`task-management.md`: the menu item now names folded history among what the editor does not show);
+  - 4 — fixed (`task-management.md`: the `--replace-ledgers` row no longer says "exactly"; it states the `--desc-file` trailing-blank-line rule);
+  - 1, 2 — no documentation change (failure handling and ordering inside an existing refusal).
+
+### Change Request 3 (2026-12-21 21:45)
+- **Requested by user:** verify and address four further review concerns (one blocking, three follow-up).
+- **Changes made:**
+  1. *`_norm_part` collapsed internal blank lines, so the interactive save reverted another writer's blank-line edit* (blocking, confirmed):
+     - `nonlive_equal` compares declared text with `_canonical_declared`, which normalizes only at the cuts where framework text was removed (blank lines on both sides reduced to one) and at the ends; every other line, internal blank lines included, compares exactly;
+     - history is compared with only its end blank lines dropped;
+     - `_norm_part` is now used only for live-part equality;
+     - the partition loop moved into `_framework_picks`, shared by `split_task_framework_sections` and `_canonical_declared`, so both read lines the same way.
+     - Test 9j: a fenced example in a task with a gate record; another writer adds a blank line inside it while the session is open; the session's save is a description conflict, the other writer's text and the gate record are kept, and the recovery file holds the edit. The first-ledger (9b) and editable-part (9f, 9i) cases still save.
+  2. *Interactive child rename* (follow-up): stays the Step 8b follow-up task.
+  3. *`batch_splice` partitioned both texts twice* (follow-up): fixed here; it partitions each text once and assembles through `_splice_parts`.
+  4. *7i assumes a read-only file cannot be written* (follow-up, plausible): fixed here; the case first probes whether a mode-444 file can be written and skips with a message on a privileged runner.
+  - Verification: mutation m11 (the old whole-text normalization) fails 9j ×4.
+- **Files affected:** `.aitask-scripts/lib/plan_paths.py`, `tests/test_update_ledger_lock.sh`
+- **Concern resolutions:** no documentation change (an internal comparison rule; the page's description of the save, which refuses when a field you edited also changed on disk, already covers it).
+
+### Change Request 4 (2026-12-22 08:30)
+- **Requested by user:** two follow-up concerns.
+- **Changes made:**
+  1. *Interactive child rename* (follow-up, confirmed): no change here; it stays the Step 8b follow-up task and will use the batch path's directory-preserving rule.
+  2. *Unused `splice_live_ledgers` / `foreign_live_lines`* (follow-up, confirmed): both were added by this task, and a repository search finds no caller (tests included). Removed; the splice contract moved into `_splice_parts`'s docstring.
+  - Verification: `test_update_ledger_lock.sh` 272/272, fold tests, and the 456 python tests importing `plan_paths` pass.
+- **Files affected:** `.aitask-scripts/lib/plan_paths.py`
+- **Concern resolutions:** no documentation change (internal helpers).
+
+### Change Request 5 (2026-12-22 10:05)
+- **Requested by user:** the interactive child rename concern, raised for the third round in a row.
+- **Changes made:**
+  1. *Interactive child rename moved a child to the top-level task directory* (pre-existing, confirmed):
+     - fixed in this task rather than deferred, because the save path is the one this task restructured and the fix is one line;
+     - `interactive_save_locked` now builds the new path from `dirname "$file_path"`, as the batch rename does;
+     - test 9k renames child `t70_1` in a session; the file stays in `aitasks/t70/`, nothing lands at the top level, and a later `--batch 70_1` update finds and writes it;
+     - mutation m12 (the old `$TASK_DIR` path) fails 9k ×4.
+     - The Step 8b follow-up for this defect is dropped.
+  2. *Stress group robustness* (found while verifying): `11 note: every writer exited 0` failed once under parallel load.
+     - The failing writer was `ait note`, with `NOTE_APPENDED_UNCOMMITTED:…|git-commit-failed`: three notes committing the same file to one repository meet git's index lock after their ledger lock is released.
+     - The record is on disk; this is the note writer's documented outcome, and the note writer is unchanged by this task.
+     - The group now keeps every writer's output, prints it on failure, and accepts exactly that note outcome; every update and gate writer must still exit 0.
+     - Reproduced in 4 of 8 runs at 8× concurrency; all 8 pass with the change.
+- **Files affected:** `.aitask-scripts/aitask_update.sh`, `tests/test_update_ledger_lock.sh`
+- **Concern resolutions:** no documentation change (the page does not describe where a renamed file is placed).
+
+### Change Request 6 (2026-12-22 11:00)
+- **Requested by user:** a committed rename leaves both filenames in the committed tree (blocking).
+- **Changes made:**
+  1. *The rename's scoped commit named only the new path* (confirmed; pre-existing in both the interactive and batch paths):
+     - `mv` deletes the old file from the worktree only, so `commit -o -- <new>` added the new file and kept the old one; a fresh checkout held two files for one id and failed with "Multiple task files found";
+     - new `renamed_from_tracked <old>`: true when the old path is gone from the worktree and the index still tracks it;
+     - both commit sites then add the old path to the scoped commit's paths, so `task_git_commit_scoped` stages and commits the deletion; its staging and no-change guards are unchanged;
+     - an old path the index never tracked is left out, because `git add` would refuse it.
+  2. Test group 12:
+     - drives the interactive menu (an `fzf` shim answering from a queue; stdin answers the name and commit prompts) and commits a child rename;
+     - a batch `--name --commit` child rename;
+     - a rename of a never-committed task;
+     - each asserts the committed tree holds one file per id; for (a) and (b) an update in a fresh clone also finds the task.
+  - Verification: mutation m13 (no old path) fails 12a ×3 and 12b ×2; m14 (old path added even when untracked) fails 12c ×2.
+- **Files affected:** `.aitask-scripts/aitask_update.sh`, `tests/test_update_ledger_lock.sh`
+- **Concern resolutions:** no documentation change (the page's `--name` row, "Rename task (changes filename)", stays accurate).
+
+### Change Request 7 (2026-12-22 11:40)
+- **Requested by user:** an already-staged deletion of the old path was read as "never tracked" (blocking).
+- **Changes made:**
+  1. *The tracked check read only the index* (confirmed):
+     - once somebody staged the rename (both paths, or only the deletion) while the commit prompt was open, the index no longer held the old path, so it was left out of the commit, HEAD kept it, and a fresh clone found two files;
+     - `renamed_from_tracked` is replaced by `update_commit_scoped <msg> <old> <paths…>`, used by both commit sites;
+     - the old path is included when HEAD **or** the index has it;
+     - `git add` cannot name a path in neither the worktree nor the index, so the existing paths are staged first (with `assert_data_worktree_clean`) and the commit runs `task_git_commit_scoped --no-stage` over all of them, old path included;
+     - probed in a scratch repo first: `commit -o -- <new> <old>` records the removal whether the deletion was unstaged, staged with the new path, or staged alone, and an unrelated staged change stays staged;
+     - a draft that git never tracked keeps the normal staged commit without its old path.
+  2. Tests 12d and 12e:
+     - the interactive menu renames a committed child;
+     - while its commit prompt is open, a stdin producer stages both paths (d) or only the deletion (e), plus an unrelated change;
+     - assertions: one file per id in the committed tree; nothing of the rename left staged or unstaged; the unrelated change still staged and not in the commit; a fresh clone finds the task.
+  - Verification: mutation m15 (index-only check) fails 12d ×3 and 12e ×3; m16 (old path included even when untracked) fails 12c ×2.
+- **Files affected:** `.aitask-scripts/aitask_update.sh`, `tests/test_update_ledger_lock.sh`
+- **Concern resolutions:** no documentation change.
+
+### Change Request 8 (2026-12-22 12:10)
+- **Requested by user:** tests 12d/12e did not notice a failed setup in their stdin producer (follow-up; fixed here, own new test).
+- **Changes made:**
+  - The producer runs inside the pipe, so its failures were lost, and a failed `git add` turned the case into an ordinary unstaged rename that still passed.
+  - It now records each step (the rename appeared; staging succeeded; the index then holds the deletion, plus the addition for (d), listed with `--no-renames`) and answers "n" to the commit prompt unless every step held.
+  - The test asserts the exact record and that the session printed `Committed:`.
+  - Verification:
+    - with both staging commands forced to fail, group 12 fails 8 assertions, including both setup records (before this change it passed);
+    - m15 still fails 12d/12e ×7;
+    - the whole file passes 305/305.
+- **Files affected:** `tests/test_update_ledger_lock.sh`
+- **Concern resolutions:** no documentation change.
+
+
+## Final Implementation Notes
+- **Actual work done:**
+  - `lib/ledger_block.sh`: `ait_ledger_task_key` (strip one leading `t`, then `/`→`_`) and an owned lock set (`ait_ledger_lock_set_acquire`, released in reverse order by `ait_ledger_lock_release`). Single-lock callers are unchanged. The header documents the lock order (note → gate; child → parent) and the ownership rule.
+  - `lib/active_gates.sh` (new): `ait_active_profile_stamp`, `ait_active_compute`, `ait_active_tuple_present`, `ait_active_tuple_matches`, moved out of `aitask_gate.sh`.
+  - `aitask_gate.sh`: its three single-lock sites use `ait_ledger_task_key`. `cmd_materialize_active` takes no lock; it delegates to `aitask_update.sh --batch <id> --materialize-active <profile>` and maps the one result line to its unchanged stdout and messages. It never calls `--clear-active-gates`.
+  - `aitask_update.sh`:
+    - batch and interactive saves hold the task's note and gate locks for the whole read-modify-write, and extend the set to the parent before a parent rewrite;
+    - `--description` / `--desc-file` splice the on-disk `## Inbox` / `## Gate Runs` back in;
+    - new flags `--replace-ledgers` and `--materialize-active`;
+    - the interactive save re-reads under the lock and merges three ways, refusing a conflict and keeping the edited description in a recovery file;
+    - new `AIT_UPDATE_TEST_PAUSE_DIR` test seam, and a source guard.
+    - After review (Change Request 1):
+      - the editor is given only the editable part;
+      - ledger-section text the file does not hold is refused, not dropped;
+      - `--materialize-file` carries gate.sh's resolved target;
+      - the parent pair is decided by `child_completion_due`, and an unlocked parent is never rewritten;
+      - every unsuccessful interactive save names its recovery copy (explicit-status EXIT trap);
+      - `--replace-ledgers` refuses an empty description;
+      - every batch write refuses a file that vanished before the lock.
+    - After review (Change Requests 2–5):
+      - the description editor is given the declared text only; the save puts back the file's own `## Folded History` and live ledgers (`compose_edit`);
+      - the batch parent lookup and its integration preflight run under the parent's lock, and only for a native child completion;
+      - both ledger temp-file writes are checked; each ledger write starts python once (`batch` / `compose` ops);
+      - the description writer uses `printf`, so a description of `-n`, `-e` or `-E` is text;
+      - the interactive rename keeps a child in its parent's directory, as the batch rename does (pre-existing defect, fixed here).
+      - a committed rename, interactive or batch, also commits the removal of the old path when HEAD or the index tracks it, including a deletion somebody already staged (`update_commit_scoped`: stage the existing paths, then a `--no-stage` scoped commit over all of them), so a fresh checkout holds one file per id (pre-existing defect, fixed here).
+  - `aitask_gate.sh` also lost the unused `cmd_compute_active` wrapper.
+  - `lib/plan_paths.py`: `split_live_ledgers`, `nonlive_equal`, `editable_part`, `batch_splice`, `compose_edit`, all built on one shared partition (`_framework_picks`). `nonlive_equal` compares declared text exactly, except for the blank lines beside a cut-out ledger and at the ends (`_canonical_declared`), so another writer's blank-line edit is a conflict, not a ledger append.
+  - Docs: `website/content/docs/commands/task-management.md`.
+  - Tests:
+    - new `tests/test_update_ledger_lock.sh`;
+    - updated `test_gate_lock_characterization.sh` (8a), `test_integration_fields_roundtrip.sh`, `test_followup_kind_roundtrip.sh` and `test_atomic_task_file_writes.sh`;
+    - `tests/lib/test_scaffold.sh` copies the `plan_paths` closure.
+- **Deviations from plan:**
+  - `lib/active_gates.sh` is sourced lazily, only where used, instead of at startup, so scaffolds that copy `aitask_update.sh` without it keep working.
+  - The materialize result channel is a fixed fd 4 (`exec 4>&1 1>&2`), not `{res_fd}`, for bash 3.2.
+  - The Test 4e shim tags invocations with an env var (`ULL_SHIM_TAG`) instead of filtering by PPID.
+  - The scaffold gained the `plan_paths` closure (`test_auto_merge_file_ref.sh` needed it).
+  - `test_atomic_task_file_writes.sh` was adjusted because the update now fails closed when no lock base is usable (see Key decisions).
+  - The splice fast path uses fold's conservative substring test. A line-anchored grep was tried first and dropped in review: python's `splitlines()` and `\s` see record forms (U+2028, U+00A0) that no anchored shell pattern does.
+  - The materialize writer takes the caller's resolved file (`--materialize-file`) rather than re-resolving the id. A target this script would not resolve itself gets its tuple only.
+- **Issues encountered:**
+  - Structural greps in two roundtrip tests referenced the moved interactive save code; they now read `interactive_save_locked`.
+  - The 9e interactive test tripped `set -u` on the pre-existing unset `$parent_num` (upstream defect below); the sourced session runs `set +u`.
+- **Key decisions:**
+  - Ledgers are append-only, so ledger-section lines in a supplied description that the file does not hold are new text, never a stale copy. They are refused rather than spliced away.
+  - The parent's locks are decided from the child id and the resulting status alone, so the later parent lookup always runs under them.
+  - Every lock is owned by the process that writes under it; there is no lock handover from `aitask_gate.sh` to its child.
+  - An update that cannot take its locks, including when no lock base directory is usable, refuses and writes nothing. It never rewrites unlocked.
+  - The stale-tuple clear after a failed materialization runs only inside the writer's own transaction.
+- **Verification:**
+  - Pre-phase baseline: all 23 suites rc=0 on the clean tree; after the change all 23 rc=0.
+  - 143-test shell sweep: everything passed except `test_task_workflow_reentry_drift.sh` (2 `pa-*` assertions), which fails identically on HEAD's tree and reads only skill files.
+  - `tests/test_update_ledger_lock.sh`: all assertions pass.
+  - Mutation checks after review (one per fix, each run in a scratch copy): m1 fails 7f ×2; m2 fails 7g and 9g; m3 fails 4g ×4; m4 fails 5c and 5d; m5 fails 9c, 9e, 9g and 9h; m6 fails 7h ×3; m7 fails 7i ×3; m8 fails 4g ×2 and 5e; m9 fails 9i ×2; m10 fails 7j ×3; m11 fails 9j ×4; m12 fails 9k ×4; m13 fails 12a ×3 and 12b ×2; m14 fails 12c ×2; m15 fails 12d/12e ×7 (with their setup records asserted); m16 fails 12c ×2. Forcing the 12d/12e producer's staging to fail fails 8 assertions, its setup records included.
+  - Stress group 11: under 8× parallel load, a note writer sometimes reports `NOTE_APPENDED_UNCOMMITTED:…|git-commit-failed` (three notes committing one file meet git's index lock after their ledger lock is released). The record is on disk and the note writer is unchanged; the group accepts exactly that outcome and requires every update and gate writer to exit 0.
+  - Python suite: PASSED (runner=pytest) after Change Request 2. After Change Request 3 it reported one failure, `test_sitrep_tui_actions.py::RestoreTests::test_restore_recovers_a_damaged_store` (a dialog's Close button not found at mount), which passed twice run alone and touches no file of this task. After Change Request 4 the 456 python tests importing `plan_paths` pass.
+  - shellcheck: no new warnings.
+  - `check_links.py --build`: PASSED.
+- **Pre-fix control** (HEAD's scripts + only the pause seam, groups 6, 7, 8):
+
+  | group | assertion | pre-fix | with fix | class |
+  |---|---|---|---|---|
+  | 6a–6d | record has not landed while paused | fail | pass | discriminating |
+  | 6a–6d | note / gate record is kept | fail | pass | discriminating |
+  | 7a/7b | stale-snapshot description keeps note and gate | fail | pass | discriminating |
+  | 8 | delayed-stdin producer keeps note / gate | fail | pass | discriminating |
+  | 6–8 | other assertions (exit status, field written) | pass | pass | non-discriminating |
+  | 1–5, 7 parity, 9–11 | new API / structure | n/a | pass | not applicable pre-fix |
+
+- **Lock hold window** (acquire → release, instrumented scratch copy; ~6 s writer retry budget):
+
+  | operation | hold time |
+  |---|---|
+  | plain `--priority` | 122 / 152 / 135 ms |
+  | `--desc-file` over a ledger-bearing body | 205 / 169 / 188 ms |
+  | child `--status Done` (extended set) | 279 ms |
+  | `--materialize-active` | 212 / 226 / 220 ms |
+  | interactive save | 146 ms |
+
+- **Documentation review:** `website/content/docs/commands/task-management.md`: level=ok, prose=ok, reader=not-run(not-beginner), claims=ok (basis `aitask_update.sh`, `lib/ledger_block.sh`, `lib/plan_paths.py`). The review tightened the conflict sentence ("changed on disk to a different value") and added a "Key features" bullet for the busy-task refusal. Re-reviewed after Change Request 2 (the editor also hides folded history; the `--replace-ledgers` row says "as given" and that a `--desc-file` input loses its trailing blank lines), and the claims re-checked after each later code change. No unresolved findings. `aidocs/framework/file_claims.md` was excluded from scope by the user (another session's work).
+- **Upstream defects identified:**
+  - `.aitask-scripts/lib/ledger_block.sh:286` / `.aitask-scripts/lib/gate_ledger.py:2478` — the note append (`note_<id>` lock) and gate append (`gate_<id>` lock) writers each replace the whole task file under independent locks, so a concurrent note and gate append can lose one another's record
+  - `.aitask-scripts/aitask_update.sh:1556-1558` — `handle_child_task_completion` prints `$parent_num`, which is unset in that function, so the messages read "Updated parent t - remaining children…" (and abort under `set -u`)
+  - `.aitask-scripts/aitask_create.sh:686`, `:832`, `:2353` — the description is written with `echo "$description"`, so a description of `-n`, `-e` or `-E` is taken as an echo option and written empty (the same defect this task fixed in `aitask_update.sh`)
