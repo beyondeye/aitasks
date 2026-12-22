@@ -329,3 +329,93 @@ None identified.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-22 11:55)
+- **Requested by user:** three concerns from review.
+  1. `_live_tasks_by_id` keys live tasks with the filename parser (`task_own_id`). A trail reference to `42` left `t42_2026_release.md` a missing ghost, and a reference to `42_1` resolved to a parent `t42_1_release.md` instead of the child in `t42/`. Use location-aware identity and test a real trail card.
+  2. The trail integration test read a fresh record. Give it a real stale (`plan_appeared`) verdict and assert the rendered mark and reason.
+  3. `tui_conventions.md` C1 still said `make_task_detail_screen` binds "three" helpers.
+- **Changes made:**
+  - Moved the location rule `task_id_for_file(path)` from `plain_words_store.py` to `lib/topic_semantics.py`; the store re-exports it. Added `task_location_id(task)` there: the id from `.filepath`, falling back to `task_own_id` when there is no path or the location gives no id, so the old tolerance is kept.
+  - Every trail-surface site now uses `task_location_id`:
+    - `board_trail_screen._live_tasks_by_id` (the By-Trail mapping);
+    - the wave-lane child classification in `board_trail_screen` (~l.1264);
+    - `TrailTaskCard`'s `is_child` in `board_trail_view`;
+    - `trails_app._live_member_id`, the id `p` / `T` launch for. Fixing the mapping alone would have made a numeric-prefix parent a live card that launches `42_2026`, so this site was in scope too.
+  - New tests:
+    - `TaskLocationIdTests`: location wins over the parser; the fallback; `TrailsApp._live_member_id` returns `42`.
+    - `TrailLiveMappingTests`, through the real projection and a real By-Trail card: ids by location (no `9731_2026`; `9732` is the parent `t9732_1_release.md`; `9732_1` is the child); the child reference reaches the child card with `is_child`; Enter on the numeric-prefix parent card opens the modal with a real stale `plan_appeared` record, asserting `Plain words — out of date`, the reason text and `>tr`.
+  - Pre-fix controls: restoring the parser at the mapping fails 3 tests, at `is_child` 1, and at the launch id 1. Clean: 52 pass.
+  - Removed the hardcoded helper count from `tui_conventions.md` and from the `make_task_detail_screen` docstring.
+  - `aidocs/framework/plain_words_store.md`: says where `task_id_for_file` lives and that the trail surfaces key live tasks by the same rule.
+- **Files affected:** `.aitask-scripts/lib/topic_semantics.py`, `.aitask-scripts/lib/plain_words_store.py`, `.aitask-scripts/board/board_trail_screen.py`, `.aitask-scripts/board/board_trail_view.py`, `.aitask-scripts/board/trails_app.py`, `.aitask-scripts/board/aitask_board.py`, `tests/test_plain_words_display.py`, `aidocs/framework/tui_conventions.md`, `aidocs/framework/plain_words_store.md`.
+- **Concern resolutions:**
+  - 3: fixed in `aidocs/framework/tui_conventions.md`, with the count removed.
+  - 1: the doc side is fixed in `aidocs/framework/plain_words_store.md`, which now records the trail-surface identity rule.
+  - The other board surfaces that still use `task_own_id` (By-Topic grouping in `board_task_manager.py:166`, card `is_child` in `aitask_board.py:921` / `:5004`, `trail_discovery.py:243/260/457`) are a pre-existing defect, recorded under Upstream defects for Step 8b.
+
+### Change Request 2 (2026-12-22 12:40)
+- **Requested by user:** two more concerns.
+  1. With the trail mapping fixed, numeric-prefix parents are newly actionable in the board's By-Trail view, but `action_pick_task`, its `run_aitask_pick` fallback and `action_brainstorm_task` still parse the filename: `t42_1_release.md` would launch `42_1`. Use location-aware identity and test the targets without launching.
+  2. `TrailTaskCard.compose` and `TrailDetailScreen._task_title` still show the parser's number and name. Derive both from the location and assert them on the numeric-prefix regression test.
+- **Changes made:**
+  - `topic_semantics.task_location_parts(task)`: `(task_num, task_name)` with the number from the file's location; falls back to `parse_task_filename`.
+  - `TrailTaskCard.compose` and `TrailDetailScreen._task_title` use it.
+  - Board launches use `task_location_id`:
+    - `action_pick_task` and `action_brainstorm_task`;
+    - the detail dialog's `pick` / `brainstorm` results in `_on_detail_result`. These are the same launches reached from the dialog's buttons, so they were in scope too.
+  - `run_aitask_pick(filename, task_id=None)` takes the resolved id from both callers; it still parses `filename` when no id is given.
+  - `tests/test_board_dialog_run_dispatch.py`: the two fallback assertions now expect `(TASK_FILE, "42")`.
+  - New `BoardLaunchTargetTests` (`MagicMock` app, `build_pick_screen` stubbed, nothing launches): pick from the card and from the dialog; brainstorm from both; the worker runs the given id, or parses the filename without one. The real numeric-prefix card test also asserts the card title and `_task_title()` read `t9731 2026 release`.
+  - Pre-fix controls: restoring the parser at pick-card, brainstorm-detail, card title and detail title fails 1 test each. Clean: 56 pass.
+- **Files affected:** `.aitask-scripts/lib/topic_semantics.py`, `.aitask-scripts/board/board_trail_view.py`, `.aitask-scripts/board/aitask_board.py`, `tests/test_plain_words_display.py`, `tests/test_board_dialog_run_dispatch.py`, `aidocs/framework/plain_words_store.md`.
+- **Concern resolutions:** `aidocs/framework/plain_words_store.md` now lists the title and launch sites that share the rule. The board still has about 50 other `_parse_filename` sites (By-Topic grouping, In-Flight gate resume, board `T`, child expansion, rename/delete). They predate this task and the trail cards do not reach them, so they stay with the upstream defect for Step 8b.
+
+## Final Implementation Notes
+- **Actual work done:** The saved plain-words description is shown in the board's Task Detail and in the trail detail modal.
+  - **Board:** a `Plain words` Collapsible, expanded by default, sits inside `#md_view` above the body and is hidden in the Plan view.
+  - **Trail modal:** a block follows the task header, for live local cards only.
+  - **Shared wording:** both surfaces render the store's `display_for_task_file` (absent first, file identity from location plus `samefile`, the displayed object's incarnation, cwd root) through `display_entry`, which supplies the label, the mark and `REFRESH_HINT` / `READ_ERROR_HINT`.
+  - **Board injection:** the board injects it as a fourth provider (C1). The trail host passes it as `plain_words=` (C2).
+  - **Identity fix on the trail surface (review rounds 1–2):** `topic_semantics.task_id_for_file` / `task_location_id` / `task_location_parts` now drive:
+    - the By-Trail mapping;
+    - the trail cards' child flag;
+    - the card and detail titles;
+    - `ait trails`' `p` / `T` id;
+    - the board's Pick and Brainstorm, from the card, from the detail dialog, and the `run_aitask_pick(filename, task_id)` fallback.
+  - Docs: the board reference (new "Plain words in Task Detail"), the trails how-to and reference, `aidocs/framework/plain_words_store.md` and `aidocs/framework/tui_conventions.md`.
+- **Deviations from plan:**
+  - The host-wiring tests live in `tests/test_plain_words_display.py`, not `tests/test_board_bytrail_view.py`. `_trail_doc` is session-backed, so the fake-card tests set `active_trail_handle` first.
+  - `task_id_for_file` moved from the store to `topic_semantics`; the store re-exports it.
+  - The two review rounds widened the scope from display into trail and launch identity (see Post-Review Changes).
+- **Issues encountered:**
+  - Measuring at 120x40 showed that any fixed block above `#md_view` pushes the body under the buttons. Hence the in-scroll placement.
+  - The first full-suite rerun failed once in `test_relations_analysis_cli::test_now_wait_is_bounded`, with a teardown `OSError` on a spool directory still being written. That code is not touched by this task, and the test passed 3/3 alone and 24/24 with its module.
+  - A later run hit my 1800 s timeout at 88% under load 9. The final run: `PYTHON SUITE: PASSED`.
+- **Key decisions:**
+  - Expanded by default (user).
+  - An `unknown` entry with no text shows the mark alone.
+  - Archived tasks never show an entry.
+  - The location rule falls back to the filename parser when a path gives no id (old tolerance kept).
+  - Only the trail surface and its reachable launches were converted, not the whole board.
+- **Documentation review:**
+  - `website/content/docs/tuis/board/reference.md`: level=ok, prose=ok, reader=not-run(not-beginner), claims=ok. Two claims in the title-state table were corrected during review: the `Plain words — up to date` row for a partly visible plan, and the extra `cannot be checked` reasons.
+  - `website/content/docs/tuis/trails/how-to.md`: level=ok, prose=ok, reader=not-run(not-beginner), claims=ok.
+  - `website/content/docs/tuis/trails/reference.md`: level=ok, prose=ok, reader=not-run(not-beginner), claims=ok. The wording was changed to the page's own "live local card" / "ghost card" terms.
+  - `aidocs/framework/plain_words_store.md` and `aidocs/framework/tui_conventions.md`: level=findings:1, prose=ok, reader=not-run(untagged), claims=ok. The finding (no `depth` field) is left as it is: aidocs contributor docs carry no site frontmatter.
+  - No pages deleted or renamed.
+- **Upstream defects identified:**
+  - `.aitask-scripts/lib/topic_semantics.py:93 (task_own_id) / .aitask-scripts/board/board_widgets.py:336 (TaskCard._parse_filename) — board-wide task identity parses the filename, so a parent named t<N>_<digits>_*.md (e.g. t42_2026_release.md, t42_1_release.md) is read as child N_<digits>.` About 50 call sites are affected:
+    - By-Topic grouping (`board_task_manager.py:166`);
+    - card `is_child` and child expansion (`aitask_board.py:921`, `:5589`);
+    - In-Flight gate resume (`aitask_board.py:5396`) and `run_codeagent_operation`;
+    - the board's `T` (`_trail_task_target`, `aitask_board.py:4995`);
+    - rename/delete and the detail screen's own ids (`board_detail_screen.py`);
+    - `lib/trail_discovery.py:243/260/457`.
+- **Notes for sibling tasks:**
+  - Use `plain_words_store.display_for_task_file(Path("."), task.filepath, created_at_of(task.metadata))` for any new surface. It never raises and returns `None` to mean "show nothing".
+  - Render `Display.mark` / `.text` as plain text (`Content(str)` / Rich `Text.append`).
+  - For any task id derived from a task object, prefer `topic_semantics.task_location_id` / `task_location_parts` over `parse_task_filename`.
+  - Live trail-session state (`_trail_doc`) needs `active_trail_handle` set first.
