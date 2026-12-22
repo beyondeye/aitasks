@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: feature
-status: Implementing
+status: Done
 labels: [task-workflow, gates]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
@@ -15,7 +15,9 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 600
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-21 18:11
-updated_at: 2026-12-22 10:36
+updated_at: 2026-12-22 16:37
+completed_at: 2026-12-22 16:37
+archival_id: arc_f63fec90b0fe82b5
 ---
 
 ## Context
@@ -113,3 +115,14 @@ Keep the field names and the exit contract stable; t2510_3's plan
 > **✅ gate:review_requested** run=2026-12-22T09:49:18Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-22T14:20:18Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-22T14:37:33Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:c8c5e2d515a5c042
+
+> **✅ gate:risk_evaluated** run=2026-12-22T14:37:33Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2510_12/risk_evaluated_2026-12-22T14:37:33Z-risk_evaluated-a1.log`
