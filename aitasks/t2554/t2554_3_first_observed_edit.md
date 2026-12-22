@@ -101,3 +101,5 @@ If the parent split is incomplete, use this direct chat request before doing chi
 > | - Cleanup: `clear` removes only `declared.json`; your files, their locks and the directory stay, even when corrupt or locked. Nothing in the framework deletes `.aitask-gates/<id>/` as of this commit, and t1343_2's planned archive step removes `declared.json` only.
 > | - `claims_for_path` returns declared rows only (with `declared_at`, `approved_at`, `written_at`, `checkout`) plus gaps. Your observation kind adds its own path lookup on top of `list_records`; one kind never raises, lowers or hides another.
 > | - One requirement recorded for your schema: store each path's latest timestamp together with the evidence for that same edit. A mutable, session-wide evidence field would attribute older paths to newer evidence.
+
+> **👁 note:read** id=2026-12-22T08:42:25Z.ef13fd1517573500c19ec983 by=t2554_3 at=2026-12-22T08:42:25Z mode=explicit ids=2026-12-18T10:45:40Z.8fcd48be3da92eca9d3a08a9,2026-12-22T06:58:24Z.8a3cb5e62892a2a5f9e86562
