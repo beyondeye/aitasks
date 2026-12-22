@@ -1,0 +1,31 @@
+---
+priority: low
+effort: low
+depends: []
+issue_type: bug
+status: Ready
+labels: [monitor, performance]
+gates: [risk_evaluated]
+anchor: 2352
+followup_kind: upstream_defect
+created_at: 2026-12-22 18:50
+updated_at: 2026-12-22 18:50
+---
+
+## Origin
+
+Spawned from t2352 during Step 8b review.
+
+## Upstream defect
+
+`aidocs/benchmarks/monitor_cpu/live_stacks.py:2834` — the check "the script itself refuses live mode without root" expects "only as root" on stderr. `live_capture.py` now exits before that point with "live mode is on hold", so `live_stacks.py --selftest` always ends in `SELFTEST FAILED`.
+
+## Diagnostic context
+
+Reproduced on an export of 6e2f3b099 without t2352's changes. The hold was added on purpose (t2484, `results_t2484.md`), so the check is stale, not the refusal. t2514 covers lifting the hold and would make the old message reachable again.
+
+In the same run on a busy machine (load 10-15), the `fast` profile's fixture levels beside busy loops also failed with "only 9x% of read intervals within 2 slots". That was not compared with an earlier revision and may only be load.
+
+## Suggested fix
+
+Accept the "on hold" refusal while the hold stands. Coordinate with t2514.
