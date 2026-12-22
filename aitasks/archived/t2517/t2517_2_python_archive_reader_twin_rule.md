@@ -137,3 +137,7 @@ sorted trail owner records must be identical before and after the change.
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2517_2/risk_evaluated_2026-12-22T07:09:29Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-22T07:11:10Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_250ba12291c4ae91
