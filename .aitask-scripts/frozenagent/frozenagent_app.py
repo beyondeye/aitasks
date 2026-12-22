@@ -42,6 +42,7 @@ import os
 import secrets
 import shlex
 import sys
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
@@ -369,14 +370,27 @@ class FrozenAgentApp(TuiSwitcherMixin, ShortcutsMixin, App):
         self._watch_until_settled()
 
     def on_unmount(self) -> None:
-        # A live timer at `App.run_test` exit fails the ENCLOSING test
-        # (aidocs/framework/testing_conventions.md).
+        # Release the handles. This runs after the widgets are gone, so it is
+        # `_start_poll`'s guard, not this, that covers a tick during shutdown.
         for timer in list(self._op_timers.values()):
             try:
                 timer.stop()          # type: ignore[attr-defined]
             except Exception:
                 pass
         self._op_timers.clear()
+
+    def _start_poll(self, key: str, poll: Callable[[], None]) -> None:
+        """Run `poll` every POLL_INTERVAL until its timer is stopped.
+
+        Textual removes the widgets before it stops the app's timers and
+        dispatches `Unmount`, so a tick can land on a screen with no header.
+        `is_running` goes false before any widget is removed.
+        """
+        def tick() -> None:
+            if self.is_running:
+                poll()
+
+        self._op_timers[key] = self.set_interval(POLL_INTERVAL, tick)
 
     # ── the self-stamp ─────────────────────────────────────────────────────
 
@@ -437,7 +451,7 @@ class FrozenAgentApp(TuiSwitcherMixin, ShortcutsMixin, App):
                         pass
             self._refresh_header()
 
-        self._op_timers[key] = self.set_interval(POLL_INTERVAL, tick)
+        self._start_poll(key, tick)
 
     # ── capture loading / rendering ────────────────────────────────────────
 
@@ -1178,8 +1192,8 @@ class FrozenAgentApp(TuiSwitcherMixin, ShortcutsMixin, App):
         if note:
             self.notify(note, severity="warning")
         elapsed = {"t": 0.0}
-        self._op_timers[rid] = self.set_interval(
-            POLL_INTERVAL,
+        self._start_poll(
+            rid,
             lambda: self._poll_restore(rid, snapshot, elapsed, settle_timeout),
         )
 
@@ -1231,9 +1245,7 @@ class FrozenAgentApp(TuiSwitcherMixin, ShortcutsMixin, App):
             self._run_frozen(["drop", rid])
             self._set_note(rid, "dropping…")
             elapsed = {"t": 0.0}
-            self._op_timers[rid] = self.set_interval(
-                POLL_INTERVAL, lambda: self._poll_drop(rid, elapsed)
-            )
+            self._start_poll(rid, lambda: self._poll_drop(rid, elapsed))
 
         self.push_screen(
             ConfirmDialog("Drop the frozen record and its capture? "
@@ -1340,8 +1352,7 @@ class FrozenAgentApp(TuiSwitcherMixin, ShortcutsMixin, App):
         self._set_note(rid, "Closing viewer — record kept…")
         self.refresh_bindings()
         elapsed = {"t": 0.0}
-        self._op_timers[rid] = self.set_interval(
-            POLL_INTERVAL, partial(self._poll_close, rid, pane, elapsed))
+        self._start_poll(rid, partial(self._poll_close, rid, pane, elapsed))
 
     def _poll_close(self, rid: str, pane: str, elapsed: dict) -> None:
         """`q`'s close outcome. Only reached when this app survived the dispatch:

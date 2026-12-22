@@ -2918,6 +2918,63 @@ class QuitClosesStandinTests(_AppCase):
                 self.assertEqual(len(self.closes()), 2)
                 self.assertEqual(self.exits, [])
 
+    async def test_no_poll_runs_once_shutdown_has_removed_the_widgets(self):
+        """Textual removes the screens, then dispatches `Unmount`. A tick between
+        the two has no header to write to, so it must do nothing.
+
+        The callbacks run in exactly that interval, not after the app has
+        exited: a guard set by `on_unmount` would look sufficient by then.
+        """
+        settle_key = f"__settle__{self.RECORD_ID}"
+        aborting = dict(state="aborting", restore_attempts=1, op_nonce="bbbbbbbb")
+        for name, record, keys, timer_key in (
+                ("settle", aborting, (), settle_key),
+                ("restore", {}, ("R",), self.RECORD_ID),
+                ("drop", {}, ("k", "y"), self.RECORD_ID),
+                ("close", {}, ("q",), self.RECORD_ID)):
+            with self.subTest(poll=name):
+                self.rewrite(**record)
+                app = self.make_app()
+                self.instrument(app)
+                started, polls, live_timers, errors, notes = [], [], [], [], []
+                real_set_interval = app.set_interval
+                real_close_all = app._close_all
+
+                def capture(interval, callback=None, **kwargs):
+                    timer = real_set_interval(interval, callback, **kwargs)
+                    started.append((timer, callback))
+                    return timer
+
+                async def close_all_then_tick():
+                    await real_close_all()
+                    live_timers.extend(app._op_timers)
+                    # Only the app's own polls: Textual starts intervals too.
+                    polls.extend(callback for timer, callback in started
+                                 if timer in app._op_timers.values())
+                    notes.append(app._header_note)
+                    try:
+                        for _ in range(60):     # past every grace
+                            for poll in polls:
+                                poll()
+                    except Exception as exc:    # noqa: BLE001 - reported below
+                        errors.append(exc)
+                    notes.append(app._header_note)
+
+                app.set_interval = capture
+                app._close_all = close_all_then_tick
+                async with app.run_test(size=(140, 20)) as pilot:
+                    await pilot.pause()
+                    for key in keys:
+                        await pilot.press(key)
+                        await pilot.pause()
+                # Asserted here, not in the hook: raising there would leave
+                # the app half shut down.
+                self.assertEqual(len(polls), 1)
+                self.assertEqual(live_timers, [timer_key],
+                                 "the ticks must land before `on_unmount`")
+                self.assertEqual(errors, [])
+                self.assertEqual(notes[0], notes[1])
+
     async def test_a_store_unreadable_mid_poll_is_never_a_missing_record(self):
         grace = self.app_mod.CLOSE_GRACE
         step = self.app_mod.POLL_INTERVAL
