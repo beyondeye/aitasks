@@ -246,3 +246,28 @@ None identified.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-22 22:55)
+- **Requested by user:** two concerns to verify and, if valid, address. (1) After a window rename the shadow's spawn-time phase and its restamps still came from the pane-lifetime task cache. (2) With no saved record, a failed task lookup was reported as "nothing saved, type `>t`".
+- **Changes made:** both confirmed and fixed. (1) `_task_info_for_pane` resolves the task with `_current_task_id`, and `_restamp_shadow_phase` now goes through it. The stale-feedback check (`_phase_evidence_for_pane`) shares that helper and follows the rename too. (2) `lookup_plain_words` returns the lookup error; with no record, `w` says "Cannot check t<id>: <reason>. Fix that, then press w again".
+- **Tests:** the renamed-pane tests assert which task each phase came from (`e`, `E`, restamp, stale check); lookup error without a record, at the lookup and through `w`. Undoing either fix fails its tests. Fake snapshots in `test_minimonitor_concern_action.py` gained the window name every real pane has.
+- **Files affected:** `minimonitor_app.py`, `plain_words_dialog.py`, `test_minimonitor_plain_words.py`, `test_minimonitor_concern_action.py`, minimonitor `reference.md`, `plain_words_store.md`
+- **Concern resolutions:** (1) fixed, noted in `plain_words_store.md`; (2) fixed, new row in the message table of `reference.md`
+
+### Change Request 2 (2026-12-22 23:05)
+- **Requested by user:** low-severity follow-up concern: with no record and a task file that is not valid UTF-8, `w` suggests `>t`, which then stops.
+- **Changes made:** confirmed. No code change: the store reads no task file when there is no record, and `w` keeps that. The message table in the minimonitor `reference.md` now says the file is not opened and that `>t` stops and says why when it cannot be read.
+- **Files affected:** minimonitor `reference.md`
+- **Concern resolutions:** fixed in the documentation wording; the message itself is left as it is
+
+## Final Implementation Notes
+- **Actual work done:** `w` in the minimonitor opens the followed agent's saved plain-words description (`monitor/plain_words_dialog.py`: `lookup_plain_words`, `PlainWordsDialog`) or says why there is none. `plain_words_store.display_entry` takes the shadow key to name. `e`, `E`, the shadow's phase stamp, its restamps and the stale-feedback check read the task from the pane's current window name.
+- **Deviations from plan:** the phase lookups and the lookup-error message came from review (Change Requests 1 and 2). `w` returns a third value, `error`, from its lookup. The hint-table row and history bullet carry no task id, per the project rule on source comments, so the row is labelled `+ w:gist`.
+- **Issues encountered:** the first double-press test passed even without `exclusive=True`, because the origin guard also stops a second dialog; a no-record case now catches it. Fake snapshots in two test files had no window name, which every real pane has. The first full suite run passed. The run after the review fixes had two failures (`test_repick_context` cleanup after rename, `test_sitrep_tui_actions` repair while the dialog is open). Each then passed 3 of 3 alone, on this tree and on clean HEAD; neither was reproduced on clean HEAD.
+- **Key decisions:** strict project root with no own-session exception; only `missing` counts as inactive; no task file is read when there is no record, so an undecodable file is documented rather than detected; the shared `TaskInfoCache` is unchanged.
+- **Documentation review:** minimonitor `reference.md`, `how-to.md`, `_index.md` and `aidocs/framework/plain_words_store.md`: level ok, prose ok, claims ok; reader not run (no beginner page); no unresolved findings.
+- **Upstream defects identified:**
+  - `.aitask-scripts/monitor/monitor_app.py:3415 — after a window rename the full monitor's shadow launches (also :3444) and shadow phase (:3521) use the pane-lifetime task id cache, so a shadow is started for the previous task`
+- **Notes for sibling tasks:** `w`, `e` and `E` identify the task with `_current_task_id`; other minimonitor actions still use the pane-id cache. `w`'s root is `_strict_root_for_snap`, not `_root_for_snap`. A shadow already open keeps its last phase when its agent's window is renamed to one with no task. `aitasks_minimonitor_main_view.svg` does not show `F:frozen` or `w:gist`. `BandBudgetTests` measures the hint band; it has one row to spare at width 15.
