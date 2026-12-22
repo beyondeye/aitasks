@@ -500,6 +500,13 @@ skill files.
 > `aitask_relations.sh`) — records live on the `aitask-relations` orphan branch,
 > never in task files; its "Store API" section is the contract later children build on.
 >
+> **Read `aidocs/framework/file_claims.md`** when editing the declared-claims
+> store, parser or scan (`lib/file_claims.py`, `aitask_claims.sh`), writing a
+> plan's `## Files to change` list, or storing any other record under
+> `.aitask-gates/<owner>/claims/` — its "registry contract" section is what a
+> second record kind (observed edits) must keep. The signal is advisory: `clear`
+> never means "safe to edit".
+>
 > **Read `aidocs/framework/code_conventions.md`** when adding a constant or dict that
 > holds user-facing help text condensed from another canonical file
 > (language-agnostic — bash, Python, etc.). Shell-specific portability

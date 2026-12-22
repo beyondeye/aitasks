@@ -192,9 +192,19 @@ def derived(project, workflow, checkpoint):
               "projection": TASK_PROJECTION}, bound)]
 
 
+def normalize_bookkeeping(data):
+    """plan-bookkeeping/v2 normalization: every task-list checkbox reset to `[ ]`.
+
+    The one definition of what plan-bookkeeping/v2 tolerates. `plan_covers`,
+    `plan_closed` and the declared-claims approval digest (lib/file_claims.py)
+    all call it, so the rule cannot drift between them.
+    """
+    return _CHECKBOX_RE.sub(rb"\1 \2", data)
+
+
 def plan_covers(approved, live):
     """plan-bookkeeping/v2: is `live` the approved plan with only boxes ticked?"""
-    return _CHECKBOX_RE.sub(rb"\1 \2", approved) == _CHECKBOX_RE.sub(rb"\1 \2", live)
+    return normalize_bookkeeping(approved) == normalize_bookkeeping(live)
 
 
 def plan_closed(approved, live):
@@ -205,8 +215,8 @@ def plan_closed(approved, live):
     first- or second-level heading (fenced code aside), so it cannot smuggle a
     new plan section in.
     """
-    approved = _CHECKBOX_RE.sub(rb"\1 \2", approved).rstrip()
-    live = _CHECKBOX_RE.sub(rb"\1 \2", live)
+    approved = normalize_bookkeeping(approved).rstrip()
+    live = normalize_bookkeeping(live)
     if not live.startswith(approved):
         return False
     rest = live[len(approved):]

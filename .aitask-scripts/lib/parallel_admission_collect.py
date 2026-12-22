@@ -156,8 +156,16 @@ def probe_lock_source(root):
     return pa.SourceEvidence("lock", "ok", None, None), ids
 
 
-def probe_status_source(root, task_dir="aitasks"):
+def probe_status_source(root, task_dir="aitasks", strict=False):
     """Tasks whose frontmatter says ``status: Implementing``.
+
+    ``strict=True`` is for a caller that may conclude "no other task" from the
+    result (the declared-claims scan, lib/file_claims.py). There, a task that
+    could not be read is not a task that is absent: any traversal error, read
+    error, or task file whose frontmatter cannot be parsed down to a ``status:``
+    makes the WHOLE probe ``unavailable`` (``incomplete:<n>``) with an empty map,
+    never a partial ``ok``. The failing paths go to ``last_status_failures``.
+    The default (non-strict) behaviour is unchanged for existing callers.
 
     THE THIRD SOURCE, and it is not redundant. ``gate`` requires a
     ``## Gate Runs`` ledger and ``lock`` requires a lock; a task that is
@@ -171,6 +179,8 @@ def probe_status_source(root, task_dir="aitasks"):
     actually writes.
     """
     base = os.path.join(str(root), task_dir)
+    if strict:
+        return _probe_status_strict(base)
     if not os.path.isdir(base):
         return pa.SourceEvidence("status", "unavailable", None, "scan_error"), {}
     ids = {}
@@ -189,6 +199,94 @@ def probe_status_source(root, task_dir="aitasks"):
                     ids[_task_id_from_name(fn)] = {"updated_at": meta.get("updated_at")}
     except OSError:
         return pa.SourceEvidence("status", "unavailable", None, "scan_error"), {}
+    return pa.SourceEvidence("status", "ok", None, None), ids
+
+
+# Failing paths of the last strict status probe, as (path, reason) pairs. Kept
+# out of SourceEvidence so its shape and the admission vocabulary stay fixed.
+last_status_failures = []
+
+
+class _StrictReadError(Exception):
+    pass
+
+
+def _read_frontmatter_strict(path):
+    """Like ``_read_frontmatter``, but parsed by the framework's YAML reader and
+    with every unreadable or ambiguous shape an error.
+
+    Reads through the same access point (the module-global ``open``) as the
+    legacy reader, so a test injects one failure into both modes the same way.
+    Quoted and commented scalars mean what YAML says they mean; a ``status``
+    that is missing, empty or not text is an error, never "not Implementing".
+    """
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError as exc:
+        raise _StrictReadError("unreadable:%s" % type(exc).__name__)
+    except UnicodeDecodeError:
+        raise _StrictReadError("not_utf8")
+    text = text.replace("\r\n", "\n")
+    if not text.endswith("\n"):
+        text += "\n"
+    try:
+        import task_yaml
+    except Exception:
+        raise _StrictReadError("yaml_unavailable")
+    try:
+        parsed = task_yaml.parse_frontmatter(text, require_mapping=True)
+    except Exception:
+        raise _StrictReadError("bad_frontmatter")
+    if parsed is None:
+        raise _StrictReadError("no_frontmatter")
+    meta = parsed[0]
+    if "status" not in meta:
+        raise _StrictReadError("no_status")
+    status = meta.get("status")
+    if not isinstance(status, str) or not status.strip():
+        raise _StrictReadError("bad_status")
+    updated = meta.get("updated_at")
+    if updated is not None and not isinstance(updated, str):
+        updated = str(updated)
+    return {"status": status.strip(), "updated_at": updated}
+
+
+def _probe_status_strict(base):
+    del last_status_failures[:]
+    failures = []
+    if not os.path.isdir(base):
+        failures.append((base, "no_task_dir"))
+        last_status_failures.extend(failures)
+        return pa.SourceEvidence("status", "unavailable", None, "incomplete:1"), {}
+    ids = {}
+
+    def onerror(exc):
+        failures.append((getattr(exc, "filename", None) or "?", "walk:%s" % type(exc).__name__))
+
+    try:
+        for dirpath, dirnames, filenames in os.walk(base, onerror=onerror, followlinks=True):
+            if "archived" in dirpath.split(os.sep):
+                dirnames[:] = []
+                continue
+            dirnames[:] = [d for d in dirnames if d != "archived"]
+            for fn in filenames:
+                if not _TASK_FILE_RE.match(fn):
+                    continue
+                full = os.path.join(dirpath, fn)
+                try:
+                    meta = _read_frontmatter_strict(full)
+                except _StrictReadError as exc:
+                    failures.append((full, str(exc)))
+                    continue
+                if meta.get("status") == "Implementing":
+                    ids[_task_id_from_name(fn)] = {"updated_at": meta.get("updated_at")}
+    except OSError as exc:
+        failures.append((base, "walk:%s" % type(exc).__name__))
+    if failures:
+        last_status_failures.extend(failures)
+        return (pa.SourceEvidence("status", "unavailable", None,
+                                  "incomplete:%d" % len(failures)), {})
     return pa.SourceEvidence("status", "ok", None, None), ids
 
 

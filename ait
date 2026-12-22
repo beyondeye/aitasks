@@ -48,6 +48,7 @@ Task Management:
   git            Run git commands against task data (worktree-aware)
   git-health     Diagnose the .aitask-data worktree state
   lock           Lock/unlock tasks to prevent concurrent work
+  claims         Declared file claims: declare/add/clear/show/path/scan/restamp (advisory overlap signal)
   note           Send a durable note to another task's inbox (--project: another repo)
   attach         Manage task file attachments (ls/add/get/rm/gc; move pending)
   artifact       Manage versioned task artifacts (create/update/move/rm/ls/get/versions)
@@ -204,9 +205,9 @@ check_for_updates() {
 # notice would corrupt it) and a gate run must never perform a network fetch;
 # `engine` because its stdout is line protocol too, and `relations` because
 # every output must START with its RELATIONS_STATE:/STORE: state lines (as must
-# `obsolete`'s).
+# `obsolete`'s); `claims` because its stdout is the claims line protocol.
 case "${1:-help}" in
-    help|--help|-h|--version|-v|upgrade|setup|git|sync|lock|codeagent|crew|brainstorm|settings|monitor|minimonitor|ide|syncer|skillrun|projects|frozenagent|scratchpad|testmap|engine|relations|obsolete|trail) ;;
+    help|--help|-h|--version|-v|upgrade|setup|git|sync|lock|codeagent|crew|brainstorm|settings|monitor|minimonitor|ide|syncer|skillrun|projects|frozenagent|scratchpad|testmap|engine|relations|obsolete|trail|claims) ;;
     *) check_for_updates ;;
 esac
 
@@ -220,6 +221,7 @@ case "${1:-help}" in
     applink)      shift; exec "$SCRIPTS_DIR/aitask_applink.sh" "$@" ;;
     attach)       shift; exec "$SCRIPTS_DIR/aitask_attach.sh" "$@" ;;
     note)         shift; exec "$SCRIPTS_DIR/aitask_note.sh" "$@" ;;
+    claims)       shift; exec "$SCRIPTS_DIR/aitask_claims.sh" "$@" ;;
     artifact)     shift; exec "$SCRIPTS_DIR/aitask_artifact.sh" "$@" ;;
     relations)    shift; exec "$SCRIPTS_DIR/aitask_relations.sh" "$@" ;;
     obsolete)     shift; exec "$SCRIPTS_DIR/aitask_obsolete.sh" "$@" ;;
