@@ -242,3 +242,15 @@ doc section says so, and t2525_2 gets a note naming where to add the exemption.
 
 Commit `feature: Add frozen-agent processing status core (t2584_1)`, then
 archive through the shared workflow's Step 9.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-22 17:00)
+- **Requested by user:** four blocking concerns, each verified against the code first; all four were valid.
+- **Changes made:**
+  1. *Stale cache hit during a scan.* `scan` reads the registry once, so a cached status could outlive a lease taken while an earlier record was derived. A scan-local `agent_sessions.SessionsView` now re-checks the record (settled, same id / root / window / task / version) just before a cached status is returned; a mismatch goes through the guarded derivation. The strict first read and `registry_unreadable` are unchanged.
+  2. *Unknown drop ignored.* A failed second receipt read gave `drop=unknown` with `finished=yes` and `drop_ready`. `drop` now feeds both `_finish` and `_next` (recovery `refresh`).
+  3. *Marker claimed another record's question.* `focus complete --items` accepts any existing id, so a harvest-written question or action (`derived=script`, whatever its kind now) is confirmed only by a receipt link. In a marker alone it is a candidate, and it no longer vouches for related items.
+  4. *Triage offered for a renamed or retyped link.* `triage` needs the titles and types the TUI's Triage key accepts (`sitrep_cli.is_triage`, `REVIEW_TITLE_PREFIX`, `TRIAGE_TITLE_PREFIX`). Any other open link gets `inspect` with its own reason, after the links that can be triaged.
+- **Files affected:** `lib/frozen_processing.py`, `tests/test_frozen_processing.py`, `aidocs/framework/sitrep.md`, the parent plan (same rules).
+- **Concern resolutions:** all fixed; the documented rules in `aidocs/framework/sitrep.md` were corrected with them.

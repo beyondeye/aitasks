@@ -143,15 +143,16 @@ so over-attribution can never yield `finished: yes`. This is documented.
 
 **Current vs candidate.** Attributed items fall into two sets:
 
-- **Confirmed current**: the receipt's `LINK` items, the current marker's
-  `items=` (a marker bound to this instance and digest), and an item whose
-  `related:` names one of those **and** that has independent evidence: it is
-  not a harvest-written question (`kind=question`, `derived=script`), and it
-  has at least one `capture:` pointer, all of which `focus locate`'s rule finds
+- **Confirmed current**: the receipt's `LINK` items; the current marker's
+  `items=` (a marker bound to this instance and digest); and an item whose
+  `related:` names one of those **and** that has independent evidence. A
+  question or action the harvest wrote (`derived=script`) is confirmed **only**
+  by a receipt link, never by the marker (`focus complete --items` accepts any
+  existing id) or by `related:`. Independent evidence means the item has at least one `capture:` pointer, all of which `focus locate`'s rule finds
   in **this** capture. `related:` alone proves nothing: the harvest relates
   each new wrap-up question to earlier runs with the same banner, so it can
   name another record's question (reproduced in t2584_1).
-- **Candidates**: every other item found by `related:`, `task=` or
+- **Candidates**: every other item found by the marker, `related:`, `task=` or
   `agent=<window>`, which may belong to another session.
 
 `decide c<N>` (the guided dismissal) is recommended **only** for a confirmed
@@ -185,8 +186,9 @@ input the rule needs gives `unknown(<reason>)`.
    / `review_again` (`v` → `>a <id>`; `>a` harvests first, so it also covers
    `unharvested`)
 4. harvest `unharvested` with the review done (receipt gone) → `harvest` (`r`)
-5. a triage link in state `open` → `triage c<N>` (`t` → `>t c<N>`); then a link
-   in state `unknown` → `inspect c<N>` (`>t` refuses an item that is not open)
+5. a triage link in state `open` that is still titled and typed as a wrap-up
+   question or review case → `triage c<N>` (`t` → `>t c<N>`); then any other
+   undecided link (state `unknown`, or renamed / retyped) → `inspect c<N>`
 6. an outstanding **confirmed current** item in state `open` → `decide c<N>`
    (see the decision loop); then one in state `unknown` → `inspect c<N>`. An open unconfirmed candidate is never a `decide` target:
    it only makes `finished` unknown and is listed.
@@ -245,7 +247,7 @@ same agent, and its `on_screen_resume` rescans and re-derives the next action.
 | `triage c<N>` (linked triage question or review case) | `t` or Enter on the Next row | the agent's `>t c<N>` asks the user's approval, then closes the item | the screen stays; the rescan shows the link decided |
 | `decide c<N>`: an open **question** | Enter on the Next row → the existing item details, whose How text (extended in t2584_2) names both the optional ask (`a`, `>q c<N>`) and recording the decision with `x` | `x` Dismiss with a reason (e.g. "answered: …"): rev-guarded, `STALE:` re-asks, a reason is required | success → the existing `_close_details_of` closes the item details, revealing the agent screen; rescan |
 | `decide c<N>`: an open **action** | Enter → item details (its "What to do"/"How" text) | do the work, then `x` Dismiss with a reason (e.g. "done: …") | as above |
-| `inspect c<N>`: a link or confirmed item in state `unknown` | Enter → item details (which offer ask and dismiss for this state, never `>t`) | check its sources or ask the agent, then `x` Dismiss with a reason | as above |
+| `inspect c<N>`: a link or confirmed item in state `unknown`, or an open link that was renamed or retyped | Enter → item details (which offer ask and dismiss for this state, never `>t`) | check its sources or ask the agent, then `x` Dismiss with a reason | as above |
 | `harvest` / `refresh` | `r` | the existing harvest + refresh | the scan reruns when it finishes |
 | any | Cancel / Escape | nothing is written | back on the agent screen; rescan; the item is still outstanding |
 
