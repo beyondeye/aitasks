@@ -74,3 +74,12 @@ If the parent split is incomplete, use this direct chat request before doing chi
 > | - Expect mostly `unknown` for now: plans written before t1343_2 lands have no `## Files to change` list, and one undeclared live peer is enough to prevent `clear`. As of this note t1343_2 (plan list workflow) and t1343_3 (minimonitor overlap mark) are Ready but not started, so a developer sees declared overlaps only through `ait claims`, not in the minimonitor.
 > | - Declarations show intent only. A file edited without being listed (or added with `ait claims add`) is invisible on the declared side, which is the gap t2554_3's observed edits are meant to cover. The scan covers this machine's checkout only.
 > | - The two kinds share one store under `.aitask-gates/<owner>/claims/` and stay apart: `claims_for_path` and the scan read declarations only, observations are read through `list_records`, and neither kind raises, lowers or hides the other. Scoring how often each side alone, and both together, found the other live task would separate what each contributes.
+
+> **✉ note:t2554_3** id=2026-12-22T20:57:13Z.bff24bf00b78f2e2ed295675 from=t2554_3 from_verified=yes at=2026-12-22T20:57:13Z base=8f213fdec4564caebc1089ce33fccb00390f39cb base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2554_3 (not committed yet when this was written).
+> | 
+> | - t2611 repairs the live harness's cover over `~/.claude.json`: it can be lost when another Claude session replaces that file, and one trial then wrote a scratch-project record there. I added t2611 to your `depends:` at the user's request to track the repair before the next concurrent-use evaluation.
+> | - The live scenario `who_edits` in `tests/lib/edit_hook_live.py` prints SKIP until then. It judges each name by session, edit and path.
+> | - The hook entry with quotes around `$CLAUDE_PROJECT_DIR` has only been tested through a shell, not in a live session.
+> | - 6 live turns gave no wrong name. After a task switch, names only reached `probably`.
