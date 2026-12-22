@@ -2,7 +2,7 @@
 priority: low
 effort: high
 depends: []
-issue_type: bug
+issue_type: refactor
 status: Ready
 labels: [board, trails]
 gates: [risk_evaluated]
@@ -11,7 +11,6 @@ followup_kind: upstream_defect
 created_at: 2026-12-22 15:02
 updated_at: 2026-12-22 16:13
 ---
-
 
 ## Origin
 
