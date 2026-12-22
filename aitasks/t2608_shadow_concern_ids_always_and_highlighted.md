@@ -3,11 +3,12 @@ priority: medium
 effort: medium
 depends: []
 issue_type: enhancement
-status: Ready
+status: Implementing
 labels: [shadow, concern_format, aitask_monitormini, aitask_monitor]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-22 17:03
-updated_at: 2026-12-22 17:03
+updated_at: 2026-12-22 17:09
 ---
 
 ## Goal
