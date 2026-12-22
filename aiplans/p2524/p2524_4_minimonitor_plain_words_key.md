@@ -1,101 +1,248 @@
 ---
 Task: t2524_4_minimonitor_plain_words_key.md
 Parent Task: aitasks/t2524_cached_plain_words_task_description.md
-Sibling Tasks: aitasks/t2524/t2524_1_*.md, aitasks/t2524/t2524_2_*.md, aitasks/t2524/t2524_3_*.md
+Sibling Tasks: aitasks/t2524/t2524_5_*.md
 Archived Sibling Plans: aiplans/archived/p2524/p2524_*_*.md
 Base branch: main
 Output branch: main
+plan_verified:
+  - claudecode/opus5_6 @ 2026-12-22 19:04
 ---
 
-# Plan — t2524_4: minimonitor key `w` ("words")
+# Plan — t2524_4: minimonitor key `w` for the saved plain-words description
 
 ## Context
 
-Fourth child of t2524 (parent plan:
-`aiplans/p2524_cached_plain_words_task_description.md`). t2524_1 provides
-`read_entry(root, task_id)` in `.aitask-scripts/lib/plain_words_store.py`
-(never raises; `root` explicit). Read `aidocs/framework/plain_words_store.md`
-and `aidocs/framework/tui_conventions.md` first.
+The shadow's `>t` description of a task is saved per task (t2524_1, t2524_2)
+and already shown in the board and trails (t2524_3). In the minimonitor, the
+pane beside the agent, there is still no way to read it without scrolling the
+shadow pane. This child adds `w`, which opens the followed agent's saved
+description with its out-of-date mark.
 
-### Library API for the TUIs
+Verified against the current tree:
 
-`read_entry(root, task_id) -> Entry(state, reasons, text, generated_at, producer, plan_source)`.
+- `w` is free in `ait minimonitor` and `ait monitor`.
+- The store's shared wording exists (`display_entry`, `STATE_LABELS`,
+  `REFRESH_HINT`, `READ_ERROR_HINT`) and covers every reason code named in the
+  two sibling notes. No new per-reason wording is needed.
+- The manual-verification sibling already exists (t2524_5), so none is offered.
 
-- It never raises: an exception becomes `unknown` with `read_error`.
-- `root` is always explicit. Bare ids collide across projects, and this is what
-  lets the minimonitor read via `_root_for_snap`.
+## Changes from the earlier plan
 
-### Rendering rule
+- **The hint label is `gist`, not `words`.** Measured on the real app: any
+  placement of `w:words` takes the band at 15x30 from 28 to **33** rows
+  (budget 29), because it overflows, gains a scrollbar and re-wraps.
+  `c:concerns p:pick w:gist` with **single** spaces costs nothing there:
 
-- The text is agent-written. Every surface renders it as plain text, with
-  `Static(Content(text))` or `markup=False`. Never as Rich markup or Markdown.
-- The stale mark names the reasons in plain words and says how to refresh:
-  "open a shadow on the agent working this task (`e`) and type `>tr`".
+  | width | 15 | 18 | 22 | 40 |
+  |---|---|---|---|---|
+  | now | 28 | 24 | 20 | 10 |
+  | with `w:gist` | 28 | 24 | 21 | 10 |
+
+- **A task that is no longer active gets its own message.** Archival prunes
+  the entry, but the agent's window often stays open afterwards. "Open a shadow
+  and type `>t`" would then fail, since the store refuses archived tasks. A
+  record left by a failed prune is not shown either, as on the board.
+- **Dialog layout follows `KeyHelpModal`**, not `HarvestResultDialog`: full
+  height, scrolling body, fixed footer. The help line then stays visible at any
+  size down to 24 columns.
+- **The task id comes from the pane's current window name**, not from
+  `_task_cache.get_task_id_for_pane`. That cache is keyed by pane id for the
+  pane's lifetime, so a pane renamed from `agent-pick-41` to `agent-pick-42` or
+  `agent-raw-1` would still answer 41 (`pane_still_holds_task` documents this).
+- **`e` and `E` use the same current-window id.** Both pass the cached id to the
+  shadow command and to the spawned shadow, so following the dialog's refresh
+  hint after a rename would regenerate the *previous* task's description. The
+  fix is local to these two actions; the shared cache is unchanged.
+- **The project root is strict.** `_root_for_snap`, which the task named, falls
+  back to `_project_root` when the session has no mapping, so a missed discovery
+  could show this project's task of the same number. `_strict_root_for_snap`
+  answers `None` instead, and `w` declines. There is no "own session" exception:
+  the followed pane is always in the minimonitor's own session, so an exception
+  would restore the fallback. A local session is mapped by discovery like any
+  other, so normal use is unaffected.
+- **The refresh hint names the key actually bound.** `REFRESH_HINT` hardcodes
+  `e`, which is wrong for a user who rebound the shadow key.
+
+## Files to change
+
+- `.aitask-scripts/lib/plain_words_store.py`
+- `.aitask-scripts/monitor/plain_words_dialog.py` (new)
+- `.aitask-scripts/monitor/minimonitor_app.py`
+- `.aitask-scripts/monitor/minimonitor_keys.py`
+- `tests/test_minimonitor_plain_words.py` (new)
+- `tests/test_minimonitor_shadow_pick.py`
+- `website/content/docs/tuis/minimonitor/reference.md`
+- `website/content/docs/tuis/minimonitor/how-to.md`
+- `website/content/docs/tuis/minimonitor/_index.md`
+- `aidocs/framework/plain_words_store.md`
+
+## Shared file: check before the first edit
+
+`minimonitor_app.py` currently holds two uncommitted hunks from another session
+(t2352: the snapshot client call near line 2341 and the badge kick near 2527).
+They do not overlap this task's edits. Before editing, re-read `git diff` on
+every file listed above:
+
+- t2352 has landed → proceed normally;
+- its hunks are still there → ask the user whether to wait or to go on. Going on
+  means committing only this task's hunks, and testing that exact content in a
+  separate checkout first, because t2352's hunks depend on its other files.
 
 ## Implementation
 
+1. **`lib/plain_words_store.py`**
+   - `refresh_hint(shadow_key="e")` returns today's sentence with that key;
+     `REFRESH_HINT = refresh_hint()` stays for the board and trails.
+   - `display_entry(entry, *, shadow_key="e")` uses it. The reason wording and
+     `READ_ERROR_HINT` are untouched, and existing callers are unchanged.
 
-- `w` is free in both monitor and minimonitor.
-- `action_show_plain_words` follows `action_open_scratchpad`:
-  1. get the snapshot;
-  2. resolve the task id and validate it;
-  3. resolve the root with `_root_for_snap(snap)`;
-  4. call `read_entry` in a worker.
-- The view is a `GuardedModalScreen` sized for 40 columns, modelled on
-  `HarvestResultDialog`.
-- With no entry, it notifies with `markup=False`: "no saved description — open
-  a shadow (`e`) and type `>t`".
-- **Key band:** add a `HintSeg` on band line 7 (`c:concerns p:pick w:words`)
-  within the 10-row and 38-cell budgets, plus a `KEY_HELP` entry.
-- Update the minimonitor reference and how-to docs.
-- Offer a manual-verification sibling for the live surfaces at the child
-  checkpoint.
+2. **`monitor/plain_words_dialog.py`**
+   - `lookup_plain_words(root, task_id, shadow_key) -> (display, active)`: runs
+     off the UI thread and never raises.
+     - `display = display_entry(read_entry(root, task_id), shadow_key=shadow_key)`.
+     - `active` is false only when `find_task(root, task_id)` answers
+       `missing`. A lookup *error* is not an absence, so it keeps the store's
+       `unknown` display.
+   - `PlainWordsDialog(GuardedModalScreen)`:
+     `__init__(task_id, display, close_keys=())`.
+     - Title: `t<id> in plain words`, plus ` — <label>` when there is a mark
+       (same rule as the board).
+     - `VerticalScroll`: the mark (`$warning`) when present, then the text when
+       present. A record that cannot be read shows the mark alone. The mark sits
+       inside the scroll so a long one cannot starve the text.
+     - Footer: `↑/↓ scroll  Esc/<key> close`.
+     - Every string is rendered with `Static(Content(...))`, never markup.
+     - Esc, `q` and the active `w` key close it; the scroll takes focus on
+       mount.
 
-Details found during parent planning (re-check; they drift):
-- BINDINGS in `monitor/minimonitor_app.py` (~:1704-1763). Free in both apps
-  at planning time: `a b g l u v w y`. Re-check `w` against monitor too,
-  since the shortcut registry is shared.
-- Model actions: `action_open_scratchpad` (~:5676), `action_launch_shadow`
-  (~:5597). Task id: `self._task_cache.get_task_id_for_pane(snap.pane)`.
-  Root: `self._root_for_snap(snap)`.
-- Modal template: `HarvestResultDialog` (`monitor/sitrep_close.py` ~:357),
-  a `GuardedModalScreen` rendering with `Content(text)`.
-- Key tables: `monitor/minimonitor_keys.py` — `FULL_HINT_LINES` (line 7 is
-  `c:concerns p:pick`), `KEY_HELP`; budgets 10 rows at width 40, lines ≤38
-  cells.
-- Reuse the state/reason wording helper that t2524_3 put in the store library,
-  so all three surfaces say the same thing.
+3. **`minimonitor_app.py`**
+   - `_current_task_id(snap)` (static): the one lookup,
+     `monitor_core.task_id_from_window_name(snap.pane.window_name)`. Used by `w`
+     and, in place of `_task_cache.get_task_id_for_pane`, by
+     `action_launch_shadow` and `action_launch_shadow_pick`.
+   - `Binding("w", "show_plain_words", "Task in plain words", show=False)`
+     after `c`.
+   - `action_show_plain_words`:
+     - no followed agent → warn "No followed agent";
+     - task id from `_current_task_id(snap)` (the regex behind it already limits it to `N` or `N_M`); `None` → warn "The
+       followed agent has no task";
+     - root from `_strict_root_for_snap(snap)`; `None` → warn "Cannot tell which
+       project this agent belongs to — try again in a moment", and read nothing;
+     - shadow key: `key_display(self._active_keymap()["launch_shadow"])`, used
+       for both the mark and the "nothing saved" message;
+     - `run_worker(self._show_plain_words(tid, root, key, self.screen),
+       exclusive=True, group="mini-plain-words", exit_on_error=False)`.
+       `exclusive` makes a double press open one dialog.
+   - `_show_plain_words(tid, root, key, origin)`: awaits
+     `asyncio.to_thread(lookup_plain_words, root, tid, key)`, then:
+     - `self.screen is not origin` → return, so it never stacks on a dialog
+       opened meanwhile;
+     - not active → notify "t<id> is no longer an active task — no saved
+       description is kept";
+     - no display → notify "No saved description for t<id> — open a shadow
+       (<key>) and type >t", with that shadow key;
+     - otherwise push `PlainWordsDialog`.
+     - Every `notify` uses `markup=False`.
+
+4. **`minimonitor_keys.py`**
+   - Line 7: separator `" "`, append `HintSeg(("show_plain_words",), "gist")`.
+   - Add a `t2524_4` row to the measured table and one history bullet saying
+     why the label is `gist` and the separator is single.
+   - `HelpEntry(("show_plain_words",), "Task in plain words", …)` after
+     `pick_task_by_number` (band order), with its `# Source: how-to.md` comment.
+
+5. **Docs** (current state only)
+   - `reference.md`: a `w` row after `c`, Acts on = "Followed agent".
+   - `how-to.md`: "How to Read the Task in Plain Words" after "How to Open a
+     Scratchpad": what `w` shows, the out-of-date mark, how to refresh (`e`,
+     then `>tr`), what it says when nothing is saved or the task is archived.
+     Link to the shadow skill's `>t` section with a relref.
+   - `_index.md`: one `w` bullet in the companions list.
+   - `plain_words_store.md`: a short paragraph on the minimonitor reader (root
+     strict, task id from the current window name, inactive-task rule, and the
+     `shadow_key` parameter); correct the line there that says the minimonitor
+     passes its own snapshot root.
+
+## Tests — `tests/test_minimonitor_plain_words.py`
+
+Records are written with the store's own cores against real task files, as in
+`tests/test_plain_words_display.py`, so the verdicts are the production ones.
+
+- **Lookup:** fresh; stale after a body edit; no record; archived with a
+  leftover record → inactive; unlistable task directory with a record →
+  `unknown`, still active.
+- **Action, on the real app under `run_test`:**
+  - `w` opens the dialog with the text; the stale case shows "out of date", the
+    reason and `>tr`;
+  - `[bold]x[/bold]` appears literally on the composited screen;
+  - **two roots with the same id and different texts:** the text comes from the
+    root mapped to the followed pane's session, not from `_project_root`;
+  - **missing mapping, colliding ids:** the session has no mapping and
+    `_project_root` holds a record for the same number → the "which project"
+    warning, no dialog, store not read. Control: a mapped local session opens
+    normally;
+  - **renamed pane, populated cache:** prime the real `TaskInfoCache` with
+    `agent-pick-41`, then rename the same pane. `agent-pick-42` shows 42's text;
+    `agent-raw-1` gives the "no task" warning; 41's text appears in neither.
+    The test first asserts that the cache still answers 41. On the same renamed
+    pane, with the launcher mocked:
+    - `e` passes `["%1", "42"]` to `resolve_dry_run_command` and `task_id="42"`
+      to `spawn_shadow`; after `agent-raw-1` it passes the pane id alone;
+    - `E` gives the picker's `operation_args` and prompt text 42, and confirming
+      it spawns with `task_id="42"`.
+    Pre-fix control: with the cached lookup restored in either action, its case
+    fails with 41;
+  - **shadow key rebound** (saved as an override): the stale mark and the
+    "nothing saved" message both name the new key and not `e`; an entry with
+    `read_error` keeps `READ_ERROR_HINT`;
+  - nothing saved, inactive task, no task id, no followed agent → the right
+    notification and no dialog;
+  - a dialog opened while the read is held (blocked on an event) is not covered;
+    two quick presses open one dialog;
+  - Esc, `q` and a rebound key close it.
+- **`tests/test_minimonitor_shadow_pick.py`:** its fake pane is named `agent-w`
+  and gets its id from a fake cache. Name the window `agent-pick-<id>` (or
+  `agent-raw-1` for the no-task case) so the existing assertions run on the
+  real lookup.
+- **Geometry:** at 40x20 and 24x20, with a long text, the footer is on screen
+  and the end of the text is reachable by scrolling.
+- **Band:** the hint band is ≤ 29 rows at 15x30 and exactly 10 at width 40, with
+  `short` removed. Control: the same measurement with the label `words` exceeds
+  29, so the test does detect the overflow.
 
 ## Verification
 
-- the board and trails tests;
-- `tests/test_minimonitor_key_hints_modes.py`;
-- the row-budget tests;
-- `check_links.py --build` after the docs edits.
-- **End to end** (the last child's checkpoint, or the manual-verification
-  sibling):
-  - one `>t`, then board, trails and minimonitor show the text;
-  - editing the task body shows "out of date" on all three;
-  - a draft appearing and being observed shows "out of date" on all three;
-  - archiving removes the store entry.
+- `python3 -m pytest tests/test_minimonitor_plain_words.py -v`
+- `tests/test_minimonitor_key_hints_modes.py`,
+  `tests/test_minimonitor_top_chrome_render.py`,
+  `tests/test_minimonitor_row_budget.py`, `tests/test_shortcut_scopes.py`,
+  `tests/test_minimonitor_own_header_session.py`,
+  `tests/test_monitor_frozen_filter.py`, `tests/test_plain_words_display.py`
+- `tests/test_minimonitor_shadow_pick.py`,
+  `tests/test_minimonitor_concern_action.py`,
+  `tests/test_shadow_phase_restamp.py`
+- `bash tests/test_shortcuts_registry_coverage.sh`
+- `bash tests/run_all_python_tests.sh` (last-line verdict)
+- `cd website && python3 check_links.py --build`
+- The live end-to-end checks across board, trails and minimonitor are already
+  on t2524_5's checklist.
+- Step 9 (Post-Implementation): commit by path and archive per the shared
+  workflow. The tree holds other sessions' uncommitted files; only the files
+  listed above are committed.
 
-- New tests listed in the task description (modal with text and stale mark
-  from a fixture store under an explicit root; literal bracket; no entry →
-  notify; root from `_root_for_snap`).
-- At this child's checkpoint, offer the manual-verification sibling for the
-  end-to-end checks above if the user did not add one at the parent split.
+Out of scope, to be reported at review:
+
+- The full monitor's shadow launch and the minimonitor's other actions still use
+  the pane-id cache. This plan changes only the lookups the `w` dialog leads to.
+- `aitasks_minimonitor_main_view.svg` shows the key band and is
+  already behind it (no `F:frozen`). Regenerating it goes through the reviewed
+  screenshot batch.
 
 ## Risk
 
 ### Code-health risk: low
-- **Minimonitor key band.** Adding the key spends row and cell budgets that
-  tests pin, and a band edit can break the 40-column layout.
-  - severity: low
-  - → mitigation: none (the existing budget tests already pin it)
+None identified.
 
 ### Goal-achievement risk: low
-- **Wrong project's entry.** Bare ids collide across projects; reading with
-  the minimonitor's own root would show another project's text.
-  - severity: low
-  - → mitigation: none (the root-from-`_root_for_snap` test is part of this
-    child)
+None identified.
