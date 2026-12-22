@@ -104,6 +104,17 @@ one slice of it. The rules every slice must respect:
 
 > **👁 note:read** id=2026-12-18T05:53:09Z.55bf3350c1b80ca16a8750e1 by=t2510_3 at=2026-12-18T05:53:09Z mode=explicit ids=2026-12-17T19:45:18Z.f7a767be8d0b287806aed94c
 
+> **✉ note:t2510_12** id=2026-12-22T08:48:53Z.f8da298bd11e34171c4778da from=t2510_12 from_verified=yes at=2026-12-22T08:48:53Z base=09f5849d62d494f78bc155b66c7f598d3b07f130 base_branch=main dirty=yes host=omg16
+>
+> | `ait gates run <id> --fresh-attempt` is implemented (gate_orchestrator.py, uncommitted at the time of writing, landing with t2510_12). Contract points your plan's rows (~340-353) bind, including three the t2510_12 task text did not state:
+> | 
+> | 1. A machine gate the attempt does not run gets a `pending` ledger block (run id `<iso>-<gate>-nr-fa-<hex>`, note `fresh-attempt:<attempt-id> not_run:<cause>`), so an earlier pass of that gate no longer satisfies `ait gate archive-ready`. `pending` uses no retry budget.
+> | 2. Verdict ranking is error > fail > pending > pass; each not_run cause takes the rank of its source (upstream_error -> error, upstream_failed -> fail, upstream_pending -> pending). `skip` counts as pass.
+> | 3. Fresh-attempt `fail`/`error` blocks are ordinary ledger results, so they count toward the plain `ait gates run` retry budget for that gate.
+> | 4. Any ledger write the attempt cannot confirm by reading it back makes the verdict `error` (the gate keeps its ran=/not_run= placement). A gate with no registry entry or an unknown type is never run or written, appears in no field, and forces verdict=error. A run id also written under another gate's name (conflicting ownership) gives that gate `error`.
+> | 5. Exit: 0 for every verdict (the ATTEMPT: line is always the last stdout line), 1 when the task file cannot be read (no ATTEMPT: line), 2 for a usage error before anything is read: unknown option, missing/option-shaped value, a repeated option, a second positional, or any two of --gate/--dry-run/--fresh-attempt.
+> | 6. set=nonmachine (only human/procedure gates) gives verdict=pass with nothing run; set=empty gives verdict=none.
+
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
