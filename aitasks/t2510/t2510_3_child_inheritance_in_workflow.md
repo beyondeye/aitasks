@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: medium
+risk_goal_achievement: medium
 effort: high
 depends: [t2510_2, t2510_12]
 issue_type: feature
@@ -10,7 +12,6 @@ active_gates: [risk_evaluated]
 active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
-plan_approved_at: 2026-12-21 18:13
 assigned_to: dario-e@beyond-eye.com
 anchor: 600
 implemented_with: claudecode/opus5_6
@@ -136,3 +137,5 @@ one slice of it. The rules every slice must respect:
 > Note: deferred
 
 > **✅ gate:plan_approved** run=2026-12-22T15:17:43Z status=pass attempt=2 type=human
+
+> **✅ gate:review_requested** run=2026-12-22T16:24:35Z status=pass attempt=1 type=human
