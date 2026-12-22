@@ -331,3 +331,60 @@ The op lists are re-enumerated from the live configs at promotion time and
 swept afterwards. The four new edges and their offers are checked against fixed
 expectations, with a negative control that holds the expectation fixed. The
 tests that pinned the old defaults are converted rather than bumped.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-22 07:05)
+- **Requested by user:** three review concerns.
+  (1) `tests/test_install_superseded_models.sh`: `chain_end` re-implemented supersession traversal with no cycle detection and no registry-availability filtering, unlike production `offer_target`.
+  (2) `tests/test_setup_relations.sh` R3: the derived expectation lacked the t1318 sentinel, so a resolver that bypasses the config would pass whenever the relations default equals `DEFAULT_AGENT_STRING`.
+  (3) `.claude/skills/aitask-add-model/SKILL.md`: the manual-review checklist still listed the two removed `roadmap_run.py` defaults.
+- **Changes made:**
+  (1) `chain_end` is replaced by `expected_target`, which calls the delivered `model_supersession.offer_target` on the installed project's table and its `models_claudecode.json` registry, and asserts a non-empty result. Checked against the reviewer's two cases with the same helper: with `opus5_6` marked unavailable it expects `opus5_5`, which is what the production `check` offers; with a cyclic table it returns empty at once, so the non-empty assert fails instead of hanging.
+  (2) R3 now derives `seeded_relations` from the installed project config and injects `DEFAULT_AGENT_STRING=$(codeagent_sentinel_excluding … "$seeded_relations")` into the tested `report_relations_state`. A new R3 sub-case (relations key deleted) asserts that the sentinel itself is reported, which proves the injection reaches the resolver. Mutant control (`report_relations_state` patched to use `DEFAULT_AGENT_STRING` instead of resolving) turns R3 red: expected sonnet5_6, got the sentinel `claudecode/opus4_6`.
+  (3) The `roadmap_run.py` entry is removed from the checklist.
+- **Files affected:** tests/test_install_superseded_models.sh, tests/test_setup_relations.sh, .claude/skills/aitask-add-model/SKILL.md
+- **Verification:** test_install_superseded_models 25/25, test_setup_relations 16/16, test_add_model 142/142, aitask_skill_verify OK.
+
+## Final Implementation Notes
+- **Actual work done:** as planned.
+  - Registered `opus5_6`, `opus5_6_1m`, `sonnet5_6` and `sonnet5_6_1m` with `aitask_add_model.sh add-json`. Each entry lands in the metadata and the seed registry.
+  - Re-enumerated the ops from the live configs immediately before promoting. They were identical to the planning lists: opus 10 metadata / 5 seed, sonnet 9 / 7, nothing on a `_1m` predecessor.
+  - `promote-config` printed `RECORDED:` and `RECORDED_SIBLING:` for both opus and sonnet: four edges. `promote-default-agent-string` patched `lib/agent_string.sh` and the `aitask_codeagent.sh` help note.
+  - The 3c sweep was empty.
+  - Hand edits:
+    - `agent_string.sh` comment.
+    - Roadmap: the wrapper sources `agent_string.sh` and injects `--agent-string "$DEFAULT_AGENT_STRING"` before `"$@"`; `roadmap_run.py` has no literal default, and `agent_string` is required (keyword in `run()`, `required=True` in argparse).
+    - The docs listed in the plan.
+  - Tests: as planned, plus the post-review changes.
+  - Screenshots: `home_settings` was repaired with `recipe save --replace`, since only the pinned expect changed from opus5_5 to opus5_6 and the route was unchanged. The other three replayed fine. You approved and applied batch `20261222T063353Z-39f51c`. `check_links` and `check_screenshots` pass.
+- **Verification evidence (closure):**
+  - Edges, fixed literals against the live table: `opus5_5->opus5_6`, `opus5_5_1m->opus5_6_1m`, `sonnet5_5->sonnet5_6` and `sonnet5_5_1m->sonnet5_6_1m` all PASS.
+  - Offers: a scratch git project with `{pick: opus5_5, explore: opus5_5_1m, explain: sonnet5_5, qa: sonnet5_5_1m, shadow: codex/gpt6_2_sol}` run through `aitask_model_supersession.py check --porcelain </dev/null` gave exactly four OFFER lines: pick→opus5_6, explore→opus5_6_1m, explain→sonnet5_6, qa→sonnet5_6_1m. The config was byte-unchanged.
+  - Negative controls, with the expectation held fixed:
+    - Deleting `opus5_5` from a scratch table copy drops the pick offer, so the check goes red.
+    - Deleting `sonnet5_5_1m` drops the qa offer, so the check goes red.
+  - Wrapper test `tests/test_backlog_roadmap_wrapper.sh` passes 4/4.
+    - Pre-fix control (HEAD wrapper and HEAD `roadmap_run.py`): (a) and (c) are red, getting `claudecode/opus5_5` instead of the sentinel and the shipped default.
+    - Mutant (injection after `"$@"`): (b) is red.
+  - R3 negative control: deriving from an op with no key turns R3 red. Post-review sentinel mutant is described under Change Request 1.
+  - Resolve: `pick` and `explore-relay` give opus5_6 / claude-opus-5-6; `explain` and `relations` give sonnet5_6; `shadow` stays codex/gpt6_2_sol.
+  - Bash suites: resolve_detected_agent 59/59, setup_relations 16/16, add_model 142/142, work_report, shadow_spawn_learner 22/22, codeagent_relations 49/49, install_superseded 25/25.
+  - `test_codeagent`, `test_codeagent_trail` and `test_codeagent_discuss` stop at their pre-existing opencode case (see Upstream defects). With that one model swapped to an available one, all three pass; `test_codeagent` passes 288/288, including the new coauthor asserts.
+  - `bash tests/run_all_python_tests.sh` gives `PYTHON SUITE: PASSED (runner=pytest, exit=0)`.
+- **Deviations from plan:**
+  - Acceptance offers used `aitask_model_supersession.py check --root … --porcelain` directly, one of the entry points the plan allowed.
+  - Post-review changes: see Change Request 1. `chain_end` was replaced by the delivered `offer_target`, R3 gained a sentinel, and the add-model checklist entry was dropped.
+- **Issues encountered:** none in this change. The three opencode test failures predate it (see below).
+- **Key decisions:**
+  - The wrapper injects the default before `"$@"` and relies on argparse's last-value-wins, so a caller's explicit `--agent-string` still overrides it.
+  - The `claudecode_tools.md` Model line was bumped per the `model_reference_locations.md` convention. You saw the provenance ambiguity at review.
+- **Documentation review:**
+  - `commands/codeagent.md`: level=findings:2, prose=findings:3, reader=not-run(not-beginner), claims=ok.
+  - `tuis/codebrowser/how-to.md`: all ok, reader=not-run(not-beginner).
+  - `tuis/syncer/_index.md`: level=findings:3, prose=findings:3, reader=not-run(not-beginner), claims=ok.
+  - `aidocs/codeagents/claudecode_tools.md`: level=findings:1 (no depth), prose=findings:1 (only the header was reviewed), reader=not-run(untagged), claims=findings:1. The 'Generated: 2026-03-05' header is paired with Opus 5.6; left as is, following the registry convention, and raised at review.
+  - `aidocs/framework/model_reference_locations.md` and `aidocs/framework/task_relations.md`: level=findings:1 (no depth), prose=findings (only the changed section was reviewed), claims=ok.
+  - Every finding predates this task and was left as is with that reason.
+- **Upstream defects identified:**
+  - `tests/test_codeagent.sh:445-446`, `tests/test_codeagent_trail.sh` (Test 3), `tests/test_codeagent_discuss.sh` (Test 3): these pin the literal `opencode/openai_gpt_5_4`, which the opencode registry now marks `unavailable` (registry refresh in t2502). The opencode dry-runs exit non-zero and abort each file. They should derive an available model with `codeagent_active_model` (tests/lib/codeagent_defaults.sh, t1871).
