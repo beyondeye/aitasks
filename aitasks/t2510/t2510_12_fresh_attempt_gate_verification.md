@@ -109,3 +109,5 @@ Keep the field names and the exit contract stable; t2510_3's plan
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-22T08:36:42Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-22T09:49:18Z status=pass attempt=1 type=human
