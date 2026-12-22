@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: medium
 depends: [t2517_1]
 issue_type: bug
-status: Implementing
+status: Done
 labels: [documentation]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -16,7 +16,9 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2503
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-15 09:43
-updated_at: 2026-12-21 19:15
+updated_at: 2026-12-22 09:09
+completed_at: 2026-12-22 09:09
+archival_id: arc_250ba12291c4ae91
 ---
 
 ## Context
@@ -124,3 +126,14 @@ sorted trail owner records must be identical before and after the change.
 > **✅ gate:review_requested** run=2026-12-21T20:04:08Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-22T06:58:47Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-22T07:09:29Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:4eb1998ffadcdec0
+
+> **✅ gate:risk_evaluated** run=2026-12-22T07:09:29Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2517_2/risk_evaluated_2026-12-22T07:09:29Z-risk_evaluated-a1.log`
