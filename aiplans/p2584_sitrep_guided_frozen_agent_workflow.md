@@ -130,9 +130,10 @@ cannot be confirmed". It is never `yes`, so missing evidence never satisfies
 the original requirement.
 
 **Attribution** follows the `>a` step-6 candidate rule exactly: the `LINK`
-items, the marker's `items=`, items whose context `related:` names a linked
-triage cid, and items whose `origin` names the record's task (`task=t<N>`) or
+items, the marker's `items=`, items whose context `related:` names one of
+those, and items whose `origin` names the record's task (`task=t<N>`) or
 its usable window (`agent=<window>`, same `[A-Za-z0-9._-]` / not-`sitrep` rule).
+Which of them are confirmed is a separate question ("Current vs candidate").
 A record with **neither** a task nor a usable window cannot be attributed, so
 `finished` is `unknown(attribution_missing)`. An item that matches only by
 task or window (possibly an earlier session of the same task) is a
@@ -143,16 +144,21 @@ so over-attribution can never yield `finished: yes`. This is documented.
 **Current vs candidate.** Attributed items fall into two sets:
 
 - **Confirmed current**: the receipt's `LINK` items, the current marker's
-  `items=` (a marker bound to this instance and digest), and items whose
-  `related:` names one of those linked items.
-- **Candidates**: items found only by `task=` / `agent=<window>`, which may
-  belong to an earlier session of the same task or window.
+  `items=` (a marker bound to this instance and digest), and an item whose
+  `related:` names one of those **and** that has independent evidence: it is
+  not a harvest-written question (`kind=question`, `derived=script`), and it
+  has at least one `capture:` pointer, all of which `focus locate`'s rule finds
+  in **this** capture. `related:` alone proves nothing: the harvest relates
+  each new wrap-up question to earlier runs with the same banner, so it can
+  name another record's question (reproduced in t2584_1).
+- **Candidates**: every other item found by `related:`, `task=` or
+  `agent=<window>`, which may belong to another session.
 
 `decide c<N>` (the guided dismissal) is recommended **only** for a confirmed
 current item. An open `question`/`action` candidate is not offered for
 guided dismissal. It makes `finished` `unknown(unconfirmed_item:c<N>)` ("c<N>
-names this agent's task or window but is not linked to this freeze; check
-it before calling this agent finished"), through the existing unknown-reason
+may belong to this agent, but nothing ties it to this freeze; check it before
+calling this agent finished"), through the existing unknown-reason
 mechanism, and is listed with its id. Other independently supported actions
 (review, triage of linked items, refresh) are still recommended in their
 normal order. No persisted ownership, no new attribution subsystem, no new
@@ -179,9 +185,10 @@ input the rule needs gives `unknown(<reason>)`.
    / `review_again` (`v` → `>a <id>`; `>a` harvests first, so it also covers
    `unharvested`)
 4. harvest `unharvested` with the review done (receipt gone) → `harvest` (`r`)
-5. an open triage link → `triage c<N>` (`t` → `>t c<N>`)
-6. an outstanding **confirmed current** item → `decide c<N>` (see the
-   decision loop). An open unconfirmed candidate is never a `decide` target:
+5. a triage link in state `open` → `triage c<N>` (`t` → `>t c<N>`); then a link
+   in state `unknown` → `inspect c<N>` (`>t` refuses an item that is not open)
+6. an outstanding **confirmed current** item in state `open` → `decide c<N>`
+   (see the decision loop); then one in state `unknown` → `inspect c<N>`. An open unconfirmed candidate is never a `decide` target:
    it only makes `finished` unknown and is listed.
 7. review `unavailable` with nothing outstanding → `none`: "Drop is eligible
    (no text to lose); the review cannot be confirmed because the capture is
@@ -191,8 +198,13 @@ input the rule needs gives `unknown(<reason>)`.
 
 `UNKNOWN_TEXT` / `RECOVERY` map each reason code (`in_flight`,
 `changed_during_read`, `registry_unreadable`, `receipt_unreadable`,
-`store_unreadable`, `item_missing`, `findings_unreadable`,
-`marker_unreadable`, `root_unresolved`, `attribution_missing`,
+`receipt_malformed`, `receipt_links_damaged` (malformed links under a current
+`links=1` line: Refresh may skip that receipt, so no recovery is offered and the
+text names the forced harvest), `receipt_store`, `foreign_store`,
+`store_unreadable`, `store_damaged` (todo.md missing from an established store;
+never "no items"), `item_missing`, `findings_unreadable`,
+`marker_unreadable`, `capture_unreadable`, `record_gone`, `sitrep_agent`,
+`foreign`, `unconfirmed_item`, `root_unresolved`, `attribution_missing`,
 `capture_missing`, `instance_changed`, `timeout`, `error`) to one plain
 sentence and an optional recovery code. `ELIGIBILITY_TEXT` holds the one drop
 wording, e.g. "Drop: eligible — the harvest covers this capture (this does not
@@ -233,6 +245,7 @@ same agent, and its `on_screen_resume` rescans and re-derives the next action.
 | `triage c<N>` (linked triage question or review case) | `t` or Enter on the Next row | the agent's `>t c<N>` asks the user's approval, then closes the item | the screen stays; the rescan shows the link decided |
 | `decide c<N>`: an open **question** | Enter on the Next row → the existing item details, whose How text (extended in t2584_2) names both the optional ask (`a`, `>q c<N>`) and recording the decision with `x` | `x` Dismiss with a reason (e.g. "answered: …"): rev-guarded, `STALE:` re-asks, a reason is required | success → the existing `_close_details_of` closes the item details, revealing the agent screen; rescan |
 | `decide c<N>`: an open **action** | Enter → item details (its "What to do"/"How" text) | do the work, then `x` Dismiss with a reason (e.g. "done: …") | as above |
+| `inspect c<N>`: a link or confirmed item in state `unknown` | Enter → item details (which offer ask and dismiss for this state, never `>t`) | check its sources or ask the agent, then `x` Dismiss with a reason | as above |
 | `harvest` / `refresh` | `r` | the existing harvest + refresh | the scan reruns when it finishes |
 | any | Cancel / Escape | nothing is written | back on the agent screen; rescan; the item is still outstanding |
 
@@ -320,7 +333,7 @@ land, then rebase onto them ([[shared-file gate before EDIT]]).
     yes`), and the next scan then derives the new state;
   - **decision guard**: an older session's open question that matches only
     the reused task or window, together with a confirmed current item
-    (`LINK` / marker item / `related:`) → `decide` targets only the current
+    (`LINK` / marker item / `related:` with its own evidence) → `decide` targets only the current
     one; the candidate is listed, `finished` is `unknown(unconfirmed_item:…)`,
     and review/triage advice is unchanged;
   - **drop rule**: a reordered receipt and a receipt with no `store=` line
