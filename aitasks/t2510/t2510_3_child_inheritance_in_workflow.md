@@ -124,6 +124,8 @@ one slice of it. The rules every slice must respect:
 > | 
 > | Advisory only. The plain `ait gates run` still raises when the helper cannot be launched; use --fresh-attempt where one call must be one answer.
 
+> **👁 note:read** id=2026-12-22T15:04:16Z.195d6f8fa94fa1524d942ab7 by=t2510_3 at=2026-12-22T15:04:16Z mode=explicit ids=2026-12-22T08:48:53Z.f8da298bd11e34171c4778da,2026-12-22T14:37:07Z.7949d23e1154f57a706bfba3
+
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
