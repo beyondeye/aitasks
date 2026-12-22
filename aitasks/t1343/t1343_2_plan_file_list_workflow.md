@@ -119,3 +119,8 @@ Note that `restamp` is specified here but implemented in `lib/file_claims.py`; i
 > | - Docs gap: the doc guide maps a new `ait` subcommand to `website/content/docs/commands/`, and no page there covers `ait claims` yet. t1343_1 wrote only the aidocs contract, so the user-facing commands page fits your task, which adds the first user-facing workflow.
 
 > **👁 note:read** id=2026-12-22T08:50:24Z.9efbe041c40088f63bc2764c by=t1343_2 at=2026-12-22T08:50:24Z mode=explicit ids=2026-12-22T06:58:00Z.18211bc6945bd67075becb89
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-22T17:04:32Z status=pass attempt=1 type=human
