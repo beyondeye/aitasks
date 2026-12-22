@@ -16,7 +16,7 @@ steps:
 - wait: 'shadow:  codex/gpt6_2_sol'
 expect:
 - Default Code Agents for Skills
-- 'pick:  claudecode/opus5_5'
+- 'pick:  claudecode/opus5_6'
 - 'shadow:  codex/gpt6_2_sol'
 - (inherits project)
 illustrates: 'The settings TUI''s Agent Defaults tab (home page and settings page): each operation with the code agent and model configured for it, the project value and the user layer below it, at the shared home-page size.'
