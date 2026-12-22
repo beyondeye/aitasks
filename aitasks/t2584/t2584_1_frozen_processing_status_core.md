@@ -159,3 +159,5 @@ They must pass before and after the extraction, unchanged.
 > **✅ gate:plan_approved** run=2026-12-22T14:19:39Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-22T14:34:41Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-22T15:45:23Z status=pass attempt=1 type=human
