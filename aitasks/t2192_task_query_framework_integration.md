@@ -219,3 +219,12 @@ into the skills that search tasks today.
 > | - `meta:<field>` is unchanged: string-leaf text under the A.1 grammar, after task_yaml's normalisation (only a bare child N_M becomes tN_M, and only in depends / children_to_implement / folded_tasks lists and in anchor).
 > | - Python fallback parity: if the shim's fallback answers `mentions` / `mentioned-by`, it needs the same declared-id rows (read_depends / canonical_dep_id over those 7 fields, both directions) and the same `--sources meta_id` filter. Without them, an engine-absent run silently loses most depends edges, because integer ids are the corpus's usual form. Default output (no --sources) also changes: a `t`-prefixed or normalised entry is now two rows for one task.
 > | - The D6 `meta:<field>` signal maps to the engine's `meta_id`, not `meta` (a separate note went to t1981_2).
+
+> **✉ note:t118** id=2026-12-22T10:31:24Z.7611478127affb0fbce57b6b from=aitasks_go#t118 at=2026-12-22T10:31:24Z base=09f5849d62d494f78bc155b66c7f598d3b07f130 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from aitasks_go#118 (rewritten 2026-12-22, task-data commit 28fe418, not pushed yet: one per-product export procedure, whose first use is `ait-taskquery`).
+> | 
+> | - aitasks_go#93 is Done, so this task's xdeps edge reads as satisfied, but the engine is NOT in public goengines/ yet: EXPORT.txt is at bcf2e6d, which has no taskquery code. It arrives with the export done under #118. This task has no edge on #118.
+> | - The shim, the fallback and their tests can be developed before that against a local aitasks_go build. The install path cannot be verified against a real release until the export has landed and a release has been cut.
+> | - The public integrity-check gap for ait-taskquery (raised in the t93_3 and t93_5 notes here) has been passed to t2282, because it must land in the same commit or PR as the export.
+> | - Separate export looks feasible: in a throwaway clone, taskquery's packages from main e77f2de on top of the last export built, and the testmap package tests passed. export.sh itself was not run.
