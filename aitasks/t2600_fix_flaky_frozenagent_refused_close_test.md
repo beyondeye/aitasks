@@ -1,0 +1,29 @@
+---
+priority: medium
+effort: low
+depends: []
+issue_type: bug
+status: Ready
+labels: [testing, tui]
+gates: [risk_evaluated]
+anchor: 2503
+followup_kind: upstream_defect
+created_at: 2026-12-22 09:08
+updated_at: 2026-12-22 09:08
+---
+
+## Origin
+
+Spawned from t2517_2 during Step 8b review.
+
+## Upstream defect
+
+- `tests/test_frozenagent_app.py:2897` — `QuitClosesStandinTests.test_a_refused_close_settles_through_the_scheduled_timer` is flaky. It raises `textual.css.query.NoMatches: No nodes match '#fa-header' on _ViewerScreen()` when it queries the header before the screen has mounted, and it failed about 1 run in 3 in isolation.
+
+## Diagnostic context
+
+The first full Python suite run for t2517_2 (`bash tests/run_all_python_tests.sh`, pytest-xdist lane) failed on this one test only. The module imports none of the modules t2517_2 changed (`archive_iter`, `trail_discovery`, `stats_data`, `history_data`, `sitrep_refresh`). Re-running the single test (`python3 -m pytest -q tests/test_frozenagent_app.py -k test_a_refused_close_settles`) three times gave 1 failure and 2 passes. The next two full suite runs PASSED. Observed on 2026-12-21, at tree `ab88c656d` plus uncommitted work, on a loaded box (1-minute load average up to ~7).
+
+## Suggested fix
+
+Wait for the stand-in viewer screen to finish mounting (for example `await pilot.pause()` / a settled-state wait on `#fa-header`) before the test, or the code under test, queries `#fa-header`. Then check whether the app itself can query the header before mount in production, which would make this a real race rather than a test-only one.
