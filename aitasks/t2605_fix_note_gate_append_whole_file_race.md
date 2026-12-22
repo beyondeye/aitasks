@@ -1,0 +1,34 @@
+---
+priority: medium
+effort: medium
+depends: []
+issue_type: bug
+status: Ready
+labels: [bash_scripts, concurrency]
+gates: [risk_evaluated]
+anchor: 2170
+followup_kind: upstream_defect
+created_at: 2026-12-22 16:38
+updated_at: 2026-12-22 16:38
+---
+
+## Origin
+
+Spawned from t2170 during Step 8b review.
+
+## Upstream defect
+
+- `.aitask-scripts/lib/ledger_block.sh:286` / `.aitask-scripts/lib/gate_ledger.py:2478` — the note append (`note_<id>` lock) and gate append (`gate_<id>` lock) writers each replace the whole task file under independent locks, so a concurrent note and gate append can lose one another's record
+
+## Diagnostic context
+
+t2170 made `aitask_update.sh` hold a task's note AND gate locks (note → gate order) for its whole read-modify-write, so `ait update` no longer loses either kind of record. The two append writers themselves were left as they were:
+
+- `ait note` appends under `note_<id>` only; `ledger_block.sh` builds the new file in a temp file and swaps it in (`_ait_ledger_swap_tmp`).
+- `aitask_gate.sh append` appends under `gate_<id>` only; `gate_ledger.py` rewrites the file with `_atomic_write(path, new_text)`.
+
+Each reads the whole file, adds its record, and replaces the whole file. Neither holds the other's lock, so a note and a gate run appended at the same moment race: the later swap is built from a copy that lacks the earlier record. t2170's stress group (`tests/test_update_ledger_lock.sh` group 11) deliberately runs update+note and update+gate separately and never note+gate mixed, for this reason.
+
+## Suggested fix
+
+Make each append writer also hold the other ledger's lock for its read-modify-write, in the order documented in the `lib/ledger_block.sh` header (note before gate; child before parent). `ait_ledger_lock_set_acquire` (added by t2170) already provides an owned multi-lock set. Then add the mixed note+gate stress case.
