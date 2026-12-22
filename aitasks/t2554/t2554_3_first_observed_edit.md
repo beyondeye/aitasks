@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 1343
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-16 17:02
-updated_at: 2026-12-22 10:42
+updated_at: 2026-12-22 19:06
 ---
 
 ## Context
@@ -108,3 +109,8 @@ If the parent split is incomplete, use this direct chat request before doing chi
 > | - One requirement recorded for your schema: store each path's latest timestamp together with the evidence for that same edit. A mutable, session-wide evidence field would attribute older paths to newer evidence.
 
 > **👁 note:read** id=2026-12-22T08:42:25Z.ef13fd1517573500c19ec983 by=t2554_3 at=2026-12-22T08:42:25Z mode=explicit ids=2026-12-18T10:45:40Z.8fcd48be3da92eca9d3a08a9,2026-12-22T06:58:24Z.8a3cb5e62892a2a5f9e86562
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-22T17:06:52Z status=pass attempt=1 type=human
