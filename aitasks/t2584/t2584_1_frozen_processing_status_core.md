@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2584
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-21 22:52
-updated_at: 2026-12-22 09:09
+updated_at: 2026-12-22 16:19
 ---
 
 ## Context
@@ -149,3 +150,8 @@ They must pass before and after the extraction, unchanged.
 - `bash tests/test_no_lib_to_tui_import.sh`;
   `bash tests/test_sitrep_skill_contract.sh`;
   `python3 tests/test_sitrep_focus.py`.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-22T14:19:39Z status=pass attempt=1 type=human
