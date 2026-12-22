@@ -57,3 +57,7 @@ Set `_pane_completion` in the hand-built apps, then run both files to the end an
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2609/risk_evaluated_2026-12-22T20:48:10Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-22T20:48:39Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_d98c5cdbffdc5488
