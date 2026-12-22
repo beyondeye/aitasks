@@ -263,13 +263,62 @@ A **stateful re-entrant skill**: safe to invoke repeatedly on the same task. Eac
 ### Invocation
 
 ```
-aitask-run-gates <task-id> [--gate <name> | --dry-run]
+aitask-run-gates <task-id> [--gate <name> | --dry-run | --fresh-attempt]
 ```
 
 - `<task-id>` is the only required argument.
 - `--gate <name>` runs a single gate (must be currently unlocked; ignores parallelism fan-out).
 - `--dry-run` reports the decision tree without executing any verifier.
-- `--gate` and `--dry-run` are mutually exclusive: the engine refuses the pair (exit 2) before reading any state, because a forced run cannot be previewed.
+- `--fresh-attempt` runs each machine gate at most once, ignoring earlier results, and binds the result to one `ATTEMPT:` line (see [Fresh attempt](#fresh-attempt) below).
+- Any two of `--gate`, `--dry-run` and `--fresh-attempt` are refused (exit 2). `gate_orchestrator.py` parses its arguments strictly (`_parse_args`): an unknown option, a value option that is last or followed by another option, a repeated option and a second positional all exit 2 before `Engine` is built, so nothing is read or written. `--max-parallel` takes any next token that does not start with `--` and converts it with `int()` (so `-1`, `+2` and `1_0` parse, and a value `int()` rejects exits 2). `--max-parallel 0` stays valid and is clamped to one worker, because the wrapper accepts `max_parallel_gates: 0`. `aitask_run_gates.sh` runs the engine's `check-args <run|unlocked>` verb on the full command line it is about to exec, with the task id standing in for the task file, before it resolves the task: a bad option exits 2 even for a task that does not exist, and `unlocked` forwards its options to the same parser.
+
+### Fresh attempt
+
+`Engine.fresh_attempt()` is the verification mode the integration-child workflow
+binds (t2510_3). The plain decision tree below cannot serve it: it skips
+satisfied gates, stops at a spent budget, and loops inside one call.
+
+- **Classification** (`classify_gates`): the run set is every registered `type:
+  machine` gate that is not `kind: procedure`, including one with an empty or
+  unresolvable verifier (it records `error`). Human and procedure gates are
+  read from the ledger only (after `demote_stale_signed`). A gate with no
+  registry entry, or with a type that is neither `machine` nor `human`, is
+  unclassifiable: never dispatched, never written, and it forces
+  `verdict=error`. Its dependents are `upstream_error`. `set=machine` means
+  the run set or the unclassifiable set is non-empty. The active list is
+  deduplicated in declared order first, so a gate listed twice is dispatched
+  once and never becomes its own predecessor in linear mode.
+- **Order**: Kahn waves over `predecessors_map` (`topo_waves`), declared order
+  inside a wave, each wave's runnable gates in parallel. Cycle members are
+  `not_run:upstream_error`.
+- **Not run**: a run-set gate whose predecessor is unmet gets a `pending` block
+  (`run=<iso>-<gate>-nr-fa-<hex>`) so an earlier pass stops satisfying
+  `archive-ready`. `pending` consumes no budget (`_attempts_used`).
+- **Confirmed writes**: `aitask_gate.sh append --only-if-running` exits 0
+  without writing once the run id is terminal, and its guard matches the run
+  id alone. Every fresh-attempt write therefore names an explicit run id and is
+  read back gate-filtered (`_append_confirmed`, `_current_run_status(file, id,
+  gate)`). Fresh writes go through `_fresh_append`, so an `aitask_gate.sh`
+  that cannot be launched (missing or not executable) reads as a write that
+  did not land instead of raising. A write that does not read back keeps the
+  gate's `ran` / `not_run` placement and forces `verdict=error`.
+- **Reconciliation** (`_reconcile_fresh`, used only when a `run_tag` is set;
+  an untagged call runs the plain `reconcile_terminal` body): it evaluates the own
+  status, the guarded terminal, a self-report mismatch and foreign writers of
+  the same run id before its one return. Closing a still-open run (a terminal
+  under the run's own id and gate, which `gl.live_run` reads) is separate from
+  recording a gate error (a correction under its own
+  `<iso>-<gate>-a<n>-mc-fa-<hex>` id). Besides the guarded terminal it writes
+  at most one more block: a close or a correction, never both.
+- **Ids**: `attempt_id = <iso>-fa-<token_hex(6)>`; every block the attempt
+  writes ends with that `fa-<hex>`. Within one logical run the `running` and
+  terminal markers share an id; dispatches, corrections and not-run blocks
+  never do.
+- **Line and exit**: the last report line is
+  `ATTEMPT:<id>|set=…|verdict=…|ran=…|not_run=<g>:<cause>,…|kept=…`
+  (`format_attempt_line`; verdict ranking error > fail > pending > pass,
+  `combine_verdict`). Exit 0 for any verdict, 1 when the task file cannot be
+  read (no line).
 
 ### Decision tree (re-entry)
 

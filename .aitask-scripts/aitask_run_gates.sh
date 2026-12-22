@@ -8,8 +8,14 @@
 # skill, `aitask-resume`, and the autonomous lane (aitask-pickrem) call.
 #
 # Subcommands:
-#   run      <task-id> [--gate <name> | --dry-run]  Run the orchestrator
+#   run      <task-id> [--gate <name> | --dry-run | --fresh-attempt]
+#                                                    Run the orchestrator
 #   unlocked <task-id>                               Print the unlocked gate set
+#
+# Options after <task-id> are passed through to the engine. The engine's own
+# parser checks the full command line (`check-args`) before the task is looked
+# up, so an unknown or malformed option exits 2 whatever the task id, and
+# before anything is read.
 #
 # `max_parallel_gates` is read from the active execution profile (default 2),
 # capped by core count inside the engine. The engine appends through
@@ -55,11 +61,16 @@ main() {
         --help|-h|"") cat <<'EOF'
 Usage: aitask_run_gates.sh <run|unlocked> <task-id> [options]
 
-  run      <task-id> [--gate <name> | --dry-run]
+  run      <task-id> [--gate <name> | --dry-run | --fresh-attempt]
         Run the gate orchestrator: dispatch unlocked machine-gate verifiers
         within their retry budgets, observe human gates, stop.
         --gate force-runs one gate; --dry-run previews and runs nothing.
-        The two are refused together (exit 2).
+        --fresh-attempt runs each machine gate at most once, ignoring cached
+        passes, retry budgets and the stuck heuristic, and ends with one
+        ATTEMPT:<id>|set=…|verdict=…|ran=…|not_run=…|kept=… line
+        (exit 0 for any verdict, 1 if the task file cannot be read).
+        Any two of the three are refused together, and so is an unknown or
+        malformed option (exit 2).
   unlocked <task-id>
         Print the gates runnable right now, one per line.
 EOF
@@ -71,18 +82,27 @@ EOF
     [[ -z "$task_id" ]] && die "Usage: aitask_run_gates.sh $subcmd <task-id> [options]"
     shift
 
-    local file py
-    file="$(resolve_task_file "$task_id")"
+    local py
     py="$(resolve_python)" || die "python3 is required for the gate orchestrator"
 
+    local -a engine_opts
     if [[ "$subcmd" == "unlocked" ]]; then
-        exec "$py" "$ORCH_PY" unlocked "$file" --registry "$REGISTRY"
+        engine_opts=(--registry "$REGISTRY" "$@")
+    else
+        local max_parallel
+        max_parallel="$(resolve_max_parallel)"
+        engine_opts=(--task-id "$task_id" --max-parallel "$max_parallel"
+                     --registry "$REGISTRY" "$@")
     fi
 
-    local max_parallel
-    max_parallel="$(resolve_max_parallel)"
-    exec "$py" "$ORCH_PY" run "$file" --task-id "$task_id" \
-        --max-parallel "$max_parallel" --registry "$REGISTRY" "$@"
+    # The task id stands in for the task file: both are the one positional.
+    local rc=0
+    "$py" "$ORCH_PY" check-args "$subcmd" "$task_id" "${engine_opts[@]}" || rc=$?
+    [[ "$rc" -eq 0 ]] || exit "$rc"
+
+    local file
+    file="$(resolve_task_file "$task_id")"
+    exec "$py" "$ORCH_PY" "$subcmd" "$file" "${engine_opts[@]}"
 }
 
 main "$@"

@@ -51,12 +51,20 @@ and stops. This is the command that actually *executes* a task's gates.
 ait gates run 42                    # Run every runnable gate
 ait gates run 42 --gate tests_pass  # Force a single named gate
 ait gates run 42 --dry-run          # Show what would be dispatched
+ait gates run 42 --fresh-attempt    # Run every machine gate once, report one verdict
 ```
 
 | Option | Description |
 |--------|-------------|
 | `--gate <name>` | Run only this gate, even if it already passed and even if its retry budget is spent. Reports rather than runs if the gate is not in the task's active set, its predecessors are unsatisfied, or it is procedure-backed (it reports `needs agent`). Cannot be combined with `--dry-run`: the pair is refused (exit 2) and nothing runs |
 | `--dry-run` | Print what would be dispatched (unlocked / machine / human) and change nothing |
+| `--fresh-attempt` | Run each machine gate at most once, ignoring earlier results, and end with one `ATTEMPT:` line; see [One verification attempt](#one-verification-attempt---fresh-attempt). Cannot be combined with `--gate` or `--dry-run` |
+
+Options are checked before anything runs. An unknown option, an option missing
+its value (such as `--gate` followed by another option), an option given twice,
+an extra argument, or any two of `--gate`, `--dry-run` and `--fresh-attempt`
+exit 2 with a `Usage error:` line, even when the task does not exist, and the
+task file is not touched.
 
 Output is one line per gate, plus a summary:
 
@@ -77,6 +85,49 @@ Output is one line per gate, plus a summary:
 in the tooling itself (the task could not be resolved, Python is unavailable, the
 registry path is wrong) rather than "a gate failed". Read the per-gate lines to
 learn the outcome.
+
+### One verification attempt: `--fresh-attempt`
+
+A plain run reuses a gate that already passed and stops trying a gate whose
+retry budget is spent, so after a change it may check nothing at all.
+`--fresh-attempt` gives one current answer instead:
+
+- Machine gates are taken in unlock order, and each one runs at most once,
+  even when the task lists it twice. A recorded pass, a spent `max_retries`
+  budget and the rule that stops retrying a gate that keeps failing on
+  unchanged code are all ignored.
+- A machine gate runs only when its predecessors are satisfied: a machine
+  predecessor by its result in this attempt, a human or procedure-backed
+  predecessor by its recorded state. A gate whose predecessor is not satisfied
+  is not run. It gets a `pending` record instead, so a pass recorded for it
+  earlier no longer counts toward archival.
+- Human gates and procedure-backed gates are never run or written. A recorded
+  approval is left as it is, and it is listed under `kept=` unless its
+  signature no longer matches the code (see
+  [ait gate pass](#ait-gate-pass)).
+- A gate the registry does not describe (no entry, or a type that is neither
+  `machine` nor `human`) is left untouched, and the attempt's verdict is
+  `error`.
+- A `fail` or `error` recorded by an attempt counts like one from any other
+  run: it uses one attempt of that gate's retry budget.
+
+The last line of the output is one `ATTEMPT:` line:
+
+```text
+ATTEMPT:<id>|set=<set>|verdict=<verdict>|ran=<gates>|not_run=<gate>:<cause>,…|kept=<gates>
+```
+
+| Field | Values |
+|-------|--------|
+| `<id>` | A new id for each attempt; the run ids it records end with the same `fa-<hex>` tag |
+| `set` | `empty` (no gates; `verdict=none`, nothing runs), `nonmachine` (only human or procedure-backed gates; `verdict=pass`, nothing runs), `machine` (any other set) |
+| `verdict` | The worst outcome: `error`, then `fail`, then `pending` (a human or procedure-backed predecessor is not satisfied), then `pass`. It is `error` when a verifier could not start or reported an error, when a verifier's own ledger entry disagrees with its exit code or is written under another gate's name, when a ledger write could not be confirmed, or when a gate could not be classified |
+| `ran` | The machine gates whose predecessors were satisfied, so their turn came in this attempt, including one whose verifier could not start |
+| `not_run` | The machine gates that were not run, each with its cause, named after the worst unsatisfied predecessor: `upstream_failed`, `upstream_error` or `upstream_pending` |
+| `kept` | Human and procedure-backed gates whose recorded `pass` or `skip` still counts |
+
+It exits 0 for every verdict and 1 when the task file cannot be read (no
+`ATTEMPT:` line is printed then).
 
 ## ait gates list, status, unlocked
 

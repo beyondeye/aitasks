@@ -35,15 +35,30 @@ Design notes:
 Stdlib only (mirrors ``gate_ledger.py``).
 
 CLI:
-    gate_orchestrator.py run      <task-file> [--task-id ID] [--gate NAME | --dry-run]
+    gate_orchestrator.py run      <task-file> [--task-id ID]
+                                  [--gate NAME | --dry-run | --fresh-attempt]
                                   [--max-parallel N] [--registry F]
-                                  (--gate with --dry-run is refused, exit 2)
     gate_orchestrator.py unlocked <task-file> [--registry F]
+    gate_orchestrator.py check-args <run|unlocked> <task-file> [options]
+                                  validate only: exit 0, or 2 with the usage error
+
+    Arguments are parsed strictly: an unknown option, an option missing its
+    value (or followed by another option), a repeated option, a second
+    positional, and any pair of --gate / --dry-run / --fresh-attempt exit 2
+    before anything is read or written.
+
+    --fresh-attempt runs each machine gate at most once (ignoring cached
+    passes, retry budgets and the stuck heuristic), never runs human or
+    procedure gates, and ends with one line:
+      ATTEMPT:<id>|set=<empty|nonmachine|machine>|verdict=<none|pass|fail|error|pending>
+             |ran=<g,...>|not_run=<g:cause,...>|kept=<g,...>
+    Exit 0 for any verdict, 1 when the task file cannot be read.
 """
 from __future__ import annotations
 
 import os
 import re
+import secrets
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -240,6 +255,115 @@ def map_exit(code: int, gate_type: str) -> str:
     return "error"
 
 
+# --- fresh attempt: pure classification + verdict -------------------------
+#
+# `run --fresh-attempt` runs every machine gate once, ignoring cached passes,
+# retry budgets and the stuck heuristic, and binds the result to one
+# `ATTEMPT:` line. The helpers below are pure so the contract is testable
+# without a ledger.
+
+#: Verdict ranking, worst wins: error > fail > pending > pass.
+FRESH_RANK = {"pass": 0, "pending": 1, "fail": 2, "error": 3}
+#: An unmet run-set predecessor's outcome → the dependent's not_run cause.
+CAUSE_OF = {"fail": "upstream_failed", "error": "upstream_error",
+            "pending": "upstream_pending"}
+_CAUSE_RANK = {c: FRESH_RANK[o] for o, c in CAUSE_OF.items()}
+
+
+def classify_gates(active: list[str], registry: dict) -> tuple[list[str], list[str], list[str]]:
+    """Split the active set into ``(run_set, ledger_read, unclassifiable)``.
+
+    * run set — registered ``type: machine``, not ``kind: procedure`` (an empty
+      or unresolvable verifier still belongs here and records ``error``);
+    * ledger-read — ``type: human``, or a ``kind: procedure`` machine gate;
+      never dispatched, never written;
+    * unclassifiable — no registry entry, or a ``type`` that is neither
+      ``machine`` nor ``human``. Never dispatched and never written, so a
+      missing registry entry cannot overwrite an earlier approval; it forces
+      ``verdict=error`` instead.
+    """
+    run_set, ledger_read, unclassifiable = [], [], []
+    for g in active:
+        meta = registry.get(g)
+        gtype = (meta or {}).get("type")
+        if meta is None or gtype not in ("machine", "human"):
+            unclassifiable.append(g)
+        elif gtype == "human" or meta.get("kind") == "procedure":
+            ledger_read.append(g)
+        else:
+            run_set.append(g)
+    return run_set, ledger_read, unclassifiable
+
+
+def classify_set(active: list[str], registry: dict) -> str:
+    """``empty`` | ``nonmachine`` (every gate ledger-read) | ``machine``."""
+    if not active:
+        return "empty"
+    run_set, _ledger, unclassifiable = classify_gates(active, registry)
+    return _set_kind(active, run_set, unclassifiable)
+
+
+def _set_kind(active: list[str], run_set: list[str], unclassifiable: list[str]) -> str:
+    if not active:
+        return "empty"
+    return "machine" if (run_set or unclassifiable) else "nonmachine"
+
+
+def topo_waves(active: list[str], registry: dict,
+               preds: dict | None = None) -> tuple[list[list[str]], list[str]]:
+    """Kahn's waves over the unlock DAG, declared order inside each wave.
+
+    Returns ``(waves, cyclic)``: gates that never reach in-degree 0 sit on (or
+    behind) a cycle and are returned separately, in declared order. ``preds``
+    is ``predecessors_map(active, registry)`` when the caller already has it.
+    """
+    if preds is None:
+        preds = predecessors_map(active, registry)
+    remaining = {g: set(preds[g]) for g in active}
+    done: set[str] = set()
+    waves: list[list[str]] = []
+    while True:
+        wave = [g for g in active if g not in done and not (remaining[g] - done)]
+        if not wave:
+            break
+        waves.append(wave)
+        done.update(wave)
+    cyclic = [g for g in active if g not in done]
+    return waves, cyclic
+
+
+def worst_cause(causes: list[str]) -> str:
+    """The most severe not_run cause of several unmet predecessors."""
+    return max(causes, key=lambda c: _CAUSE_RANK[c])
+
+
+def combine_verdict(outcomes: dict[str, str], write_errors=(), unclassified=()) -> str:
+    """Rank each outcome (``pass``/``skip``/``fail``/``error``/``not_run:<cause>``)
+    and return the worst. A write the attempt could not confirm, or a gate it
+    could not classify, forces ``error``: the ledger or the set no longer
+    matches what the line says, so the evidence cannot be trusted."""
+    if write_errors or unclassified:
+        return "error"
+    rank = 0
+    for o in outcomes.values():
+        if o.startswith("not_run:"):
+            r = _CAUSE_RANK[o.split(":", 1)[1]]
+        else:
+            r = FRESH_RANK["pass" if o == "skip" else o]
+        rank = max(rank, r)
+    return next(v for v, r in FRESH_RANK.items() if r == rank)
+
+
+def format_attempt_line(attempt_id: str, set_kind: str, verdict: str,
+                        ran: list[str], not_run: list[tuple[str, str]],
+                        kept: list[str]) -> str:
+    """The single, last line of a fresh attempt (t2510_3 binds these fields)."""
+    return (f"ATTEMPT:{attempt_id}|set={set_kind}|verdict={verdict}"
+            f"|ran={','.join(ran)}"
+            f"|not_run={','.join(f'{g}:{c}' for g, c in not_run)}"
+            f"|kept={','.join(kept)}")
+
+
 # --- verifier resolution + execution --------------------------------------
 
 def resolve_verifier(verifier: str) -> list[str] | None:
@@ -275,8 +399,10 @@ def _spawn_verifier(vcmd: list[str], task_id: str, attempt: int, run_id: str,
     """Run the verifier subprocess; return an exit code (3=error on failure to
     launch, error-mapped on timeout — the subprocess is killed before reconcile)."""
     try:
+        # The exit code is the verifier's whole answer. Its output is captured
+        # as bytes and never decoded, so non-UTF-8 output cannot fail the run.
         r = subprocess.run([*vcmd, task_id, str(attempt), run_id],
-                           capture_output=True, text=True, timeout=timeout)
+                           capture_output=True, timeout=timeout)
         return r.returncode
     except subprocess.TimeoutExpired:
         return 3  # killed; treated as error
@@ -284,18 +410,63 @@ def _spawn_verifier(vcmd: list[str], task_id: str, attempt: int, run_id: str,
         return 3
 
 
-def _current_run_status(file: str, run_id: str):
-    """Derive the latest status recorded for ``run_id`` (or None)."""
+def _current_run_status(file: str, run_id: str, gate: str | None = None):
+    """Derive the latest status recorded for ``run_id`` (or None).
+
+    With ``gate`` only that gate's blocks count: a run id belongs to one gate,
+    and a block another gate wrote under the same id must not read as this
+    gate's result. ``gate=None`` is the plain run's run-id-only read.
+    """
     last = None
     with open(file, encoding="utf-8") as fh:
         for r in gl.parse_gate_run_blocks(fh.read()):
-            if r.run_id == run_id:
+            if r.run_id == run_id and (gate is None or r.name == gate):
                 last = r.status
     return last
 
 
+def _foreign_run_gates(file: str, run_id: str, gate: str) -> list[str]:
+    """Other gates that wrote a block under ``run_id`` (first-seen order)."""
+    out: list[str] = []
+    with open(file, encoding="utf-8") as fh:
+        for r in gl.parse_gate_run_blocks(fh.read()):
+            if r.run_id == run_id and r.name != gate and r.name not in out:
+                out.append(r.name)
+    return out
+
+
+def _fresh_append(task_id: str, gate: str, status: str, **kw) -> bool:
+    """A fresh attempt's append: False when ``aitask_gate.sh`` cannot be
+    launched (missing, not executable). Every fresh-attempt write goes through
+    here and is judged by its read-back, so a helper that never started reads
+    as a write that did not land, like one that started and failed. The plain
+    run keeps calling :func:`_gate_append` directly."""
+    try:
+        _gate_append(task_id, gate, status, **kw)
+    except OSError:
+        return False
+    return True
+
+
+def _append_confirmed(task_id: str, file: str, gate: str, status: str,
+                      run_id: str, **fields) -> bool:
+    """Append under an explicit run id, then prove it landed by reading it back.
+
+    ``aitask_gate.sh append`` can exit 0 without writing (the
+    ``--only-if-running`` guard), so the exit status is not evidence; the
+    gate-filtered read-back is.
+    """
+    if not _fresh_append(task_id, gate, status, run=run_id, **fields):
+        return False
+    try:
+        return _current_run_status(file, run_id, gate) == status
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
 def reconcile_terminal(task_id: str, file: str, gate: str, run_id: str,
-                       exit_status: str, attempt: int, reports: list) -> None:
+                       exit_status: str, attempt: int, reports: list,
+                       run_tag: str | None = None) -> str:
     """Make the ledger's terminal status agree with the exit code (concerns 4,6,B).
 
     The exit code is authoritative. Three cases:
@@ -305,18 +476,75 @@ def reconcile_terminal(task_id: str, file: str, gate: str, run_id: str,
       * a terminal block exists but DISAGREES → the verifier self-reported a
         status contradicting its exit code: append a fresh-run_id ``error``
         malformed-correction (last-marker-wins overrides) and report it.
+
+    Returns the status this dispatch leaves the gate at. Without ``run_tag``
+    (plain run, ``--gate``) the body is the historical one and callers ignore
+    the value. With it (a fresh attempt) see :func:`_reconcile_fresh`.
     """
+    if run_tag is not None:
+        return _reconcile_fresh(task_id, file, gate, run_id, exit_status,
+                                attempt, reports, run_tag)
     cur = _current_run_status(file, run_id)
     if cur is None or cur == "running":
         _gate_append(task_id, gate, exit_status, only_if_running=run_id,
                      run=run_id, attempt=str(attempt), type="machine")
-        return
+        return exit_status
     if cur == exit_status:
-        return
+        return exit_status
     note = (f"malformed: verifier reported {cur} but exit code mapped to "
             f"{exit_status}; treated as error")
     _gate_append(task_id, gate, "error", attempt=str(attempt), type="machine", note=note)
     reports.append(f"  ⚠ {gate}: {note}")
+    return "error"
+
+
+def _reconcile_fresh(task_id: str, file: str, gate: str, run_id: str,
+                     exit_status: str, attempt: int, reports: list,
+                     run_tag: str) -> str:
+    """Fresh-attempt reconciliation: every check runs before the one return.
+
+    Reads are gate-filtered. It writes at most one closing terminal (under the
+    run's OWN id, which is what closes the run for ``gl.live_run``) and at most
+    one correction (under its own ``-mc-<run_tag>`` id, which records the
+    gate's ``error`` without touching the original run).
+    """
+    att = str(attempt)
+    own = _current_run_status(file, run_id, gate)
+    result = None
+    correct_note = None
+    closed_with_error = False
+    if own is None or own == "running":
+        _fresh_append(task_id, gate, exit_status, only_if_running=run_id,
+                      run=run_id, attempt=att, type="machine")
+        own = _current_run_status(file, run_id, gate)
+        if own is None or own == "running":
+            # The guard ignores the gate name, so a block another gate wrote
+            # under this id turns it into a no-op and leaves our run open.
+            closed = _append_confirmed(
+                task_id, file, gate, "error", run_id, attempt=att, type="machine",
+                note=f"fresh-attempt:{run_tag} terminal not recorded by guarded append")
+            reports.append(f"  ⚠ {gate}: terminal status could not be recorded"
+                           + ("" if closed else " (closing write failed)"))
+            result = "error"
+            closed_with_error = True
+    if not closed_with_error and own != exit_status:
+        correct_note = (f"malformed: verifier reported {own} but exit code mapped "
+                        f"to {exit_status}; treated as error")
+    foreign = _foreign_run_gates(file, run_id, gate)
+    if foreign:
+        reports.append(f"  ⚠ {gate}: run id {run_id} also written by "
+                       f"{', '.join(foreign)} — conflicting ownership")
+        if not closed_with_error and correct_note is None:
+            correct_note = (f"conflicting ownership: run id also written by "
+                            f"{', '.join(foreign)}; treated as error")
+    if correct_note is not None:
+        mc_id = f"{gl.iso_now()}-{gate}-a{attempt}-mc-{run_tag}"
+        ok = _append_confirmed(task_id, file, gate, "error", mc_id, attempt=att,
+                               type="machine", note=correct_note)
+        reports.append(f"  ⚠ {gate}: {correct_note}"
+                       + ("" if ok else " (correction could not be written)"))
+        result = "error"
+    return result or exit_status
 
 
 # --- the engine -----------------------------------------------------------
@@ -357,24 +585,56 @@ class Engine:
                                                self.task_id, self.digest)
         return active, state, _runs_by_gate(runs)
 
-    def _run_machine_gate(self, gate: str, runs_by_gate: dict) -> None:
+    def _run_machine_gate(self, gate: str, runs_by_gate: dict,
+                          run_tag: str | None = None,
+                          attempt_id: str | None = None) -> str:
+        """Dispatch one machine gate; return the status it is left at.
+
+        ``run_tag`` (a fresh attempt's ``fa-<hex>``) suffixes the run id, makes
+        the ``running`` marker a confirmed write and routes reconciliation
+        through the fresh branch. Without it the behaviour is the plain run's.
+        """
         meta = self.registry.get(gate, {})
         # Budget slot k of max_retries+1, deliberately NOT gl.next_attempt (the
         # ledger ordinal) — line 359 reports this number alongside the budget, so
         # it must stay the budget's own count. See gl.next_attempt (t1262).
         attempt = _attempts_used(runs_by_gate.get(gate, [])) + 1
-        run_id = f"{gl.iso_now()}-{gate}-a{attempt}"
+        run_id = f"{gl.iso_now()}-{gate}-a{attempt}" + (f"-{run_tag}" if run_tag else "")
         note = f"stuckhash:{self.digest}" if self.digest else None
-        _gate_append(self.task_id, gate, "running", run=run_id, attempt=str(attempt),
-                     type="machine", verifier=meta.get("verifier", ""), note=note)
+        if attempt_id:
+            note = f"{note} fresh-attempt:{attempt_id}" if note else f"fresh-attempt:{attempt_id}"
+        fields = dict(attempt=str(attempt), type="machine",
+                      verifier=meta.get("verifier", ""), note=note)
+        if run_tag:
+            if not _append_confirmed(self.task_id, self.file, gate, "running",
+                                     run_id, **fields):
+                self.reports.append(f"  ⚠ {gate}: running marker could not be "
+                                    "recorded — verifier not started")
+                self.reports.append(f"  {gate}: error (attempt {attempt})")
+                return "error"
+        else:
+            _gate_append(self.task_id, gate, "running", run=run_id, **fields)
         vcmd = resolve_verifier(meta.get("verifier", ""))
         if vcmd is None:
-            return
+            # Unreachable from the plain run and `--gate` (both filter on a
+            # non-empty verifier first); a fresh attempt runs every known
+            # machine gate, so close the run with an explicit error.
+            reason = gl.unverifiable_reason(gate, self.registry) or "empty verifier"
+            closed = _append_confirmed(self.task_id, self.file, gate, "error", run_id,
+                                       attempt=str(attempt), type="machine",
+                                       note=f"no runnable verifier ({reason})")
+            self.reports.append(f"  {gate}: error (attempt {attempt}) — "
+                                f"no runnable verifier ({reason})"
+                                + ("" if closed else " (closing write failed)"))
+            return "error"
         code = _spawn_verifier(vcmd, self.task_id, attempt, run_id,
                                meta.get("timeout_seconds"))
         status = map_exit(code, meta.get("type", "machine"))
-        reconcile_terminal(self.task_id, self.file, gate, run_id, status, attempt, self.reports)
-        self.reports.append(f"  {gate}: {status} (attempt {attempt})")
+        result = reconcile_terminal(self.task_id, self.file, gate, run_id, status,
+                                    attempt, self.reports, run_tag=run_tag)
+        # The plain report line keeps the exit-mapped status, as it always has.
+        self.reports.append(f"  {gate}: {result if run_tag else status} (attempt {attempt})")
+        return result
 
     def _signal_state(self, gate: str) -> tuple[str, str | None]:
         """Classify this gate's signal witness — see :func:`gate_ledger.witness_state`,
@@ -409,7 +669,121 @@ class Engine:
             return True
         return False
 
-    def run(self, gate=None, dry_run=False) -> int:
+    def _record_not_run(self, gate: str, cause: str, attempt_id: str,
+                        run_tag: str) -> bool:
+        """Append the not-run ``pending`` block, so a stale pass from an earlier
+        attempt stops satisfying ``archive-ready``. Returns whether it landed."""
+        nr_id = f"{gl.iso_now()}-{gate}-nr-{run_tag}"
+        self.reports.append(f"  {gate}: not run ({cause})")
+        return _append_confirmed(self.task_id, self.file, gate, "pending", nr_id,
+                                 type="machine",
+                                 note=f"fresh-attempt:{attempt_id} not_run:{cause}")
+
+    def fresh_attempt(self) -> int:
+        """``run --fresh-attempt``: every machine gate exactly once, one verdict.
+
+        Ignores the ledger status, ``max_retries`` and the stuck heuristic; never
+        runs human or procedure gates and never falls back into normal dispatch.
+        The last report line is the ``ATTEMPT:`` line. Returns 0 for any
+        verdict and 1 when the task file cannot be read (no ``ATTEMPT:`` line).
+        """
+        tok = secrets.token_hex(6)
+        attempt_id = f"{gl.iso_now()}-fa-{tok}"
+        run_tag = f"fa-{tok}"
+        try:
+            active, state, runs_by_gate = self._read_state()
+        except (OSError, UnicodeDecodeError) as exc:
+            sys.stderr.write(f"fresh-attempt: cannot read {self.file}: {exc}\n")
+            return 1
+        # A gate listed twice is one gate: one dispatch, one run id, and no
+        # self-dependency in linear mode.
+        active = list(dict.fromkeys(active))
+        run_set, ledger_read, unclassifiable = classify_gates(active, self.registry)
+        set_kind = _set_kind(active, run_set, unclassifiable)
+        kept = [g for g in ledger_read if _satisfied(state, g)]
+        if set_kind == "empty":
+            self.reports.append("No gates declared; nothing to do.")
+            self.reports.append(format_attempt_line(attempt_id, "empty", "none", [], [], []))
+            return 0
+        if set_kind == "nonmachine":
+            self.reports.append(format_attempt_line(attempt_id, "nonmachine", "pass",
+                                                    [], [], kept))
+            return 0
+
+        for g in unclassifiable:
+            self.reports.append(f"  ⚠ {g}: no usable registry entry — not classified; "
+                                "ledger left untouched")
+        preds = predecessors_map(active, self.registry)
+        waves, cyclic = topo_waves(active, self.registry, preds)
+        outcome: dict[str, str] = {}
+        ran: list[str] = []
+        not_run: list[tuple[str, str]] = []
+        write_errors: list[str] = []
+
+        def unmet_cause(g: str) -> str | None:
+            causes = []
+            for p in preds[g]:
+                if p in unclassifiable:
+                    causes.append("upstream_error")
+                elif p in ledger_read:
+                    if not _satisfied(state, p):
+                        causes.append("upstream_pending")
+                else:
+                    o = outcome.get(p)
+                    if o is None:
+                        causes.append("upstream_error")  # not decided: cycle
+                    elif o.startswith("not_run:"):
+                        causes.append(o.split(":", 1)[1])
+                    elif o not in SATISFIED:
+                        causes.append(CAUSE_OF[o])
+            return worst_cause(causes) if causes else None
+
+        def skip(g: str, cause: str) -> None:
+            outcome[g] = f"not_run:{cause}"
+            not_run.append((g, cause))
+            if not self._record_not_run(g, cause, attempt_id, run_tag):
+                write_errors.append(g)
+                self.reports.append(f"  ⚠ {g}: not-run record could not be written")
+
+        for wave in waves:
+            runnable = []
+            for g in wave:
+                if g not in run_set:
+                    continue
+                cause = unmet_cause(g)
+                if cause:
+                    skip(g, cause)
+                else:
+                    runnable.append(g)
+            if runnable:
+                workers = min(self.max_parallel, len(runnable))
+                with ThreadPoolExecutor(max_workers=workers) as ex:
+                    results = list(ex.map(
+                        lambda g: self._run_machine_gate(g, runs_by_gate, run_tag=run_tag,
+                                                         attempt_id=attempt_id),
+                        runnable))
+                for g, res in zip(runnable, results):
+                    outcome[g] = res
+                    ran.append(g)
+        for g in cyclic:
+            if g in run_set:
+                skip(g, "upstream_error")
+
+        verdict = combine_verdict(outcome, write_errors, unclassifiable)
+        self.reports.append(format_attempt_line(attempt_id, set_kind, verdict,
+                                                ran, not_run, kept))
+        return 0
+
+    def run(self, gate=None, dry_run=False, fresh_attempt=False) -> int:
+        # One attempt is one verdict: neither a forced single gate nor a preview
+        # can stand in for it. Refused before any state is read.
+        if fresh_attempt and (gate is not None or dry_run):
+            self.reports.append(
+                "--fresh-attempt cannot be combined with --gate or --dry-run: it "
+                "runs every machine gate once and records the results.")
+            return 2
+        if fresh_attempt:
+            return self.fresh_attempt()
         # `--gate` force-runs one gate (dispatches its verifier and appends to
         # the ledger), so a "preview" of it would be a lie (t2494). Refused
         # before any state is read, so the answer never depends on the task.
@@ -509,9 +883,11 @@ class Engine:
 
 
 def run(task_file: str, task_id: str, *, gate=None, dry_run=False,
-        max_parallel=2, registry_file=DEFAULT_REGISTRY) -> tuple[int, list]:
+        fresh_attempt=False, max_parallel=2,
+        registry_file=DEFAULT_REGISTRY) -> tuple[int, list]:
     reports: list = []
-    rc = Engine(task_file, task_id, registry_file, max_parallel, reports).run(gate, dry_run)
+    rc = Engine(task_file, task_id, registry_file, max_parallel, reports).run(
+        gate, dry_run, fresh_attempt)
     return rc, reports
 
 
@@ -545,20 +921,90 @@ def unlocked(task_file: str, registry_file=DEFAULT_REGISTRY,
 
 # --- CLI ------------------------------------------------------------------
 
-def _pop_opt(argv: list[str], name: str, default=None):
-    if name in argv:
-        i = argv.index(name)
-        val = argv[i + 1] if i + 1 < len(argv) else default
-        del argv[i:i + 2]
-        return val
-    return default
+class _UsageError(Exception):
+    """A malformed command line: reported with the usage line, exit 2."""
 
 
-def _pop_flag(argv: list[str], name: str) -> bool:
-    if name in argv:
-        argv.remove(name)
-        return True
-    return False
+_RUN_USAGE = ("Usage: gate_orchestrator.py run <task-file> [--task-id ID] "
+              "[--gate NAME | --dry-run | --fresh-attempt] [--max-parallel N] "
+              "[--registry F]")
+_UNLOCKED_USAGE = "Usage: gate_orchestrator.py unlocked <task-file> [--registry F]"
+
+
+def _parse_args(argv: list[str], value_opts: set[str], flag_opts: set[str],
+                int_opts: frozenset = frozenset()) -> tuple[dict, list[str]]:
+    """Strict left-to-right parse: no option may swallow another.
+
+    Raises :class:`_UsageError` for an unknown ``-`` token, a value option that
+    is last or followed by an option-shaped token, an option given twice, and
+    an empty value. An ``int_opts`` option takes any next token that does not
+    start with ``--`` (so ``-1`` is its value) and the caller converts it with
+    ``int()``. Nothing is read or written before this returns.
+    """
+    opts: dict = {}
+    positionals: list[str] = []
+    i = 0
+    while i < len(argv):
+        tok = argv[i]
+        if tok in value_opts:
+            if tok in opts:
+                raise _UsageError(f"{tok} given more than once")
+            nxt = argv[i + 1] if i + 1 < len(argv) else None
+            if nxt is None or (nxt.startswith("--") if tok in int_opts
+                               else nxt.startswith("-")):
+                raise _UsageError(f"missing value for {tok}")
+            if nxt == "":
+                raise _UsageError(f"empty value for {tok}")
+            opts[tok] = nxt
+            i += 2
+            continue
+        if tok in flag_opts:
+            if tok in opts:
+                raise _UsageError(f"{tok} given more than once")
+            opts[tok] = True
+            i += 1
+            continue
+        if tok.startswith("-"):
+            raise _UsageError(f"unknown option {tok}")
+        positionals.append(tok)
+        i += 1
+    return opts, positionals
+
+
+def _parse_run_args(argv: list[str]) -> dict:
+    opts, pos = _parse_args(argv, {"--registry", "--gate", "--task-id", "--max-parallel"},
+                            {"--dry-run", "--fresh-attempt"},
+                            int_opts=frozenset({"--max-parallel"}))
+    if len(pos) != 1:
+        raise _UsageError("expected exactly one <task-file>, got "
+                          f"{len(pos)}" + (f" ({' '.join(pos)})" if pos else ""))
+    mp_text = opts.get("--max-parallel", "2")
+    try:
+        mp = int(mp_text)
+    except ValueError:
+        shown = mp_text if len(mp_text) <= 40 else mp_text[:40] + "…"
+        raise _UsageError(f"--max-parallel must be an integer, got {shown!r}") from None
+    if opts.get("--fresh-attempt") and ("--gate" in opts or opts.get("--dry-run")):
+        raise _UsageError("--fresh-attempt cannot be combined with --gate or --dry-run")
+    if "--gate" in opts and opts.get("--dry-run"):
+        raise _UsageError("--gate and --dry-run cannot be combined")
+    return {
+        "task_file": pos[0],
+        "registry": opts.get("--registry", DEFAULT_REGISTRY),
+        "gate": opts.get("--gate"),
+        "task_id": opts.get("--task-id"),
+        # Clamped inside Engine (max(1, min(n, cpus))), as it always was.
+        "max_parallel": mp,
+        "dry_run": bool(opts.get("--dry-run")),
+        "fresh_attempt": bool(opts.get("--fresh-attempt")),
+    }
+
+
+def _parse_unlocked_args(argv: list[str]) -> dict:
+    opts, pos = _parse_args(argv, {"--registry"}, set())
+    if len(pos) != 1:
+        raise _UsageError(f"expected exactly one <task-file>, got {len(pos)}")
+    return {"task_file": pos[0], "registry": opts.get("--registry", DEFAULT_REGISTRY)}
 
 
 def main(argv: list[str]) -> int:
@@ -568,21 +1014,36 @@ def main(argv: list[str]) -> int:
     cmd, rest = argv[0], list(argv[1:])
 
     if cmd == "run":
-        registry = _pop_opt(rest, "--registry", DEFAULT_REGISTRY)
-        gate = _pop_opt(rest, "--gate")
-        task_id_opt = _pop_opt(rest, "--task-id")
-        max_parallel = int(_pop_opt(rest, "--max-parallel", "2") or "2")
-        dry_run = _pop_flag(rest, "--dry-run")
-        if not rest:
-            sys.stderr.write("Usage: gate_orchestrator.py run <task-file> [...]\n")
+        try:
+            a = _parse_run_args(rest)
+        except _UsageError as exc:
+            sys.stderr.write(f"Usage error: {exc}\n{_RUN_USAGE}\n")
             return 2
-        task_file = rest[0]
-        task_id = task_id_opt or _task_id_from_file(task_file)
-        rc, reports = run(task_file, task_id, gate=gate, dry_run=dry_run,
-                          max_parallel=max_parallel, registry_file=registry)
+        task_id = a["task_id"] or _task_id_from_file(a["task_file"])
+        rc, reports = run(a["task_file"], task_id, gate=a["gate"], dry_run=a["dry_run"],
+                          fresh_attempt=a["fresh_attempt"],
+                          max_parallel=a["max_parallel"], registry_file=a["registry"])
         for line in reports:
             sys.stdout.write(line + "\n")
         return rc
+
+    if cmd == "check-args":
+        # Validate a `run` / `unlocked` command line exactly as that verb
+        # parses it, reading nothing: the shell wrapper calls this before it
+        # resolves the task, so a bad option exits 2 whatever the task id.
+        parsers = {"run": (_parse_run_args, _RUN_USAGE),
+                   "unlocked": (_parse_unlocked_args, _UNLOCKED_USAGE)}
+        if not rest or rest[0] not in parsers:
+            sys.stderr.write("Usage: gate_orchestrator.py check-args <run|unlocked> "
+                             "<task-file> [options]\n")
+            return 2
+        parse, usage = parsers[rest[0]]
+        try:
+            parse(rest[1:])
+        except _UsageError as exc:
+            sys.stderr.write(f"Usage error: {exc}\n{usage}\n")
+            return 2
+        return 0
 
     if cmd == "code-digest":
         # Emit the current code-state digest (t635_15) — used by `ait gate pass`
@@ -594,11 +1055,12 @@ def main(argv: list[str]) -> int:
         return 0
 
     if cmd == "unlocked":
-        registry = _pop_opt(rest, "--registry", DEFAULT_REGISTRY)
-        if not rest:
-            sys.stderr.write("Usage: gate_orchestrator.py unlocked <task-file> [--registry F]\n")
+        try:
+            a = _parse_unlocked_args(rest)
+        except _UsageError as exc:
+            sys.stderr.write(f"Usage error: {exc}\n{_UNLOCKED_USAGE}\n")
             return 2
-        for g in unlocked(rest[0], registry):
+        for g in unlocked(a["task_file"], a["registry"]):
             sys.stdout.write(g + "\n")
         return 0
 
