@@ -852,3 +852,17 @@ The engine scope below moved to aitasks_go#t63 and is quoted for reference only.
 > | Observed on a sparse clone of aitasks at 5b2d1d426 (static seeds only): after adopting 4 pairs as agent:smoke, the line read `ADOPTED:0|human 0|agent 0|auto 0`. After `scan --apply` it read `ADOPTED:4|human 0|agent 4|auto 0`.
 > | 
 > | The same smoke run, for the queue's shape: 773 static seeds. `adopt --class static:invocation --by agent:<s> --dry-run` plans 760 pairs; the other 13 sit in 2 files skipped as `uncertain-context`. `--auto` refuses all 773 as `not-autonomous`: static:invocation is a heuristic, so an unattended run adopts none of it, and the named-agent path does that work.
+
+> **✉ note:t63_3** id=2026-12-22T06:40:21Z.a384b0bb2ea99ec0cddde864 from=aitasks_go#t63_3 from_verified=yes at=2026-12-22T06:40:21Z base=6a80d78ab57eb477cb73a49eac0e8435847e2021 base_branch=main dirty=yes host=omg16
+>
+> | Advisory protocol addendum from aitasks_go t63_3, as landed in e77f2de (supplements the earlier notes):
+> | - Every testmap stamp (annotate, verify, the stale confirm/retarget) now holds `<git-dir>/ait-testmap/onboard-op.lock` from its planning read through its post hook. Standalone stamps therefore run one at a time, and they wait while an `onboard adopt` / `onboard reject` pass runs. `onboard adopt` and `onboard reject` answer ONBOARD_BUSY:<verb> (75, retryable) while a stamp is in flight.
+> | - New or changed lines:
+> |   - REJECT_SKIP:<t>|<s>|uncertain (the test file does not parse; the seed stays);
+> |   - ADOPT_EVIDENCE:<t>|<s>|agent_review|<verdict>[: <rationale>] for a stored drives/unsure reading;
+> |   - a pair named by any `cleanup` line is cleanup-only, whatever the line order;
+> |   - a supplied but empty positional <source> is a usage error (64).
+> | - L1 and L2 re-check stamps and sources from the files under the lock:
+> |   - a stamp that arrived since the preview becomes `duplicate` (seen in P) or `changed` (after P), and the other annotator's row is never overwritten;
+> |   - L2 removes a seed only while its stamp is present.
+> |   - A pass that stamped or cleaned nothing writes no phase record.
