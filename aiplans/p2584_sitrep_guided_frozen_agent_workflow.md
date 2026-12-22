@@ -152,7 +152,8 @@ so over-attribution can never yield `finished: yes`. This is documented.
   in **this** capture. `related:` alone proves nothing: the harvest relates
   each new wrap-up question to earlier runs with the same banner, so it can
   name another record's question (reproduced in t2584_1).
-- **Candidates**: every other item found by the marker, `related:`, `task=` or
+- **Candidates**: every other item found by the marker, by a `related:` that
+  names any linked **or marker** item (even one that cannot confirm it), `task=` or
   `agent=<window>`, which may belong to another session.
 
 `decide c<N>` (the guided dismissal) is recommended **only** for a confirmed
@@ -186,8 +187,8 @@ input the rule needs gives `unknown(<reason>)`.
    / `review_again` (`v` → `>a <id>`; `>a` harvests first, so it also covers
    `unharvested`)
 4. harvest `unharvested` with the review done (receipt gone) → `harvest` (`r`)
-5. a triage link in state `open` that is still titled and typed as a wrap-up
-   question or review case → `triage c<N>` (`t` → `>t c<N>`); then any other
+5. a triage link in state `open` that the harvest wrote and that is still titled
+   and typed as a wrap-up question or review case → `triage c<N>` (`t` → `>t c<N>`); then any other
    undecided link (state `unknown`, or renamed / retyped) → `inspect c<N>`
 6. an outstanding **confirmed current** item in state `open` → `decide c<N>`
    (see the decision loop); then one in state `unknown` → `inspect c<N>`. An open unconfirmed candidate is never a `decide` target:

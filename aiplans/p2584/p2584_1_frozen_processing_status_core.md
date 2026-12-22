@@ -254,3 +254,12 @@ archive through the shared workflow's Step 9.
   4. *Triage offered for a renamed or retyped link.* `triage` needs the titles and types the TUI's Triage key accepts (`sitrep_cli.is_triage`, `REVIEW_TITLE_PREFIX`, `TRIAGE_TITLE_PREFIX`). Any other open link gets `inspect` with its own reason, after the links that can be triaged.
 - **Files affected:** `lib/frozen_processing.py`, `tests/test_frozen_processing.py`, `aidocs/framework/sitrep.md`, the parent plan (same rules).
 - **Concern resolutions:** all fixed; the documented rules in `aidocs/framework/sitrep.md` were corrected with them.
+
+### Change Request 2 (2026-12-22)
+- **Requested by user:** three blocking concerns; all verified and valid.
+- **Changes made:**
+  1. *Items lost from discovery.* Change request 1 narrowed one set that served two purposes, so an action related only to another record's question in the marker vanished and `finished` was `yes`. `_attribute` now separates `known` (linked or marked: what a `related:` may name for the item to be found) from `owned` (what can confirm it).
+  2. *Triage offered for an agent-written review title.* Both title prefixes now require `sitrep_cli.is_triage`, as the real `triage` verb does.
+  3. *"Needs triage c1" beside "Next: Inspect c1".* The pending wording uses the same split as the next action. The same mismatch for an outstanding item in state `unknown` ("decision" beside "Inspect") was fixed with it.
+- **Files affected:** `lib/frozen_processing.py`, `tests/test_frozen_processing.py`, `aidocs/framework/sitrep.md`, the parent plan.
+- **Concern resolutions:** all fixed; the rules in `aidocs/framework/sitrep.md` were updated with them.
