@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: medium
 depends: [t2524_1]
 issue_type: feature
@@ -101,3 +103,5 @@ mark. Read `aidocs/framework/tui_conventions.md` and
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-22T07:09:49Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-22T07:35:00Z status=pass attempt=1 type=human
