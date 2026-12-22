@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: feature
-status: Implementing
+status: Done
 labels: [codeagent, models]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -15,7 +15,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 implemented_with: claudecode/opus5_5
 created_at: 2026-12-22 07:50
-updated_at: 2026-12-22 08:16
+updated_at: 2026-12-22 10:24
+completed_at: 2026-12-22 10:24
+archival_id: arc_51e668561ecfab01
 ---
 
 ## Goal
@@ -128,3 +130,14 @@ seed behaviour change, as t1886's did.
 > **✅ gate:review_requested** run=2026-12-22T06:53:05Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-22T07:35:33Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-22T08:24:06Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:ba4a2ec60e9ec7e8
+
+> **✅ gate:risk_evaluated** run=2026-12-22T08:24:06Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2598/risk_evaluated_2026-12-22T08:24:06Z-risk_evaluated-a1.log`
