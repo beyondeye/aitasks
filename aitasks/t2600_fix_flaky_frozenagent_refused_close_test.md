@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2503
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-22 09:08
-updated_at: 2026-12-22 09:47
+updated_at: 2026-12-22 12:27
 ---
 
 ## Origin
@@ -32,3 +33,8 @@ The first full Python suite run for t2517_2 (`bash tests/run_all_python_tests.sh
 ## Suggested fix
 
 Wait for the stand-in viewer screen to finish mounting (for example `await pilot.pause()` / a settled-state wait on `#fa-header`) before the test, or the code under test, queries `#fa-header`. Then check whether the app itself can query the header before mount in production, which would make this a real race rather than a test-only one.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-22T10:27:49Z status=pass attempt=1 type=human
