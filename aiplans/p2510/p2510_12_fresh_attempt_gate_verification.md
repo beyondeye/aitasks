@@ -100,11 +100,12 @@ states them.
    - A `running` marker that does not read back means the verifier is not
      spawned and the outcome is `error`. The same applies to a `pending`
      not-run block.
-   - `reconcile_terminal` reads back after its guarded terminal append. If a
-     concurrent terminal with a different status landed between its first read
-     and the guarded append, that disagreement goes through the
-     malformed-correction branch, the same as a contradicting self-report.
-     The existing guarded write itself is unchanged.
+   - In a fresh attempt, `reconcile_terminal` reads back after its guarded
+     terminal append. If a concurrent terminal with a different status landed
+     between its first read and the guarded append, that disagreement goes
+     through the correction, the same as a contradicting self-report. The
+     guarded write itself is unchanged, and the plain run's reconciliation is
+     untouched (step 1).
    - **The field says whether the gate was dispatched; the verdict says whether
      the evidence can be trusted.**
      - `ran=` lists the gates whose turn came in this attempt (every
@@ -115,31 +116,24 @@ states them.
        lists.
      - Any write the read-back can't confirm forces `verdict=error`, the
        conservative result (the consumer stops in flight).
-8. **Every correction has its own id, inside the attempt's suffix contract.** The
-   malformed-correction append now passes an explicit
-   `run=<iso>-<gate>-a<n>-mc` (plain run) or `run=<iso>-<gate>-a<n>-mc-<run_tag>`
-   (fresh attempt). Today it passes none, so `build_block` stamps a
-   timestamp-only id, and two corrections in the same second (two gates in one
-   wave) would collide. No code parses the shape of a run id (grep of
+8. **Every fresh-attempt correction has its own id, inside the attempt's suffix
+   contract.** In a fresh attempt the correction passes an explicit
+   `run=<iso>-<gate>-a<n>-mc-<run_tag>`. The plain run keeps today's id-less
+   correction (`build_block` stamps a timestamp), so its behaviour does not
+   change. A timestamp-only id is ambiguous across gates within one second,
+   which the attempt's uniqueness contract cannot allow. No code parses the shape of a run id (grep of
    `.aitask-scripts`), and t1262's "a correction is its own run" contract (pinned
    by `tests/test_gate_ledger.sh:111`) still holds.
    **Run ownership.** A run id belongs to one gate. Reads used in
    reconciliation and confirmation look only at blocks whose gate name **and**
-   run id both match: `_current_run_status(file, run_id, gate)`. The gate filter
-   applies to the plain run too, since it cannot change any well-formed ledger.
-   In a fresh attempt, a block for this run id under a **different** gate
-   (`_foreign_run_gates(file, run_id, gate)`) is a conflict, and the attempt
-   reconciles as follows:
-   - our gate's own terminal still goes through the normal branches;
-   - a correction `error` under the `-mc-<run_tag>` id is then appended for our
-     gate (confirmed by reading it back, gate-filtered);
-   - the report line is `  ⚠ <gate>: run id <R> also written by <other> —
-     conflicting ownership`;
-   - the outcome is `error`.
-
-   The bash `--only-if-running` guard is gate-agnostic, so a foreign terminal
-   can turn our guarded append into a no-op. The gate-filtered read-back then
-   still sees `running`, and the conflict branch above records the error.
+   run id both match: `_current_run_status(file, run_id, gate)`. This applies to
+   fresh attempts only; the plain run keeps its current run-id-only read.
+   A block for this run id under a **different** gate
+   (`_foreign_run_gates(file, run_id, gate)`) is a conflict, and the outcome is
+   `error`. **Recording the gate's error** (a correction under its own `-mc` id)
+   and **closing the original run** (a terminal under the same run id and gate,
+   which is what `gl.live_run` reads) are separate acts. Step 1's fresh branch
+   says which one each case needs.
    **The uniqueness rule:** within one logical run, the `running` marker and its
    terminal marker share an id. Across logical runs (gate dispatches,
    corrections and not-run blocks), ids are distinct.
@@ -167,37 +161,55 @@ states them.
   `_current_run_status(file, run_id) == status`. The fresh attempt uses it for
   its `running` and not-run `pending` writes.
 - `_current_run_status(file, run_id, gate=None)`: when `gate` is given, only
-  blocks with `r.name == gate` count. New `_foreign_run_gates(file, run_id, gate)
-  -> list[str]` returns the other gate names that wrote this run id.
+  blocks with `r.name == gate` count; `gate=None` keeps today's run-id-only
+  read. New `_foreign_run_gates(file, run_id, gate) -> list[str]` returns the
+  other gate names that wrote this run id. `_append_confirmed` passes `gate`, so
+  its read-back is gate-filtered as well.
 - `reconcile_terminal(task_id, file, gate, run_id, exit_status, attempt, reports,
-  run_tag=None) -> str` returns the status the gate is left at by this dispatch.
-  Every read is gate-filtered.
-  1. `cur = _current_run_status(file, run_id, gate)`.
-  2. If `cur` is `None` or `running`, do the guarded append as today, then
-     **read back** `cur`. If it is still `None` or `running`:
-     - our gate's own run is left open, either because a foreign block for
-       this run id defeated the gate-agnostic guard or because the write failed;
-     - append the correction `error` unguarded, under the `-mc` id (decision
-       8), so the run is closed and its `error` uses retry budget;
-     - report `  ⚠ <gate>: terminal status could not be recorded`;
-     - return `"error"`.
+  run_tag=None) -> str`. **When `run_tag is None` (plain run, `--gate`), the
+  body is today's code, unchanged**:
+  - the same run-id-only reads;
+  - the same guarded append;
+  - the same correction appended with no explicit `run=`;
+  - nothing new when the guarded append turns out to be a no-op.
 
-     This runs on both paths. Without it the plain run would re-dispatch a
-     gate whose run is still open, until it hits the loop backstop (this
-     already happens today).
-  3. If `cur == exit_status`, return `exit_status`.
-  4. Otherwise (a self-report or a concurrent terminal that disagrees), append
-     the correction with the explicit id from decision 8 and the existing note
-     wording. Read that id back. If it isn't `error`, add a report that the
-     correction could not be written. Return `"error"`.
-  5. Only when tagged: if `_foreign_run_gates` is non-empty after steps 1–4,
-     append the correction (if step 4 did not already), report the conflict
-     and return `"error"`. This also covers step 2's "could not be recorded"
-     case when a foreign terminal blocked the guard.
+  The only difference is that it returns a value, and the plain caller ignores
+  it. The plain run's report line stays `  <gate>: <exit-mapped status>
+  (attempt N)`, exactly as today. Everything below applies only when `run_tag`
+  is set (a fresh attempt).
 
-  For the plain run and `--gate`, only two things change: the correction id is
-  explicit, and the concurrent-disagreement case now gets a correction it was
-  missing before.
+  **The fresh-attempt branch** evaluates everything before it returns. It ends
+  in one exit, and it writes at most one closing terminal and one correction.
+  1. `own = _current_run_status(file, R, gate)`,
+     `foreign = _foreign_run_gates(file, R, gate)`. Set `result = None`,
+     `correct = False`.
+  2. If `own` is `None` or `running`, do the guarded append of `exit_status`,
+     then re-read `own` and `foreign`.
+     - If `own` is **still** open, nothing closed this gate's run, because the
+       bash guard ignores the gate name and a foreign terminal makes it a
+       no-op. **Close the original run**: append `error` unguarded under the
+       **same** run id `R` for this gate, with note `fresh-attempt:<id> terminal
+       not recorded by guarded append`. That terminal closes the run for
+       `gl.live_run` and is what derives the gate's status. Re-read
+       (gate-filtered). If the run is still open, report the write failure.
+       In either case set `result = "error"`. A correction is no longer needed
+       for this gate, because its own terminal is already `error`.
+  3. Otherwise, if `own != exit_status` (a self-report contradicting the exit
+     code, or a concurrent same-gate terminal), set `correct = True`.
+  4. If `foreign` is non-empty, report
+     `  ⚠ <gate>: run id <R> also written by <others> — conflicting ownership`.
+     Unless step 2 already closed the run with `error`, set `correct = True`.
+     This check runs **after** steps 2–3 and before any return. A verifier that
+     writes a matching pass under its own gate **and** a foreign pass under the
+     same id is therefore caught.
+  5. If `correct`, append **one** correction `error` with
+     `run=<iso>-<gate>-a<n>-mc-<run_tag>` and the existing malformed-note
+     wording (or `conflicting ownership` when the cause is foreign), and confirm
+     it with a gate-filtered read-back. If that fails, report it.
+     `result = "error"`.
+  6. `result = result or exit_status`; return it. The tagged report line is
+     `  <gate>: <result> (attempt N)`.
+
 - `Engine._run_machine_gate(self, gate, runs_by_gate, run_tag=None) -> str`:
   - `run_id = f"{gl.iso_now()}-{gate}-a{attempt}" + (f"-{run_tag}" if run_tag else "")`.
   - Note: `stuckhash:<d>`, plus ` fresh-attempt:<attempt_id>` when tagged. The
@@ -392,8 +404,8 @@ no logic change.
       - (a) A stub that exits 0 but self-appends `fail` under its own run id.
         The attempt gives `verdict=error`. The correction's id ends with
         `-mc-fa-<hex>` of this attempt and differs from the dispatch id.
-      - (b) The race, tested on `go.reconcile_terminal` directly so no earlier
-        read can consume the mock. Seed the ledger with a `running` marker and
+      - (b) The race, tested on `go.reconcile_terminal` directly with a
+        `run_tag`, so no earlier read can consume the mock. Seed the ledger with a `running` marker and
         a verifier-written `fail` terminal for run id `R` (the concurrent
         completion).
         - Patch `go._current_run_status` with a fake that returns `running`
@@ -404,7 +416,8 @@ no logic change.
         - Call `reconcile_terminal(..., R, "pass", ..., run_tag="fa-<hex>")`.
         - Assert:
           - the spy saw a guarded append with `only_if_running == R`, which
-            proves the no-op branch was reached;
+            proves the no-op branch was reached (the fake answers only
+            gate-filtered reads of `R` for this gate);
           - the real ledger's last status for `R` is still `fail` (the guarded
             write did nothing);
           - the spy then saw a correction with `run` ending
@@ -447,9 +460,23 @@ no logic change.
       - `archive-ready` lists `g_build`.
       The stray `g_test` pass is superseded by this attempt's own `g_test`
       record: `g_test` is `not_run:upstream_error` with a `pending` block.
-      The same stub under the plain run is a control for step 2's correction:
-      `g_build` ends at `error` after **one** dispatch (Δ1 with `max_retries: 0`)
-      instead of being re-dispatched while its run is still open.
+      Two variants, each asserting `gl.live_run(text, "g_build")` is `None` (the
+      run is closed) and exactly **one** engine-written `error` for `g_build` in
+      this attempt:
+      - (a) **Foreign only.** The stub writes only the foreign `g_test` pass.
+        The guarded append is a no-op, so step 2 closes `R` with `error` under
+        `R` itself and no `-mc` correction is written.
+      - (b) **Own plus foreign.** The stub writes a matching `pass` under
+        `g_build` **and** a foreign `pass` under `g_test`, both with `run=$3`.
+        Step 3 matches, step 4 still catches the conflict, and exactly one
+        `-mc-fa-<hex>` correction is appended. The result is `error`, not
+        `pass`.
+  15. **The plain run is unchanged.** Run the case-14(a) stub under the plain
+      run, before and after the change, and diff the ledger with the volatile
+      timestamps masked and the report lines. They must be identical: the
+      foreign-block case is pre-existing plain behaviour, and this task does not
+      change it.
+      The pre-phase baseline runs this comparison before any edit.
   12. **Procedure-backed predecessor.** `g_doc` is `type: machine`,
       `kind: procedure`, `unlocks: [g_build]`, and has a logging stub verifier.
       Invocation logs show Δ0 for `g_doc` in every case.
@@ -496,7 +523,7 @@ no logic change.
 ## Risk
 
 ### Code-health risk: medium
-- `_run_machine_gate`, `reconcile_terminal` and the CLI parser are shared with the plain run and `--gate`. A change in their return or write behaviour could alter those paths. The intent is to change only return values, plus the unreachable `vcmd is None` branch. · severity: medium · → mitigation: inline pre-phase plain_run_baseline
+- `_run_machine_gate`, `reconcile_terminal` and the CLI parser are shared with the plain run and `--gate`. A change in their return or write behaviour could alter those paths. Every new reconciliation behaviour is gated on `run_tag`, so the plain body stays as it is today; the other changes are return values and the unreachable `vcmd is None` branch. Case 15 pins this. · severity: medium · → mitigation: inline pre-phase plain_run_baseline
 - Rejecting unknown `run` flags could break a caller that passes extra arguments today. A grep of `.aitask-scripts`, `.claude/skills` and `tests` found none. · severity: low · → mitigation: inline pre-phase plain_run_baseline
 
 ### Goal-achievement risk: low
