@@ -1,5 +1,7 @@
 ---
 priority: high
+risk_code_health: medium
+risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: feature
@@ -11,8 +13,9 @@ active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 600
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-21 18:11
-updated_at: 2026-12-21 19:03
+updated_at: 2026-12-22 10:36
 ---
 
 ## Context
@@ -101,3 +104,8 @@ t2510_3's `integration-child.md` `## Step 9 verification (shared)`:
 
 Keep the field names and the exit contract stable; t2510_3's plan
 (`aiplans/p2510/p2510_3_child_inheritance_in_workflow.md`) depends on them.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-22T08:36:42Z status=pass attempt=1 type=human
