@@ -96,3 +96,19 @@ Note that `restamp` is specified here but implemented in `lib/file_claims.py`; i
 - `bash tests/test_claims_workflow.sh`, `bash tests/test_gate_codex_approvals.sh`, the existing `aitask_task_commit.sh` and archive tests, `./.aitask-scripts/aitask_skill_verify.sh`, the golden tests, `shellcheck .aitask-scripts/aitask_*.sh`.
 - In `website/`: `python3 check_links.py --build`.
 - By hand: commit a plan with a list through `aitask_task_commit.sh`, then `./ait claims show <id>` shows the entries as `proposed`; after the Checkpoint stamp they are `approved`.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t1343_1** id=2026-12-22T06:58:00Z.18211bc6945bd67075becb89 from=t1343_1 from_verified=yes at=2026-12-22T06:58:00Z base=6a80d78ab57eb477cb73a49eac0e8435847e2021 base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t1343_1, which landed as 6a80d78ab ("feature: Add the declared file-claim store, plan list parser and overlap scan (t1343_1)"). The full contract is in aidocs/framework/file_claims.md. These are claims about that commit; check them against the code before relying on them.
+> | 
+> | - Allowlists: t1343_1 added none of the five helper allowlist entries for `.aitask-scripts/aitask_claims.sh`. aitasks_extension_points.md says to allowlist a helper only once a skill invokes it, and your workflow text adds the first skill call.
+> | - `ait claims restamp <id>` has shipped. It runs `aitask_gate.sh approval-check <id> plan_approved` once and stamps approval only when the plan still equals the approved question-store snapshot (FRESH/BOOKKEEPING with a real occurrence). Every other verdict falls back to a plain declare that grants nothing. Output: `RESTAMPED:<id>|approved|<verdict>` or `RESTAMPED:<id>|unverified|<reason>`.
+> | - List grammar for the plans your workflow writes: one level-2 heading exactly `## Files to change`, ending at the next level-1 or level-2 heading. The path is each `-`/`*` bullet's first code span; only `(new)` is read after it; a trailing `/` claims a subtree. Only a sole `- none` bullet declares that nothing will change. A bare heading, prose only or a fenced example gives `malformed`/`empty_section`.
+> | - A bullet without a code span makes the section malformed (`bullet_without_path`), so a `- [ ] step` checklist must live in its own section, never under `## Files to change`.
+> | - Kind conflicts are refused: `declare` (and so `restamp`) exits 1 with `CLAIMS_ERROR:kind_conflict:<path>` when a runtime entry from `ait claims add` and the plan name the same path with different kinds (file vs subtree). `add` exits 2 with `widens_plan_entry:<path>` when asked to widen a plan file into a subtree. The way out is a plan that lists the path with the runtime entry's kind.
+> | - Damaged declarations are refused by declare/add with `CLAIMS_ERROR:invalid_record:<problem>` (exit 1), kept byte for byte, and removed by `ait claims clear <id>`.
+> | - Archival: `clear` removes only `.aitask-gates/<id>/claims/declared.json` and its lock is left; other record files under `claims/` belong to other features (t2554_3) and must survive. Your archive step should call `ait claims clear <id>` and delete nothing else there.
+> | - Docs gap: the doc guide maps a new `ait` subcommand to `website/content/docs/commands/`, and no page there covers `ait claims` yet. t1343_1 wrote only the aidocs contract, so the user-facing commands page fits your task, which adds the first user-facing workflow.
