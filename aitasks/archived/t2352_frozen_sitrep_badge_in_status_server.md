@@ -112,3 +112,7 @@ should render the badge in this task or a follow-up.
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2352/risk_evaluated_2026-12-22T16:51:05Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-22T16:52:30Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_56caba7710fd97cf
