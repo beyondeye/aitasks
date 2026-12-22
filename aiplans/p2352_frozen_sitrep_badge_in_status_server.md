@@ -250,3 +250,20 @@ Then Step 9 (Post-Implementation) of the task workflow: gates, archival and push
 
 ### Planned mitigations
 - timing: post-phase | name: live_server_badge_check | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: real serve wiring never publishing a badge, tick-path regressions | desc: live test of the badge through a real status server on an isolated tmux socket
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-22 17:25)
+- **Requested by user:** (1, blocking) `FrozenSitrepPass._run` took its epoch on its first event-loop turn, so a pause landing between `kick` and that turn did not invalidate it; (2, follow-up) the frozen ids were deduplicated twice per commit.
+- **Changes made:** (1) confirmed; `kick` now passes the epoch it saw to the task, and an invalidated pass neither reads nor publishes, while work queued by a later `resume` still runs. (2) confirmed and done here; `TmuxMonitor._frozen_ids` only filters, the pass drops repeats, and the tracker keeps its own protection.
+- **Files affected:** `.aitask-scripts/lib/frozen_sitrep_pass.py`, `.aitask-scripts/monitor/monitor_core.py`, `tests/test_frozen_sitrep_pass.py`, `tests/test_monitor_status_server.py`. Both new regressions failed on the code before the fix.
+
+## Final Implementation Notes
+- **Actual work done:** The frozen-agent sitrep badge is derived by the producer (`TmuxMonitor`, through the new `lib/frozen_sitrep_pass.py`), stamped on `PaneSnapshot.frozen_sitrep` and sent as the optional pane-record member `frozen_sitrep`. The status server and the TUIs' own local monitors run the same code; the per-app derivation in `monitor_shared.py` is gone. All plan steps were done, including the live test through the real `serve` (`FrozenBadgeTests`).
+- **Deviations from plan:** `tests/test_monitor_frozen_capture.py` and `tests/test_monitor_client_surface.py` needed no edit. `tests/test_minimonitor_filter_and_jump.py` was edited instead: its `_snap` fixture, shared by four other files, lacked the new field. The by-hand comparison of `ait monitor` and a minimonitor was not done.
+- **Issues encountered:** A pause before the pass's first event-loop turn did not invalidate it (found in review, see Change Request 1). The full Python suite gave 67 failures: 66 from that shared fixture, fixed, and `test_multirow_footer.py::GeometryTests::test_per_row_membership_at_160`, which passed on rerun (probably load). The six affected files then passed (159 tests); the full suite was not repeated after the fixture edit. The badge section of `aidocs/framework/sitrep.md` was committed by another session with its own edits to that file (5f1f362b2), so it is not in this task's commit.
+- **Key decisions:** The wire member is always sent, `""` for no verdict, because a patch cannot remove a member. No verdict survives a time without subscribers: the pass is paused and the published generation is scrubbed before the first subscriber's reply. A client shows a server's badges only when the server advertises the maintenance job for the client's own stores.
+- **Documentation review:** `aidocs/framework/monitor_status_protocol.md` and `aidocs/framework/sitrep.md`: level=findings:1, prose=ok, reader=not-run(untagged), claims=ok. The one finding on each, no `depth` field, is left as it is: no page in `aidocs/framework` sets one.
+- **Upstream defects identified:**
+  - `tests/test_multi_session_monitor.sh:756 — builds MonitorApp with __new__ and never sets _pane_completion (added by b6ba28d67), so the test crashes with AttributeError; tests/test_multi_session_minimonitor.sh fails the same way`
+  - `aidocs/benchmarks/monitor_cpu/live_stacks.py:2834 — the self-test expects "only as root", but live_capture.py now refuses live mode earlier with "on hold", so --selftest always fails`
