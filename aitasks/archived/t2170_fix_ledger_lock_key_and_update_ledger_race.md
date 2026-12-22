@@ -83,3 +83,7 @@ ledger locks itself.
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2170/risk_evaluated_2026-12-22T14:42:04Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-22T14:43:02Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_bd5e13db322c88ae
