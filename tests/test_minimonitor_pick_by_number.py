@@ -111,7 +111,7 @@ def _snap(pane_id: str, window_index: str = "1", session: str = "s1",
         # how this module was found. A `getattr` default would also have masked
         # a real snapshot missing the field.
         frozen=frozen,
-        frozen_record_id=record,
+        frozen_record_id=record, frozen_sitrep="",
     )
 
 

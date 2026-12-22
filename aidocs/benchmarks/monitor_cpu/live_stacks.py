@@ -137,7 +137,7 @@ LIVE_CLASSES: list[tuple[str, str]] = [
     ("_reconnect_loop", "status client: reconnect"),
     ("SharedServerOption._read", "shared filter read (worker task)"),
     ("_maintenance", "refresh maintenance (worker task)"),
-    ("_frozen_sitrep_pass", "frozen-sitrep pass (worker task)"),
+    ("FrozenSitrepPass._run", "frozen-sitrep pass (worker task)"),
     ("_refresh_short_mode", "short-mode refresh (message handler)"),
     ("_set_shadow_stale_banner", "shadow stale banner (worker task)"),
     ("run_async", "tmux query (worker task)"),
@@ -196,8 +196,6 @@ LIVE_ROWS: list[tuple[str, str]] = [
     ("_sync_key_hints_text", "key hints and short mode"),
     ("render_hints", "key hints and short mode"), ("key_display", "key hints and short mode"),
     ("_render_seg", "key hints and short mode"), ("join_keys", "key hints and short mode"),
-    ("_kick_frozen_sitrep", "frozen-sitrep kick"),
-    ("_frozen_sitrep_pass", "frozen-sitrep kick"),
     ("_kick_shared_filter_read", "shared filter read"),
     ("kick_read", "shared filter read"), ("SharedServerOption._read", "shared filter read"),
     ("_maybe_offer_concerns", "shadow lookup, capture and concerns"),
@@ -220,6 +218,7 @@ LIVE_ROW_FILES: list[tuple[str, str]] = [
     ("status_protocol.py", "stream decode and apply"),
     ("status_client.py", "status client, other"),
     ("shared_server_option.py", "shared filter read"),
+    ("frozen_sitrep_pass.py", "frozen-sitrep kick"),
     ("frozen_sitrep.py", "frozen-sitrep kick"), ("sitrep_harvest.py", "frozen-sitrep kick"),
 ]
 
@@ -232,7 +231,6 @@ COUNTER_SITES = [
     ("_publish_parked_agents", "_publish_parked_agents", False),
     ("_refresh_marks", "_refresh_marks", False),
     ("_project_snapshots", "_project_snapshots", False),
-    ("_kick_frozen_sitrep", "_kick_frozen_sitrep", False),
     ("_compute_completed_panes", "_compute_completed_panes", False),
     ("_maybe_build_own_agent_panel", "_maybe_build_own_agent_panel", True),
     ("_refresh_own_live_state", "_refresh_own_live_state", False),

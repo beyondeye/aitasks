@@ -24,6 +24,7 @@ import shutil
 import socket
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -37,6 +38,8 @@ sys.path.insert(0, str(SCRIPTS / "lib"))
 os.environ.pop("TMUX", None)
 os.environ.pop("TMUX_PANE", None)
 
+import frozen_sitrep  # noqa: E402
+from frozen_sitrep_pass import FrozenSitrepPass  # noqa: E402
 from monitor import status_protocol as sp  # noqa: E402
 from monitor import status_recording as sr  # noqa: E402
 from monitor import status_server as ss  # noqa: E402
@@ -180,6 +183,16 @@ class FakeProducer:
 
     def control_exit_seen(self):
         return self.exit_seen
+
+    # The frozen-agent badge pass: this producer derives none.
+    def pause_frozen_sitrep(self):
+        pass
+
+    def resume_frozen_sitrep(self, snapshots=()):
+        pass
+
+    async def close_frozen_sitrep(self):
+        pass
 
     async def close_control_client(self):
         self.control_closed += 1
@@ -839,21 +852,27 @@ class RecordTests(ServerCase):
 # Races against a REAL TmuxMonitor (tmux stubbed)
 # ---------------------------------------------------------------------------
 
-def list_panes_line(pane_id: str, window: str, win_idx: str) -> str:
+def list_panes_line(pane_id: str, window: str, win_idx: str, *,
+                    frozen: str = "", pid: int = 999991) -> str:
     # The 16-field `_LIST_PANES_FORMAT` record; pid 999991 is no companion.
-    return "\t".join([win_idx, window, "0", pane_id, "999991", "node", "80", "24",
-                      "", "10", "", "", "", "", "0", ""])
+    return "\t".join([win_idx, window, "0", pane_id, str(pid), "node", "80", "24",
+                      "", "10", "", frozen, "", "", "0", ""])
 
 
 class StubTmux:
     def __init__(self, windows: dict, contents: dict):
         self.windows = windows          # pane id -> (window, index)
         self.contents = contents        # pane id -> capture text
+        self.frozen: dict = {}          # pane id -> (record id, stand-in pid)
         self.captured: list = []
 
     async def __call__(self, args, timeout=5.0):
         if args and args[0] == "list-panes":
-            lines = [list_panes_line(pid, w, i) for pid, (w, i) in self.windows.items()]
+            lines = []
+            for pane_id, (window, index) in self.windows.items():
+                record, pid = self.frozen.get(pane_id, ("", 999991))
+                lines.append(list_panes_line(pane_id, window, index,
+                                             frozen=record, pid=pid))
             return 0, "\n".join(lines) + "\n"
         if args and args[0] == "capture-pane":
             pane_id = args[args.index("-t") + 1]
@@ -1007,6 +1026,275 @@ class CompareModeRaceTests(RealProducerCase):
         self.assertIn("%1", mon._last_content,
                       "the race did not manifest, so the serialized test proves nothing")
         self.assertEqual(mon._last_content["%1"], "hello\n", "a stripped-form baseline")
+
+
+# ---------------------------------------------------------------------------
+# The frozen-agent sitrep badge (a REAL TmuxMonitor, a scripted tracker)
+# ---------------------------------------------------------------------------
+
+class BadgeTracker:
+    """`FrozenSitrepTracker.states` over one scripted answer: `state` is what
+    the stores say now. Clear `gate` to hold a read."""
+
+    def __init__(self):
+        self.state = frozen_sitrep.NOTHING
+        self.calls = 0
+        self.gate = threading.Event()
+        self.gate.set()
+
+    def states(self, ids):
+        self.calls += 1
+        state = self.state
+        self.gate.wait(10)
+        return {rid: frozen_sitrep.FrozenSitrepState(state, instance=(rid, "%3", 100))
+                for rid in ids}
+
+
+class FrozenSitrepTests(RealProducerCase):
+    """The producer derives the badge once, off the tick, and no verdict from
+    before a pause (no subscriber) reaches a later subscriber."""
+
+    RID = "0123abcd"
+
+    def make_monitor(self, root: Path):
+        mon = super().make_monitor(root)
+        self.stub.windows = {"%3": ("agent-f3", "1")}
+        self.stub.frozen = {"%3": (self.RID, 100)}
+        self.tracker = BadgeTracker()
+        self.addCleanup(self.tracker.gate.set)
+        mon._frozen_pass = FrozenSitrepPass(self.tracker)
+        return mon
+
+    async def derived(self) -> None:
+        await asyncio.wait_for(self.fake._frozen_pass._task, 5)
+
+    async def refresh(self, client: Client) -> dict:
+        """The delta of a full refresh (its result consumed)."""
+        await client.send({"type": "refresh", "id": "r"})
+        delta = await client.recv()
+        self.assertEqual(delta["type"], "delta", delta)
+        self.assertEqual((await client.recv())["type"], "result")
+        return delta
+
+    @staticmethod
+    def badge(state: sp.StreamState) -> str:
+        return state.records()["%3"]["frozen_sitrep"]
+
+    def published(self) -> str:
+        return self.server._encoder.frame().panes["%3"]["frozen_sitrep"]
+
+    async def badged(self, **sub) -> tuple:
+        """A subscriber that was shown the safe badge."""
+        client, state, snapshot = await self.subscribed(**sub)
+        self.assertEqual(self.badge(state), "", "a badge before any pass ran")
+        await self.derived()
+        state.apply(await self.refresh(client))
+        self.assertEqual(self.badge(state), frozen_sitrep.NOTHING)
+        return client, state
+
+    async def leave(self, client: Client) -> None:
+        await client.close()
+        self.clients.remove(client)
+        await wait_until(lambda: self.server._subscriber_count() == 0)
+
+    async def assert_clean_reconnect(self) -> None:
+        """A new subscriber sees no old verdict; the next delta is contiguous
+        and brings the current one."""
+        client, state, _ = await self.subscribed()
+        self.assertEqual(self.badge(state), "", "a verdict from before the pause")
+        await self.derived()
+        state.apply(await self.refresh(client))       # raises on a gap
+        self.assertEqual(self.badge(state), frozen_sitrep.UNHARVESTED)
+
+    async def test_a_verdict_arrives_in_a_later_generation(self):
+        await self.badged()
+
+    async def test_a_verdict_that_ends_is_sent_as_empty(self):
+        """A patch cannot remove a member: a re-freeze must still encode."""
+        client, state = await self.badged()
+        self.stub.frozen["%3"] = (self.RID, 200)
+        state.apply(await self.refresh(client))
+        self.assertEqual(self.badge(state), "")
+
+    async def test_a_held_pass_delays_no_tick(self):
+        self.tracker.gate.clear()
+        client, state, _ = await self.subscribed()
+        await wait_until(lambda: self.tracker.calls == 1)
+        for _ in range(3):
+            state.apply(await asyncio.wait_for(self.refresh(client), 2))
+        self.assertEqual(self.tracker.calls, 1)
+        self.assertEqual(self.badge(state), "")
+
+    async def test_nothing_is_derived_without_a_subscriber(self):
+        await self.server.run_tick()
+        self.assertIsNone(self.fake._frozen_pass._task)
+
+    async def test_another_subscriber_and_a_resync_keep_the_badge(self):
+        a, state = await self.badged()
+        _, second, snapshot = await self.subscribed()
+        self.assertEqual(self.badge(second), frozen_sitrep.NOTHING)
+        self.assertEqual(snapshot["gen"], state.gen, "nothing was scrubbed")
+        await a.send({"type": "subscribe"})
+        state.apply(await a.recv())
+        self.assertEqual(self.badge(state), frozen_sitrep.NOTHING)
+
+    async def test_a_quick_reconnect_never_sees_the_old_verdict(self):
+        client, _ = await self.badged()
+        await self.leave(client)
+        self.tracker.state = frozen_sitrep.UNHARVESTED
+        self.assertEqual(self.published(), frozen_sitrep.NOTHING,
+                         "nothing to scrub, so this proves nothing")
+        with mock.patch.object(self.server, "_tick_locked",
+                               side_effect=AssertionError("the state was stale")):
+            c, state, _ = await self.subscribed()
+        self.assertEqual(self.badge(state), "")
+        await self.derived()
+        state.apply(await self.refresh(c))
+        self.assertEqual(self.badge(state), frozen_sitrep.UNHARVESTED)
+
+    async def test_the_last_subscriber_leaves_during_a_tick(self):
+        for route in ("_tmux_async", "tmux_run_subprocess_async"):
+            with self.subTest(held=route):
+                self.tracker.state = frozen_sitrep.NOTHING
+                client, _ = await self.badged()
+                calls = self.tracker.calls
+                entered, gate = asyncio.Event(), asyncio.Event()
+
+                async def held(args, timeout=5.0):
+                    entered.set()
+                    await gate.wait()
+                    return await self.stub(args, timeout)
+
+                with mock.patch.object(self.fake, route, held), \
+                        mock.patch.object(ss, "OPTION_READ_TIMEOUT", 5.0):
+                    tick = asyncio.create_task(self.server.run_tick())
+                    await asyncio.wait_for(entered.wait(), 3)
+                    await self.leave(client)
+                    self.tracker.state = frozen_sitrep.UNHARVESTED
+                    gate.set()
+                    self.assertIsNotNone(await asyncio.wait_for(tick, 3))
+                await asyncio.sleep(0.05)
+                # Held in capture, the tick commits after the pause: it stamps
+                # nothing. Held in the option reads, it had already stamped.
+                self.assertEqual(self.published(), "" if route == "_tmux_async"
+                                 else frozen_sitrep.NOTHING)
+                self.assertLessEqual(self.tracker.calls, calls + (
+                    0 if route == "_tmux_async" else 1))
+                await self.assert_clean_reconnect()
+                await self.leave(self.clients[-1])
+
+    async def test_the_last_subscriber_leaves_before_the_pass_first_runs(self):
+        """The commit has scheduled a pass that has not had an event-loop turn.
+        It must not read during the pause and then show that verdict to the next
+        subscriber while the fresh read is still running."""
+        client, _ = await self.badged()
+        await self.derived()
+        calls = self.tracker.calls
+        conn, = self.server._connections
+        real_commit = self.fake.commit_snapshots
+
+        def commit_then_drop(gen, classified):
+            snaps = real_commit(gen, classified)
+            self.assertFalse(self.fake._frozen_pass._task.done(), "no pass scheduled")
+            self.server._drop(conn)
+            return snaps
+
+        with mock.patch.object(self.fake, "commit_snapshots", commit_then_drop):
+            await self.server.run_tick()
+        await self.derived()
+        await self.leave(client)
+        self.assertEqual(self.tracker.calls, calls, "a read during the pause")
+
+        self.tracker.state = frozen_sitrep.UNHARVESTED
+        self.tracker.gate.clear()
+        c, state, _ = await self.subscribed()
+        self.assertEqual(self.badge(state), "")
+        await wait_until(lambda: self.tracker.calls == calls + 1)
+        state.apply(await self.refresh(c))
+        self.assertEqual(self.badge(state), "", "the old verdict came back")
+        self.tracker.gate.set()
+        await self.derived()
+        state.apply(await self.refresh(c))
+        self.assertEqual(self.badge(state), frozen_sitrep.UNHARVESTED)
+
+    async def test_a_reconnect_without_a_fresh_tick(self):
+        async def broken():
+            raise RuntimeError("no capture")
+
+        def refused(*_a, **_k):
+            raise sp.FramingError("too long")
+
+        cases = {
+            "the capture fails": lambda: mock.patch.object(
+                self.fake, "capture_all_classified_async", broken),
+            "the commit fails": lambda: mock.patch.object(
+                self.server, "_commit", refused),
+            "inside the retry window": lambda: mock.patch.object(
+                self.server, "_retry_at", self.server._clock() + 100),
+        }
+        for name, broken_tick in cases.items():
+            with self.subTest(name):
+                self.tracker.state = frozen_sitrep.NOTHING
+                self.server._retry_at = -float("inf")
+                client, _ = await self.badged()
+                await self.leave(client)
+                self.tracker.state = frozen_sitrep.UNHARVESTED
+                self.assertEqual(self.published(), frozen_sitrep.NOTHING)
+                last, self.server._last_full_tick = self.server._last_full_tick, None
+                with broken_tick():
+                    c, state, _ = await self.subscribed()
+                    self.assertEqual(self.badge(state), "")
+                self.server._last_full_tick = last
+                await self.derived()
+                state.apply(await self.refresh(c))
+                self.assertEqual(self.badge(state), frozen_sitrep.UNHARVESTED)
+                await self.leave(c)
+
+    async def test_a_failed_scrub_refuses_and_its_pins_do_not_count(self):
+        self.stub.windows["%7"] = ("agent-p7", "2")
+        self.stub.contents["%7"] = "live seven\n"
+        self.marks.parked = {(self.realroot, "agent-p7")}
+        parked = frozenset({(SESSION, "agent-p7")})
+        client, _ = await self.badged()
+        await self.leave(client)
+
+        refused = await self.client()
+        with mock.patch.object(self.server, "_encode_generation",
+                               side_effect=sp.FramingError("too long")):
+            await refused.send({"type": "subscribe", "id": "s", "pins": "all",
+                                "content": "none"})
+            err = await refused.recv()
+        self.assertEqual((err["type"], err["code"], err["id"], err["request"]),
+                         ("error", "internal", "s", "subscribe"))
+        self.assertEqual(self.server._subscriber_count(), 0)
+        self.assertEqual(self.fake._parked_agents, parked)
+
+        # The refused connection stays open while another client subscribes.
+        self.server._last_full_tick = None
+        _, state, _ = await self.subscribed()
+        self.assertNotIn("%7", self.stub.captured, "a refused client's pins counted")
+        self.assertTrue(state.records()["%7"]["parked"])
+        self.assertEqual(self.badge(state), "")
+
+        # Control: its retry succeeds, and the same stored pins count now.
+        await refused.send({"type": "subscribe", "id": "s2"})
+        reply = await refused.recv()
+        self.assertEqual((reply["type"], reply["id"]), ("snapshot", "s2"))
+        self.assertIn("content", reply["panes"]["%7"], "the refused selection stuck")
+        self.assertEqual(self.fake._parked_agents, frozenset())
+        await self.refresh(refused)
+        self.assertIn("%7", self.stub.captured)
+
+    async def test_close_ends_the_pass(self):
+        self.tracker.gate.clear()
+        await self.subscribed()
+        await wait_until(lambda: self.tracker.calls == 1)
+        await asyncio.wait_for(self.server.close(), 5)
+        self.tracker.gate.set()
+        self.fake.resume_frozen_sitrep([])
+        self.fake._frozen_pass.kick([self.RID])
+        await asyncio.sleep(0.05)
+        self.assertEqual(self.tracker.calls, 1)
 
 
 class RestartVerbTests(unittest.TestCase):

@@ -69,6 +69,8 @@ except ImportError:  # imported top-level (script run / MONITOR_DIR on sys.path)
     )
 
 
+import maintenance_pass  # noqa: E402
+
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
@@ -160,6 +162,15 @@ class ReplayReadOnly(AttributeError):
 
     An ``AttributeError`` so ``getattr(client, name, None)`` probes still fall
     back to their default."""
+
+
+def _job_matches(info: dict | None, job: str, identity: str) -> bool:
+    """Whether a ``welcome.server`` member lists ``job`` for the stores
+    ``identity`` names."""
+    return bool(identity) and any(
+        isinstance(entry, dict) and entry.get("name") == job
+        and entry.get("identity") == identity
+        for entry in (info or {}).get("jobs") or ())
 
 
 def pins_to_wire(pins):
@@ -374,6 +385,9 @@ class MonitorClient:
         self._replay_dir: str | None = None
         #: The last welcome's ``server`` member, plus ``replay`` when a replayer answered.
         self.server_info: dict | None = None
+        #: Whether this connection's frozen-agent badges describe the stores
+        #: this client uses (:meth:`_trusts_badges`).
+        self._badges_trusted = False
         #: Why the client is not (or no longer) subscribed; ``""`` when it is.
         self.last_error = ""
 
@@ -410,10 +424,8 @@ class MonitorClient:
         if self._mode is ClientMode.CONNECTING:
             return "none"
         if self._mode is ClientMode.SERVER and self._link is not None:
-            for entry in (self.server_info or {}).get("jobs") or ():
-                if (isinstance(entry, dict) and entry.get("name") == job
-                        and entry.get("identity") == identity):
-                    return "server"
+            if _job_matches(self.server_info, job, identity):
+                return "server"
         return "local"
 
     def add_update_listener(self, callback) -> None:
@@ -502,6 +514,10 @@ class MonitorClient:
         if self._closed:
             return
         self._closed = True
+        close_badges = getattr(self._local, "close_frozen_sitrep", None)
+        if close_badges is not None:
+            with contextlib.suppress(Exception):
+                await close_badges()
         current = asyncio.current_task()
         link = self._link
         self._link = None
@@ -665,6 +681,7 @@ class MonitorClient:
                 await self._drop(link, "local capture did not drain")
                 return False
             self.server_info = info
+            self._badges_trusted = self._trusts_badges(info, mode)
             self.last_error = ""
             # Synchronous from here to the seed: no await between them.
             self._switch_subscribed(mode)
@@ -816,6 +833,11 @@ class MonitorClient:
 
     def _switch_subscribed(self, mode: ClientMode) -> None:
         """Mode and seed, synchronously (callers rely on no await in between)."""
+        # The local producer does not tick in a subscribed mode, so what it
+        # derived would be stale by the next fallback.
+        pause = getattr(self._local, "pause_frozen_sitrep", None)
+        if pause is not None:
+            pause()
         self._set_mode(mode)
         self._seed_cache()
 
@@ -830,6 +852,9 @@ class MonitorClient:
     def _enter_fallback(self, reason: str, *, reconnect: bool) -> None:
         self._options_fresh_until = None
         self.last_error = reason
+        resume = getattr(self._local, "resume_frozen_sitrep", None)
+        if resume is not None:
+            resume()
         self._set_mode(ClientMode.FALLBACK)
         self._start_local_control()
         if reconnect:
@@ -1004,9 +1029,33 @@ class MonitorClient:
         return (self._mode in _SUBSCRIBED and self._state is not None
                 and self._state.subscribed)
 
+    def _trusts_badges(self, info: dict, mode: ClientMode) -> bool:
+        """Whether to show the frozen-agent badges this connection sends.
+
+        A server derives them from its launcher's stores, and "drop ok" from
+        another session store would be a false safe. So they count only when
+        the server advertises the maintenance job for this client's own stores.
+        That identity covers more than the badge reads (the marks file, the
+        frozen directory), so it can hide a valid badge, never show a foreign
+        one. A replay shows what was recorded."""
+        if mode is ClientMode.REPLAY:
+            return True
+        try:
+            trusted = _job_matches(info, ss.maintenance.JOB, maintenance_pass.identity())
+        except Exception:  # noqa: BLE001 - unverifiable is not trusted
+            trusted = False
+        if not trusted:
+            self._log("frozen-agent sitrep badges hidden: the status server "
+                      "does not confirm this client's stores")
+        return trusted
+
     def _snapshots_view(self) -> dict:
         if self._snap_cache is None:
-            self._snap_cache = self._state.snapshots()
+            snaps = self._state.snapshots()   # freshly built, ours to edit
+            if not self._badges_trusted:
+                for snap in snaps.values():
+                    snap.frozen_sitrep = ""
+            self._snap_cache = snaps
         return self._snap_cache
 
     def _shadows_view(self) -> dict:

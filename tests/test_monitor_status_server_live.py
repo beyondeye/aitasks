@@ -13,6 +13,8 @@ ones. Covered:
 - exit when the tmux server goes away (`%exit`);
 - destroying the served session, under both `detach-on-destroy` settings,
   restarts the control client on the live session (t2245);
+- the frozen-agent sitrep badge, from real store files through the real `serve`
+  to a `MonitorClient` with the same stores;
 - [record_live_server_stream] the real producer's stream, recorded and checked.
 
 Skip vs fail: `SkipTest` only when `tmux` is missing. Everything after the tmux
@@ -29,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import fcntl
+import hashlib
 import itertools
 import os
 import shutil
@@ -40,12 +43,16 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = REPO_ROOT / ".aitask-scripts"
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(SCRIPTS / "lib"))
 
+import agent_sessions  # noqa: E402
+import frozen_sitrep  # noqa: E402
+from monitor import status_client as sc  # noqa: E402
 from monitor import status_protocol as sp  # noqa: E402
 from monitor import status_recording as sr  # noqa: E402
 
@@ -678,6 +685,105 @@ class LiveStreamTests(LiveCase):
         self.assertEqual(strip(state.records()), strip(fresh["panes"]))
         self.assertEqual(strip(state.shadow_records()), strip(fresh["shadows"]))
         self.assertEqual(sorted(state.completed), fresh["completed"])
+
+
+class FrozenBadgeTests(LiveCase):
+    """The badge end to end: real `serve`, real capture, real store files."""
+
+    CAPTURE = b"agent output\n"
+
+    def setUp(self):
+        super().setUp()
+        # `serve` also runs the maintenance job, which would harvest the record
+        # this test harvests by hand: its helper scripts are no-op stubs. The
+        # job stays advertised, so the client's store check is the real one.
+        stubs = self.base / "stubs"
+        stubs.mkdir()
+        for name in ("aitask_agent_marks.sh", "aitask_agent_sessions.sh",
+                     "aitask_frozen.sh", "aitask_sitrep_harvest.sh",
+                     "aitask_sitrep_refresh.sh"):
+            (stubs / name).write_text("#!/usr/bin/env bash\nexit 0\n")
+            (stubs / name).chmod(0o755)
+        self.sessions = self.base / "sessions.json"
+        self.env.update({
+            "AITASKS_TEST_MODE": "1",
+            "AITASKS_MAINTENANCE_SCRIPTS_DIR": str(stubs),
+            agent_sessions.FROZEN_DIR_ENV: str(self.base / "frozen"),
+            "AITASKS_AGENT_SESSIONS_FILE": str(self.sessions),
+        })
+        self.root = self.project("proj", "    refresh_seconds: 1\n")
+
+    def freeze(self, pane: str) -> None:
+        """A settled frozen record for ``pane``, whose process is the stand-in."""
+        pid = int(self.tmux("display-message", "-p", "-t", pane, "#{pane_pid}"))
+        sf, line = agent_sessions.upsert(
+            agent_sessions.SessionsFile(), root=str(self.root),
+            window="agent-pick-7", pane=pane, pane_pid=pid,
+            pane_alive=lambda _pid: True)
+        self.rid = line.split(":")[1].split("|")[0]
+        cdir = agent_sessions.ensure_capture_dir(self.rid)
+        self.capture = cdir / "capture.txt"
+        self.capture.write_bytes(self.CAPTURE)
+        (cdir / "capture.ansi").write_bytes(self.CAPTURE)
+        sf, line = agent_sessions.freeze_begin(
+            sf, self.rid, capture_ansi=str(cdir / "capture.ansi"),
+            capture_txt=str(self.capture), lines=1, owner_pid=os.getpid())
+        sf, _ = agent_sessions.freeze_commit(
+            sf, self.rid, nonce=line.rsplit("|", 1)[1], pane=pane, pane_pid=pid)
+        agent_sessions.dump(sf, self.sessions)
+        self.tmux("set-option", "-p", "-t", pane, "@aitask_frozen", self.rid)
+
+    def harvest(self) -> None:
+        receipt = Path(str(self.capture) + agent_sessions.HARVEST_RECEIPT_SUFFIX)
+        receipt.write_text(
+            f"sha256={hashlib.sha256(self.CAPTURE).hexdigest()}\n"
+            f"store={self.root / '.aitask-sitrep'}\n"
+            f"cert={agent_sessions.HARVEST_RECEIPT_CERT}\n"
+            f"links={agent_sessions.HARVEST_RECEIPT_LINKS}\n")
+
+    def test_the_badge_follows_the_stores(self):
+        pane = self.session("fz", self.root, "agent-pick-7")
+        with mock.patch.dict(os.environ, self.env):
+            os.environ.pop("TMUX", None)
+            os.environ.pop("TMUX_PANE", None)
+            self.freeze(pane)
+            _, sock, _ = self.ensure(cwd=self.root)
+
+            def ensure(**_kw):
+                return sc.ss.EnsureResult("RUNNING", sock, None)
+
+            async def drive() -> list:
+                # No local call is made while subscribed, so a bare object does.
+                client = sc.MonitorClient(object(), kind="test", ensure=ensure,
+                                          enabled=True)
+                seen: list = []
+
+                async def until(state: str) -> None:
+                    end = time.monotonic() + DEADLINE
+                    while not seen or seen[-1][1] != state:
+                        self.assertLess(time.monotonic(), end, f"{state!r} not in {seen}")
+                        snap = (await client.capture_all_async()).get(pane)
+                        now = (client._state.gen, snap.frozen_sitrep if snap else None)
+                        if not seen or seen[-1][1] != now[1]:
+                            seen.append(now)
+                        await asyncio.sleep(0.02)
+
+                try:
+                    await client.start()
+                    self.assertIs(client.mode, sc.ClientMode.SERVER, client.last_error)
+                    self.assertTrue(client.server_info.get("jobs"))
+                    await until(frozen_sitrep.UNHARVESTED)
+                    self.harvest()
+                    await until(frozen_sitrep.NOTHING)
+                finally:
+                    await client.close()
+                return seen
+
+            seen = self.run_async(drive())
+        self.assertEqual([state for _gen, state in seen],
+                         ["", frozen_sitrep.UNHARVESTED, frozen_sitrep.NOTHING])
+        gens = [gen for gen, _state in seen]
+        self.assertEqual(gens, sorted(set(gens)), "each state in a later generation")
 
 
 def sr_probe(sock: str, version: str) -> dict:

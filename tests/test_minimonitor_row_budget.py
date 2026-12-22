@@ -112,6 +112,7 @@ def _snap(pane_id="%1", *, window_name="agent-pick-1351_12", window_index="1",
         idle_seconds=seconds, awaiting_input=status == "prompt",
         awaiting_input_kind="", agent_key="", scoped=False,
         parked=parked, frozen=frozen, frozen_record_id="",
+        frozen_sitrep="",
     )
 
 

@@ -279,6 +279,9 @@ both runners use (`MaintenanceDriver.tick()`): it reads the next due time from
 the claim records, writes the observation file from the runner's own discovery
 and starts the pass detached.
 
+A client also uses the `maintenance` identity to decide whether the server's
+[frozen-agent badges](#frozen-agent-badges) describe its own stores.
+
 ## Subscription and generations
 
 <!-- schema:message subscribe -->
@@ -412,6 +415,7 @@ every required member; a **patch** is any subset.
 | `parked` | bool | yes | `parked`: a placeholder for a pane the producer deliberately did not capture. |
 | `frozen` | bool | yes | `frozen`: a frozen agent's stand-in viewer. Takes precedence over `parked`. |
 | `frozen_record_id` | string | yes | `frozen_record_id`: the store record id when `frozen`, else `""`. |
+| `frozen_sitrep` | string | no | `frozen_sitrep`: the frozen agent's sitrep badge state (a `lib/frozen_sitrep.py` state name), already bound to this stand-in. `""` or absent is "no verdict": show no badge. Open string: a client shows a value it does not know as *unknown*, never as safe to drop. A producer that sends it always sends it, with `""` for no verdict, because a patch cannot remove a member. See [Frozen-agent badges](#frozen-agent-badges). |
 | `compare_mode` | enum | yes | Producer: `get_compare_mode(pane)` — `stripped` or `raw`. |
 | `compare_override` | bool | yes | Producer: `is_compare_mode_overridden(pane)`. |
 | `last_change` | seconds or null | yes | Producer: `get_last_change_wall(pane)` — wall clock of the last content change, or `null` if none was ever observed. |
@@ -836,7 +840,7 @@ Coverage of `basic.jsonl`:
 | Shadow bound to a pane | `%12` → `%1`, appearing at gen 2 |
 | TUI and OTHER panes | `%10`, `%11` |
 | Parked placeholder and the global parked set | `%8` |
-| Frozen stand-in | `%9` |
+| Frozen stand-in | `%9` — its `frozen_sitrep` is `""`, then `triage_open` from gen 3 and `triaged` from gen 5 |
 | Removal and appearance | `%7` removed at gen 5; `%13` appears at gen 4 |
 | Control-state change | `reconnecting` at gen 3 |
 | Discovery changes, a helper pane | `%12` and the companion `%14` in `agent-pick-101`'s window |
@@ -1017,6 +1021,44 @@ socket path from the one it was keyed under (`--tmux-socket-path`, exit 4).
   tick cadence rather than in a loop. The server keeps running.
 - **Oversized values.** A `refresh_seconds` integer of any size is compared as an
   integer, and capped at the 60 s clamp before conversion.
+
+### Frozen-agent badges
+
+The producer derives each frozen agent's sitrep badge once for all clients and
+sends its state in `frozen_sitrep`. What the states mean, and the safety rules,
+are in `sitrep.md` ("Frozen-agent badge").
+
+- **Off the tick.** A commit stamps the last finished verdicts and starts a
+  background pass over the frozen records it saw (`lib/frozen_sitrep_pass.py`).
+  It never waits for one and the producer lock is never held for one, so a
+  verdict arrives in a later generation. One pass runs at a time; commits during
+  it queue one more.
+- **Bound to the stand-in.** A verdict is stamped only on the pane it was
+  derived for: the same record id, pane id and stand-in pid. A re-frozen agent
+  therefore reads `""` until a pass has seen the new stand-in.
+- **No verdict survives a pause.** With no subscriber nothing is scanned or
+  derived, so an old verdict could be wrong by the time somebody looks. When the
+  last subscriber leaves, the server drops its verdicts, and a tick or pass still
+  in flight can add none. Before it answers the first `subscribe` after that, it
+  clears any verdict left in the last generation, as a generation of its own
+  (`gen + 1`): a later delta omits unchanged values, so the reply must equal the
+  state the next delta is computed from. This holds whether that `subscribe` ran
+  a fresh tick, was within one interval, or had its tick fail. If the clearing
+  fails, the reply is `error{code:"internal"}`, the connection is not subscribed,
+  its content selection is unchanged and its pins do not count.
+- **Same stores, or no badge.** The server reads the stores of the environment
+  that started it. A client shows its badges only when `welcome.server.jobs`
+  lists `maintenance` with the client's own identity ([Shared
+  jobs](#shared-jobs)); otherwise a "drop ok" could come from another session
+  store. That identity also covers the marks file and the frozen directory, so a
+  client that differs only there loses a valid badge. That is the safe direction.
+  A server that lists no such job shows no badges. The Python client applies the
+  rule where it builds snapshots, and logs once per connection when it hides them.
+- **Fallback and replay.** In `fallback` the local instance derives its own
+  badges; it is paused while the client is subscribed. A replay shows what was
+  recorded.
+- **One derivation per server.** Two framework versions on one tmux server run
+  two status servers, and each derives the badges once.
 
 ### Connections
 

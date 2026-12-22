@@ -187,6 +187,20 @@ class RecordConversionTests(unittest.TestCase):
                 self.assertEqual(rec["content"], "")
                 self.assertSnapshotsEqual(sp.pane_snapshot(rec), snap)
 
+    def test_the_sitrep_badge_state(self):
+        """Always written, open on the way in, and absent reads as no verdict."""
+        pane = make_pane("%4", frozen_record="rec-f")
+        for state in ("", "triaged", "a_newer_state"):
+            with self.subTest(state):
+                rec = sp.pane_record(_frozen_snapshot(pane, 1.0, state))
+                self.assertEqual(rec["frozen_sitrep"], state)
+                delta = {"type": "delta", "ts": TS, "gen": 1, "panes": {"%4": rec}}
+                _line, out = roundtrip(delta, sp.SERVER)
+                self.assertEqual(sp.pane_snapshot(out["panes"]["%4"]).frozen_sitrep, state)
+        del rec["frozen_sitrep"]        # an older recording, or another producer
+        _line, out = roundtrip(dict(delta, panes={"%4": rec}), sp.SERVER)
+        self.assertEqual(sp.pane_snapshot(out["panes"]["%4"]).frozen_sitrep, "")
+
     def test_unselected_record_reads_as_empty_content(self):
         rec = sp.pane_record(PaneSnapshot(make_pane(), "secret", 0.0, 1.0, False),
                              include_content=False)

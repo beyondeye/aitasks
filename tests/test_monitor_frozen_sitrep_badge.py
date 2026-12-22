@@ -3,15 +3,18 @@
 
 * the shared formatter is total over `frozen_sitrep.STATES`, and its width
   helper (the one width calculation) matches what it renders;
-* a frozen row shows the badge only for a verdict bound to ITS frozen
+* a frozen row shows the state its snapshot carries, and a state this version
+  does not know renders `sitrep ?`, never "drop ok" and never an error;
+* the producer stamps a snapshot only from a verdict bound to ITS frozen
   instance -- a reused record id on a new stand-in shows none;
 * the badge shows IN PLACE OF the word `frozen` (t2354), and the row keeps its
   `F` prefix -- with a badge shown, the only frozen marker left;
 * the minimonitor's name budget pays only the badge's width over the word's;
-* the badge pass is ONE coalesced background worker: the refresh only kicks
-  it, never awaits it, so a held badge read never delays a refresh (both
-  TUIs, real `_refresh_data` under `App.run_test`);
-* a failing pass leaves no badge.
+* a held badge read never delays a refresh (both TUIs, real `_refresh_data`
+  under `App.run_test`, over a real `TmuxMonitor` commit).
+
+The background pass itself (coalescing, failure, pause) is covered by
+tests/test_frozen_sitrep_pass.py.
 """
 
 from __future__ import annotations
@@ -38,14 +41,16 @@ from rich.text import Text  # noqa: E402
 
 import agent_marks  # noqa: E402
 import frozen_sitrep  # noqa: E402
+from frozen_sitrep_pass import FrozenSitrepPass  # noqa: E402
 from monitor.minimonitor_app import MiniMonitorApp  # noqa: E402
 from monitor.monitor_app import MonitorApp  # noqa: E402
 from monitor.monitor_core import (  # noqa: E402
-    PaneCategory, PaneSnapshot, TmuxControlState, TmuxPaneInfo,
+    ClassifyResult, PaneCategory, PaneSnapshot, TmuxControlState, TmuxMonitor,
+    TmuxPaneInfo,
 )
 from monitor.monitor_shared import (  # noqa: E402
     FROZEN_SITREP_BADGES, format_frozen_prefix, format_frozen_sitrep_badge,
-    format_frozen_state, frozen_state_width,
+    format_frozen_state, frozen_sitrep_badge_text, frozen_state_width,
 )
 
 SESSION = "demo"
@@ -61,10 +66,10 @@ def frozen_pane(window: str = "agent-pick-7", *, pane_id: str = "%3",
     )
 
 
-def frozen_snap(**kw) -> PaneSnapshot:
+def frozen_snap(sitrep: str = "", **kw) -> PaneSnapshot:
     return PaneSnapshot(pane=frozen_pane(**kw), content="", timestamp=0.0,
                         idle_seconds=0.0, is_idle=False, frozen=True,
-                        frozen_record_id=RID)
+                        frozen_record_id=RID, frozen_sitrep=sitrep)
 
 
 def verdict(state: str, pane_id: str = "%3", pid: int = 100):
@@ -110,11 +115,14 @@ class FormatterTests(unittest.TestCase):
                          Text.from_markup(format_frozen_state(None)).plain)
         self.assertEqual(6, frozen_state_width(None))
 
-    def test_an_unknown_key_raises(self):
+    def test_an_unknown_key_renders_as_unknown(self):
+        """The state crosses the status protocol: a newer producer may send one
+        this version does not know."""
         for fn in (format_frozen_sitrep_badge, format_frozen_state,
-                   frozen_state_width):
-            with self.subTest(fn.__name__), self.assertRaises(KeyError):
-                fn("droppable")
+                   frozen_state_width, frozen_sitrep_badge_text):
+            with self.subTest(fn.__name__):
+                self.assertEqual(fn(frozen_sitrep.UNKNOWN), fn("droppable"))
+        self.assertEqual("sitrep ?", frozen_sitrep_badge_text("droppable"))
 
 
 class _FakeTaskCache:
@@ -171,54 +179,37 @@ class RowTests(unittest.TestCase):
         lead = "" if isinstance(app, MiniMonitorApp) else " "
         self.assertTrue(line.startswith(lead + prefix), (prefix, line))
 
-    def test_a_bound_verdict_renders_in_both_tuis(self):
+    def test_a_carried_verdict_renders_in_both_tuis(self):
         for cls in (MonitorApp, MiniMonitorApp):
             with self.subTest(cls.__name__):
                 app = self.app(cls)
-                app._frozen_sitrep_results = {
-                    RID: verdict(frozen_sitrep.TRIAGE_OPEN)}
-                line = self.row(app, frozen_snap()).split("\n")[0]
+                line = self.row(app, frozen_snap(
+                    frozen_sitrep.TRIAGE_OPEN)).split("\n")[0]
                 self.assert_badged_line(app, line, "drop ok, triage")
 
     def test_no_result_renders_no_badge(self):
         for cls in (MonitorApp, MiniMonitorApp):
             with self.subTest(cls.__name__):
                 app = self.app(cls)
-                app._frozen_sitrep_results = {}
                 plain = self.row(app, frozen_snap())
                 self.assertIn("frozen", plain)
                 self.assertNotIn("drop ok", plain)
 
-    def test_a_bound_unknown_renders_sitrep_question_mark(self):
+    def test_an_unknown_state_renders_sitrep_question_mark(self):
         for cls in (MonitorApp, MiniMonitorApp):
-            with self.subTest(cls.__name__):
-                app = self.app(cls)
-                app._frozen_sitrep_results = {RID: verdict(frozen_sitrep.UNKNOWN)}
-                plain = self.row(app, frozen_snap())
-                self.assert_badged_line(app, plain.split("\n")[0], "sitrep ?")
-                self.assertNotIn("drop ok", plain)
-
-    def test_a_reused_record_id_on_a_new_standin_renders_no_badge(self):
-        """Re-freeze keeps the record id; the old verdict must not show."""
-        for cls in (MonitorApp, MiniMonitorApp):
-            with self.subTest(cls.__name__):
-                app = self.app(cls)
-                app._frozen_sitrep_results = {RID: verdict(frozen_sitrep.NOTHING,
-                                                           pid=100)}
-                self.assertNotIn("drop ok", self.row(app, frozen_snap(pid=200)))
-                self.assertNotIn("drop ok",
-                                 self.row(app, frozen_snap(pane_id="%9", pid=100)))
-                # Control: the matching instance renders it.
-                self.assertIn("drop ok", self.row(app, frozen_snap(pid=100)))
+            for state in (frozen_sitrep.UNKNOWN, "a_newer_state"):
+                with self.subTest(cls.__name__, state=state):
+                    app = self.app(cls)
+                    plain = self.row(app, frozen_snap(state))
+                    self.assert_badged_line(app, plain.split("\n")[0], "sitrep ?")
+                    self.assertNotIn("drop ok", plain)
 
     def test_the_minimonitor_name_budget_pays_for_the_badge(self):
         from monitor import minimonitor_app as mm
         app = self.app(MiniMonitorApp)
         long_name = "agent-" + "z" * 60
-        app._frozen_sitrep_results = {}
         bare = self.row(app, frozen_snap(window=long_name))
-        app._frozen_sitrep_results = {RID: verdict(frozen_sitrep.TRIAGED)}
-        badged = self.row(app, frozen_snap(window=long_name))
+        badged = self.row(app, frozen_snap(frozen_sitrep.TRIAGED, window=long_name))
         name_bare = bare.split("  ")[0].split(" ")[-1]
         name_badged = badged.split("  ")[0].split(" ")[-1]
         self.assertEqual(cell_len(name_bare) - cell_len(name_badged),
@@ -228,75 +219,61 @@ class RowTests(unittest.TestCase):
                              mm._row_budget(app._target_width))
 
 
-class _Host:
-    """Just the mixin's worker surface, for the coalescing unit tests."""
+class ProducerStampTests(unittest.IsolatedAsyncioTestCase):
+    """`TmuxMonitor` stamps frozen snapshots, on both commit routes."""
 
-    from monitor.monitor_shared import AgentMarksMixin as _M
-    _kick_frozen_sitrep = _M._kick_frozen_sitrep
-    _frozen_sitrep_pass = _M._frozen_sitrep_pass
-    _frozen_sitrep_state = _M._frozen_sitrep_state
+    class Tracker:
+        def __init__(self, result): self.result = result
+        def states(self, ids): return {rid: self.result for rid in ids}
 
-    def __init__(self, tracker) -> None:
-        self._snapshots = {"%3": frozen_snap()}
-        self._frozen_sitrep_results = {}
-        self._frozen_sitrep_tracker = tracker
-        self._frozen_sitrep_inflight = False
-        self._frozen_sitrep_pending = None
-        self.dispatched = []
-        self.coros = []
+    FROZEN = ClassifyResult(compare_value="", frozen=True)
 
-    def _dispatch_frozen_sitrep(self, ids):
-        self.dispatched.append(ids)
-        self.coros.append(self._frozen_sitrep_pass(ids))
+    async def monitor(self, result) -> TmuxMonitor:
+        mon = TmuxMonitor(session=SESSION, all_sessions=False)
+        mon._frozen_pass = FrozenSitrepPass(self.Tracker(result))
+        self.addAsyncCleanup(mon.close_frozen_sitrep)
+        return mon
 
+    def commit(self, mon, *panes) -> dict:
+        return mon.commit_snapshots(
+            mon._capture_generation, [(p, None, self.FROZEN) for p in panes])
 
-class _Tracker:
-    def __init__(self, result=None, exc=None):
-        self.calls = []
-        self.result, self.exc = result, exc
+    async def test_the_next_commit_carries_the_verdict(self):
+        mon = await self.monitor(verdict(frozen_sitrep.NOTHING))
+        first = self.commit(mon, frozen_pane())
+        self.assertEqual("", first["%3"].frozen_sitrep)
+        await mon._frozen_pass._task
+        self.assertEqual(frozen_sitrep.NOTHING,
+                         self.commit(mon, frozen_pane())["%3"].frozen_sitrep)
+        one = mon.commit_snapshot(mon._capture_generation, frozen_pane(), "",
+                                  self.FROZEN)
+        self.assertEqual(frozen_sitrep.NOTHING, one.frozen_sitrep)
 
-    def states(self, ids):
-        self.calls.append(ids)
-        if self.exc:
-            raise self.exc
-        return {rid: self.result for rid in ids}
+    async def test_a_reused_record_id_on_a_new_standin_carries_no_verdict(self):
+        """Re-freeze keeps the record id; the old verdict must not show."""
+        mon = await self.monitor(verdict(frozen_sitrep.NOTHING, pid=100))
+        self.commit(mon, frozen_pane())
+        await mon._frozen_pass._task
+        for new in (frozen_pane(pid=200), frozen_pane(pane_id="%9")):
+            self.assertEqual(
+                "", self.commit(mon, new)[new.pane_id].frozen_sitrep)
+        # Control: the matching instance carries it.
+        self.assertEqual(frozen_sitrep.NOTHING,
+                         self.commit(mon, frozen_pane())["%3"].frozen_sitrep)
 
+    async def test_a_superseded_commit_kicks_nothing(self):
+        mon = await self.monitor(verdict(frozen_sitrep.NOTHING))
+        self.assertIsNone(mon.commit_snapshots(
+            mon._capture_generation - 1, [(frozen_pane(), None, self.FROZEN)]))
+        self.assertIsNone(mon._frozen_pass._task)
 
-class CoalescingTests(unittest.TestCase):
-
-    def test_a_kick_while_in_flight_only_queues_the_newest_ids(self):
-        host = _Host(_Tracker(verdict(frozen_sitrep.NOTHING)))
-        host._kick_frozen_sitrep()
-        host._kick_frozen_sitrep()
-        host._kick_frozen_sitrep()
-        self.assertEqual([(RID,)], host.dispatched)
-        self.assertEqual((RID,), host._frozen_sitrep_pending)
-
-        async def drive():
-            await host.coros.pop(0)
-            self.assertEqual(2, len(host.dispatched), "one queued pass runs")
-            await host.coros.pop(0)
-        asyncio.run(drive())
-        self.assertFalse(host._frozen_sitrep_inflight)
-        self.assertIsNone(host._frozen_sitrep_pending)
-        self.assertEqual(frozen_sitrep.NOTHING, host._frozen_sitrep_state(frozen_snap()))
-
-    def test_a_failing_pass_leaves_no_badge(self):
-        host = _Host(_Tracker(exc=RuntimeError("boom")))
-        host._frozen_sitrep_results = {RID: verdict(frozen_sitrep.NOTHING)}
-        host._kick_frozen_sitrep()
-        asyncio.run(host.coros.pop(0))
-        self.assertEqual({}, host._frozen_sitrep_results)
-        self.assertIsNone(host._frozen_sitrep_state(frozen_snap()))
-        self.assertFalse(host._frozen_sitrep_inflight)
-
-    def test_results_are_restricted_to_the_asked_ids(self):
-        host = _Host(_Tracker(verdict(frozen_sitrep.NOTHING)))
-        host._snapshots = {}
-        host._frozen_sitrep_results = {RID: verdict(frozen_sitrep.NOTHING)}
-        host._kick_frozen_sitrep()
-        self.assertEqual([], host.dispatched)
-        self.assertEqual({}, host._frozen_sitrep_results)
+    async def test_a_monitor_derives_nothing_unless_asked(self):
+        mon = TmuxMonitor(session=SESSION, all_sessions=False)
+        self.assertIsNone(mon._frozen_pass)
+        self.assertEqual("", self.commit(mon, frozen_pane())["%3"].frozen_sitrep)
+        mon.pause_frozen_sitrep()
+        mon.resume_frozen_sitrep([frozen_snap()])
+        await mon.close_frozen_sitrep()
 
 
 # --- the refresh never waits on a badge read (both TUIs, mounted) -------------
@@ -321,21 +298,26 @@ class _TickMonitor:
     """The tick surface both apps' `_refresh_data` reach, with ONE frozen pane."""
 
     multi_session = False
-    capture_generation = 1
 
-    def __init__(self, root: Path, snap: PaneSnapshot) -> None:
+    def __init__(self, root: Path, tracker) -> None:
         self.root = root
-        self.snap = snap
+        self.producer = TmuxMonitor(session=SESSION, all_sessions=False)
+        self.producer._frozen_pass = FrozenSitrepPass(tracker)
 
-    # discovery / capture
+    @property
+    def capture_generation(self):
+        return self.producer._capture_generation
+
+    # discovery / capture: the commit is the REAL producer's
     async def capture_all_classified_async(self):
-        return 1, []
+        return self.producer._capture_generation, [
+            (frozen_pane(), None, ClassifyResult(compare_value="", frozen=True))]
 
     def commit_snapshots(self, gen, classified):
-        return {self.snap.pane.pane_id: self.snap}
+        return self.producer.commit_snapshots(gen, classified)
 
     async def capture_all_async(self):
-        return {self.snap.pane.pane_id: self.snap}
+        return self.commit_snapshots(*await self.capture_all_classified_async())
 
     # session mapping
     async def get_session_to_project_mapping_async(self):
@@ -371,37 +353,28 @@ class RefreshNeverWaitsTests(unittest.TestCase):
         async def scenario():
             tracker = _BlockingTracker(verdict(frozen_sitrep.NOTHING))
             async with app.run_test(size=(100, 30)):
-                app._monitor = _TickMonitor(self.root, frozen_snap())
-                app._frozen_sitrep_tracker = tracker
-                dispatched = []
-                real_dispatch = app._dispatch_frozen_sitrep
+                monitor = app._monitor = _TickMonitor(self.root, tracker)
+                badge = monitor.producer._frozen_pass
 
-                def spy(ids):
-                    dispatched.append(ids)
-                    real_dispatch(ids)
-                app._dispatch_frozen_sitrep = spy
+                def shown():
+                    return app._frozen_sitrep_state(app._snapshots["%3"])
                 try:
                     await asyncio.wait_for(app._refresh_data(), timeout=10)
                     await asyncio.to_thread(tracker.entered.wait, 10)
                     self.assertTrue(tracker.entered.is_set(), "no pass started")
                     # The pass is held open; a second refresh still completes.
                     await asyncio.wait_for(app._refresh_data(), timeout=10)
-                    self.assertEqual(1, len(dispatched), "no second pass while one runs")
-                    self.assertEqual((RID,), app._frozen_sitrep_pending)
-                    self.assertIsNone(app._frozen_sitrep_state(frozen_snap()),
-                                      "no badge before a validated verdict")
+                    self.assertEqual(1, tracker.calls, "no second pass while one runs")
+                    self.assertIsNone(shown(), "no badge before a validated verdict")
                 finally:
                     tracker.gate.set()
                 # The held pass ends, the queued one runs once, and the next
                 # ordinary refresh renders the published verdict.
-                for _ in range(200):
-                    if not app._frozen_sitrep_inflight and len(dispatched) == 2:
-                        break
-                    await asyncio.sleep(0.02)
-                self.assertEqual(2, len(dispatched))
-                self.assertFalse(app._frozen_sitrep_inflight)
-                self.assertEqual(frozen_sitrep.NOTHING,
-                                 app._frozen_sitrep_state(frozen_snap()))
+                await asyncio.wait_for(badge._task, timeout=10)
+                self.assertEqual(2, tracker.calls)
+                await asyncio.wait_for(app._refresh_data(), timeout=10)
+                self.assertEqual(frozen_sitrep.NOTHING, shown())
+                await badge.close()
         asyncio.run(scenario())
 
     def test_the_full_monitor_refresh_never_waits(self):

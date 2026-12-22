@@ -70,7 +70,7 @@ def _snap(pane_id, *, session="s1", index="2", task=None, parked=False,
     )
     return SimpleNamespace(
         pane=pane, is_idle=False, idle_seconds=0.0, parked=parked,
-        frozen=frozen, frozen_record_id="", content="", awaiting_input=False,
+        frozen=frozen, frozen_record_id="", frozen_sitrep="", content="", awaiting_input=False,
         awaiting_input_kind="", agent_key="", _task=task,
     )
 

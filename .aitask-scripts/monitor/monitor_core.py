@@ -1488,7 +1488,8 @@ def _parked_snapshot(pane: "TmuxPaneInfo", now: float) -> "PaneSnapshot":
     )
 
 
-def _frozen_snapshot(pane: "TmuxPaneInfo", now: float) -> "PaneSnapshot":
+def _frozen_snapshot(pane: "TmuxPaneInfo", now: float,
+                     sitrep: str = "") -> "PaneSnapshot":
     """The minimal snapshot for a pane holding a frozen agent's stand-in.
 
     The twin of :func:`_parked_snapshot`, and outside `_apply_bookkeeping` for
@@ -1499,6 +1500,7 @@ def _frozen_snapshot(pane: "TmuxPaneInfo", now: float) -> "PaneSnapshot":
     verdict about — so every observation-derived field is its "nothing was
     observed" value. `frozen_record_id` is carried through from the pane option
     so a renderer can reach the store record without a second tmux round-trip.
+    `sitrep` is the badge state the producer holds for this frozen instance.
     """
     return PaneSnapshot(
         pane=pane,
@@ -1509,6 +1511,7 @@ def _frozen_snapshot(pane: "TmuxPaneInfo", now: float) -> "PaneSnapshot":
         awaiting_input=False,
         frozen=True,
         frozen_record_id=pane.frozen_record,
+        frozen_sitrep=sitrep,
     )
 
 
@@ -1543,6 +1546,11 @@ class PaneSnapshot:
     #: record up (`SessionsView.by_id`) without re-reading the pane option.
     #: Empty whenever `frozen` is False.
     frozen_record_id: str = ""
+    #: The frozen agent's sitrep badge state (a `lib/frozen_sitrep.py` state
+    #: name), derived by the producer and already bound to THIS stand-in. `""`
+    #: is "no verdict": render no badge. A state this version does not know
+    #: must render as unknown, never as safe.
+    frozen_sitrep: str = ""
 
 
 # %begin / %end / %error <epoch> <cmd_id> <flags>
@@ -2723,6 +2731,10 @@ class TmuxMonitor:
     # invalidates this cache on it.)
     _SESSIONS_CACHE_TTL = 10.0
 
+    #: The frozen-agent badge's background pass (`lib/frozen_sitrep_pass.py`),
+    #: or ``None`` when this monitor derives no badges.
+    _frozen_pass = None
+
     def __init__(
         self,
         session: str,
@@ -2734,7 +2746,14 @@ class TmuxMonitor:
         compare_mode_default: str = DEFAULT_COMPARE_MODE,
         prompt_patterns: list[PromptPattern] | None = None,
         question_watcher=None,
+        frozen_sitrep: bool = False,
     ):
+        # Opt-in: the pass reads the user's session and sitrep stores, which
+        # one-shot callers, applink and tests have no use for. The two TUIs
+        # and the status server's `serve` turn it on.
+        if frozen_sitrep:
+            from frozen_sitrep_pass import FrozenSitrepPass
+            self._frozen_pass = FrozenSitrepPass()
         # Anything with `for_pane(pane_pid)`; resolved lazily to the real
         # reader so constructing a monitor never touches question state.
         self._question_watcher = question_watcher
@@ -2831,6 +2850,39 @@ class TmuxMonitor:
         # Gateway owns the exec strategy (control-client-vs-subprocess dispatch)
         # and the socket flag; tmux_run / _tmux_async delegate to it (t952_3).
         self._tmux = TmuxClient()
+
+    # -- the frozen-agent sitrep badge ----------------------------------------
+    #
+    # Commits STAMP frozen snapshots from the pass's last verdicts and KICK it
+    # with their records; neither waits. See `lib/frozen_sitrep_pass.py`.
+
+    def _frozen_state_for(self, pane: TmuxPaneInfo) -> str:
+        if self._frozen_pass is None:
+            return ""
+        return self._frozen_pass.state_for(
+            pane.frozen_record, pane.pane_id, pane.pane_pid)
+
+    @staticmethod
+    def _frozen_ids(snapshots):
+        """The frozen record ids in ``snapshots``; the pass drops repeats."""
+        return (s.frozen_record_id for s in snapshots
+                if s.frozen and s.frozen_record_id)
+
+    def pause_frozen_sitrep(self) -> None:
+        """Nobody consumes this producer's ticks: drop the verdicts and derive
+        nothing until :meth:`resume_frozen_sitrep`."""
+        if self._frozen_pass is not None:
+            self._frozen_pass.pause()
+
+    def resume_frozen_sitrep(self, snapshots=()) -> None:
+        """Derive again, starting now with the frozen ones of ``snapshots``."""
+        if self._frozen_pass is not None:
+            self._frozen_pass.resume(self._frozen_ids(snapshots))
+
+    async def close_frozen_sitrep(self) -> None:
+        """Permanent teardown of the badge pass."""
+        if self._frozen_pass is not None:
+            await self._frozen_pass.close()
 
     async def start_control_client(self) -> bool:
         """Start the persistent `tmux -C` backend on a dedicated bg thread.
@@ -4209,7 +4261,8 @@ class TmuxMonitor:
         if gen != self._capture_generation:
             return None
         if result is not None and result.frozen:
-            return _frozen_snapshot(pane, time.monotonic())
+            return _frozen_snapshot(pane, time.monotonic(),
+                                    self._frozen_state_for(pane))
         if result is not None and result.parked:
             return _parked_snapshot(pane, time.monotonic())
         return self._apply_bookkeeping(pane, content, result, time.monotonic())
@@ -4596,7 +4649,8 @@ class TmuxMonitor:
                 # the two mutually exclusive, and checking it first keeps that
                 # precedence visible at the second site too rather than relying
                 # on the first one silently.
-                snapshots[pane.pane_id] = _frozen_snapshot(pane, now)
+                snapshots[pane.pane_id] = _frozen_snapshot(
+                    pane, now, self._frozen_state_for(pane))
                 continue
             if result is not None and result.parked:
                 # Built directly, NOT through `_apply_bookkeeping` (t1685):
@@ -4655,6 +4709,8 @@ class TmuxMonitor:
                 merged_seq[key] = batch_seq
         self._shadow_snapshots = merged
         self._shadow_snapshot_seq = merged_seq
+        if self._frozen_pass is not None:
+            self._frozen_pass.kick(self._frozen_ids(snapshots.values()))
         return snapshots
 
     async def capture_all_async(self) -> dict[str, PaneSnapshot] | None:

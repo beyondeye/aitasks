@@ -42,7 +42,7 @@ import stat
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent.parent
@@ -824,6 +824,7 @@ class StatusServer:
         self._exit = asyncio.Event()
         self._has_subscribers = asyncio.Event()
         self._idle_since = self._clock()
+        self.monitor.pause_frozen_sitrep()   # until the first subscriber
         self._server = await asyncio.start_unix_server(
             self._on_connect, path=self.socket_path, limit=sp.MAX_CLIENT_LINE_BYTES)
         st = os.lstat(self.socket_path)
@@ -919,6 +920,8 @@ class StatusServer:
                 await self._server.wait_closed()
             self._server = None
         with contextlib.suppress(Exception):
+            await self.monitor.close_frozen_sitrep()
+        with contextlib.suppress(Exception):
             await self.monitor.close_control_client()
         self._unlink_own_socket()
 
@@ -954,6 +957,9 @@ class StatusServer:
             self._publish_skip_set()
         if was and self._subscriber_count() == 0:
             self._idle_since = self._clock()
+            # A tick still in flight then stamps no verdict and starts no pass;
+            # `_scrub_verdicts` covers what is already published.
+            self.monitor.pause_frozen_sitrep()
             if self._has_subscribers is not None:
                 self._has_subscribers.clear()
 
@@ -1272,6 +1278,33 @@ class StatusServer:
         at = self._published_options_at
         return sp.snapshot_options(msg, None if at is None else self._clock() - at)
 
+    def _scrub_verdicts(self) -> bool:
+        """Remove the frozen-agent badge states from the published state, before
+        a first subscriber reads it. False when that could not be done.
+
+        No pass ran while nobody subscribed, so a state published before the
+        pause may be about evidence that changed since. The scrub is a
+        generation of its own rather than an edit of the reply: a later delta
+        omits an unchanged value, so the reply must equal the encoder's state.
+        It edits the published frame, not a rebuilt one, so it also holds after
+        a tick that captured but failed to encode. Nobody is subscribed, hence
+        no broadcast."""
+        for pane_id, snap in self._snaps.items():
+            if snap.frozen_sitrep:
+                self._snaps[pane_id] = replace(snap, frozen_sitrep="")
+        try:
+            frame = self._encoder.frame()
+            stale = [rec for rec in frame.panes.values() if rec.get("frozen_sitrep")]
+            if not stale:
+                return True
+            for rec in stale:
+                rec["frozen_sitrep"] = ""
+            self._encoder, _delta, _full = self._encode_generation(frame)
+            return True
+        except Exception as exc:  # noqa: BLE001 - reported to the subscriber
+            _log(f"clearing old sitrep states failed: {exc!r}")
+            return False
+
     # -- requests ------------------------------------------------------------
 
     async def _subscribe(self, conn: _Connection, msg: dict) -> None:
@@ -1293,6 +1326,15 @@ class StatusServer:
                 return
             # Synchronous from here: switch the selection and enqueue the
             # snapshot with no delta in between.
+            first = self._subscriber_count() == 0
+            if first and not self._scrub_verdicts():
+                # Not subscribed, and the connection may stay open: its pins
+                # must not keep parked agents captured for others.
+                conn.pins_active = False
+                self._publish_skip_set()
+                conn.send_error("internal", "could not clear old sitrep states",
+                                id=msg.get("id"), request="subscribe")
+                return
             if "content" in msg:
                 conn.content = msg["content"]
             if "include_shadows" in msg:
@@ -1301,6 +1343,8 @@ class StatusServer:
             if not conn.subscribed:
                 conn.subscribed = True
                 self._has_subscribers.set()
+                if first:
+                    self.monitor.resume_frozen_sitrep(self._snaps.values())
 
     async def _set_pins(self, conn: _Connection, msg: dict) -> None:
         async with self._producer_lock:
@@ -1431,7 +1475,7 @@ def _cmd_serve(args) -> int:
         return EXIT_ALREADY_RUNNING
     if Path(args.socket).exists():
         _remove_stale_socket(Path(args.socket))
-    monitor = TmuxMonitor(session=args.session or "")
+    monitor = TmuxMonitor(session=args.session or "", frozen_sitrep=True)
     server = StatusServer(
         monitor, socket_path=args.socket, version=version,
         project_root=args.project_root, grace=args.grace,

@@ -77,7 +77,8 @@ def _snap(pane_id="%own", *, frozen=True, record=RID, pid=STANDIN,
                              category=PaneCategory.AGENT,
                              frozen_record=record if frozen else "",
                              pane_pid=pid),
-        frozen=frozen, frozen_record_id=record if frozen else "")
+        frozen=frozen, frozen_record_id=record if frozen else "",
+        frozen_sitrep="")
 
 
 class _Cache:
@@ -152,7 +153,6 @@ def _wire(app, snaps, infos):
     app._task_cache = _Cache(infos)
     app._monitor = _Monitor()
     app._session = "s1"
-    app._frozen_sitrep_results = {}
     app._focused_pane_id = "%own"
     app.notes = []
     app.pushed = []

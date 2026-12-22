@@ -377,6 +377,7 @@ RECORD_SCHEMA = {
     "parked": (REQ, _v_bool),
     "frozen": (REQ, _v_bool),
     "frozen_record_id": (REQ, _v_str()),
+    "frozen_sitrep": (OPT, _v_str(64)),
     "compare_mode": (REQ, _v_enum(COMPARE_MODE_VALUES)),
     "compare_override": (REQ, _v_bool),
     "last_change": (REQ, _v_nullable(_v_num)),
@@ -807,6 +808,8 @@ def pane_record(
         "parked": bool(snap.parked),
         "frozen": bool(snap.frozen),
         "frozen_record_id": snap.frozen_record_id,
+        # Always written: a patch cannot remove a member, so "no verdict" is "".
+        "frozen_sitrep": snap.frozen_sitrep,
         "compare_mode": compare_mode,
         "compare_override": bool(compare_override),
         "last_change": _round_s(last_change),
@@ -865,6 +868,7 @@ def pane_snapshot(record: dict, *, timestamp: float | None = None) -> PaneSnapsh
         parked=record["parked"],
         frozen=record["frozen"],
         frozen_record_id=record["frozen_record_id"],
+        frozen_sitrep=record.get("frozen_sitrep", ""),
     )
 
 

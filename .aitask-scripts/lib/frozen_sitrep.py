@@ -46,8 +46,9 @@ record whose versions held. A mismatch retries once, then reports
 
 INSTANCE. A record id survives a restore + re-freeze. Each verdict carries the
 frozen INSTANCE it was settled against -- (record id, pane id, stand-in pid) --
-so a consumer showing it on a pane snapshot can withhold a verdict that
-belongs to an earlier freeze of the same record.
+so a verdict that belongs to an earlier freeze of the same record is withheld.
+For the monitors that check is made by the producer, which derives the badges
+once for all of them (lib/frozen_sitrep_pass.py) and stamps each pane snapshot.
 
 REVERSE INDEX (t2350). The sitrep TUI asks the opposite question -- "is this
 item's source agent still frozen?" -- through :class:`FrozenSourceIndex`. It

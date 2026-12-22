@@ -653,12 +653,18 @@ FROZEN_SITREP_BADGES = {
 }
 
 
+def _badge_segments(state: str) -> tuple:
+    """The badge's ``((text, style), ...)``. The state crosses the status
+    protocol, so another producer may send one this version does not know: it
+    reads as ``unknown``, never as safe, and never raises in a render path."""
+    return FROZEN_SITREP_BADGES.get(
+        state, FROZEN_SITREP_BADGES[frozen_sitrep.UNKNOWN])
+
+
 def _frozen_sitrep_badge_markup(state: str) -> str:
-    """The badge's segments as markup, no surrounding space. An unknown state
-    key raises, the :func:`format_mark_glyph` guard: every production value
-    comes from ``frozen_sitrep``'s closed vocabulary."""
+    """The badge's segments as markup, no surrounding space."""
     return "".join(f"[{style}]{text}[/]"
-                   for text, style in FROZEN_SITREP_BADGES[state])
+                   for text, style in _badge_segments(state))
 
 
 def format_frozen_state(state: "str | None") -> str:
@@ -684,7 +690,7 @@ def frozen_state_width(state: "str | None") -> int:
     plus its leading space)."""
     if state is None:
         return cell_len("frozen")
-    return sum(cell_len(text) for text, _style in FROZEN_SITREP_BADGES[state])
+    return sum(cell_len(text) for text, _style in _badge_segments(state))
 
 
 def format_frozen_sitrep_badge(state: "str | None") -> str:
@@ -757,7 +763,7 @@ def frozen_sitrep_badge_text(state: "str | None") -> str:
     that render ``Content`` rather than markup (t2017)."""
     if state is None:
         return ""
-    return "".join(text for text, _style in FROZEN_SITREP_BADGES[state])
+    return "".join(text for text, _style in _badge_segments(state))
 
 
 def frozen_drop_detail_text(drop: bool) -> str:
@@ -1045,13 +1051,6 @@ class AgentMarksMixin:
     _scan_inflight: bool = False
     _scan_again: bool = False
     _scan_rerun: bool = False
-    #: The frozen-agent sitrep badge (t2337): the latest VALIDATED verdicts by
-    #: record id, produced by ONE coalesced background pass that the refresh
-    #: never awaits. Rebound, never mutated, so the class floor is safe to share.
-    _frozen_sitrep_results: dict = {}
-    _frozen_sitrep_tracker: "frozen_sitrep.FrozenSitrepTracker | None" = None
-    _frozen_sitrep_inflight: bool = False
-    _frozen_sitrep_pending: "tuple | None" = None
 
     #: Whether INACTIVE agents — parked (t1685) or frozen (t1705_7) — are hidden
     #: from the pane list. Per-app-instance and in-memory by design: it is a view
@@ -1184,75 +1183,19 @@ class AgentMarksMixin:
     def _is_parked(self, snap: PaneSnapshot) -> bool:
         return self._mark_kind(snap) == agent_marks.KIND_PARKED
 
-    # --- the frozen-agent sitrep badge (t2337) --------------------------------
+    # --- the frozen-agent sitrep badge -----------------------------------------
     #
-    # The refresh only KICKS a pass (synchronously, no await) and only READS
-    # `_frozen_sitrep_results`, so a slow todo.md read or a first capture hash
-    # never delays a repaint. One pass runs at a time; a kick while one is in
-    # flight just records the newest ids, and that one queued pass runs when
-    # the current one ends. The pass repaints nothing itself: the next ordinary
-    # refresh tick renders what it published.
-
-    def _kick_frozen_sitrep(self) -> None:
-        """Start (or queue) the badge pass for this tick's frozen records."""
-        ids = tuple(dict.fromkeys(
-            s.frozen_record_id for s in self._snapshots.values()
-            if s.frozen and s.frozen_record_id))
-        if self._frozen_sitrep_inflight:
-            self._frozen_sitrep_pending = ids
-            return
-        if not ids:
-            self._frozen_sitrep_results = {}
-            return
-        self._frozen_sitrep_inflight = True
-        self._dispatch_frozen_sitrep(ids)
-
-    def _dispatch_frozen_sitrep(self, ids: tuple) -> None:
-        """The one sync seam that starts the pass worker (tests stub THIS)."""
-        self.run_worker(self._frozen_sitrep_pass(ids), name="frozen_sitrep",
-                        group="frozen-sitrep", exclusive=False,
-                        exit_on_error=False)
-
-    async def _frozen_sitrep_pass(self, ids: tuple) -> None:
-        try:
-            if self._frozen_sitrep_tracker is None:
-                self._frozen_sitrep_tracker = frozen_sitrep.FrozenSitrepTracker()
-            got = await asyncio.to_thread(self._frozen_sitrep_tracker.states, ids)
-            self._frozen_sitrep_results = {rid: got[rid] for rid in ids if rid in got}
-        except asyncio.CancelledError:
-            raise
-        except Exception:  # noqa: BLE001 - no badge, never a stale safe one
-            self._frozen_sitrep_results = {}
-        finally:
-            self._frozen_sitrep_inflight = False
-            pending, self._frozen_sitrep_pending = self._frozen_sitrep_pending, None
-            if pending is not None:
-                if pending:
-                    self._frozen_sitrep_inflight = True
-                    self._dispatch_frozen_sitrep(pending)
-                else:
-                    self._frozen_sitrep_results = {}
+    # The producer derives it (`lib/frozen_sitrep_pass.py`): the snapshot
+    # already carries the state, bound to its stand-in.
 
     def _frozen_sitrep_state(self, snap) -> "str | None":
-        """The badge state for ``snap``, bound to its frozen INSTANCE.
-
-        A verdict is used only when it was settled against this very stand-in:
-        ``(record id, pane id, stand-in pid)``. The snapshot's ``pane_pid`` IS
-        the stand-in's process (``freeze_commit`` records it as
-        ``standin_pid``), and a restore + re-freeze -- which keeps the record
-        id -- replaces it. So a verdict from an earlier freeze of the same
-        record is withheld (``None``, no badge) until a pass settles against
-        the new instance. Pure memory: no I/O on the render path.
-        """
-        if snap is None or not snap.frozen or not snap.frozen_record_id:
+        """The badge state for ``snap``, ``None`` for no badge. A state this
+        version does not know reads as ``unknown``."""
+        if snap is None or not snap.frozen or not snap.frozen_sitrep:
             return None
-        st = self._frozen_sitrep_results.get(snap.frozen_record_id)
-        if st is None:
-            return None
-        if st.instance != (snap.frozen_record_id, snap.pane.pane_id,
-                           snap.pane.pane_pid):
-            return None
-        return st.state
+        if snap.frozen_sitrep not in FROZEN_SITREP_BADGES:
+            return frozen_sitrep.UNKNOWN
+        return snap.frozen_sitrep
 
     def _is_frozen(self, snap: PaneSnapshot) -> bool:
         """Whether this snapshot is a frozen agent's stand-in (t1705_7).

@@ -89,11 +89,12 @@ def _record(pane, ts, *, content, idle, awaiting="", agent_key="", scoped=None,
         last_change=ts - idle if last_change is None else last_change)
 
 
-def _placeholder(pane, *, parked=False, frozen=False, last_change=None):
+def _placeholder(pane, *, parked=False, frozen=False, last_change=None, sitrep=""):
     snap = PaneSnapshot(
         pane=pane, content="", timestamp=0.0, idle_seconds=0.0, is_idle=False,
         awaiting_input=False, parked=parked, frozen=frozen,
         frozen_record_id=pane.frozen_record if frozen else "",
+        frozen_sitrep=sitrep,
     )
     return sp.pane_record(snap, last_change=last_change)
 
@@ -106,7 +107,7 @@ def basic_frames() -> list[tuple[float, sp.StreamFrame]]:
     them unscoped and one cleared mid-stream; completed panes (one from the
     start, one mid-stream); a shadow appearing at tick 2; a TUI pane and an
     OTHER pane; a parked placeholder with its global parked pair; a frozen
-    stand-in; an agent removed and another appearing; a control-state blip;
+    stand-in whose sitrep badge state changes twice; an agent removed and another appearing; a control-state blip;
     the discovery changes all of that implies; and a shared-options sample
     every tick (t2522) — the filter changing at tick 3, the key-hint read
     failing (its key omitted) at tick 5."""
@@ -183,10 +184,12 @@ def basic_frames() -> list[tuple[float, sp.StreamFrame]]:
         p8 = _pane("%8", "aitasks", "6", "agent-pick-105")
         panes["%8"] = _placeholder(p8, parked=True, last_change=TS0 - 600.0)
 
-        # %9 — frozen stand-in viewer.
+        # %9 — frozen stand-in viewer. Its sitrep badge has no verdict yet at
+        # ticks 1-2, an open triage question at ticks 3-4, then a closed one.
         p9 = _pane("%9", "aitasks", "7", "agent-pick-106", command="python3",
                    frozen_record="rec-fixture-106", standin_ready="rec-fixture-106")
-        panes["%9"] = _placeholder(p9, frozen=True)
+        panes["%9"] = _placeholder(p9, frozen=True, sitrep=(
+            "" if tick <= 2 else "triage_open" if tick <= 4 else "triaged"))
 
         # %10 — a TUI window; %11 — an OTHER window.
         p10 = _pane("%10", "aitasks", "0", "board", command="python3",

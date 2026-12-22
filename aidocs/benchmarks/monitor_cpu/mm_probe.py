@@ -63,7 +63,7 @@ APP_SITES = (
     ("_refresh_data", True), ("_kick_shared_filter_read", False),
     ("_update_own_window_info", True), ("_check_auto_close", True),
     ("_publish_parked_agents", False), ("_refresh_marks", False),
-    ("_project_snapshots", False), ("_kick_frozen_sitrep", False),
+    ("_project_snapshots", False),
     ("_compute_completed_panes", False), ("_maybe_build_own_agent_panel", True),
     ("_refresh_own_live_state", False), ("_build_list_entries", False),
     ("_plan_in_place_list_update", False), ("_apply_list_updates", False),

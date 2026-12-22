@@ -906,6 +906,7 @@ class MonitorApp(
             capture_lines=self._capture_lines,
             idle_threshold=self._idle_threshold,
             compare_mode_default=self._compare_mode_default,
+            frozen_sitrep=True,
             **kwargs,
         )
         if self._monitor_server is False:
@@ -1157,10 +1158,6 @@ class MonitorApp(
             if snaps is None:
                 return
             self._snapshots = self._project_snapshots(snaps)
-            # The frozen-agent sitrep badge (t2337): a synchronous kick of ONE
-            # coalesced background pass, never awaited here -- the cards render
-            # whatever validated verdicts it last published.
-            self._kick_frozen_sitrep()
             # Parked-pane set for THIS tick (t1685), same contract as the
             # completed set below: one pass, read by the list filter, the session
             # bar, auto-switch and the concern offer, so all of them agree within
