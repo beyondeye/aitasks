@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 plan_approved_at: 2026-12-21 18:13
 assigned_to: dario-e@beyond-eye.com
 anchor: 600
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-13 17:53
-updated_at: 2026-12-22 17:04
+updated_at: 2026-12-22 17:17
 ---
 
 ## Context
@@ -133,3 +134,5 @@ one slice of it. The rules every slice must respect:
 > **✅ gate:plan_approved** run=2026-12-21T16:12:38Z status=pass attempt=1 type=human
 >
 > Note: deferred
+
+> **✅ gate:plan_approved** run=2026-12-22T15:17:43Z status=pass attempt=2 type=human
