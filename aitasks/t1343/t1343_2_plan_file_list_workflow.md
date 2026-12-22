@@ -112,3 +112,5 @@ Note that `restamp` is specified here but implemented in `lib/file_claims.py`; i
 > | - Damaged declarations are refused by declare/add with `CLAIMS_ERROR:invalid_record:<problem>` (exit 1), kept byte for byte, and removed by `ait claims clear <id>`.
 > | - Archival: `clear` removes only `.aitask-gates/<id>/claims/declared.json` and its lock is left; other record files under `claims/` belong to other features (t2554_3) and must survive. Your archive step should call `ait claims clear <id>` and delete nothing else there.
 > | - Docs gap: the doc guide maps a new `ait` subcommand to `website/content/docs/commands/`, and no page there covers `ait claims` yet. t1343_1 wrote only the aidocs contract, so the user-facing commands page fits your task, which adds the first user-facing workflow.
+
+> **👁 note:read** id=2026-12-22T08:50:24Z.9efbe041c40088f63bc2764c by=t1343_2 at=2026-12-22T08:50:24Z mode=explicit ids=2026-12-22T06:58:00Z.18211bc6945bd67075becb89
