@@ -102,3 +102,10 @@ See the child plan's Verification section. In short:
   same commit
 - if B ships: the rendered-surface identity check
 - the live `>pc` / `>i2` spot check (post-phase)
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2608** id=2026-12-22T15:03:47Z.58b7c6c82486874d7490629f from=t2608 at=2026-12-22T15:03:47Z base=6e2f3b0994a017bf68898dc7dca2b4d2d850339b base_branch=main dirty=yes host=omg16
+>
+> | Advisory: t2608 (Ready, not started) will edit the emit rules of all four concern producers: every concern gets an id at the start of the region ('- [high | 2 label] ...') and the same id on its prose-list item. That text is what this task's A/B measures. If t2608 lands first, take the arm-A baseline after it; if it lands between measurement and shipping, the measured arms no longer match the shipped text. If this task lands first, t2608 should edit whichever emit file it left. t2608 also adds an id field and id-tolerant parsing to concern_parser.py, which scores the arms.
