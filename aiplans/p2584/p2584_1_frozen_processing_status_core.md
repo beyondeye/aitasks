@@ -5,14 +5,35 @@ Sibling Tasks: aitasks/t2584/t2584_2_sitrep_tui_frozen_tab_and_agent_details.md,
 Archived Sibling Plans: aiplans/archived/p2584/p2584_*_*.md
 Base branch: main
 Output branch: main
+plan_verified:
+  - claudecode/opus5_6 @ 2026-12-22 15:02
 ---
+
+### Pre-phase (risk mitigations)
+
+1. [characterize_focus_show] Add `ShowGoldenTests` to `tests/test_sitrep_focus.py`,
+   on real records, pinning the exact full `focus show` stdout per route:
+   - capture present, empty and missing;
+   - HARVEST `certified|linked`, `certified|unlinked`, `uncertified`,
+     `receipt_unreadable`;
+   - REVIEWED `done`, `no`, `stale|digest`, `stale|instance`;
+   - NOTED counted and `unreadable`;
+   - one `LINK:triage` plus one `LINK:review`.
+
+   Run it against the unmodified `sitrep_focus.py`: it must pass before any
+   edit there, and pass unchanged afterwards.
 
 # t2584_1 — Status core: `frozen_processing` + focus extraction
 
-The spec is the parent plan, `aiplans/p2584_sitrep_guided_frozen_agent_workflow.md`
-("Architecture": the status model, empty vs missing, attribution, current vs
-candidate, the finished rule, the next-action order, discipline). This plan
-lists the steps.
+## Context
+
+Drop eligibility, review state and triage state of a frozen agent live in three
+places, and an unharvested or unlinked agent is invisible in the sitrep TUI.
+Nothing separates "eligible to drop" from "finished processing". This child
+adds the one derivation in `lib/` that t2584_2 (Frozen tab) and t2584_3 (drop
+dialogs) consume. The model is specified in the parent plan
+(`aiplans/p2584_sitrep_guided_frozen_agent_workflow.md`, "Architecture" and
+"The decision loop"); this plan lists the steps.
 
 ## Files to change
 
@@ -21,120 +42,203 @@ lists the steps.
 - `aidocs/framework/sitrep.md`
 - `tests/test_sitrep_focus.py`
 - `tests/test_frozen_processing.py` (new)
+- `aiplans/p2584_sitrep_guided_frozen_agent_workflow.md`
 
-## Step 0 — Gate
+## Verified against the current code (2026-12-22)
 
-`git status --short .aitask-scripts/lib/sitrep_focus.py tests/test_sitrep_focus.py`.
-If t2544's uncommitted edits are still there, stop and wait for them to land,
-then re-read the file. Never edit it with another session's changes in the
-tree.
+The approach holds. t2544 has landed (48a646522) and the files to change are
+clean, so the old gate is met; re-check `git status --short` on them just
+before the first edit. The check led to these refinements:
 
-### Pre-phase (risk mitigations)
+- **An unreadable registry must not look like "no frozen agents".**
+  `load_safe()` turns a malformed registry into an empty list. `list_records`
+  therefore uses `agent_sessions.load()` and raises; `scan` still never raises,
+  returns `{}` and sets `tracker.problem = "registry_unreadable"` (`""` on
+  success) for the caller to show.
+- **Cache tokens**: `record_version` leaves out `root`, `window` and `task_id`,
+  which attribution consumes. The tokens add them, plus the asking root and
+  store.
+- **More reasons reach the snapshot** than the parent's list names:
+  `capture_unreadable`, `foreign_store`, `receipt_malformed`, `receipt_store`,
+  `record_gone`, `sitrep_agent`. Each gets an `UNKNOWN_TEXT` entry, and an
+  unmapped reason falls back to `error`.
+- **`r` repairs most receipts, not all** (measured). For a capture with
+  something to extract, the maintenance harvest skips a receipt whose ordered
+  base is valid *and* that has the current `links=1` line (`receipt_state` →
+  valid, linked). `cmd_plan` tests `needs_apply` first, so a capture with
+  nothing to extract gets its receipt rewritten whatever the links say.
+  - `refresh` works for `receipt_unreadable`, `foreign_store`, a receipt that is
+    not the strict base, `links=2`, and link ids with no `links=` line.
+  - It may do nothing for a valid base with `links=1` and a bad id
+    (`triage=3`): the stopped-banner capture gives `already_harvested` and stays
+    malformed. That receipt gets the reason `receipt_links_damaged`
+    (`receipt_malformed` with `snap.linked` true) with **no** recommended
+    recovery. Its text: "the receipt's item links are damaged; Refresh may skip
+    this receipt, because it still certifies the capture. If the damage stays,
+    `aitask_sitrep_harvest.sh record <id> --force` rewrites it". There is no
+    further split by capture content.
+- **An item in state `unknown` cannot be triaged.** `sitrep_tui_model.classify`
+  gives `unknown_manual`, `_item_action_ok` refuses `request_triage`, and `>t`
+  stops unless the item is `open`. Asking about it and dismissing it do work.
+  See `inspect` in step 3.
+- **`related:` alone does not prove ownership** (reproduced). `Harvest.wrapup`
+  relates every new triage question to earlier runs with the same canonical
+  banner, so one record's harvest can point at another record's question. The
+  passage is no proof for these either: with identical prose it is found in both
+  captures. See the confirmed rule in step 3.
+- **A missing `todo.md` is not always "no items"**: in an established store it
+  is damage (`sitrep_todo.load_todo_for_read`). See step 3.
+- **Test seam**: a `seam(point, record_id)` callable, as in
+  `FrozenSitrepTracker`, instead of a FIFO environment variable. The tests run
+  in process, and no production environment switch is added.
 
-1. [characterize_focus_show] Add `ShowGoldenTests` to `tests/test_sitrep_focus.py`.
-   Build real records (the existing fixture helpers) for each route and pin the
-   exact `focus show` stdout:
-   - capture present, empty and missing;
-   - HARVEST `certified|linked`, `certified|unlinked`, `uncertified` and
-     `receipt_unreadable`;
-   - REVIEWED `done`, `no`, `stale|digest` and `stale|instance`;
-   - NOTED counted and `unreadable`;
-   - one `LINK:triage` plus one `LINK:review`.
-
-   Run it against the unmodified file: it must pass.
+Known boundary (a t2590 inbox note, advisory): t2525_2 plans deferred priority
+questions about follow-up tasks. Their shape is not decided, so nothing marks
+them yet, and one that is attributed here counts like any other question. The
+doc section says so, and t2525_2 gets a note naming where to add the exemption.
 
 ## Steps
 
-1. **`sitrep_focus.show_status`**. Add a frozen `ShowStatus` dataclass:
-   - `record`, `task` (the `t<N>|-` form), `instance`, `digest`, `bytes`,
-     `lines`, `kind`;
-   - `harvest` (one of `not_needed`, `receipt_unreadable`, `certified_linked`,
-     `certified_unlinked`, `uncertified`);
-   - `badge_state`, `badge_reason`, `links` (a tuple of `(link, cid, state)`);
-   - `covered`, `eof`;
-   - `noted` (`None` when unreadable), `through`;
-   - `reviewed` (`done` / `no` / `stale` / `unreadable`) plus `reviewed_fields`.
+1. **`sitrep_focus.show_status(snap) -> ShowStatus`** (frozen dataclass):
+   `record`, `task` (`t<N>` or `-`), `instance`, `digest`, `bytes`, `lines`,
+   `kind`, `harvest` (`not_needed` / `receipt_unreadable` / `certified_linked` /
+   `certified_unlinked` / `uncertified`), `badge_state`, `badge_reason`, `links`
+   (`(link, cid, state)`), `covered`, `eof`, `noted` (`None` when unreadable),
+   `through`, `reviewed`, `reviewed_fields`. `cmd_show` prints from it.
+   Also extract the pointer check of `cmd_locate` (retained file, bounds,
+   `locate_passage`) into one function that both `cmd_locate` and step 3 use.
+   The existing `locate` tests cover its output.
+2. **`sitrep_focus.record_matches(rec, arg)`**: the id / window / `_task_matches`
+   union, extracted from `resolve()`, which then uses it.
+3. **`lib/frozen_processing.py`** (stdlib + lib; the module docstring is the
+   contract):
+   - Types `Field(value, reason="")`, `NextAction(code, target, reason)` and
+     `AgentStatus` with the parent plan's fields plus `candidates`.
+   - `list_records(root)`: every non-`live` record whose
+     `canonical_root(rec.root)` is `root`, memoised per distinct `rec.root`;
+     sitrep windows are left out, and `HarvestFailure` means not local.
+   - `status(record_id, root, store_dir, *, seam=None)`:
+     1. read the record; an unsettled one returns `wait` with
+        `unknown(in_flight)` fields;
+     2. take the *before* tokens: the record and `stat_version` of the capture,
+        receipt, `todo.md`, `.reviewing`, `.findings`, `.reviewed`. Absent is a
+        stable token, and a stat error is `("err", errno)`;
+     3. one `sitrep_focus.snapshot()`, then `show_status`. `Refused`, `Stale`
+        and `Failed` map to unknown reasons;
+     4. **drop**: empty or missing capture → `eligible`; otherwise
+        `receipt_certifies(lines, snap.data)` on the receipt read with
+        `read_versioned` at its *before* version, split with `splitlines()` as
+        the gate does. Never `snap.valid`;
+     5. read `todo.md` once with `load_todo_for_read`'s rule: absent in a
+        never-initialized store = no items; absent in an established store →
+        `unknown(store_damaged)`, whose text names
+        `aitask_sitrep_todo.sh restore todo`; unparseable → `store_unreadable`.
+        When `todo.md` is absent, the tokens also carry
+        `sitrep_todo.store_state(store_dir)`, so a store that becomes
+        established fails the after-check and misses the cache;
+     6. attribute the items. **Confirmed**:
+        - the receipt's `LINK` items;
+        - the items of a `done` marker (one that is gone → `item_missing`);
+        - an item whose `related:` names one of those (one hop) **and** that
+          has independent evidence: it is not a harvest-written question
+          (`kind=question`, `derived=script`; a receipt `LINK` is the only owner
+          of those), and it has at least one `capture:` pointer, all of which
+          are located in **this** capture by `focus locate`'s rule.
 
-   Add `show_status(snap) -> ShowStatus` and make `cmd_show` render from it.
-   The golden tests must still pass.
-2. **`record_matches(rec, arg)`**. Extract the predicate from `resolve()`
-   (`rec.id == arg or rec.window == arg or _task_matches(arg, rec.task_id)`)
-   and have `resolve()` use it.
-3. **`lib/frozen_processing.py`**:
-   - dataclasses `Field(value, reason="")`, `NextAction(code, target, reason)`
-     and `AgentStatus` (the parent-plan fields, plus `candidates`);
-   - `list_records(root)`: `agent_sessions.load_safe()`, keeping records in a
-     frozen or transitional state. Leave out `live`, and leave out
-     `sitrep_harvest.is_sitrep_window(rec.window)`. Keep only records where
-     `canonical_root(rec.root)[0] == root`, memoised per scan, with
-     `HarvestFailure` meaning the record is not local;
-   - `status(record_id, root, store_dir)`:
-     1. read the record; if it is unsettled, return a `wait` status
-        (`unknown(in_flight)` fields, plus the record fields);
-     2. `before = _tokens(rec, store_dir)`: `fs.record_version(rec)` plus
-        `fs.stat_version` of the capture, the receipt, `todo.md`,
-        `.reviewing`, `.findings` and `.reviewed`. A missing file gets a
-        stable `("absent",)` token;
-     3. `snap = sitrep_focus.snapshot(...)`; `ss = show_status(snap)`; map
-        `Refused` / `Stale` / `Failed` to unknown reasons;
-     4. drop eligibility: an empty or missing capture is `eligible`;
-        otherwise use `fs.read_versioned(receipt)` (version == the before
-        token), then `agent_sessions.receipt_certifies(lines, snap.data)`;
-     5. read `todo.md` once (`sitrep_todo` parse), then build the confirmed
-        set (`LINK` cids, the marker items of a `done` marker, items
-        `related:` to those) and the candidate set (origin `task=` / `agent=`
-        matches outside the confirmed set);
-     6. derive `review`, `triage`, `outstanding`, `candidates`, `tracked`,
-        `finished` and `next` by the parent-plan rules;
-     7. `after = _tokens(...)`; if `after != before` →
-        `unknown(changed_during_read)`, uncached.
-   - `FrozenProcessingTracker`: a `{record_id: (tokens, status)}` cache. Use
-     the cached status only when the fresh `before` tokens equal its tokens;
-     never cache an unknown. `scan(root)` runs over `list_records`, never
-     raises, and returns a per-record unknown on errors;
-   - `status_for(rec)` (the record's own root and store; `root_unresolved`);
-   - `matches(status, query)` calls `sitrep_focus.record_matches`;
-   - text: `UNKNOWN_TEXT`, `RECOVERY`, `ELIGIBILITY_TEXT`, `NEXT_LABELS`,
-     `row_text(status) -> (line1, line2)` with key placeholders, and
-     `drop_confirm_lines(status)` (at most 3 lines);
-   - a test seam: `AITASK_FROZEN_PROCESSING_PAUSE_FIFO` (pause between the
-     snapshot and the after-tokens), mirroring the focus pause seam.
-4. **Docs**: in `aidocs/framework/sitrep.md`, add the section "Processing
-   status of a frozen agent" and a pointer from "Focused review".
+        **Candidates**: every other item found by `related:`, or by an origin
+        with a matching `task=` or `agent=<usable window>`. A related item that
+        fails the evidence test is therefore listed, never dropped. The
+        retained files read as evidence are versioned and re-checked with the
+        tokens and on a cache hit;
+     7. derive `review`, `triage`, `outstanding`, `tracked`, `finished` and
+        `next` by the parent plan's rules. Only `done` and `dismissed` are
+        decided, so state `unknown` keeps `finished` at `no`. In `next`:
+        - `triage c<N>` only for a link whose state is `open`, and
+          `decide c<N>` only for a confirmed outstanding item that is `open`;
+        - new code `inspect c<N>` for a link or confirmed outstanding item whose
+          state is `unknown`, reason "its state is unknown, so it cannot be
+          triaged or decided yet; open it to check its sources, ask the sitrep
+          agent, or dismiss it with a reason";
+        - order: open link → unknown link → open outstanding → unknown
+          outstanding;
+     8. take the *after* tokens; a difference → `unknown(changed_during_read)`.
+   - `FrozenProcessingTracker(*, seam=None)`: `scan(root)`, `problem`, and a
+     cache used only when the fresh tokens match. A status with any unknown is
+     never cached, and one record's error never affects the others.
+   - `status_for(rec)`: resolves the record's own root and store, or
+     `root_unresolved`.
+   - `matches(status, query)` through `record_matches`; `UNKNOWN_TEXT`,
+     `RECOVERY`, `ELIGIBILITY_TEXT`, `NEXT_LABELS`; `row_text(status)` (two
+     lines, with key placeholders) and `drop_confirm_lines(status)` (at most 3
+     lines). No text says "safe to drop".
+4. **Parent plan**: replace the "items whose `related:` names one of those"
+   rule in "Attribution" and "Current vs candidate" with the confirmed rule
+   above; add `store_damaged` and `receipt_links_damaged` to its reason list; and
+   add `inspect c<N>` to its next-action order and decision-loop table (started
+   with Enter → the item's existing details, which offer ask and dismiss for
+   this state). t2584_2 and t2584_3 then build on the corrected rules. Commit it
+   with `aitask_task_commit.sh`.
+5. **Docs**: in `aidocs/framework/sitrep.md`, a section "Processing status of a
+   frozen agent" after "Focused review of one frozen agent", and a pointer from
+   that section.
 
 ## Verification
 
-- `python3 tests/test_sitrep_focus.py` (golden unchanged) and
-  `python3 tests/test_frozen_processing.py`. Cases:
-  - every field value and every unknown reason;
-  - `wait`; re-freeze;
-  - missing vs empty capture;
-  - task items and watches handled; an open action outstanding; dismissed
-    decided;
+- `tests/test_sitrep_focus.py`: goldens unchanged. The file takes about 150 s in
+  one process, so run its test classes in a few parallel processes.
+- `tests/test_frozen_processing.py`, on real records, receipts and stores
+  (fixtures from `test_sitrep_focus.FocusCase`):
+  - every field value and every unknown reason; an unreadable registry sets
+    `problem`;
+  - `wait`; a re-freeze hides the old marker; missing vs empty capture;
+  - tasks and watches handled, an open action outstanding, dismissed decided;
   - the next-action order;
-  - a cache hit and invalidation;
-  - the version guard (todo.md written for an unlinked agent mid-derivation;
-    a `.reviewed` marker written mid-derivation);
-  - the decision guard (a reused task/window candidate beside a confirmed
-    item);
-  - the drop rule (reordered receipt, no `store=` line, malformed links that
-    still certify).
-- `bash tests/test_no_lib_to_tui_import.sh`;
-  `bash tests/test_sitrep_skill_contract.sh`.
+  - cache hit equals a fresh derivation; each input, and a changed window or
+    task, invalidates it;
+  - version guard: `todo.md` or `.reviewed` written at the seam gives an
+    uncached `changed_during_read`, and the next scan sees the new state;
+  - decision guard: an open candidate beside a confirmed item is never the
+    `decide` target and keeps `finished` unknown;
+  - **two frozen records with matching banners**, once with different prose and
+    once with identical prose, both harvested for real. With A reviewed and
+    its own question dismissed, neither `triage` nor `decide` names B's
+    question, which is listed as a candidate and keeps `finished` unknown; the
+    same the other way round. A control shows B really is `related:` to A;
+  - related-item evidence: an action written from A's triage with a passage of
+    A's capture is confirmed; the same action with another capture's passage,
+    an unreadable pointer or no pointer is a candidate;
+  - missing `todo.md`: never-initialized store → no items, `finished` can be
+    `yes`; established store that lost it → uncached `store_damaged`, never
+    `yes`. A store established after a cached absence is not served from the
+    cache;
+  - unknown item state: a linked triage item and a linked review item in state
+    `unknown` → `finished` is `no`, `next` is `inspect`, never `triage`; beside
+    an open link, `triage` names the open one, and `inspect` follows once that
+    is closed; the same for an outstanding item and `decide`;
+  - receipt recovery: `links=1` with a bad id → `receipt_links_damaged`, no
+    `refresh`; `links=2` and missing `links=` → `refresh`. Each is checked
+    against a real `--backfill-links` run, and drop stays `eligible` throughout.
+    The bad id is run on both a stopped-banner capture (still damaged, then
+    repaired by `--force`) and ordinary text with nothing to extract (repaired
+    by the plain run), with the same reason and text beforehand;
+  - drop rule, compared with `agent_sessions.capture_harvested` each time:
+    reordered receipt, no `store=` line, malformed links that still certify.
+- `bash tests/test_no_lib_to_tui_import.sh`,
+  `bash tests/test_sitrep_skill_contract.sh`, `tests/test_frozen_sitrep.py`.
 
 ## Risk
 
-### Code-health risk: medium
-- The `cmd_show` extraction could drift the `>a` CLI · severity: low (residual — addressed by inline pre-phase characterize_focus_show) · → mitigation: inline pre-phase characterize_focus_show
-- t2544's uncommitted edits in `sitrep_focus.py` · severity: medium · → mitigation: none (Step 0 gate)
+### Code-health risk: low
+- The `cmd_show` extraction could drift the output the `>a` skill parses · severity: low (residual — addressed by inline pre-phase characterize_focus_show) · → mitigation: inline pre-phase characterize_focus_show
 
 ### Goal-achievement risk: medium
-- Inferred attribution · severity: low (residual — the confirmed/candidate split; unknown when unattributable) · → mitigation: none (designed in)
+- Attribution of items to a freeze is inferred from origin and `related:` · severity: low (residual — a related item needs passage evidence, harvest questions need a receipt link, the rest stay candidates; unknown when unattributable) · → mitigation: none (designed in)
+- Deferred priority questions (t2525_2) could keep an agent unfinished once they exist · severity: medium · → mitigation: none (their shape is undecided; documented, and t2525_2 is notified)
 
 ### Planned mitigations
 - timing: pre-phase | name: characterize_focus_show | type: test | priority: medium-high | effort: low | inline_risk: low | added_complexity: low | addresses: Code-health — cmd_show extraction output drift | desc: golden-pin every `focus show` route before extracting show_status
 
-## Step 9
+## Step 9 (Post-Implementation)
 
 Commit `feature: Add frozen-agent processing status core (t2584_1)`, then
-archive via the shared workflow's Step 9.
+archive through the shared workflow's Step 9.
