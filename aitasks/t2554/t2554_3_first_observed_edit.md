@@ -3,12 +3,13 @@ priority: high
 effort: high
 depends: [t2554_2, t1343_1]
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [codeagent, concurrency, git, task_workflow]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 1343
 created_at: 2026-12-16 17:02
-updated_at: 2026-12-18 12:45
+updated_at: 2026-12-22 10:42
 ---
 
 ## Context
