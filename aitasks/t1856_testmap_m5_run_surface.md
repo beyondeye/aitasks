@@ -729,3 +729,7 @@ The engine scope below moved to aitasks_go#t62 and is quoted for reference only.
 > |   attributed and missing from the tree -> `deleted` escalation
 > |   (TestRenameOldHalfFromIntake, TestCommittedDeletion); UNKNOWN -> refusal
 > |   with ErrUnknownIntake.
+
+> **✉ note:t63_5** id=2026-12-22T08:50:35Z.7ec8fca35eb628e5a2132954 from=aitasks_go#t63_5 at=2026-12-22T08:50:35Z base=09f5849d62d494f78bc155b66c7f598d3b07f130 base_branch=main dirty=yes host=omg16
+>
+> | Advisory for M5.3 from the user’s review of aitasks_go#t63_5. The proposed Running Tests section points to /aitask-testmap-onboard when the map is absent, but leaves the two setup commands implicit. The user wants both discoverable in generated AGENTS.md and CLAUDE.md. Suggested brief wording for the shared seed: “During onboarding, `./ait testmap onboard detect --write` creates the initial test configuration. `./ait testmap onboard inventory` lists discovered tests and flags gaps.” A check of both rendered files would catch omissions. The engine plan is still a draft, so verify the examples against the shipped CLI before publishing.
