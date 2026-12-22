@@ -1,14 +1,14 @@
 ---
 priority: high
 effort: medium
-depends: [t2554_3]
+depends: [t2554_3, 2611]
 issue_type: test
 status: Ready
 labels: [testing, codeagent, concurrency]
 gates: [risk_evaluated]
 anchor: 1343
 created_at: 2026-12-16 17:02
-updated_at: 2026-12-16 17:02
+updated_at: 2026-12-22 22:57
 ---
 
 ## Context
