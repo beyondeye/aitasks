@@ -61,3 +61,13 @@ server instead — can be weighed during planning.)
 > | server (ait-monitord); its classifier is aitasks_go#t47_3. t2038 and its children are Postponed
 > | here. The cross-check can still run from this repository against an exported ait-monitord
 > | binary or a build of the private source.
+
+> **✉ note:t2352** id=2026-12-22T16:51:00Z.12ae5ea854b49306665880cd from=t2352 from_verified=yes at=2026-12-22T16:51:00Z base=f0ca8e92a3e57e82ea38b1cf4ea0e885f4fe46f4 base_branch=main dirty=yes host=omg16
+>
+> | t2352 (f0ca8e92a) added one optional member to the monitor status pane record: `frozen_sitrep` (open string, the frozen agent's sitrep badge state). `proto` is unchanged. What may matter here:
+> | 
+> | - The Python server always sends it, with `""` for "no verdict", because a patch cannot remove a member. Absent reads as `""`.
+> | - A Go producer may leave it out: clients then show no badge. If it sends the member, clients show it only when `welcome.server.jobs` lists `maintenance` with the client's own stores identity, and it must keep the pause rule (no verdict survives a time without subscribers).
+> | - `tests/fixtures/monitor_status/basic.jsonl` was regenerated: `%9` now carries `""`, then `triage_open` from gen 3 and `triaged` from gen 5. A copy or a hash of the old fixture is out of date.
+> | 
+> | Spec: `aidocs/framework/monitor_status_protocol.md`, the Records table and "Frozen-agent badges".
