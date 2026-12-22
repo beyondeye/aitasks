@@ -11,8 +11,9 @@ active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
+implemented_with: claudecode/opus5_5
 created_at: 2026-12-22 07:50
-updated_at: 2026-12-22 07:51
+updated_at: 2026-12-22 08:16
 ---
 
 ## Goal
@@ -116,3 +117,8 @@ Follow the add-model commit strategy. Metadata files are committed through
 `./ait git` / `aitask_task_commit.sh` with named paths. Seed and source files
 use plain `git` with explicit pathspecs. The commit message must state the
 seed behaviour change, as t1886's did.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-22T06:16:49Z status=pass attempt=1 type=human
