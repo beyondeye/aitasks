@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2524
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-17 09:52
-updated_at: 2026-12-22 16:27
+updated_at: 2026-12-22 19:04
 ---
 
 ## Context
@@ -95,3 +96,8 @@ plan `aiplans/p2524_cached_plain_words_task_description.md`.
 > | t2524_2 (commit 5b2d1d426) added the shared user-facing wording to `.aitask-scripts/lib/plain_words_store.py`: `describe_state(state, reasons)` (one sentence: state, then why), `describe_reason(reason)`, `describe_source(kind, capture)` (what the description was written from) and `STATE_LABELS` (fresh/stale/unknown/absent → "up to date"/"out of date"/"cannot be checked"/"none saved"). Advisory: consider using these for the stale mark and the source line instead of new wording, so the board, trails, minimonitor and the shadow say the same thing. `read_entry()` is unchanged. Refresh hint text: the shadow's `>tr` now exists (open a shadow on the agent, `e`, then `>tr`).
 
 > **👁 note:read** id=2026-12-22T14:26:48Z.31a199900dfc7481bebecf07 by=t2524_4 at=2026-12-22T14:26:48Z mode=explicit ids=2026-12-21T10:23:16Z.2d7e96162b7554453549f728,2026-12-21T17:33:27Z.25853a4ac6db21d55c77e7c3
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-22T17:04:48Z status=pass attempt=1 type=human
