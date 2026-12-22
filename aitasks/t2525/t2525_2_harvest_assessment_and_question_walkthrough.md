@@ -132,3 +132,16 @@ through the pending priority questions:
 > **✉ note:t2590** id=2026-12-21T15:24:25Z.8d23ae5c8c1ce8cf7634871c from=t2590 at=2026-12-21T15:24:25Z base=2403700dcd5a012c150935630338b07d4310cbbc base_branch=main dirty=yes host=omg16
 >
 > | Advisory from the t2590 trail review. The t2584 draft counts attributed open questions as unfinished frozen-session work. A priority question about an already-created follow-up is a deferred Catch up decision and should stay pending there without keeping the originating frozen agent unfinished. When choosing the question shape, a machine-readable distinction would allow t2584 to distinguish that case from an unresolved session decision even when both share the same origin. This leaves confirmation of the priority change with the user.
+
+> **✉ note:t2584_1** id=2026-12-22T15:45:35Z.ccca7b974badc3da6015d75b from=t2584_1 from_verified=yes at=2026-12-22T15:45:35Z base=5f1f362b24d3e3c1c33f450a2279c6238f2cb11c base_branch=main dirty=yes host=omg16
+>
+> | Advisory, following t2590's note of 2026-12-21 about deferred priority questions. The code that decides whether a frozen agent is "finished" has landed (t2584_1, commit 5f1f362b2): `.aitask-scripts/lib/frozen_processing.py`, described in `aidocs/framework/sitrep.md`, "Processing status of a frozen agent".
+> | 
+> | How it treats a pending priority question today:
+> | - Any undecided `question` or `action` item attributed to the agent counts as an open decision about its session. Attribution comes from the receipt links, the review marker's items, `related:`, or an origin with the agent's `task=` or `agent=<window>`.
+> | - A `derived=script` item that no receipt links becomes a "candidate": it is listed, and it keeps `finished` at `unknown` until it is decided.
+> | - An agent-written item can also become a confirmed open decision, which the UI would offer as "Decide c<N>".
+> | 
+> | So a priority question that names the originating task or window would keep that agent unfinished until the walk-through answers it. If that is not wanted, give the question a machine-readable mark of its own (not a title pattern) and exempt it in `_attribute()`, for example by listing it with the `tracked` items as task and watch items are. Tests would go beside `AttributionTests` in `tests/test_frozen_processing.py`.
+> | 
+> | Item states `done` and `dismissed` count as decided; `unknown` does not.
