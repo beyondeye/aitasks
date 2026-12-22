@@ -12,8 +12,9 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 premise_baseline: 72bdd15db100fcb8a344f167ac12e23363e47589 @ 2026-11-24 12:36
 file_references: [.aitask-scripts/lib/frozen_sitrep.py, .aitask-scripts/monitor/monitor_shared.py:446-480, .aitask-scripts/monitor/monitor_shared.py:907-970, .aitask-scripts/monitor/monitor_core.py, .aitask-scripts/monitor/status_server.py, .aitask-scripts/monitor/status_protocol.py, aidocs/framework/monitor_status_protocol.md, aidocs/framework/sitrep.md]
 assigned_to: dario-e@beyond-eye.com
+implemented_with: claudecode/opus5_6
 created_at: 2026-11-24 12:36
-updated_at: 2026-12-22 14:36
+updated_at: 2026-12-22 17:04
 ---
 
 Move the frozen-agent sitrep badge derivation (t2337) out of each TUI process and into
@@ -87,3 +88,8 @@ should render the badge in this task or a follow-up.
 > | Source: aidocs/benchmarks/monitor_cpu/results_t2437.md (commit bff3a03ef). Figures are percent of one core on a synthetic workload (12 fake agents, shared mode, Python status server, one Linux host) and are upper bounds from remove-the-work switches. Advisory context from the t2437 investigation, not an instruction. New tasks from it: t2449 (stop per-tick tmux forks in a subscribed minimonitor), t2450 (coarser idle badge).
 
 > **👁 note:read** id=2026-12-22T12:36:33Z.71c5d98cb1f9e64074c87932 by=t2352 at=2026-12-22T12:36:33Z mode=explicit ids=2026-12-07T16:01:30Z.8a616440020005a935763fb9
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-22T15:04:56Z status=pass attempt=1 type=human
