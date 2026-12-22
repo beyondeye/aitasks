@@ -62,3 +62,16 @@ The private-side counterpart, which curates the `export` branch and runs `promot
 
 - Run on the current tree, it reports `EXPORT.txt` source 544ed20 and a clean tree, and says that aitasks_go 32ddfe1 (t62 `brief`) is **not** exported.
 - The scripts are tested against fixture checkouts (no network; the independent build is skippable in tests).
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t118** id=2026-12-22T10:31:17Z.3dd6bc631fcf0fbf02f752fa from=aitasks_go#t118 at=2026-12-22T10:31:17Z base=09f5849d62d494f78bc155b66c7f598d3b07f130 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from aitasks_go#118 (rewritten 2026-12-22, task-data commit 28fe418, not pushed yet: one per-product export procedure, `<product> <update|fix>`).
+> | 
+> | Scope step 2 here answers "is aitasks_go#tN exported?" with `git merge-base --is-ancestor <commit> <EXPORT.txt source>`. That gives false "not exported" answers. The private `export` branch is curated: bcf2e6d already holds 11 cherry-picks whose original main commits are not its ancestors, and #118's `update` mode will copy whole packages from a main commit.
+> | 
+> | #118 therefore requires a per-product provenance record (the main sha of the product's last update, plus the fixes applied since, and the source of changed shared packages). Its location and format are NOT decided yet; an EXPORT.txt addition is one candidate, which would be a format change for goengines_integrity.sh. Please build the check on that record. This task already holds on #118 through xdeps.
+> | 
+> | #118 also runs a health check on the staged public tree (its step 6), so the scripts for that part are worth sharing.
