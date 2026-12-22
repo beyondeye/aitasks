@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [bash_scripts, concurrency]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -16,7 +16,9 @@ assigned_to: dario-e@beyond-eye.com
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_5
 created_at: 2026-10-30 12:32
-updated_at: 2026-12-21 17:16
+updated_at: 2026-12-22 16:42
+completed_at: 2026-12-22 16:42
+archival_id: arc_bd5e13db322c88ae
 ---
 
 ## Origin
@@ -70,3 +72,14 @@ ledger locks itself.
 > **✅ gate:review_requested** run=2026-12-21T16:22:43Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-22T14:33:30Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-22T14:42:04Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:c8c5e2d515a5c042
+
+> **✅ gate:risk_evaluated** run=2026-12-22T14:42:04Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2170/risk_evaluated_2026-12-22T14:42:04Z-risk_evaluated-a1.log`
