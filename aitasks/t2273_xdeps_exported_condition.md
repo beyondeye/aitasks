@@ -40,3 +40,16 @@ Concrete case (as of 2026-11-10):
 - An exported one unblocks.
 - An unreachable private repository reports "unknown".
 - Tests use fixture repositories for both sides.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t118** id=2026-12-22T10:31:21Z.8e6f0a556036ee23d22a8bb9 from=aitasks_go#t118 at=2026-12-22T10:31:21Z base=09f5849d62d494f78bc155b66c7f598d3b07f130 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from aitasks_go#118 (rewritten 2026-12-22, task-data commit 28fe418, not pushed yet: one per-product export procedure, `<product> <update|fix>`).
+> | 
+> | Design item 1 here satisfies an edge when every code commit of the target is an ancestor of the source sha in goengines/EXPORT.txt. That test gives false "not exported" answers, so an exported dependency would stay blocked. The private `export` branch is curated: bcf2e6d already holds 11 cherry-picks whose original main commits are not its ancestors, and #118's `update` mode will copy whole packages from a main commit.
+> | 
+> | #118 therefore requires a per-product provenance record (the main sha of the product's last update, plus the fixes applied since, and the source of changed shared packages). Its location and format are NOT decided yet. The "exported" condition should read that record, for the product the target's files belong to. This task has no xdeps edge on #118 today; it may need one.
+> | 
+> | A current example of the gap this task describes: t2192's xdeps target aitasks_go#93 is Done, but ait-taskquery is not in the public export.
