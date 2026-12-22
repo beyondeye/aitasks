@@ -29,7 +29,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 _LIB_DIR = os.path.dirname(os.path.abspath(__file__))
 if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
-from archive_iter import iter_all_archived_markdown  # noqa: E402
+from archive_iter import first_per_task_id, iter_all_archived_markdown  # noqa: E402
 from config_utils import task_dir as _config_task_dir  # noqa: E402
 
 # Shared gate-ledger parser (t635_8). Content-level primitives only — the active
@@ -912,8 +912,12 @@ def is_child_task(filename: str) -> bool:
 def iter_archived_markdown_files(
     project_root: Optional[Path] = None,
 ) -> Iterable[Tuple[str, str]]:
+    """Yield ``(basename, content)`` for archived tasks, ONE record per task
+    id: the archive iterator yields one entry per filename, so a renamed task
+    with copies in both bundles of a twin pair would otherwise count twice.
+    The kept copy is the one the by-id lookup reads (``first_per_task_id``)."""
     _, archive_dir, _ = _paths_for(project_root)
-    return iter_all_archived_markdown(archive_dir)
+    return first_per_task_id(iter_all_archived_markdown(archive_dir))
 
 
 def iter_active_markdown_files(

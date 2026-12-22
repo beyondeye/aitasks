@@ -221,6 +221,27 @@ class TestCollection(unittest.TestCase):
         # 12 since t1544_4 appended created_at + category to the fact table.
         self.assertEqual(len(data.csv_rows[0]), 12)
 
+    def test_a_renamed_twin_record_counts_once_a_gz_only_task_counts(self):
+        """A .tar.gz twin of _b0/old0.tar.zst holding a RENAMED copy of t2 (same
+        id, another filename) and a gz-only t7: the archive iterator yields
+        both t2 filenames, but stats count tasks — one each for t2 and t7."""
+        before = stats.collect_stats(today=date(2026, 3, 5), week_start_dow=1)
+        dated = ("---\nstatus: Done\ncompleted_at: 2026-03-04 09:00\n"
+                 "labels: [zeta]\nissue_type: chore\n---\n{body}\n")
+        gz = self.base / "aitasks" / "archived" / "_b0" / "old0.tar.gz"
+        with tarfile.open(gz, "w:gz") as tf:
+            for name, body in (("t2_renamed_task.md", "renamed"),
+                               ("t7_gzonly.md", "gz only")):
+                data = dated.format(body=body).encode()
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                tf.addfile(info, io.BytesIO(data))
+        after = stats.collect_stats(today=date(2026, 3, 5), week_start_dow=1)
+        self.assertEqual(after.total_tasks, before.total_tasks + 1)
+        self.assertEqual(after.label_counts_total["zeta"], 1)  # t7 only
+        self.assertEqual(after.label_counts_total["gamma"], 1)  # t2, zst copy
+        self.assertEqual(len(after.csv_rows), len(before.csv_rows) + 1)
+
     def test_normalize_implemented_with_handles_legacy_and_missing_values(self):
         canonical = stats.normalize_implemented_with("codex/gpt5_4")
         legacy = stats.normalize_implemented_with("codex/gpt-5")

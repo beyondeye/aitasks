@@ -643,5 +643,262 @@ class TestOptInFailureReporting(unittest.TestCase):
         self.assertIsNone(find_archived_markdown_by_id("5", self.archived))
 
 
+import archive_iter  # noqa: E402  (the module, for the readers not imported above)
+
+
+def _zst_bytes(files: dict[str, str]) -> bytes:
+    """A .tar.zst stream holding ``files`` (member name -> text)."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tf:
+        for name, content in files.items():
+            data = content.encode("utf-8")
+            info = tarfile.TarInfo(name=name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    return subprocess.run(["zstd", "-q", "-c"], input=buf.getvalue(),
+                          capture_output=True, check=True).stdout
+
+
+class TestTwinReadRule(unittest.TestCase):
+    """The twin read rule, mirroring the shell suites (tests/test_archive_scan.sh
+    Test 13, tests/test_archive_utils.sh Group L): both bundles of a twin pair
+    are read, a .tar.gz member the .tar.zst twin delivered is skipped, and the
+    legacy old.tar.zst / old.tar.gz pair is read the same way.
+
+    The shell suites' large-listing case does not apply here: the Python
+    reader passes no member list on an argv."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.archived = Path(self.tmp.name) / "archived"
+        self.archived.mkdir()
+        self.b0 = self.archived / "_b0"
+        _make_archive(self.b0 / "old1.tar.zst", {"t150_a.md": "zst 150"})
+        _make_tar_gz(self.b0 / "old1.tar.gz", {"t150_a.md": "stale gz 150",
+                                                "t199_gzonly.md": "gz 199"})
+        _make_archive(self.archived / "old.tar.zst", {"t10_x.md": "zst 10"})
+        _make_tar_gz(self.archived / "old.tar.gz",
+                     {"t5000_legacygz.md": "gz 5000", "t10_x.md": "stale gz 10"})
+
+    def _read(self, reader, **kw):
+        errors: list = []
+        got = list(reader(self.archived, errors=errors, **kw))
+        self.assertEqual(errors, [])
+        return got
+
+    def test_each_reader_yields_each_name_once_zst_winning(self):
+        numbered = [("t150_a.md", "zst 150"), ("t199_gzonly.md", "gz 199")]
+        legacy = [("t10_x.md", "zst 10"), ("t5000_legacygz.md", "gz 5000")]
+        self.assertEqual(self._read(archive_iter.iter_numbered_archives),
+                         numbered)
+        # No legacy archive here: test_skips_legacy_tar pins that boundary.
+        self.assertEqual(self._read(archive_iter.iter_all_archived_markdown),
+                         numbered)
+        self.assertEqual(self._read(archive_iter.iter_legacy_archive), legacy)
+        self.assertEqual(
+            list(archive_iter.iter_all_archived_tar_files(self.archived)),
+            numbered + legacy)
+
+    def test_lookups_follow_the_rule(self):
+        expected = {"199": ("t199_gzonly.md", "gz 199"),
+                    "150": ("t150_a.md", "zst 150"),
+                    "10": ("t10_x.md", "zst 10"),
+                    "5000": ("t5000_legacygz.md", "gz 5000")}
+        for tid, answer in expected.items():
+            with self.subTest(tid=tid):
+                errors: list = []
+                self.assertEqual(find_archived_markdown_by_id(
+                    tid, self.archived, errors=errors), answer)
+                self.assertEqual(find_bundled_markdown_by_id(
+                    tid, self.archived, errors=errors), answer)
+                self.assertEqual(errors, [])
+        bulk = archive_iter.find_bundled_markdown_by_ids(expected,
+                                                         self.archived)
+        self.assertEqual(bulk.found, expected)
+        self.assertEqual(bulk.errors, {})
+
+    def test_empty_zst_twin_hides_nothing(self):
+        _make_archive(self.b0 / "old1.tar.zst", {})
+        self.assertEqual(self._read(archive_iter.iter_numbered_archives),
+                         [("t150_a.md", "stale gz 150"),
+                          ("t199_gzonly.md", "gz 199")])
+
+    def test_member_spelling_is_one_key(self):
+        _make_archive(self.b0 / "old1.tar.zst", {"./t150_a.md": "zst 150"})
+        self.assertEqual(self._read(archive_iter.iter_numbered_archives),
+                         [("t150_a.md", "zst 150"),
+                          ("t199_gzonly.md", "gz 199")])
+
+    def test_truncated_zst_member_does_not_hide_the_gz_copy(self):
+        # Incompressible text, so cutting the stream in half lands inside it.
+        body = os.urandom(300_000).hex()
+        data = _zst_bytes({"t150_a.md": body})
+        (self.b0 / "old1.tar.zst").write_bytes(data[: len(data) // 2])
+        errors: list = []
+        got = list(archive_iter.iter_numbered_archives(self.archived,
+                                                       errors=errors))
+        self.assertIn(("t150_a.md", "stale gz 150"), got)
+        self.assertNotIn(("t150_a.md", body), got)
+        self.assertTrue(errors, "the truncated .tar.zst must be reported")
+
+    def test_unreadable_zst_twin_hides_nothing(self):
+        (self.b0 / "old1.tar.zst").write_bytes(b"garbage, not zstd")
+        errors: list = []
+        got = list(archive_iter.iter_numbered_archives(self.archived,
+                                                       errors=errors))
+        self.assertEqual(got, [("t150_a.md", "stale gz 150"),
+                               ("t199_gzonly.md", "gz 199")])
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("old1.tar.zst", errors[0])
+
+    def test_a_twin_that_appears_during_the_scan_hides_nothing(self):
+        """The ordinary reader never reads a twin a second time: a twin that
+        was not part of this scan's listing excludes nothing, and is
+        reported."""
+        for path in (self.b0 / "old1.tar.zst", self.archived / "old.tar.zst",
+                     self.archived / "old.tar.gz"):
+            path.unlink()
+        _make_archive(self.b0 / "old0.tar.zst", {"t1_a.md": "zst 1"})
+        errors: list = []
+        entries = archive_iter.iter_numbered_archives(self.archived,
+                                                      errors=errors)
+        self.assertEqual(next(entries), ("t1_a.md", "zst 1"))
+        # The listing is done: this twin is not part of the scan.
+        _make_archive(self.b0 / "old1.tar.zst", {"t150_a.md": "zst 150"})
+        self.assertEqual(list(entries), [("t150_a.md", "stale gz 150"),
+                                         ("t199_gzonly.md", "gz 199")])
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("old1.tar.zst", errors[0])
+        self.assertIn("appeared during the scan", errors[0])
+
+    def test_delivered_member_keys_counts_only_whole_reads(self):
+        self.assertEqual(
+            archive_iter.delivered_member_keys(self.b0 / "old1.tar.zst"),
+            {"t150_a.md"})
+        body = os.urandom(300_000).hex()
+        data = _zst_bytes({"t1_whole.md": "w", "t2_cut.md": body})
+        path = self.b0 / "old2.tar.zst"
+        path.write_bytes(data[: len(data) // 2])
+        errors: list = []
+        self.assertEqual(archive_iter.delivered_member_keys(path,
+                                                            errors=errors),
+                         {"t1_whole.md"})
+        self.assertTrue(errors)
+
+
+class TestSingleBulkLookupEquivalence(unittest.TestCase):
+    """``find_bundled_markdown_by_ids`` gives every id the answer
+    ``find_bundled_markdown_by_id`` gives it — the same hit and the same
+    "could not rule out a better copy" verdict — when a preferred archive is
+    broken and a later one answers."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.archived = Path(self.tmp.name) / "archived"
+        self.archived.mkdir()
+
+    def _assert_equivalent(self, ids, expect_found, expect_errors):
+        for raw in (False, True):
+            with self.subTest(raw=raw):
+                bulk = archive_iter.find_bundled_markdown_by_ids(
+                    ids, self.archived, raw=raw)
+                for tid in ids:
+                    errors: list = []
+                    single = find_bundled_markdown_by_id(
+                        tid, self.archived, errors=errors, raw=raw)
+                    self.assertEqual(bulk.found.get(tid), single, tid)
+                    self.assertEqual(tid in bulk.errors, bool(errors), tid)
+                    want = expect_found.get(tid)
+                    if want is not None and raw:
+                        want = (want[0], want[1].encode())
+                    self.assertEqual(single, want, tid)
+                    self.assertEqual(bool(errors), tid in expect_errors, tid)
+
+    def test_corrupt_legacy_zst_and_a_legacy_gz_hit(self):
+        (self.archived / "old.tar.zst").write_bytes(b"garbage, not zstd")
+        _make_tar_gz(self.archived / "old.tar.gz", {"t10_x.md": "gz 10"})
+        self._assert_equivalent(
+            ["10", "11"], {"10": ("t10_x.md", "gz 10")}, {"10", "11"})
+
+    def test_corrupt_numbered_zst_and_a_numbered_gz_hit(self):
+        b0 = self.archived / "_b0"
+        b0.mkdir()
+        (b0 / "old0.tar.zst").write_bytes(b"garbage, not zstd")
+        _make_tar_gz(b0 / "old0.tar.gz", {"t20_y.md": "gz 20"})
+        self._assert_equivalent(
+            ["20", "21"], {"20": ("t20_y.md", "gz 20")}, {"20", "21"})
+
+    def test_clean_tree_missing_id(self):
+        _make_archive(self.archived / "old.tar.zst", {"t10_x.md": "zst 10"})
+        self._assert_equivalent(["10", "77"], {"10": ("t10_x.md", "zst 10")},
+                                set())
+
+
+class TestFirstPerTaskId(unittest.TestCase):
+    """The iterators keep one entry per FILENAME; ``first_per_task_id`` gives a
+    task-counting consumer one entry per task id — the copy the lookup reads."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.archived = Path(self.tmp.name) / "archived"
+        (self.archived / "t5").mkdir(parents=True)
+        (self.archived / "t1_loose.md").write_text("loose 1", encoding="utf-8")
+        (self.archived / "t5" / "t5_1_kid.md").write_text("kid",
+                                                          encoding="utf-8")
+        # The canonical bundle of ids 200 and 201 (archive_path_for_id): the
+        # precedence first_per_task_id documents holds only there.
+        b0 = self.archived / "_b0"
+        _make_archive(b0 / "old2.tar.zst", {"t200_new.md": "new 200",
+                                             "notes.md": "not a task"})
+        _make_tar_gz(b0 / "old2.tar.gz", {"t200_old.md": "old 200",
+                                           "t201_gz.md": "gz 201"})
+
+    def test_iterator_keeps_the_filename_contract(self):
+        names = [n for n, _ in
+                 archive_iter.iter_all_archived_markdown(self.archived)]
+        self.assertEqual(names, ["t1_loose.md", "t5_1_kid.md", "t200_new.md",
+                                 "notes.md", "t200_old.md", "t201_gz.md"])
+
+    def test_one_entry_per_task_id(self):
+        got = list(archive_iter.first_per_task_id(
+            archive_iter.iter_all_archived_markdown(self.archived)))
+        self.assertEqual(got, [("t1_loose.md", "loose 1"),
+                               ("t5_1_kid.md", "kid"),
+                               ("t200_new.md", "new 200"),
+                               ("notes.md", "not a task"),
+                               ("t201_gz.md", "gz 201")])
+
+    def test_the_filter_agrees_with_the_lookup(self):
+        filtered = {archive_iter.archived_task_id(n): (n, t)
+                    for n, t in archive_iter.first_per_task_id(
+                        archive_iter.iter_all_archived_markdown(self.archived))
+                    if archive_iter.archived_task_id(n) is not None}
+        for tid in ("1", "5_1", "200", "201"):
+            with self.subTest(tid=tid):
+                self.assertIsNotNone(filtered.get(tid))
+                self.assertEqual(
+                    find_archived_markdown_by_id(tid, self.archived),
+                    filtered[tid])
+
+    def test_a_loose_copy_wins_over_both_bundled_copies(self):
+        (self.archived / "t200_x.md").write_text("loose 200", encoding="utf-8")
+        got = dict(archive_iter.first_per_task_id(
+            archive_iter.iter_all_archived_markdown(self.archived)))
+        self.assertEqual(got.get("t200_x.md"), "loose 200")
+        self.assertNotIn("t200_new.md", got)
+        self.assertNotIn("t200_old.md", got)
+        self.assertEqual(find_archived_markdown_by_id("200", self.archived),
+                         ("t200_x.md", "loose 200"))
+
+    def test_archived_task_id(self):
+        self.assertEqual(archive_iter.archived_task_id("t200_new.md"), "200")
+        self.assertEqual(archive_iter.archived_task_id("t5_1_kid.md"), "5_1")
+        self.assertEqual(archive_iter.archived_task_id("sub/t7_x.md"), "7")
+        self.assertIsNone(archive_iter.archived_task_id("notes.md"))
+
+
 if __name__ == "__main__":
     unittest.main()

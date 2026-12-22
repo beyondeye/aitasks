@@ -36,6 +36,7 @@ here must patch it on `trail_discovery`, not on the board -- the board's names
 are re-export bindings and rebinding them does not affect resolution here.
 """
 
+import contextlib
 import hashlib
 import io
 import itertools
@@ -245,11 +246,21 @@ def _iter_active_task_frontmatter(unreadable=None, scan_errors=None):
 
 def _owner_records(filename, meta, archived):
     """The trail owner records one task's frontmatter yields, as cacheable
-    tuples ``(handle, owner_id, owner_archived, owner_folded, name)``."""
+    tuples ``(handle, owner_id, owner_archived, owner_folded, name)``.
+
+    ``None`` when ``artifacts`` is set but is not a list (``artifacts: 1``,
+    ``false``, ``0``, ``""``): the task's owners cannot be read, and the caller
+    reports it instead of iterating a value that may raise and abort the whole
+    scan. Only a missing or null ``artifacts`` means "no owners"."""
+    artifacts = meta.get("artifacts")
+    if artifacts is None:
+        artifacts = []
+    elif not isinstance(artifacts, list):
+        return None
     task_num, _name = parse_task_filename(filename)
     folded = bool(meta.get("folded_into")) or meta.get("status") == "Folded"
     records = []
-    for rec in meta.get("artifacts") or []:
+    for rec in artifacts:
         if (isinstance(rec, dict) and rec.get("handle")
                 and rec.get("kind") == TRAIL_ARTIFACT_KIND):
             records.append((str(rec["handle"]), (task_num or "").lstrip("t"),
@@ -273,10 +284,31 @@ def _forward_errors(unit_errors, scan_errors):
             scan_errors.append(entry)
 
 
-def _read_archived_unit(kind, path, unit_errors, cache, key):
+def _twin_changed_note(path):
+    """The ``unit_errors`` reason recorded against a twin whose bytes the scan
+    cannot vouch for (``path`` is the ``.tar.gz`` unit)."""
+    return (f"changed or unread during the scan; {path.name} read without "
+            "exclusion")
+
+
+def _read_archived_unit(kind, path, unit_errors, cache, key,
+                        zst_fingerprints=None):
     """The owner records of one archived unit (loose file or bundle), from the
     cache when its bytes are unchanged, else parsed — and then cached only
-    when the read left ``unit_errors`` empty."""
+    when the read left ``unit_errors`` empty.
+
+    ``zst_fingerprints`` is the scan's ``{.tar.zst path: sha256}`` of every
+    ``.tar.zst`` unit read CLEANLY so far (a cache hit or an error-free parse);
+    this function records into it. A ``.tar.gz`` unit with a ``.tar.zst`` twin
+    (``archive_iter.twin_of``) follows the twin read rule: its members that the
+    twin delivered are skipped. The twin is read a second time for that, so the
+    exclusion — and the cache entry, keyed on the unit's bytes plus the
+    twin's — is used only when the twin still holds exactly the bytes this scan
+    read cleanly. Otherwise (a changed, vanished, newly appeared or unreadable
+    twin) the unit is read with no exclusion, reported in ``unit_errors`` and
+    never cached: the result can hold a duplicate owner, never lose one."""
+    if zst_fingerprints is None:
+        zst_fingerprints = {}
     def _parse_meta(text):
         result = parse_frontmatter(text)
         return result[0] if result else None
@@ -284,8 +316,15 @@ def _read_archived_unit(kind, path, unit_errors, cache, key):
     def _member_records(name, text):
         meta = archive_iter.parse_archived_frontmatter(
             name, text, _parse_meta, errors=unit_errors)
-        return _owner_records(name, meta, True) if isinstance(meta, dict) \
-            else []
+        if not isinstance(meta, dict):
+            return []
+        records = _owner_records(name, meta, True)
+        if records is None:
+            # Reported, so the unit is not cached and a diagnostic scan names
+            # it every time; the unit's other records still count.
+            archive_iter._note(unit_errors, name, "artifacts is not a list")
+            return []
+        return records
 
     if kind == "loose":
         data, exc = _read_unit_bytes(path)
@@ -301,13 +340,16 @@ def _read_archived_unit(kind, path, unit_errors, cache, key):
         return records
 
     # A bundle is opened ONCE: hashed from this fd, then decompressed from the
-    # same fd, so a rename-replacement of the path cannot slip in between.
+    # same fd, so a rename-replacement of the path cannot slip in between. A
+    # twin is handled the same way: hashed and read from one fd of its own.
+    is_zst = path.name.endswith(".tar.zst")
+    twin = archive_iter.twin_of(path)
     try:
         fh = open(path, "rb")
     except OSError as exc:
         archive_iter._note(unit_errors, path, exc)
         return []
-    with fh:
+    with fh, contextlib.ExitStack() as stack:
         try:
             digest = hashlib.sha256()
             for chunk in iter(lambda: fh.read(1 << 20), b""):
@@ -316,16 +358,55 @@ def _read_archived_unit(kind, path, unit_errors, cache, key):
         except OSError as exc:
             archive_iter._note(unit_errors, path, exc)
             return []
+        twin_fh = None
+        twin_vouched = False
+        if twin is not None:
+            try:
+                twin_fh = stack.enter_context(open(twin, "rb"))
+            except FileNotFoundError:
+                # No twin: a standalone .tar.gz, read and cached as before —
+                # unless this scan read one, which has since vanished.
+                if twin in zst_fingerprints:
+                    archive_iter._note(unit_errors, twin,
+                                       _twin_changed_note(path))
+            except OSError as exc:
+                archive_iter._note(unit_errors, twin, exc)
+            if twin_fh is not None:
+                try:
+                    alone = hashlib.sha256()
+                    digest.update(b"\0twin\0")
+                    for chunk in iter(lambda: twin_fh.read(1 << 20), b""):
+                        digest.update(chunk)
+                        alone.update(chunk)
+                    twin_fh.seek(0)
+                except OSError as exc:
+                    archive_iter._note(unit_errors, twin, exc)
+                else:
+                    twin_vouched = (alone.hexdigest()
+                                    == zst_fingerprints.get(twin))
+                    if not twin_vouched:
+                        archive_iter._note(unit_errors, twin,
+                                           _twin_changed_note(path))
         sha = digest.hexdigest()
-        records = cache.lookup(key, sha)
-        if records is not None:
-            return records
+        if not unit_errors:
+            records = cache.lookup(key, sha)
+            if records is not None:
+                if is_zst:
+                    zst_fingerprints[path] = sha
+                return records
+        exclude = None
+        if twin_vouched:
+            exclude = archive_iter.delivered_member_keys(
+                twin, twin_fh, errors=unit_errors)
         records = []
         for name, text in archive_iter.iter_archive_file(path, fh,
-                                                         errors=unit_errors):
+                                                         errors=unit_errors,
+                                                         exclude=exclude):
             records.extend(_member_records(name, text))
     if not unit_errors:
         cache.store(key, sha, records)
+        if is_zst:
+            zst_fingerprints[path] = sha
     return records
 
 
@@ -367,10 +448,12 @@ def _iter_trail_frontmatter_records(unreadable=None, scan_errors=None):
                 meta = _parse_task_meta(_decode_task_bytes(data))
                 if meta is not None:
                     records = _owner_records(path.name, meta, False)
-                    cache.store(key, sha, records)
+                    if records is not None:
+                        cache.store(key, sha, records)
         if records is None:
-            # Unreadable or no frontmatter mapping: never cached, so it is
-            # reported on every scan (see `_iter_active_task_frontmatter`).
+            # Unreadable, no frontmatter mapping, or an `artifacts` value that
+            # is not a list: never cached, so it is reported on every scan
+            # (see `_iter_active_task_frontmatter`).
             if unreadable is not None and parse_task_filename(path.name)[0]:
                 unreadable.append(path.name)
             continue
@@ -378,11 +461,15 @@ def _iter_trail_frontmatter_records(unreadable=None, scan_errors=None):
             yield _trail_info(record)
 
     archived_dir = tasks / "archived"
+    # Scan-local: the .tar.zst units this scan read cleanly, so a .tar.gz
+    # twin unit later in the scan can prove its twin is unchanged.
+    zst_fingerprints: dict = {}
     for kind, path in archive_iter.archived_markdown_sources(
             archived_dir, errors=scan_errors):
         unit_errors: list = []
         key = "archived:" + path.relative_to(archived_dir).as_posix()
-        records = _read_archived_unit(kind, path, unit_errors, cache, key)
+        records = _read_archived_unit(kind, path, unit_errors, cache, key,
+                                      zst_fingerprints)
         _forward_errors(unit_errors, scan_errors)
         for record in records:
             yield _trail_info(record)

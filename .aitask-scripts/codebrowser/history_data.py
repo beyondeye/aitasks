@@ -17,7 +17,10 @@ from typing import Iterable, List, Optional, Tuple
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 
 from task_yaml import parse_frontmatter
-from archive_iter import iter_all_archived_markdown, iter_archived_frontmatter, iter_all_archived_tar_files
+from archive_iter import (archived_task_id, first_per_task_id,
+                          iter_all_archived_markdown,
+                          iter_all_archived_tar_files,
+                          parse_archived_frontmatter)
 
 
 @dataclass
@@ -60,8 +63,7 @@ def _extract_metadata(text: str) -> Optional[dict]:
 
 def _extract_task_id_from_filename(filename: str) -> Optional[str]:
     """Extract task ID from filename like t219_foo.md or t401_1_bar.md."""
-    m = re.match(r"t(\d+(?:_\d+)?)_", filename)
-    return m.group(1) if m else None
+    return archived_task_id(filename)
 
 
 def _extract_name_from_filename(filename: str) -> str:
@@ -223,7 +225,16 @@ def load_task_index_progressive(
 
     tasks: List[CompletedTask] = []
     buffer: list = []
-    for filename, metadata in iter_archived_frontmatter(archived_dir, _extract_metadata):
+    # One record per task id: the archive iterator yields one entry per
+    # filename, so a renamed task with copies in both bundles of a twin pair
+    # would otherwise get two rows. Deduplicated BEFORE parsing, so an
+    # unparseable authoritative copy drops the task rather than letting a stale
+    # copy stand in for it (the by-id lookup reads that same copy).
+    for filename, text in first_per_task_id(
+            iter_all_archived_markdown(archived_dir)):
+        metadata = parse_archived_frontmatter(filename, text, _extract_metadata)
+        if metadata is None:
+            continue
         tid = _extract_task_id_from_filename(filename)
         if tid is not None:
             buffer.append((tid, metadata, filename))

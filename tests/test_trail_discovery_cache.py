@@ -388,6 +388,183 @@ class FaultyUnitTests(_StubbedBlobs):
         self.assertEqual(unreadable, ["t41_broken.md"])
 
 
+def _write_gz(path, files):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(path, "w:gz") as tf:
+        for member, text in files.items():
+            data = text.encode("utf-8")
+            info = tarfile.TarInfo(member)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+
+
+class TwinUnitTests(_StubbedBlobs):
+    """A ``.tar.gz`` unit with a ``.tar.zst`` twin follows the twin read rule:
+    its owners the twin does not hold are discovered, a member the twin
+    delivered comes from the twin, and the exclusion (and the cache entry) is
+    used only when the twin still holds the bytes this scan read cleanly."""
+
+    def setUp(self):
+        super().setUp()
+        self.zst = self.archived / "_b0" / "old0.tar.zst"
+        self.gz = self.archived / "_b0" / "old0.tar.gz"
+        self.zst_files = {"t1_z.md": _task_text(["art:z"]),
+                          "t3_shared.md": _task_text(["art:s_new"])}
+        _write_bundle(self.zst, self.zst_files)
+        _write_gz(self.gz, {"t2_g.md": _task_text(["art:g"]),
+                            "t3_shared.md": _task_text(["art:s_old"])})
+        self.delivered_reads = 0
+        real = archive_iter.delivered_member_keys
+
+        def counting(*a, **kw):
+            self.delivered_reads += 1
+            return real(*a, **kw)
+
+        p = patch.object(archive_iter, "delivered_member_keys", counting)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def _replace_zst(self, files):
+        tmp = self.zst.with_name("replacement.tmp")
+        _write_bundle(tmp, files)
+        os.replace(tmp, self.zst)
+
+    def _hooked(self, files):
+        """``archived_markdown_sources`` that replaces the .tar.zst twin just
+        before it yields the .tar.gz unit — after the twin's own read."""
+        real = archive_iter.archived_markdown_sources
+
+        def sources(*a, **kw):
+            for kind, path in real(*a, **kw):
+                # The scan yields cwd-relative paths.
+                if Path(path).resolve() == self.gz.resolve():
+                    self._replace_zst(files)
+                    fired.append(path)
+                yield kind, path
+
+        fired = self.hook_fired = []
+
+        return patch.object(archive_iter, "archived_markdown_sources", sources)
+
+    def test_gz_only_owner_found_and_a_shared_member_comes_from_the_zst(self):
+        errs: list = []
+        found, _ = self.scan(scan_errors=errs)
+        self.assertEqual(errs, [])
+        self.assertEqual(set(found), {"art:z", "art:g", "art:s_new"})
+        self.assertEqual(found["art:g"][0], "2")
+        self.assertIn("archived:_b0/old0.tar.gz", self.owner_entries())
+
+    def test_a_twin_rewrite_is_a_cache_miss_for_the_gz_unit(self):
+        """Red fixture for the combined cache key: after a warm scan, the twin
+        is rewritten to also hold the gz unit's member, with other artifacts.
+        A key over the gz unit's bytes alone would serve the stale record."""
+        self.scan()
+        self._replace_zst({**self.zst_files,
+                           "t2_g.md": _task_text(["art:g_new"])})
+        errs: list = []
+        found, _ = self.scan(scan_errors=errs)
+        self.assertEqual(errs, [])
+        self.assertIn("art:g_new", found)
+        self.assertNotIn("art:g", found)
+
+    def test_unreadable_twin_hides_nothing_and_is_never_cached(self):
+        self.zst.write_bytes(b"not zstd at all")
+        for _ in range(2):
+            errs: list = []
+            found, _ = self.scan(scan_errors=errs)
+            self.assertIn("art:g", found)
+            self.assertIn("old0.tar.zst", " ".join(errs))
+            self.assertNotIn("archived:_b0/old0.tar.gz", self.owner_entries())
+
+    def test_a_malformed_artifacts_value_is_reported_and_skipped(self):
+        """A gz-only member whose valid YAML sets ``artifacts: 1`` beside a
+        healthy gz-only owner: the scan neither aborts nor drops the healthy
+        owners, names the member on every diagnostic scan, and never caches
+        the unit."""
+        _write_gz(self.gz, {"t2_g.md": _task_text(["art:g"]),
+                            "t3_shared.md": _task_text(["art:s_old"]),
+                            "t4_bad.md": "---\nstatus: Done\nartifacts: 1\n"
+                                         "---\nbody\n"})
+        self.scan()                                  # best-effort, no list
+        for _ in range(2):
+            errs: list = []
+            found, _ = self.scan(scan_errors=errs)
+            self.assertEqual(set(found), {"art:z", "art:g", "art:s_new"})
+            self.assertEqual(errs, ["t4_bad.md: artifacts is not a list"])
+            self.assertNotIn("archived:_b0/old0.tar.gz", self.owner_entries())
+            self.assertIn("archived:_b0/old0.tar.zst", self.owner_entries())
+
+    def test_a_malformed_active_artifacts_value_is_unreadable(self):
+        for value in ("1", "false", "0", '""'):
+            with self.subTest(value=value):
+                self.write("t40_bad.md",
+                           f"---\nstatus: Ready\nartifacts: {value}\n---\nx\n")
+                for _ in range(2):                   # cold, then warm
+                    found, unreadable = self.scan()
+                    self.assertEqual(unreadable, ["t40_bad.md"])
+                    self.assertIn("art:z", found)
+                    self.assertNotIn("active:t40_bad.md", self.owner_entries())
+
+    def test_falsy_non_list_archived_artifacts_are_reported(self):
+        for value in ("false", "0", '""'):
+            with self.subTest(value=value):
+                _write_gz(self.gz, {"t2_g.md": _task_text(["art:g"]),
+                                    "t4_bad.md": "---\nstatus: Done\n"
+                                                 f"artifacts: {value}\n---\n"})
+                for _ in range(2):                   # cold, then warm
+                    errs: list = []
+                    found, _ = self.scan(scan_errors=errs)
+                    self.assertIn("art:g", found)
+                    self.assertEqual(errs,
+                                     ["t4_bad.md: artifacts is not a list"])
+                    self.assertNotIn("archived:_b0/old0.tar.gz",
+                                     self.owner_entries())
+
+    def test_missing_null_and_empty_artifacts_mean_no_owners(self):
+        for i, line in enumerate(("", "artifacts:\n", "artifacts: []\n")):
+            with self.subTest(line=line):
+                name = f"t4{i}_none.md"
+                self.write(name, f"---\nstatus: Ready\n{line}---\nx\n")
+                found, unreadable = self.scan()
+                self.assertEqual(unreadable, [])
+                self.assertIn("active:" + name, self.owner_entries())
+
+    def test_an_unchanged_warm_twin_is_served_from_the_cache(self):
+        """The fingerprint must be recorded on a clean zst CACHE HIT too: a
+        warm, unchanged scan reports nothing, parses nothing, decompresses
+        nothing, and still excludes the shared member's stale gz copy."""
+        cold = self.scan()
+        self.reset_counts()
+        self.delivered_reads = 0
+        errs: list = []
+        warm = self.scan(scan_errors=errs)
+        self.assertEqual(warm, cold)
+        self.assertEqual(set(warm[0]), {"art:z", "art:g", "art:s_new"})
+        self.assertEqual(errs, [])
+        self.assertEqual((self.parses, self.decompressions), (0, 0))
+        self.assertEqual(self.delivered_reads, 0)
+
+    def _assert_replaced_between_reads(self):
+        errs: list = []
+        with self._hooked({**self.zst_files,
+                           "t2_g.md": _task_text(["art:g"])}):
+            found, _ = self.scan(scan_errors=errs)
+        self.assertEqual(len(self.hook_fired), 1)   # the replacement happened
+        self.assertIn("art:g", found)          # never lost
+        self.assertIn("art:z", found)
+        self.assertIn("old0.tar.zst: changed or unread during the scan",
+                      " ".join(errs))
+        self.assertNotIn("archived:_b0/old0.tar.gz", self.owner_entries())
+
+    def test_twin_replaced_between_reads_cold(self):
+        self._assert_replaced_between_reads()
+
+    def test_twin_replaced_between_reads_warm(self):
+        self.scan()                            # both units cached
+        self.assertIn("archived:_b0/old0.tar.gz", self.owner_entries())
+        self._assert_replaced_between_reads()
+
+
 class _DocBase(_Base):
     """A provable legacy layout (``.git`` dir in cwd) with a fake store."""
 

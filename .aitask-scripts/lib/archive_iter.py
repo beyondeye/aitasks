@@ -22,6 +22,29 @@ second, and its result does not say which. A caller for which the SOURCE of the
 copy matters (``trail_task_states``: a task known only from a bundle is treated
 differently from a loose one) uses ``find_bundled_markdown_by_id``, which reads
 bundles only.
+
+The archive read rule is the one ``lib/archive_utils.sh`` implements for the
+shell readers. Every archive that exists is read: each numbered
+``_bD/oldN.tar.zst`` with its ``_bD/oldN.tar.gz`` twin, then ``old.tar.zst``
+and ``old.tar.gz``.
+
+- A lookup returns the first match in that order, so the ``.tar.zst`` copy of
+  a file wins when both twins hold it.
+- An iteration reads both twins, but skips a ``.tar.gz`` member that the
+  ``.tar.zst`` twin also holds. The comparison key is the member name with
+  every leading ``./`` stripped (``_member_key``).
+- A ``.tar.zst`` member hides its ``.tar.gz`` copy only when the ``.tar.zst``
+  copy was read in full (a "delivered" key). A truncated or unreadable member,
+  or an unreadable ``.tar.zst`` twin, hides nothing. A failed read therefore
+  never hides a readable ``.tar.gz`` copy, and it is still reported through
+  ``errors``. (A consumer of ``archived_markdown_sources`` units that reads a
+  ``.tar.gz`` unit without the exclusion, as trail discovery does for a twin it
+  cannot vouch for, can see a file twice, never lose it.)
+
+The iterators deduplicate by member key, exactly like the shell
+``iter_all_archived_files``. A renamed record (one task id under different
+filenames in the two twins) is yielded once per filename. A consumer that
+counts TASKS rather than files applies ``first_per_task_id``.
 """
 
 import fnmatch
@@ -36,6 +59,55 @@ from typing import Iterable, NamedTuple, Tuple
 #: A task file name (``t42_x.md``, ``t42_3_x.md``) — only these are reported
 #: when their frontmatter does not parse; any other ``.md`` is not a task.
 _TASK_NAME_RE = re.compile(r"t\d+(?:_\d+)?_")
+
+#: The task id of a task file name: ``t42_x.md`` -> ``42``, ``t42_3_x.md`` ->
+#: ``42_3``.
+_TASK_ID_RE = re.compile(r"t(\d+(?:_\d+)?)_")
+
+
+def archived_task_id(name: str) -> str | None:
+    """The task id of a task file name (``"200"``, ``"200_1"``), or ``None``
+    for a name that is not a task file. Only the basename is read."""
+    m = _TASK_ID_RE.match(os.path.basename(name))
+    return m.group(1) if m else None
+
+
+def first_per_task_id(entries: Iterable[Tuple[str, object]]):
+    """Yield ``(name, payload)`` from ``entries``, keeping only the FIRST entry
+    for each task id (``archived_task_id``). A name that is not a task file is
+    passed through unchanged. Lazy, and it keeps only the ids it has seen.
+
+    For a consumer that counts tasks rather than files. Over
+    ``iter_all_archived_markdown`` — loose files, then the numbered
+    ``.tar.zst`` bundles, then the ``.tar.gz`` ones — the first entry is the
+    copy ``find_archived_markdown_by_id`` reads, for every record held in its
+    own bundle (``archive_path_for_id``), which is the only place a writer puts
+    one. A copy held in another task's bundle can come first; no writer
+    produces one. Identity is the id in the name, never the text."""
+    seen: set = set()
+    for name, payload in entries:
+        tid = archived_task_id(name)
+        if tid is not None:
+            if tid in seen:
+                continue
+            seen.add(tid)
+        yield name, payload
+
+
+def _member_key(name: str) -> str:
+    """The comparison key of a tar member: its name with every leading ``./``
+    stripped — the key of the shell ``_archive_members_unique``."""
+    while name.startswith("./"):
+        name = name[2:]
+    return name
+
+
+def twin_of(archive: Path) -> Path | None:
+    """The ``.tar.zst`` at the same path as a ``.tar.gz`` bundle, else ``None``.
+    Existence is not checked."""
+    if archive.name.endswith(".tar.gz"):
+        return archive.with_name(archive.name[:-len(".tar.gz")] + ".tar.zst")
+    return None
 
 
 def _decode_replace(data: bytes) -> str:
@@ -189,11 +261,13 @@ def find_bundled_markdown_by_id(
 ) -> Tuple[str, str] | None:
     """Return ``(filename, text)`` for one task ID found in an archive BUNDLE.
 
-    The bundle half of :func:`find_archived_markdown_by_id`, and nothing else:
-    the numbered bundle for the parent ID (``.tar.zst``, then ``.tar.gz``), then
-    legacy ``old.tar.*``. It never reads a loose file, so a hit is a bundle hit
-    by construction — which the combined lookup cannot say, because it returns
-    the same ``(basename, text)`` shape for a loose copy and a bundled one.
+    The bundle half of :func:`find_archived_markdown_by_id`, and nothing else.
+    It searches, one archive at a time and first match wins: the numbered
+    bundle for the parent ID (``.tar.zst``, then the ``.tar.gz`` at the same
+    path), then the legacy ``old.tar.zst``, then ``old.tar.gz``. It never reads
+    a loose file, so a hit is a bundle hit by construction — which the combined
+    lookup cannot say, because it returns the same ``(basename, text)`` shape
+    for a loose copy and a bundled one.
 
     Same ``errors`` contract: ``None`` with ``errors`` still empty means the
     task is in no bundle; with ``errors`` non-empty the lookup could not rule
@@ -207,7 +281,12 @@ def find_bundled_markdown_by_id(
 
     decode = _keep_bytes if raw else _decode_replace
     zst_path = archive_path_for_id(parent_id, archived_dir)
-    archive_paths = [zst_path, zst_path.with_suffix("").with_suffix(".tar.gz")]
+    # The twin read rule's exclusion is a no-op for a lookup: an id still
+    # unfound after its .tar.zst was read has no member there whose key a
+    # .tar.gz member matching that id could share. So each archive is read
+    # plainly, in order.
+    archive_paths = [zst_path, zst_path.with_suffix("").with_suffix(".tar.gz"),
+                     *_legacy_archive_paths(archived_dir)]
     for archive_path in archive_paths:
         if not _checked_exists(archive_path, errors):
             continue
@@ -216,9 +295,7 @@ def find_bundled_markdown_by_id(
                                              decode=decode))
         if found:
             return found
-
-    return _find_in_archive_iter(
-        normalized, _iter_legacy(archived_dir, errors, decode))
+    return None
 
 
 class BundledLookup(NamedTuple):
@@ -242,10 +319,12 @@ def find_bundled_markdown_by_ids(
 
     Same per-id answer and precedence — the numbered bundle of the id's parent
     (``.tar.zst``, then ``.tar.gz`` for an id the ``.tar.zst`` lacked), then
-    legacy ``old.tar.*`` — but ids that share a bundle share one read, which
-    stops as soon as all of them are found. A failure is charged to the ids
-    still unfound when it happened, so one bad bundle never taints an id
-    another bundle answered.
+    ``old.tar.zst``, then ``old.tar.gz`` — but ids that share a bundle share one
+    read, which stops as soon as all of them are found. A failure is charged to
+    the ids still unfound when it happened, so one bad bundle never taints an
+    id another bundle answered. Every archive is its own source for that
+    reason: a failure of a preferred archive stays charged to an id that a
+    later one then answers, exactly as the single lookup reports it.
     """
     decode = _keep_bytes if raw else _decode_replace
     found: dict = {}
@@ -297,22 +376,66 @@ def find_bundled_markdown_by_ids(
         remaining = scan(single(zst.with_suffix("").with_suffix(".tar.gz")),
                          remaining)
         unfound += remaining
-    scan(lambda failures: _iter_legacy(archived_dir, failures, decode), unfound)
+    for legacy in _legacy_archive_paths(archived_dir):
+        unfound = scan(single(legacy), unfound)
     return BundledLookup(found, {t: e for t, e in errors.items() if e})
 
 
 def _numbered_archive_paths(archived_dir: Path, errors) -> list:
-    """The numbered bundles in read order: every ``.tar.zst``, then each
-    ``.tar.gz`` that has no ``.tar.zst`` counterpart."""
-    # Primary: .tar.zst
-    zst_archives = checked_glob(archived_dir, "_b*/old*.tar.zst", errors)
-    # Fallback: .tar.gz (only those without a .tar.zst counterpart)
-    gz_archives = checked_glob(archived_dir, "_b*/old*.tar.gz", errors)
-    seen_stems = {archive.with_suffix("").with_suffix("")  # strip .tar.zst
-                  for archive in zst_archives}
-    return zst_archives + [
-        archive for archive in gz_archives
-        if archive.with_suffix("").with_suffix("") not in seen_stems]
+    """The numbered bundles in read order: every ``.tar.zst``, then every
+    ``.tar.gz``, a ``.tar.gz`` twin included (the numbered order of the shell
+    ``_all_archive_paths``)."""
+    return (checked_glob(archived_dir, "_b*/old*.tar.zst", errors)
+            + checked_glob(archived_dir, "_b*/old*.tar.gz", errors))
+
+
+def _legacy_archive_paths(archived_dir: Path) -> list:
+    """The legacy archives in read order. Paths only: each caller checks
+    existence with ``_checked_exists``."""
+    return [archived_dir / "old.tar.zst", archived_dir / "old.tar.gz"]
+
+
+class _TwinReader:
+    """Reads a sequence of bundles by the twin read rule (module docstring).
+
+    ``held`` maps each ``.tar.zst`` read so far to the member keys it
+    DELIVERED (read in full). A ``.tar.gz`` is read excluding exactly those
+    keys of its twin. The twin is never read a second time, so a twin replaced
+    after its read cannot hide a member this scan did not deliver. A twin that
+    exists but was not read here (it appeared after the listing) hides nothing,
+    and is reported."""
+
+    def __init__(self, errors):
+        self.errors = errors
+        self.held: dict = {}
+
+    def read(self, archive: Path) -> Iterable[Tuple[str, str]]:
+        if archive.name.endswith(".tar.zst"):
+            delivered: set = set()
+            self.held[archive] = delivered
+            yield from _iter_single_archive(archive, errors=self.errors,
+                                            delivered=delivered)
+            return
+        twin = twin_of(archive)
+        exclude = None
+        if twin is not None:
+            if twin in self.held:
+                exclude = self.held[twin]
+            elif _checked_exists(twin, self.errors):
+                _note(self.errors, twin,
+                      f"appeared during the scan; {archive.name} read "
+                      "without exclusion")
+        yield from _iter_single_archive(archive, errors=self.errors,
+                                        exclude=exclude)
+
+
+def _read_bundles(archives: Iterable[Path],
+                  errors) -> Iterable[Tuple[str, str]]:
+    """Yield the ``.md`` files of ``archives``, in order, by the twin read
+    rule (see ``_TwinReader``)."""
+    reader = _TwinReader(errors)
+    for archive in archives:
+        yield from reader.read(archive)
 
 
 def iter_numbered_archives(
@@ -320,9 +443,11 @@ def iter_numbered_archives(
     *,
     errors: list | None = None,
 ) -> Iterable[Tuple[str, str]]:
-    """Yield (filename, text_content) from all numbered archives."""
-    for archive in _numbered_archive_paths(archived_dir, errors):
-        yield from _iter_single_archive(archive, errors=errors)
+    """Yield (filename, text_content) from all numbered archives, by the twin
+    read rule: every ``.tar.zst``, then every ``.tar.gz`` without the members
+    its ``.tar.zst`` twin delivered."""
+    yield from _read_bundles(_numbered_archive_paths(archived_dir, errors),
+                             errors)
 
 
 def iter_legacy_archive(
@@ -330,17 +455,12 @@ def iter_legacy_archive(
     *,
     errors: list | None = None,
 ) -> Iterable[Tuple[str, str]]:
-    """Yield (filename, text_content) from legacy old.tar.zst/old.tar.gz if it exists."""
-    return _iter_legacy(archived_dir, errors, _decode_replace)
-
-
-def _iter_legacy(archived_dir: Path, errors, decode) -> Iterable[Tuple[str, str]]:
-    zst_path = archived_dir / "old.tar.zst"
-    gz_path = archived_dir / "old.tar.gz"
-    if _checked_exists(zst_path, errors):
-        yield from _iter_single_archive(zst_path, errors=errors, decode=decode)
-    elif _checked_exists(gz_path, errors):
-        yield from _iter_single_archive(gz_path, errors=errors, decode=decode)
+    """Yield (filename, text_content) from the legacy ``old.tar.zst`` and
+    ``old.tar.gz``, those that exist, by the twin read rule: an ``old.tar.gz``
+    member that ``old.tar.zst`` delivered is skipped."""
+    archives = [path for path in _legacy_archive_paths(archived_dir)
+                if _checked_exists(path, errors)]
+    yield from _read_bundles(archives, errors)
 
 
 def iter_all_archived_tar_files(
@@ -364,15 +484,20 @@ def archived_markdown_sources(
 
     Each unit is ``("loose", <file>)`` or ``("bundle", <archive>)``: loose
     parent files (child names at the top level are skipped), loose child files
-    in subdirectories, then the numbered bundles (``_numbered_archive_paths``).
-    The legacy ``old.tar.*`` is not a unit. Lazy on purpose: each directory is
-    listed only when the previous units have been consumed, so a consumer that
-    reads every unit as it arrives reports listing and read failures in the
-    same interleaving as the reader itself.
+    in subdirectories, then the numbered bundles (``_numbered_archive_paths``:
+    every ``.tar.zst``, then every ``.tar.gz``, twins included). The legacy
+    ``old.tar.*`` is not a unit. Lazy on purpose: each directory is listed only
+    when the previous units have been consumed, so a consumer that reads every
+    unit as it arrives reports listing and read failures in the same
+    interleaving as the reader itself.
 
     A consumer reads a ``"loose"`` unit with ``read_loose_markdown`` and a
     ``"bundle"`` unit with ``iter_archive_file``. Trail discovery reads them one
-    at a time so it can key a cache on each unit's bytes (t2173_1)."""
+    at a time so it can key a cache on each unit's bytes (t2173_1). A
+    ``.tar.gz`` unit whose ``twin_of`` exists can hold copies its twin also
+    holds, so its consumer applies the exclusion rule itself (trail discovery,
+    through ``iter_archive_file``'s ``exclude``) or ranks the copies
+    (sitrep)."""
     if errors is not None or archived_dir.exists():
         # Loose parent tasks
         for path in checked_glob(archived_dir, "t*_*.md", errors):
@@ -403,12 +528,14 @@ def iter_all_archived_markdown(
 ) -> Iterable[Tuple[str, str]]:
     """Yield (filename, text_content) from loose files + numbered archives.
 
-    Scans in order: loose parent files, loose child files (in subdirs),
-    then numbered tar.gz archives. Does NOT scan legacy old.tar.gz.
+    Scans in order: loose parent files, loose child files (in subdirs), then
+    the numbered bundles by the twin read rule (as ``iter_numbered_archives``).
+    Does NOT scan the legacy ``old.tar.*``.
     """
+    reader = _TwinReader(errors)
     for kind, path in archived_markdown_sources(archived_dir, errors=errors):
         if kind == "bundle":
-            yield from _iter_single_archive(path, errors=errors)
+            yield from reader.read(path)
             continue
         text = read_loose_markdown(path, errors)
         if text is not None:
@@ -481,6 +608,7 @@ def iter_archive_file(
     fileobj=None,
     *,
     errors: list | None = None,
+    exclude=None,
 ) -> Iterable[Tuple[str, str]]:
     """Yield (filename, text_content) for the .md files of one bundle.
 
@@ -489,8 +617,30 @@ def iter_archive_file(
     hashed those same bytes reads exactly what it hashed (a rename-replacement
     of the path in between cannot slip in). ``archive_path`` still selects the
     format by suffix and names the bundle in every ``errors`` note. Same
-    failure contract as the readers above."""
-    return _iter_single_archive(archive_path, errors=errors, fileobj=fileobj)
+    failure contract as the readers above.
+
+    ``exclude`` is a set of member keys (``_member_key``) to skip: for a
+    ``.tar.gz`` twin unit, the keys its ``.tar.zst`` twin delivered
+    (``delivered_member_keys``)."""
+    return _iter_single_archive(archive_path, errors=errors, fileobj=fileobj,
+                                exclude=exclude)
+
+
+def delivered_member_keys(
+    archive_path: Path,
+    fileobj=None,
+    *,
+    errors: list | None = None,
+) -> set:
+    """The member keys (``_member_key``) of the ``.md`` files of one bundle
+    that were READ IN FULL — the keys that may hide a ``.tar.gz`` twin's copy.
+    A member whose read failed is not in the set. Same ``fileobj`` and failure
+    contract as ``iter_archive_file``."""
+    delivered: set = set()
+    for _entry in _iter_single_archive(archive_path, errors=errors,
+                                       fileobj=fileobj, delivered=delivered):
+        pass
+    return delivered
 
 
 def _iter_single_archive(
@@ -499,11 +649,18 @@ def _iter_single_archive(
     errors: list | None = None,
     fileobj=None,
     decode=_decode_replace,
+    exclude=None,
+    delivered=None,
 ) -> Iterable[Tuple[str, str]]:
     """Yield (filename, text_content) for .md files in a single archive.
 
     ``decode`` turns each member's bytes into what is yielded (default:
     best-effort UTF-8; ``_keep_bytes`` for the ``raw=True`` lookups).
+
+    ``exclude`` (a set of ``_member_key`` keys) skips those members unread.
+    ``delivered``, when a set, receives the key of every member whose body was
+    read in full — added only AFTER the read succeeded, so a member cut short
+    by a truncated stream is never a delivered key.
 
     With ``errors``, a failure to open or read the archive is reported, and so
     is a non-zero ``zstd`` exit after a complete read: a truncated stream can
@@ -533,10 +690,15 @@ def _iter_single_archive(
                     for member in tf:
                         if not member.isfile() or not member.name.endswith(".md"):
                             continue
+                        key = _member_key(member.name)
+                        if exclude is not None and key in exclude:
+                            continue
                         extracted = tf.extractfile(member)
                         if extracted is None:
                             continue
                         text = decode(extracted.read())
+                        if delivered is not None:
+                            delivered.add(key)
                         yield os.path.basename(member.name), text
                 completed = True
             finally:
@@ -561,10 +723,15 @@ def _iter_single_archive(
                 for member in tf.getmembers():
                     if not member.isfile() or not member.name.endswith(".md"):
                         continue
+                    key = _member_key(member.name)
+                    if exclude is not None and key in exclude:
+                        continue
                     extracted = tf.extractfile(member)
                     if extracted is None:
                         continue
                     text = decode(extracted.read())
+                    if delivered is not None:
+                        delivered.add(key)
                     yield os.path.basename(member.name), text
                 if errors is not None:
                     # The gz twin of the zstd exit check: tarfile takes the

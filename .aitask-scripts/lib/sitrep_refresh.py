@@ -565,9 +565,11 @@ class TaskIndex:
         record -- the one `_lookup` would read. Precedence per task id, the
         same as `find_archived_markdown_by_id` behind the active file: active,
         then a loose archived file, then the id's OWN numbered ``.tar.zst``,
-        then its own ``.tar.gz`` (also when a zst counterpart exists -- direct
-        lookup falls back to it per id), then the legacy ``old.tar.*``. A stale archived copy of an active task, or a copy
-        in some other bundle, is never read as a fold relationship.
+        then its own ``.tar.gz`` (also when a zst counterpart exists --
+        `archived_markdown_sources` yields both twins, and the zst copy ranks
+        first, as in the lookup), then the legacy ``old.tar.*``. A stale
+        archived copy of an active task, or a copy in some other bundle, is
+        never read as a fold relationship.
 
         Any read or parse failure of a task-named record is a scan error --
         malformed YAML, a missing closing delimiter, and a record with no
@@ -629,11 +631,6 @@ class TaskIndex:
                 take(path.name, read_loose_markdown(path, errors), 1, path)
             else:
                 bundle(path)
-        # The .tar.gz bundles archived_markdown_sources leaves out because a
-        # .tar.zst counterpart exists: direct lookup still falls back to them.
-        for gz in checked_glob(archived, "_b*/old*.tar.gz", errors):
-            if gz.with_suffix("").with_suffix(".tar.zst").exists():
-                bundle(gz)
         # rank 4: the legacy old.tar.zst / old.tar.gz.
         for name, text in iter_legacy_archive(archived, errors=errors):
             take(name, text, 4, archived / "old.tar.*")

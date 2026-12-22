@@ -497,5 +497,63 @@ class TestDetectPlatformInfo(unittest.TestCase):
         tmp.cleanup()
 
 
+class TestLoadTaskIndexTwinRecords(unittest.TestCase):
+    """A renamed task with copies in both bundles of a twin pair gets ONE
+    history row, while a task held only in the .tar.gz twin gets its own.
+
+    Bundled records are kept only with a commit anchor (``_merge_chunk`` drops
+    the rest), so the commit maps are supplied: no git repository is needed."""
+
+    def setUp(self):
+        import io
+        import tarfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        b0 = self.root / "aitasks" / "archived" / "_b0"
+        b0.mkdir(parents=True)
+        fm = "---\nstatus: Done\nissue_type: {kind}\n---\nbody\n"
+
+        def tar_bytes(files):
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w") as tf:
+                for name, kind in files.items():
+                    data = fm.format(kind=kind).encode()
+                    info = tarfile.TarInfo(name)
+                    info.size = len(data)
+                    tf.addfile(info, io.BytesIO(data))
+            return buf.getvalue()
+
+        (b0 / "old0.tar.zst").write_bytes(subprocess.run(
+            ["zstd", "-q", "-c"], input=tar_bytes({"t2_old_task.md": "bug"}),
+            capture_output=True, check=True).stdout)
+        with tarfile.open(b0 / "old0.tar.gz", "w:gz") as tf:
+            for name, kind in (("t2_renamed_task.md", "feature"),
+                               ("t7_gzonly.md", "chore")):
+                data = fm.format(kind=kind).encode()
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                tf.addfile(info, io.BytesIO(data))
+
+    def test_one_row_per_task_id(self):
+        import history_data
+        from unittest import mock
+        commits = {"2": ("a" * 40, "2026-03-02T10:00:00+00:00", "feature: x (t2)"),
+                   "7": ("b" * 40, "2026-03-07T10:00:00+00:00", "chore: y (t7)")}
+        with mock.patch.object(history_data, "_build_commit_map",
+                               return_value=commits), \
+                mock.patch.object(history_data, "_build_archive_commit_map",
+                                  return_value={}):
+            index = load_task_index(self.root)
+        ids = [t.task_id for t in index]
+        # Both rows must exist at all, or the count below proves nothing.
+        self.assertIn("2", ids)
+        self.assertIn("7", ids)
+        self.assertEqual(sorted(ids), ["2", "7"])
+        row = next(t for t in index if t.task_id == "2")
+        self.assertEqual(row.name, "old_task")      # the .tar.zst copy
+        self.assertEqual(row.issue_type, "bug")
+
+
 if __name__ == "__main__":
     unittest.main()

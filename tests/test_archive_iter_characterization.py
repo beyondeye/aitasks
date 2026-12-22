@@ -127,6 +127,9 @@ EXPECTED_ALL = [
     ("t200_z.md", _fm("200")),
     ("t1100_t.md", _fm("1100")),
     ("t100_c.md", _fm("100")),
+    # old2.tar.gz is a .tar.gz twin of old2.tar.zst: its member the .tar.zst
+    # does not hold is read too (the twin read rule).
+    ("t200_g.md", _fm("200g")),
 ]
 
 EXPECTED_NUMBERED = EXPECTED_ALL[5:]

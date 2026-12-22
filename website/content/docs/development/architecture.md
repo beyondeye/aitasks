@@ -69,6 +69,8 @@ The functions below and `resolve_task_file` / `resolve_plan_file` in `lib/task_u
 
 It returns the first match, so the `.tar.zst` copy of a file wins when both bundles hold it. An iteration reads both bundles of a pair but skips a file in the `.tar.gz` bundle that the `.tar.zst` bundle also holds, so it reports each file once.
 
+The Python reader, `lib/archive_iter.py`, follows the same rule. A file in a `.tar.zst` bundle hides its `.tar.gz` copy only when the `.tar.zst` copy was read in full, so a file that cannot be read from a damaged `.tar.zst` bundle is still read from its `.tar.gz` copy.
+
 - `scan_max_task_id(task_dir, archived_dir)`: the highest task number across active files, archived loose files and every archive, or `0` when there are none.
 - `search_archived_task(task_num, archived_dir)`: looks a task up by the rule above, starting with the numbered bundle computed from its number. It prints `ARCHIVED_TASK_ARCHIVE:<archive_path>:<match>` or `NOT_FOUND`.
 - `iter_all_archived_files(archived_dir, callback_cmd)`: calls `callback_cmd <archive_path> <filename_in_tar>` once for every file in every archive, by the rule above.
