@@ -780,7 +780,7 @@ modelled on `explore-relay`:
   argv. Its opt-in live check (`RUN_LIVE_RELATIONS=1`) proves that a prompt
   asking for a write, a shell command and an MCP call finds no such tool, and
   that a project hook does not run.
-- The seed `codeagent_config.json` default for both is `claudecode/sonnet5_5`.
+- The seed `codeagent_config.json` default for both is `claudecode/sonnet5_6`.
 - The prompts are framework files, not skills:
   `.aitask-scripts/relations/prompts/relations_analysis.md` and
   `obsolescence_assessment.md`.

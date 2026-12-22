@@ -13,6 +13,9 @@
 #                             [--title <label>] [--cap <n>]
 #                             [--agent-string <s>] [--root <dir>]
 #
+# --agent-string is the trail's generator provenance label; it defaults to
+# DEFAULT_AGENT_STRING from lib/agent_string.sh.
+#
 # --narrative is REQUIRED and carries the skill-authored prose:
 # `problem_statement` and `recommendation_summary` (both required, non-empty),
 # plus an optional `overview`. Any other key is refused by name -- the trail
@@ -47,7 +50,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/aitask_path.sh"
 # shellcheck source=lib/python_resolve.sh disable=SC1091
 source "$SCRIPT_DIR/lib/python_resolve.sh"
+# shellcheck source=lib/agent_string.sh disable=SC1091
+source "$SCRIPT_DIR/lib/agent_string.sh"
 
 PYTHON="$(require_ait_python)"
 
-exec "$PYTHON" "$SCRIPT_DIR/lib/roadmap_run.py" "$@"
+# The trail's provenance label defaults to the framework's hardcoded fallback
+# agent string. It is injected BEFORE "$@" on purpose: argparse keeps the last
+# value of a repeated option, so a caller's own --agent-string still wins.
+exec "$PYTHON" "$SCRIPT_DIR/lib/roadmap_run.py" \
+    --agent-string "$DEFAULT_AGENT_STRING" "$@"

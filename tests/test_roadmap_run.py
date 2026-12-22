@@ -361,8 +361,25 @@ class NowForwardingTests(_RunHarness):
         rr.col.collect_population = recorder
         with self.assertRaises(_StopAtAdmission):
             rr.run(self.tmp, _narrative(self.tmp), "owner",
-                   os.path.join(self.tmp, "out.json"), now=NOW)
+                   os.path.join(self.tmp, "out.json"),
+                   agent_string="claudecode/test", now=NOW)
         self.assertEqual(seen, [NOW])
+
+
+class AgentStringArgTests(unittest.TestCase):
+    """The provenance label has no literal default here: the wrapper
+    (aitask_backlog_roadmap.sh) injects DEFAULT_AGENT_STRING ahead of the
+    caller's argv, and relies on argparse keeping the LAST value."""
+
+    BASE = ["--narrative", "n.json", "--owner", "t1", "--out", "o.json"]
+
+    def test_agent_string_required_and_last_wins(self):
+        with self.assertRaises(SystemExit):
+            rr.build_parser().parse_args(self.BASE)
+        args = rr.build_parser().parse_args(
+            ["--agent-string", "claudecode/injected", *self.BASE,
+             "--agent-string", "claudecode/caller"])
+        self.assertEqual(args.agent_string, "claudecode/caller")
 
 
 if __name__ == "__main__":

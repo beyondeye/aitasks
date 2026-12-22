@@ -57,6 +57,22 @@
       "fable5_1": {
         "by": "fable5_2",
         "source": "record-supersession 2026-11-10"
+      },
+      "opus5_5": {
+        "by": "opus5_6",
+        "source": "promote-config 2026-12-22"
+      },
+      "opus5_5_1m": {
+        "by": "opus5_6_1m",
+        "source": "promote-config 2026-12-22 (_1m sibling)"
+      },
+      "sonnet5_5": {
+        "by": "sonnet5_6",
+        "source": "promote-config 2026-12-22"
+      },
+      "sonnet5_5_1m": {
+        "by": "sonnet5_6_1m",
+        "source": "promote-config 2026-12-22 (_1m sibling)"
       }
     },
     "codex": {

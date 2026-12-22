@@ -50,21 +50,21 @@ Each operation maps to a different use case with its own default model:
 
 | Operation | Description | Default |
 |-----------|-------------|---------|
-| `pick` | Picking and implementing tasks | `claudecode/opus5_5` |
-| `explain` | Explaining or documenting code | `claudecode/sonnet5_5` |
-| `explore` | Exploring the codebase | `claudecode/opus5_5` |
-| `explore-relay` | Chat-relayed exploration for bug-report intake (Claude Code only) | `claudecode/opus5_5` |
-| `work-report` | Drafting a manager-facing work report from board columns | `claudecode/sonnet5_5` |
-| `trail` | Creating, refreshing, and showing implementation trails | `claudecode/opus5_5` |
-| `batch-review` | Batch code review | `claudecode/sonnet5_5` |
-| `qa` | Test coverage analysis | `claudecode/sonnet5_5` |
+| `pick` | Picking and implementing tasks | `claudecode/opus5_6` |
+| `explain` | Explaining or documenting code | `claudecode/sonnet5_6` |
+| `explore` | Exploring the codebase | `claudecode/opus5_6` |
+| `explore-relay` | Chat-relayed exploration for bug-report intake (Claude Code only) | `claudecode/opus5_6` |
+| `work-report` | Drafting a manager-facing work report from board columns | `claudecode/sonnet5_6` |
+| `trail` | Creating, refreshing, and showing implementation trails | `claudecode/opus5_6` |
+| `batch-review` | Batch code review | `claudecode/sonnet5_6` |
+| `qa` | Test coverage analysis | `claudecode/sonnet5_6` |
 | `shadow` | Advisory companion agent for a followed session | `codex/gpt6_2_sol` |
 | `discuss` | Advisory discussion of brainstorm proposals (compare, explain, question, risk-check) | `codex/gpt6_2_sol` |
-| `sitrep` | The repository's sitrep steward, opened by `ait sitrep` | `claudecode/opus5_5` |
-| `relations` | Background task-relations analysis, run headless and read-only by the relations worker (Claude Code only) | `claudecode/sonnet5_5` |
-| `obsolescence` | Reserved for the backlog obsolescence assessment of the task-relations layer (Claude Code only) | `claudecode/sonnet5_5` |
-| `learn` | Learning a new skill from source material | `claudecode/opus5_5` |
-| `raw` | Direct/ad-hoc invocations (passthrough) | `claudecode/sonnet5_5` |
+| `sitrep` | The repository's sitrep steward, opened by `ait sitrep` | `claudecode/opus5_6` |
+| `relations` | Background task-relations analysis, run headless and read-only by the relations worker (Claude Code only) | `claudecode/sonnet5_6` |
+| `obsolescence` | Reserved for the backlog obsolescence assessment of the task-relations layer (Claude Code only) | `claudecode/sonnet5_6` |
+| `learn` | Learning a new skill from source material | `claudecode/opus5_6` |
+| `raw` | Direct/ad-hoc invocations (passthrough) | `claudecode/sonnet5_6` |
 
 ### Subcommands
 
@@ -116,10 +116,10 @@ ait codeagent resolve pick
 
 Output:
 ```
-AGENT_STRING:claudecode/opus5_5
+AGENT_STRING:claudecode/opus5_6
 AGENT:claudecode
-MODEL:opus5_5
-CLI_ID:claude-opus-5-5
+MODEL:opus5_6
+CLI_ID:claude-opus-5-6
 BINARY:claude
 MODEL_FLAG:--model
 ```
@@ -190,7 +190,7 @@ The agent/model for each operation is resolved through a 4-level chain (highest 
 1. **`--agent-string` flag** -- CLI override for a single invocation
 2. **Per-user config** -- `aitasks/metadata/codeagent_config.local.json` (gitignored)
 3. **Per-project config** -- `aitasks/metadata/codeagent_config.json` (git-tracked)
-4. **Hardcoded default** -- `claudecode/opus5_5`
+4. **Hardcoded default** -- `claudecode/opus5_6`
 
 #### Project config (`codeagent_config.json`)
 
@@ -199,10 +199,10 @@ Shared across the team, checked into git. Sets the default agent/model for each 
 ```json
 {
   "defaults": {
-    "pick": "claudecode/opus5_5",
-    "explain": "claudecode/sonnet5_5",
-    "batch-review": "claudecode/sonnet5_5",
-    "raw": "claudecode/sonnet5_5"
+    "pick": "claudecode/opus5_6",
+    "explain": "claudecode/sonnet5_6",
+    "batch-review": "claudecode/sonnet5_6",
+    "raw": "claudecode/sonnet5_6"
   }
 }
 ```
@@ -229,7 +229,7 @@ Both config files can be edited directly or through the [Settings TUI](../../tui
 
 At the end of an upgrade, `ait upgrade` checks every key under `defaults` in both config layers:
 
-- An operation whose model is superseded is grouped with the other operations of the same layer that use that model, and you get one question per group: `Your project defaults for pick, explore use claudecode/opus5, which is superseded by claudecode/opus5_5. Switch? [Y/n]`.
+- An operation whose model is superseded is grouped with the other operations of the same layer that use that model, and you get one question per group: `Your project defaults for pick, explore use claudecode/opus5, which is superseded by claudecode/opus5_6. Switch? [Y/n]`.
 - Operations set to a model nothing supersedes are never offered a switch. This holds for framework defaults and custom choices alike; a custom choice whose model has a recorded successor is offered it like any other.
 - The project layer and the per-user layer are asked separately. An accepted project-layer switch is committed (`ait: Update codeagent_config.json`) when the file had no other uncommitted changes; otherwise it is written and left for you to review and commit. The per-user layer is never committed.
 - Answering `n` is remembered for this clone, in the repository's git directory, and that model is not offered again until a different successor is available.

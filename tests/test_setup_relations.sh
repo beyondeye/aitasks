@@ -20,6 +20,8 @@ PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 enter_scratch_cwd
 # shellcheck source=lib/asserts.sh
 . "$PROJECT_DIR/tests/lib/asserts.sh"
+# shellcheck source=lib/codeagent_defaults.sh
+. "$PROJECT_DIR/tests/lib/codeagent_defaults.sh"
 # shellcheck source=lib/framework_copy.sh
 . "$PROJECT_DIR/tests/lib/framework_copy.sh"
 # shellcheck source=../.aitask-scripts/lib/python_resolve.sh
@@ -84,9 +86,26 @@ assert_eq "R2 batch: the key stays absent" "absent" "$(key_of "$P")"
 
 # --- R3: enabled -> RELATIONS:enabled(<agent>, cap <N>/day) ---------------------
 P3="$(new_project r3 "$BASE"$'relations:\n  enabled: true\n  max_jobs_per_day: 7\n')"
-out="$(insetup "$P3" report_relations_state)"
-assert_eq "R3 enabled reports agent and cap" "RELATIONS:enabled(claudecode/sonnet5_5, cap 7/day)" \
+# new_project installs the seed config, so the expected agent is that file's
+# relations default -- derived, never pinned, so a promotion cannot rot it. A
+# sentinel DEFAULT_AGENT_STRING that is NOT that value is injected into the
+# resolve under test, so the assertion cannot pass by falling through to the
+# hardcoded default when the two happen to agree (tests/lib/codeagent_defaults.sh).
+seeded_relations="$(codeagent_config_default relations "$P3/aitasks/metadata/codeagent_config.json")"
+assert_exit_zero "R3 the seed config declares a relations default" test -n "$seeded_relations"
+r3_sentinel="$(codeagent_sentinel_excluding "$P3/aitasks/metadata" "$seeded_relations")"
+assert_exit_zero "R3 a sentinel default distinct from it exists" test -n "$r3_sentinel"
+out="$(DEFAULT_AGENT_STRING="$r3_sentinel" insetup "$P3" report_relations_state)"
+assert_eq "R3 enabled reports agent and cap" "RELATIONS:enabled($seeded_relations, cap 7/day)" \
     "$(line "$out" RELATIONS:)"
+# The same sentinel must surface when the config has no relations key: proves
+# the injected default reaches the resolver, so the check above is not vacuous.
+P3B="$(new_project r3b "$BASE"$'relations:\n  enabled: true\n  max_jobs_per_day: 7\n')"
+jq 'del(.defaults.relations)' "$P3B/aitasks/metadata/codeagent_config.json" > "$P3B/cfg.tmp" \
+    && mv "$P3B/cfg.tmp" "$P3B/aitasks/metadata/codeagent_config.json"
+out="$(DEFAULT_AGENT_STRING="$r3_sentinel" insetup "$P3B" report_relations_state)"
+assert_eq "R3 no relations key: the injected default is reported" \
+    "RELATIONS:enabled($r3_sentinel, cap 7/day)" "$(line "$out" RELATIONS:)"
 
 if command -v script >/dev/null 2>&1 && script --version 2>&1 | grep -q util-linux; then
     # --- R4: tty "y" -> enabled: true, committed ----------------------------------

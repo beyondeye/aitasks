@@ -537,6 +537,16 @@ class ShippedTableTests(unittest.TestCase):
         offers, _ = ms.find_offers("project", self.seed, self.table, self.regs)
         self.assertEqual(offers, [], "a fresh config must never be offered a switch")
 
+    def test_shipped_table_records_5_6_lineage(self):
+        # Literal, fixed expectations on purpose. An edge is lineage history: a
+        # later promotion appends 5_6 -> 5_7 and never rewrites these, so they
+        # do not rot. (The offered *target* does move, which is why the
+        # install test derives it from the chain instead.)
+        for old, new in (("opus5_5", "opus5_6"), ("opus5_5_1m", "opus5_6_1m"),
+                         ("sonnet5_5", "sonnet5_6"), ("sonnet5_5_1m", "sonnet5_6_1m")):
+            with self.subTest(edge=f"{old}->{new}"):
+                self.assertEqual(ms.successor(self.table, "claudecode", old), new)
+
 
 # --- CLI ---------------------------------------------------------------------
 

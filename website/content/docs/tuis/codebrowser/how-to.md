@@ -119,7 +119,7 @@ Run the [`/aitask-qa`]({{< relref "/docs/skills/aitask-qa" >}}) analysis on a co
 
 The QA agent starts in a terminal emulator or a tmux window, the same way as an explain session (see [Launching agents]({{< relref "/docs/tuis/codebrowser/reference" >}}#launching-agents)).
 
-The QA agent uses the model configured for the `qa` operation in `ait settings` (Agent Defaults tab). By default, this is `claudecode/sonnet5_5`.
+The QA agent uses the model configured for the `qa` operation in `ait settings` (Agent Defaults tab). By default, this is `claudecode/sonnet5_6`.
 
 ### tmux integration
 

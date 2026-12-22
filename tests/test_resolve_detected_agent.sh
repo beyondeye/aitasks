@@ -76,6 +76,15 @@ echo "=== Test: 1M-context Opus 5.5 is registered (t1884) ==="
 result=$(AITASK_AGENT_STRING="" bash "$RESOLVE_SCRIPT" --agent claudecode --cli-id 'claude-opus-5-5[1m]' 2>&1)
 assert_eq "claude-opus-5-5[1m] exact match" "AGENT_STRING:claudecode/opus5_5_1m" "$result"
 
+echo "=== Test: Opus 5.6 / Sonnet 5.6 and their verbatim [1m] spellings are registered ==="
+# The [1m] id is passed verbatim: stripping it would credit the plain entry.
+for pair in "claude-opus-5-6|opus5_6" "claude-opus-5-6[1m]|opus5_6_1m" \
+            "claude-sonnet-5-6|sonnet5_6" "claude-sonnet-5-6[1m]|sonnet5_6_1m"; do
+    cli_id="${pair%%|*}"; name="${pair#*|}"
+    result=$(AITASK_AGENT_STRING="" bash "$RESOLVE_SCRIPT" --agent claudecode --cli-id "$cli_id" 2>&1)
+    assert_eq "$cli_id exact match" "AGENT_STRING:claudecode/$name" "$result"
+done
+
 echo "=== Test: fallback normalisation into the reserved namespace (t1884) ==="
 fallback_for() {
     AITASK_AGENT_STRING="" bash "$RESOLVE_SCRIPT" --agent "$1" --cli-id "$2" 2>&1

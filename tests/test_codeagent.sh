@@ -671,6 +671,8 @@ jq '.models += [
     ]' "$claude_models.bak" > "$claude_models"
 assert_eq "coauthor drops [1m] from opus5_5_1m" "AGENT_COAUTHOR_NAME:Claude Code/Opus 5.5" "$(coauthor_name_line claudecode/opus5_5_1m)"
 assert_eq "coauthor drops [1m] from sonnet5_5_1m" "AGENT_COAUTHOR_NAME:Claude Code/Sonnet 5.5" "$(coauthor_name_line claudecode/sonnet5_5_1m)"
+assert_eq "coauthor drops [1m] from opus5_6_1m" "AGENT_COAUTHOR_NAME:Claude Code/Opus 5.6" "$(coauthor_name_line claudecode/opus5_6_1m)"
+assert_eq "coauthor drops [1m] from sonnet5_6_1m" "AGENT_COAUTHOR_NAME:Claude Code/Sonnet 5.6" "$(coauthor_name_line claudecode/sonnet5_6_1m)"
 assert_eq "coauthor labels major-only opus5" "AGENT_COAUTHOR_NAME:Claude Code/Opus 5" "$(coauthor_name_line claudecode/opus5)"
 assert_eq "coauthor labels major-only opus5_1m" "AGENT_COAUTHOR_NAME:Claude Code/Opus 5" "$(coauthor_name_line claudecode/opus5_1m)"
 assert_eq "coauthor reads 8 digits after a major as a date" "AGENT_COAUTHOR_NAME:Claude Code/Opus 5" "$(coauthor_name_line claudecode/t1918_opus5_dated)"

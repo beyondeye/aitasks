@@ -260,8 +260,6 @@ string but are NOT patched by this skill:
   claudecode promotions only:
   - aidocs/codeagents/claudecode_tools.md       (the **Model:** header line:
                                                  display name + cli_id)
-  - .aitask-scripts/lib/roadmap_run.py          (run() agent_string default
-                                                 + --agent-string argparse default)
   - website/content/docs/tuis/syncer/_index.md  (matrix-cell examples of the
                                                  built-in fallback)
 

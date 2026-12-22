@@ -143,10 +143,32 @@ upgrade_output=$(HOME="$FAKE_HOME" PATH="$CLEAN_PATH" timeout 600 bash "$INSTALL
     --local-tarball "$TARBALL" </dev/null 2>&1) || rc=$?
 assert_eq "upgrade completed" "0" "$rc"
 assert_contains "upgrade ran the check" "Checking for superseded code-agent model defaults" "$upgrade_output"
-assert_contains "report lists opus5 -> opus5_5" \
-    "claudecode/opus5 (pick) — superseded by claudecode/opus5_5" "$upgrade_output"
-assert_contains "report lists sonnet5 -> sonnet5_5" \
-    "claudecode/sonnet5 (explain) — superseded by claudecode/sonnet5_5" "$upgrade_output"
+# The offered target moves with every promotion, so it is not pinned. It is
+# computed by the delivered framework's own offer_target() over the installed
+# project's table and registry: the furthest successor the project has
+# registered as offerable, with a cycle refused rather than walked forever.
+# This checks only that upgrade reports that target; whether a specific edge
+# exists is pinned by test_model_supersession.py's lineage test.
+expected_target() {
+    python3 - "$PROJECT/.aitask-scripts/lib" \
+        "$PROJECT/.aitask-scripts/lib/model_supersessions.json" \
+        "$PROJECT/aitasks/metadata/models_claudecode.json" "$1" <<'PY' 2>/dev/null
+import sys
+sys.path.insert(0, sys.argv[1])
+import model_supersession as ms
+table = ms.load_table(sys.argv[2])
+target = ms.offer_target(table, "claudecode", sys.argv[4], ms.load_registry(sys.argv[3]) or set())
+print(target or "")
+PY
+}
+opus5_target=$(expected_target opus5)
+sonnet5_target=$(expected_target sonnet5)
+assert_exit_zero "opus5 has an offerable successor" test -n "$opus5_target"
+assert_exit_zero "sonnet5 has an offerable successor" test -n "$sonnet5_target"
+assert_contains "report lists opus5 -> its offer target" \
+    "claudecode/opus5 (pick) — superseded by claudecode/$opus5_target" "$upgrade_output"
+assert_contains "report lists sonnet5 -> its offer target" \
+    "claudecode/sonnet5 (explain) — superseded by claudecode/$sonnet5_target" "$upgrade_output"
 assert_contains "report gives the re-run hint" \
     "Run 'ait codeagent check-superseded' in a terminal" "$upgrade_output"
 assert_contains "custom haiku4_5 offered its declared successor" \
