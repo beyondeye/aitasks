@@ -86,6 +86,7 @@ HintLine = tuple[str, tuple[HintSeg, ...]]
 #     t2338        29   24   21   10
 #     t2418        27   23   20   10
 #     t2462_3      28   24   20   10
+#     + w:gist     28   24   21   10
 #
 # History the labels encode:
 # * `x`/`H` (t2212) sit on line 1 so they stay visible when short mode clips
@@ -116,6 +117,10 @@ HintLine = tuple[str, tuple[HintSeg, ...]]
 # * t2462_3 added `F:frozen` (the frozen viewers dialog) to the freeze line —
 #   36 cells at 40 columns, so width 40 stays at 10. It costs one row at width
 #   15 (27 -> 28, one under the budget) and one at width 18.
+# * `w:gist` sits beside `p:pick`. The label and the single spaces are
+#   both measured: `p:pick w:gist` is exactly the 13 cells width 15 has, so it
+#   costs nothing there, while `w:words` (or double spaces) wraps, overflows the
+#   screen and renders 33 rows.
 FULL_HINT_LINES: tuple[HintLine, ...] = (
     (" ", (
         HintSeg(("toggle_key_hints",), "hide"),
@@ -147,9 +152,10 @@ FULL_HINT_LINES: tuple[HintLine, ...] = (
         HintSeg(("launch_shadow", "launch_shadow_pick"), "shadow"),
         HintSeg(("open_scratchpad",), "notes"),
     )),
-    ("  ", (
+    (" ", (
         HintSeg(("pick_concerns",), "concerns"),
         HintSeg(("pick_task_by_number",), "pick"),
+        HintSeg(("show_plain_words",), "gist"),
     )),
     ("  ", (
         HintSeg(("freeze_current",), "freeze"),
@@ -427,6 +433,11 @@ KEY_HELP: tuple[HelpEntry, ...] = (
               "agent on it or moves it to a board column. A task that is not "
               "Ready, or still waits on a dependency, launches only through an "
               "explicit Launch anyway."),
+    # Source: how-to.md — "How to Read the Task in Plain Words"
+    HelpEntry(("show_plain_words",), "Task in plain words",
+              "Shows the saved plain-words description of the followed agent's "
+              "task, and says when it is out of date. The shadow writes it: "
+              "type >t in the shadow to create it, >tr to refresh it."),
     # Source: how-to.md — "How to Freeze the Agent You Are Done With"
     HelpEntry(("freeze_current",), "Freeze the followed agent",
               "Ends the followed agent's process and keeps its captured output, "

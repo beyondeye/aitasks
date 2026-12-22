@@ -329,7 +329,8 @@ def _writes(app):
 
 def _snap(pane_id="%1", *, content="", awaiting_input=False,
           awaiting_input_kind="", current_command="claude",
-          history_size=None, agent_key=None):
+          history_size=None, agent_key=None, window_name="agent-pick-1573"):
+    # The window name is what the phase lookup resolves the task from.
     # `agent_key` mirrors what the real classify path stamps on the snapshot
     # (t1467): consumers read it instead of re-deriving from current_command, so
     # a fixture lacking it would exercise a shape that cannot occur in
@@ -341,6 +342,7 @@ def _snap(pane_id="%1", *, content="", awaiting_input=False,
         pane=SimpleNamespace(pane_id=pane_id,
                              current_command=current_command,
                              session_name="s",
+                             window_name=window_name,
                              history_size=history_size,
                              width=100, height=30),
         content=content,
@@ -1975,15 +1977,16 @@ class StaleBannerTruthfulnessTests(_StalenessAppFixture):
         `_phase_evidence_for_pane` this would retire IMPLEMENT-bound feedback.
         """
         failures = (
-            ("task id unresolved", "get_task_id_for_pane"),
+            ("task id unresolved", "window_name"),
             ("task info unresolved", "get_task_info"),
         )
         for label, which in failures:
             with self.subTest(label):
                 app = self._bound("IMPLEMENT", "workflow-prompt", "L0")
                 app._phase[0], app._source[0] = "PLAN", "native-prompt"
-                if which == "get_task_id_for_pane":
-                    app._task_cache.get_task_id_for_pane = lambda pane: None
+                if which == "window_name":
+                    app._find_own_agent_snapshot = (
+                        lambda: _snap("%1", window_name="agent-raw-1"))
                 else:
                     app._task_cache.get_task_info = (
                         lambda task_id, session=None: None)

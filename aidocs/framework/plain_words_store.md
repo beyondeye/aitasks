@@ -399,7 +399,7 @@ reason exists, else `fresh`.
   verdict needs the live inputs only when there is a record to judge. `show`
   works the same way.
 - `root` is always explicit. Bare ids collide across projects on one tmux
-  server, which is why the minimonitor passes its own snapshot root.
+  server, which is why the minimonitor passes the followed session's root.
 - **Wording:** `describe_state(state, reasons)` (one sentence: the state, then
   why), `describe_reason(reason)`, `describe_source(kind, capture)` (what a
   description was written from) and `STATE_LABELS` are the one copy of the
@@ -454,8 +454,30 @@ never raises:
   cwd, where `ait` runs them). It is never derived from the task directory,
   which can be `.aitask-data/aitasks`.
 
-The hosts skip archived task objects before calling it: archival prunes the
-entry, and one left by a failed prune is obsolete.
+The board and trail hosts skip archived task objects before calling it:
+archival prunes the entry, and one left by a failed prune is obsolete.
+
+### Minimonitor reader
+
+`w` in the minimonitor has a pane, not a task object, so it calls `read_entry`
+through `lookup_plain_words` (`monitor/plain_words_dialog.py`), off the UI
+thread:
+
+- **Task id:** the pane's current window name (`_current_task_id`), never
+  `TaskInfoCache.get_task_id_for_pane`, which keeps the first id it saw for a
+  pane. The shadow keys `e` / `E` use the same lookup, because the refresh hint
+  sends the user there, and so does the phase stamped on the shadow
+  (`_task_info_for_pane`), which outranks its task id.
+- **Root:** `_strict_root_for_snap`. With no mapping for the session it
+  declines; the `_root_for_snap` fallback could show another project's agent
+  this project's task of the same number.
+- **Inactive task:** when `find_task` answers `missing`, it says the task is no
+  longer active and shows nothing, even if a failed prune left a record. A
+  lookup error is not an absence: a saved record reads `unknown`, and with no
+  record it reports the error instead of suggesting `>t`, which would stop on
+  the same error.
+- **Refresh key:** `display_entry(entry, shadow_key=...)` names the key bound to
+  the shadow launch. The default is `e`.
 
 ## Saved text layout
 

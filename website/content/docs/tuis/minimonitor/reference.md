@@ -29,6 +29,7 @@ The **followed agent** is the pane minimonitor follows in its own tmux window, n
 | `E` | Launch a shadow agent, choosing the code agent and model first | Followed agent |
 | `o` | Open a [scratchpad]({{< relref "/docs/tuis/scratchpad/reference" >}}) beside the followed agent. A task agent gets the task's saved pad, any other agent an unsaved one | Followed agent |
 | `c` | Open the [shadow concern picker](#shadow-concern-picker-in-minimonitor) for the followed agent | Followed agent |
+| `w` | Show the saved [plain-words description](#plain-words-description) of the followed agent's task. Its hint is `w:gist` | Followed agent |
 | `L` | Arm or disarm the [auto-recheck loop](#auto-recheck-loop) | Followed agent |
 | `Space` | Cycle the followed agent's [mark](#agent-marks): unmarked → prioritized (`★`) → parked (`P`) → unmarked | Followed agent |
 | `f` | Freeze the followed agent: its process ends, its output is captured and kept (confirms first) | Followed agent |
@@ -47,6 +48,23 @@ The **followed agent** is the pane minimonitor follows in its own tmux window, n
 | `q` | Quit minimonitor | Global |
 
 Minimonitor has no `P` key. Parked and frozen agents are shown or hidden with the [list filter](#list-filter).
+
+### Plain-words description
+
+`w` opens the description a [shadow agent]({{< relref "/docs/skills/aitask-shadow" >}}#the-task-in-plain-words-t-tr) saved for the followed agent's task. The dialog title says when the description is out of date or cannot be checked, and a line under it says why and how to refresh it, in the same words as the board's [task detail]({{< relref "/docs/tuis/board/reference" >}}#plain-words-in-task-detail). The text is shown as written, never formatted. The arrow keys scroll it, and `Esc`, `q` or `w` closes it.
+
+When there is nothing to show, minimonitor says why instead:
+
+| Message | Meaning |
+|---------|---------|
+| `No saved description for t<id> — open a shadow (e) and type >t` | the task is active, and no description is saved for it. Minimonitor does not open the task file to say this; if the file cannot be read, `>t` stops and says why |
+| `t<id> is no longer an active task — no saved description is kept` | the task was archived or deleted; archiving a task deletes its description |
+| `Cannot check t<id>: <reason>. Fix that, then press w again` | no description is saved, and the task file could not be looked up, for example because two active task files share the number |
+| `The followed agent has no task` | the agent's window name carries no task number |
+| `No followed agent` | minimonitor has not found an agent in its own window |
+| `Cannot tell which project this agent belongs to — try again in a moment` | the project of the agent's tmux session is not known yet |
+
+The messages and the refresh line name the key bound to launching a shadow, `e` unless you rebound it.
 
 ### Agent list
 

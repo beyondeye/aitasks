@@ -75,6 +75,10 @@ from monitor import monitor_core  # noqa: E402
 from monitor import review_loop_log  # noqa: E402  (durable disarm/hold record, t1606)
 from monitor.tmux_control import TmuxControlState  # noqa: E402
 import agent_marks  # noqa: E402
+from monitor.plain_words_dialog import (  # noqa: E402
+    PlainWordsDialog,
+    lookup_plain_words,
+)
 from monitor.sitrep_close import SitrepCloseMixin  # noqa: E402
 from monitor.shared_server_option import (  # noqa: E402  (t2432)
     MINIMONITOR_FILTER_OPTION,
@@ -1718,6 +1722,7 @@ class MiniMonitorApp(
         Binding("E", "launch_shadow_pick", "Shadow (pick agent)", show=False),
         Binding("o", "open_scratchpad", "Notes", show=False),
         Binding("c", "pick_concerns", "Concerns", show=False),
+        Binding("w", "show_plain_words", "Task in plain words", show=False),
         Binding("j", "tui_switcher", "TUI switcher", show=False),
         Binding("q", "quit", "Quit", show=False),
         Binding("s", "switch_to", "Switch", show=False),
@@ -5646,6 +5651,17 @@ class MiniMonitorApp(
         self.notify(f"Moved t{target_id} → {title}", markup=False)
         return True
 
+    @staticmethod
+    def _current_task_id(snap: PaneSnapshot) -> str | None:
+        """The task the pane holds NOW, read from its current window name.
+
+        Not ``TaskInfoCache.get_task_id_for_pane``: that caches by pane id for
+        the pane's lifetime, so after a window rename it still names the
+        previous task (see ``pane_still_holds_task``). The saved description
+        and the shadow that refreshes it must both follow the rename.
+        """
+        return monitor_core.task_id_from_window_name(snap.pane.window_name or "")
+
     def action_launch_shadow(self) -> None:
         """Spawn the shadow companion agent for the followed coding agent.
 
@@ -5678,7 +5694,7 @@ class MiniMonitorApp(
                 "A shadow is already running for this agent", severity="warning"
             )
             return
-        task_id = self._task_cache.get_task_id_for_pane(snap.pane)
+        task_id = self._current_task_id(snap)
 
         target_root = self._root_for_snap(snap)
         args = [followed_pane] + ([task_id] if task_id else [])
@@ -5721,7 +5737,7 @@ class MiniMonitorApp(
                 "A shadow is already running for this agent", severity="warning"
             )
             return
-        task_id = self._task_cache.get_task_id_for_pane(snap.pane)
+        task_id = self._current_task_id(snap)
         target_root = self._root_for_snap(snap)
         args = [followed_pane] + ([task_id] if task_id else [])
         full_cmd = resolve_dry_run_command(target_root, "shadow", *args)
@@ -5799,6 +5815,64 @@ class MiniMonitorApp(
             phase_signal=self._phase_signal_for_pane(snap),
         )
 
+    def action_show_plain_words(self) -> None:
+        """Show the saved plain-words description of the followed agent's task.
+
+        The root is the STRICT one: ``_root_for_snap`` falls back to this
+        minimonitor's own project when the session is unmapped, and bare task
+        ids collide across projects, so the fallback could show another
+        project's agent this project's description. The followed pane is always
+        in this minimonitor's own session, so an "own session" exception would
+        be that same fallback; an unmapped session is declined instead.
+        """
+        snap = self._find_own_agent_snapshot()
+        if snap is None:
+            self.notify("No followed agent", severity="warning", markup=False)
+            return
+        task_id = self._current_task_id(snap)
+        if task_id is None:
+            self.notify("The followed agent has no task", severity="warning",
+                        markup=False)
+            return
+        root = self._strict_root_for_snap(snap)
+        if root is None:
+            self.notify("Cannot tell which project this agent belongs to — "
+                        "try again in a moment", severity="warning",
+                        markup=False)
+            return
+        shadow_key = key_display(self._active_keymap().get("launch_shadow", ""))
+        # Exclusive: a second press replaces the first read, so two quick
+        # presses open one dialog.
+        self.run_worker(
+            self._show_plain_words(task_id, root, shadow_key, self.screen),
+            exclusive=True, group="mini-plain-words", exit_on_error=False,
+        )
+
+    async def _show_plain_words(self, task_id: str, root: str, shadow_key: str,
+                                origin) -> None:
+        """Read the entry off the UI thread, then show it or say why not."""
+        display, active, error = await asyncio.to_thread(
+            lookup_plain_words, root, task_id, shadow_key)
+        if self.screen is not origin:
+            return  # another dialog opened during the read: never cover it
+        if not active:
+            self.notify(f"t{task_id} is no longer an active task — no saved "
+                        "description is kept", markup=False)
+            return
+        close_key = self._active_keymap().get("show_plain_words", "")
+        if display is None and error:
+            # `>t` stops on the same failure, so do not send the user there.
+            self.notify(f"Cannot check t{task_id}: {error}. Fix that, then "
+                        f"press {key_display(close_key)} again",
+                        severity="warning", markup=False)
+            return
+        if display is None:
+            self.notify(f"No saved description for t{task_id} — open a shadow "
+                        f"({shadow_key}) and type >t", markup=False)
+            return
+        self.push_screen(
+            PlainWordsDialog(task_id, display, close_keys=(close_key,)))
+
     def action_open_scratchpad(self) -> None:
         """Open the scratchpad notes editor beside the followed agent (t2073_4).
 
@@ -5857,9 +5931,15 @@ class MiniMonitorApp(
         )
 
     def _task_info_for_pane(self, snap: PaneSnapshot):
-        """The followed pane's resolved task info, or ``None`` on any failure."""
+        """The info of the task the followed pane holds NOW, or ``None`` on any
+        failure.
+
+        By current window name, like the shadow launch: the phase stamped on a
+        shadow outranks the task id it was launched with, so a phase read from
+        the pane's previous task would steer it to the wrong analysis.
+        """
         try:
-            task_id = self._task_cache.get_task_id_for_pane(snap.pane)
+            task_id = self._current_task_id(snap)
             if not task_id:
                 return None
             return self._task_cache.get_task_info(task_id, snap.pane.session_name)
@@ -5936,16 +6016,13 @@ class MiniMonitorApp(
     async def _restamp_shadow_phase(self, shadow_pane: str, snap: PaneSnapshot) -> None:
         """Push the followed agent's current advisory phase onto its shadow.
 
-        Resolves the task the same way every display site does
-        (``get_task_id_for_pane``), so t1389's move to stamped pane options stays
-        a drop-in. A pane with no resolvable task, or any failure at all, simply
-        leaves the previous stamp standing.
+        Resolves the task exactly as the spawn-time stamp does
+        (:meth:`_task_info_for_pane`), so a window rename moves both. A pane with
+        no resolvable task, or any failure at all, simply leaves the previous
+        stamp standing.
         """
         with contextlib.suppress(Exception):
-            task_id = self._task_cache.get_task_id_for_pane(snap.pane)
-            if not task_id:
-                return
-            info = self._task_cache.get_task_info(task_id, snap.pane.session_name)
+            info = self._task_info_for_pane(snap)
             if info is None:
                 return
             await refresh_shadow_phase_stamp_async(

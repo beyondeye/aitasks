@@ -299,27 +299,35 @@ def describe_source(kind: str, capture=None) -> str:
 # shadow's `>tr`; a read error is not fixed by regenerating, so it says that
 # instead.
 
-REFRESH_HINT = ("To refresh it, open a shadow on the agent working this task "
-                "(e) and type >tr.")
+def refresh_hint(shadow_key: str = "e") -> str:
+    """How to refresh, naming the key that launches a shadow. A surface that
+    owns that key passes the one actually bound; the default is the shipped key."""
+    return ("To refresh it, open a shadow on the agent working this task "
+            f"({shadow_key}) and type >tr.")
+
+
+REFRESH_HINT = refresh_hint()
 READ_ERROR_HINT = "Refreshing will not help until that file can be read again."
 
 Display = namedtuple("Display", "state label mark text")
 
 
-def display_entry(entry):
+def display_entry(entry, *, shadow_key="e"):
     """What a surface shows for an `Entry`, or None (show nothing).
 
     `absent` (including `other_incarnation`) shows nothing. `fresh` carries a
     mark only for an advisory reason (`plan_partial`). `stale` / `unknown`
     always carry one: the state, the reasons, then how to refresh. `text` is
-    None when no text could be read (an unreadable record): the mark alone."""
+    None when no text could be read (an unreadable record): the mark alone.
+    `shadow_key` is the key the refresh hint names."""
     if entry is None or entry.state == "absent":
         return None
     label = STATE_LABELS.get(entry.state, entry.state)
     if entry.state == "fresh":
         mark = describe_state("fresh", entry.reasons) if entry.reasons else None
     else:
-        hint = READ_ERROR_HINT if "read_error" in entry.reasons else REFRESH_HINT
+        hint = (READ_ERROR_HINT if "read_error" in entry.reasons
+                else refresh_hint(shadow_key))
         mark = f"{describe_state(entry.state, entry.reasons)} {hint}"
     return Display(entry.state, label, mark, entry.text or None)
 

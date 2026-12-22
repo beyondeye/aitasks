@@ -84,6 +84,16 @@ Press **o** to open a [scratchpad]({{< relref "/docs/tuis/scratchpad" >}}), a sm
 
 The scratchpad never appears in the agent list. It closes when its agent exits or is killed, and stays open while the agent is frozen and restored. Where it opens, and the rule of one pad per task and per agent, are in the [scratchpad reference]({{< relref "/docs/tuis/scratchpad/reference" >}}#configuration) and its [lifecycle rules]({{< relref "/docs/tuis/scratchpad/reference" >}}#lifecycle-rules); the [scratchpad how-to guides]({{< relref "/docs/tuis/scratchpad/how-to" >}}) cover copying notes into the agent and a pad that opens read-only.
 
+### How to Read the Task in Plain Words
+
+Press **w** to read what the followed agent's task is about, in a few short paragraphs, without scrolling back through a shadow's output.
+
+1. The description has to be written once: open a shadow with **e** and type `>t` in it (see [The task in plain words]({{< relref "/docs/skills/aitask-shadow" >}}#the-task-in-plain-words-t-tr)). It is saved for the task, so it stays available after the shadow closes.
+2. Press **w** in minimonitor. Scroll with the arrow keys and close with **Esc**.
+3. If the title says `out of date`, the task or its plan has changed since. The line under the title says what changed. To have it written again, type `>tr` in the shadow.
+
+The board and `ait trails` show the same description in their task details. What minimonitor says when there is nothing to show is in the [reference]({{< relref "/docs/tuis/minimonitor/reference" >}}#plain-words-description).
+
 ### How to Pick Shadow Concerns
 
 When the shadow interrogates a plan, reviews an implementation or diagnoses errors, it lists its concerns in a block you can pick from. Forward the ones that matter to the followed agent without retyping them:

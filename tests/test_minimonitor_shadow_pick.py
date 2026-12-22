@@ -94,7 +94,10 @@ def _mk_app(monitor=None, task_id="42"):
         (screen, callback)
     )
     app.call_later = lambda *a, **k: None
-    app._find_own_agent_snapshot = lambda: _snap("%1")
+    # The shadow's task is read from the CURRENT window name, so the fixture
+    # names the window for it; a window without a task id is a raw agent's.
+    window = f"agent-pick-{task_id}" if task_id else "agent-raw-1"
+    app._find_own_agent_snapshot = lambda: _snap("%1", window=window)
     app._root_for_snap = lambda snap: Path("/p1")
     return app
 
