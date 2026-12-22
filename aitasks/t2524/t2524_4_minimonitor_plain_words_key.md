@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: medium
 depends: [t2524_1]
 issue_type: feature
@@ -101,3 +103,5 @@ plan `aiplans/p2524_cached_plain_words_task_description.md`.
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-22T17:04:48Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-22T17:53:22Z status=pass attempt=1 type=human
