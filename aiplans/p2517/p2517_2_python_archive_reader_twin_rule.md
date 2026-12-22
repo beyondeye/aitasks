@@ -536,6 +536,116 @@ working tree carries other sessions' uncommitted edits.
 After review, Step 9 (Post-Implementation) archives this child and then the
 parent t2517 (its last child).
 
+## Implementation progress (2026-12-21)
+
+All steps §1–§5 and the post-phase are done.
+
+- **§1 `archive_iter.py`:** done. One deviation in shape, not behaviour:
+  `_read_bundles` is backed by a small `_TwinReader` class, because
+  `iter_all_archived_markdown` interleaves loose units with bundle units and
+  needs the same `held` map across them. A `.tar.zst`'s delivered set is
+  registered in `held` before its read and filled in place, so a consumer that
+  stops early still leaves exactly the delivered keys. `_iter_legacy` is
+  deleted, as planned.
+- **§1b:** done. `history_data._extract_task_id_from_filename` delegates to
+  `archived_task_id`. `iter_archived_frontmatter` is no longer imported by
+  `history_data`.
+- **§2 trail discovery:** done as planned. The twin-change note is
+  `"<twin>: changed or unread during the scan; <gz name> read without
+  exclusion"`.
+- **§3 sitrep:** done. `checked_glob` is still imported (the rank-0 scan uses
+  it).
+- **§4 docs:** done. task-format.md: "every archive reader in the framework,
+  in the shell libraries and in Python, reads both". architecture.md: one
+  sentence after the iteration paragraph.
+- **§5 tests:** done. Test-only deviation: the trail hook compares resolved
+  paths (the scan yields cwd-relative paths), and each replacement test
+  asserts the hook fired exactly once, so it cannot pass vacuously.
+
+### Pre-fix controls (scratch copies, recorded)
+
+| control | result |
+|---|---|
+| bulk lookup with both legacy archives as one source | fails only `test_corrupt_legacy_zst_and_a_legacy_gz_hit` |
+| `_TwinReader` with a `delivered_member_keys` re-read for an unheld twin | fails only `test_a_twin_that_appears_during_the_scan_hides_nothing` |
+| HEAD `archive_iter.py` under the new tests | 13 new tests fail (twin rule, bulk/legacy, `first_per_task_id`) |
+| stats / history without `first_per_task_id` | stats `7 != 6`; history ids `['2', '2', '7']` |
+| trail: exclusion without the fingerprint check | fails both between-reads replacement tests (cold, warm) |
+| trail: no fingerprint recorded on a zst cache hit | fails only `test_an_unchanged_warm_twin_is_served_from_the_cache` |
+| trail: cache key over the unit's own bytes (`trail_cache_twin_mutant`) | fails only `test_a_twin_rewrite_is_a_cache_miss_for_the_gz_unit` |
+
+In the scratch copies, `EmptyDiscoveryTests` also failed for every variant,
+real code included: it imports the sibling module `test_trail_discovery`,
+which the copy lacked. It passes in the real tree.
+
+### Real-repo parity (post-phase)
+
+Probe: `/tmp/claude-1000/s/095432671542/scratchpad/parity_probe.py`, run with
+a fresh `AIT_TRAIL_CACHE_DIR` for each run. The "before" values were captured
+before any edit. The before and after JSON documents are byte-identical:
+25 trail owner records with no scan errors, `collect_stats().total_tasks` 2735,
+and a history index of 2585 rows with the same id set.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-21 22:10)
+- **Requested by user:** two review concerns. (high) `.tar.gz` twin records
+  newly reach `trail_discovery._owner_records`, which iterated `artifacts`
+  unchecked: `artifacts: 1` raised `TypeError` and aborted `discover_trails`,
+  with or without `scan_errors`. (low) `TestFirstPerTaskId` put ids 200/199 in
+  the foreign bundle `_b2/old2`, outside the precedence `first_per_task_id`
+  documents.
+- **Verified:** both CONFIRMED. The crash is the same for loose and `.tar.zst`
+  records at HEAD (pre-existing), but this change newly exposes `.tar.gz` twin
+  records to it. `archive_path_for_id(200)` is `_b0/old2.tar.zst`.
+- **Changes made:**
+  - `_owner_records` returns `None` when `artifacts` is set but is not a list
+    (empty and missing values stay "no owners", as before). An archived member
+    with such a value is noted as `"<member>: artifacts is not a list"` in
+    `unit_errors`: its records are skipped, the unit's other records still
+    count, and the unit is not cached, so every diagnostic scan reports it. An
+    active task with such a value takes the existing unreadable route (listed
+    in `unreadable`, not cached). On the real repo every `artifacts` value is a
+    list or empty (4 archived lists, 1 `None`, 21 active lists), so nothing
+    there changes.
+  - New `TwinUnitTests` regressions: a mixed malformed/healthy gz twin
+    (best-effort scan, then two diagnostic rescans), and the active-task
+    route. **Pre-fix control:** without the list check, both fail with
+    `TypeError: 'int' object is not iterable`.
+  - `TestFirstPerTaskId` now uses the canonical `_b0/old2.tar.{zst,gz}` with a
+    same-bundle gz-only id 201, plus `test_the_filter_agrees_with_the_lookup`
+    (ids 1, 5_1, 200, 201), which asserts the lookup agrees before the loose
+    override test.
+- **Parity re-run:** the original baseline no longer matched (+1 stats task,
+  +1 history row, both t2524_2, archived by another session at 21:38 after the
+  baseline). Re-ran the probe with the HEAD code (`git archive HEAD
+  .aitask-scripts`) and with the working code on the same current data:
+  byte-identical (25 owners, no scan errors, stats 2736, history 2586).
+- **Files affected:** `.aitask-scripts/lib/trail_discovery.py`,
+  `tests/test_trail_discovery_cache.py`,
+  `tests/test_archive_iter_consolidated.py`.
+
+### Change Request 2 (2026-12-21 22:30)
+- **Requested by user:** (low, pre-existing) `meta.get("artifacts") or []`
+  turned an explicit `false` / `0` into an empty list before the type check,
+  so such a value was cached silently, cold and warm, for active and archived
+  tasks.
+- **Verified:** CONFIRMED (also `""`). Fixed here rather than in a follow-up:
+  the fix is two lines, and the real repo holds only lists and `None`, so it
+  changes nothing there.
+- **Changes made:** only a missing or null `artifacts` means "no owners";
+  every other non-list value, falsy ones included, takes the malformed route
+  from Change Request 1. Tests: the active regression now covers `1`, `false`,
+  `0` and `""` over a cold and a warm scan; new
+  `test_falsy_non_list_archived_artifacts_are_reported` (`false`, `0`, `""` in
+  a gz twin, cold and warm); new `test_missing_null_and_empty_artifacts_mean_no_owners`
+  (absent, `artifacts:` and `[]` stay cached and unreported). **Pre-fix
+  control:** with `or []` restored, exactly the two falsy-value tests fail.
+- **Re-verified:** targeted set 586 passed; current-data parity with the HEAD
+  code byte-identical (25 owners, no scan errors, stats 2736, history 2586).
+- **Files affected:** `.aitask-scripts/lib/trail_discovery.py`,
+  `tests/test_trail_discovery_cache.py`.
+
 ## Risk
 
 ### Code-health risk: low
@@ -553,3 +663,75 @@ parent t2517 (its last child).
 
 ### Planned mitigations
 - timing: post-phase | name: trail_cache_twin_mutant | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: code-health — owner-cache key for twin units | desc: red fixture fails against a gz-bytes-only key mutant, and real-repo trail owner records match before and after with cold caches
+
+## Final Implementation Notes
+- **Actual work done:** all of §1–§5 and the post-phase, as planned.
+  - `lib/archive_iter.py` reads each numbered `.tar.zst`, its `.tar.gz` twin,
+    then `old.tar.zst` and `old.tar.gz`. A `.tar.gz` member is skipped only when
+    the twin delivered its key (leading `./` stripped) in full. Lookups and the
+    bulk lookup read one archive per source.
+  - New public helpers: `twin_of`, `delivered_member_keys`, `archived_task_id`,
+    `first_per_task_id`.
+  - `stats_data` and `codebrowser/history_data` count one record per task id.
+  - `trail_discovery` keys a `.tar.gz` twin unit on both twins' bytes, and uses
+    the exclusion only when the twin matches the fingerprint of a clean
+    `.tar.zst` read in the same scan.
+  - The sitrep `.tar.gz` workaround is removed.
+  - Docs: task-format.md and architecture.md.
+- **Deviations from plan:**
+  - `_read_bundles` is backed by a small `_TwinReader` class, shared with
+    `iter_all_archived_markdown`.
+  - `_iter_legacy` is deleted.
+  - In review (Change Requests 1 and 2), `trail_discovery._owner_records`
+    gained validation of the `artifacts` field: only a missing or null value
+    means "no owners", and any other non-list value is reported and skipped.
+  - `TestFirstPerTaskId` moved to the canonical bundle.
+- **Issues encountered:**
+  - The trail replacement hook first never fired, because the scan yields
+    cwd-relative paths. It now compares resolved paths and asserts that it
+    fired.
+  - Scratch pre-fix copies need `aidocs/implementation_trail_examples/` and the
+    sibling module `test_trail_discovery.py`.
+  - The real-repo parity baseline went stale mid-task: another session
+    archived t2524_2. Parity was re-established by running the HEAD code and
+    the working code on the same current data, which gave byte-identical
+    results.
+  - The first full suite run failed on an unrelated flaky test (see below).
+    The next two runs PASSED.
+- **Key decisions:**
+  - Lookups need no exclusion: an id still unfound after its `.tar.zst` was
+    read has no member there to share.
+  - Dedupe comes before frontmatter parsing in history, so an authoritative
+    copy that does not parse drops the task instead of falling back to a stale
+    copy.
+  - The documentation claim check corrected my own "can make a file appear
+    twice" wording in architecture.md and in the module docstring. In
+    `archive_iter` a damaged `.tar.zst` member is never delivered, so its gz
+    copy is read once. Only a unit consumer that reads a `.tar.gz` without
+    exclusion (trail discovery, for a twin it cannot vouch for) can see a file
+    twice.
+- **Documentation review:**
+  - `website/content/docs/development/architecture.md` (advanced): level=ok,
+    prose=ok, reader=not-run(not-beginner), claims=ok (one claim corrected,
+    as above).
+  - `website/content/docs/development/task-format.md` (advanced): level=ok,
+    prose=ok, reader=not-run(not-beginner), claims=ok. "Every archive reader"
+    was checked against the relations readers, sitrep, the monitor and
+    parallel-admission.
+  - No unresolved findings. Three other sessions' dirty pages were excluded by
+    the user (task-management.md, skills/aitask-shadow.md,
+    workflows/shadow-agent.md).
+- **Upstream defects identified:**
+  - `tests/test_frozenagent_app.py:2897` —
+    `QuitClosesStandinTests.test_a_refused_close_settles_through_the_scheduled_timer`
+    is flaky. It raises `textual.css.query.NoMatches: '#fa-header'` on
+    `_ViewerScreen()` when queried before mount, and failed about 1 in 3 runs
+    in isolation. It imports none of this task's modules.
+- **Notes for sibling tasks:** this is the last child of t2517.
+  - For Python code reading archives, use `archive_iter`: iterators keep one
+    entry per FILENAME; wrap them in `first_per_task_id` to count tasks.
+  - `archived_markdown_sources` now yields `.tar.gz` twin units. A per-unit
+    consumer must apply the exclusion itself (`delivered_member_keys`) or rank
+    the copies.
+  - The trail cache's twin fingerprint map is scan-local by design: no
+    persistent fields, locks or retries.
