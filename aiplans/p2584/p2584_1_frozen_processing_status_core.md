@@ -271,3 +271,18 @@ archive through the shared workflow's Step 9.
   2. *Inspect text claimed an edit.* The reason for an open link that cannot be triaged now states only that it is not a harvest wrap-up question or review case.
 - **Files affected:** `lib/frozen_processing.py`, `tests/test_frozen_processing.py`, `aidocs/framework/sitrep.md`, the parent plan.
 - **Concern resolutions:** both fixed; the ownership rule in `aidocs/framework/sitrep.md` was updated.
+
+## Final Implementation Notes
+- **Actual work done:** `lib/frozen_processing.py` (new) derives capture, harvest, review, triage, decisions, drop, finished and the next action for one frozen agent, with the wording tables and the two renderers. `sitrep_focus.py` gained `ShowStatus` / `show_status`, `record_matches`, `task_matches` (was `_task_matches`) and `locate_pointer`; `focus show` and `focus locate` print from them unchanged. `aidocs/framework/sitrep.md` has a new section, "Processing status of a frozen agent". Tests: 7 golden tests for `focus show` and 49 in `tests/test_frozen_processing.py`.
+- **Deviations from plan:** three review rounds tightened the approved rules (see "Post-Review Changes"): a harvest-written item (`derived=script`, whatever its kind now) is owned only through a receipt link; discovery of related items is wider than confirmation; `triage` requires what the real verb accepts; an unknown drop makes `finished` unknown; a cached status is re-checked against the registry during a scan. `row_text` takes an optional `keys` map (next-action code -> key) instead of key placeholders in the text.
+- **Issues encountered:** none left open. Another session was editing `frozen_sitrep.py` (a docstring) at commit time; the tests were run on a clean export of the committed tree as well as on the live tree.
+- **Key decisions:** an unknown is never cached and never reads as "nothing"; `triage` and the "Needs" text share one split, so they cannot disagree; the triage title prefix is a local constant compared with the TUI's by a test, because `lib/` must not import the TUI.
+- **Documentation review:** `aidocs/framework/sitrep.md`: level=findings:1, prose=ok, reader=not-run(untagged), claims=ok. Finding: the page sets no `depth`; left as it is, because no page under `aidocs/framework` sets one.
+- **Upstream defects identified:** None
+- **Notes for sibling tasks:**
+  - Use `FrozenProcessingTracker.scan(root)` with an absolute repository root, one tracker per thread, off the UI thread (32 agents: about 0.5-1.3 s cold, under 0.1 s warm on this machine). Show `tracker.problem` when it is set: an empty result then does not mean "no frozen agents".
+  - Drop dialogs use `status_for(rec)` (the record's own repository and store) and `drop_confirm_lines(status)`. Never word a drop as "safe".
+  - Compare `status.record.instance` with the current record before acting on a status.
+  - `row_text(status, keys)` and `drop_confirm_lines` return plain data: a window name can hold markup or braces, so escape it for Textual.
+  - `next.target` is set for `triage`, `decide` and `inspect`. `inspect` opens the item's details; never send `>t` for it.
+  - `instance_changed` and `timeout` have wording in `UNKNOWN_TEXT` for callers but are not produced here.
