@@ -126,3 +126,7 @@ Keep the field names and the exit contract stable; t2510_3's plan
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2510_12/risk_evaluated_2026-12-22T14:37:33Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-22T14:38:36Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_f63fec90b0fe82b5
