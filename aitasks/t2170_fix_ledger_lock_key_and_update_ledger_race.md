@@ -68,3 +68,5 @@ ledger locks itself.
 > **✅ gate:plan_approved** run=2026-12-21T15:16:31Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-21T16:22:43Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-22T14:33:30Z status=pass attempt=1 type=human
