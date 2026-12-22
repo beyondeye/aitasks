@@ -1,0 +1,31 @@
+---
+priority: high
+effort: medium
+depends: [2554_3]
+issue_type: test
+status: Ready
+labels: [testing, codeagent]
+anchor: 1343
+created_at: 2026-12-22 22:48
+updated_at: 2026-12-22 22:48
+---
+
+## Context
+
+The live edit-hook harness (`tests/lib/edit_hook_live.py`) covers the real `~/.claude.json` with a synthetic file, through a bind mount in a private mount namespace. In the third live `who_edits` run of t2554_3 (2026-12-22, Claude Code 2.1.354), a record for the scratch project still landed in the real `~/.claude.json`. The harness's guard found it afterwards. The record grants no trust (`hasTrustDialogAccepted: false`).
+
+**Likely cause, not traced for that run:** when a program outside the namespace replaces `~/.claude.json` by rename, the bind mount over it is dropped, and a trial process then sees the real file. A small scratch experiment showed that effect: `mount --bind fake real` in a private namespace, then `mv new real` outside it, and a read inside returns the new file. Any other live Claude Code session can trigger it. Every live Claude scenario shares this cover, not only `who_edits`.
+
+`who_edits` is switched off through `UNSAFE` in `edit_hook_live.py`. The incident is recorded in `aidocs/framework/edit_hook_feasibility.md` ("What was built") and `tests/data/edit_hooks/README.md` ("Known gap").
+
+## What to do
+
+1. Confirm the cause offline, with the namespace script the harness uses.
+2. Make a live trial unable to write the real `~/.claude.json` while other Claude sessions are running. Credentials must still be read in place and never copied.
+3. Check the other covered files (`~/.codex/config.toml`, `~/.codex/hooks.json`) and the read-only binds for the same weakness.
+4. Add an offline regression test that replaces the covered file by rename while the namespace is up.
+5. Then remove `who_edits` from `UNSAFE`. A new live run needs the user's consent for its turns. The hook entry with quotes around `$CLAUDE_PROJECT_DIR` has not run in a live session yet.
+
+## Out of scope
+
+Editing or cleaning the user's `~/.claude.json`.
