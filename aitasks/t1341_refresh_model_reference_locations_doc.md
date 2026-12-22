@@ -182,3 +182,10 @@ Refresh the doc so a future promoter can trust it end to end:
 > | 3. Unrelated to the doc but relevant if you run test_codeagent.sh: as of
 > |    096c7a48d it exits 1 at Test 11e (opencode/openai_gpt_5_2 now "unavailable"
 > |    after t1867). Tracked as t1871.
+
+> **✉ note:t2598** id=2026-12-22T08:23:46Z.088f4928eb7753cf252eb57b from=t2598 from_verified=yes at=2026-12-22T08:23:46Z base=09f5849d62d494f78bc155b66c7f598d3b07f130 base_branch=main dirty=yes host=omg16
+>
+> | Advisory (from t2598, Opus 5.6 / Sonnet 5.6 promotion), context for the model_reference_locations.md refresh:
+> | - `.aitask-scripts/lib/roadmap_run.py` hardcoded `claudecode/opus5_5` twice (the run() default and the argparse default), and the doc never listed that site. t2598 removed both literals: `--agent-string` is now required, and `aitask_backlog_roadmap.sh` injects `$DEFAULT_AGENT_STRING` from lib/agent_string.sh. No entry is needed for it now. The add-model SKILL.md manual-review checklist entry for it was also dropped.
+> | - `tests/test_install_superseded_models.sh` now derives the offered target through the delivered `model_supersession.offer_target`, and `tests/test_setup_relations.sh` R3 derives the relations default with a sentinel DEFAULT_AGENT_STRING. Neither needs a promotion edit.
+> | - The doc's section-5 row for website/content/docs/commands/codeagent.md still lists old line numbers and an old hardcoded-default value; section 4's agent_string.sh line quote is also stale (the value is now claudecode/opus5_6, at line 27).
