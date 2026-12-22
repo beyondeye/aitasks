@@ -3,13 +3,14 @@ priority: medium
 effort: medium
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [bash_scripts, concurrency]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2170
 followup_kind: upstream_defect
 created_at: 2026-12-22 16:38
-updated_at: 2026-12-22 16:38
+updated_at: 2026-12-22 16:47
 ---
 
 ## Origin
