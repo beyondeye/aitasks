@@ -95,3 +95,23 @@ None identified.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-22 16:15)
+- **Requested by user:** The regression test's `set_interval` wrapper took two positional arguments only, so under `TEXTUAL=debug` Textual's own CSS-monitor interval (`name=`) raised `TypeError` before the test reached shutdown.
+- **Changes made:** Reproduced (4 of 4 subtests). The wrapper now forwards every argument, and the test ticks only the callbacks whose timers are in `app._op_timers`, so Textual's own intervals are ignored.
+- **Files affected:** `tests/test_frozenagent_app.py`
+
+### Change Request 2 (2026-12-22 16:27)
+- **Requested by user:** The callback-count assertion ran inside the shutdown hook, so a missing timer raised there and left the app half shut down for the following subtests.
+- **Changes made:** Reproduced by suppressing the settle timer. The hook now only records; the count is asserted after the `run_test` block.
+- **Files affected:** `tests/test_frozenagent_app.py`
+
+## Final Implementation Notes
+- **Actual work done:** Added `FrozenAgentApp._start_poll`, whose tick does nothing once `is_running` is false, and moved all four poll timers (settle watch, restore, drop, close) onto it. Corrected the `on_unmount` comment. Added `test_no_poll_runs_once_shutdown_has_removed_the_widgets`, which ticks each poll after the widgets are removed and before `Unmount`.
+- **Deviations from plan:** The test ticks only callbacks whose timers are in `app._op_timers`, instead of every captured interval (Change Request 1), and asserts nothing inside the shutdown hook (Change Request 2).
+- **Issues encountered:** The task's pre-mount diagnosis was wrong; the failure is a teardown race. It did not reproduce in 32 plain runs, only under load (51 of 663 looped runs, then 0 of 657 with the fix). The full suite reported 2 failures in `tests/test_board_dialog_run_dispatch.py`, which another session was editing at the time; both pass on clean HEAD, on HEAD plus this change, and in the live tree afterwards. The full suite was not rerun after the two test-only review rounds; the module was (128 passed).
+- **Key decisions:** The guard lives in the tick, not in `on_unmount`, because Textual dispatches `Unmount` after it removes the screens. A normal quit was never exposed: `App.exit()` sets `_exit`, and Textual's timer checks it.
+- **Documentation review:** No documentation changed
+- **Upstream defects identified:** None
