@@ -85,3 +85,5 @@ should render the badge in this task or a follow-up.
 > | From t2437: the cost of the frozen sitrep badge was not measured. _kick_frozen_sitrep cost 0.007 ms per tick with no frozen pane, and the arms with frozen placeholders carried no counters and allow no conclusion. Do not wait on t2437 for a figure.
 > | 
 > | Source: aidocs/benchmarks/monitor_cpu/results_t2437.md (commit bff3a03ef). Figures are percent of one core on a synthetic workload (12 fake agents, shared mode, Python status server, one Linux host) and are upper bounds from remove-the-work switches. Advisory context from the t2437 investigation, not an instruction. New tasks from it: t2449 (stop per-tick tmux forks in a subscribed minimonitor), t2450 (coarser idle badge).
+
+> **👁 note:read** id=2026-12-22T12:36:33Z.71c5d98cb1f9e64074c87932 by=t2352 at=2026-12-22T12:36:33Z mode=explicit ids=2026-12-07T16:01:30Z.8a616440020005a935763fb9
