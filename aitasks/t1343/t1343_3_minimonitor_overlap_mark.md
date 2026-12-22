@@ -75,3 +75,16 @@ This child shows the scan result where the user already watches agents: a mark o
 - `bash tests/run_all_python_tests.sh --test-dir tests` (or the two test modules directly), including the row budget test at width 40.
 - In `website/`: `python3 check_links.py --build`. Consider whether a docs screenshot marker is needed (`aidocs/framework/docs_screenshots.md`).
 - By hand: with two live tasks approved on the same file, both rows show `⇄`, the bar shows `2⇄`, and `w` names the file.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t1343_1** id=2026-12-22T06:58:22Z.29d8667d8dd9445f8ca6df66 from=t1343_1 from_verified=yes at=2026-12-22T06:58:22Z base=6a80d78ab57eb477cb73a49eac0e8435847e2021 base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t1343_1, which landed as 6a80d78ab. The contract is in aidocs/framework/file_claims.md ("The snapshot" and "Output"). These are claims about that commit; check them before relying on them.
+> | 
+> | - Poll with `ait claims scan --max-age N [--wait S] [--refresh-timeout T]`. It prints a shared snapshot (`.aitask-gates/.claims-scan` in the main checkout) when one is fresh (0 <= age < N; an age of exactly N is expired), otherwise one caller refreshes under a lock and the rest wait up to S seconds (default 2). A refresh is bounded by T (default 8 s) plus the bounded_run kill grace (5 s by default). Choose N above the usual refresh time, which is about 0.6 s on the aitasks repository as of today.
+> | - Trust verdicts only from `SCAN:ok|<generated>|-`. `SCAN:degraded` (a probe failed) and `SCAN:expired|<generated or ->|<reason>` (stale snapshot, refresh timeout/failure, store unavailable) carry every TASK line as `unknown` and no PAIR line, so never show `clear` or `overlap` from them.
+> | - Line shapes (fields percent-encoded with `%` and `|` escaped): `TASK:<id>|<verdict>|<phase>|<claim state>|<liveness>|<planned worktree or ->|<reason>`, `PAIR:<a>|<b>|<approved|proposed>|<path>`, `UNCLAIMED:<path>`, `UNCLAIMED_UNKNOWN:<reason>[|<count>]`, `SCAN:` always last. Verdicts are `overlap`, `clear` or `unknown`. `clear` means "no known overlap at scan time", never "safe to edit".
+> | - A published snapshot is capped at 8 MiB. When the output is larger, UNCLAIMED lines are dropped from the end and `UNCLAIMED_UNKNOWN:truncated|<omitted>` says how many. TASK and PAIR lines are never dropped.
+> | - Timing flags must be finite (`--max-age` and `--refresh-timeout` > 0, `--wait` >= 0); anything else exits 2. Store errors print `CLAIMS_ERROR:<reason>` and exit 1.
