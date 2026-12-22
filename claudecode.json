@@ -1546,6 +1546,27 @@
     },
     "fable5_2_1m": {
       "verifiedstats": {}
+    },
+    "opus5_6": {
+      "usagestats": {
+        "explore": {
+          "all_time": {
+            "runs": 1
+          },
+          "prev_month": {
+            "period": "",
+            "runs": 0
+          },
+          "month": {
+            "period": "2026-12",
+            "runs": 1
+          },
+          "week": {
+            "period": "2026-W52",
+            "runs": 1
+          }
+        }
+      }
     }
   }
 }
