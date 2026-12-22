@@ -179,3 +179,7 @@ SCAN:<ok or degraded>|<time>|<reason>
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/1343_1/risk_evaluated_2026-12-22T06:58:48Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-22T07:00:16Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_8a81dd2557be534d
