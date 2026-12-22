@@ -209,6 +209,30 @@
       "cli_id": "claude-fable-5-2[1m]",
       "notes": "Fable 5.2 — same model, explicit [1m] spelling (reported only for an explicit [1m] id with CLAUDE_CODE_DISABLE_1M_CONTEXT set), 1M context, 128K output, thinking always on",
       "verified": {}
+    },
+    {
+      "name": "opus5_6",
+      "cli_id": "claude-opus-5-6",
+      "notes": "Most capable Opus model for long-running agentic coding, 1M context, 128K output, adaptive thinking always on",
+      "verified": {}
+    },
+    {
+      "name": "opus5_6_1m",
+      "cli_id": "claude-opus-5-6[1m]",
+      "notes": "Opus 5.6 — same model, explicit [1m] spelling, 1M context, 128K output, adaptive thinking always on",
+      "verified": {}
+    },
+    {
+      "name": "sonnet5_6",
+      "cli_id": "claude-sonnet-5-6",
+      "notes": "Best speed/intelligence balance, 1M context, 128K output, adaptive thinking always on",
+      "verified": {}
+    },
+    {
+      "name": "sonnet5_6_1m",
+      "cli_id": "claude-sonnet-5-6[1m]",
+      "notes": "Sonnet 5.6 — same model, explicit [1m] spelling, 1M context, 128K output, adaptive thinking always on",
+      "verified": {}
     }
   ]
 }
