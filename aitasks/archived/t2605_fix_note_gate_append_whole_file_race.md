@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [bash_scripts, concurrency]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -17,7 +17,9 @@ anchor: 2170
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_6
 created_at: 2026-12-22 16:38
-updated_at: 2026-12-23 09:32
+updated_at: 2026-12-23 12:36
+completed_at: 2026-12-23 12:36
+archival_id: arc_9df487962f36b022
 ---
 
 ## Origin
@@ -49,3 +51,14 @@ Make each append writer also hold the other ledger's lock for its read-modify-wr
 > **✅ gate:review_requested** run=2026-12-23T07:37:52Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-23T10:28:30Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-23T10:36:31Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:a4e4a5119520e113
+
+> **✅ gate:risk_evaluated** run=2026-12-23T10:36:31Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2605/risk_evaluated_2026-12-23T10:36:31Z-risk_evaluated-a1.log`
