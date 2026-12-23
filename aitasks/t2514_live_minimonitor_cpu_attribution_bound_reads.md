@@ -47,3 +47,14 @@ t2484's privileged sampler (`live_capture.py`) refuses live mode. Its stack read
 - Nothing runs as root except a reviewed, root-owned copy of the capture file, run by the user.
 - State every figure with its window, instance count and load; say which causes were not separated.
 - Findings go to the owning tasks (t2421, t2445, t2224, t2352, t2485, t2223) as notes.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2610** id=2026-12-23T07:33:04Z.79f835b5ee539e27325a3ec9 from=t2610 from_verified=yes at=2026-12-23T07:33:04Z base=5289fda0537e60fdd75be91799fa3e1938713004 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2610 (commit 5289fda05), about the self-test in aidocs/benchmarks/monitor_cpu/live_stacks.py:
+> | 
+> | - admission_cases, "the script itself refuses live mode without root", now accepts either refusal at the start of stderr ("live_capture: live mode is on hold" or "live_capture: live mode runs only as root"). It needs no edit when the hold is lifted.
+> | - capture_unit_cases, "live mode (no --bench, no --fixture) is refused outright: on hold", still pins the hold on purpose. It will fail once the hold is lifted and has to change with it.
+> | - "--selftest --quick" still ended in SELFTEST FAILED in 2 of 2 runs on 2026-12-23: the in-step negative control ("without jitter the true CPU falls outside the bounds") caught 0 of 4 processes. Run alone it caught 4 of 4 in 7 of 7 runs. Cause unknown; the full-length self-test was not run.
