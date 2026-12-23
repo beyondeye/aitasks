@@ -315,3 +315,45 @@ Hermetic scratch repositories and question state, in the style of `tests/test_cl
 ### Planned mitigations
 - timing: pre-phase | name: baseline_shared_helper_tests | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: misattributed regressions in shared helpers | desc: record pass/fail summaries of the commit-helper, archive, approval and skill-render tests before the first edit and compare afterwards
 - timing: post-phase | name: hook_failure_isolation_test | type: test | priority: high | effort: low | inline_risk: low | added_complexity: low | addresses: the hook leaking into the commit helper's contract | desc: stub the claims helper to fail, print junk, hang or be missing, and assert stdout, exit status, commit and time bound are unaffected, including a slow commit plus a hanging stub through task_commit.py
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-23 15:55)
+- **Requested by user:** four review concerns: the owned abort route deleted a new owner's claim and worktree before checking for a takeover; the verify path and the child-plan step finish before the file-list rule; the unexpected-file and closing-notes cases ran on different tasks; `file_claims.md` guaranteed more than the abort checks.
+- **Changes made:** the abort now checks ownership again after its commit on both routes, and keeps the claim and the worktree when ownership is lost or unreadable; the final check before the release stays. The verify path and both child-plan steps (this repository and cross-repo) name the file list. Four gaps are covered by new tests: a real forced takeover (with a control), an outage and a lost lock after the commit, and both approval edits on one task.
+- **Files affected:** `task-abort.md`, `planning.md`, `cross-repo-child-assignment.md`, their goldens and `remote` prerenders, `tests/test_claims_workflow.sh`, `aidocs/framework/file_claims.md`.
+- **Concern resolutions:** (1) fixed in `task-abort.md`; (2) fixed in `planning.md`, and in `cross-repo-child-assignment.md`, which also writes child plans; (3) fixed in the `codex` test section; (4) fixed in `file_claims.md`, "Who writes declarations".
+
+### Change Request 2 (2026-12-23 16:45)
+- **Requested by user:** a session without an anchor reused its explicit "abort" answer after another session of the same user had picked the task normally, and then deleted that session's files, claim and lock.
+- **Changes made:** `abort-check` prints a `<record>` value with `ABORT_UNVERIFIABLE`: the git blob id of the lock record that `_owner_proof` already reads. The abort remembers it with the answer and passes it to both later checks as `--confirmed-record`. Only an unchanged record gives `ABORT_CONFIRMED`; a changed or unreadable one voids the answer for the rest of the abort. No new state, lock field or remote read.
+- **Known limit at that point:** two locks taken outside tmux within one minute had identical records (closed by Change Request 3).
+- **Files affected:** `aitask_premise_stale.sh`, `task-abort.md` and its `remote` prerenders, `tests/test_claims_workflow.sh`, `aidocs/framework/file_claims.md`.
+- **Concern resolutions:** fixed in `aitask_premise_stale.sh` and `task-abort.md`; `file_claims.md` updated to match.
+
+### Change Request 3 (2026-12-23 17:05)
+- **Requested by user:** two sessions of one user, both outside tmux, can write identical lock records within a minute, so the comparison from Change Request 2 still confirmed the wrong lock.
+- **Changes made:** for a lock without a session anchor, `<record>` now also covers `LOCKS_REF`, the lock-branch commit in the snapshot that `abort-check` already reads. A missing reference gives `ABORT_UNAVAILABLE`. A lock with an anchor is still compared by its record alone.
+- **Trade-off:** for a lock without an anchor, any lock taken or released in the project between the answer and a check voids the answer. The abort then keeps the claim, the worktree and the lock, and names the commands that release it by hand.
+- **Files affected:** `aitask_premise_stale.sh`, `task-abort.md` and its `remote` prerenders, `tests/test_claims_workflow.sh`, `aidocs/framework/file_claims.md`.
+- **Concern resolutions:** fixed in `aitask_premise_stale.sh`; `task-abort.md` and `file_claims.md` updated to match.
+
+## Final Implementation Notes
+- **Actual work done:** everything in the plan. Planning writes `## Files to change`; `aitask_task_commit.sh` records it as proposed; the Checkpoint approves it, bound to the approved bytes when the answer carries a digest; re-entry restamps; Step 7 adds unlisted files; abort and archive clear. The sibling-overlap check from t666 is in the Complexity Assessment. The abort proves ownership through `aitask_premise_stale.sh abort-check` before it writes, before the clear and the cleanup, and before the release, which now comes last. The five allowlists have the helper, and the website has a `commands/claims.md` page.
+- **Deviations from plan:**
+  - The abort checks ownership again after its commit on the owned route too. The plan did that on the lockless route only.
+  - `ABORT_UNVERIFIABLE` carries a `<record>`, and the explicit answer counts only while `--confirmed-record` still matches (`ABORT_CONFIRMED`).
+  - `cross-repo-child-assignment.md` also writes child plans, so it names the file list as well.
+  - The abort-order check in t2510_3's `tests/test_task_workflow_integration.sh` was updated: the lock release now follows the worktree cleanup.
+- **Files added during implementation:** `tests/test_task_workflow_integration.sh`; `cross-repo-child-assignment.md` in `.claude/skills/task-workflow/`, in the three `remote` prerenders and as its golden.
+- **Issues encountered:** t2510_3 was editing the same workflow files, so the text edits waited as a draft until it was committed. Six assertions in three test files fail on a clean copy of its commit `9fcfddea9`; they are listed below and were not fixed here. `test_frozen_reopen_live.sh` and `test_skill_render_task_workflow.sh` each failed once in parallel runs and passed when repeated.
+- **Key decisions:** the commit hook shares one 10 s budget with the commit, because the board kills the helper at 15 s. The file-list rule sits in `planning.md`, after the shared plan-contract include. For a lock without a session anchor, the confirmation also covers the lock-branch commit, so any lock activity in the project voids it; the user accepted that trade-off.
+- **Documentation review:** `commands/claims.md` level ok, prose ok, no reader test (intermediate), claims ok. `commands/_index.md` ok, ok, no level set (link list), claims ok. `concepts/locks.md` ok, ok, sub-agent reader (tested again after a fix), claims ok; two findings about older text left as they are. `concepts/plans.md` ok, ok, not tested again after one reworded sentence (the user's choice), claims ok; one finding about older text left as it is. `aidocs/framework/file_claims.md` has no reader level, like the other design docs; prose and claims ok. No page was deleted.
+- **Upstream defects identified:**
+  - `tests/test_prior_session_context_procedure.sh:293 — looks for the old POSTIMPL lead "first run the merge-target sync", which t2510_3 reworded in SKILL.md, so 3 assertions fail; tests/test_task_workflow_reentry_drift.sh:282 and :293 look for the same text, so 2 more fail`
+  - `.claude/skills/task-workflow/integration-child.md:437 — test_no_unscoped_task_commit.sh reports this commit instruction as unscoped although it has a pathspec, so 1 assertion fails; either the instruction or the scanner needs a change`
+  - `tests/test_task_workflow_reentry_drift.sh:430 — its negative controls edit the real workflow files in place, so tests that run beside it can fail, and other sessions can briefly read broken text`
+- **Notes for sibling tasks:**
+  - t1719: approved intent comes from `candidate_intent` or `ait claims scan`. The stamp runs before the drift check and the preflight on every approving route, so a warning placed at the preflight already sees this task's approved list.
+  - t1343_3: a task that used `ait claims add` reads `unknown` (`own_runtime_proposed`), and so does any task whose plan changed after approval, closing notes included. Expect many `unknown` rows near the end of a task.
+  - The rendered-text checks in `tests/test_claims_workflow.sh` (section `text`) pin the order of the abort and the Checkpoint. Run one section with `bash tests/test_claims_workflow.sh <section>`.
