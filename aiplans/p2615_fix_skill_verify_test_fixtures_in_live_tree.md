@@ -186,3 +186,25 @@ None identified.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-23 17:15)
+- **Requested by user:** three verified review concerns: relative `AIT_PYTHON`, ignored-but-tracked links, duplicated path walk.
+- **Changes made:**
+  1. A relative `AIT_PYTHON` is made absolute against `PROJECT_DIR` before the resolver runs (`project_path`, links not followed, so a venv stays a venv).
+  2. `carry_symlinks` adds each carried link to the scratch index with `git add -f`, so the orphan guard still lists a tracked link that matches an ignore rule.
+  3. `_has_linked_component` is gone; the suite uses `ait_headless_ancestor_state`, plus an explicit check of the leaf.
+- **Files affected:** `tests/test_skill_verify.sh`
+
+## Final Implementation Notes
+- **Actual work done:** `tests/test_skill_verify.sh` builds a scratch checkout with `hr_build_release_checkout`, adds `.gitignore`, the live profiles and any prerender-dir symlinks, and runs that copy's verifier. All fixtures are written and removed there. New Test 0 covers the copy helpers, Test 3 the fixture filter, and Test 4 the isolation of the live trees.
+- **Deviations from plan:** the changes in "Post-Review Changes". The parent-path check reuses `ait_headless_ancestor_state` instead of a local walk.
+- **Files added during implementation:** None
+- **Issues encountered:** a full run takes about 15 minutes, because it calls the verifier ten times and one call on the live tree took about 97 s. The number of calls did not change. `test_cd_guard_lint.sh` reports 2 failures in other suites and does not name this file.
+- **Key decisions:** only links inside a committed prerender dir are copied; any other link stops the suite, because fixture writes could follow it out of the copy. Other suites' fixtures are filtered by exact prefix.
+- **Verification:** full suite 71/71. A run killed with `kill -9` mid-fixture left nothing live. In disposable clones: a deliberate write to the source checkout failed only the isolation assertion, a stray dangling link was reported as `PRERENDER_ORPHAN`, and another suite's fixture was left alone. `test_remote_rerender_prerender_clean.sh` passed 50/50 before the post-review changes.
+- **Documentation review:** No documentation changed
+- **Upstream defects identified:**
+  - `tests/test_skill_render.sh:42 — writes _t777_2_test_* fixture skills into the live skill trees and a scratch profile into the live aitasks/metadata/profiles; tests/test_skill_render_uniform.sh:50, tests/test_skill_template.sh:177 and tests/test_skill_dispatch_contract.sh:76 write fixtures into the live skill trees the same way`
+  - `tests/test_skill_rerender.sh:131 — moves the live .opencode/skills directory away during a test (and writes _t777_20_test_* fixtures live), so suites beside it see no OpenCode skills and a killed run leaves the checkout without them`
