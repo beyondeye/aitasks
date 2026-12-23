@@ -73,3 +73,21 @@ Then Step 9 (Post-Implementation) of the task workflow: gates, archival, push.
 
 ### Goal-achievement risk: low
 - None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-23 16:47)
+- **Requested by user:** the C3 control assumed exit 127, but a split absolute path can name an existing directory, and the shell then returns 126.
+- **Changes made:** the control uses the relative project dir `./c3 with space` from the test root, so its first word is always the missing `./c3`. The positive case keeps the absolute path.
+- **Files affected:** `tests/test_session_hook_install.sh`
+
+## Final Implementation Notes
+- **Actual work done:** The shipped session hook seed and this repository's `.claude/settings.json` quote `$CLAUDE_PROJECT_DIR`. Group C3 in `tests/test_session_hook_install.sh` installs the hook into a project path with a space and runs the installed command through `sh -c`. Its control runs the same command without quotes and expects 127.
+- **Deviations from plan:** The control uses a relative project dir (Change Request 1).
+- **Files added during implementation:** None
+- **Issues encountered:** None. With the old seed, C3 and the Group 0 seed check fail, so the test catches the defect.
+- **Key decisions:** Existing installations are not migrated, by the user's decision. See "Out of scope: existing installations".
+- **Documentation review:** No documentation changed
+- **Upstream defects identified:**
+  - `.claude/settings.json:9 — the PreToolUse guard command does not quote $CLAUDE_PROJECT_DIR, so guard_live_tmux.py cannot run in a checkout whose path has a space, and the tmux guard is silently off`
+  - `.aitask-scripts/lib/claude_hooks_merge.py:36 — norm() keeps the closing quote of a command quoted as a whole ("$CLAUDE_PROJECT_DIR/.aitask-scripts/x.sh"), so a hook the user quoted that way is not recognized and ait setup adds a second copy`
