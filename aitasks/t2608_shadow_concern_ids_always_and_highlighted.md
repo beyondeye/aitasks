@@ -12,10 +12,11 @@ active_gates: [risk_evaluated]
 active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
+risk_mitigation_tasks: [2630]
 assigned_to: dario-e@beyond-eye.com
 implemented_with: claudecode/opus5_6
 created_at: 2026-12-22 17:03
-updated_at: 2026-12-23 08:52
+updated_at: 2026-12-23 13:01
 ---
 
 ## Goal
