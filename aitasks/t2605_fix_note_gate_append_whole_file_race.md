@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2170
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-22 16:38
-updated_at: 2026-12-22 16:47
+updated_at: 2026-12-23 09:32
 ---
 
 ## Origin
@@ -37,3 +38,8 @@ Each reads the whole file, adds its record, and replaces the whole file. Neither
 ## Suggested fix
 
 Make each append writer also hold the other ledger's lock for its read-modify-write, in the order documented in the `lib/ledger_block.sh` header (note before gate; child before parent). `ait_ledger_lock_set_acquire` (added by t2170) already provides an owned multi-lock set. Then add the mixed note+gate stress case.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-23T07:32:17Z status=pass attempt=1 type=human
