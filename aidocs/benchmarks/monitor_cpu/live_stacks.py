@@ -2831,8 +2831,13 @@ def admission_cases(say, workdir: str) -> bool:
         check("a ninth pid is refused", res.returncode != 0 and "at most 8" in res.stderr)
         res = subprocess.run([SYSTEM_PYTHON, "-I", "-S", CAPTURE, "--pids", str(plain)],
                              capture_output=True, text=True, check=False)
+        # While live mode is on hold the script exits before its root check, so
+        # either refusal is right here. capture_unit_cases pins the hold itself.
         check("the script itself refuses live mode without root",
-              res.returncode != 0 and "only as root" in res.stderr)
+              res.returncode != 0
+              and res.stderr.startswith(("live_capture: live mode is on hold",
+                                         "live_capture: live mode runs only as root")),
+              res.stderr.strip())
     finally:
         for p in procs:
             p.kill()
