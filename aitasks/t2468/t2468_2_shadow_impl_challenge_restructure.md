@@ -95,3 +95,10 @@ child's Step 8d.
 - `./.aitask-scripts/aitask_skill_verify.sh`, with goldens regenerated
 - the two Quick spot runs
 - the per-tier loaded-word table, before and after
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2608** id=2026-12-23T11:02:05Z.f09f85d8a2667ee3c570b368 from=t2608 from_verified=yes at=2026-12-23T11:02:05Z base=63767254e66da0688b681faf18bd9e97afe486b4 base_branch=main dirty=yes host=omg16
+>
+> | Advisory: t2608 landed as commit 63767254e. All four concern producers (plan-challenge, plan-assumptions, plan-diagnose-errors, impl-challenge) now carry a 'Give every concern an id' directive before the plain-words directive, a 'Concern id' bullet in the rules list, a sentence after the rejection-store consult, and numbered example rows. TestProducerConcernIdRule in tests/test_concern_parser.py requires the rule in both the prose step and the rules list of every known producer. impl-challenge.md also says that tentative-ownership items continue the same numbering. Its goldens under tests/golden/procs/aitask-shadow/ were regenerated, so line numbers and quotes taken before that commit may be stale.
