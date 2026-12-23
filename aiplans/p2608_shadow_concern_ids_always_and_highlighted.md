@@ -156,12 +156,12 @@ Other sessions edit this checkout. The earlier edits to `monitor_shared.py` have
 - Several files this task edits are shared with live sessions; an unchecked commit would take their work · severity: low · → mitigation: handled by the shared-file checks above
 
 ### Goal-achievement risk: medium
-- Numbering is prompt text: a live shadow may skip it, or number the prose and the block differently, and no unit test shows that · severity: medium · → mitigation: live_shadow_numbering_check
+- Numbering is prompt text: a live shadow may skip it, or number the prose and the block differently, and no unit test shows that · severity: medium · → mitigation: t2630
 - The per-block id decision is a heuristic and can misread an unusual label · severity: low · → mitigation: none (no text is lost and selection is unaffected)
 
 ### Planned mitigations
 - timing: pre-phase | name: pin_idless_picker_render | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: picker row width budget and unchanged id-less rendering | desc: Pin how id-less concern blocks render at widths 24-120 before the row code changes
-- timing: after | name: live_shadow_numbering_check | type: manual_verification | priority: medium | effort: medium | inline_risk: medium | added_complexity: medium | addresses: live shadows may skip or mismatch concern numbering | desc: Run live Claude, Codex and OpenCode shadows through >pc, >pa, >d, >i, a recheck and >ct, and confirm the prose and block ids match and the picker shows them
+- timing: after | name: live_shadow_numbering_check | type: manual_verification | priority: medium | effort: medium | inline_risk: medium | added_complexity: medium | addresses: live shadows may skip or mismatch concern numbering | desc: Run live Claude, Codex and OpenCode shadows through >pc, >pa, >d, >i, a recheck and >ct, and confirm the prose and block ids match and the picker shows them | created: t2630
 
 ## Post-Review Changes
 
