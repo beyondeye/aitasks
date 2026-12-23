@@ -3843,6 +3843,25 @@ class SpinoffAlreadyParkedTests(unittest.TestCase):
             any("already spun off" in m for m, _ in app.spy_notify)
         )
 
+    def test_a_renumbered_concern_is_still_recognised(self):
+        """Every review numbers from 1 again, and older entries have no id."""
+        body = "Body."
+        for stored in ("- [high | 4 alpha] Body.", "- [high | alpha] Body."):
+            with self.subTest(stored=stored):
+                app = self._app_with_store(
+                    [f"REJECTED:r1|2026-08-13 10:00|spinoff|{stored}"])
+                app.apply_concern_pick_result(
+                    _pick_result(spun_off=[
+                        Concern("high", "1 alpha", body, concern_id="1"),
+                        Concern("high", "2 beta", body, concern_id="2"),
+                    ]), "1427_2")
+                self.assertEqual(len(app.spy_created), 1)
+                args, stdin = app.spy_created[0]
+                # The draft is named by the label; its text is what was emitted.
+                self.assertTrue(
+                    args[args.index("--name") + 1].startswith("shadow_beta_"))
+                self.assertIn("- [high | 2 beta] Body.", stdin)
+
     def test_a_merely_rejected_concern_is_still_creatable(self):
         """Positive control for the producer filter: `picker` means the user
         rejected it, which is not the same as having parked it as a task."""

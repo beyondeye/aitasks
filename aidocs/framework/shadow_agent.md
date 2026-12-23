@@ -1563,7 +1563,8 @@ aitask_create.sh --batch --silent --name <name> --desc-file - \
 - The body travels on **stdin** (`--desc-file -`); a concern body is free text
   that routinely contains brackets, pipes and newlines.
 - **Names carry a per-batch nonce** — `shadow_<region>_<nonce>_<index>`, with the
-  region segment truncated to fit the length cap and the nonce/index never cut.
+  concern's id left out (it means nothing outside its block) and the region
+  segment truncated to fit the length cap and the nonce/index never cut.
   Draft filenames are only minute-stamped, so a batch index alone (or a
   worker-start second) would let two same-region spin-offs render to the same
   path and silently replace one another.
@@ -1579,6 +1580,11 @@ aitask_create.sh --batch --silent --name <name> --desc-file - \
   exist while the store write failed, so re-spinning them would duplicate. That
   is the one outcome a user must not misread as either success or failure.
 
+**The duplicate guard ignores the id.** Ids are renumbered every round, so
+`concern_parser.concern_already_recorded` compares priority, body and the id-free
+label, also against entries stored before concerns had ids. A concern the parser
+gave no id must match as a whole line. Rules and residuals: `concern-format.md` ("Triage blocks").
+
 **Accepted limitation — the duplicate guard is single-process.** The
 already-spun-off check reads the store before creating, so two monitors bound to
 the same task (a full monitor and a minimonitor, say) can both see "not yet spun
@@ -1590,15 +1596,17 @@ no task id and removable with `rm`.
 `>ct` (`concern-triage.md`, t2527) is the second anti-bloat answer, beside the
 spin-off arm: a valid concern forwarded as written is addressed in full, and each
 round then adds mechanism to answer the last one. The trailers price a concern
-but offer no smaller way to get its value. The triage is **skill-only**: the
-grammar, `concern_parser.py`, the picker and the rejection-store helper are
-unchanged. The conventions are in `concern-format.md` ("Triage blocks"); the
+but offer no smaller way to get its value. The triage is a **skill procedure**:
+its output is an ordinary block with no grammar, picker mode or store verb of its
+own. The conventions are in `concern-format.md` ("Triage blocks"); the
 reasons behind them:
 
-- **Ids and tags ride in `region`.** It is free text, it is the picker row's
-  title, and it is never a key. The cost is up to about 8 of the 30 region
-  characters, so long labels are shortened. Tags are words because the Codex and
-  OpenCode renderers rewrite markdown punctuation.
+- **Ids and tags ride in `region`.** Every review numbers its concerns there and
+  the triage reuses those numbers. The region is free text and never a key, and
+  the picker lifts the id out into its own highlighted column (`concern-format.md`,
+  "Concern ids"). The cost is up to about 8 of the 30 region characters, so long
+  labels are shortened. Tags are words because the Codex and OpenCode renderers
+  rewrite markdown punctuation.
 - **The `Round:` header is copied.** A triage reads nothing new from the followed
   agent. A fresh timestamp would clear the block-age warning without a review,
   and a new N would shift the round the auto-recheck loop derives. The changed
@@ -1609,11 +1617,12 @@ reasons behind them:
   `KNOWN_PRODUCERS`: those guards pin rules that are false for a triage (a
   shell-sourced timestamp, a snapshot, the preamble), and a fifth copy is the
   drift they exist to contain.
-- **The store is consulted before selection.** The spin-off duplicate guard in
-  `monitor_shared.py` matches whole canonical marker lines, region included, so
-  an id prefix defeats it. Re-emitting a concern spun off since the original
-  block would let it be spun off twice. A consult that removes a row always
-  yields a block, metadata-only when nothing is left, because the last block wins.
+- **The store is consulted before selection.** The spin-off duplicate guard
+  ignores the id but not a tag or a reworded body, and rejected concerns have no
+  picker-side guard at all. Re-emitting a concern settled since the original block
+  would let it be spun off twice or offered again. A consult that removes a row
+  always yields a block, metadata-only when nothing is left, because the last
+  block wins.
 - **Rows are settled only in the picker.** The triage reads the store and writes
   nothing to it: `r` rejects a whole concern and `t` spins it off, as for any
   block. An in-procedure question used to record rejections and remedy-only

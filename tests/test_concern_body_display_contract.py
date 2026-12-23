@@ -112,6 +112,9 @@ EXPECTED_ACCESSES = {
     # silent post-refactor pass this table exists to refuse.
     ("concern_parser.py", "concern_marker_line", "c"): (
         FORWARD, frozenset({"body"})),
+    # Compares against stored marker lines, which carry the full body.
+    ("concern_parser.py", "concern_already_recorded", "c"): (
+        INTERNAL, frozenset({"body"})),
     ("monitor_shared.py", "_ConcernRow.render", "self._concern"): (
         DISPLAY, frozenset({"display_body"})),
 }

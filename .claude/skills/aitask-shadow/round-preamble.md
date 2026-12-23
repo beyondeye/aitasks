@@ -54,7 +54,8 @@ fixed headings, in this order, with these plain labels:
    *changed*, and each saying what the change means for the result.
 2. **Since the original plan** — cumulative, against the round-1 baseline.
    Each bullet says, in words rather than by region tag, which earlier concern
-   asked for it — or "nobody asked for this".
+   asked for it — or "nobody asked for this". Every round numbers its concerns
+   from 1 again, so a bare number is ambiguous: write "round 2's concern 3".
 3. **Is it still doing what was asked?** — exactly one of `same thing` /
    `does less` / `does more` / `does something different`, **always** followed
    by the two explicit lists "It no longer will: …" and "It now also will: …".

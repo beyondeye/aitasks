@@ -496,15 +496,18 @@ The list is split into **Needs addressing** (concerns whose disposition is `bloc
 
 #### Rows
 
-A row reads `mark  BADGE region  profile  body`:
+A row reads `mark id BADGE region  profile  body`:
 
 - **Mark**: `□` unmarked, `✓` to forward, `✗` rejected (the row also dims), `»` to spin off. A row carries one of the four at a time.
+- **Id**: the concern's number, highlighted, the same one the shadow uses in its explanation above the block. After a [cost-benefit triage]({{< relref "/docs/skills/aitask-shadow" >}}#cost-benefit-triage), `2a` and `2b` are alternatives to concern 2. A `?` marks a concern the shadow did not number. A `!` after an id marks one the shadow gave to more than one concern, so tell those rows apart by their text. The id is only a label, so every key acts on the focused row whatever its number. A block with no numbers at all has no id column.
 - **Badge**: `HIGH` (red), `MED` (yellow) or `LOW` (dim). For a concern that priced itself, the badge shows the priority derived from its improve side, the strongest known magnitude there, rather than the one the shadow typed. When the two disagree a `≠` follows the badge, so both facts stay visible. A concern that priced nothing keeps its stated priority and never shows `≠`.
 - **Region**: the part of the plan or code the concern targets, shortened with `…` when it does not fit. A concern with no region shows `(no region)`.
 - **Profile**: the trade profile, below.
 - **Body**: the concern text, without its `Improves:` / `Worsens:` / `Effort:` / `Disposition:` / `Verified:` trailer. The trailer is still forwarded.
 
-When the one-line form cannot fit the region, the profile and at least 12 cells of body, the row switches to its multi-line form: mark, badge and region on the first line, the body on the second, and the profile on a third, with the body shortened with `…` to keep it to its line. A concern with no profile takes two lines in that form.
+When the one-line form cannot fit the region, the profile and at least 12 cells of body, the row switches to its multi-line form: mark, id, badge and region on the first line, the body on the second, and the profile on a third, with the body shortened with `…` to keep it to its line. A concern with no profile takes two lines in that form.
+
+A blank line follows a concern and its alternatives when another concern comes after them. In a pane too short to show such a group together with the next row, the blank lines are left out.
 
 #### Trade profile
 

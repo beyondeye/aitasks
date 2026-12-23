@@ -512,6 +512,14 @@ snapshot when present — per `.claude/skills/aitask-shadow/round-preamble.md`.
 Round 1 emits none. It is prose for the human, before the list and therefore
 before the block.
 
+**Give every concern an id.** Open its item in this list with its number
+(`1.`, `2.`, …), and put the same number on its row in the block. Number in
+the block's order, only after the rejection store below has removed what the
+user already settled, and start at 1 again in every round. Apply the tier's
+cap first, and let the tentative list continue the same numbering. The number
+names a concern within this round only: refer to an earlier round's concern by
+what it says, or as "round 2's concern 3".
+
 **Add a plain-words line to every concern.** Each finding in this list ends
 with `In plain words: …` — a non-expert restatement of the finding's full
 block body (compose the body with its trailer first, then derive the line from
@@ -554,6 +562,7 @@ inferable from the followed agent's window name, e.g. `agent-pick-635_3`) — ru
 `./.aitask-scripts/aitask_shadow_rejected.sh list <task_id>` and drop every
 fresh concern that is substantively the same as a previously-rejected entry,
 even when reworded. The full contract is in the rules list below.
+Do this before you number the list above, so that its ids match the block.
 
 **Price your own suggestion: emit the impact vector.** Every finding ends its
 body with `Improves: <dimension>(<magnitude>)[, …].`, then
@@ -598,9 +607,9 @@ between them. The concern lines themselves look like:
 
 ```
 Round: 1 @ 2026-08-11T14:03:27Z
-- [high | file.ext:120] In path/to/file.ext the new guard compares the raw email instead of the normalized one, so a task assigned with a trailing-space email never matches and re-locks every resume. It bites on the common reclaim path. Normalizing both sides before compare would fix it — exact form your call. Improves: correctness(high). Worsens: nothing. Effort: low. Disposition: blocking. Verified: CONFIRMED.
-- [medium | unmitigated risk] The plan's Risk section flagged concurrent writers to the ledger, but the diff adds no locking around the append, so two resumes can interleave and drop one run. The Final Implementation Notes don't mention it, so it looks unaddressed rather than deliberately deferred. Improves: robustness(medium), verification(low). Worsens: simplicity(low). Effort: medium. Disposition: follow-up. Verified: PLAUSIBLE.
-- [low | accepted risk] The plan explicitly accepted the unlocked counter increment, on the rationale that only the reaper writes it. That rationale holds against the diff — the only other writer is behind the same mutex — so I am not asking for a change; flagging it so you can judge the single-writer assumption yourself. Improves: robustness(low). Worsens: nothing. Effort: low. Disposition: informational. Verified: CONFIRMED.
+- [high | 1 file.ext:120] In path/to/file.ext the new guard compares the raw email instead of the normalized one, so a task assigned with a trailing-space email never matches and re-locks every resume. It bites on the common reclaim path. Normalizing both sides before compare would fix it — exact form your call. Improves: correctness(high). Worsens: nothing. Effort: low. Disposition: blocking. Verified: CONFIRMED.
+- [medium | 2 unmitigated risk] The plan's Risk section flagged concurrent writers to the ledger, but the diff adds no locking around the append, so two resumes can interleave and drop one run. The Final Implementation Notes don't mention it, so it looks unaddressed rather than deliberately deferred. Improves: robustness(medium), verification(low). Worsens: simplicity(low). Effort: medium. Disposition: follow-up. Verified: PLAUSIBLE.
+- [low | 3 accepted risk] The plan explicitly accepted the unlocked counter increment, on the rationale that only the reaper writes it. That rationale holds against the diff — the only other writer is behind the same mutex — so I am not asking for a change; flagging it so you can judge the single-writer assumption yourself. Improves: robustness(low). Worsens: nothing. Effort: low. Disposition: informational. Verified: CONFIRMED.
 ```
 
 **Emit a round header as the first line inside the block.** Immediately after
@@ -651,6 +660,11 @@ Rules — all load-bearing for minimonitor's parser; match them exactly:
   TUIs hard-wrap long lines with literal newlines that even a wrap-joined
   capture cannot rejoin, and a wrap *inside the bracket* makes the item
   unparseable to minimonitor.
+- **Concern id.** Every `region` opens with the concern's number from the list
+  above: `<n> <label>`, as in `[high | 2 file.ext:120]`. Count 1, 2, 3 … in
+  emitted order. Write the plain number and one space: no `#`, no dot or
+  colon, and never outside the bracket. The ~30 characters include the id, so
+  shorten the label.
 - `body` carries the **full framing** — the problem, *why it bites*, and enough
   context for the receiving agent to choose **how** to fix it. Do **not** compress
   it to a bare one-liner. "One logical line" is a **parser constraint** (emit no

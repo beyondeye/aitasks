@@ -1,0 +1,593 @@
+{
+ "24x40-narrow": {
+  "tiers": [
+   "narrow",
+   "xnarrow"
+  ],
+  "rows": [
+   {
+    "markup": "[#6272A4]□[/]  [bold red]HIGH[/] [dim]authoring…[/]\n   ALPHA the body text of a row.",
+    "classes": [
+     "two-line"
+    ],
+    "height": 2,
+    "y": 1
+   },
+   {
+    "markup": "[#6272A4]□[/]  [bold yellow]MED[/] [dim italic](no region)[/]\n   BRAVO a row that names no region at all.",
+    "classes": [
+     "two-line"
+    ],
+    "height": 2,
+    "y": 3
+   },
+   {
+    "markup": "[#6272A4]□[/]  [bold red]HIGH[/] [dim]Step 7 ow…[/]\n   DELTA priced r…\n[bold red]▲[/]corr [#808080]▼[/]simpl E:lo",
+    "classes": [
+     "three-line"
+    ],
+    "height": 3,
+    "y": 5
+   },
+   {
+    "markup": "[#6272A4]□[/]  [bold red]HIGH[/][dim]≠[/] [dim]parser[/]\n   ECHO disputed …\n[bold red]▲[/]corr [#808080]▼[/]simpl E:lo",
+    "classes": [
+     "three-line"
+    ],
+    "height": 3,
+    "y": 8
+   },
+   {
+    "markup": "[#6272A4]□[/]  [dim]LOW[/] [dim]docs[/]\n   CHARLIE short.",
+    "classes": [
+     "informational",
+     "two-line"
+    ],
+    "height": 2,
+    "y": 12
+   }
+  ],
+  "screen": [
+   "█▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀█",
+   "█ Concerns             █",
+   "█                      █",
+   "█ 4 to address  ·  1   █",
+   "█ informational  ·     █",
+   "█ forward, reject, or  █",
+   "█ spin off             █",
+   "█                      █",
+   "█ ─ Needs addressing ─ █",
+   "█  □  HIGH authoring…  █",
+   "█     ALPHA the body   █",
+   "█  □  MED (no region)  █",
+   "█     BRAVO a row      █",
+   "█  □  HIGH Step 7 ow…  █",
+   "█     DELTA priced r…  █",
+   "█  ▲corr ▼simpl E:lo   █",
+   "█  □  HIGH≠ parser     █",
+   "█     ECHO disputed …  █",
+   "█  ▲corr ▼simpl E:lo   █",
+   "█ ─ Informational ─    █",
+   "█  □  LOW docs         █",
+   "█     CHARLIE short.   █",
+   "█                      █",
+   "█                      █",
+   "█                      █",
+   "█                      █",
+   "█                      █",
+   "█                      █",
+   "█                      █",
+   "█                      █",
+   "█                      █",
+   "█                      █",
+   "█ no impact vector     █",
+   "█                      █",
+   "█ ↑↓ move · spc fwd ·  █",
+   "█ r rej · t spin · e   █",
+   "█ edit · R list · u    █",
+   "█ raw · ↵ ok · esc     █",
+   "█                      █",
+   "█▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄█"
+  ]
+ },
+ "30x40-narrow": {
+  "tiers": [
+   "narrow",
+   "xnarrow"
+  ],
+  "rows": [
+   {
+    "markup": "[#6272A4]□[/]  [bold red]HIGH[/] [dim]authoring-conv.…[/]\n   ALPHA the body text of a row.",
+    "classes": [
+     "two-line"
+    ],
+    "height": 2,
+    "y": 1
+   },
+   {
+    "markup": "[#6272A4]□[/]  [bold yellow]MED[/] [dim italic](no region)[/]\n   BRAVO a row that names no region at all.",
+    "classes": [
+     "two-line"
+    ],
+    "height": 2,
+    "y": 3
+   },
+   {
+    "markup": "[#6272A4]□[/]  [bold red]HIGH[/] [dim]Step 7 ownershi…[/]\n   DELTA priced row.\n   [bold red]▲[/]corr [#808080]▼[/]simpl E:lo",
+    "classes": [
+     "three-line"
+    ],
+    "height": 3,
+    "y": 5
+   },
+   {
+    "markup": "[#6272A4]□[/]  [bold red]HIGH[/][dim]≠[/] [dim]parser[/]\n   ECHO disputed priori…\n   [bold red]▲[/]corr [#808080]▼[/]simpl E:lo",
+    "classes": [
+     "three-line"
+    ],
+    "height": 3,
+    "y": 8
+   },
+   {
+    "markup": "[#6272A4]□[/]  [dim]LOW[/] [dim]docs[/]\n   CHARLIE short.",
+    "classes": [
+     "informational",
+     "two-line"
+    ],
+    "height": 2,
+    "y": 12
+   }
+  ],
+  "screen": [
+   "█▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀█",
+   "█ Concerns                   █",
+   "█                            █",
+   "█ 4 to address  ·  1         █",
+   "█ informational  ·  forward, █",
+   "█ reject, or spin off        █",
+   "█                            █",
+   "█ ─ Needs addressing ─       █",
+   "█  □  HIGH authoring-conv.…  █",
+   "█     ALPHA the body text    █",
+   "█  □  MED (no region)        █",
+   "█     BRAVO a row that       █",
+   "█  □  HIGH Step 7 ownershi…  █",
+   "█     DELTA priced row.      █",
+   "█     ▲corr ▼simpl E:lo      █",
+   "█  □  HIGH≠ parser           █",
+   "█     ECHO disputed priori…  █",
+   "█     ▲corr ▼simpl E:lo      █",
+   "█ ─ Informational ─          █",
+   "█  □  LOW docs               █",
+   "█     CHARLIE short.         █",
+   "█                            █",
+   "█                            █",
+   "█                            █",
+   "█                            █",
+   "█                            █",
+   "█                            █",
+   "█                            █",
+   "█                            █",
+   "█                            █",
+   "█                            █",
+   "█                            █",
+   "█                            █",
+   "█ no impact vector           █",
+   "█                            █",
+   "█ ↑↓ move · spc fwd · r rej  █",
+   "█ · t spin · e edit · R list █",
+   "█ · u raw · ↵ ok · esc       █",
+   "█                            █",
+   "█▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄█"
+  ]
+ },
+ "40x40-narrow": {
+  "tiers": [
+   "narrow"
+  ],
+  "rows": [
+   {
+    "markup": "[#6272A4]□[/]  [bold red]HIGH[/] [dim]authoring-conv.md…[/]\n   ALPHA the body text of a row.",
+    "classes": [
+     "two-line"
+    ],
+    "height": 2,
+    "y": 1
+   },
+   {
+    "markup": "[#6272A4]□[/]  [bold yellow]MED[/] [dim italic](no region)[/]\n   BRAVO a row that names no region at all.",
+    "classes": [
+     "two-line"
+    ],
+    "height": 2,
+    "y": 3
+   },
+   {
+    "markup": "[#6272A4]□[/]  [bold red]HIGH[/] [dim]Step 7 ownership …[/]\n   DELTA priced row.\n   [bold red]▲[/]corr [#808080]▼[/]simpl E:lo",
+    "classes": [
+     "three-line"
+    ],
+    "height": 3,
+    "y": 5
+   },
+   {
+    "markup": "[#6272A4]□[/]  [bold red]HIGH[/][dim]≠[/] [dim]parser[/]\n   ECHO disputed priority.\n   [bold red]▲[/]corr [#808080]▼[/]simpl E:lo",
+    "classes": [
+     "three-line"
+    ],
+    "height": 3,
+    "y": 8
+   },
+   {
+    "markup": "[#6272A4]□[/]  [dim]LOW[/] [dim]docs[/]\n   CHARLIE short.",
+    "classes": [
+     "informational",
+     "two-line"
+    ],
+    "height": 2,
+    "y": 12
+   }
+  ],
+  "screen": [
+   "host",
+   "",
+   "",
+   "",
+   "  █▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀█",
+   "  █                                  █",
+   "  █  Concerns                        █",
+   "  █                                  █",
+   "  █  4 to address  ·  1              █",
+   "  █  informational  ·  forward,      █",
+   "  █  reject, or spin off             █",
+   "  █                                  █",
+   "  █  ─ Needs addressing ─            █",
+   "  █   □  HIGH authoring-conv.md…     █",
+   "  █      ALPHA the body text of      █",
+   "  █   □  MED (no region)             █",
+   "  █      BRAVO a row that names      █",
+   "  █   □  HIGH Step 7 ownership … ▁▁  █",
+   "  █      DELTA priced row.           █",
+   "  █      ▲corr ▼simpl E:lo           █",
+   "  █   □  HIGH≠ parser                █",
+   "  █                                  █",
+   "  █  no impact vector                █",
+   "  █                                  █",
+   "  █  [↑/↓] navigate  [Space]         █",
+   "  █  forward  [r] reject  [t] spin   █",
+   "  █  off  [e] edit payload  [R]      █",
+   "  █  rejected list  [u] unparsed     █",
+   "  █  [Enter/OK] confirm  [Esc]       █",
+   "  █  cancel                          █",
+   "  █                                  █",
+   "  █   ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔ ▔▔▔▔▔▔▔▔▔▔▔▔  █",
+   "  █          OK             Cancel   █",
+   "  █   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁ ▁▁▁▁▁▁▁▁▁▁▁▁  █",
+   "  █                                  █",
+   "  █▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄█",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ "40x20-narrow": {
+  "tiers": [
+   "narrow",
+   "xshort"
+  ],
+  "rows": [
+   {
+    "markup": "[#6272A4]□[/]  [bold red]HIGH[/] [dim]authoring-conv.md…[/]\n   ALPHA the body text of a row.",
+    "classes": [
+     "two-line"
+    ],
+    "height": 2,
+    "y": 1
+   },
+   {
+    "markup": "[#6272A4]□[/]  [bold yellow]MED[/] [dim italic](no region)[/]\n   BRAVO a row that names no region at all.",
+    "classes": [
+     "two-line"
+    ],
+    "height": 2,
+    "y": 3
+   },
+   {
+    "markup": "[#6272A4]□[/]  [bold red]HIGH[/] [dim]Step 7 ownership …[/]\n   DELTA priced row.\n   [bold red]▲[/]corr [#808080]▼[/]simpl E:lo",
+    "classes": [
+     "three-line"
+    ],
+    "height": 3,
+    "y": 5
+   },
+   {
+    "markup": "[#6272A4]□[/]  [bold red]HIGH[/][dim]≠[/] [dim]parser[/]\n   ECHO disputed priority.\n   [bold red]▲[/]corr [#808080]▼[/]simpl E:lo",
+    "classes": [
+     "three-line"
+    ],
+    "height": 3,
+    "y": 8
+   },
+   {
+    "markup": "[#6272A4]□[/]  [dim]LOW[/] [dim]docs[/]\n   CHARLIE short.",
+    "classes": [
+     "informational",
+     "two-line"
+    ],
+    "height": 2,
+    "y": 12
+   }
+  ],
+  "screen": [
+   "ho█▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀█",
+   "  █                                  █",
+   "  █  Concerns                        █",
+   "  █                                  █",
+   "  █  4 to address  ·  1              █",
+   "  █  informational  ·  forward,      █",
+   "  █  reject, or spin off             █",
+   "  █                                  █",
+   "  █  ─ Needs addressing ─            █",
+   "  █   □  HIGH authoring-conv.md…     █",
+   "  █      ALPHA the body text of      █",
+   "  █                                  █",
+   "  █  [↑/↓] navigate  [Space]         █",
+   "  █  forward  [r] reject  [t] spin   █",
+   "  █  off  [e] edit payload  [R]      █",
+   "  █  rejected list  [u] unparsed     █",
+   "  █  [Enter/OK] confirm  [Esc]       █",
+   "  █  cancel                          █",
+   "  █                                  █",
+   "  █▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄█"
+  ]
+ },
+ "40x40": {
+  "tiers": [],
+  "rows": [
+   {
+    "markup": "[#6272A4]□[/]  [bold red]HIGH[/] [dim]authoring…[/]\n   ALPHA the body text of a row.",
+    "classes": [
+     "two-line"
+    ],
+    "height": 2,
+    "y": 1
+   },
+   {
+    "markup": "[#6272A4]□[/]  [bold yellow]MED[/] [dim italic](no region)[/]\n   BRAVO a row that names no region at all.",
+    "classes": [
+     "two-line"
+    ],
+    "height": 2,
+    "y": 3
+   },
+   {
+    "markup": "[#6272A4]□[/]  [bold red]HIGH[/] [dim]Step 7 ow…[/]\n   DELTA priced r…\n[bold red]▲[/]corr [#808080]▼[/]simpl E:lo",
+    "classes": [
+     "three-line"
+    ],
+    "height": 3,
+    "y": 5
+   },
+   {
+    "markup": "[#6272A4]□[/]  [bold red]HIGH[/][dim]≠[/] [dim]parser[/]\n   ECHO disputed …\n[bold red]▲[/]corr [#808080]▼[/]simpl E:lo",
+    "classes": [
+     "three-line"
+    ],
+    "height": 3,
+    "y": 8
+   },
+   {
+    "markup": "[#6272A4]□[/]  [dim]LOW[/] [dim]docs[/]\n   CHARLIE short.",
+    "classes": [
+     "informational",
+     "two-line"
+    ],
+    "height": 2,
+    "y": 12
+   }
+  ],
+  "screen": [
+   "host",
+   "",
+   "",
+   "",
+   "      █▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀█",
+   "      █                          █",
+   "      █  Concerns                █",
+   "      █                          █",
+   "      █  4 to address  ·  1      █",
+   "      █  informational  ·        █",
+   "      █  forward, reject, or     █",
+   "      █  spin off                █",
+   "      █                          █",
+   "      █  ─ Needs addressing ─    █",
+   "      █   □  HIGH authoring…     █",
+   "      █      ALPHA the body      █",
+   "      █   □  MED (no region) ▄▄  █",
+   "      █      BRAVO a row         █",
+   "      █   □  HIGH Step 7 ow…     █",
+   "      █      DELTA priced r…     █",
+   "      █                          █",
+   "      █  no impact vector        █",
+   "      █                          █",
+   "      █  [↑/↓] navigate          █",
+   "      █  [Space] forward  [r]    █",
+   "      █  reject  [t] spin off    █",
+   "      █  [e] edit payload  [R]   █",
+   "      █  rejected list  [u]      █",
+   "      █  unparsed  [Enter/OK]    █",
+   "      █  confirm  [Esc] cancel   █",
+   "      █                          █",
+   "      █   ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔ ▔▔▔▔  █",
+   "      █          OK              █",
+   "      █   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁ ▁▁▁▁  █",
+   "      █                          █",
+   "      █▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄█",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ "80x40": {
+  "tiers": [],
+  "rows": [
+   {
+    "markup": "[#6272A4]□[/]  [bold red]HIGH[/] [dim]authoring-conv.md:103[/]  ALPHA the body text of a row.",
+    "classes": [],
+    "height": 1,
+    "y": 1
+   },
+   {
+    "markup": "[#6272A4]□[/]  [bold yellow]MED[/] [dim italic](no region)[/]  BRAVO a row that names no region at all.",
+    "classes": [],
+    "height": 1,
+    "y": 2
+   },
+   {
+    "markup": "[#6272A4]□[/]  [bold red]HIGH[/] [dim]Step 7 ownership guard[/]\n   DELTA priced row.\n   [bold red]▲[/]corr [#808080]▼[/]simpl E:lo",
+    "classes": [
+     "three-line"
+    ],
+    "height": 3,
+    "y": 3
+   },
+   {
+    "markup": "[#6272A4]□[/]  [bold red]HIGH[/][dim]≠[/] [dim]parser[/]  [bold red]▲[/]corr [#808080]▼[/]simpl E:lo  ECHO disputed priority.",
+    "classes": [],
+    "height": 1,
+    "y": 6
+   },
+   {
+    "markup": "[#6272A4]□[/]  [dim]LOW[/] [dim]docs[/]  CHARLIE short.",
+    "classes": [
+     "informational"
+    ],
+    "height": 1,
+    "y": 8
+   }
+  ],
+  "screen": [
+   "host",
+   "",
+   "",
+   "",
+   "            █▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀█",
+   "            █                                                      █",
+   "            █  Concerns                                            █",
+   "            █                                                      █",
+   "            █  4 to address  ·  1 informational  ·  forward,       █",
+   "            █  reject, or spin off                                 █",
+   "            █                                                      █",
+   "            █  fwd: obligation or pure win · spin: net-positive    █",
+   "            █  or costly · rej: worsens ≥ improves                 █",
+   "            █                                                      █",
+   "            █  ─ Needs addressing ─                                █",
+   "            █   □  HIGH authoring-conv.md:103  ALPHA the body      █",
+   "            █   □  MED (no region)  BRAVO a row that names no      █",
+   "            █   □  HIGH Step 7 ownership guard                     █",
+   "            █      DELTA priced row.                               █",
+   "            █      ▲corr ▼simpl E:lo                               █",
+   "            █   □  HIGH≠ parser  ▲corr ▼simpl E:lo  ECHO           █",
+   "            █  ─ Informational ─                                   █",
+   "            █   □  LOW docs  CHARLIE short.                        █",
+   "            █                                                      █",
+   "            █                                                      █",
+   "            █  no impact vector                                    █",
+   "            █                                                      █",
+   "            █  [↑/↓] navigate  [Space] forward  [r] reject  [t]    █",
+   "            █  spin off  [e] edit payload  [R] rejected list  [u]  █",
+   "            █  unparsed  [Enter/OK] confirm  [Esc] cancel          █",
+   "            █                                                      █",
+   "            █   ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔ ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔                  █",
+   "            █          OK             Cancel                       █",
+   "            █   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁ ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁                  █",
+   "            █                                                      █",
+   "            █▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄█",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ "120x40": {
+  "tiers": [],
+  "rows": [
+   {
+    "markup": "[#6272A4]□[/]  [bold red]HIGH[/] [dim]authoring-conv.md:103[/]  ALPHA the body text of a row.",
+    "classes": [],
+    "height": 1,
+    "y": 1
+   },
+   {
+    "markup": "[#6272A4]□[/]  [bold yellow]MED[/] [dim italic](no region)[/]  BRAVO a row that names no region at all.",
+    "classes": [],
+    "height": 1,
+    "y": 2
+   },
+   {
+    "markup": "[#6272A4]□[/]  [bold red]HIGH[/] [dim]Step 7 ownership guard[/]  [bold red]▲[/]corr [#808080]▼[/]simpl E:lo  DELTA priced row.",
+    "classes": [],
+    "height": 1,
+    "y": 3
+   },
+   {
+    "markup": "[#6272A4]□[/]  [bold red]HIGH[/][dim]≠[/] [dim]parser[/]  [bold red]▲[/]corr [#808080]▼[/]simpl E:lo  ECHO disputed priority.",
+    "classes": [],
+    "height": 1,
+    "y": 4
+   },
+   {
+    "markup": "[#6272A4]□[/]  [dim]LOW[/] [dim]docs[/]  CHARLIE short.",
+    "classes": [
+     "informational"
+    ],
+    "height": 1,
+    "y": 6
+   }
+  ],
+  "screen": [
+   "host",
+   "",
+   "",
+   "",
+   "                  █▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀█",
+   "                  █                                                                                  █",
+   "                  █  Concerns                                                                        █",
+   "                  █                                                                                  █",
+   "                  █  4 to address  ·  1 informational  ·  forward, reject, or spin off               █",
+   "                  █                                                                                  █",
+   "                  █  fwd: obligation or pure win · spin: net-positive or costly · rej: worsens ≥     █",
+   "                  █  improves                                                                        █",
+   "                  █                                                                                  █",
+   "                  █  ─ Needs addressing ─                                                            █",
+   "                  █   □  HIGH authoring-conv.md:103  ALPHA the body text of a row.                   █",
+   "                  █   □  MED (no region)  BRAVO a row that names no region at all.                   █",
+   "                  █   □  HIGH Step 7 ownership guard  ▲corr ▼simpl E:lo  DELTA priced row.           █",
+   "                  █   □  HIGH≠ parser  ▲corr ▼simpl E:lo  ECHO disputed priority.                    █",
+   "                  █  ─ Informational ─                                                               █",
+   "                  █   □  LOW docs  CHARLIE short.                                                    █",
+   "                  █                                                                                  █",
+   "                  █                                                                                  █",
+   "                  █                                                                                  █",
+   "                  █                                                                                  █",
+   "                  █                                                                                  █",
+   "                  █                                                                                  █",
+   "                  █  no impact vector                                                                █",
+   "                  █                                                                                  █",
+   "                  █  [↑/↓] navigate  [Space] forward  [r] reject  [t] spin off  [e] edit payload     █",
+   "                  █  [R] rejected list  [u] unparsed  [Enter/OK] confirm  [Esc] cancel               █",
+   "                  █                                                                                  █",
+   "                  █   ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔ ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔                                              █",
+   "                  █          OK             Cancel                                                   █",
+   "                  █   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁ ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁                                              █",
+   "                  █                                                                                  █",
+   "                  █▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄█",
+   "",
+   "",
+   "",
+   ""
+  ]
+ }
+}

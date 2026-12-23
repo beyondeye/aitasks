@@ -18,9 +18,9 @@ line and a closing `===END-CONCERNS===` line (those two exact literals) — with
 concern per line between them. The concern lines themselves look like:
 
 ```
-- [high | Step 7 ownership guard] The guard re-runs aitask_pick_own.sh which
+- [high | 1 Step 7 ownership guard] The guard re-runs aitask_pick_own.sh which
   double-commits when the lock was already held.
-- [medium | parser module] Multi-block accumulation is undefined when the
+- [medium | 2 parser module] Multi-block accumulation is undefined when the
   shadow re-issues concerns.
 ```
 
@@ -113,14 +113,17 @@ It goes on **every** block — a clean round's metadata-only block and a recheck
 round included — and carries no task or round number (the round is the
 `Round:` header's job). It is plain text with no markdown — no bold, backticks
 or brackets — because the Codex and OpenCode renderers rewrite markdown before
-tmux captures the pane, and it is never a `- [` line. Nothing parses it: every
-consumer locates the block by a substring search for the opening fence and
-reads only what follows it, so the label stays outside the region even when a
-renderer reflows it onto the fence's own row. No consumer displays it today.
+tmux captures the pane, and it is never a `- [` line. No consumer displays these
+labels, and the parser reads none of the four: it locates the block by a
+substring search for the opening fence and reads what follows it, so the label
+stays outside the region even when a renderer reflows it onto the fence's own
+row.
 
 The cost-benefit triage writes a fifth label, `Review: concern triage`, on the
 block it re-emits. It is not in the table because `concern-triage.md` is not a
-review producer (see "Triage blocks").
+review producer (see "Triage blocks"). This is the one label `parse_concerns`
+looks at, and only as evidence that the block's leading numbers are ids (see
+"Concern ids"). A missing or damaged label costs at most a highlight.
 
 ### Concern markers
 
@@ -303,6 +306,69 @@ review producer (see "Triage blocks").
   - an absolute path broken right after its whitespace-preceded leading slash
     gains one (`in /` / `home/user` → `in / home/user`). It reads the same as
     a spaced separator (`foo /` / `bar`), and the parser chooses the separator.
+
+### Concern ids
+
+Every concern carries an id at the start of its `region`: `<n> <label>`, as in
+`[high | 2 file.ext:120]`. The triage adds a letter for an alternative
+(`2a rec early return`). The prose list uses the same number, so a reader can go
+from an explanation to its row in the picker.
+
+**An id is a label, never a key.** The picker selects, forwards, rejects and
+spins off by the row's position, and `region` keeps the id exactly as emitted in
+the payload and the rejection store. A wrong, repeated or missing id costs
+readability and nothing else.
+
+**What producers write**
+
+- Numbers run 1, 2, 3 … in emitted order, given out **after** rejection
+  suppression, so a clean block has no gaps. A block may still have them: a triage
+  drops rows and never renumbers.
+- Every round starts at 1 again. An id is not an identity across rounds; prose
+  about an earlier round says what the concern was, or "round 2's concern 3".
+- A plain number and one space. The id counts toward the ~30-character region.
+- Guarded in both placements by `TestProducerConcernIdRule`.
+
+**What the parser reads.** `Concern.concern_id` is derived from the region, and
+`Concern.display_region()` is the region without it.
+
+- The grammar is 1–99 with one optional letter, followed by whitespace or the end
+  of the region. `404 handling`, `3-way merge` and `2,5 label` are never ids.
+- Near misses read as the id they mean: `#3`, `3.`, `3:`, `(3)`, `4A` (as `4a`).
+- Whether a leading number **is** an id is decided once per block, because one row
+  cannot tell `2 phase commit` from concern 2. In order: a triage block's numbers
+  are ids; numbers on more than half of the rows (at least two) are ids; numbers
+  on half of the rows are ids when one of them is certain, meaning that a verdict
+  tag follows it, that the first row is a plain `1`, or that it came from one of
+  the misplaced forms below. Otherwise no row has an id and the block displays as
+  one without ids. Accepted residual: a block that opens with `1 GiB limit` can
+  read as numbered, and a row that lost its id but opens with a number reads as
+  that id. No text is lost either way.
+
+**Misplaced ids**
+
+- `- [5 | high | label] body` is read as `- [high | 5 label] body`, also when a
+  renderer split the bracket across rows. Read literally it would lose the id and
+  degrade the priority to `low`.
+- `- 5 [high | label] body` and `5. [high | label] body` become that same concern
+  only where the row cannot be wrapped prose: nothing marker-like came before it,
+  or the concern before it already ends in a trailer with a `Disposition:`.
+  Otherwise the row may be a quotation inside an unfinished body, so it stays
+  there and is reported by `unrecovered_markers`. So does a row that is never
+  separated because its priority is unknown or its bracket is split (`- 5 [urgent |
+  label]`, or `- 5 [high` at the end of a row). This keeps the wrap-collision
+  guard, and a row that is separated cannot hand its own disposition to the
+  concern before it. Accepted residual: after a concern without a disposition, a
+  genuinely misplaced row is reported but not separated.
+- A row that is reported but not separated is part of the previous body, so its
+  trailer, when it has one, replaces that concern's disposition and impact vector,
+  in the picker and in the card's count.
+
+**What the picker shows.** The id stands highlighted between the mark and the
+badge and is left out of the region. In a block with ids, a row without one shows
+`?`, and an id that occurs more than once shows `!` on every row that has it. The
+picker never invents, corrects or renumbers. A blank line separates a concern and
+its alternatives from the next row where the list has room for it.
 
 ### The region-less marker
 
@@ -519,7 +585,9 @@ priority vocabulary) is reported too, including one that a successful split
 rejoin consumed into its region: a renderer that removes the brackets
 (OpenCode, see "Measured renderers") would otherwise leave the whole block
 silent. Accepted false positive: a wrapped body row that begins `- high …` is
-reported while staying in its concern's body. The picker shows the count so the user knows
+reported while staying in its concern's body. A row with its id outside the
+bracket is reported when it could not be separated (see "Concern ids"). The picker
+shows the count so the user knows
 the list is short of what the shadow emitted, instead of the block degrading
 silently. It is a **report, not a recovery**: widening
 `_MAX_MARKER_JOIN_ROWS` remains the accepted t1167 limit.
@@ -591,8 +659,8 @@ instead: nothing records a declined remedy.
 
 **Matching is semantic, and the shadow agent performs it — not the parser.**
 Bodies are re-worded between review rounds, so no consumer-side hash can serve
-as a cross-round identity: `Concern` carries no id, and `region` is a display
-label and never a key (see above). A rejected concern must therefore be
+as a cross-round identity: a concern's id is renumbered every round, and
+`region` is a display label and never a key (see above). A rejected concern must therefore be
 recognised by *meaning*, which only the producing agent can do.
 
 **The reader contract.** A producer runs
@@ -645,11 +713,12 @@ metadata-only clean-round block replaced.
 
 `concern-triage.md` (`>ct`) reads the shadow's own latest block and re-emits it
 with cheaper alternatives and a recommendation per concern. The result is an
-ordinary concern block: the grammar, the parser and the picker are unchanged.
-What differs is convention only, and the procedure owns the full rules.
+ordinary concern block, read by the same grammar, parser and picker. What
+differs is convention, and the procedure owns the full rules.
 
-- **Ids and tags live in the region.** `region` is free text and never a key, so
-  it carries a prefix: `<n> <label>` for a concern passed through,
+- **Ids and tags live in the region.** A triage keeps the ids the review gave
+  (see "Concern ids") and adds tags and letters: `<n> <label>` for a concern
+  passed through,
   `<n> <tag> <label>` for a triaged original, `<n><letter> <tag> <label>` for an
   alternative. The whole region still obeys the short-region rule. The tags are
   a closed set:
@@ -675,8 +744,13 @@ What differs is convention only, and the procedure owns the full rules.
   a fifth copy.
 - **The store is consulted before anything is selected.** The user may have
   rejected or spun off a concern since the original block. The picker's own
-  already-spun-off check compares whole marker lines, and the id prefix changes
-  the line, so that check cannot recognise a triaged row. When the consult
+  already-spun-off check (`concern_already_recorded`) ignores the id but nothing
+  else, so it recognises a row passed through and not one that gained a tag or a
+  new body. For a row with an id it compares priority, body and the id-free label
+  against the stored line, both as stored and without a leading id; a row without
+  one must match as a whole line. Accepted residual: a stored title that merely
+  began with a number (`2 phase commit`) also matches `1 phase commit` when
+  priority and body are identical. When the consult
   removes a row the triage always emits a block, metadata-only if nothing is
   left: the last block wins, so prose alone would leave the resolved concern on
   offer.
@@ -695,8 +769,8 @@ What differs is convention only, and the procedure owns the full rules.
   `is_metadata_only_block`, `has_invalid_round_header`, `has_concern_block`,
   `concern_block_signature`, `contains_any_concern_block`,
   `contains_block_evidence`, `block_head_truncated`, `unrecovered_markers`,
-  `block_region`, `needs_addressing`, `DISPOSITIONS`,
-  `build_clipboard_payload`).
+  `block_region`, `needs_addressing`, `DISPOSITIONS`, `split_region_id`,
+  `concern_already_recorded`, `build_clipboard_payload`).
   - `contains_block_evidence` vs `contains_any_concern_block` — **not
     interchangeable.** The first is the *runtime* applicability test for the
     block-age signal: is there a block here at all? It is true for a

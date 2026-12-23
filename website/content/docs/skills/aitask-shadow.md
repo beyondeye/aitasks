@@ -270,6 +270,10 @@ A risk the plan validly accepted is `informational`; an accepted risk that defer
 
 Findings are listed `blocking` first, then `follow-up`, then `informational`, by severity within each group. A tier's cap cuts `informational` findings first, then `follow-up`, and never drops a `blocking` one: when blocking findings alone reach the cap, all of them are reported and the other two groups are omitted, which the disclosure line states.
 
+### Concern numbers
+
+Every concern has a number. It opens the concern's explanation in the prose list and its row in the [concern picker]({{< relref "/docs/tuis/monitor/reference" >}}#the-shadow-concern-picker), so you can read about concern 2 and then mark row 2. Concerns you already rejected or spun off are left out before numbering. Each round numbers from 1 again: concern 2 of a recheck is not necessarily concern 2 of the round before, and the shadow says "round 2's concern 3" when it means an earlier one.
+
 ### In plain words
 
 Every finding in the prose list ends with an `In plain words:` line, one or two sentences for a reader who will not open the plan or the code. It restates that finding's full text, so the two never say different things. It names outcomes, not files or functions, and it never appears inside the concern block.
@@ -284,7 +288,7 @@ The answer opens by saying how the shadow chose: which concerns you named, or th
 
 For each concern it takes, the shadow recommends accepting it as written, choosing a cheaper remedy, rejecting it, or answering a question first. It adds at most two alternatives per concern, each with its effort, the value it keeps, the risk it leaves and the existing code or pending task it could reuse. When nothing cheaper would work, it says so and why. It then judges the recommended set against what the task is worth, and says when to simplify, undo an earlier addition or stop reviewing. Unresolved correctness risks are always listed separately.
 
-Each row of the new block starts with an id, followed by a tag when the concern was triaged:
+The new block keeps each concern's number, adds a letter for an alternative, and puts a tag after it when the concern was triaged:
 
 | Row | Meaning |
 |---|---|
@@ -339,14 +343,14 @@ The block opens with a `===AITASK-CONCERNS===` line and closes with an `===END-C
 
 ```text
 Round: 2 @ 2026-08-11T14:03:27Z
-- [high | queue.py:88] The retry counter is never reset after a successful send, so a later failure gives up immediately. Resetting it on success would fix it. Improves: correctness(high). Worsens: nothing. Effort: low. Disposition: blocking. Verified: CONFIRMED.
-- [low | accepted risk] The plan accepted the unlocked counter, and the only other writer is behind the same mutex. Improves: robustness(low). Worsens: nothing. Effort: low. Disposition: informational. Verified: CONFIRMED.
+- [high | 1 queue.py:88] The retry counter is never reset after a successful send, so a later failure gives up immediately. Resetting it on success would fix it. Improves: correctness(high). Worsens: nothing. Effort: low. Disposition: blocking. Verified: CONFIRMED.
+- [low | 2 accepted risk] The plan accepted the unlocked counter, and the only other writer is behind the same mutex. Improves: robustness(low). Worsens: nothing. Effort: low. Disposition: informational. Verified: CONFIRMED.
 ```
 
 - **Review label.** The line directly above the opening fence names the producer: `Review: plan challenge`, `Review: plan assumptions`, `Review: error diagnosis` or `Review: implementation`. A block printed by `>ct` reads `Review: concern triage`.
 - **Fences.** `===AITASK-CONCERNS===` opens the block and `===END-CONCERNS===` closes it. Minimonitor's automatic offer fires only on a block with its closing fence.
 - **Round header.** The first line inside the fences is `Round: <N> @ <UTC timestamp>`. The round and the time together identify a round, because a restarted shadow counts from 1 again.
-- **Items.** One concern per line, `- [priority | region] body`. `priority` is `high`, `medium` or `low`, equal to the priority the vector derives. `region` names the plan area, code location (`file.ext:LINE`), skill, helper or review axis (`unmitigated risk`, `unjustified deviation`, `pending narration`), and is kept to about 30 characters. The body carries the full framing, and ends with its trailer: `Improves:`, `Worsens:` (or `Worsens: nothing.`) and `Effort:` sentences, then `Disposition:`, then for Advanced and Deep `Verified:`. Plan, diagnosis and implementation concerns all carry the vector and disposition; only implementation concerns in Advanced and Deep carry a verdict.
+- **Items.** One concern per line, `- [priority | region] body`. `priority` is `high`, `medium` or `low`, equal to the priority the vector derives. `region` opens with the [concern's number](#concern-numbers) and names the plan area, code location (`file.ext:LINE`), skill, helper or review axis (`unmitigated risk`, `unjustified deviation`, `pending narration`), and is kept to about 30 characters, number included. The body carries the full framing, and ends with its trailer: `Improves:`, `Worsens:` (or `Worsens: nothing.`) and `Effort:` sentences, then `Disposition:`, then for Advanced and Deep `Verified:`. Plan, diagnosis and implementation concerns all carry the vector and disposition; only implementation concerns in Advanced and Deep carry a verdict.
 - **Order.** Items follow the prose order: blocking, follow-up, informational, then tentative-ownership items, whose bodies open with `Possibly another task's (<reason>):`.
 - **Clean round.** A round with no concerns, or whose concerns were all suppressed, still emits the two fences with only the round header between them, so the round is recorded.
 

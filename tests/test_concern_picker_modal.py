@@ -15,6 +15,8 @@ Run: bash tests/run_all_python_tests.sh
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
 import os
 import re
 import sys
@@ -36,6 +38,7 @@ from tui_layout import NARROW_TERMINAL_WIDTH, is_narrow_terminal  # noqa: E402
 
 from monitor.concern_parser import (  # noqa: E402
     BlockMeta, Concern, build_clipboard_payload, has_impact_vector,
+    parse_concerns,
 )
 from monitor import monitor_shared  # noqa: E402
 from monitor.monitor_shared import (  # noqa: E402
@@ -47,6 +50,7 @@ from monitor.concern_dimensions import (  # noqa: E402
     CONCERN_DIMENSIONS, label_for,
 )
 from rich.cells import cell_len  # noqa: E402
+from rich.text import Text  # noqa: E402
 
 
 def _sample_concerns() -> list[Concern]:
@@ -2195,6 +2199,342 @@ class ConcernPayloadEditEditingTests(unittest.TestCase):
                 self.assertEqual(app.screen._payload_override, "payload text")
 
         self._run(runner())
+
+
+def _idless_concerns() -> list[Concern]:
+    """One block with every row shape an id-less block can hold."""
+    vector = dict(improves=(("correctness", "high"),),
+                  worsens=(("simplicity", "low"),), effort="low")
+    return [
+        Concern("high", "authoring-conv.md:103", "ALPHA the body text of a row."),
+        Concern("medium", "", "BRAVO a row that names no region at all."),
+        Concern("low", "docs", "CHARLIE short.", "informational"),
+        Concern("high", "Step 7 ownership guard", "DELTA priced row.", **vector),
+        # Marker priority disagrees with the derived one: the `≠` badge.
+        Concern("low", "parser", "ECHO disputed priority.", **vector),
+    ]
+
+
+class IdlessBlockRenderPinTests(unittest.TestCase):
+    """A block without concern ids renders exactly as it did before ids existed.
+
+    The golden was recorded from the code as it stood before the id column was
+    added, so it is an independent statement of the old layout: re-record it
+    (``AIT_RECORD_IDLESS_ROWS=1``) only for a deliberate change to id-less rows,
+    never to make an id-column change pass.
+    """
+
+    GOLDEN = REPO_ROOT / "tests" / "data" / "concern_picker_idless_rows.json"
+    #: (width, height, narrow) — `narrow` as the two hosts really pass it, plus
+    #: the full monitor's measured fallback at 40 columns.
+    GEOMETRIES = (
+        (24, 40, True), (30, 40, True), (40, 40, True), (40, 20, True),
+        (40, 40, False), (80, 40, False), (120, 40, False),
+    )
+
+    async def _capture(self, width, height, narrow):
+        app = _Host(_idless_concerns(), narrow=narrow)
+        async with app.run_test(size=(width, height)) as pilot:
+            for _ in range(4):
+                await pilot.pause()
+            screen = app.screen
+            return {
+                "tiers": sorted(screen.classes & {"narrow", "xnarrow", "xshort"}),
+                "rows": [
+                    {
+                        "markup": row.render(),
+                        "classes": sorted(
+                            row.classes & {"two-line", "three-line", "informational"}
+                        ),
+                        "height": row.outer_size.height,
+                        "y": row.virtual_region.y,
+                    }
+                    for row in screen.query(_ConcernRow)
+                ],
+                "screen": [line.rstrip() for line in _screen_rows(app)],
+            }
+
+    def test_every_geometry_matches_the_recorded_rows(self):
+        actual = {
+            f"{w}x{h}{'-narrow' if n else ''}": asyncio.run(self._capture(w, h, n))
+            for w, h, n in self.GEOMETRIES
+        }
+        if os.environ.get("AIT_RECORD_IDLESS_ROWS") == "1":
+            self.GOLDEN.write_text(
+                json.dumps(actual, ensure_ascii=False, indent=1) + "\n",
+                encoding="utf-8",
+            )
+        golden = json.loads(self.GOLDEN.read_text(encoding="utf-8"))
+        self.assertEqual(set(golden), set(actual))
+        for name, expected in golden.items():
+            with self.subTest(geometry=name):
+                self.assertEqual(actual[name], expected)
+
+
+def _numbered(*rows, vector=False) -> list[Concern]:
+    """Concerns parsed from a real block: ``(region, body[, disposition])``."""
+    price = " Improves: correctness(high). Worsens: simplicity(low). Effort: low."
+    lines = [
+        f"- [high | {region}] {body}{price if vector else ''}"
+        f" Disposition: {rest[0] if rest else 'blocking'}."
+        for region, body, *rest in rows
+    ]
+    return parse_concerns(
+        "\n".join(["===AITASK-CONCERNS===", *lines, "===END-CONCERNS==="]))
+
+
+class ConcernIdColumnTests(unittest.TestCase):
+    """The id is the easiest thing to find on a row, and only a label."""
+
+    async def _rows(self, concerns, width=40, height=40, narrow=True):
+        app = _Host(concerns, narrow=narrow)
+        async with app.run_test(size=(width, height)) as pilot:
+            for _ in range(4):
+                await pilot.pause()
+            rows = list(app.screen.query(_ConcernRow))
+            # Read while the app runs: a closed app reports size 0.
+            self.first_lines = [
+                (row.render().split("\n"), row.size.width) for row in rows]
+            return rows, _screen_rows(app)
+
+    def _prefixes(self, concerns):
+        rows, _ = asyncio.run(self._rows(concerns))
+        return [row._prefix_seg().plain for row in rows]
+
+    def test_ids_stand_between_mark_and_badge_and_align(self):
+        self.assertEqual(
+            self._prefixes(_numbered(("1 a", "A."), ("2a rec b", "B."), ("12 c", "C."))),
+            ["□ 1  HIGH ", "□ 2a HIGH ", "□ 12 HIGH "],
+        )
+
+    def test_the_id_is_highlighted_and_not_repeated_in_the_region(self):
+        rows, screen = asyncio.run(self._rows(_numbered(("1 a", "A."), ("2a rec b", "B."))))
+        self.assertIn("[bold reverse]2a[/]", rows[1].render())
+        self.assertIn("□ 2a HIGH rec b", "\n".join(screen))
+
+    def test_a_missing_id_shows_a_placeholder(self):
+        for rows in ((("1 validation", "A."), ("storage", "B.")),
+                     (("1 a", "A."), ("storage", "B."), ("3 c", "C."))):
+            with self.subTest(rows=rows):
+                self.assertEqual(self._prefixes(_numbered(*rows))[:2],
+                                 ["□ 1 HIGH ", "□ ? HIGH "])
+
+    def test_a_lone_survivor_of_a_triage_shows_its_id(self):
+        concerns = parse_concerns(
+            "Review: concern triage\n===AITASK-CONCERNS===\n"
+            "- [high | 2 verification] A.\n===END-CONCERNS===")
+        self.assertEqual(self._prefixes(concerns), ["□ 2 HIGH "])
+
+    def test_repeated_ids_are_marked_on_every_row_that_has_them(self):
+        self.assertEqual(
+            self._prefixes(_numbered(("1 a", "A."), ("2 b", "B."), ("2 c", "C."))),
+            ["□ 1  HIGH ", "□ 2! HIGH ", "□ 2! HIGH "],
+        )
+
+    def test_the_prefix_is_measured_as_rendered(self):
+        rows, _ = asyncio.run(self._rows(
+            _numbered(("1 a", "A."), ("2 b", "B."), ("2 c", "C."), ("d", "D."))))
+        for row in rows:
+            seg = row._prefix_seg()
+            with self.subTest(prefix=seg.plain):
+                self.assertEqual(Text.from_markup(seg.markup).plain, seg.plain)
+
+    def test_an_id_only_region_keeps_a_visible_title(self):
+        rows, _ = asyncio.run(self._rows(_numbered(("1", "A."), ("2 b", "B."))))
+        self.assertIn("(no region)", rows[0].render())
+
+    def test_rows_fit_at_every_supported_width(self):
+        """The widest prefix there is, on the longest legal region, and on none."""
+        for vector in (False, True):
+            concerns = _numbered(
+                ("12a " + "r" * 26, "BODYMARKER text."), ("12a", "BODYMARKER text."),
+                ("no id here at all, really", "BODYMARKER text."), vector=vector)
+            for width in (24, 30, 40, 80):
+                with self.subTest(width=width, vector=vector):
+                    _, screen = asyncio.run(
+                        self._rows(concerns, width, 50, narrow=width <= 40))
+                    self.assertEqual(_clipped_rows(screen, width), [])
+                    self.assertEqual("\n".join(screen).count("BODYMARKER"), 3)
+                    for lines, row_width in self.first_lines:
+                        self.assertGreater(row_width, 0)
+                        if len(lines) > 1:
+                            line1 = Text.from_markup(lines[0]).plain
+                            self.assertLessEqual(cell_len(line1), row_width)
+
+    def test_the_profile_survives_the_widest_prefix_beside_a_scrollbar(self):
+        """Fewer cells are left for the region than any floor would allow."""
+        rows = "\n".join(
+            f"- [low | {cid} storage] BODYMARKER. Improves: correctness(high)."
+            " Worsens: simplicity(low). Effort: low. Disposition: blocking."
+            for cid in ("12a", "12a", "3", "4", "5", "6", "7", "8"))
+        concerns = parse_concerns(
+            f"===AITASK-CONCERNS===\n{rows}\n===END-CONCERNS===")
+        _, screen = asyncio.run(self._rows(concerns, 24, 35))
+        lines, width = self.first_lines[0]
+        prefix = "□ 12a! HIGH≠ "
+        self.assertLess(width - cell_len(prefix), 4, "no longer the tight case")
+        self.assertEqual(len(lines), 3)
+        self.assertLessEqual(cell_len(Text.from_markup(lines[0]).plain), width)
+        top = next(i for i, line in enumerate(screen) if "12a!" in line)
+        self.assertIn("BODYM", screen[top + 1])
+        self.assertIn("▲corr", screen[top + 2])
+        self.assertIn("12a!", screen[top + 3])
+
+    def test_a_key_acts_on_the_focused_row_not_on_its_number(self):
+        """Three rows share the id 2; each is still its own concern."""
+        concerns = _numbered(("2 a", "A."), ("2 b", "B."), ("2 c", "C."))
+
+        async def runner():
+            app = _Host(concerns, narrow=True)
+            async with app.run_test(size=(40, 40)) as pilot:
+                await pilot.pause()
+                await pilot.press("r", "down", "space", "down", "t", "enter")
+                await pilot.pause()
+            return app.result
+
+        result = asyncio.run(runner())
+        self.assertEqual([c.body[:2] for c in result.rejected], ["A."])
+        self.assertEqual([c.body[:2] for c in result.forwarded], ["B."])
+        self.assertEqual([c.body[:2] for c in result.spun_off], ["C."])
+        self.assertIn("- [high | 2 b] B.", build_clipboard_payload(result.forwarded))
+
+
+class ConcernFamilyGapTests(unittest.TestCase):
+    """A blank line after a concern and its alternatives, where there is room."""
+
+    FAMILY = (("1 a", "A."), ("2 swap b", "B."), ("2a rec c", "C."),
+              ("2b swap d", "D."), ("3 e", "E."))
+
+    def _families(self, *ids):
+        return monitor_shared.concern_families(
+            [Concern("low", "r", "b", concern_id=cid) for cid in ids])
+
+    def test_which_rows_form_a_family(self):
+        for ids, expected in {
+            ("1", "2", "2a", "2b", "3"): [(1, 3)],
+            ("2", "2a", "3", "3a", "4"): [(0, 1), (2, 3)],
+            ("2a", "2b", "3"): [(0, 1)],       # the original was rejected
+            ("1", "2", "2a"): [],              # nothing follows it
+            ("1", "2", "3"): [],
+            ("2", "2", "3"): [],               # a repeated number, no alternative
+            ("2a", "3"): [],                   # one row
+            ("2", "12a", "3"): [],
+            ("", "", "1"): [],
+            ("2", "", "2a", "3"): [],          # not next to each other
+        }.items():
+            with self.subTest(ids=ids):
+                self.assertEqual(self._families(*ids), expected)
+
+    async def _probe(self, concerns, width, height, narrow, disable=False):
+        patch = unittest.mock.patch.object(
+            ConcernPickerModal, "_show_family_gaps", lambda *a: None)
+        app = _Host(concerns, narrow=narrow)
+        with patch if disable else contextlib.nullcontext():
+            async with app.run_test(size=(width, height)) as pilot:
+                for _ in range(6):
+                    await pilot.pause()
+                screen = app.screen
+                return {
+                    "ends": [r.concern.concern_id for r in screen.query(_ConcernRow)
+                             if r.has_class("family-end")],
+                    "tops": [r.virtual_region.y for r in screen.query(_ConcernRow)],
+                    "tiers": sorted(screen.classes & {"narrow", "xnarrow", "xshort"}),
+                    "help": screen.query_one("#concern-help").region,
+                    "list": screen.query_one("#concern-list").region,
+                    "children": len(screen.query_one("#concern-list").children),
+                }
+
+    def _run(self, concerns, width, height, narrow, disable=False):
+        return asyncio.run(self._probe(concerns, width, height, narrow, disable))
+
+    def test_shown_in_a_pane_with_room(self):
+        for width, height, narrow in ((40, 50, True), (120, 40, False)):
+            with self.subTest(width=width):
+                got = self._run(_numbered(*self.FAMILY), width, height, narrow)
+                self.assertEqual(got["ends"], ["2b"])
+                steps = [b - a for a, b in zip(got["tops"], got["tops"][1:])]
+                self.assertEqual(steps[3], steps[0] + 1)
+                self.assertEqual(steps[:3], [steps[0]] * 3)
+
+    def test_shown_when_the_list_scrolls_but_can_seat_the_family(self):
+        extra = tuple((f"{n} x", "X.") for n in range(4, 30))
+        got = self._run(_numbered(*self.FAMILY, *extra), 40, 50, True)
+        self.assertGreater(got["tops"][-1], got["list"].height)
+        self.assertEqual(got["ends"], ["2b"])
+
+    def test_dropped_in_the_short_companion_pane(self):
+        got = self._run(_numbered(*self.FAMILY), 40, 20, True)
+        self.assertEqual(got["ends"], [])
+
+    def test_a_family_is_grouped_within_its_section_only(self):
+        """2b is informational, so it is listed apart from 2 and 2a."""
+        rows = (("1 a", "A."), ("2 b", "B."), ("2a c", "C."), ("3 d", "D."),
+                ("2b e", "E.", "informational"), ("4 f", "F.", "informational"))
+        got = self._run(_numbered(*rows), 40, 50, True)
+        self.assertEqual(got["ends"], ["2a"])
+        # The family closes its section: the header already separates it.
+        rows = rows[:3] + rows[4:]
+        got = self._run(_numbered(*rows), 40, 50, True)
+        self.assertEqual(got["ends"], [])
+
+    def test_gaps_move_neither_the_help_line_nor_a_tier(self):
+        shown = 0
+        for vector in (False, True):
+            concerns = _numbered(*self.FAMILY, vector=vector)
+            for width, height, narrow in (
+                (24, 20, True), (24, 50, True), (40, 20, True), (40, 24, True),
+                (40, 30, True), (40, 50, True), (80, 24, False), (120, 40, False),
+            ):
+                with self.subTest(geometry=f"{width}x{height}", vector=vector):
+                    got = self._run(concerns, width, height, narrow)
+                    control = self._run(concerns, width, height, narrow, disable=True)
+                    self.assertEqual(control["ends"], [])
+                    for key in ("tiers", "help", "list", "children"):
+                        self.assertEqual(got[key], control[key], key)
+                    shown += bool(got["ends"])
+        self.assertGreater(shown, 4, "the gaps were hardly ever shown: vacuous")
+
+    def test_a_resize_judges_the_gaps_again(self):
+        async def runner():
+            app = _Host(_numbered(*self.FAMILY), narrow=True)
+            seen = []
+            async with app.run_test(size=(40, 50)) as pilot:
+                for size in ((40, 50), (40, 20), (40, 50)):
+                    await pilot.resize_terminal(*size)
+                    for _ in range(6):
+                        await pilot.pause()
+                    seen.append(any(r.has_class("family-end")
+                                    for r in app.screen.query(_ConcernRow)))
+            return seen
+
+        self.assertEqual(asyncio.run(runner()), [True, False, True])
+
+    def test_gaps_that_stopped_fitting_stay_away_at_that_height(self):
+        """A gap can cost the room it needs (its scrollbar makes rows taller).
+
+        Driven directly: the rows grow while the gaps are shown, then shrink
+        back, as they would once the gaps are gone. Showing them again would
+        restart the cycle.
+        """
+        async def runner():
+            app = _Host(_numbered(*self.FAMILY), narrow=True)
+            async with app.run_test(size=(40, 50)) as pilot:
+                for _ in range(6):
+                    await pilot.pause()
+                modal = app.screen
+                shown = lambda: any(
+                    r.has_class("family-end") for r in modal.query(_ConcernRow))
+                seen = [shown()]
+                with unittest.mock.patch.object(
+                        _ConcernRow, "row_height", new_callable=unittest.mock.PropertyMock,
+                        return_value=100):
+                    modal._sync_family_gaps()
+                    seen.append(shown())
+                modal._sync_family_gaps()
+                seen.append(shown())
+                return seen
+
+        self.assertEqual(asyncio.run(runner()), [True, False, False])
 
 
 class LegacyRowRenderCharacterizationTests(unittest.TestCase):

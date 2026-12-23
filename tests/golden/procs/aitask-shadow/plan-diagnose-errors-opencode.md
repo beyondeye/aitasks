@@ -64,6 +64,13 @@ pane — never the followed pane.
    emits none. It is prose for the human, before the list and therefore
    before the block.
 
+   **Give every concern an id.** Open its item in this list with its number
+   (`1.`, `2.`, …), and put the same number on its row in the block. Number in
+   the block's order, only after the rejection store below has removed what
+   the user already settled, and start at 1 again in every round. The number
+   names a concern within this round only: refer to an earlier round's concern
+   by what it says, or as "round 2's concern 3".
+
    **Add a plain-words line to every concern.** Each item of this list ends
    with `In plain words: …` — a non-expert restatement of the concern's full
    block body (compose the body with its trailer first, then derive the line
@@ -87,6 +94,7 @@ from your launch arguments or Step 2 — resolving one now if you have neither
 `./.aitask-scripts/aitask_shadow_rejected.sh list <task_id>` and drop every
 fresh concern that is substantively the same as a previously-rejected entry,
 even when reworded. The full contract is in the format rules below.
+Do this before you number the list above, so that its ids match the block.
 
 **Price your own suggestion: emit the impact vector.** Every concern ends its
 body with `Improves: <dimension>(<magnitude>)[, …].`, then
@@ -140,9 +148,9 @@ line between them. The concern lines themselves look like:
 
 ```
 Round: 1 @ 2026-08-11T14:03:27Z
-- [high | aitask_pick_own.sh] The followed agent's claim call exits non-zero with `aitask_pick_own.sh: line 88: LOCK_DIR: unbound variable`, then retries the identical command three times — the helper dereferences LOCK_DIR before it is set, so every claim on this path crashes. Look at the variable's init in aitask_pick_own.sh; likely a missing default or an ordering bug rather than a bad caller argument. Improves: correctness(high), robustness(medium). Worsens: nothing. Effort: low. Disposition: blocking.
-- [medium | task-workflow Step 4] The agent passes `--email ""` and the script emits `InputValidationError: email must be non-empty`, looping twice. The workflow's email-resolution branch is handing an empty string to the claim call instead of omitting the flag; the fix likely belongs in the Step 4 email branch, not the helper. Improves: correctness(medium). Worsens: simplicity(low). Effort: low. Disposition: blocking.
-- [low | aitask_lock.sh] The lock helper prints its human-readable diagnostic to stdout, so the captured pane interleaves it with the structured OWNED: / LOCK_FAILED: lines the caller parses. Nothing has misparsed yet — the prefixes are distinct enough — but a caller that reads stdout line-wise inherits the hazard for free. Routing diagnostics to stderr in aitask_lock.sh would separate the two channels; how you split them is your call. Improves: maintainability(low). Worsens: nothing. Effort: low. Disposition: follow-up.
+- [high | 1 aitask_pick_own.sh] The followed agent's claim call exits non-zero with `aitask_pick_own.sh: line 88: LOCK_DIR: unbound variable`, then retries the identical command three times — the helper dereferences LOCK_DIR before it is set, so every claim on this path crashes. Look at the variable's init in aitask_pick_own.sh; likely a missing default or an ordering bug rather than a bad caller argument. Improves: correctness(high), robustness(medium). Worsens: nothing. Effort: low. Disposition: blocking.
+- [medium | 2 task-workflow Step 4] The agent passes `--email ""` and the script emits `InputValidationError: email must be non-empty`, looping twice. The workflow's email-resolution branch is handing an empty string to the claim call instead of omitting the flag; the fix likely belongs in the Step 4 email branch, not the helper. Improves: correctness(medium). Worsens: simplicity(low). Effort: low. Disposition: blocking.
+- [low | 3 aitask_lock.sh] The lock helper prints its human-readable diagnostic to stdout, so the captured pane interleaves it with the structured OWNED: / LOCK_FAILED: lines the caller parses. Nothing has misparsed yet — the prefixes are distinct enough — but a caller that reads stdout line-wise inherits the hazard for free. Routing diagnostics to stderr in aitask_lock.sh would separate the two channels; how you split them is your call. Improves: maintainability(low). Worsens: nothing. Effort: low. Disposition: follow-up.
 ```
 
 **Emit a round header as the first line inside the block.** Immediately
@@ -177,9 +185,9 @@ Format rules — all load-bearing for minimonitor's parser; match them exactly:
   strips the `[` `]` from every bracket span, so a plain marker reaches
   minimonitor as `- high | region body` and the concern cannot be forwarded.
   Write every concern line as ``- `[priority | region]` body`` (region-less:
-  ``- `[priority]` body``): the whole bracket — and nothing else — inside one
-  pair of backticks, the body after it plain. The renderer hides the backticks
-  and shows the canonical `- [priority | region] body` row. This applies to
+  ``- `[priority]` body``): the whole bracket, id included, and nothing else
+  inside one pair of backticks, the body after it plain. The renderer hides the
+  backticks and shows the canonical `- [priority | region] body` row. This applies to
   every concern line you emit, even though the examples above show the plain
   form; every other rule here is unchanged.
 - The leading `- ` (dash **and** space) is **MANDATORY** on every concern line
@@ -201,6 +209,11 @@ Format rules — all load-bearing for minimonitor's parser; match them exactly:
   ONE rendered row: some agent TUIs hard-wrap long lines with literal
   newlines that even a wrap-joined capture cannot rejoin, and a wrap
   *inside the bracket* makes the item unparseable to minimonitor.
+- **Concern id.** Every `region` opens with the concern's number from the list
+  above: `<n> <label>`, as in `[high | 2 file.ext:120]`. Count 1, 2, 3 … in
+  emitted order. Write the plain number and one space: no `#`, no dot or
+  colon, and never outside the bracket. The ~30 characters include the id, so
+  shorten the label.
 - `body` carries the **full framing** — what failed, *why it bites* (the error
   and the likely cause), and the concrete file to look at. Match the substance
   of the corresponding prose item; do **not** compress it to a bare one-liner.

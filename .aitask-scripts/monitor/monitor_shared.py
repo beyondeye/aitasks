@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import uuid
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -98,8 +99,10 @@ def build_monitor_client(local, *, kind: str, own_pane, session: str,
 
 from typing import TYPE_CHECKING, NamedTuple, Sequence
 
+from textual import on  # noqa: E402
 from textual.binding import Binding  # noqa: E402
 from textual.containers import Container, VerticalScroll  # noqa: E402
+from textual.message import Message  # noqa: E402
 from textual.screen import ModalScreen  # noqa: E402
 from textual.widgets import (  # noqa: E402
     Button, Checkbox, Input, Label, Markdown, Static, TextArea,
@@ -120,13 +123,13 @@ from rich.cells import cell_len, set_cell_size  # noqa: E402
 
 try:
     from monitor.concern_parser import (
-        build_clipboard_payload, concern_marker_line, has_impact_vector,
-        needs_addressing,
+        build_clipboard_payload, concern_already_recorded, concern_marker_line,
+        has_impact_vector, needs_addressing,
     )
 except ImportError:  # imported flat (tests may put MONITOR_DIR on sys.path)
     from concern_parser import (  # noqa: E402
-        build_clipboard_payload, concern_marker_line, has_impact_vector,
-        needs_addressing,
+        build_clipboard_payload, concern_already_recorded, concern_marker_line,
+        has_impact_vector, needs_addressing,
     )
 
 try:
@@ -2776,7 +2779,7 @@ class ShadowRejectionsMixin:
         }
         fresh, skipped = [], 0
         for concern in concerns:
-            if concern_marker_line(concern) in already:
+            if concern_already_recorded(concern, already):
                 skipped += 1
             else:
                 fresh.append(concern)
@@ -2798,7 +2801,9 @@ class ShadowRejectionsMixin:
         failures: list[str] = []
 
         for index, concern in enumerate(fresh, start=1):
-            name = build_spinoff_name(concern.region, nonce, index)
+            # The label without its id: a draft outlives the review, and the id
+            # means nothing outside the block it numbered.
+            name = build_spinoff_name(concern.display_region(), nonce, index)
             description = (
                 f"Spun off from a shadow review concern on t{task_id}.\n\n"
                 f"{concern_marker_line(concern)}\n"
@@ -4845,7 +4850,53 @@ _MARK_PLAIN = {
 #: constant survives only as the bound `_PrefixTemplateTests` pins every state
 #: against. Budgeting with it directly would admit a one-line row that renders a
 #: cell wider than it measured, and Rich folds the overflowing segment whole.
+#: It also describes a block WITHOUT concern ids: the id column widens the prefix
+#: by its measured width (`_ConcernRow._id_seg`).
 _NARROW_PREFIX_COLS = 8
+
+#: Shown in the id column of a row whose concern carries no id although others in
+#: its block do. One cell, so it never widens the column.
+_MISSING_ID_MARK = "?"
+
+#: Appended to an id that occurs more than once in the block. The id is only a
+#: label, so a repeat never changes what a key acts on, but a user matching the
+#: shadow's explanation to a row must see that the number is ambiguous.
+_DUPLICATE_ID_MARK = "!"
+
+
+def concern_id_column(concerns: "Sequence[Concern]") -> "tuple[int, frozenset[str]]":
+    """``(column width, repeated ids)`` for one block; width 0 without any id."""
+    counts = Counter(c.concern_id for c in concerns if c.concern_id)
+    if not counts:
+        return 0, frozenset()
+    repeated = frozenset(cid for cid, n in counts.items() if n > 1)
+    width = max(
+        cell_len(cid) + (cell_len(_DUPLICATE_ID_MARK) if cid in repeated else 0)
+        for cid in counts
+    )
+    return width, repeated
+
+
+def concern_families(concerns: "Sequence[Concern]") -> "list[tuple[int, int]]":
+    """``(start, end)`` of every run of alternatives that another row follows.
+
+    A family is a concern and its alternatives: consecutive rows with the same
+    number, at least one of them lettered (``2``, ``2a``, ``2b``). ``end`` is the
+    position of the family's last row. A family that ends the list is left out —
+    there is nothing to separate it from.
+    """
+    numbers = [c.concern_id.rstrip("abcdefghijklmnopqrstuvwxyz") for c in concerns]
+    families, start = [], 0
+    for i in range(1, len(concerns)):
+        if numbers[i] == numbers[start] and numbers[i]:
+            continue
+        if i - start > 1 and any(
+            c.concern_id != numbers[start] for c in concerns[start:i]
+        ):
+            families.append((start, i - 1))
+        start = i
+    return families
+
 
 #: The mismatch marker: the derived priority disagrees with the emitted marker
 #: priority. Appended **directly to the badge**, no separating space — it
@@ -5260,6 +5311,12 @@ class _ConcernRow(Static):
     ``authoring-conv.md:103`` is both real and fully compliant with the
     producer's ≤30-char rule, which is why this was hit routinely.
 
+    **Id column.** In a block whose concerns carry ids, the id stands directly
+    after the mark (``□ 2a HIGH region …``), padded to the block's widest id and
+    left out of the region. It is a label only: selection, forwarding and
+    storage go by ``original_index`` and the emitted concern. ``id_width`` 0 — a
+    block without ids — renders the row exactly as it was before ids existed.
+
     ``narrow`` forces the multi-line form, but does not own the choice: the row
     also falls back to it whenever its **measured** width cannot seat the prefix,
     a usable region, the profile core and :data:`_MIN_BODY_CELLS` of body. That
@@ -5299,6 +5356,12 @@ class _ConcernRow(Static):
     _ConcernRow.rejected {
         color: $text-muted;
     }
+    /* Last row of a concern and its alternatives. A margin, not a widget:
+       navigation and child counts must not see it. Set only by
+       `ConcernPickerModal._sync_family_gaps`. */
+    _ConcernRow.family-end {
+        margin-bottom: 1;
+    }
     _ConcernRow:focus {
         background: $accent 30%;
     }
@@ -5308,18 +5371,25 @@ class _ConcernRow(Static):
     }
     """
 
+    class HeightChanged(Message):
+        """The row's height class changed, so the list's content did too."""
+
     def __init__(
         self,
         concern: "Concern",
         *,
         narrow: bool = False,
         original_index: int = 0,
+        id_width: int = 0,
+        duplicate_id: bool = False,
         **kwargs,
     ) -> None:
         super().__init__(**kwargs)
         self._concern = concern
         self._narrow = narrow
         self._original_index = original_index
+        self._id_width = id_width
+        self._duplicate_id = duplicate_id
         self._state = "none"
         self._sync_layout_classes()
         if not needs_addressing(concern):
@@ -5344,6 +5414,13 @@ class _ConcernRow(Static):
         vector = has_impact_vector(self._concern)
         self.set_class(multiline and vector, "three-line")
         self.set_class(multiline and not vector, "two-line")
+
+    @property
+    def row_height(self) -> int:
+        """Rows this row's current layout class occupies."""
+        if self.has_class("three-line"):
+            return 3
+        return 2 if self.has_class("two-line") else 1
 
     @property
     def concern(self) -> "Concern":
@@ -5416,10 +5493,16 @@ class _ConcernRow(Static):
         input. `escape()` is applied only to the markup half, after truncation:
         its backslashes exist in the markup and never on screen.
         """
-        region = self._concern.region
+        with_ids = self._id_width > 0
+        region = self._concern.display_region() if with_ids else self._concern.region
         if not region:
-            return _Seg("(no region)", "[dim italic](no region)[/]")
-        if budget >= 4 and cell_len(region) > budget:
+            label = "(no region)"
+            if with_ids:
+                label = _clip_cells(label, budget)
+            return _Seg(label, f"[dim italic]{label}[/]")
+        if with_ids:
+            region = _clip_cells(region, budget)
+        elif budget >= 4 and cell_len(region) > budget:
             # set_cell_size truncates to a cell count, splitting no wide glyph.
             region = set_cell_size(region, budget - 1) + "…"
         return _Seg(region, f"[dim]{_escape_markup(region)}[/]")
@@ -5455,8 +5538,27 @@ class _ConcernRow(Static):
             return _Seg(f"{plain}≠", f"{markup}{_PRIORITY_MISMATCH_MARK}")
         return _Seg(plain, markup)
 
+    def _id_seg(self) -> "_Seg":
+        """The id column and the spaces around it; two spaces without ids.
+
+        Reverse video, so the id is the first thing found on a row in any theme
+        and on the focused row's background alike.
+        """
+        if not self._id_width:
+            return _seg("  ")
+        cid = self._concern.concern_id
+        if not cid:
+            plain, markup = _MISSING_ID_MARK, f"[dim]{_MISSING_ID_MARK}[/]"
+        else:
+            plain, markup = cid, f"[bold reverse]{cid}[/]"
+            if self._duplicate_id:
+                plain += _DUPLICATE_ID_MARK
+                markup += f"[bold yellow]{_DUPLICATE_ID_MARK}[/]"
+        pad = " " * (self._id_width - cell_len(plain))
+        return _Seg(f" {plain}{pad} ", f" {markup}{pad} ")
+
     def _prefix_seg(self) -> "_Seg":
-        """Everything on line 1 before the region: mark, badge, `≠`, separator.
+        """Everything on line 1 before the region: mark, id, badge, `≠`, separator.
 
         **Measured, never assumed.** `_NARROW_PREFIX_COLS` describes the widest
         *legacy* prefix (8); with the mismatch marker `HIGH≠ ` makes it 9, and
@@ -5466,10 +5568,11 @@ class _ConcernRow(Static):
         budgets, so the three can never disagree.
         """
         mark = _CONCERN_MARKS[self._state]
+        cid = self._id_seg()
         badge = self._badge_seg()
         return _Seg(
-            f"{_MARK_PLAIN[self._state]}  {badge.plain} ",
-            f"{mark}  {badge.markup} ",
+            f"{_MARK_PLAIN[self._state]}{cid.plain}{badge.plain} ",
+            f"{mark}{cid.markup}{badge.markup} ",
         )
 
     def _use_multiline(self, prefix_cells: int, profile: "_Seg") -> bool:
@@ -5509,7 +5612,11 @@ class _ConcernRow(Static):
         profile = trade_profile(self._concern, max(0, width), allow_indent=True)
         if self._use_multiline(prefix.cells, trade_profile(
                 self._concern, max(0, width), allow_indent=False)):
-            budget = max(6, width - prefix.cells)
+            # With an id column the region gets exactly the cells that are left,
+            # even fewer than its usual floor: a scrollbar in the narrowest pane
+            # leaves three, and a line 1 that wraps evicts the profile.
+            left = width - prefix.cells
+            budget = max(0, left) if self._id_width else max(6, left)
             line1 = f"{prefix.markup}{self._region_seg(budget).markup}"
             if not profile.markup:
                 # Legacy two-line row: body verbatim, exactly as before. Its
@@ -5540,7 +5647,10 @@ class _ConcernRow(Static):
         out of) the multi-line form must move its class with it, or the widget
         renders three lines into a one-line box.
         """
+        before = self.row_height
         self._sync_layout_classes()
+        if self.row_height != before:
+            self.post_message(self.HeightChanged())
 
     def on_key(self, event) -> None:
         if event.key == "space":
@@ -5581,6 +5691,16 @@ class _ConcernRow(Static):
         if new_idx != idx:
             rows[new_idx].focus()
             rows[new_idx].scroll_visible()
+
+
+class _ConcernList(VerticalScroll):
+    """The picker's scrolling list; reports when its viewport changes."""
+
+    class ViewportChanged(Message):
+        """The list got a new laid-out size."""
+
+    def on_resize(self) -> None:
+        self.post_message(self.ViewportChanged())
 
 
 #: Section headers for the disposition partition, in presentation order.
@@ -6455,6 +6575,17 @@ class ConcernPickerModal(ModalScreen):
         # would make staleness undetectable the moment the user changed a word.
         self._payload_override: str | None = None
         self._payload_seed: str = ""
+        self._id_width, self._repeated_ids = concern_id_column(self._concerns)
+        # Families of alternatives per section, as original indices:
+        # ``(rows of the family, the row after it)``.
+        self._families: list[tuple[list[int], int]] = [
+            ([index for index, _ in group[start:end + 1]], group[end + 1][0])
+            for _, group in self._partitions()
+            for start, end in concern_families([c for _, c in group])
+        ]
+        # The list height at which shown gaps stopped fitting; see
+        # `_sync_family_gaps`.
+        self._gaps_refused_at: int | None = None
 
     def _partitions(self) -> list[tuple[str, list[tuple[int, "Concern"]]]]:
         """``[(section_title, [(original_index, concern), …]), …]``, non-empty only.
@@ -6531,7 +6662,7 @@ class ConcernPickerModal(ModalScreen):
             # measured geometry by `_apply_size_tier`.
             if any(has_impact_vector(concern) for concern in self._concerns):
                 yield Static(_CONCERN_GUIDANCE, id="concern-guidance")
-            with VerticalScroll(id="concern-list"):
+            with _ConcernList(id="concern-list"):
                 # Headers only when both partitions exist — a single-partition
                 # block (every plan-review block) looks exactly as it did before.
                 show_headers = len(partitions) > 1
@@ -6540,7 +6671,9 @@ class ConcernPickerModal(ModalScreen):
                         yield Static(f"─ {title} ─", classes="concern-section")
                     for index, concern in group:
                         yield _ConcernRow(
-                            concern, narrow=self._narrow, original_index=index
+                            concern, narrow=self._narrow, original_index=index,
+                            id_width=self._id_width,
+                            duplicate_id=concern.concern_id in self._repeated_ids,
                         )
             # Focused-concern detail (t1651). Composed for a vector-bearing
             # block only — the same gate the guidance line uses — so a legacy
@@ -6569,7 +6702,54 @@ class ConcernPickerModal(ModalScreen):
             self._sync_detail(rows[0].concern)
 
     def on_resize(self) -> None:
+        # Judge the gaps afresh at the new size: the rows still have the old
+        # size's heights here, so a verdict carried over could be wrong.
+        self._gaps_refused_at = None
+        self._show_family_gaps(False)
         self._apply_size_tier()
+
+    @on(_ConcernRow.HeightChanged)
+    @on(_ConcernList.ViewportChanged)
+    def _on_list_geometry_changed(self) -> None:
+        self._sync_family_gaps()
+
+    def _show_family_gaps(self, show: bool) -> None:
+        ends = {members[-1] for members, _ in self._families} if show else set()
+        for row in self.query(_ConcernRow):
+            row.set_class(row.original_index in ends, "family-end")
+
+    def _sync_family_gaps(self) -> None:
+        """Separate each concern-and-alternatives group with a blank line.
+
+        Purely visual, so it yields to everything else: all gaps show, or none
+        does. They show when the list can seat every family together with its gap
+        and the next row — otherwise the blank line would push out of view the
+        very rows it is meant to tell apart. The gaps live inside the scrolling
+        list, which the size tiers count only by its ``min-height``, so they can
+        move neither the help line nor a tier.
+
+        **Cannot oscillate.** A gap can add a scrollbar, which narrows the rows
+        and can make one taller, so that shown gaps no longer fit. Taking them
+        away again would undo the scrollbar and restart the cycle. The refusal is
+        therefore remembered for that list height; the gaps never change the
+        list's own height, and a resize of the screen clears it.
+        """
+        if not self._families:
+            return
+        lists = list(self.query("#concern-list"))
+        if not lists or lists[0].size.height <= 0:
+            return
+        viewport = lists[0].size.height
+        if self._gaps_refused_at == viewport:
+            return
+        rows = {row.original_index: row for row in self.query(_ConcernRow)}
+        fits = all(
+            sum(rows[i].row_height for i in (*members, after)) + 1 <= viewport
+            for members, after in self._families
+        )
+        if not fits and any(row.has_class("family-end") for row in rows.values()):
+            self._gaps_refused_at = viewport
+        self._show_family_gaps(fits)
 
     def on_descendant_focus(self, event) -> None:
         """Follow focus with the detail panel (t1651).
@@ -6647,6 +6827,7 @@ class ConcernPickerModal(ModalScreen):
             self.call_after_refresh(self._apply_fit_tier)
         else:
             self._apply_fit_tier()
+        self.call_after_refresh(self._sync_family_gaps)
 
     def _apply_fit_tier(self) -> None:
         """Lift the vertical cap when it cannot seat this dialog's content.

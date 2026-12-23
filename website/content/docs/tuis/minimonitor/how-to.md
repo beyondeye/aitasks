@@ -99,7 +99,7 @@ The board and `ait trails` show the same description in their task details. What
 When the shadow interrogates a plan, reviews an implementation or diagnoses errors, it lists its concerns in a block you can pick from. Forward the ones that matter to the followed agent without retyping them:
 
 1. Make sure a shadow runs for the agent (press **e** if not). When it raises concerns, minimonitor shows a toast once per block, such as `Shadow raised 2 concern(s) — press 'c' to pick`.
-2. Press **c**. A checklist opens with one row per concern: its priority, the part of the plan or code it targets and, for a concern that priced itself, what addressing it would improve, what it would cost and the effort. Findings the shadow reports only for your judgement are listed apart, under **Informational**.
+2. Press **c**. A checklist opens with one row per concern: its number, highlighted and the same as in the shadow's explanation, its priority, the part of the plan or code it targets and, for a concern that priced itself, what addressing it would improve, what it would cost and the effort. Findings the shadow reports only for your judgement are listed apart, under **Informational**.
 3. Decide for each row:
    - **Space** forwards it, for a concern this change has to address, or a clear win at low effort;
    - **t** spins it off as its own draft task, for a real concern that this change does not need; see [How to Spin a Concern Off as Its Own Task](#how-to-spin-a-concern-off-as-its-own-task);
@@ -108,7 +108,7 @@ When the shadow interrogates a plan, reviews an implementation or diagnoses erro
 
    **R** lists what is already rejected for this task and lets you bring entries back.
 
-   After a [cost-benefit triage]({{< relref "/docs/skills/aitask-shadow" >}}#cost-benefit-triage) (`>ct` in the shadow's pane), each row starts with an id and sometimes a tag: `3a rec` is a recommended alternative for concern 3, and `3 swap` is the original it would replace. Forward one row per concern. **r** rejects the whole concern even on a `swap` row; to turn down only its expensive remedy, forward the cheaper row instead.
+   After a [cost-benefit triage]({{< relref "/docs/skills/aitask-shadow" >}}#cost-benefit-triage) (`>ct` in the shadow's pane), alternatives appear below the concern they belong to, with a letter after its number, and triaged rows carry a tag: `3a` with `rec` is a recommended alternative for concern 3, and `3` with `swap` is the original it would replace. Forward one row per concern. **r** rejects the whole concern even on a `swap` row; to turn down only its expensive remedy, forward the cheaper row instead.
 4. To change the text before it is copied, press **e** ([How to Edit the Payload Before It Is Copied](#how-to-edit-the-payload-before-it-is-copied)).
 5. Press **Enter** to confirm, then paste the clipboard into the followed agent. The forwarded concerns are copied with a short preamble. Rejections and spin-offs are saved only now, and **Esc** discards all of it.
 

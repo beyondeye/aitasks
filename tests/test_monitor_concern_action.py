@@ -1817,6 +1817,18 @@ class MonitorSpinoffParityTests(unittest.TestCase):
         self.assertEqual(args[args.index("--followup-kind") + 1], "review_finding")
         self.assertNotIn("--commit", args)
 
+    def test_a_draft_name_leaves_the_concern_id_out(self):
+        app = self._app()
+        app.apply_concern_pick_result(
+            _pick_result(spun_off=[
+                Concern("high", "2a rec alpha", "Body.", concern_id="2a")]),
+            "1427_2",
+        )
+        args, stdin = app.spy_created[0]
+        self.assertTrue(
+            args[args.index("--name") + 1].startswith("shadow_rec_alpha_"))
+        self.assertIn("- [high | 2a rec alpha] Body.", stdin)
+
     def test_a_second_confirmation_while_in_flight_is_refused(self):
         """The gap this closes: `_concern_pick_busy` is released on modal
         dismissal, one line BEFORE the effects are dispatched, so it never

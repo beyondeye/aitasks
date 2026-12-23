@@ -37,8 +37,10 @@ stands; `>r` is the way to look again.
 ## 2. Consult the rejection store, before selecting anything
 
 The user may have rejected a concern, or spun it off into its own task, after the
-block was emitted. The picker cannot catch that for you: its own check compares
-whole marker lines, and the ids you add change the line. Run:
+block was emitted. The picker cannot catch that for you: it only skips a second
+spin-off of a row whose text is unchanged, ids aside, so a tag you add or an
+alternative you write gets past it, and it lists rejected concerns like any
+other. Run:
 
 ```bash
 ./.aitask-scripts/aitask_shadow_rejected.sh list <task_id>
@@ -88,10 +90,11 @@ fences with only the copied round header between them.
 
 ## 3. Select what to triage
 
-**Ids.** In a first triage a concern's number is its position in the block, counted
-before step 2 removed anything. A block that is already a triage keeps the ids it
-shows. An alternative adds a letter: `3a`, `3b`. An original and its alternatives
-are one **family**.
+**Ids.** Use the ids the block shows: every review numbers its concerns, and the
+user has read those numbers. Never renumber, even when step 2 removed rows. Only
+for a block without ids is a concern's number its position in the block, counted
+before step 2 removed anything. An alternative adds a letter: `3a`, `3b`. An
+original and its alternatives are one **family**.
 
 - **The user named ids** (`>ct 2 5`, `>ct 3a`): triage those families, plus any
   family a shared row ties to them (step 4). Naming one variant selects its whole family, because a variant can only be
@@ -105,7 +108,8 @@ are one **family**.
   those tagged `ask` and any costly original with no tag. Settled families are
   carried over unchanged, apart from what step 2 put right.
 
-Everything you do not triage passes through with only its id added.
+Everything you do not triage passes through unchanged (in a block without ids,
+with its id added).
 
 **When nothing was selected**, skip steps 4 and 5. Both cases below still open
 with the selection statement and the cheat sheet (see "Say how the selection was
@@ -255,7 +259,8 @@ differences and no others:
   character. Do not run `date` and do not change the number.
 - **Label line** above the opening fence: `Review: concern triage`, plain text.
 - **Region:** put the id, and the tag if triaged, in front of the label:
-  `<n> <label>`, `<n> <tag> <label>`, `<n><letter> <tag> <label>`. The whole
+  `<n> <label>`, `<n> <tag> <label>`, `<n><letter> <tag> <label>`. Write the id
+  once, also when the triaged row already carried it. The whole
   region still has to stay within ~30 characters, so shorten the label. Never
   shorten the body for it.
 - **Order:** keep the triaged block's order, each alternative directly after its

@@ -26,6 +26,7 @@ from concern_parser import (  # noqa: E402
     block_head_truncated,
     block_region,
     build_clipboard_payload,
+    concern_already_recorded,
     concern_block_signature,
     concern_marker_line,
     contains_any_concern_block,
@@ -37,6 +38,8 @@ from concern_parser import (  # noqa: E402
     parse_block_meta,
     parse_concerns,
     parse_reviewed_at_epoch,
+    read_raw_concerns,
+    split_region_id,
     unrecovered_markers,
 )
 
@@ -4917,23 +4920,24 @@ class TestTriageBlockConventions(unittest.TestCase):
         self.assertIn(self.SCOPE, build_clipboard_payload(chosen))
         self.assertIn(self.SCOPE, chosen[0].display_body())
 
-    def test_an_id_prefix_changes_the_marker_line(self):
+    def test_a_triage_tag_still_defeats_the_already_recorded_check(self):
         """Why the triage consults the store itself.
 
-        The picker's spin-off duplicate guard (``monitor_shared.py``) is an
-        exact ``concern_marker_line`` match, region included. A relabelled row
-        is therefore a different line, so the guard cannot recognise it and the
-        procedure's own store consult is what covers the case. If this ever
-        fails, that consult may have become redundant; do not just flip it.
+        The picker's spin-off duplicate guard ignores the id, so a row passed
+        through is recognised. A row that gained a verdict tag is not, and the
+        procedure's own store consult is what covers it. If this ever fails,
+        that consult may have become redundant; do not just flip it.
         """
-        plain = parse_concerns(block(self.CHEAP))[0]
-        labelled = parse_concerns(
-            block(self.CHEAP.replace("| verification]", "| 2 verification]"))
-        )[0]
-        self.assertEqual(plain.body, labelled.body)
-        self.assertNotEqual(
-            concern_marker_line(plain), concern_marker_line(labelled)
-        )
+        stored = {concern_marker_line(parse_concerns(block(self.CHEAP))[0])}
+
+        def relabelled(region):
+            return parse_concerns("Review: concern triage\n" + block(
+                self.CHEAP.replace("| verification]", f"| {region}]")))[0]
+
+        self.assertTrue(
+            concern_already_recorded(relabelled("2 verification"), stored))
+        self.assertFalse(
+            concern_already_recorded(relabelled("2 swap verification"), stored))
 
     def test_prose_alone_leaves_the_old_block_on_offer(self):
         """Why a changed suppression result always produces a block."""
@@ -4985,6 +4989,379 @@ class TestTriageBlockConventions(unittest.TestCase):
         self.assertNotIn(
             "concern-triage.md", TestProducerShortRegionRule.KNOWN_PRODUCERS
         )
+
+
+class TestRegionIdGrammar(unittest.TestCase):
+    """What can be an id at all, before the block decides whether it is one."""
+
+    def test_ids_and_near_misses(self):
+        for region, expected in {
+            "2 label": ("2", "label"),
+            "12b label": ("12b", "label"),
+            "2a rec label": ("2a", "rec label"),
+            "#3 label": ("3", "label"),
+            "3. label": ("3", "label"),
+            "3a: label": ("3a", "label"),
+            "3) label": ("3", "label"),
+            "(4) label": ("4", "label"),
+            "4A label": ("4a", "label"),
+            "7": ("7", ""),
+        }.items():
+            with self.subTest(region=region):
+                self.assertEqual(split_region_id(region), expected)
+
+    def test_text_that_only_looks_numeric_is_left_alone(self):
+        for region in (
+            "", "label", "404 handling", "3-way merge", "2,5 label", "3.5 GiB",
+            "0 retries", "02 label", "2ab label", "2/3 done", "file.py:12",
+        ):
+            with self.subTest(region=region):
+                self.assertEqual(split_region_id(region), ("", region))
+
+
+class TestConcernIds(unittest.TestCase):
+    """Which rows of a block carry an id, and that nothing emitted is changed."""
+
+    LABEL = "Review: concern triage\n"
+
+    def _ids(self, *regions, above=""):
+        text = above + block(*(f"- [high | {r}] Body." for r in regions))
+        concerns = parse_concerns(text)
+        # The payload is what the producer wrote, whatever the ids turn out to be.
+        self.assertEqual([c.region for c in concerns], list(regions))
+        self.assertEqual(
+            build_clipboard_payload(concerns).splitlines()[2:],
+            [f"- [high | {r}] Body." for r in regions],
+        )
+        return [c.concern_id for c in concerns]
+
+    def test_a_numbered_block(self):
+        self.assertEqual(self._ids("1 a", "2 b", "2a rec c"), ["1", "2", "2a"])
+
+    def test_gaps_order_and_repeats_are_kept_as_written(self):
+        self.assertEqual(
+            self._ids("5 a", "2 b", "2 c", "9b d"), ["5", "2", "2", "9b"])
+
+    def test_a_row_without_an_id_in_a_numbered_block(self):
+        self.assertEqual(self._ids("1 a", "storage", "3 c"), ["1", "", "3"])
+
+    def test_a_first_row_numbered_one_settles_a_tie(self):
+        self.assertEqual(self._ids("1 validation", "storage"), ["1", ""])
+
+    def test_a_verdict_tag_settles_a_tie(self):
+        self.assertEqual(self._ids("storage", "2a rec early return"), ["", "2a"])
+
+    def test_ambiguous_labels_stay_text(self):
+        self.assertEqual(self._ids("2 phase commit"), [""])
+        self.assertEqual(self._ids("2 phase commit", "verification"), ["", ""])
+        self.assertEqual(self._ids("2 phase commit", "a", "b"), ["", "", ""])
+        # Even a certain-looking row cannot number a block it is a minority of.
+        self.assertEqual(self._ids("1 validation", "a", "b"), ["", "", ""])
+
+    def test_a_lone_survivor_of_a_triage_keeps_its_id(self):
+        self.assertEqual(self._ids("2 verification"), [""])
+        for above in (
+            self.LABEL,
+            "• " + self.LABEL,
+            "Some prose.\n\n" + self.LABEL,
+            "Some prose. Review: concern triage ",  # reflowed onto the fence row
+        ):
+            with self.subTest(above=above):
+                self.assertEqual(self._ids("2 verification", above=above), ["2"])
+
+    def test_the_triage_label_counts_only_directly_above_the_block(self):
+        for above in (
+            "Review: plan challenge\n",
+            self.LABEL + "A later sentence.\n",
+            self.LABEL + block("- [high | 2 old] Old.") + "\nReview: plan challenge\n",
+        ):
+            with self.subTest(above=above):
+                self.assertEqual(self._ids("2 verification", above=above), [""])
+
+    def test_display_region(self):
+        numbered = parse_concerns(block("- [high | 1 a b] x", "- [low | 2] y"))
+        self.assertEqual([c.display_region() for c in numbered], ["a b", ""])
+        plain = parse_concerns(block("- [high | 2 phase commit] x"))[0]
+        self.assertEqual(plain.display_region(), "2 phase commit")
+
+    def test_the_new_field_is_last(self):
+        """Positional construction is used all over the callers."""
+        self.assertEqual(Concern._fields[-1], "concern_id")
+        self.assertEqual(Concern("low", "r", "b").concern_id, "")
+
+
+class TestMisplacedIds(unittest.TestCase):
+    """An id written outside its place never costs a concern or changes one."""
+
+    FIRST = "- [low | 1 first] First body. Disposition: informational."
+    #: Both shapes of an id before the bracket.
+    OUTSIDE = (
+        "- 2 [high | second] Second body. Disposition: blocking.",
+        "2. [high | second] Second body. Disposition: blocking.",
+        "2) [high | second] Second body. Disposition: blocking.",
+    )
+
+    def test_an_id_as_the_first_field(self):
+        text = block("- [1 | high | first] A.", "- [2a | medium | second] B.")
+        self.assertEqual(
+            [(c.priority, c.region, c.concern_id) for c in parse_concerns(text)],
+            [("high", "1 first", "1"), ("medium", "2a second", "2a")],
+        )
+        self.assertEqual(unrecovered_markers(text), [])
+
+    def test_the_first_field_rule_is_narrow(self):
+        for marker, expected in (
+            ("- [5 | parser] B.", ("low", "parser")),
+            ("- [high | 5 | label] B.", ("high", "5 | label")),
+            ("- [404 | high | label] B.", ("low", "high | label")),
+        ):
+            with self.subTest(marker=marker):
+                c = parse_concerns(block(marker))[0]
+                self.assertEqual((c.priority, c.region), expected)
+
+    def test_a_misplaced_row_after_a_finished_concern_is_its_own(self):
+        for row in self.OUTSIDE:
+            with self.subTest(row=row):
+                text = block(self.FIRST, row)
+                first, second = parse_concerns(text)
+                self.assertEqual(first.body, "First body. Disposition: informational.")
+                self.assertEqual(first.disposition, "informational")
+                self.assertEqual(concern_marker_line(first), self.FIRST)
+                self.assertEqual(
+                    concern_marker_line(second),
+                    "- [high | 2 second] Second body. Disposition: blocking.",
+                )
+                self.assertEqual(second.disposition, "blocking")
+                self.assertEqual(second.concern_id, "2")
+                self.assertEqual(unrecovered_markers(text), [])
+
+    def test_a_trailer_wrapped_across_rows_still_finishes_the_concern(self):
+        text = block(
+            "- [low | 1 first] First body. Improves: goal(low).",
+            "  Worsens: nothing. Effort: low.", "  Disposition: informational.",
+            self.OUTSIDE[1],
+        )
+        self.assertEqual([c.concern_id for c in parse_concerns(text)], ["1", "2"])
+
+    def test_a_quoted_example_inside_unfinished_prose_stays_prose(self):
+        """The wrap-collision guard: a body may quote this very shape."""
+        for quoted in ("- 5 [high | label] text, which is lost.",
+                       "5. [high | label] text, which is lost."):
+            with self.subTest(quoted=quoted):
+                text = block(
+                    "- [low | 1 format] A producer may write the row as", quoted,
+                    "Disposition: informational.",
+                )
+                concerns = parse_concerns(text)
+                self.assertEqual(len(concerns), 1)
+                self.assertEqual(
+                    concerns[0].body,
+                    f"A producer may write the row as {quoted} "
+                    "Disposition: informational.",
+                )
+                self.assertEqual(concerns[0].disposition, "informational")
+                self.assertEqual(unrecovered_markers(text), [quoted])
+
+    def test_uncertain_rows_are_reported_and_kept_in_the_body(self):
+        for row in (
+            "• 2 [high | second] Second.",      # not the block's own glyph
+            "- 2 [high | second, never closed",
+        ):
+            with self.subTest(row=row):
+                text = block(self.FIRST, row)
+                concerns = parse_concerns(text)
+                self.assertEqual(len(concerns), 1)
+                self.assertTrue(concerns[0].body.endswith(row))
+                self.assertEqual(unrecovered_markers(text), [row])
+
+    def test_an_unknown_priority_or_a_split_bracket_is_reported(self):
+        """Never promoted, so the report is all that tells the user."""
+        end = " Second. Disposition: blocking."
+        for rows in (
+            [f"- 2 [urgent | second]{end}"],
+            [f"2. [urgent | second]{end}"],
+            ["- 2 [high", f"  | second]{end}"],
+            ["2. [high", f"  | second]{end}"],
+            ["- 2 [high |", f"  second]{end}"],
+            ["- 2 [", f"  high | second]{end}"],
+            ["- 2 [urgent", f"  | second]{end}"],
+        ):
+            with self.subTest(rows=rows):
+                text = block(self.FIRST, *rows)
+                concerns = parse_concerns(text)
+                self.assertEqual(len(concerns), 1)
+                self.assertIn("Second. Disposition: blocking.", concerns[0].body)
+                self.assertEqual(unrecovered_markers(text), [rows[0]])
+
+    def test_an_id_as_the_first_field_of_a_split_marker(self):
+        """A break on either side of either separator, and at both."""
+        for rows in (
+            ["- [2", "  | high | storage] Body."],
+            ["- [2 |", "  high | storage] Body."],
+            ["- [2 | high", "  | storage] Body."],
+            ["- [2 | high |", "  storage] Body."],
+            ["- [2", "  | high", "  | storage] Body."],
+            ["- [2 | high | stor-", "  age] Body."],
+        ):
+            with self.subTest(rows=rows):
+                text = block("- [low | 1 first] First.", *rows)
+                concerns = parse_concerns(text)
+                region = "2 stor-age" if "stor-" in rows[0] else "2 storage"
+                self.assertEqual(
+                    [concern_marker_line(c) for c in concerns],
+                    ["- [low | 1 first] First.", f"- [high | {region}] Body."],
+                )
+                self.assertEqual([c.concern_id for c in concerns], ["1", "2"])
+                self.assertEqual(unrecovered_markers(text), [])
+
+    def test_a_split_first_field_marker_still_stops_at_the_next_item(self):
+        text = block("- [2 | high", "- [low | 3 next] Next.")
+        self.assertEqual([c.region for c in parse_concerns(text)], ["3 next"])
+        self.assertEqual(unrecovered_markers(text), ["- [2 | high"])
+
+    def test_ordinary_wrapped_prose_is_untouched(self):
+        for row in ("2. [see below] is the second step.", "5 [items] remain.",
+                    "- 5 [reference] text", "5 [a | b] pairs remain.",
+                    "5 [items"):
+            with self.subTest(row=row):
+                text = block(self.FIRST, row)
+                self.assertEqual(len(parse_concerns(text)), 1)
+                self.assertEqual(unrecovered_markers(text), [])
+
+    def test_a_block_whose_every_id_is_misplaced(self):
+        for first, second in (
+            ("- 1 [low | a] A. Disposition: informational.", self.OUTSIDE[0]),
+            ("1. [low | a] A. Disposition: informational.", self.OUTSIDE[1]),
+        ):
+            with self.subTest(first=first):
+                self.assertEqual(
+                    [c.region for c in parse_concerns(block(first, second))],
+                    ["1 a", "2 second"],
+                )
+
+    def test_a_lost_marker_is_not_replaced_by_something_it_may_quote(self):
+        text = block("- [high | 1 never closed", "- 5 [high | label] Text.")
+        self.assertEqual(parse_concerns(text), [])
+        self.assertEqual(len(unrecovered_markers(text)), 2)
+
+    def test_a_split_bracket_does_not_swallow_a_misplaced_row(self):
+        text = block(self.FIRST, "- [high | 2 never closed",
+                     "- 5 [high | label] Text.")
+        self.assertEqual([c.region for c in parse_concerns(text)], ["1 first"])
+        self.assertEqual(len(unrecovered_markers(text)), 2)
+
+    def test_the_region_keeps_one_copy_of_the_id(self):
+        text = block("- 2 [high | 2 label] Text.")
+        self.assertEqual(parse_concerns(text)[0].region, "2 label")
+
+    def test_the_card_count_agrees_with_the_picker(self):
+        for row in self.OUTSIDE:
+            with self.subTest(row=row):
+                # Exactly as wide as the first item, so a rejoin would glue them.
+                text = block(self.FIRST, row)
+                tally = read_raw_concerns(text, len(self.FIRST)).tally
+                self.assertEqual((tally.actionable, tally.blocking), (1, 1))
+
+
+class TestConcernAlreadyRecorded(unittest.TestCase):
+    """The spin-off duplicate check ignores an id and nothing else."""
+
+    def _concern(self, region, body="Body.", priority="high", cid=""):
+        return Concern(priority, region, body, concern_id=cid)
+
+    def _stored(self, *regions):
+        return {f"- [high | {r}] Body." for r in regions}
+
+    def test_renumbering_is_ignored(self):
+        fresh = self._concern("1 storage", cid="1")
+        self.assertTrue(concern_already_recorded(fresh, self._stored("4 storage")))
+        self.assertTrue(concern_already_recorded(fresh, self._stored("storage")))
+        self.assertFalse(concern_already_recorded(fresh, self._stored("4 locks")))
+
+    def test_an_unnumbered_concern_matches_only_its_whole_line(self):
+        fresh = self._concern("2 phase commit")
+        self.assertTrue(
+            concern_already_recorded(fresh, self._stored("2 phase commit")))
+        for other in ("3 phase commit", "phase commit", "1 2 phase commit"):
+            with self.subTest(stored=other):
+                self.assertFalse(
+                    concern_already_recorded(fresh, self._stored(other)))
+
+    def test_a_numeric_title_stored_before_ids_existed(self):
+        fresh = self._concern("1 2 phase commit", cid="1")
+        self.assertTrue(
+            concern_already_recorded(fresh, self._stored("2 phase commit")))
+        self.assertFalse(
+            concern_already_recorded(fresh, self._stored("3 phase commit")))
+
+    def test_priority_and_body_must_match(self):
+        stored = self._stored("4 storage")
+        self.assertFalse(concern_already_recorded(
+            self._concern("1 storage", body="Other.", cid="1"), stored))
+        self.assertFalse(concern_already_recorded(
+            self._concern("1 storage", priority="low", cid="1"), stored))
+
+    def test_a_line_that_does_not_parse_is_ignored(self):
+        self.assertFalse(concern_already_recorded(
+            self._concern("1 storage", cid="1"), {"- [ | broken", ""}))
+
+
+#: The bolded prose-list directive's lead phrase and the rules-list entry's.
+_CONCERN_ID_DIRECTIVE = re.compile(
+    r"\*\*Give every (?:dangerous assumption|concern) an id\.\*\*")
+_CONCERN_ID_RULE = "- **Concern id.** Every `region` opens with the concern's number"
+
+
+def _states_concern_id_rule(text: str) -> bool:
+    """True when a producer states the id rule in BOTH placements."""
+    flat = " ".join(text.split())
+    return (_CONCERN_ID_DIRECTIVE.search(flat) is not None
+            and _CONCERN_ID_RULE in flat and "`<n> <label>`" in flat)
+
+
+class TestProducerConcernIdRule(unittest.TestCase):
+    """Every producer numbers its prose list and its block alike.
+
+    The number is only useful when the explanation and the picker row carry the
+    same one, so the rule is stated where each of the two is written.
+    """
+
+    SHADOW_DIR = TestProducerShortRegionRule.SHADOW_DIR
+    PRODUCER_MARKER = TestProducerShortRegionRule.PRODUCER_MARKER
+    KNOWN_PRODUCERS = TestProducerShortRegionRule.KNOWN_PRODUCERS
+
+    _producers = TestProducerShortRegionRule._producers
+
+    def test_every_producer_states_the_rule(self):
+        self.assertEqual(sorted(self._producers()), self.KNOWN_PRODUCERS)
+        offenders = [name for name, text in self._producers().items()
+                     if not _states_concern_id_rule(text)]
+        self.assertEqual(
+            offenders, [],
+            "producer doc(s) do not state the concern-id rule in both the prose "
+            "list and the rules list: " + ", ".join(offenders))
+
+    def test_every_example_row_is_numbered_and_short(self):
+        """The example is what an agent copies."""
+        for name, text in self._producers().items():
+            with self.subTest(producer=name):
+                concerns = parse_concerns(block(*_example_item_lines(text)))
+                self.assertEqual(
+                    [c.concern_id for c in concerns],
+                    [str(n) for n in range(1, len(concerns) + 1)])
+                self.assertGreater(len(concerns), 1)
+                for concern in concerns:
+                    self.assertLessEqual(len(concern.region), 30)
+
+    def test_guard_flags_a_producer_missing_either_placement(self):
+        """Negative control, per placement, on synthetic text."""
+        directive = "**Give every concern an\nid.** Open its item with its number.\n"
+        rule = ("- **Concern id.** Every `region` opens with the concern's\n"
+                "  number from the list above: `<n> <label>`.\n")
+        self.assertFalse(_states_concern_id_rule(""))
+        self.assertFalse(_states_concern_id_rule(directive))
+        self.assertFalse(_states_concern_id_rule(rule))
+        self.assertTrue(_states_concern_id_rule(directive + rule))
 
 
 class TestTargetedReviewProseLeavesBlockUntouched(unittest.TestCase):

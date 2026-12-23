@@ -55,6 +55,11 @@ Format (single source of truth: ``.claude/skills/aitask-shadow/concern-format.md
   unknown value degrades to ``low`` (the item is never dropped).
 - A region-less marker (``- [medium] body``) parses with an empty ``region``
   instead of being swallowed as a wrap continuation (t1274).
+- ``concern_id`` is **derived** from the start of the region (``2a rec label``)
+  and is a display label, never a key: it may repeat, skip or be missing.
+  ``region`` keeps it as emitted. Whether a leading number is an id is decided
+  per block (:func:`_id_flags`). An id written outside the bracket is recovered
+  only where the row cannot be wrapped prose, and reported otherwise.
 - ``disposition``, ``verdict``, ``improves``, ``worsens`` and ``effort`` are
   **derived**, not marker fields: they are read from the terminal
   ``Disposition: … Verified: … Improves: … Worsens: … Effort: …`` run the
@@ -260,6 +265,127 @@ _BRACKETLESS_LIKE = re.compile(
 _MARKER_START_ANY = re.compile(rf"^\s*(?P<glyph>{_ANY_GLYPH})\s+\[")
 
 
+# -- Concern ids --------------------------------------------------------------
+#
+# Producers open every region with the concern's id: `[high | 2a rec label]`.
+# The id is a LABEL for the reader, never a key: nothing selects, stores or
+# forwards by it, so a wrong, missing or repeated id costs readability only.
+#
+# 1-99 with one optional letter. The bound and the mandatory whitespace after
+# it are what keep `404 handling`, `3-way merge` and `2,5 label` plain text.
+_ID_CORE = r"[1-9][0-9]?[A-Za-z]?"
+# Near misses are read as the id they obviously mean: `#3`, `3.`, `3a:`, `(4)`.
+_ID_TOKEN = rf"[#(]?(?P<cid>{_ID_CORE})[).:]?"
+_REGION_ID = re.compile(rf"^\s*{_ID_TOKEN}(?:\s+|$)")
+
+# The verdict tag `>ct` writes right after the id (`2a rec label`).
+_TRIAGE_TAG = re.compile(r"^(?:rec|swap|drop|ask)\b", re.IGNORECASE)
+
+# The label line `>ct` prints directly above its block. Matched at the END of
+# the text before the fence, so it also holds when a renderer reflowed the
+# label onto the fence's own row.
+_TRIAGE_LABEL = re.compile(r"(?:^|\W)Review:\s+concern triage\W*$")
+
+_CLOSED_PRIORITY = r"(?P<priority>high|medium|low)"
+
+# `- [5 | high | label] body`: the id written as a field of its own, before the
+# priority. Read as a canonical marker it would lose both — priority `5` is
+# unknown, so it degrades to `low`, and the real one ends up in the region.
+_ID_FIRST_FIELD = re.compile(
+    rf"^(?P<lead>\s*{_ANY_GLYPH}\s+\[)\s*{_ID_TOKEN}\s*\|\s*{_CLOSED_PRIORITY}\s*\|\s*",
+    re.IGNORECASE,
+)
+
+# The id written BEFORE the bracket: `- 5 [high | label] body`, or with its own
+# punctuation in the dash's place, `5. [high | label] body`. A complete row of
+# this shape may start an item, but only under the rule in `_scan_items`: the
+# same characters also occur as a wrapped quotation inside a body.
+_ID_OUTSIDE = re.compile(
+    rf"^\s*(?:(?P<glyph>{_ANY_GLYPH})\s+{_ID_TOKEN}|(?P<bare>{_ID_CORE})[).])"
+    rf"\s*\[\s*{_CLOSED_PRIORITY}\s*(?:\|\s*(?P<region>[^\]]*))?\]\s*(?P<body>.*)$",
+    re.IGNORECASE,
+)
+# Any row that LOOKS like one, usable or not. REPORT-ONLY (and a stop for a
+# split rejoin), never an item by itself. Behind a list glyph or a punctuated id
+# (`2.`, `(2)`) the bracket may hold an unknown priority, or break off right
+# after `[` or after the priority. A bare number is ordinary prose far more
+# often (`5 [items] remain`), so it needs a known priority. Accepted false
+# positive: a wrapped body row that begins `2. [a | b]` is reported while
+# staying in its concern's body.
+_ID_OUTSIDE_LIKE = re.compile(
+    rf"^\s*(?:"
+    rf"(?:{_ANY_GLYPH}\s+[#(]?{_ID_CORE}[).:]?|[#(]{_ID_CORE}[).:]?|{_ID_CORE}[).:])"
+    rf"\s*\[\s*(?:\w*\s*(?:\||$)|(?:high|medium|low)\s*\])"
+    rf"|{_ID_CORE}\s*\[\s*(?:high|medium|low)\s*(?:[|\]]|$)"
+    rf")",
+    re.IGNORECASE,
+)
+
+#: Trailing rows of a body searched for a finished trailer. The trailer is one
+#: or two sentences per field; this covers it at the narrowest supported pane
+#: and keeps the check independent of the body's length.
+_TRAILER_TAIL_ROWS = 16
+
+
+def split_region_id(region: str) -> "tuple[str, str]":
+    """``(id, rest)`` for a region that starts with an id, else ``("", region)``.
+
+    Purely syntactic: whether the number really is an id depends on the block
+    around it — see :func:`_id_flags`. The id is normalized for display and
+    comparison (``#3`` -> ``3``, ``4A`` -> ``4a``).
+    """
+    m = _REGION_ID.match(region)
+    if m is None:
+        return "", region
+    return m.group("cid").lower(), region[m.end():].strip()
+
+
+def _canonical_marker(line: str) -> str:
+    """Rewrite ``- [5 | high | label`` to ``- [high | 5 label``.
+
+    Applied to every row, and again to a rejoined marker, whose separators may
+    have been on different rows.
+    """
+    m = _ID_FIRST_FIELD.match(line)
+    if m is None:
+        return line
+    # rstrip: a row that breaks right after the separator gets its space back
+    # from the rejoin.
+    return (f"{m.group('lead')}{m.group('priority')} | {m.group('cid')} "
+            f"{line[m.end():]}").rstrip()
+
+
+def _id_flags(regions: "list[str]", certain: "list[bool]", triage: bool) -> "list[bool]":
+    """For each row of a block: is the number its region starts with an id?
+
+    One decision for the whole block, because a single row cannot tell an id
+    from a label that happens to start with a number (``2 phase commit``).
+    Strongest evidence first:
+
+    1. a ``>ct`` block (``triage``): that producer numbers every row;
+    2. more than half of the rows start with a number, and at least two do;
+    3. at least half do, and one of them is certain on its own: a verdict tag
+       follows it, the block's first row is a plain ``1``, or the id was
+       recovered from a malformed marker (``certain``).
+
+    Otherwise nothing is an id and the block displays as it always has.
+    """
+    split = [split_region_id(region) for region in regions]
+    found = [bool(cid) for cid, _ in split]
+    count = sum(found)
+    if not count:
+        return found
+    if triage or (count >= 2 and 2 * count > len(found)):
+        return found
+    strong = split[0][0] == "1" or any(
+        cid and (sure or _TRIAGE_TAG.match(rest))
+        for (cid, rest), sure in zip(split, certain)
+    )
+    if strong and 2 * count >= len(found):
+        return found
+    return [False] * len(found)
+
+
 def _yield_table(lines: list[str]) -> list[bool]:
     """For every row: does it, read in its OWN glyph, yield an item?
 
@@ -323,12 +449,21 @@ def _block_glyph(lines: list[str], yields: list[bool]) -> str | None:
     ``• [reference] body`` is not a next item, so it is rejoined into the
     region exactly as before t1892.
 
-    ``None`` when no row yields an item: nothing starts a concern, and every
-    marker-looking row is reported by :data:`_MARKER_LIKE`.
+    When no row yields an item, the glyph of the first :data:`_ID_OUTSIDE` row
+    is used, so a block whose every id sits outside its bracket is readable.
+
+    ``None`` otherwise: every marker-looking row is reported by
+    :data:`_MARKER_LIKE`.
     """
     for line, ok in zip(lines, yields):
         m = _MARKER_START.match(line) if ok else None
         if m:
+            return m.group("glyph")
+    # Every marker has its id outside the bracket (`- 5 [high | …`): the glyph
+    # is still the block's own, it just never led a canonical marker.
+    for line in lines:
+        m = _ID_OUTSIDE.match(line)
+        if m and m.group("glyph") and m.group("glyph") in _MARKER_GLYPHS:
             return m.group("glyph")
     return None
 
@@ -487,8 +622,12 @@ class Concern(NamedTuple):
     improves: "tuple[ImpactEntry, ...] | None" = None
     worsens: "tuple[ImpactEntry, ...] | None" = None
     effort: str = ""       # "high" | "medium" | "low" | "" (unspecified/absent)
+    # The id the region starts with, normalized (``2``, ``2a``), or ``""``. A
+    # display label, never a key: ids can repeat, skip or be missing. ``region``
+    # keeps it exactly as emitted — see :meth:`display_region`.
+    concern_id: str = ""
 
-    # NOTE: the three fields above are appended AFTER the original five on
+    # NOTE: the four fields above are appended AFTER the original five on
     # purpose. Positional construction — used at ~40 call sites across the test
     # modules and in `_scan_items` — stays valid; inserting anywhere earlier
     # would silently shift every one of them.
@@ -508,6 +647,14 @@ class Concern(NamedTuple):
         """
         match = _TRAILER_SPAN.search(self.body)
         return self.body[: match.start()].rstrip() if match else self.body
+
+    def display_region(self) -> str:
+        """``region`` without the id it starts with; unchanged when there is none.
+
+        For surfaces that show the id separately, and for names derived from the
+        label. Forward paths use ``region``.
+        """
+        return split_region_id(self.region)[1] if self.concern_id else self.region
 
 
 def needs_addressing(concern: Concern) -> bool:
@@ -699,8 +846,9 @@ def _join_split_marker(
     region]`` leaves no row matching :data:`_ITEM`, and the whole item used to
     be silently dropped (t1167).
 
-    Returns ``(match, rows_consumed)`` on success and ``(None, 1)`` otherwise.
-    On failure **nothing is consumed**, so the rows fall through to the normal
+    Returns ``(match, rows_consumed, id_moved)`` on success and ``(None, 1,
+    False)`` otherwise. ``id_moved`` says the rejoined marker had its id as the
+    first field (:func:`_canonical_marker`). On failure **nothing is consumed**, so the rows fall through to the normal
     continuation handling and a failed join can never swallow a following item.
 
     ``priority`` and ``body`` are reconstructed exactly; ``region`` is
@@ -749,18 +897,41 @@ def _join_split_marker(
         stop = _MARKER_START_ANY.match(nxt)
         if stop and (stop.group("glyph") == glyph or boundary[nxt_idx]):
             break
+        # A marker with its id outside the bracket is another concern too.
+        if _ID_OUTSIDE_LIKE.match(nxt):
+            break
         joined += _join_sep(joined) + nxt.lstrip()
         if "]" in nxt:
             # `_ITEM_ANY`, not `_ITEM`: a probe may start in an unaccepted
             # glyph. For an accepted start row the two are identical.
-            m = _ITEM_ANY.match(joined)
+            marker = _canonical_marker(joined)
+            m = _ITEM_ANY.match(marker)
             if m:
-                return m, k + 1
+                return m, k + 1, marker != joined
             break
-    return None, 1
+    return None, 1, False
 
 
-def _scan_items(region: str) -> tuple[list[Concern], list[str]]:
+def _body_is_finished(parts: "list[str]") -> bool:
+    """True when a body, as joined so far, ends in a trailer with a disposition.
+
+    The trailer is the last thing a producer writes, so a row after it cannot be
+    the body's own wrapped text.
+    """
+    body = _join_body(parts[-_TRAILER_TAIL_ROWS:])
+    return bool(_parse_trailer(body)[0])
+
+
+def _join_body(parts: "list[str]") -> str:
+    """The rows of one concern body rejoined (:func:`_join_sep`)."""
+    body = ""
+    for part in (p.strip() for p in parts):
+        if part:
+            body = part if not body else body + _join_sep(body) + part
+    return body
+
+
+def _scan_items(region: str, *, triage: bool = False) -> tuple[list[Concern], list[str]]:
     """Extract concerns from a block region (the only home of the grammar).
 
     Returns ``(concerns, unrecovered)``. A line matching the item marker starts a
@@ -794,11 +965,23 @@ def _scan_items(region: str) -> tuple[list[Concern], list[str]]:
     being forwarded with) its concern. A split rejoin stops at any following
     row that is an item in its own glyph, accepted or not (t1897), so such a
     row is reported here instead of being consumed into a region.
+
+    **An id outside the bracket** (:data:`_ID_OUTSIDE`: ``- 5 [high | label]``,
+    ``5. [high | label]``) starts an item only where the row cannot be wrapped
+    prose: nothing marker-like came before it, or the body before it already
+    ends in a trailer with a disposition (:func:`_body_is_finished`). Leaving
+    such a row in the previous body would hand that concern the row's own
+    disposition. Anywhere else the row may be a quotation, so it stays body text
+    and is reported.
+
+    ``triage`` says the block is ``>ct`` output; it only affects which rows
+    carry an id (:func:`_id_flags`).
     """
-    # Each entry: [priority, region, [body_parts]].
+    # Each entry: [priority, region, [body_parts], id is certain].
     items: list[list] = []
     unrecovered: list[str] = []
-    lines = region.splitlines()
+    raw_lines = region.splitlines()
+    lines = [_canonical_marker(line) for line in raw_lines]
     yields = _yield_table(lines)
     glyph = _block_glyph(lines, yields)
     i = 0
@@ -806,34 +989,54 @@ def _scan_items(region: str) -> tuple[list[Concern], list[str]]:
         line = lines[i]
         starts = _starts_item(line, glyph)
         m = _ITEM.match(line) if starts else None
-        consumed = 1
+        consumed, id_moved = 1, False
         if m is None and starts and "]" not in line:
-            m, consumed = _join_split_marker(lines, i, glyph, boundary=yields)
+            m, consumed, id_moved = _join_split_marker(
+                lines, i, glyph, boundary=yields)
         region_label = m.group("region") if m else ""
         if m is None and starts:
             m = _ITEM_NO_REGION.match(line)
+        certain = id_moved or line != raw_lines[i]
+        if m is None:
+            outside = _ID_OUTSIDE.match(line)
+            if (outside and outside.group("glyph") in (None, glyph)
+                    and (_body_is_finished(items[-1][2]) if items
+                         else not unrecovered)):
+                m = outside
+                cid = m.group("cid") or m.group("bare")
+                region_label = (m.group("region") or "").strip()
+                if split_region_id(region_label)[0] != cid.lower():
+                    region_label = f"{cid} {region_label}"
+                certain = True
         if m:
-            items.append([m.group("priority"), region_label, [m.group("body")]])
+            items.append(
+                [m.group("priority"), region_label, [m.group("body")], certain]
+            )
             # A split rejoin consumed the rows after `line` into the region. A
             # bracket-stripped marker among them is still a concern the user
             # cannot forward, so it is reported here too — consumption stays
             # exactly as it was, nothing is accepted that was not before
-            # (t1908).
+            # (t1908). A row led by the recovered marker's own separator
+            # (`- [2` / `| high | label]`) only resembles one.
             for consumed_line in lines[i + 1:i + consumed]:
+                if id_moved and consumed_line.lstrip().startswith("|"):
+                    continue
                 if _BRACKETLESS_LIKE.match(consumed_line):
                     unrecovered.append(consumed_line.strip())
         else:
-            if _MARKER_LIKE.match(line) or _BRACKETLESS_LIKE.match(line):
-                unrecovered.append(line.strip())
-            if line.strip() and items:
-                items[-1][2].append(line)
+            raw = raw_lines[i]
+            if (_MARKER_LIKE.match(raw) or _BRACKETLESS_LIKE.match(raw)
+                    or _ID_OUTSIDE_LIKE.match(raw)):
+                unrecovered.append(raw.strip())
+            if raw.strip() and items:
+                items[-1][2].append(raw)
         i += consumed
     out: list[Concern] = []
-    for priority, region_label, parts in items:
-        body = ""
-        for part in (p.strip() for p in parts):
-            if part:
-                body = part if not body else body + _join_sep(body) + part
+    has_id = _id_flags(
+        [item[1] for item in items], [item[3] for item in items], triage
+    )
+    for (priority, region_label, parts, _), numbered in zip(items, has_id):
+        body = _join_body(parts)
         disposition, verdict, improves, worsens, effort = _parse_trailer(body)
         out.append(
             Concern(
@@ -845,6 +1048,7 @@ def _scan_items(region: str) -> tuple[list[Concern], list[str]]:
                 improves,
                 worsens,
                 effort,
+                split_region_id(region_label)[0] if numbered else "",
             )
         )
     return out, unrecovered
@@ -896,7 +1100,12 @@ def parse_concerns(capture_text: str) -> list[Concern]:
     present.
     """
     region = _last_block_region(capture_text, require_close=False)
-    return _parse_items(region) if region is not None else []
+    if region is None:
+        return []
+    above = capture_text[:capture_text.rfind(_OPEN)].rstrip()
+    last_line = above[above.rfind("\n") + 1:]
+    triage = _TRIAGE_LABEL.search(last_line) is not None
+    return _scan_items(region, triage=triage)[0]
 
 
 def unrecovered_markers(capture_text: str) -> list[str]:
@@ -1208,12 +1417,15 @@ def fence_absence_is_evidence(pane_width: int) -> bool:
 #     width (the way a shadow pane really acquires soft wraps).
 
 # A row that begins one of these always starts a new logical line: a marker
-# (either accepted glyph + `[`), a fence, or the round header. A continuation
+# (either accepted glyph + `[`, or an id written outside the bracket), a fence,
+# or the round header. A continuation
 # row produced by a soft wrap essentially never begins with one of them, and
 # getting it wrong the other way — gluing a new item onto the previous one —
 # would lose a whole concern.
 _STRUCTURAL_START = re.compile(
-    rf"^\s*(?:[{re.escape(_MARKER_GLYPHS)}]\s+\[|{re.escape(_OPEN)}|{re.escape(_CLOSE)}|Round:)"
+    rf"^\s*(?:[{re.escape(_MARKER_GLYPHS)}]\s+\[|{re.escape(_OPEN)}|{re.escape(_CLOSE)}|Round:"
+    rf"|(?:[{re.escape(_MARKER_GLYPHS)}]\s+[#(]?{_ID_CORE}[).:]?|{_ID_CORE}[).])"
+    r"\s*\[\s*(?i:high|medium|low)\s*[|\]])"
 )
 _WHOLE_FENCE = re.compile(rf"^\s*(?:{re.escape(_OPEN)}|{re.escape(_CLOSE)})\s*$")
 
@@ -1417,6 +1629,34 @@ def concern_marker_line(c: Concern) -> str:
     tests/test_concern_body_display_contract.py (t1294).
     """
     return f"- [{c.priority} | {c.region}] {c.body}"
+
+
+def concern_already_recorded(c: Concern, stored_lines: "set[str]") -> bool:
+    """Is ``c`` the same concern as one of these stored marker lines?
+
+    The id is renumbered on every review, so it cannot be part of the
+    comparison — but only a number known to BE an id may be ignored. A concern
+    without one is compared as a whole line. A concern with one matches a stored
+    line of the same priority and body whose region equals its id-free label,
+    either as stored (recorded before ids existed) or without the id it starts
+    with.
+
+    Accepted residual: a stored line carries no record of whether its leading
+    number was an id, so a stored title ``2 phase commit`` also matches a
+    current ``1 phase commit`` with an identical priority and body.
+    """
+    if not c.concern_id:
+        return concern_marker_line(c) in stored_lines
+    label = c.display_region()
+    for line in stored_lines:
+        m = _ITEM.match(line)
+        if (m is None or m.group("priority") != c.priority
+                or m.group("body") != c.body):
+            continue
+        stored = m.group("region").strip()
+        if label in (stored, split_region_id(stored)[1]):
+            return True
+    return False
 
 
 def build_clipboard_payload(
