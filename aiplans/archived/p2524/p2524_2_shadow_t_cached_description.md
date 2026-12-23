@@ -577,3 +577,4 @@ Codex gap.
   - t2524_3 / t2524_4: use `plain_words_store.describe_state(state, reasons)` / `describe_reason` / `describe_source` / `STATE_LABELS` for the stale mark and the source line, rather than writing your own wording. `read_entry()` is unchanged.
   - t2524_5: the fixture-driven t2524_2 checks are automated in `tests/test_plain_words_flow.py`; the live items (Claude `E` run, a real draft and screen-only plan, scrolled-out plan, held lock or read-only store seen through the shadow, and progress after the followed agent advances) still need agents. The Codex basic path passed live here.
   - The flow's output contract: one `ACTION:`, then key lines, then `SAY:`, then the `SHOW_TEXT` block. The shadow routes only on `ACTION:`.
+- **Manual-verification failure:** item "[t2524_2] the live runs under Codex (`e`) and Claude (`E`) described in child 2" failed; follow-up task t2626.
