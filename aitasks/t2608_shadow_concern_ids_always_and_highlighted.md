@@ -147,3 +147,5 @@ These should not happen, but the TUI must stay correct when they do:
 > **✅ gate:plan_approved** run=2026-12-23T06:52:18Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-23T07:27:35Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-23T10:47:44Z status=pass attempt=1 type=human
