@@ -1,5 +1,7 @@
 ---
 priority: medium-high
+risk_code_health: medium
+risk_goal_achievement: low
 effort: high
 depends: [t2584_1, 2583]
 issue_type: feature
@@ -145,3 +147,5 @@ Rebase onto it.
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-23T13:43:03Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-23T14:58:03Z status=pass attempt=1 type=human
