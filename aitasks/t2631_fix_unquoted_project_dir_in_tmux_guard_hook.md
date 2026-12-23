@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 1343
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-23 17:27
-updated_at: 2026-12-23 17:30
+updated_at: 2026-12-23 17:48
 ---
 
 ## Origin
@@ -34,3 +35,8 @@ This entry exists only in this repository's settings. It is not part of any ship
 ## Suggested fix
 
 Use `"\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard_live_tmux.py"`. Test the command from `.claude/settings.json` through `sh -c` in a path with a space; Group C3 in `tests/test_session_hook_install.sh` shows the pattern, including a control that does not depend on `TMPDIR`.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-23T15:48:29Z status=pass attempt=1 type=human
