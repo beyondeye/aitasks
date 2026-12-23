@@ -3,12 +3,13 @@ priority: medium
 effort: medium
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [shadow, concern_format]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2608
 followup_kind: review_finding
 created_at: 2026-12-23 11:31
-updated_at: 2026-12-23 11:31
+updated_at: 2026-12-23 17:18
 ---
 
 ## Problem
