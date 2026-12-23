@@ -31,13 +31,9 @@ if [[ ! -x "$GUARD" ]]; then
     exit 1
 fi
 
-# Feed a Bash command through the hook exactly as Claude Code would, and echo
-# the resulting permission decision ("deny" or "allow").
-decision_for() {
-    local cmd="$1" out
-    out="$(printf '%s' "$cmd" \
-        | python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.stdin.read()}}))' \
-        | "$GUARD" 2>/dev/null)"
+# The permission decision in a hook's output: "deny", or "allow" when it is empty.
+decision_of() {
+    local out="$1"
     if [[ -z "$out" ]]; then
         echo "allow"
     else
@@ -45,6 +41,16 @@ decision_for() {
             | python3 -c 'import json,sys; print(json.load(sys.stdin)["hookSpecificOutput"]["permissionDecision"])' \
             2>/dev/null || echo "unparseable:$out"
     fi
+}
+
+# Feed a Bash command through the hook exactly as Claude Code would, and echo
+# the resulting permission decision ("deny" or "allow").
+decision_for() {
+    local cmd="$1" out
+    out="$(printf '%s' "$cmd" \
+        | python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.stdin.read()}}))' \
+        | "$GUARD" 2>/dev/null)"
+    decision_of "$out"
 }
 
 reason_for() {
@@ -111,6 +117,43 @@ assert_eq "a heredoc body is authoring, not execution (documented boundary)" "al
 echo
 echo "=== Fail-closed on an unparseable command ==="
 assert_eq "an unparseable command naming a destructive verb is denied, not waved through" "deny" "$(decision_for 'tmux kill-server "unbalanced')"
+
+echo
+echo "=== The configured command runs in a project path with a space ==="
+
+# Everything above runs the guard by its path. Claude Code runs the command in
+# .claude/settings.json through a shell instead, where an unquoted project dir is
+# split at the space: the shell exits 127, which does not block the tool call.
+#
+# The root is made absolute because run_configured changes directory and TMPDIR
+# may be relative.
+if ! TESTROOT="$(mktemp -d)" || ! TESTROOT="$(cd "$TESTROOT" >/dev/null && pwd)"; then
+    echo "FAIL: could not create a temporary directory"
+    exit 1
+fi
+trap 'rm -rf "$TESTROOT"' EXIT
+SPACED="$TESTROOT/guard with space"
+mkdir -p "$SPACED/.claude/hooks"
+cp -p "$GUARD" "$SPACED/.claude/hooks/"
+
+CONFIGURED="$(python3 -c '
+import json, sys
+groups = json.load(open(sys.argv[1]))["hooks"]["PreToolUse"]
+print(next(h["command"] for g in groups for h in g["hooks"]
+           if "guard_live_tmux.py" in h["command"]))' "$PROJECT_DIR/.claude/settings.json")"
+
+# run_configured <project dir> <command> — prints "<exit status> <decision>"
+run_configured() {
+    local rc=0 out
+    out="$(cd "$TESTROOT" && printf '%s' '{"tool_name":"Bash","tool_input":{"command":"tmux kill-server"}}' \
+        | CLAUDE_PROJECT_DIR="$1" sh -c "$2" 2>/dev/null)" || rc=$?
+    echo "$rc $(decision_of "$out")"
+}
+# A relative project dir for the control: its first word is then always ./guard,
+# which does not exist. Part of an absolute path could name a real directory.
+assert_eq "control: unquoted, the path is split and the guard does not run" \
+    "127 allow" "$(run_configured "./guard with space" "${CONFIGURED//\"/}")"
+assert_eq "the configured command runs the guard" "0 deny" "$(run_configured "$SPACED" "$CONFIGURED")"
 
 echo
 echo "==================== SUMMARY ===================="
