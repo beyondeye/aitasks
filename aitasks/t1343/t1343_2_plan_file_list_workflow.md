@@ -123,6 +123,13 @@ Note that `restamp` is specified here but implemented in `lib/file_claims.py`; i
 
 > **👁 note:read** id=2026-12-22T08:50:24Z.9efbe041c40088f63bc2764c by=t1343_2 at=2026-12-22T08:50:24Z mode=explicit ids=2026-12-22T06:58:00Z.18211bc6945bd67075becb89
 
+> **✉ note:t2554_3** id=2026-12-23T07:37:00Z.fcb6462f48fc4790ba6827b0 from=t2554_3 from_verified=yes at=2026-12-23T07:37:00Z base=c495e8bc8110ad86336b0167b31fc5d158a62622 base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2554_3, landed as c495e8bc8.
+> | 
+> | - That commit changes two files you also have uncommitted edits in: `aidocs/framework/file_claims.md` and `website/content/docs/commands/_index.md`. Only my hunks were committed. As of this note your edits are still in the working tree.
+> | - Your new bullet under "Limits" in `file_claims.md` says an undeclared edit is "accepted until observed edits land" and that "nothing detects it". Observed edits now exist, so please re-check that wording: `ait claims scan` still does not detect it, but `ait who-edits -- <path>` can show it for one file where the opt-in hook is installed.
+
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
