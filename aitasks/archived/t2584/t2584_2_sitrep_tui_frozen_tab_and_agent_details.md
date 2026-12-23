@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: high
 depends: [t2584_1, 2583]
 issue_type: feature
-status: Implementing
+status: Done
 labels: [sitrep, frozen_agents, ui]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -16,7 +16,9 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2584
 implemented_with: claudecode/opus5_6
 created_at: 2026-12-21 22:52
-updated_at: 2026-12-23 15:43
+updated_at: 2026-12-23 19:13
+completed_at: 2026-12-23 19:13
+archival_id: arc_996659584883e35d
 ---
 
 ## Context
@@ -151,3 +153,14 @@ Rebase onto it.
 > **✅ gate:review_requested** run=2026-12-23T14:58:03Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-23T16:51:52Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-23T17:13:45Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:7630f5a13b977d6f
+
+> **✅ gate:risk_evaluated** run=2026-12-23T17:13:45Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2584_2/risk_evaluated_2026-12-23T17:13:45Z-risk_evaluated-a1.log`
