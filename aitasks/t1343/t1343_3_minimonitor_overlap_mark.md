@@ -88,3 +88,5 @@ This child shows the scan result where the user already watches agents: a mark o
 > | - Line shapes (fields percent-encoded with `%` and `|` escaped): `TASK:<id>|<verdict>|<phase>|<claim state>|<liveness>|<planned worktree or ->|<reason>`, `PAIR:<a>|<b>|<approved|proposed>|<path>`, `UNCLAIMED:<path>`, `UNCLAIMED_UNKNOWN:<reason>[|<count>]`, `SCAN:` always last. Verdicts are `overlap`, `clear` or `unknown`. `clear` means "no known overlap at scan time", never "safe to edit".
 > | - A published snapshot is capped at 8 MiB. When the output is larger, UNCLAIMED lines are dropped from the end and `UNCLAIMED_UNKNOWN:truncated|<omitted>` says how many. TASK and PAIR lines are never dropped.
 > | - Timing flags must be finite (`--max-age` and `--refresh-timeout` > 0, `--wait` >= 0); anything else exits 2. Store errors print `CLAIMS_ERROR:<reason>` and exit 1.
+
+> **👁 note:read** id=2026-12-23T16:44:26Z.0ff1f44b46c7fa800bc58f0c by=t1343_3 at=2026-12-23T16:44:26Z mode=explicit ids=2026-12-22T06:58:22Z.29d8667d8dd9445f8ca6df66
