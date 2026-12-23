@@ -1,0 +1,31 @@
+---
+priority: medium
+effort: low
+depends: []
+issue_type: bug
+status: Ready
+labels: [codeagent]
+gates: [risk_evaluated]
+anchor: 1343
+followup_kind: upstream_defect
+created_at: 2026-12-23 17:27
+updated_at: 2026-12-23 17:27
+---
+
+## Origin
+
+Spawned from t2621 during Step 8b review.
+
+## Upstream defect
+
+- `.claude/settings.json:9 — the PreToolUse guard command does not quote $CLAUDE_PROJECT_DIR, so guard_live_tmux.py cannot run in a checkout whose path has a space, and the tmux guard is silently off`
+
+## Diagnostic context
+
+t2621 fixed the same mistake in the SessionStart hook command, in the seed and in this repository's settings. The guard entry beside it was left alone because that task was limited to the session hook. Claude Code runs a hook command through a shell, so the unquoted path is split at the space and the shell exits 127. That status does not block the tool call, so nobody sees that the guard did not run.
+
+This entry exists only in this repository's settings. It is not part of any shipped seed.
+
+## Suggested fix
+
+Use `"\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard_live_tmux.py"`. Test the command from `.claude/settings.json` through `sh -c` in a path with a space; Group C3 in `tests/test_session_hook_install.sh` shows the pattern, including a control that does not depend on `TMPDIR`.
