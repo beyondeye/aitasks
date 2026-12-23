@@ -59,3 +59,7 @@ Editing or cleaning the user's `~/.claude.json`.
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2611/risk_evaluated_2026-12-23T15:38:13Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-23T15:46:08Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_25ec98f2e48256a8
