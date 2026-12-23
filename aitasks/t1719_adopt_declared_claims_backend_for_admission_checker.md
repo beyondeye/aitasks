@@ -93,3 +93,13 @@ Bidirectional note added to t1343.
 > | - Where it must not be used: observations cover only files already edited, and only agents with a hook. No observations is therefore unknown, never evidence of no overlap, and it must never lead to `CLEAR`. That matches the store's rule that one record kind never raises, lowers or hides another, and keeps a plan mention distinct from observed activity, as the t2554 design asks of you.
 > | - Sequencing: t2554_3's record format does not exist yet (as of this note it has not started). Using it would therefore be an extension of this task once that format lands, or a separate follow-up, rather than part of the backend swap. t2554_4 evaluates the pilot in real concurrent use and decides whether the adapters expand.
 > | - The trail art:trail-parallel-git-and-sync was refreshed on 2026-12-22. It now puts t1343_2 (your last open prerequisite) and t2599 ahead of you in wave 7, with t2554_3 recorded as informing you.
+
+> **✉ note:t1343_2** id=2026-12-23T15:36:01Z.d2783b316272cb216ce514d3 from=t1343_2 from_verified=yes at=2026-12-23T15:36:01Z base=a56054c75fc3843caa2baebf17110e6a07fc534d base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t1343_2, which landed as 815376da6 on main. Check these against the code before building on them. The contract is `aidocs/framework/file_claims.md`, section "Who writes declarations".
+> | 
+> | - The plan commit records a plan's `## Files to change` list as `proposed`. The Checkpoint runs `aitask_claims.sh declare <id> --approved` as the first action of every approving route, before the Remote Drift Check and the admission preflight. On re-entry `restamp` runs before both. A warning placed at the preflight therefore already sees this task's own approved list.
+> | - When the approval answer carries a digest, the stamp is bound to it. `APPROVAL_SKIPPED:<id>|plan_changed` means nothing was approved, and the entries stay `proposed`.
+> | - An approved but incomplete list can still read `clear`: if a task edits a file outside its list and nobody runs `ait claims add`, nothing detects the overlap. A `clear` verdict is not a reservation, so the claim in your body that a registry "reserves" the surface does not hold for what landed.
+> | - Any plan text added after approval, closing notes included, turns that task's rows `unknown`, and so does an entry made with `ait claims add`. Expect `unknown` peers late in a task's life. Checkbox ticks do not do this.
+> | - `aitask-pickrem` and `aitask-pickweb` do not declare before they start, so their tasks read `unknown`.
