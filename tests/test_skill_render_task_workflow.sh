@@ -100,6 +100,10 @@ WRAPPED_FILES_VARYING=(
     # like remote-drift-check's `skip`. Test 4e drives both through synthetic
     # profiles, which is their only executable coverage.
     "parallel-admission.md"
+    # A child under a parent with an integration branch. Varies on
+    # create_worktree (which worktree a new child gets) and headless (no
+    # prompts in the sibling warning and the verification rounds).
+    "integration-child.md"
 )
 WRAPPED_FILES_INVARIANT=(
     "remote-drift-check.md"

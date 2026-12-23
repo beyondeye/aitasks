@@ -11,8 +11,9 @@
 # This helper is the ONLY place the mode is derived. Every reader asks it.
 #
 # Rollout gate: until the feature is enabled, every verb answers as for an
-# undeclared task unless AIT_INTEGRATION_PREVIEW=1. Nothing is read with the
-# gate closed, so a malformed declaration cannot change today's behaviour.
+# undeclared task unless AIT_INTEGRATION_PREVIEW=1. No declaration is read with
+# the gate closed, so a malformed one cannot change today's behaviour. (The plan
+# header and the repair marker still are: they exist only where the mode ran.)
 # Legacy mode (task data on the code branch) always answers NONE.
 #
 # Local refs only: no verb fetches.
@@ -22,6 +23,12 @@
 #   aitask_integration.sh ensure <parent_id>
 #   aitask_integration.sh active-children <parent_id> [--exclude <child_id>]
 #   aitask_integration.sh final-status <parent_id>
+#   aitask_integration.sh child-plan <child_id> [--approved]
+#   aitask_integration.sh child-edits <child_id>
+#   aitask_integration.sh repair-open <child_id>
+#   aitask_integration.sh repair-paths <child_id> -- <path>...
+#   aitask_integration.sh repair-close <child_id> (--commit <sha> | --no-change) [-- <path>...]
+#   aitask_integration.sh repair-state <child_id>
 #
 # Task ids are N (parent) or N_M (child); a leading `t` is accepted.
 #
@@ -94,6 +101,54 @@
 # PENDING:0. A missing child directory is zero children; a missing plan is
 # `unknown`. --exclude skips that child before anything of it is read.
 #
+# child-plan <child_id> [--approved] - the resolver's answer compared with the
+# child's plan header. Reads the header even with the rollout gate closed:
+#   NONE            no declaration and no `Integration parent:` line
+#   INTEGRATION:<FRESH|AGREE>|mode=<shared|own|->|branch=|base=|target=|parent=|worktree=|cut=|wt=|landing=|own=<ok|collision>|drift_base=<ref>|drift_output=<ref|->
+#     FRESH   declared; no plan yet, or an unapproved plan without the line
+#             (unapproved = no plan_approved_at, and no --approved)
+#     AGREE   the header names this parent, and base = output = the branch.
+#             mode= comes from the header: shared (Worktree: is worktree=,
+#             Branch: is the branch) or own (aiwork/<child>, aitask/<child>)
+#     own=collision  the integration branch IS aitask/<child>, so the child
+#             cannot have a branch of its own
+#     drift_base= / drift_output=  the refs the remote drift check uses. While
+#             cut=no the integration branch does not exist, so they are the
+#             base, and the target when it differs; with cut=yes the branch
+#   DISAGREE:<declaration_removed|declaration_added_after_approval|parent_changed|branch_changed|mode_unrecognised|branch_collision>|header=<parent>,<base>,<output>,<worktree>,<branch>|resolver=<NONE|parent,base,output,worktree>
+#
+# child-edits <child_id> - has this shared-mode child started editing?
+#   NONE | CHILD_EDITS:<none|started|unknown>|uncommitted=<n|unknown>|commits=<n|unknown>|repair=<none|open|closed|ambiguous>
+#     uncommitted= counts every entry in the integration worktree, siblings'
+#     included; commits= counts subjects ending in (t<child_id>) anywhere in the
+#     branch's history, so the base catching up with it hides nothing.
+#
+# Repair marker: .aitask-gates/<child_id>/integration_repair in the main
+# checkout (local, gitignored) brackets a verification repair made in the
+# shared worktree, so an interrupted one is never archived, aborted or
+# re-planned over.
+#   repair-open <child_id>     needs AGREE, mode=shared, wt=USABLE, no landing
+#                              and no open / ambiguous marker
+#   repair-paths <child_id> -- <path>...
+#                              which of the files a repair wrote are to be
+#                              committed. Needs an open marker and reads the
+#                              worktree it names, wherever it is called from;
+#                              refused unless that is still the registered one.
+#                              Paths are relative to that worktree. One line each:
+#                              KEEP:<path> | DROP:<bookkeeping|ignored|unchanged>|<path>
+#                              A path that is outside the worktree, a directory or
+#                              not known there, and a failed git call, exit 1 with
+#                              nothing printed: they are never reported as a DROP.
+#   repair-close <child_id> (--commit <sha> | --no-change) [-- <path>...]
+#                              only from open; <sha> must be on the branch the
+#                              marker names. With paths, refused while any of them
+#                              would still be a KEEP.
+#   repair-state <child_id>    whatever the resolver answers, gate included
+# All three print the resulting state:
+#   REPAIR:none | REPAIR:open|<ts>|<nonce>|<branch>|<worktree> | REPAIR:closed|<ts>|<sha|no-change> | REPAIR:ambiguous|<reason>
+#     ambiguous = something is there that is not exactly one well-formed line,
+#     or it cannot be read. Never reported as none.
+#
 # Exit codes: 0 result; 1 refusal or error (reason on stderr); 2 usage.
 #
 # Verbs still to come: followup-route (t2510_6), final-land and reconcile
@@ -108,6 +163,8 @@ source "$SCRIPT_DIR/lib/terminal_compat.sh"
 source "$SCRIPT_DIR/lib/task_utils.sh"
 # shellcheck source=lib/integration_fields.sh
 source "$SCRIPT_DIR/lib/integration_fields.sh"
+# shellcheck source=lib/atomic_write.sh
+source "$SCRIPT_DIR/lib/atomic_write.sh"
 
 usage() {
     sed -n '/^# Usage:/,/^# Task ids are/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
@@ -736,6 +793,401 @@ cmd_final_status() {
     fi
 }
 
+# --- child-plan ---------------------------------------------------------------------------
+
+need_child_id() {
+    local raw="${1:-}" id
+    id="$(normalize_id "$raw")" || { echo "aitask_integration: invalid task id '$raw'" >&2; usage; }
+    [[ "$id" == *_* ]] || { echo "aitask_integration: '$raw' is a parent id; this verb takes a child id" >&2; usage; }
+    printf '%s' "$id"
+}
+
+# child_plan_header <child_id> - sets PLAN_FOUND and the H_* fields from the
+# first frontmatter block of the child's plan. Read as literal `Key: value`
+# lines, first occurrence wins, exactly as the workflow's own `sed | head -n1`
+# readers do: the YAML parser would refuse a header those readers accept, and
+# this runs for every child task with the gate closed. A plan that is there but
+# cannot be read is an error, never "absent".
+PLAN_FOUND=false
+H_PARENT="" H_BASE="" H_OUTPUT="" H_WORKTREE="" H_BRANCH=""
+child_plan_header() {
+    local id="$1" dir f line first=true closed=false
+    PLAN_FOUND=false
+    H_PARENT="" H_BASE="" H_OUTPUT="" H_WORKTREE="" H_BRANCH=""
+    dir="$PLAN_DIR/p${id%%_*}"
+    [[ -e "$PLAN_DIR" || -L "$PLAN_DIR" ]] || return 0
+    if [[ ! -e "$dir" ]]; then
+        [[ ! -L "$dir" && -x "$PLAN_DIR" ]] || err "cannot read $dir"
+        return 0
+    fi
+    [[ -d "$dir" && -r "$dir" && -x "$dir" ]] || err "cannot read $dir"
+    for f in "$dir/p${id}_"*.md; do
+        [[ -e "$f" || -L "$f" ]] || continue
+        [[ -f "$f" && -r "$f" ]] || err "cannot read $f"
+        PLAN_FOUND=true
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            # A CRLF plan, or one with trailing blanks, is still an integration
+            # plan: reading it as an ordinary one would allow a teardown.
+            line="${line%"${line##*[![:space:]]}"}"
+            if $first; then
+                line="${line#$'\xef\xbb\xbf'}"
+                [[ "$line" == "---" ]] || break
+                first=false
+                continue
+            fi
+            if [[ "$line" == "---" ]]; then closed=true; break; fi
+            case "$line" in
+                "Integration parent: "*) [[ -n "$H_PARENT" ]]   || H_PARENT="${line#Integration parent: }" ;;
+                "Base branch: "*)        [[ -n "$H_BASE" ]]     || H_BASE="${line#Base branch: }" ;;
+                "Output branch: "*)      [[ -n "$H_OUTPUT" ]]   || H_OUTPUT="${line#Output branch: }" ;;
+                "Worktree: "*)           [[ -n "$H_WORKTREE" ]] || H_WORKTREE="${line#Worktree: }" ;;
+                "Branch: "*)             [[ -n "$H_BRANCH" ]]   || H_BRANCH="${line#Branch: }" ;;
+            esac
+        done <"$f" || err "cannot read $f"
+        # Everything after an unclosed opener would count as header.
+        $first || $closed || err "the header of $f opens with '---' but is never closed"
+        return 0
+    done
+}
+
+# child_plan_state <child_id> <approved 0|1> - sets CP_ANSWER (NONE | FRESH |
+# AGREE | DISAGREE), CP_REASON, CP_MODE, CP_OWN; after an INTEGRATION answer
+# also CP_CUT and the worktree state.
+CP_ANSWER="" CP_REASON="" CP_MODE="-" CP_OWN=ok CP_CUT=no
+child_plan_state() {
+    local id="$1" approved="$2" child_file snap stem marker
+    CP_ANSWER="" CP_REASON="" CP_MODE="-" CP_OWN=ok CP_CUT=no
+    mode_for "$id"
+    child_plan_header "$id"
+    if [[ "$MODE" == NONE ]]; then
+        if [[ -z "$H_PARENT" ]]; then
+            CP_ANSWER=NONE
+        else
+            CP_ANSWER=DISAGREE CP_REASON=declaration_removed
+        fi
+        return 0
+    fi
+
+    child_file="$(resolve_task_file "$id")" || err "no task file for t$id"
+    stem="$(basename -- "$child_file" .md)"
+    [[ "$I_BRANCH" != "aitask/$stem" ]] || CP_OWN=collision
+    ! branch_exists "$I_BRANCH" || CP_CUT=yes
+    owned_worktree_state
+
+    if [[ -z "$H_PARENT" ]]; then
+        if $PLAN_FOUND && [[ "$approved" != 1 ]]; then
+            snap="$(snapshot "$child_file")" || exit 1
+            marker="$(read_yaml_field "$snap" plan_approved_at)" || err "cannot read $child_file"
+            [[ -z "$marker" ]] || approved=1
+        fi
+        if $PLAN_FOUND && [[ "$approved" == 1 ]]; then
+            CP_ANSWER=DISAGREE CP_REASON=declaration_added_after_approval
+        else
+            CP_ANSWER=FRESH
+        fi
+        return 0
+    fi
+
+    CP_ANSWER=DISAGREE
+    if [[ "$H_PARENT" != "t$I_PARENT" ]]; then
+        CP_REASON=parent_changed
+    elif [[ "$H_BASE" != "$I_BRANCH" || "$H_OUTPUT" != "$I_BRANCH" ]]; then
+        CP_REASON=branch_changed
+    elif [[ "$H_WORKTREE" == "$E_REL" && "$H_BRANCH" == "$I_BRANCH" ]]; then
+        CP_ANSWER=AGREE CP_MODE=shared
+    elif [[ "$H_WORKTREE" == "aiwork/$stem" && "$H_BRANCH" == "aitask/$stem" ]]; then
+        if [[ "$CP_OWN" == collision ]]; then
+            CP_REASON=branch_collision
+        else
+            CP_ANSWER=AGREE CP_MODE=own
+        fi
+    else
+        CP_REASON=mode_unrecognised
+    fi
+}
+
+cmd_child_plan() {
+    [[ $# -ge 1 && $# -le 2 ]] || usage
+    local id approved=0 header resolver drift_base drift_output
+    id="$(need_child_id "$1")"
+    if [[ $# -eq 2 ]]; then
+        [[ "$2" == --approved ]] || usage
+        approved=1
+    fi
+    child_plan_state "$id" "$approved"
+    case "$CP_ANSWER" in
+        NONE) echo NONE ;;
+        DISAGREE)
+            header="$(field_path "${H_PARENT:-none},$H_BASE,$H_OUTPUT,$H_WORKTREE,$H_BRANCH")"
+            resolver=NONE
+            [[ "$MODE" == NONE ]] || resolver="t$I_PARENT,$I_BRANCH,$I_BRANCH,$E_REL"
+            printf 'DISAGREE:%s|header=%s|resolver=%s\n' "$CP_REASON" "$header" "$(field_path "$resolver")"
+            ;;
+        *)
+            drift_base="$I_BRANCH" drift_output="-"
+            if [[ "$CP_CUT" == no ]]; then
+                drift_base="$I_BASE"
+                [[ "$I_TARGET" == "$I_BASE" ]] || drift_output="$I_TARGET"
+            fi
+            printf 'INTEGRATION:%s|mode=%s|branch=%s|base=%s|target=%s|parent=%s|worktree=%s|cut=%s|wt=%s|landing=%s|own=%s|drift_base=%s|drift_output=%s\n' \
+                "$CP_ANSWER" "$CP_MODE" "$I_BRANCH" "$I_BASE" "$I_TARGET" "$I_PARENT" "$E_REL" \
+                "$CP_CUT" "$WT_STATE" "$I_LANDING" "$CP_OWN" "$drift_base" "$drift_output"
+            ;;
+    esac
+}
+
+# --- repair marker ------------------------------------------------------------------------
+
+_RE_ISO='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'
+_RE_NAME='[A-Za-z0-9._/-]+'
+
+# repair_marker_path <child_id> - sets REPAIR_FILE under the main checkout.
+# In a layout whose main root cannot be proven no integration worktree -- and
+# so no marker -- can exist; this checkout's own root is used there, so an
+# ordinary task in such a repository is answered `none`, not refused.
+REPAIR_FILE=""
+repair_marker_path() {
+    local root rc=0
+    AIT_WT_MAIN_ROOT=""
+    ait_main_worktree_root "." --same-repo || rc=$?
+    if [[ "$rc" -eq 0 && -n "$AIT_WT_MAIN_ROOT" ]]; then
+        root="$AIT_WT_MAIN_ROOT"
+    else
+        root="$(git rev-parse --show-toplevel 2>/dev/null)" || root="$(pwd -P)"
+    fi
+    REPAIR_FILE="$root/.aitask-gates/$1/integration_repair"
+}
+
+# repair_read <child_id> - sets RP_STATE (none|open|closed|ambiguous) and RP_*.
+# `none` needs proof: every directory on the way is absent or searchable, and
+# nothing at all is at the path. The size comparison rejects a missing newline,
+# a second line and an embedded NUL in one test.
+RP_STATE="" RP_REASON="" RP_TS="" RP_NONCE="" RP_BRANCH="" RP_WT="" RP_RESULT=""
+repair_read() {
+    local dir size line=""
+    local LC_ALL=C
+    RP_STATE=ambiguous RP_REASON="" RP_TS="" RP_NONCE="" RP_BRANCH="" RP_WT="" RP_RESULT=""
+    repair_marker_path "$1"
+    for dir in "${REPAIR_FILE%/*/*}" "${REPAIR_FILE%/*}"; do
+        if [[ ! -e "$dir" && ! -L "$dir" ]]; then
+            RP_STATE=none
+            return 0
+        fi
+        if [[ ! -d "$dir" || ! -x "$dir" ]]; then
+            RP_REASON=unreadable_directory
+            return 0
+        fi
+    done
+    if [[ ! -e "$REPAIR_FILE" && ! -L "$REPAIR_FILE" ]]; then
+        RP_STATE=none
+        return 0
+    fi
+    if [[ -L "$REPAIR_FILE" || ! -f "$REPAIR_FILE" ]]; then
+        RP_REASON=not_a_file
+        return 0
+    fi
+    if ! size="$(wc -c 2>/dev/null <"$REPAIR_FILE")"; then
+        RP_REASON=unreadable
+        return 0
+    fi
+    IFS= read -r line 2>/dev/null <"$REPAIR_FILE" || true
+    if [[ "$size" -ne $(( ${#line} + 1 )) ]]; then
+        RP_REASON=malformed
+        return 0
+    fi
+    if [[ "$line" =~ ^open\ ($_RE_ISO)\ ([0-9a-f]{12})\ ($_RE_NAME)\ ($_RE_NAME)$ ]]; then
+        RP_STATE=open RP_TS="${BASH_REMATCH[1]}" RP_NONCE="${BASH_REMATCH[2]}"
+        RP_BRANCH="${BASH_REMATCH[3]}" RP_WT="${BASH_REMATCH[4]}"
+    elif [[ "$line" =~ ^closed\ ($_RE_ISO)\ ([0-9a-f]{40}|[0-9a-f]{64}|no-change)$ ]]; then
+        RP_STATE=closed RP_TS="${BASH_REMATCH[1]}" RP_RESULT="${BASH_REMATCH[2]}"
+    else
+        RP_REASON=malformed
+    fi
+}
+
+repair_print() {
+    case "$RP_STATE" in
+        none)      echo "REPAIR:none" ;;
+        open)      echo "REPAIR:open|$RP_TS|$RP_NONCE|$RP_BRANCH|$RP_WT" ;;
+        closed)    echo "REPAIR:closed|$RP_TS|$RP_RESULT" ;;
+        ambiguous) echo "REPAIR:ambiguous|$RP_REASON" ;;
+    esac
+}
+
+cmd_repair_state() {
+    [[ $# -eq 1 ]] || usage
+    local id
+    id="$(need_child_id "$1")"
+    repair_read "$id"
+    repair_print
+}
+
+cmd_repair_open() {
+    [[ $# -eq 1 ]] || usage
+    local id nonce
+    id="$(need_child_id "$1")"
+    repair_read "$id"
+    case "$RP_STATE" in
+        none|closed) ;;
+        *) err "t$id: a repair is already recorded as $RP_STATE ($REPAIR_FILE); resolve it first" ;;
+    esac
+    child_plan_state "$id" 0
+    [[ "$CP_ANSWER" == AGREE && "$CP_MODE" == shared ]] \
+        || err "t$id: a repair needs a plan that agrees with the parent in shared mode (got $CP_ANSWER${CP_REASON:+:$CP_REASON} mode=$CP_MODE)"
+    [[ "$WT_STATE" == USABLE ]] || err "t$id: the integration worktree is not usable (wt=$WT_STATE)"
+    [[ "$I_LANDING" == none ]] || err "t$id: the integration branch has a landing record ($I_LANDING)"
+    [[ "$I_BRANCH" =~ ^$_RE_NAME$ && "$E_REL" =~ ^$_RE_NAME$ ]] \
+        || err "t$id: branch '$I_BRANCH' or worktree '$E_REL' cannot be recorded (allowed: A-Z a-z 0-9 . _ / -)"
+    nonce="$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
+    [[ "$nonce" =~ ^[0-9a-f]{12}$ ]] || err "cannot generate a repair id"
+    # The first record of a task in this checkout: its directory may not exist.
+    mkdir -p "${REPAIR_FILE%/*}" || err "cannot create ${REPAIR_FILE%/*}"
+    ait_atomic_write_text_nofollow "$REPAIR_FILE" \
+        "open $(date -u +%Y-%m-%dT%H:%M:%SZ) $nonce $I_BRANCH $E_REL" \
+        || err "cannot write $REPAIR_FILE"
+    repair_read "$id"
+    [[ "$RP_STATE" == open && "$RP_NONCE" == "$nonce" ]] || err "t$id: the repair marker did not read back as open"
+    repair_print
+}
+
+# repair_filter <child_id> <path>... - sets RF_KEEP and RF_OUT from the worktree
+# the open marker names. Every doubt is an error, never a DROP: a dropped path is
+# one the workflow leaves uncommitted.
+RF_KEEP=() RF_OUT=()
+repair_filter() {
+    local id="$1" root p rc st; shift
+    RF_KEEP=() RF_OUT=()
+    # The resolver's own identity check, fed from the marker because the
+    # declaration may have changed since. Path and branch name alone would accept
+    # an unrelated clone put where the registered worktree used to be.
+    I_MAIN_ROOT="${REPAIR_FILE%/.aitask-gates/*}"
+    I_BRANCH="$RP_BRANCH" I_PARENT_NAME="${RP_WT##*/}" E_REL="$RP_WT" E_ABS="$I_MAIN_ROOT/$RP_WT"
+    owned_worktree_state
+    [[ "$WT_STATE" == USABLE ]] \
+        || err "t$id: '$E_ABS' is not the registered worktree of '$RP_BRANCH' (wt=$WT_STATE${WT_FOUND:+, found=$WT_FOUND})"
+    root="$E_ABS"
+    for p in "$@"; do
+        case "/$p/" in
+            //*|*/../*|*/./*) err "t$id: '$p' is not a path relative to the integration worktree" ;;
+            "/$RP_WT/"*)      err "t$id: '$p': give the path relative to $RP_WT" ;;
+        esac
+        [[ "$p" != *$'\n'* ]] || err "t$id: a path with a newline cannot be handled"
+        case "$p" in
+            .aitask-gates/*|aitasks/*|aiplans/*|.aitask-data/*) RF_OUT+=("DROP:bookkeeping|$p"); continue ;;
+        esac
+        [[ ! -d "$root/$p" || -L "$root/$p" ]] || err "t$id: '$p' is a directory; name the files"
+        # Status before the ignore rules: a tracked file can match one too, and
+        # once `git rm` took it out of the index check-ignore calls it ignored.
+        st="$(git -C "$root" status --porcelain=v1 --untracked-files=all -- ":(literal)$p" 2>/dev/null)" \
+            || err "t$id: git status failed for '$p'"
+        if [[ -n "$st" ]]; then
+            RF_KEEP+=("$p"); RF_OUT+=("KEEP:$p")
+            continue
+        fi
+        rc=0
+        git -C "$root" check-ignore -q -- "$p" 2>/dev/null || rc=$?
+        case "$rc" in
+            0) RF_OUT+=("DROP:ignored|$p"); continue ;;
+            1) ;;
+            *) err "t$id: git check-ignore failed for '$p'" ;;
+        esac
+        if [[ -n "$(git -C "$root" ls-files -- ":(literal)$p" 2>/dev/null)" ]] \
+            || git -C "$root" cat-file -e "HEAD:$p" 2>/dev/null \
+            || committed_away "$root" "$p"; then
+            RF_OUT+=("DROP:unchanged|$p")
+        else
+            err "t$id: '$p' does not exist in $RP_WT; correct the path, or leave it out if the repair removed it again"
+        fi
+    done
+}
+# committed_away <worktree> <path> - a deletion that has been committed.
+committed_away() {
+    [[ -n "$(git -C "$1" log -1 --format=%H HEAD -- ":(literal)$2" 2>/dev/null)" ]]
+}
+
+cmd_repair_paths() {
+    [[ $# -ge 3 && "$2" == -- ]] || usage
+    local id
+    id="$(need_child_id "$1")"
+    shift 2
+    repair_read "$id"
+    [[ "$RP_STATE" == open ]] || err "t$id: no open repair (state: $RP_STATE)"
+    repair_filter "$id" "$@"
+    printf '%s\n' "${RF_OUT[@]}"
+}
+
+cmd_repair_close() {
+    [[ $# -ge 2 ]] || usage
+    local id result sha
+    id="$(need_child_id "$1")"
+    case "$2" in
+        --no-change) result=no-change; shift 2 ;;
+        --commit)    [[ $# -ge 3 && -n "$3" ]] || usage; result="$3"; shift 3 ;;
+        *) usage ;;
+    esac
+    if [[ $# -gt 0 ]]; then
+        [[ "$1" == -- && $# -ge 2 ]] || usage
+        shift
+    fi
+    repair_read "$id"
+    [[ "$RP_STATE" == open ]] || err "t$id: no open repair to close (state: $RP_STATE)"
+    # The marker's own branch, not the resolver's: the close must work after the
+    # declaration changed.
+    if [[ "$result" != no-change ]]; then
+        sha="$(git rev-parse --verify --quiet --end-of-options "$result^{commit}")" \
+            || err "t$id: '$result' is not a commit"
+        [[ "$(ancestry "$sha" "refs/heads/$RP_BRANCH")" == yes ]] \
+            || err "t$id: commit $sha is not on '$RP_BRANCH'"
+        result="$sha"
+    fi
+    if [[ $# -gt 0 ]]; then
+        repair_filter "$id" "$@"
+        [[ ${#RF_KEEP[@]} -eq 0 ]] || err "t$id: the repair of '${RF_KEEP[0]}' is not committed yet"
+    fi
+    ait_atomic_write_text_nofollow "$REPAIR_FILE" \
+        "closed $(date -u +%Y-%m-%dT%H:%M:%SZ) $result" \
+        || err "cannot write $REPAIR_FILE"
+    repair_read "$id"
+    [[ "$RP_STATE" == closed && "$RP_RESULT" == "$result" ]] \
+        || err "t$id: the repair marker did not read back as closed"
+    repair_print
+}
+
+# --- child-edits --------------------------------------------------------------------------
+
+cmd_child_edits() {
+    [[ $# -eq 1 ]] || usage
+    local id uncommitted=unknown commits=unknown verdict subjects
+    id="$(need_child_id "$1")"
+    repair_read "$id"
+    mode_for "$id"
+    if [[ "$MODE" == NONE ]]; then
+        case "$RP_STATE" in
+            none|closed) echo NONE; return 0 ;;
+        esac
+    else
+        owned_worktree_state
+        case "$WT_STATE" in
+            USABLE) uncommitted="$(count_dirty "$E_ABS")" || uncommitted=unknown ;;
+            NONE)   uncommitted=0 ;;
+        esac
+        if ! branch_exists "$I_BRANCH"; then
+            [[ "$WT_STATE" == BRANCH_MISSING ]] || commits=0
+        elif subjects="$(git log --fixed-strings --grep="(t$id)" --format=%s "refs/heads/$I_BRANCH" 2>/dev/null)"; then
+            commits="$(awk -v s="(t$id)" \
+                'length($0) >= length(s) && substr($0, length($0) - length(s) + 1) == s { n++ } END { print n + 0 }' \
+                <<<"$subjects")"
+        fi
+    fi
+    if [[ "$RP_STATE" == open || "$RP_STATE" == ambiguous ]]; then verdict=started
+    elif [[ "$uncommitted" != unknown && "$uncommitted" -gt 0 ]]; then verdict=started
+    elif [[ "$commits" != unknown && "$commits" -gt 0 ]]; then verdict=started
+    elif [[ "$uncommitted" == unknown || "$commits" == unknown ]]; then verdict=unknown
+    else verdict=none
+    fi
+    echo "CHILD_EDITS:$verdict|uncommitted=$uncommitted|commits=$commits|repair=$RP_STATE"
+}
+
 # --- dispatch ----------------------------------------------------------------------------
 
 [[ $# -ge 1 ]] || usage
@@ -745,6 +1197,12 @@ case "$cmd" in
     ensure)           cmd_ensure "$@" ;;
     active-children)  cmd_active_children "$@" ;;
     final-status)     cmd_final_status "$@" ;;
+    child-plan)       cmd_child_plan "$@" ;;
+    child-edits)      cmd_child_edits "$@" ;;
+    repair-open)      cmd_repair_open "$@" ;;
+    repair-paths)     cmd_repair_paths "$@" ;;
+    repair-close)     cmd_repair_close "$@" ;;
+    repair-state)     cmd_repair_state "$@" ;;
     -h|--help|help)   sed -n '2,/^set -euo pipefail/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "aitask_integration: unknown verb '$cmd'" >&2; usage ;;
 esac

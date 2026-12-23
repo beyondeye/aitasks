@@ -1994,6 +1994,13 @@ Commands:
         exactly that revision and branch; MERGE_REFUSED:<reason>, exit 3,
         otherwise.
 
+  codex-attended
+        Decision verb, read-only: exit 0 iff this process is an attended Codex
+        session of a project that registers the aitask_questions server - the
+        condition under which the approval receipts above are enforced - else 1.
+        A registration that cannot be inspected counts as present (exit 0, with
+        a warning on stderr).
+
   approvals-settled <task-id>
         Decision verb (t2281), called by aitask_archive.sh from a Codex tool
         shell. APPROVALS:unguarded outside an attended Codex session;
@@ -2110,6 +2117,11 @@ main() {
         approval-check) shift; cmd_approval_check "$@" ;;
         merge-guard) shift; cmd_merge_guard "$@" ;;
         approvals-settled) shift; cmd_approvals_settled "$@" ;;
+        codex-attended)
+            shift
+            [[ $# -eq 0 ]] || { warn "Usage: aitask_gate.sh codex-attended"; exit 2; }
+            codex_attended_approvals || exit 1
+            ;;
         commit-approved) shift; cmd_commit_approved "$@" ;;
         commit-outcome) shift; cmd_commit_outcome "$@" ;;
         active) shift; cmd_active "$@" ;;

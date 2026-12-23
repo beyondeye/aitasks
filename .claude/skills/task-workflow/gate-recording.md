@@ -54,6 +54,11 @@ a `record_gates` conditional at either reference.
 > best-effort and exits 0 even when its append fails, every one of them that a
 > later step depends on re-reads the ledger through a decision verb instead of
 > trusting the exit status.
+>
+> `integration-child.md` adds one pair. Before a plan header is rewritten it
+> records `plan_approved pending`, also when a non-recording profile left no pass
+> to re-open; after the renewed approval it records the `pass`, only where that
+> `pending` stands.
 
 > **`review_requested` is an observation (t2536).** Step 8 records it once per
 > session, immediately before the approval question, and confirms the write

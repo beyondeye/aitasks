@@ -335,9 +335,10 @@ guards_drift_protocol_coverage() {
         assert_contains "drift-procedure-handles-$tok" "\`$tok" "$step3"
     done <<< "$tokens"
 
-    # Both passes capture the exit status, so a complete outcome can be told
-    # apart from one whose shape merely looks complete.
-    assert_eq_trim "drift-procedure-captures-exit-status" "2" \
+    # Every helper call captures the exit status, so a complete outcome can be
+    # told apart from one whose shape merely looks complete: base and output
+    # pass, once in the integration-child block and once in the plain blocks.
+    assert_eq_trim "drift-procedure-captures-exit-status" "4" \
         "$(printf '%s\n' "$step2" | grep -cF 'echo "DRIFT_RC:$drift_rc"')"
     assert_contains "drift-procedure-ahead-without-verdict-is-incomplete" \
         '`AHEAD:<n>` with no verdict after it' "$classify_sec"

@@ -16,6 +16,8 @@
 #                             [--output-branch-default <branch>]
 #                             [--output-branch-default-file <path>]
 #                             [--worktree <path> | --no-worktree]
+#                             [--integration-parent <N>
+#                              --integration-worktree shared|own]
 #
 # Arguments:
 #   <task_id>            Task number (e.g. 16, t16) or child id (e.g. 16_2)
@@ -60,7 +62,21 @@
 #                        branch -- the one the work lands on -- and fall back to
 #                        the detected primary only on a detached HEAD (t2124).
 #
-# `Worktree:` is emitted IFF --worktree is passed. There is deliberately no
+#   --integration-parent <N> --integration-worktree shared|own
+#                        The task is a child of a parent that declares an
+#                        integration branch. Both flags or neither. The branch is
+#                        read from `aitask_integration.sh resolve`, never from
+#                        the caller, and is recorded as BOTH `Base branch:` and
+#                        `Output branch:`, with `Integration parent: t<N>`.
+#                        shared: the parent's integration worktree and the branch
+#                        itself; own: aiwork/<task_name> and aitask/<task_name>.
+#                        Exclusive with every --base-branch* / --output-branch* /
+#                        --worktree / --no-worktree flag; the branch and worktree
+#                        keys of --profile are ignored (the parent's declaration
+#                        wins). Fails closed when the resolver does not confirm
+#                        that <N> is this child's integration parent.
+#
+# `Worktree:` is emitted IFF --worktree or --integration-parent is passed. There is deliberately no
 # fallback: this field used to come from a `[[ -d aiwork/<task_name> ]]` probe,
 # which reported the state of the disk at Step 6 -- before the deferred fork has
 # cut anything -- and would therefore drop the field from every worktree-mode
@@ -151,6 +167,8 @@ Usage: aitask_plan_externalize.sh <task_id> [--internal <path>] [--force]
                                   [--output-branch-default <branch>]
                                   [--output-branch-default-file <path>]
                                   [--worktree <path> | --no-worktree]
+                                  [--integration-parent <N>
+                                   --integration-worktree shared|own]
 
 Externalize a Claude Code internal plan file to aiplans/.
 
@@ -182,8 +200,15 @@ Arguments:
   --no-worktree        No worktree was created, so base_branch and output_branch
                        are both ignored; both fields record the checked-out
                        branch (the detected primary only on a detached HEAD).
+  --integration-parent <N> --integration-worktree shared|own
+                       The child inherits parent t<N>'s integration branch as
+                       base and output, and records `Integration parent:`. Both
+                       flags or neither; exclusive with every branch and
+                       worktree flag. --profile's branch and worktree keys are
+                       ignored.
 
-`Worktree:` is emitted only when --worktree is given; supplying neither flag
+`Worktree:` is emitted only when --worktree (or --integration-parent) is given;
+supplying neither --worktree nor --no-worktree
 warns on stderr and omits the field. `Branch:` is aitask/<task_name> with
 --worktree, else the checked-out branch (omitted when it is the primary).
 
@@ -222,6 +247,10 @@ WORKTREE_MODE=true
 WORKTREE_PATH=""
 WORKTREE_FLAG_SEEN=false
 NO_WORKTREE_FLAG_SEEN=false
+INTEGRATION_PARENT=""
+INTEGRATION_WORKTREE=""
+# The last branch / worktree flag seen, to reject a mix with the two above.
+CLAIM_FLAG_SEEN=""
 OUTPUT_INTENT=false
 # Derived after the profile is parsed -- see the BASE_INTENT block below.
 BASE_INTENT=false
@@ -328,6 +357,23 @@ if cw is not None:
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --base-branch|--base-branch-file|--output-branch|--output-branch-default|--output-branch-default-file|--worktree|--no-worktree)
+            CLAIM_FLAG_SEEN="$1" ;;
+    esac
+    case "$1" in
+        --integration-parent)
+            [[ $# -ge 2 ]] || die "--integration-parent requires a parent task number"
+            [[ "$2" =~ ^t?[0-9]+$ ]] || die "--integration-parent: not a parent task number: '$2'"
+            INTEGRATION_PARENT="${2#t}"
+            shift 2
+            ;;
+        --integration-worktree)
+            [[ $# -ge 2 ]] || die "--integration-worktree requires shared or own"
+            [[ "$2" == shared || "$2" == own ]] \
+                || die "--integration-worktree: expected shared or own, got '$2'"
+            INTEGRATION_WORKTREE="$2"
+            shift 2
+            ;;
         --internal)
             [[ $# -ge 2 ]] || die "--internal requires a path argument"
             INTERNAL_OVERRIDE="$2"
@@ -434,6 +480,13 @@ done
 
 [[ -n "$TASK_ID" ]] || { usage >&2; die "Missing <task_id> argument"; }
 
+if [[ -n "$INTEGRATION_PARENT" || -n "$INTEGRATION_WORKTREE" ]]; then
+    [[ -n "$INTEGRATION_PARENT" && -n "$INTEGRATION_WORKTREE" ]] \
+        || die "--integration-parent and --integration-worktree must be given together"
+    [[ -z "$CLAIM_FLAG_SEEN" ]] \
+        || die "--integration-parent cannot be combined with $CLAIM_FLAG_SEEN: the parent's declaration decides the branches and the worktree"
+fi
+
 TASK_ID="${TASK_ID#t}"
 TASK_ID="${TASK_ID#p}"
 
@@ -528,6 +581,37 @@ fi
 #
 # The caller passes a profile PATH rather than a branch value, so a
 # user-authored name never reaches its command line.
+#
+# An integration child bypasses both chains: the parent's declaration is the only
+# source, read from the one resolver. The profile file is not even read.
+INTEGRATION_BRANCH_FIELD=""
+if [[ -n "$INTEGRATION_PARENT" ]]; then
+    [[ "$IS_CHILD" == true && "$PARENT_NUM" == "$INTEGRATION_PARENT" ]] \
+        || die "integration parent mismatch: t$TASK_ID is not a child of t$INTEGRATION_PARENT"
+    _int="$("$SCRIPT_DIR/aitask_integration.sh" resolve "$TASK_ID")" \
+        || die "integration parent mismatch: the integration mode of t$TASK_ID could not be resolved"
+    [[ "$_int" == INTEGRATION:* ]] \
+        || die "integration parent mismatch: t$INTEGRATION_PARENT is not in integration mode (resolver: $_int)"
+    IFS='|' read -r _int_branch _ _ _int_parent _int_wt _ <<< "${_int#INTEGRATION:}"
+    [[ "$_int_parent" == "parent=$INTEGRATION_PARENT" && "$_int_wt" == worktree=* ]] \
+        || die "integration parent mismatch: unexpected resolver answer '$_int'"
+    validate_branch_name "$_int_branch" "integration branch of t$INTEGRATION_PARENT"
+    if [[ "$INTEGRATION_WORKTREE" == own ]]; then
+        INTEGRATION_BRANCH_FIELD="aitask/${TASK_BASENAME%.md}"
+        [[ "$INTEGRATION_BRANCH_FIELD" != "$_int_branch" ]] \
+            || die "--integration-worktree own: the integration branch is '$_int_branch', the name this child's own branch would need"
+        WORKTREE_PATH="aiwork/${TASK_BASENAME%.md}"
+    else
+        INTEGRATION_BRANCH_FIELD="$_int_branch"
+        WORKTREE_PATH="${_int_wt#worktree=}"
+    fi
+    validate_worktree_path "$WORKTREE_PATH" "integration worktree"
+    WORKTREE_FLAG_SEEN=true
+    BASE_BRANCH_OVERRIDE="$_int_branch"
+    OUTPUT_BRANCH_OVERRIDE="$_int_branch"
+    OUTPUT_INTENT=true
+    PROFILE_FILE=""
+fi
 if [[ -n "$PROFILE_FILE" ]]; then
     _fields="$(read_profile_branch_fields "$PROFILE_FILE")" \
         || die "--profile: cannot read branch settings from '$PROFILE_FILE'"
@@ -601,7 +685,9 @@ BASE_BRANCH_RESOLVED="${BASE_BRANCH_OVERRIDE:-$PRIMARY_BRANCH}"
 # the fork is deferred (t1536), so at Step 6 HEAD is still the repo root's branch.
 # Otherwise it is the checked-out branch, omitted when that is the primary (t2124).
 BRANCH_FIELD=""
-if [[ "$WORKTREE_FLAG_SEEN" == true ]]; then
+if [[ -n "$INTEGRATION_BRANCH_FIELD" ]]; then
+    BRANCH_FIELD="$INTEGRATION_BRANCH_FIELD"
+elif [[ "$WORKTREE_FLAG_SEEN" == true ]]; then
     BRANCH_FIELD="aitask/${TASK_BASENAME%.md}"
 elif [[ -n "$CURRENT_BRANCH" && "$CURRENT_BRANCH" != "$PRIMARY_BRANCH" ]]; then
     BRANCH_FIELD="$CURRENT_BRANCH"
@@ -699,11 +785,27 @@ fi
 
 mkdir -p "$(dirname "$EXTERNAL_PLAN")"
 
+# header_end <file> - the line number of the header's closing delimiter, 0 when the
+# file has no header, or "open" when it has one that is never closed. A delimiter
+# may carry a CR or trailing blanks and the first one a BOM: the same headers
+# aitask_integration.sh child-plan reads.
+header_end() {
+    LC_ALL=C awk '
+        NR == 1 { sub(/^\357\273\277/, "") }
+        { sub(/[[:space:]]+$/, "") }
+        NR == 1 { if ($0 != "---") { print 0; done = 1; exit } next }
+        $0 == "---" { print NR; done = 1; exit }
+        END { if (!done) print (NR ? "open" : 0) }
+    ' "$1"
+}
+
 has_frontmatter=false
-first_line=$(head -n 1 "$SOURCE" 2>/dev/null || true)
-if [[ "$first_line" == "---" ]]; then
-    has_frontmatter=true
-fi
+HEADER_END="$(header_end "$SOURCE")" || die "cannot read plan source: $SOURCE"
+case "$HEADER_END" in
+    0) ;;
+    open) die "the header of $SOURCE opens with '---' but is never closed; close it, or remove the first line. Nothing was written." ;;
+    *) has_frontmatter=true ;;
+esac
 
 build_header() {
     echo "---"
@@ -767,6 +869,7 @@ build_header() {
 
     echo "Base branch: $BASE_BRANCH_RESOLVED"
     echo "Output branch: ${OUTPUT_BRANCH_OVERRIDE:-$PRIMARY_BRANCH}"
+    [[ -z "$INTEGRATION_PARENT" ]] || echo "Integration parent: t$INTEGRATION_PARENT"
     echo "plan_verified: []"
     echo "---"
     echo ""
@@ -794,22 +897,32 @@ build_header() {
 # `br` is empty -- exactly what build_header() would emit; with no claim it is
 # left alone (t2124).
 #
+# `ip_claim` is the `Integration parent:` claim: `set:<value>` records it, `none`
+# drops an existing line, empty leaves it alone. --worktree and --no-worktree are
+# claims that the parent's integration worktree is NOT used, so they pass `none`;
+# a call that makes no worktree claim must not silently take a child out of the mode.
+#
 # Replaces an existing field, else inserts before the closing `---` in
-# build_header order (Worktree, Branch, Base, Output), keeping the `---` count at
-# 2. No-op when the file does not open with `---` or when no field was claimed.
+# build_header order (Worktree, Branch, Base, Output, Integration parent), keeping
+# the `---` count at 2. No-op when the file does not open with `---` or when no
+# field was claimed.
 splice_header_branches() {
-    local file="$1" base="$2" out="$3" wt_claim="${4:-}" wt="${5:-}" br="${6:-}"
-    [[ -n "$base" || -n "$out" || -n "$wt_claim" ]] || return 0
+    local file="$1" base="$2" out="$3" wt_claim="${4:-}" wt="${5:-}" br="${6:-}" ip_claim="${7:-}"
+    [[ -n "$base" || -n "$out" || -n "$wt_claim" || -n "$ip_claim" ]] || return 0
     [[ "$(head -n 1 "$file" 2>/dev/null || true)" == "---" ]] || return 0
-    # Renderer contract (lib/atomic_write.sh): a single `awk`, so the renderer's
-    # exit status IS awk's — no extra guard needed. All fields go through ONE
+    # Renderer contract (lib/atomic_write.sh): both commands carry an explicit
+    # `|| return 1`, as errexit is disabled in the calling context. All fields go through ONE
     # render, so the file is never left half-updated. Routing it through
     # ait_atomic_render also fixes the old `awk … > "$tmp" && mv …` form, which
     # left the temp behind whenever awk failed.
+    # The body is copied, not printed by awk, which would add a final newline.
+    local end
+    end="$(header_end "$file")" || die "cannot read $file"
+    [[ "$end" =~ ^[0-9]+$ && "$end" -gt 0 ]] || die "$file has no closed header"
     _ait_splice_header_branches_body() {
-        awk -v base="$base" -v out="$out" -v wtc="$wt_claim" -v wt="$wt" -v br="$br" '
+        awk -v end="$end" -v base="$base" -v out="$out" -v wtc="$wt_claim" -v wt="$wt" -v br="$br" -v ipc="$ip_claim" '
+            NR > end                { exit }
             NR == 1                 { print; next }
-            done_fm                 { print; next }
             /^Worktree:/            { if (wtc != "") {
                                           if (wtc == "set") { print "Worktree: " wt; seen_wt = 1 }
                                           next   # wtc == "none" -> drop the line
@@ -820,15 +933,21 @@ splice_header_branches() {
                                       } }
             /^Base branch:/         { if (base != "") { print "Base branch: " base; seen_base = 1; next } }
             /^Output branch:/       { if (out  != "") { print "Output branch: " out; seen_out  = 1; next } }
+            /^Integration parent:/  { if (ipc != "") {
+                                          if (ipc != "none") { print "Integration parent: " substr(ipc, 5); seen_ip = 1 }
+                                          next   # ipc == "none" -> drop the line
+                                      } }
             $0 == "---" {
                 if (wtc == "set" && !seen_wt) print "Worktree: " wt
                 if (wtc != "" && br != "" && !seen_br) print "Branch: " br
                 if (base != "" && !seen_base) print "Base branch: " base
                 if (out  != "" && !seen_out)  print "Output branch: " out
-                done_fm = 1; print; next
+                if (ipc != "" && ipc != "none" && !seen_ip) print "Integration parent: " substr(ipc, 5)
+                print; next
             }
                                     { print }
-        ' "$file"
+        ' "$file" || return 1
+        tail -n "+$((end + 1))" "$file" || return 1
     }
     ait_atomic_render "$file" _ait_splice_header_branches_body \
         || die "could not splice branch fields into: $file"
@@ -840,7 +959,22 @@ splice_header_branches() {
 # followed by a successful `cat` would commit a plan with no metadata header.
 _ait_externalize_body() {
     if [[ "$has_frontmatter" == true ]]; then
-        cat "$SOURCE" || return 1
+        # Canonical delimiters, branch and worktree fields and plan_verified list:
+        # the splice below and the other header readers match those exactly. Any
+        # other header line loses only a CR, which YAML reads as part of the line
+        # break; its trailing blanks can be content (a literal block). The body is
+        # copied byte for byte.
+        LC_ALL=C awk -v end="$HEADER_END" '
+            NR > end { exit }
+            NR == 1 { sub(/^\357\273\277/, "") }
+            { sub(/\r$/, "") }
+            /^plan_verified:/ { verified = 1; own = 1 }
+            !/^plan_verified:/ { own = verified = (verified && /^[[:space:]]*- /) }
+            /^(Worktree|Branch|Base branch|Output branch|Integration parent):/ { own = 1 }
+            NR == 1 || NR == end || own { sub(/[[:space:]]+$/, "") }
+            { print }
+        ' "$SOURCE" || return 1
+        tail -n "+$((HEADER_END + 1))" "$SOURCE" || return 1
     else
         build_header || return 1
         cat "$SOURCE" || return 1
@@ -885,8 +1019,14 @@ if [[ "$has_frontmatter" == true ]]; then
         # the user). `Branch:` follows build_header() -- see BRANCH_FIELD.
         _splice_wt_claim="none"
     fi
+    _splice_ip_claim=""
+    if [[ -n "$INTEGRATION_PARENT" ]]; then
+        _splice_ip_claim="set:t$INTEGRATION_PARENT"
+    elif [[ -n "$_splice_wt_claim" ]]; then
+        _splice_ip_claim="none"
+    fi
     splice_header_branches "$EXTERNAL_PLAN" "$_splice_base" "$_splice_out" \
-        "$_splice_wt_claim" "$_splice_wt" "$BRANCH_FIELD"
+        "$_splice_wt_claim" "$_splice_wt" "$BRANCH_FIELD" "$_splice_ip_claim"
 fi
 
 if [[ "$EXISTED_BEFORE" == true ]]; then

@@ -28,6 +28,7 @@ and swaps in recovery actions that fit the post-implementation state.
 | Variable | Description |
 |----------|-------------|
 | `output_branch` | The merge target, already resolved from the plan header **and validated** by the caller (Re-entry Routing's branch-resolution step). Never resolve it from `profile.output_branch` — a resumed session may run under a different profile. |
+| | For an integration child `output_branch` is the parent's integration branch. Only a child with its own worktree gets here, so that branch has already been cut; a child in the shared integration worktree has nothing to merge and skips this procedure. |
 | `plan_file` | Path to the externalized plan (used for the file-overlap emphasis). |
 | `task_id` | Task identifier, for display. |
 

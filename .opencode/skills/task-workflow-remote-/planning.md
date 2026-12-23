@@ -432,6 +432,10 @@ fields (the detected primary only on a detached HEAD), and omit `Worktree:`.
 mode (cut later by Step 7 — not the branch checked out while planning), else the
 checked-out branch, omitted when that is the primary.
 
+For an **integration child** (`integration_mode` set) every branch and worktree
+field comes from `<branch-flags>`' `--integration-parent` pair instead, and the
+header also carries `Integration parent: t<N>`.
+
 `Worktree:` records the **intent** Step 5 resolved, not a directory that exists.
 Externalization runs here in Step 6 while the fork is deferred to Step 7, so the
 directory is not on disk yet — the field comes from `<branch-flags>`'
@@ -448,6 +452,8 @@ grep -c '^## Premise review' aiplans/<plan_file>
 It must print `1`. This proves the section exists, not that it is complete — before going on, also confirm it has a verdict line for every evidence row of `premise_decision.protocol`. Otherwise the review was skipped or partial: do **not** proceed — re-enter plan mode (`EnterPlanMode`), complete the **Premise evidence review** over the full `premise_decision.protocol`, `ExitPlanMode`, and re-run **Save Plan to External File**.
 
 ## Checkpoint (after plan is saved)
+
+**Integration child:** when `integration_mode` is set, execute `integration-child.md` `## Checkpoint entry` first. It confirms the plan header carries the mode and warns about siblings in flight. **When it sets `integration_renewal=due`, the effective post-plan action below is `ask`, whatever the profile says**, and the user's "Start implementation" or "Approve and stop here" sets it to `approved`.
 
 **Determine effective post-plan action:**
 

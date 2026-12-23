@@ -24,6 +24,7 @@ via the `auto` verb). Supports two strategies:
 | `approval_required` | boolean | only meaningful when `strategy == "prebuilt"`; ignored otherwise. `true` → `EnterPlanMode` + `ExitPlanMode` |
 | `single_item` | int/null | when set, restrict to that one item index (Step 2 per-item path); null = whole checklist. **Forces `strategy = "autonomous"`** regardless of the caller's value. |
 | `active_profile` | object | loaded execution profile |
+| `verification_dir` | string/null | set by `manual-verification.md` §0 for a child of an integration parent: the worktree that holds the change. When set, run every check as `( cd "$verification_dir" && … )`, file inspections and TUI launches included. The checklist, plan and follow-up helpers still run from the main checkout. |
 
 ## Plan file path
 

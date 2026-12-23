@@ -65,7 +65,7 @@ derivation through the public `gate_ledger.resume_point_from_text`, but it is a
 - it adds a fourth value, `UNKNOWN`, for "no ledger at all" — a distinction
   re-entry does not need (an empty ledger correctly resumes at `PLAN`) but a
   display surface does, since under a profile without `record_gates` the ledger
-  is *always* empty and reporting `PLAN` would be a confident fabrication;
+  is normally empty and reporting `PLAN` would be a confident fabrication;
 - it composes a **live** half from the followed pane, which re-entry has no
   access to and no use for;
 - it refines `IMPLEMENT` into `REVIEW` when a review request is recorded (see
@@ -143,6 +143,13 @@ The two routes need different checks, because they are in different states:
 | `IMPLEMENT` | **Remote Drift Check Procedure** (`remote-drift-check.md`) | The plan is about to be followed, so drift in the files it targets is exactly what matters. Its "Stop and re-verify plan" branch — release, revert to `Ready`, pull and re-pick — is the right recovery before any code exists. |
 | `POSTIMPL` | **Merge-Target Sync Pre-flight** (`merge-target-sync.md`) | The code is committed and reviewed; only the merge remains. |
 
+A child whose parent declares an integration branch
+(`integration-child.md`) differs in two ways. At `IMPLEMENT` the drift check
+takes its refs from `aitask_integration.sh child-plan`, because the integration
+branch may not have been cut yet. At `POSTIMPL` a child that works in the shared
+integration worktree skips the sync: its commits are already on that branch, so
+Step 9 merges nothing.
+
 **Why `POSTIMPL` is not just given the drift check.** Two reasons, one of which
 also corrects a tempting-but-false exemption argument:
 
@@ -203,7 +210,7 @@ stop sequence also stamps a task-frontmatter marker, `plan_approved_at:
 ledger — `ait ls -v` renders `Plan: approved <ts>`, `ait ls --plan-approved`
 filters on it, and `planning.md` §6.0 names it in the existing-plan prompt and
 recommends "Use current plan". Being frontmatter rather than ledger, it also works
-under profiles without `record_gates`, where the ledger is always empty.
+under profiles without `record_gates`, where the ledger is normally empty.
 
 It changes **nothing** about routing, and that is deliberate — it is the *visible*
 form of this section's claim, not a repeal of the rejected alternative below. A
@@ -401,12 +408,18 @@ them.
 
 ## Folds into the existing reclaim confirmation
 
-Re-entry introduces **no new prompt**. The crash-recovery reclaim prompt already
+Re-entry itself introduces **no new prompt**. The crash-recovery reclaim prompt already
 asks "Reclaim and continue?" and surveys uncommitted changes; it is enriched to
 show the resume target. This keeps the conservative-by-default posture: a stale
 ledger cannot cause silent harm because `IMPLEMENT` lands at Step 7 (which
 re-runs implementation anyway) and `POSTIMPL` lands at Step 9 (whose merge
 approval is NON-SKIPPABLE).
+
+An integration child is the exception. Its procedure can ask about siblings in
+flight, and it asks for the plan approval again after the plan header changed. A
+headless profile asks neither: it shows the sibling warning and goes on, and it
+stops where the approval would be needed. See `integration-child.md`, sections
+"Sibling-concurrency warning" and "Checkpoint entry".
 
 ## Live immediately (contrast with t635_4 dormancy)
 
@@ -416,8 +429,11 @@ already populates. So it goes **live immediately for the `fast` profile**: a
 re-picked in-flight `fast` task with recorded checkpoints resumes from the first
 unmet one. It stays inert where the ledger is empty (profiles without
 `record_gates`, or a task that crashed before `plan_approved`): `resume-point`
-returns `PLAN` and the flow is exactly today's. A plan-existence guard falls back
-to `PLAN` if a checkpoint was recorded but no plan was externalized.
+returns `PLAN` and the flow is exactly today's. An integration child can have
+ledger entries under any profile: a changed plan header is recorded as
+`plan_approved pending`, and the renewed approval as `pass`. A plan-existence
+guard falls back to `PLAN` if a checkpoint was recorded but no plan was
+externalized.
 
 ## Crash-recovery generalization
 

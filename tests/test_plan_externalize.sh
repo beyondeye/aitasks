@@ -1571,6 +1571,23 @@ for _c11_flags in "" "--no-worktree"; do
 done
 rm -rf "$T17_ROOT"
 
+# --- Header lines this helper does not own keep their value ---
+# No flags, undeclared task: trailing blanks in a YAML literal block are content.
+
+T18=$(new_sandbox)
+T18_SRC="$T18/src.md"
+printf -- '---\nTask: x\nNote: |\n  hard break%s\n  next%s\nWorktree: aiwork/x\nplan_verified:\n  - a @ 2026-01-02 03:04\n---\n\nbody%s\n' \
+    '  ' $'\t' '  ' > "$T18_SRC"
+t18_run() { ( cd "$T18" && env -u AIT_INTEGRATION_PREVIEW HOME="$T18/fakehome" "$EXTERNALIZE" 999 --force --internal "$1" ); }
+T18_PLAN="$T18/aiplans/p999_sandbox_task.md"
+assert_contains "literal block: externalized" "EXTERNALIZED:" "$(t18_run "$T18_SRC")"
+assert_eq "literal block: a canonical plan is copied byte for byte" "$(cksum < "$T18_SRC")" "$(cksum < "$T18_PLAN")"
+awk '{ printf "%s\r\n", $0 }' "$T18_SRC" > "$T18/crlf.md"
+t18_run "$T18/crlf.md" >/dev/null
+assert_eq "literal block, CRLF: only the header's line ends change" \
+    "$({ head -n 9 "$T18_SRC"; tail -n +10 "$T18/crlf.md"; } | cksum)" "$(cksum < "$T18_PLAN")"
+rm -rf "$T18"
+
 # --- Results ---
 
 echo ""

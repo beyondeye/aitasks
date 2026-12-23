@@ -242,7 +242,7 @@ check "Step 6 heading found" "1" "$([[ -n "$step6" ]] && echo 1 || echo 0)"
 # The Step 7 line that FORBIDS reusing Step 4's outcome names the token too.
 unchanged_lines="$(grep -n 'outcome=unchanged' "$TW/SKILL.md" | grep -v "reuse Step 4's" | cut -d: -f1)"
 n_unchanged="$(printf '%s\n' "$unchanged_lines" | grep -c .)"
-check "SKILL.md unchanged-outcome sites (Step 3 x3, Step 4 x5)" "8" "$n_unchanged"
+check "SKILL.md unchanged-outcome sites (Step 3 x4, Step 4 x5)" "9" "$n_unchanged"
 late=0
 for ln in $unchanged_lines; do
     [[ "$ln" -ge "${step6:-0}" ]] && late=$((late + 1))

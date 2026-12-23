@@ -10,6 +10,8 @@ all. `cd` to the repository root before starting.
 
 When abort is selected at any checkpoint after Step 4, execute these steps:
 
+- **Integration abort guard (child tasks; first, before anything is asked or written):** run `./.aitask-scripts/aitask_integration.sh repair-state <task_id>` and `./.aitask-scripts/aitask_integration.sh child-plan <task_id> --approved`. `REPAIR:none` or `REPAIR:closed|…` together with `NONE` → set `integration_abort=teardown` and continue. **Anything else, a non-zero exit included** → execute `integration-child.md` `## Abort guard`. It either refuses the abort, keeping the lock, the status and the worktree, or sets `integration_abort` and returns. Keep that value for the cleanup below: deleting the plan destroys what it was decided from.
+
 - **Ask about plan file (if one was created):**
   Use `AskUserQuestion`:
   - Question: "A plan file was created. What should happen to it?"
@@ -80,6 +82,8 @@ When abort is selected at any checkpoint after Step 4, execute these steps:
   failure even at exit 0; one naming `<plan_file>` is expected and needs no
   action. Name both files — the old `./ait git add aitasks/ aiplans/` was the
   widest pathspec in the workflow and swept both directories wholesale.
+
+- **Integration abort scope (child tasks):** run the cleanup below only when `integration_abort` is `teardown` **and** `./.aitask-scripts/aitask_integration.sh child-plan <task_id> --approved` prints `NONE` now. **Otherwise** execute `integration-child.md` `## Abort scope`, which decides whether the cleanup runs at all. An earlier `keep` is final, even if the answer is `NONE` by now: this task's branch name may belong to the parent's integration branch.
 
 - **Cleanup worktree/branch if created:**
   If a worktree was created — which happens at the top of **Step 7**, not in

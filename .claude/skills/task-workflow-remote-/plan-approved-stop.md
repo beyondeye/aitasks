@@ -38,6 +38,10 @@ here — see the Notes. For a rejected plan see `task-abort.md`.
 
 ## Procedure
 
+- **Integration child — settle a renewed approval first (NOT profile-gated):**
+  with `integration_mode` set, execute `integration-child.md`
+  `## Renew the approval`. It may end the run with its own stop.
+
 - **Ensure the plan file is committed** (idempotent — may be a no-op if the Plan
   Externalization Procedure already committed it):
 
@@ -146,6 +150,10 @@ here — see the Notes. For a rejected plan see `task-abort.md`.
   route — is the same case: a worktree from the earlier session may already
   exist, and is likewise left in place. Only the **Task Abort Procedure** removes
   a worktree.
+- **Integration child** (`integration_mode` set): on a resumed run the parent's
+  integration worktree already exists at every one of these stops. It belongs to
+  the parent and is never removed here; uncommitted edits in it stay where they
+  are.
 - **The marker is a display/prompt signal, never a routing one.** `ait ls -v`
   shows it (and `ait ls --plan-approved` filters on it), and `planning.md` §6.0
   names it in the existing-plan prompt — but nothing routes on it. The re-pick

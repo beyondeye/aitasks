@@ -12,6 +12,15 @@ This procedure is the interactive checklist runner that `/aitask-pick` dispatche
 
 ## Procedure
 
+### 0. Where the checks run (child tasks)
+
+A child's change may exist only on its parent's integration branch. Run
+`./.aitask-scripts/aitask_integration.sh resolve <task_id>`:
+
+- `NONE` → `verification_dir` stays unset; the checks run in the current checkout.
+- Anything else, a non-zero exit included → execute `integration-child.md`
+  `## Manual verification`. It sets `verification_dir`, or stops the workflow.
+
 ### 1. Pre-loop check — ensure the task has a checklist
 
 ```bash
@@ -164,6 +173,7 @@ reflects the current state and the "current item" is always the first remaining
 6. **Ask** — use `AskUserQuestion` scoped to the current item. The four explicit
    options are the per-item outcomes; batch updates, conversational messages,
    and the pause/abort path all flow through "Other".
+   - When `verification_dir` is set, start the question with `Look in: <verification_dir>` on its own line — the change is not in the main checkout.
    - Question: `"Item <idx>: <text>\n\nPass / Fail / Skip / Defer for this item, or use Other (see tip above)."`
    - Header: "Verify"
    - Options:

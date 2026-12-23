@@ -21,6 +21,54 @@ Detects whether `origin/<branch>` has commits the local `<branch>` is missing, w
 
 2. **Run the helper — the base pass, then conditionally the output pass:**
 
+   **Child tasks — run this first.** For a child whose parent declares an integration branch it runs both passes itself, on the refs the resolver names: the plan header names only the integration branch, which may not have been cut yet.
+
+   ```bash
+   if cp_out="$(./.aitask-scripts/aitask_integration.sh child-plan <task_id> --approved)"; then
+     cp_rc=0
+   else
+     cp_rc=$?
+   fi
+   printf 'CP_RC:%s\n%s\n' "$cp_rc" "$cp_out"
+   drift_base="" drift_output=""
+   if [ "$cp_rc" = 0 ]; then
+     case "$cp_out" in
+       "INTEGRATION:AGREE|"*)
+         IFS='|' read -r -a cp_fields <<<"$cp_out"
+         for f in "${cp_fields[@]}"; do
+           case "$f" in
+             drift_base=*) drift_base="${f#*=}" ;;
+             drift_output=*) drift_output="${f#*=}" ;;
+           esac
+         done ;;
+     esac
+   fi
+   if [ -n "$drift_base" ] && [ -n "$drift_output" ]; then
+     echo "DRIFT_PASS:base|$drift_base"
+     if ./.aitask-scripts/aitask_remote_drift_check.sh "$drift_base" "<plan_file>"; then
+       drift_rc=0
+     else
+       drift_rc=$?
+     fi
+     echo "DRIFT_RC:$drift_rc"
+     if [ "$drift_output" != "-" ]; then
+       echo "DRIFT_PASS:output|$drift_output"
+       if ./.aitask-scripts/aitask_remote_drift_check.sh --unsynced "$drift_output" "<plan_file>"; then
+         drift_rc=0
+       else
+         drift_rc=$?
+       fi
+       echo "DRIFT_RC:$drift_rc"
+     fi
+   fi
+   ```
+
+   - `CP_RC:0` and `NONE` → not an integration child: run the two passes below.
+   - One or two `DRIFT_PASS:<pass>|<branch>` lines → those **are** the passes, each ending in its own `DRIFT_RC:`. Skip the rest of this step and read them in step 3, where `<branch>` is the one its `DRIFT_PASS:` line names.
+   - Anything else → neither pass ran: treat both as an **incomplete run** (step 3), and skip the rest of this step.
+
+   The base pass:
+
    ```bash
    if ./.aitask-scripts/aitask_remote_drift_check.sh "<base_branch>" "<plan_file>"; then
      drift_rc=0
@@ -35,7 +83,7 @@ Detects whether `origin/<branch>` has commits the local `<branch>` is missing, w
    Then bind the merge target from the plan header — the value there was validated when the externalize helper wrote it, and binding a variable (rather than pasting the literal) keeps a ref name containing shell metacharacters inert:
 
    ```bash
-   output_branch=$(sed -n 's/^Output branch: //p' "<plan_file>" | head -n1)
+   output_branch=$(sed -n 's/^Output branch: //p' "<plan_file>" | head -n1 | sed 's/[[:space:]]*$//')
    [ -n "$output_branch" ] || output_branch=main
    ```
 
