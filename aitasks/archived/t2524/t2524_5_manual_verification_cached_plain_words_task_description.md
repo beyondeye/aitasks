@@ -77,3 +77,10 @@ archived; Defer is allowed but creates a carry-over task.
 > | Also: the hint reads `w:gist`; archiving a task makes `w` say "no longer an active task"; if nothing is saved and the task file cannot be looked up, `w` says "Cannot check t<id>: <reason>". New tests are in tests/test_minimonitor_plain_words.py.
 
 > **👁 note:read** id=2026-12-23T07:34:27Z.53fc68f9d3d72c1c4a41f81c by=t2524_5 at=2026-12-23T07:34:27Z mode=explicit ids=2026-12-21T17:33:30Z.14223977023fb3cc4ab87226,2026-12-23T06:43:08Z.1b9b24e9f2edc0cc83702023
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:workflow_done** run=2026-12-23T09:40:58Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_01c497495686d966
