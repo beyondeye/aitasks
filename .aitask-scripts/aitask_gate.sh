@@ -134,23 +134,25 @@ is_terminal_status() {
     return 1
 }
 
-# Per-task mutex. The implementation lives in lib/ledger_block.sh (t1657_1);
-# these wrappers bind this ledger's namespace and the label whose text
-# tests/test_gate_lock_characterization.sh pins. The names are kept because
-# cmd_append, cmd_materialize_active and cmd_begin_procedure all call them.
+# Per-task mutex. The implementation lives in lib/ledger_block.sh (t1657_1).
+# A gate append replaces the whole task file, so it holds the task's note lock
+# as well as its gate lock; ait_ledger_lock_task takes both, in lock order. The
+# wrapper names are kept because _cmd_append_guarded, cmd_append and
+# cmd_begin_procedure all call them.
 #
-# Every section holding this lock installs the SEAM's EXIT trap by name,
-# `trap 'ait_ledger_lock_exit_trap' EXIT` (t1692). Never wrap it in a
+# Every section holding these locks installs the SEAM's EXIT trap by name,
+# `trap 'ait_ledger_lock_exit_trap' EXIT` (t1692), BEFORE it acquires: the
+# second acquire can die while the first lock is held. Never wrap the trap in a
 # gate-local function: the seam's chained-trap guard reads `trap -p EXIT` for
 # its own name, so a wrapper hides it and the guard goes silent. A section that
 # needs its own cleanup uses the seam's chained spelling instead —
 # `trap 'rc=$?; cleanup; ait_ledger_lock_exit_trap "$rc"' EXIT` (see
 # aitask_note.sh). tests/test_gate_lock_characterization.sh Test 8 pins both.
-# The line after that trap is `ait_archive_rearm_exit_trap` (t2032): it keeps
+# The line after the trap is `ait_archive_rearm_exit_trap` (t2032): it keeps
 # the archive sweep and, at exit, restores exactly this trap text before
 # running it, so the guard still sees its own name first.
 acquire_gate_lock() {
-    ait_ledger_lock_acquire "gate" "$1" "gate lock" "gate append lock"
+    ait_ledger_lock_task "$1"
 }
 
 release_gate_lock() {
@@ -558,9 +560,9 @@ _cmd_append_guarded() {
     assert_task_data_writable
 
     local key; key="$(ait_ledger_task_key "$task_id")"
-    acquire_gate_lock "$key"
     trap 'ait_ledger_lock_exit_trap' EXIT
     ait_archive_rearm_exit_trap
+    acquire_gate_lock "$key"
 
     local out
     out="$(_append_guarded_locked "$py" "$commit" "$task_id" "$gate" "$status" "$@")"
@@ -690,9 +692,9 @@ cmd_append() {
     assert_task_data_writable
 
     local key; key="$(ait_ledger_task_key "$task_id")"
-    acquire_gate_lock "$key"
     trap 'ait_ledger_lock_exit_trap' EXIT
     ait_archive_rearm_exit_trap
+    acquire_gate_lock "$key"
 
     # `--only-if-running` guard (atomic under the lock): if a terminal block was
     # already written for this run id, do nothing. Checked ONCE here, for both
@@ -1776,9 +1778,9 @@ cmd_begin_procedure() {
     # exists for exactly this: the mkdir lock is not reentrant, so calling
     # cmd_append here would deadlock against our own hold.
     local key; key="$(ait_ledger_task_key "$task_id")"
-    acquire_gate_lock "$key"
     trap 'ait_ledger_lock_exit_trap' EXIT
     ait_archive_rearm_exit_trap
+    acquire_gate_lock "$key"
 
     local state open_field attempt run_id terminal
     state="$(_gate_run_state "$file" "$gate")"

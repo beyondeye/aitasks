@@ -25,9 +25,12 @@
 #   9  interactive save: re-read under the lock, three-way merge, recovery file
 #      named on every refusal; editable-part edits; ledger text in an edit
 #   10 refusal path leaves nothing behind
-#   11 supplementary stress (update+note, update+gate; never note+gate mixed)
+#   11 supplementary stress (update+note, update+gate, note+gate)
 #   12 a committed rename (interactive menu and batch) leaves one file per id
 #      in the committed tree, found by a fresh checkout
+#   13 the append writers exclude each other: each waits on the other ledger's
+#      lock, partial acquisition, the note locks name the writing process, and a
+#      gate append during a slow receipt commit
 #
 # Overrides, for the pre-fix control only:
 #   ULL_SCRIPTS=<dir>   the .aitask-scripts tree under test (default: this repo)
@@ -286,6 +289,21 @@ rm -rf "$(lockd note 61)"
 ' _ "$SCRIPTS" ) >/dev/null 2>&1; rc=$?
 assert_eq "2d. a death with the set held keeps its own status" "7" "$rc"
 no_locks_left "2d"
+
+# (e) a lock base whose path contains a tab, the separator of a set entry
+tab_base="$TMP/locks"$'\t'"tab"; mkdir -p "$tab_base"
+out="$( load_libs; AITASKS_LOCK_DIR="$tab_base"
+    ait_ledger_lock_task 63
+    for ns in note gate; do ait_ledger_lock_set_holds "$ns" 63 && echo "holds-$ns"; done
+    ait_ledger_lock_release && echo released )"
+assert_eq "2e. the set recognises and releases its locks under a tab path" \
+    "holds-note,holds-gate,released" "$(printf '%s\n' "$out" | paste -sd, -)"
+assert_eq "2e. ...nothing left behind" "" "$(ls -A "$tab_base")"
+rm -rf "$tab_base"; mkdir -p "$tab_base"
+new_fixture
+( export AITASKS_LOCK_DIR="$tab_base"; run_gate append 60 risk_evaluated pass ) >/dev/null 2>&1; rc=$?
+assert_exit_zero_rc "2e. a real gate append succeeds under a tab path" "$rc"
+assert_eq "2e. ...and releases both locks" "" "$(ls -A "$tab_base")"
 fi
 
 # ============================================================
@@ -294,20 +312,27 @@ echo "--- 3. structural: the only set-acquire sites ---"
 sites="$(grep -rn --include='*.sh' 'ait_ledger_lock_set_acquire' "$SCRIPTS" \
     | grep -v '^[^:]*:[0-9]*:[[:space:]]*#' \
     | grep -v '/lib/ledger_block.sh:' || true)"
-outside="$(printf '%s\n' "$sites" | grep -v '/aitask_update.sh:' | grep -v '^$' || true)"
-assert_eq "3a. no set-acquire call outside aitask_update.sh" "" "$outside"
-fns="$(awk '
+assert_eq "3a. the set-acquire is called only by ledger_block.sh" "" "$sites"
+callers="$(awk '
     /^[a-z_]+\(\) \{/ { fn = $1; sub(/\(\)/, "", fn) }
-    /ait_ledger_lock_set_acquire/ && $0 !~ /^[[:space:]]*#/ { print fn }
-' "$UPDATE" | sort -u | paste -sd, -)"
-assert_eq "3b. ...and inside it only in the two lock helpers" \
-    "update_ledger_extend,update_ledger_lock" "$fns"
-armed="$(awk '
-    /^update_ledger_lock\(\) \{/ { on = 1; next }
-    on && /trap \047.*ait_ledger_lock_exit_trap.*\047 EXIT/ { trap_seen = 1 }
-    on && /ait_ledger_lock_set_acquire/ { print (trap_seen ? "armed" : "UNARMED"); exit }
-' "$UPDATE")"
-assert_eq "3c. update_ledger_lock arms the trap before acquiring" "armed" "$armed"
+    /ait_ledger_lock_task/ && $0 !~ /^[[:space:]]*#/ { print fn }
+' "$UPDATE" "$GATE" "$NOTE" | LC_ALL=C sort | paste -sd, -)"
+assert_eq "3b. update, note and gate take the pair through one helper" \
+    "_note_append_inner,_note_read_inner,acquire_gate_lock,update_ledger_extend,update_ledger_lock" "$callers"
+others="$(grep -rl --include='*.sh' 'ait_ledger_lock_task' "$SCRIPTS" \
+    | grep -vE '/(ledger_block|aitask_update|aitask_gate|aitask_note)\.sh$' || true)"
+assert_eq "3b. ...and no other script calls it" "" "$others"
+single="$(grep -rnE --include='*.sh' 'ait_ledger_lock_acquire[[:space:]]+"?(note|gate|\$NOTE_NAMESPACE)' "$SCRIPTS" || true)"
+assert_eq "3b. ...and none takes a note or gate lock on its own" "" "$single"
+# aitask_gate.sh's three sections are pinned by test_gate_lock_characterization.sh.
+for spec in "$UPDATE:update_ledger_lock" "$NOTE:_note_append_inner" "$NOTE:_note_read_inner"; do
+    armed="$(awk -v fn="${spec##*:}" '
+        index($0, fn "() {") == 1 { on = 1; next }
+        on && /trap \047.*ait_ledger_lock_exit_trap.*\047 EXIT/ { trap_seen = 1 }
+        on && /^[[:space:]]+ait_ledger_lock_task/ { print (trap_seen ? "armed" : "UNARMED"); exit }
+    ' "${spec%:*}")"
+    assert_eq "3c. ${spec##*:} arms the trap before acquiring" "armed" "$armed"
+done
 guard="$(awk '/^update_ledger_extend\(\) \{/ {on=1} on && /_AIT_LEDGER_LOCK_SET\[@\]\} > 0/ {print "guarded"; exit}' "$UPDATE")"
 assert_eq "3d. update_ledger_extend refuses without a held set" "guarded" "$guard"
 # The parent pair is decided from the child id and the resulting status, never
@@ -1030,13 +1055,17 @@ fi
 if want 11; then
 echo "--- 11. supplementary stress (not the guarantee) ---"
 new_fixture
-for kind in note gate; do
-    id=65; [[ "$kind" == gate ]] && id=66
+for kind in note gate mixed; do
+    id=65; [[ "$kind" == mixed ]] && id=67; [[ "$kind" == gate ]] && id=66
     pids=(); errs=()
     for i in 1 2 3; do
-        run_update --batch "$id" --priority "$( [[ $((i % 2)) -eq 0 ]] && echo low || echo high )" --silent >/dev/null 2>"$TMP/11_${kind}_u$i.err" &
+        if [[ "$kind" == mixed ]]; then
+            run_gate append "$id" risk_evaluated pass "note=stress-gate-in-$kind-$i" >/dev/null 2>"$TMP/11_${kind}_u$i.err" &
+        else
+            run_update --batch "$id" --priority "$( [[ $((i % 2)) -eq 0 ]] && echo low || echo high )" --silent >/dev/null 2>"$TMP/11_${kind}_u$i.err" &
+        fi
         pids+=($!); errs+=("$TMP/11_${kind}_u$i.err")
-        if [[ "$kind" == note ]]; then
+        if [[ "$kind" != gate ]]; then
             run_note "$id" --from 99 --text "stress-$kind-$i" >"$TMP/11_${kind}_w$i.out" 2>"$TMP/11_${kind}_w$i.err" &
         else
             run_gate append "$id" risk_evaluated pass "note=stress-$kind-$i" >/dev/null 2>"$TMP/11_${kind}_w$i.err" &
@@ -1067,6 +1096,8 @@ for kind in note gate; do
     assert_eq "11 $kind: every writer exited 0 (or recorded a note it could not commit)" "0" "$failed"
     for i in 1 2 3; do
         assert_eq "11 $kind: record $i present" "1" "$(marker_count "$(tf "$id")" "stress-$kind-$i")"
+        [[ "$kind" == mixed ]] || continue
+        assert_eq "11 $kind: gate record $i present" "1" "$(marker_count "$(tf "$id")" "stress-gate-in-$kind-$i")"
     done
 done
 no_locks_left "11"
@@ -1161,6 +1192,179 @@ out="$( cd "$D" && TASK_DIR=aitasks "$UPDATE" --batch 71 --name final_c --commit
 assert_exit_zero_rc "12c. renaming an untracked task commits" "$rc"
 assert_eq "12c. the committed tree holds the new name" "aitasks/t71_final_c.md" "$(tree_files aitasks/t71_)"
 no_locks_left "12"
+fi
+
+# ============================================================
+# Group 13 runs against ULL_SCRIPTS too (pre-fix control): it uses entry points
+# and seams only.
+#
+# waits_on_lock <pid> <retry file> -- true once the writer sleeps in the lock
+# retry loop; false as soon as it exits without having done so.
+waits_on_lock() {
+    local i=0
+    while [[ ! -e "$2" ]]; do
+        kill -0 "$1" 2>/dev/null || return 1
+        (( i >= 100 )) && return 1
+        i=$((i + 1)); sleep 0.1
+    done
+    return 0
+}
+# excluded <label> <held ns> <id> <file> <pattern> <run_note|run_gate> <args...>
+# With <held ns> held by a live process, the writer must wait and write nothing;
+# after the release its one record lands.
+excluded() {
+    local label="$1" ns="$2" id="$3" file="$4" pat="$5"; shift 5
+    local w_pid wrc retry="$TMP/retry_$label"
+    hold_lock "$ns" "$id"
+    ( export PATH="$SHIM:$PATH" ULL_RETRY="$retry"; "$@" ) \
+        >"$TMP/13_$label.out" 2>"$TMP/13_$label.err" &
+    w_pid=$!
+    if waits_on_lock "$w_pid" "$retry"; then assert_record_pass
+    else assert_record_fail "13 $label: the writer did not wait for the held $ns lock"; fi
+    assert_eq "13 $label: nothing lands while the $ns lock is held" "0" "$(marker_count "$file" "$pat")"
+    release_hold
+    wait "$w_pid"; wrc=$?
+    assert_exit_zero_rc "13 $label: the writer succeeds after the release" "$wrc"
+    assert_eq "13 $label: its record landed once" "1" "$(marker_count "$file" "$pat")"
+}
+note_id_in() {  # <file> -> the first note's id
+    sed -n 's/^> \*\*.* note:.*\*\* id=\([^ ]*\).*/\1/p' "$1" | head -n 1
+}
+if want 13; then
+echo "--- 13. the append writers exclude each other ---"
+new_fixture
+SHIM="$TMP/shim13"; mkdir -p "$SHIM"
+# Only the lock retry loop sleeps 0.3s, so the file means "waiting on a lock".
+cat > "$SHIM/sleep" <<EOF
+#!/bin/sh
+[ "\$1" = 0.3 ] && [ -n "\${ULL_RETRY:-}" ] && : > "\$ULL_RETRY"
+exec "$(command -v sleep)" "\$@"
+EOF
+chmod +x "$SHIM/sleep"
+
+excluded note gate 60 "$(tf 60)" "record-13a" run_note 60 --from 99 --text "record-13a"
+excluded append note 61 "$(tf 61)" "record-13b" run_gate append 61 risk_evaluated pass "note=record-13b"
+excluded begin note 62 "$(tf 62)" "status=running" run_gate begin-procedure 62 risk_evaluated
+if $PY_OK; then
+    AIT_GATES_BACKEND=python excluded pybackend note 63 "$(tf 63)" "record-13d" \
+        run_gate append 63 risk_evaluated pass "note=record-13d"
+
+    mkdir -p "$D/aitasks/archived"
+    arch="$D/aitasks/archived/t72_x.md"
+    write_task "$arch" "Done" "[]" "Archived body." "archival_id: arc_0123456789abcdef"
+    git -C "$D" add -A && git -C "$D" commit -qm "archive t72"
+    excluded guarded note 72 "$arch" "gate:workflow_done" \
+        run_gate append --only-if-archived-by "$(git -C "$D" rev-parse HEAD)" 72 workflow_done pass
+
+    run_note 64 --from 99 --text "to acknowledge" >/dev/null 2>&1
+    excluded read gate 64 "$(tf 64)" "note:read" \
+        run_note read 64 --by t64 --ids "$(note_id_in "$(tf 64)")" --mode explicit
+fi
+
+# Partial acquisition: the gate lock stays held past the retry budget. Both
+# writers wait at once, on different tasks.
+before_n="$(cat "$(tf 65)")"; before_g="$(cat "$(tf 66)")"
+hold_lock gate 65; hold_n_dir="$HOLD_DIR" hold_n_pid="$HOLD_PID"
+hold_lock gate 66
+run_note 65 --from 99 --text "blocked" >"$TMP/13p_n.out" 2>"$TMP/13p_n.err" & n_pid=$!
+run_gate append 66 risk_evaluated pass >"$TMP/13p_g.out" 2>&1 & g_pid=$!
+wait "$n_pid"; n_rc=$?
+wait "$g_pid"; g_rc=$?
+assert_exit_nonzero_rc "13p. the note fails on the held gate lock" "$n_rc"
+assert_eq "13p. ...with its typed outcome" "NOTE_ERROR:lock-unavailable:65" "$(cat "$TMP/13p_n.out")"
+assert_contains "13p. ...and stderr names the gate lock" \
+    "Failed to acquire gate append lock for 65" "$(cat "$TMP/13p_n.err")"
+assert_exit_nonzero_rc "13p. the gate append fails on the held gate lock" "$g_rc"
+assert_contains "13p. ...with the gate diagnostic" \
+    "Failed to acquire gate append lock for 66" "$(cat "$TMP/13p_g.out")"
+assert_eq "13p. the note's task file is unchanged" "$before_n" "$(cat "$(tf 65)")"
+assert_eq "13p. the gate's task file is unchanged" "$before_g" "$(cat "$(tf 66)")"
+for id in 65 66; do
+    assert_dir_not_exists "13p. t$id: the writer's note lock was released" "$(lockd note "$id")"
+    assert_dir_exists "13p. t$id: the holder's lock is intact" "$(lockd gate "$id")"
+done
+: > "$hold_n_dir/release"; wait "$hold_n_pid" 2>/dev/null
+release_hold
+
+# Both locks name the process that writes: a subshell of aitask_note.sh, not the
+# script. AIT_NOTE_ID_CMD runs in a command substitution inside the locked
+# section; `exec` replaces that shell, so the probe's parent is the writer.
+cat > "$TMP/pid_probe.sh" <<'EOF'
+#!/bin/sh
+echo "$PPID" > "$ULL_PROBE/pid.tmp" && mv "$ULL_PROBE/pid.tmp" "$ULL_PROBE/paused"
+i=0
+while [ ! -e "$ULL_PROBE/resume" ] && [ "$i" -lt 100 ]; do i=$((i + 1)); sleep 0.05; done
+printf '2026-01-01T00:00:00Z.%s' "$ULL_HEX"
+EOF
+chmod +x "$TMP/pid_probe.sh"
+echo 'unset BASHPID' > "$TMP/no_bashpid.sh"
+owner_case() {  # <label> <hex digit> <bash_env file or ""> <id> <note args...>
+    local label="$1" hex="$2" benv="$3" id="$4"; shift 4
+    local probe="$TMP/probe_$label" s_pid writer wrc
+    mkdir -p "$probe"
+    ( cd "$D" && exec env ${benv:+BASH_ENV="$benv"} AIT_DIR="$CODE" ULL_PROBE="$probe" \
+        ULL_HEX="$(printf "%024d" 0 | tr 0 "$hex")" ULL_HELPER="$TMP/pid_probe.sh" AIT_NOTE_ID_CMD='exec "$ULL_HELPER"' \
+        "$NOTE" "$@" ) >"$TMP/13o_$label.out" 2>&1 &
+    s_pid=$!
+    synced "13o $label: the writer paused inside its locked section" "$probe/paused"
+    writer="$(cat "$probe/paused" 2>/dev/null)"
+    [[ -n "$writer" && "$writer" != "$s_pid" ]] && assert_record_pass \
+        || assert_record_fail "13o $label: the writer ($writer) is not a subshell of the script ($s_pid)"
+    assert_eq "13o $label: the note lock names the writer" "$writer" "$(cat "$(lockd note "$id")/pid" 2>/dev/null)"
+    assert_eq "13o $label: the gate lock names the writer" "$writer" "$(cat "$(lockd gate "$id")/pid" 2>/dev/null)"
+    : > "$probe/resume"
+    wait "$s_pid"; wrc=$?
+    assert_exit_zero_rc "13o $label: the writer succeeds" "$wrc"
+}
+assert_eq "13o. the fallback cases really run without BASHPID" "[]" \
+    "$(BASH_ENV="$TMP/no_bashpid.sh" bash -c 'echo "[${BASHPID:-}]"')"
+owner_case append a "" 67 67 --from 99 --text "owner one"
+owner_case append_nopid b "$TMP/no_bashpid.sh" 68 68 --from 99 --text "owner two"
+if $PY_OK; then
+    owner_case read c "" 67 read 67 --by t67 --ids "$(note_id_in "$(tf 67)")" --mode explicit
+    owner_case read_nopid d "$TMP/no_bashpid.sh" 68 read 68 --by t68 --ids "$(note_id_in "$(tf 68)")" --mode explicit
+
+    # A receipt whose commit is slow keeps both locks: a gate append started
+    # during that commit waits, and both records survive.
+    run_note 69 --from 99 --text "slow commit" >/dev/null 2>&1
+    GSHIM="$TMP/gitshim13"; mkdir -p "$GSHIM"
+    cat > "$GSHIM/git" <<EOF
+#!/bin/sh
+for a in "\$@"; do
+    [ "\$a" = commit ] || continue
+    : > "$TMP/commit_paused"
+    i=0
+    while [ ! -e "$TMP/commit_resume" ] && [ "\$i" -lt 200 ]; do i=\$((i + 1)); sleep 0.05; done
+    break
+done
+exec "$(command -v git)" "\$@"
+EOF
+    chmod +x "$GSHIM/git"
+    ids69="$(note_id_in "$(tf 69)")"
+    ( export PATH="$GSHIM:$PATH"; run_note read 69 --by t69 --ids "$ids69" --mode explicit ) \
+        >"$TMP/13s_r.out" 2>"$TMP/13s_r.err" &
+    r_pid=$!
+    synced "13s. the receipt commit started" "$TMP/commit_paused"
+    assert_eq "13s. the receipt is written before its commit" "1" "$(marker_count "$(tf 69)" "note:read")"
+    ( export PATH="$SHIM:$PATH" ULL_RETRY="$TMP/retry_slow"
+      run_gate append 69 risk_evaluated pass "note=record-13s" ) >/dev/null 2>"$TMP/13s_g.err" &
+    g_pid=$!
+    if waits_on_lock "$g_pid" "$TMP/retry_slow"; then assert_record_pass
+    else assert_record_fail "13s. the gate append did not wait for the receipt commit"; fi
+    kill -0 "$g_pid" 2>/dev/null && assert_record_pass \
+        || assert_record_fail "13s. the gate append is not alive during the commit"
+    assert_eq "13s. its record is absent while the commit is paused" "0" "$(marker_count "$(tf 69)" "record-13s")"
+    : > "$TMP/commit_resume"
+    wait "$r_pid"; r_rc=$?
+    wait "$g_pid"; g_rc=$?
+    assert_exit_zero_rc "13s. the receipt is recorded" "$r_rc"
+    assert_exit_zero_rc "13s. the gate append succeeds" "$g_rc"
+    assert_eq "13s. the receipt is kept" "1" "$(marker_count "$(tf 69)" "note:read")"
+    assert_eq "13s. the gate record is kept" "1" "$(marker_count "$(tf 69)" "record-13s")"
+else
+    echo "SKIP: group 13 read, guarded and python-backend cases need python"
+fi
+no_locks_left "13"
 fi
 
 assert_counters_load

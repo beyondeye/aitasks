@@ -100,6 +100,20 @@ a receipt acknowledge the wrong entry. A shorter suffix would only reduce that
 hazard. A collision retries up to 8 times, then fails as
 `NOTE_ERROR:id-collision-retries-exhausted`.
 
+## The append lock
+
+The append lock is a pair: the task's note lock and its gate lock, taken in that
+order by `ait_ledger_lock_task` (`lib/ledger_block.sh`). An append replaces the
+whole task file, so a writer holding only its own ledger's lock could lose a
+record the other ledger adds at the same time. `ait update` and the
+`aitask_gate.sh` append verbs take the same pair.
+
+Both locks name the subshell that writes, not the `aitask_note.sh` process that
+started it, so they stay valid if that process dies first. `ait note read` keeps
+the pair through its commit, because a failed commit rolls the receipt back. A
+gate append started meanwhile waits for the locks and fails if its retries run
+out first.
+
 ## Provenance
 
 ### `base` is the code repository's HEAD, captured before the append

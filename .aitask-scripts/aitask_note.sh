@@ -505,8 +505,9 @@ _note_append_inner() {
     local file="$1" name="$2" body="$3"; shift 3
     local -a extra_kv=("$@")
 
-    ait_ledger_lock_acquire "$NOTE_NAMESPACE" "$LOCK_KEY" \
-        "note lock" "note append lock"
+    # Armed BEFORE the acquire: it takes two locks, and the second can die while
+    # the first is held.
+    #
     # The seam's trap releases the lock errexit-safely and exits; chain our
     # scratch-file cleanup in front of it, or binding this would silently drop
     # the EXIT handler set at startup.
@@ -522,6 +523,16 @@ _note_append_inner() {
     # the correct form rather than merely the working one.
     trap 'ait_note_rc=$?; note_cleanup_body; ait_ledger_lock_exit_trap "$ait_note_rc"' EXIT
     ait_archive_rearm_exit_trap
+    # The lock's holder is THIS subshell, the process that writes. The default is
+    # $$, the parent script: if that died, a contender would see a dead holder
+    # and reclaim both locks while this one is still writing. bash 3.2 has no
+    # BASHPID; an exec'd sh sees this shell as its parent.
+    local STALE_LOCK_IDENTITY_PID="${BASHPID:-}"
+    [[ -n "$STALE_LOCK_IDENTITY_PID" ]] \
+        || STALE_LOCK_IDENTITY_PID="$(exec sh -c 'echo "$PPID"')"
+    [[ "$STALE_LOCK_IDENTITY_PID" =~ ^[1-9][0-9]*$ ]] \
+        || die "could not determine this process's pid for the ledger locks"
+    ait_ledger_lock_task "$LOCK_KEY"
 
     local attempt=0 candidate
     NOTE_ID=""
@@ -672,13 +683,18 @@ _note_read_inner() {
     local file="$1" target_bare="$2" by="$3" mode="$4"; shift 4
     local -a want=("$@")
 
-    ait_ledger_lock_acquire "$NOTE_NAMESPACE" "$LOCK_KEY" \
-        "note lock" "note append lock"
     # Chained trap, seam spelling: capture the dying status FIRST. Anything in
     # front of ait_ledger_lock_exit_trap resets $?, and since t1681 the seam
     # detects that spelling and refuses to report success anyway.
     trap 'ait_note_rc=$?; note_cleanup_body; ait_ledger_lock_exit_trap "$ait_note_rc"' EXIT
     ait_archive_rearm_exit_trap
+    # The holder is this subshell, not $$ -- see _note_append_inner.
+    local STALE_LOCK_IDENTITY_PID="${BASHPID:-}"
+    [[ -n "$STALE_LOCK_IDENTITY_PID" ]] \
+        || STALE_LOCK_IDENTITY_PID="$(exec sh -c 'echo "$PPID"')"
+    [[ "$STALE_LOCK_IDENTITY_PID" =~ ^[1-9][0-9]*$ ]] \
+        || die "could not determine this process's pid for the ledger locks"
+    ait_ledger_lock_task "$LOCK_KEY"
 
     # --- The subtraction, decided in-lock -----------------------------------
     #

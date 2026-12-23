@@ -1926,9 +1926,7 @@ update_ledger_lock() {
     # shellcheck disable=SC2154  # _update_exit_rc is assigned inside the trap text
     trap '_update_exit_rc=$?; update_exit_notice "$_update_exit_rc"; ait_ledger_lock_exit_trap "$_update_exit_rc"' EXIT
     ait_archive_rearm_exit_trap
-    ait_ledger_lock_set_acquire \
-        note "$key" "note lock" "note append lock" \
-        gate "$key" "gate lock" "gate append lock"
+    ait_ledger_lock_task "$key"
 }
 
 # update_ledger_extend <task-id> -- add another task's pair (the parent a
@@ -1948,9 +1946,7 @@ update_ledger_extend() {
         || die "update_ledger_extend: no ledger lock set is held"
     local key
     key="$(ait_ledger_task_key "$1")"
-    ait_ledger_lock_set_acquire \
-        note "$key" "note lock" "note append lock" \
-        gate "$key" "gate lock" "gate append lock"
+    ait_ledger_lock_task "$key"
 }
 
 update_ledger_unlock() {

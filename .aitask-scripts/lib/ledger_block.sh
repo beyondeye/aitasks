@@ -79,19 +79,23 @@ ait_ledger_task_key() {
     printf '%s' "${id//\//_}"
 }
 
-# A process that rewrites a WHOLE task file (aitask_update.sh) must exclude
-# every appender of that file for the whole read-modify-write, so it holds more
-# than one lock at a time. The single slot above stays as it is for the
-# one-lock writers; a multi-lock holder moves each lock it acquires into this
-# set instead. Entries are "<dir><TAB><token>", in acquisition order, and are
+# Every writer of a task file replaces the WHOLE file -- an append builds the new
+# file beside the old one and renames it into place -- so each must exclude all
+# the others for its whole read-modify-write, and holds more than one lock at a
+# time. The single slot above stays as it is for ledgers that are not task
+# files; a multi-lock holder moves each lock it acquires into this
+# set instead. Entries are "<dir><TAB><token>", in acquisition order; split them
+# at the LAST tab, since a path may contain one and a token never does. They are
 # all owned by THIS process: a lock is never handed to, or borrowed from,
 # another process -- stale_lock.sh records the acquiring pid, and a lock owned
 # by a process that dies is reclaimed while whoever borrowed it is still
 # writing.
 #
 # Lock order, the one rule that keeps two multi-lock holders from deadlocking:
-# for one task, note before gate; across tasks, child before parent. The only
-# multi-lock holder is aitask_update.sh.
+# for one task, note before gate; across tasks, child before parent.
+# ait_ledger_lock_task below is where the per-task order is written;
+# aitask_update.sh, aitask_note.sh and aitask_gate.sh take their locks through
+# it, and any other script that rewrites a task file should too.
 _AIT_LEDGER_LOCK_SET=()
 
 # ait_ledger_lock_set_acquire <ns> <key> <reclaim_label> <fail_label> \
@@ -120,13 +124,24 @@ ait_ledger_lock_set_acquire() {
     done
 }
 
+# ait_ledger_lock_task <key> -- take every ledger lock of one task, in lock
+# order, into the set. The note lock and the gate lock guard the same file, so a
+# writer holding only its own ledger's lock would lose a record the other one
+# lands between its read and its rename. The second acquire can die with the
+# first lock held: arm the EXIT trap before calling (see above).
+ait_ledger_lock_task() {
+    ait_ledger_lock_set_acquire \
+        note "$1" "note lock" "note append lock" \
+        gate "$1" "gate lock" "gate append lock"
+}
+
 # ait_ledger_lock_set_holds <ns> <key> -- true when this process's lock set
 # holds the <ns>_<key> lock (matched by its resolved directory).
 ait_ledger_lock_set_holds() {
     local want entry
     want="$(ait_lock_dir "${1}_${2}")" || return 1
     for entry in "${_AIT_LEDGER_LOCK_SET[@]+"${_AIT_LEDGER_LOCK_SET[@]}"}"; do
-        [[ "${entry%%$'\t'*}" == "$want" ]] && return 0
+        [[ "${entry%$'\t'*}" == "$want" ]] && return 0
     done
     return 1
 }
@@ -137,7 +152,7 @@ _ait_ledger_lock_set_release() {
     local rc=0 i entry
     for (( i = ${#_AIT_LEDGER_LOCK_SET[@]} - 1; i >= 0; i-- )); do
         entry="${_AIT_LEDGER_LOCK_SET[$i]}"
-        stale_lock_release "${entry%%$'\t'*}" "${entry#*$'\t'}" || rc=1
+        stale_lock_release "${entry%$'\t'*}" "${entry##*$'\t'}" || rc=1
     done
     _AIT_LEDGER_LOCK_SET=()
     return "$rc"

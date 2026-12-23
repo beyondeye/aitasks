@@ -28,6 +28,10 @@
 #   Test 7  (vanished-dir stat-fail -> clean retry) must still pass
 #   Test 8  (EXIT trap is the guarded seam, t1692) must still pass
 #
+#   An append also takes the task's note lock (note before gate). These tests
+#   hold and assert only the gate lock; tests/test_update_ledger_lock.sh group 13
+#   covers the pair.
+#
 #   Tests 1/4/4b/5/6/6b/7 build their pre-held and asserted lock paths through
 #   the key_for_id() helper below — after t635_30 lands, update that ONE helper
 #   to the resolved-basename derivation (for this fixture: `t<id>_x`) and they
@@ -380,17 +384,21 @@ echo "--- Test 8: the gate lock's EXIT trap is the guarded seam (t1692) ---"
 # aitask_gate.sh used to carry a private copy of the PRE-t1681 trap, so the
 # seam's chained-trap guard (lib/ledger_block.sh) never reached the gate lock.
 #
-# 8a pins the convergence structurally: every code line taking the gate lock is
-# immediately followed by the seam's trap installed BY NAME. A gate-local
+# 8a pins the convergence structurally: every code line taking the gate lock
+# comes right after the seam's trap installed BY NAME and its archive re-arm.
+# The trap goes first because the acquire takes two locks (note, then gate) and
+# the second can die while the first is held. A gate-local
 # wrapper would hide the guard — it finds itself by reading `trap -p EXIT` — so
 # "some trap that eventually calls the seam" is not good enough.
 t8_unpaired="$(awk '
-    pending && NF { if ($0 !~ /^[[:space:]]+trap '\''ait_ledger_lock_exit_trap'\'' EXIT[[:space:]]*$/) print pending; pending = "" }
-    /^[[:space:]]+acquire_gate_lock[[:space:]]/ { pending = NR ": " $0; next }
-    END { if (pending) print pending }
+    /^[[:space:]]+acquire_gate_lock[[:space:]]/ {
+        if (p2 !~ /^[[:space:]]+trap '\''ait_ledger_lock_exit_trap'\'' EXIT[[:space:]]*$/ \
+            || p1 !~ /^[[:space:]]+ait_archive_rearm_exit_trap[[:space:]]*$/) print NR ": " $0
+    }
+    NF { p2 = p1; p1 = $0 }
 ' "$GATE")"
 t8_sites="$(grep -cE '^[[:space:]]+acquire_gate_lock[[:space:]]' "$GATE")"
-assert_eq "every gate-lock acquisition installs the seam trap next" "" "$t8_unpaired"
+assert_eq "every gate-lock acquisition has the seam trap armed first" "" "$t8_unpaired"
 assert_eq "the pairing check saw the three gate-lock sections" "3" "$t8_sites"
 # materialize-active's read-compute-write moved into aitask_update.sh, which
 # takes the note and gate locks itself (tests/test_update_ledger_lock.sh pins
@@ -420,8 +428,10 @@ set --
 declare -F acquire_gate_lock ait_ledger_lock_exit_trap >/dev/null || exit 97
 gate_cleanup() { :; }
 acquire_gate_lock "\$t8_key"
-[[ -n "\$_AIT_LEDGER_LOCK_DIR" && -d "\$_AIT_LEDGER_LOCK_DIR" ]] || exit 96
-printf 'T8_LOCK_HELD:%s\n' "\$_AIT_LEDGER_LOCK_DIR" >&2
+ait_ledger_lock_set_holds gate "\$t8_key" || exit 96
+t8_dir="\$(ait_lock_dir "gate_\$t8_key")"
+[[ -d "\$t8_dir" ]] || exit 96
+printf 'T8_LOCK_HELD:%s\n' "\$t8_dir" >&2
 case "\$t8_mode" in
     chained) trap 'gate_cleanup; ait_ledger_lock_exit_trap' EXIT ;;
     bare)    trap 'ait_ledger_lock_exit_trap' EXIT ;;
