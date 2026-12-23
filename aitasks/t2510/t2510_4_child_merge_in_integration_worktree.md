@@ -84,3 +84,5 @@ one slice of it. The rules every slice must respect:
 > | Caveat: t2542_1 opens with a decision gate (a checkout-safety spike against an ordinary `git switch` in the root). If the gate fails, t2542_2-4 do not run and this option will not come from t2542. Check t2542_2's status before you rely on it.
 > | 
 > | Plans: aiplans/p2542_merge_workspace_publish_without_clean_root.md, aiplans/p2542/p2542_2_merge_workspace_in_worktree.md
+
+> **👁 note:read** id=2026-12-23T11:24:12Z.e05954399ff8e018869887f8 by=t2510_4 at=2026-12-23T11:24:12Z mode=explicit ids=2026-12-17T22:03:20Z.f1ad67079e74cad8d861b664
