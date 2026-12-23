@@ -1,6 +1,6 @@
 # Task Abort Procedure
 
-This procedure is referenced from Step 6 (plan checkpoint) and Step 8 (user review) wherever the user selects "Abort task". It handles lock release, status revert, email clearing, and worktree cleanup.
+This procedure is referenced from Step 6 (plan checkpoint) and Step 8 (user review) wherever the user selects "Abort task". It handles the ownership check, status revert, email clearing, file claims, worktree cleanup, and lock release, in that order.
 
 **Run this procedure from the repo root.** Every step below invokes
 `./.aitask-scripts/…` or `./ait git`, which an abort taken from inside
@@ -20,11 +20,6 @@ When abort is selected at any checkpoint after Step 4, execute these steps:
     - "Keep for future reference" (description: "Plan file remains in aiplans/")
     - "Delete the plan file" (description: "Remove the plan file")
 
-  If "Delete":
-  ```bash
-  rm aiplans/<plan_file> 2>/dev/null || true
-  ```
-
 - **Ask for revert status:**
   Use `AskUserQuestion`:
   - Question: "What status should the task be set to?"
@@ -33,7 +28,46 @@ When abort is selected at any checkpoint after Step 4, execute these steps:
     - "Ready" (description: "Task available for others to pick up")
     - "Editing" (description: "Task needs modifications before ready")
 
-- **Release task lock:** Execute the **Lock Release Procedure** (see `lock-release.md`) for the task.
+- **Ownership guard (before anything is deleted or written):** the steps below
+  revert the task, clear its file claims, delete its checkout and release its lock.
+  None of them asks who holds the task, so prove it first:
+
+  ```bash
+  ./.aitask-scripts/aitask_premise_stale.sh abort-check <task_file> --owner "<email>"
+  ```
+
+  Branch on its one line:
+
+  - `ABORT_OWNED` → this session holds the lock. Continue on the **owned route**.
+  - `ABORT_LOCKLESS` → no lock exists and the task is still ours, or the project has
+    no locks. Continue on the **lockless route**.
+  - `ABORT_FOREIGN:<detail>` → execute `premise-staleness.md` `## Ownership lost`
+    (terminal). The task, plan, claims, lock and worktree all stay.
+  - `ABORT_UNVERIFIABLE:<record>|<detail>` → the lock names this user and host, but not
+    provably this session (for example, outside tmux). Show the detail and use
+    `AskUserQuestion`:
+    - Question: "The lock on t\<N\> may belong to another session of yours: \<detail\>. Abort anyway?"
+    - Header: "Ownership"
+    - Options:
+      - "Stop without changes" (description: "Leave the task, plan, lock and worktree as they are")
+      - "Retry" (description: "Check the lock again")
+      - "No other session is working on it: abort" (description: "Continue and release the lock")
+
+    Only the last answer continues, on the **owned route**. Remember it together with
+    `<record>` from the line it answered: it covers that lock and no other.
+    "Retry" prints a new line, and an answer to that one carries its record.
+  - `ABORT_UNAVAILABLE:<detail>`, a non-zero exit, or any other output → change
+    nothing. Show it and ask "Retry" / "Stop without changes".
+
+  "Stop without changes" shows the **Stopped** banner (see `workflow-end.md`) with
+  the state-derived outcome (re-read the task's `status` read-only), reason "abort
+  not started — lock ownership could not be proven", and next
+  "`./.aitask-scripts/aitask_lock_diag.sh`, then abort again". Then end the workflow.
+
+- **Delete the plan file, if the user chose "Delete":**
+  ```bash
+  rm aiplans/<plan_file> 2>/dev/null || true
+  ```
 
 - **Re-open a recorded plan approval (ledger-conditional, NOT profile-gated):** An abort rejects the plan, so a `plan_approved` pass recorded by an earlier session must not survive it. Check whether one exists:
 
@@ -82,6 +116,36 @@ When abort is selected at any checkpoint after Step 4, execute these steps:
   failure even at exit 0; one naming `<plan_file>` is expected and needs no
   action. Name both files — the old `./ait git add aitasks/ aiplans/` was the
   widest pathspec in the workflow and swept both directories wholesale.
+
+- **Check ownership again before the clear and the cleanup (both routes):** the
+  steps above took time, and the next ones delete the task's file claims and its
+  checkout, with any uncommitted work in it:
+
+  ```bash
+  ./.aitask-scripts/aitask_premise_stale.sh abort-check <task_file> --owner "<email>" --after-revert
+  ```
+
+  **When the user gave the explicit "abort" answer at the ownership guard**, append
+  `--confirmed-record <record>`, the value remembered with it. Never take it from a
+  later line.
+
+  - **Owned route:** `ABORT_OWNED` → continue. `ABORT_CONFIRMED` → continue: the lock
+    is still the one the user answered about.
+  - **Lockless route:** `ABORT_LOCKLESS` → continue.
+  - **Anything else, on either route** (on the owned route also `ABORT_LOCKLESS`: the
+    lock this session held is gone, and `ABORT_UNVERIFIABLE`: the lock changed) →
+    another session may have the task. **The explicit answer is void from here on:**
+    drop the remembered `<record>`, even if a later check could match it. Skip the
+    claims clear, the integration scope and the worktree cleanup, and name what was
+    kept. Then go to the release step on the owned route, whose own check decides
+    about the lock, or to **Inform user** on the lockless route.
+
+- **Clear the file claims:**
+  ```bash
+  ./.aitask-scripts/aitask_claims.sh clear <task_id> || true
+  ```
+  This comes after the commit, because that commit names the plan file and records
+  its list again. A failure here never stops the abort.
 
 - **Integration abort scope (child tasks):** run the cleanup below only when `integration_abort` is `teardown` **and** `./.aitask-scripts/aitask_integration.sh child-plan <task_id> --approved` prints `NONE` now. **Otherwise** execute `integration-child.md` `## Abort scope`, which decides whether the cleanup runs at all. An earlier `keep` is final, even if the answer is `NONE` by now: this task's branch name may belong to the parent's integration branch.
 
@@ -175,10 +239,10 @@ When abort is selected at any checkpoint after Step 4, execute these steps:
         with `git worktree move <nested path> <new path>`, then remove what
         is left by hand (see below).
 
-  **After `RESIDUE`, recovery is the user's, never an automatic retry.** By
-  the time `RESIDUE` is reported, the abort has released the lock, reverted and
-  committed the task, and made it available to others. Nothing then holds the
-  task between a check and a removal: another session can pick it up at any
+  **After `RESIDUE`, recovery is the user's, never an automatic retry.** Go on to
+  the release step below, and report the kept items after it. By the time the user
+  acts on them, the task is normally back in the list and nothing holds it between
+  a check and a removal: another session can pick it up at any
   moment and start working in that same checkout, and even a non-forced
   `git worktree remove` deletes a checkout that holds only ignored files. So
   **do not retry the teardown, and do not re-run any part of the abort.**
@@ -187,8 +251,51 @@ When abort is selected at any checkpoint after Step 4, execute these steps:
   what is left by hand (for example `git worktree remove <path>` and
   `git branch -d aitask/<task_name>`).
 
+- **Release the task lock — owned route only, and last.** Reach this step whatever
+  happened above: a failed commit or clear, a cleanup that is `CLEAN`, `PRESERVED` or
+  `RESIDUE`, one that did not run, or one that the integration scope or the check
+  before it skipped. None of them is a reason to keep the lock, and no question is
+  asked in between.
+
+  It comes after the cleanup because `remove --force` deletes the checkout. With the
+  lock already free, a new claimant could be working in it: Step 7 reuses a usable
+  worktree.
+
+  First check ownership once more. Releasing removes the lock by task id, whoever holds
+  it, and the same user can take a lock over from another host without forcing it:
+
+  ```bash
+  ./.aitask-scripts/aitask_premise_stale.sh abort-check <task_file> --owner "<email>" --after-revert
+  ```
+
+  Append `--confirmed-record <record>` again if it is still remembered.
+
+  - `ABORT_OWNED` or `ABORT_CONFIRMED` → execute the **Lock Release Procedure** (see `lock-release.md`) for the task.
+  - `ABORT_UNVERIFIABLE:<record>|<detail>` → keep the lock and show the detail. For a
+    lock that names no session (taken outside tmux), the answer is also void after any
+    other lock was taken or released in the project, so this may still be the user's
+    own lock. Name `./.aitask-scripts/aitask_lock_diag.sh` and, once the user has
+    confirmed that the lock is theirs, `./.aitask-scripts/aitask_lock.sh --unlock <task_id>`.
+  - `ABORT_FOREIGN:<detail>` → keep the lock. Report the new holder.
+  - `ABORT_LOCKLESS` → there is nothing to release.
+  - `ABORT_UNAVAILABLE:<detail>`, a non-zero exit, or any other output → keep the
+    lock. Say that the task may still be locked, and name
+    `./.aitask-scripts/aitask_lock_diag.sh` and, once the user has confirmed that the
+    lock is theirs, `./.aitask-scripts/aitask_lock.sh --unlock <task_id>`.
+
+  **The lockless route never runs this step.** This session took no lock, so a lock
+  that exists now belongs to someone else.
+
+  **Known gaps:** each check and the step after it are separate, so a session that
+  takes the task over in between can still be hurt. After the ownership guard, its
+  status is overwritten by the revert. After the check before the clear, its claims
+  and its uncommitted work in the task's checkout are deleted. After this last
+  check, its lock is released.
+
 - **Inform user:**
-  "Task t<N> has been reverted to '<status>' and is available for others."
+  "Task t<N> has been reverted to '<status>' and is available for others." When the
+  lock was kept, or the check before the clear stopped the cleanup, do **not** say
+  that the task is available: say what was kept and why.
 
 - **Show the Stopped banner — last.** Execute the **Workflow End Banner
   Procedure** (see `workflow-end.md`) section `## Stopped` with

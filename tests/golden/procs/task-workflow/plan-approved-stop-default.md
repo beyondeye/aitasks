@@ -134,6 +134,9 @@ here — see the Notes. For a rejected plan see `task-abort.md`.
 
 ## Notes
 
+- **The file claims are kept**, on every `stop_reason`. The plan commit above
+  records the list again without changing its approval, and the released lock takes
+  the task out of `ait claims scan` until it is picked again.
 - **Whether a worktree exists at all here depends on the call site.** Reached
   from `planning.md`'s "Approve and stop here", `remote-drift-check.md`'s
   "Stop and re-verify plan", `resource-admission.md`'s park, or

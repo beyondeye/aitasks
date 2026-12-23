@@ -2,8 +2,12 @@
 
 # aitask_claims.sh - Declared file claims (advisory overlap signal).
 #
-#   declare <id> [--approved]   write the task's declaration from its plan's
-#                               `## Files to change` list
+#   declare <id> [--approved [--expect-plan-sha256 <hex>]]
+#                               write the task's declaration from its plan's
+#                               `## Files to change` list. With the digest the
+#                               attended approval recorded for the plan, approval
+#                               is granted only while the plan still has those
+#                               bytes; otherwise APPROVAL_SKIPPED:<id>|plan_changed
 #   add <id> <path>...          add runtime entries (proposed); never edits the plan
 #   restamp <id>                re-declare; stamp approval ONLY when the plan equals
 #                               the approved question-store snapshot

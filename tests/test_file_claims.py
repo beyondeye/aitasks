@@ -1234,6 +1234,75 @@ class RestampTests(SeamMixin, unittest.TestCase):
         self.assertEqual(os.listdir(missing_db), [])
 
 
+class ExpectedPlanDigestTests(SeamMixin, unittest.TestCase):
+    """``declare --approved --expect-plan-sha256``: approval binds the plan bytes."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = Repo(self)
+        self.root = self.repo.root
+        self.repo.task("11", plan=section("`a.py` (new)"))
+        self.plan = self.repo.plan_path("11")
+        self.sha = hashlib.sha256(read_bytes(self.plan)).hexdigest()
+        self.record = self.repo.p(".aitask-gates", "11", "claims", "declared.json")
+
+    def run_cli(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("sys.stdout", out), mock.patch("sys.stderr", err):
+            rc = fc.main(["--root", self.root, "declare", "11"] + list(args))
+        return rc, out.getvalue().splitlines()
+
+    def append(self, text):
+        with open(self.plan, "a") as fh:
+            fh.write(text)
+
+    def test_matching_bytes_are_approved(self):
+        self.assertEqual(self.run_cli("--approved", "--expect-plan-sha256", self.sha),
+                         (0, ["DECLARED:11|declared|1|0"]))
+        self.assertTrue(fc.read_claim(self.root, "11")["approved"])
+
+    def test_changed_prose_is_declared_without_approval(self):
+        self.append("\nLater words.\n")
+        self.assertEqual(self.run_cli("--approved", "--expect-plan-sha256", self.sha),
+                         (0, ["DECLARED:11|declared|0|1", "APPROVAL_SKIPPED:11|plan_changed"]))
+        rec = read_json(self.record)
+        self.assertIsNone(rec["approved_plan_digest"])
+        self.assertIsNone(rec["approved_at"])
+
+    def test_a_mismatch_keeps_the_earlier_approval_fields(self):
+        self.run_cli("--approved")
+        before = read_json(self.record)
+        self.append("\nLater words.\n")
+        self.run_cli("--approved", "--expect-plan-sha256", self.sha)
+        after = read_json(self.record)
+        for key in ("approved_plan_digest", "approved_at"):
+            self.assertEqual(after[key], before[key])
+        self.assertFalse(fc.read_claim(self.root, "11")["approved"])
+
+    def test_the_compared_buffer_is_the_declared_one(self):
+        real_open, reads = open, []
+
+        def counting(path, *a, **kw):
+            if os.path.realpath(str(path)) == os.path.realpath(self.plan):
+                reads.append(path)
+            return real_open(path, *a, **kw)
+
+        with mock.patch.object(fc, "declare", return_value={}) as declare, \
+                mock.patch.object(fc, "open", counting, create=True):
+            fc.declare_expected(self.root, "11", self.sha)
+        self.assertEqual(len(reads), 1)
+        self.assertEqual(declare.call_args.kwargs["plan_bytes"], read_bytes(self.plan))
+
+    def test_misuse_exits_2_and_writes_nothing(self):
+        for args in (["--approved", "--expect-plan-sha256", "abc"],
+                     ["--approved", "--expect-plan-sha256", ""],
+                     ["--approved", "--expect-plan-sha256", self.sha.upper()],
+                     ["--approved", "--expect-plan-sha256", self.sha + "\n"],
+                     ["--expect-plan-sha256", self.sha]):
+            self.assertEqual(self.run_cli(*args), (2, []), args)
+        self.assertFalse(os.path.exists(self.record))
+
+
 # --- decision table and seams --------------------------------------------------------------
 
 CLAIM_STATES = ("declared-approved", "declared-none-approved", "declared-unverified", "partial",

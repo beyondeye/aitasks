@@ -31,6 +31,10 @@ plan stays as the long-term record of how the task was built. When the task is a
 terminal app for reading the project's code, shows it beside the code it
 explains.
 
+The list of files that will change also helps agents that work at the same time
+in one copy of the project. Run `ait claims scan` to compare the lists of the
+tasks being worked on and see when two of them intend to edit the same file.
+
 ## How to use
 
 Running [`/aitask-pick`]({{< relref "/docs/skills/aitask-pick" >}}) or
@@ -44,6 +48,7 @@ tasks' plans are stored are in the
 - [Tasks]({{< relref "/docs/concepts/tasks" >}}) — the work item a plan implements
 - [Agent memory]({{< relref "/docs/concepts/agent-memory" >}}) — how archived plans become long-term context
 - [Parent and child tasks]({{< relref "/docs/concepts/parent-child" >}}) — sibling plans share archived context
+- [`ait claims`]({{< relref "/docs/commands/claims" >}}) — compares the files that running tasks' plans list
 - [Verified scores]({{< relref "/docs/concepts/verified-scores" >}}) — how your rating at the end of a skill run becomes a per-model reliability score
 
 ---

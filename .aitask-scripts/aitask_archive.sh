@@ -352,6 +352,20 @@ prune_plain_words() {
     "$SCRIPT_DIR/aitask_plain_words.sh" prune "$task_id" >/dev/null 2>&1 || true
 }
 
+# --- Clear a finished task's declared file claims ---
+# Best effort, like the prunes above. `clear` removes only the declaration, never
+# another record under the same .aitask-gates/<id>/claims/ directory.
+prune_file_claims() {
+    local task_id="$1"
+
+    if [[ "$DRY_RUN" == true ]]; then
+        info "[dry-run] Would clear declared file claims for t$task_id"
+        return
+    fi
+
+    "$SCRIPT_DIR/aitask_claims.sh" clear "$task_id" >/dev/null 2>&1 || true
+}
+
 # --- "Landed": one definition for an archived task file ---
 # Completed work, as relations_consume.end_state reads it (task_relations.md
 # D8): status Done and no archived_reason. A folded_into record also excludes
@@ -596,6 +610,7 @@ archive_parent() {
     prune_shadow_rejections "$task_num"
     prune_scratchpad "$task_num"
     prune_plain_words "$task_num"
+    prune_file_claims "$task_num"
 
     # Git staging and commit
     if [[ "$DRY_RUN" != true ]]; then
@@ -906,6 +921,7 @@ handle_folded_tasks() {
             info "[dry-run] Would delete folded task: $folded_file"
             prune_scratchpad "$folded_id"
             prune_plain_words "$folded_id"
+            prune_file_claims "$folded_id"
             continue
         fi
 
@@ -950,6 +966,7 @@ handle_folded_tasks() {
         # (Shadow rejection stores are not pruned for folded tasks.)
         prune_scratchpad "$folded_id"
         prune_plain_words "$folded_id"
+        prune_file_claims "$folded_id"
 
         # Release lock for folded task
         release_lock "$folded_num"
@@ -1105,6 +1122,7 @@ archive_child() {
     prune_shadow_rejections "$task_id"
     prune_scratchpad "$task_id"
     prune_plain_words "$task_id"
+    prune_file_claims "$task_id"
 
     # Check if all children are complete
     local remaining_children
@@ -1190,6 +1208,7 @@ archive_child() {
         prune_shadow_rejections "$parent_num"
         prune_scratchpad "$parent_num"
         prune_plain_words "$parent_num"
+        prune_file_claims "$parent_num"
         parent_archived=true
     fi
 

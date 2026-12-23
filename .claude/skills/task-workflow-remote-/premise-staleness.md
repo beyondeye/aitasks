@@ -256,8 +256,9 @@ question here**: the plan is already approved, and the next pick re-checks.
 ## Ownership lost
 
 Terminal. Reached when the ownership proof (`advance` → `ADVANCE_REFUSED:not_owner`,
-or `owner` → `NOT_OWNER:`) shows this session no longer holds the task — another
-owner took it, or another live session of the same user force-claimed it.
+`owner` → `NOT_OWNER:`, or the abort's `abort-check` → `ABORT_FOREIGN:`) shows this
+session no longer holds the task — another owner took it, or another live session
+of the same user force-claimed it.
 
 **Write nothing more, and undo nothing.** Do not revert the status, do not
 release the lock (it is the new holder's), do not materialize gates, do not run

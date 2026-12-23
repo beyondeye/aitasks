@@ -64,6 +64,13 @@ def remedy_command(message, paths) -> str:
     return " ".join(shlex.quote(a) for a in argv)
 
 
+def _committed(line) -> CommitResult:
+    """COMMITTED:<n>:<subject> — the subject may itself contain ':'."""
+    _, _, rest = line.partition(":")
+    _, _, subject = rest.partition(":")
+    return CommitResult("committed", subject, None)
+
+
 def commit_task_paths(
     message,
     paths,
@@ -96,7 +103,15 @@ def commit_task_paths(
         proc = subprocess.run(
             argv, cwd=cwd, capture_output=True, text=True, timeout=timeout
         )
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
+        # The helper reports the commit before it records file claims, so a
+        # commit that landed is still a success when only that later step stalled.
+        partial = exc.output or b""
+        if isinstance(partial, bytes):  # bytes even in text mode
+            partial = partial.decode("utf-8", errors="replace")
+        for ln in partial.splitlines(keepends=True):
+            if ln.endswith("\n") and ln.startswith("COMMITTED:"):
+                return _committed(ln.rstrip("\n"))
         return CommitResult("failed", None, f"timed out after {timeout}s")
     except (FileNotFoundError, PermissionError) as exc:
         return CommitResult("failed", None, f"cannot run {argv[0]}: {exc}")
@@ -106,10 +121,7 @@ def commit_task_paths(
     last = lines[-1] if lines else ""
 
     if last.startswith("COMMITTED:"):
-        # COMMITTED:<n>:<subject> — the subject may itself contain ':'.
-        _, _, rest = last.partition(":")
-        _, _, subject = rest.partition(":")
-        return CommitResult("committed", subject, None)
+        return _committed(last)
     if last == "NOCHANGE":
         # Report `skipped` when a SKIPPED line explains why, so a caller can tell
         # "nothing to do" from "none of those paths were ours to commit".

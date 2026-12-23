@@ -157,13 +157,13 @@ Use the `EnterPlanMode` tool to enter Claude Code's plan mode.
 
 The baseline advances to `premise_decision.checked` once this plan is approved, so a row left unreviewed would be marked reviewed. The **Premise-review guard** after **Save Plan to External File** checks that the section exists, and the replan advance in `premise-staleness.md` checks it again before advancing. Both are checks you run: no script verifies the review, and neither check can tell whether it covers every row — that completeness is on you.
 
-**If entering from the "Verify plan" path in 6.0:** Start by reading the existing plan file. Then explore the current codebase to check if the plan's assumptions, file paths, and approach are still valid. Focus on identifying what changed since the plan was written. Update the plan if needed, or confirm it is still sound. When `premise_decision.choice` is `replan`, this verification **includes** the Premise evidence review above: the plan must carry its `## Premise review` section before you go on. Then — **do not `ExitPlanMode` yet** — run the shared **End-of-planning terminal step** at the bottom of this §6.1.
+**If entering from the "Verify plan" path in 6.0:** Start by reading the existing plan file. Then explore the current codebase to check if the plan's assumptions, file paths, and approach are still valid. Focus on identifying what changed since the plan was written. Update the plan if needed, or confirm it is still sound. When `premise_decision.choice` is `replan`, this verification **includes** the Premise evidence review above: the plan must carry its `## Premise review` section before you go on. **The plan must also have a `## Files to change` section that matches it** (the **File list** rule near the end of this §6.1): add it to an older plan that lacks it, and correct it when the plan changed. Then — **do not `ExitPlanMode` yet** — run the shared **End-of-planning terminal step** at the bottom of this §6.1.
 
 **After `ExitPlanMode` on the verify path (post-externalization, pre-commit):**
 
 When the verify path is taken (either via the `"verify"` profile setting that returned `DECISION:VERIFY` or `ASK_STALE → Verify now`, or via the interactive "Verify plan" option), a fresh `plan_verified` entry must be appended to the external plan file. This is the signal future picks use to decide whether to re-verify.
 
-Sequence (runs inside the **Save Plan to External File** section, after the externalize helper emits `EXTERNALIZED:` / `OVERWRITTEN:` but before the plan commit — the scoped `aitask_task_commit.sh` call in `plan-externalization.md`):
+Sequence (runs inside the **Save Plan to External File** section, after the externalize helper emits `EXTERNALIZED:` / `OVERWRITTEN:` but before the plan commit — the scoped `aitask_task_commit.sh` call in `plan-externalization.md`, or **Commit a directly written plan** below for an agent that writes the plan itself):
 
 1. Execute the **Model Self-Detection Sub-Procedure** (see `model-self-detection.md`) to obtain `agent_string` (e.g., `claudecode/opus4_6`).
 1b. Set `detected_agent_string` = `agent_string` so downstream procedures (Step 7 Agent Attribution, Step 9b Satisfaction Feedback) can reuse the resolved value instead of re-detecting.
@@ -240,6 +240,13 @@ While in plan mode:
     - Question: "This task appears complex. Would you like to break it into child subtasks?"
     - Options: "Yes, create child tasks" / "No, implement as single task"
   - **If creating child tasks:**
+    - **Sibling-overlap check (first, before the subtasks are described):** look for active work that already covers a planned child.
+      1. List the labels and components that the planned children touch.
+      2. Run `./.aitask-scripts/aitask_ls.sh -v -l <label> 99` for each label, and `grep -rlE '<component>' aitasks/ --include='t*.md' --exclude-dir=archived`.
+      3. For each likely parent, read its child task files, not only its frontmatter.
+      4. On overlap, drop the redundant child, or defer it with `depends: [<other>]` and say so in its Context section. Keep an overlapping child only when it adds protection that the other fix lacks.
+
+      Example: a proposed child fixes a heartbeat in one component while another parent already has three children on that heartbeat. Drop the child.
     - Ask how many subtasks and get brief descriptions for each
     - **Prior-session leak check (child descriptions):** if `prior_session.state` is `read`, run `prior-session-context.md` `## Leak check` with `--stdin` on each child task description **before** its creation below, with this workflow's `task_id` (the parent being planned, never the child's id). The creation commits the task file at once, so a check afterwards is too late. If the check is unavailable, follow the procedure's **child-writes** branch (`prior_session_child_scan`, no Final Implementation Notes entry).
     - For each child task, execute the **Batch Task Creation Procedure** (see `task-creation-batch.md`) with mode `child`, the parent task number, an appropriate name, and the child task description content
@@ -261,6 +268,7 @@ While in plan mode:
     - **Write implementation plans for ALL child tasks** before proceeding:
       - For each child task created, write a plan file to `aiplans/p<parent>/p<parent>_<child>_<name>.md`
       - Use the child plan file naming and metadata header conventions from the **Save Plan to External File** section below
+      - Give each child plan its own `## Files to change` section, following the **File list** rule near the end of this §6.1. The commit below records it as that child's proposed file claims
       - Each plan should leverage the codebase exploration already done during the parent planning phase
       - Plans do not need to go through `EnterPlanMode`/`ExitPlanMode` — write them directly as files since the overall parent plan was already approved
       - **Prior-session leak check (child plans):** if `prior_session.state` is `read`, run `prior-session-context.md` `## Leak check` on every child plan file just written, with this workflow's `task_id` (the parent), before the commit below. Unavailable → the procedure's child-writes branch.
@@ -329,6 +337,12 @@ While in plan mode:
   if neither exists). Steps are name-labeled and cross-referenced from the
   `## Risk` bullets by mitigation name. These two headings are the canonical
   insertion anchors (see `risk-mitigation-followup.md` Part 1 step 3).
+- **File list:** every plan that will be implemented has exactly one `## Files to change` section. The workflow records it as this task's file claims, so tasks running in parallel can see an overlap.
+  - One bullet per file, with the exact repository path in the bullet's first code span: ``- `src/login.py` ``. Write `(new)` after a file that does not exist yet. A trailing `/` claims a whole directory; prefer single files.
+  - Include tests, generated files and docs. `- none` as the only bullet means that nothing changes.
+  - Keep step checklists in another section: a bullet without a code span makes the list malformed.
+  - A parent that only splits into children omits the section. Each child plan carries its own.
+  - Grammar: `aidocs/framework/file_claims.md`.
 - Include a reference to **Step 9 (Post-Implementation)** in the plan for the cleanup, archival, and merge steps
 
 #### End-of-planning terminal step
@@ -365,9 +379,9 @@ When creating child tasks, each task file MUST include detailed context that ena
 
 ## Save Plan to External File
 
-**If running in Claude Code,** execute the **Plan Externalization Procedure** (see `plan-externalization.md`) immediately after `ExitPlanMode` and before proceeding to the Checkpoint. Claude Code's `EnterPlanMode` writes the plan to an internal file at `~/.claude/plans/<random>.md` and `ExitPlanMode` does **not** copy it to `aiplans/` automatically — the procedure file details the externalize helper, output parsing, and error handling. Other code agents write plans directly to `aiplans/` and skip this step.
+**If running in Claude Code,** execute the **Plan Externalization Procedure** (see `plan-externalization.md`) immediately after `ExitPlanMode` and before proceeding to the Checkpoint. Claude Code's `EnterPlanMode` writes the plan to an internal file at `~/.claude/plans/<random>.md` and `ExitPlanMode` does **not** copy it to `aiplans/` automatically — the procedure file details the externalize helper, output parsing, and error handling. Other code agents write plans directly to `aiplans/`: they skip that procedure and follow **Commit a directly written plan** below instead.
 
-**Verify-path append reminder:** If you arrived here via the verify path (profile `"verify"` resolved to `DECISION:VERIFY` / `ASK_STALE → Verify now`, or the interactive "Verify plan" option), after the externalize helper emits `EXTERNALIZED:` / `OVERWRITTEN:` and **before** the plan commit (`plan-externalization.md`), run the plan-verified append step described in §6.1 ("After `ExitPlanMode` on the verify path"). The append modifies the plan file in place so the subsequent commit picks it up in the same commit.
+**Verify-path append reminder:** If you arrived here via the verify path (profile `"verify"` resolved to `DECISION:VERIFY` / `ASK_STALE → Verify now`, or the interactive "Verify plan" option), after the externalize helper emits `EXTERNALIZED:` / `OVERWRITTEN:` and **before** the plan commit (`plan-externalization.md`, or **Commit a directly written plan** below), run the plan-verified append step described in §6.1 ("After `ExitPlanMode` on the verify path"). The append modifies the plan file in place so the subsequent commit picks it up in the same commit.
 
 **Prior-session leak check before the plan commit:** if `prior_session.state` is `read`, once the externalize helper has reported (and after any verify-path append), run `prior-session-context.md` `## Leak check` on the externalized plan file **before** the plan commit, and reword every line it flags. If the check is unavailable, rebuild the digest-derived text from re-verified sources and add a note to the plan, which Step 8 carries into Final Implementation Notes.
 
@@ -443,6 +457,30 @@ directory is not on disk yet — the field comes from `<branch-flags>`'
 header lacks the field means that flag was dropped, not that the task has no
 worktree.
 
+**Commit a directly written plan.** This applies to every agent that does not run
+the Plan Externalization Procedure, and to Claude Code when it wrote the plan
+manually after `NOT_FOUND:no_internal_files` / `no_internal_dir`. Claude Code's
+normal route already commits in `plan-externalization.md`: do not commit twice.
+After the plan is written, and after any verify-path append and leak check, run:
+
+```bash
+./.aitask-scripts/aitask_task_commit.sh -m "ait: Add plan for t<task_id>" aiplans/<plan_file>
+```
+
+Use `Update plan` in the message when the file already existed. Read the result per
+the **outcome contract** in `.agents/skills/ait-git-remote-codex-/SKILL.md`. Run it on **every**
+pass through this section, so a revised plan is committed too. The commit records
+the plan's `## Files to change` list as proposed file claims before the Checkpoint
+asks. A warning about the list on stderr means: fix the list now, before approval.
+
+**When the plan commit reports `NOCHANGE`** (this route or
+`plan-externalization.md`), nothing recorded the claims. Run this; it is best
+effort, so show an error and continue:
+
+```bash
+./.aitask-scripts/aitask_claims.sh declare <task_id>
+```
+
 **Premise-review guard (NON-SKIPPABLE when replanning — verifies the §6.1 Premise evidence review ran):** Applies only when `premise_decision.choice` is `replan`; skip it otherwise. Before proceeding to the Checkpoint, confirm the externalized plan carries the review:
 
 ```bash
@@ -452,6 +490,23 @@ grep -c '^## Premise review' aiplans/<plan_file>
 It must print `1`. This proves the section exists, not that it is complete — before going on, also confirm it has a verdict line for every evidence row of `premise_decision.protocol`. Otherwise the review was skipped or partial: do **not** proceed — re-enter plan mode (`EnterPlanMode`), complete the **Premise evidence review** over the full `premise_decision.protocol`, `ExitPlanMode`, and re-run **Save Plan to External File**.
 
 ## Checkpoint (after plan is saved)
+
+**Approve the file claims (every approving route below, before anything else on
+that route):**
+
+```bash
+./.aitask-scripts/aitask_claims.sh declare <task_id> --approved
+```
+
+This is advisory. On a non-zero exit, or a `malformed` or `partial` state, show the
+line and continue. Never edit the approved plan to fix it: the list changes only
+through "Revise plan". Skip this when `cross_repo_planned` is true.
+
+**When the approval answer binds the plan** (its result has a `manifest` entry for
+the plan file with a `sha256`), append `--expect-plan-sha256 <that value>`. Take the
+value from the answer; never compute it from the file.
+`APPROVAL_SKIPPED:<id>|plan_changed` means that the plan changed after it was
+approved: show it and continue. Without such an entry, run the plain form.
 
 **Integration child:** when `integration_mode` is set, execute `integration-child.md` `## Checkpoint entry` first. It confirms the plan header carries the mode and warns about siblings in flight. **When it sets `integration_renewal=due`, the effective post-plan action below is `ask`, whatever the profile says**, and the user's "Start implementation" or "Approve and stop here" sets it to `approved`.
 
@@ -465,7 +520,7 @@ The effective action is `post_plan_action: start_implementation`.
 
 Then act on the effective value:
 
-- If the effective action is `"start_implementation"`: Display "Profile 'remote': proceeding to implementation". Execute the **Remote Drift Check Procedure** (see `remote-drift-check.md`) with `base_branch`, `output_branch`, `plan_file`, and `active_profile` from context. If the procedure ends the workflow ("Stop and re-verify plan" or "Abort task"), do NOT proceed to Step 7. Then execute the **Parallel-Admission Preflight Procedure** (see `parallel-admission.md`) with `task_id`, `task_num`, `plan_file` and `active_profile`. It never ends the workflow on its own; if the **user** chose to stop or abort there, do NOT proceed to Step 7. Otherwise, skip the interactive AskUserQuestion below and proceed to Step 7.
+- If the effective action is `"start_implementation"`: Display "Profile 'remote': proceeding to implementation". First **approve the file claims** (above). Then execute the **Remote Drift Check Procedure** (see `remote-drift-check.md`) with `base_branch`, `output_branch`, `plan_file`, and `active_profile` from context. If the procedure ends the workflow ("Stop and re-verify plan" or "Abort task"), do NOT proceed to Step 7. Then execute the **Parallel-Admission Preflight Procedure** (see `parallel-admission.md`) with `task_id`, `task_num`, `plan_file` and `active_profile`. It never ends the workflow on its own; if the **user** chose to stop or abort there, do NOT proceed to Step 7. Otherwise, skip the interactive AskUserQuestion below and proceed to Step 7.
 - If the effective action is `"ask"`: show the interactive checkpoint below.
 
 
@@ -479,7 +534,7 @@ Otherwise, use `AskUserQuestion`:
   - "Approve and stop here" (description: "Approve the plan, release the lock, revert task to Ready, and end the workflow — pick it up later in a fresh context")
   - "Abort task" (description: "Stop and revert task status")
 
-If "Start implementation": Execute the **Remote Drift Check Procedure** (see `remote-drift-check.md`) with `base_branch`, `output_branch`, `plan_file`, and `active_profile` from context. If it ends the workflow ("Stop and re-verify plan" or "Abort task"), stop. Then execute the **Parallel-Admission Preflight Procedure** (see `parallel-admission.md`) with `task_id`, `task_num`, `plan_file` and `active_profile`. It never ends the workflow on its own; if the **user** chose to stop or abort there, do NOT proceed to Step 7. If both return, proceed to Step 7.
+If "Start implementation": First **approve the file claims** (above). Then execute the **Remote Drift Check Procedure** (see `remote-drift-check.md`) with `base_branch`, `output_branch`, `plan_file`, and `active_profile` from context. If it ends the workflow ("Stop and re-verify plan" or "Abort task"), stop. Then execute the **Parallel-Admission Preflight Procedure** (see `parallel-admission.md`) with `task_id`, `task_num`, `plan_file` and `active_profile`. It never ends the workflow on its own; if the **user** chose to stop or abort there, do NOT proceed to Step 7. If both return, proceed to Step 7.
 
 If "Revise plan":
 
@@ -487,7 +542,7 @@ If "Revise plan":
 2. **Show the current plan in full.** Read the saved plan file (`aiplans/<plan_file>`) and present its complete content to the user. Do NOT condense it to "main points" or ask which section to change via a fixed multiple-choice list — the user needs the actual plan visible to decide what to revise.
 3. **Find out what to change.** If the user already named a specific modification (in their message or via the `AskUserQuestion` "Other" free-text option), apply it directly. Otherwise, ask the user what they would like to change and accept a free-text answer.
 4. Edit the plan in plan mode to incorporate the requested changes.
-5. `ExitPlanMode`, then re-run **Save Plan to External File** to persist the revised plan, and return to **this Checkpoint** to re-present the approval prompt with the revised plan shown. Repeat the revise loop until the user selects "Start implementation" or "Approve and stop here".
+5. `ExitPlanMode`, then re-run **Save Plan to External File** to persist the revised plan (its plan commit, on whichever route applies, also records the revised file list), and return to **this Checkpoint** to re-present the approval prompt with the revised plan shown. Repeat the revise loop until the user selects "Start implementation" or "Approve and stop here".
 
 Do NOT return to the beginning of Step 6 — that re-triggers the 6.0 existing-plan preference check and, on profiles with `plan_preference: use_current`, skips plan mode entirely and bounces straight back here without ever showing or revising the plan.
 
@@ -499,6 +554,8 @@ proves the lock is held by this session and refuses otherwise. **If it reaches t
 workflow has ended there: do **not** execute the stop sequence below — it would revert the status and release the lock
 another session now holds. Without it the next pick would
 re-prompt with the very evidence this plan just reviewed.
+
+Then **approve the file claims** (above).
 
 Execute the **Approved-Plan Stop Sequence** (see `plan-approved-stop.md`) with `task_id`, `task_num`, `plan_file`, `stop_reason=deferred`, `revert_commit_message="ait: Revert t<task_num> to Ready after plan approval"`, and `closing_message="Plan approved and committed. Task t<task_num> reverted to Ready and marked as having a deferred approved plan (visible in \`ait ls -v\`, listable with \`ait ls --plan-approved\`) — pick it up later with /aitask-pick <task_num> in a fresh context."`
 

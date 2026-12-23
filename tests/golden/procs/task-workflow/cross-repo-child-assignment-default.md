@@ -113,7 +113,9 @@ children), derive its ID from the basename, and record the `label → id` mappin
 write each child's **plan file**: `aiplans/p<parent>/p<parent>_<N>_<name>.md`
 for local children; `aiplans/p<B_parent_id>/...` for cross-repo children
 (written under `<B-root>`). Use the child plan naming + metadata header
-conventions from `planning.md` (Save Plan to External File).
+conventions from `planning.md` (Save Plan to External File), and give each plan its
+own `## Files to change` section, with paths relative to the repository that owns
+the child (`planning.md` §6.1, **File list**).
 
 **Prior-session leak check:** before both commits below, check every local plan
 path and every foreign plan by its absolute path (see above). The foreign push

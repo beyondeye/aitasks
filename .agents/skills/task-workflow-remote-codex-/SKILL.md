@@ -403,9 +403,11 @@ Runs only when `resume_point` (from Step 3 Check 5) is `IMPLEMENT` or `POSTIMPL`
   - In current-branch mode every path here is a no-op and you work on the current branch.
 
 - **Route by `resume_point`:**
-  - **`IMPLEMENT`** → **first run the remote drift check, then** resume at Step 7's **"Follow the approved plan"** block, from its item 1 (prior-session reconciliation).
+  - **`IMPLEMENT`** → **first run the remote drift check (re-stamping the file claims just before it), then** resume at Step 7's **"Follow the approved plan"** block, from its item 1 (prior-session reconciliation).
 
     **Integration child — before the drift check.** With `integration_mode` set, execute `integration-child.md` `## Sibling-concurrency warning` before anything else on this route. It may return to the Checkpoint for a renewed approval instead of coming back here.
+
+    **Re-stamp the file claims (re-entry).** Run `./.aitask-scripts/aitask_claims.sh restamp <task_id>`. It reads the plan's `## Files to change` list again, before the checks below use it. Advisory: continue on `RESTAMPED:…|approved|…`, on `RESTAMPED:…|unverified|…` and on an error, and show an error. `unverified` is normal outside Codex; a plan that has not changed keeps its earlier approval.
 
     **Remote drift check (re-entry).** Execute the **Remote Drift Check Procedure** (see `remote-drift-check.md`) with `base_branch` (from the branch-resolution step above), `plan_file`, `task_id`, `task_num` and `active_profile`. Pass **no** `output_branch` value of your own — the procedure re-derives it from the same plan header, which is what keeps the base and output passes on one rule. A resumed task's plan is by construction the *oldest* relative to `origin/<base>` and `origin/<output>`, so this is the path that most needs the check, and it was previously the only path that never got it (t1380 Defect 2). If the procedure ends the workflow ("Stop and re-verify plan" or "Abort task"), **stop** — do not resume implementation.
 
@@ -671,6 +673,7 @@ so a resumed session consumes the marker with no extra wiring.
 
 1. **Prior-session reconciliation:** if `prior_session.state` is `read` and `prior_session_reconciled` is not set, execute `prior-session-context.md` `## Implement reconciliation` before changing any code (its reconciliation table is a required, visible output: show it in your reply before the first code change; a summary sentence does not replace it). Otherwise this item is a no-op.
 2. Follow the approved plan, working in the directory specified in the plan metadata.
+3. **A file the plan does not list:** before editing a file that the plan's `## Files to change` list does not cover, run `./.aitask-scripts/aitask_claims.sh add <task_id> <path>...`. Never edit the list itself: that would void the plan approval. If the command refuses (for example `widens_plan_entry`), show the line and continue.
 
 Update the external plan file as you progress:
 - Mark steps as completed
@@ -735,6 +738,7 @@ After implementation is complete, the user MUST be given the opportunity to revi
       ## Final Implementation Notes
       - **Actual work done:** <summary of what was actually implemented vs what was originally planned>
       - **Deviations from plan:** <any changes from the original approach and why>
+      - **Files added during implementation:** <paths added with `ait claims add`, or None>
       - **Issues encountered:** <problems found during implementation and how they were resolved>
       - **Key decisions:** <technical decisions made during implementation>
       - **Upstream defects identified:** Did diagnosis surface a separate, pre-existing bug in a different script/helper/module — whether or not it *caused* the current symptom? Anything you noticed about another piece of code that is broken or wrong belongs here, including defects that are out of scope for the current task or "possibly worth a separate issue". List each defect as a bullet of the form `path/to/file.ext:LINE — short summary` (e.g. `aitask_brainstorm_delete.sh:109-111 — worktree-prune ordering bug leaves stale crew-brainstorm-<N> branch`). Write `None` (verbatim) only if no related defect was identified — this subsection is read by Step 8b. Do not list style/lint cleanups, refactor opportunities, test gaps (those go through `/aitask-qa`), or unrelated TODOs.

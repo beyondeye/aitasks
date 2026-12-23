@@ -13,6 +13,8 @@
 #   aitask_premise_stale.sh advance <task_file> --checked <sha> --fingerprint <fp>
 #                                   --owner <email> [--remove-ref <path>]...
 #   aitask_premise_stale.sh owner <task_file> --owner <email>
+#   aitask_premise_stale.sh abort-check <task_file> --owner <email>
+#                                   [--after-revert [--confirmed-record <record>]]
 #
 # CWD CONTRACT: run from inside the CODE repository (the framework's `ait`
 # convention). The repo root is `git rev-parse --show-toplevel` from the cwd --
@@ -132,6 +134,8 @@ Usage:
   aitask_premise_stale.sh advance <task_file> --checked <sha> --fingerprint <fp>
                                   --owner <email> [--remove-ref <path>]...
   aitask_premise_stale.sh owner <task_file> --owner <email>
+  aitask_premise_stale.sh abort-check <task_file> --owner <email>
+                                  [--after-revert [--confirmed-record <record>]]
 EOF
 }
 
@@ -692,10 +696,16 @@ _resolve_active_task() {
         || die "$verb: '$task_file' is not the active task file for t${_ACTIVE_ID} ('$_ACTIVE_PATH') -- refusing to check one file and write another"
 }
 
-# _owner_proof <task_id> <owner> -> prints exactly one of
+# _owner_proof <task_id> <owner> [<locks_ref>] -> prints exactly one of
 #   OK
 #   not_owner|<detail>            the lock is held by someone else, or by nobody
 #   owner_unverifiable|<detail>   the holding session cannot be proven
+# With a third argument (abort-check only; it may be empty) the last one is
+#   owner_unverifiable|<record>|<detail>
+# where <record> identifies the lock that was read: the git blob id of the whole
+# lock record. A lock without a session anchor adds <locks_ref>, the lock-branch
+# commit of the caller's snapshot, because two such locks taken within a minute
+# have the same contents. Without a usable <locks_ref>, <record> is then empty.
 #
 # OWNERSHIP, proven rather than assumed. The answer being applied was given
 # before the claim, and a session that lost or never got the task (a lock error
@@ -706,8 +716,8 @@ _resolve_active_task() {
 # token + token kind) must pass lock_anchor_is_self -- the test the lock's own
 # acquire gate uses. Either side unresolvable is "unverifiable", never a pass.
 _owner_proof() {
-    local task_id="$1" owner="$2"
-    local lock_out lock_rc=0 locked_by locked_host this_host
+    local task_id="$1" owner="$2" with_record="${3+yes}" locks_ref="${3:-}"
+    local lock_out lock_rc=0 locked_by locked_host this_host record=""
     lock_out=$("$SCRIPT_DIR/aitask_lock.sh" --check "$task_id" 2>/dev/null) || lock_rc=$?
     if [[ $lock_rc -ne 0 ]]; then
         echo "not_owner|no lock held on t${task_id}"
@@ -724,15 +734,24 @@ _owner_proof() {
     lpid=$(printf '%s\n' "$lock_out" | sed -n 's/^pid: *//p' | head -n1)
     lstart=$(printf '%s\n' "$lock_out" | sed -n 's/^pid_starttime: *//p' | head -n1)
     lkind=$(printf '%s\n' "$lock_out" | sed -n 's/^pid_starttime_kind: *//p' | head -n1)
+    if [[ -n "$with_record" ]]; then
+        if [[ "$lpid" =~ ^[0-9]+$ ]] && (( 10#$lpid > 0 )); then
+            record="$(printf '%s\n' "$lock_out" | git hash-object --stdin 2>/dev/null || true)"
+        elif [[ "$locks_ref" =~ ^[0-9a-f]{40,64}$ ]]; then
+            record="$(printf '%s\nlocks_ref: %s\n' "$lock_out" "$locks_ref" \
+                | git hash-object --stdin 2>/dev/null || true)"
+        fi
+        record+="|"
+    fi
     # shellcheck source=lib/pid_anchor.sh
     source "$SCRIPT_DIR/lib/pid_anchor.sh"
     self_pid=$(get_session_anchor_pid 2>/dev/null || true)
     if [[ ! "$self_pid" =~ ^[0-9]+$ ]]; then
-        echo "owner_unverifiable|this session has no resolvable anchor (run inside the agent's tmux pane, or set AIT_AGENT_PID)"
+        echo "owner_unverifiable|${record}this session has no resolvable anchor (run inside the agent's tmux pane, or set AIT_AGENT_PID)"
         return 0
     fi
     if [[ ! "$lpid" =~ ^[0-9]+$ ]]; then
-        echo "owner_unverifiable|the lock on t${task_id} records no session anchor"
+        echo "owner_unverifiable|${record}the lock on t${task_id} records no session anchor"
         return 0
     fi
     if ! lock_anchor_is_self "$lpid" "${lstart:--}" "${lkind:-proc}"; then
@@ -768,6 +787,118 @@ cmd_owner() {
         not_owner\|*)          echo "NOT_OWNER:${proof#not_owner|}" ;;
         owner_unverifiable\|*) echo "OWNER_UNVERIFIABLE:${proof#owner_unverifiable|}" ;;
         *)                     echo "OWNER_UNVERIFIABLE:unexpected proof result" ;;
+    esac
+}
+
+# --- abort-check <task_file> --owner <email> [--after-revert [--confirmed-record <record>]] ---
+#
+# May the Task Abort Procedure revert, clean up and unlock this task? Read-only.
+# `owner` alone cannot answer: its lock lookup reports a failed fetch as "no lock
+# held". This verb asks the lock snapshot first, which tells an outage from an
+# absence, and then runs the same proof. Prints exactly one of
+#   ABORT_OWNED                  this session holds the lock
+#   ABORT_LOCKLESS               no lock on the task, and the task is still ours
+#                                (or the project has no locks): nothing to release
+#   ABORT_FOREIGN:<detail>       another holder, or the task was handed on
+#   ABORT_UNVERIFIABLE:<record>|<detail>
+#                                <email>'s lock on this host, session unprovable.
+#                                <record> identifies the lock that was read
+#   ABORT_CONFIRMED              the same, and the lock is still <record>
+#   ABORT_UNAVAILABLE:<detail>   the evidence cannot be read, or contradicts itself
+# Exit 0 for every content state, dies on CLI misuse.
+#
+# --after-revert is the re-check once the abort has reverted the task itself, so
+# the status and assignee are not consulted. An empty <email> is allowed (a claim
+# without one is possible) and never hides a holder: the lock's own email is then
+# used, so host and session decide.
+#
+# --confirmed-record carries the <record> the user's explicit "abort anyway" was
+# about. That answer covers one lock, not whichever lock the task has later: an
+# aborting session without an anchor could not tell a new holder from itself. For
+# a lock without an anchor, any lock taken or released in the project since then
+# voids the answer. That is deliberate: it keeps too much rather than too little.
+cmd_abort_check() {
+    local task_file="" owner="" owner_set=false after_revert=false confirmed=""
+    [[ $# -gt 0 ]] || die "abort-check requires <task_file>"
+    task_file="$1"; shift
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --owner) [[ $# -ge 2 ]] || die "--owner requires an email"
+                     owner="$2"; owner_set=true; shift 2 ;;
+            --after-revert) after_revert=true; shift ;;
+            --confirmed-record)
+                     [[ $# -ge 2 && "$2" =~ ^[0-9a-f]{40,64}$ ]] \
+                         || die "--confirmed-record requires the record an ABORT_UNVERIFIABLE line printed"
+                     confirmed="$2"; shift 2 ;;
+            *)       die "abort-check: unknown argument: $1" ;;
+        esac
+    done
+    [[ -f "$task_file" ]] || die "task file not found: $task_file"
+    $owner_set || die "--owner <email> is required (it may be empty)"
+    [[ -z "$confirmed" ]] || $after_revert || die "--confirmed-record needs --after-revert"
+    _resolve_active_task "$task_file" abort-check
+
+    local snapshot
+    snapshot=$("$SCRIPT_DIR/aitask_lock.sh" --list --batch 2>/dev/null) || snapshot=""
+    # LOCKS_UNAVAILABLE can follow LOCKS_OK (an unreadable record), so it wins.
+    case $'\n'"$snapshot"$'\n' in
+        *$'\nLOCKS_UNAVAILABLE\n'*)
+            echo "ABORT_UNAVAILABLE:the task locks could not be read"; return 0 ;;
+        *$'\nLOCKS_UNINITIALIZED\n'*)
+            echo "ABORT_LOCKLESS"; return 0 ;;
+        *$'\nLOCKS_OK\n'*) : ;;
+        *)  echo "ABORT_UNAVAILABLE:the task locks could not be read"; return 0 ;;
+    esac
+
+    local lock_line lock_email="" locks_ref proof
+    locks_ref=$(printf '%s\n' "$snapshot" | sed -n 's/^LOCKS_REF://p' | head -n1)
+    lock_line=$(printf '%s\n' "$snapshot" \
+        | awk -F'|' -v k="LOCK:$_ACTIVE_ID" '$1 == k { print; exit }')
+    if [[ -n "$lock_line" ]]; then
+        lock_email="${lock_line#*|}"
+        lock_email="${lock_email%%|*}"
+    fi
+    proof=$(_owner_proof "$_ACTIVE_ID" "${owner:-$lock_email}" "$locks_ref")
+
+    if [[ -z "$lock_line" ]]; then
+        if [[ "$proof" != "not_owner|no lock held"* ]]; then
+            echo "ABORT_UNAVAILABLE:a lock on t${_ACTIVE_ID} appeared while it was being checked"
+            return 0
+        fi
+        if $after_revert; then
+            echo "ABORT_LOCKLESS"
+            return 0
+        fi
+        local status assignee
+        status=$(read_yaml_field "$_ACTIVE_PATH" status)
+        assignee=$(read_yaml_field "$_ACTIVE_PATH" assigned_to)
+        if [[ "$status" == "Implementing" && "$assignee" == "$owner" ]]; then
+            echo "ABORT_LOCKLESS"
+        elif [[ -z "$owner" && "$status" == "Implementing" ]]; then
+            echo "ABORT_UNAVAILABLE:assigned to ${assignee}, and this session has no email to compare"
+        else
+            echo "ABORT_FOREIGN:t${_ACTIVE_ID} is now ${status:-without a status}, assigned to ${assignee:-nobody}"
+        fi
+        return 0
+    fi
+
+    case "$proof" in
+        OK) echo "ABORT_OWNED" ;;
+        "not_owner|no lock held"*)
+            echo "ABORT_UNAVAILABLE:the lock on t${_ACTIVE_ID} was listed but could not be read" ;;
+        not_owner\|*) echo "ABORT_FOREIGN:${proof#not_owner|}" ;;
+        owner_unverifiable\|*)
+            proof="${proof#owner_unverifiable|}"
+            if [[ -z "${proof%%|*}" ]]; then
+                echo "ABORT_UNAVAILABLE:the lock on t${_ACTIVE_ID} could not be identified"
+            elif [[ -n "$owner" && "${proof%%|*}" == "$confirmed" ]]; then
+                echo "ABORT_CONFIRMED"
+            elif [[ -n "$owner" ]]; then
+                echo "ABORT_UNVERIFIABLE:${proof}"
+            else
+                echo "ABORT_UNAVAILABLE:held by ${lock_email}, and this session has no email to compare"
+            fi ;;
+        *) echo "ABORT_UNAVAILABLE:unexpected proof result" ;;
     esac
 }
 
@@ -950,6 +1081,7 @@ case "$cmd" in
     check)          cmd_check "$@" ;;
     advance)        cmd_advance "$@" ;;
     owner)          cmd_owner "$@" ;;
+    abort-check)    cmd_abort_check "$@" ;;
     help|-h|--help) usage ;;
     "")             usage >&2; die "missing subcommand" ;;
     *)              die "Unknown subcommand: $cmd" ;;

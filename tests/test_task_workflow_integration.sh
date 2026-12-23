@@ -1086,9 +1086,9 @@ def rounds(t, want):
 
 def abort(t):
     return (ordered(t, "repair-state <task_id>", "set `integration_abort=teardown`", "`## Abort guard`",
-                    "**Ask about plan file", "Lock Release Procedure", "--status") and
+                    "**Ask about plan file", "--status") and
             ordered(t, "only when `integration_abort` is `teardown` **and**", "`## Abort scope`", "An earlier `keep` is final",
-                    "**Cleanup worktree/branch"))
+                    "**Cleanup worktree/branch", "Lock Release Procedure"))
 
 def scope(t):
     return (ordered(section(t, "Abort guard"), "### Decide the scope", "set `integration_abort`", "the abort continues") and

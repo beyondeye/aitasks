@@ -11,7 +11,44 @@ is free.
 
 - Code: `.aitask-scripts/lib/file_claims.py`, wrapper `.aitask-scripts/aitask_claims.sh`
   (`ait claims`).
-- Tests: `tests/test_file_claims.py`, `tests/test_claims_cli.sh`.
+- Tests: `tests/test_file_claims.py`, `tests/test_claims_cli.sh`,
+  `tests/test_claims_workflow.sh` (the writers below).
+
+## Who writes declarations
+
+| Writer | Call | When |
+| --- | --- | --- |
+| `aitask_task_commit.sh` | `declare <id>` | After a commit that carried an active plan file: the first save, every revision and every progress commit |
+| `planning.md`, plan save | `declare <id>` | The plan commit reported `NOCHANGE`, so the hook did not run |
+| `planning.md`, Checkpoint | `declare <id> --approved` | First action of every approving route |
+| `SKILL.md`, Re-entry Routing | `restamp <id>` | A resumed task, before its drift check |
+| `SKILL.md`, Step 7 | `add <id> <path>` | Before editing a file the list does not cover |
+| `task-abort.md` | `clear <id>` | After the abort's commit, once ownership is proven again and before the lock is released |
+| `aitask_archive.sh` | `clear <id>` | Parent, child, parent archived with its last child, folded task |
+
+- The commit hook never grants approval, never changes the commit helper's
+  stdout or exit status, and shares one 10 s budget with the commit, because
+  `lib/task_commit.py` bounds the whole helper at 15 s. That caller also accepts
+  a `COMMITTED:` line printed before its timeout. A rejected list, a failed
+  declaration and a plan the budget left out are named on stderr.
+- An abort clears after its commit because that commit names the plan file: the
+  hook would otherwise re-create the claim. It keeps the task lock through the
+  clear and the worktree cleanup, so an ordinary claim is refused until then. A
+  forced takeover, or a reclaim by the same user from another host, is not.
+- `aitask_premise_stale.sh abort-check` is asked before the abort writes
+  anything, after its commit (before the clear and the cleanup), and before the
+  release when the session holds the lock. When ownership is lost or cannot be
+  read after the commit, the claim and the worktree are kept. The user's explicit
+  "abort anyway" for an unprovable session covers only the lock it was given for
+  (`--confirmed-record`): a changed or unreadable lock voids it. A lock without a
+  session anchor is identified by its record and the lock-branch commit, so any
+  lock taken or released in the project voids the answer too. No check is atomic
+  with the step after it: a takeover between the second check and the clear or the
+  cleanup still loses its declaration and the uncommitted files in the checkout.
+- "Approve and stop here" keeps the claim. The released lock takes the task out
+  of the scan.
+- `aitask-pickrem` and `aitask-pickweb` have no Checkpoint and never stamp an
+  approval, so their tasks read `unknown`.
 
 ## The list in a plan
 
@@ -127,8 +164,8 @@ records here through `update_json`. The contract they can rely on:
 - Cleanup touches declarations only. `clear` removes `declared.json` under its
   own lock and nothing else. Other records, their locks and the directory stay,
   even when one of them is corrupt or locked. Nothing in the framework deletes
-  `.aitask-gates/<id>/`. The archive step that t1343_2 adds removes
-  `declared.json` only.
+  `.aitask-gates/<id>/`. The archive step removes `declared.json`
+  only.
 - Record kinds stay apart. `claims_for_path` returns declaration rows only. A
   feature that adds its own record kind adds its own path lookup on top of
   `list_records`. One kind never raises, lowers or hides another.
@@ -171,6 +208,13 @@ digested.
 - `declare <id> --approved`: every plan entry becomes `approved`, and
   `approved_at` and `approved_plan_digest` are set from the same buffer. This is
   the only step that turns a runtime entry into `origin: plan`.
+- `declare <id> --approved --expect-plan-sha256 <hex>`: binds the approval to
+  the bytes the user approved. An attended question result carries the plan's raw
+  SHA-256 in its `manifest`, and the Checkpoint passes that value. It is compared
+  with the one buffer that is then declared. On a mismatch the call is a plain
+  `declare`, followed by `APPROVAL_SKIPPED:<id>|plan_changed` (exit 0). A value
+  that is not 64 lowercase hex digits, or the option without `--approved`,
+  exits 2. It consumes no receipt and opens no question store.
 - When a runtime entry and the plan list the same path with different kinds
   (file and subtree), every `declare`, approved or not, and so `restamp`, is
   refused with `CLAIMS_ERROR:kind_conflict:<path>` (exit 1) and the record is
@@ -418,8 +462,12 @@ lines.
 
 ## Limits
 
-- The signal starts mostly `unknown`. Plans written before this feature have no
-  list, and one undeclared live peer is enough to prevent `clear`.
+- The signal starts mostly `unknown`. A task with no declaration reads `unknown`,
+  and one undeclared live peer is enough to prevent `clear`.
+- An approved but incomplete list can read `clear` over a real overlap. Task A's
+  approved list is `src/a.py` and task B's is `src/b.py`. A then edits `src/b.py`
+  too, without `ait claims add`. Both keep reading `clear`: the scan reads
+  declarations only, and does not consult observed edits.
 - The scan shows what tasks intend to edit. A file edited without the list or
   `add` stays invisible to it. `ait who-edits` can show such an edit for one
   file, where the opt-in hook is installed.

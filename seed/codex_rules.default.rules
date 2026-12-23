@@ -70,6 +70,7 @@ prefix_rule(pattern = ["./.aitask-scripts/aitask_merge_task.sh"], decision = "al
 prefix_rule(pattern = ["./.aitask-scripts/aitask_opencode_models.sh"], decision = "allow", justification = "Aitasks helper script")
 prefix_rule(pattern = ["./.aitask-scripts/aitask_pick_own.sh"], decision = "allow", justification = "Aitasks helper script")
 prefix_rule(pattern = ["./.aitask-scripts/aitask_plain_words.sh"], decision = "allow", justification = "Aitasks helper script")
+prefix_rule(pattern = ["./.aitask-scripts/aitask_claims.sh"], decision = "allow", justification = "Aitasks helper script")
 prefix_rule(pattern = ["./.aitask-scripts/aitask_plan_externalize.sh"], decision = "allow", justification = "Aitasks helper script")
 prefix_rule(pattern = ["./.aitask-scripts/aitask_plan_verified.sh"], decision = "allow", justification = "Aitasks helper script")
 prefix_rule(pattern = ["./.aitask-scripts/aitask_pr_close.sh"], decision = "allow", justification = "Aitasks helper script")

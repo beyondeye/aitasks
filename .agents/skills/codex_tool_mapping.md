@@ -208,6 +208,10 @@ accepted:
   The script claims the receipt for `t<task_id>:<gate>`, records the gate and
   acknowledges the claim. Do not call `aitask_question_consume` for any of
   the three gates yourself.
+- **The file-claims stamp.** The plan answer's `manifest` has an entry for the
+  plan file with its `sha256`. At the Checkpoint, pass that value on:
+  `./.aitask-scripts/aitask_claims.sh declare <task_id> --approved --expect-plan-sha256 <sha256>`.
+  Take it from the answer, never from the file. This consumes no receipt.
 - **The review commit.** Do not run `git commit` for the reviewed change.
   Write the commit message to a file and run `commit-approved`. **When the
   profile sets `doc_review: true`** (the Step 8 you follow then has a

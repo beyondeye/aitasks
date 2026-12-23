@@ -22,6 +22,11 @@ aitasks takes and releases both locks on its own. You do not need to do anything
 with them; [`ait lock`]({{< relref "/docs/commands/lock" >}}) shows the task
 locks when you want to look, or when a task seems stuck.
 
+Neither lock covers single files. A task's
+[plan]({{< relref "/docs/concepts/plans" >}}), the agent's description of how it
+will do the task, lists the files the agent intends to edit. That list locks
+nothing and stops no agent.
+
 ## Why it exists
 
 Without the task lock, two agents could start the same task at once and produce
@@ -58,6 +63,7 @@ shows how to clear a stuck merge mutex.
 - [Git branching model]({{< relref "/docs/concepts/git-branching-model" >}}) — the branch the task locks live on
 - [`ait lock`]({{< relref "/docs/commands/lock" >}}) — inspect and manage task locks, what a lock records, and what happens when a pick meets a held lock
 - [Merge mutex]({{< relref "/docs/development/merge-mutex" >}}) — what the merge mutex serializes, queueing, the session anchor, and recovering a stuck one
+- [`ait claims`]({{< relref "/docs/commands/claims" >}}) — shows when two running tasks intend to edit the same file
 - [`ait note`]({{< relref "/docs/commands/note" >}}) — sends a note to a task, and to the agent working on it
 - [Workflows: Crash Recovery]({{< relref "/docs/workflows/crash-recovery" >}}) — reclaim a task whose prior agent crashed mid-implementation
 - [Workflows: Parallel development]({{< relref "/docs/workflows/parallel-development" >}}) — how both locks fit into running several tasks at once

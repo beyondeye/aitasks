@@ -1592,6 +1592,30 @@ def restamp(root, task_id, approval_line, questions_project, questions_state):
     return ok, detail
 
 
+_SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def declare_expected(root, task_id, expected_sha256):
+    """An approved ``declare`` bound to the plan bytes the user approved.
+
+    ``expected_sha256`` is the raw SHA-256 the attended approval recorded for the
+    plan file. The plan is read once: the buffer that is compared is the one that
+    is declared. A plan that changed since is declared without any approval.
+    Returns ``(record, approved)``.
+    """
+    _check_task_id(task_id)
+    if not _SHA256_RE.match(expected_sha256):
+        raise ClaimsUsage("bad_plan_sha256")
+    plan_path = _plan_for(root, task_id)
+    try:
+        with open(plan_path, "rb") as fh:
+            buf = fh.read()
+    except OSError:
+        raise ClaimsUsage("plan_unreadable")
+    ok = hashlib.sha256(buf).hexdigest() == expected_sha256
+    return declare(root, task_id, approved=ok, plan_bytes=buf, plan_path=plan_path), ok
+
+
 # --- CLI ------------------------------------------------------------------------------
 
 
@@ -1608,6 +1632,7 @@ def _parse_args(argv):
     d = sub.add_parser("declare")
     d.add_argument("task")
     d.add_argument("--approved", action="store_true")
+    d.add_argument("--expect-plan-sha256")
     a = sub.add_parser("add")
     a.add_argument("task")
     a.add_argument("paths", nargs="+")
@@ -1633,6 +1658,8 @@ def _parse_args(argv):
         raise ClaimsUsage("usage") if exc.code else exc
     if not opts.verb:
         raise ClaimsUsage("no_verb")
+    if opts.verb == "declare" and opts.expect_plan_sha256 is not None and not opts.approved:
+        raise ClaimsUsage("expect_plan_sha256_needs_approved")
     if opts.verb == "scan":
         if opts.max_age is not None and not (math.isfinite(opts.max_age) and opts.max_age > 0):
             raise ClaimsUsage("bad_max_age")
@@ -1649,8 +1676,14 @@ def main(argv=None):
         opts = _parse_args(argv)
         root = opts.root or resolve_root(".")
         if opts.verb == "declare":
-            rec = declare(root, opts.task, approved=opts.approved)
+            matched = True
+            if opts.expect_plan_sha256 is not None:
+                rec, matched = declare_expected(root, opts.task, opts.expect_plan_sha256)
+            else:
+                rec = declare(root, opts.task, approved=opts.approved)
             print("DECLARED:%s|%s|%d|%d" % ((opts.task, rec["state"]) + _counts(rec)))
+            if not matched:
+                print("APPROVAL_SKIPPED:%s|plan_changed" % opts.task)
         elif opts.verb == "add":
             for p in add(root, opts.task, opts.paths):
                 print("ADDED:%s|%s" % (opts.task, encode_path(p)))
