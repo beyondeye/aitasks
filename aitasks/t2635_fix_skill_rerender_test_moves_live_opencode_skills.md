@@ -1,0 +1,29 @@
+---
+priority: medium
+effort: medium
+depends: []
+issue_type: bug
+status: Ready
+labels: [tests]
+gates: [risk_evaluated]
+anchor: 600
+followup_kind: upstream_defect
+created_at: 2026-12-23 17:46
+updated_at: 2026-12-23 17:46
+---
+
+## Origin
+
+Spawned from t2615 during Step 8b review.
+
+## Upstream defect
+
+- `tests/test_skill_rerender.sh:131 — moves the live .opencode/skills directory away during a test (and writes _t777_20_test_* fixtures live), so suites beside it see no OpenCode skills and a killed run leaves the checkout without them`
+
+## Diagnostic context
+
+Lines 131-142 rename `.opencode/skills` to `.opencode/skills.bak_t77720` in the project checkout, run a case, and rename it back. The EXIT trap restores it, but `kill -9` skips the trap. During the window, `aitask_skill_verify.sh` reports missing OpenCode stubs, and OpenCode sessions in this checkout have no skills. The suite also writes `_t777_20_test_*` fixture skills into the live trees.
+
+## Suggested fix
+
+Run the suite in a scratch checkout, as `tests/test_skill_verify.sh` does since t2615, so the rename and the fixtures happen in the copy. Then drop `_t777_20_test_` from `FOREIGN_FIXTURE_PREFIXES` in that suite.
