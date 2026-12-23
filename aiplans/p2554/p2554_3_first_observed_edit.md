@@ -262,3 +262,67 @@ Follow task-workflow **Step 9 (Post-Implementation)** for gates, cleanup and arc
 
 ### Planned mitigations
 - timing: pre-phase | name: characterize_hook_merge | type: test | priority: high | effort: low | inline_risk: low | added_complexity: low | addresses: edit capture and the session hook share one settings file | desc: Prove session-hook install and status are unaffected by edit capture
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-22)
+
+Seven forwarded concerns, each checked against the code first. All were valid.
+
+1. **Settings race: fixed.** Install and removal go through `lib/registry_cas.sh`: up to 3 attempts, then refusal with nothing written. Interleaved updates are tested in both directions.
+2. **Live harness isolation: fixed within the requested scope.** Setup gets a scratch HOME without `AITASKS_HOME` and runs inside the guard. `who_edits` prints SKIP and starts nothing. The wider repair is t2611, which t2554_4 now depends on.
+3. **Unquoted project path: fixed.** The shipped entry quotes `$CLAUDE_PROJECT_DIR`. The installed command is run in a project whose path has a space.
+4. **Names judged without the session: fixed.** `judge_rows` compares session, edit order and path. All 24 saved rows were judged again against the sessions' own transcripts: no wrong name.
+5. **Impossible dates: fixed.** Such a record is a gap, stays on disk and hides no other record.
+6. **Task guessed from a folder name: fixed.** Only the framework's resolvers name a worktree's task. Otherwise the row shows `?`.
+7. **Second Git record ignored: fixed.** A staged deletion with the file still present is shown as such.
+
+**Added by the user:** the full `ait setup` asks "Enable edit capture for ait who-edits? [y/N]" right after the session hook question. The default is No, also without a terminal. This replaces the plan's rule that a plain setup never asks.
+
+### Change Request 2 (2026-12-22)
+
+Four forwarded concerns, all valid.
+
+1. **Live parser dropped parent-task rows: fixed.** Every task number and level is now kept and judged. The 24 saved rows were judged again.
+2. **Installed but `disableAllHooks` set: fixed.** Install says that nothing is recorded yet, from the prompt and from the flag. The policy itself is not changed.
+3. **Setup suite inherited `AITASKS_HOME`: fixed.** It is unset beside the scratch HOME.
+4. **Ignored copy after `git rm --cached`:** deferred to t2612, as the concern proposed.
+
+### Change Request 3 (2026-12-23)
+
+**Record validation checked types, not contents: valid, fixed.** An unpaired surrogate in the session and a NUL in the process start crashed the lookup, and records with an unsupported agent or tool were shown as Claude Code edits. Now only values that `capture` can write pass: agent, tool, printable session and host, and a process with a sane id and numeric start time. Anything else is a gap beside the healthy rows, and the file is left alone. The writer applies the same check before it stores. Tested with the real liveness probe, and through the real command with and without `--fetch`.
+
+### Change Request 4 (2026-12-23)
+
+**Storing an edit validates the record twice: valid, no code change.** The cost only matters for sessions with thousands of edited paths. Deferred to its own follow-up task, as the concern proposed.
+
+## Final Implementation Notes
+
+- **Actual work done:** An opt-in Claude Code `PostToolUse` hook records each finished `Edit` and `Write` in the claim store. `ait who-edits [--fetch] -- <path>` shows observed edits, plan declarations, Git state and possible merge overlap, each separately. Setup has three standalone flags and one question with the default No. Docs: `who-edits.md` (new), `setup-install.md`, `_index.md`, `file_claims.md` ("Observed edits"), `edit_hook_feasibility.md` ("What was built").
+- **Deviations from plan:**
+  - The full `ait setup` asks about edit capture. The user added this at review; the plan said it never asks.
+  - `tests/data/edit_hooks/README.md` was not in the file list. It now names the harness's known gap.
+  - Settings are written through `lib/registry_cas.sh`, not `ait_atomic_write_text` alone.
+  - The live check used 6 of 10 turns and stopped at a guard finding.
+  - The inspection also reads `.claude/settings.local.json`, because a second copy there would run too.
+- **Issues encountered:**
+  - The third live run wrote a scratch-project record into the real `~/.claude.json`, without a trust grant. The likely cause is a cover lost when another session replaces that file; that run was not traced. `who_edits` is switched off until t2611 is done. The record was left in place.
+  - An early version of `test_who_edits.sh` ran the lock script from the real repository. A check right afterwards showed no lock and no commit from it on the real lock branch. The test now works inside its scratch folder only.
+  - `file_claims.md` and `commands/_index.md` also held uncommitted edits of t1343_2. Only this task's hunks were committed.
+- **Key decisions:**
+  - A session record alone never names a task. `confirmed` needs the fetched lock history, the stored lock and the session record to agree.
+  - Only an entry equal to the shipped one is owned. Anything else that names the script is refused with its position.
+  - A callback that Claude Code itself repeats gets a new time and is not recognized. No call ledger was added.
+  - A record passes only with values that `capture` can write, and the writer applies the same check.
+- **Measured:** Claude Code 2.1.354, small model, 3 runs with 24 displayed rows: no wrong name, 12 callbacks with 12 different ids. Before a task switch 5 of 6 edits were `confirmed` with `--fetch`; after it 6 of 6 were `probably`. Hook cost p50/p95: 156/175 ms in the main checkout, 204/243 ms in a task worktree.
+- **Not tested or not supported:** the quoted hook command in a live session, headless sessions live, macOS (edits are listed without a task), a Claude Code started through node or npm, shell edits, Codex, OpenCode, larger models. A lock change in the same second as an edit keeps the name at `probably`.
+- **Test results:** the task's own suites and the regressions pass on a clean copy of the commit. `test_setup_failopen_probes.sh` has one failure and `test_frozen_agents_acceptance.sh` times out, both on unmodified HEAD too. The second therefore says nothing about freeze and restore.
+- **Documentation review:** `who-edits.md`, `setup-install.md`: level ok, prose ok, reader not-run(not-beginner), claims ok. `_index.md`: level ok, prose ok, reader not-run(untagged), claims ok. `file_claims.md`, `edit_hook_feasibility.md`: prose ok, reader not-run(untagged), claims ok, one level finding each (no `depth`), left as it is because contributor pages carry no frontmatter.
+- **Upstream defects identified:**
+  - `seed/claude_settings.hooks.json:9 — the session hook command does not quote $CLAUDE_PROJECT_DIR, so the hook cannot run in a project whose path has a space`
+  - `.aitask-scripts/aitask_setup.sh:4051 — merge_claude_hooks reads, merges and replaces .claude/settings.json without checking for a change in between, so a concurrent write is lost`
+  - `.aitask-scripts/aitask_setup.sh (snapshot_pre_setup_dirty) — the _ait_list_framework_changes call has no unverified: tag, so tests/test_setup_failopen_probes.sh fails on HEAD`
+- **Notes for sibling tasks:**
+  - t2554_4: do t2611 first (it is in `depends`). `judge_rows` in `edit_hook_live.py` judges names per session, edit and path. Measure how often `probably` is still useful.
+  - t2554_5: a second agent needs its name in `AGENT`/`TOOLS`, `_agent_kind`, `record_problem` and the lookup text, which assume Claude Code today. Codex needs patch headers parsed for paths.
+  - Follow-ups: t2611 (harness cover), t2612 (ignored copy after `git rm --cached`), t2619 (validate only the new entry).
