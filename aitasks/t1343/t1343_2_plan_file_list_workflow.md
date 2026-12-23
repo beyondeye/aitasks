@@ -134,3 +134,5 @@ Note that `restamp` is specified here but implemented in `lib/file_claims.py`; i
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-22T17:04:32Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-23T11:29:12Z status=pass attempt=1 type=human
