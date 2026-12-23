@@ -3,12 +3,13 @@ priority: high
 effort: medium
 depends: [t1343_1]
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [aitask_monitormini]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 1343
 created_at: 2026-12-18 12:45
-updated_at: 2026-12-18 12:45
+updated_at: 2026-12-23 18:44
 ---
 
 ## Context
