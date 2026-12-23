@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
@@ -37,3 +39,5 @@ Quote the variable in the seed. Projects that already have the unquoted entry ne
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-23T14:33:39Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-23T14:34:24Z status=pass attempt=1 type=human
