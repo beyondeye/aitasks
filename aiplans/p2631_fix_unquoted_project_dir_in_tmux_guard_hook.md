@@ -70,3 +70,21 @@ None identified.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-23 18:42)
+- **Requested by user:** verify two concerns about the new test section and fix the valid ones. Both were reproduced.
+  1. With a relative `TMPDIR`, `mktemp -d` returns a relative path, so the main assertion failed with the correct configuration.
+  2. The decision check matched the exact JSON text, whitespace included, so compact JSON would fail it.
+- **Changes made:** The scratch root is made absolute, and the test exits 1 when it cannot be created. The JSON parsing in `decision_for` moved into `decision_of`, which `run_configured` also uses; the control now reads `127 allow`.
+- **Files affected:** `tests/test_guard_live_tmux.sh`
+
+## Final Implementation Notes
+- **Actual work done:** The `PreToolUse` guard command in `.claude/settings.json` quotes `$CLAUDE_PROJECT_DIR`. `tests/test_guard_live_tmux.sh` runs the configured command through `sh -c` in a project path with a space, next to an unquoted control. The main assertion failed before the fix and passes after it.
+- **Deviations from plan:** The control reads `127 allow`, not `127 no decision`, because the section uses the shared `decision_of` parser (Change Request 1).
+- **Files added during implementation:** None
+- **Issues encountered:** The first version of the test failed under a relative `TMPDIR`; fixed in Change Request 1.
+- **Key decisions:** The test reads the command from the real `.claude/settings.json`, so it covers the configuration and not only the script.
+- **Documentation review:** No documentation changed
+- **Upstream defects identified:** None
