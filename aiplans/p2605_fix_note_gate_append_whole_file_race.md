@@ -197,3 +197,21 @@ None identified.
 
 ### Planned mitigations
 - timing: post-phase | name: slow_receipt_commit_test | type: test | priority: low | effort: low | inline_risk: low | added_complexity: low | addresses: gate append waiting on a receipt commit | desc: Gate append during a slow receipt commit; both records kept
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-23)
+- **Lock set split at the first tab (`lib/ledger_block.sh`):** fixed. With a tab in `AITASKS_LOCK_DIR`, a gate append exited 0 and left both locks behind. Entries are now split at the last tab, since tokens contain none. Reproduced first by the new group 2e cases, which failed 3 checks before the fix.
+- **PID probe path quoting (`tests/test_update_ledger_lock.sh`):** fixed. The helper path is passed in `ULL_HELPER` and run with `exec "$ULL_HELPER"`. Groups 2, 3, 11 and 13 pass with a space in `TMPDIR`.
+
+## Final Implementation Notes
+- **Actual work done:** `ait_ledger_lock_task` (`lib/ledger_block.sh`) takes a task's note lock and then its gate lock. `ait note`, `ait note read`, the three `aitask_gate.sh` append sections and `ait update` all use it. Every site arms its EXIT trap before acquiring. The two note sections record the writing subshell's PID as the lock holder. The inline post-phase `slow_receipt_commit_test` landed as case 13s.
+- **Deviations from plan:** The lock-set entry is now split at its last tab (Change Request 1). The doc text became its own "The append lock" section instead of an addition to "Note identity".
+- **Files added during implementation:** None
+- **Issues encountered:** The pre-fix control (groups 11 and 13 against `HEAD`) failed 27 of 90 checks, including every exclusion, writer-identity and slow-commit case. The mixed stress case passes on the old code by luck, so it is not proof.
+- **Key decisions:** `ait note read` keeps both locks through its commit because its rollback rewrites the file. The PID fallback for bash 3.2 was tested by unsetting `BASHPID` on bash 5.3; no real 3.2 run was made.
+- **Documentation review:** `aidocs/framework/task_note_mailbox.md` — level=findings:1, prose=ok, reader=not-run(untagged), claims=ok. Finding: the page sets no `depth`; left as is, because no page in `aidocs/framework` sets one.
+- **Upstream defects identified:**
+  - `.aitask-scripts/aitask_verification_parse.py:77 — `_write_task_file` replaces the whole task file without the note or gate lock, so `set`, `seed` and `convert` can lose a concurrent note or gate record`
+  - `.aitask-scripts/lib/frontmatter_patch.py:230 — `append` and `remove` (used by attach, artifact and fold) replace the whole task file without the note or gate lock, so they can lose a concurrent note or gate record`
+  - `.aitask-scripts/aitask_gate.sh:565 — the gate locks name the main process while child processes do the write, so killing only the main process lets a contender reclaim the locks during that write`
