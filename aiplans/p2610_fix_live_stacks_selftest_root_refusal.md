@@ -70,3 +70,13 @@ Then Step 9 (Post-Implementation): gates, archival, push.
 
 ### Goal-achievement risk: low
 - None identified.
+
+## Final Implementation Notes
+- **Actual work done:** The refusal check in `admission_cases` accepts either of the two exact `live_capture:` refusal prefixes at the start of stderr. `live_capture.py` and the separate hold check are unchanged.
+- **Deviations from plan:** `--selftest --quick` does not end in `SELFTEST PASSED`. The refusal check passes, but an unrelated timing control fails (see the upstream defect below). The full-length self-test was not run.
+- **Files added during implementation:** None
+- **Issues encountered:** Controls run: the old check fails on the hold message; with the hold removed the new check passes on "only as root" and the hold check fails; with the hold raised as a `RuntimeError` the new check fails (admission cases only, because the exception also aborts `capture_unit_cases`).
+- **Key decisions:** Prefix match instead of substring match, so a traceback carrying the same message is not taken for a refusal.
+- **Documentation review:** No documentation changed
+- **Upstream defects identified:**
+  - `aidocs/benchmarks/monitor_cpu/live_stacks.py:3326 — the in-step negative control ("without jitter the true CPU falls outside the bounds") caught 0 of 4 processes in 2 of 2 full "--selftest --quick" runs (load about 5 rising to 18), so the self-test still ends in SELFTEST FAILED; run alone with the same arguments it caught 4 of 4 in 7 of 7 runs (load 11-16), also right after the hidden-work fixture. Cause unknown; the full-length self-test was not run`
