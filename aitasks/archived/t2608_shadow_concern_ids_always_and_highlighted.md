@@ -5,7 +5,7 @@ risk_goal_achievement: medium
 effort: medium
 depends: []
 issue_type: enhancement
-status: Implementing
+status: Done
 labels: [shadow, concern_format, aitask_monitormini, aitask_monitor]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -16,7 +16,9 @@ risk_mitigation_tasks: [2630]
 assigned_to: dario-e@beyond-eye.com
 implemented_with: claudecode/opus5_6
 created_at: 2026-12-22 17:03
-updated_at: 2026-12-23 13:01
+updated_at: 2026-12-23 13:02
+completed_at: 2026-12-23 13:02
+archival_id: arc_9bbee65d78db4231
 ---
 
 ## Goal
@@ -150,3 +152,14 @@ These should not happen, but the TUI must stay correct when they do:
 > **✅ gate:review_requested** run=2026-12-23T07:27:35Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-23T10:47:44Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-23T11:02:13Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:7f07c18291c73b2c
+
+> **✅ gate:risk_evaluated** run=2026-12-23T11:02:13Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2608/risk_evaluated_2026-12-23T11:02:13Z-risk_evaluated-a1.log`
