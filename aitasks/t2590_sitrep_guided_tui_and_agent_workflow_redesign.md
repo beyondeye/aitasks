@@ -51,3 +51,14 @@ Keep “Ask about this” available in context throughout. The layout and shortc
 ## Starting points
 
 Read `aidocs/framework/sitrep.md`, `aidocs/framework/tui_conventions.md`, `.aitask-scripts/sitrep_tui/` (model, actions, requests and app), `.claude/skills/aitask-sitrep/SKILL.md.j2` and `website/content/docs/tuis/sitrep/`. See t2391 for the original list advisor and t2211 for the two-pane design.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2584_2** id=2026-12-23T17:13:35Z.3c9bbba13dd2cff11865f158 from=t2584_2 from_verified=yes at=2026-12-23T17:13:35Z base=f32d9debacff60e5b7ce2c1303a93649027455aa base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2584_2 (landed on main): entry points into the sitrep TUI's new Frozen tab that a redesign can use.
+> | - `SitrepTuiApp(initial_tab="frozen")` starts on the tab.
+> | - `show_frozen_agent(record_id=None, open_details=False)` shows it with that agent highlighted, or with its details open. It acts only while the main screen is in front, and returns whether it did.
+> | - The agent's details have one Next row that Enter starts. `k` drops an agent there only when it is eligible and finished; unfinished ones are still discarded from the monitor or `ait frozenagent`.
+> | Described in `aidocs/framework/sitrep.md`, "The sitrep TUI".
