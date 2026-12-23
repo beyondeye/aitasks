@@ -162,3 +162,27 @@ Other sessions edit this checkout. The earlier edits to `monitor_shared.py` have
 ### Planned mitigations
 - timing: pre-phase | name: pin_idless_picker_render | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: picker row width budget and unchanged id-less rendering | desc: Pin how id-less concern blocks render at widths 24-120 before the row code changes
 - timing: after | name: live_shadow_numbering_check | type: manual_verification | priority: medium | effort: medium | inline_risk: medium | added_complexity: medium | addresses: live shadows may skip or mismatch concern numbering | desc: Run live Claude, Codex and OpenCode shadows through >pc, >pa, >d, >i, a recheck and >ct, and confirm the prose and block ids match and the picker shows them
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-23 09:40)
+- **Requested by user:** three forwarded review concerns, each reproduced before the fix.
+- **Changes made:**
+  1. Fixed: a misplaced-id row with an unknown priority, or whose bracket breaks off after `[` or the priority, is now reported (`_ID_OUTSIDE_LIKE`). It is still never promoted. A bare number without glyph or punctuation needs a known priority, so ordinary prose is not reported.
+  2. Fixed: a numbered region is clipped to exactly the cells left on line 1 (`render` budget and `_region_seg`), so the impact profile survives beside a scrollbar in a 24-column pane.
+  3. Fixed: `- [5 | high | label]` split across rows is normalized again after the rejoin; its own continuation row is no longer reported as a stripped marker.
+- **Files affected:** `concern_parser.py`, `monitor_shared.py`, `concern-format.md`, `tests/test_concern_parser.py`, `tests/test_concern_picker_modal.py`
+
+### Change Request 2 (2026-12-23 09:55)
+- **Requested by user:** a reported but unseparated row still replaces the previous concern's disposition and impact vector (marked pre-existing, follow-up).
+- **Changes made:** reproduced in both directions, on HEAD too. Created t2624 (bug, `review_finding`) for the fix. `concern-format.md` now states the limit.
+- **Files affected:** `.claude/skills/aitask-shadow/concern-format.md`
+
+## Final Implementation Notes
+- **Actual work done:** All nine main steps and the inline pre-phase `pin_idless_picker_render` were implemented. The parser derives `Concern.concern_id` per block and recovers misplaced ids; the picker shows a highlighted id column with `?` / `!` and a blank line after each family; the spin-off duplicate check and draft names ignore the id; the four producers number the prose list and the block alike; triage, format, framework and website docs follow.
+- **Deviations from plan:** Id detection lives in `_id_flags` (called by `_scan_items`) instead of a function named `_assign_ids`. The duplicate-check statement that `Concern` reads its `body` had to be registered in the body-display contract test. The website skill page also gained a short "Concern numbers" section, because it owns the review output's rules.
+- **Files added during implementation:** `tests/test_concern_body_display_contract.py`, `tests/data/concern_picker_idless_rows.json`
+- **Issues encountered:** The id-less rows golden was recorded from the unmodified row code and never re-recorded; it passes unchanged.
+- **Key decisions:** An id is a label and never a key: every action still uses the row's position, and `region` stays as emitted in payload and store. A row with its id outside the bracket is separated only where it cannot be wrapped prose; otherwise it is reported and left in the body.
+- **Documentation review:** `website/content/docs/skills/aitask-shadow.md`, `tuis/minimonitor/how-to.md`, `tuis/monitor/reference.md`, `workflows/shadow-agent.md`: level ok, prose ok, reader not-run (not beginner pages), claims ok. `aidocs/framework/shadow_agent.md`: prose ok, claims ok, no `depth` field (left as it is: design records carry no reader level).
+- **Upstream defects identified:** None
