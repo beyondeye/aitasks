@@ -1,0 +1,28 @@
+---
+priority: medium
+effort: low
+depends: []
+issue_type: bug
+status: Ready
+labels: [codeagent]
+anchor: 1343
+followup_kind: upstream_defect
+created_at: 2026-12-23 09:44
+updated_at: 2026-12-23 09:44
+---
+
+## Origin
+
+Spawned from t2554_3 during Step 8b review.
+
+## Upstream defect
+
+- `seed/claude_settings.hooks.json:9 — the session hook command does not quote $CLAUDE_PROJECT_DIR, so the hook cannot run in a project whose path has a space`
+
+## Diagnostic context
+
+Review of t2554_3 found the same mistake in the new edit-capture hook. There it was fixed by quoting the variable inside the command (`.aitask-scripts/lib/claude_edit_hook.json`) and tested by running the installed command from a project path with a space (`tests/test_edit_capture_setup.sh`). The session hook was left alone because it was outside that task.
+
+## Suggested fix
+
+Quote the variable in the seed. Projects that already have the unquoted entry need care: `.aitask-scripts/lib/claude_hooks_merge.py` must recognize the old command as ours and replace it, not add a second hook. Check `ait setup --hooks-only` and the hook status against both forms.
