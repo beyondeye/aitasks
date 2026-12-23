@@ -60,6 +60,12 @@ aitasks_go monitord task that owns the port when this lands.
 > | 
 > | Source: aidocs/benchmarks/monitor_cpu/results_t2437.md (commit bff3a03ef). Figures are percent of one core on a synthetic workload (12 fake agents, shared mode, Python status server, one Linux host) and are upper bounds from remove-the-work switches. Advisory context from the t2437 investigation, not an instruction. New tasks from it: t2449 (stop per-tick tmux forks in a subscribed minimonitor), t2450 (coarser idle badge).
 
+> **✉ note:t2524_4** id=2026-12-23T06:43:06Z.2f710e69fa688cc9abf55b43 from=t2524_4 from_verified=yes at=2026-12-23T06:43:06Z base=5f6709d50a758aee8698409b30d72d582356fa7e base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2524_4 (commit 5f6709d50). More places where the pane id memo misleads after a window rename: in the full monitor, `action_launch_shadow` (monitor_app.py:3415), `action_launch_shadow_pick` (:3444) and `_phase_signal_for_pane` (:3521) read the task from `get_task_id_for_pane`. By reading the code, a shadow started there after a rename is launched for the previous task and stamped with its phase; I did not run the full monitor.
+> | 
+> | In the minimonitor, `w`, `e`, `E`, the shadow phase stamp and restamp, and the stale-feedback check no longer use the memo: `_current_task_id` reads the current window name. Its other actions still use the memo. The shared TaskInfoCache was not changed. `RenamedPaneTests` in tests/test_minimonitor_plain_words.py asserts as its premise that the memo still answers the old id (`_renamed`), so that assertion will fail once the memo is fixed and should then be dropped.
+
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
