@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: bug
@@ -13,8 +15,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 600
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-23 09:09
-updated_at: 2026-12-23 09:30
+updated_at: 2026-12-23 16:29
 ---
 
 ## Origin
@@ -37,3 +40,5 @@ Run the verifier against a scratch copy of the project trees it reads, so nothin
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-23T14:13:29Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-23T14:45:13Z status=pass attempt=1 type=human
