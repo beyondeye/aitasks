@@ -30,7 +30,7 @@ touched: every write went to scratch projects.
   a prepared plan screen, on a private tmux server. 13 and the partial-capture
   part of 14 were checked on the CLI only.
 
-## Deferred: item 7
+## Failed: item 7 (deferred by the run, then marked Fail by the user; follow-up t2626)
 
 Store behaviour is right under both agents. In one Codex session every answer
 after a save was reworded: the first `>t` still named the source, but all three
@@ -68,7 +68,7 @@ step 7 says to print "the SAY lines, decoded, in order" but does not say
 
 ### Item 7
 - Item text and note: [t2524_2] the live runs under Codex (`e`) and Claude (`E`) described in child 2 — DEFER 2026-12-23 10:13 auto: Claude (sonnet5_6) run fully matches. Codex (gpt6_3_astra) saves, reuses and refreshes correctly, but one of two sessions reworded the saved/state lines and left out the plan-source line on all 3 of its refreshes; a fresh session printed them verbatim. Needs a human call
-- Verdict: defer
+- Verdict: fail (user decision after the automated defer)
 
 ### Item 8
 - Item text and note: [t2524_2] a no-plan record, then a draft appears on the followed screen, then `>t` reports it out of date and `aitask_plain_words.sh show <id>` returns `stale` with `plan_appeared`. This checks the shared reader verdict, not a TUI — PASS 2026-12-23 10:13 auto: live Claude shadow: stale / plan_appeared printed and returned by show
@@ -177,3 +177,12 @@ step 7 says to print "the SAY lines, decoded, in order" but does not say
 - The Codex trust entry for the scratch folder removed from `~/.codex/config.toml`.
 - Left in place: the Claude trust entry for the (deleted) scratch folder in
   `~/.claude.json`, which running sessions also write.
+
+## Final Implementation Notes
+
+- **Actual work done:** all 32 checklist items verified: 31 pass, 1 fail. No
+  source code changed.
+- **Issues encountered:** a board check first read the wrong card because a
+  refresh moves focus back to the first one; select the card after refreshing.
+- **Follow-up:** t2626 (low priority) - Codex sometimes condenses the shadow's
+  status lines and drops the plan-source sentence.
