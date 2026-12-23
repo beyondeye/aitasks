@@ -87,11 +87,12 @@ echo ""
 echo "--- Group 0: the seed and its two-sided wiring exist ---"
 assert_eq "seed/claude_settings.hooks.json exists" "yes" \
     "$([ -f "$SEED_HOOKS" ] && echo yes || echo no)"
+# shellcheck disable=SC2016  # Python code, not an expansion
 assert_eq "the seed names the hook script" "$HOOK_CMD_TAIL" \
-    "$(python3 -c "
+    "$(python3 -c '
 import json,sys
-c=json.load(open(sys.argv[1]))['hooks']['SessionStart'][0]['hooks'][0]['command']
-print(c.split('/',1)[1] if c.startswith('\$CLAUDE_PROJECT_DIR/') else c)" "$SEED_HOOKS")"
+c=json.load(open(sys.argv[1]))["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+print(c.replace("\"$CLAUDE_PROJECT_DIR\"/", "", 1))' "$SEED_HOOKS")"
 assert_eq "the seed uses \$CLAUDE_PROJECT_DIR (expanded by the agent)" "yes" \
     "$(grep -q 'CLAUDE_PROJECT_DIR' "$SEED_HOOKS" && echo yes || echo no)"
 # install.sh half of the manifest (tests/test_seed_manifest_drift.sh proves the
@@ -206,6 +207,33 @@ EOF
     setup_claude_hooks </dev/null >/dev/null 2>&1
     assert_eq "C2: the hardcoded-path hook is recognised, not duplicated" "1" \
         "$(count_hook "$DIR/.claude/settings.json")"
+)
+
+echo ""
+echo "--- Group C3: the installed command runs in a project path with a space ---"
+(
+    DIR="$(make_fixture "c3 with space")"
+    SCRIPT_DIR="$DIR/.aitask-scripts"
+    # A stand-in for the hook script: it only shows that it was started.
+    # shellcheck disable=SC2016  # expands when the stand-in runs
+    printf '#!/usr/bin/env bash\ntouch "$CLAUDE_PROJECT_DIR/ran"\n' >"$DIR/$HOOK_CMD_TAIL"
+    chmod +x "$DIR/$HOOK_CMD_TAIL"
+    setup_claude_hooks </dev/null >/dev/null 2>&1
+    hook_command="$(python3 -c "
+import json,sys
+print(json.load(open(sys.argv[1]))['hooks']['SessionStart'][0]['hooks'][0]['command'])" "$DIR/.claude/settings.json")"
+
+    # run_hook <project dir> <command> - the way Claude Code runs it: through a shell
+    run_hook() {
+        local rc=0
+        (cd "$TESTROOT" && CLAUDE_PROJECT_DIR="$1" sh -c "$2") >/dev/null 2>&1 || rc=$?
+        echo "$rc $([ -f "$DIR/ran" ] && echo ran || echo "not run")"
+    }
+    # A relative project dir for the control: its first word is then always ./c3,
+    # which does not exist. Part of an absolute path could name a real directory.
+    assert_eq "C3: control: unquoted, the path is split and nothing runs" \
+        "127 not run" "$(run_hook "./c3 with space" "${hook_command//\"/}")"
+    assert_eq "C3: the installed command runs the hook" "0 ran" "$(run_hook "$DIR" "$hook_command")"
 )
 
 # ---------------------------------------------------------------------------
