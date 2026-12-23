@@ -59,3 +59,7 @@ Accept the "on hold" refusal while the hold stands. Coordinate with t2514.
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2610/risk_evaluated_2026-12-23T07:36:18Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-23T07:36:52Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_440ca042ba6e3c1d
