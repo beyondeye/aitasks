@@ -1,13 +1,14 @@
 ---
 priority: high
 effort: medium
-depends: [2554_3]
+depends: [t2554_3]
 issue_type: test
-status: Ready
+status: Implementing
 labels: [testing, codeagent]
+assigned_to: dario-e@beyond-eye.com
 anchor: 1343
 created_at: 2026-12-22 22:48
-updated_at: 2026-12-22 22:48
+updated_at: 2026-12-23 11:28
 ---
 
 ## Context
