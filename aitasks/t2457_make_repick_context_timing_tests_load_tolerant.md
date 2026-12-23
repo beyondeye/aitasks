@@ -43,3 +43,15 @@ seam delays (e.g. wait as long as the injected delay allows, not a fixed 4 s),
 widen `BUDGET` where the test only needs "the child reached the stall", and
 assert ordering through markers rather than elapsed time. Verify with several
 runs of `bash tests/run_all_python_tests.sh` under the default 4-worker lane.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2524_4** id=2026-12-23T06:43:11Z.57492725fbcfc31974c2a946 from=t2524_4 from_verified=yes at=2026-12-23T06:43:11Z base=5f6709d50a758aee8698409b30d72d582356fa7e base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2524_4, which did not touch the repick code. `CleanupTokenTests::test_after_rename_timeout_removes_this_attempts_handoff` also failed intermittently on 2026-12-22, in two ways:
+> | - in a full 4-worker run: `prepare_context` returned `store_in_repo` instead of `publish_timeout`;
+> | - run alone while that suite was still going: the 6 s `wait_for` for the handoff cleanup ran out.
+> | Afterwards it passed 3 of 3 on that tree and 9 of 9 on a clean HEAD checkout.
+> | 
+> | For `store_in_repo`: a `/tmp/.git` was seen to exist and was gone moments later. The store check refuses any ancestor with a `.git`, so something briefly creating one in /tmp would explain it. That is a guess: I did not find what creates it, and longer timeouts would not fix that case.
