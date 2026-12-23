@@ -728,3 +728,84 @@ on the real helpers. It uses file-backed counters if it uses subshells.
     stops;
   - the prerequisite child: the shared route's call site and the `ATTEMPT:` fields it
     binds.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-22 19:09)
+- **Requested by user:** eleven review concerns, all marked blocking; each was checked against the source and found valid.
+- **Changes made:**
+  1. Abort: the teardown decision is taken before the plan can be deleted (`integration_abort`) and an early `keep` is final; the last check must agree too.
+  2. `## Rewrite the plan header` is the only header rewrite. It re-opens `plan_approved` and clears `plan_approved_at` first, so an interrupted rewrite resumes at `PLAN`. It also covers the `FRESH` rewrite in `## Checkpoint entry`. `## Checkpoint entry` reads a leftover `pending` approval and then always asks (headless: stops), so a profile that starts implementation without asking cannot renew it silently.
+  3. New `aitask_integration.sh repair-paths`, which reads the marker's own worktree; an inspection failure or unknown path is an error, never a drop. `repair-close … -- <paths>` refuses while one is still uncommitted.
+  4. `### Check for mixed files` before every shared commit; stop, never split.
+  5. The commit block follows the profile's `doc_review`.
+  6. Step 3 Check 1 (status `Done`) runs the early archival guard.
+  7. `integration_returning`: a child whose header already agreed needs `CHILD_EDITS:none` to switch.
+  8. `### Check a reused worktree`: ancestry check, then ask; headless stops.
+  9. The drift check's child block makes both helper calls itself, on the resolver's refs.
+  10. `child-edits` searches the whole branch history.
+  11. The fork and Step 8e's `--rev` use `refs/heads/<branch>`.
+- **Files affected:** `aitask_integration.sh`; `integration-child.md`, `task-abort.md`, `SKILL.md`, `remote-drift-check.md` with their renders and goldens; `tests/test_task_workflow_integration.sh`; count pins in `tests/test_task_workflow_reentry_drift.sh` (captures 2 → 4) and `tests/test_workflow_end_banner_contract.sh` (unchanged exits 8 → 9).
+- **Undeclared render diff after this round (fast):** SKILL 13, planning 1, remote-drift-check 1, task-abort 2, plan-approved-stop 1 = 18 hunks; parallel-admission and resource-admission 0.
+
+### Change Request 2 (2026-12-22 22:52)
+- **Requested by user:** five review concerns, all marked blocking; each was checked against the source and found valid.
+- **Changes made:**
+  1. `### Check for mixed files` reads the staged and unstaged halves separately; `git diff HEAD` hid a staged line that the worktree had put back.
+  2. `## Rewrite the plan header` records `plan_approved pending` whenever the plan may have been approved before (phase `resume` / `deferred`, a returning child, or a recorded pass), not only after a recorded pass. New `## Renew the approval` settles it under every profile, from Step 7 and from `plan-approved-stop.md`.
+  3. `repair-paths` and `repair-close … -- <paths>` use the resolver's registered-worktree check. The manual close without paths still works.
+  4. They read `git status` before the ignore rules, so a staged deletion of a now-ignored file is kept.
+  5. The verification attempt runs the gates only when the revision was read; the branch-moved check has the same form.
+- **Files affected:** `aitask_integration.sh`; `integration-child.md`, `SKILL.md`, `plan-approved-stop.md`, `gate-recording.md` with renders and goldens; `tests/test_task_workflow_integration.sh`.
+
+### Change Request 3 (2026-12-22 23:21)
+- **Requested by user:** five review concerns, all marked blocking; each was checked against the source and found valid.
+- **Changes made:**
+  1. The own-worktree fork is one guarded command: cut, link, then confirm through the classifier. A failed cut never links; it prints `OWN_WORKTREE:yes|no`.
+  2. The plan-header parser strips trailing whitespace (CRLF included) and a leading BOM, so such a plan is still read as an integration plan.
+  3. The renewal check is the last item of `## Checkpoint entry`, after every rewrite of the same run. New `integration_renewal`: only the user's answer sets it to `approved`; headless stops. `## Renew the approval` now runs before **Record plan-approved gate** and before the stop sequence's own record, and refuses to record without that answer.
+  4. Plan completeness comes first; the branch comparison and the archive script are one command, used for every archive attempt.
+  5. A reused own worktree goes through the same command, at the classifier's path, so it is linked too.
+- **Files affected:** `aitask_integration.sh`; `integration-child.md`, `SKILL.md`, `planning.md`, `plan-approved-stop.md` with renders and goldens; `tests/test_task_workflow_integration.sh`.
+
+- **Undeclared render diff after change request 3 (fast):** SKILL 14, planning 2, remote-drift-check 1, task-abort 2, plan-approved-stop 2 = 21 hunks; parallel-admission and resource-admission 0.
+
+### Change Request 4 (2026-12-23 00:00)
+- **Requested by user:** one blocking concern and two low ones marked follow-up; all three were found valid and are fixed here, since each touches only this task's files.
+- **Changes made:**
+  1. `aitask_plan_externalize.sh` recognises the same headers as `child-plan` (CR, trailing blanks, BOM), writes the header back in canonical form and copies the body byte for byte. A header that is never closed is refused before anything is written, and `child-plan` refuses to read it. Re-entry Routing, Step 7, Step 9 and the drift check strip trailing whitespace from header values.
+  2. The integration suite counts an unchecked failing command as a failure; the two redundant setup commands are gone.
+  3. `ledger-driven-reentry.md` names integration children as the exception to "no new prompt" and to the empty ledger.
+- **Files affected:** `aitask_plan_externalize.sh`, `aitask_integration.sh`; `SKILL.md`, `remote-drift-check.md` with renders and goldens; `aidocs/gates/ledger-driven-reentry.md`; `tests/test_task_workflow_integration.sh`.
+
+### Change Request 5 (2026-12-23 08:47)
+- **Requested by user:** two blocking concerns and one low one marked follow-up; all three were found valid and are fixed here.
+- **Changes made:**
+  1. Header normalisation strips trailing blanks only from the delimiters, the branch and worktree fields and the `plan_verified` list. Any other header line loses only a CR, so literal-block values survive.
+  2. The embedded ordering test compiles under Python 3.11, the project's minimum; every embedded block was compiled with CPython 3.11.18.
+  3. The body fixture generates its trailing spaces, so the whitespace check is clean.
+- **Files affected:** `aitask_plan_externalize.sh`; `tests/test_plan_externalize.sh`, `tests/test_task_workflow_integration.sh`.
+
+## Final Implementation Notes
+- **Actual work done:** A child of a parent that declares an integration branch now takes that branch as base and output, works in the parent's integration worktree (`shared`) or a worktree cut from it (`own`), and is verified there. New procedure `task-workflow/integration-child.md`, reached through short hooks in `SKILL.md`, `planning.md`, `remote-drift-check.md`, `merge-target-sync.md`, `manual-verification.md`, `auto-verification.md`, `plan-externalization.md`, `plan-approved-stop.md` and `task-abort.md`. New verbs in `aitask_integration.sh`: `child-plan`, `child-edits`, `repair-open` / `repair-paths` / `repair-close` / `repair-state`. New `aitask_gate.sh codex-attended`. New externalize flags `--integration-parent` / `--integration-worktree`. Everything stays behind `AIT_INTEGRATION_PREVIEW=1`; without it `child-plan` answers `NONE` and every hook falls through.
+- **Deviations from plan:**
+  - `repair-open` also requires that the parent has no landing record, and creates the task's `.aitask-gates/` directory.
+  - Step 9 (own) does not start the merge. The plan expected the broker to refuse it; the procedure stops first.
+  - The plan header is read as literal lines, not as YAML, with tolerance for CRLF, trailing blanks and a BOM. `aitask_plan_externalize.sh` writes such a header back in canonical form and refuses one that is never closed.
+  - `repair-paths` is a helper verb; the plan had this filter as prose.
+  - The review added: renewed approval after a header rewrite (`## Rewrite the plan header`, `## Renew the approval`), the mixed-file check, the reused-worktree check, and one guarded command each for the fork and for archiving. See the five change requests above.
+  - `aidocs/gates/ledger-driven-reentry.md` was updated; the plan listed no documentation.
+- **Issues encountered:** Suites that rewrite skill files in the live tree gave false failures when run beside others, so they ran in separate copies. `test_frozen_reopen_live` and `test_parallel_admission_cli` each failed under parallel load and passed alone.
+- **Key decisions:** Every doubtful answer keeps the lock and the work (`## Evidence-preserving stop`). A decision to keep a worktree is taken before the plan can be deleted and is final for that abort. Only the user's answer, never a profile, renews an approval. Orderings the prose must keep are pinned with mutation controls, and command blocks are executed from the rendered procedure in the tests.
+- **Documentation review:** `aidocs/gates/ledger-driven-reentry.md`: level=findings:1, prose=findings:1, reader=not-run(untagged), claims=ok. Level: the page sets no depth level; left as it is, since reader levels apply to the website. Prose: older text overuses bold and em dashes; left as it is, outside this change.
+- **Upstream defects identified:**
+  - `tests/test_task_workflow_reentry_drift.sh:282,293` and `tests/test_prior_session_context_procedure.sh:293` — anchors look for "`POSTIMPL` → first run the merge-target sync", which t2536 (3d8e5ae90) reworded; 5 assertions fail on a clean checkout
+  - `tests/test_task_workflow_reentry_drift.sh:448` — its negative controls rewrite the live skill sources in place, so any suite running beside it can read broken text
+  - `tests/test_skill_verify.sh` — creates `_t777_4_test_*` fixture skills in the live skill trees, which other suites running beside it can pick up
+- **Notes for sibling tasks:**
+  - t2510_4 (own-mode merge): replace `## Step 9 (own)`, which stops today. `own=collision` means the child's branch name is the integration branch, so own mode is refused.
+  - t2510_5 (landing): a parent picked directly keeps today's flow. Any `landing=` other than `none` already stops its children.
+  - t2510_6: a follow-up child added later enters through `child-plan` = `FRESH`.
+  - t2510_8 (end-to-end): cover the shared and own routes, the marker stops, an interrupted header switch, the `Done` shortcut and the abort veto.
+  - t2510_12: Step 9 (shared) is the first caller of `ait gates run --fresh-attempt` and reads the `ATTEMPT:` line's `set`, `verdict` and `not_run`.
+  - Render diff an undeclared task sees (fast): 21 hunks, all of which fall through on `NONE`.
