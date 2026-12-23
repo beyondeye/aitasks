@@ -120,3 +120,7 @@ plan `aiplans/p2524_cached_plain_words_task_description.md`.
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2524_4/risk_evaluated_2026-12-23T06:43:25Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-23T06:44:21Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_aaccfc23f321f861
