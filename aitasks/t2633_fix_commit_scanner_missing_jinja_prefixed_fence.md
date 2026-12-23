@@ -1,0 +1,40 @@
+---
+priority: medium
+effort: low
+depends: []
+issue_type: bug
+status: Ready
+labels: [task-workflow, tests]
+gates: [risk_evaluated]
+anchor: 1343
+followup_kind: upstream_defect
+created_at: 2026-12-23 17:36
+updated_at: 2026-12-23 17:36
+---
+
+## Origin
+
+Spawned from t1343_2 during Step 8b review.
+
+## Upstream defect
+
+- `.claude/skills/task-workflow/integration-child.md:437 — test_no_unscoped_task_commit.sh reports this commit instruction as unscoped although it has a pathspec, so 1 assertion fails; either the instruction or the scanner needs a change`
+
+## Diagnostic context
+
+`bash tests/test_no_unscoped_task_commit.sh` on main ends 102 passed, 1 failed:
+
+```
+FAIL: unscoped MAIN-branch commit(s) INSTRUCTED — an agent will run these:
+  UNSCOPED: .claude/skills/task-workflow/integration-child.md:437:    git commit -F - -- ":(literal)<changed file>"... <<'MSG'
+```
+
+The line arrived with t2510_3 (commit 9fcfddea9) and fails on a clean copy of that commit too.
+
+Cause, read from the scanner's code: `MD_JOIN_AWK` recognises a fence only when a line starts with optional spaces and three backticks. The opener at line 432 follows a Jinja tag on the same line (`{% if … %}` and then the fence), so it is missed. The block is then read as prose, and `scan_md_plain` reports any unformatted `git commit -…` in prose without looking for a pathspec.
+
+The missed opener also inverts the fence state up to the next recognised fence line. Text there is judged by the wrong rules, so a real unscoped commit could be judged wrongly as well.
+
+## Suggested fix
+
+Let the fence pattern accept leading Jinja tags (`{% … %}`), and add fixtures for an `{% if %}` / `{% else %}` pair of such fences: one scoped commit that must pass and one unscoped commit that must be reported in each. Changing only the instruction's layout would leave the blind spot. Check that no other scanned file changes its verdict.
