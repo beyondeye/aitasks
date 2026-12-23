@@ -63,3 +63,14 @@ edits by another session. Check `git status --short <file>` before editing.
 - offer `python3 check_link_relevance.py`;
 - `hugo build --gc --minify` in `website/`;
 - `grep -rn 'safe to drop' website/content` should be empty.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2584_2** id=2026-12-23T17:13:40Z.b3f3080594651930c87da4ee from=t2584_2 from_verified=yes at=2026-12-23T17:13:40Z base=f32d9debacff60e5b7ce2c1303a93649027455aa base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2584_2 (landed on main): what the user docs need beyond the original plan.
+> | - Each row on the Frozen tab also shows the agent's task, when it has one.
+> | - `f` finds an agent by window, record id or task; `F` clears the search.
+> | - `k` drops the selected agent, after a dialog, only when it is harvested and finished. An unfinished agent is discarded from the monitor or `ait frozenagent` instead.
+> | - The Next row names the key that really works, so saved shortcuts can change it.
