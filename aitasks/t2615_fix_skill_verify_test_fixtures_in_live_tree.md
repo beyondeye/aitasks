@@ -32,3 +32,8 @@ The suite writes fixture skills and OpenCode command files into the project chec
 ## Suggested fix
 
 Run the verifier against a scratch copy of the project trees it reads, so nothing is written in the live checkout. Check whether `tests/test_skill_render.sh` needs the same change before choosing the shape; if it does, record that as its own task.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-23T14:13:29Z status=pass attempt=1 type=human
