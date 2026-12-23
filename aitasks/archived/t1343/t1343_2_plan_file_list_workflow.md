@@ -151,3 +151,7 @@ Note that `restamp` is specified here but implemented in `lib/file_claims.py`; i
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/1343_2/risk_evaluated_2026-12-23T15:36:03Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-23T15:36:43Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_4217e6e3e9aa76b0
