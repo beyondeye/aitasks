@@ -163,3 +163,7 @@ These should not happen, but the TUI must stay correct when they do:
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2608/risk_evaluated_2026-12-23T11:02:13Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-23T11:02:40Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_9bbee65d78db4231
